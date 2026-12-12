@@ -1,0 +1,58 @@
+[package]
+name = "runnel-http"
+publish = false
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[features]
+default = []
+# gRPC server streams for streaming reads (experimental): the `open_grpc_stream` method of the
+# port, over tonic's HTTP/2 client and the rustls the workspace already uses. Messages are
+# converted to JSON dynamically from a descriptor set or from server reflection (prost-reflect);
+# no code is generated per API.
+grpc = [
+    "dep:tonic",
+    "dep:prost",
+    "dep:prost-reflect",
+    "dep:prost-types",
+    "dep:bytes",
+    "dep:http",
+    "dep:tokio-stream",
+    "dep:base64",
+    "dep:serde_json",
+    "tokio/macros",
+    "tokio/net",
+    "tokio/sync",
+    "tokio/time",
+]
+
+[dependencies]
+runnel-core = { path = "../../runnel/core" }
+reqwest.workspace = true
+rustls.workspace = true
+rustls-native-certs = "0.8"
+rustls-platform-verifier = "0.7"
+rustls-pki-types = "1"
+tokio = { workspace = true, features = ["rt-multi-thread"] }
+url.workspace = true
+base64 = { workspace = true, optional = true }
+bytes = { version = "1.11.1", optional = true }
+http = { version = "1.5.0", optional = true }
+tokio-stream = { version = "0.1.19", default-features = false, optional = true }
+prost = { version = "0.14.6", optional = true }
+prost-reflect = { version = "0.16.5", features = ["serde"], optional = true }
+prost-types = { version = "0.14.6", optional = true }
+serde_json = { workspace = true, optional = true }
+# The client side only: no server, no router (axum), no code generation. TLS is rustls with
+# aws-lc, and the platform's roots, as the workspace's other TLS clients use.
+tonic = { version = "0.14.9", default-features = false, features = ["channel", "tls-aws-lc", "tls-native-roots"], optional = true }
+
+[dev-dependencies]
+hex.workspace = true
+rcgen.workspace = true
+sha2.workspace = true
+
+[lints]
+workspace = true

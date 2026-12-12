@@ -1,0 +1,29 @@
+api_version: runnel/v1
+kind: mssql
+config_schema:
+  type: object
+  additionalProperties: false
+  required: [host, database]
+  properties:
+    host: { type: string, minLength: 1, maxLength: 253 }
+    port: { type: integer, minimum: 1, maximum: 65535, default: 1433 }
+    database: { type: string, minLength: 1, maxLength: 128 }
+    schema: { type: string, minLength: 1, maxLength: 128, default: dbo }
+    username: { type: string, minLength: 1, maxLength: 128 }
+    password:
+      type: string
+      minLength: 1
+      secret: true
+      description: Supplied by reference under source.secrets.password when username is set.
+    access_token:
+      type: string
+      minLength: 1
+      secret: true
+      description: Supplied by reference under source.secrets.access_token for Entra/AAD token auth.
+    ssl_mode: { type: string, enum: [verify-full, disable], default: verify-full }
+    replication_method:
+      type: string
+      enum: [standard, cdc]
+      default: standard
+      description: "`standard` reads tables via snapshot or cursor; `cdc` uses SQL Server Change Tracking (CHANGETABLE) and reads inside one snapshot-isolation transaction, so the database must have ALLOW_SNAPSHOT_ISOLATION ON. Delivery is at-least-once."
+    connect_timeout_seconds: { type: integer, minimum: 1, maximum: 60, default: 10 }

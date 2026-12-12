@@ -1,0 +1,23 @@
+api_version: runnel/v1
+kind: destination_manifest
+id: bigquery
+destination_type: bigquery
+dual_source: true
+cdc_supported: true
+write_modes: ["append", "overwrite", "append_deduped", "overwrite_deduped"]
+formats: ["parquet", "jsonl", "avro"]
+schema_drift:
+  typed_columns: true
+  additive: ["apply", "refuse"]
+  removal: ["refuse"]
+  widening: ["refuse"]
+config_schema:
+  type: object
+  additionalProperties: false
+  required: ["project_id", "dataset_id", "location"]
+  properties:
+    dataset_id: {"maxLength": 1024, "minLength": 1, "pattern": "^[A-Za-z_][A-Za-z0-9_]*$", "type": "string"}
+    location: {"maxLength": 128, "minLength": 1, "type": "string"}
+    project_id: {"maxLength": 30, "minLength": 6, "pattern": "^[a-z][a-z0-9-]{4,28}[a-z0-9]$", "type": "string"}
+    reject_empty_overwrite: {"default": true, "description": "Refuse overwrite or overwrite_deduped when any selected stream has zero output records; append modes are unchanged.", "type": "boolean"}
+    staging_method: {"default": "insert_all", "description": "load_job stages each stream with one BigQuery load job from an NDJSON object in the run's control bucket.", "enum": ["insert_all", "load_job"], "type": "string"}

@@ -1,0 +1,40 @@
+{
+  "type": "OBJECT",
+  "properties": {
+    "labels": {
+      "type": "ARRAY",
+      "minItems": 1,
+      "items": {
+        "type": "STRING",
+        "enum": [
+          "catalogue_question",
+          "loan_request",
+          "cabinet_issue",
+          "other"
+        ]
+      }
+    },
+    "confidence": {
+      "type": "NUMBER"
+    },
+    "rationale": {
+      "type": "STRING"
+    },
+    "other_suggestion": {
+      "type": "STRING",
+      "nullable": true
+    }
+  },
+  "required": [
+    "labels",
+    "confidence",
+    "rationale",
+    "other_suggestion"
+  ],
+  "propertyOrdering": [
+    "labels",
+    "confidence",
+    "rationale",
+    "other_suggestion"
+  ]
+}

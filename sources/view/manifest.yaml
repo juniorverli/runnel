@@ -1,0 +1,14 @@
+# View source type reference: the document the view family reads (adapters/runnel-view/src/lib.rs,
+# compile_document; the runnel binary registers the family with the `view` feature). A view reads
+# the committed output of another connection. origin names that connection, its format (avro or
+# parquet) and exactly one location: a GCS bucket with an optional prefix, or a local directory
+# with no prefix. This example reads a connection named orders from a bucket.
+api_version: runnel/v1
+kind: runnel-view
+origin:
+  connection_id: orders
+  bucket: example-bucket
+  prefix: exports
+  format: parquet
+streams:
+  - name: orders

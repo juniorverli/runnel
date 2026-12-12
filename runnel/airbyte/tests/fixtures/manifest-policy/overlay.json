@@ -1,0 +1,34 @@
+{
+  "connector": "independent-manifest-policy-fixture",
+  "manifest_sha256": "79605ebc92f3572d68074c7565a488aa84e27fbeabd6e01c92b3ee119b7c9a56",
+  "label": "diverges",
+  "note": "Independently authored test fixture replaces an unsupported retriever and changes a specification title.",
+  "ops": [
+    {
+      "op": "replace",
+      "path": "/streams/0/retriever",
+      "value": {
+        "type": "SimpleRetriever",
+        "requester": {
+          "type": "HttpRequester",
+          "url": "https://fixture.invalid/items",
+          "http_method": "GET"
+        },
+        "record_selector": {
+          "type": "RecordSelector",
+          "extractor": {
+            "type": "DpathExtractor",
+            "field_path": [
+              "items"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "op": "replace",
+      "path": "/spec/connection_specification/title",
+      "value": "Adapted fixture specification"
+    }
+  ]
+}

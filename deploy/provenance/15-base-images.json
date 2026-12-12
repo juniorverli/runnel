@@ -1,0 +1,12 @@
+{
+  "origin": "Release builder and Debian runtime pinned by digest. The development Cloud Build image also uses a pinned distroless base.",
+  "license": "Base distributions retain their package licenses. Release builds attach an SBOM.",
+  "patterns": [
+    "deploy/Dockerfile",
+    "dev/scripts/cloud-build-test-image/Dockerfile.runtime-only"
+  ],
+  "files": [
+    "deploy/Dockerfile",
+    "dev/scripts/cloud-build-test-image/Dockerfile.runtime-only"
+  ]
+}

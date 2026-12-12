@@ -1,0 +1,504 @@
+# Ouzel: enrich what Runnel committed
+
+Ouzel is the enrichment tool. It reads the committed rows of a Runnel connection (a `view` source) or
+Parquet under a storage prefix (a `files` source), calls a model for each row, and writes each output table to a GCS
+or local destination. The `ouzel` block of a Connection document says what runs and which columns come out; see
+`ouzel/examples/herbarium-memos` for a complete project and `ouzel validate` for the offline check.
+
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `ouzel validate` | Checks the documents, the `ouzel` block, the prompt and taxonomy files and the output table schemas. Exit code 0 or 2. |
+| `ouzel plan` | Prints what the next run would call and cost: items, model calls, results already in the cache, input tokens, an upper bound in tokens and the USD figure of the price list. Nothing is paid and nothing is written. |
+| `ouzel run` | Enriches the window and commits each output table as the connection `<connection>--<table>`. `--backfill <field>[,<field>]` fills named analysis fields for the rows that lack them, from the start of the input. |
+| `ouzel cache prune` | Lists the analysis field entries that no connection references and, with `--delete`, removes the unreferenced ones older than `--retention-days` (30). See [Analysis](#analysis-fields-cached-one-by-one). |
+| `ouzel ledger release` | Takes back the reservations of an `ouzel run` that died, by the ledger entry it printed (`--entry ID`). See [Token limits](#token-limits). |
+| `ouzel taxonomy propose` | Drafts a taxonomy for a smart classification from a sample of the texts it reads. See below. |
+| `ouzel taxonomy approve` | Checks an edited draft, stamps it approved and writes the approved taxonomy file. See below. |
+| `ouzel taxonomy drift` | Sums the stats of the committed runs over a window and drafts the next taxonomy version when the share of `other` passes the threshold. See below. |
+| `runnel ouzel <args>` | Runs `ouzel run <args>` as a child process. `runnel ouzel plan` and `runnel ouzel validate` run those commands. The executable is `RUNNEL_OUZEL_BIN`, an `ouzel` beside `runnel`, or one on `PATH`. |
+
+`ouzel run` takes the flags of `sluice run` (`--connection`, `--idempotency-key`, `--max-runs`, `--json` and the limit
+flags) and has its exit codes: `0` succeeded, `2` the run could not start, `3` the run failed, `4` it was cancelled by
+SIGINT or SIGTERM. The JSON result is the one of `sluice run` with `provider_calls`, `cache_hits`, `cost_usd`,
+`skipped`, `items`, `input_tokens` and `output_tokens`.
+
+## Stages in the Connection
+
+A Connection that extracts may hold its Ouzel work as named stages under `ouzel`, a map from a stage id to a stage.
+A stage holds the keys of the block described below, with two differences: the stream it reads is `input:
+{stream: <name>}` in place of `stream`, and each output carries its table's JSON schema in `outputs.<table>.schema`.
+
+```yaml
+ouzel:
+  tickets-raw-ouzel:
+    input: {stream: tickets}
+    model: {provider: vertex, project: example-project, location: us-central1, name: gemini-2.5-flash}
+    budget: {max_tokens: 50000000, period: month}
+    outputs:
+      tickets_enriched:
+        primary_key: [id]
+        operations:
+          topic:
+            kind: classification
+            from: input.body
+            taxonomy: {file: taxonomies/tickets-raw-ouzel-topic.yaml}
+            propose: {sample_size: 300, max_labels: 20, seed: 0}
+        schema: {type: object}   # the complete schema is what `connection add` writes
+```
+
+The stage reads the committed view of its Connection (its own `id`, destination store, `output.prefix` and format), so
+`runnel run` must have committed first; `input` may also name a stream of another Connection of the bundle in the same
+store and prefix (`{connection: <id>, stream: <name>}`). It writes its own tables through the output connections
+`<stage>--<table>`, never the table of the stream it reads. The stage id names its state, its spend records and its
+token limit, so each stage has a limit of its own, and editing a stage does not change what identifies the extraction.
+The rules of stage ids, inputs and placement are the ones of [Sluice stages](sluice.md#stages-in-the-connection).
+
+`ouzel run`, `ouzel validate`, `ouzel plan` and the `ouzel taxonomy` commands take `--stage ID`, needed when the
+Connection holds more than one Ouzel stage (`RNL-STAGE-REQUIRED`) and refused when it names none
+(`RNL-STAGE-NOT-FOUND`). `runnel connection add --connection FILE --with ouzel` adds a stage from flags: the stream,
+what the model reads (`--ouzel-input text:COLUMN`, `file` or `files:CONTENT_TYPE_PREFIX`), the taxonomy or the default
+one to propose and approve, the model and `--ouzel-max-tokens`. `ouzel taxonomy approve` still writes its backfill as
+three files beside the Connection, described below, for a Connection in either form.
+
+## What a run commits, and what stops it
+
+The input run reads the origin rows and writes nothing. When it has read them, each output table is enriched and
+written by a nested run of the connection `<connection>--<table>`, deduplicated on the table's primary key (the
+greatest `order_by` wins; `_ouzel_enriched_at` by default). The origin cursor moves only after every table has committed.
+
+- Rows whose audio status (`audio.status`, `_runnel_file_status` by default) is not in `audio.status_in` are skipped
+  and counted. A stream without that column has no status gate.
+- A record that lands several files (`_runnel_files`, a JSON array as text) is read with `audio.list: _runnel_files` and
+  `audio.pick.content_type_prefix`, for example `audio/`. The first element whose `content_type` starts with the
+  prefix and whose `status` is in `audio.status_in` is the audio of the row. A row with no such element is skipped and
+  counted as `no_file`. `list` and `pick` go together, and with them the single-file columns (`path`, `sha256`,
+  `content_type`, `size`, `status`) are not named. The cache key and the operation digest do not change: they come
+  from the model and the operation, and the audio is keyed by its own SHA-256.
+- A row that fails for a reason that is not retryable (a blocked answer, an unsupported file) is committed with
+  `_ouzel_status` `failed` or `partial` and the error in `_ouzel_errors_json`.
+- Every column Ouzel adds to a row starts with `_ouzel_`. An operation name starts with a lower-case letter, so no
+  operation can take the name of a row column.
+- The run fails with exit code 3, commits nothing and leaves the cursor where it was when `limits.max_calls_per_run`
+  would be passed (`OUZ-BUDGET-EXHAUSTED`), when 20 calls in a row fail (`OUZ-CIRCUIT-OPEN`), when every row of the
+  window failed on a retryable error, when the model refuses the credentials (`OUZ-MODEL-AUTH-FAILED`), or when the
+  installation's token ledger cannot be read or written (`OUZ-TOKEN-LEDGER-UNREACHABLE`). Every paid result is already
+  in the cache, so the next run, under a new idempotency key, makes only the calls that are missing.
+- A token limit (below) is not a failure. The run stops before the call that would pass it, publishes nothing, leaves
+  the cursor where it was and ends with exit code 0, the status `limit_reached` and a `limit` object.
+- A SIGTERM stops the claiming of rows, lets the calls in flight finish and cache their results, and ends the run
+  cancelled.
+- The lease of the run is renewed every 50 ms while the calls run, so a window that takes longer than the lease time
+  to live does not lose it.
+
+## Run size
+
+`limits.max_items_per_run` caps the captured rows of `ouzel.stream` before guards, cache checks, or provider calls. The
+default is one row per 64 KiB of instance memory (4,096 rows for a 256 MiB instance), rounded down. The
+runtime takes the instance limit from `RUNNEL_INSTANCE_MEMORY_BYTES` or Linux cgroups and assumes 256 MiB
+when it has neither. The limit counts each input row once, even when it feeds multiple output tables.
+An oversized window fails with `OUZ-ITEM-LIMIT` (exit code 3) before advancing the cursor. Use a smaller
+origin window or set the cap explicitly for the instance. `ouzel plan` shows the effective cap and whether
+the window would exceed it. This cap is independent of `limits.max_calls_per_run`.
+
+Online runs decode and enrich up to 128 input rows at a time per table. The executor carries its rate
+limits, budgets and breaker across batches, and releases the working rows after converting each batch
+to Arrow. The destination publishes the output through the existing window commit. Local output
+parts hold up to 512 rows.
+
+## The result cache
+
+Paid results are kept create-only (at most 1 MiB each). On GCS they live at
+`[<prefix>/]_runnel/control/ouzel/shared/cache/<operation>/<result_id>.json`. A local destination groups
+concurrent answers and their billed usage in durable checkpoints under its hidden `.ouzel-paid-*`
+directory. A worker waits for its answer to be checkpointed before making it available to dependent work.
+A retry can recover a checkpoint whose index was only partly published. The `result_id` is the SHA-256 of
+the audio's own SHA-256 (or the input text), the operation's name and its digest, so a rerun, a relanded or
+moved audio file, and a new connection over the same input reuse paid results. A change of model, prompt
+or taxonomy changes the digest. `ouzel plan` shows the effect before a run. The version lock of a taxonomy is written to
+`[<prefix>/]_runnel/control/ouzel/<connection>/taxonomies/<name>/v<N>.lock.json` before the run, and a version whose labels
+changed is refused with `OUZ-TAXONOMY-EDITED-WITHOUT-VERSION` (exit code 2).
+
+## Batch mode: `ouzel.mode: batch`
+
+With `mode: batch` the model is asked in Vertex batch prediction jobs (`batchPredictionJobs`, REST, the same
+Application Default Credentials and hardened client as `generateContent`): cheaper, and the answers come later. The
+contract does not change. Rows, columns, events and what Sluice reads are the same as in online mode, because the
+result cache sits between the jobs and the rows. A window commits only when every call of it is answered, and the
+rows are built from the cache exactly as an online run builds them. Only `_ouzel_mode` (`batch`), the price and the
+latency differ.
+
+```yaml
+ouzel:
+  mode: batch
+  batch:
+    submit_interval_seconds: 300   # how often uncached calls are gathered and submitted (at least 60)
+    poll_interval_seconds: 60      # how often open jobs are asked for their state (at least 10)
+    min_items: 1                   # submit only when this many calls wait ...
+    max_wait_seconds: 3600         # ... or when the oldest has waited this long
+    max_open_jobs: 2               # the most jobs in flight
+```
+
+A run does what is due, in this order:
+
+1. **Recover.** A job record whose job may not exist (a crash between writing the record and creating the job, or a
+   create whose answer was lost) is completed: the job is looked up by its fixed name and created only when the
+   provider has none.
+2. **Collect.** When `poll_interval_seconds` have passed since the last poll, each open job is asked for its state. A
+   succeeded job's output is read, and each line is matched to its call by the call key (the label `ouzel_call` of the
+   request, which the output echoes), never by its place. The answer is written to the result cache under the key an
+   online call would use (the SHA-256 of what was asked, plus the operation digest). A line with an error status, or
+   a call the job left out, is recorded as a failed call: its row is committed with `_ouzel_status` `failed` and the
+   error code, and the call is never asked online. A job that failed, was cancelled or expired is recorded and its
+   calls are submitted once more; a second failure fails the window with `OUZ-BATCH-JOB-FAILED` (exit code 3),
+   committing nothing. A later run starts over with a first attempt.
+3. **Submit.** The calls the cache cannot answer, and that no open job holds, go in one job when
+   `submit_interval_seconds` have passed since the last submission, fewer than `max_open_jobs` jobs are open, and at
+   least `min_items` calls wait or the oldest has waited `max_wait_seconds`. At most 50,000 calls go in one job; the
+   rest wait for the next submission. A call that reads the answer of another (a summary of a transcript) has no text
+   to send before that answer arrives, so it goes in a later job: a window with such operations takes one submit
+   interval per step.
+4. **Commit.** A window with nothing left to ask is built and committed by the normal run. The executor finds every
+   answer in the cache and makes no model call.
+
+A run that is still waiting ends with status `waiting_for_batch` and exit code 0, commits nothing and leaves the input
+cursor where it was, so the next run reads the same window. It skips the calls an open job holds, so nothing is sent
+twice. The JSON result adds `batch` with `open_jobs`, `queued_calls` and `submitted_job` (the job this run submitted,
+or null).
+
+**Prices and caps.** Set `ouzel.model.pricing` to the batch prices for a batch connection. Each
+answer is priced from it, and `_ouzel_input_tokens`, `_ouzel_output_tokens` (thoughts included), `_ouzel_cost_usd` and
+`_ouzel_model_version` are per row as online. The spend of the jobs a run collected is counted as that run's spend: in
+its `provider_calls`, `cost_usd` and token totals, in its OpenTelemetry totals and in its stats objects. The daily
+caps also count billed usage as soon as a job is collected, even while the window is waiting for other jobs.
+A submission checks the stage total against that spend, the estimated cost of jobs in flight, and the new job's
+estimate, and then the installation total against the ledger. A limit stops the submission with the `limit`
+object of [Token limits](#token-limits). The cost of a job is added to the ledger when its results are collected.
+Each job uses one model and can submit at most `limits.max_calls_per_run` generation requests when that cap is set.
+
+**State.** Everything lives in the destination's control area, under
+`[<prefix>/]_runnel/control/ouzel/<connection>/batch/`, so a restart, or another process, keeps the cadence:
+
+| Object | Holds |
+| --- | --- |
+| `state.json` | last submit time, last poll time, and since when calls have waited |
+| `jobs/<id>.json` | one job: its fixed name (`ouzel-<connection>-<id>`), attempt, phase (`created`, `open`, `succeeded`, `failed`), the provider's job name, the spend of its answers |
+| `keys/<id>.json` | every call of the job: call key, operation and result id. Written, with the record, before the job is created |
+| `input/<id>.jsonl` | the requests, one `{"request": ...}` line each |
+| `output/<id>/` | the folder the provider writes its `predictions*.jsonl` in |
+| `failures/<call_key>.json` | a call that failed in a job, with its error code |
+
+A GCS destination keeps the input and the output as objects of its bucket, and the job reads and writes them by
+`gs://` URI: the Vertex AI service agent of the project needs read and write access to the bucket. A local
+destination keeps them as plain files, which only a loopback fake server reads (`file://`); a real endpoint refuses a
+`file://` URI. A failure recorded for a call is final for that exact request; change the prompt, the model or the
+taxonomy (the digest), or delete `failures/<call_key>.json`, to ask again.
+
+The GCS path is covered offline: `ouzel/cli/tests/batch_gcs.rs` runs a batch against the fake Vertex and the fake Cloud
+Storage of the `runnel-gcs-client` tests (`common/gcs-client/tests/support/fake_gcs.rs`, a loopback bucket that keeps
+many objects, lists and reads exact generations). It checks the create-only input upload, the output the provider
+writes back, a failed upload, a missing output object, a partial output line and that no request leaves loopback.
+A job that succeeded without an output object fails (`output_missing`) and its calls are submitted once more; a cut or
+non-JSON output line leaves that call unanswered, recorded as `invalid_output`.
+
+## The model
+
+Ouzel calls Vertex AI with the caller's Application Default Credentials. Each operation's `model` overrides
+`ouzel.model.name` for generation, token counting, and batch submission. If you include `_ouzel_model` in the
+output schema, it contains the distinct model names that produced the row's results, including cache hits.
+Multiple names appear in alphabetical order separated by commas. The column is null when no operation produced
+a result. `_ouzel_model_version` holds the first reported version in operation order.
+
+By default, an HTTPS `ouzel.model.endpoint` must use `aiplatform.googleapis.com` or
+`<region>-aiplatform.googleapis.com` on port 443. Set `ouzel.model.allow_custom_endpoint: true` to send the
+Google bearer token to a trusted HTTPS proxy. A loopback HTTP endpoint with an explicit port receives a
+placeholder token. Ouzel sends a `file://` audio path inline only to a loopback endpoint or with
+`allow_inline_audio: true`.
+
+The price list in `ouzel.model.pricing` applies to all models in the block. It feeds the USD figures of reports and
+plans only: no limit is stated in USD. Ouzel warns with `OUZ-PRICING-MISSING` and reports zero USD when prices are
+absent.
+Online request and token rate buckets are local to each output-table execution in the Ouzel process.
+Separate invocations have independent buckets. `limits.max_calls_per_run` counts generation attempts
+across all tables, including retries. Cache hits and token-counting requests use no generation slots.
+
+A Gemini 3 model takes a thinking level. `thinking_budget: 0` sends `thinkingLevel: MINIMAL`, and a budget above
+zero is refused. Set `ouzel.model.location: global` for a model that requires the global endpoint.
+
+## Analysis: fields cached one by one
+
+`kind: analysis` answers a set of fields in one call per row. The fields are the built-in `summary` and `sentiment`
+(`automatic:`), and manual JSON-schema properties (`fields:`). `groups:` lists fields that are asked and cached
+together. The full design is `docs/architecture/ouzel-analysis-operation-2026-11-21.md`; the example is
+`examples/herbarium-memos/connections/growth-cause-analysis.yaml` (31 fields in six groups).
+
+```yaml
+cx:
+  kind: analysis
+  from: audio
+  automatic: [summary]
+  fields:
+    tone:
+      type: string
+      enum: [calm, upset]
+      instructions: {file: ../prompts/tone.md}   # or inline text
+    had_survey: {type: boolean}
+  groups:
+    survey: [had_survey, tone]
+```
+
+- Each field is cached on its own under its digest (name, properties, required flags, instruction text, model,
+  generation and group) and the input (the audio's SHA-256 or the input text's). A row asks one call for the fields
+  its cache lacks; a row with nothing missing makes no call.
+- Adding a field asks it for the rows the run visits from then on. Old rows keep their values, and their new field
+  stays null until a backfill.
+- Changing a field's instructions or schema asks that field again. A group is asked as a unit.
+- Removing a field keeps its cache entries. `ouzel cache prune --connection <path>` reports the entries no
+  connection references. `--delete --retention-days 30` removes the old ones; nothing is deleted without `--delete`.
+  On a local destination, pruning removes the cache entry from the index. A checkpoint can still hold
+  its bytes while the checkpoint is referenced by other results or billed usage.
+- `ouzel run --backfill tone` fills a field for the rows that lack it: one call per such row, with only the missing
+  named fields. It reads the input from its start and does not move the connection's cursor. A row that has the
+  fields makes no call and produces no row. `ouzel plan --backfill tone` gives the rows affected, the calls, the input
+  tokens and an upper bound in USD before any spend; the token limits stop a backfill like a run, and the next run
+  resumes from the cache.
+- `ouzel plan` prints, for each analysis operation, each field's rows cached and rows missing.
+- Columns are `<op>_<property>`; arrays and objects are JSON text in `<op>_<property>_json`.
+
+The old kinds (`transcription`, `summary`, `sentiment`, `classification`, `structured`) are unchanged: their cache
+keys, columns and digests do not move, and an upgrade re-asks nothing.
+
+## Taxonomies: propose and approve
+
+A smart classification (`taxonomy: {file: taxonomies/x.yaml}`) has no labels until a person approves a taxonomy.
+`ouzel validate` warns `OUZ-TAXONOMY-NOT-APPROVED-YET` while the file is missing, and refuses a file that is still a
+draft (`OUZ-TAXONOMY-DRAFT`). Both commands load the connection offline like `ouzel validate`, take `--operation` when
+the connection has several smart classifications, and exit with `0` done, `2` refused before anything changed (invalid
+documents, an invalid draft, nothing to sample, a version that is not newer) and `3` failed after the work began (the
+model or a store). `--json` prints the result as JSON; a refusal prints its diagnostics as `ouzel validate` does.
+
+### `ouzel taxonomy propose`
+
+```sh
+ouzel taxonomy propose --connection ouzel/connections/herbarium-memos-enriched.yaml \
+  --seed 7 --sample-size 300 --out-dir /tmp/drafts
+```
+
+1. The connection's input is read from the start (the connection's cursor neither limits nor moves). For each row the
+   text is what the classification reads: an input column (`from: input.<column>`) or the result of the operation
+   before it, taken from the result cache. A result that is not cached is not there, and proposing makes no call
+   to produce one, so run the connection first, with the taxonomy still missing, to fill the cache.
+2. The sample is deterministic: the texts whose row key ranks lowest under the SHA-256 of the seed and the key, at
+   most `--sample-size` of them. The same seed over the same cache gives the same sample whatever the order of the
+   rows. The defaults come from the `propose:` block (`sample_size`, `max_labels`, `seed`), and the flags override
+   them. Without a block: 300 texts, 20 labels, seed 0.
+3. The sample is split into chunks of at most `--chunk-tokens` input tokens (default 30000, at least 500). Chunks are
+   packed by an estimate and each is measured with `countTokens`; one over the limit is split, and one text alone
+   over it is cut. Each chunk is mapped to candidate labels by one `generateContent` call, and one reduce call merges
+   the candidates of all chunks. A sample that fits one chunk needs no reduce call. A text is cut to 8000
+   characters. The model is the one of the `ouzel` block (or the operation's own).
+4. The draft is made valid before it is written: label ids are normalized to lower-case identifiers, made unique,
+   `other` is dropped, texts are cut to their schema limits, and the result is parsed as a taxonomy.
+5. The draft is written create-only to
+   `[<prefix>/]_runnel/control/ouzel/<connection>/taxonomies/<name>/v<N>.draft.yaml` in the destination's store, as
+   `status: draft` with `proposed: {reason: initial, model, sample_digest, cost_usd, at}` and `parent_version` when an
+   approved file exists. `--out-dir` also writes `v<N>.draft.yaml` there, unless the file is there, and is how to get a
+   file to edit (a local store names its objects by digest).
+
+`<name>` is `--name`, else the name in the approved file, else the file's name; `<N>` is `--version`, else the approved
+file's version plus one, else 1. The draft's name is create-only: a second `propose` for the same version reads the
+draft, makes no model call and changes nothing (`"status": "exists"`). `propose` writes `reason: initial`; the drift
+check writes `reason: drift`.
+
+### `ouzel taxonomy approve`
+
+```sh
+ouzel taxonomy approve --connection ouzel/connections/herbarium-memos-enriched.yaml \
+  --draft /tmp/drafts/v1.draft.yaml --by owner
+```
+
+The draft is the file a person edited. `approve` refuses it, with the diagnostics of `ouzel validate`, when it does not
+parse as a taxonomy (label rules, `OUZ-LABEL-INVALID`), when it is already approved
+(`OUZ-TAXONOMY-ALREADY-APPROVED`) or when `--by` is blank. The file it writes is `--out`, by default the taxonomy
+file the connection names (relative to the connection document). If that file exists it must be the same taxonomy,
+under an older version (`OUZ-TAXONOMY-NAME-MISMATCH`, `OUZ-TAXONOMY-VERSION-NOT-NEWER`), so a version is approved
+once and an approve repeated for it changes nothing. The approved file has `status: approved` and
+`approved: {by, at}`, keeps the labels and the provenance, and is written atomically. Comments of the draft are not
+kept. Review of the file is a pull request in the configuration repository.
+
+When the classification has `on_version_change: reclassify` (or `{reclassify: since, ...}`), `approve` also writes the
+backfill connection stub beside the connection document, create-only (a file that is there is kept):
+`<connection>-reclassify-<operation>-v<N>.yaml`, its `.source.yaml` and its `.view.yaml`. The stub reads the committed
+view of `<connection>--<table>` (a `view` source over the same destination) and runs only that classification
+over the same text (`from: input.<column>`), keyed by the input key and `<operation>_taxonomy_version`, into the table
+`<operation>_v<N>`. The main table is never rewritten. A `since:` date is recorded as a comment: the ouzel block has
+no row filter yet. The stub passes `ouzel validate`; run it once with its own idempotency key.
+
+## Token limits
+
+Ouzel bounds what it spends in tokens, input plus output, the unit the provider bills. Three limits apply, and
+a call is checked against them in this order before it is made: the call, the stage, the installation. Before a call
+Ouzel reserves its worst case (the input it will send plus `max_output_tokens`), and after the call it settles the
+reservation against what the call cost. A limit therefore stops the run before the call that would pass it.
+
+| Limit | Where it is set | What it bounds |
+| --- | --- | --- |
+| Per call | `budget.max_input_tokens_per_item`, `budget.max_output_tokens_per_item` | One item's input and the output it may return. An item over it is skipped as `too_large`, and the skip names the key. |
+| Per stage | `budget.max_tokens`, with an optional `period: day` or `month` (UTC) | Everything the stage spends. Without a `period` the total never restarts. `ouzel validate` refuses a stage without `max_tokens` (`OUZ-TOKEN-LIMIT-REQUIRED`). |
+| Per installation | `RUNNEL_TOKEN_LIMIT`, `RUNNEL_TOKEN_LIMIT_PERIOD`, `RUNNEL_TOKEN_LEDGER` | Everything every Connection of the installation spends. Optional. |
+
+The per-run caps (`max_tokens_per_run`) and every USD cap are gone, because one run is not a bound and a price list is
+not a unit of account: the old keys are refused with a message that says where each one went. `limits.max_calls_per_run`
+and `limits.max_items_per_run` stay, as `limits`, and stop the run as before.
+
+**What a stop does.** When the stage or the installation total would be passed, the window publishes nothing, the input
+cursor stays, results already paid for stay in the cache and are not paid again, and the run ends with exit code 0,
+the status `limit_reached` and a `limit` object: `level` (`connection` or `global`), `key` (the key to change,
+`ouzel.budget.max_tokens` or `RUNNEL_TOKEN_LIMIT`), `used`, `limit`, `needed`, `remaining`, `period`, `reached`,
+`items_done` and `items_remaining`. The message says that nothing of the window is published yet, how many items
+are done and cached, and how many remain. Raise the limit, or wait for the period to restart, and run again: a window
+larger than one period's total completes over several periods and publishes once.
+
+**The cache a stop leaves.** A paid answer is kept, create-only, at
+`[<prefix>/]_runnel/control/ouzel/shared/cache/<operation>/<result id>.json` in the destination; for a local
+destination the same entries live in the checkpoint directory `.ouzel-paid-<digest>` beside it. Nothing expires
+them: only `ouzel cache prune --delete` removes entries, and only the analysis-field entries that no connection
+references any more and that are older than `--retention-days` (30); an entry of any other operation stays until
+someone deletes it. A cached answer costs no tokens against any of the three limits when a later run reuses it:
+its tokens were counted once, when it was paid. If an entry is lost between runs (deleted, or the store was
+replaced), the next run pays that answer again, one call for each lost entry, and counts its tokens again against
+the totals, because the spend record of the first payment stays.
+
+**The installation total.** `RUNNEL_TOKEN_LIMIT` is the total, in tokens, of every Connection that shares the
+ledger. `RUNNEL_TOKEN_LIMIT_PERIOD` (`day` or `month`, UTC) restarts it; without it the total never restarts.
+`RUNNEL_TOKEN_LEDGER`, required with the limit, is an absolute directory or a `gs://<bucket>[/<prefix>]`
+location, the same one for every Connection that shares the limit. Each `ouzel run` process writes one record,
+`ouzel/shared/tokens/<period>/<entry>.json` in the ledger's control area, with the tokens it has reserved and the
+tokens it has used; it prints the entry on standard error when it starts.
+
+- Before a call the invocation adds the call's worst case to its reserved tokens and writes the record (a
+  compare-and-swap on the record's generation), then reads every record of the period and sums used plus reserved.
+  When the sum would pass the limit it takes the reservation back and the run stops. Because every invocation writes
+  its reservation before it reads, two invocations that race see one another's, and neither goes on with a total
+  that leaves the other out. After the call the reservation becomes the tokens the call used.
+- **Overshoot bound.** Output never passes the reserved maximum, so the total can pass the limit only by the estimation
+  error of the input: for each call in flight at the same moment, the amount by which its real input exceeds the
+  estimate. For a batch job the bound is weaker: a job is checked against the total when it is submitted, with no
+  reservation, and its cost is recorded when its results are collected, so jobs submitted by several invocations
+  at the same moment can together pass the limit by their estimates.
+- **A crash** leaves the reservation of the dead invocation counted at its estimate: the ledger over-counts a crashed
+  call and never loses it. `ouzel ledger release --entry ID` sets the reserved tokens of that invocation to zero
+  in every period; the tokens it used stay counted.
+- **An unreachable ledger** (it cannot be opened, read or written) lets no call through: the run stops with
+  `OUZ-TOKEN-LEDGER-UNREACHABLE` and exit code 3, and the window publishes nothing. `RUNNEL_TOKEN_LIMIT` without
+  `RUNNEL_TOKEN_LEDGER`, and a value that cannot be read, stop the run before it starts (exit code 2).
+- A period is the UTC day or month in which the invocation started. One invocation that runs across midnight
+  keeps writing to the record of the period in which it started.
+
+**Taxonomy commands.** `ouzel taxonomy propose` counts against all three limits like a run: before each model call
+it measures the input, reserves the call's worst case, and refuses the call with `OUZ-TOKEN-LIMIT-REACHED` (or
+`OUZ-TOKEN-LEDGER-UNREACHABLE`) when a limit would be passed; nothing is written then. What it pays joins the stage's
+spend records, so the next run counts it. `ouzel taxonomy drift` drafts the next version from the recorded run stats and
+calls no model, so it spends no tokens and no limit stops it.
+
+**Where the stage total moves with stages.** The `ouzel` block is still one block. Its limit key and pointer come
+from one value, the pointer of the stage in the Connection document (`/ouzel` today), and the spend records and ledger
+records are keyed by the Connection id; when the block moves under a stage id, the pointer becomes `/ouzel/<stage>` and
+the key `ouzel.<stage>.budget.max_tokens`, and nothing else in the limits changes.
+
+## Run stats, the spend records and the drift check
+
+After a run's output commit, `ouzel run` writes one stats object for each operation of each output table, create-only,
+to `[<prefix>/]_runnel/control/ouzel/<connection>/stats/dt=<day>/<table>/<operation>/<run_id>.json` in the destination (`<day>`
+is the UTC date of the run's start). These records describe committed rows and feed the drift check.
+
+Each object holds what the operation paid in that run, not what cached results once cost: `provider_calls`,
+`cache_hits`, `input_tokens`, `output_tokens` and `cost_usd`, and the number of rows that got a result. A
+classification adds `classification`: the `taxonomy_version` (`name@version`) the rows were classified against, how many
+rows got a label, the rows per label (a multi-label row counts once for each label), the rows labelled `other`, the
+most frequent `other_suggestion` texts with their counts (at most 100; the item texts and the audio are never kept) and
+`other_suggestions_digest`, the SHA-256 over every suggestion and its count.
+
+**Spend records.** The token totals of [Token limits](#token-limits) read the connection's spend records.
+The day is the UTC date the online invocation started or the batch job was submitted. Local online runs
+write usage in the same durable checkpoints as the answers. GCS online runs update the invocation's record
+after each billed answer under `[<prefix>/]_runnel/control/ouzel/<connection>/spend/dt=<day>/`.
+Batch collection writes a create-only record per job in that control namespace. Both include billed usage from discarded answers when the
+provider reports it. A total includes the period's recorded spend and the invocation's reservations or outstanding
+batch estimates. Independently leased backfills can share the same snapshot of the period's spend.
+A spend-store error stops the run with `OUZ-SPEND-STORE-FAILED`.
+
+**Drift.** `drift` in the classification (`other_threshold`, `window_days`, `min_items`) says when the labels no longer
+cover the items. The check adds the stats of the classification's active taxonomy version (the approved file's
+`name@version`) over the last `window_days` days, today included; stats of another version, table or operation are
+left out. It acts only when at least `min_items` items were classified and the share labelled `other` is greater than
+`other_threshold`; below `min_items`, or at or under the threshold, it does nothing and says so.
+
+When it acts, it writes `v<N+1>.draft.yaml` beside the other drafts of the connection (the same create-only name
+`propose` uses), with `status: draft`, `parent_version: <N>` and `proposed: {reason: drift, other_rate,
+sample_digest, cost_usd: 0, at}`. The draft is seeded with the current labels, then a label for each distinct `other`
+suggestion, the most frequent first, until `propose.max_labels` (default 20) labels are held; a suggestion whose
+identifier is already a label is skipped. No model call is made, so a drift draft is free. It is never approved or
+activated: the approved file in the configuration repository stays version `<N>`, and the next run still writes
+`<operation>_taxonomy_version` as `name@N`. A person edits the draft and runs `ouzel taxonomy approve`. A second check
+finds the draft and does nothing.
+
+When the Connection's `output` has an `events` block (a GCS destination, in a build with the `events` feature), a draft that
+this call wrote is announced with one `taxonomy.proposed` CloudEvent through the same topic, `source` and publisher as
+the rows' events. The data is `event_type`, `connection`, `table`, `operation`, `taxonomy`, `version`,
+`parent_version`, `reason`, `other_rate`, `items`, `window_days`, `draft` (the object's name under the hidden area)
+and `proposed_at`; the identity `ce-id` derives from the type, the connection, the taxonomy and the version, so a
+repeat carries the same one. The event carries no text of any item. A check that finds the draft already there sends
+nothing, so an event that failed is not resent: the command exits `3` with `event: failed` so that an operator sees it,
+and the draft stays.
+
+`ouzel run` makes the check itself after a commit, for each classification that sets `drift:`, and only reports a
+failure on stderr. `ouzel taxonomy drift` is the same check by hand:
+
+```sh
+ouzel taxonomy drift --connection ouzel/connections/herbarium-memos-enriched.yaml --json
+```
+
+Flags override the block (`--threshold` 0 to 1, `--min-items`, `--window-days`, `--max-labels`), and without a block
+the defaults are 0.15, 200 items and 7 days. The command needs an approved taxonomy file (`OUZ-TAXONOMY-NOT-APPROVED-YET`
+otherwise). Exit codes: `0` checked (a draft was written, one was there, or there was nothing to do), `2` refused before
+reading the store, `3` the store failed or the event could not be sent. The JSON result has `status`
+(`below_min_items`, `within_threshold`, `proposed` or `exists`), `event` (`not_due`, `not_configured`, `sent` or
+`failed`), `version`, `next_version`, `window`, `threshold`, `min_items`, `runs`, `classified`, `other`, `other_rate`
+and `store_object`.
+
+## Legacy skip list
+
+To avoid reprocessing transcripts already analyzed by the legacy `enrich` service, configure `ouzel.skip`:
+
+- **Exact key to use:** the recording column of the input stream, `input_key: id` for the raw survey_memos stream (`raw/herbarium/survey_memos/`, columns `id` and `surveyId`), matched against the list's `list_key: memo_id`. Never the survey column: `surveyId` is not the recording. For the legacy Herbarium pipelines (`herbarium_growth_cause`, `herbarium_pollination_check`), `enrich.analyses.unit_id` is the Herbarium `memo_uid`, and a single survey can have multiple survey_memos.
+- **List schema:** the exported legacy Parquet file (`legacy_herbarium_analyses.parquet`) has columns `pipeline` (string), `unit_id` (string), `survey_date` (date), `survey_id` (string), and `memo_id` (string).
+- **Source type that reads the list file:**
+  - **GCS Parquet prefix (`files` source):** declare the skip list as a stream in a [`files`](../reference/sources/files.md) source (`kind: files`, `format: parquet`, `path: gs://<bucket>/<prefix>/`), select that stream with `sync_mode: full_refresh` in the connection's `streams:` list, and reference it with `ouzel.skip.stream`. (A `view` source also works if another Runnel connection already committed the list.) In the production layout (one bucket, empty prefix) the list sits under `raw/legacy/analyzed_survey_memos/`, for example `gs://<bucket>/raw/legacy/analyzed_survey_memos/part-00000000.parquet`, and the `files` source reads the plain Parquet object: upload the file only, with no Runnel commit and no `_runnel/` record. See `ouzel/examples/herbarium-memos/manifests/survey-memos-files/manifest.yaml` and `ouzel/examples/herbarium-memos/connections/herbarium-memos-memo-skip.yaml`.
+  - **Local CSV or Parquet file:** set `ouzel.skip.path` relative to the connection document (no separate source stream required).
+
+```yaml
+# With a `files` source (GCS Parquet prefix):
+streams:
+  - name: survey_memos
+    sync_mode: incremental
+  - name: memo_skip
+    sync_mode: full_refresh
+ouzel:
+  stream: survey_memos
+  skip:
+    stream: memo_skip
+    input_key: id
+    list_key: memo_id
+
+# Or with a local file beside the connection document (input rows from a stream with raw names):
+ouzel:
+  stream: survey_memos
+  skip:
+    path: legacy_herbarium_analyses.parquet
+    input_key: id
+    list_key: memo_id
+```
+
+The list must contain valid, nonempty keys; invalid or missing lists stop the run with `RNL-OUZEL-SKIP-INVALID`. Ouzel reloads the list on every run and plan, removes matching input rows before online or batch calls, and reports them under `skipped_reasons.skip_list`. Plan uses local estimates and never calls the model.

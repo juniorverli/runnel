@@ -1,0 +1,100 @@
+[package]
+name = "runnel-core"
+publish = false
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+opentelemetry = { version = "0.33.0", default-features = false, features = ["trace", "metrics"], optional = true }
+jsonschema.workspace = true
+serde.workspace = true
+# Number handling and canonical digests stay byte-identical to every build that
+# links the destination adapters, which enable `arbitrary_precision`.
+serde_json = { workspace = true, features = ["arbitrary_precision"] }
+serde-saphyr.workspace = true
+serde_json_canonicalizer.workspace = true
+sha2.workspace = true
+md5.workspace = true
+hex.workspace = true
+chrono.workspace = true
+chrono-tz.workspace = true
+base64.workspace = true
+uuid.workspace = true
+url.workspace = true
+fluent-uri.workspace = true
+jsonwebtoken.workspace = true
+regex.workspace = true
+minijinja.workspace = true
+aes.workspace = true
+cbc = { workspace = true, features = ["block-padding"] }
+flate2 = "1.1.10"
+quick-xml = { version = "0.41", features = ["serialize"] }
+zip = { version = "9.0.5", default-features = false, features = ["deflate"] }
+
+[dev-dependencies]
+opentelemetry_sdk = { version = "0.33.0", default-features = false, features = ["trace", "metrics", "testing"] }
+proptest = { version = "1.12.0", default-features = false, features = ["std"] }
+
+[features]
+default = []
+# Phase spans under a caller-provided run context; no SDK or exporter.
+otel = ["dep:opentelemetry"]
+# Domain events after a committed run: the `events` block, its row templates and the publish
+# port. Off, the block is refused as an unknown field and no event code is compiled.
+events = []
+# The importer of manifests written in Airbyte's declarative format (`runnel manifest import
+# --from airbyte`). Off, no conversion code is compiled and the command path is refused.
+airbyte-import = []
+# Exposes the parsers to the fuzz harness; never enabled by a product build.
+fuzzing = []
+
+# The corpus test converts manifests with the importer.
+[[test]]
+name = "import_corpus"
+required-features = ["airbyte-import"]
+
+# These tests read a manifest written in the Airbyte declarative format, which a build without
+# the `airbyte-import` feature refuses.
+[[test]]
+name = "airbyte_corpus"
+required-features = ["airbyte-import"]
+
+[[test]]
+name = "archived_scope"
+required-features = ["airbyte-import"]
+
+[[test]]
+name = "incremental_overlap"
+required-features = ["airbyte-import"]
+
+[[test]]
+name = "line_endings_digest"
+
+[[test]]
+name = "multi_resource_run"
+required-features = ["airbyte-import"]
+
+[[test]]
+name = "object_stream_overrides"
+required-features = ["airbyte-import"]
+
+[[test]]
+name = "partition_retry_run"
+required-features = ["airbyte-import"]
+
+[[test]]
+name = "scoped_date_partition"
+required-features = ["airbyte-import"]
+
+[[test]]
+name = "source_identity"
+required-features = ["airbyte-import"]
+
+[[test]]
+name = "semantic_replays"
+required-features = ["airbyte-import"]
+
+[lints]
+workspace = true

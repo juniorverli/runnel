@@ -1,0 +1,262 @@
+//! The `ouzel` binary: the enrichment tool. `ouzel run` enriches what Runnel committed, `ouzel plan`
+//! estimates a run, and `ouzel validate` checks a connection's `ouzel` block offline.
+
+use runnel_runtime::exit::EXIT_NOT_STARTED;
+use std::process::ExitCode;
+
+use clap::{CommandFactory, Parser, Subcommand};
+use ouzel_cli::cache_prune::{CacheCommand, cache};
+use ouzel_cli::describe::{DescribeArgs, describe};
+use ouzel_cli::ledger::{LedgerCommand, ledger};
+use ouzel_cli::plan::{PlanArgs, plan};
+use ouzel_cli::run::{RunArgs, run};
+use ouzel_cli::taxonomy::{TaxonomyCommand, taxonomy};
+use ouzel_cli::validate::{ValidateArgs, validate};
+use runnel_runtime::{log, panic_hook};
+
+#[derive(Parser)]
+#[command(
+    name = "ouzel",
+    version,
+    disable_help_subcommand = true,
+    arg_required_else_help = true,
+    about = "Enrich what Runnel committed: transcribe, summarize, score and classify each row with a model"
+)]
+struct Cli {
+    /// Level of the structured events on stderr: `error`, `warn`, `info` (the default) or
+    /// `debug`. Overrides `OUZEL_LOG_LEVEL`.
+    #[arg(long, alias = "log_level", global = true, value_name = "LEVEL")]
+    log_level: Option<String>,
+    /// Emit machine-readable JSON on stdout and errors on stderr.
+    #[arg(long, global = true)]
+    json: bool,
+    /// Suppress non-error progress and info logs on stderr (mirrors `OUZEL_QUIET=1`).
+    #[arg(long, short = 'q', global = true)]
+    quiet: bool,
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Enrich what Runnel committed: call the model for each input row and write each output table
+    /// to the connection's GCS or local destination. Exit codes: 0 succeeded, 2 could not start, 3
+    /// failed (budget, breaker, credentials), 4 cancelled.
+    Run(Box<RunArgs>),
+    /// Print what a run would call and cost: items, model calls, cache hits, tokens and USD. Nothing
+    /// is paid and nothing is written.
+    Plan(Box<PlanArgs>),
+    /// Check a connection's ouzel block, its taxonomy and prompt files and its output table
+    /// schemas without network, store or lease: exit code 0 when valid, 2 when not.
+    Validate(ValidateArgs),
+    /// Print what a connection's ouzel stage reads, calls and writes, offline: the input stream,
+    /// what each operation reads, the model, the three token limits and, per output table, its complete
+    /// schema and output connection id.
+    Describe(DescribeArgs),
+    /// Manage the result cache of the analysis fields: `prune` lists the entries that no connection
+    /// references and, with `--delete`, removes the old ones. Nothing is deleted without the flag.
+    #[command(disable_help_subcommand = true, arg_required_else_help = true)]
+    Cache {
+        #[command(subcommand)]
+        command: CacheCommand,
+    },
+    /// Manage the installation's token ledger (`RUNNEL_TOKEN_LIMIT`): `release` takes back the
+    /// reservations of a run that died.
+    Ledger {
+        #[command(subcommand)]
+        command: LedgerCommand,
+    },
+    /// Give a smart classification its labels: `propose` drafts a taxonomy from a sample, `approve`
+    /// turns an edited draft into the approved file, `drift` drafts the next version when the labels stop
+    /// covering the items.
+    #[command(disable_help_subcommand = true, arg_required_else_help = true)]
+    Taxonomy {
+        #[command(subcommand)]
+        command: TaxonomyCommand,
+    },
+    /// Generate shell completions (`bash`, `zsh`, `fish`).
+    Completions {
+        /// Target shell (`bash`, `zsh`, `fish`).
+        #[arg(value_name = "SHELL")]
+        shell: String,
+    },
+    /// Print help for a command, or emit the command tree as JSON.
+    Help {
+        /// Command path to describe, e.g. `taxonomy propose`.
+        #[arg(value_name = "COMMAND")]
+        path: Vec<String>,
+    },
+}
+
+/// Effect and document annotations for every visible leaf command of `ouzel`.
+const COMMAND_ANNOTATIONS: &[runnel_runtime::help::CommandAnnotation] = {
+    use runnel_runtime::help::{CommandAnnotation as Ann, Effect, Reach};
+    &[
+        Ann {
+            path: &["run"],
+            takes_documents: &["connection:reads"],
+            effect: Effect::Spends,
+            effect_flags: &[],
+            reaches: &[Reach::Destination, Reach::Model],
+            unavailable_feature: None,
+        },
+        Ann {
+            path: &["plan"],
+            takes_documents: &["connection:reads"],
+            effect: Effect::None,
+            effect_flags: &[],
+            reaches: &[Reach::Destination],
+            unavailable_feature: None,
+        },
+        Ann {
+            path: &["validate"],
+            takes_documents: &["connection:reads"],
+            effect: Effect::None,
+            effect_flags: &[],
+            reaches: &[],
+            unavailable_feature: None,
+        },
+        Ann {
+            path: &["describe"],
+            takes_documents: &["connection:reads"],
+            effect: Effect::None,
+            effect_flags: &[],
+            reaches: &[Reach::Destination],
+            unavailable_feature: None,
+        },
+        Ann {
+            path: &["cache", "prune"],
+            takes_documents: &["connection:reads"],
+            effect: Effect::None,
+            effect_flags: &[("--delete", Effect::Deletes)],
+            reaches: &[Reach::Destination],
+            unavailable_feature: None,
+        },
+        Ann {
+            path: &["ledger", "release"],
+            takes_documents: &[],
+            effect: Effect::ChangesState,
+            effect_flags: &[],
+            reaches: &[],
+            unavailable_feature: None,
+        },
+        Ann {
+            path: &["taxonomy", "propose"],
+            takes_documents: &["connection:reads"],
+            effect: Effect::Spends,
+            effect_flags: &[],
+            reaches: &[Reach::Destination, Reach::Model],
+            unavailable_feature: None,
+        },
+        Ann {
+            path: &["taxonomy", "approve"],
+            takes_documents: &["connection:reads"],
+            effect: Effect::WritesFiles,
+            effect_flags: &[],
+            reaches: &[Reach::Destination],
+            unavailable_feature: None,
+        },
+        Ann {
+            path: &["taxonomy", "drift"],
+            takes_documents: &["connection:reads"],
+            effect: Effect::Spends,
+            effect_flags: &[],
+            reaches: &[Reach::Destination, Reach::Model],
+            unavailable_feature: None,
+        },
+        Ann {
+            path: &["completions"],
+            takes_documents: &[],
+            effect: Effect::None,
+            effect_flags: &[],
+            reaches: &[],
+            unavailable_feature: None,
+        },
+        Ann {
+            path: &["help"],
+            takes_documents: &[],
+            effect: Effect::None,
+            effect_flags: &[],
+            reaches: &[],
+            unavailable_feature: None,
+        },
+    ]
+};
+
+fn main() -> ExitCode {
+    // Before any other effect, so a panic anywhere writes its `runnel_panic` line.
+    panic_hook::install();
+    if std::env::args_os().skip(1).eq(["--version", "--json"]) {
+        println!(
+            "{}",
+            serde_json::json!({
+                "product": env!("CARGO_BIN_NAME"),
+                "version": env!("CARGO_PKG_VERSION"),
+            })
+        );
+        return ExitCode::SUCCESS;
+    }
+    let cli = match runnel_runtime::exit::parse_cli_with_help::<Cli>() {
+        Ok(cli) => cli,
+        Err(code) => return code,
+    };
+    // Before any other effect: an invalid level refuses the command with exit code 2.
+    let level = match log::resolve_level(
+        cli.log_level.as_deref(),
+        std::env::var("OUZEL_LOG_LEVEL").ok().as_deref(),
+    ) {
+        Ok(level) => level,
+        Err(()) => {
+            eprintln!("{}", log::INVALID_LEVEL_CODE);
+            return ExitCode::from(EXIT_NOT_STARTED);
+        }
+    };
+    log::set_level(
+        if (cli.quiet || std::env::var("OUZEL_QUIET").ok().as_deref() == Some("1"))
+            && cli.log_level.is_none()
+        {
+            log::resolve_level(Some("error"), None).unwrap()
+        } else {
+            level
+        },
+    );
+    runnel_core::commit::set_run_index_warning_sink(log::emit);
+    let _telemetry = runnel_runtime::telemetry::ProcessTelemetry::from_environment(
+        env!("CARGO_BIN_NAME"),
+        env!("CARGO_PKG_VERSION"),
+    );
+    match cli.command {
+        Command::Run(args) => runnel_runtime::telemetry::command("ouzel.run", || run(&args)),
+        Command::Plan(args) => runnel_runtime::telemetry::command("ouzel.plan", || plan(&args)),
+        Command::Validate(args) => validate(&args),
+        Command::Describe(args) => describe(&args),
+        Command::Taxonomy { command } => taxonomy(&command),
+        Command::Cache { command } => cache(&command),
+        Command::Ledger { command } => ledger(&command),
+        Command::Completions { shell } => {
+            let subcommands = runnel_runtime::help::top_level_subcommands(&Cli::command());
+            let names: Vec<&str> = subcommands.iter().map(String::as_str).collect();
+            runnel_runtime::exit::print_shell_completions("ouzel", &shell, &names)
+        }
+        Command::Help { path } => runnel_runtime::help::run_help_command(
+            &Cli::command(),
+            COMMAND_ANNOTATIONS,
+            &path,
+            cli.json,
+        ),
+    }
+}
+
+#[cfg(test)]
+mod help_drift_tests {
+    use clap::CommandFactory;
+    use runnel_runtime::help::verify_tree;
+
+    use super::{COMMAND_ANNOTATIONS, Cli};
+
+    #[test]
+    fn u14_t24_ouzel_help_tree_has_no_drift() {
+        verify_tree(&Cli::command(), COMMAND_ANNOTATIONS)
+            .unwrap_or_else(|errors| panic!("ouzel help drifted:\n{}", errors.join("\n")));
+    }
+}

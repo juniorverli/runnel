@@ -1,0 +1,30 @@
+[package]
+name = "ouzel-engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+description = "The Ouzel enrichment contract: parses the Connection document's ouzel block and the taxonomy document, names the output columns, checks the declared table schemas and computes the digests. The library reads no file and opens no connection."
+
+[lib]
+name = "ouzel"
+path = "src/lib.rs"
+
+# Third-party crates only, like `sluice`: no workspace crate, so the library has no route to a store,
+# a network client or the core. `runnel/cli/tests/architecture.rs` enforces it.
+[dependencies]
+chrono.workspace = true
+hex.workspace = true
+minijinja.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serde-saphyr.workspace = true
+sha2.workspace = true
+
+[dev-dependencies]
+jsonschema.workspace = true
+proptest = { version = "1.12.0", default-features = false, features = ["std"] }
+
+[lints]
+workspace = true

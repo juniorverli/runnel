@@ -1,0 +1,128 @@
+//! Shared cursor checkpoint validation at publication and resume boundaries.
+use super::{
+    CURSOR_STATE_SCHEMA_VERSION, CommitError, CursorCheckpoint, CursorStateKind,
+    MAX_CURSOR_STATE_BYTES, PARTITIONED_CURSOR_STATE_SCHEMA_VERSION, SourceSyncMode,
+};
+use serde_json::Value;
+
+/// Keep the replay metadata below the pointer's bounded cursor-state allowance.
+pub(crate) const MAX_BOUNDARY_RECORD_DIGESTS: usize = 256;
+
+pub(crate) const MAX_SYNC_TOKEN_BYTES: usize = 16_384;
+
+/// Whether a native, unpartitioned opaque-token state has the supported shape and size.
+/// The empty marker represents a completed pass that has not yielded a token yet.
+pub fn sync_token_state_is_valid(value: &Value) -> bool {
+    let Some(state) = value.as_object() else {
+        return false;
+    };
+    if state.get("state_type").and_then(Value::as_str) != Some("sync_token")
+        || state
+            .keys()
+            .any(|key| !matches!(key.as_str(), "state_type" | "token" | "committed_at"))
+    {
+        return false;
+    }
+    if let Some(token) = state.get("token") {
+        if !token
+            .as_str()
+            .is_some_and(|token| !token.is_empty() && token.len() <= MAX_SYNC_TOKEN_BYTES)
+        {
+            return false;
+        }
+    } else if state.contains_key("committed_at") {
+        return false;
+    }
+    if let Some(at) = state.get("committed_at")
+        && !at.as_str().is_some_and(|at| {
+            at.len() <= 40
+                && chrono::DateTime::parse_from_rfc3339(at)
+                    .is_ok_and(|at| at.offset().local_minus_utc() == 0)
+        })
+    {
+        return false;
+    }
+    serde_json::to_vec(value).is_ok_and(|bytes| bytes.len() <= MAX_CURSOR_STATE_BYTES)
+}
+
+pub(super) fn validate_checkpoint(checkpoint: &CursorCheckpoint) -> Result<(), CommitError> {
+    if !matches!(
+        checkpoint.schema_version,
+        CURSOR_STATE_SCHEMA_VERSION | PARTITIONED_CURSOR_STATE_SCHEMA_VERSION
+    ) || checkpoint.sync_mode != SourceSyncMode::Incremental
+    {
+        return Err(CommitError::CursorIdentityMismatch);
+    }
+    if !checkpoint.boundary_records.is_empty()
+        && (checkpoint.kind != CursorStateKind::Datetime
+            || checkpoint.schema_version != CURSOR_STATE_SCHEMA_VERSION
+            || !(checkpoint.value.is_string() || checkpoint.value.is_number())
+            || checkpoint.boundary_records.len() > MAX_BOUNDARY_RECORD_DIGESTS
+            || checkpoint.boundary_records.iter().any(|(digest, count)| {
+                *count == 0
+                    || digest.len() != 64
+                    || !digest
+                        .bytes()
+                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            }))
+    {
+        return Err(CommitError::InvalidPreparedOutput);
+    }
+    if checkpoint.kind == CursorStateKind::SyncToken {
+        if checkpoint.schema_version != CURSOR_STATE_SCHEMA_VERSION
+            || !sync_token_state_is_valid(&checkpoint.value)
+        {
+            return Err(CommitError::InvalidPreparedOutput);
+        }
+    } else {
+        let values = if checkpoint.schema_version == PARTITIONED_CURSOR_STATE_SCHEMA_VERSION {
+            checkpoint
+                .value
+                .as_object()
+                .filter(|states| {
+                    !states.is_empty()
+                        && states.keys().all(|key| {
+                            key.len() == 64 && key.bytes().all(|b| b.is_ascii_hexdigit())
+                        })
+                })
+                .ok_or(CommitError::CursorIdentityMismatch)?
+                .values()
+                .collect::<Vec<_>>()
+        } else {
+            vec![&checkpoint.value]
+        };
+        if checkpoint.kind == CursorStateKind::Incrementing
+            && values
+                .iter()
+                .any(|value| !incrementing_value_is_valid(value))
+        {
+            return Err(CommitError::InvalidPreparedOutput);
+        }
+    }
+    let value_bytes = serde_json::to_vec(&checkpoint.value)
+        .map_err(|_| CommitError::CursorIdentityMismatch)?
+        .len();
+    let boundary_bytes = if checkpoint.boundary_records.is_empty() {
+        0
+    } else {
+        serde_json::to_vec(&checkpoint.boundary_records)
+            .map_err(|_| CommitError::CursorIdentityMismatch)?
+            .len()
+    };
+    if value_bytes.saturating_add(boundary_bytes) > MAX_CURSOR_STATE_BYTES {
+        return Err(CommitError::CursorStateTooLarge);
+    }
+    Ok(())
+}
+
+fn incrementing_value_is_valid(value: &Value) -> bool {
+    match value {
+        Value::Number(number) => number.to_string().parse::<i128>().is_ok(),
+        Value::String(text) => text.parse::<i128>().is_ok(),
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+#[path = "../../tests/unit/commit/cursor_state/tests.rs"]
+mod tests;

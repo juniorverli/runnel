@@ -1,0 +1,68 @@
+# cargo-deny policy. Run by .github/workflows/supply-chain.yml through `dev/scripts/gate.sh deny`:
+#   cargo deny check licenses bans sources advisories
+# See docs/operations/supply-chain.md before changing an entry.
+
+[graph]
+# Only the targets Runnel ships or builds for.
+targets = [
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "aarch64-apple-darwin",
+]
+
+[advisories]
+# Advisory database: RustSec (cargo-deny default db-urls).
+yanked = "deny"
+# Every entry needs: advisory ID, crate, reason, review date (30 days), owner.
+# Reviewed 2026-11-26 by 20-11; review by 2026-12-26; owner: maintainers.
+ignore = [
+  # No fixed release exists upstream; the crates are unmaintained.
+  { id = "RUSTSEC-2024-0436", reason = "paste is unmaintained and has no fixed release; reached through datafusion-functions-json; review by 2026-12-26" },
+  { id = "RUSTSEC-2026-0542", reason = "humantime is unmaintained and has no fixed release; reached through object_store; review by 2026-12-26" },
+  { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained and has no fixed release; review by 2026-12-26" },
+  { id = "RUSTSEC-2026-0555", reason = "chrono-tz is unmaintained and has no fixed release; review by 2026-12-26" },
+]
+
+[licenses]
+# SPDX identifiers of the dependency graph. A dual-licensed `A OR B` expression passes when one
+# alternative is allowed. `LGPL-2.1-or-later` is not listed: it is reachable only as an alternative.
+allow = [
+    "0BSD",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CC0-1.0",
+    "CDLA-Permissive-2.0",
+    "ISC",
+    "MIT",
+    "MIT-0",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+confidence-threshold = 0.93
+
+# Workspace crates carry `Apache-2.0`, which is in the allow list above. Every
+# workspace crate sets `publish = false`, so the license check skips them and judges only the
+# dependency graph.
+[licenses.private]
+ignore = true
+
+[bans]
+multiple-versions = "warn"
+# Path dependencies are the workspace crates; registry crates must state a version requirement.
+wildcards = "deny"
+allow-wildcard-paths = true
+# NFR-9: one TLS stack, rustls. `openssl-probe` is a certificate-path helper, not OpenSSL, and stays allowed.
+deny = [
+    { crate = "openssl", use-instead = "rustls", reason = "NFR-9: one TLS stack, rustls" },
+    { crate = "openssl-sys", use-instead = "rustls", reason = "NFR-9: one TLS stack, rustls" },
+    { crate = "native-tls", use-instead = "rustls", reason = "NFR-9: one TLS stack, rustls" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

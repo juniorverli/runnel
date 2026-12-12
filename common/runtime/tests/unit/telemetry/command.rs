@@ -1,0 +1,87 @@
+use super::*;
+use opentelemetry_sdk::{
+    metrics::{
+        InMemoryMetricExporter,
+        data::{AggregatedMetrics, MetricData},
+    },
+    trace::InMemorySpanExporter,
+};
+
+#[test]
+fn command_count_and_trace_use_bounded_operation_labels() {
+    let metric_exporter = InMemoryMetricExporter::default();
+    let span_exporter = InMemorySpanExporter::default();
+    let traces = SdkTracerProvider::builder()
+        .with_simple_exporter(span_exporter.clone())
+        .build();
+    let metrics = SdkMeterProvider::builder()
+        .with_periodic_exporter(metric_exporter.clone())
+        .build();
+    assert!(
+        PROVIDERS
+            .set(Providers::new("runnel-mcp", traces, metrics.clone()))
+            .is_ok()
+    );
+
+    let operation = Operation::start(
+        "runnel-mcp.tool.call",
+        &[("tool.name", "run"), ("tool.effect", "writes_destination")],
+    );
+    operation.finish("cancelled");
+    metrics.force_flush().unwrap();
+
+    let batches = metric_exporter.get_finished_metrics().unwrap();
+    let metric = batches[0]
+        .scope_metrics()
+        .flat_map(|scope| scope.metrics())
+        .next()
+        .unwrap();
+    assert_eq!(metric.name(), "runnel-mcp.commands");
+    let AggregatedMetrics::U64(MetricData::Sum(sum)) = metric.data() else {
+        panic!("command counter")
+    };
+    let point = sum.data_points().next().unwrap();
+    assert_eq!(point.value(), 1);
+    assert_eq!(point.attributes().count(), 2);
+    assert!(
+        point
+            .attributes()
+            .any(|label| *label == KeyValue::new("outcome", "cancelled"))
+    );
+    let spans = span_exporter.get_finished_spans().unwrap();
+    assert_eq!(spans.len(), 1);
+    assert_eq!(spans[0].name, "runnel-mcp.tool.call");
+    assert!(
+        spans[0]
+            .attributes
+            .contains(&KeyValue::new("tool.name", "run"))
+    );
+    assert!(
+        spans[0]
+            .attributes
+            .contains(&KeyValue::new("tool.effect", "writes_destination"))
+    );
+    assert!(
+        spans[0]
+            .attributes
+            .contains(&KeyValue::new("outcome", "cancelled"))
+    );
+    metrics.shutdown().unwrap();
+}
+
+#[test]
+fn no_endpoint_starts_no_provider_exporter_or_worker() {
+    let none = Signals {
+        traces: None,
+        metrics: None,
+        logs: None,
+    };
+    assert!(
+        ProcessTelemetry::start(&none, "runnel-test", "0")
+            .logs
+            .is_none()
+    );
+    // The log exporter is the one that holds a process-wide provider and a batch worker.
+    let _ = LogExport::start(None, "runnel-test", "0");
+    assert!(!super::super::logs::started());
+}

@@ -1,0 +1,14 @@
+{
+  "origin": "The former bundled Airbyte patches included project-authored patch logic and excerpts of the upstream manifests they matched by digest.",
+  "license": "The project license covered the authored patch logic; upstream manifest excerpts lacked cleared redistribution provenance. No bundled overlay remains in the tree.",
+  "removed_on": "2026-12-05",
+  "reason": "The patches quoted upstream manifest fragments and served only digest-bound maintainer conformance. The CLI importer never applied them. They were removed from the public tree and distribution.",
+  "current_use": "The maintainer conformance tool supports explicit external overlay directories. Runnel ships no connector overlays.",
+  "patterns": [],
+  "files": [],
+  "removed_count": 19,
+  "removed_in": [
+    "785cdd2f"
+  ],
+  "removed_files_note": "The list of removed paths was dropped on 2026-12-05 because nothing reads it: the file names are Airbyte connector names, and most of those connectors are not MIT."
+}

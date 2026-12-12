@@ -1,0 +1,3 @@
+# Runnel-authored source manifests permitted in local role-image builds.
+# Add an entry only with a matching provenance/license record and review.
+1fd0adfc76845f8077179b32e2655295b117c50beffb4123a9e05ecd79872de5  sources/pokeapi/manifest.yaml

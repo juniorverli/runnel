@@ -1,0 +1,37 @@
+# Experimental. One stream for each board the API lists: the response of `GET boards` is read when
+# the Connection loads, and each board becomes a stream named `cards_<slug>`.
+api_version: runnel/v1
+kind: manifest
+id: boards
+version: 0.1.0
+description: Cards of every board of a project tool.
+base_url: https://api.example.test/v1/
+dynamic_streams:
+  - name: boards
+    # `runnel check` reads the first two generated streams.
+    check:
+      stream_count: 2
+    instances:
+      request:
+        path: boards
+        records_path: [boards]
+    template:
+      name: "cards_{{ instance.slug }}"
+      path: "boards/{{ instance.id }}/cards"
+      records_path: [cards]
+      primary_key: [id]
+      schema:
+        type: object
+        properties:
+          id: {type: integer}
+          title: {type: string}
+streams:
+  - name: boards
+    path: boards
+    records_path: [boards]
+    primary_key: [id]
+    schema:
+      type: object
+      properties:
+        id: {type: string}
+        slug: {type: string}

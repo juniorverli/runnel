@@ -1,0 +1,683 @@
+# Runnel Manifest Reference (`api_version: runnel/v1`, `kind: manifest`)
+
+`kind: manifest` is Runnel's manifest: the declarative description of one HTTP API. It shares the `runnel/v1` envelope with `connection`, `sluice`, and `ouzel` documents, inherits top-level HTTP defaults (`base_url`, `auth`, `headers`, `retry`, `api_budget`) across streams, and supports MiniJinja expressions (`{{ config.page_size }}`).
+
+JSON Schema: [`schemas/runnel-manifest.schema.json`](../../schemas/runnel-manifest.schema.json)
+
+[Native manifest coverage](native-manifest-coverage.md) lists which capabilities of the engine a native manifest expresses today, which need a raw component, and which it cannot express yet.
+
+The schema declares only what `runnel validate` accepts. A test (`runnel/core/tests/manifest_schema_coverage.rs`) loads a manifest for every enum value and every optional field of it, so a native key the runtime refuses cannot be declared there. Authentication types are `none`, `bearer`, `api_key`, `basic`, `oauth2_client_credentials`, `oauth2_refresh_token`, `oauth2_password`, `jwt`, `selective`, `session_token`, `token_pool` ([example 17](#17-several-credentials-for-one-api-token_pool-experimental)) and `custom`; only `custom` carries a raw authenticator object of the pinned CDK in `raw`, which runs when the engine implements that authenticator. Pagination types are `none`, `offset`, `page_number`, `cursor`, `next_url` and `link_header`. Request methods are `GET` and `POST`. `basic` auth takes `password: null` for the one case of an imported manifest that wrote it, because the null changes the stream definition and with it the stored checkpoints; leave `password` out otherwise. A `retry` block takes `max_attempts`, `backoff` strategies and `rules` (response filters with an action), or `handlers`, a list of such blocks tried in order.
+
+The `schema` of a stream is the schema the stream is written with. A Connection document declares a schema (`output.schema`, or `schema` in an item of `streams`) only when what it writes differs from the manifest, and `runnel validate` refuses a declared column whose type no value of the manifest's schema can have (`RNL-DESTINATION-SCHEMA-INCOMPATIBLE`).
+
+---
+
+## Golden Examples
+
+### 1. PokeAPI Full-Refresh (`offset` pagination)
+```yaml
+api_version: runnel/v1
+kind: manifest
+id: pokeapi
+version: 0.1.0
+config_schema:
+  type: object
+  additionalProperties: false
+  properties:
+    page_size: { type: integer, minimum: 1, maximum: 1000, default: 200 }
+base_url: https://pokeapi.co/api/v2/
+auth:
+  type: none
+streams:
+  - name: pokemon
+    path: pokemon
+    method: GET
+    records_path: [results]
+    pagination:
+      type: offset
+      page_size: "{{ config.page_size }}"
+      offset_param: offset
+      limit_param: limit
+    schema:
+      type: object
+      properties:
+        name: { type: string }
+        url: { type: string, format: uri }
+      required: [name, url]
+```
+
+### 2. Fixed-Window Incremental (Date Cursor)
+```yaml
+api_version: runnel/v1
+kind: manifest
+id: nasa-apod
+version: 0.1.0
+config_schema:
+  type: object
+  additionalProperties: false
+  properties:
+    start_date: { type: string, format: date }
+    end_date: { type: string, format: date }
+  required: [start_date, end_date]
+base_url: https://api.nasa.gov/
+auth:
+  type: none
+streams:
+  - name: nasa_apod
+    path: planetary/apod
+    method: GET
+    primary_key: [date]
+    records_path: []
+    incremental:
+      cursor_field: date
+      format: "%Y-%m-%d"
+      start: "{{ config.start_date }}"
+      end: "{{ config.end_date }}"
+      step: P10D
+      granularity: P1D
+      start_param: start_date
+      end_param: end_date
+      inject_into: request_parameter
+    schema:
+      type: object
+      properties:
+        date: { type: string, format: date }
+        title: { type: string }
+        url: { type: string }
+      required: [date, title]
+```
+
+### 3. OAuth2 + Parent-Child `resolve`
+```yaml
+api_version: runnel/v1
+kind: manifest
+id: surveys-api
+version: 0.1.0
+base_url: https://api.example.com/v2/
+auth:
+  type: oauth2_client_credentials
+  token_url: https://auth.example.com/oauth/token
+  client_id: "{{ config.client_id }}"
+  client_secret: "{{ config.client_secret }}"
+streams:
+  - name: surveys
+    path: surveys
+    method: GET
+    primary_key: [id]
+    records_path: [items]
+  - name: messages
+    path: "surveys/{{ stream_partition.survey_id }}/messages"
+    method: GET
+    primary_key: [id]
+    records_path: [messages]
+    partitions:
+      resolve:
+        parent_stream: surveys
+        parent_key: id
+        param: survey_id
+        inject_into: path
+```
+
+### 4. Asynchronous Jobs
+
+`job.create` starts the job. `job.poll` names the request, the path to the status in the
+response, and the API's status values for each outcome. Status values are case-insensitive
+and each value belongs to one outcome. Use empty lists for outcomes the API never reports.
+`statuses` may also list `skipped`, an optional outcome. The engine polls every five seconds. `timeout_minutes` defaults to 60 and accepts values
+from 1 to 1440. `failed_retry_wait_seconds` sets the delay before recreating a failed job.
+
+`job.target_path` reads a result URL or ID from the completed poll response. When the API
+supplies the target through a separate endpoint, use `job.resolve_target` for that request
+and read `target_path` from its response. A fixed download base URL and a path containing
+the ID from `creation_response` can also address results directly.
+
+`job.download` takes its own `request`, `records_path`, `decoder` and `pagination`. The
+records of a job are read only through `job.download.records_path`; a `records_path` on
+the stream is refused. Paginated downloads use JSON and a records path composed of object keys. A
+job download has no recovery policy, so its `pagination` refuses `reduce_page_size` and `reset`. Set
+`job.response_decoder` to `xml` or `gzip_json` for non-JSON job management responses.
+Optional `job.abort` and `job.delete` requests give the engine endpoints for timeout
+cleanup and cleanup after successful extraction or publication. Create, poll, abort and
+delete inherit manifest HTTP defaults. Specify the full request, including any needed
+credentials, for download and target resolution. Credentialed result downloads follow the
+[async download origin guard](../operations/async-source-jobs.md).
+
+```yaml
+api_version: runnel/v1
+kind: manifest
+id: snapshot-api
+version: 0.1.0
+base_url: https://api.example.invalid/
+streams:
+  - name: snapshots
+    job:
+      create: {path: snapshots, method: POST}
+      poll:
+        request: {path: "snapshots/{{ creation_response.id }}"}
+        status_path: [status]
+        statuses: {running: [QUEUED], completed: [READY], failed: [ERROR], timeout: [EXPIRED]}
+        timeout_minutes: 15
+      target_path: [result_id]
+      download:
+        request:
+          base_url: https://api.example.invalid/
+          path: "results/{{ download_target }}"
+        records_path: [items]
+        decoder: json
+        pagination: {type: cursor, cursor_path: [next], param: cursor}
+      abort: {path: "snapshots/{{ creation_response.id }}/abort", method: POST}
+      delete: {path: "snapshots/{{ creation_response.id }}/delete", method: POST}
+```
+
+### 5. File Landing
+
+`files.url_path` is the path to one complete download URL in each record.
+`files.filename` renders the stored filename from `record` and optional non-secret
+`config` fields. The file is the body of a GET to that URL. Use a public or presigned
+URL. The connection's selected stream must also set `files.allowed_origins`,
+`content_types`, `max_file_bytes`, `max_run_bytes` and `max_files_per_run`. The
+origin list covers the initial URL and every redirect.
+
+```yaml
+api_version: runnel/v1
+kind: manifest
+id: artifact-api
+version: 0.1.0
+base_url: https://api.example.invalid/
+streams:
+  - name: artifacts
+    path: artifacts
+    records_path: [items]
+    files:
+      url_path: [file, url]
+      filename: "{{ record.id }}.bin"
+```
+
+Write exactly one of `url_path` and `request`. `files.request.url` builds the URL from the
+record instead; [example 14](#14-file-url-built-from-the-record) shows it with `params` and `headers`.
+
+A file is always fetched with GET. `files.method: GET` is allowed with `url_path` only, and writes
+the method into the file's request. Set it when the manifest you replace names GET there: the method
+is part of the stream's checkpoint identity, so leaving it out would make the stored checkpoints
+unusable. With `request`, `request.method` says the same.
+
+`files.list_path` lists several files in one record. Each element of the list at that path is one
+file: `url_path` reads its URL from the element, and `filename` reads the element. It takes
+`url_path`, not `request`. The record's row holds the outcome of every file in one `_runnel_files`
+column, a JSON array as text. A reader parses it and reads one element per file, in list order.
+[Raw file landing](delivery-guarantees.md#raw-file-landing) gives the element keys and the limits.
+A file URL template starts with a literal `https://` (or `http://` for a loopback host), has a
+literal host, and reads `record`, so a record can change the path and query of a file but never its
+origin. The file is the body of that GET.
+
+### 6. Decoders and Typed Bodies
+```yaml
+api_version: runnel/v1
+kind: manifest
+id: reports-api
+version: 0.1.0
+base_url: https://api.example.com/v1/
+streams:
+  - name: csv_export
+    path: export.csv
+    method: GET
+    decoder:
+      type: csv
+      delimiter: ";"
+      encoding: utf-8
+  - name: item_feed
+    path: items
+    method: POST
+    decoder:
+      type: json_items
+      items_path: data.items
+    body:
+      graphql:
+        query: "{ items { id name } }"
+  - name: form_submit
+    path: submit
+    method: POST
+    decoder: iterable
+    body:
+      form:
+        format: json
+```
+
+### 7. Requester Cache, Selector Options, and Shared Schemas
+```yaml
+api_version: runnel/v1
+kind: manifest
+id: catalog-api
+version: 0.1.0
+base_url: https://api.example.com/v1/
+schemas:
+  Item:
+    type: object
+    properties:
+      id: { type: string }
+streams:
+  - name: items
+    path: items
+    method: GET
+    use_cache: true
+    transform_before_filtering: true
+    schema_normalization: default
+    schema:
+      $ref: "#/schemas/Item"
+```
+
+### 8. Nested Field Transforms, Typed Values, and Cursor Options
+```yaml
+api_version: runnel/v1
+kind: manifest
+id: events-api
+version: 0.1.0
+base_url: https://api.example.com/v1/
+streams:
+  - name: events
+    path: events
+    method: GET
+    incremental:
+      cursor_field: updated_at
+      format: "%Y-%m-%dT%H:%M:%SZ"
+      start: "2026-01-01T00:00:00Z"
+      is_data_feed: true
+    partitions:
+      values: [us, eu]
+      param: region
+      inject_into: header
+    transformations:
+      add_fields:
+        meta.source:
+          value: api
+          value_type: string
+      add_fields_condition: "{{ record.active }}"
+      remove_fields:
+        - secret.token
+```
+
+### 9. Retry Rules and Backoff Strategies
+`retry` describes one handler: `max_attempts`, an ordered `backoff` list (the first strategy that yields a wait decides), and `rules`, which are matched in order against each response. Each backoff item has one key: `constant`, `exponential`, `from_header`, `until_header` or `from_response`. A rule `action` is `success`, `fail`, `retry`, `ignore`, `rate_limited`, `refresh_token_then_retry`, `reset_pagination`, `reduce_page_size` or `split_request_window`. `retry.handlers` replaces the three keys with a list of such handlers, tried in order.
+```yaml
+api_version: runnel/v1
+kind: manifest
+id: resilient-api
+version: 0.1.0
+base_url: https://api.example.com/v1/
+retry:
+  max_attempts: 4
+  backoff:
+    - from_header:
+        header: Retry-After
+        max_wait_seconds: 120
+    - exponential:
+        factor: 2
+  rules:
+    - action: retry
+      http_codes: [429, 503]
+    - action: ignore
+      http_codes: [404]
+streams:
+  - name: records
+    path: records
+    method: GET
+```
+
+### 10. JWT and Selective Authenticators
+```yaml
+api_version: runnel/v1
+kind: manifest
+id: multi-auth-api
+version: 0.1.0
+base_url: https://api.example.com/v1/
+auth:
+  type: selective
+  selection_path: [auth_mode]
+  authenticators:
+    jwt:
+      type: jwt
+      secret_key: "{{ config.jwt_secret }}"
+      algorithm: HS256
+    password:
+      type: oauth2_password
+      token_url: https://auth.example.com/token
+      username: "{{ config.username }}"
+      password: "{{ config.password }}"
+streams:
+  - name: records
+    path: records
+    method: GET
+```
+
+### 11. Query Properties and Chunking
+```yaml
+api_version: runnel/v1
+kind: manifest
+id: properties-api
+version: 0.1.0
+base_url: https://api.example.com/v1/
+streams:
+  - name: contacts
+    path: contacts
+    method: GET
+    query_properties:
+      properties: [id, name, email]
+      always_include: [id]
+      chunking:
+        limit_type: property_count
+        limit: 2
+        merge_key: id
+```
+
+### 12. Dynamic Schema, Stream Groups, and Conditional Streams
+```yaml
+api_version: runnel/v1
+kind: manifest
+id: dynamic-api
+version: 0.1.0
+base_url: https://api.example.com/v1/
+stream_groups:
+  - name: exclusive
+    streams: [users]
+streams:
+  - name: users
+    when: "{{ config.enable_users }}"
+    path: users
+    method: GET
+    schema:
+      from_endpoint:
+        path: schema/users
+        method: GET
+        key_path: [name]
+        type_path: [type]
+        types_map:
+          varchar: string
+```
+
+### 13. Session Token, Concurrency and Rate Policies
+`auth.type: session_token` logs in with the `login` request, reads the token at `session_token_path` and sends it as `inject` says (`bearer`, or a `header`, `param`, `body_json` or `body_data` name, with an optional `token` template). `concurrency` sets the request level; do not combine it with `api_budget.max_concurrency`. Rate `policies` take `matchers` that narrow the requests a policy counts.
+```yaml
+api_version: runnel/v1
+kind: manifest
+id: session-api
+version: 0.1.0
+base_url: https://api.example.com/v1/
+auth:
+  type: session_token
+  login:
+    base_url: https://api.example.com/v1/
+    path: login
+    method: POST
+    body:
+      user: "{{ config.user }}"
+  session_token_path: [token]
+  expiration_duration: PT1H
+  inject:
+    header: X-Session
+concurrency:
+  default: 2
+  max: 8
+api_budget:
+  policies:
+    - type: fixed_window
+      max_requests: 100
+      window: PT1M
+      matchers:
+        - method: GET
+          path_pattern: "/records.*"
+    - type: unlimited
+streams:
+  - name: records
+    path: records
+    method: GET
+```
+
+---
+
+### 14. File URL Built From the Record
+
+`files.request.url` is a template over `record` and `config`. `params` and `headers` are
+optional templates over the same names. A header is sent only to the origin of the URL, and
+that origin must be in the connection's `allowed_origins`.
+
+```yaml
+api_version: runnel/v1
+kind: manifest
+id: artifact-api
+version: 0.1.0
+base_url: https://api.example.invalid/
+streams:
+  - name: artifacts
+    path: artifacts
+    records_path: [items]
+    files:
+      request:
+        url: "https://media.example.invalid/files/{{ record.id }}"
+        params:
+          format: "{{ record.format }}"
+        headers:
+          X-Client: runnel
+      filename: "{{ record.id }}.bin"
+```
+
+For a record `a1` with format `opus`, the download is
+`https://media.example.invalid/files/a1?format=opus`. A parameter value is encoded into the
+query, so a value cannot add a parameter or change the origin.
+
+### 15. Authenticated File Download
+
+`files.auth` is `inherit`, which uses the stream's own `auth`, or an auth of the file itself.
+`inherit` takes the stream's own requester token, OAuth included: the download and the requests
+share one token. A `401` on a download refreshes that token once for the page, and the file is
+retried once on the new token; a second `401` is `auth_failed`. An auth of the file itself accepts
+an API key in a header, basic and bearer. A token that needs a refresh in `files.auth`, such as
+OAuth, a session or a signed JWT, is refused by name.
+
+The credential goes only to an origin in `allowed_origins`, checked on the URL after the
+template is rendered. It goes over plain `http` only to a loopback host. A redirect to another
+origin is followed without it, and only to an origin the file rules allow. A redirect from
+`https` to `http` is refused. A `401` answer ends the file as `auth_failed` with no retry, since a
+static credential has no refresh. The credential never reaches a log, a diagnostic, a run record
+or a `_runnel_file_*` column.
+
+```yaml
+api_version: runnel/v1
+kind: manifest
+id: artifact-api
+version: 0.1.0
+base_url: https://api.example.invalid/
+streams:
+  - name: artifacts
+    path: artifacts
+    records_path: [items]
+    auth:
+      type: bearer
+      token: "{{ config.api_token }}"
+    files:
+      url_path: [file, url]
+      filename: "{{ record.id }}.bin"
+      auth: inherit
+```
+
+The connection names `api_token` as a secret, and lists the file's origin in `allowed_origins`.
+With `url_path`, the origin is the one the record's URL names. Give `files.auth` its own auth
+when the file lives on another API than the stream.
+
+---
+
+### 16. Dynamic Streams (experimental)
+
+`dynamic_streams` makes one stream for each item of a list. A group has a `template` (a stream, written once) and `instances` (the list). The template reads the item as `{{ instance.<field> }}` in any text of the stream: its name, path, parameters, headers and the rest. The name of the template must read the item, so that each item has a stream of its own.
+
+The list is one of:
+
+- `values`: objects written in the manifest.
+- `config_path`: the path of a list of objects in the Connection's config, such as `[boards]`.
+- `request`: a request (`path`, `params`, `headers`, `records_path`, `decoder`, `auth`, `retry`, `pagination`, as a stream has) whose records are the items. Runnel sends it when the Connection loads, before streams are selected, and a stream that cannot be listed stops the load.
+
+Discovery lists the generated streams beside the declared ones. Selection, cursors and state belong to each generated stream, as they do for a declared one. Nothing is generated beyond the engine's bounds: 256 streams in all, 256 texts of one template that read the item, 1 MiB of items and 16 MiB of definitions; a manifest declares at most 16 groups. `check.stream_count` is the number of generated streams `runnel check` reads (all of them when it is empty).
+
+A selected stream whose item is no longer in the list is reported, never dropped without a word: the load stops with `RNL-STREAM-UNDECLARED` and `RNL-STREAM-DYNAMIC-INSTANCE-MISSING` at the place of the stream in the Connection's `streams`. A value of an item is data: a value that holds template syntax is refused (`RNL-MANIFEST-COMPONENT-UNSUPPORTED`) and never run. A key of the template cannot read the item; only the texts under a key can.
+
+```yaml
+api_version: runnel/v1
+kind: manifest
+id: boards
+version: 0.1.0
+base_url: https://api.example.test/v1/
+dynamic_streams:
+  - name: boards
+    check:
+      stream_count: 2
+    instances:
+      request:
+        path: boards
+        records_path: [boards]
+    template:
+      name: "cards_{{ instance.slug }}"
+      path: "boards/{{ instance.id }}/cards"
+      records_path: [cards]
+      primary_key: [id]
+      schema:
+        type: object
+        properties:
+          id: {type: integer}
+          title: {type: string}
+streams:
+  - name: boards
+    path: boards
+    records_path: [boards]
+    schema: {type: object, properties: {id: {type: string}, slug: {type: string}}}
+```
+
+The manifest above is `runnel/cli/tests/fixtures/http-manifest-features/dynamic-streams.yaml`; `runnel/cli/tests/http_manifest_features.rs` runs it against a local server. A manifest with `dynamic_streams` may have no `streams`.
+
+---
+
+### 17. Several Credentials for One API (`token_pool`, experimental)
+
+`auth.type: token_pool` names two to sixteen credentials for one API. Each credential is a `credentials` entry that is one `config` reference, and the Connection maps that config key to a secret reference: a pool holds the names of keys and never a value. `header` (default `Authorization`) and `prefix` (default `Bearer `) say where the credential goes and what text goes before it.
+
+- Requests rotate across the credentials: each request takes the next credential that is neither resting nor removed.
+- Each credential has its own rate budget: `api_budget` applies to each credential separately, for the run.
+- A credential that gets a rate-limit response (429, or a status a `RATE_LIMITED` rule names) rests until its reset: the `Retry-After` seconds, or the reset of the `api_budget`'s `reset_header`, or `default_rest_seconds` (1 to 86400, default 60). The request goes again with another credential. When every credential rests, the run waits for the first reset, within its deadline.
+- A credential that gets an authentication failure (401) is out for the run. The request goes again with another credential, and the run log says `runnel_credential_removed` with the config key of the credential. When none is left the run fails with `RNL-EXECUTION-TOKEN-POOL-EXHAUSTED`. A rest says `runnel_credential_rested` in the same way.
+- No credential value reaches a log, an error, an event, a report or the output of `inspect`.
+
+A pool cannot run an asynchronous job or download a file, and the same key twice is refused (`RNL-AUTH-TOKEN-POOL-UNSUPPORTED`). The reset and the removal live for one run: the next run starts with every credential.
+
+```yaml
+api_version: runnel/v1
+kind: manifest
+id: pooled-api
+version: 0.1.0
+base_url: https://api.example.test/v1/
+config_schema:
+  type: object
+  additionalProperties: false
+  properties:
+    token_a: {type: string, secret: true}
+    token_b: {type: string, secret: true}
+    token_c: {type: string, secret: true}
+auth:
+  type: token_pool
+  credentials:
+    - "{{ config['token_a'] }}"
+    - "{{ config['token_b'] }}"
+    - "{{ config['token_c'] }}"
+  default_rest_seconds: 30
+api_budget:
+  max_requests: 3
+  window_seconds: 1
+streams:
+  - name: items
+    path: items
+    records_path: [data]
+    pagination: {type: cursor, cursor_path: [next], param: cursor}
+    schema: {type: object, properties: {id: {type: integer}}}
+```
+
+The Connection maps each key: `secrets: {token_a: env:POOL_A, token_b: env:POOL_B, token_c: env:POOL_C}`. The manifest is `token-pool.yaml` in the fixtures directory named above.
+
+---
+
+### 18. Config Normalization (experimental)
+
+`config_normalization` is a list of rules over the user's config. They run once, when the Connection loads, before the config is checked against `config_schema`; the check and every later use read the normalized config. A manifest with `config_normalization` must have a `config_schema`. Three rules exist, and each may have a `when` (a template over the config alone, written as the CDK reads a condition):
+
+- `add_fields`: a map of dotted paths to values. A value is text (a template over the config), a number, a boolean or `{value, value_type}` with `value_type` one of `string`, `integer`, `number`, `boolean`. This is how a default is derived from another key.
+- `remap`: `field` and `values`, a map from the old value to the new one, or a template that yields such a map. A value the map does not name stays as it is.
+- `remove_fields`: dotted paths to take out.
+
+A key renamed for compatibility is an `add_fields` that reads the old key when the new one is missing, and a `remove_fields` of the old one; a default is an `add_fields` that runs when the key is missing. A rule never reads a secret, and a secret reference is not part of the normalized config. `runnel inspect --file <connection>` prints the normalized config (every value its schema marks secret as `[redacted]`) and the names of the Connection's secret references.
+
+```yaml
+config_normalization:
+  - add_fields:
+      organization: "{{ config.get('org') }}"
+    when: "{{ config.get('organization') is none and config.get('org') is not none }}"
+  - remove_fields: [org]
+  - remap:
+      field: region
+      values: {europe: eu, america: us}
+  - add_fields:
+      page_size: {value: "{{ 50 }}", value_type: integer}
+    when: "{{ config.get('page_size') is none }}"
+```
+
+The complete manifest is `config-normalization.yaml` in the fixtures directory named above; its test shows an old Connection (`org`, `region_name`) loading, and `inspect` printing `{"organization": "acme", "region": "eu", "page_size": 50}`.
+
+---
+
+### 19. Streaming Sources (Experimental)
+
+A stream with a `streaming` block reads from a connection the server keeps open instead of request, response, paginate: server-sent events (`event_stream`), long-lived newline-delimited JSON (`ndjson`), or WebSocket messages (`websocket`). Runnel commits records in micro-batches (`batch.max_records`, `batch.window_seconds`, `batch.max_bytes`) and advances the resumption position (`position.event_id` or `position.field`, sent back via `position.send_as` and `position.name`) only after durable publication. Delivery is at-least-once across reconnects. Streaming streams support `sync_mode: incremental` only and cannot combine with `pagination`, `partitions`, `incremental`, `job`, `files`, `decoder`, or `records_path`. See [Streaming HTTP Sources](../streaming-sources.md) and [`docs/examples/streaming-source/manifest.yaml`](../examples/streaming-source/manifest.yaml).
+
+```yaml
+api_version: runnel/v1
+kind: manifest
+id: event-feed
+version: 0.1.0
+base_url: https://events.example.com/v1/
+auth:
+  type: none
+streams:
+  - name: readings
+    path: readings/stream
+    method: GET
+    streaming:
+      form: event_stream
+      records_path: [readings]
+      position:
+        event_id: true
+        send_as: header
+        name: Last-Event-ID
+      batch:
+        max_records: 500
+        window_seconds: 5
+      max_event_bytes: 262144
+      idle_timeout_seconds: 60
+      max_duration_seconds: 3600
+      reconnect:
+        initial_delay_ms: 1000
+        max_delay_seconds: 60
+        max_attempts: 5
+    schema:
+      type: object
+      properties:
+        sensor: { type: string }
+        value: { type: number }
+      required: [sensor, value]
+```
+
+## Parent streams and further keys
+
+A parent stream is normally a stream of the manifest. When a stream names a parent that no
+connection selects, declare it under the top-level `parent_streams`, a list that takes the keys of
+a stream. The loader writes each parent into the streams that read it.
+
+The native schema also accepts `decoder: default` to use the implicit JSON decoder,
+`pagination.expression` for a cursor expression, and `incremental.read_formats` for
+additional cursor read formats. An incremental bound can be a string using the cursor format,
+a `{datetime, format}` mapping with its own optional format, or a `{template}` mapping for a
+bare date expression.

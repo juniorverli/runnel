@@ -1,0 +1,7 @@
+id: migration-incremental-example
+streams:
+- name: orders
+  sync_mode: incremental
+config:
+  start_date: '2026-01-01T00:00:00Z'
+  page_size: 200

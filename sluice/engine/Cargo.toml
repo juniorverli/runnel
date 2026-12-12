@@ -1,0 +1,33 @@
+[package]
+name = "sluice"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+description = "Turns named Arrow batches and one SQL query per output table into Arrow batches. The library reads no file and opens no connection."
+
+# DataFusion 52.5.0 is the newest DataFusion that uses Arrow 57 (see the engine spike report,
+# spike-sluice-engine-2026-11-16.md). Keep the DataFusion, JSON-function and object_store pins
+# together: a newer DataFusion moves Arrow to 58 or later.
+[dependencies]
+arrow = "=59.3.3"
+# `unicode_expressions` and `datetime_expressions` register the planners for the standard SQL forms
+# SUBSTRING(x FROM a FOR b) and EXTRACT(part FROM x). Without them DataFusion refuses both.
+# `crypto_expressions` adds md5, sha224, sha256, sha384, sha512 and digest, which the dbt models use for
+# surrogate keys.
+datafusion = { version = "=55.3.0", default-features = false, features = ["sql", "nested_expressions", "unicode_expressions", "datetime_expressions", "crypto_expressions"] }
+datafusion-functions-json = "=0.55.6"
+object_store = "=0.13.2"
+tokio = { workspace = true }
+url.workspace = true
+
+# `tests/memory.rs` installs a counting `#[global_allocator]`, and implementing `GlobalAlloc`
+# needs `unsafe impl`. The workspace forbids unsafe code, and a forbid cannot be relaxed per item,
+# so this package restates the workspace lints with `unsafe_code = "deny"` and that test allows it
+# on that single impl, as `dev/benchmarks/memory` does. The library itself has no unsafe code.
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+all = "warn"

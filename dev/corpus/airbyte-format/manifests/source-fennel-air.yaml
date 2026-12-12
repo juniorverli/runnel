@@ -1,0 +1,157 @@
+# Written for this repository. A fictional air-quality API: a header key, page numbers, country
+# partitions, parent and child streams and an error handler with a constant backoff.
+type: DeclarativeSource
+version: 7.45.0
+check:
+  type: CheckStream
+  stream_names:
+    - instruments
+definitions:
+  authenticator:
+    type: ApiKeyAuthenticator
+    api_token: "{{ config['api_key'] }}"
+    inject_into:
+      type: RequestOption
+      inject_into: header
+      field_name: x-api-key
+  error_handler:
+    type: CompositeErrorHandler
+    error_handlers:
+      - type: DefaultErrorHandler
+        response_filters:
+          - type: HttpResponseFilter
+            action: RETRY
+            http_codes:
+              - 429
+        backoff_strategies:
+          - type: ConstantBackoffStrategy
+            backoff_time_in_seconds: 60
+  requester:
+    type: HttpRequester
+    url_base: https://fennel.example.invalid/v3
+    http_method: GET
+    authenticator:
+      $ref: "#/definitions/authenticator"
+    error_handler:
+      $ref: "#/definitions/error_handler"
+  selector:
+    type: RecordSelector
+    extractor:
+      type: DpathExtractor
+      field_path:
+        - results
+  paginator:
+    type: DefaultPaginator
+    page_size_option:
+      type: RequestOption
+      inject_into: request_parameter
+      field_name: limit
+    page_token_option:
+      type: RequestOption
+      inject_into: request_parameter
+      field_name: page
+    pagination_strategy:
+      type: PageIncrement
+      page_size: 1000
+      start_from_page: 1
+      inject_on_first_request: true
+  stations_stream:
+    type: DeclarativeStream
+    name: stations
+    primary_key:
+      - id
+    retriever:
+      type: SimpleRetriever
+      requester:
+        $ref: "#/definitions/requester"
+        path: stations
+      record_selector:
+        $ref: "#/definitions/selector"
+      paginator:
+        $ref: "#/definitions/paginator"
+    schema_loader:
+      type: InlineSchemaLoader
+      schema:
+        $schema: http://json-schema.org/draft-07/schema#
+        type: object
+        additionalProperties: true
+        properties:
+          id:
+            type: integer
+spec:
+  type: Spec
+  connection_specification:
+    type: object
+    $schema: http://json-schema.org/draft-07/schema#
+    required:
+      - api_key
+    additionalProperties: true
+    properties:
+      api_key:
+        type: string
+        title: API key
+        airbyte_secret: true
+        order: 0
+streams:
+  - type: DeclarativeStream
+    name: instruments
+    primary_key:
+      - id
+    retriever:
+      type: SimpleRetriever
+      requester:
+        $ref: "#/definitions/requester"
+        path: instruments
+      record_selector:
+        $ref: "#/definitions/selector"
+      paginator:
+        $ref: "#/definitions/paginator"
+      partition_router:
+        type: ListPartitionRouter
+        values:
+          - "1"
+        cursor_field: country_id
+        request_option:
+          type: RequestOption
+          inject_into: request_parameter
+          field_name: countries_id
+    schema_loader:
+      type: InlineSchemaLoader
+      schema:
+        $schema: http://json-schema.org/draft-07/schema#
+        type: object
+        additionalProperties: true
+        properties:
+          id:
+            type: integer
+  - $ref: "#/definitions/stations_stream"
+  - type: DeclarativeStream
+    name: station_sensors
+    primary_key:
+      - id
+    retriever:
+      type: SimpleRetriever
+      requester:
+        $ref: "#/definitions/requester"
+        path: "stations/{{ stream_partition.station_id }}/sensors"
+      record_selector:
+        $ref: "#/definitions/selector"
+      paginator:
+        $ref: "#/definitions/paginator"
+      partition_router:
+        type: SubstreamPartitionRouter
+        parent_stream_configs:
+          - type: ParentStreamConfig
+            stream:
+              $ref: "#/definitions/stations_stream"
+            parent_key: id
+            partition_field: station_id
+    schema_loader:
+      type: InlineSchemaLoader
+      schema:
+        $schema: http://json-schema.org/draft-07/schema#
+        type: object
+        additionalProperties: true
+        properties:
+          id:
+            type: integer

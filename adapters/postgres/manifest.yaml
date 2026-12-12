@@ -1,0 +1,13 @@
+kind: postgres
+streams:
+  - name: orders
+    schema: public
+    table: orders
+    primary_key: [id]
+    cursor_field: updated_id
+    json_schema:
+      type: object
+      properties:
+        id: { type: integer }
+        updated_id: { type: integer }
+        total: { type: number }

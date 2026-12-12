@@ -1,0 +1,37 @@
+api_version: runnel/v1
+kind: manifest
+id: fase1-items
+version: 0.1.0
+config_schema:
+  type: object
+  additionalProperties: false
+  properties:
+    page_size: { type: integer, minimum: 1, maximum: 1000, default: 10 }
+    start_date: { type: string }
+base_url: http://127.0.0.1:18081/api/v2/
+auth:
+  type: none
+streams:
+  - name: items
+    path: items
+    method: GET
+    primary_key: [id]
+    records_path: [results]
+    pagination:
+      type: offset
+      page_size: "{{ config.page_size }}"
+      offset_param: offset
+      limit_param: limit
+    incremental:
+      cursor_field: updated_at
+      format: "%Y-%m-%d"
+      start: "{{ config.start_date }}"
+      start_param: updated_since
+      inject_into: request_parameter
+    schema:
+      type: object
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        updated_at: { type: string }
+      required: [id, name]

@@ -1,0 +1,27 @@
+// The message types of the made-up service in manifest.yaml. feed.pb is this file compiled with
+//   protoc --include_imports --descriptor_set_out=feed.pb feed.proto
+// runnel/cli/tests/streaming_grpc_run.rs checks that feed.pb describes exactly these types.
+syntax = "proto3";
+
+package example.feed.v1;
+
+service Feed {
+  // Sends one ReadingBatch per event, in order of seq, for every batch after the one the request names.
+  rpc Subscribe(SubscribeRequest) returns (stream ReadingBatch);
+}
+
+message SubscribeRequest {
+  string topic = 1;
+  // The seq of the last batch Runnel committed. Absent (0) on the first start.
+  uint64 after = 2;
+}
+
+message ReadingBatch {
+  uint64 seq = 1;
+  repeated Reading readings = 2;
+}
+
+message Reading {
+  string sensor = 1;
+  int64 value = 2;
+}

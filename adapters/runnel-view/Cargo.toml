@@ -1,0 +1,17 @@
+[package]
+name = "runnel-view"
+publish = false
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+# The `runnel-view` source family: reads the committed views another connection wrote.
+# Only the composition root that compiles it in (the `view` feature) depends on it.
+[dependencies]
+runnel-core = { path = "../../runnel/core" }
+runnel-formats = { path = "../../common/formats" }
+serde_json.workspace = true
+
+[lints]
+workspace = true

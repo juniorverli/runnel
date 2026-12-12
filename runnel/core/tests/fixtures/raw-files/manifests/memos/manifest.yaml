@@ -1,0 +1,52 @@
+# One record per memo, with the raw file it points to. The file_uploader says how to fetch it;
+# the connection says how much to land.
+type: DeclarativeSource
+version: 0.1.0
+spec:
+  type: Spec
+  connection_specification:
+    type: object
+    additionalProperties: false
+    properties:
+      tenant:
+        type: string
+        default: example
+check:
+  type: CheckStream
+  stream_names: [memo_files]
+streams:
+  - type: DeclarativeStream
+    name: memo_files
+    primary_key: [id]
+    retriever:
+      type: SimpleRetriever
+      requester:
+        type: HttpRequester
+        url_base: https://api.example.com/
+        path: survey_memos
+        http_method: GET
+        authenticator:
+          type: NoAuth
+      record_selector:
+        type: RecordSelector
+        extractor:
+          type: DpathExtractor
+          field_path: [entities]
+    file_uploader:
+      type: FileUploader
+      requester:
+        type: HttpRequester
+        url_base: "{{ download_target }}"
+        http_method: GET
+      download_target_extractor:
+        type: DpathExtractor
+        field_path: [memoUris, S, memoUri]
+      filename_extractor: "{{ config['tenant'] }}/{{ record.surveyId }}/{{ record.id }}.opus"
+    schema_loader:
+      type: InlineSchemaLoader
+      schema:
+        type: object
+        properties:
+          id: {type: string}
+          surveyId: {type: string}
+        required: [id]

@@ -1,0 +1,48 @@
+api_version: runnel/v1
+kind: postgres
+config_schema:
+  type: object
+  additionalProperties: false
+  required: [host, database, username]
+  properties:
+    host: { type: string, minLength: 1, maxLength: 253 }
+    port: { type: integer, minimum: 1, maximum: 65535, default: 5432 }
+    database: { type: string, minLength: 1, maxLength: 63 }
+    username: { type: string, minLength: 1, maxLength: 128 }
+    password:
+      type: string
+      minLength: 1
+      secret: true
+      description: Supplied by reference under secrets.password; required when auth is password.
+    client_certificate:
+      type: string
+      minLength: 1
+      secret: true
+      description: PEM client certificate, supplied by reference together with client_key.
+    client_key:
+      type: string
+      minLength: 1
+      secret: true
+      description: PEM client private key, supplied by reference together with client_certificate.
+    ssl_mode: { type: string, enum: [verify-full, disable], default: verify-full }
+    auth:
+      type: string
+      enum: [password, gcp_iam]
+      default: password
+      description: "`password` uses secrets.password; `gcp_iam` uses an Application Default Credentials token and needs a build with the gcp-iam feature."
+    replication_method:
+      type: string
+      enum: [standard, cdc]
+      default: standard
+      description: "`standard` reads tables via snapshot or cursor; `cdc` streams WAL changes from a logical replication slot."
+    replication_slot:
+      type: string
+      minLength: 1
+      maxLength: 63
+      description: Prefix of the logical replication slot name used when replication_method is cdc (lower-case letters, digits and underscores; default runnel_cdc). Each connection completes it with a digest of its id, so two connections never share a slot.
+    schemas:
+      type: array
+      items: { type: string, minLength: 1, maxLength: 63 }
+      description: Optional schemas to inspect during dynamic catalog discovery (defaults to all non-system schemas).
+    connect_timeout_seconds: { type: integer, minimum: 1, maximum: 60, default: 10 }
+    statement_timeout_seconds: { type: integer, minimum: 1, maximum: 3600, default: 120 }

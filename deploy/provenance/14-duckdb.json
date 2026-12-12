@@ -1,0 +1,10 @@
+{
+  "origin": "duckdb/duckdb v1.5.6, obtained by the optional local installation script.",
+  "license": "MIT. The release image does not install this library.",
+  "patterns": [
+    "dev/scripts/install-libduckdb.sh"
+  ],
+  "files": [
+    "dev/scripts/install-libduckdb.sh"
+  ]
+}

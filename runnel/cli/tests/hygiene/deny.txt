@@ -1,0 +1,162 @@
+# Terms that no tracked text file may contain, except the files in pending.txt (to be cleaned) and
+# allow.txt (kept, with a reason). One rule per line: `<kind> <text>`.
+#
+# Kinds:
+#   word <term>         case-insensitive, whole word; `_` and `-` end a word, so `write_silver`
+#                       matches and `golden` does not match `gold`
+#   exact <text>        the text as written, anywhere on a line
+#   yaml-top <key>      a top-level key at the start of a line in a .yaml or .yml file
+#   json-top <key>      a top-level key of a pretty-printed .json file (two-space indent)
+#   vendor <name>       like `word`, but only in Rust files under a `src/` folder
+#   vendor-word <name>  a vendor name that is also a common word: only as `name's` or in backticks,
+#                       and only in Rust files under a `src/` folder
+
+# A business domain and the vendor it came from.
+word contactcenter
+word contact center
+word contact-centre
+word purecloud
+word genesys
+word cloudtalk
+word telephony
+
+# Field names of that vendor's API.
+word conversationId
+word conversation_id
+word conversationStart
+word conversationEnd
+word wrapup
+word wrap_up
+word wrap-up
+word queueId
+word divisionId
+word externalContact
+word mediaUris
+word call_legs
+word cx_driver
+word sales_call
+word recording_id
+word recording_uid
+
+# The layer names of one architecture. Name data by what Runnel does with it: raw, derived, enriched.
+word medallion
+word bronze
+word silver
+word gold
+
+# Tool names are canonical: the commands, blocks, codes and schema are sluice and ouzel.
+exact runnel transform
+exact runnel enrich
+exact --with transform
+exact --with enrich
+exact RNL-TRANSFORM-
+exact RNL-ENRICH-
+exact RNL-SERVE-TRANSFORM-
+exact OUZ-ENRICH-
+exact OUZ-TRANSFORM-
+exact ouzel-enrich.schema
+exact "/transform/
+exact "/enrich/
+yaml-top transform
+yaml-top enrich
+json-top transform
+json-top enrich
+
+# Names of real services in Rust source. Describe the shape of a manifest, never the vendor.
+vendor toggl
+vendor mailgun
+vendor feishu
+vendor coassemble
+vendor zoho-desk
+vendor ebay
+vendor greythr
+vendor metabase
+vendor freshdesk
+vendor bunny-inc
+vendor app-store-connect
+vendor xero
+vendor stigg
+vendor finnhub
+vendor commission-junction
+vendor flexport
+vendor tvmaze
+vendor tmdb
+vendor clockify
+vendor opsgenie
+vendor twitter
+vendor persistiq
+vendor rocket-chat
+vendor trustpilot
+vendor-word outlook
+vendor-word workable
+vendor-word outreach
+vendor-word ramp
+vendor-word linear
+vendor-word monday
+
+# Telephone exchange words (items 1 to 4 of the herbarium cleanup). `call` and `caller` are not
+# denied: they are common in code, where they mean a model call or the caller of a function.
+exact call-reason
+exact hold music
+exact dead air
+exact pocket dial
+word dead_air
+word hold_music_only
+word pocket_dial
+word dropped_at_greeting
+word call_dropped
+word callback_promised
+word callback_owner
+word voicemail
+word ivr
+word acd
+word dialer
+word recording_media
+word recordings
+
+# Trucking words of the growth topic and driver values (items 2 and 6). ELD, EFS and BOL are not
+# denied: as short acronyms they match unrelated names.
+word fuel_card
+word home_time
+word detention_pay
+word detention_delay
+word lumper
+word lumper_fees
+word maintenance_shop
+word breakdown_roadside
+word accident_incident
+word hotel_lodging
+word travel_truck_recovery
+word advance_efs
+word pay_settlement
+word load_dispatch
+word safety_eld_compliance
+word contract_hometime
+word locked_no_load
+word missing_load_on_statement
+word payment_to_shop
+word personal_conveyance
+word eld_login
+word drug_test
+word weigh_or_toll
+word pickup_delivery_info
+word bol_rate_con
+word next_load
+word trailer_swap
+word find_shop
+word missing_info_from_driver
+word deduction_dispute
+word trucking
+word trucker
+word truck
+word freight
+word freightview
+
+# The growth-driver family of names the cleanup renamed. `driver` alone stays allowed: it is a database
+# driver and the publication driver of the runtime.
+exact driver_matched
+exact driver.csv
+exact growth-driver
+exact growth_driver
+exact survey-memos-driver
+exact driver-list

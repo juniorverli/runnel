@@ -1,0 +1,36 @@
+{
+  "type": "OBJECT",
+  "properties": {
+    "label": {
+      "type": "STRING",
+      "enum": [
+        "catalogue_question",
+        "loan_request",
+        "cabinet_issue",
+        "other"
+      ]
+    },
+    "confidence": {
+      "type": "NUMBER"
+    },
+    "rationale": {
+      "type": "STRING"
+    },
+    "other_suggestion": {
+      "type": "STRING",
+      "nullable": true
+    }
+  },
+  "required": [
+    "label",
+    "confidence",
+    "rationale",
+    "other_suggestion"
+  ],
+  "propertyOrdering": [
+    "label",
+    "confidence",
+    "rationale",
+    "other_suggestion"
+  ]
+}

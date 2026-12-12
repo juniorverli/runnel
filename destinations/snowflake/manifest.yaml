@@ -1,0 +1,46 @@
+# Snowflake destination: writes each stream to a typed table with the output contract columns,
+# through the Snowflake SQL API v2 over HTTPS (key-pair JWT or OAuth). Compiled in with the Cargo
+# feature `snowflake`. The write mode is overwrite (the default, full refresh only) or append.
+# Rows are staged first and published in one transaction together with the run receipt and the
+# committed cursors, which live in the table runnel_control_objects of the target schema. An
+# overwrite that read no record is refused and the table keeps its rows. The control table is a
+# standard table, so Snowflake does not enforce its path key: a writer that finds a second row of a
+# path it created removes its own row and fails, and the publication ends before COMMIT when a path
+# holds more than one row. A publication that got no answer is not marked failed: it may still
+# commit, so the run reports an unknown outcome and the next run settles from the control table.
+# Experimental: `runnel repair` replaces or adds the rows of one window of an append stream in one
+# transaction with the repair's progress (see docs/reference/repair.md). The statements are tested; no
+# repair was run against a service.
+api_version: runnel/v1
+kind: destination_manifest
+id: snowflake
+destination_type: snowflake
+dual_source: false
+cdc_supported: false
+repair:
+  dedup: ["none", "skip_existing", "when_changed"]
+  commit: transaction
+write_modes: ["append", "overwrite"]
+formats: []
+schema_drift:
+  typed_columns: true
+  additive: ["apply", "refuse"]
+  removal: ["keep", "refuse"]
+  widening: ["refuse"]
+config_schema:
+  type: object
+  additionalProperties: false
+  required: ["account", "database"]
+  anyOf:
+    - {"required": ["user", "private_key_secret", "public_key_fingerprint"]}
+    - {"required": ["oauth_token_secret"]}
+  properties:
+    account: {"type": "string", "minLength": 1, "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*(\\.[A-Za-z0-9][A-Za-z0-9_-]*){0,3}$", "description": "The account identifier, for example myorg-myaccount. Never a URL: requests go to https://<account>.snowflakecomputing.com and nowhere else."}
+    database: {"type": "string", "minLength": 1}
+    target_schema: {"type": "string", "minLength": 1, "default": "PUBLIC", "description": "The schema of the stream tables and of the control table runnel_control_objects."}
+    warehouse: {"type": "string"}
+    role: {"type": "string"}
+    user: {"type": "string", "description": "Key-pair authentication, with private_key_secret and public_key_fingerprint."}
+    private_key_secret: {"type": "string", "maxLength": 512, "description": "Secret field holding the private key; used with user.", "secret": true}
+    public_key_fingerprint: {"type": "string", "description": "Base64 SHA-256 fingerprint of the public key registered for the user."}
+    oauth_token_secret: {"type": "string", "maxLength": 512, "description": "Secret field holding an OAuth token; used instead of the key pair.", "secret": true}

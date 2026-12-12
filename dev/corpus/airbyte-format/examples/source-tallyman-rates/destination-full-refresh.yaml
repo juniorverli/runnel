@@ -1,0 +1,13 @@
+type: gcs
+bucket: runnel-corpus-fixture
+prefix: ""
+format: avro
+write_mode: append
+schema:
+  type: object
+  required:
+    - timestamp
+  properties:
+    timestamp:
+      type: integer
+  additionalProperties: true

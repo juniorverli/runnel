@@ -1,0 +1,53 @@
+{
+  "absolute_ordinal": 9,
+  "baseline": "1c9b60ec00bb46cacb49a47890fd6073157fc4b4",
+  "bigquery_output_identities": [
+    {
+      "identity": [
+        "c6e53cade9f4873e92ee22ebd3677701d8666ce9cc0a5ced98c0c30b052408ee",
+        "92b5b4e1b3c41245c4b927dffec4b86c2c549aa291a85a6cfdd63a8b75a16a48"
+      ]
+    }
+  ],
+  "context": {
+    "attempt_id": "attempt-1",
+    "connection_id": "connection",
+    "extracted_at": "2026-10-01T10:00:00Z",
+    "generation_id": 3,
+    "loaded_at": "2026-10-01T10:00:07Z",
+    "record_offset": 7,
+    "run_id": "invocation",
+    "stream_key": "items"
+  },
+  "core_fallback_id": "06d8602d-8e91-5b5c-af35-33a3027a2f0e",
+  "core_id": "69de54e0-c0d7-56c6-a2f0-caa3c4799c65",
+  "core_output_identities": [
+    {
+      "format": "avro",
+      "identity": {
+        "format": "87546002d52cbaeb977609fa0f47d859fc24300f1b27f68bfdbd1dde055fd858",
+        "schema": "9a52b74478c716ecfceb9707b0c1a02a168c5da88ad98910a3753eb21bbea62a"
+      }
+    },
+    {
+      "format": "parquet",
+      "identity": {
+        "format": "e54a1a226ca751b5f60b214c42af08fbf552aa84fe62f1f1fdf6ce94ed564dbd",
+        "schema": "9a52b74478c716ecfceb9707b0c1a02a168c5da88ad98910a3753eb21bbea62a"
+      }
+    }
+  ],
+  "record": {
+    "id": 1
+  },
+  "relative_ordinal": 2,
+  "schema": {
+    "properties": {
+      "id": {
+        "type": "integer"
+      }
+    },
+    "type": "object"
+  },
+  "stream_index": 3
+}

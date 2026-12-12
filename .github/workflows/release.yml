@@ -1,0 +1,360 @@
+name: Release
+# Pushing a version tag (vX.Y.Z, or vX.Y.Z-rc.N for a candidate) verifies the tag against Cargo.toml
+# and CHANGELOG.md, runs the hosted cgroup memory gate, builds the production image on native amd64
+# and arm64 runners, publishes one multi-architecture image with an SBOM and provenance attestation,
+# signs it keylessly with cosign, and creates a GitHub release; a release candidate becomes a
+# pre-release. Only version tags are ever pushed: there is no latest tag and no other floating tag.
+# A manual run (workflow_dispatch) is always a dry run: it verifies, runs the memory gate, builds both
+# images for both architectures into the runner's local image store, packages the archives and keeps
+# them as workflow artifacts. It never logs in to the registry, pushes, signs or creates a release.
+# Tag filters are glob patterns, not regular expressions: `+` repeats the character before it and `.`
+# is literal (GitHub Docs, "Workflow syntax", filter pattern cheat sheet).
+# See docs/operations/release.md (NFR-9, NFR-10). Until the first version tag is pushed, the workflow
+# has not run on GitHub; the maintainer steps that precede the first release are in that page.
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+      - 'v[0-9]+.[0-9]+.[0-9]+-rc.[0-9]+'
+  workflow_dispatch:
+defaults:
+  run:
+    shell: bash
+permissions:
+  contents: read
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  # The one place that names the registry. The image is <REGISTRY>/juniorverli/runnel, lower-cased.
+  REGISTRY: ghcr.io
+  # cosign v2.6.5, released 2026-08-06. Installed from the Go module proxy, which pins the code
+  # through the checksum database, so no third-party action is needed.
+  COSIGN_VERSION: v2.6.5
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      tag: ${{ steps.release-tag.outputs.tag }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Name the release tag
+        id: release-tag
+        # A tag push names its own tag. A manual dry run has none, so it uses the tag the workspace
+        # version would get; the next step then checks that version against the changelog as usual.
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            tag="$GITHUB_REF_NAME"
+          else
+            version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+            test -n "$version" || { echo "no workspace version in Cargo.toml" >&2; exit 1; }
+            tag="v$version"
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - name: Check the tag against Cargo.toml and CHANGELOG.md
+        env:
+          RELEASE_TAG: ${{ steps.release-tag.outputs.tag }}
+        run: |
+          set -euo pipefail
+          tag="${RELEASE_TAG#v}"
+          base="${tag%-rc.*}"
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          test -n "$version" || { echo "no workspace version in Cargo.toml" >&2; exit 1; }
+          if [ "$tag" != "$version" ] && [ "$base" != "$version" ]; then
+            echo "tag $tag does not match the Cargo.toml version $version" >&2
+            exit 1
+          fi
+          section() {
+            awk -v h="$1" '
+              index($0, h) == 1 { found = 1; on = 1; next }
+              on && index($0, "## [") == 1 { on = 0 }
+              on { print }
+              END { exit found ? 0 : 3 }' CHANGELOG.md
+          }
+          if section "## [$tag]" > release-notes.md; then
+            :
+          elif [ "$tag" != "$base" ] && section "## [$base]" > release-notes.md; then
+            :
+          elif [ "$tag" != "$base" ] && section "## [Unreleased]" > release-notes.md; then
+            :
+          else
+            echo "CHANGELOG.md has no section for $tag" >&2
+            exit 1
+          fi
+          grep -q '[^[:space:]]' release-notes.md || { echo "the changelog section for $tag is empty" >&2; exit 1; }
+      - name: Install the pinned Rust toolchain
+        # rustup 1.28 and later do not install the toolchain of rust-toolchain.toml on their own.
+        run: rustup show active-toolchain || rustup toolchain install
+      - name: Check that the lock file resolves
+        run: cargo metadata --locked --format-version 1 >/dev/null
+      - name: Keep the release notes for the release job
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-notes
+          path: release-notes.md
+          if-no-files-found: error
+  memory-gate:
+    needs: verify
+    uses: ./.github/workflows/memory-gate.yml
+    permissions:
+      contents: read
+  build:
+    needs: [verify, memory-gate]
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    env:
+      ARCH: ${{ matrix.arch }}
+      RELEASE_TAG: ${{ needs.verify.outputs.tag }}
+      # Only a tag push publishes. A manual run is a dry run that keeps every image local.
+      PUBLISH: ${{ github.event_name == 'push' && github.ref_type == 'tag' }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Log in to the registry
+        if: env.PUBLISH == 'true'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: echo "$GITHUB_TOKEN" | docker login "$REGISTRY" -u "$GITHUB_ACTOR" --password-stdin
+      - name: Create a BuildKit builder that can attach attestations
+        # The default docker driver cannot store an SBOM or provenance. The builder image is pulled by tag.
+        run: docker buildx create --name release --driver docker-container --bootstrap --use
+      - name: Build the image for this architecture (push on a tag)
+        run: |
+          set -euo pipefail
+          VERSION="${RELEASE_TAG#v}"
+          IMAGE="$REGISTRY/${GITHUB_REPOSITORY,,}"
+          if [ "$PUBLISH" = true ]; then
+            output=(--sbom=true --provenance=mode=max --push)
+          else
+            output=(--load)
+          fi
+          docker buildx build --file deploy/Dockerfile --target runtime --platform "linux/$ARCH" \
+            "${output[@]}" \
+            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.version=$VERSION" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --tag "$IMAGE:$VERSION-$ARCH" .
+      - name: Build the operator image for this architecture (push on a tag)
+        run: |
+          set -euo pipefail
+          VERSION="${RELEASE_TAG#v}"
+          IMAGE="$REGISTRY/${GITHUB_REPOSITORY,,}"
+          if [ "$PUBLISH" = true ]; then
+            output=(--sbom=true --provenance=mode=max --push)
+          else
+            output=(--load)
+          fi
+          docker buildx build --file deploy/Dockerfile --target ops --platform "linux/$ARCH" \
+            "${output[@]}" \
+            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.version=$VERSION" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --tag "$IMAGE:$VERSION-$ARCH-ops" .
+      - name: Read the size of the shipped binary
+        run: |
+          set -euo pipefail
+          VERSION="${RELEASE_TAG#v}"
+          IMAGE="$REGISTRY/${GITHUB_REPOSITORY,,}"
+          docker run --rm --platform "linux/$ARCH" --entrypoint /usr/bin/stat \
+            "$IMAGE:$VERSION-$ARCH" -c %s /usr/local/bin/runnel > "binary-size-$ARCH.txt"
+          grep -Eq '^[0-9]+$' "binary-size-$ARCH.txt"
+          cat "binary-size-$ARCH.txt"
+      - name: Package the shipped binaries and notices
+        run: |
+          set -euo pipefail
+          VERSION="${RELEASE_TAG#v}"
+          IMAGE="$REGISTRY/${GITHUB_REPOSITORY,,}:$VERSION-$ARCH"
+          container=$(docker create "$IMAGE")
+          trap 'docker rm "$container" >/dev/null' EXIT
+          mkdir -p package assets
+          docker cp "$container:/usr/share/doc/runnel/." package/
+          for file in LICENSE NOTICE THIRD_PARTY_NOTICES; do test -s "package/$file"; done
+          cmp LICENSE package/LICENSE
+          cmp NOTICE package/NOTICE
+          for image in "$IMAGE" "$IMAGE-ops"; do
+            docker run --rm --entrypoint /bin/sh "$image" -ec '
+              cd /usr/share/doc/runnel
+              for file in LICENSE NOTICE THIRD_PARTY_NOTICES; do test -s "$file"; done
+            '
+          done
+          while read -r package_name binary; do
+            case "$package_name" in ''|'#'*) continue ;; esac
+            docker cp "$container:/usr/local/bin/$binary" "package/$binary"
+            dev/scripts/check-default-binary-vocabulary.sh "package/$binary"
+            archive="assets/$binary-$VERSION-linux-$ARCH.tar.gz"
+            tar -czf "$archive" -C package "$binary" LICENSE NOTICE THIRD_PARTY_NOTICES
+            for file in LICENSE NOTICE THIRD_PARTY_NOTICES; do
+              tar -xOzf "$archive" "$file" | cmp - "package/$file"
+            done
+            (cd assets && sha256sum "${archive#assets/}" > "${archive#assets/}.sha256")
+          done < deploy/release-binaries.txt
+          if [[ "$ARCH" == amd64 ]]; then cp package/{LICENSE,NOTICE,THIRD_PARTY_NOTICES} assets/; fi
+      - name: Keep release packages
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-packages-${{ matrix.arch }}
+          path: assets/
+          if-no-files-found: error
+      - name: Keep the binary size
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: binary-size-${{ matrix.arch }}
+          path: binary-size-${{ matrix.arch }}.txt
+          if-no-files-found: error
+  publish:
+    needs: [verify, build]
+    # Never on a manual dry run.
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      RELEASE_TAG: ${{ needs.verify.outputs.tag }}
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    steps:
+      - name: Log in to the registry
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: echo "$GITHUB_TOKEN" | docker login "$REGISTRY" -u "$GITHUB_ACTOR" --password-stdin
+      - name: Publish one multi-architecture image
+        run: |
+          set -euo pipefail
+          VERSION="${RELEASE_TAG#v}"
+          IMAGE="$REGISTRY/${GITHUB_REPOSITORY,,}"
+          docker buildx imagetools create --tag "$IMAGE:$VERSION" \
+            "$IMAGE:$VERSION-amd64" "$IMAGE:$VERSION-arm64"
+          DIGEST=$(docker buildx imagetools inspect "$IMAGE:$VERSION" --format '{{json .Manifest.Digest}}' | tr -d '"')
+          printf '%s' "$DIGEST" | grep -Eq '^sha256:[0-9a-f]{64}$'
+          echo "$IMAGE@$DIGEST" > image-digest.txt
+          cat image-digest.txt
+          docker buildx imagetools create --tag "$IMAGE:$VERSION-ops" \
+            "$IMAGE:$VERSION-amd64-ops" "$IMAGE:$VERSION-arm64-ops"
+          OPS_DIGEST=$(docker buildx imagetools inspect "$IMAGE:$VERSION-ops" --format '{{json .Manifest.Digest}}' | tr -d '"')
+          printf '%s' "$OPS_DIGEST" | grep -Eq '^sha256:[0-9a-f]{64}$'
+          echo "$IMAGE@$OPS_DIGEST" > ops-digest.txt
+          cat ops-digest.txt
+      - name: Install cosign
+        run: |
+          set -euo pipefail
+          GOBIN="$RUNNER_TEMP/bin" go install "github.com/sigstore/cosign/v2/cmd/cosign@$COSIGN_VERSION"
+          "$RUNNER_TEMP/bin/cosign" version
+      - name: Sign the image keylessly and verify the signature
+        run: |
+          set -euo pipefail
+          export PATH="$RUNNER_TEMP/bin:$PATH"
+          REF=$(cat image-digest.txt)
+          OPS_REF=$(cat ops-digest.txt)
+          cosign sign --yes "$REF"
+          cosign sign --yes "$OPS_REF"
+          for signed in "$REF" "$OPS_REF"; do
+            cosign verify "$signed" \
+              --certificate-identity-regexp "^https://github.com/${GITHUB_REPOSITORY}/.github/workflows/release.yml@refs/tags/v" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com
+          done
+      - name: Extract the SBOM of each platform
+        run: |
+          set -euo pipefail
+          VERSION="${RELEASE_TAG#v}"
+          REF=$(cat image-digest.txt)
+          docker buildx imagetools inspect "$REF" --format '{{ json .SBOM }}' > "sbom-$VERSION.spdx.json"
+          test -s "sbom-$VERSION.spdx.json"
+          jq -e 'length > 0' "sbom-$VERSION.spdx.json" >/dev/null
+      - name: Keep the digest and the SBOM
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-publish
+          path: |
+            image-digest.txt
+            ops-digest.txt
+            sbom-*.spdx.json
+          if-no-files-found: error
+  release:
+    needs: [verify, publish]
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      RELEASE_TAG: ${{ needs.verify.outputs.tag }}
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Install the pinned Rust toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+      - name: Download the gate evidence
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: memory-gate
+          path: memory-gate
+      - name: Download the binary sizes
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: binary-size-*
+          merge-multiple: true
+          path: sizes
+      - name: Download the release notes, the digest and the SBOM
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: published
+      - name: Render the release numbers
+        run: |
+          set -euo pipefail
+          # memory-report reads the size of each --binary path with fs::metadata. The build job kept
+          # only the size, so an empty file of exactly that size stands in for the binary here.
+          for arch in amd64 arm64; do
+            truncate -s "$(cat "sizes/binary-size-$arch.txt")" "sizes/runnel-$arch"
+          done
+          evidence=()
+          for limit in 512 1024; do
+            summary=$(find memory-gate -path "*evidence-$limit/summary.json" | head -n 1)
+            test -n "$summary" || { echo "no gate summary for $limit MiB" >&2; exit 1; }
+            evidence+=(--evidence "$summary")
+          done
+          cargo run --locked --quiet -p runnel-ci --bin runnel-ci -- memory-report "${evidence[@]}" \
+            --binary "amd64=sizes/runnel-amd64" --binary "arm64=sizes/runnel-arm64" \
+            --release "$RELEASE_TAG" \
+            --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            > "release-numbers-$RELEASE_TAG.md"
+          test -s "release-numbers-$RELEASE_TAG.md"
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          VERSION="${RELEASE_TAG#v}"
+          {
+            cat published/release-notes.md
+            printf '\n## Images\n\nRuntime: `%s`\n\nOperations: `%s`\n\n' \
+              "$(cat published/image-digest.txt)" "$(cat published/ops-digest.txt)"
+            cat "release-numbers-$RELEASE_TAG.md"
+          } > release-body.md
+          # A release candidate is a pre-release and never the latest release.
+          flags=()
+          case "$RELEASE_TAG" in
+            *-rc.*) flags+=(--prerelease --latest=false) ;;
+          esac
+          gh release create "$RELEASE_TAG" --title "$RELEASE_TAG" \
+            --notes-file release-body.md --verify-tag "${flags[@]}" \
+            "published/sbom-$VERSION.spdx.json" \
+            "release-numbers-$RELEASE_TAG.md" \
+            sizes/binary-size-amd64.txt sizes/binary-size-arm64.txt \
+            published/image-digest.txt published/ops-digest.txt \
+            published/LICENSE published/NOTICE published/THIRD_PARTY_NOTICES \
+            published/*.tar.gz published/*.tar.gz.sha256 \
+            schemas/*.json

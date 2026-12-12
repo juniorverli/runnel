@@ -1,0 +1,27 @@
+[package]
+name = "runnel-mysql"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[features]
+# Reads an Airbyte-format manifest directly; the tests that feed one need it.
+airbyte-import = ["runnel-core/airbyte-import"]
+
+[dependencies]
+base64.workspace = true
+futures-util = { version = "0.3", default-features = false }
+runnel-core = { path = "../../runnel/core" }
+chrono.workspace = true
+jsonschema.workspace = true
+mysql_async = { version = "0.37.1", default-features = false, features = ["minimal-rust", "rustls-tls", "tls12", "aws-lc-rs", "binlog"] }
+rustls.workspace = true
+serde.workspace = true
+serde_json = { workspace = true, features = ["arbitrary_precision"] }
+tokio.workspace = true
+
+[[test]]
+name = "destination"
+required-features = ["airbyte-import"]

@@ -1,0 +1,6 @@
+id: source-orrery
+streams:
+  - name: bodies
+    sync_mode: full_refresh
+config:
+  body_name: halcyon

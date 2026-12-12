@@ -1,0 +1,18 @@
+[package]
+name = "runnel-airbyte"
+publish = false
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+runnel-core = { path = "../core" }
+
+[dev-dependencies]
+chrono.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,62 @@
+code	family	crate	summary	action
+OUZ-ANALYSIS-AUTOMATIC-DUPLICATE	analysis	ouzel-engine	An automatic field is listed twice in the analysis.	List each built-in field once.
+OUZ-ANALYSIS-AUTOMATIC-UNKNOWN	analysis	ouzel-engine	An automatic field is not one Ouzel has: the built-in fields are summary and sentiment.	Use summary or sentiment, or write the field as a manual field under fields.
+OUZ-ANALYSIS-FIELD-DUPLICATE	analysis	ouzel-engine	Two fields of one analysis produce a column of the same name.	Rename one of the fields, or remove the automatic field it repeats.
+OUZ-ANALYSIS-FIELD-INVALID	analysis	ouzel-engine	A manual field is not a JSON-schema property Ouzel can use: its name, type, enum or instruction is malformed.	Give each field a lower-case name and one JSON type, or a pair with null; give enum as a non-empty list of strings.
+OUZ-ANALYSIS-FIELDS-EMPTY	analysis	ouzel-engine	The analysis asks for no automatic and no manual field, so there is nothing to answer.	List at least one automatic field or one manual field.
+OUZ-ANALYSIS-GROUP-INVALID	analysis	ouzel-engine	A group is malformed: it names a field the analysis does not have, or a field that is already in another group.	Name only fields of the analysis, and put each field in at most one group.
+OUZ-BATCH-JOB-FAILED	batch	ouzel-cli	A batch job failed or expired, was submitted once more and failed again, so the window failed and committed nothing.	Read the provider's job state, fix the cause (quota, model, input), then run again: the collected answers are cached.
+OUZ-BATCH-REQUIRES-BATCH-MODE	batch	ouzel-engine	A batch block is set but the mode is not batch.	Set ouzel.mode to batch, or remove the batch block.
+OUZ-BATCH-SUBMIT-FAILED	batch	ouzel-cli	The provider refused a batch job call (create, search or status), so the run stopped and committed nothing.	Check the model settings, the quota and the access of the Vertex service agent to the destination bucket.
+OUZ-BLOCK-REQUIRED	block	ouzel-cli	The connection has no ouzel block, so there is nothing for Ouzel to run.	Add an ouzel block, or run the connection with runnel or sluice.
+OUZ-BUDGET-EXHAUSTED	budget	ouzel-engine	The next model call would pass limits.max_calls_per_run, so the run stopped and committed nothing.	Run again: the result cache keeps the paid work, and the next run makes only the calls that are missing.
+OUZ-CIRCUIT-OPEN	circuit	ouzel-cli	The model failed too many calls in a row, or every row of the window failed on a retryable error, so nothing was committed.	Wait for the provider, then run again: the paid results are cached and only the missing calls are made.
+OUZ-CLASSIFICATION-MODE-INVALID	classification	ouzel-engine	A classification is not exactly one of manual (labels and a taxonomy name and version) or smart (a taxonomy file).	Use taxonomy name and version with labels, or taxonomy file alone; propose and drift only with a file.
+OUZ-FIELD-INVALID	field	ouzel-engine	A value has the wrong type or is out of range.	Fix the value at the reported pointer; the detail names what is expected.
+OUZ-FIELD-REQUIRED	field	ouzel-engine	A required field is missing.	Add the field at the reported pointer.
+OUZ-FROM-CYCLE	from	ouzel-engine	Operations read each other's results in a cycle.	Break the cycle: an operation reads the audio, an input column or an operation that does not read it back.
+OUZ-FROM-INVALID	from	ouzel-engine	The from value is not allowed for this kind of operation.	A transcription reads the audio; a summary reads text; use audio, an operation name or input.<column> as the kind allows.
+OUZ-FROM-NOT-TEXT	from	ouzel-engine	from names an operation whose result is not text.	Read a transcription or a summary.
+OUZ-FROM-REQUIRED	from	ouzel-engine	An operation needs a from value because the output has no single transcription to default to.	Set from to an operation name or input.<column>.
+OUZ-FROM-UNKNOWN-INPUT	from	ouzel-engine	from names an input column that the input stream does not have.	Use a column of the input stream.
+OUZ-FROM-UNKNOWN-OPERATION	from	ouzel-engine	from names an operation that the output does not have.	Use the name of an operation of the same output.
+OUZ-INPUT-INVALID	input	ouzel-cli	An input row has no value for a primary key column of the output, so its output row could not be deduplicated.	Fix the origin rows, or name a primary key that every input row has.
+OUZ-INPUT-SCHEMA-UNDECLARED	input	ouzel-cli	The input columns are not declared offline, so name collisions and unknown properties were not checked against them.	Declare the input columns in the files source, or accept that a run finds the rest.
+OUZ-ITEM-LIMIT	item	ouzel-cli	The captured input window has more rows than limits.max_items_per_run permits.	Use a smaller input window or raise the limit for the instance.
+OUZ-LABEL-INVALID	label	ouzel-engine	A label identifier is other, or appears twice.	Give each label a unique identifier; other is reserved for items that fit no label.
+OUZ-MODEL-AUTH-FAILED	model	ouzel-cli	The model refused the credentials (401 or 403), so the run stopped and committed nothing.	Grant the caller the Vertex AI user role in the project, then run again.
+OUZ-ONLY-LIST-INVALID	only	ouzel-engine	ouzel.only names no source or both, or its stream is not a full-refresh stream of its own, or its list cannot be read.	Name one of path or stream, make the stream a full_refresh stream of its own, and check the list's key column.
+OUZ-OPERATION-COLUMN-COLLISION	operation	ouzel-engine	Two operations produce a column of the same name.	Rename one operation.
+OUZ-OPERATION-KIND-INVALID	operation	ouzel-engine	The kind is not transcription, summary, sentiment, classification, structured or analysis.	Use one of the six kinds.
+OUZ-OPERATION-NAME-COLLIDES	operation	ouzel-engine	An operation name, or a column it produces, is the name of an input column.	Rename the operation.
+OUZ-OPERATION-NAME-INVALID	operation	ouzel-engine	An operation name is not a lower-case identifier of at most 32 bytes.	Use letters, digits and underscores, starting with a letter.
+OUZ-ORDER-BY-NOT-DECLARED	order	ouzel-engine	order_by names a column that the table's schema does not declare.	Declare the column in output.stream_schemas, or use _ouzel_enriched_at.
+OUZ-OUTPUT-INVALID	output	ouzel-cli	The enriched rows do not fit the table schema in output.stream_schemas, or the table is not an output of the block.	Declare each column with the type the operation produces, and list required columns every row has.
+OUZ-PRICING-MISSING	pricing	ouzel-cli	Model pricing is missing, so USD estimates and costs are zero.	Set ouzel.model.pricing to the model prices per million tokens.
+OUZ-PROMPT-FILE-UNREADABLE	prompt	ouzel-cli	A prompt file cannot be read, or is not a valid MiniJinja template.	Fix the path or the template syntax.
+OUZ-REQUIRED-COLUMN-MISSING	required	ouzel-engine	The table's schema does not require or declare a column every row has: the primary key, _ouzel_status, or a taxonomy version.	Add the column to required and to properties; `ouzel describe` prints them.
+OUZ-RESULT-CACHE-FAILED	result	ouzel-cli	The store that holds the result cache or the taxonomy locks failed, so the run stopped: it never pays for a result it cannot keep.	Check the destination's access and run again.
+OUZ-SLUICE-BLOCK-PRESENT	sluice	ouzel-engine	A connection holds both a sluice block and an ouzel block.	Split them: enrich in one connection, transform in a connection that reads its output.
+OUZ-SPEND-STORE-FAILED	spend	ouzel-cli	The store that records billed usage failed, so the run stopped.	Restore the destination control store and check its spend records before retrying.
+OUZ-STREAM-SCHEMA-MISSING	stream	ouzel-engine	An output table has no schema in output.stream_schemas.	Declare the table's schema; `ouzel describe` prints one to copy.
+OUZ-STREAM-SCHEMA-PROPERTY-UNKNOWN	stream	ouzel-engine	A property of a table's schema is neither an input column nor a column an operation or the row produces.	Remove it, or fix the name; `ouzel describe` lists the columns.
+OUZ-STREAM-SCHEMA-UNKNOWN-TABLE	stream	ouzel-engine	output.stream_schemas names a table that is not an output of the ouzel block.	Remove the schema or add the output.
+OUZ-STREAM-UNKNOWN	stream	ouzel-engine	The enrich stream is not one of the connection's streams.	Name a stream of the connection.
+OUZ-TABLE-UNKNOWN	table	ouzel-cli	describe names a table that is not an output of the ouzel block.	Use the name of an output table.
+OUZ-TAXONOMY-ALREADY-APPROVED	taxonomy	ouzel-engine	A taxonomy that is already approved was given to approve: a version is approved once.	Edit a draft of the next version and approve that one.
+OUZ-TAXONOMY-DRAFT	taxonomy	ouzel-cli	A taxonomy file is a draft: Ouzel classifies only with an approved taxonomy.	Approve the draft with ouzel taxonomy approve.
+OUZ-TAXONOMY-EDITED-WITHOUT-VERSION	taxonomy	ouzel-engine	The labels of a taxonomy version differ from the label set it was first locked with.	Raise the taxonomy version instead of editing the labels in place, or restore the locked labels.
+OUZ-TAXONOMY-FILE-UNREADABLE	taxonomy	ouzel-cli	A taxonomy file cannot be read.	Fix the path, or check that the file is in the configuration repository.
+OUZ-TAXONOMY-NAME-MISMATCH	taxonomy	ouzel-cli	The approved taxonomy file in the configuration repository has another name than the draft.	Approve into the file of the same taxonomy, or pass the right --out.
+OUZ-TAXONOMY-NOT-APPROVED-YET	taxonomy	ouzel-cli	A smart classification names a taxonomy file that does not exist yet, so its column stays null until one is approved.	Run ouzel taxonomy propose, review the draft and approve it.
+OUZ-TAXONOMY-OPERATION-UNKNOWN	taxonomy	ouzel-cli	The connection has no single smart classification the command could act on.	Pass --operation with the name of a classification whose taxonomy is a file.
+OUZ-TAXONOMY-PROPOSE-FAILED	taxonomy	ouzel-engine	The model could not propose a taxonomy, or its answer held no usable label.	Read the detail, check the model settings and run propose again: nothing was written.
+OUZ-TAXONOMY-SAMPLE-EMPTY	taxonomy	ouzel-engine	There is no text to sample for a proposal.	Run the connection so its results are cached, or classify an input column.
+OUZ-TAXONOMY-VERSION-NOT-NEWER	taxonomy	ouzel-cli	The approved taxonomy file already holds this version or a newer one.	Propose and approve the next version instead of overwriting one.
+OUZ-TAXONOMY-WRITE-FAILED	taxonomy	ouzel-cli	A taxonomy or backfill file could not be written.	Check the path and its permissions.
+OUZ-TOKEN-LEDGER-INVALID	token	ouzel-cli	A RUNNEL_TOKEN_* variable holds a value Ouzel cannot read.	Set RUNNEL_TOKEN_LIMIT to a positive integer, RUNNEL_TOKEN_LIMIT_PERIOD to day or month, and RUNNEL_TOKEN_LEDGER to an absolute directory or a gs:// location.
+OUZ-TOKEN-LEDGER-REQUIRED	token	ouzel-cli	RUNNEL_TOKEN_LIMIT is set but RUNNEL_TOKEN_LEDGER is not, so the installation total has nowhere to live.	Set RUNNEL_TOKEN_LEDGER to an absolute directory or a gs:// location.
+OUZ-TOKEN-LEDGER-UNREACHABLE	token	ouzel-cli	RUNNEL_TOKEN_LIMIT is set and the token ledger cannot be read or written, so no model call was made.	Restore access to the ledger named by RUNNEL_TOKEN_LEDGER and run again.
+OUZ-TOKEN-LIMIT-REACHED	token	ouzel-cli	The next model call would pass the stage total (budget.max_tokens) or the installation total (RUNNEL_TOKEN_LIMIT), so no call was made.	Raise the named key or wait for the period to end; the window is published when it completes and paid results are reused from the cache.
+OUZ-TOKEN-LIMIT-REQUIRED	token	ouzel-cli	The stage sets no budget.max_tokens, so nothing bounds what it may spend.	Set ouzel.budget.max_tokens, and an optional ouzel.budget.period (day or month).
+OUZ-UNKNOWN-KEY	unknown	ouzel-engine	A document holds a key it does not define.	Remove the key or fix its spelling.

@@ -1,0 +1,177 @@
+# Schema drift
+
+**Experimental.** The classes, the policy keys and the diagnostic codes below can change before 1.0. Every class is proven through the `runnel` binary against the object-store emulators and the local destination, and against real PostgreSQL and MySQL servers and a DuckDB file. For Snowflake, Redshift, ClickHouse and BigQuery the proof runs against statement-recording fakes, and for Databricks against its planner only. SQL Server is not proven (see [Proof and what is not proven](#proof-and-what-is-not-proven)). No test ran against a real cloud service.
+
+A stream's schema can change between runs: the source adds a field, drops one or changes a type. Runnel compares the schema of the current run with the schema recorded by the last committed run, classifies each difference, and decides by policy before it writes anything.
+
+## What is compared
+
+- The current schema is the declared schema of the stream, or the discovered schema for a database source.
+- The previous schema is the document recorded at `connections/<connection_id>/schemas/<hash>.json` by the last committed run. The commit pointer in the destination's control store names that hash. Runnel keeps no other store.
+- Only top-level fields are columns. A nested object or array is one JSON column, and a change inside it is not drift.
+
+## Classes
+
+Each class has one diagnostic code.
+
+| Class | What changed | Code |
+| --- | --- | --- |
+| additive | A new nullable field. | `RNL-SCHEMA-DRIFT-ADDITIVE` |
+| removal | A field the previous schema had is gone. | `RNL-SCHEMA-DRIFT-REMOVAL` |
+| widening | A type change that keeps every value (with one precision limit, below), or a required field that became optional. | `RNL-SCHEMA-DRIFT-WIDENING` |
+| breaking | Any other type change, a new required field, an optional field that became required, or a change of the primary key or of the cursor. | `RNL-SCHEMA-DRIFT-BREAKING` |
+
+The widening type changes are:
+
+| From | To |
+| --- | --- |
+| any scalar type | `string` |
+| `integer` | `number` |
+| `integer` | a decimal with at least 19 digits before the point |
+| a decimal | a decimal with more digits before and after the point |
+| `date` | `date-time` |
+
+`integer` to `number` has a precision limit. A `number` is binary64 in Avro and Parquet files and in every destination that stores it as a double, so an integer above 2^53 is rounded there. The diagnostic says so, and the default policy refuses the change. PostgreSQL's `numeric` is exact. Allow it with `widening: apply` only when the values stay below 2^53, or use a decimal.
+
+Every other type change is breaking, for example `string` to `integer`, `number` to `integer`, `date-time` to `date`, a scalar to an object, or an object or an array to `string`.
+
+A change of the cursor (its field or its type) is breaking, and for a streaming stream the field is the one the position is read from (`position.field`; a run recorded before the field was kept still loads, and is compared by the cursor type alone), and so is a change of the primary key where the key decides what is stored: in `append_deduped` and `overwrite_deduped`, and in any destination table. The diagnostic names the old and the new definition ("the primary key changed from [id] to [id, region]", "the cursor changed from updated_at (datetime) to created_at (datetime)").
+
+An append stream can start with a full-refresh baseline and switch to incremental when it has no committed cursor. After the first incremental checkpoint, an incremental run with another cursor than the recorded one is breaking. A full-refresh run on the same output, such as a re-baseline, has no cursor: it is not a cursor change, it commits as it does without drift checking, and it leaves the recorded cursor in place, so the next incremental run is held to it. Adding the first declared primary key is independent of the hand-off. A plain object-store append can adopt the key, while a table or deduplicating mode treats a change from a recorded empty key as breaking.
+
+Runnel records each stream's definition (key, cursor field and cursor type) beside its committed state, at `connections/<connection_id>/definitions/<hash>.json`, and compares against it before any source request. Limits:
+
+- A stream committed by a build that did not record its definition has no key comparison. Its cursor is still compared by the digest the commit pointer holds, and the diagnostic then names the cursor kind it has but not the old field. The record is written by the first run that passes the check, so the next change is compared in full.
+- In a plain `append` or `overwrite` on an object store the key decides nothing that is stored, so a key change there is not drift. A changed source document still ends in `RNL-STATE-IDENTITY-MISMATCH`.
+- MySQL and SQL Server also refuse a key change of an existing table with their own diagnostics.
+
+## Policy
+
+Set `schema_drift` in the connection's `output`, and override it for one stream under the stream's own `schema_drift`. A stream's key wins over the connection's. This is the only place the policy is written.
+
+```yaml
+output:
+  schema_drift:
+    additive: apply     # apply (default) | refuse
+    removal: keep       # keep (default) | refuse
+    widening: refuse    # refuse (default) | apply
+streams:
+  - name: orders
+    schema_drift:
+      widening: apply
+```
+
+| Class | Values | Default | Meaning |
+| --- | --- | --- | --- |
+| additive | `apply`, `refuse` | `apply` | `apply` adds the column. `refuse` stops the run. |
+| removal | `keep`, `refuse` | `keep` | `keep` leaves the column in place and writes null for the missing field. `refuse` stops the run. |
+| widening | `refuse`, `apply` | `refuse` | `apply` changes the column to the wider type. `refuse` stops the run. |
+| breaking | none | refused | Always refused. No key allows it. |
+
+`runnel validate` checks the values, and refuses a value the destination cannot honour with `RNL-SCHEMA-DRIFT-POLICY-UNSUPPORTED`. It checks only keys you wrote: the defaults are never a validation error. The defaults above are the engine's. For a destination whose manifest does not list a default value, the default is the nearest value it lists: SQL Server, BigQuery and Redshift list only `removal: refuse`, so an unwritten `removal` means `refuse` there, and a class a destination lists no value for (ClickHouse) is refused. A change that the destination's own layout check refuses first (Redshift, ClickHouse, SQL Server) ends with that destination's code, not a drift code. A value outside the vocabulary is `RNL-SCHEMA-DRIFT-POLICY-INVALID`.
+
+## What a refusal does
+
+A refused run writes nothing and does not move the cursor. The diagnostic names the stream, the field, the old type and the new type, and tells the operator what to do. For a breaking change the choices are:
+
+- Reset the stream's state with a refresh: `runnel state reset --connection <file> --stream-key <key> --confirm <key>`. The stream starts a new generation under the new schema.
+- Or give the stream a new name, which writes a new table or folder and leaves the old one as it was.
+
+For an additive, removal or widening refusal the operator can also change the policy to `apply` (or `keep`) and run again. After a refusal, a run under the old schema, or under an allowed policy, continues normally.
+
+When any change in the run is refused, `runnel run` exits with a run failure. It prints the message and action on stderr, with one JSON line per refusal when `--json` is set. The failed run record stores the registered error code and the refused changes under `step_failure.schema_changes`. The JSON run result exposes those changes under `schema_changes` when it returns the stored record.
+
+## What an applied change reports
+
+An applied change appears in the run's status output as a `schema_changes` array (text mode prints one `Schema change applied` line for each). Each entry has `code`, `class`, `stream`, `field`, `old_type`, `new_type` and `outcome`. Nothing is added to the output contract: no new metadata column, and `_runnel_metadata_json` is unchanged.
+
+## Typed columns
+
+A stream with a declared schema lands in one typed column for each top-level field in every destination that has columns: the SQL destinations and the columnar file formats. A nested value (object or array) is a JSON column in a database that has a JSON type, and a JSON string elsewhere. The four metadata columns of the [output contract](output-contract.md) are unchanged, and `_runnel_data_json` still holds the whole record.
+
+A value that does not fit its column follows the existing rule for `field_changes` in `_runnel_metadata_json`. There is no new quarantine.
+
+### Type mapping
+
+| Schema type | PostgreSQL | MySQL | SQL Server | DuckDB | BigQuery |
+| --- | --- | --- | --- | --- | --- |
+| `string` | `text` | `longtext` | `nvarchar(max)` | `VARCHAR` | `STRING` |
+| `integer` | `bigint` | `bigint` | `bigint` | `BIGINT` | `INT64` |
+| `number` | `numeric` | `decimal(65,30)` | `decimal(38,9)` | `DOUBLE` | `NUMERIC` |
+| `number` with `format: decimal` | `numeric(p,s)` | `decimal(p,s)` | `decimal(p,s)` | `DECIMAL(p,s)` | `NUMERIC` |
+| `boolean` | `boolean` | `tinyint(1)` | `bit` | `BOOLEAN` | `BOOL` |
+| `date` | `date` | `date` | `date` | `DATE` | `DATE` |
+| `date-time` | `timestamptz` | `datetime(6)`, UTC | `datetimeoffset(6)` | `TIMESTAMPTZ` | `TIMESTAMP` |
+| `date-time-local` | `timestamp` | `datetime(6)` | `datetime2(6)` | `TIMESTAMP` | `DATETIME` |
+| `time` | `time without time zone` | `longtext` (text) | `nvarchar(max)` (text) | `VARCHAR` (text) | `TIME` |
+| object, array | `jsonb` | `json` | `nvarchar(max)` | `JSON` | `JSON` |
+
+| Schema type | Snowflake | Redshift | Databricks | ClickHouse |
+| --- | --- | --- | --- | --- |
+| `string` | `VARCHAR` | `VARCHAR(65535)` | `STRING` | `String` |
+| `integer` | `NUMBER(38,0)` | `BIGINT` | `DECIMAL(38,0)` | `Int64` |
+| `number` | `NUMBER(38,9)` | `DOUBLE PRECISION` | `DOUBLE` | `Float64` |
+| `number` with `format: decimal` | `NUMBER(p,s)` | `DECIMAL(p,s)` | `DECIMAL(38,s)`, from a `decimal: {scale}` annotation | `Decimal(p,s)`, from `precision` and `scale` keys |
+| `time` | `VARCHAR` (text) | `TIME` | `STRING` (text) | `String` (text) |
+| `boolean` | `BOOLEAN` | `BOOLEAN` | `BOOLEAN` | `Bool` |
+| `date` | `DATE` | `DATE` | `DATE` | `Date32` |
+| `date-time` | `TIMESTAMP_TZ` | `TIMESTAMPTZ` | `TIMESTAMP` | `DateTime64(6, 'UTC')` |
+| `date-time-local` | `TIMESTAMP_NTZ` | `TIMESTAMP` | `STRING`; `TIMESTAMP_NTZ` only for `format: date-time-ntz` | `String` |
+| object, array | `VARIANT` | `VARCHAR(65535)` (JSON text) | `STRING`, or `VARIANT` | `String`, or `JSON` with `use_json_type` |
+
+A destination that has no column type for a kind stores the field as text: a `time` field is text in MySQL, SQL Server, DuckDB, Snowflake, Databricks and ClickHouse. For files, [Value types](../compatibility/destination-output-contract.md#value-types) gives the Avro and Parquet mapping, and this page's classification applies to them. CSV and ORC files declare no types in the file itself, so a type change is a change of the schema document only.
+
+### Destinations that cannot
+
+| Destination | Why it has no typed columns |
+| --- | --- |
+| `sheets` | A sheet is a grid of cells. The declared properties are written as cells, and the sheet has no column types to change. |
+| `pubsub` | A message carries the record as JSON text. There is no table. |
+| `devnull` | It writes no record. |
+
+A policy key on these destinations is refused by `runnel validate`, and a run does not compare the schema of their streams at all: no drift decision stands in front of the destination's own rules. A tab of a sheet has a header rule of its own that a new column can break, with the destination's own diagnostic.
+
+## Support by destination
+
+`apply`, `refuse` and `keep` name the values the destination accepts. The manifest of each destination declares the same lists under `schema_drift`, and `runnel validate` reads them.
+
+| Destination | additive | removal | widening | How a widening is applied |
+| --- | --- | --- | --- | --- |
+| `local`, `gcs`, `s3`, `azure_blob` | `apply`, `refuse` | `keep`, `refuse` | `refuse`, `apply` | The next file carries the wider type. Earlier files keep their type. |
+| `postgres` | `apply`, `refuse` | `keep`, `refuse` | `refuse`, `apply` | `ALTER TABLE ... ALTER COLUMN ... TYPE ... USING ...`. A removed `NOT NULL` column gets `DROP NOT NULL`. |
+| `mysql`, `duckdb`, `snowflake`, `databricks` | `apply`, `refuse` | `keep`, `refuse` | `refuse` | Not implemented. Use a state reset. |
+| `mssql`, `bigquery` | `apply`, `refuse` | `refuse` | `refuse` | Not implemented. A removed column is a layout mismatch, or cannot take nulls. |
+| `redshift` | `refuse` | `refuse` | `refuse` | Not implemented. The destination sends no `ALTER`: a table whose columns differ from the declared ones ends with `RNL-REDSHIFT-DESTINATION-LAYOUT-MISMATCH`, whatever the policy. Only a required field that became optional, or a change between kinds stored in the same `VARCHAR(65535)` column, reaches the drift check. |
+| `clickhouse` | none | none | none | The adapter adds no column and keeps its own layout check: any change of the declared columns ends with `append_layout_mismatch`, after the source was read and before anything is staged. The drift check does not take part. |
+| `sheets`, `pubsub`, `devnull` | none | none | none | No typed columns. |
+
+Notes:
+
+- On object stores a view carries more than one schema after a change. A reader must match columns by name and merge schemas. See [Adding a column to an append view](../compatibility/destination-output-contract.md#adding-a-column-to-an-append-view).
+- An Iceberg layout stays additive-only. A removal or a widening is refused with `RNL-ICEBERG-PUBLICATION-SCHEMA-CHANGE`.
+- The `jsonl` format has no columns. A change in the schema is recorded, and the file shape does not change.
+- Snowflake creates its transient staging table before the check, so a refused Snowflake run can leave a `runnel_stage_*` table behind, and records its control documents. Nothing is published and the cursor does not move.
+- Streaming-feed streams and discovered database sources are checked in the same preflight as other streams, before the first write of the run. One test runs a drift scenario through a streaming feed (a change of a gRPC stream's `position.field` on the local destination, refused as a cursor change before the feed subscribes); no test does so for a discovered database source, and the schema classes are not exercised through a streaming feed.
+
+## Proof and what is not proven
+
+What each destination's tests show, and what they cannot.
+
+| Destination | Proof | Where |
+| --- | --- | --- |
+| `gcs`, `s3`, `azure_blob` | Every class through the `runnel` binary against the floci emulators. A refused run leaves the commit pointer's stream views and cursor states unchanged and sends the source no request. An applied run is read back: the new part holds the new column as null, a dropped field reads null, a widened id is stored as a number while the old parts keep their integers. | `drift::gcs`, `drift::s3`, `drift::azure` in `runnel/cli/tests/object_store_emulators.rs`, run by `dev/scripts/test-*-emulator.sh` |
+| `local` | Every class through the binary, a primary-key change, a cursor change. | `runnel/cli/tests/schema_drift_local.rs` |
+| `postgres`, `mysql` | Every class the destination lists, against a throwaway server. The `ALTER` statements run for real and the columns are read back from `information_schema`. | `adapters/postgres/tests/destination_db.rs`, `adapters/mysql/tests/destination.rs` (ignored by default; they need a disposable server) |
+| `duckdb` | Every class the destination lists, against a database file. A removed column is kept with nulls. | `adapters/duckdb/tests/run.rs` |
+| `snowflake`, `redshift`, `clickhouse`, `bigquery` | Run-level tests against statement-recording fakes. A fake records the text it receives and runs none of it. | The adapter's `tests` folder |
+| `databricks` | The planner only. No run-level fake exists. | `adapters/databricks/tests/unit/planner.rs` |
+| the external (table) path of the core check | Unit tests of the check with an in-memory store, in `overwrite` mode, including the key. | `runnel/core/tests/unit/execution/execute_commit/drift_tests.rs` |
+
+Not proven:
+
+- SQL Server: no test ran. The test image (`azure-sql-edge`) does not start on the aarch64 host used here, and no x86 host was available. The manifest and the planner tests are all there is.
+- Snowflake, Redshift, ClickHouse, BigQuery: whether the real service accepts the statements the adapter sends. Databricks: the run path (refusal before any write, the `ALTER TABLE ... ADD COLUMNS` of the publication, the policy plumbing) is not exercised at all.
+- BigQuery in `overwrite` mode: only a breaking change is tested. A primary-key or cursor change at run level is tested on `local` and in the core unit tests only.
+- A streaming feed: only the change of the position field runs through it (gRPC, local destination). A discovered database source: no drift scenario runs through it.
+- No test ran against a real cloud service, and the emulators are third-party implementations.
+- A stream committed before the definition record existed has no primary-key comparison until its next run (see Classes).

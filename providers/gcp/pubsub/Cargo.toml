@@ -1,0 +1,30 @@
+[package]
+name = "runnel-pubsub"
+publish = false
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "The Pub/Sub publisher for domain events: the topics:publish REST call behind the core's publish port, with ADC and the shared hardened HTTP builder."
+
+[features]
+default = []
+otel = ["dep:opentelemetry"]
+
+[dependencies]
+chrono.workspace = true
+jsonschema.workspace = true
+opentelemetry = { version = "0.33.0", default-features = false, features = ["trace"], optional = true }
+runnel-core = { path = "../../../runnel/core", features = ["events"] }
+runnel-gcp-auth = { path = "../gcp-auth" }
+runnel-http = { path = "../../../common/http" }
+reqwest.workspace = true
+base64.workspace = true
+serde_json = { workspace = true, features = ["arbitrary_precision"] }
+
+[dev-dependencies]
+runnel-local = { path = "../../../adapters/local" }
+tiny_http.workspace = true
+
+[lints]
+workspace = true

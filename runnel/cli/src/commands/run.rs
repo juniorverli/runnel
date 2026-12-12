@@ -1,0 +1,624 @@
+//! `runnel run`: execute and publish one complete run through the configured
+//! destination adapter.
+//!
+//! Run, recovery, and publication outcomes are decided by the core
+//! (`runnel_core::commit`) and by the destination's runtime
+//! (`runnel_core::destinations::DestinationRuntime`). This module selects the
+//! runtime by destination type, composes its ports, and projects the outcome to
+//! output, lifecycle logs, and the exit code.
+#[cfg(test)]
+use runnel_runtime::cloud_execution::cloud_run_execution_reference_from;
+use runnel_runtime::cloud_execution::{attach_cloud_run_execution, cloud_run_execution_reference};
+
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::sync::Arc;
+
+use runnel_core::commit::RunFailure;
+use runnel_core::destinations::RunInvocation;
+use runnel_core::execution::{CancellationPort, RequestObserver};
+use runnel_runtime::cancellation::{self, SignalCancellation};
+use runnel_runtime::exit::{EXIT_NOT_STARTED, EXIT_RUN_FAILED, EXIT_SUCCESS, failed_exit_code};
+#[cfg(test)]
+pub(super) use runnel_runtime::invocation::logical_run_id;
+use runnel_runtime::invocation::{chained_run_id, runs_again};
+use runnel_runtime::result::{
+    self, Console, Process, RunLogEvent, RunTerminalEvent, committed_attempt, emit_run_log_events,
+    emit_run_terminal_event, idle_published, run_resources_event,
+};
+#[cfg(test)]
+use runnel_runtime::result::{run_error_value, run_lifecycle_event};
+use uuid::Uuid;
+
+use super::log;
+use super::resources::{self, ResourceArgs};
+use super::telemetry::{Telemetry, Timeline};
+use super::{configured_connection_digest, valid_idempotency_key};
+
+#[derive(clap::Args)]
+pub(crate) struct RunArgs {
+    /// Connection document; it names its source and destination.
+    #[arg(long)]
+    connection: Option<PathBuf>,
+    /// Names this run: a run started again with the same key returns the outcome of the first
+    /// instead of running twice.
+    #[arg(long)]
+    idempotency_key: Option<String>,
+    #[arg(long)]
+    json: bool,
+    #[command(flatten)]
+    resources: ResourceArgs,
+    /// Run again, up to this many runs in all (1 to 1000), while each succeeds leaving
+    /// windows for the next (`windows_remaining`): a backfill continues in this process, each
+    /// run committing what it read. Each run has its own deadline and limits.
+    #[arg(long, default_value_t = 1)]
+    max_runs: u32,
+    #[command(flatten)]
+    webhook: super::webhook::WebhookArgs,
+}
+
+pub(crate) fn run(mut args: RunArgs) -> ExitCode {
+    // First, so a SIGTERM that arrives while the run is still loading (a stopping `serve` hands
+    // its own on at once) cancels it instead of killing it.
+    cancellation::reset();
+    let telemetry = Telemetry::from_environment();
+    if cancellation::install_signal_handler().is_err() {
+        return ExitCode::from(start_failed(
+            &mut Process,
+            args.json,
+            None,
+            None,
+            "signal_handler_unavailable",
+            None,
+        ));
+    }
+    if let Some(connection) = args.connection.as_deref() {
+        args.connection = Some(super::config_dir::resolve_connection(connection));
+    }
+    let _snapshot = match args
+        .connection
+        .as_deref()
+        .map(super::config_snapshot::load)
+        .transpose()
+    {
+        Ok(snapshot) => snapshot.flatten(),
+        Err(error) => {
+            eprintln!("runnel run configuration: {error}");
+            telemetry.shutdown();
+            return ExitCode::from(EXIT_NOT_STARTED);
+        }
+    };
+    if let Some(snapshot) = &_snapshot {
+        args.connection = Some(snapshot.connection.clone());
+    }
+    let host = RunHost {
+        cancellation: &SignalCancellation,
+        telemetry: &telemetry,
+        connection_pin: configured_connection_digest(),
+        runs_sharing: 1,
+        request_observer: None,
+        process_context: true,
+    };
+    let code = execute(&args, &mut Process, &host);
+    telemetry.shutdown();
+    ExitCode::from(code)
+}
+
+/// What the process that runs a run supplies: `runnel run` gives its own signal flag, telemetry and
+/// pin, and a `runnel serve` that hosts several connections gives its stop flag, its one telemetry,
+/// each connection's pin and its share of the memory.
+pub(crate) struct RunHost<'a> {
+    pub(crate) cancellation: &'a dyn CancellationPort,
+    pub(crate) telemetry: &'a Telemetry,
+    /// The SHA-256 the Connection document must have, when one is pinned.
+    pub(crate) connection_pin: Option<String>,
+    /// The runs that share the process's memory budget: each takes `1 / runs_sharing` of it.
+    pub(crate) runs_sharing: u32,
+    /// Observes the run's requests in place of the telemetry's own observer.
+    pub(crate) request_observer: Option<Arc<dyn RequestObserver>>,
+    /// Whether this run is the only one of its process, so the panic hook may name it.
+    pub(crate) process_context: bool,
+}
+
+/// One `runnel run` with arguments built by a host: the connection document and the idempotency
+/// key. Its answer is the JSON `runnel run --json` prints, captured in `console`.
+pub(crate) fn hosted_run_args(
+    connection: PathBuf,
+    idempotency_key: String,
+    resources: ResourceArgs,
+) -> RunArgs {
+    RunArgs {
+        connection: Some(connection),
+        idempotency_key: Some(idempotency_key),
+        json: true,
+        resources,
+        max_runs: 1,
+        webhook: super::webhook::WebhookArgs::default(),
+    }
+}
+
+/// The body of `runnel run`, for the process or a host: its exit code, with every line of output in
+/// `console`.
+pub(crate) fn execute(args: &RunArgs, console: &mut dyn Console, host: &RunHost<'_>) -> u8 {
+    let mut timeline = Timeline::start();
+    let telemetry = host.telemetry;
+    let super::open::Opened {
+        mut loaded,
+        runtime,
+        prepared,
+        mut http,
+        mut secrets,
+        mut clock,
+        limits,
+        control_database,
+        control_bucket,
+    } = match super::open::open_connection(&super::open::Open {
+        connection: args.connection.as_deref(),
+        control_database: None,
+        resources: &args.resources,
+        stream: None,
+        repair: false,
+        connection_pin: host.connection_pin.as_deref(),
+        runs_sharing: host.runs_sharing,
+    }) {
+        Ok(opened) => opened,
+        Err(super::open::OpenFailure::Start { code, details }) => {
+            return start_failed(console, args.json, None, None, &code, details);
+        }
+        Err(super::open::OpenFailure::Resources(resources)) => {
+            return result::resources_invalid(console, args.json, &resources);
+        }
+        Err(super::open::OpenFailure::Refused { code, .. }) => {
+            return start_failed(console, args.json, None, None, code, None);
+        }
+    };
+    let deadline_seconds = limits.elapsed.as_secs();
+    let generated_idempotency_key = args
+        .idempotency_key
+        .is_none()
+        .then(|| Uuid::new_v4().to_string());
+    let idempotency_key = args
+        .idempotency_key
+        .clone()
+        .or_else(|| generated_idempotency_key.clone())
+        .expect("one idempotency key was selected");
+    let display_idempotency_key = generated_idempotency_key.as_deref();
+    if !valid_idempotency_key(&idempotency_key) {
+        return start_failed(
+            console,
+            args.json,
+            None,
+            None,
+            "RNL-RUN-IDEMPOTENCY-KEY-INVALID",
+            None,
+        );
+    }
+    if !runnel_core::commit::valid_run_deadline(deadline_seconds) {
+        return start_failed(
+            console,
+            args.json,
+            None,
+            display_idempotency_key,
+            "deadline_invalid",
+            None,
+        );
+    }
+    if !(1..=1000).contains(&args.max_runs) {
+        return start_failed(
+            console,
+            args.json,
+            None,
+            display_idempotency_key,
+            "RNL-RUN-MAX-RUNS-INVALID",
+            None,
+        );
+    }
+    let execution_reference = cloud_run_execution_reference();
+    attach_cloud_run_execution(&mut loaded, execution_reference.clone());
+    // The hosts the source may reach over plain HTTP. Not empty only when the connection opted in.
+    let insecure_hosts = loaded.plan.insecure_http_hosts().entries();
+    let insecure = !insecure_hosts.is_empty();
+    if host.process_context {
+        super::panic_hook::set_connection(&loaded.connection_id);
+    }
+    timeline.mark_loaded();
+    // The listener of a webhook stream (none for any other connection) lives as long as the
+    // chain of runs, and answers what it still owes when the chain ends.
+    let _webhook = match super::webhook::start(&loaded.plan, &mut secrets, &args.webhook) {
+        Ok(listener) => listener,
+        Err(error) => {
+            return start_failed(
+                console,
+                args.json,
+                None,
+                display_idempotency_key,
+                error.code(),
+                None,
+            );
+        }
+    };
+    // A streaming plan runs one micro-batch per run for as long as its session lasts: the stream's
+    // own maximum duration, its end or a signal stops the chain, not the run count.
+    let max_runs = if loaded.plan.reads_streams() {
+        u32::MAX
+    } else {
+        args.max_runs
+    };
+    let mut runs = 0;
+    loop {
+        runs += 1;
+        let run_id = chained_run_id(&loaded.connection_id, &idempotency_key, runs);
+        if host.process_context {
+            super::panic_hook::set_run(&run_id);
+        }
+        let attempt_id = Uuid::new_v4().to_string();
+        // The instance is read only when the event is printed.
+        if log::enabled("DEBUG") {
+            let mut event = run_resources_event(
+                &run_id,
+                resources::instance_limits(),
+                loaded.plan.resources(),
+            );
+            event["connection_id"] = serde_json::json!(loaded.connection_id);
+            log::emit(&event);
+        }
+        // Said once per run, before anything is sent: plain HTTP is in use for these hosts.
+        if insecure {
+            log::emit(&super::insecure_transport::run_event(
+                &run_id,
+                &loaded.connection_id,
+                &insecure_hosts,
+            ));
+        }
+        emit_run_log_events(
+            &loaded,
+            RunLogEvent {
+                run_id: &run_id,
+                invocation_id: &attempt_id,
+                committed_attempt_id: None,
+                phase: "invocation",
+                state: "started",
+                error_code: None,
+                http_error: None,
+                execution_failure: None,
+                step_failure: None,
+                history_error: None,
+                execution_reference: execution_reference.as_deref(),
+                published: None,
+            },
+        );
+        let times = timeline.for_run(runs);
+        let observer = match &host.request_observer {
+            Some(observer) => Some(Arc::clone(observer)),
+            None => telemetry.request_observer(),
+        };
+        loaded.plan.set_request_observer(Some(Arc::new(
+            super::credential_log::CredentialLog::new(observer, &run_id, &loaded.connection_id),
+        )));
+        loaded
+            .plan
+            .set_freshness_observer(telemetry.freshness_observer());
+        #[cfg(feature = "otel")]
+        let run_trace = if host.process_context {
+            telemetry.begin_run(&loaded.connection_id, &idempotency_key, times.started)
+        } else {
+            telemetry.begin_run_with_parent(
+                &loaded.connection_id,
+                &idempotency_key,
+                times.started,
+                &opentelemetry::Context::current(),
+            )
+        };
+        #[cfg(not(feature = "otel"))]
+        let run_trace = telemetry.begin_run(&loaded.connection_id, &idempotency_key, times.started);
+        let run_started = std::time::Instant::now();
+        #[allow(clippy::redundant_closure_call)]
+        // A note left by an earlier run of this process is not this run's.
+        let _ = runnel_core::sources::failure::take_failure();
+        let _ = runnel_core::schema_drift::take_applied();
+        let _ = runnel_core::schema_drift::take_refused();
+        let result = (|| {
+            // Validation rejects a destination this build left out, so this fails closed only if
+            // that guarantee is ever broken.
+            let runtime = runtime.as_ref().ok_or(RunFailure::Adapter)?;
+            let owner = format!("local-{attempt_id}");
+            runtime.run(
+                RunInvocation {
+                    loaded: &loaded,
+                    run_id: &run_id,
+                    attempt_id: &attempt_id,
+                    owner: &owner,
+                    limits: &limits,
+                    deadline_seconds,
+                    instance: resources::instance_limits(),
+                    control_bucket: &control_bucket,
+                    control_database,
+                    http: &mut *http,
+                    secrets: &mut secrets,
+                    clock: &mut clock,
+                    cancellation: host.cancellation,
+                },
+                prepared.as_ref(),
+            )
+        })();
+        let step_failure = runnel_core::sources::failure::take_failure();
+        // What the schema drift check decided for this run: a refusal is printed with the field
+        // and the types it names, and an applied change goes into the run's status output.
+        let drift_applied = runnel_core::schema_drift::take_applied();
+        print_schema_drift_refusals(console, args.json);
+        let (terminal_state, error_code) = runnel_core::commit::run_outcome_state(&result);
+        let is_reused = matches!(&result, Ok((_, true)));
+        let quality = super::quality::last_report(&loaded, is_reused);
+        let emitted_step_failure = (terminal_state == "failed").then(|| {
+            step_failure
+                .clone()
+                .unwrap_or_else(|| runnel_core::sources::failure::unrecorded(error_code))
+        });
+        if !args.json
+            && !is_reused
+            && let Some(failure) = &emitted_step_failure
+        {
+            console.err(&failure.to_string());
+        }
+        let committed_attempt_id = committed_attempt(&result);
+        emit_run_log_events(
+            &loaded,
+            RunLogEvent {
+                run_id: &run_id,
+                invocation_id: &attempt_id,
+                committed_attempt_id,
+                phase: "run",
+                state: terminal_state,
+                error_code,
+                http_error: result
+                    .as_ref()
+                    .ok()
+                    .and_then(|(manifest, _)| manifest.http_error.as_ref()),
+                execution_failure: result
+                    .as_ref()
+                    .ok()
+                    .and_then(|(manifest, _)| manifest.execution_failure.as_ref()),
+                step_failure: emitted_step_failure.as_ref(),
+                history_error: result
+                    .as_ref()
+                    .err()
+                    .and_then(RunFailure::history_diagnostic),
+                execution_reference: execution_reference.as_deref(),
+                published: result
+                    .as_ref()
+                    .ok()
+                    .and_then(|(manifest, _)| idle_published(manifest)),
+            },
+        );
+        let duration_ms = run_started.elapsed().as_millis().min(u64::MAX as u128) as u64;
+        let (records, output_objects, idle) = match &result {
+            Ok((manifest, _)) => (
+                manifest.counts.records,
+                manifest.counts.output_objects,
+                manifest.idle.is_some(),
+            ),
+            Err(_) => (0, 0, false),
+        };
+        emit_run_terminal_event(
+            &loaded,
+            RunTerminalEvent {
+                run_id: &run_id,
+                invocation_id: &attempt_id,
+                committed_attempt_id,
+                state: terminal_state,
+                reused: is_reused,
+                idle,
+                streams_selected: loaded.plan.selected_stream_descriptors().len(),
+                records,
+                output_objects,
+                duration_ms,
+                error_code,
+                http_error: result
+                    .as_ref()
+                    .ok()
+                    .and_then(|(manifest, _)| manifest.http_error.as_ref()),
+                execution_failure: result
+                    .as_ref()
+                    .ok()
+                    .and_then(|(manifest, _)| manifest.execution_failure.as_ref()),
+                step_failure: emitted_step_failure.as_ref(),
+                history_error: result
+                    .as_ref()
+                    .err()
+                    .and_then(RunFailure::history_diagnostic),
+                execution_reference: execution_reference.as_deref(),
+                published: result
+                    .as_ref()
+                    .ok()
+                    .and_then(|(manifest, _)| idle_published(manifest)),
+            },
+        );
+        telemetry.record_result(&loaded, &run_id, &result, times, run_trace);
+        match result {
+            Ok((manifest, reused)) => {
+                if runs_again(&manifest, runs, max_runs, host.cancellation.is_cancelled()) {
+                    if !args.json {
+                        print_run_result(
+                            console,
+                            &manifest,
+                            false,
+                            reused,
+                            display_idempotency_key,
+                            insecure,
+                            ResultNotes {
+                                quality: quality.as_ref(),
+                                schema_changes: &drift_applied,
+                            },
+                        );
+                    }
+                    continue;
+                }
+                if args.json && runs > 1 {
+                    let mut value = run_result_value(&manifest, reused, display_idempotency_key);
+                    super::insecure_transport::mark_result(&mut value, insecure);
+                    super::quality::mark_result(&mut value, quality.as_ref());
+                    value["runs"] = serde_json::json!(runs);
+                    console.out(&value.to_string());
+                } else {
+                    print_run_result(
+                        console,
+                        &manifest,
+                        args.json,
+                        reused,
+                        display_idempotency_key,
+                        insecure,
+                        ResultNotes {
+                            quality: quality.as_ref(),
+                            schema_changes: &drift_applied,
+                        },
+                    );
+                }
+                // A stored outcome returned for the same key keeps its own status.
+                let outcome = match manifest.status {
+                    runnel_core::commit::TerminalStatus::Succeeded => "succeeded",
+                    runnel_core::commit::TerminalStatus::Failed => "failed",
+                    runnel_core::commit::TerminalStatus::Cancelled => "cancelled",
+                };
+                if let Some(code) = failed_exit_code(outcome) {
+                    return code;
+                }
+            }
+            Err(failure) => {
+                print_run_error_with_history(
+                    console,
+                    args.json,
+                    Some(&run_id),
+                    display_idempotency_key,
+                    failure.safe_code(),
+                    runnel_core::execution::quality_failure(&loaded.plan)
+                        .filter(|_| failure.safe_code() == runnel_core::quality::CODE_CHECK_FAILED),
+                    failure.history_diagnostic(),
+                );
+                return failed_exit_code(terminal_state).unwrap_or(EXIT_RUN_FAILED);
+            }
+        }
+        break;
+    }
+    EXIT_SUCCESS
+}
+
+/// The exit code of a run that could not start: `2`, after its failure is printed. Exit code `2`
+/// stays reserved for input or configuration the run could not start from.
+fn start_failed(
+    console: &mut dyn Console,
+    json: bool,
+    run_id: Option<&str>,
+    idempotency_key: Option<&str>,
+    code: &str,
+    details: Option<runnel_core::ValidationFailure>,
+) -> u8 {
+    result::start_failed(console, json, run_id, idempotency_key, code, details)
+}
+
+/// What a run reports beyond its manifest: the quality results and the schema changes it applied.
+struct ResultNotes<'a> {
+    quality: Option<&'a runnel_core::quality::QualityReport>,
+    schema_changes: &'a [runnel_core::schema_drift::DriftDiagnostic],
+}
+
+fn print_run_result(
+    console: &mut dyn Console,
+    manifest: &runnel_core::commit::RunManifest,
+    json: bool,
+    reused: bool,
+    idempotency_key: Option<&str>,
+    insecure: bool,
+    notes: ResultNotes<'_>,
+) {
+    let ResultNotes {
+        quality,
+        schema_changes,
+    } = notes;
+    result::print_run_result_with(
+        console,
+        manifest,
+        json,
+        reused,
+        idempotency_key,
+        insecure,
+        |_| None,
+        |manifest| {
+            let mut lines = result::describe_outputs(manifest).lines;
+            lines.extend(schema_changes.iter().map(|change| {
+                format!(
+                    "Schema change applied ({}): {}",
+                    change.code, change.message
+                )
+            }));
+            lines
+        },
+        |value| {
+            super::insecure_transport::mark_result(value, insecure);
+            super::quality::mark_result(value, quality);
+            if manifest.status == runnel_core::commit::TerminalStatus::Succeeded
+                && !schema_changes.is_empty()
+            {
+                value["schema_changes"] = serde_json::json!(schema_changes);
+            }
+        },
+    );
+    if let Some(report) = quality.filter(|_| !json) {
+        super::quality::print_lines(console, report);
+    }
+}
+
+/// Print the schema drift changes the run refused, one line of JSON each with `--json`, and the
+/// message and what to do about it otherwise. They are noted by the check that ended the run.
+fn print_schema_drift_refusals(console: &mut dyn Console, json: bool) {
+    for refusal in runnel_core::schema_drift::take_refused() {
+        if json {
+            if let Ok(line) = serde_json::to_string(&refusal) {
+                console.err(&line);
+            }
+        } else {
+            console.err(&format!("{}: {}", refusal.code, refusal.message));
+            if !refusal.action.is_empty() {
+                console.err(&format!("What to do: {}", refusal.action));
+            }
+        }
+    }
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+fn run_result_value(
+    manifest: &runnel_core::commit::RunManifest,
+    reused: bool,
+    idempotency_key: Option<&str>,
+) -> serde_json::Value {
+    result::run_result_value_with(manifest, reused, idempotency_key, |_| None)
+}
+
+fn print_run_error_with_history(
+    console: &mut dyn Console,
+    json: bool,
+    run_id: Option<&str>,
+    idempotency_key: Option<&str>,
+    code: &str,
+    details: Option<runnel_core::ValidationFailure>,
+    history_error: Option<&runnel_core::commit::HistoryReadDiagnostic>,
+) {
+    result::print_run_error_with_history(
+        console,
+        json,
+        run_id,
+        idempotency_key,
+        code,
+        details,
+        history_error,
+    );
+}
+
+#[cfg(test)]
+#[path = "../../tests/unit/commands/run/tests.rs"]
+mod tests;
+#[cfg(all(test, feature = "gcs", feature = "http"))]
+use runnel_runtime::object::{run_staging_parts, run_with_ports};
+
+#[cfg(test)]
+#[path = "../../tests/unit/commands/run/event_tests.rs"]
+mod event_tests;

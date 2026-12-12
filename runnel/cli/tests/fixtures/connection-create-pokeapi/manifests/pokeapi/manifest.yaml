@@ -1,0 +1,37 @@
+# PokeAPI: the list of Pokémon. Written for Runnel against the public documentation of the API
+# (https://pokeapi.co/docs/v2, "Resource Lists/Pagination"): GET /api/v2/pokemon answers a page
+# of named resources under `results`, each with `name` and `url`, and takes the `limit` and
+# `offset` query parameters. The API needs no authentication.
+api_version: runnel/v1
+kind: manifest
+id: pokeapi
+version: 0.1.0
+config_schema:
+  type: object
+  additionalProperties: false
+  properties:
+    page_size:
+      description: Resources requested per page (the `limit` query parameter).
+      type: integer
+      minimum: 1
+      maximum: 1000
+      default: 200
+base_url: https://pokeapi.co/api/v2/
+auth:
+  type: none
+streams:
+  - name: pokemon
+    path: pokemon
+    method: GET
+    records_path: [results]
+    pagination:
+      type: offset
+      page_size: "{{ config.page_size }}"
+      offset_param: offset
+      limit_param: limit
+    schema:
+      type: object
+      properties:
+        name: {type: string}
+        url: {type: string, format: uri}
+      required: [name, url]

@@ -1,0 +1,27 @@
+api_version: runnel/v1
+kind: destination_manifest
+id: duckdb
+destination_type: duckdb
+dual_source: true
+cdc_supported: false
+repair:
+  dedup: ["none", "skip_existing", "when_changed"]
+  commit: transaction
+write_modes: ["append", "overwrite", "append_deduped", "overwrite_deduped"]
+formats: ["parquet", "jsonl"]
+schema_drift:
+  typed_columns: true
+  additive: ["apply", "refuse"]
+  removal: ["keep", "refuse"]
+  widening: ["refuse"]
+config_schema:
+  type: object
+  additionalProperties: false
+  required: ["path"]
+  properties:
+    path: {"type": "string", "minLength": 1, "maxLength": 4096}
+    reject_empty_overwrite: {"type": "boolean", "default": true}
+    memory_limit_bytes: {"type": "integer", "minimum": 16777216}
+    threads: {"type": "integer", "minimum": 1, "maximum": 256}
+    temp_directory: {"type": "string", "minLength": 1, "maxLength": 4096}
+    max_temp_directory_bytes: {"type": "integer", "minimum": 1048576}

@@ -1,0 +1,51 @@
+# The Linux memory gate's workloads: one table, read by dev/scripts/memory-cgroup-gate.sh (what to
+# run) and dev/tools/runnel-ci (memory verifier) (what each run must have shown).
+#
+# workload  an `#[ignore]`d test of dev/benchmarks/memory/tests/memory.rs (or memory/gate_shapes.rs)
+# scale     scaled: run at GATE_PAGES and at four times GATE_PAGES, which must keep both the
+#           process's resident set and the cgroup's peak flat and deliver four times the records
+#           single: run once
+# outcome   extracted: the run delivers every record its test asserts
+#           refused: the run is refused early (a budget error) before it emits more than its test
+#           allows. A refusal is correct, but it is not an extraction: it never counts as proof
+#           that a workload of that size completes, and the verifier reports it apart.
+# process   test-binary: the measured process is the workload's own test binary
+#           production-binary: the measured process is the shipped `runnel` binary run as a child;
+#           its resident set is the child's, and the cgroup counts the whole tree (child, the
+#           provider that feeds it, and the memory-backed /tmp)
+#
+# Every row is held to the cgroup margin. There are no exemptions.
+#
+# workload	scale	outcome	process
+gate_stream_avro_append	scaled	extracted	test-binary
+gate_stream_parquet_overwrite	scaled	extracted	test-binary
+gate_repartition_avro	scaled	extracted	test-binary
+gate_repartition_parquet	scaled	extracted	test-binary
+gate_gzip_jsonl	scaled	extracted	test-binary
+gate_zip_jsonl	scaled	extracted	test-binary
+gate_parents_extra_fields	scaled	extracted	test-binary
+gate_multi_worker	scaled	extracted	test-binary
+gate_multi_worker_pressure	scaled	extracted	test-binary
+gate_multi_worker_pressure_refused	single	refused	test-binary
+gate_cli_gzip_jsonl	scaled	extracted	production-binary
+gate_cli_run_gcs	scaled	extracted	production-binary
+gate_dedup_overwrite_avro	single	extracted	test-binary
+gate_dedup_overwrite_refused	single	refused	test-binary
+gate_dedup_append_avro	single	extracted	test-binary
+gate_dedup_append_refused	single	refused	test-binary
+gate_async_export	single	extracted	test-binary
+gate_async_export_refused	single	refused	test-binary
+gate_gzip_json_page	single	extracted	test-binary
+gate_wide_skipped_object_page	single	extracted	test-binary
+gate_json_items_page	single	extracted	test-binary
+gate_items_selected_page	single	extracted	test-binary
+gate_items_selected_limit_page	single	refused	test-binary
+gate_items_expander_page	single	extracted	test-binary
+gate_dense_json_page	single	extracted	test-binary
+gate_dense_json_cursor_fixed	single	extracted	test-binary
+gate_selected_limit_page	single	refused	test-binary
+gate_expander_page	single	extracted	test-binary
+gate_dense_json_refused	single	refused	test-binary
+gate_dense_json_buffered	single	refused	test-binary
+gate_cli_dense_json	single	extracted	production-binary
+gate_alternating_dates_slow_parquet	scaled	extracted	test-binary

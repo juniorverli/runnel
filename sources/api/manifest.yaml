@@ -1,0 +1,38 @@
+# API source type reference: the native manifest that a declarative HTTP source is written in
+# (schemas/runnel-manifest.schema.json; runnel_core::native_manifest::lower reads it). The example
+# describes a made-up service at example.com, a domain reserved for documentation (RFC 2606).
+# runnel/core/tests/shipped_sources.rs lowers this file. sources/pokeapi/manifest.yaml is a real
+# API written in the same form.
+api_version: runnel/v1
+kind: manifest
+id: api
+version: 0.1.0
+config_schema:
+  type: object
+  additionalProperties: false
+  properties:
+    page_size:
+      description: Records requested per page (the `limit` query parameter).
+      type: integer
+      minimum: 1
+      maximum: 500
+      default: 100
+base_url: https://api.example.com/v1/
+auth:
+  type: none
+streams:
+  - name: items
+    path: items
+    method: GET
+    records_path: [data]
+    pagination:
+      type: offset
+      page_size: "{{ config.page_size }}"
+      offset_param: offset
+      limit_param: limit
+    schema:
+      type: object
+      properties:
+        id: {type: string}
+        name: {type: string}
+      required: [id]

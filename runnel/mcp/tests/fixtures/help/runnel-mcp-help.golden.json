@@ -1,0 +1,109 @@
+{
+  "schema_version": 1,
+  "binary": "runnel-mcp",
+  "version": "0.1.0-rc.1",
+  "global_arguments": [
+    {
+      "long": "--json",
+      "value_type": "boolean",
+      "required": false,
+      "repeatable": false,
+      "help": "Emit machine-readable JSON on stdout and errors on stderr"
+    }
+  ],
+  "commands": [
+    {
+      "path": [],
+      "about": "Serve Runnel commands to an AI agent, over the Model Context Protocol on stdio",
+      "takes_documents": [],
+      "effect": "none",
+      "effect_flags": {
+        "--allow-effects": "writes_destination"
+      },
+      "arguments": [
+        {
+          "long": "--workdir",
+          "value_name": "DIR",
+          "value_type": "path",
+          "required": true,
+          "repeatable": false,
+          "help": "The working directory. Every path a tool receives, and every document a connection links, must be inside it; a path that leaves it is refused"
+        },
+        {
+          "long": "--allow-effects",
+          "value_type": "boolean",
+          "required": false,
+          "repeatable": false,
+          "help": "Offer tools with effects, such as creating Connections, running Connections and changing state. Without this flag those calls are refused. Requires --audit-log"
+        },
+        {
+          "long": "--audit-log",
+          "value_name": "FILE",
+          "value_type": "path",
+          "required": false,
+          "repeatable": false,
+          "help": "Append one JSON line to this file for every tool call: the time, the tool, its arguments with every `--secret-env` value masked, the effect, the outcome and how long it took. A relative path is read from the working directory. Required with `--allow-effects`. The server refuses a log inside the working directory or inside a path an allow-list names, links followed, because a tool could read or change it there"
+        },
+        {
+          "long": "--allow-connection",
+          "value_name": "PATH",
+          "value_type": "path",
+          "required": false,
+          "repeatable": true,
+          "help": "Let a tool load only this Connection document, a path from the working directory. Repeat for several. Without one, a tool loads any Connection inside the working directory"
+        },
+        {
+          "long": "--allow-destination-location",
+          "value_name": "TEXT",
+          "value_type": "string",
+          "required": false,
+          "repeatable": true,
+          "help": "Let a tool read or write only a destination at this place: a bucket, a directory, or a database host and schema (`host/schema`). A place below the one named is allowed. Repeat for several. Without one, any destination"
+        },
+        {
+          "long": "--max-destructive-calls",
+          "value_name": "N",
+          "value_type": "integer",
+          "default": "10",
+          "required": false,
+          "repeatable": false,
+          "help": "The calls of tools that delete or reset that this process allows. Past it, every such tool is refused until the server is started again"
+        },
+        {
+          "long": "--secret-env",
+          "value_name": "NAME",
+          "value_type": "string",
+          "required": false,
+          "repeatable": true,
+          "help": "Give `runnel` this environment variable, which holds a secret: its value is masked in everything the server sends. Repeat for several. The value has at least 6 bytes"
+        },
+        {
+          "long": "--pass-env",
+          "value_name": "NAME",
+          "value_type": "string",
+          "required": false,
+          "repeatable": true,
+          "help": "Give `runnel` this environment variable, which holds no secret. Repeat for several"
+        }
+      ]
+    },
+    {
+      "path": [
+        "help"
+      ],
+      "about": "Print help for a command, or emit the command tree as JSON",
+      "takes_documents": [],
+      "effect": "none",
+      "arguments": [
+        {
+          "positional": "path",
+          "value_name": "COMMAND",
+          "value_type": "string",
+          "required": false,
+          "repeatable": true,
+          "help": "Command path to describe"
+        }
+      ]
+    }
+  ]
+}

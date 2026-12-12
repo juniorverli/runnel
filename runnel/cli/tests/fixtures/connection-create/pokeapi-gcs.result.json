@@ -1,0 +1,13 @@
+{
+  "connection": "connections/pokemon/connection.yaml",
+  "equivalent_command": null,
+  "files": [
+    ".gitattributes",
+    ".gitignore",
+    "README.md",
+    "connections/pokemon/connection.yaml",
+    "manifests/pokeapi/manifest.yaml",
+    "product.lock"
+  ],
+  "schema_version": 1
+}

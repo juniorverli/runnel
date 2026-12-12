@@ -1,0 +1,231 @@
+//! The shipped destination manifests are complete, closed and agree with their schema
+//! (`schemas/runnel-destination-manifest.schema.json`). The drift test against each adapter's own
+//! specification is `runnel/cli/tests/destination_manifests.rs`, which links the adapters.
+
+use std::collections::BTreeSet;
+use std::path::PathBuf;
+
+use runnel_core::destinations::{catalog_entry, catalog_ids};
+use runnel_core::documents::CONNECTION_OWNED_DESTINATION_FIELDS;
+use serde_json::Value;
+
+fn destination_manifest(id: &str) -> Option<Value> {
+    catalog_entry(id).map(|entry| entry.manifest)
+}
+
+fn destination_manifest_ids() -> Vec<&'static str> {
+    catalog_ids()
+}
+
+fn repo_root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn is_secret_name(name: &str) -> bool {
+    name == "secret" || name.ends_with("_secret")
+}
+
+fn objects<'a>(node: &'a Value, out: &mut Vec<&'a Value>) {
+    match node {
+        Value::Object(map) => {
+            if map.get("type").and_then(Value::as_str) == Some("object")
+                && map.contains_key("properties")
+            {
+                out.push(node);
+            }
+            map.values().for_each(|child| objects(child, out));
+        }
+        Value::Array(items) => items.iter().for_each(|child| objects(child, out)),
+        _ => {}
+    }
+}
+
+#[test]
+fn the_embedded_manifests_are_exactly_the_files_under_destinations() {
+    let mut on_disk: Vec<String> = std::fs::read_dir(repo_root().join("destinations"))
+        .unwrap()
+        .map(|entry| entry.unwrap())
+        .filter(|entry| entry.path().is_dir())
+        .map(|entry| entry.file_name().into_string().unwrap())
+        .collect();
+    on_disk.sort();
+    let embedded: Vec<String> = destination_manifest_ids()
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(embedded, on_disk);
+    for id in &embedded {
+        let text =
+            std::fs::read_to_string(repo_root().join(format!("destinations/{id}/manifest.yaml")))
+                .unwrap();
+        assert_eq!(catalog_entry(id).unwrap().bytes, text.as_bytes());
+    }
+}
+
+#[test]
+fn every_manifest_validates_against_the_manifest_schema() {
+    let schema: Value = serde_json::from_str(
+        &std::fs::read_to_string(
+            repo_root().join("schemas/runnel-destination-manifest.schema.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let validator = jsonschema::validator_for(&schema).unwrap();
+    for id in destination_manifest_ids() {
+        let manifest = destination_manifest(id).unwrap_or_else(|| panic!("{id} parses"));
+        let errors: Vec<String> = validator
+            .iter_errors(&manifest)
+            .map(|e| format!("{e}"))
+            .collect();
+        assert!(errors.is_empty(), "{id}: {errors:?}");
+    }
+}
+
+#[test]
+fn the_schema_refuses_what_a_manifest_must_not_say() {
+    let schema: Value = serde_json::from_str(
+        &std::fs::read_to_string(
+            repo_root().join("schemas/runnel-destination-manifest.schema.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let validator = jsonschema::validator_for(&schema).unwrap();
+    let base = destination_manifest("postgres").unwrap();
+    let mut open = base.clone();
+    open["config_schema"]
+        .as_object_mut()
+        .unwrap()
+        .remove("additionalProperties");
+    let mut default_on_secret = base.clone();
+    default_on_secret["config_schema"]["properties"]["password_secret"]["default"] =
+        Value::from("x");
+    let mut unknown_keyword = base.clone();
+    unknown_keyword["config_schema"]["properties"]["host"]["airbyte_secret"] = Value::Bool(true);
+    let mut bad_mode = base.clone();
+    bad_mode["write_modes"] = serde_json::json!(["upsert"]);
+    let mut owned = base.clone();
+    owned["config_schema"]["properties"]["write_mode"] = serde_json::json!({"type": "string"});
+    for (name, document) in [
+        ("open object", open),
+        ("default on a secret", default_on_secret),
+        ("keyword outside the vocabulary", unknown_keyword),
+        ("unknown write mode", bad_mode),
+        ("connection-owned property", owned),
+    ] {
+        assert!(!validator.is_valid(&document), "{name} must be refused");
+    }
+}
+
+#[test]
+fn every_manifest_declares_its_header_and_closed_objects() {
+    for id in destination_manifest_ids() {
+        let manifest = destination_manifest(id).unwrap();
+        assert_eq!(manifest["api_version"], "runnel/v1", "{id}");
+        assert_eq!(manifest["kind"], "destination_manifest", "{id}");
+        assert_eq!(manifest["id"], id);
+        assert_eq!(manifest["destination_type"], id);
+        let schema = &manifest["config_schema"];
+        assert_eq!(schema["type"], "object", "{id}");
+        let mut found = Vec::new();
+        objects(schema, &mut found);
+        assert!(!found.is_empty(), "{id}");
+        for object in found {
+            assert_eq!(
+                object["additionalProperties"],
+                Value::Bool(false),
+                "{id}: an object is open"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_secret_fields_are_marked_and_carry_no_default() {
+    for id in destination_manifest_ids() {
+        let manifest = destination_manifest(id).unwrap();
+        let properties = manifest["config_schema"]["properties"].as_object().unwrap();
+        for (name, property) in properties {
+            let marked = property["secret"] == Value::Bool(true);
+            assert_eq!(marked, is_secret_name(name), "{id}.{name}: secret marker");
+            if marked {
+                for banned in ["default", "examples"] {
+                    assert!(
+                        property.get(banned).is_none(),
+                        "{id}.{name} must not carry {banned}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn no_manifest_declares_a_connection_owned_field_or_type() {
+    for id in destination_manifest_ids() {
+        let manifest = destination_manifest(id).unwrap();
+        let properties = manifest["config_schema"]["properties"].as_object().unwrap();
+        let names: BTreeSet<&str> = properties.keys().map(String::as_str).collect();
+        for owned in CONNECTION_OWNED_DESTINATION_FIELDS.iter().chain(&["type"]) {
+            assert!(!names.contains(owned), "{id} declares {owned}");
+        }
+    }
+}
+
+#[test]
+fn repair_is_declared_by_the_destinations_that_take_part_and_by_no_other() {
+    use runnel_core::destinations::repair_dedup_declared;
+    let all = ["none", "skip_existing", "when_changed"];
+    // The object stores and the table destinations whose commit this release repairs.
+    for taking_part in [
+        "gcs",
+        "s3",
+        "azure_blob",
+        "local",
+        "postgres",
+        "mysql",
+        "mssql",
+        "duckdb",
+        "snowflake",
+        "redshift",
+    ] {
+        let declared = repair_dedup_declared(taking_part)
+            .unwrap_or_else(|| panic!("{taking_part} declares no repair"));
+        assert_eq!(declared, all, "{taking_part}");
+    }
+    // Everything else stays refused, with a diagnostic of its own, until it declares a repair.
+    for refused in [
+        "bigquery",
+        "databricks",
+        "clickhouse",
+        "pubsub",
+        "sheets",
+        "devnull",
+    ] {
+        assert_eq!(repair_dedup_declared(refused), None, "{refused}");
+    }
+    assert_eq!(repair_dedup_declared("no-such-destination"), None);
+}
+
+#[test]
+fn a_declared_repair_names_known_modes_and_a_commit_kind() {
+    for id in destination_manifest_ids() {
+        let manifest = destination_manifest(id).expect("manifest");
+        let Some(repair) = manifest.get("repair") else {
+            continue;
+        };
+        let commit = repair["commit"].as_str().unwrap_or_default();
+        assert!(
+            ["pointer", "transaction", "steps"].contains(&commit),
+            "{id}: commit {commit}"
+        );
+        for mode in repair["dedup"].as_array().expect("dedup list") {
+            assert!(
+                ["none", "skip_existing", "when_changed"]
+                    .contains(&mode.as_str().unwrap_or_default()),
+                "{id}: {mode}"
+            );
+        }
+    }
+}

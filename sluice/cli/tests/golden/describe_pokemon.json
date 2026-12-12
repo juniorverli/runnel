@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "stages": [
+    {
+      "id": "pokemon-sluice",
+      "inputs": [
+        {
+          "origin_connection": "pokemon",
+          "relation": "pokemon",
+          "stream": "pokemon"
+        }
+      ],
+      "outputs": [
+        {
+          "connection_id": "pokemon-sluice--pokemon",
+          "order_by": null,
+          "primary_key": [
+            "name",
+            "url"
+          ],
+          "schema": {
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "url": {
+                "format": "uri",
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "url"
+            ],
+            "type": "object"
+          },
+          "sql": "sql/pokemon.sql",
+          "table": "pokemon"
+        }
+      ]
+    }
+  ],
+  "tool": "sluice"
+}

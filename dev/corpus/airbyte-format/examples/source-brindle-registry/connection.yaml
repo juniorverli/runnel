@@ -1,0 +1,5 @@
+id: source-brindle-registry
+streams:
+  - name: licence_events
+    sync_mode: full_refresh
+config: {}

@@ -1,0 +1,89 @@
+[package]
+name = "runnel-ops"
+publish = false
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "runnel-ops"
+path = "src/main.rs"
+
+# Operator tooling that ships apart from the `runnel` runtime: staged-object collection (`gc`),
+# the archive chain audit (`history audit`), attachment inventory and sync (`attachments`) and the
+# source-independent rewrite (`repartition`). Defaults are `gcs` and `local`.
+[features]
+default = ["gcs", "local", "otel-otlp"]
+otel = ["runnel-runtime/otel"]
+otel-otlp = ["otel", "runnel-runtime/otel-otlp"]
+# The cloud secret backend for destinations whose control store needs a Secret Manager credential.
+secrets = ["runnel-runtime/secrets", "runnel-destinations/secrets"]
+# The GCS staging collector, the GCS control store, the attachment inventory and the repartition writers.
+gcs = ["secrets", "dep:runnel-gcs", "dep:runnel-gcs-client", "dep:runnel-secret-manager", "dep:runnel-formats", "runnel-runtime/gcs", "runnel-destinations/gcs"]
+# The local-directory destination: `gc --files` collects its orphan raw files and `history` reads its control store.
+local = ["dep:runnel-local", "dep:runnel-formats", "runnel-destinations/localfs"]
+# The local DuckDB control store that `history` reads through `--connection`.
+duckdb = ["dep:runnel-duckdb", "runnel-destinations/duckdb"]
+# The Amazon S3 and S3-compatible destination control store for `history`.
+s3 = ["dep:runnel-s3", "runnel-destinations/s3"]
+# The Azure Blob Storage destination control store for `history`.
+azure = ["dep:runnel-azure-blob", "runnel-destinations/azure"]
+# The BigQuery destination control store (in `RUNNEL_CONTROL_BUCKET`) for `history`.
+bigquery = ["gcs", "dep:runnel-bigquery", "runnel-destinations/bigquery"]
+# The Databricks destination control store (in `RUNNEL_CONTROL_BUCKET`) for `history`.
+databricks = ["gcs", "dep:runnel-databricks", "runnel-destinations/databricks"]
+# The PostgreSQL destination control store for `history`.
+postgres-destination = ["dep:runnel-postgres", "runnel-postgres/destination", "runnel-destinations/postgres-destination"]
+# The MySQL destination control store for `history`.
+mysql = ["dep:runnel-mysql", "runnel-destinations/mysql"]
+# The SQL Server destination control store for `history`.
+mssql = ["dep:runnel-mssql", "runnel-destinations/mssql"]
+# The HTTPS source fetch that `attachments sync` needs with `gcs`.
+http = ["dep:runnel-http"]
+# Reads an Airbyte-format manifest directly; the tests that feed one need it.
+airbyte-import = ["runnel-core/airbyte-import"]
+
+[dependencies]
+runnel-runtime = { path = "../../common/runtime", default-features = false }
+runnel-core = { path = "../core" }
+runnel-destinations = { path = "../../common/destinations", default-features = false }
+runnel-iceberg = { path = "../../adapters/iceberg", default-features = false }
+runnel-gcs = { path = "../../providers/gcp/gcs", default-features = false, optional = true }
+runnel-gcs-client = { path = "../../providers/gcp/gcs-client", optional = true }
+runnel-secret-manager = { path = "../../providers/gcp/secret-manager", optional = true }
+runnel-formats = { path = "../../common/formats", optional = true }
+runnel-local = { path = "../../adapters/local", optional = true }
+runnel-duckdb = { path = "../../adapters/duckdb", optional = true }
+runnel-s3 = { path = "../../providers/aws/s3", optional = true }
+runnel-azure-blob = { path = "../../providers/azure/blob", optional = true }
+runnel-bigquery = { path = "../../providers/gcp/bigquery", optional = true }
+runnel-databricks = { path = "../../adapters/databricks", optional = true }
+runnel-postgres = { path = "../../adapters/postgres", optional = true }
+runnel-mysql = { path = "../../adapters/mysql", optional = true }
+runnel-mssql = { path = "../../adapters/mssql", optional = true }
+runnel-http = { path = "../../common/http", optional = true }
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+ctrlc.workspace = true
+# The digests and run identifiers that `repartition plan` and `repartition apply` compute.
+hex.workspace = true
+sha2.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+prost = "0.14.6"
+opentelemetry-proto = { version = "0.33.0", default-features = false, features = ["gen-tonic-messages", "trace", "metrics", "logs"] }
+tiny_http.workspace = true
+base64.workspace = true
+crc32c.workspace = true
+md5.workspace = true
+
+[lints]
+workspace = true
+
+[[test]]
+name = "gc_local_files"
+required-features = ["airbyte-import"]

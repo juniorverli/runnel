@@ -1,0 +1,34 @@
+# Example systemd service unit for a periodic `runnel run` invocation.
+# Not tested in CI. See docs/operations/deployment-contract.md for required environment variables.
+[Unit]
+Description=Runnel API extraction job
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# `DynamicUser=yes` implies ProtectSystem=strict, ProtectHome=read-only, PrivateTmp=yes, and
+# NoNewPrivileges=yes.
+DynamicUser=yes
+# Writable directory at /var/lib/runnel for local destinations, DuckDB files, or local control
+# state (set RUNNEL_CONFIG_DIR=/var/lib/runnel in runnel.env if keeping control state there).
+StateDirectory=runnel
+# For a `type: local` or `type: duckdb` destination outside /var/lib/runnel, uncomment and set:
+# ReadWritePaths=/srv/runnel/data
+# Do not auto-restart inside systemd: a terminal failure (exit 3) is final for an idempotency
+# key, and the timer triggers the next scheduled occurrence.
+Restart=no
+# Exceeds `runnel serve`'s 9s drain budget so `runnel run` has time to cancel cooperatively on
+# SIGTERM and write its `cancelled` outcome before SIGKILL.
+TimeoutStopSec=15s
+# /etc/runnel/runnel.env holds deployment-contract variables:
+#   RUNNEL_CONNECTION_CONFIG_SHA256=<64-hex-sha256-of-connection-document>
+#   RUNNEL_CONTROL_BUCKET=<control-bucket>            # required for BigQuery destinations
+#   RUNNEL_OAUTH_COORDINATION_BUCKET=<coord-bucket>   # required for rotating OAuth refresh tokens
+#   RUNNEL_INSTANCE_MEMORY_BYTES=536870912          # optional; mirrors MemoryMax (cgroup v2 is also read)
+EnvironmentFile=/etc/runnel/runnel.env
+MemoryMax=512M
+ExecStart=/usr/local/bin/runnel run --connection /etc/runnel/connection.yaml --json
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,127 @@
+#!/usr/bin/env bash
+# Counted correctness checks against an explicitly disposable loopback fixture.
+# --external never provisions or calls Docker; no args provisions only on hosted Linux.
+# --local-podman starts one disposable postgres:17 in rootless Podman for this run only, with a
+# 512 MiB memory limit, published on a free loopback port, a password generated for the run and
+# passed through the environment (never on a command line or in a file), and runs the destination
+# and end-to-end tests. The source tests keep their fixed credentials and do not run in this mode.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+source dev/scripts/ci-environment.sh
+mode=${1:---hosted-container}
+[[ $# -le 1 ]] || { echo 'usage: dev/scripts/test-postgres-local.sh [--external|--hosted-container|--local-podman]' >&2; exit 64; }
+container_name=
+container_tool=docker
+test_log=
+cleanup() {
+  [[ -z $container_name ]] || ${container_tool:-docker} rm --force "$container_name" >/dev/null 2>&1 || true
+  [[ -z $test_log ]] || rm -f "$test_log"
+}
+case "$mode" in
+  --external)
+    [[ ${RUNNEL_TEST_POSTGRES_DISPOSABLE:-} == 1 ]] || { echo '--external requires RUNNEL_TEST_POSTGRES_DISPOSABLE=1 for a disposable loopback fixture' >&2; exit 64; }
+    port=${RUNNEL_TEST_POSTGRES_PORT:-}
+    if ! [[ $port =~ ^[1-9][0-9]{0,4}$ ]] || ((port > 65535)); then
+      echo '--external requires RUNNEL_TEST_POSTGRES_PORT in 1..65535' >&2
+      exit 64
+    fi
+    ;;
+  --hosted-container)
+    runnel_require_hosted_linux
+    ;;
+  --local-podman)
+    command -v podman >/dev/null || { echo '--local-podman needs podman' >&2; exit 69; }
+    container_tool=podman
+    ;;
+  *) echo 'usage: dev/scripts/test-postgres-local.sh [--external|--hosted-container|--local-podman]' >&2; exit 64 ;;
+esac
+ci_bin=$(dev/scripts/runnel-ci.sh --print-path)
+test_log=$(mktemp)
+trap cleanup EXIT
+if [[ $mode == --local-podman ]]; then
+  container_name="runnel-postgres-test-${RANDOM}-${RANDOM}"
+  # The password lives in this process's environment only; the container reads it by name.
+  RUNNEL_TEST_POSTGRES_PASSWORD=$(head -c 24 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 24)
+  export RUNNEL_TEST_POSTGRES_PASSWORD POSTGRES_PASSWORD=$RUNNEL_TEST_POSTGRES_PASSWORD
+  podman run --detach --rm --name "$container_name" --memory 512m \
+    --env POSTGRES_DB=runnel_test --env POSTGRES_USER=runnel_test --env POSTGRES_PASSWORD \
+    --publish 127.0.0.1::5432 docker.io/library/postgres:17 -c max_connections=200 >/dev/null
+  unset POSTGRES_PASSWORD
+  port="$(podman port "$container_name" 5432/tcp | head -n 1 | sed 's/.*://')"
+elif [[ $mode == --hosted-container ]]; then
+  container_name="runnel-postgres-test-${RANDOM}-${RANDOM}"
+  docker run --detach --rm --name "$container_name" \
+    --env POSTGRES_DB=runnel_test --env POSTGRES_USER=runnel_test --env POSTGRES_PASSWORD=runnel-test \
+    --publish 127.0.0.1::5432 postgres:17-alpine >/dev/null
+  port="$(docker port "$container_name" 5432/tcp | sed 's/.*://')"
+fi
+ready=false
+for _ in $(seq 1 60); do
+  if [[ -z $container_name ]] || "$container_tool" exec "$container_name" pg_isready --username=runnel_test --dbname=runnel_test >/dev/null 2>&1; then
+    if nc -z -w 1 127.0.0.1 "$port"; then ready=true; break; fi
+  fi
+  sleep 1
+done
+if [[ $ready != true ]]; then
+  [[ -z $container_name ]] || "$container_tool" logs "$container_name" 2>&1 | sed 's/^/  /' >&2
+  echo 'Disposable loopback PostgreSQL did not become ready.' >&2
+  exit 1
+fi
+tests=(
+  tests::local_postgres_snapshot_and_incremental_resume
+  tests::json_contract::local_postgres_json_values_and_rejections
+  tests::json_contract::local_postgres_integer_cursor_boundaries
+  tests::json_contract::local_postgres_json_row_batch_and_run_budgets
+  tests::publication::local_postgres_json_committed_reads_and_retry
+)
+[[ $mode != --local-podman ]] || tests=()
+for test in "${tests[@]}"; do
+  RUNNEL_TEST_POSTGRES_DISPOSABLE=1 RUNNEL_TEST_POSTGRES_PORT="$port" cargo test --locked -p runnel-postgres "$test" -- --ignored --exact --nocapture | tee "$test_log"
+  if ! "$ci_bin" verify-harness "$test_log"; then
+    echo "Disposable PostgreSQL gate must execute exactly one passing integration test: $test." >&2
+    exit 1
+  fi
+done
+# The PostgreSQL destination: its adapter tests, then the binary end to end. Each is one ignored
+# test run alone, so the harness check counts exactly one passing test per run.
+destination_tests=(
+  the_control_table_meets_the_store_contract
+  racing_compare_and_swaps_have_exactly_one_winner
+  thirty_concurrent_runs_produce_a_single_commit
+  two_racing_runs_have_exactly_one_committer_in_each_of_thirty_rounds
+  a_connection_killed_before_commit_leaves_no_rows_no_table_and_no_cursor
+  a_connection_killed_after_commit_was_sent_is_recovered_by_the_run_key
+  an_unknown_outcome_is_settled_by_the_next_attempt_without_duplicate_rows
+  overwrite_replaces_the_table_with_exactly_the_last_run
+  append_keeps_every_row_of_every_run
+  overwrite_deduped_keeps_the_latest_row_of_each_key_in_the_run
+  append_deduped_updates_by_key_and_lets_a_newer_cursor_win
+  deduplicating_modes_refuse_a_record_with_a_null_or_missing_key
+  every_type_round_trips_with_nulls_and_undeclared_fields
+  hostile_column_names_are_quoted_and_never_executed
+  schema_evolution_accepts_additive_changes_and_refuses_the_rest
+  an_overwrite_never_retypes_a_column_and_says_so
+  a_required_column_the_schema_lacks_is_refused_and_says_so
+  duplicate_keys_already_in_the_table_refuse_a_deduplicating_mode_and_say_so
+  a_value_a_column_cannot_take_is_refused_with_its_reason_and_publishes_nothing
+  reject_empty_overwrite_keeps_the_table_when_a_run_reads_nothing
+  a_table_the_destination_did_not_create_is_never_written_or_dropped
+  the_control_table_is_created_once_and_a_foreign_one_is_kept
+  conforms_to_output_contract
+  a_table_from_before_the_contract_gains_the_columns_and_keeps_its_rows
+  a_run_recovered_after_a_lost_commit_answer_has_the_raw_ids_of_a_clean_run
+)
+for test in "${destination_tests[@]}"; do
+  RUNNEL_TEST_POSTGRES_DISPOSABLE=1 RUNNEL_TEST_POSTGRES_PORT="$port" cargo test --locked -p runnel-postgres --features destination,airbyte-import --test destination_db "$test" -- --ignored --exact --nocapture | tee "$test_log"
+  if ! "$ci_bin" verify-harness "$test_log"; then
+    echo "Disposable PostgreSQL gate must execute exactly one passing destination test: $test." >&2
+    exit 1
+  fi
+done
+for test in the_binary_writes_a_loopback_source_into_postgres_twice the_binary_names_the_refusal_of_a_table_it_does_not_own; do
+  RUNNEL_TEST_POSTGRES_DISPOSABLE=1 RUNNEL_TEST_POSTGRES_PORT="$port" cargo test --locked -p runnel --no-default-features --features http,postgres-destination --test postgres_destination "$test" -- --ignored --exact --nocapture | tee "$test_log"
+  if ! "$ci_bin" verify-harness "$test_log"; then
+    echo "Disposable PostgreSQL gate must execute exactly one passing end-to-end test: $test." >&2
+    exit 1
+  fi
+done

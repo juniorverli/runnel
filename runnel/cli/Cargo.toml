@@ -1,0 +1,223 @@
+[package]
+name = "runnel"
+publish = false
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "runnel"
+path = "src/main.rs"
+
+# Adapters a deployment can leave out; see docs/operations/build-features.md.
+# Cloud secret/control composition is optional. Defaults are `http` and `gcs`; `bigquery`,
+# `postgres` and `iceberg` are opt-in.
+[features]
+default = ["http", "gcs", "localfs", "secrets", "otel-otlp"]
+# The cloud secret backend alone: Secret Manager resolution, without the GCS control client.
+secrets = ["runnel-runtime/secrets", "runnel-destinations/secrets"]
+# The shared GCS client for cloud control features.
+cloud-control = ["dep:runnel-gcs", "dep:runnel-gcs-client", "runnel-destinations/cloud-control"]
+# The cloud secret and control backend: both of the above.
+gcp = ["cloud-control", "secrets"]
+# Cloud-free when used with --no-default-features.
+local = ["http", "duckdb", "localfs"]
+# The importer of manifests written in Airbyte's declarative format and of exported Airbyte state:
+# `runnel manifest import --from airbyte` and `runnel state import --from airbyte`. Off, the binary
+# does not link `runnel-airbyte` and both are refused with `RNL-TYPE-NOT-COMPILED`.
+airbyte-import = ["dep:runnel-airbyte", "runnel-core/airbyte-import"]
+# Declarative HTTP API sources.
+http = ["dep:runnel-http"]
+# gRPC server streams as a streaming source (experimental; docs/reference/streaming-grpc.md).
+grpc = ["http", "runnel-http/grpc"]
+# The GCS destination: its Avro and Parquet writers.
+gcs = ["cloud-control", "dep:runnel-formats", "runnel-runtime/gcs", "runnel-destinations/gcs"]
+# The Amazon S3 and S3-compatible destination: the commit protocol over the S3 API, with AWS Signature
+# Version 4 and no AWS SDK. It needs the HTTP stack for its client and the object run path of the runtime.
+s3 = ["http", "dep:runnel-s3", "runnel-runtime/object", "runnel-destinations/s3"]
+# The Amazon Redshift destination: Data API client, planner, and S3 staging.
+redshift = ["s3", "dep:runnel-redshift", "runnel-destinations/redshift"]
+# The local directory destination: the same commit protocol over a directory, with no cloud account.
+localfs = ["dep:runnel-local", "dep:runnel-formats", "runnel-runtime/localfs", "runnel-destinations/localfs"]
+# The Azure Blob Storage destination: the commit protocol over the Blob service, with no Azure SDK.
+# It needs the HTTP stack for its client and the object run path of the runtime.
+azure = ["http", "dep:runnel-azure-blob", "runnel-runtime/object", "runnel-destinations/azure"]
+# The BigQuery destination: REST client, planner, and publication.
+# The ADC token types name the BigQuery and Iceberg test doubles of the run and REST tests.
+bigquery = ["gcp", "dep:runnel-bigquery", "dep:runnel-gcp-auth", "runnel-destinations/bigquery"]
+databricks = ["gcp", "dep:runnel-databricks", "runnel-destinations/databricks"]
+# Native PostgreSQL relational source family.
+postgres = ["dep:runnel-postgres"]
+# The PostgreSQL destination (`type: postgres`): COPY into staging and one transaction per run.
+# It shares the adapter crate with the source family and links the writer only with this feature.
+postgres-destination = ["dep:runnel-postgres", "runnel-postgres/destination", "runnel-destinations/postgres-destination"]
+# PostgreSQL with Google Cloud IAM database authentication (ADC).
+postgres-iam = ["postgres", "runnel-postgres/gcp-iam"]
+# Google Sheets source & destination: through shared ADC credentials or a bearer token secret.
+sheets = ["secrets", "dep:runnel-sheets", "runnel-destinations/sheets"]
+# Google Cloud Pub/Sub record destination (`type: pubsub`).
+pubsub = ["secrets", "dep:runnel-pubsub", "runnel-destinations/pubsub"]
+# Iceberg tables on a BigLake or generic REST catalog: publishes a committed run's snapshot after the commit.
+iceberg = ["gcs", "dep:runnel-gcp-auth", "runnel-iceberg/biglake", "runnel-iceberg/publish", "runnel-iceberg/rest", "runnel-runtime/iceberg"]
+# View source: the `runnel-view` family reads another connection's committed view, in a GCS
+# bucket (`gcs`) or a local directory (`localfs`). The `runnel` binary never transforms: a
+# connection with a `sluice` block is run by `sluice run`.
+view = ["dep:runnel-view", "runnel-destinations/view"]
+# Multi-format files source (`kind: files`): reads Parquet, CSV, JSON, JSONL, Avro, ORC and
+# Microsoft Excel (`.xlsx`) from local `file:///` directories (and `gs://` when `gcs` is on).
+files = ["runnel-destinations/files"]
+# Domain events after a committed GCS run: the destination's `events` block publishes one event per
+# selected row to Pub/Sub, after the commit and any Iceberg publication of the run succeeded.
+events = ["gcs", "runnel-core/events", "runnel-runtime/events", "runnel-destinations/events"]
+# MySQL destination over the MySQL wire protocol.
+mysql = ["dep:runnel-mysql", "runnel-destinations/mysql"]
+# Local embedded DuckDB destination.
+duckdb = ["dep:runnel-duckdb", "runnel-destinations/duckdb"]
+mssql = ["dep:runnel-mssql", "runnel-destinations/mssql"]
+# Snowflake destination: SQL API v2 client, planner, and output contract v2 writer.
+snowflake = ["dep:runnel-snowflake", "runnel-destinations/snowflake"]
+# ClickHouse destination: HTTP JSONEachRow client, planner, and output contract v2 writer.
+clickhouse = ["dep:runnel-clickhouse", "dep:runnel-http", "runnel-destinations/clickhouse"]
+# OpenTelemetry metrics and traces for a run (instrumentation only; no exporter in this feature).
+otel = ["dep:opentelemetry", "dep:opentelemetry_sdk", "runnel-runtime/otel"]
+# The OTLP exporter over HTTP/protobuf with the blocking reqwest client (an operator-set
+# collector endpoint, usually a sidecar on loopback).
+otel-otlp = ["otel", "runnel-runtime/otel-otlp"]
+
+[dependencies]
+serde.workspace = true
+clap.workspace = true
+serde_json.workspace = true
+serde-saphyr.workspace = true
+jsonschema.workspace = true
+runnel-core = { path = "../core" }
+runnel-runtime = { path = "../../common/runtime", default-features = false }
+runnel-airbyte = { path = "../airbyte", optional = true }
+runnel-destinations = { path = "../../common/destinations", default-features = false }
+runnel-http ={ path = "../../common/http", optional = true }
+runnel-gcs = { path = "../../providers/gcp/gcs", default-features = false, optional = true }
+runnel-gcs-client = { path = "../../providers/gcp/gcs-client", optional = true }
+runnel-azure-blob = { path = "../../providers/azure/blob", optional = true }
+runnel-s3 = { path = "../../providers/aws/s3", optional = true }
+runnel-redshift = { path = "../../adapters/redshift", optional = true }
+runnel-gcp-auth = { path = "../../providers/gcp/gcp-auth", optional = true }
+runnel-databricks = { path = "../../adapters/databricks", optional = true }
+runnel-bigquery = { path = "../../providers/gcp/bigquery", optional = true }
+runnel-sheets = { path = "../../adapters/sheets", optional = true }
+runnel-pubsub = { path = "../../providers/gcp/pubsub", optional = true }
+runnel-formats = { path = "../../common/formats", optional = true }
+runnel-iceberg = { path = "../../adapters/iceberg", default-features = false }
+runnel-postgres = { path = "../../adapters/postgres", optional = true }
+runnel-mysql = { path = "../../adapters/mysql", optional = true }
+runnel-duckdb = { path = "../../adapters/duckdb", optional = true }
+runnel-mssql = { path = "../../adapters/mssql", optional = true }
+runnel-snowflake = { path = "../../adapters/snowflake", optional = true }
+runnel-clickhouse = { path = "../../adapters/clickhouse", optional = true }
+runnel-view = { path = "../../adapters/runnel-view", optional = true }
+runnel-local = { path = "../../adapters/local", optional = true }
+chrono.workspace = true
+uuid.workspace = true
+ctrlc.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+http-body-util.workspace = true
+# The runtime `serve` starts for its HTTP server: current-thread, started only by `serve`.
+tokio = { workspace = true, features = ["net", "macros", "sync", "io-util"] }
+opentelemetry = { version = "0.33.0", default-features = false, features = ["trace", "metrics"], optional = true }
+opentelemetry_sdk = { version = "0.33.0", default-features = false, features = ["trace", "metrics"], optional = true }
+
+[target.'cfg(unix)'.dependencies]
+# Hands a stopping `serve`'s SIGTERM to its `runnel run` children.
+nix = { version = "0.31", default-features = false, features = ["signal"] }
+
+[dev-dependencies]
+opentelemetry-proto = { version = "0.33.0", default-features = false, features = ["gen-tonic-messages", "trace", "metrics", "logs"] }
+rcgen.workspace = true
+rustls.workspace = true
+# The PostgreSQL destination's end-to-end test reads the table the binary wrote.
+postgres = "0.19.12"
+# The MySQL destination's end-to-end test reads the table the binary wrote.
+mysql_async = { version = "0.37.1", default-features = false, features = ["minimal-rust", "rustls-tls", "tls12", "aws-lc-rs"] }
+# The SQL Server destination's end-to-end test reads the table the binary wrote.
+tiberius = { package = "tiberius-ng", version = "0.13.2", default-features = false, features = ["rustls-no-provider", "tds73"] }
+tokio-util = { version = "0.7", features = ["compat"] }
+apache-avro = { version = "0.23.0", features = ["snappy"] }
+opentelemetry_sdk = { version = "0.33.0", default-features = false, features = ["trace", "metrics", "testing"] }
+# The audit regression battery (tests/audit_regression.rs): its loopback source and fake Cloud
+# Storage, and the checksums the storage client verifies on a download.
+tiny_http.workspace = true
+base64.workspace = true
+crc32c.workspace = true
+md5.workspace = true
+# Digests the tests compute to compare with stored objects.
+hex.workspace = true
+sha2.workspace = true
+# The gRPC streaming test's server (tests/streaming_grpc_run.rs): HTTP/2 framing and the messages
+# of its made-up service. Compiled only for tests.
+h2 = "0.4.21"
+http = "1.5.0"
+bytes = "1.11.1"
+prost = "0.14.6"
+prost-types = "0.14.6"
+
+# These tests convert a manifest or a state file with the Airbyte importer, which the default
+# build leaves out. `airbyte_import_refused` covers the build without it.
+[[test]]
+name = "manifest"
+required-features = ["airbyte-import"]
+
+[[test]]
+name = "native_manifest_e2e"
+required-features = ["airbyte-import"]
+
+[[test]]
+name = "exit_code_matrix"
+required-features = ["airbyte-import"]
+
+[[test]]
+name = "sluice_block"
+required-features = ["airbyte-import"]
+
+[[test]]
+name = "operator_control_stores"
+required-features = ["airbyte-import"]
+
+[[test]]
+name = "destination_refusals"
+required-features = ["airbyte-import"]
+
+[lints]
+workspace = true
+
+[[test]]
+name = "schema_drift_local"
+required-features = ["airbyte-import"]
+
+[[test]]
+name = "serve_readiness"
+required-features = ["airbyte-import"]
+
+[[test]]
+name = "egress_refusal"
+required-features = ["airbyte-import"]
+
+[[test]]
+name = "raw_files_run"
+required-features = ["airbyte-import"]
+
+[[test]]
+name = "serve_sluice"
+required-features = ["airbyte-import"]
+
+[[test]]
+name = "raw_files_destinations"
+required-features = ["airbyte-import"]
+
+[[test]]
+name = "raw_files_orphans"
+required-features = ["airbyte-import"]
+
+[[test]]
+name = "parent_inventory_batches"
+required-features = ["airbyte-import"]

@@ -1,0 +1,164 @@
+//! The `schema_drift` policy of a connection and of its streams: read from the merged
+//! destination, checked against the connection schema's vocabulary and against what the
+//! destination type declares it supports, and bound to the plan by stream index.
+//!
+//! The policy is not a destination value: it is taken out of the destination before any adapter
+//! reads it, so it is in no identity and no adapter has to know it.
+use super::*;
+use crate::schema_drift::{
+    ADDITIVE_VALUES, CODE_POLICY_INVALID, CODE_POLICY_UNSUPPORTED, DriftPolicies, DriftPolicy,
+    POLICY_FIELD, REMOVAL_VALUES, WIDENING_VALUES,
+};
+
+/// The policy values of a connection, taken out of the merged destination.
+#[derive(Clone, Debug, Default)]
+pub(super) struct DriftSettings {
+    connection: Option<Value>,
+    streams: Map<String, Value>,
+}
+
+impl DriftSettings {
+    pub(super) fn is_empty(&self) -> bool {
+        self.connection.is_none() && self.streams.is_empty()
+    }
+}
+
+/// Remove the policy from `destination`, so that no adapter validates or hashes it.
+pub(super) fn take(destination: &mut Value) -> DriftSettings {
+    let Some(object) = destination.as_object_mut() else {
+        return DriftSettings::default();
+    };
+    DriftSettings {
+        connection: object.remove(POLICY_FIELD),
+        streams: match object.remove("stream_schema_drift") {
+            Some(Value::Object(streams)) => streams,
+            _ => Map::new(),
+        },
+    }
+}
+
+fn invalid(path: String) -> ValidationFailure {
+    ValidationFailure(vec![diagnostic(
+        CODE_POLICY_INVALID,
+        "connection",
+        path,
+        "schema_drift is a mapping of additive (apply or refuse), removal (keep or refuse) and widening (refuse or apply). A change of a primary key, a cursor or a type that loses data is always refused and has no setting.",
+    )])
+}
+
+/// What the destination type declares it supports, for each policy key: the values it honours.
+/// `None` when no manifest is found, which only a destination type missing from the catalog has.
+fn declared_support(destination_type: &str) -> Option<Value> {
+    let entry = destinations::catalog_entry(destination_type)?;
+    entry.manifest.get(POLICY_FIELD).cloned()
+}
+
+/// Check one policy value written at `path`: the keys and values are those of the vocabulary, and
+/// every key it names is a value the destination type honours.
+fn check(value: &Value, path: &str, support: Option<&Value>) -> Result<(), ValidationFailure> {
+    DriftPolicy::overlay(DriftPolicy::default(), value).map_err(|error| {
+        invalid(
+            format!("{path}/{}", error.key)
+                .trim_end_matches('/')
+                .to_owned(),
+        )
+    })?;
+    for (key, allowed) in [
+        ("additive", ADDITIVE_VALUES.as_slice()),
+        ("removal", REMOVAL_VALUES.as_slice()),
+        ("widening", WIDENING_VALUES.as_slice()),
+    ] {
+        let Some(requested) = value.get(key).and_then(Value::as_str) else {
+            continue;
+        };
+        debug_assert!(allowed.contains(&requested));
+        let honoured = support
+            .and_then(|support| support.get(key))
+            .and_then(Value::as_array)
+            .is_some_and(|values| values.iter().any(|value| value.as_str() == Some(requested)));
+        if !honoured {
+            return Err(ValidationFailure(vec![diagnostic(
+                CODE_POLICY_UNSUPPORTED,
+                "connection",
+                format!("{path}/{key}"),
+                "The destination type does not support this schema_drift value. docs/reference/schema-drift.md lists the values each destination supports.",
+            )]));
+        }
+    }
+    Ok(())
+}
+
+/// Check the policy and bind it to the plan: the connection's policy for every stream, and each
+/// stream's own over it.
+pub(super) fn bind(
+    plan: &mut execution::ExecutionPlan,
+    stream_names: &[Option<String>],
+    connection: &Value,
+    destination_type: &str,
+    settings: &DriftSettings,
+) -> Result<(), ValidationFailure> {
+    let support = declared_support(destination_type);
+    // What a connection that names no policy gets: the engine default where the destination
+    // honours it, and a refusal where it does not.
+    let base = support
+        .as_ref()
+        .map(DriftPolicy::within)
+        .unwrap_or_default();
+    let unchecked = support
+        .as_ref()
+        .and_then(|support| support.get("typed_columns"))
+        .and_then(Value::as_bool)
+        == Some(false);
+    if settings.is_empty() && base == DriftPolicy::default() && !unchecked {
+        return Ok(());
+    }
+    let mut policies = DriftPolicies {
+        connection: base,
+        unchecked,
+        ..DriftPolicies::default()
+    };
+    if let Some(value) = &settings.connection {
+        check(value, "/output/schema_drift", support.as_ref())?;
+        policies.connection = DriftPolicy::overlay(base, value)
+            .map_err(|error| invalid(format!("/output/schema_drift/{}", error.key)))?;
+    }
+    let selected = connection
+        .get("streams")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    for (name, value) in &settings.streams {
+        let position = selected
+            .iter()
+            .position(|stream| stream.get("name").and_then(Value::as_str) == Some(name.as_str()))
+            .unwrap_or_default();
+        check(
+            value,
+            &format!("/streams/{position}/schema_drift"),
+            support.as_ref(),
+        )?;
+        let policy = DriftPolicy::overlay(policies.connection, value)
+            .map_err(|error| invalid(format!("/streams/{position}/schema_drift/{}", error.key)))?;
+        for (index, stream) in stream_names.iter().enumerate() {
+            if stream.as_deref() == Some(name.as_str()) {
+                policies.streams.insert(index, policy);
+            }
+        }
+    }
+    plan.set_schema_drift(policies);
+    Ok(())
+}
+
+/// The name of each stream of a source document, by source index.
+pub(super) fn names_of(source: &Value) -> Vec<Option<String>> {
+    source
+        .get("streams")
+        .and_then(Value::as_array)
+        .map(|streams| {
+            streams
+                .iter()
+                .map(|stream| crate::stream_descriptor(stream).map(|descriptor| descriptor.name))
+                .collect()
+        })
+        .unwrap_or_default()
+}

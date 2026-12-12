@@ -1,0 +1,115 @@
+# A child read once per ended survey (`incremental_dependency`), one record per memo,
+# with the file each memo points to: the shape of the Herbarium `survey_memos` stream, on
+# example hosts.
+type: DeclarativeSource
+version: 0.1.0
+spec:
+  type: Spec
+  connection_specification:
+    type: object
+    additionalProperties: false
+    required: [start_date]
+    properties:
+      start_date:
+        type: string
+check:
+  type: CheckStream
+  stream_names: [survey_memos]
+definitions:
+  requester:
+    type: HttpRequester
+    url_base: https://api.example.com/
+    http_method: GET
+    authenticator:
+      type: NoAuth
+  start:
+    type: MinMaxDatetime
+    datetime: "{{ config['start_date'] }}"
+    datetime_format: "%Y-%m-%dT%H:%M:%SZ"
+  ended_surveys:
+    type: DeclarativeStream
+    name: ended_surveys
+    primary_key: [surveyId]
+    incremental_sync:
+      type: DatetimeBasedCursor
+      cursor_field: surveyEnd
+      datetime_format: "%Y-%m-%dT%H:%M:%SZ"
+      start_datetime:
+        $ref: "#/definitions/start"
+      start_time_option:
+        type: RequestOption
+        inject_into: request_parameter
+        field_name: ended_after
+    retriever:
+      type: SimpleRetriever
+      requester:
+        $ref: "#/definitions/requester"
+        path: surveys
+      record_selector:
+        type: RecordSelector
+        extractor:
+          type: DpathExtractor
+          field_path: [surveys]
+    schema_loader:
+      type: InlineSchemaLoader
+      schema:
+        type: object
+streams:
+  - type: DeclarativeStream
+    name: survey_memos
+    primary_key: [surveyId, id]
+    incremental_sync:
+      type: DatetimeBasedCursor
+      cursor_field: startTime
+      datetime_format: "%Y-%m-%dT%H:%M:%SZ"
+      start_datetime:
+        $ref: "#/definitions/start"
+    retriever:
+      type: SimpleRetriever
+      requester:
+        $ref: "#/definitions/requester"
+        path: "surveys/{{ stream_partition.survey_id }}/survey_memos"
+        error_handler:
+          type: DefaultErrorHandler
+          max_retries: 1
+          response_filters:
+            - type: HttpResponseFilter
+              http_codes: [404]
+              action: IGNORE
+      record_selector:
+        type: RecordSelector
+        extractor:
+          type: DpathExtractor
+          field_path: []
+        record_filter:
+          type: RecordFilter
+          condition: "{{ record.get('memoState') == 'READY' }}"
+      partition_router:
+        type: SubstreamPartitionRouter
+        parent_stream_configs:
+          - type: ParentStreamConfig
+            stream:
+              $ref: "#/definitions/ended_surveys"
+            parent_key: surveyId
+            partition_field: survey_id
+            incremental_dependency: true
+    file_uploader:
+      type: FileUploader
+      requester:
+        type: HttpRequester
+        url_base: "{{ download_target }}"
+        http_method: GET
+      download_target_extractor:
+        type: DpathExtractor
+        field_path: [memoUri]
+      filename_extractor: "{{ record.surveyId }}/{{ record.id }}.webm"
+    schema_loader:
+      type: InlineSchemaLoader
+      schema:
+        type: object
+        additionalProperties: true
+        properties:
+          id: {type: string}
+          surveyId: {type: string}
+          startTime: {type: string}
+        required: [id, surveyId]

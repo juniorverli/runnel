@@ -1,0 +1,27 @@
+[package]
+name = "openapi-streams"
+description = "Maintainer tool: generate Airbyte manifest streams for the uniform GET collection endpoints of an OpenAPI document. Not part of the runtime."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[[bin]]
+name = "openapi-streams"
+path = "src/main.rs"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+clap.workspace = true
+hex.workspace = true
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serde-saphyr.workspace = true
+sha2.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,24 @@
+[package]
+name = "runnel-s3"
+publish = false
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "The Amazon S3 destination: its contract and document settings, and the client they build over the commit protocol's object store."
+
+[dependencies]
+runnel-core = { path = "../../../runnel/core" }
+runnel-http = { path = "../../../common/http" }
+jsonschema.workspace = true
+runnel-object-store = { path = "../../../common/object-store" }
+runnel-s3-client = { path = "../s3-client" }
+serde_json.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+chrono.workspace = true
+runnel-formats = { path = "../../../common/formats" }
+
+[lints]
+workspace = true

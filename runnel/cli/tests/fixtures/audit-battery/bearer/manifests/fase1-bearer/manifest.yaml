@@ -1,0 +1,25 @@
+api_version: runnel/v1
+kind: manifest
+id: fase1-bearer
+version: 0.1.0
+config_schema:
+  type: object
+  additionalProperties: false
+  properties:
+    api_token: { type: string, secret: true }
+  required: [api_token]
+base_url: http://127.0.0.1:18081/
+auth:
+  type: bearer
+  token: "{{ config.api_token }}"
+streams:
+  - name: items
+    path: secure/items
+    method: GET
+    records_path: [results]
+    pagination: { type: offset, page_size: 10, offset_param: offset, limit_param: limit }
+    schema:
+      type: object
+      properties:
+        id: { type: integer }
+        name: { type: string }

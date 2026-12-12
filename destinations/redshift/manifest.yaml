@@ -1,0 +1,44 @@
+# Amazon Redshift destination: writes each stream to a typed table with the output contract v2
+# columns, via the Redshift Data API (AWS SigV4) for provisioned clusters and Serverless
+# workgroups. Compiled in with the Cargo feature `redshift`. The write mode is overwrite (the
+# default, full refresh only) or append. Rows are staged first and published in one
+# BatchExecuteStatement, which the service runs as one transaction, together with the run receipt
+# and the committed cursors, which live in the table _runnel_control_objects of the target
+# schema. An overwrite that read no record is refused and the table keeps its rows.
+# Experimental: `runnel repair` replaces or adds the rows of one window of an append stream in one
+# transaction with the repair's progress (see docs/reference/repair.md). The statements are tested; no
+# repair was run against a service.
+api_version: runnel/v1
+kind: destination_manifest
+id: redshift
+destination_type: redshift
+dual_source: false
+cdc_supported: false
+repair:
+  dedup: ["none", "skip_existing", "when_changed"]
+  commit: transaction
+write_modes: ["append", "overwrite"]
+formats: []
+schema_drift:
+  typed_columns: true
+  additive: ["refuse"]
+  removal: ["refuse"]
+  widening: ["refuse"]
+config_schema:
+  type: object
+  additionalProperties: false
+  required: ["region", "database", "s3_bucket", "iam_role_arn"]
+  oneOf:
+    - {"required": ["cluster_identifier"]}
+    - {"required": ["workgroup_name"]}
+  properties:
+    region: {"type": "string", "minLength": 1}
+    database: {"type": "string", "minLength": 1}
+    target_schema: {"type": "string", "default": "public", "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,126}$", "description": "The database schema of the stream tables and of the control table _runnel_control_objects."}
+    cluster_identifier: {"type": "string", "description": "Provisioned cluster. Excludes workgroup_name."}
+    workgroup_name: {"type": "string", "description": "Serverless workgroup. Excludes cluster_identifier."}
+    db_user: {"type": "string"}
+    secret_arn: {"type": "string"}
+    s3_bucket: {"type": "string", "minLength": 1, "description": "Bucket of the staged Parquet files."}
+    s3_prefix: {"type": "string"}
+    iam_role_arn: {"type": "string", "minLength": 1}

@@ -1,0 +1,40 @@
+# The RELEASE image and the release binaries, built in Cloud Build from deploy/Dockerfile.release:
+# fat LTO, one codegen unit (the `[profile.release]` of Cargo.toml, left untouched), linux/amd64 only
+# (Cloud Run rejects arm64). A fat-LTO build took 27 min 46 s on the default machine, so this config
+# asks for a 32-vCPU machine and a 60-minute timeout. For development and test images use
+# dev/scripts/cloud-build-test-image/cloudbuild.yaml (no LTO, cached, about a minute on a rebuild).
+#
+# Run from the repository root (the build context). `_IMAGE` names the Artifact Registry image;
+# `_BINARIES` is the GCS prefix that receives one tarball per binary and its sha256 file; leave it
+# empty to skip the publish step.
+#
+#   gcloud builds submit . --project example-project --region us-central1 \
+#     --config dev/scripts/cloud-build-release-image/cloudbuild.yaml \
+#     --gcs-source-staging-dir gs://example-bucket/_cloudbuild-source \
+#     --substitutions _IMAGE=us-central1-docker.pkg.dev/example-project/example-repo/runnel:0.1.0-rc.1,_VERSION=0.1.0-rc.1,_BINARIES=gs://example-bucket/releases
+#
+# Deploy the image by the digest that Cloud Build records, never by the tag. See
+# docs/operations/release-image.md for the layout of the published objects.
+substitutions:
+  _IMAGE: us-central1-docker.pkg.dev/example-project/example-repo/runnel:release
+  _VERSION: dev
+  _BINARIES: ""
+  _FEATURES: ""
+  _OPS_FEATURES: ""
+steps:
+- id: image
+  name: gcr.io/cloud-builders/docker
+  args: ["build", "-f", "deploy/Dockerfile.release", "--build-arg", "RUNNEL_FEATURES=${_FEATURES}", "--build-arg", "RUNNEL_OPS_FEATURES=${_OPS_FEATURES}", "-t", "${_IMAGE}", "."]
+- id: extract-binaries
+  name: gcr.io/cloud-builders/docker
+  entrypoint: bash
+  args: ["-c", "set -euo pipefail; mkdir -p /workspace/bin; id=$(docker create ${_IMAGE} /usr/local/bin/runnel); docker cp \"$id:/usr/local/bin/.\" /workspace/bin; docker rm \"$id\""]
+- id: publish-binaries
+  name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim@sha256:399af28abb07ff5578b88a027761f2d468a685e68373b5433796fd8f85488e75
+  entrypoint: bash
+  args: ["-c", "if [ -z '${_BINARIES}' ]; then echo 'no _BINARIES prefix: publish skipped'; else dev/scripts/publish-release-binaries.sh /workspace/bin '${_BINARIES}' '${_VERSION}'; fi"]
+# Cloud Build pushes the image after the last step and records its digest.
+images: ["${_IMAGE}"]
+timeout: 3600s
+options:
+  machineType: E2_HIGHCPU_32

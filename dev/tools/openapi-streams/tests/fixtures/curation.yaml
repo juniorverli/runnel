@@ -1,0 +1,30 @@
+# The curation the openapi-streams tests read with orbital-herbarium.json.
+path_prefix: /garden/v1/
+default_page_size: 100
+deny:
+  - suffix: /summary
+    reason: bed summaries omit specimen details
+  - path: /garden/v1/field/notes/recent
+    reason: recent notes duplicate the full feed
+allow:
+  - path: /garden/v1/specimens
+    name: specimens
+    request_parameters:
+      stage: all
+      include: habitat,origin
+    reason: include every growth stage and two optional fields
+  - path: /garden/v1/plots/beds
+    name: beds
+    reason: a shorter name
+  - path: /garden/v1/labels/styles
+    request_parameters:
+      palette: print
+    reason: use the print palette
+  - path: /garden/v1/gardens/me
+    name: garden
+    single: true
+    reason: one object, admitted by name
+  - path: /garden/v1/specimen-groups
+    page_size: 50
+    primary_key: [id, name]
+    reason: a page size and a key of the curation's own

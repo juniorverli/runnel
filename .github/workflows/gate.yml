@@ -1,0 +1,242 @@
+name: Gate
+# The checks a change must pass: formatting, Clippy, the workspace tests and the pinned corpus, all
+# through dev/scripts/gate.sh, which CONTRIBUTING.md names for local runs. The feature matrix and
+# the PostgreSQL container checks and the Cloud Storage emulator checks run beside it. Dependency
+# checks are in supply-chain.yml.
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches:
+      - main
+defaults:
+  run:
+    shell: bash
+permissions:
+  contents: read
+concurrency:
+  group: gate-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  CARGO_BUILD_JOBS: '2'
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  # A hosted runner has about 14 GiB of free disk, less than the workspace's test binaries need even
+  # without debug information: leave the symbol tables out of the linked binaries too.
+  CARGO_PROFILE_DEV_STRIP: symbols
+  CARGO_PROFILE_TEST_STRIP: symbols
+jobs:
+  gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      DUCKDB_LIB_DIR: ${{ github.workspace }}/target/native-duckdb
+      LD_LIBRARY_PATH: ${{ github.workspace }}/target/native-duckdb
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Free disk space
+        env:
+          RUNNEL_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: dev/scripts/free-ci-disk.sh
+      - name: Install pinned Rust toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+      - name: Formatting
+        run: dev/scripts/gate.sh fmt
+      - name: Install checked native DuckDB 1.5.6
+        run: dev/scripts/install-ci-duckdb.sh "$DUCKDB_LIB_DIR"
+      - name: Record tested checkout and toolchain
+        run: dev/scripts/record-ci-environment.sh target/ci/gate
+      - name: Clippy
+        run: dev/scripts/gate.sh clippy
+      - name: Workspace tests including architecture and controlled DuckDB catalog
+        run: dev/scripts/gate.sh test
+      - name: Repository tooling tests with their fixtures
+        run: dev/scripts/check-host.sh
+      - name: Actual date partition routing through output formats
+        env:
+          RUNNEL_DATE_PARTITION_EVIDENCE_DIR: ${{ github.workspace }}/target/ci/date-partition-routing/objects
+        run: |
+          mkdir -p target/ci/date-partition-routing/objects
+          cargo test --locked -p runnel-formats --features airbyte-import --test date_partition_routing 2>&1 | tee target/ci/date-partition-routing/tests.log
+      - name: In-repository corpus assertions and manifest-conformance baseline gate
+        run: dev/scripts/gate.sh corpus
+      - name: Retain gate evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: in-repository-five-conformance
+          path: |
+            target/in-repository-five-conformance.json
+            target/ci/gate
+            target/ci/date-partition-routing
+  feature-matrix:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      DUCKDB_LIB_DIR: ${{ github.workspace }}/target/native-duckdb
+      LD_LIBRARY_PATH: ${{ github.workspace }}/target/native-duckdb
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Free disk space
+        env:
+          RUNNEL_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: dev/scripts/free-ci-disk.sh
+      - run: rustup show active-toolchain || rustup toolchain install
+      - run: dev/scripts/install-ci-duckdb.sh "$DUCKDB_LIB_DIR"
+      - run: dev/scripts/record-ci-environment.sh target/ci/features
+      - run: dev/scripts/check-features.sh 2>&1 | tee target/ci/features/matrix.log
+      - name: Retain feature matrix evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: feature-matrix
+          path: target/ci/features
+  postgres:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      DUCKDB_LIB_DIR: ${{ github.workspace }}/target/native-duckdb
+      LD_LIBRARY_PATH: ${{ github.workspace }}/target/native-duckdb
+      RUNNEL_TEST_POSTGRES_DISPOSABLE: '1'
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: runnel_test
+          POSTGRES_USER: runnel_test
+          POSTGRES_PASSWORD: runnel-test
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready --username=runnel_test --dbname=runnel_test"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: rustup show active-toolchain || rustup toolchain install
+      - run: dev/scripts/install-ci-duckdb.sh "$DUCKDB_LIB_DIR"
+      - run: dev/scripts/record-ci-environment.sh target/ci/postgres
+      - name: Record actual ephemeral PostgreSQL server and image
+        env:
+          RUNNEL_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          source dev/scripts/ci-environment.sh
+          runnel_require_hosted_linux
+          docker exec ${{ job.services.postgres.id }} postgres --version > target/ci/postgres/server-version.txt
+          docker inspect --format '{{.Image}}' ${{ job.services.postgres.id }} > target/ci/postgres/image-id.txt
+      - name: Counted PostgreSQL source and destination correctness checks on ephemeral hosted service
+        env:
+          RUNNEL_TEST_POSTGRES_PORT: ${{ job.services.postgres.ports['5432'] }}
+        run: dev/scripts/test-postgres-local.sh --external 2>&1 | tee target/ci/postgres/tests.log
+      - name: Capture PostgreSQL source RSS and separate service cgroup
+        env:
+          RUNNEL_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          RUNNEL_TEST_POSTGRES_PORT: ${{ job.services.postgres.ports['5432'] }}
+          RUNNEL_TEST_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: bash dev/scripts/measure-postgres-hosted.sh
+      - name: Retain PostgreSQL evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: postgres
+          path: target/ci/postgres
+  mysql:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      RUNNEL_TEST_MYSQL_DISPOSABLE: '1'
+      RUNNEL_TEST_MYSQL_PASSWORD: runnel-test
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: runnel-test
+        ports:
+          - 3306/tcp
+        options: >-
+          --health-cmd "mysqladmin ping --silent --host=127.0.0.1 --user=root --password=runnel-test"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: rustup show active-toolchain || rustup toolchain install
+      - run: dev/scripts/record-ci-environment.sh target/ci/mysql
+      - name: Record actual ephemeral MySQL server and image
+        env:
+          RUNNEL_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          source dev/scripts/ci-environment.sh
+          runnel_require_hosted_linux
+          docker exec ${{ job.services.mysql.id }} mysqld --version > target/ci/mysql/server-version.txt
+          docker inspect --format '{{.Image}}' ${{ job.services.mysql.id }} > target/ci/mysql/image-id.txt
+      - name: Counted MySQL destination correctness checks on ephemeral hosted service
+        env:
+          RUNNEL_TEST_MYSQL_PORT: ${{ job.services.mysql.ports['3306'] }}
+        run: dev/scripts/test-mysql-local.sh --external 2>&1 | tee target/ci/mysql/tests.log
+      - name: Retain MySQL evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: mysql
+          path: target/ci/mysql
+  gcs-emulator:
+    # This job reports and does not gate a merge yet (continue-on-error). It runs the Cloud Storage
+    # client against the third-party floci-gcp emulator, which is new here: until the job has a
+    # record of stable runs, a failure may be the emulator's or the runner's, and it must not block
+    # an unrelated change. A pass shows that Runnel sends the conditional-write preconditions and
+    # that an independent implementation of the contract lets exactly one racer win. It does not
+    # show anything about Google's service.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    continue-on-error: true
+    env:
+      RUNNEL_TEST_FLOCI_GCP: '1'
+      RUNNEL_FLOCI_GCP_ENDPOINT: http://127.0.0.1:4588
+    services:
+      floci-gcp:
+        # The digest is the multi-architecture image index of floci/floci-gcp 0.14.0 (amd64 and
+        # arm64), not one platform's image. Update it deliberately, never by tag.
+        image: floci/floci-gcp@sha256:30ebee6fd89537e7be300a2d0111549c6c8a8bae5a3284ec95397db700d1f760
+        ports:
+          - 4588:4588
+        options: >-
+          --memory 768m
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: rustup show active-toolchain || rustup toolchain install
+      - run: dev/scripts/record-ci-environment.sh target/ci/gcs-emulator
+      - name: Wait for the emulator and record its image
+        run: |
+          ready=0
+          for _ in $(seq 1 60); do
+            if curl --fail --silent --max-time 2 http://127.0.0.1:4588/_floci/health > target/ci/gcs-emulator/health.json; then
+              ready=1
+              break
+            fi
+            sleep 1
+          done
+          docker inspect --format '{{.Image}}' ${{ job.services.floci-gcp.id }} > target/ci/gcs-emulator/image-id.txt
+          if [ "$ready" != 1 ]; then
+            docker logs --tail 50 ${{ job.services.floci-gcp.id }}
+            echo 'the emulator did not answer its health check' >&2
+            exit 1
+          fi
+          cat target/ci/gcs-emulator/health.json
+      - name: Cloud Storage client, commit path, race and lease against the emulator
+        run: |
+          {
+            cargo test --locked -p runnel-gcs-client --test emulator_gcs --test emulator_uploads -- --ignored --nocapture
+            cargo test --locked -p runnel-gcs --test emulator_conformance -- --ignored --nocapture
+            cargo test --locked -p runnel-runtime --features gcs,airbyte-import --test emulator_flat_parts_run -- --ignored --nocapture
+            cargo test --locked -p runnel --test audit_regression -- --ignored emulator:: --nocapture
+          } 2>&1 | tee target/ci/gcs-emulator/tests.log
+          # A test that finds no emulator returns early and counts as passed, so a skip fails the job.
+          if grep -q ': skipped, ' target/ci/gcs-emulator/tests.log; then
+            echo 'an emulator test skipped itself' >&2
+            exit 1
+          fi
+      - name: Retain emulator evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: gcs-emulator
+          path: target/ci/gcs-emulator

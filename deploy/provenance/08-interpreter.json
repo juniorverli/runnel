@@ -1,0 +1,22 @@
+{
+  "origin": "Runnel implementation of Airbyte Python CDK component semantics. The audit identifies transcribed behavior.",
+  "license": "Upstream CDK is MIT. See the CDK copyright and terms in the shipped notices.",
+  "patterns": [
+    "runnel/core/src/components.rs",
+    "runnel/core/src/components/*",
+    "runnel/core/src/pycompat.rs",
+    "runnel/core/src/template_engine.rs",
+    "runnel/core/src/template_engine/*"
+  ],
+  "files": [
+    "runnel/core/src/components.rs",
+    "runnel/core/src/components/oauth.rs",
+    "runnel/core/src/components/table.rs",
+    "runnel/core/src/pycompat.rs",
+    "runnel/core/src/template_engine.rs",
+    "runnel/core/src/template_engine/compile.rs",
+    "runnel/core/src/template_engine/convert.rs",
+    "runnel/core/src/template_engine/datetime.rs",
+    "runnel/core/src/template_engine/functions.rs"
+  ]
+}

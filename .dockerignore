@@ -1,0 +1,20 @@
+.git
+.opencode
+target
+node_modules
+.env
+.env.*
+*.tfvars
+*.tfstate
+*.tfstate.*
+sources/
+!sources/image-manifest-allowlist.sha256
+!sources/pokeapi/manifest.yaml
+destinations/
+.github/
+docs/
+!docs/compatibility/THIRD_PARTY_NOTICES.md
+dev/
+# Cargo loads all workspace member manifests and discovers targets during resolution.
+!dev/**/Cargo.toml
+!dev/**/*.rs

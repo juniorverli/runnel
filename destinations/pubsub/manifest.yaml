@@ -1,0 +1,96 @@
+api_version: runnel/v1
+kind: destination_manifest
+id: pubsub
+destination_type: pubsub
+dual_source: false
+cdc_supported: false
+write_modes: ["append"]
+formats: []
+schema_drift:
+  typed_columns: false
+  additive: []
+  removal: []
+  widening: []
+config_schema:
+  type: object
+  additionalProperties: false
+  required: ["project", "topic"]
+  properties:
+    project:
+      type: string
+      minLength: 1
+      maxLength: 128
+      description: GCP project ID owning the Pub/Sub topic.
+    topic:
+      type: string
+      minLength: 1
+      maxLength: 255
+      description: Target Google Cloud Pub/Sub topic name.
+    api_root:
+      type: string
+      minLength: 1
+      maxLength: 512
+      description: Optional Pub/Sub REST API root override (HTTPS or loopback only).
+    access_token_secret:
+      type: string
+      maxLength: 512
+      secret: true
+      description: Optional OAuth bearer token secret reference; defaults to Google ADC.
+    batch_size:
+      type: integer
+      minimum: 1
+      maximum: 1000
+      default: 100
+      description: Maximum messages sent per topics:publish batch request.
+    ordering_key_field:
+      type: string
+      minLength: 1
+      maxLength: 128
+      description: Optional record field whose string value is set as the Pub/Sub orderingKey.
+    control:
+      type: object
+      required: ["type"]
+      additionalProperties: false
+      properties:
+        type:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: The destination type that keeps the control records, one that offers a conditional write (`gcs`, `s3`, `azure_blob` or `local`).
+        bucket:
+          type: string
+          description: The bucket of a `gcs` or `s3` control location.
+        container:
+          type: string
+          description: The container of an `azure_blob` control location.
+        path:
+          type: string
+          description: The directory of a `local` control location.
+        prefix:
+          type: string
+          maxLength: 512
+          description: Optional prefix inside the control location.
+        region:
+          type: string
+          description: The region of an `s3` control location.
+        endpoint:
+          type: string
+          description: The endpoint of an `s3` or `azure_blob` control location, for a store that is not the provider's own.
+        account:
+          type: string
+          description: The storage account of an `azure_blob` control location.
+        auth:
+          type: string
+          description: The authentication mode of an `azure_blob` control location.
+        client_id:
+          type: string
+          description: The client identity of an `azure_blob` control location that uses a managed identity.
+        allow_insecure_loopback:
+          type: boolean
+          description: Allows a plain HTTP loopback endpoint for an `s3` or `azure_blob` control location, for tests.
+      description: Where the commit pointer, the run lease, the committed cursor and the receipt of every run are kept. A topic holds no cursor, so an incremental stream needs it. The block takes the settings the control location's own destination type needs to open its store. Without it a full refresh runs as before and an incremental stream is refused.
+    control_secret:
+      type: string
+      maxLength: 512
+      secret: true
+      description: Optional secret reference for the control location, for a type whose store needs a credential.

@@ -1,0 +1,89 @@
+[package]
+name = "runnel-runtime"
+publish = false
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Shared runtime plumbing and post-commit publication for the runnel and sluice binaries."
+
+[features]
+default = []
+# Correlate structured logs and propagate the run context into domain event publication.
+otel = ["dep:opentelemetry", "runnel-core/otel", "runnel-pubsub?/otel"]
+otel-otlp = ["otel", "dep:opentelemetry-otlp", "opentelemetry/logs", "dep:opentelemetry_sdk", "dep:tracing", "dep:reqwest", "dep:rustls"]
+# Cloud secret backend: Secret Manager.
+secrets = ["dep:runnel-secret-manager"]
+# The derived-output runner (`runnel_runtime::derived`): the input run, the output connections and the
+# commit protocol for tools that write tables derived from a connection's committed rows. Arrow and the
+# format crate only; no SQL engine.
+derived = ["dep:arrow", "dep:runnel-formats"]
+# GCS client and dedup sink helpers.
+gcs = ["dep:runnel-formats", "dep:runnel-gcs", "dep:runnel-gcp-auth", "dep:runnel-gcs-client"]
+# The object run path and store for the local directory destination.
+localfs = ["dep:runnel-formats", "dep:runnel-local"]
+# The object run path alone, for a destination that brings its own client (Azure Blob Storage).
+object = ["dep:runnel-formats"]
+# Iceberg table field IDs and snapshot publication.
+iceberg = ["gcs", "runnel-iceberg/biglake", "runnel-iceberg/publish", "runnel-iceberg/rest"]
+# Domain event publication to Pub/Sub after a committed run.
+events = ["gcs", "dep:runnel-pubsub", "runnel-core/events"]
+# Reads an Airbyte-format manifest directly; the tests that feed one need it.
+airbyte-import = ["runnel-core/airbyte-import"]
+
+[dependencies]
+clap.workspace = true
+ctrlc.workspace = true
+chrono.workspace = true
+hex.workspace = true
+opentelemetry = { version = "0.33.0", default-features = false, features = ["trace"], optional = true }
+opentelemetry_sdk = { version = "0.33.0", default-features = false, features = ["trace", "metrics", "logs"], optional = true }
+opentelemetry-otlp = { version = "0.33.0", default-features = false, features = ["http-proto", "reqwest-blocking-client", "trace", "metrics", "logs"], optional = true }
+tracing = { version = "0.1", default-features = false, features = ["std"], optional = true }
+reqwest = { workspace = true, optional = true }
+rustls = { workspace = true, optional = true }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+uuid.workspace = true
+# Same version as sluice and sluice-cli, so Cargo unifies them into one Arrow. `chrono-tz` lets the JSON
+# writer render a `UTC` timestamp column, which the output rows convert.
+# `ipc_compression` compresses the spool files of a derived run (`derived::spool`).
+arrow = { version = "=59.3.3", features = ["chrono-tz", "ipc_compression"], optional = true }
+runnel-core = { path = "../../runnel/core" }
+runnel-formats = { path = "../formats", optional = true }
+runnel-gcp-auth = { path = "../../providers/gcp/gcp-auth", optional = true }
+runnel-gcs-client = { path = "../../providers/gcp/gcs-client", optional = true }
+runnel-pubsub = { path = "../../providers/gcp/pubsub", optional = true }
+runnel-secret-manager = { path = "../../providers/gcp/secret-manager", optional = true }
+runnel-gcs = { path = "../../providers/gcp/gcs", default-features = false, optional = true }
+runnel-iceberg = { path = "../../adapters/iceberg", default-features = false }
+runnel-local = { path = "../../adapters/local", optional = true }
+
+[dev-dependencies]
+futures-executor = "0.3"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "registry"] }
+opentelemetry_sdk = { version = "0.33.0", default-features = false, features = ["trace", "metrics", "logs", "testing"] }
+base64.workspace = true
+reqwest.workspace = true
+tiny_http.workspace = true
+url.workspace = true
+
+# The events cloud proof: a real Pub/Sub topic in a development project, with the GCS control store.
+# Ignored unless RUNNEL_LIVE_EVENTS=1; dev/scripts/cloud-events-proof.sh creates and removes its topics.
+# `layout: flat_parts` through the object run path, over an in-memory bucket.
+[[test]]
+name = "flat_parts_run"
+required-features = ["gcs", "airbyte-import"]
+
+# The same path over the real GCS client against the floci-gcp emulator. Ignored without it.
+[[test]]
+name = "emulator_flat_parts_run"
+required-features = ["gcs", "airbyte-import"]
+
+[[test]]
+name = "events_live"
+required-features = ["events"]
+
+[lints]
+workspace = true

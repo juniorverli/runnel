@@ -1,0 +1,509 @@
+//! A repair's read: the windows of its range one after another, each committed with its progress.
+//!
+//! The live read cuts its windows from the committed cursor and the configured bounds, and every
+//! checkpoint it commits moves that cursor. A repair does neither: its windows are cut by
+//! [`RepairResolution::window_from`] from the range it was given, each is sent to the source as the
+//! interval of the request, and each is committed through
+//! [`LeaseSupervisor::commit_repair_window`], which moves the repair's entry and never the live
+//! cursor. The windows' rows are kept by a filter on the window (see `read_window::Judge`).
+use super::super as execution;
+use super::Runner;
+use super::parent_rows::ParentRows;
+use super::read_window::Window;
+use chrono::{DateTime, Utc};
+use execution::{
+    CancellationPort, Clock, ExecutionError, HttpPort, Mode, RecordSink, RecordVerdict,
+    RepairResolution, RepairStop, Result, Stream,
+};
+use serde_json::{Map, Value};
+
+/// What the records of one window of a repair are judged against.
+#[derive(Clone, Copy)]
+pub(super) struct RepairFilter<'w> {
+    resolution: &'w RepairResolution,
+    begin: DateTime<Utc>,
+    end: DateTime<Utc>,
+}
+
+impl RepairFilter<'_> {
+    /// What the window does with a record whose cursor value is `value`.
+    pub(super) fn judge(&self, value: &Value) -> Option<RecordVerdict> {
+        self.resolution.judge(value, self.begin, self.end)
+    }
+
+    pub(super) fn cursor_field(&self) -> &str {
+        self.resolution.cursor_field()
+    }
+
+    pub(super) fn parse_cursor_day(&self, value: &Value) -> Option<chrono::NaiveDate> {
+        self.resolution.parse_cursor_day(value)
+    }
+}
+
+/// Windows read since the last commit that wrote nothing: their progress rides on the next
+/// commit, so a quiet range does not write the pointer once per window.
+#[derive(Default)]
+struct Carried {
+    windows: u64,
+    counts: crate::commit::RepairCounts,
+}
+
+impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_, '_, '_, H, C, S> {
+    /// The repair this run performs on stream `index`, when it is that stream's.
+    pub(super) fn repair_of(&self, index: usize) -> Option<&RepairResolution> {
+        let plan = self.plan;
+        plan.repair
+            .as_ref()
+            .filter(|repair| repair.stream_index == index)
+    }
+
+    /// Read every window of the repair of stream `index` that its entry has not committed, one commit
+    /// per window that wrote a row and one for the quiet windows after the last of them.
+    ///
+    /// Returns `true` when the sink stopped the read, which a repair never asks for.
+    pub(super) fn read_repair_windows(
+        &mut self,
+        stream: &Stream,
+        index: usize,
+        partition: &Map<String, Value>,
+        state: &Map<String, Value>,
+        projection: Option<&super::parent_rows::ParentProjection>,
+        collected: &mut ParentRows,
+    ) -> Result<bool> {
+        let resolution = self
+            .repair_of(index)
+            .cloned()
+            .ok_or(ExecutionError::Configuration)?;
+        let resolution = &resolution;
+        if self.repair_source_count.is_some() {
+            return self.count_repair_windows(
+                stream, index, resolution, partition, state, projection, collected,
+            );
+        }
+        // A repair commits through the run's control store, one object set per window.
+        if !matches!(self.mode, Mode::Extract) || !self.sink.wants_checkpoints() {
+            return Err(ExecutionError::Configuration);
+        }
+        let mut position = self
+            .lease_supervisor
+            .as_deref()
+            .and_then(|supervisor| supervisor.repair_hold())
+            .map(|hold| hold.done_through)
+            .ok_or(ExecutionError::Configuration)?;
+        self.report.repair.get_or_insert_with(Default::default);
+        let mut carried = Carried::default();
+        let mut stopped = None;
+        let mut windows_read = 0u32;
+        let mut committed_through = self.report.repair.as_ref().and_then(|r| r.done_through);
+        while let Some(window) = resolution
+            .window_from(position)
+            .map_err(|_| ExecutionError::Configuration)?
+        {
+            self.before_effect()?;
+            // A run that cannot hold another window ends between two windows, with everything it
+            // committed kept and the rest left to the next run.
+            if self.report.partitions >= self.limits.partitions {
+                stopped = Some(RepairStop::WindowLimit);
+                break;
+            }
+            if self.work_remaining().is_err() {
+                stopped = Some(RepairStop::Deadline);
+                break;
+            }
+            // A live run that asked for the connection is served at the next boundary. The first
+            // window of a run is always read, so a repair that is asked again and again still
+            // advances.
+            let yield_now = windows_read > 0 && {
+                let now = self.clock.now();
+                self.lease_supervisor
+                    .as_deref_mut()
+                    .is_some_and(|supervisor| supervisor.repair_yield_requested(now))
+            };
+            if yield_now {
+                stopped = Some(RepairStop::Yield);
+                break;
+            }
+            windows_read += 1;
+            #[cfg(feature = "otel")]
+            let mut phase = crate::telemetry::RepairWindow::start();
+            let interval = Map::from_iter([
+                ("start_time".to_owned(), Value::from(window.request_start)),
+                ("end_time".to_owned(), Value::from(window.request_end)),
+            ]);
+            let read_window = Window {
+                stream,
+                index,
+                partition,
+                state,
+                parent: false,
+                auxiliary: false,
+                schema_sample: false,
+                client_window: None,
+                repair: Some(RepairFilter {
+                    resolution,
+                    begin: window.begin,
+                    end: window.end,
+                }),
+                projection,
+            };
+            // OUTPUT CONTRACT (repair rows): the rows this window reads are one commit unit. When a
+            // destination writes the output contract, they take `_runnel_loaded_at` here, one
+            // value for the whole window, and `_runnel_metadata_json` with `origin_type = "repair"`
+            // beside the repair's `run_id`. Today the record context comes once per run from
+            // `Lease::record_context` (`lease.rs`), which is the live run's unit; a repair window needs
+            // its own value from this point.
+            let before = self.report.records;
+            let outside_before = self.outside_range_rows();
+            // A split after a delivered page is refused (`reject_replay`), as the live read does.
+            if self.read_window_group(&read_window, interval, 0, collected, true)? {
+                return Err(ExecutionError::Configuration);
+            }
+            let written = (self.report.records - before) as u64;
+            carried.windows += 1;
+            carried.counts.rows_written += written;
+            carried.counts.rows_outside_range += self.outside_range_rows() - outside_before;
+            let skipped = self.repair_dedup_window_counts();
+            carried.counts.rows_skipped_existing += skipped.rows_skipped_existing;
+            carried.counts.rows_skipped_unchanged += skipped.rows_skipped_unchanged;
+            carried.counts.existing_rows_without_key += skipped.existing_rows_without_key;
+            position = window.end;
+            if let Some(report) = self.report.repair.as_mut() {
+                report.windows += 1;
+                report.counts.rows_written += written;
+                report.done_through = Some(position);
+            }
+            if self.sink.repair_commits_in_destination() {
+                // A table sink commits the window's rows and progress in one transaction of its own.
+                // A window that staged nothing is carried, as an object destination carries it.
+                if written > 0 {
+                    self.commit_repair_in_destination(
+                        index,
+                        (window.begin, window.end),
+                        written,
+                        &mut carried,
+                    )?;
+                    committed_through = Some(position);
+                }
+                #[cfg(feature = "otel")]
+                phase.complete();
+                continue;
+            }
+            let objects = self
+                .sink
+                .take_checkpoint_objects(index)
+                .map_err(|_| ExecutionError::Sink)?
+                .ok_or(ExecutionError::Configuration)?;
+            if !objects.is_empty() {
+                self.commit_repair_progress(index, objects, position, &mut carried)?;
+                committed_through = Some(position);
+            }
+            // What the window committed is in the view now: the next window reads its folders again.
+            if let Some(state) = self.repair_dedup.as_mut() {
+                state.window_committed();
+            }
+            #[cfg(feature = "otel")]
+            phase.complete();
+        }
+        if carried.windows > 0 && stopped == Some(RepairStop::Deadline) {
+            // No work time is left to commit with: the quiet windows are read again by the next
+            // run, and this run reports only what it committed.
+            if let Some(report) = self.report.repair.as_mut() {
+                report.windows -= carried.windows;
+                report.counts.rows_outside_range -= carried.counts.rows_outside_range;
+                report.counts.rows_skipped_existing -= carried.counts.rows_skipped_existing;
+                report.counts.rows_skipped_unchanged -= carried.counts.rows_skipped_unchanged;
+                report.counts.existing_rows_without_key -= carried.counts.existing_rows_without_key;
+                report.done_through = committed_through;
+            }
+        } else if carried.windows > 0 {
+            if self.sink.repair_commits_in_destination() {
+                self.commit_repair_quiet_in_destination(index, position, &mut carried)?;
+            } else {
+                self.commit_repair_progress(index, Vec::new(), position, &mut carried)?;
+            }
+        }
+        if let Some(stop) = stopped {
+            self.report.windows_remaining = true;
+            if let Some(report) = self.report.repair.as_mut() {
+                report.stopped = Some(stop);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Read every window of `[resolution.from, resolution.to)` without claiming a lease or writing
+    /// anything, counting source rows and deduplication outcomes per UTC day (`plan --count source`).
+    #[allow(clippy::too_many_arguments)]
+    fn count_repair_windows(
+        &mut self,
+        stream: &Stream,
+        index: usize,
+        resolution: &RepairResolution,
+        partition: &Map<String, Value>,
+        state: &Map<String, Value>,
+        projection: Option<&super::parent_rows::ParentProjection>,
+        collected: &mut ParentRows,
+    ) -> Result<bool> {
+        let mut position = resolution.from;
+        let mut partial = false;
+        while let Some(window) = resolution
+            .window_from(position)
+            .map_err(|_| ExecutionError::Configuration)?
+        {
+            self.before_effect()?;
+            if self.report.partitions >= self.limits.partitions || self.work_remaining().is_err() {
+                partial = true;
+                break;
+            }
+            let interval = Map::from_iter([
+                ("start_time".to_owned(), Value::from(window.request_start)),
+                ("end_time".to_owned(), Value::from(window.request_end)),
+            ]);
+            let read_window = Window {
+                stream,
+                index,
+                partition,
+                state,
+                parent: false,
+                auxiliary: false,
+                schema_sample: false,
+                client_window: None,
+                repair: Some(RepairFilter {
+                    resolution,
+                    begin: window.begin,
+                    end: window.end,
+                }),
+                projection,
+            };
+            match self.read_window_group(&read_window, interval, 0, collected, true) {
+                Ok(false) => {
+                    position = window.end;
+                    if let Some(count) = self.repair_source_count.as_mut() {
+                        count.counted_through = Some(position);
+                    }
+                }
+                Ok(true) => return Err(ExecutionError::Configuration),
+                Err(ExecutionError::Budget | ExecutionError::Deadline) => {
+                    partial = true;
+                    break;
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        if let Some(count) = self.repair_source_count.as_mut() {
+            count.partial = partial;
+            if !partial {
+                count.counted_through = Some(resolution.to);
+            }
+        }
+        Ok(false)
+    }
+
+    /// The rows of this run dropped so far for lying outside the repair's range.
+    fn outside_range_rows(&self) -> u64 {
+        self.report
+            .repair
+            .as_ref()
+            .map_or(0, |report| report.counts.rows_outside_range)
+    }
+
+    /// Commit one window that staged `written` rows through the table sink, with the progress
+    /// `carried` holds, and fold what the sink wrote and skipped into the run's report.
+    fn commit_repair_in_destination(
+        &mut self,
+        index: usize,
+        (begin, end): (DateTime<Utc>, DateTime<Utc>),
+        written: u64,
+        carried: &mut Carried,
+    ) -> Result<()> {
+        crate::sources::failure::set_step("checkpoint");
+        self.before_effect()?;
+        self.work_remaining()?;
+        let committed = self.sink_commit_repair(index, begin, end, end, carried)?;
+        // The report counted the staged rows as written: the sink says how many were.
+        if let Some(report) = self.report.repair.as_mut() {
+            report.counts.rows_written =
+                report.counts.rows_written - written + committed.counts.rows_written;
+            report.counts.rows_skipped_existing += committed.counts.rows_skipped_existing;
+            report.counts.rows_skipped_unchanged += committed.counts.rows_skipped_unchanged;
+            report.counts.existing_rows_without_key += committed.counts.existing_rows_without_key;
+        }
+        *carried = Carried::default();
+        Ok(())
+    }
+
+    /// Commit the progress of windows that staged nothing, through the table sink.
+    fn commit_repair_quiet_in_destination(
+        &mut self,
+        index: usize,
+        done_through: DateTime<Utc>,
+        carried: &mut Carried,
+    ) -> Result<()> {
+        crate::sources::failure::set_step("checkpoint");
+        self.before_effect()?;
+        self.work_remaining()?;
+        self.sink_commit_repair(index, done_through, done_through, done_through, carried)?;
+        *carried = Carried::default();
+        Ok(())
+    }
+
+    fn sink_commit_repair(
+        &mut self,
+        index: usize,
+        begin: DateTime<Utc>,
+        end: DateTime<Utc>,
+        done_through: DateTime<Utc>,
+        carried: &Carried,
+    ) -> Result<execution::RepairWindowCommitted> {
+        let Some(repair_id) = self
+            .lease_supervisor
+            .as_deref()
+            .and_then(|supervisor| supervisor.repair_hold())
+            .map(|hold| hold.repair_id.clone())
+        else {
+            return Err(ExecutionError::Configuration);
+        };
+        let dedup = self
+            .repair_of(index)
+            .map(|repair| repair.dedup)
+            .ok_or(ExecutionError::Configuration)?;
+        self.sink
+            .source_schema_observations(&self.report.source_schema_observations);
+        let expected = self
+            .lease_supervisor
+            .as_deref()
+            .and_then(|supervisor| supervisor.pointer_generation());
+        let window = execution::RepairWindowCommit {
+            repair_id: &repair_id,
+            dedup,
+            begin,
+            end,
+            done_through,
+            windows: carried.windows,
+            counts: carried.counts,
+        };
+        let clock = &*self.clock;
+        let committed = self
+            .sink
+            .commit_repair_window(index, &window, expected, &|| clock.now())
+            .map_err(|error| match error {
+                // A failed check of the window's rows is the run's own failure, not a commit's.
+                ExecutionError::QualityCheckFailed => error,
+                _ => ExecutionError::CheckpointCommit,
+            })?;
+        #[cfg(feature = "otel")]
+        crate::telemetry::repair_commit(carried.windows, committed.counts.rows_written);
+        if let (Some(generation), Some(supervisor)) =
+            (committed.generation, self.lease_supervisor.as_deref_mut())
+        {
+            supervisor.adopt_pointer_generation(generation);
+        }
+        Ok(committed)
+    }
+
+    /// Commit `objects` (none for quiet windows) with the progress `carried` holds, then publish
+    /// the objects to the raw folder as a live checkpoint does.
+    fn commit_repair_progress(
+        &mut self,
+        index: usize,
+        objects: Vec<crate::commit::ObjectRef>,
+        done_through: DateTime<Utc>,
+        carried: &mut Carried,
+    ) -> Result<()> {
+        crate::sources::failure::set_step("checkpoint");
+        self.before_effect()?;
+        self.work_remaining()?;
+        let position = self.plan.selected.iter().position(|item| *item == index);
+        let (Some(key), Some(identity)) = (
+            position.and_then(|position| self.plan.selected_stream_keys.get(position)),
+            self.plan.output_identity_of(index).cloned(),
+        ) else {
+            return Err(ExecutionError::Configuration);
+        };
+        let Some(repair_id) = self
+            .lease_supervisor
+            .as_deref()
+            .and_then(|supervisor| supervisor.repair_hold())
+            .map(|hold| hold.repair_id.clone())
+        else {
+            return Err(ExecutionError::Configuration);
+        };
+        let progress = crate::commit::RepairProgress {
+            repair_id,
+            done_through,
+            windows: carried.windows,
+            counts: carried.counts,
+        };
+        self.sink
+            .source_schema_observations(&self.report.source_schema_observations);
+        let wrote_objects = !objects.is_empty();
+        let supervisor = self
+            .lease_supervisor
+            .as_deref_mut()
+            .ok_or(ExecutionError::Configuration)?;
+        let (clock, cancellation) = (&*self.clock, self.cancellation);
+        let (budget, start) = (self.limits.elapsed, self.start);
+        // The commit stops when the run is cancelled or out of work time.
+        let work_left = || {
+            if cancellation.is_some_and(CancellationPort::is_cancelled) {
+                return None;
+            }
+            budget
+                .checked_sub(clock.elapsed().saturating_sub(start))
+                .filter(|left| !left.is_zero())
+        };
+        let committed = supervisor.commit_repair_window(
+            key,
+            &identity,
+            objects,
+            &progress,
+            self.report.source_schema_observations.get(&index).copied(),
+            &|| clock.now(),
+            &work_left,
+        );
+        let generation = match committed {
+            Err(ExecutionError::Cancelled)
+                if !cancellation.is_some_and(CancellationPort::is_cancelled) =>
+            {
+                return Err(ExecutionError::Deadline);
+            }
+            result => result?,
+        };
+        if let Some(generation) = generation {
+            #[cfg(feature = "otel")]
+            crate::telemetry::repair_commit(carried.windows, carried.counts.rows_written);
+            if let Some(supervisor) = self.lease_supervisor.as_deref_mut() {
+                supervisor.adopt_pointer_generation(generation);
+            }
+            if wrote_objects {
+                self.publish_view_after_checkpoint(index);
+            }
+        }
+        *carried = Carried::default();
+        Ok(())
+    }
+}
+
+impl execution::ExecutionPlan {
+    /// The state a repair's deduplication reads the destination's rows into memory with. A table
+    /// sink compares keys in the table, inside the window's transaction, so it gets none.
+    pub(super) fn repair_dedup_state(
+        &self,
+        table_sink: bool,
+    ) -> Option<super::repair_dedup::RepairDedupState> {
+        self.repair
+            .as_ref()
+            .filter(|_| !table_sink)
+            .and_then(|repair| {
+                super::repair_dedup::RepairDedupState::new(
+                    repair.dedup,
+                    self.primary_key_paths(repair.stream_index)
+                        .map(<[_]>::to_vec)
+                        .unwrap_or_default(),
+                    self.mapper_of(repair.stream_index)
+                        .map(|mapper| super::repair_dedup::StoredShape::of(mapper.format_schema()))
+                        .unwrap_or_default(),
+                )
+            })
+    }
+}

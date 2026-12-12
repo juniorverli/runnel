@@ -1,0 +1,23 @@
+# The Herbarium survey_memos as Parquet under a raw prefix, and the list of listed memos another worker
+# lands beside them. Bucket names are placeholders: replace example-raw-bucket with the raw bucket.
+api_version: runnel/v1
+kind: files
+format: parquet
+streams:
+  - name: survey_memos
+    path: gs://example-raw-bucket/herbarium/survey_memos/
+    primary_key: [survey_id, memo_id]
+    columns:
+      - {name: survey_id, type: string, nullable: false}
+      - {name: memo_id, type: string, nullable: false}
+      - {name: started_at, type: timestamp}
+      - {name: _runnel_file_path, type: string}
+      - {name: _runnel_file_sha256, type: string}
+      - {name: _runnel_file_content_type, type: string}
+      - {name: _runnel_file_bytes, type: integer}
+      - {name: _runnel_file_status, type: string}
+  - name: listed_memos
+    path: gs://example-raw-bucket/raw/legacy/listed_survey_memos/
+    primary_key: [memo_id]
+    columns:
+      - {name: memo_id, type: string, nullable: false}

@@ -1,0 +1,36 @@
+[package]
+name = "runnel-mssql"
+publish = false
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[features]
+# Reads an Airbyte-format manifest directly; the tests that feed one need it.
+airbyte-import = ["runnel-core/airbyte-import"]
+
+[dependencies]
+base64.workspace = true
+chrono.workspace = true
+hex.workspace = true
+jsonschema.workspace = true
+runnel-core = { path = "../../runnel/core" }
+rustls.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serde_json_canonicalizer.workspace = true
+sha2.workspace = true
+tiberius = { package = "tiberius-ng", version = "0.13.2", default-features = false, features = ["rustls-no-provider", "tds73"] }
+tokio = { workspace = true, features = ["net"] }
+tokio-util = { version = "0.7", features = ["compat"] }
+
+[dev-dependencies]
+url.workspace = true
+
+[lints]
+workspace = true
+
+[[test]]
+name = "destination"
+required-features = ["airbyte-import"]

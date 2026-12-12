@@ -1,0 +1,90 @@
+code	family	crate	summary	action
+adapter_not_compiled	adapter	runnel-ops	The selected destination type is not compiled into this build.	Use a runnel-ops build with the feature of that type enabled.
+attachments_decode_failed	attachments	runnel-ops	A committed object could not be decoded.	Check the object format and integrity before retrying.
+attachments_descriptor_invalid	attachments	runnel-ops	The attachment descriptor is invalid.	Correct the descriptor fields and validate the connection.
+attachments_failure_receipt_failed	attachments	runnel-ops	Could not persist an attachment failure receipt.	Check receipt storage access and retry the attachment scan.
+attachments_gap_receipt_failed	attachments	runnel-ops	Could not persist an attachment gap receipt.	Check receipt storage access and retry the attachment scan.
+attachments_inventory_invalid	attachments	runnel-ops	The attachment inventory is invalid.	Check inventory integrity and rebuild it from the committed source if necessary.
+attachments_limit_exceeded	attachments	runnel-ops	The attachment scan exceeded a configured limit.	Narrow the scan or raise the applicable limit before retrying.
+attachments_output_failed	attachments	runnel-ops	Could not serialize the attachment report.	Check the report inputs and retry.
+attachments_payload_invalid	attachments	runnel-ops	The attachment payload is invalid.	Check that the source payload matches the configured attachment descriptor.
+attachments_payload_missing	attachments	runnel-ops	The attachment payload is missing.	Check that the committed source retains the payload the descriptor selects.
+attachments_pointer_changed	attachments	runnel-ops	The source pointer changed during the attachment scan.	Retry against the current committed source.
+attachments_pointer_invalid	attachments	runnel-ops	The source pointer is invalid.	Check control state integrity before retrying.
+attachments_pointer_unavailable	attachments	runnel-ops	The source pointer could not be read.	Check the source location and storage access.
+attachments_run_receipt_failed	attachments	runnel-ops	Could not persist the attachment run receipt.	Check receipt storage access and retry the attachment scan.
+attachments_schema_unavailable	attachments	runnel-ops	The attachment source schema could not be read.	Check that the committed schema exists and is readable.
+attachments_schema_unsupported	attachments	runnel-ops	The source schema cannot be used for an attachment scan.	Use a source with a supported payload schema.
+attachments_scope_invalid	attachments	runnel-ops	The attachment source or storage scope is invalid.	Verify the connection, stream and storage scope.
+attachments_snapshot_changed	attachments	runnel-ops	The committed source snapshot changed during the scan.	Retry against the current committed snapshot.
+attachments_source_invalid	attachments	runnel-ops	The committed attachment source contains invalid data.	Check that committed records match the descriptor and source schema.
+attachments_source_unavailable	attachments	runnel-ops	The committed attachment source could not be read.	Check source storage access and object availability.
+attachments_stream_missing	attachments	runnel-ops	The selected attachment stream is missing from the committed view.	Select a stream present in the committed source.
+attachments_timeout	attachments	runnel-ops	The attachment scan ran out of time.	Narrow the scan or increase its timeout before retrying.
+attachments_transport_unavailable	attachments	runnel-ops	The HTTP transport for attachment retrieval could not start.	Check the runtime and TLS configuration.
+attachments_view_invalid	attachments	runnel-ops	The committed view cannot be scanned.	Check the committed view and its source schema.
+cancelled	operation	runnel-ops	The operation was cancelled.	Rerun the operation when it can finish.
+closed_before_invalid	flat-parts	runnel-ops	The flat-parts compaction cutoff date is invalid.	Pass a valid calendar date as YYYY-MM-DD.
+collection_unsupported	history	runnel-ops	The control store does not support history collection.	Use a control store with history collection support.
+commit_failed	commit	runnel-ops	The commit operation failed.	Check the operation logs and control store before retrying.
+commit_outcome_unknown	commit	runnel-ops	The commit may have landed, but its result could not be verified.	Verify the run with `runnel status` before retrying.
+compaction_busy	flat-parts	runnel-ops	Another operation holds the compaction lease.	Wait for the active compaction to finish before retrying.
+configuration_invalid	configuration	runnel-ops	The selected configuration failed validation.	Run runnel validate against the same connection and fix the diagnostics.
+connection_active	connection	runnel-ops	The connection has an active lease or needs reconciliation.	Wait for the active operation or reconcile its provider state before retrying.
+connection_not_found	connection	runnel-ops	No committed control state was found for the connection.	Check the connection ID and control location and confirm the connection has run.
+control_state_invalid	control	runnel-ops	The control state could not be validated.	Check the selected control location and investigate pointer or manifest integrity.
+cursor_state_exists	control	runnel-ops	The target already has state.	Inspect the existing state before attempting another import.
+day_too_large	flat-parts	runnel-ops	A day exceeded the compaction byte limit.	Review the day's size and increase the compaction byte limit if appropriate.
+destination_not_gcs	destination	runnel-ops	The operation requires a GCS destination.	Select a connection with a GCS destination.
+export_decode_failed	export	runnel-ops	A committed object could not be decoded.	Check the committed format, schema and object integrity before retrying.
+export_object_corrupt	export	runnel-ops	A committed object failed integrity verification.	Inspect the storage directory or bucket for damaged or missing objects.
+export_output_exists	export	runnel-ops	An export target file already exists.	Choose an empty output directory or remove the existing file before retrying.
+export_output_failed	export	runnel-ops	The export output could not be written.	Check the output directory permissions, available disk space and standard output.
+export_output_path_invalid	export	runnel-ops	A stream name could not be mapped to a safe output folder.	Check the committed stream keys before exporting to a directory.
+export_schema_unavailable	export	runnel-ops	The committed schema document could not be read.	Check that the connection's committed schema exists and matches the destination.
+export_stream_unknown	export	runnel-ops	The requested stream is not present in the commit pointer.	Pass one of the committed stream names listed in the error message.
+files_not_configured	gc	runnel-ops	File collection was requested for a connection without file configuration.	Select a connection that configures file storage or omit file collection.
+gc_object_limit_exceeded	gc	runnel-ops	The garbage collection inventory exceeded its object limit.	Narrow the collection scope or raise the object limit before retrying.
+gc_scope_invalid	gc	runnel-ops	The garbage collection scope is invalid.	Specify a valid connection and control store scope.
+gc_unavailable	gc	runnel-ops	Garbage collection could not access the configured storage.	Check the storage configuration and credentials.
+history_deadline_exceeded	history	runnel-ops	Reading history exceeded the operation deadline.	Narrow the history query or increase its timeout.
+history_scope_invalid	history	runnel-ops	The history query has an invalid scope or mode.	Check the connection, control location and history flags.
+history_unavailable	history	runnel-ops	The requested history could not be read.	Check the control store location and access.
+layout_not_flat_parts	flat-parts	runnel-ops	The destination does not use the flat-parts layout.	Select a GCS connection configured for flat-parts publication.
+lease_lost	control	runnel-ops	The operation lost its control-store lease.	Check for a concurrent operation and retry once the connection is idle.
+lease_policy_invalid	control	runnel-ops	The configured lease policy is invalid.	Check the lease duration and renewal settings.
+max_day_bytes_invalid	flat-parts	runnel-ops	The compaction byte limit is invalid.	Pass a positive --max-day-bytes value.
+merge_failed	flat-parts	runnel-ops	Compaction could not produce the merged Parquet file.	Check the input parts and available temporary storage before retrying.
+name_taken	flat-parts	runnel-ops	An existing object occupies the compaction output name.	Inspect the existing object and resolve the name conflict before retrying.
+output_not_stored	flat-parts	runnel-ops	The merged Parquet output could not be verified in storage.	Check output storage permissions and availability before retrying.
+publication_changed	flat-parts	runnel-ops	The publication changed during compaction.	Retry against the current publication.
+publication_pending	flat-parts	runnel-ops	Flat-parts publication is pending.	Complete publication before retrying compaction.
+published_name_taken	flat-parts	runnel-ops	An existing object occupies the flat-parts publication name.	Inspect the conflicting object before retrying publication.
+repartition_cursor_unsupported	repartition	runnel-ops	The state of the source cannot be preserved by repartition.	Use a connection with a supported cursor representation.
+repartition_deadline_exceeded	repartition	runnel-ops	Repartition ran out of time.	Narrow the operation or increase the time limit before retrying.
+repartition_input_unsupported	repartition	runnel-ops	The committed input cannot be safely repartitioned.	Check that the selected stream has a supported committed object view.
+repartition_limit_exceeded	repartition	runnel-ops	The committed view exceeds a repartition limit.	Review the input size and adjust the applicable repartition limit.
+repartition_limits_invalid	repartition	runnel-ops	The requested repartition limits are invalid.	Use valid positive values for the operation's limits.
+repartition_plan_invalid	repartition	runnel-ops	The repartition plan is invalid.	Generate a fresh plan with runnel-ops repartition plan.
+repartition_plan_read_failed	repartition	runnel-ops	The repartition plan file could not be read.	Check the plan path and read permissions.
+repartition_plan_stale	repartition	runnel-ops	The committed input no longer matches the plan.	Generate a fresh plan against the current committed view.
+repartition_plan_too_large	repartition	runnel-ops	The repartition plan file exceeds its size limit.	Generate a new plan for a smaller operation.
+repartition_plan_write_failed	repartition	runnel-ops	The repartition plan file could not be written.	Check the output path, available disk space and write permissions.
+repartition_schema_unavailable	repartition	runnel-ops	The committed schema could not be read.	Check the committed schema object and storage access.
+repartition_schema_unsupported	repartition	runnel-ops	The committed schema cannot be used for repartition.	Select a stream with a supported committed schema.
+repartition_source_provenance_unsupported	repartition	runnel-ops	The operation cannot preserve the source provenance.	Choose a stream whose provenance can be preserved by repartition.
+repartition_state_unavailable	repartition	runnel-ops	The committed control state could not be read.	Check control storage and connection state before retrying.
+repartition_stream_ambiguous	repartition	runnel-ops	The stream name matches more than one stream.	Select the stream and namespace explicitly.
+repartition_stream_not_selected	repartition	runnel-ops	The requested stream is outside the selected connection scope.	Choose a stream selected by the connection.
+repartition_stream_overrides_unsupported	repartition	runnel-ops	The operation does not support the connection's stream write overrides.	Select a connection with a supported write policy.
+repartition_stream_required	repartition	runnel-ops	The connection selects multiple streams.	Specify the stream to repartition.
+repartition_target_policy_required	repartition	runnel-ops	The target partition policy is missing.	Configure the target partition policy before generating the plan.
+repartition_target_unsupported	repartition	runnel-ops	The target partition policy cannot be used.	Choose a supported partition policy and generate a fresh plan.
+repartition_unavailable	repartition	runnel-ops	Could not initialize repartition for the selected destination.	Check the Destination document and storage access.
+rows_mismatch	flat-parts	runnel-ops	The merged Parquet output has an unexpected number of rows.	Check the input files and merged output integrity before retrying.
+run_index_unavailable	history	runnel-ops	The run index is unavailable.	Check index storage access and retry.
+schema_mismatch	flat-parts	runnel-ops	The Parquet parts have incompatible schemas.	Compact compatible parts after resolving the schema mismatch.
+state_import_audit_limit	control	runnel-ops	The state import exceeded its audit limit.	Reduce the scope of the import before retrying.
+storage_failed	storage	runnel-ops	The control or object store operation failed.	Check storage availability and permissions before retrying.
+unreadable_parquet	flat-parts	runnel-ops	A Parquet part could not be read.	Check the input object's integrity and access.
+view_materialization_limit_exceeded	control	runnel-ops	The committed view exceeded its materialization limit.	Narrow the requested view or increase its applicable limit.

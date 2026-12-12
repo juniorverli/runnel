@@ -1,0 +1,143 @@
+# Example GKE Deployment for `runnel serve`. Not tested in a cluster.
+# Replace `<version>@sha256:<image-digest>` in the image reference with the version tag and digest from
+# the release asset `image-digest.txt` (the release workflow never pushes `:latest`).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: runnel-serve
+  labels:
+    app: runnel-serve
+spec:
+  # Keep replicas at 1: one active run per connection is fenced by a lease in the commit pointer,
+  # so a second replica only wastes invocations (getting `connection_active`).
+  replicas: 1
+  selector:
+    matchLabels:
+      app: runnel-serve
+  template:
+    metadata:
+      labels:
+        app: runnel-serve
+    spec:
+      serviceAccountName: runnel-workload-identity
+      # Exceeds `runnel serve`'s 9s shutdown drain grace (which reserves up to 1s for telemetry).
+      terminationGracePeriodSeconds: 15
+      securityContext:
+        runAsNonRoot: true
+        # Matches the `runnel` user (UID/GID 65532) in deploy/Dockerfile.
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: runnel
+          image: "ghcr.io/juniorverli/runnel:<version>@sha256:<image-digest>"
+          args:
+            - "serve"
+            - "--connection"
+            - "/etc/runnel/config/connections/example-connection/connection.yaml"
+            - "--bind"
+            - "0.0.0.0"
+            - "--port"
+            - "8080"
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            # Required whenever `runnel serve` binds a non-loopback address (`0.0.0.0`).
+            # At least 32 bytes of printable ASCII with no space or newline: generate it with
+            # `openssl rand -base64 32 | tr -d '\n'` and store it without a trailing newline.
+            # A shorter or malformed token exits 2 (`RNL-SERVE-AUTH-TOKEN-TOO-SHORT`,
+            # `RNL-SERVE-AUTH-TOKEN-MALFORMED`). Callers send it in `X-Runnel-Token` (override header name
+            # with `RUNNEL_SERVE_AUTH_HEADER`, any name except `Authorization`), or
+            # `Authorization: Bearer` when no upstream IAM proxy consumes `Authorization`.
+            # Note: `POST /pubsub` stays behind this token, so Pub/Sub push and Eventarc cannot call it.
+            - name: RUNNEL_SERVE_AUTH_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: runnel-serve-auth
+                  key: token
+            # Optional during zero-downtime token rotation (same >= 32-byte requirement):
+            # - name: RUNNEL_SERVE_AUTH_PREVIOUS_TOKEN
+            #   valueFrom:
+            #     secretKeyRef:
+            #       name: runnel-serve-auth
+            #       key: previous-token
+            - name: RUNNEL_INSTANCE_MEMORY_BYTES
+              valueFrom:
+                resourceFieldRef:
+                  containerName: runnel
+                  resource: limits.memory
+                  divisor: "1"
+            # Optional pin: sha256 of connection.yaml (`runnel validate` prints it).
+            # - name: RUNNEL_CONNECTION_CONFIG_SHA256
+            #   value: "<sha256-of-connection-document>"
+            # Required for BigQuery destinations; ignored by GCS destinations.
+            # - name: RUNNEL_CONTROL_BUCKET
+            #   value: "example-control-bucket"
+          resources:
+            requests:
+              cpu: "250m"
+              memory: "256Mi"
+            limits:
+              cpu: "1"
+              memory: "512Mi"
+          # `GET /healthz` and `GET /readyz` are handled on the dedicated probe pool before the
+          # serve token check (`runnel/cli/src/commands/serve/routes.rs`), so probes need no token.
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            initialDelaySeconds: 5
+            periodSeconds: 15
+            timeoutSeconds: 2
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: 8080
+            initialDelaySeconds: 3
+            periodSeconds: 10
+            # Each backend readiness check (secrets, control store) times out at 2s (up to 4s total).
+            timeoutSeconds: 5
+            failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            # Preserves the bundle layout (`connections/` beside `manifests/`) so relative manifest links
+            # (`../../manifests/example-source/manifest.yaml`) resolve inside `/etc/runnel/config`.
+            - name: runnel-config
+              mountPath: /etc/runnel/config
+              readOnly: true
+            # Writable scratch for deduplication spill, `gs://` snapshots, and binary spools.
+            # Must be at least the dedup spill cap (one quarter of limits.memory by default).
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: runnel-config
+          configMap:
+            name: runnel-connection-config
+            items:
+              - key: connection.yaml
+                path: connections/example-connection/connection.yaml
+              - key: source.yaml
+                path: connections/example-connection/source.yaml
+              - key: destination.yaml
+                path: connections/example-connection/destination.yaml
+              - key: manifest.yaml
+                path: manifests/example-source/manifest.yaml
+        - name: tmp
+          emptyDir:
+            sizeLimit: 256Mi
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: runnel-workload-identity
+  annotations:
+    iam.gke.io/gcp-service-account: "runnel-worker@<project-id>.iam.gserviceaccount.com"

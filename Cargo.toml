@@ -1,0 +1,93 @@
+[workspace]
+members = ["runnel/airbyte", "runnel/core", "common/runtime", "common/destinations", "runnel/cli", "runnel/ops", "runnel/mcp", "common/http", "common/object-store", "providers/azure/blob-client", "providers/azure/blob", "providers/aws/s3-client", "providers/aws/s3", "providers/gcp/gcp-auth", "providers/gcp/gcs-client", "providers/gcp/secret-manager", "providers/gcp/pubsub", "providers/gcp/gcs", "providers/gcp/bigquery", "adapters/sheets", "adapters/local", "common/formats", "adapters/iceberg", "adapters/postgres", "adapters/duckdb", "adapters/clickhouse", "adapters/databricks", "adapters/mssql", "adapters/mysql", "adapters/redshift", "adapters/snowflake", "dev/benchmarks/cloud-run", "dev/benchmarks/reference-run", "dev/benchmarks/memory", "dev/tools/airbyte-usage", "dev/tools/airbyte-catalog", "dev/tools/manifest-conformance", "dev/tools/openapi-streams", "dev/tools/runnel-ci", "dev/test-fixtures", "adapters/runnel-view", "sluice/engine", "sluice/cli", "adapters/files", "ouzel/engine", "ouzel/cli"]
+exclude = ["dev/fuzz"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0-rc.1"
+edition = "2024"
+# Licence: Apache-2.0, the LICENSE file at the repository root.
+license = "Apache-2.0"
+rust-version = "1.98.1"
+
+[workspace.dependencies]
+clap = { version = "4.6.7", features = ["derive"] }
+hex = "0.4.3"
+md5 = "0.8.1"
+jsonschema = { version = "0.63.2", default-features = false }
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.145"
+serde-saphyr = "1.3.0"
+serde_json_canonicalizer = "0.4.1"
+sha2 = "0.11.2"
+aes = "0.9.0"
+cbc = "0.2.0"
+chrono = { version = "0.4.42", default-features = false, features = ["std", "clock", "serde"] }
+chrono-tz = { version = "0.10", default-features = false }
+base64 = "0.23"
+url = "2.5.7"
+# The RFC 3986 URI-reference check of an events block's `source`. The version jsonschema already locks,
+# so the check adds no crate to Cargo.lock.
+fluent-uri = "0.4.1"
+# The version jsonschema already locks, so backoff header and API-budget
+# matcher regexes add no crate to Cargo.lock.
+regex = "1.13.1"
+reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "rustls"] }
+google-cloud-secretmanager-v1 = "1.10.0"
+google-cloud-gax = "1.8.0"
+google-cloud-auth = "1.17.0"
+# JWT signing uses the aws-lc-rs backend shared with google-cloud-auth.
+# Cargo.lock resolves jsonwebtoken 12 here and jsonwebtoken 11 for google-cloud-auth.
+jsonwebtoken = { version = "12.0.0", default-features = false, features = ["aws_lc_rs"] }
+tokio = { version = "1.48.0", features = ["rt", "time"] }
+crc32c = "0.6.8"
+rcgen = { version = "0.14.0", default-features = false, features = ["pem", "aws_lc_rs"] }
+# Every TLS client offers the hybrid X25519MLKEM768 key exchange first. rustls 0.23.46 includes
+# `prefer-post-quantum` in its default features, and the builds that link runnel-http or
+# runnel-postgres already had it through them. A build that reaches rustls only through reqwest or
+# the Google client crates (which turn the defaults off) did not: `sluice`, `runnel-ops`, and
+# `runnel` without `http` (GCS-only, Sheets-only). Naming the feature here, and in runnel-gcp-auth,
+# covers them, and does not depend on the defaults staying as they are.
+rustls = { version = "0.23.35", features = ["prefer-post-quantum"] }
+uuid = { version = "1.18.1", features = ["v4", "v5"] }
+# `termination` adds SIGTERM, which Cloud Run sends before it stops an instance.
+ctrlc = { version = "3.5.1", features = ["termination"] }
+tiny_http = "0.12.0"
+# The `runnel serve` HTTP server: HTTP/1 only, no default features, so no client, no HTTP/2, no
+# upgrades. hyper-util supplies only the Tokio socket adapter; http-body-util the body helpers.
+hyper = { version = "1.12.0", default-features = false, features = ["http1", "server"] }
+hyper-util = { version = "0.1.21", default-features = false, features = ["tokio"] }
+http-body-util = "0.1.5"
+duckdb = "=1.10506.1"
+# The one engine for the template forms the native grammar does not read (docs/architecture/minijinja-replacement-note.md).
+# Release 3.0.5 is the newest one at least two weeks old on 2026-11-18. No default features: no
+# `debug` (its errors print the values in scope), no `macros` and no `multi_template` (no
+# `include`, `import`, `extends` or `{% macro %}` in the grammar), no loader, no loop controls.
+# `unstable_machinery` gives the parsed tree, which the secret rule reads before any render.
+minijinja = { version = "=3.0.5", default-features = false, features = ["builtins", "fuel", "json", "preserve_order", "unstable_machinery", "urlencode"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+# The shared test fixtures (`dev/test-fixtures/src`) convert a fixture written in the Airbyte format
+# when the crate that includes them has the importer, and leave it as it is when it has not. A crate
+# without the feature takes the second branch; the value is known to every crate so that branch is
+# not reported as an unexpected condition.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("airbyte-import"))'] }
+
+[workspace.lints.clippy]
+all = "warn"
+
+# No `panic = "abort"`: production workers convert a panic into an error through
+# `catch_unwind` (runnel-core execution/concurrency.rs, runner/buffer.rs,
+# runner/parallel_windows.rs), so release builds must keep unwinding.
+[profile.release]
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
+
+# Lighter optimized profile for local development and constrained machines.
+# Release images keep the `release` profile above.
+[profile.release-dev]
+inherits = "release"
+lto = "thin"
+codegen-units = 16

@@ -1,0 +1,87 @@
+name: Platform tests
+# One job per distributed target: Linux x86_64, Linux arm64 and macOS arm64 (deploy/release-binaries.txt
+# lists what is shipped). Each builds every shipped binary and the cloud-free `local` profile, then
+# runs the library tests and the local-mode run. The full workspace tests run on Linux x86_64 in
+# gate.yml. `RUNNERS` in runnel/cli/tests/workflow_policy.rs holds the same three labels.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-platforms-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_BUILD_JOBS: '2'
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+
+jobs:
+  platform:
+    name: ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: Linux x86_64
+            runner: ubuntu-24.04
+          - platform: Linux arm64
+            runner: ubuntu-24.04-arm
+          - platform: macOS arm64
+            runner: macos-15
+    defaults:
+      run:
+        shell: bash
+    env:
+      DUCKDB_LIB_DIR: ${{ github.workspace }}/target/libduckdb
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Install pinned Rust toolchain
+        # rustup 1.28 and later do not install the toolchain of rust-toolchain.toml on their own.
+        run: rustup show active-toolchain || rustup toolchain install
+      - name: Record pinned Rust toolchain and host target
+        run: rustc --version --verbose
+      - name: Check the local dependency tree
+        run: |
+          cargo tree --locked -p runnel --no-default-features --features local \
+            --edges normal,build --prefix none --format '{p}' > local-dependencies.txt
+          if grep -E '^(google-cloud-[^ ]+|runnel-(gcp-auth|gcs|gcs-client|secret-manager|pubsub|bigquery|sheets)) ' local-dependencies.txt; then
+            echo "Cloud dependencies found in the local profile" >&2
+            exit 1
+          fi
+      - name: Install native DuckDB
+        run: dev/scripts/install-libduckdb.sh
+      - name: Build every shipped binary
+        # One build per package, as deploy/build-binaries.sh does, so no package borrows a feature
+        # another one enables.
+        run: |
+          while read -r package binary; do
+            [[ -z ${package:-} || $package == \#* ]] && continue
+            cargo build --locked --package "$package"
+            test -x "target/debug/$binary"
+          done < deploy/release-binaries.txt
+      - name: Test runnel-core
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p runnel-core --lib
+      - name: Test runnel-runtime
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p runnel-runtime --lib
+      - name: Build the local CLI
+        if: ${{ !cancelled() }}
+        run: cargo build --locked -p runnel --no-default-features --features local
+      - name: Publish loopback API records into DuckDB and read state
+        if: ${{ !cancelled() }}
+        run: |
+          export LD_LIBRARY_PATH="$DUCKDB_LIB_DIR"
+          export DYLD_LIBRARY_PATH="$DUCKDB_LIB_DIR"
+          cargo test --locked -p runnel --no-default-features --features local \
+            --test http_error_conformance -- \
+            local_composition::local_cli_persists_output_reuses_run_and_inspects_control_without_cloud --exact

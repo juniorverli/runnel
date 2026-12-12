@@ -1,0 +1,31 @@
+[package]
+name = "runnel-ci"
+publish = false
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+clap.workspace = true
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+hex.workspace = true
+rustls.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+nix = { version = "0.31", features = ["fs", "process", "signal"] }
+rustix = { version = "1.1.5", features = ["process"] }
+
+[lints]
+workspace = true
+
+[features]
+test-fixtures = []
+
+[[bin]]
+name = "runnel-ci-fixture"
+path = "tests/support/fake_command.rs"
+required-features = ["test-fixtures"]

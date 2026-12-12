@@ -1,0 +1,142 @@
+use super::Phase;
+use opentelemetry::{
+    Context, KeyValue,
+    metrics::{Counter, Histogram, Meter},
+};
+use std::{sync::Arc, time::Duration};
+
+pub struct FeatureMetrics {
+    streaming_batches: Counter<u64>,
+    streaming_records: Histogram<u64>,
+    streaming_window: Histogram<f64>,
+    streaming_lag: Histogram<f64>,
+    streaming_reconnects: Counter<u64>,
+    repair_windows: Counter<u64>,
+    repair_rows: Counter<u64>,
+    quality: Counter<u64>,
+    drift: Counter<u64>,
+    cdc_records: Counter<u64>,
+    cdc_lag: Histogram<f64>,
+}
+
+impl FeatureMetrics {
+    pub fn new(meter: &Meter) -> Self {
+        let counter = |name, unit| meter.u64_counter(name).with_unit(unit).build();
+        let seconds = |name| meter.f64_histogram(name).with_unit("s").build();
+        Self {
+            streaming_batches: counter("runnel.streaming.batches", "{batch}"),
+            streaming_records: meter
+                .u64_histogram("runnel.streaming.batch.records")
+                .with_unit("{record}")
+                .build(),
+            streaming_window: seconds("runnel.streaming.batch.window.duration"),
+            streaming_lag: seconds("runnel.streaming.batch.commit.lag"),
+            streaming_reconnects: counter("runnel.streaming.reconnects", "{reconnect}"),
+            repair_windows: counter("runnel.repair.windows", "{window}"),
+            repair_rows: counter("runnel.repair.rows", "{row}"),
+            quality: counter("runnel.quality.checks", "{check}"),
+            drift: counter("runnel.schema.drift", "{change}"),
+            cdc_records: counter("runnel.cdc.records", "{record}"),
+            cdc_lag: seconds("runnel.cdc.lag"),
+        }
+    }
+}
+
+pub fn with_feature_metrics(context: Context, metrics: Arc<FeatureMetrics>) -> Context {
+    context.with_value(metrics)
+}
+
+fn observe(record: impl FnOnce(&FeatureMetrics)) {
+    Context::map_current(|ctx| {
+        if let Some(metrics) = ctx.get::<Arc<FeatureMetrics>>() {
+            record(metrics);
+        }
+    });
+}
+
+pub(crate) fn streaming_commit(records: usize, window: Duration, lag: Duration) {
+    observe(|m| {
+        m.streaming_batches.add(1, &[]);
+        m.streaming_records.record(records as u64, &[]);
+        m.streaming_window.record(window.as_secs_f64(), &[]);
+        m.streaming_lag.record(lag.as_secs_f64(), &[]);
+    });
+}
+
+pub(crate) fn streaming_reconnect() {
+    observe(|m| m.streaming_reconnects.add(1, &[]));
+}
+
+pub(crate) fn repair_commit(windows: u64, rows: u64) {
+    observe(|m| {
+        m.repair_windows.add(windows, &[]);
+        m.repair_rows.add(rows, &[]);
+    });
+}
+
+pub(crate) fn quality_check(kind: &str, status: crate::quality::CheckStatus) {
+    use crate::quality::CheckStatus;
+    let check = match kind {
+        "min_records" => "min_records",
+        "not_null" => "not_null",
+        "freshness" => "freshness",
+        _ => return,
+    };
+    let result = match status {
+        CheckStatus::Pass => "passed",
+        CheckStatus::Warn => "warned",
+        CheckStatus::Fail => "failed",
+    };
+    observe(|m| {
+        m.quality.add(
+            1,
+            &[
+                KeyValue::new("check", check),
+                KeyValue::new("result", result),
+            ],
+        )
+    });
+}
+
+pub(crate) fn schema_drift(decision: &crate::schema_drift::Decision) {
+    let phase = Phase::start("runnel.schema.drift");
+    observe(|m| {
+        for (changes, decision) in [
+            (&decision.applied, "applied"),
+            (&decision.refused, "refused"),
+        ] {
+            for change in changes {
+                m.drift.add(
+                    1,
+                    &[
+                        KeyValue::new("classification", change.class.name()),
+                        KeyValue::new("decision", decision),
+                    ],
+                );
+            }
+        }
+    });
+    phase.finish(!decision.refused.is_empty());
+}
+
+pub(crate) fn cdc_record(operation: &str, lag: impl FnOnce() -> Option<Duration>) {
+    let operation = match operation {
+        "r" => "read",
+        "c" => "insert",
+        "u" => "update",
+        "d" => "delete",
+        "t" => "truncate",
+        _ => return,
+    };
+    observe(|m| {
+        let attributes = [KeyValue::new("operation", operation)];
+        m.cdc_records.add(1, &attributes);
+        if let Some(lag) = lag() {
+            m.cdc_lag.record(lag.as_secs_f64(), &attributes);
+        }
+    });
+}
+
+#[cfg(test)]
+#[path = "../../tests/unit/telemetry/features.rs"]
+mod tests;

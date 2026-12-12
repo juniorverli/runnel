@@ -1,0 +1,70 @@
+# Example of an experimental webhook source: the sender posts records to a listener that
+# `runnel serve` runs, and Runnel commits them in micro-batches. A request is answered with
+# success only after the batch that holds its records is committed. The service is made up and
+# lives at example.com, a domain reserved for documentation (RFC 2606). The test in
+# runnel/cli/tests/streaming_webhook_run.rs runs this manifest against a local test client.
+# docs/reference/streaming-webhooks.md explains every field.
+api_version: runnel/v1
+kind: manifest
+id: webhook-feed
+version: 0.1.0
+config_schema:
+  type: object
+  additionalProperties: false
+  required: [signing_secret]
+  properties:
+    signing_secret:
+      type: string
+      minLength: 1
+      secret: true
+      description: The shared secret the sender signs its requests with. Supply it in source.secrets.
+# Every HTTP manifest names its API. A webhook stream never contacts it: the sender calls the listener.
+base_url: https://events.example.com/v1/
+auth:
+  type: none
+streams:
+  - name: readings
+    streaming:
+      form: webhook
+      # Each request body is a JSON object; its `readings` array holds the records.
+      records_path: [readings]
+      # A batch is committed at 500 records or one second after its first record.
+      batch:
+        max_records: 500
+        window_seconds: 1
+      # The largest request body.
+      max_event_bytes: 65536
+      max_duration_seconds: 3600
+      webhook:
+        path: /hooks/readings
+        # The sender numbers its requests; the last number of a committed batch is the stream's position.
+        position_field: [sequence]
+        auth:
+          scheme: hmac
+          secret: "{{ config.signing_secret }}"
+          header: X-Example-Signature
+          algorithm: sha256
+          encoding: hex
+          prefix: "sha256="
+          timestamp:
+            header: X-Example-Timestamp
+            tolerance_seconds: 300
+          # What the sender signs: the timestamp, a dot and the raw body.
+          signed_payload: "{timestamp}.{body}"
+        # The sender confirms a new subscription with a signed request that asks for an echo.
+        handshake:
+          when: {field: [type], equals: url_verification}
+          challenge: {field: [challenge]}
+          respond: {as: json, field: challenge}
+        responses:
+          accepted: 200
+          retry: 503
+        queue_limit: 1000
+        max_concurrent_requests: 64
+        request_timeout_seconds: 30
+    schema:
+      type: object
+      properties:
+        sensor: {type: string}
+        value: {type: number}
+      required: [sensor, value]

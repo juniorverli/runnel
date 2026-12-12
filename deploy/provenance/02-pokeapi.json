@@ -1,0 +1,10 @@
+{
+  "origin": "Written for Runnel in the kind: manifest format against the public PokeAPI documentation (https://pokeapi.co/docs/v2, resource lists and pagination). It replaced, on 2026-11-30, an earlier file whose independent authorship the audit disputed.",
+  "license": "Listed in the image allowlist under the product license.",
+  "patterns": [
+    "sources/pokeapi/manifest.yaml"
+  ],
+  "files": [
+    "sources/pokeapi/manifest.yaml"
+  ]
+}

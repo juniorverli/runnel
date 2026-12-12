@@ -1,0 +1,33 @@
+{
+  "type": "DeclarativeSource",
+  "version": "7.45.0",
+  "check": {"type": "CheckStream", "stream_names": ["parcels"]},
+  "definitions": {
+    "parcel_id": {"type": "string"},
+    "parcel_stream": {
+      "type": "DeclarativeStream",
+      "name": "parcels",
+      "schema_loader": {
+        "type": "InlineSchemaLoader",
+        "schema": {
+          "type": "object",
+          "properties": {"parcel_id": {"$ref": "#/definitions/parcel_id"}}
+        }
+      },
+      "retriever": {
+        "type": "SimpleRetriever",
+        "requester": {
+          "type": "HttpRequester",
+          "url_base": "https://depot.example.invalid/v1/",
+          "path": "parcels",
+          "http_method": "GET"
+        },
+        "record_selector": {
+          "type": "RecordSelector",
+          "extractor": {"type": "DpathExtractor", "field_path": ["data"]}
+        }
+      }
+    }
+  },
+  "streams": [{"$ref": "#/definitions/parcel_stream"}]
+}

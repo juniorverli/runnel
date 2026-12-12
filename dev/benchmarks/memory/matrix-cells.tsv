@@ -1,0 +1,55 @@
+# Cells of the size matrix (dev/scripts/memory-matrix.sh). name<TAB>MX_* variables.
+# Base cell: 200 B flat records, JsonDecoder with a static path, 1000 per page, offset pagination,
+# append, Parquet, runnel column profile.
+#
+# A: records per stream
+a-n1e3	MX_RECORDS=1000
+a-n1e4	MX_RECORDS=10000
+a-n1e5	MX_RECORDS=100000
+a-n1e6	MX_RECORDS=1000000 MX_PAGE=1000
+a-n1e5-avro	MX_RECORDS=100000 MX_FORMAT=avro
+a-n1e5-csv	MX_RECORDS=100000 MX_FORMAT=csv
+a-n1e5-orc	MX_RECORDS=100000 MX_FORMAT=orc
+# 5x10^6 records: a run reads at most 10^6 records (Limits::validate), so it stops at the quota.
+a-n5e6-ceiling	MX_RECORDS=5000000 MX_EXPECT=fail
+# B: record width at about 200 MB of response
+b-w2k-n1e5	MX_RECORDS=100000 MX_WIDTH=2000
+b-w20k-n1e4	MX_RECORDS=10000 MX_WIDTH=20000
+b-w20k-n1e3	MX_RECORDS=1000 MX_WIDTH=20000
+b-w1m-flat-n200	MX_RECORDS=200 MX_WIDTH=1000000
+# C: JSON shape at 2 KB
+c-flat	MX_RECORDS=50000 MX_WIDTH=2000 MX_SHAPE=flat
+c-nested	MX_RECORDS=50000 MX_WIDTH=2000 MX_SHAPE=nested
+c-dense	MX_RECORDS=50000 MX_WIDTH=2000 MX_SHAPE=dense
+c-arrays	MX_RECORDS=50000 MX_WIDTH=2000 MX_SHAPE=arrays
+c-nested-1m	MX_RECORDS=100 MX_WIDTH=1000000 MX_SHAPE=nested
+c-dense-1m	MX_RECORDS=100 MX_WIDTH=1000000 MX_SHAPE=dense MX_EXPECT=fail
+# D: decoders
+d-json-dynamic	MX_RECORDS=100000 MX_DECODER=json_dynamic
+d-jsonl	MX_RECORDS=100000 MX_DECODER=jsonl
+d-csv	MX_RECORDS=100000 MX_DECODER=csv
+d-gzip	MX_RECORDS=100000 MX_DECODER=gzip
+# E: page size
+e-page100	MX_RECORDS=100000 MX_PAGE=100
+e-page10000	MX_RECORDS=100000 MX_PAGE=10000
+e-page10000-w2k	MX_RECORDS=100000 MX_PAGE=10000 MX_WIDTH=2000
+# F: pagination
+f-cursor-body	MX_RECORDS=100000 MX_PAGINATION=cursor_body
+f-cursor-header	MX_RECORDS=100000 MX_PAGINATION=cursor_header
+f-substream	MX_RECORDS=100000 MX_PAGINATION=substream
+# G: write mode
+g-overwrite	MX_RECORDS=100000 MX_MODE=overwrite
+g-dedup-n1e4	MX_RECORDS=10000 MX_MODE=append_deduped
+g-dedup-n1e5	MX_RECORDS=100000 MX_MODE=append_deduped MX_SEED_SPILL=1 MX_EXPECT=fail
+g-dedup-spill-n4e4	MX_RECORDS=40000 MX_MODE=append_deduped MX_SPILL=1
+# At the edge of the spill cap (a quarter of the instance memory): refused or committed, never killed.
+g-dedup-spill-n1e5	MX_RECORDS=100000 MX_MODE=append_deduped MX_SPILL=1 MX_EXPECT=any
+# H: format and column profile
+h-parquet-airbyte	MX_RECORDS=100000 MX_PROFILE=airbyte
+h-avro-airbyte	MX_RECORDS=100000 MX_FORMAT=avro MX_PROFILE=airbyte
+# I: a 256 MiB instance (run budget 72 MiB, writer buffer limit 36 MiB), default settings. Before the
+# writer buffer followed the run budget, every cell here was refused before its first request.
+i-256-small	MX_INSTANCE_MIB=256 MX_RECORDS=100000
+i-256-nested8k	MX_INSTANCE_MIB=256 MX_RECORDS=50000 MX_WIDTH=8000 MX_SHAPE=nested MX_PAGE=100
+i-256-flat8k	MX_INSTANCE_MIB=256 MX_RECORDS=50000 MX_WIDTH=8000 MX_PAGE=100
+i-256-cursor-nested8k	MX_INSTANCE_MIB=256 MX_RECORDS=50000 MX_WIDTH=8000 MX_SHAPE=nested MX_PAGE=100 MX_PAGINATION=cursor_body

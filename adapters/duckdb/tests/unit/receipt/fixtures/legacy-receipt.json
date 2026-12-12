@@ -1,0 +1,47 @@
+{
+  "schema_version": 1,
+  "connection_id": "metrics-connection",
+  "run_id": "metrics-run",
+  "attempt_id": "metrics-attempt",
+  "destination_identity": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "created_at": "2026-01-01T00:00:00Z",
+  "finished_at": "2026-01-01T00:00:01Z",
+  "manifest_inputs": {
+    "schema_version": 1,
+    "source_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "source_semantic_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "connection_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "connection_semantic_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "destination_sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+    "destination_semantic_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+    "source_type": "api",
+    "destination_type": "duckdb",
+    "destination_bucket": "",
+    "selected_streams": 1,
+    "selected_stream_names": [
+      "items"
+    ],
+    "cloud_run_execution": null
+  },
+  "cursor_boundaries": {},
+  "resolved_secret_versions": {},
+  "outputs": [
+    {
+      "stream": "items",
+      "identity": {
+        "schema": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "format": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "target": {
+        "project": "local",
+        "dataset": "runnel",
+        "table": "runnel_items"
+      },
+      "mode": "overwrite",
+      "source_mode": "full_refresh",
+      "records": 1
+    }
+  ],
+  "cursor_states": {},
+  "total_records": 1
+}

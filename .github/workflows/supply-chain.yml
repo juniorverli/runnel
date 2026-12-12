@@ -1,0 +1,48 @@
+name: Supply chain
+# Dependency license, source, ban and advisory checks (NFR-10). Configuration: deny.toml and
+# .cargo/audit.toml. See docs/operations/supply-chain.md. The weekly run finds advisories
+# published without a code change.
+on:
+  pull_request:
+    paths:
+      - Cargo.lock
+      - Cargo.toml
+      - '**/Cargo.toml'
+      - deny.toml
+      - .cargo/audit.toml
+      - dev/scripts/gate.sh
+      - .github/workflows/supply-chain.yml
+  push:
+    branches:
+      - main
+  schedule:
+    - cron: '23 4 * * 1'
+  workflow_dispatch:
+defaults:
+  run:
+    shell: bash
+permissions:
+  contents: read
+concurrency:
+  group: supply-chain-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  # One job for both tools: they read the same RustSec database and the same Cargo.lock.
+  deny:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Install pinned Rust toolchain
+        # rustup 1.28 and later do not install the toolchain of rust-toolchain.toml on their own.
+        run: rustup show active-toolchain || rustup toolchain install
+      - name: Install cargo-deny 0.20.2
+        run: cargo install --locked cargo-deny --version 0.20.2
+      - name: Check licenses, bans, sources and advisories
+        run: dev/scripts/gate.sh deny
+      - name: Install cargo-audit 0.23.0
+        if: ${{ !cancelled() }}
+        run: cargo install --locked cargo-audit --version 0.23.0
+      - name: Audit Cargo.lock
+        if: ${{ !cancelled() }}
+        run: cargo audit

@@ -1,0 +1,1 @@
+{% set start = config.get('start_date') %}{% if start %}{{ (str_to_datetime(start) - duration('P1D')).strftime('%Y-%m-%d') }}{% endif %}

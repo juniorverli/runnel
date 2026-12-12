@@ -1,0 +1,380 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Runnel destination type file",
+  "description": "The manifest of one destination type (kind: destination_manifest): what the destination type accepts, binds and offers. It is embedded in the binary, and the type's own specification agrees with it. config_schema lists only the values of the destination; the fields a Connection owns (write_mode, schema, stream_schemas, stream_overrides, date_partitioning, events, prefix, table_prefix, raw_path, schema_drift, stream_schema_drift) and the selector `type` are not in it. runnel validate stays authoritative.",
+  "type": "object",
+  "required": [
+    "api_version",
+    "kind",
+    "id",
+    "destination_type",
+    "dual_source",
+    "cdc_supported",
+    "write_modes",
+    "formats",
+    "schema_drift",
+    "config_schema"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "api_version": {
+      "const": "runnel/v1"
+    },
+    "kind": {
+      "const": "destination_manifest"
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{0,63}$"
+    },
+    "destination_type": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{0,63}$",
+      "description": "The code that executes the destination type."
+    },
+    "status": {
+      "const": "unavailable",
+      "description": "The type is known but has no run path in this release."
+    },
+    "message": {
+      "type": "string",
+      "description": "The safe message a build prints for an unavailable type."
+    },
+    "dual_source": {
+      "type": "boolean",
+      "description": "The committed output can be read back as a source."
+    },
+    "cdc_supported": {
+      "type": "boolean"
+    },
+    "write_modes": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "append",
+          "overwrite",
+          "append_deduped",
+          "overwrite_deduped"
+        ]
+      },
+      "description": "Bounds output.write_mode and each stream's write_mode."
+    },
+    "formats": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "parquet",
+          "avro",
+          "jsonl",
+          "csv",
+          "orc"
+        ]
+      },
+      "description": "Bounds the format value; empty for a destination whose files are internal."
+    },
+    "repair": {
+      "type": "object",
+      "description": "Experimental. What runnel repair does on this destination type. A type without this block takes no part in a repair, and the repair commands refuse it. dedup lists the --dedup modes the type accepts; commit says how a window of a repair is committed: through the commit pointer of an object store, in one transaction of the destination's own tables, or in steps that are not one transaction (the destination's staged swap or load-then-merge). See docs/reference/repair.md.",
+      "required": [
+        "dedup",
+        "commit"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "dedup": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "none",
+              "skip_existing",
+              "when_changed"
+            ]
+          }
+        },
+        "commit": {
+          "enum": [
+            "pointer",
+            "transaction",
+            "steps"
+          ]
+        }
+      }
+    },
+    "schema_drift": {
+      "type": "object",
+      "description": "Experimental. What the destination type does when the schema of a stream changes between runs. Each key lists the schema_drift values of the connection that the destination honours; an empty list means the destination does not compare schemas for that class, so runnel validate refuses any value written for it. A change of a primary key, a cursor or a type that loses data is always refused and is not a key here. See docs/reference/schema-drift.md.",
+      "required": [
+        "typed_columns",
+        "additive",
+        "removal",
+        "widening"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "typed_columns": {
+          "type": "boolean",
+          "description": "A stream with a declared schema lands in one typed column (or file field) per top-level field. false: the destination keeps the record in its data column or message only."
+        },
+        "additive": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "apply",
+              "refuse"
+            ]
+          }
+        },
+        "removal": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "keep",
+              "refuse"
+            ]
+          }
+        },
+        "widening": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "refuse",
+              "apply"
+            ]
+          }
+        }
+      }
+    },
+    "config_schema": {
+      "$ref": "#/$defs/config_schema"
+    }
+  },
+  "$defs": {
+    "property": {
+      "type": "object",
+      "description": "One value of the destination. Only the keywords of the manifest vocabulary are allowed; a secret leaf carries secret: true and no default and no examples.",
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "enum": [
+            "string",
+            "integer",
+            "number",
+            "boolean",
+            "object",
+            "array"
+          ]
+        },
+        "title": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "examples": {
+          "type": "array"
+        },
+        "default": true,
+        "minimum": {
+          "type": "number"
+        },
+        "maximum": {
+          "type": "number"
+        },
+        "minLength": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "maxLength": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "pattern": {
+          "type": "string"
+        },
+        "enum": {
+          "type": "array",
+          "minItems": 1
+        },
+        "const": true,
+        "format": {
+          "type": "string"
+        },
+        "secret": {
+          "const": true
+        },
+        "items": {
+          "$ref": "#/$defs/property"
+        },
+        "minItems": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "maxItems": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "properties": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/property"
+          }
+        },
+        "required": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "uniqueItems": true
+        },
+        "additionalProperties": {
+          "const": false
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "secret"
+            ]
+          },
+          "then": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "default"
+                  ]
+                },
+                {
+                  "required": [
+                    "examples"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "object"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "required": [
+              "additionalProperties"
+            ]
+          }
+        }
+      ]
+    },
+    "config_schema": {
+      "type": "object",
+      "required": [
+        "type",
+        "additionalProperties",
+        "properties"
+      ],
+      "description": "The values of the destination, closed at every object. Fields the Connection owns are not listed.",
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "object"
+        },
+        "additionalProperties": {
+          "const": false
+        },
+        "required": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "uniqueItems": true
+        },
+        "properties": {
+          "type": "object",
+          "propertyNames": {
+            "not": {
+              "enum": [
+                "write_mode",
+                "schema",
+                "stream_schemas",
+                "stream_overrides",
+                "date_partitioning",
+                "events",
+                "prefix",
+                "table_prefix",
+                "raw_path",
+                "schema_drift",
+                "stream_schema_drift",
+                "type"
+              ]
+            }
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/property"
+          }
+        },
+        "anyOf": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/alternative"
+          }
+        },
+        "oneOf": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/alternative"
+          }
+        },
+        "allOf": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/alternative"
+          }
+        }
+      }
+    },
+    "alternative": {
+      "type": "object",
+      "description": "A combination rule over the named values: which ones must be present or absent together.",
+      "additionalProperties": false,
+      "properties": {
+        "required": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "not": {
+          "type": "object"
+        },
+        "properties": {
+          "type": "object"
+        },
+        "if": {
+          "type": "object"
+        },
+        "then": {
+          "type": "object"
+        },
+        "else": {
+          "type": "object"
+        }
+      }
+    }
+  }
+}

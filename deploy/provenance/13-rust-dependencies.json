@@ -1,0 +1,10 @@
+{
+  "origin": "Registry packages pinned by Cargo.lock. The release generates notices from Cargo metadata and downloaded crate files.",
+  "license": "See each package entry in THIRD_PARTY_NOTICES.",
+  "patterns": [
+    "Cargo.lock"
+  ],
+  "files": [
+    "Cargo.lock"
+  ]
+}

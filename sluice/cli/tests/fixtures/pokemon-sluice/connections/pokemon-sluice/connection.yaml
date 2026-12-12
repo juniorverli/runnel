@@ -1,0 +1,9 @@
+# yaml-language-server: $schema=../../schemas/runnel-connection.schema.json
+api_version: runnel/v1
+kind: connection
+id: "pokemon-sluice"
+source: {"manifest":"pokemon-view"}
+destination: {"manifest":"gcs","config":{"bucket":"example-bucket","format":"parquet"}}
+output: {"schema":{"type":"object"},"stream_schemas":{"pokemon":{"properties":{"name":{"type":"string"},"url":{"format":"uri","type":"string"}},"required":["name","url"],"type":"object"}},"write_mode":"append_deduped"}
+sluice: {"outputs":{"pokemon":{"primary_key":["name","url"],"sql":"sql/pokemon.sql"}}}
+streams: [{"name":"pokemon","sync_mode":"incremental"}]

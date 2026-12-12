@@ -1,0 +1,81 @@
+# Example Google Cloud Workflows definition that triggers a Runnel Cloud Run Job with an
+# `--idempotency-key` override, waits for completion, and branches on success or error.
+# This is an example only and has not been run in CI or against GCP.
+#
+# Auth note:
+#   - A Cloud Run Job has no HTTP endpoint and is protected by IAM on the Job only (`run.jobs.run`,
+#     `run.jobs.runWithOverrides`, `run.executions.get`, `run.operations.get`). No serve token applies.
+#   - To call `runnel serve` over HTTP instead, see `runnel-serve.yaml`.
+#
+# Prerequisites:
+#   - The Cloud Run Job is deployed (see `deploy/gcp/cloud-run-job.yaml`) with its required
+#     environment (`RUNNEL_CONNECTION_CONFIG_SHA256`, `RUNNEL_CONTROL_BUCKET`). Because
+#     `containerOverrides[].args` replaces the Job's container `args`, this workflow passes the
+#     full `run --connection ... --idempotency-key ... --json` argument list.
+main:
+  params: [args]
+  steps:
+    - init:
+        assign:
+          - project_id: ${args.project_id}
+          - region: ${args.region}
+          - job_name: ${args.job_name}
+          - connection_path: ${args.connection_path}
+          # Workflow execution IDs use ASCII letters, digits, and hyphens, matching the
+          # idempotency-key character set (`[A-Za-z0-9._:-]`, 1..=128 chars).
+          - idempotency_key: ${"wf-" + sys.get_env("GOOGLE_CLOUD_WORKFLOW_EXECUTION_ID")}
+          - job_succeeded: false
+          - execution: null
+          - failure: null
+
+    - run_cloud_run_job:
+        try:
+          call: googleapis.run.v2.projects.locations.jobs.run
+          args:
+            name: ${"projects/" + project_id + "/locations/" + region + "/jobs/" + job_name}
+            body:
+              overrides:
+                containerOverrides:
+                  - args:
+                      - "run"
+                      - "--connection"
+                      - ${connection_path}
+                      - "--idempotency-key"
+                      - ${idempotency_key}
+                      - "--json"
+          # Connector defaults to 1800s; set above the Cloud Run Job's 3600s `timeoutSeconds`.
+          connector_params:
+            timeout: 3660
+          result: execution
+        except:
+          as: e
+          assign:
+            - failure: ${e}
+
+    - set_status:
+        assign:
+          - job_succeeded: ${failure == null}
+
+    - branch_on_outcome:
+        switch:
+          - condition: ${job_succeeded}
+            next: handle_success
+        next: handle_failure
+
+    - handle_success:
+        # Connector returned the Execution on success (container exited 0). Inspect the Run record
+        # or call `runnel status` if downstream steps need committed output URIs or `windows_remaining`.
+        return:
+          outcome: "succeeded"
+          idempotency_key: ${idempotency_key}
+          execution_name: ${execution.metadata.name}
+
+    - handle_failure:
+        # The Workflows Cloud Run connector exposes an error (not the container's numeric exit code)
+        # when the Job fails, is cancelled, or times out. A terminal failure is final for
+        # `idempotency_key`: retries need a new key unless recovery ended a killed attempt with
+        # `ended_by_expiry` (GCS/DuckDB, up to 3 attempts).
+        raise:
+          message: "Runnel Cloud Run Job failed"
+          idempotency_key: ${idempotency_key}
+          error: ${failure}

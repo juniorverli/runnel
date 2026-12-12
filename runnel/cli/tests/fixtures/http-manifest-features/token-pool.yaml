@@ -1,0 +1,43 @@
+# Experimental. Three credentials for one API: requests rotate across them, a credential the API
+# rate limits rests until its reset, and one the API refuses with 401 is out for the run and
+# reported. The credentials are secret references: the Connection supplies each by reference.
+api_version: runnel/v1
+kind: manifest
+id: pooled-api
+version: 0.1.0
+base_url: https://api.example.test/v1/
+config_schema:
+  type: object
+  additionalProperties: false
+  properties:
+    token_a: {type: string, secret: true}
+    token_b: {type: string, secret: true}
+    token_c: {type: string, secret: true}
+auth:
+  type: token_pool
+  credentials:
+    - "{{ config['token_a'] }}"
+    - "{{ config['token_b'] }}"
+    - "{{ config['token_c'] }}"
+  # The header and its text before the credential; these are the defaults.
+  header: Authorization
+  prefix: "Bearer "
+  # How long a rate-limited credential rests when the response names no reset.
+  default_rest_seconds: 30
+# Each credential has its own budget: three calls a second for each one.
+api_budget:
+  max_requests: 3
+  window_seconds: 1
+streams:
+  - name: items
+    path: items
+    records_path: [data]
+    primary_key: [id]
+    pagination:
+      type: cursor
+      cursor_path: [next]
+      param: cursor
+    schema:
+      type: object
+      properties:
+        id: {type: integer}

@@ -1,0 +1,247 @@
+//! The local-directory [`FileSink`]: raw files as plain, browsable files at
+//! `<root>/raw/<connection>/_files/<stream>/<name>`.
+//!
+//! A file is written to an fsynced temporary file in its own directory and hard-linked into place.
+//! The link is create-only, so a name that exists is never replaced (`Exists`), and a reader or a
+//! crash sees the whole file or none of it. The directory is synced after the link. The generation
+//! is `None`: a local file has no incarnations. An existing file has no recorded digest, so a rerun
+//! hashes it by a bounded read ([`FileSink::adopt`]) and reports it reused, without a source call.
+//! Adopting and touching set the file's modification time to now, which is the age the collector of
+//! orphan files reads ([`crate::files_gc`]): a reused file is young again until its row commits.
+//! A temporary file a crash left behind (`.runnel-file-*`) is removed by that collector.
+use crate::durable::{create_dir_all_durable, sync_dir};
+use runnel_core::execution::FileSinkProvider;
+use runnel_core::file_download::{
+    CreatedFile, ExistingFile, FileCreate, FileObject, FileSink, FileSinkError,
+};
+use std::fs::{self, File, OpenOptions};
+use std::io::{ErrorKind, Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+const READ_BLOCK_BYTES: usize = 64 * 1024;
+/// The name every temporary file starts with; the files collector removes old leftovers.
+pub(crate) const TEMPORARY_PREFIX: &str = ".runnel-file-";
+/// How many temporary names one `create` tries before it gives up. A name is taken only by a
+/// leftover of a crashed process that had the same process ID.
+const TEMPORARY_ATTEMPTS: usize = 64;
+/// The scheme of the path a local file reports.
+const FILE_URI_PREFIX: &str = "file://";
+
+static TEMPORARY_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// Opens one [`LocalFileSink`] per worker over the same directory.
+pub struct LocalFileSinks {
+    root: PathBuf,
+}
+
+impl LocalFileSinks {
+    /// Sinks that land below `root`, the destination directory.
+    #[must_use]
+    pub fn new(root: PathBuf) -> Self {
+        Self { root }
+    }
+}
+
+impl FileSinkProvider for LocalFileSinks {
+    fn open(&self, _upload_chunk_bytes: usize) -> Result<Box<dyn FileSink + Send>, FileSinkError> {
+        Ok(Box::new(LocalFileSink::new(&self.root)))
+    }
+}
+
+/// A sink over one directory.
+pub struct LocalFileSink {
+    root: PathBuf,
+}
+
+/// Whether `name` is `/`-separated, each segment non-empty and neither `.` nor `..`.
+fn safe_name(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .split('/')
+            .all(|segment| !segment.is_empty() && segment != "." && segment != "..")
+}
+
+fn unavailable(_: std::io::Error) -> FileSinkError {
+    FileSinkError::Unavailable
+}
+
+impl LocalFileSink {
+    /// A sink below `root`. A relative root is read against the working directory now, so every
+    /// reported path is absolute.
+    #[must_use]
+    pub fn new(root: &Path) -> Self {
+        Self {
+            root: std::path::absolute(root).unwrap_or_else(|_| root.to_path_buf()),
+        }
+    }
+
+    fn target(&self, name: &str) -> Result<PathBuf, FileSinkError> {
+        if safe_name(name) {
+            Ok(self.root.join(name))
+        } else {
+            Err(FileSinkError::Unavailable)
+        }
+    }
+
+    fn uri(path: &Path) -> String {
+        format!("{FILE_URI_PREFIX}{}", path.display())
+    }
+
+    fn path_of(&self, uri: &str) -> Result<PathBuf, FileSinkError> {
+        let path = PathBuf::from(
+            uri.strip_prefix(FILE_URI_PREFIX)
+                .ok_or(FileSinkError::Unavailable)?,
+        );
+        if path.starts_with(&self.root) {
+            Ok(path)
+        } else {
+            Err(FileSinkError::Unavailable)
+        }
+    }
+}
+
+impl FileSink for LocalFileSink {
+    fn existing(&mut self, name: &str) -> Result<Option<ExistingFile>, FileSinkError> {
+        let path = self.target(name)?;
+        match fs::metadata(&path) {
+            Ok(metadata) if metadata.is_file() => Ok(Some(ExistingFile {
+                path: Self::uri(&path),
+                generation: None,
+                bytes: metadata.len(),
+                sha256: None,
+                content_type: None,
+            })),
+            Ok(_) => Err(FileSinkError::Unavailable),
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(unavailable(error)),
+        }
+    }
+
+    fn touch(&mut self, file: &ExistingFile) -> Result<(), FileSinkError> {
+        refresh_age(&self.path_of(&file.path)?)
+    }
+
+    fn adopt(&mut self, file: &ExistingFile, max_bytes: u64) -> Result<FileObject, FileSinkError> {
+        let path = self.path_of(&file.path)?;
+        let mut reader = File::open(&path).map_err(unavailable)?;
+        let mut digest = runnel_core::digest::BodyDigest::new();
+        let mut block = vec![0_u8; READ_BLOCK_BYTES];
+        let mut bytes = 0_u64;
+        loop {
+            let read = reader.read(&mut block).map_err(unavailable)?;
+            if read == 0 {
+                break;
+            }
+            bytes += read as u64;
+            if bytes > max_bytes {
+                return Err(FileSinkError::Unavailable);
+            }
+            digest.update(&block[..read]);
+        }
+        refresh_age(&path)?;
+        Ok(FileObject {
+            path: file.path.clone(),
+            generation: None,
+            bytes,
+            sha256: digest.finalize_hex(),
+            content_type: file.content_type.clone(),
+        })
+    }
+
+    fn create(
+        &mut self,
+        request: &FileCreate<'_>,
+        source: &mut (dyn Read + Send),
+    ) -> Result<CreatedFile, FileSinkError> {
+        let target = self.target(request.name)?;
+        let directory = target.parent().ok_or(FileSinkError::Unavailable)?;
+        create_dir_all_durable(directory).map_err(unavailable)?;
+        let (temporary, file) = open_temporary(directory)?;
+        let result = stage(file, source).and_then(|()| link(&temporary, &target, directory));
+        // The temporary name is never left behind, whatever happened.
+        let _ = fs::remove_file(&temporary);
+        result.map(|()| CreatedFile {
+            path: Self::uri(&target),
+            generation: None,
+        })
+    }
+
+    fn seal(
+        &mut self,
+        created: &CreatedFile,
+        sha256: &str,
+        bytes: u64,
+        content_type: &str,
+    ) -> Result<FileObject, FileSinkError> {
+        let path = self.path_of(&created.path)?;
+        if fs::metadata(&path).map_err(unavailable)?.len() != bytes {
+            return Err(FileSinkError::Integrity);
+        }
+        Ok(FileObject {
+            path: created.path.clone(),
+            generation: None,
+            bytes,
+            sha256: sha256.to_owned(),
+            content_type: Some(content_type.to_owned()),
+        })
+    }
+}
+
+/// Set a file's modification time to now: the age the orphan collector reads.
+fn refresh_age(path: &Path) -> Result<(), FileSinkError> {
+    OpenOptions::new()
+        .write(true)
+        .open(path)
+        .and_then(|file| file.set_modified(std::time::SystemTime::now()))
+        .map_err(unavailable)
+}
+
+/// Create a new temporary file in `directory`. A name that exists is a leftover of a crashed
+/// process with the same process ID, so the next name is tried; no leftover is ever reused.
+fn open_temporary(directory: &Path) -> Result<(PathBuf, File), FileSinkError> {
+    for _ in 0..TEMPORARY_ATTEMPTS {
+        let temporary = directory.join(format!(
+            "{TEMPORARY_PREFIX}{}-{}",
+            std::process::id(),
+            TEMPORARY_COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary)
+        {
+            Ok(file) => return Ok((temporary, file)),
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(unavailable(error)),
+        }
+    }
+    Err(FileSinkError::Unavailable)
+}
+
+/// Write `source` into the new fsynced temporary `file`. A source error stores nothing.
+fn stage(mut file: File, source: &mut (dyn Read + Send)) -> Result<(), FileSinkError> {
+    let mut block = vec![0_u8; READ_BLOCK_BYTES];
+    loop {
+        let read = source.read(&mut block).map_err(|_| FileSinkError::Source)?;
+        if read == 0 {
+            break;
+        }
+        file.write_all(&block[..read]).map_err(unavailable)?;
+    }
+    file.flush().map_err(unavailable)?;
+    file.sync_all().map_err(unavailable)
+}
+
+/// Make `temporary` visible at `target` without replacing anything, then sync the directory.
+fn link(temporary: &Path, target: &Path, directory: &Path) -> Result<(), FileSinkError> {
+    match fs::hard_link(temporary, target) {
+        Ok(()) => sync_dir(directory).map_err(unavailable),
+        Err(error) if error.kind() == ErrorKind::AlreadyExists => Err(FileSinkError::Exists),
+        Err(error) => Err(unavailable(error)),
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/file_sink/tests.rs"]
+mod tests;

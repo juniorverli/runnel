@@ -1,0 +1,16 @@
+type: gcs
+bucket: replace-with-your-bucket
+prefix: migration-incremental/
+format: parquet
+write_mode: append_deduped
+compact_every_runs: 1
+date_partitioning:
+  source_path: [updated_at]
+  source_type: date-time
+schema:
+  type: object
+  additionalProperties: true
+  required: [id, updated_at]
+  properties:
+    id: {type: integer}
+    updated_at: {type: string, format: date-time}

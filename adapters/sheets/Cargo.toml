@@ -1,0 +1,21 @@
+[package]
+name = "runnel-sheets"
+publish = false
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "The Google Sheets source adapter: each declared tab is one full-refresh stream, read with Application Default Credentials."
+
+[dependencies]
+chrono.workspace = true
+jsonschema.workspace = true
+runnel-core = { path = "../../runnel/core" }
+runnel-gcp-auth = { path = "../../providers/gcp/gcp-auth" }
+serde_json.workspace = true
+
+[dev-dependencies]
+runnel-local = { path = "../local" }
+
+[lints]
+workspace = true

@@ -1,0 +1,662 @@
+# Delivery guarantees
+
+This page states what Runnel guarantees about the data it delivers, and what it
+does not. Where a statement names a test, that test checks it. A statement that
+names no test is read from the code and has no dedicated test.
+[Known gaps](#known-gaps) lists the untested cases that matter most, and
+[Limits of this release](#limits-of-this-release) lists the behaviour you can
+meet and what to do about it.
+
+## What a commit makes visible
+
+| Destination | Commit boundary | Tests |
+| --- | --- | --- |
+| GCS and local directory | One conditional write of the commit pointer makes the verified data objects and their state visible together. Readers see the committed view through the pointer. | `checkpoint_commits_load_everything_once_and_later_runs_repeat_nothing`, `incremental_append_deduped_replaces_view_and_advances_cursor_atomically` |
+| DuckDB | One transaction writes the rows, the state and the run record. If a checkpoint transaction fails, neither the rows nor the state change. Runnel adds the run record to the commit pointer in a separate step after that transaction. | `a_failed_checkpoint_transaction_leaves_no_rows_and_no_cursor` |
+| PostgreSQL | One transaction writes the rows, the cursor state, the run record and the commit pointer. A reader of the tables and a reader of `runnel status` see the same state. If the connection is lost after the commit was sent, the run record decides whether it landed. | `a_connection_killed_before_commit_leaves_no_rows_no_table_and_no_cursor`, `a_connection_killed_after_commit_was_sent_is_recovered_by_the_run_key`, `an_unknown_outcome_is_settled_by_the_next_attempt_without_duplicate_rows`, `thirty_concurrent_runs_produce_a_single_commit`, `two_racing_runs_have_exactly_one_committer_in_each_of_thirty_rounds` |
+| SQL Server | One transaction commits the rows, the cursor state, the run record and the fenced pointer; table creation and added columns are DDL that SQL Server runs inside that transaction, so a run cut before `COMMIT` leaves no table either. The run key identifies the committed outcome after a lost acknowledgement. A reader sees the old state or the new one under snapshot isolation; under `READ COMMITTED` it waits for the commit. Tested against Azure SQL Edge (the SQL Server 2019 engine). | `a_connection_killed_before_commit_leaves_no_rows_and_no_cursor`, `a_connection_killed_after_commit_was_sent_is_recovered_by_the_run_key`, `an_unknown_outcome_is_settled_by_the_next_attempt_without_duplicate_rows`, `a_reader_of_an_overwrite_sees_the_old_state_or_the_new_state_never_a_mixture`, `thirty_concurrent_runs_produce_a_single_commit`, `two_racing_runs_have_exactly_one_committer_in_each_of_thirty_rounds` (ignored SQL Server suite) |
+| ClickHouse | Each overwritten table is replaced by one `EXCHANGE TABLES` statement, so a reader sees the previous table or the complete replacement of that table. Nothing is atomic across the streams of a run, because each stream is swapped on its own, and there is no multi-statement transaction. An append is not atomic when its insert spans more than one block. The publication markers are rows of `<table_prefix>_control`, and the lease is a best-effort insert-only log in `<table_prefix>_lease_log`. An incremental stream (append only) keeps its committed cursor in the marker of the rows it covers: the cursor is written with the `publishing` marker and counts only once a `published` marker carries it, so a retry that finds the rows landed and the `published` marker missing confirms them and moves the cursor without appending again. The cursor is fenced only as far as the lease is, which is best effort. The adapter's tests drive the statements against a transport fake, and no ClickHouse server has run them. See the [page](destinations/clickhouse.md). | none |
+| BigQuery | One transaction script applies the table changes. Runnel saves the job intent before it submits the job. It publishes its own control state in a separate step after the job succeeds, and it can recover a successful job by its ID before it publishes that state. | `multi_stream_transaction_combines_targets_and_names_temp_tables_uniquely`, `bigquery_submission_persists_intent_first_and_retries_same_intent`, `expired_bigquery_attempt_recovers_success_before_marking_the_run_failed` |
+| Snowflake | One request carries one `BEGIN` … `COMMIT` transaction. It moves the commit pointer in `runnel_control_objects`, writes the run receipt, and inserts the rows of each stream (deleting the old rows first for `overwrite`). The pointer update and each data statement carry the lease guard, so a run that lost its lease changes nothing. When the answer is lost, a new session reads the receipt to decide the outcome. Written against Snowflake's SQL API v2 description and never run against a Snowflake account. See the [page](destinations/snowflake.md). | `loopback_sql_api_async_poll_and_commit`, `polling_state_machine_and_recovery_table` (offline) |
+| Databricks (a build with the `databricks` feature) | In `atomic` mode, the default, one `BEGIN ATOMIC` statement applies the control compare-and-set and every stream's DML to catalog-managed Delta tables. The design is that either all of it commits or none does. In `separate` mode, the run claims the control row first and runs one journaled statement per stream, so readers can see a partial publication until the control row commits. Runnel saves the intent in the control bucket before it publishes. Not yet run against a warehouse. See [the Databricks destination](destinations/databricks.md). | `table_and_control_statements_name_their_owner`, `the_recovery_table_decides_every_case` (offline; written, not run) |
+| MySQL | One InnoDB transaction writes the rows, the cursor state, the run record and the commit pointer, for every write mode; an overwrite deletes and inserts inside it. A reader of the tables and a reader of `runnel status` see the same state. If the connection is lost after the commit was sent, the run record decides whether it landed. Table creation and added columns are DDL that MySQL commits before the transaction. | `a_reader_of_an_overwrite_sees_the_old_state_or_the_new_state_never_a_mixture`, `a_connection_killed_before_commit_leaves_no_rows_and_no_cursor`, `a_connection_killed_after_commit_was_sent_is_recovered_by_the_run_key`, `an_unknown_outcome_is_settled_by_the_next_attempt_without_duplicate_rows`, `an_overwrite_killed_before_commit_keeps_the_previous_rows_and_cursor`, `thirty_concurrent_runs_produce_a_single_commit`, `two_racing_runs_have_exactly_one_committer_in_each_of_thirty_rounds` |
+| Amazon S3 (emulator only) | A compare-and-set of the commit pointer sends the ETag it read in `If-Match`, and a create uses `If-None-Match: *`. The verified objects and the state become visible together, as on Cloud Storage. Tested against the floci AWS emulator and never run against Amazon S3. See [Amazon S3 destination](#amazon-s3-destination). | Named in [Amazon S3 destination](#amazon-s3-destination) |
+| Azure Blob Storage (emulator only) | A compare-and-set of the commit pointer sends the blob's ETag in `If-Match`, and a create uses `If-None-Match: *`. Tested against the floci-az emulator and never run against Microsoft's service. See [Azure Blob Storage destination](#azure-blob-storage-destination). | Named in [Azure Blob Storage destination](#azure-blob-storage-destination) |
+| Amazon Redshift | One `BatchExecuteStatement` carries the publication: an `UPDATE` of the commit pointer guarded by the generation the run was leased at, a guard that fails unless the pointer holds this run's bytes, the run receipt, and for each stream a `DELETE` (`overwrite` only) and an `INSERT ... SELECT` from its staging table. The Data API is documented to run a batch as one transaction. When two runs of one connection saw one generation, the guard makes the second batch fail once the first has moved the pointer; that the service serializes the two writes is not verified here. Written against the Data API description; no test has run it against Amazon Redshift. See the [page](destinations/redshift.md). | The crate's tests use a transport fake; see the [page](destinations/redshift.md) |
+| Google Sheets | An overwrite sends one `spreadsheets.batchUpdate` request for all selected streams. An append makes one request per tab, so a run over several tabs is not atomic, and a retried run appends its rows again. Without a `control` location, neither write mode keeps a commit pointer, a lease or a cursor, and only full refresh runs. With a `control` location (an object store or a directory of another destination type), an incremental append keeps its cursor, the run lease and one receipt per attempt there, and the tabs are written before the pointer: a run whose pointer write fails has already changed the tabs, and its retry appends the same rows again under the same record IDs. That delivery is at-least-once. Written against the Sheets API v4 reference and never run against the live service. See the [page](destinations/sheets.md). | none |
+| Pub/Sub | Each batch of `batch_size` records (default 100, at most 1000) is one `topics:publish` request, and batches are separate requests. Publication is at-least-once: a retried run publishes again the batches an earlier attempt already published. The `_runnel_raw_id` attribute is the same for a record in every attempt of one run, so a subscriber deduplicates on it. Without a `control` location there is no commit pointer, lease or cursor, and only full refresh runs. With one (an object store or a directory of another destination type), an incremental stream keeps its cursor, the run lease and one receipt per attempt there; the batches are published before the pointer, so a run whose pointer write fails leaves the batches published and its retry publishes them again under the same record IDs. It has not been run against the live service in this project's tests. See the [page](destinations/pubsub.md). | none |
+| devnull | Nothing is stored. The source is read and every record is discarded, so no commit and no committed view exist. Full refresh only. | none |
+
+MySQL creates tables and adds nullable columns before the row transaction, and it commits
+DDL at once, so a run that fails can leave an empty table or a nullable column it created. An
+overwrite cannot change a column's type or switch a table between keyed and unkeyed modes; it is
+refused with a diagnostic. See the [MySQL publication and recovery
+steps](destinations/mysql.md#what-a-commit-makes-visible).
+
+## Where the commit control records live
+
+The active lease is part of the commit pointer. The pointer, run records and
+pointer history use the same store for a Connection.
+
+| Destination | Store for the pointer, lease and run history |
+| --- | --- |
+| Local directory | The object store rooted at the Connection’s destination path. |
+| DuckDB | `main.runnel_control_objects` in the Connection’s database file. |
+| GCS | `[<prefix>/]_runnel/control/` in the Connection’s destination bucket. |
+| S3 | `[<prefix>/]_runnel/control/` in the Connection’s destination bucket. |
+| Azure Blob Storage | `[<prefix>/]_runnel/control/` in the Connection’s destination container. |
+| BigQuery | `_runnel/control/` in the Cloud Storage bucket named by `RUNNEL_CONTROL_BUCKET`. |
+| Databricks | `_runnel/control/` in the Cloud Storage bucket named by `RUNNEL_CONTROL_BUCKET`. |
+| PostgreSQL | `runnel_control_objects` in the configured target schema. |
+| MySQL | `runnel_control_objects` in the configured target database. |
+| SQL Server | `runnel_control_objects` in the configured target schema. |
+| Snowflake | `runnel_control_objects` in the configured target schema. |
+| ClickHouse | No commit pointer. Publication markers are rows of `<table_prefix>_control`, and the lease log is `<table_prefix>_lease_log`, both in the target database. |
+| Redshift | `_runnel_control_objects` in the target schema. |
+| Google Sheets, Pub/Sub | The `control` location of the destination document, when it declares one: the pointer, lease and cursor in `[<prefix>/]_runnel/control/` of an object store or a directory of another destination type (`gcs`, `s3`, `azure_blob` or `local`), and the receipts of the attempts under `sheets-commits/` or `pubsub-commits/` of that store. Without it, none: a full refresh keeps no pointer, lease or committed cursor. |
+| devnull | None. It keeps no commit pointer, lease or committed cursor. |
+
+## Control tables of the SQL destinations
+
+The SQL destinations that hold their commit state in the database use one scheme: a table named
+`runnel_control_objects` in the schema (or database) of the stream tables, holding the commit pointer,
+the lease, the intents and the run records as objects, keyed by path, each with a generation that
+only grows. PostgreSQL, MySQL, SQL Server, DuckDB and Snowflake follow it, and the database's own
+transaction writes it together with the rows. Three differences remain:
+
+- **SQL Server** keys the table by the SHA-256 of the path (`binary(32)`), not by the path, because an
+  index key is limited to 900 bytes. It adds `runnel_table_owners`, the record of which connection
+  and stream created each table, and also keeps that fact as an extended property of the table.
+- **Databricks** keeps one control row per connection in `_runnel_control_<32 hex digits>`, because a
+  Delta table has no index and no row lock to build the objects table on. The pointer, the intents and
+  the run records live in a Cloud Storage control bucket.
+- **Redshift** names its table `_runnel_control_objects` and stores `bytes` as base64 text. It enforces no primary key, so a path that appears twice is read as a damaged store and refuses the run.
+
+ClickHouse keeps no objects table. It keeps its publication markers in `<table_prefix>_control` and a
+best-effort lease log in `<table_prefix>_lease_log`, both in the target database.
+
+## What a failed, cancelled or over-budget run leaves behind
+
+- A run that fails or is cancelled before it commits leaves the previous
+  committed view and state in place. Checkpoints that an earlier window of the
+  same run committed stay committed. Tests
+  `cancellation_after_prepare_leaves_the_prepared_record_unreferenced` and
+  `a_source_failure_after_checkpoints_keeps_them_and_a_new_key_completes`.
+- BigQuery does not commit a window on its own. It commits the state of all
+  windows with the run, so a failed BigQuery run keeps none of its windows, and
+  the next run reads them again.
+- Staged objects of an uncommitted run can remain in storage. They are not part
+  of the committed view.
+- A `full_refresh` stream with `write_mode: overwrite` that runs out of its
+  request, page or record limit (`limits.max_requests`, `limits.max_pages`,
+  `limits.max_records`) ends as failed with exit code 3, and the previous view stays
+  intact. The test checks all three limits against the local destination and an
+in-process fake of GCS.
+  Test `data_integrity_overwrite_limits_leave_the_previous_view_intact`.
+
+## Exit codes and `windows_remaining`
+
+These exit codes apply to a run that started. A run that succeeds exits with
+code 0, a run that fails exits with code 3, and a cancelled run exits with
+code 4. A run that Runnel refuses before it starts, for example because of an
+invalid document, exits with code 2. Invalid command-line syntax exits with
+code 64.
+
+Exit code 0 with `windows_remaining: true` means that the run committed
+progress and that more windows remain to read. It does not mean that the
+connection has caught up. Run the connection again to continue. Test
+`hitting_a_run_limit_keeps_only_complete_parent_windows`.
+
+## A commit whose outcome is unknown
+
+The pointer write can be applied while its response is lost, and the read that
+should confirm it can fail as well. Runnel then cannot tell whether the commit
+happened. This applies to the final commit of a run and to the commit of a
+checkpoint. The command reports error code `commit_outcome_unknown` instead of
+a failure, with the hint "Verify the run with `runnel status` before
+retrying." The run log events report the run state `unknown`. The process exits
+with code 3. Runnel writes no terminal record for the run, so the run stays
+active until its lease expires. Check the run with `runnel status` before you
+run it again. Test
+`data_integrity_applied_cas_with_failed_readback_has_unknown_outcome`.
+
+## Delivery is at-least-once
+
+Runnel can deliver a record more than once. Repeats come from:
+
+- a `lookback_window`, which reads records behind the saved cursor again. Test
+  `client_lookback_recovers_late_records_without_lowering_the_cursor`;
+- a partition whose saved cursor was evicted from bounded partition state. The
+  run reports the count in `partition_states_evicted`. When a later run reads
+  that partition again, it starts at the partition's start date. Test
+  `data_integrity_append_reports_evictions_and_replays_an_evicted_partition`.
+
+`write_mode: append` keeps the repeats, with one exception. An incremental
+stream with one datetime cursor and no per-partition state asks the source again
+for the records at the saved cursor value. Runnel skips the records at that
+value that it already published, matched by content, and keeps every other
+record.
+
+`write_mode: append_deduped` with a primary key keeps one record per key in the
+committed view. Every record must have a non-null value for each primary key
+path. A record without one fails the run with `RNL-DEDUP-PRIMARY-KEY-MISSING`.
+On BigQuery, an incremental run replaces only the rows of the keys that it
+read. Rows of
+other keys stay as they are, so the table holds one row per key only if it
+already did before the run. Tests
+`incremental_append_deduped_replaces_view_and_advances_cursor_atomically` and
+`append_then_global_dedup_preserves_last_extraction_tie_across_reversed_dates`.
+
+## Incomplete pagination
+
+An `IGNORE` rule in a manifest error handler can treat the first response of a
+read as empty, for example a 404 for a resource that has no data. That read
+succeeds with no records. One exception: with `commit_granularity: window`, a
+child stream reads its incremental parent window by window, and an `IGNORE`
+rule that matches even the first response of that parent read fails the read
+with `RNL-EXECUTION-RESPONSE`.
+
+If an `IGNORE` rule matches a later page, the pages after it were never read.
+Runnel then fails the read with `RNL-EXECUTION-INCOMPLETE-PAGINATION`. The run
+ends as failed and does not:
+
+- advance a window or cursor past the unread pages;
+- advance a parent stream's floor past an incomplete child read;
+- replace a complete `overwrite` view with a truncated one.
+
+Earlier checkpoints of the run stay committed. Tests
+`data_integrity_ignored_later_page_fails_the_read`,
+`data_integrity_ignored_later_page_keeps_the_complete_overwrite_view`,
+`data_integrity_ignored_later_page_cannot_checkpoint_a_window` and
+`data_integrity_ignored_child_page_cannot_advance_parent_floor`.
+
+A `RESET_PAGINATION` action whose `pagination_reset` uses `action: RESET`
+fails the read with `RNL-EXECUTION-PAGINATION-RESET-NO-PROGRESS` when it fires
+after the first page, after records of the window were written, or a second
+time in the same window. Reading from the first page again would stage the
+earlier pages twice. Test
+`data_integrity_unsafe_reset_fails_instead_of_appending_a_page_twice`.
+
+A page that Runnel streams can fail after some of its records were handed on,
+and Runnel then sends the request again. If an `IGNORE`, `RESET_PAGINATION` or
+`SPLIT_REQUEST_WINDOW` rule matches that repeated request, the read fails with
+the rule's own code: `RNL-EXECUTION-RESPONSE-IGNORED`,
+`RNL-EXECUTION-PAGINATION-RESET-REQUESTED` or
+`RNL-EXECUTION-REQUEST-WINDOW-SPLIT-REQUESTED`. The run ends as failed in the
+same way.
+
+## What the source decides
+
+Runnel cannot guarantee the following, because the source controls them:
+
+- A record can arrive late, with a cursor value before the lower bound of the
+  window. The lower bound is the saved cursor minus the `lookback_window`, or
+  the start date when that is later. Runnel excludes such a record only when
+  the source applies the window bounds that the request carries, or when the
+  stream filters records itself (`is_client_side_incremental` or
+  `is_data_feed`). A `lookback_window` that covers the delay reads the record.
+  Tests `client_lookback_recovers_late_records_without_lowering_the_cursor` and
+  `client_lookback_respects_start_end_missing_state_and_zero_duration`.
+- A data feed (`is_data_feed`) stops after the first page whose last record has
+  a cursor value before the lower bound of the window. A record that the source
+  places on a later page out of order is not read. Test
+  `data_integrity_unordered_data_feed_can_place_a_row_after_the_stop_boundary`.
+- An `IGNORE` rule decides which first response counts as empty. The manifest
+  author writes it, and Runnel trusts it.
+- A `full_refresh` read that continues across attempts combines pages read at
+  different times. Whether they form one consistent snapshot depends on the
+  source. Test
+  `a_continuing_attempt_publishes_every_confirmed_page_and_its_own_in_one_commit`.
+
+## Garbage collection and continued attempts
+
+Garbage collection keeps the pages that a continuation carries for as long as
+the commit pointer lists that continuation, also after the retention period has
+passed. After the run ends, the pages that its commit published stay referenced
+by the committed view and are not collected. The other carried pages become
+collectable when a commit of the stream removes the continuation's entry from the
+commit pointer, or when a fresh generation replaces it. Tests
+`data_integrity_gc_keeps_carried_pages_when_retention_expires_during_resume` and
+`maintenance_carried_objects_remain_live_after_age_expiry_while_the_entry_exists`.
+
+`runnel-ops gc --delete` never selects a part of a listed chain, whatever the
+retention period says. The collector reads the commit pointer when it starts and reads it again before it
+deletes. If the connection published or resumed a run in between, the collector
+deletes nothing, prints `the connection published or resumed a run while
+collection read its commit pointer; nothing was deleted. Run the command again.`
+and ends with `concurrent_modification`. Run it again. A chain that no run
+resumes stays listed until a fresh attempt replaces its entry, so its pages stay
+in storage until then. Tests
+`collection_does_not_select_a_part_of_a_registered_chain_whatever_its_clock_says`,
+`an_expired_chain_is_kept_until_a_fresh_generation_replaces_its_entry` and
+`collection_gives_no_answer_when_carried_pages_were_published_while_it_read`.
+
+## Several streams with window commits
+
+`commit_granularity: window` requires exactly one selected incremental stream.
+Runnel refuses a connection with several selected streams before it reads
+anything. Test
+`data_integrity_multi_stream_window_commit_is_refused_before_extraction`.
+
+## Local directory durability
+
+The local destination writes each object to a temporary file, renames it into
+place and then syncs the directory. If the directory sync fails, Runnel retries
+it once. If the retry also fails, the write fails. A later read of that object
+through the same open store, in the same process, syncs the directory again
+before it returns the object, so that store does not confirm a commit from a
+rename that was never made durable. Test
+`data_integrity_local_readback_requires_a_successful_directory_sync`.
+
+A writer records the rename it is about to make in a marker file,
+`.runnel-unsynced`. It syncs the marker and its directory entry before the
+rename, and it removes the marker only after the directory sync of the rename
+succeeded. If the marker cannot be created, synced or looked up, the write fails
+before the rename with a diagnostic. If the process stops between the rename and
+the removal of the marker, the next writer finds the marker and syncs the
+directory before it writes. A power loss before the marker is durable leaves the
+previous view, because the rename has not happened yet. Tests
+`the_marker_is_there_while_the_rename_syncs_and_gone_after_it_succeeded`,
+`a_marker_that_cannot_be_created_or_looked_up_fails_closed` and
+`after_a_failed_sync_each_handle_recovers_or_refuses_without_returning_an_unsynced_object`.
+
+A store that is opened separately after a failed sync finds the marker. A
+writable run syncs the directory, clears the marker and then returns the object.
+A read-only command that meets the marker tries the same sync. If the sync
+succeeds, it returns the object and leaves the marker for a writer. If it cannot
+sync, it returns no object and fails with `RNL-COMMIT-DURABILITY-UNCONFIRMED`.
+Run a writable command on the local store, such as `runnel run`, so that a
+writer clears the marker. Test
+`an_independently_opened_reader_does_not_confirm_a_rename_no_sync_made_durable`.
+
+## GCS raw files and events
+
+With `layout: flat_parts`, Runnel copies the committed view to
+`<prefix>/raw/<raw_path>/<raw_name>/` after the pointer commit. `raw_path` is a
+field of the destination and defaults to the connection ID. `raw_name` is a
+field of the connection's stream entry and defaults to the stream name. The
+pointer stays the authority: the `raw/` prefix trails it.
+
+- A reader that globs the `raw/` prefix during publication can see a partial
+  copy.
+- During an overwrite, Runnel copies the new parts before it removes the
+  superseded ones. A glob can see both generations from the first new copy
+  until the removal completes. If the copy or the removal stops, that state
+  lasts until a later successful run of the connection publishes the view
+  again. Tests
+  `data_integrity_raw_globs_can_see_both_overwrites_before_retirement` and
+  `only_committed_runs_reach_the_raw_prefix_and_a_missed_publication_is_finished_by_the_next_run`.
+
+Runnel sends the domain events of a run, including `run.committed`, after the
+raw copy that follows the run. If the raw copy is pending, the run still
+succeeds, holds back its events, logs `runnel_flat_parts_publication_pending`
+and adds an entry to `publication_warnings` in the run result. Test
+`an_idle_run_caps_events_at_the_verified_snapshot_run_when_a_commit_interleaves`.
+With `commit_granularity: window`, Runnel also copies after each checkpoint. A
+copy that fails after a checkpoint logs `runnel_flat_parts_publication_pending`,
+and the run result can lack a `publication_warnings` entry for it.
+
+A domain event announces rows that a commit made visible. It does not reference
+a raw snapshot, and it does not say which parts of `raw/` hold those rows.
+
+- The `raw/` folder of an `overwrite` stream holds the latest completed view of
+  the stream. It does not hold one folder per run.
+- While a publication runs, `raw/` trails the commit pointer, and it can hold
+  parts of two generations at once.
+- A publication that catches up after a failed copy can release the events of
+  earlier runs after `raw/` already holds a newer view. The rows that such an
+  event announces can be replaced in `raw/` by then.
+
+Treat an event as a signal to read `raw/` again in full. The view that you read
+is the latest completed one, not the view of the run that sent the event.
+
+## Raw file landing
+
+A stream whose manifest names a `file_uploader` lands the file of each record before
+the record reaches the destination. Every file object exists before its row is
+committed, so the commit pointer never moves ahead of a file. Each download goes
+through the same staging as every other file: the sink writes the object under its
+key, and a failed file is a status in its row, never a failed run.
+
+- A file's origin must be in the connection's `allowed_origins`, checked on every
+  redirect hop, after the URL template is rendered.
+- A credential, named by the file's `auth`, goes only to an allowed origin. It goes
+  over plain `http` only to a loopback host. A redirect to another origin is followed
+  without the credential. A redirect from `https` to `http` is refused. Redirects are
+  bounded at three hops.
+- A `401` answer ends the file as `auth_failed`. A file that inherits the stream's own
+  OAuth token (`files.auth: inherit`) takes the token the requests use. On a `401` the
+  run refreshes that token once for the page and retries the files that got the `401`
+  once on the new token. A second `401` ends the file as `auth_failed`. A static
+  credential is never refreshed. Tests
+  `a_401_on_the_run_token_refreshes_once_and_the_file_lands_on_the_new_token`,
+  `a_second_401_after_the_refresh_ends_the_file_as_auth_failed` and
+  `the_token_is_in_no_row_whatever_pass_sent_it` check the rule.
+- The credential and the download URL never reach a log line, a diagnostic, a run
+  record or a `_runnel_file_*` column. The landed metadata does not record the URL,
+  with or without its query string.
+- A record's URL template can change the path and the query of its file, never the
+  origin. Tests `a_templated_url_stays_at_the_allowed_origin_whatever_the_record_holds`,
+  `a_static_credential_goes_only_to_the_allowed_origin_and_never_into_a_row`,
+  `a_redirect_from_https_to_plain_http_is_refused_even_to_a_listed_host` and
+  `a_credential_goes_over_plain_http_only_to_loopback` check these rules.
+
+### Lists of files
+
+A stream whose `file_uploader` has a `list_extractor` (`files.list_path`) lands each
+element of the record's list as one file. The record keeps its row. The row carries
+one nullable column, `_runnel_files`, a JSON array as text, with one element per file in
+list order. Each element has the keys `status`, `reason`, `http_status`, `path`,
+`generation`, `bytes`, `sha256` and `content_type`, the single-file columns without their
+`_runnel_file_` prefix. A stream that lists its files has this column instead of the eight
+single-file columns.
+
+A reader parses the text and reads each element. `path` is set when `status` is `stored`
+or `reused`, and null otherwise. A missing, empty or non-array list lands a null column.
+
+- A file that does not land is a status in its own element. The record and its other
+  files still land. Test
+  `a_failed_file_is_a_status_in_its_own_element_and_the_record_and_its_other_files_land`
+  checks this with the second of three files missing.
+- A record whose list is longer than `max_files_per_run` stops the run with
+  `RNL-FILES-LIST-LIMIT` before any file of that page is downloaded. The list is never
+  shortened. Test `a_list_over_max_files_per_run_is_a_diagnostic_and_no_file_of_the_page_is_downloaded`
+  checks this.
+- The files collectors count the `path` of every element as referenced, so a listed
+  file is kept while a committed row names it.
+
+## Azure Blob Storage destination
+
+The `azure_blob` destination maps the commit protocol onto the Blob service's conditional
+writes. Nothing here was verified against Microsoft's service. The mapping was tested against the
+floci-az emulator (version 0.18.0): the shared publication contract in two tests, and five of the six
+conformance cases of the client; the sixth is the block upload below. The destination's own page is
+[Azure Blob Storage destination](destinations/azure_blob.md).
+
+- **Generation.** Azure Blob Storage has no generation number. An object's generation is its ETag:
+  `"0x"` and the blob's last-modified time in 100-nanosecond ticks, in upper-case hexadecimal. Each
+  write gives a new ETag. Two writes to one blob within the same tick share an ETag, and a
+  condition cannot tell them apart. The service's tick resolution is the only guard.
+- **Conditions.** Put Blob, Put Block List and Copy Blob take `If-None-Match: *` for a create-only
+  write and `If-Match` with the expected ETag for a compare-and-set. Copy Blob also checks its
+  source with `x-ms-source-if-match`. Delete Blob takes `If-Match`. A failed condition (`412`, or
+  `409 BlobAlreadyExists`) is a condition outcome, not a store failure.
+- **Retried pointer writes.** When a compare-and-set of the commit pointer gets `412` and the blob
+  already holds the bytes the run wrote, Runnel treats the write as applied and reads the
+  generation of the blob that holds them.
+- **Versioning.** Version IDs are not used. With blob versioning on, a conditional delete removes
+  the current version. The superseded content stays as a previous version, under the account's
+  versioning and retention settings.
+- **Block upload.** Above 64 MiB, an object goes up as 16 MiB blocks: Put Block for each, then Put
+  Block List. Uncommitted blocks left by a failed upload expire on the service's schedule. The
+  emulator ignores `If-None-Match` on Put Block List, so a block upload over an existing blob
+  succeeds there. Whether the service refuses it is not verified.
+- **Copy Blob.** A copy may stay pending. Runnel polls the copy's properties every 200 ms until the
+  call's timeout. A copy still pending at the timeout is aborted, with up to 10 seconds for the
+  abort, and the call fails as a store failure. The caller does not know the outcome, so the run
+  reports it under the rules for an unknown outcome, in
+  [A commit whose outcome is unknown](#a-commit-whose-outcome-is-unknown).
+- **Throttling and server errors.** The client does not retry `503 ServerBusy` or other `5xx`
+  answers. Each becomes a store failure, which the run reports as it reports any failed write.
+- **Listing.** Listing follows the service's continuation markers, 5000 names per page.
+
+## Amazon S3 destination
+
+The `s3` destination maps the commit protocol onto S3 conditional writes. Nothing here was verified
+against Amazon's service. The mapping was tested against the floci AWS emulator (version 2.6.0): the
+shared publication contract in two tests, the conformance case of the client, and sixteen writers
+racing for the pointer in each of fifty rounds, with one winner every time. Those tests found two
+defects of the client, since fixed: it checked only the generation of an output, never its digest or
+length, and it replaced an existing output instead of creating it once.
+
+- **Generation.** S3 has no generation number. The generation is a SHA-256 hash, first eight bytes, of
+  the object's ETag. It is resolved from the object as it is now, so no state is kept between calls
+  and every process resolves the same generation. Version IDs are not used.
+- **Conditions.** A create-only write is `PUT` with `If-None-Match: *`. A compare-and-set resolves the
+  ETag the key holds now and sends it in `If-Match`; the service compares it atomically, and `412`
+  is a conflict. A key that is missing, or holds another generation, is a conflict without a write.
+  Copy takes `x-amz-copy-source-if-match` and `If-None-Match: *`. Delete takes `If-Match`.
+- **Identical bytes.** Two writes of identical bytes to one key share an ETag and so a generation.
+  The commit pointer's bytes carry a fencing epoch that only grows, so the pointer never repeats its
+  bytes. Staged objects must have names unique to their attempt. Both are Runnel's rules, not S3's:
+  if an object name is reused for identical bytes, a stale generation matches the newer object.
+- **ETags.** A response with no ETag, a weak ETag, or a value that is not a token is a store failure.
+  A generation is never guessed from a missing ETag. The client logs `runnel_store_etag_unreadable`
+  at `ERROR` with the operation, the object key, and the reason (`missing`, `weak`, or `unknown
+  form`); the run sees only the generic store failure, and the blob's contents are not implicated.
+- **Errors.** `412` and `404 NoSuchKey` on a conditional request are conflicts. `409`
+  (`ConditionalRequestConflict`, a write in flight), `404 NoSuchBucket`, throttling and `5xx` are
+  store failures. A multipart completion that answers `200` with an error document is a failure.
+- **Multipart.** An object above 8 MiB goes up as 8 MiB parts, then `CompleteMultipartUpload`. A
+  part without an ETag aborts the upload.
+- **Write check.** The check opens a multipart upload on a fixed key and aborts it. That needs write
+  permission and creates no object. A listing would prove only read permission.
+- **Credentials and egress.** Credentials come from the AWS chain: environment, shared configuration,
+  web identity, instance metadata. Requests go only to the bucket's virtual host, or to the custom
+  endpoint, under the connection's egress policy.
+- **Not offered.** Raw file landing, `layout`, `events`, Iceberg tables and collection. Each is an
+  unknown field at validation, except collection, which `runnel-ops gc` refuses before any call.
+
+## Capabilities by store
+
+Cells read yes, no, or condition. A condition names what must hold.
+
+| Capability | Google Cloud Storage | S3 | Azure Blob | Local directory |
+|---|---|---|---|---|
+| Staged commit | yes | yes | yes | yes |
+| Pointer compare-and-set | yes | condition: `If-Match` on the ETag the key holds now; create-only `If-None-Match: *` | condition: `If-Match` on the ETag; create-only `If-None-Match: *` | condition: one machine, not a network mount |
+| Lease | yes | condition: the lease lives in the pointer, so it holds where the pointer compare-and-set holds | condition: as for S3 | condition: as for the local compare-and-set |
+| Collection (`runnel-ops gc`) | yes | no: refused before any call with `RNL-DESTINATION-OPERATION-UNSUPPORTED` | no: as for S3 | yes |
+| Raw file landing (`raw_path`) | yes | no: unknown field at validation | no: unknown field at validation | yes |
+| Layout options (`layout`, `empty_part`) | yes | no: unknown field at validation | no: unknown field at validation | no: unknown field at validation |
+| Events (`events`) | yes | no: unknown field at validation | no: unknown field at validation | no: unknown field at validation |
+| Iceberg (`table: iceberg`) | yes | no: unknown field at validation | no: unknown field at validation | no: `table` is refused at validation |
+| `status` | yes (`--connection`) | yes (`--connection`) | yes (`--connection`) | yes (`--connection`) |
+| `state` (reset, import) | yes (`--connection`) | yes (`--connection`) | yes (`--connection`) | yes (`--connection`) |
+| `serve` | yes | yes (readiness checks only; maintenance passes are Cloud Storage only) | yes (as for S3) | yes (as for S3) |
+
+`status`, `state reset`, `state import`, `history` (`audit`, `index`) and `serve` open the commit
+control store through the destination contract (`open_control`) for every registered destination
+type (`local`, `duckdb`, `gcs`, `s3`, `azure_blob`, `bigquery`, `databricks`, `postgres`, `mysql`,
+`mssql`, `snowflake` and `redshift`) in builds that compile that adapter. `bigquery` and `databricks` read their control
+bucket from `RUNNEL_CONTROL_BUCKET`.
+Every command that remains Cloud Storage- or local-only (`gc`, `repartition`, `flat-parts`,
+`attachments`, `export`) reads the destination type first from its Connection document and refuses
+unsupported types before building a client, with `RNL-DESTINATION-OPERATION-UNSUPPORTED` naming the
+`destination_type`.
+
+The `runnel-ops` binary defaults to `gcs` and `local` and provides opt-in Cargo features for
+`duckdb`, `s3`, `azure`, `bigquery`, `databricks`, `postgres-destination`, `mysql` and `mssql`.
+When a destination type is compiled out of the binary, loading the connection refuses it before any
+call with the registry's not-compiled diagnostic (`RNL-TYPE-NOT-COMPILED`), naming the feature.
+
+## Limits of this release
+
+- **PostgreSQL capture does not delete on TRUNCATE.** A `TRUNCATE` of a captured table is emitted as a marker row (`_runnel_cdc_op` set to `t`). A destination in append mode appends the marker and deletes nothing, so the rows written before it stay in the committed view. Schema changes are not emitted.
+- **PostgreSQL capture waits for open writers.** The first snapshot of a `replication_method: cdc` stream can wait up to 60 seconds for the transactions that were open when it began.
+- **No live run of the new destinations.** None of ClickHouse, Snowflake, Redshift, Google Sheets or Pub/Sub has been run against the live service in this project's tests. The control locations of Google Sheets and Pub/Sub, and the cursor markers of ClickHouse, are proven against stand-ins and a local directory only. Their behavior rests on the statements the tests assert and on the service documentation named on each destination's page.
+- **Slow staged-part verification can fail a commit.** Before it publishes, a
+  run reads back the parts it staged. The reads of one batch of parts share one
+  time limit, and the limit is not renewed while they run. On Cloud Storage, a
+  run that stages many parts while the storage answers slowly (several seconds
+  for each read) can exceed that limit. The run then ends `failed` with
+  `commit_failed` (exit code 3), and the commit diagnostic
+  `RNL-COMMIT-STORE-FAILURE` appears with it. Nothing is published, the view
+  and the cursor stay as they were, and the staged parts stay in storage. What
+  to do: run the connection again once storage responds normally. If the failed
+  run already has a terminal record, give the next run a new idempotency key.
+  `runnel-ops gc --delete` removes the leftover parts once they are older than
+  its `min_age_seconds`.
+- **Interrupted attempts can leave staged parts.** A run that stops after it
+  uploaded its parts and before the commit, for example a killed process, leaves
+  those parts in storage, and the recovery run that finishes the work does not
+  remove them. They are not referenced by any commit, so no reader sees them,
+  but they take space until they are collected. For Cloud Storage, remove them
+  with `runnel-ops gc --connection <file> --delete` (it removes parts older than
+  `min_age_seconds`, see [automatic maintenance](../operations/automatic-maintenance.md)); a local directory has the
+  same collector. S3 and Azure Blob Storage have none: the command is refused
+  with `RNL-DESTINATION-OPERATION-UNSUPPORTED`, so there the operator deletes
+  the unreferenced parts by hand or with a lifecycle rule of the bucket or
+  container.
+- **Amazon S3 and S3-compatible stores.** The `s3` destination is built and tested against one emulator, but it is not verified against Amazon S3 or any other S3-compatible store in this release. See [Amazon S3 destination](#amazon-s3-destination).
+- **BigQuery control state trails the tables.** When the BigQuery job succeeds,
+  its table changes are visible before Runnel publishes its control state. A
+  reader of the tables can see the new rows while the commit pointer does not
+  show the run yet and `runnel status` shows it as `pending`. If the process stops between
+  the two steps, the run stays active until its lease expires. The next run
+  recovers the job by its ID and publishes the control state. Before you act on
+  new rows, check that the run is terminal with `runnel status`.
+- **DuckDB pointer trails the transaction.** If the process stops after the
+  DuckDB transaction and before the pointer update, the tables hold the new rows
+  while the pointer does not show the run yet. The next run of the connection
+  reconciles the run record with the pointer. Run the connection again before
+  you rely on `runnel status`.
+- **An idle release can have an unknown outcome.** If the release write and
+  its confirmation read both fail, the command reports
+  `commit_outcome_unknown`. Run the connection again with the same idempotency
+  key. If the lease is still active, retry after its deadline.
+- **`runnel status` does not say which window landed.** After
+  `commit_outcome_unknown` on a checkpoint, `runnel status` shows the state
+  `pending` with `attempt_id` and `lease_deadline` until the lease expires. It
+  does not say whether the last checkpoint landed. Run the connection again
+  after `lease_deadline`; the next run starts from the state that the commit
+  pointer holds.
+- **`runnel status` reads every compiled destination through `--connection`.** `runnel status`,
+  `runnel state reset`, `runnel state import`, `runnel serve`, and `runnel-ops history` open the
+  destination's commit control store through the destination contract for every adapter compiled
+  into the binary (`local`, `duckdb`, `gcs`, `s3`, `azure_blob`, `bigquery`, `databricks`,
+  `postgres`, `mysql`, `mssql`, `snowflake`, and `redshift`).
+- **An empty suffix answered with 404 fails.** A source with an ascending
+  datetime cursor and a `pagination_reset` with `action: SPLIT_USING_CURSOR`
+  restarts its window at the last cursor value it read. If the source answers
+  that request with an error that an `IGNORE` rule matches, such as a 404 for
+  an empty range, the read fails with `RNL-EXECUTION-INCOMPLETE-PAGINATION`
+  and nothing of that window is committed. A source that answers an empty range
+  with 404 cannot use `SPLIT_USING_CURSOR` in this release.
+- **A record-limited reset fails when the window goes on past the limit.** A
+  `pagination_reset` with `action: RESET` and `limits.number_of_records` fails the
+  read with `RNL-EXECUTION-PAGINATION-RESET-NO-PROGRESS` when the window reaches that
+  number of records and another page follows, because a plain reset would read the
+  same records again. A window that reaches the number of records on its last page
+  finishes normally. Set `number_of_records` above the number of records one window
+  can hold. If the stream has a `step`, a smaller `step` also keeps each window below
+  it.
+- **A request-window split after a delivered page.** When a `SPLIT_REQUEST_WINDOW`
+  rule matches a page after the first page of a window, the halves of the window
+  would read the delivered page again. The run fails before it reads the halves
+  and ends with `RNL-EXECUTION-REQUEST-WINDOW-SPLIT-AFTER-DELIVERY`. This holds
+  for every write mode, including `append_deduped` and `overwrite_deduped`, and
+  for `runnel read`. A deduplicating mode reduces by the primary key of the
+  destination. The request interval does not decide that key, so the repeat is
+  not known to be absorbed. A window that the source splits before it delivers a
+  page is split and read as usual. To fix the failure, narrow the request window
+  in the manifest with `incremental.step`, or in the connection with its start
+  and end. The diagnostic names these settings. A retry fails the same way until
+  the window is narrower.
+  - The checkpoints that earlier windows of the run committed stay committed.
+    The refused window publishes none.
+  - Staged objects and landed files of the failed attempt belong to no commit.
+    On a GCS or local destination, `runnel-ops gc` removes the staged objects. The
+    landed-files collector removes landed files that no committed row names once
+    they are seven days old.
+  - A retry with the idempotency key of the failed run returns the stored
+    failure and prints that a new key is needed.
+
+  Tests
+  `a_run_level_window_split_after_a_delivered_page_is_refused_for_every_write_mode`,
+  `a_window_split_after_a_delivered_page_is_refused_in_a_read_for_every_write_mode`,
+  `a_refused_split_leaves_the_checkpoints_of_the_windows_read_before_it`,
+  `a_split_after_a_delivered_page_is_refused_by_a_real_deduplicating_sink_and_publishes_nothing`
+  and `a_reused_failed_key_says_that_a_retry_with_it_does_not_run_again`.
+- **Raw readers driven by events.** See [GCS raw files and events](#gcs-raw-files-and-events)
+  for what an event announces and what `raw/` holds when the event arrives.
+- **Databricks has not run against a workspace.** Its statements and the
+  recovery rules are written and type-checked, but no test has run them on a
+  warehouse. In `separate` mode, readers can see a partial publication until the
+  control row commits. An append whose outcome is unknown leaves its run active
+  and is not submitted again without a check. See
+  [the Databricks destination](destinations/databricks.md).
+
+### Publication of a derived output
+
+Each output of a Sluice or Ouzel connection publishes after its own run, while the
+connection that holds the outputs still holds its lease and nothing renews that lease
+during the publication. The tests listed below verify the following for the flat parts of
+an output, its events, the calls its Iceberg snapshot makes to a REST catalog and to the
+BigLake retry catalog (the BigLake test opens an injected catalog, not Google credentials),
+the control store writes of a commit and the renewal of the lease: the publication ends a
+third of the lease's time to live before the lease lapses, and each call is given no more
+time than that. A publication that has not finished is pending, like one that failed on
+storage: the output stays committed, the run succeeds, the `publication_warnings` of the
+run result and the log name each pending output and its reason, and the next run of the
+connection finishes the publication, also for an output that publishes flat parts only.
+An output that reaches its publication with no time left makes no call to storage and is
+pending. A run that loses its lease to another holder keeps its exit code and its
+diagnostic. No test drives an Ouzel connection through this path end to end, and nothing
+here was run against Google Cloud Storage, a real catalog or Pub/Sub, except the
+emulator test `a_publication_that_runs_out_of_budget_is_pending_and_the_next_run_finishes_it`,
+which is ignored without the emulator. Tests
+`each_outputs_publication_is_given_the_time_the_lease_window_leaves`,
+`a_run_whose_outputs_cannot_reach_storage_commits_inside_its_lease`,
+`the_retry_of_an_output_committed_earlier_is_bounded_by_the_lease_window`,
+`a_publication_the_window_left_no_time_for_commits_and_is_reported_pending`,
+`a_non_deduplicating_input_still_bounds_each_publication_by_the_outer_lease`,
+`an_idle_run_finishes_the_raw_publication_a_flat_parts_output_left_pending`,
+`the_retry_of_a_committed_output_with_no_time_is_reported_pending_and_touches_nothing`,
+`the_writes_of_a_commit_end_together_by_the_lease_that_is_left`,
+`a_renewal_ends_by_the_lease_it_renews`,
+`a_catalog_operation_ends_by_its_one_timeout_whatever_it_takes_to_authenticate_and_retry`,
+`the_catalog_a_biglake_retry_opens_ends_by_the_budget_of_the_retry`,
+`an_upload_and_the_check_that_follows_it_end_together_by_the_timeout_the_upload_was_given`
+and `an_unreachable_store_ends_the_publication_at_its_budget_as_pending`.
+
+## Known gaps
+
+- The raw `overwrite` exposure described above is documented, not fixed.
+- No test on this branch covers a checkpoint commit, as opposed to a run
+  commit, whose pointer read-back fails. The code reports it as
+  `commit_outcome_unknown` in the same way.
+- No test on this branch shows what a BigQuery reader sees between the
+  committed table change and Runnel's control state.
+- An `IGNORE` rule that matches the first request after a `pagination_reset`
+  with `action: SPLIT_USING_CURSOR` restarted the window fails the read. No test
+  covers that case. An `IGNORE` rule that matches the first request of a half
+  that `SPLIT_REQUEST_WINDOW` produced counts as an empty response, like any
+  first response.
+- No test checks the command output of `commit_outcome_unknown`. The test above
+  checks the run state and the error code that the run result carries.
+- The SQL Server destination is tested against Azure SQL Edge, which has the SQL Server 2019
+  engine, with a plain loopback connection. No test covers SQL Server 2022, Azure SQL Database, TLS to
+  a real server, or a lease that expires during a long publication.
+- The PostgreSQL destination is tested against one PostgreSQL 17 server with a plain loopback
+  connection. No test covers TLS to a real server, a lease that expires during a long publication,
+  or a publication transaction that outlasts the statement timeout.
+- The MySQL destination is tested against one MySQL 8.4 server over a plain loopback connection.
+- The `azure_blob` destination is tested against one emulator, which ignores `If-None-Match` on Put
+  Block List, so no test shows that a block upload refuses to replace an existing blob.
+- No Databricks test runs against a workspace. The offline tests cover the
+  statement text and the recovery table. The live check is
+  `adapters/databricks/tests/integration.rs`, and it is ignored by default.
+
+## Amazon Redshift (`redshift`)
+
+The `redshift` destination accepts a full refresh with `overwrite` or `append`, and an incremental stream with `append`. The [Redshift destination page](destinations/redshift.md) has the configuration, the column types and the limits.
+
+- **Atomicity**: One `BatchExecuteStatement` carries the publication: the lock of the control table, the commit pointer update, the guard, the run receipt and, for each stream, a `DELETE` (`overwrite` only) and an `INSERT ... SELECT` from its staging table. The Data API is documented to run the batch as one transaction, and a reader then sees the previous committed state or the new one. Every other write to the control table is a batch that takes the same lock first, because the table enforces no key.
+- **Control store**: The commit pointer, with the committed cursors, and one receipt per committed run are rows of `_runnel_control_objects` in the target schema. A run claims the connection in the pointer, and a second run of the same connection stops with `connection_active` while the first is active. `runnel state` and `runnel status` read the same table.
+- **Overlapping runs**: When two runs of one connection both hold the pointer at one generation, the first batch to commit moves it. The second batch fails at its guard and changes neither the rows nor the cursor of the first. The lock makes the second writer wait for the commit of the first, so the guard reads the table as that commit left it. That the service honours the lock this way is taken from its documentation and not verified here.
+- **Cursors**: A cursor the source proposed is written by the publication batch only, so it advances exactly when the rows it covers were published.
+- **Unknown outcome**: When the answer to the publication request is lost, or its poll fails, the run asks the service about the batch by its statement id and cancels it when it still runs. A receipt of its attempt, or a batch the service reports as finished, means the batch committed and the run succeeded. A batch the service reports as failed or aborted was rolled back, and only then is the run marked failed. When the service cannot say, the run is not marked failed and reports `RNL-COMMIT-OUTCOME-UNKNOWN`: the pointer keeps it as the active run until its lease runs out, and the staging tables stay in place, because a batch that may still be running reads them.
+- **Empty overwrite**: A selected `overwrite` stream that delivers no record fails the run with `RNL-EXECUTION-EMPTY-OVERWRITE-REJECTED` before the publication batch is sent, and every table keeps what it held. This cannot be turned off.
+- **Limits**: A batch holds at most 40 statements, so a run publishes at most 17 streams with `overwrite` and 35 with `append`. A row whose staging statement is more than 100 KB is refused with `RNL-REDSHIFT-DESTINATION-ROW-TOO-LARGE`. An existing stream table is written only when its columns, their types and its mark of this connection and stream match.
+- **Not run live**: Written against the published Amazon Redshift Data API description. No test has run it against Amazon Redshift. The crate's tests assert the exact statements and their order against a transport fake.
+
+## SQL Server
+
+Tested against Azure SQL Edge with the tests named in the table above; see [what was run and what was not](destinations/mssql.md#what-was-run).
+
+SQL Server commits at run granularity. Each extraction page is bulk loaded over TDS into a session-local staging table. Publication locks the connection pointer, checks the active lease, and commits the target tables, cursor checkpoints and terminal record together. A lost session before commit discards staging and rolls back an open publication transaction. A lost commit acknowledgement is reconciled against the pointer using the run and attempt IDs.
+
+The writer takes exclusive table locks before changing rows. A single locking READ COMMITTED query of an existing table sees a committed version of that table. With READ COMMITTED SNAPSHOT enabled, SQL Server provides a committed statement snapshot. Use a snapshot transaction for a consistent view across multiple queries where the server supports it. READ UNCOMMITTED and NOLOCK can expose uncommitted changes, including a partially replaced table.
+
+Session staging is transient. A failed attempt whose transaction rolled back must extract again. The sink reserves an estimated encoding budget and refuses rows whose estimated encoding and packet scratch exceed it. Client staging memory scales with one encoded row and TDS packet buffering in addition to the source page. The estimate does not measure driver allocations or process RSS. SQL Server holds staging, sort and transaction log data. See the [SQL Server destination reference](destinations/mssql.md).

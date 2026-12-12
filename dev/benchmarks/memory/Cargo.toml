@@ -1,0 +1,54 @@
+[package]
+name = "runnel-memory-benchmark"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+description = "Offline peak-heap measurement of each sync mode and the Linux cgroup gate workloads. Test-only."
+
+[features]
+# The shared test fixtures convert a manifest in the Airbyte declarative format with the importer
+# of `runnel-core`, which this crate always enables on its own dependency.
+default = ["airbyte-import"]
+airbyte-import = []
+
+# The measurement installs a counting `#[global_allocator]`, and implementing
+# `GlobalAlloc` needs `unsafe impl`. The workspace forbids unsafe code, and a
+# forbid cannot be relaxed per item, so this package restates the workspace
+# lints with `unsafe_code = "deny"` and allows it on that single impl. A global
+# allocator affects its whole binary, so it lives here, away from every other
+# test binary.
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+all = "warn"
+
+[dev-dependencies]
+base64.workspace = true
+chrono.workspace = true
+crc32c.workspace = true
+flate2 = "1.1.10"
+hex.workspace = true
+jsonschema.workspace = true
+google-cloud-auth.workspace = true
+google-cloud-gax.workspace = true
+google-cloud-storage = "1.19.0"
+tokio = { workspace = true, features = ["rt", "time"] }
+reqwest.workspace = true
+url.workspace = true
+md5.workspace = true
+rcgen.workspace = true
+# The workloads convert Airbyte-format manifests with the importer; the benchmark is a measurement tool that
+# is never shipped, so it enables the feature on its own dependency.
+runnel-core = { path = "../../../runnel/core", features = ["airbyte-import"] }
+runnel-formats = { path = "../../../common/formats" }
+runnel-gcs = { path = "../../../providers/gcp/gcs", default-features = false }
+runnel-gcs-client = { path = "../../../providers/gcp/gcs-client" }
+runnel-http = { path = "../../../common/http" }
+rustls.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tiny_http.workspace = true
+zip = { version = "9.0.5", default-features = false, features = ["deflate"] }

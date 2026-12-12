@@ -1,0 +1,7 @@
+id: source-fennel-air
+streams:
+  - name: instruments
+    sync_mode: full_refresh
+config: {}
+secrets:
+  api_key: projects/runnel-corpus/secrets/fennel-api-key/versions/1

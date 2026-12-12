@@ -1,0 +1,137 @@
+//! Run observations and bounded partition-state eviction reporting.
+use crate::execution::SourceSchemaObservation;
+use std::collections::BTreeMap;
+
+pub const PARTITION_STATE_EVICTION_WARNING: &str = "Partition cursor states exceeded the size bound and were evicted. These partitions may be read again from the start; append can contain duplicates. Use append_deduped with stable primary keys when repeated records must be collapsed.";
+
+/// What one run of a repair did: the windows it committed and the rows it counted, which are the
+/// run's own share of the entry's totals.
+#[derive(Clone, Default, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct RepairRunReport {
+    /// The repair's ID in the commit pointer.
+    pub repair_id: String,
+    /// The run's ID.
+    pub run_id: String,
+    /// Windows this run read to their end, committed or carried to the run's last commit.
+    pub windows: u64,
+    pub counts: crate::commit::RepairCounts,
+    /// Every window that ends at or before this instant is committed. `None` until the first
+    /// window is.
+    pub done_through: Option<chrono::DateTime<chrono::Utc>>,
+    /// Why the run ended before the end of the range, when it did and did not fail.
+    pub stopped: Option<RepairStop>,
+}
+
+/// Why a repair run ended without reading every window of its range and without failing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RepairStop {
+    /// The run's window limit (`--max-partitions`) was reached.
+    WindowLimit,
+    /// The run's deadline (`--deadline-seconds`) was reached between two windows.
+    Deadline,
+    /// A live run asked for the connection.
+    Yield,
+}
+
+#[derive(Clone, Default, Debug, serde::Serialize)]
+pub struct ExecutionReport {
+    pub requests: usize,
+    pub pages: usize,
+    pub records: usize,
+    pub response_bytes: usize,
+    /// Peak retained Avro/Parquet buffer estimate, including consuming completion.
+    pub destination_buffer_peak_bytes: usize,
+    pub partitions: usize,
+    pub retries: usize,
+    /// Times a credential of a token pool was rate limited and rested until its reset.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub credentials_rested: usize,
+    /// The config keys of the token pool credentials an authentication failure took out of the
+    /// run. A key, never a value.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub credentials_removed: Vec<String>,
+    /// Number of per-partition cursor entries evicted to respect the state bound.
+    pub partition_states_evicted: usize,
+    /// Safe source indexes only; raw partition identifiers are never reported.
+    pub partition_states_evicted_by_stream: BTreeMap<usize, usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub partition_state_warning: Option<&'static str>,
+    pub incomplete_sampling: bool,
+    /// A checkpointed stream read the windows its run could hold and left the rest for the
+    /// next run, which continues from this run's cursor.
+    pub windows_remaining: bool,
+    /// What a repair run did. Absent for every other run.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub repair: Option<RepairRunReport>,
+    /// The object sink still holds part of a window that stopped at a run limit.
+    #[serde(skip)]
+    pub(crate) discard_checkpoint_tail: bool,
+    pub checked_streams: usize,
+    pub schemas_validated: usize,
+    /// Safe source indexes; source values are never included.
+    pub source_schema_observations: BTreeMap<usize, SourceSchemaObservation>,
+    /// Async provider jobs deleted after successful read extraction or
+    /// destination publication.
+    pub async_jobs_deleted: usize,
+    /// Best-effort async provider cleanup failures after the owning operation.
+    pub async_job_delete_failures: usize,
+    /// Runtime branch chosen for each selected StateDelegatingStream.
+    pub state_delegations: BTreeMap<usize, String>,
+    /// What each stream's files did, by source index: files by status and the bytes stored.
+    /// Absent unless a stream landed files.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub files: BTreeMap<usize, crate::execution::FileStreamReport>,
+    /// What each stream's `partition_retry` did, by source index. Counts only.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub partition_retries: BTreeMap<usize, crate::partition_retry::PartitionRetryReport>,
+    /// What the partition being read gave so far, for `partition_retry`. Never serialized.
+    #[serde(skip)]
+    pub(crate) partition_watch: Option<crate::partition_retry::PartitionWatch>,
+    /// What the run's shared memory budget saw: estimated retained bytes, never RSS. Serialized
+    /// as `memory_estimate` so a reader cannot take it for the process or cgroup figure, which
+    /// have their own names (`process_peak_rss_kib`, the cgroup's `memory.peak`).
+    #[serde(rename = "memory_estimate")]
+    pub memory: crate::execution::MemoryMetrics,
+}
+
+fn is_zero(count: &usize) -> bool {
+    *count == 0
+}
+
+impl ExecutionReport {
+    /// Add what a worker's token pools saw to the run's report.
+    pub(in crate::execution) fn merge_credentials(&mut self, other: &Self) {
+        self.credentials_rested += other.credentials_rested;
+        for label in &other.credentials_removed {
+            if !self.credentials_removed.contains(label) {
+                self.credentials_removed.push(label.clone());
+            }
+        }
+    }
+
+    pub(in crate::execution) fn merge_schema_observations(
+        &mut self,
+        observations: &BTreeMap<usize, SourceSchemaObservation>,
+    ) {
+        for (&stream, &observation) in observations {
+            self.source_schema_observations
+                .entry(stream)
+                .or_default()
+                .merge(observation);
+        }
+    }
+
+    pub(in crate::execution) fn record_partition_evictions(&mut self, stream: usize, count: usize) {
+        if count == 0 {
+            return;
+        }
+        self.partition_states_evicted = self.partition_states_evicted.saturating_add(count);
+        self.partition_state_warning = Some(PARTITION_STATE_EVICTION_WARNING);
+        let total = self
+            .partition_states_evicted_by_stream
+            .entry(stream)
+            .or_default();
+        *total = total.saturating_add(count);
+    }
+}

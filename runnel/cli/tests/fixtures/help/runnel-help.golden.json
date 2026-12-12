@@ -1,0 +1,1707 @@
+{
+  "schema_version": 1,
+  "binary": "runnel",
+  "version": "0.1.0-rc.1",
+  "global_arguments": [
+    {
+      "long": "--log-level",
+      "value_name": "LEVEL",
+      "value_type": "string",
+      "required": false,
+      "repeatable": false,
+      "help": "Level of the structured events on stderr: `error`, `warn`, `info` (the default) or `debug`. Overrides `RUNNEL_LOG_LEVEL`"
+    },
+    {
+      "long": "--json",
+      "value_type": "boolean",
+      "required": false,
+      "repeatable": false,
+      "help": "Emit machine-readable JSON on stdout and errors on stderr"
+    },
+    {
+      "long": "--quiet",
+      "short": "-q",
+      "value_type": "boolean",
+      "required": false,
+      "repeatable": false,
+      "help": "Suppress non-error progress and info logs on stderr (mirrors `RUNNEL_QUIET=1`)"
+    }
+  ],
+  "commands": [
+    {
+      "path": [
+        "destination",
+        "list"
+      ],
+      "about": "List the destinations compiled into the catalog, and whether this build can run each",
+      "takes_documents": [
+        "destination_manifest:reads"
+      ],
+      "effect": "none",
+      "arguments": []
+    },
+    {
+      "path": [
+        "destination",
+        "describe"
+      ],
+      "about": "Describe one destination: its write modes, formats and every value its config_schema asks for",
+      "takes_documents": [
+        "destination_manifest:reads"
+      ],
+      "effect": "none",
+      "arguments": [
+        {
+          "positional": "id",
+          "value_name": "ID",
+          "value_type": "string",
+          "required": true,
+          "repeatable": false,
+          "help": "A destination id `destination list` shows"
+        }
+      ]
+    },
+    {
+      "path": [
+        "destination",
+        "check"
+      ],
+      "about": "Check access to the destination a Connection names, without publishing records",
+      "takes_documents": [
+        "connection:reads",
+        "destination_manifest:reads"
+      ],
+      "effect": "none",
+      "reaches": [
+        "destination"
+      ],
+      "arguments": [
+        {
+          "long": "--connection",
+          "value_name": "CONNECTION",
+          "value_type": "path",
+          "required": false,
+          "repeatable": false,
+          "help": "The Connection document; the destination block it carries is the one checked"
+        },
+        {
+          "long": "--timeout-seconds",
+          "value_name": "TIMEOUT_SECONDS",
+          "value_type": "integer",
+          "default": "30",
+          "required": false,
+          "repeatable": false
+        }
+      ]
+    },
+    {
+      "path": [
+        "source",
+        "list"
+      ],
+      "about": "List the manifests this binary ships and the ones under the bundle's manifests folder",
+      "takes_documents": [
+        "source_manifest:reads"
+      ],
+      "effect": "none",
+      "arguments": [
+        {
+          "long": "--dir",
+          "value_name": "DIR",
+          "value_type": "path",
+          "default": ".",
+          "required": false,
+          "repeatable": false,
+          "help": "The bundle: the directory that holds `manifests/` and `connections/`"
+        }
+      ]
+    },
+    {
+      "path": [
+        "source",
+        "describe"
+      ],
+      "about": "Describe one manifest: its streams and every value its config_schema asks for",
+      "takes_documents": [
+        "source_manifest:reads"
+      ],
+      "effect": "none",
+      "arguments": [
+        {
+          "positional": "id",
+          "value_name": "ID",
+          "value_type": "string",
+          "required": true,
+          "repeatable": false,
+          "help": "A manifest id `source list` shows"
+        },
+        {
+          "long": "--dir",
+          "value_name": "DIR",
+          "value_type": "path",
+          "default": ".",
+          "required": false,
+          "repeatable": false,
+          "help": "The bundle: the directory that holds `manifests/` and `connections/`"
+        }
+      ]
+    },
+    {
+      "path": [
+        "connection",
+        "list"
+      ],
+      "about": "List the Connection files under the bundle's connections folder, without contacting anything",
+      "takes_documents": [
+        "connection:reads"
+      ],
+      "effect": "none",
+      "arguments": [
+        {
+          "long": "--dir",
+          "value_name": "DIR",
+          "value_type": "path",
+          "default": ".",
+          "required": false,
+          "repeatable": false,
+          "help": "The bundle: the directory that holds `manifests/` and `connections/`"
+        }
+      ]
+    },
+    {
+      "path": [
+        "connection",
+        "create"
+      ],
+      "about": "Write one Connection from flags and from what each manifest asks for; secrets only as references",
+      "takes_documents": [
+        "connection:writes",
+        "source_manifest:writes",
+        "destination_manifest:reads"
+      ],
+      "effect": "writes_files",
+      "arguments": [
+        {
+          "long": "--connection",
+          "value_name": "CONNECTION",
+          "value_type": "string",
+          "required": true,
+          "repeatable": false,
+          "help": "The Connection's id and folder name. It names the state, so it is chosen, never derived"
+        },
+        {
+          "long": "--source",
+          "value_name": "SOURCE",
+          "value_type": "string",
+          "required": true,
+          "repeatable": false,
+          "help": "A manifest id `source list` shows. A shipped one is copied into `manifests/` and pinned in `product.lock`"
+        },
+        {
+          "long": "--destination",
+          "value_name": "DESTINATION",
+          "value_type": "string",
+          "required": false,
+          "repeatable": false,
+          "help": "A destination id `destination list` shows as available. Optional for a Connection used only with `validate`, `read`, `discover`, `check` and `dry-run`"
+        },
+        {
+          "long": "--source-value",
+          "value_name": "NAME=VALUE",
+          "value_type": "key_value",
+          "required": false,
+          "repeatable": true,
+          "help": "A non-secret value of the source, NAME=VALUE; NAME is dotted for a nested property. Repeatable"
+        },
+        {
+          "long": "--source-secret",
+          "value_name": "NAME=REFERENCE",
+          "value_type": "key_value",
+          "required": false,
+          "repeatable": true,
+          "help": "A secret of the source, given as a reference: NAME=env:VARIABLE or NAME=projects/P/secrets/S/versions/V. Repeatable"
+        },
+        {
+          "long": "--destination-value",
+          "value_name": "NAME=VALUE",
+          "value_type": "key_value",
+          "required": false,
+          "repeatable": true,
+          "help": "A non-secret value of the destination, NAME=VALUE; NAME is dotted for a nested property. Repeatable"
+        },
+        {
+          "long": "--destination-secret",
+          "value_name": "NAME=REFERENCE",
+          "value_type": "key_value",
+          "required": false,
+          "repeatable": true,
+          "help": "A secret of the destination, given as a reference, NAME=REFERENCE. Repeatable"
+        },
+        {
+          "long": "--stream",
+          "value_name": "NAME[:MODE]",
+          "value_type": "string",
+          "required": false,
+          "repeatable": true,
+          "help": "Select NAME[:MODE] or NAMESPACE/NAME[:MODE]. Repeatable"
+        },
+        {
+          "long": "--all",
+          "value_type": "boolean",
+          "required": false,
+          "repeatable": false,
+          "help": "Select every static stream (also the default)"
+        },
+        {
+          "long": "--mode",
+          "value_name": "MODE",
+          "value_type": "string",
+          "possible_values": [
+            "full_refresh",
+            "incremental"
+          ],
+          "default": "full_refresh",
+          "required": false,
+          "repeatable": false,
+          "help": "The sync mode of a selected stream that names none"
+        },
+        {
+          "long": "--write-mode",
+          "value_name": "WRITE_MODE",
+          "value_type": "string",
+          "possible_values": [
+            "append",
+            "overwrite",
+            "append_deduped",
+            "overwrite_deduped"
+          ],
+          "required": false,
+          "repeatable": false,
+          "help": "How the destination takes the records; one of the destination's `write_modes`. Default append"
+        },
+        {
+          "long": "--dir",
+          "value_name": "DIR",
+          "value_type": "path",
+          "default": ".",
+          "required": false,
+          "repeatable": false,
+          "help": "The bundle: the directory that holds `manifests/` and `connections/`. No git command is run"
+        },
+        {
+          "long": "--force",
+          "value_type": "boolean",
+          "required": false,
+          "repeatable": false,
+          "help": "Replace existing generated files"
+        },
+        {
+          "long": "--interactive",
+          "value_type": "boolean",
+          "required": false,
+          "repeatable": false,
+          "help": "Ask for every value the flags do not give, optional ones too. Needs a terminal on stdin"
+        },
+        {
+          "long": "--yes",
+          "value_type": "boolean",
+          "required": false,
+          "repeatable": false,
+          "help": "Never ask: a missing required value is an error"
+        }
+      ],
+      "conflicts": [
+        [
+          "--all",
+          "--stream"
+        ],
+        [
+          "--interactive",
+          "--yes"
+        ]
+      ]
+    },
+    {
+      "path": [
+        "connection",
+        "add"
+      ],
+      "about": "Add one Sluice or Ouzel stage to a Connection file, inserting its lines without reformatting the rest",
+      "takes_documents": [
+        "connection:writes",
+        "source_manifest:reads"
+      ],
+      "effect": "writes_files",
+      "arguments": [
+        {
+          "long": "--connection",
+          "value_name": "CONNECTION",
+          "value_type": "path",
+          "required": true,
+          "repeatable": false,
+          "help": "The Connection file to add the stage to"
+        },
+        {
+          "long": "--with",
+          "value_name": "WITH",
+          "value_type": "string",
+          "possible_values": [
+            "sluice",
+            "ouzel"
+          ],
+          "required": true,
+          "repeatable": false,
+          "help": "The tool of the stage: `sluice` (SQL over the committed view) or `ouzel` (model classification)"
+        },
+        {
+          "long": "--sluice-stage",
+          "value_name": "ID",
+          "value_type": "string",
+          "required": false,
+          "repeatable": false,
+          "help": "The stage id. Default `<connection id>-sluice`"
+        },
+        {
+          "long": "--sluice-input",
+          "value_name": "[CONNECTION:]STREAM[=AS]",
+          "value_type": "key_value",
+          "required": false,
+          "repeatable": true,
+          "help": "A stream the stage reads: STREAM, or CONNECTION:STREAM for another Connection of the bundle, with =AS to name the relation. Repeatable. Default every selected stream"
+        },
+        {
+          "long": "--sluice-table",
+          "value_name": "NAME=RELATION",
+          "value_type": "key_value",
+          "required": false,
+          "repeatable": true,
+          "help": "The output table of an input, TABLE=RELATION. Repeatable. Default one table named after each input"
+        },
+        {
+          "long": "--sluice-key",
+          "value_name": "TABLE=COLUMNS",
+          "value_type": "key_value",
+          "required": false,
+          "repeatable": true,
+          "help": "The deduplication key of a table, TABLE=COLUMN[,COLUMN]. Default the stream's primary key"
+        },
+        {
+          "long": "--ouzel-stage",
+          "value_name": "ID",
+          "value_type": "string",
+          "required": false,
+          "repeatable": false,
+          "help": "The stage id. Default `<connection id>-ouzel`"
+        },
+        {
+          "long": "--ouzel-stream",
+          "value_name": "STREAM",
+          "value_type": "string",
+          "required": false,
+          "repeatable": false,
+          "help": "The stream the stage reads. Needed when the Connection selects several streams"
+        },
+        {
+          "long": "--ouzel-input",
+          "value_name": "INPUT",
+          "value_type": "string",
+          "required": false,
+          "repeatable": false,
+          "help": "What the model reads: text:COLUMN, file, or files:CONTENT_TYPE_PREFIX"
+        },
+        {
+          "long": "--ouzel-taxonomy",
+          "value_name": "FILE",
+          "value_type": "string",
+          "required": false,
+          "repeatable": false,
+          "help": "An approved taxonomy file of the bundle. Default: a taxonomy to propose and approve"
+        },
+        {
+          "long": "--ouzel-operation",
+          "value_name": "NAME",
+          "value_type": "string",
+          "required": false,
+          "repeatable": false,
+          "help": "The classification operation's name. Default `classification`"
+        },
+        {
+          "long": "--ouzel-table",
+          "value_name": "NAME",
+          "value_type": "string",
+          "required": false,
+          "repeatable": false,
+          "help": "The output table. Default `<stream>_enriched`"
+        },
+        {
+          "long": "--ouzel-key",
+          "value_name": "COLUMNS",
+          "value_type": "string",
+          "required": false,
+          "repeatable": false,
+          "help": "The output table's key, COLUMN[,COLUMN]. Default the stream's primary key"
+        },
+        {
+          "long": "--ouzel-model",
+          "value_name": "P/L/N",
+          "value_type": "string",
+          "required": false,
+          "repeatable": false,
+          "help": "The Vertex model, PROJECT/LOCATION/NAME"
+        },
+        {
+          "long": "--ouzel-max-tokens",
+          "value_name": "N",
+          "value_type": "integer",
+          "required": false,
+          "repeatable": false,
+          "help": "The most tokens, input plus output, the stage may use"
+        },
+        {
+          "long": "--ouzel-period",
+          "value_name": "OUZEL_PERIOD",
+          "value_type": "string",
+          "possible_values": [
+            "day",
+            "month"
+          ],
+          "required": false,
+          "repeatable": false,
+          "help": "The period of that limit: day or month. Default: the total never restarts"
+        },
+        {
+          "long": "--ouzel-max-input-tokens-per-item",
+          "value_name": "N",
+          "value_type": "integer",
+          "required": false,
+          "repeatable": false,
+          "help": "The most input tokens one call may use"
+        },
+        {
+          "long": "--ouzel-max-output-tokens-per-item",
+          "value_name": "N",
+          "value_type": "integer",
+          "required": false,
+          "repeatable": false,
+          "help": "The most output tokens one call may use"
+        },
+        {
+          "long": "--ouzel-pricing",
+          "value_name": "PRICES",
+          "value_type": "string",
+          "required": false,
+          "repeatable": false,
+          "help": "Model prices for reporting, INPUT_TEXT,INPUT_AUDIO,OUTPUT, USD per million tokens"
+        }
+      ]
+    },
+    {
+      "path": [
+        "inspect"
+      ],
+      "about": "Inspect a manifest, connection, or run record file",
+      "takes_documents": [
+        "manifest:reads",
+        "connection:reads",
+        "run_record:reads"
+      ],
+      "effect": "none",
+      "arguments": [
+        {
+          "long": "--file",
+          "value_name": "PATH",
+          "value_type": "path",
+          "required": true,
+          "repeatable": false,
+          "help": "Path to a manifest, connection, or run record YAML/JSON file"
+        }
+      ]
+    },
+    {
+      "path": [
+        "manifest",
+        "create"
+      ],
+      "about": "Write a minimal manifest from flags, offline: base URL, streams and authentication",
+      "takes_documents": [
+        "source_manifest:writes"
+      ],
+      "effect": "none",
+      "effect_flags": {
+        "--out": "writes_files"
+      },
+      "arguments": [
+        {
+          "long": "--id",
+          "value_name": "ID",
+          "value_type": "string",
+          "required": true,
+          "repeatable": false,
+          "help": "The `id` of the manifest: a lowercase letter, then lowercase letters, digits, hyphens or underscores, at most 64 characters"
+        },
+        {
+          "long": "--base-url",
+          "value_name": "BASE_URL",
+          "value_type": "string",
+          "required": true,
+          "repeatable": false,
+          "help": "The base URL of the API, `https://` only, without user information, query or fragment"
+        },
+        {
+          "long": "--stream",
+          "value_name": "NAME=PATH",
+          "value_type": "key_value",
+          "required": true,
+          "repeatable": true,
+          "help": "One stream, NAME=PATH: its name and its request path relative to the base URL. Repeatable; at least one"
+        },
+        {
+          "long": "--records-path",
+          "value_name": "NAME=FIELD[.FIELD...]",
+          "value_type": "key_value",
+          "required": false,
+          "repeatable": true,
+          "help": "Where the records are inside a stream's response, NAME=FIELD[.FIELD...]. Repeatable; without it the response is read as the records"
+        },
+        {
+          "long": "--primary-key",
+          "value_name": "NAME=FIELD[,FIELD...]",
+          "value_type": "key_value",
+          "required": false,
+          "repeatable": true,
+          "help": "The primary key of a stream, NAME=FIELD[,FIELD...]; several fields make a composite key. Repeatable"
+        },
+        {
+          "long": "--auth",
+          "value_name": "AUTH",
+          "value_type": "string",
+          "possible_values": [
+            "none",
+            "bearer",
+            "api_key",
+            "basic"
+          ],
+          "default": "none",
+          "required": false,
+          "repeatable": false,
+          "help": "How the API authenticates a request. Every credential becomes a `config_schema` entry marked secret; the value is given as a reference to `runnel connection create`"
+        },
+        {
+          "long": "--auth-header",
+          "value_name": "HEADER",
+          "value_type": "string",
+          "required": false,
+          "repeatable": false,
+          "help": "With `--auth api_key`: the header that carries the key"
+        },
+        {
+          "long": "--auth-param",
+          "value_name": "PARAMETER",
+          "value_type": "string",
+          "required": false,
+          "repeatable": false,
+          "help": "With `--auth api_key`: the query parameter that carries the key"
+        },
+        {
+          "long": "--documentation",
+          "value_name": "REFERENCE",
+          "value_type": "string",
+          "required": false,
+          "repeatable": true,
+          "help": "Documentation the manifest is written from, an `https://` URL without user information, query or fragment, or a relative path. It is recorded in the manifest's `description` and never opened or fetched. Repeatable"
+        },
+        {
+          "long": "--out",
+          "short": "-o",
+          "value_name": "OUT",
+          "value_type": "path",
+          "required": false,
+          "repeatable": false,
+          "aliases": [
+            "--output"
+          ],
+          "help": "Write the manifest YAML to this path instead of stdout"
+        },
+        {
+          "long": "--force",
+          "value_type": "boolean",
+          "required": false,
+          "repeatable": false,
+          "help": "Replace the file `--out` names when it exists"
+        },
+        {
+          "long": "--report-json",
+          "value_type": "boolean",
+          "required": false,
+          "repeatable": false,
+          "help": "Emit a JSON report to stderr, keeping stdout available for YAML. A refusal is one JSON array of diagnostics, each with `code`, `document`, `path` and `message`"
+        }
+      ]
+    },
+    {
+      "path": [
+        "manifest",
+        "import"
+      ],
+      "about": "Convert a manifest written in another format to a Runnel manifest",
+      "takes_documents": [
+        "source_manifest:writes"
+      ],
+      "effect": "none",
+      "effect_flags": {
+        "--out": "writes_files"
+      },
+      "arguments": [
+        {
+          "long": "--from",
+          "value_name": "FROM",
+          "value_type": "string",
+          "possible_values": [
+            "airbyte",
+            "openapi"
+          ],
+          "required": true,
+          "repeatable": false,
+          "help": "Format of the input"
+        },
+        {
+          "positional": "input",
+          "value_name": "INPUT",
+          "value_type": "path",
+          "required": true,
+          "repeatable": false,
+          "help": "Path to the file to convert"
+        },
+        {
+          "long": "--id",
+          "value_name": "ID",
+          "value_type": "string",
+          "required": false,
+          "repeatable": false,
+          "help": "The `id` of the manifest written: a lowercase letter, then lowercase letters, digits, hyphens or underscores, at most 64 characters. Defaults to the name of the input file, or to the name of its directory when the file is named `manifest`"
+        },
+        {
+          "long": "--out",
+          "short": "-o",
+          "value_name": "OUT",
+          "value_type": "path",
+          "required": false,
+          "repeatable": false,
+          "aliases": [
+            "--output"
+          ],
+          "help": "Write the manifest YAML to this path instead of stdout"
+        },
+        {
+          "long": "--report-json",
+          "value_type": "boolean",
+          "required": false,
+          "repeatable": false,
+          "help": "Emit a JSON report to stderr, keeping stdout available for YAML"
+        }
+      ]
+    },
+    {
+      "path": [
+        "manifest",
+        "infer-schema"
+      ],
+      "about": "Infer each stream's JSON Schema from a bounded sample read and write it to the manifest",
+      "takes_documents": [
+        "source_manifest:reads",
+        "source_manifest:writes",
+        "connection:reads"
+      ],
+      "effect": "none",
+      "effect_flags": {
+        "--output": "writes_files",
+        "--write": "writes_files"
+      },
+      "reaches": [
+        "source"
+      ],
+      "arguments": [
+        {
+          "long": "--connection",
+          "value_name": "CONNECTION",
+          "value_type": "path",
+          "required": true,
+          "repeatable": false,
+          "help": "The Connection document: the manifest it names, under `manifests/<id>/manifest.yaml` of its bundle, is read and annotated"
+        },
+        {
+          "long": "--stream",
+          "value_name": "STREAM",
+          "value_type": "string",
+          "required": false,
+          "repeatable": false,
+          "help": "Infer schema only for this stream: its name, or NAMESPACE/NAME (defaults to all selected streams)"
+        },
+        {
+          "long": "--max-pages",
+          "value_name": "MAX_PAGES",
+          "value_type": "integer",
+          "default": "3",
+          "required": false,
+          "repeatable": false,
+          "help": "Maximum pages to read per stream (default 3, max 10)"
+        },
+        {
+          "long": "--max-records",
+          "value_name": "MAX_RECORDS",
+          "value_type": "integer",
+          "default": "500",
+          "required": false,
+          "repeatable": false,
+          "help": "Maximum total records to sample (default 500, max 5000)"
+        },
+        {
+          "long": "--write",
+          "value_type": "boolean",
+          "required": false,
+          "repeatable": false,
+          "help": "Update the Connection's manifest in place"
+        },
+        {
+          "long": "--output",
+          "value_name": "OUTPUT",
+          "value_type": "path",
+          "required": false,
+          "repeatable": false,
+          "help": "Write the updated manifest to this path instead of stdout"
+        }
+      ],
+      "conflicts": [
+        [
+          "--output",
+          "--write"
+        ]
+      ]
+    },
+    {
+      "path": [
+        "manifest",
+        "detect-pagination"
+      ],
+      "about": "Detect a stream's pagination from bounded GET-only probes and write it to the manifest",
+      "takes_documents": [
+        "source_manifest:reads",
+        "source_manifest:writes",
+        "connection:reads"
+      ],
+      "effect": "none",
+      "effect_flags": {
+        "--output": "writes_files",
+        "--write": "writes_files"
+      },
+      "reaches": [
+        "source"
+      ],
+      "arguments": [
+        {
+          "long": "--connection",
+          "value_name": "CONNECTION",
+          "value_type": "path",
+          "required": true,
+          "repeatable": false,
+          "help": "The Connection document: the manifest it names, under `manifests/<id>/manifest.yaml` of its bundle, is read and annotated"
+        },
+        {
+          "long": "--stream",
+          "value_name": "STREAM",
+          "value_type": "string",
+          "required": true,
+          "repeatable": false,
+          "help": "Target stream to probe and annotate: its name, or `NAMESPACE/NAME` when streams of several namespaces share the name"
+        },
+        {
+          "long": "--max-requests",
+          "value_name": "MAX_REQUESTS",
+          "value_type": "integer",
+          "default": "2",
+          "required": false,
+          "repeatable": false,
+          "help": "Maximum GET requests allowed (default 2, max 3)"
+        },
+        {
+          "long": "--write",
+          "value_type": "boolean",
+          "required": false,
+          "repeatable": false,
+          "help": "Update the Connection's manifest in place"
+        },
+        {
+          "long": "--output",
+          "value_name": "OUTPUT",
+          "value_type": "path",
+          "required": false,
+          "repeatable": false,
+          "help": "Write the updated manifest to this path instead of stdout"
+        }
+      ],
+      "conflicts": [
+        [
+          "--output",
+          "--write"
+        ]
+      ]
+    },
+    {
+      "path": [
+        "discover"
+      ],
+      "about": "List the streams the source of a connection offers, with their schemas",
+      "takes_documents": [
+        "connection:reads"
+      ],
+      "effect": "none",
+      "reaches": [
+        "source"
+      ],
+      "arguments": [
+        {
+          "long": "--connection",
+          "value_name": "CONNECTION",
+          "value_type": "path",
+          "required": false,
+          "repeatable": false,
+          "help": "Connection document; it names its source and destination"
+        },
+        {
+          "long": "--json",
+          "value_type": "boolean",
+          "required": false,
+          "repeatable": false
+        }
+      ]
+    },
+    {
+      "path": [
+        "dry-run"
+      ],
+      "about": "Exercise a bounded sample and discard records without destination or state writes",
+      "takes_documents": [
+        "connection:reads"
+      ],
+      "effect": "none",
+      "reaches": [
+        "source"
+      ],
+      "arguments": [
+        {
+          "long": "--connection",
+          "value_name": "CONNECTION",
+          "value_type": "path",
+          "required": false,
+          "repeatable": false,
+          "help": "Connection document; it names its source and destination"
+        },
+        {
+          "long": "--json",
+          "value_type": "boolean",
+          "required": false,
+          "repeatable": false
+        },
+        {
+          "long": "--sample-pages",
+          "value_name": "SAMPLE_PAGES",
+          "value_type": "integer",
+          "default": "1",
+          "required": false,
+          "repeatable": false
+        }
+      ]
+    },
+    {
+      "path": [
+        "check"
+      ],
+      "about": "Run the check the manifest declares and discard the records it returns",
+      "takes_documents": [
+        "connection:reads"
+      ],
+      "effect": "none",
+      "reaches": [
+        "source"
+      ],
+      "arguments": [
+        {
+          "long": "--connection",
+          "value_name": "CONNECTION",
+          "value_type": "path",
+          "required": false,
+          "repeatable": false,
+          "help": "Connection document; it names its source and destination"
+        },
+        {
+          "long": "--json",
+          "value_type": "boolean",
+          "required": false,
+          "repeatable": false
+        },
+        {
+          "long": "--sample-pages",
+          "value_name": "SAMPLE_PAGES",
+          "value_type": "integer",
+          "default": "1",
+          "required": false,
+          "repeatable": false
+        }
+      ]
+    },
+    {
+      "path": [
+        "read"
+      ],
+      "about": "Read the selected streams and print their records and the state the read reached",
+      "takes_documents": [
+        "connection:reads",
+        "source_manifest:reads"
+      ],
+      "effect": "none",
+      "reaches": [
+        "source"
+      ],
+      "arguments": [
+        {
+          "long": "--connection",
+          "value_name": "CONNECTION",
+          "value_type": "path",
+          "required": false,
+          "repeatable": false,
+          "help": "Connection document; it names its source and destination"
+        },
+        {
+          "long": "--state",
+          "value_name": "STATE",
+          "value_type": "path",
+          "required": false,
+          "repeatable": false,
+          "help": "State JSON that an earlier `read` of this connection printed"
+        }
+      ]
+    },
+    {
+      "path": [
+        "run"
+      ],
+      "about": "Run a connection: read its selected streams and commit them to its destination",
+      "takes_documents": [
+        "connection:reads"
+      ],
+      "effect": "writes_destination",
+      "reaches": [
+        "source",
+        "destination"
+      ],
+      "arguments": [
+        {
+          "long": "--connection",
+          "value_name": "CONNECTION",
+          "value_type": "path",
+          "required": false,
+          "repeatable": false,
+          "help": "Connection document; it names its source and destination"
+        },
+        {
+          "long": "--idempotency-key",
+          "value_name": "IDEMPOTENCY_KEY",
+          "value_type": "string",
+          "required": false,
+          "repeatable": false,
+          "help": "Names this run: a run started again with the same key returns the outcome of the first instead of running twice"
+        },
+        {
+          "long": "--json",
+          "value_type": "boolean",
+          "required": false,
+          "repeatable": false
+        },
+        {
+          "long": "--memory-limit-bytes",
+          "value_name": "MEMORY_LIMIT_BYTES",
+          "value_type": "integer",
+          "required": false,
+          "repeatable": false,
+          "help": "Estimated heap one run may retain at once, in bytes [default a quarter of the instance memory, 72 to 256 MiB; 256 MiB when no instance limit is known; at most 64 GiB]. It must be at least 8 times the batch and record sizes together (72 MiB with their defaults). It is not process memory: leave room for the allocator, TLS and destination engines. When one process runs several runs at once, this budget is divided among them"
+        },
+        {
+          "long": "--max-runs",
+          "value_name": "MAX_RUNS",
+          "value_type": "integer",
+          "default": "1",
+          "required": false,
+          "repeatable": false,
+          "help": "Run again, up to this many runs in all (1 to 1000), while each succeeds leaving windows for the next (`windows_remaining`): a backfill continues in this process, each run committing what it read. Each run has its own deadline and limits"
+        },
+        {
+          "long": "--webhook-bind",
+          "value_name": "WEBHOOK_BIND",
+          "value_type": "string",
+          "required": false,
+          "repeatable": false,
+          "help": "Address the webhook listener binds, for a connection that declares a webhook stream. Defaults to 127.0.0.1. A non-loopback address (`0.0.0.0`, a public interface) exposes the listener to the network and is a deliberate choice; put a reverse proxy that terminates TLS in front of it"
+        },
+        {
+          "long": "--webhook-port",
+          "value_name": "WEBHOOK_PORT",
+          "value_type": "integer",
+          "required": false,
+          "repeatable": false,
+          "help": "Port of the webhook listener. Required for a connection that declares a webhook stream; 0 lets the system choose, and the chosen port is in the `runnel_webhook_listening` event. `runnel serve` refuses 0: it restarts the listener, and each restart would pick another port"
+        }
+      ]
+    },
+    {
+      "path": [
+        "repair",
+        "plan"
+      ],
+      "about": "Resolve a repair's range and arguments and print them, with the command that runs it. Writes nothing",
+      "takes_documents": [
+        "connection:reads"
+      ],
+      "effect": "none",
+      "reaches": [
+        "destination"
+      ],
+      "arguments": [
+        {
+          "long": "--connection",
+          "value_name": "CONNECTION",
+          "value_type": "path",
+          "required": false,
+          "repeatable": false,
+          "help": "Connection document; it names its source and destination"
+        },
+        {
+          "long": "--stream",
+          "value_name": "STREAM",
+          "value_type": "string",
+          "required": true,
+          "repeatable": false,
+          "help": "The stream: its name, or `namespace/name`"
+        },
+        {
+          "long": "--from",
+          "value_name": "FROM",
+          "value_type": "string",
+          "required": false,
+          "repeatable": false,
+          "help": "First instant of the range, included [default the stream's start date]"
+        },
+        {
+          "long": "--to",
+          "value_name": "TO",
+          "value_type": "string",
+          "required": false,
+          "repeatable": false,
+          "help": "Instant the range ends before, excluded [default the live cursor]"
+        },
+        {
+          "long": "--dedup",
+          "value_name": "DEDUP",
+          "value_type": "string",
+          "possible_values": [
+            "none",
+            "skip_existing",
+            "when_changed"
+          ],
+          "required": false,
+          "repeatable": false,
+          "help": "Which rows of a window are written [default `skip_existing` with a primary key, else `none`]"
+        },
+        {
+          "long": "--step",
+          "value_name": "STEP",
+          "value_type": "string",
+          "required": false,
+          "repeatable": false,
+          "help": "Length of one window, an ISO 8601 duration [default the manifest's step, else `P1D`]"
+        },
+        {
+          "long": "--allow-before-start-date",
+          "value_type": "boolean",
+          "required": false,
+          "repeatable": false,
+          "help": "Allow a range that starts before the stream's start date"
+        },
+        {
+          "long": "--count",
+          "value_name": "COUNT",
+          "value_type": "string",
+          "possible_values": [
+            "metadata",
+            "data",
+            "source"
+          ],
+          "default": "metadata",
+          "required": false,
+          "repeatable": false,
+          "help": "Where the counts per day come from"
+        },
+        {
+          "long": "--low-ratio",
+          "value_name": "LOW_RATIO",
+          "value_type": "number",
+          "default": "0.5",
+          "required": false,
+          "repeatable": false,
+          "help": "A day with rows is `low` under this fraction of the median of the days that have rows"
+        },
+        {
+          "long": "--json",
+          "value_type": "boolean",
+          "required": false,
+          "repeatable": false
+        },
+        {
+          "long": "--memory-limit-bytes",
+          "value_name": "MEMORY_LIMIT_BYTES",
+          "value_type": "integer",
+          "required": false,
+          "repeatable": false,
+          "help": "Estimated heap one run may retain at once, in bytes [default a quarter of the instance memory, 72 to 256 MiB; 256 MiB when no instance limit is known; at most 64 GiB]. It must be at least 8 times the batch and record sizes together (72 MiB with their defaults). It is not process memory: leave room for the allocator, TLS and destination engines. When one process runs several runs at once, this budget is divided among them"
+        }
+      ]
+    },
+    {
+      "path": [
+        "repair",
+        "run"
+      ],
+      "about": "Extract the range of a repair and commit it window by window",
+      "takes_documents": [
+        "connection:reads"
+      ],
+      "effect": "writes_destination",
+      "reaches": [
+        "source",
+        "destination"
+      ],
+      "arguments": [
+        {
+          "long": "--connection",
+          "value_name": "CONNECTION",
+          "value_type": "path",
+          "required": false,
+          "repeatable": false,
+          "help": "Connection document; it names its source and destination"
+        },
+        {
+          "long": "--stream",
+          "value_name": "STREAM",
+          "value_type": "string",
+          "required": true,
+          "repeatable": false,
+          "help": "The stream: its name, or `namespace/name`"
+        },
+        {
+          "long": "--from",
+          "value_name": "FROM",
+          "value_type": "string",
+          "required": true,
+          "repeatable": false,
+          "help": "First instant of the range, included"
+        },
+        {
+          "long": "--to",
+          "value_name": "TO",
+          "value_type": "string",
+          "required": true,
+          "repeatable": false,
+          "help": "Instant the range ends before, excluded"
+        },
+        {
+          "long": "--dedup",
+          "value_name": "DEDUP",
+          "value_type": "string",
+          "possible_values": [
+            "none",
+            "skip_existing",
+            "when_changed"
+          ],
+          "required": true,
+          "repeatable": false,
+          "help": "Which rows of a window are written"
+        },
+        {
+          "long": "--step",
+          "value_name": "STEP",
+          "value_type": "string",
+          "required": true,
+          "repeatable": false,
+          "help": "Length of one window, an ISO 8601 duration; it may change between runs of one repair"
+        },
+        {
+          "long": "--allow-before-start-date",
+          "value_type": "boolean",
+          "required": false,
+          "repeatable": false,
+          "help": "Allow a range that starts before the stream's start date"
+        },
+        {
+          "long": "--max-runs",
+          "value_name": "MAX_RUNS",
+          "value_type": "integer",
+          "default": "1",
+          "required": false,
+          "repeatable": false,
+          "help": "Run again, up to this many runs in all (1 to 1000), while each run succeeds and windows remain. Each run has its own deadline and limits"
+        },
+        {
+          "long": "--json",
+          "value_type": "boolean",
+          "required": false,
+          "repeatable": false
+        },
+        {
+          "long": "--memory-limit-bytes",
+          "value_name": "MEMORY_LIMIT_BYTES",
+          "value_type": "integer",
+          "required": false,
+          "repeatable": false,
+          "help": "Estimated heap one run may retain at once, in bytes [default a quarter of the instance memory, 72 to 256 MiB; 256 MiB when no instance limit is known; at most 64 GiB]. It must be at least 8 times the batch and record sizes together (72 MiB with their defaults). It is not process memory: leave room for the allocator, TLS and destination engines. When one process runs several runs at once, this budget is divided among them"
+        }
+      ]
+    },
+    {
+      "path": [
+        "repair",
+        "list"
+      ],
+      "about": "List the open and complete repairs of a connection",
+      "takes_documents": [
+        "connection:reads"
+      ],
+      "effect": "none",
+      "reaches": [
+        "destination"
+      ],
+      "arguments": [
+        {
+          "long": "--connection",
+          "value_name": "CONNECTION",
+          "value_type": "path",
+          "required": false,
+          "repeatable": false,
+          "help": "Connection document; it names its source and destination"
+        },
+        {
+          "long": "--json",
+          "value_type": "boolean",
+          "required": false,
+          "repeatable": false
+        }
+      ]
+    },
+    {
+      "path": [
+        "repair",
+        "abandon"
+      ],
+      "about": "End a repair: its committed windows stay, its range is released",
+      "takes_documents": [
+        "connection:reads"
+      ],
+      "effect": "changes_state",
+      "reaches": [
+        "destination"
+      ],
+      "arguments": [
+        {
+          "long": "--connection",
+          "value_name": "CONNECTION",
+          "value_type": "path",
+          "required": false,
+          "repeatable": false,
+          "help": "Connection document; it names its source and destination"
+        },
+        {
+          "positional": "id",
+          "value_name": "ID",
+          "value_type": "string",
+          "required": true,
+          "repeatable": false,
+          "help": "The repair's ID, as `repair list` prints it"
+        },
+        {
+          "long": "--json",
+          "value_type": "boolean",
+          "required": false,
+          "repeatable": false
+        }
+      ]
+    },
+    {
+      "path": [
+        "explain"
+      ],
+      "about": "Explain a diagnostic code and how to resolve it",
+      "takes_documents": [],
+      "effect": "none",
+      "arguments": [
+        {
+          "positional": "code",
+          "value_name": "CODE",
+          "value_type": "string",
+          "required": true,
+          "repeatable": false
+        }
+      ]
+    },
+    {
+      "path": [
+        "completions"
+      ],
+      "about": "Generate shell completions (`bash`, `zsh`, `fish`)",
+      "takes_documents": [],
+      "effect": "none",
+      "arguments": [
+        {
+          "positional": "shell",
+          "value_name": "SHELL",
+          "value_type": "string",
+          "required": true,
+          "repeatable": false,
+          "help": "Target shell (`bash`, `zsh`, `fish`)"
+        }
+      ]
+    },
+    {
+      "path": [
+        "status"
+      ],
+      "about": "Inspect one logical run through its connection-scoped commit pointer",
+      "takes_documents": [
+        "connection:reads"
+      ],
+      "effect": "none",
+      "reaches": [
+        "destination"
+      ],
+      "arguments": [
+        {
+          "long": "--connection",
+          "value_name": "CONNECTION",
+          "value_type": "path",
+          "required": true,
+          "repeatable": false,
+          "help": "Connection document whose destination stores the commit pointer"
+        },
+        {
+          "long": "--run-id",
+          "value_name": "RUN_ID",
+          "value_type": "string",
+          "required": true,
+          "repeatable": false
+        },
+        {
+          "long": "--json",
+          "value_type": "boolean",
+          "required": false,
+          "repeatable": false
+        }
+      ]
+    },
+    {
+      "path": [
+        "state",
+        "reset"
+      ],
+      "about": "Clear the state of exactly one stream and release its committed identity",
+      "takes_documents": [
+        "connection:reads"
+      ],
+      "effect": "changes_state",
+      "reaches": [
+        "destination"
+      ],
+      "arguments": [
+        {
+          "long": "--connection",
+          "value_name": "CONNECTION",
+          "value_type": "path",
+          "required": true,
+          "repeatable": false,
+          "help": "The Connection document whose destination holds the commit pointer"
+        },
+        {
+          "long": "--stream-key",
+          "value_name": "STREAM_KEY",
+          "value_type": "string",
+          "required": true,
+          "repeatable": false,
+          "help": "The stream to reset: its name, or `namespace/name` for a stream with a namespace"
+        },
+        {
+          "long": "--confirm",
+          "value_name": "CONFIRM",
+          "value_type": "string",
+          "required": false,
+          "repeatable": false,
+          "help": "Must exactly match --stream-key to confirm this reset"
+        }
+      ]
+    },
+    {
+      "path": [
+        "state",
+        "import"
+      ],
+      "about": "Validate a state exported from another format and import it into a connection",
+      "takes_documents": [
+        "connection:reads"
+      ],
+      "effect": "changes_state",
+      "reaches": [
+        "destination"
+      ],
+      "arguments": [
+        {
+          "long": "--from",
+          "value_name": "FROM",
+          "value_type": "string",
+          "possible_values": [
+            "airbyte"
+          ],
+          "required": true,
+          "repeatable": false,
+          "help": "Format of the state file"
+        },
+        {
+          "long": "--state-file",
+          "value_name": "STATE_FILE",
+          "value_type": "path",
+          "required": true,
+          "repeatable": false,
+          "help": "The exported state, a JSON file"
+        },
+        {
+          "long": "--connection",
+          "value_name": "CONNECTION",
+          "value_type": "path",
+          "required": false,
+          "repeatable": false,
+          "help": "Connection document; it names its source and destination"
+        },
+        {
+          "long": "--dry-run",
+          "value_type": "boolean",
+          "required": false,
+          "repeatable": false,
+          "help": "Validate locally without contacting the configured control store"
+        },
+        {
+          "long": "--replace",
+          "value_type": "boolean",
+          "required": false,
+          "repeatable": false,
+          "help": "Replace the state that imported streams already have"
+        },
+        {
+          "long": "--json",
+          "value_type": "boolean",
+          "required": false,
+          "repeatable": false
+        }
+      ]
+    },
+    {
+      "path": [
+        "iceberg",
+        "maintain"
+      ],
+      "about": "Expire old snapshot references, keeping every ref's snapshot and the newest snapshots",
+      "takes_documents": [
+        "connection:reads"
+      ],
+      "effect": "deletes",
+      "reaches": [
+        "destination"
+      ],
+      "available": false,
+      "feature": "iceberg",
+      "arguments": [
+        {
+          "long": "--connection",
+          "value_name": "CONNECTION",
+          "value_type": "path",
+          "required": false,
+          "repeatable": false,
+          "help": "Connection document; it names its source and destination"
+        },
+        {
+          "long": "--retain-snapshots",
+          "value_name": "RETAIN_SNAPSHOTS",
+          "value_type": "integer",
+          "default": "20",
+          "required": false,
+          "repeatable": false,
+          "help": "Newest snapshots kept, by sequence number. Every ref's snapshot (`main`, other branches, tags) is kept as well. `main` counts among the newest when it is one of them. At least 1",
+          "minimum": 1,
+          "maximum": 4294967295
+        }
+      ]
+    },
+    {
+      "path": [
+        "serve"
+      ],
+      "about": "Serve authenticated on-demand HTTP run requests for a Cloud Run Service",
+      "takes_documents": [
+        "connection:reads",
+        "serve_project:reads"
+      ],
+      "effect": "writes_destination",
+      "reaches": [
+        "source",
+        "destination"
+      ],
+      "arguments": [
+        {
+          "long": "--serve-project",
+          "value_name": "SERVE_PROJECT",
+          "value_type": "path",
+          "required": false,
+          "repeatable": false,
+          "help": "A serve project (`kind: serve`) that lists several Connection documents to host in this process, each on its own cadence. Its `limits` replace `--max-active-runs`"
+        },
+        {
+          "long": "--connection",
+          "value_name": "CONNECTION",
+          "value_type": "path",
+          "required": false,
+          "repeatable": false,
+          "help": "Connection document; it names its source and destination"
+        },
+        {
+          "long": "--bind",
+          "value_name": "BIND",
+          "value_type": "string",
+          "required": false,
+          "repeatable": false,
+          "help": "Bind address. Defaults to `0.0.0.0` in Cloud Run (`K_SERVICE` set) and `127.0.0.1` locally. Non-loopback addresses require a bearer token via `RUNNEL_SERVE_AUTH_TOKEN` or `RUNNEL_SERVE_AUTH_PREVIOUS_TOKEN`, or its digest from `runnel serve-token-digest` via `RUNNEL_SERVE_AUTH_TOKEN_SHA256` or `RUNNEL_SERVE_AUTH_PREVIOUS_TOKEN_SHA256`"
+        },
+        {
+          "long": "--port",
+          "value_name": "PORT",
+          "value_type": "integer",
+          "default": "8080",
+          "required": false,
+          "repeatable": false
+        },
+        {
+          "long": "--max-active-runs",
+          "value_name": "MAX_ACTIVE_RUNS",
+          "value_type": "integer",
+          "default": "1",
+          "required": false,
+          "repeatable": false,
+          "help": "Extraction runs this process executes at once; a request beyond it is answered 503",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        {
+          "long": "--memory-limit-bytes",
+          "value_name": "MEMORY_LIMIT_BYTES",
+          "value_type": "integer",
+          "required": false,
+          "repeatable": false,
+          "help": "Estimated heap one run may retain at once, in bytes [default a quarter of the instance memory, 72 to 256 MiB; 256 MiB when no instance limit is known; at most 64 GiB]. It must be at least 8 times the batch and record sizes together (72 MiB with their defaults). It is not process memory: leave room for the allocator, TLS and destination engines. When one process runs several runs at once, this budget is divided among them"
+        },
+        {
+          "long": "--webhook-bind",
+          "value_name": "WEBHOOK_BIND",
+          "value_type": "string",
+          "required": false,
+          "repeatable": false,
+          "help": "Address the webhook listener binds, for a connection that declares a webhook stream. Defaults to 127.0.0.1. A non-loopback address (`0.0.0.0`, a public interface) exposes the listener to the network and is a deliberate choice; put a reverse proxy that terminates TLS in front of it"
+        },
+        {
+          "long": "--webhook-port",
+          "value_name": "WEBHOOK_PORT",
+          "value_type": "integer",
+          "required": false,
+          "repeatable": false,
+          "help": "Port of the webhook listener. Required for a connection that declares a webhook stream; 0 lets the system choose, and the chosen port is in the `runnel_webhook_listening` event. `runnel serve` refuses 0: it restarts the listener, and each restart would pick another port"
+        }
+      ],
+      "conflicts": [
+        [
+          "--connection",
+          "--serve-project"
+        ]
+      ]
+    },
+    {
+      "path": [
+        "serve-token-digest"
+      ],
+      "about": "Print the SHA-256 digest of a serve token read from standard input, for the serve token digest variables",
+      "takes_documents": [],
+      "effect": "none",
+      "arguments": []
+    },
+    {
+      "path": [
+        "validate"
+      ],
+      "about": "Validate a Connection document, with the Source and Destination documents it links, without network or cloud access",
+      "takes_documents": [
+        "connection:reads",
+        "serve_project:reads"
+      ],
+      "effect": "none",
+      "arguments": [
+        {
+          "long": "--connection",
+          "value_name": "CONNECTION",
+          "value_type": "path",
+          "required": false,
+          "repeatable": false,
+          "help": "Connection document; it names its source and destination"
+        },
+        {
+          "long": "--serve-project",
+          "value_name": "SERVE_PROJECT",
+          "value_type": "path",
+          "required": false,
+          "repeatable": false,
+          "help": "A serve project (`kind: serve`): check it and every Connection document it lists"
+        },
+        {
+          "long": "--json",
+          "value_type": "boolean",
+          "required": false,
+          "repeatable": false,
+          "help": "Emit the report/diagnostics as JSON"
+        }
+      ],
+      "conflicts": [
+        [
+          "--connection",
+          "--serve-project"
+        ]
+      ]
+    },
+    {
+      "path": [
+        "help"
+      ],
+      "about": "Print help for a command, or emit the command tree as JSON",
+      "takes_documents": [],
+      "effect": "none",
+      "arguments": [
+        {
+          "positional": "path",
+          "value_name": "COMMAND",
+          "value_type": "string",
+          "required": false,
+          "repeatable": true,
+          "help": "Command path to describe, e.g. `destination check`"
+        }
+      ]
+    }
+  ]
+}

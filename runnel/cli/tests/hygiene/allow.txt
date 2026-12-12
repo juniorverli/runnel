@@ -1,0 +1,3 @@
+# Tracked files that may contain a denied term for good. One entry per line: `<path> | <reason>`.
+# A path is a file, a folder ending in `/`, or a prefix and a suffix around one `*`.
+# An entry that matches no offending file fails the test, so this list cannot rot. Keep it short.

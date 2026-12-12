@@ -1,0 +1,1673 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Runnel Manifest document",
+  "description": "Runnel manifest (api_version: runnel/v1, kind: manifest): the declarative description of an HTTP API. Top-level defaults (base_url, auth, headers, retry, api_budget) are inherited by streams unless overridden.",
+  "type": "object",
+  "required": [
+    "api_version",
+    "kind",
+    "id",
+    "version",
+    "streams"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "api_version": {
+      "description": "The only api_version a Runnel document may declare.",
+      "const": "runnel/v1"
+    },
+    "kind": {
+      "description": "Must be manifest.",
+      "const": "manifest"
+    },
+    "id": {
+      "description": "Lowercase identifier: a letter, then letters, digits, hyphens or underscores, at most 64 characters.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "version": {
+      "description": "Semantic version of this manifest.",
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(-[A-Za-z0-9.-]+)?$"
+    },
+    "description": {
+      "type": "string"
+    },
+    "config_schema": {
+      "description": "JSON Schema describing the configuration parameters this manifest reads. A field whose value is a secret carries secret: true; the Source document supplies it by reference in secrets, never as a literal in config.",
+      "type": "object"
+    },
+    "config_normalization": {
+      "description": "Experimental. Transformations of the connection's config, applied in order once when the Connection loads, before the config is checked against config_schema. `inspect` shows the normalized config with secrets redacted. Each entry holds one of add_fields, remap or remove_fields.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 64,
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": ["add_fields"],
+            "additionalProperties": false,
+            "properties": {
+              "add_fields": {
+                "description": "Config fields to set, by dot path. A value is a template over the config, or a number or boolean; an object adds a value_type.",
+                "type": "object",
+                "minProperties": 1,
+                "maxProperties": 256,
+                "additionalProperties": {
+                  "oneOf": [
+                    { "type": "string" },
+                    { "type": "number" },
+                    { "type": "boolean" },
+                    {
+                      "type": "object",
+                      "required": ["value"],
+                      "additionalProperties": false,
+                      "properties": {
+                        "value": { "type": ["string", "number", "boolean"] },
+                        "value_type": { "enum": ["string", "integer", "number", "boolean"] }
+                      }
+                    }
+                  ]
+                }
+              },
+              "when": {
+                "description": "A template over the config: the fields are added only when it is true. A value the template reads as `value` is the field's value.",
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": ["remap"],
+            "additionalProperties": false,
+            "properties": {
+              "remap": {
+                "description": "Replace the string at a config field with its entry in a map. A value with no entry, and a missing field, stay as they are.",
+                "type": "object",
+                "required": ["field", "values"],
+                "additionalProperties": false,
+                "properties": {
+                  "field": { "description": "The dot path of the config field.", "type": "string", "minLength": 1 },
+                  "values": {
+                    "description": "An object of replacements, or a template over the config that renders to one.",
+                    "oneOf": [
+                      { "type": "object", "maxProperties": 256 },
+                      { "type": "string", "minLength": 1 }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": ["remove_fields"],
+            "additionalProperties": false,
+            "properties": {
+              "remove_fields": {
+                "description": "Config fields to remove, by dot path.",
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 256,
+                "items": { "type": "string", "minLength": 1 }
+              },
+              "when": {
+                "description": "A template over the config: the fields are removed only when it is true.",
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        ]
+      }
+    },
+    "base_url": {
+      "description": "Default base URL inherited by HTTP streams.",
+      "type": "string",
+      "minLength": 1
+    },
+    "auth": {
+      "$ref": "#/$defs/auth"
+    },
+    "headers": {
+      "description": "Default HTTP headers inherited by streams.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "retry": {
+      "$ref": "#/$defs/retry"
+    },
+    "schemas": {
+      "type": "object",
+      "additionalProperties": { "type": "object" }
+    },
+    "stream_groups": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "streams"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "type": "string", "minLength": 1 },
+          "streams": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "string", "minLength": 1 }
+          }
+        }
+      }
+    },
+    "concurrency": {
+      "description": "How many requests the engine may keep in flight. `default` is the starting level; `max` bounds it. Do not combine with `api_budget.max_concurrency`.",
+      "type": "object",
+      "required": ["default"],
+      "additionalProperties": false,
+      "properties": {
+        "default": {
+          "description": "An integer of 1 or more, or a template read from the configuration.",
+          "oneOf": [
+            { "type": "integer", "minimum": 1 },
+            { "type": "string", "minLength": 1 }
+          ]
+        },
+        "max": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "api_budget": {
+      "description": "Shared request rate-limit budget across runs.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "max_requests": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "window_seconds": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "max_concurrency": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 64
+        },
+        "reset_header": {
+          "description": "Response header that says when the limit resets.",
+          "type": "string",
+          "minLength": 1
+        },
+        "remaining_header": {
+          "description": "Response header that holds the number of calls left.",
+          "type": "string",
+          "minLength": 1
+        },
+        "rate_limit_statuses": {
+          "description": "HTTP status codes that mean a limit was hit.",
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "integer", "minimum": 100, "maximum": 599 }
+        },
+        "policies": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["type"],
+            "additionalProperties": false,
+            "properties": {
+              "type": { "enum": ["fixed_window", "moving_window", "unlimited"] },
+              "max_requests": { "type": "integer", "minimum": 1 },
+              "window_seconds": { "type": "integer", "minimum": 1 },
+              "window": {
+                "description": "The window as an ISO 8601 duration such as PT1M. Use it instead of window_seconds.",
+                "type": "string",
+                "minLength": 1
+              },
+              "rates": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["limit", "window"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "limit": { "type": "integer", "minimum": 1 },
+                    "window": { "type": "string", "minLength": 1 }
+                  }
+                }
+              },
+              "matchers": {
+                "description": "Requests the policy applies to. Without matchers it applies to every request.",
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "method": { "type": "string", "minLength": 1 },
+                    "url_base": { "type": "string", "minLength": 1 },
+                    "path_pattern": { "type": "string", "minLength": 1 },
+                    "params": { "type": "object" },
+                    "headers": { "type": "object" },
+                    "weight": { "type": ["integer", "string"] }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "check": {
+      "description": "Streams exercised by `runnel check`.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["stream_names"],
+      "properties": {
+        "stream_names": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "parent_streams": {
+      "description": "Streams that other streams read as parents (partitions.resolve.parent_stream) and that no connection selects. They take the keys of a stream.",
+      "type": "array",
+      "maxItems": 256,
+      "items": {
+        "$ref": "#/$defs/stream"
+      }
+    },
+    "dynamic_streams": {
+      "description": "Experimental. Groups of streams generated from one template and a list of instances: a list written in the manifest, a list in the Connection's config, or the records of a request. Each instance becomes one stream, named by the template's name. Together with streams, at most 256 streams result.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 16,
+      "items": {
+        "type": "object",
+        "required": ["name", "instances", "template"],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "description": "Names the group, in diagnostics and in check. Unique among the groups.",
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+          },
+          "instances": {
+            "description": "Where the list of instances comes from. Give exactly one of values, config_path and request.",
+            "oneOf": [
+              {
+                "type": "object",
+                "required": ["values"],
+                "additionalProperties": false,
+                "properties": {
+                  "values": {
+                    "description": "The instances, written here: objects whose fields the template reads.",
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 256,
+                    "items": { "type": "object" }
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": ["config_path"],
+                "additionalProperties": false,
+                "properties": {
+                  "config_path": {
+                    "description": "The path in the Connection's config of a list of objects, one for each instance.",
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 16,
+                    "items": { "type": "string", "minLength": 1 }
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": ["request"],
+                "additionalProperties": false,
+                "properties": {
+                  "request": {
+                    "description": "A request whose response items are the instances. It takes the request keys of a stream and nothing else.",
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "base_url": { "$ref": "#/$defs/stream/properties/base_url" },
+                      "url": { "$ref": "#/$defs/stream/properties/url" },
+                      "path": { "$ref": "#/$defs/stream/properties/path" },
+                      "method": { "$ref": "#/$defs/stream/properties/method" },
+                      "params": { "$ref": "#/$defs/stream/properties/params" },
+                      "headers": { "$ref": "#/$defs/stream/properties/headers" },
+                      "body": { "$ref": "#/$defs/stream/properties/body" },
+                      "records_path": { "$ref": "#/$defs/stream/properties/records_path" },
+                      "decoder": { "$ref": "#/$defs/stream/properties/decoder" },
+                      "auth": { "$ref": "#/$defs/stream/properties/auth" },
+                      "retry": { "$ref": "#/$defs/stream/properties/retry" },
+                      "pagination": { "$ref": "#/$defs/stream/properties/pagination" }
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "template": {
+            "description": "The stream every instance becomes. `{{ instance.<field> }}` reads a field of the instance in the name, path, params, headers, body and any other text of the template, and only there: the template's keys never read it. The name must read the instance, so that each instance has a name of its own.",
+            "$ref": "#/$defs/stream"
+          },
+          "check": {
+            "description": "What `runnel check` reads of this group: the first stream_count generated streams, or all of them.",
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "stream_count": { "type": "integer", "minimum": 1 }
+            }
+          }
+        }
+      }
+    },
+    "streams": {
+      "description": "Declared streams (0 to 256; a manifest declares at least one stream or one group of dynamic_streams).",
+      "type": "array",
+      "maxItems": 256,
+      "items": {
+        "$ref": "#/$defs/stream"
+      }
+    }
+  },
+  "$defs": {
+    "datetime_bound": {
+      "oneOf": [
+        { "type": "string", "minLength": 1 },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["template"],
+          "properties": { "template": { "type": "string", "minLength": 1 } }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["datetime"],
+          "properties": {
+            "datetime": { "type": "string", "minLength": 1 },
+            "format": { "type": "string", "minLength": 1 }
+          }
+        }
+      ]
+    },
+    "auth": {
+      "description": "Authentication strategy.",
+      "type": "object",
+      "required": ["type"],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "enum": [
+            "none",
+            "bearer",
+            "api_key",
+            "basic",
+            "oauth2_client_credentials",
+            "oauth2_refresh_token",
+            "oauth2_password",
+            "jwt",
+            "selective",
+            "session_token",
+            "token_pool",
+            "custom"
+          ]
+        },
+        "token": { "type": "string" },
+        "credentials": {
+          "description": "Experimental. token_pool: two to sixteen secrets, each a sole config reference, rotated per request.",
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 16,
+          "items": { "type": "string", "pattern": "^\\{\\{.*\\}\\}$" }
+        },
+        "default_rest_seconds": {
+          "description": "Experimental. token_pool: how long a rate-limited credential rests when the response names no reset.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 86400
+        },
+        "raw": { "type": "object" },
+        "header": { "type": "string" },
+        "param": { "type": "string" },
+        "body_json": { "type": "string" },
+        "prefix": { "type": "string" },
+        "username": { "type": "string" },
+        "password": { "type": ["string", "null"], "pattern": "^\\{\\{.*\\}\\}$" },
+        "token_url": { "type": "string" },
+        "client_id": { "type": "string" },
+        "client_secret": { "type": "string", "pattern": "^\\{\\{.*\\}\\}$" },
+        "refresh_token": { "type": "string", "pattern": "^\\{\\{.*\\}\\}$" },
+        "scopes": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "secret_key": { "type": "string", "pattern": "^\\{\\{.*\\}\\}$" },
+        "algorithm": { "type": "string", "minLength": 1 },
+        "token_duration": { "type": "integer", "minimum": 1 },
+        "base64_encode_secret_key": { "type": "boolean" },
+        "header_prefix": { "type": "string", "minLength": 1 },
+        "jwt_headers": { "type": "object" },
+        "jwt_payload": { "type": "object" },
+        "selection_path": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "authenticators": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/auth" }
+        },
+        "login": {
+          "description": "The request that returns the session token. Give a complete url, or a base_url with a path.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "url": { "type": "string", "minLength": 1 },
+            "base_url": { "type": "string", "minLength": 1 },
+            "path": { "type": "string" },
+            "method": { "enum": ["GET", "POST"] },
+            "params": { "type": "object", "additionalProperties": { "type": "string" } },
+            "headers": { "type": "object", "additionalProperties": { "type": "string" } },
+            "body": {
+              "anyOf": [
+                { "type": "string" },
+                {
+                  "type": "object",
+                  "required": ["form"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "form": { "type": "object", "additionalProperties": { "type": "string" } }
+                  }
+                },
+                { "type": "object" }
+              ]
+            },
+            "auth": { "$ref": "#/$defs/auth" }
+          }
+        },
+        "session_token_path": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "expiration_duration": { "type": "string", "minLength": 1 },
+        "inject": {
+          "description": "Where the session token goes on the stream requests: bearer, or a named header or query parameter. `token` is the template that renders it; it defaults to the session token.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "bearer": { "const": true },
+            "header": { "type": "string", "minLength": 1 },
+            "param": { "type": "string", "minLength": 1 },
+            "token": { "type": "string", "minLength": 1 }
+          }
+        },
+        "refresh_request_body": { "type": "object" },
+        "access_token_name": { "type": "string" },
+        "expires_in_name": { "type": "string" },
+        "token_expiry_date_format": { "type": "string" }
+      },
+      "if": {
+        "properties": { "type": { "const": "basic" } }
+      },
+      "then": {
+        "required": ["type", "username"]
+      }
+    },
+    "parser": {
+      "description": "A decoder that can read unpacked data: json, jsonl, csv, json_items, or gzip around another parser.",
+      "oneOf": [
+        { "enum": ["json", "jsonl", "csv"] },
+        {
+          "type": "object",
+          "required": ["type", "items_path"],
+          "additionalProperties": false,
+          "properties": {
+            "type": { "const": "json_items" },
+            "items_path": { "type": "string", "minLength": 1 }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["type"],
+          "additionalProperties": false,
+          "properties": {
+            "type": { "const": "csv" },
+            "delimiter": { "type": "string", "minLength": 1 },
+            "encoding": { "type": "string", "minLength": 1 },
+            "set_values_to_none": {
+              "description": "Strings that are read as null.",
+              "type": "array",
+              "minItems": 1,
+              "items": { "type": "string" }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["type", "decoder"],
+          "additionalProperties": false,
+          "properties": {
+            "type": { "const": "gzip" },
+            "decoder": { "$ref": "#/$defs/parser" }
+          }
+        }
+      ]
+    },
+    "backoff_strategy": {
+      "description": "One wait strategy. Strategies run in order; the first that yields a wait decides. Seconds may be a number or a template.",
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["constant"],
+          "additionalProperties": false,
+          "properties": {
+            "constant": {
+              "type": "object",
+              "required": ["delay_seconds"],
+              "additionalProperties": false,
+              "properties": {
+                "delay_seconds": { "type": ["number", "string"], "minimum": 0 },
+                "jitter_seconds": { "type": "number", "minimum": 0 }
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["exponential"],
+          "additionalProperties": false,
+          "properties": {
+            "exponential": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "factor": { "type": ["number", "string"], "minimum": 0 },
+                "jitter_seconds": { "type": "number", "minimum": 0 }
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["from_header"],
+          "additionalProperties": false,
+          "properties": {
+            "from_header": {
+              "type": "object",
+              "required": ["header"],
+              "additionalProperties": false,
+              "properties": {
+                "header": { "type": "string", "minLength": 1 },
+                "regex": { "type": "string", "minLength": 1 },
+                "max_wait_seconds": { "type": ["number", "string"] }
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["until_header"],
+          "additionalProperties": false,
+          "properties": {
+            "until_header": {
+              "type": "object",
+              "required": ["header"],
+              "additionalProperties": false,
+              "properties": {
+                "header": { "type": "string", "minLength": 1 },
+                "regex": { "type": "string", "minLength": 1 },
+                "min_wait": { "type": ["number", "string"] },
+                "max_wait_seconds": { "type": ["number", "string"] }
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["from_response"],
+          "additionalProperties": false,
+          "properties": {
+            "from_response": {
+              "type": "object",
+              "required": ["wait_seconds"],
+              "additionalProperties": false,
+              "properties": {
+                "wait_seconds": {
+                  "description": "A template that renders the wait in seconds from the response body or headers.",
+                  "type": "string",
+                  "minLength": 1
+                },
+                "max_wait_seconds": { "type": ["number", "string"] }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "retry_rule": {
+      "description": "A response filter: when a response matches, the action decides what happens to it.",
+      "type": "object",
+      "required": ["action"],
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "success",
+            "fail",
+            "retry",
+            "ignore",
+            "rate_limited",
+            "refresh_token_then_retry",
+            "reset_pagination",
+            "reduce_page_size",
+            "split_request_window"
+          ]
+        },
+        "failure_type": { "enum": ["system_error", "config_error", "transient_error"] },
+        "http_codes": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "integer", "minimum": 100, "maximum": 599 }
+        },
+        "error_message_contains": { "type": "string", "minLength": 1 },
+        "error_message": { "type": "string", "minLength": 1 },
+        "predicate": { "type": "string", "minLength": 1 }
+      }
+    },
+    "retry_handler": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "max_attempts": { "type": "integer", "minimum": 1, "maximum": 20 },
+        "backoff": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/backoff_strategy" }
+        },
+        "rules": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/retry_rule" }
+        }
+      }
+    },
+    "retry": {
+      "description": "One retry handler (max_attempts, backoff, rules), or handlers: several of them, tried in order. handlers excludes the other keys.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "max_attempts": { "type": "integer", "minimum": 1, "maximum": 20 },
+        "backoff": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/backoff_strategy" }
+        },
+        "rules": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/retry_rule" }
+        },
+        "handlers": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/retry_handler" }
+        }
+      }
+    },
+    "job": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["create","poll","download"],
+      "properties": {
+        "create": {"$ref":"#/$defs/job_request"},
+        "poll": {"$ref":"#/$defs/job_poll"},
+        "download": {"$ref":"#/$defs/job_download"},
+        "target_path": {"$ref":"#/$defs/key_path"},
+        "resolve_target": {"$ref":"#/$defs/job_request"},
+        "abort": {"$ref":"#/$defs/job_request"},
+        "delete": {"$ref":"#/$defs/job_request"},
+        "response_decoder": {"enum":["json","xml","gzip_json"]},
+        "failed_retry_wait_seconds": {"type":["integer","string"],"minimum":1,"maximum":86400,"pattern":"^(?:[0-9]+|\\{\\{.+\\}\\})$"}
+      }
+    },
+    "job_request": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "url": {"$ref":"#/$defs/stream/properties/url"},
+        "base_url": {"type":"string"},
+        "path": {"$ref":"#/$defs/stream/properties/path"},
+        "method": {"$ref":"#/$defs/stream/properties/method"},
+        "params": {"$ref":"#/$defs/stream/properties/params"},
+        "headers": {"$ref":"#/$defs/stream/properties/headers"},
+        "body": {"$ref":"#/$defs/stream/properties/body"},
+        "auth": {"$ref":"#/$defs/stream/properties/auth"},
+        "auth_header_shorthand": {"$ref":"#/$defs/stream/properties/auth_header_shorthand"},
+        "retry": {"$ref":"#/$defs/stream/properties/retry"}
+      }
+    },
+    "job_poll": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["request","status_path","statuses"],
+      "properties": {
+        "request": {"$ref":"#/$defs/job_request"},
+        "status_path": {"$ref":"#/$defs/key_path"},
+        "statuses": {"$ref":"#/$defs/job_statuses"},
+        "timeout_minutes": {"type":["integer","string"],"minimum":1,"maximum":1440,"pattern":"^(?:[0-9]+|\\{\\{.+\\}\\})$"}
+      }
+    },
+    "job_download": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["request"],
+      "properties": {
+        "request": {"$ref":"#/$defs/job_request"},
+        "records_path": {"$ref":"#/$defs/job_path"},
+        "csv_result": {
+          "description": "Read an unpaginated CSV download. Preserve recognized missing-value strings when preserve_na_values is true.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "preserve_na_values": {"type":"boolean"}
+          }
+        },
+        "decoder": {"enum":["json","jsonl","csv","xml"]},
+        "pagination": {
+          "description": "The paging of the download. A job has no recovery policy, so reduce_page_size and reset are refused.",
+          "$ref": "#/$defs/stream/properties/pagination",
+          "not": {"anyOf": [{"required": ["reduce_page_size"]}, {"required": ["reset"]}]}
+        }
+      }
+    },
+    "job_statuses": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["running","completed","failed","timeout"],
+      "properties": {
+        "running": {"type":"array","items":{"type":"string","minLength":1,"maxLength":256},"uniqueItems":true},
+        "completed": {"type":"array","items":{"type":"string","minLength":1,"maxLength":256},"uniqueItems":true},
+        "failed": {"type":"array","items":{"type":"string","minLength":1,"maxLength":256},"uniqueItems":true},
+        "timeout": {"type":"array","items":{"type":"string","minLength":1,"maxLength":256},"uniqueItems":true},
+        "skipped": {"type":"array","items":{"type":"string","minLength":1,"maxLength":256},"uniqueItems":true}
+      }
+    },
+    "job_path": {"description": "Field names read from a response. An empty list reads the whole response.", "type":"array","items":{"type":"string","minLength":1,"pattern":"^[^{}*]+$"}},
+    "key_path": {"description": "A non-empty list of field names read from a response.", "type":"array","minItems":1,"items":{"type":"string","minLength":1,"pattern":"^[^{}*]+$"}},
+    "files": {
+      "description": "Land the file each record names. The URL is a field of the record (url_path) or a template over the record (request.url). The connection supplies permitted origins and resource limits.",
+      "type": "object",
+      "required": ["filename"],
+      "additionalProperties": false,
+      "oneOf": [{ "required": ["url_path"] }, { "required": ["request"] }],
+      "properties": {
+        "url_path": { "$ref": "#/$defs/key_path" },
+        "method": {
+          "description": "GET, written into the file's request when the manifest names it. The file is always fetched with GET; this key only keeps a request that names GET identical, and with it the checkpoint identity of a stream. Only with url_path: a request names its own method.",
+          "const": "GET"
+        },
+        "list_path": {
+          "description": "Where the record's list of files sits. Each element is one file, its URL is read by url_path from the element, and filename reads the element. The record's row holds the outcome of every file in one column. Takes url_path, not request.",
+          "$ref": "#/$defs/key_path"
+        },
+        "request": { "$ref": "#/$defs/files_request" },
+        "filename": {
+          "type": "string",
+          "minLength": 1
+        },
+        "auth": {
+          "description": "How the download is authenticated: the stream's own auth (inherit), or an auth of the file. Only an API key in a header, basic or bearer. The credential goes only to an origin in allowed_origins.",
+          "oneOf": [{ "const": "inherit" }, { "$ref": "#/$defs/auth" }]
+        }
+      }
+    },
+    "files_request": {
+      "description": "The GET request that reads the file. Its URL is a template over the record and config, with a literal scheme and host.",
+      "type": "object",
+      "required": ["url"],
+      "additionalProperties": false,
+      "properties": {
+        "url": { "$ref": "#/$defs/file_url" },
+        "method": { "const": "GET" },
+        "params": {
+          "description": "Query parameters. Each value is a template over the record and config.",
+          "type": "object",
+          "maxProperties": 16,
+          "additionalProperties": { "type": "string", "maxLength": 2048 }
+        },
+        "headers": {
+          "description": "Request headers. Each value is a template over the record and config, and is sent only to the origin of the URL.",
+          "type": "object",
+          "maxProperties": 16,
+          "additionalProperties": { "type": "string", "maxLength": 2048 }
+        }
+      }
+    },
+    "file_url": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2048
+    },
+    "quality": {
+      "description": "Data-quality checks on what a run is about to commit, evaluated in the core for every destination. A check counts as a streaming counter; no record is kept. With a checkpointed (windowed) run each commit unit is checked. EXPERIMENTAL. See docs/reference/quality-checks.md. A default for every Connection that selects the stream; a check the Connection's stream entry declares replaces the default of the same name.",
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "min_records": {
+          "description": "The commit unit holds at least count records. A full refresh that read nothing fails here, with the quality code, before the destination's own empty-overwrite refusal.",
+          "type": "object",
+          "required": [
+            "count"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "count": {
+              "description": "The least records a commit unit holds.",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000000000000
+            },
+            "on_fail": {
+              "description": "What a failed check does. fail (default) stops the commit: the previous committed result and the cursor stay. warn records the failure in the run's results and lets the commit go on.",
+              "enum": [
+                "fail",
+                "warn"
+              ],
+              "default": "fail"
+            }
+          }
+        },
+        "not_null": {
+          "description": "No record of the commit unit leaves any listed field null or absent. A path no column of the output record answers is read from the record's payload column.",
+          "type": "object",
+          "required": [
+            "fields"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "fields": {
+              "description": "Between 1 and 32 field paths, each listed once.",
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 32,
+              "uniqueItems": true,
+              "items": {
+                "description": "A column name such as id, or a JSON Pointer such as /customer/id for a value inside a column or inside the record's payload. At most 256 bytes and 8 segments.",
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              }
+            },
+            "on_fail": {
+              "description": "What a failed check does. fail (default) stops the commit: the previous committed result and the cursor stay. warn records the failure in the run's results and lets the commit go on.",
+              "enum": [
+                "fail",
+                "warn"
+              ],
+              "default": "fail"
+            }
+          }
+        },
+        "freshness": {
+          "description": "The newest value of a timestamp field is at most max_age before the run started. Values are RFC 3339 text, a date and time with no offset, read as UTC, or a date alone, read as the start of that day in UTC. A commit unit with no readable value fails.",
+          "type": "object",
+          "required": [
+            "field",
+            "max_age"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "field": {
+              "description": "A column name such as id, or a JSON Pointer such as /customer/id for a value inside a column or inside the record's payload. At most 256 bytes and 8 segments.",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "max_age": {
+              "description": "An ISO 8601 duration from PT1S to P3660D with no months or years, such as PT6H.",
+              "type": "string"
+            },
+            "on_fail": {
+              "description": "What a failed check does. fail (default) stops the commit: the previous committed result and the cursor stay. warn records the failure in the run's results and lets the commit go on.",
+              "enum": [
+                "fail",
+                "warn"
+              ],
+              "default": "fail"
+            }
+          }
+        }
+      }
+    },
+    "streaming": {
+      "description": "Reads the stream as a stream instead of request, response, paginate: the server keeps the connection open and sends records over time. Experimental. The stream's own url, path, headers, params and auth open the connection; the position is sent back when it reconnects. Combines with none of pagination, partitions, incremental, job, files, decoder and records_path.",
+      "type": "object",
+      "required": ["form"],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": { "properties": { "form": { "const": "webhook" } } },
+          "then": {
+            "required": ["webhook"],
+            "not": { "anyOf": [
+              { "required": ["position"] },
+              { "required": ["event_types"] },
+              { "required": ["on_close"] },
+              { "required": ["idle_timeout_seconds"] },
+              { "required": ["reconnect"] }
+            ] }
+          },
+          "else": { "required": ["position"], "not": { "required": ["webhook"] } }
+        }
+      ],
+      "properties": {
+        "form": {
+          "description": "How the records arrive: server-sent events, a long-lived response of newline-delimited JSON, WebSocket messages, a gRPC server stream (grpc; the stream's url is the endpoint, and the grpc block names the method), or webhook, where the sender posts them to a listener that `runnel run` starts (see docs/reference/streaming-webhooks.md).",
+          "enum": ["event_stream", "ndjson", "websocket", "webhook", "grpc"]
+        },
+        "webhook": { "$ref": "#/$defs/webhook" },
+        "records_path": {
+          "description": "Where the records are inside each event's JSON; empty (the default) is the event itself. An array at the path gives one record per item, an object gives one record.",
+          "type": "array",
+          "maxItems": 16,
+          "items": { "type": "string", "minLength": 1, "maxLength": 256 }
+        },
+        "position": {
+          "description": "The resumption position: what Runnel stores after each committed batch and sends when it reconnects. send_as and name are required for every form except grpc, which sends the position in the request message (grpc.request.position_field) and takes neither.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "event_id": {
+              "description": "The position is the event id of the last event read (event_stream only).",
+              "const": true
+            },
+            "field": {
+              "description": "The position is this field of each event's JSON, a string or a number (the only choice for ndjson and websocket).",
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 16,
+              "items": { "type": "string", "minLength": 1, "maxLength": 256 }
+            },
+            "send_as": {
+              "description": "Where the position goes on a reconnect.",
+              "enum": ["header", "request_parameter"]
+            },
+            "name": {
+              "description": "The header or the query parameter that carries the position (Last-Event-ID for an event stream).",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "start": {
+              "description": "The position to send on the first start, when nothing is committed yet. A literal or a template over the config.",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            }
+          }
+        },
+        "event_types": {
+          "description": "The event types an event stream reads (default: every type). Other events are skipped and their ids still move the position.",
+          "type": "array",
+          "maxItems": 32,
+          "items": { "type": "string", "minLength": 1, "maxLength": 128 }
+        },
+        "on_close": {
+          "description": "What a connection the server closes cleanly means: reconnect (the default, as the event stream standard expects) or finish, the end of the stream.",
+          "enum": ["reconnect", "finish"]
+        },
+        "batch": {
+          "description": "When a micro-batch is committed: at the first of these. The time window starts at the batch's first record.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "max_records": { "description": "Records per batch (default 1000).", "type": "integer", "minimum": 1, "maximum": 100000 },
+            "window_seconds": { "description": "Seconds from the batch's first record (default 5).", "type": "integer", "minimum": 1, "maximum": 300 },
+            "max_bytes": { "description": "Bytes of events per batch (default 4194304); not less than max_event_bytes.", "type": "integer", "minimum": 1024, "maximum": 67108864 }
+          }
+        },
+        "max_duration_seconds": {
+          "description": "The session ends, committing its open batch, after this many seconds (default 3600).",
+          "type": "integer", "minimum": 1, "maximum": 86400
+        },
+        "idle_timeout_seconds": {
+          "description": "A connection that carries no byte, keep-alives included, for this many seconds is dropped and reconnected (default 60).",
+          "type": "integer", "minimum": 5, "maximum": 3600
+        },
+        "max_event_bytes": {
+          "description": "The largest event accepted (default 1048576). A larger one fails the run; it is never truncated.",
+          "type": "integer", "minimum": 1024, "maximum": 16777216
+        },
+        "grpc": {
+          "description": "The gRPC call of a stream whose form is grpc. Experimental. The stream's url (scheme, host and port only), headers and auth open the call and become its metadata, so a secret reaches the server as a metadata value.",
+          "type": "object",
+          "required": ["method"],
+          "additionalProperties": false,
+          "properties": {
+            "method": {
+              "description": "The fully qualified server-streaming method, package.Service/Method.",
+              "type": "string",
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*/[A-Za-z_][A-Za-z0-9_]*$",
+              "maxLength": 256
+            },
+            "descriptor_file": {
+              "description": "A compiled FileDescriptorSet (protoc --descriptor_set_out --include_imports) next to the manifest, as a relative path inside the manifest's folder. Give this or reflection, not both.",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            "reflection": {
+              "description": "Read the message types from the server's reflection service instead of a descriptor file. Give this or descriptor_file, not both.",
+              "type": "boolean"
+            },
+            "request": {
+              "description": "The request message and where the resumption position goes in it.",
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "message": {
+                  "description": "The request message as proto3 JSON (field names as in the proto file, or in lowerCamelCase). Any string may be a template over the config.",
+                  "type": "object"
+                },
+                "position_field": {
+                  "description": "The path of the request field that carries the committed position. Without a committed position the field is left out, or set to position.start when that is given. A number field takes the position as a numeric string.",
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 16,
+                  "items": { "type": "string", "minLength": 1, "maxLength": 256 }
+                }
+              }
+            },
+            "deadline_seconds": {
+              "description": "The deadline of one call. When it passes the call ends as a lost connection and Runnel reconnects from the committed position (default: no deadline).",
+              "type": "integer", "minimum": 1, "maximum": 86400
+            },
+            "connect_timeout_seconds": {
+              "description": "How long to wait for a connection (default 10).",
+              "type": "integer", "minimum": 1, "maximum": 300
+            },
+            "keep_alive": {
+              "description": "HTTP/2 keep-alive pings while the call is open (default: none).",
+              "type": "object",
+              "required": ["interval_seconds"],
+              "additionalProperties": false,
+              "properties": {
+                "interval_seconds": { "type": "integer", "minimum": 1, "maximum": 3600 },
+                "timeout_seconds": { "description": "How long to wait for the answer to a ping (default 20).", "type": "integer", "minimum": 1, "maximum": 300 }
+              }
+            }
+          }
+        },
+        "reconnect": {
+          "description": "The wait between reconnects: it doubles from the first value up to the second, and the session fails after max_attempts failures in a row.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "initial_delay_ms": { "type": "integer", "minimum": 10, "maximum": 60000 },
+            "max_delay_seconds": { "type": "integer", "minimum": 1, "maximum": 3600 },
+            "max_attempts": { "type": "integer", "minimum": 1, "maximum": 100 }
+          }
+        }
+      }
+    },
+    "webhook": {
+      "description": "The webhook form of a streaming stream (experimental). The sender posts records to a listener; a request is answered with success only after the micro-batch that holds its records is committed. Secrets are named by their config field and resolved by reference; no secret value is written here.",
+      "type": "object",
+      "required": ["path", "auth"],
+      "additionalProperties": false,
+      "properties": {
+        "path": { "description": "The path the sender posts to. The listener has no other route.", "type": "string", "pattern": "^/[A-Za-z0-9/._~-]*$", "maxLength": 256 },
+        "position_field": {
+          "description": "A field of the request body (a string or a number) that orders the records, when the sender has one. The last one of a committed batch is stored as the stream's position. Delivery does not depend on it.",
+          "type": "array", "minItems": 1, "maxItems": 16,
+          "items": { "type": "string", "minLength": 1, "maxLength": 256 }
+        },
+        "auth": {
+          "description": "How the sender proves who it is. A request that does not is refused with 401 before its body is read beyond the size limit.",
+          "oneOf": [
+            {
+              "type": "object",
+              "required": ["scheme", "secret", "header"],
+              "additionalProperties": false,
+              "properties": {
+                "scheme": { "const": "hmac" },
+                "secret": { "description": "The secret field of config_schema that holds the shared secret, as {{ config.<field> }}. The connection supplies its value in source.secrets, by reference.", "type": "string", "pattern": "^\\{\\{ ?config\\.[A-Za-z0-9_-]{1,128} ?\\}\\}$" },
+                "header": { "description": "The header that carries the signature.", "type": "string", "minLength": 1, "maxLength": 128 },
+                "algorithm": { "enum": ["sha256", "sha512"], "default": "sha256" },
+                "encoding": { "enum": ["hex", "base64", "base64url"], "default": "hex" },
+                "prefix": { "description": "Text the header puts before the digest, such as `sha256=`.", "type": "string", "minLength": 1, "maxLength": 64 },
+                "timestamp": {
+                  "type": "object",
+                  "required": ["header"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "header": { "type": "string", "minLength": 1, "maxLength": 128 },
+                    "tolerance_seconds": { "description": "A request whose timestamp differs from the receiver's clock by more than this is refused (default 300).", "type": "integer", "minimum": 1, "maximum": 86400 },
+                    "format": { "enum": ["unix_seconds", "rfc3339"], "default": "unix_seconds" }
+                  }
+                },
+                "signed_payload": { "description": "What is signed: the placeholders {timestamp} and {body} (the raw body, once) and literal text. Default {timestamp}.{body} with a timestamp, else {body}. A declared timestamp must be in it.", "type": "string", "minLength": 1, "maxLength": 256 }
+              }
+            },
+            {
+              "type": "object",
+              "required": ["scheme", "secret"],
+              "additionalProperties": false,
+              "properties": {
+                "scheme": { "const": "bearer" },
+                "secret": { "description": "The secret field of config_schema that holds the token the sender sends as `Authorization: Bearer <token>`, as {{ config.<field> }}.", "type": "string", "pattern": "^\\{\\{ ?config\\.[A-Za-z0-9_-]{1,128} ?\\}\\}$" }
+              }
+            }
+          ]
+        },
+        "handshake": {
+          "description": "The verification the sender performs when a subscription is created: the receiver echoes a challenge. A POST handshake is signed like any request; a GET handshake carries a verify token and is compared in constant time.",
+          "type": "object",
+          "required": ["when", "challenge"],
+          "additionalProperties": false,
+          "properties": {
+            "method": { "enum": ["POST", "GET"], "default": "POST" },
+            "when": {
+              "description": "What marks the request as a challenge: a body field (POST) or a query parameter (GET) with this value.",
+              "type": "object",
+              "required": ["equals"],
+              "additionalProperties": false,
+              "properties": {
+                "field": { "type": "array", "minItems": 1, "maxItems": 16, "items": { "type": "string", "minLength": 1 } },
+                "param": { "type": "string", "minLength": 1, "maxLength": 128 },
+                "equals": { "type": "string", "minLength": 1, "maxLength": 256 }
+              }
+            },
+            "challenge": {
+              "description": "Where the value to echo is: a body field (POST) or a query parameter (GET). At most 256 printable ASCII characters.",
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "field": { "type": "array", "minItems": 1, "maxItems": 16, "items": { "type": "string", "minLength": 1 } },
+                "param": { "type": "string", "minLength": 1, "maxLength": 128 }
+              }
+            },
+            "verification": {
+              "description": "Required for GET: the query parameter that carries the token and the config_schema secret field that holds it.",
+              "type": "object",
+              "required": ["param", "secret"],
+              "additionalProperties": false,
+              "properties": {
+                "param": { "type": "string", "minLength": 1, "maxLength": 128 },
+                "secret": { "type": "string", "pattern": "^\\{\\{ ?config\\.[A-Za-z0-9_-]{1,128} ?\\}\\}$" }
+              }
+            },
+            "respond": {
+              "type": "object",
+              "required": ["as"],
+              "additionalProperties": false,
+              "properties": {
+                "as": { "enum": ["text", "json"] },
+                "field": { "description": "For json: the field the challenge is put in (default challenge).", "type": "string", "minLength": 1, "maxLength": 128 }
+              }
+            }
+          }
+        },
+        "responses": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "accepted": { "description": "The status of a request whose records are committed (default 200).", "type": "integer", "oneOf": [{ "const": 200 }, { "const": 201 }, { "const": 204 }] },
+            "retry": { "description": "The status of a request the sender must send again: the queue is full, or the batch was not committed (default 503).", "type": "integer", "oneOf": [{ "const": 429 }, { "const": 500 }, { "const": 502 }, { "const": 503 }, { "const": 504 }] }
+          }
+        },
+        "queue_limit": { "description": "Requests held waiting for a batch (default 1000). A request beyond it gets the retry status at once.", "type": "integer", "minimum": 1, "maximum": 100000 },
+        "max_concurrent_requests": { "description": "Requests the listener holds open at once (default 64).", "type": "integer", "minimum": 1, "maximum": 1024 },
+        "request_timeout_seconds": { "description": "How long a request may take from its head to its answer, the wait for the commit included (default 30).", "type": "integer", "minimum": 1, "maximum": 300 }
+      }
+    },
+    "stream": {
+      "type": "object",
+      "required": ["name"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "when": { "type": "string", "minLength": 1 },
+        "job": { "$ref": "#/$defs/job" },
+        "files": { "$ref": "#/$defs/files" },
+        "quality": { "$ref": "#/$defs/quality" },
+        "streaming": { "$ref": "#/$defs/streaming" },
+        "namespace": { "type": "string", "minLength": 1 },
+        "base_url": { "type": "string", "minLength": 1 },
+        "url": { "type": "string", "minLength": 1 },
+        "path": { "type": "string" },
+        "method": { "enum": ["GET", "POST"] },
+        "params": {
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        },
+        "headers": {
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        },
+        "body": {
+          "description": "A JSON object, a text string, {form: {...}} for a URL-encoded form or {graphql: {query, variables}}. A JSON object whose only key is form or graphql is read as that typed body.",
+          "anyOf": [
+            { "type": "string" },
+            {
+              "type": "object",
+              "required": ["form"],
+              "additionalProperties": false,
+              "properties": {
+                "form": {
+                  "type": "object",
+                  "additionalProperties": { "type": "string" }
+                }
+              }
+            },
+            {
+              "type": "object",
+              "required": ["graphql"],
+              "additionalProperties": false,
+              "properties": {
+                "graphql": {
+                  "type": "object",
+                  "required": ["query"],
+                  "properties": {
+                    "query": { "type": "string", "minLength": 1 },
+                    "variables": { "type": "object" }
+                  }
+                }
+              }
+            },
+            { "type": "object" }
+          ]
+        },
+        "records_path": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "use_cache": { "type": "boolean" },
+        "query_properties": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "properties": {
+              "type": "array",
+              "items": { "type": "string", "minLength": 1 }
+            },
+            "from_endpoint": {
+              "type": "object",
+              "required": ["path", "property_field_path"],
+              "additionalProperties": false,
+              "properties": {
+                "path": { "type": "string", "minLength": 1 },
+                "method": { "enum": ["GET", "POST"] },
+                "property_field_path": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": { "type": "string", "minLength": 1 }
+                }
+              }
+            },
+            "always_include": {
+              "type": "array",
+              "items": { "type": "string", "minLength": 1 }
+            },
+            "chunking": {
+              "type": "object",
+              "required": ["limit_type"],
+              "additionalProperties": false,
+              "properties": {
+                "limit_type": { "enum": ["characters", "property_count"] },
+                "limit": { "type": "integer", "minimum": 1 },
+                "merge_key": {
+                  "description": "Field, or list of fields, that identifies a record across the chunks.",
+                  "oneOf": [
+                    { "type": "string", "minLength": 1 },
+                    { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "transform_before_filtering": { "type": "boolean" },
+        "schema_normalization": { "enum": ["none", "default"] },
+        "primary_key": {
+          "anyOf": [
+            { "type": "string", "minLength": 1 },
+            { "type": "array", "items": { "type": "string", "minLength": 1 } },
+            {
+              "type": "array",
+              "items": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } }
+            }
+          ]
+        },
+        "decoder": {
+          "description": "How the response is read. gzip and zip wrap a parser for the unpacked data.",
+          "oneOf": [
+            { "enum": ["xml", "iterable", "default"] },
+            { "$ref": "#/$defs/parser" },
+            {
+              "type": "object",
+              "required": ["type", "decoder"],
+              "additionalProperties": false,
+              "properties": {
+                "type": { "const": "zip" },
+                "decoder": { "$ref": "#/$defs/parser" }
+              }
+            }
+          ]
+        },
+        "auth": {
+          "$ref": "#/$defs/auth"
+        },
+        "auth_header_shorthand": {
+          "const": true,
+          "description": "Set by an import: keeps the header field of an API key authenticator at the top level of the request."
+        },
+        "retry": {
+          "$ref": "#/$defs/retry"
+        },
+        "pagination": {
+          "type": "object",
+          "required": ["type"],
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "enum": ["none", "offset", "page_number", "cursor", "next_url", "link_header"]
+            },
+            "page_size": { "type": ["integer", "string"] },
+            "offset_param": { "type": "string" },
+            "limit_param": { "type": "string" },
+            "page_param": { "type": "string" },
+            "explicit": { "type": "boolean" },
+            "inject_on_first_request": { "type": ["boolean", "null"] },
+            "expression": { "type": "string" },
+            "stop_condition": { "type": "string" },
+            "start_page": { "type": "integer", "minimum": 0 },
+            "cursor_path": {
+              "type": "array",
+              "items": { "type": "string" }
+            },
+            "next_url_path": {
+              "type": "array",
+              "items": { "type": "string" }
+            },
+            "param": { "type": "string" },
+            "inject_into": {
+              "enum": ["request_parameter", "header", "body_json", "path"]
+            },
+            "stop_on_empty": { "type": "boolean" },
+            "reduce_page_size": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "divisor": {
+                  "description": "The page size is divided by this on each reduction (default 2).",
+                  "type": "number",
+                  "exclusiveMinimum": 1
+                },
+                "min_page_size": { "type": "integer", "minimum": 1 },
+                "max_attempts": {
+                  "description": "Reductions in a row, without a page that succeeds, before the sync fails (default 5).",
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "backoff_seconds": {
+                  "description": "Base wait before a page is asked for again, times the attempts made in a row (default 0.5).",
+                  "type": "number",
+                  "minimum": 0
+                },
+                "retries_at_min_page_size": {
+                  "description": "Times the same page is asked for again at the minimum page size before the sync fails (default 0).",
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "failure_message": {
+                  "description": "Sentence added to the error when the reductions run out.",
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                },
+                "reset_policy": {
+                  "description": "When the configured page size comes back: never, or after one page succeeds (default never).",
+                  "enum": ["never", "after_successful_page"]
+                }
+              }
+            },
+            "reset": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "after_records": {
+                  "description": "Records after which the read starts over.",
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          }
+        },
+        "incremental": {
+          "description": "A datetime cursor (the default; needs cursor_field, format and start), an incrementing_count cursor (cursor_field, and optionally an integer start sent as start_param) or a sync_token cursor (token_path and token_param; the token the API returns at the end of a pass is sent back on the next one).",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "type": { "enum": ["datetime", "incrementing_count", "sync_token"] },
+            "cursor_field": { "type": "string", "minLength": 1 },
+            "format": { "type": "string", "minLength": 1 },
+            "start": {
+              "oneOf": [
+                { "$ref": "#/$defs/datetime_bound" },
+                { "type": "integer" }
+              ]
+            },
+            "end": { "$ref": "#/$defs/datetime_bound" },
+            "read_formats": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+            "step": { "type": "string" },
+            "lookback": { "type": "string" },
+            "is_data_feed": { "type": "boolean" },
+            "is_client_side_incremental": { "type": "boolean" },
+            "split_window": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "min_window": { "type": "string", "minLength": 1 },
+                "failure_message": { "type": "string", "minLength": 1, "maxLength": 256 }
+              }
+            },
+            "granularity": { "type": "string" },
+            "start_param": { "type": "string" },
+            "end_param": { "type": "string" },
+            "token_path": {
+              "description": "sync_token: path to the next token in the response.",
+              "type": "array",
+              "minItems": 1,
+              "items": { "type": "string", "minLength": 1 }
+            },
+            "token_param": {
+              "description": "sync_token: name under which the stored token is sent.",
+              "type": "string",
+              "minLength": 1
+            },
+            "completion_condition": {
+              "description": "sync_token: template that is true on the last response of a pass.",
+              "type": "string"
+            },
+            "initial_token": {
+              "description": "sync_token: token to send when none is stored.",
+              "type": "string"
+            },
+            "inject_into": {
+              "enum": ["request_parameter", "header", "body_json", "body_data"]
+            }
+          }
+        },
+        "partitions": {
+          "description": "Compact parent-child resolve, or static partition values (optionally grouped).",
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "resolve": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["parent_stream", "parent_key", "param"],
+                  "properties": {
+                    "parent_stream": { "type": "string", "minLength": 1 },
+                    "parent_key": { "type": "string", "minLength": 1 },
+                    "param": { "type": "string", "minLength": 1 },
+                    "partition_field": {
+                      "description": "The name the parent value has in templates (stream_partition.<name>). Defaults to param.",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "inject_into": {
+                      "enum": ["request_parameter", "header", "path"]
+                    },
+                    "incremental_dependency": { "type": "boolean" },
+                    "extra_fields": {
+                      "type": "array",
+                      "items": {
+                        "type": "array",
+                        "minItems": 1,
+                        "items": { "type": "string", "minLength": 1 }
+                      }
+                    }
+                  }
+                },
+                "values": {
+                  "type": "array",
+                  "items": { "type": "string" }
+                },
+                "param": { "type": "string" },
+                "partition_field": {
+                  "description": "The name the value has in templates (stream_partition.<name>). Defaults to param.",
+                  "type": "string",
+                  "minLength": 1
+                },
+                "inject_into": {
+                  "enum": ["request_parameter", "header", "body_json", "body_data", "path"]
+                },
+                "group_size": { "type": "integer", "minimum": 1 },
+                "deduplicate": { "type": "boolean" }
+              }
+            }
+          ]
+        },
+        "transformations": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "add_fields": {
+              "type": "object",
+              "additionalProperties": {
+                "oneOf": [
+                  { "type": "string" },
+                  { "type": "number" },
+                  { "type": "boolean" },
+                  {
+                    "type": "object",
+                    "required": ["value"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "value": { "type": ["string", "number", "boolean"] },
+                      "value_type": { "enum": ["string", "integer", "number", "boolean"] }
+                    }
+                  }
+                ]
+              }
+            },
+            "add_fields_condition": { "type": "string", "minLength": 1 },
+            "remove_fields": {
+              "type": "array",
+              "items": { "type": "string" }
+            },
+            "flatten": {
+              "description": "Flatten nested objects into top-level keys; flatten_lists (default true) also flattens lists.",
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "flatten_lists": { "type": "boolean" }
+              }
+            },
+            "flatten_object": {
+              "description": "Promote the fields of the object at path into the record.",
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["path"],
+              "properties": {
+                "path": {"$ref":"#/$defs/key_path"},
+                "remove_original": {"type":"boolean"},
+                "replace_record": {"type":"boolean"},
+                "prefix": {"type":"string","pattern":"^[^{}]*$"},
+                "suffix": {"type":"string","pattern":"^[^{}]*$"}
+              }
+            },
+            "keys": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "to_lower": { "type": "boolean" },
+                "to_snake_case": { "type": "boolean" },
+                "replace": {
+                  "description": "Replace the text old by new in every key.",
+                  "type": "object",
+                  "required": ["old", "new"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "old": { "type": "string", "minLength": 1 },
+                    "new": { "type": "string" }
+                  }
+                }
+              }
+            },
+            "expand": {
+              "type": "object",
+              "required": ["field_path"],
+              "additionalProperties": false,
+              "description": "Emit one record for each item of the list at field_path.",
+              "properties": {
+                "field_path": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+                "keep_original": { "type": "boolean" },
+                "merge_parent": { "type": "boolean" },
+                "on_no_records": { "enum": ["skip", "emit_parent"] },
+                "parent_fields": {
+                  "description": "Values to copy from the record onto each item.",
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "type": "object",
+                    "required": ["parent_path", "record_path"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "parent_path": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+                      "record_path": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } }
+                    }
+                  }
+                }
+              }
+            },
+            "filter": { "type": "string" }
+          }
+        },
+        "schema": {
+          "description": "Inline JSON Schema object or relative path to a schema file. It is the schema the stream is written with unless the Connection document declares another.",
+          "type": ["object", "string"]
+        }
+      }
+    }
+  }
+}

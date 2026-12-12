@@ -1,0 +1,363 @@
+//! The Cloud Storage [`FileSink`]: raw files landed beside the data, on the streaming upload of
+//! `runnel-gcs-client`.
+//!
+//! Layout: `gs://<bucket>/<prefix>/raw/<connection>/_files/<stream>/<name>`. The stage passes the
+//! part from `raw/` on; this sink adds the destination prefix.
+//!
+//! Commit semantics (the design's section 3):
+//! 1. An object that exists and carries `runnel-sha256` is reused: no source call, and
+//!    `runnel-last-run` is patched under `if_metageneration_match`, which makes it young again for
+//!    garbage collection.
+//! 2. A zero-byte object is never reused; it may be replaced only under its exact generation.
+//!    Otherwise the body streams into a resumable upload with `if_generation_match=0`. The content
+//!    type, `runnel-key` and `runnel-run` are sent when the session starts. A source error never
+//!    completes the session, so no object becomes visible.
+//! 3. After the upload, `runnel-sha256` is patched under the generation and metageneration of the
+//!    object that upload created. Only then does the stage let the row join the batch.
+//!
+//! A crash between 2 and 3 leaves an object without `runnel-sha256`: the next run hashes it by a
+//! bounded read and patches it, with no source call.
+use runnel_core::execution::FileSinkProvider;
+use runnel_core::file_download::{
+    CreatedFile, ExistingFile, FileCreate, FileObject, FileSink, FileSinkError,
+};
+use runnel_gcs_client::{GoogleStorageClient, ObjectError, ObjectMetadata, StreamingUpload};
+use std::collections::HashMap;
+use std::io::Read;
+use std::sync::Arc;
+use std::time::Duration;
+
+/// The custom metadata key that holds the lowercase hex SHA-256 of the object's bytes.
+pub const SHA256_METADATA: &str = "runnel-sha256";
+/// The custom metadata key that holds the layout name the object was written for.
+pub const KEY_METADATA: &str = "runnel-key";
+/// The custom metadata key that holds the run that created the object.
+pub const RUN_METADATA: &str = "runnel-run";
+/// The custom metadata key that holds the last run that found the object and kept it.
+pub const LAST_RUN_METADATA: &str = "runnel-last-run";
+
+/// The longest one metadata call (read or patch) may take.
+const METADATA_TIMEOUT: Duration = Duration::from_secs(30);
+/// How many times a metadata patch re-reads the object after another writer changed it.
+const PATCH_ATTEMPTS: usize = 3;
+/// Delays before rebuilding a client and retrying an idempotent operation.
+const STORAGE_BACKOFF_MS: [u64; 3] = [100, 200, 400];
+
+/// Builds a storage client; the error is a stable code that is never shown with a request.
+type ClientFactory = dyn Fn() -> Result<GoogleStorageClient, &'static str> + Send + Sync;
+
+/// Opens one [`GcsFileSink`] per worker, each with its own storage client.
+pub struct GcsFileSinks {
+    bucket: String,
+    prefix: String,
+    run_id: String,
+    client: Arc<ClientFactory>,
+}
+
+impl GcsFileSinks {
+    /// Sinks for `bucket` below `prefix` (slashes at either end are ignored). `run_id` is written
+    /// to the objects this run creates or keeps. `client` builds one storage client per sink.
+    pub fn new(
+        bucket: impl Into<String>,
+        prefix: &str,
+        run_id: impl Into<String>,
+        client: impl Fn() -> Result<GoogleStorageClient, &'static str> + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            bucket: bucket.into(),
+            prefix: prefix.trim_matches('/').to_owned(),
+            run_id: run_id.into(),
+            client: Arc::new(client),
+        }
+    }
+}
+
+impl FileSinkProvider for GcsFileSinks {
+    fn open(&self, upload_chunk_bytes: usize) -> Result<Box<dyn FileSink + Send>, FileSinkError> {
+        let client = (self.client)().map_err(|_| FileSinkError::Unavailable)?;
+        Ok(Box::new(GcsFileSink {
+            client,
+            client_factory: Arc::clone(&self.client),
+            bucket: self.bucket.clone(),
+            prefix: self.prefix.clone(),
+            run_id: self.run_id.clone(),
+            chunk_bytes: upload_chunk_bytes,
+            created: None,
+        }))
+    }
+}
+
+/// A sink over one storage client. Not shared between workers.
+pub struct GcsFileSink {
+    client: GoogleStorageClient,
+    client_factory: Arc<ClientFactory>,
+    bucket: String,
+    prefix: String,
+    run_id: String,
+    chunk_bytes: usize,
+    /// The object the last `create` made, so `seal` patches the exact generation and
+    /// metageneration without another read.
+    created: Option<(String, ObjectMetadata)>,
+}
+
+fn map_error(error: ObjectError) -> FileSinkError {
+    match error {
+        ObjectError::Conflict => FileSinkError::Exists,
+        ObjectError::Source => FileSinkError::Source,
+        ObjectError::Integrity => FileSinkError::Integrity,
+        ObjectError::InvalidInput
+        | ObjectError::NotFound
+        | ObjectError::Deadline
+        | ObjectError::Storage => FileSinkError::Unavailable,
+    }
+}
+
+impl GcsFileSink {
+    /// Repeat a read or a fenced mutation. The upload itself consumes a reader and is
+    /// handled by the resumable upload implementation.
+    fn retry_storage<T>(
+        &mut self,
+        mut operation: impl FnMut(&mut GoogleStorageClient, &str) -> Result<T, ObjectError>,
+    ) -> Result<T, ObjectError> {
+        let mut result = operation(&mut self.client, &self.bucket);
+        for delay in STORAGE_BACKOFF_MS {
+            if !matches!(result, Err(ObjectError::Storage | ObjectError::Deadline)) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(delay));
+            if let Ok(client) = (self.client_factory)() {
+                self.client = client;
+                result = operation(&mut self.client, &self.bucket);
+            }
+        }
+        result
+    }
+
+    fn metadata(&mut self, object: &str) -> Result<Option<ObjectMetadata>, FileSinkError> {
+        self.retry_storage(|client, bucket| {
+            client.object_metadata(bucket, object, METADATA_TIMEOUT)
+        })
+        .map_err(map_error)
+    }
+
+    fn object(&self, name: &str) -> String {
+        if self.prefix.is_empty() {
+            name.to_owned()
+        } else {
+            format!("{}/{name}", self.prefix)
+        }
+    }
+
+    fn uri(&self, object: &str) -> String {
+        format!("gs://{}/{object}", self.bucket)
+    }
+
+    fn upload(
+        &mut self,
+        request: &FileCreate<'_>,
+        source: &mut (dyn Read + Send),
+        replacement: Option<&ExistingFile>,
+    ) -> Result<CreatedFile, FileSinkError> {
+        let object = self.object(request.name);
+        let options = StreamingUpload {
+            chunk_bytes: self.chunk_bytes,
+            content_type: request.content_type.to_owned(),
+            metadata: HashMap::from([
+                (KEY_METADATA.to_owned(), request.name.to_owned()),
+                (RUN_METADATA.to_owned(), self.run_id.clone()),
+                (LAST_RUN_METADATA.to_owned(), self.run_id.clone()),
+            ]),
+        };
+        let stored = if let Some(existing) = replacement {
+            if existing.bytes != 0 || existing.path != self.uri(&object) {
+                return Err(FileSinkError::Unavailable);
+            }
+            let generation = existing.generation.ok_or(FileSinkError::Unavailable)?;
+            self.metadata(&object)?
+                .filter(|current| current.generation == generation && current.bytes == 0)
+                .ok_or(FileSinkError::Exists)?;
+            self.client.replace_object_from_reader(
+                &self.bucket,
+                &object,
+                generation,
+                source,
+                options,
+                request.timeout,
+            )
+        } else {
+            self.client.create_object_from_reader(
+                &self.bucket,
+                &object,
+                source,
+                options,
+                request.timeout,
+            )
+        }
+        .map_err(map_error)?;
+        let created = CreatedFile {
+            path: self.uri(&object),
+            generation: Some(stored.generation),
+        };
+        self.created = Some((object, stored));
+        Ok(created)
+    }
+
+    /// The layout name a `gs://` path of this sink stands for, and its object name.
+    fn object_of_path(&self, path: &str) -> Result<String, FileSinkError> {
+        path.strip_prefix(&format!("gs://{}/", self.bucket))
+            .map(str::to_owned)
+            .ok_or(FileSinkError::Unavailable)
+    }
+
+    /// Patch `custom` onto the exact generation, re-reading the metageneration when another writer
+    /// changed the object's metadata first.
+    fn patch(
+        &mut self,
+        object: &str,
+        generation: u64,
+        mut metageneration: u64,
+        custom: &HashMap<String, String>,
+    ) -> Result<ObjectMetadata, FileSinkError> {
+        for _ in 0..PATCH_ATTEMPTS {
+            match self.retry_storage(|client, bucket| {
+                client.patch_metadata(
+                    bucket,
+                    object,
+                    generation,
+                    metageneration,
+                    custom.clone(),
+                    METADATA_TIMEOUT,
+                )
+            }) {
+                Ok(patched) => return Ok(patched),
+                Err(ObjectError::Conflict) => {
+                    let current = self
+                        .metadata(object)?
+                        .filter(|current| current.generation == generation)
+                        .ok_or(FileSinkError::Exists)?;
+                    // A transient failure may have hidden a successful patch.
+                    if custom
+                        .iter()
+                        .all(|(key, value)| current.metadata.get(key) == Some(value))
+                    {
+                        return Ok(current);
+                    }
+                    metageneration = current.metageneration;
+                }
+                Err(error) => return Err(map_error(error)),
+            }
+        }
+        Err(FileSinkError::Unavailable)
+    }
+}
+
+impl FileSink for GcsFileSink {
+    fn existing(&mut self, name: &str) -> Result<Option<ExistingFile>, FileSinkError> {
+        let object = self.object(name);
+        let found = self.metadata(&object)?;
+        Ok(found.map(|found| ExistingFile {
+            path: self.uri(&object),
+            generation: Some(found.generation),
+            bytes: found.bytes,
+            sha256: found.metadata.get(SHA256_METADATA).cloned(),
+            content_type: Some(found.content_type).filter(|text| !text.is_empty()),
+        }))
+    }
+
+    fn touch(&mut self, file: &ExistingFile) -> Result<(), FileSinkError> {
+        let object = self.object_of_path(&file.path)?;
+        let current = self
+            .metadata(&object)?
+            .filter(|current| Some(current.generation) == file.generation)
+            .ok_or(FileSinkError::Exists)?;
+        let custom = HashMap::from([(LAST_RUN_METADATA.to_owned(), self.run_id.clone())]);
+        self.patch(&object, current.generation, current.metageneration, &custom)
+            .map(|_| ())
+    }
+
+    fn adopt(&mut self, file: &ExistingFile, max_bytes: u64) -> Result<FileObject, FileSinkError> {
+        let object = self.object_of_path(&file.path)?;
+        let generation = file.generation.ok_or(FileSinkError::Unavailable)?;
+        let (bytes, sha256) = self
+            .retry_storage(|client, bucket| {
+                // A bounded read of a large object takes longer than a metadata call.
+                client.digest_object(
+                    bucket,
+                    &object,
+                    generation,
+                    max_bytes,
+                    Duration::from_secs(300),
+                )
+            })
+            .map_err(map_error)?;
+        let current = self
+            .metadata(&object)?
+            .filter(|current| current.generation == generation)
+            .ok_or(FileSinkError::Exists)?;
+        let custom = HashMap::from([
+            (SHA256_METADATA.to_owned(), sha256.clone()),
+            (LAST_RUN_METADATA.to_owned(), self.run_id.clone()),
+        ]);
+        self.patch(&object, generation, current.metageneration, &custom)?;
+        Ok(FileObject {
+            path: file.path.clone(),
+            generation: Some(generation),
+            bytes,
+            sha256,
+            content_type: file.content_type.clone(),
+        })
+    }
+
+    fn create(
+        &mut self,
+        request: &FileCreate<'_>,
+        source: &mut (dyn Read + Send),
+    ) -> Result<CreatedFile, FileSinkError> {
+        self.upload(request, source, None)
+    }
+
+    fn supports_empty_replacement(&self) -> bool {
+        true
+    }
+
+    fn replace_empty(
+        &mut self,
+        request: &FileCreate<'_>,
+        existing: &ExistingFile,
+        source: &mut (dyn Read + Send),
+    ) -> Result<CreatedFile, FileSinkError> {
+        self.upload(request, source, Some(existing))
+    }
+
+    fn seal(
+        &mut self,
+        created: &CreatedFile,
+        sha256: &str,
+        bytes: u64,
+        content_type: &str,
+    ) -> Result<FileObject, FileSinkError> {
+        let object = self.object_of_path(&created.path)?;
+        let generation = created.generation.ok_or(FileSinkError::Unavailable)?;
+        let stored = match self.created.take() {
+            Some((name, stored)) if name == object && stored.generation == generation => stored,
+            _ => self
+                .metadata(&object)?
+                .filter(|current| current.generation == generation)
+                .ok_or(FileSinkError::Integrity)?,
+        };
+        // The bytes the object holds are the bytes the reader counted: a difference means the
+        // upload stored something else than was sent.
+        if stored.bytes != bytes {
+            return Err(FileSinkError::Integrity);
+        }
+        let custom = HashMap::from([(SHA256_METADATA.to_owned(), sha256.to_owned())]);
+        self.patch(&object, generation, stored.metageneration, &custom)?;
+        Ok(FileObject {
+            path: created.path.clone(),
+            generation: Some(generation),
+            bytes,
+            sha256: sha256.to_owned(),
+            content_type: Some(content_type.to_owned()),
+        })
+    }
+}

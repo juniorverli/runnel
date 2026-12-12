@@ -1,0 +1,32 @@
+[package]
+name = "runnel-gcs-client"
+publish = false
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "The Cloud Storage client port and its Google SDK implementation, shared by the GCS destination and the secret rotation guard."
+
+[dependencies]
+runnel-core = { path = "../../../runnel/core" }
+runnel-gcp-auth = { path = "../gcp-auth" }
+runnel-object-store = { path = "../../../common/object-store" }
+google-cloud-gax.workspace = true
+google-cloud-auth.workspace = true
+google-cloud-storage = "1.19.0"
+tokio = { workspace = true, features = ["fs", "sync"] }
+bytes = "1.11.0"
+chrono.workspace = true
+sha2.workspace = true
+hex.workspace = true
+
+[dev-dependencies]
+reqwest.workspace = true
+serde_json.workspace = true
+base64.workspace = true
+crc32c.workspace = true
+tiny_http.workspace = true
+url.workspace = true
+
+[lints]
+workspace = true

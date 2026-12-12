@@ -1,0 +1,22 @@
+api_version: runnel/v1
+kind: duckdb
+config_schema:
+  type: object
+  additionalProperties: false
+  required: [path]
+  properties:
+    path:
+      type: string
+      minLength: 1
+      maxLength: 4096
+      description: Local DuckDB database file path.
+    schema:
+      type: string
+      minLength: 1
+      maxLength: 128
+      default: main
+      description: Default schema for tables that do not declare one.
+    read_only:
+      type: boolean
+      default: true
+      description: Open the DuckDB file in read-only mode (default true).

@@ -1,0 +1,22 @@
+# Test image of dev/scripts/cloud-build-test-image/cloudbuild.yaml: the binaries that its build step
+# leaves in out/ (the list is deploy/release-binaries.txt), and the official manifests, on a
+# distroless glibc base. `runnel sluice` finds `sluice` beside `runnel`. There is
+# no tini: `runnel serve` runs as PID 1, handles SIGTERM itself and waits for its own `run` children.
+# The release image is built from deploy/Dockerfile.
+FROM rust:1.98.1-slim-bookworm@sha256:ff521445a372125ed4f76e1453a1f8098f2d05332d1601d30db1c1f62757e730 AS manifests
+WORKDIR /workspace
+COPY sources/ sources/
+RUN sha256sum --check sources/image-manifest-allowlist.sha256 \
+    && mkdir -p /out/manifests \
+    && while read -r digest path; do \
+        case "$digest" in ''|'#'*) continue ;; esac; \
+        name="$(basename "$(dirname "$path")")"; \
+        cp "$path" "/out/manifests/$name.yaml" || exit 1; \
+    done < sources/image-manifest-allowlist.sha256
+
+# Digest read 2026-11-20; re-derive with: docker buildx imagetools inspect gcr.io/distroless/cc-debian12:nonroot
+FROM gcr.io/distroless/cc-debian12:nonroot@sha256:9dac0a79194e45a7da0158a9c6da57b217585af0786db3845d1f0ec1a0dd182f
+COPY out/ /usr/local/bin/
+COPY --from=manifests /out/manifests/ /usr/share/runnel/manifests/
+USER 65532:65532
+ENTRYPOINT ["/usr/local/bin/runnel"]

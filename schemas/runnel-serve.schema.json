@@ -1,0 +1,102 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Runnel serve project",
+  "description": "A serve project (kind: serve) for runnel serve --serve-project: the Connection documents one process hosts, each on its own cadence (interval_seconds, else the uniform period of its schedule) or after another connection, and the limits of the whole process. The listed documents are the one-document Connection form, unchanged; a document with a sluice block runs as a sluice run child. Keys not listed here are rejected. This schema checks shape only; runnel validate --serve-project stays authoritative.",
+  "type": "object",
+  "required": ["api_version", "kind", "limits", "connections"],
+  "additionalProperties": false,
+  "properties": {
+    "api_version": {
+      "description": "The only api_version a serve project may declare.",
+      "const": "runnel/v1"
+    },
+    "kind": {
+      "description": "The document kind.",
+      "const": "serve"
+    },
+    "limits": {
+      "description": "The limits of the whole process.",
+      "type": "object",
+      "required": ["max_concurrent_runs"],
+      "additionalProperties": false,
+      "properties": {
+        "max_concurrent_runs": {
+          "description": "Runs the process holds at once, across every connection. A tick that finds every slot held is skipped, never queued.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 64
+        },
+        "memory_bytes": {
+          "description": "The total estimated run memory of the process, in bytes, in place of --memory-limit-bytes. Each run gets memory_bytes / max_concurrent_runs, which must be at least 8 times the batch and record sizes together. A sluice run child gets the same share, as its --memory-limit-bytes and its RUNNEL_INSTANCE_MEMORY_BYTES.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "shutdown_seconds": {
+          "description": "How long a stopping process waits for its runs after SIGTERM. Defaults to 9, the most Cloud Run allows; a VM can allow more.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3600,
+          "default": 9
+        }
+      }
+    },
+    "classes": {
+      "description": "Concurrency classes. Each caps the runs of its connections at once, so a long backfill cannot take the slots of a frequent loop. The class default, capped at limits.max_concurrent_runs, holds every connection that names no class.",
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "required": ["max_concurrent_runs"],
+        "additionalProperties": false,
+        "properties": {
+          "max_concurrent_runs": {
+            "description": "Runs of this class at once; at most limits.max_concurrent_runs.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 64
+          }
+        }
+      }
+    },
+    "connections": {
+      "description": "The hosted connections, each listed once.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 256,
+      "items": {
+        "type": "object",
+        "required": ["connection"],
+        "additionalProperties": false,
+        "properties": {
+          "connection": {
+            "description": "Path to a Connection document in its one-document form (it names its source and destination). Relative paths resolve from the serve project. A document with a sluice block runs as a sluice run child, checked by sluice validate.",
+            "type": "string",
+            "minLength": 1
+          },
+          "class": {
+            "description": "A class declared under classes. Defaults to default.",
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+          },
+          "sha256": {
+            "description": "The SHA-256 the Connection document must have, checked at startup and before every run. It replaces RUNNEL_CONNECTION_CONFIG_SHA256, which a serve project refuses.",
+            "type": "string",
+            "pattern": "^[0-9a-fA-F]{64}$"
+          },
+          "after": {
+            "description": "The connection_id of another connection of this project. This connection then has no timer of its own: it runs once after each run of that connection that committed a new generation (not an idle or a reused run), at most one run at a time, with one follow-up held while it runs. A chain is at most 3 links long and never loops.",
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+          },
+          "stage": {
+            "description": "A stage of the Connection's sluice key (a map of stage ids). The entry then runs sluice run --stage <id> in place of the Connection's extraction, and its id in the project, in after links and in the state is the stage id. Usually combined with after: <the Connection id>, so the stage runs once after each extraction that committed.",
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+          }
+        }
+      }
+    }
+  }
+}

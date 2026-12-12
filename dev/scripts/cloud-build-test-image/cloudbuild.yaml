@@ -1,0 +1,45 @@
+# A fast linux/amd64 TEST image for Cloud Run trials, built in Cloud Build with a cached target
+# directory. It is not the production image: that one is `deploy/Dockerfile --target runtime`, built
+# with the release profile (fat LTO) and started by tini. This one builds the release profile with
+# LTO off and 16 codegen units, keeps `target/` as a tar object in GCS between builds, and copies the
+# binaries (runnel, runnel-ops, sluice and ouzel, listed in deploy/release-binaries.txt) onto a distroless
+# glibc base (Dockerfile.runtime-only beside this file). Configuration is supplied at runtime.
+# The release image of the same binaries is dev/scripts/cloud-build-release-image/.
+#
+# Run from the repository root (the build context):
+#
+#   gcloud builds submit . --project example-project --region us-central1 \
+#     --config dev/scripts/cloud-build-test-image/cloudbuild.yaml \
+#     --gcs-source-staging-dir gs://example-bucket/_cloudbuild-source \
+#     --substitutions _CACHE=gs://example-bucket/_build-cache/target.tar,_IMAGE=us-central1-docker.pkg.dev/example-project/example-repo/runnel:test-1
+#
+# Measured in a development project (E2_HIGHCPU_8): first build 5 min 29 s (cargo 4 min 31 s),
+# rebuild from the cache with no source change 61 s (cargo 3.6 s, cache restore 7 s, save 5 s).
+# Delete the cache object, the staged sources and the image when the trial ends.
+substitutions:
+  _CACHE: gs://example-bucket/_build-cache/target.tar
+  _IMAGE: us-central1-docker.pkg.dev/example-project/example-repo/runnel:test
+  _LTO: "off"
+  _CGU: "16"
+steps:
+- id: restore-cache
+  name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim@sha256:399af28abb07ff5578b88a027761f2d468a685e68373b5433796fd8f85488e75
+  entrypoint: bash
+  args: ["-c", "date -u +%s > /workspace/t0; if gcloud storage cp ${_CACHE} /workspace/cache.tar; then tar -xf /workspace/cache.tar -C /workspace && rm /workspace/cache.tar && echo cache-restored; else echo no-cache; fi; date -u +%s > /workspace/t1"]
+- id: build-binary
+  name: rust:1.98.1-slim-bookworm@sha256:ff521445a372125ed4f76e1453a1f8098f2d05332d1601d30db1c1f62757e730
+  entrypoint: bash
+  env: ["RUSTUP_TOOLCHAIN=1.98.1", "CARGO_INCREMENTAL=0", "CARGO_PROFILE_RELEASE_LTO=${_LTO}", "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=${_CGU}"]
+  args: ["-c", "deploy/build-binaries.sh out && date -u +%s > /workspace/t2"]
+- id: image
+  name: gcr.io/cloud-builders/docker
+  args: ["build", "-f", "dev/scripts/cloud-build-test-image/Dockerfile.runtime-only", "-t", "${_IMAGE}", "."]
+- id: save-cache
+  name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim@sha256:399af28abb07ff5578b88a027761f2d468a685e68373b5433796fd8f85488e75
+  entrypoint: bash
+  args: ["-c", "date -u +%s > /workspace/t3; tar -cf /workspace/cache.tar target && gcloud storage cp /workspace/cache.tar ${_CACHE}; date -u +%s > /workspace/t4; echo restore=$(( $(cat /workspace/t1) - $(cat /workspace/t0) ))s build=$(( $(cat /workspace/t2) - $(cat /workspace/t1) ))s save=$(( $(cat /workspace/t4) - $(cat /workspace/t3) ))s"]
+# Cloud Build pushes the image after the last step and records its digest; deploy by that digest.
+images: ["${_IMAGE}"]
+timeout: 3600s
+options:
+  machineType: E2_HIGHCPU_8

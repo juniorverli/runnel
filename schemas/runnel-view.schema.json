@@ -1,0 +1,116 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Runnel view document",
+  "description": "The document of a view source (kind: runnel-view), which a Source document with type: view names in manifest: it reads another connection's committed view. The origin names its store with exactly one of bucket (a GCS bucket) and path (the absolute directory of a local destination). This schema checks shape only; runnel validate stays authoritative.",
+  "type": "object",
+  "required": [
+    "api_version",
+    "kind",
+    "origin",
+    "streams"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "api_version": {
+      "description": "The only api_version a Runnel document may declare.",
+      "const": "runnel/v1"
+    },
+    "kind": {
+      "description": "Must be runnel-view.",
+      "const": "runnel-view"
+    },
+    "origin": {
+      "type": "object",
+      "required": [
+        "connection_id",
+        "format"
+      ],
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "required": [
+            "bucket"
+          ]
+        },
+        {
+          "required": [
+            "path"
+          ]
+        }
+      ],
+      "properties": {
+        "connection_id": {
+          "description": "The origin connection whose commit pointer is read.",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,128}$"
+        },
+        "bucket": {
+          "description": "The origin's GCS bucket. Name this or path, not both.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 222,
+          "pattern": "^[a-z0-9._-]+$"
+        },
+        "prefix": {
+          "description": "With bucket: the origin destination's prefix, under which its commit pointer lies (`<prefix>/_runnel/`). Empty or absent for an origin without a prefix.",
+          "type": "string",
+          "maxLength": 1024
+        },
+        "path": {
+          "description": "The absolute directory of an origin that wrote to a local destination. It must exist when the run starts. Name this or bucket, not both.",
+          "type": "string",
+          "maxLength": 2048,
+          "pattern": "^/[^/\\\\]"
+        },
+        "format": {
+          "description": "The format of the origin's objects.",
+          "enum": [
+            "avro",
+            "parquet",
+            "csv",
+            "orc"
+          ]
+        }
+      }
+    },
+    "streams": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 256,
+      "items": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "description": "The name the stream is read under: the origin stream name, unless origin.stream names another.",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "origin": {
+            "description": "Optional. Where this stream was committed, when it is not the document's origin under the same name: another connection of the same store (connection_id), another stream name there (stream), or both. The store and the format are the document's origin's.",
+            "type": "object",
+            "additionalProperties": false,
+            "minProperties": 1,
+            "properties": {
+              "connection_id": {
+                "description": "The connection that committed the stream, in the store of the document's origin.",
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,128}$"
+              },
+              "stream": {
+                "description": "The stream's name in that connection's commits.",
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

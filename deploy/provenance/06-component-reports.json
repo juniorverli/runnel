@@ -1,0 +1,17 @@
+{
+  "origin": "Measurements of separately fetched Airbyte manifests: usage reports, a conformance baseline and conformance reports. All were removed on 2026-12-05. The usage report that is in the tree now has the same file names as two of them, but it measures only the manifests written in this repository; record 10 covers it.",
+  "license": "No file remains under this record.",
+  "removed_on": "2026-12-05",
+  "removal_reason": "Nothing derived from an Elastic-licensed or Enterprise connector stays in the repository. The conformance reports and the Airbyte-wide usage census were derived from fetched manifests that were not limited to MIT-licensed connectors. The corpus the tests read, five manifests written in this repository, replaced them.",
+  "patterns": [],
+  "files": [],
+  "removed_files": [
+    "docs/compatibility/airbyte-component-usage-cdk-v7.45.0-manifest-sha256.txt",
+    "docs/compatibility/airbyte-component-usage.json",
+    "docs/compatibility/airbyte-component-usage.md",
+    "docs/compatibility/real-manifest-conformance-adapted.json",
+    "docs/compatibility/real-manifest-conformance-refresh-adapted.json",
+    "docs/compatibility/real-manifest-conformance-refresh.json",
+    "docs/compatibility/real-manifest-conformance.json"
+  ]
+}

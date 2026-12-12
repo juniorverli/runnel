@@ -1,0 +1,524 @@
+//! Golden pins for the Avro and Parquet part sinks, through the public API only: the staged
+//! objects of one fixed scenario, their stored bytes, their decoded records, the Avro header and
+//! the buffer metrics. The literals were recorded before the sinks shared one generic core.
+use runnel_core::execution::{ExecutionError, ObjectPort, RecordSink};
+use runnel_formats::{
+    AvroRecordSink, BatchLimits, CompleteOutput, CsvRecordSink, OrcRecordSink, ParquetRecordSink,
+    decode_avro_records, decode_csv_records, decode_orc_records, decode_parquet_records,
+};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+/// The writer schema an Avro part's header carries, as the file stores it.
+const AVRO_WRITER_SCHEMA: &str = r#"{"type":"record","name":"runnel_record","fields":[{"name":"active","type":"boolean"},{"name":"id","type":"long"},{"name":"name","type":"string"},{"name":"stamp","type":["null",{"type":"long","logicalType":"timestamp-micros"}],"default":null},{"name":"_runnel_data_json","type":"string"}]}"#;
+
+/// Each stored object's path and bytes, in the order the sink stored them.
+type StoredObjects = Vec<(String, Vec<u8>)>;
+
+/// Records every object the sink stores, in the order it stores them.
+#[derive(Clone, Default)]
+struct MemoryStore(Arc<Mutex<StoredObjects>>);
+
+impl ObjectPort for MemoryStore {
+    fn put(
+        &mut self,
+        path: &str,
+        data: Vec<u8>,
+        _timeout: Duration,
+    ) -> Result<u64, ExecutionError> {
+        let mut objects = self.0.lock().unwrap();
+        objects.push((path.to_owned(), data));
+        Ok(objects.len() as u64)
+    }
+}
+
+struct Run {
+    output: CompleteOutput,
+    stored: Vec<(String, Vec<u8>)>,
+}
+
+fn schema() -> Value {
+    json!({
+        "type": "object",
+        "required": ["id", "name", "active"],
+        "properties": {
+            "id": {"type": "integer"},
+            "name": {"type": "string"},
+            "active": {"type": "boolean"},
+            "stamp": {"type": "string", "format": "date-time", "nullable": true}
+        }
+    })
+}
+
+fn limits() -> BatchLimits {
+    BatchLimits {
+        records: 2,
+        bytes: 1024 * 1024,
+        upload_timeout: Duration::from_secs(5),
+    }
+}
+
+/// Stream 0 with 3 records, stream 2 with 1 record, stream 0 again with 1 record.
+fn write_pages(sink: &mut impl RecordSink) {
+    sink.page(
+        0,
+        &[
+            json!({"id": 1, "name": "Ada", "active": true, "stamp": "2024-01-02T03:04:05Z", "_runnel_data_json": "{\"extra\":1}"}),
+            json!({"id": 2, "name": "Grace", "active": false, "stamp": null, "_runnel_data_json": "{}"}),
+            json!({"id": 3, "name": "Linus", "active": true, "stamp": "2024-02-03T04:05:06Z", "_runnel_data_json": "{\"n\":3}"}),
+        ],
+    )
+    .unwrap();
+    sink.page(
+        2,
+        &[
+            json!({"id": 10, "name": "Edsger", "active": false, "stamp": "2024-03-04T05:06:07Z", "_runnel_data_json": "{\"x\":true}"}),
+        ],
+    )
+    .unwrap();
+    sink.page(
+        0,
+        &[json!({"id": 4, "name": "Ken", "active": true, "stamp": null, "_runnel_data_json": "{}"})],
+    )
+    .unwrap();
+}
+
+fn avro_run() -> Run {
+    let store = MemoryStore::default();
+    let inspect = store.clone();
+    let mut sink = AvroRecordSink::new(
+        store,
+        "base".into(),
+        "connection".into(),
+        "run".into(),
+        "attempt".into(),
+        &schema(),
+        limits(),
+    )
+    .unwrap();
+    write_pages(&mut sink);
+    let output = sink.finish().unwrap();
+    let stored = inspect.0.lock().unwrap().clone();
+    Run { output, stored }
+}
+
+fn parquet_run() -> Run {
+    let store = MemoryStore::default();
+    let inspect = store.clone();
+    let mut sink = ParquetRecordSink::new(
+        store,
+        "base".into(),
+        "connection".into(),
+        "run".into(),
+        "attempt".into(),
+        &schema(),
+        limits(),
+    )
+    .unwrap();
+    write_pages(&mut sink);
+    let output = sink.finish().unwrap();
+    let stored = inspect.0.lock().unwrap().clone();
+    Run { output, stored }
+}
+
+/// The container header's metadata map as the file stores it (all values here are UTF-8).
+fn avro_header(bytes: &[u8]) -> BTreeMap<String, String> {
+    fn read_long(bytes: &[u8], at: &mut usize) -> i64 {
+        let mut value = 0u64;
+        let mut shift = 0;
+        loop {
+            let byte = bytes[*at];
+            *at += 1;
+            value |= u64::from(byte & 0x7f) << shift;
+            if byte & 0x80 == 0 {
+                break;
+            }
+            shift += 7;
+        }
+        ((value >> 1) as i64) ^ -((value & 1) as i64)
+    }
+    fn read_string(bytes: &[u8], at: &mut usize) -> String {
+        let length = usize::try_from(read_long(bytes, at)).unwrap();
+        let text = String::from_utf8(bytes[*at..*at + length].to_vec()).unwrap();
+        *at += length;
+        text
+    }
+    assert_eq!(&bytes[..4], b"Obj\x01");
+    let mut at = 4;
+    let mut map = BTreeMap::new();
+    loop {
+        let mut count = read_long(bytes, &mut at);
+        if count == 0 {
+            break;
+        }
+        if count < 0 {
+            count = -count;
+            read_long(bytes, &mut at);
+        }
+        for _ in 0..count {
+            let key = read_string(bytes, &mut at);
+            let value = read_string(bytes, &mut at);
+            map.insert(key, value);
+        }
+    }
+    map
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    hex::encode(Sha256::digest(bytes))
+}
+
+/// Path, stream index, part, records and generation of each staged object, in staging order.
+fn layout(output: &CompleteOutput) -> Vec<(String, usize, usize, usize, u64)> {
+    output
+        .objects
+        .iter()
+        .map(|object| {
+            (
+                object.path.clone(),
+                object.stream_index,
+                object.part,
+                object.records,
+                object.generation,
+            )
+        })
+        .collect()
+}
+
+fn expected_layout(extension: &str) -> Vec<(String, usize, usize, usize, u64)> {
+    vec![
+        (
+            format!(
+                "base/_runnel/staging/connection/run/attempt/stream-00000/part-00000.{extension}"
+            ),
+            0,
+            0,
+            2,
+            1,
+        ),
+        (
+            format!(
+                "base/_runnel/staging/connection/run/attempt/stream-00000/part-00001.{extension}"
+            ),
+            0,
+            1,
+            2,
+            2,
+        ),
+        (
+            format!(
+                "base/_runnel/staging/connection/run/attempt/stream-00002/part-00000.{extension}"
+            ),
+            2,
+            0,
+            1,
+            3,
+        ),
+    ]
+}
+
+/// The records each staged object decodes to, in staging order; both formats decode to these.
+fn expected_records() -> Vec<Vec<Value>> {
+    vec![
+        vec![
+            json!({"active": true, "id": 1, "name": "Ada", "_runnel_data_json": "{\"extra\":1}", "stamp": "2024-01-02T03:04:05Z"}),
+            json!({"active": false, "id": 2, "name": "Grace", "_runnel_data_json": "{}", "stamp": null}),
+        ],
+        vec![
+            json!({"active": true, "id": 3, "name": "Linus", "_runnel_data_json": "{\"n\":3}", "stamp": "2024-02-03T04:05:06Z"}),
+            json!({"active": true, "id": 4, "name": "Ken", "_runnel_data_json": "{}", "stamp": null}),
+        ],
+        vec![
+            json!({"active": false, "id": 10, "name": "Edsger", "_runnel_data_json": "{\"x\":true}", "stamp": "2024-03-04T05:06:07Z"}),
+        ],
+    ]
+}
+
+#[test]
+fn avro_sink_output_is_pinned() {
+    let run = avro_run();
+    assert_eq!(layout(&run.output), expected_layout("avro"));
+    assert_eq!(
+        run.output
+            .objects
+            .iter()
+            .map(|object| object.bytes)
+            .collect::<Vec<_>>(),
+        [536, 556, 526]
+    );
+    assert_eq!(run.output.buffer_metrics.peak_buffered_bytes, 1892);
+    assert_eq!(run.output.buffer_metrics.buffered_bytes, 0);
+    assert_eq!(run.output.buffer_metrics.limit_bytes, 64 * 1024 * 1024);
+    let expected = expected_records();
+    assert_eq!(run.stored.len(), expected.len());
+    for ((object, (path, stored)), records) in
+        run.output.objects.iter().zip(&run.stored).zip(expected)
+    {
+        assert_eq!(&object.path, path);
+        assert_eq!(object.bytes, stored.len());
+        assert_eq!(
+            decode_avro_records(stored, stored.len(), 10).unwrap(),
+            records
+        );
+        let header = avro_header(stored);
+        assert_eq!(header["avro.codec"], "snappy");
+        assert_eq!(header["avro.schema"], AVRO_WRITER_SCHEMA);
+        assert_eq!(header["runnel.connection_id"], "connection");
+        assert_eq!(header["runnel.run_id"], "run");
+        assert_eq!(header["runnel.attempt_id"], "attempt");
+        assert_eq!(
+            header["runnel.stream_index"],
+            object.stream_index.to_string()
+        );
+    }
+    // The header's metadata map is in hash order and its sync marker is random, so the
+    // whole-file hash is not stable. The length is: five runs give the same lengths.
+    for _ in 0..5 {
+        let lengths = avro_run()
+            .stored
+            .iter()
+            .map(|(_, bytes)| bytes.len())
+            .collect::<Vec<_>>();
+        assert_eq!(lengths, [536, 556, 526]);
+    }
+}
+
+#[test]
+fn parquet_sink_output_is_pinned_and_deterministic() {
+    let run = parquet_run();
+    assert_eq!(layout(&run.output), expected_layout("parquet"));
+    assert_eq!(
+        run.output
+            .objects
+            .iter()
+            .map(|object| object.bytes)
+            .collect::<Vec<_>>(),
+        [1751, 1739, 1746]
+    );
+    assert_eq!(run.output.buffer_metrics.buffered_bytes, 0);
+    assert_eq!(run.output.buffer_metrics.limit_bytes, 64 * 1024 * 1024);
+    let expected = expected_records();
+    assert_eq!(run.stored.len(), expected.len());
+    for ((object, (path, stored)), records) in
+        run.output.objects.iter().zip(&run.stored).zip(expected)
+    {
+        assert_eq!(&object.path, path);
+        assert_eq!(sha256_hex(stored), object.sha256);
+        let reader = parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder::try_new(
+            bytes::Bytes::copy_from_slice(stored),
+        )
+        .unwrap();
+        use arrow_schema::{DataType, Field, Schema, TimeUnit};
+        let expected_schema = Schema::new(vec![
+            Field::new("active", DataType::Boolean, false),
+            Field::new("id", DataType::Int64, false),
+            Field::new("name", DataType::Utf8, false),
+            Field::new(
+                "stamp",
+                DataType::Timestamp(TimeUnit::Microsecond, Some("UTC".into())),
+                true,
+            ),
+            Field::new("_runnel_data_json", DataType::Utf8, false),
+        ]);
+        assert_eq!(reader.schema().fields(), expected_schema.fields());
+        let group = reader.metadata().row_group(0);
+        for column in group.columns() {
+            assert!(matches!(
+                column.compression(),
+                parquet::basic::Compression::ZSTD(_)
+            ));
+            if column.column_descr().name() == "_runnel_data_json" {
+                assert!(column.dictionary_page_offset().is_none());
+            }
+        }
+        assert_eq!(
+            decode_parquet_records(stored, stored.len(), 10).unwrap(),
+            records
+        );
+    }
+    assert_eq!(
+        run.output
+            .objects
+            .iter()
+            .map(|object| object.sha256.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "d9809a6a204595dfdb0645638f6c30c09eacb958d93d0a11d10af33f45c16bc9",
+            "842929bfe0ec21afadd3ed6f00f54feca5ca87e62509602dfcbe6f74002d3e7a",
+            "7b66e459d31a739a4053346aa28a0bffdcd1c7be4a139d3dd6c307b3a3975cd7",
+        ]
+    );
+    // The peak is an estimate of the memory the writers retain: the output buffers and the
+    // writers' own allocations. Those include the hash tables of the dictionary encoders, whose
+    // control bytes are sized by the CPU's SIMD group width (16 on x86_64 with SSE2, 8 on aarch64),
+    // so the value differs by a few bytes per table between platforms and is not pinned. What holds
+    // everywhere is that the estimate covers at least the largest object the writers produced, stays
+    // under the buffer limit, and is the same for the same input on the same platform.
+    let peak = run.output.buffer_metrics.peak_buffered_bytes;
+    let largest = run
+        .output
+        .objects
+        .iter()
+        .map(|object| object.bytes)
+        .max()
+        .unwrap();
+    assert!(
+        peak >= largest,
+        "the estimate {peak} is below the largest object {largest}"
+    );
+    assert!(peak < run.output.buffer_metrics.limit_bytes);
+    let again = parquet_run();
+    assert_eq!(again.output.buffer_metrics.peak_buffered_bytes, peak);
+    assert_eq!(again.stored, run.stored);
+}
+
+fn csv_run() -> Run {
+    let store = MemoryStore::default();
+    let inspect = store.clone();
+    let mut sink = CsvRecordSink::new(
+        store,
+        "base".into(),
+        "connection".into(),
+        "run".into(),
+        "attempt".into(),
+        &schema(),
+        limits(),
+    )
+    .unwrap();
+    write_pages(&mut sink);
+    let output = sink.finish().unwrap();
+    let stored = inspect.0.lock().unwrap().clone();
+    Run { output, stored }
+}
+
+fn orc_run() -> Run {
+    let store = MemoryStore::default();
+    let inspect = store.clone();
+    let mut sink = OrcRecordSink::new(
+        store,
+        "base".into(),
+        "connection".into(),
+        "run".into(),
+        "attempt".into(),
+        &schema(),
+        limits(),
+    )
+    .unwrap();
+    write_pages(&mut sink);
+    let output = sink.finish().unwrap();
+    let stored = inspect.0.lock().unwrap().clone();
+    Run { output, stored }
+}
+
+/// The stored size and SHA-256 of each CSV object of the scenario, in staging order.
+const CSV_BYTES: [usize; 3] = [108, 103, 93];
+const CSV_SHA256: [&str; 3] = [
+    "943b69b8f0c4234bf25d60fc03404f9ec9b9681b7b18aa1c4eda4f9a1205389c",
+    "18b32104cdba899465f3faeea179c659efdf3374fec2ae6c3e629e067ad9b8b1",
+    "5a750cc67c4d46a724212dae1c7cc39e7b13173ed530a56e8e6d9c8288bc97be",
+];
+
+/// The stored size and SHA-256 of each ORC object of the scenario, in staging order.
+const ORC_BYTES: [usize; 3] = [285, 281, 267];
+const ORC_SHA256: [&str; 3] = [
+    "8e03c2c19945650d3afc936d2050ef4c5d62873e42b7d57be09f1044bc90369a",
+    "060e305a829ecb47ae55e009161c14c2bea6abedeb643493e0f8e0d80b0f42a0",
+    "383a1123075d340d8d8bf5ebb396c0603bd44075a2bec5f8ec4de74a02103dc0",
+];
+
+#[test]
+fn csv_sink_output_is_pinned_and_reads_back_as_the_parquet_decode_gives_it() {
+    let run = csv_run();
+    assert_eq!(layout(&run.output), expected_layout("csv"));
+    let expected = expected_records();
+    assert_eq!(run.stored.len(), expected.len());
+    let bytes: Vec<usize> = run
+        .output
+        .objects
+        .iter()
+        .map(|object| object.bytes)
+        .collect();
+    assert_eq!(bytes, CSV_BYTES, "the CSV object lengths");
+    let digests: Vec<String> = run
+        .stored
+        .iter()
+        .map(|(_, stored)| sha256_hex(stored))
+        .collect();
+    assert_eq!(digests, CSV_SHA256, "the CSV object digests");
+    for (index, ((object, (path, stored)), records)) in run
+        .output
+        .objects
+        .iter()
+        .zip(&run.stored)
+        .zip(expected)
+        .enumerate()
+    {
+        assert_eq!(&object.path, path);
+        assert_eq!(object.bytes, CSV_BYTES[index], "{path}");
+        assert_eq!(sha256_hex(stored), CSV_SHA256[index], "{path}");
+        assert_eq!(object.sha256, CSV_SHA256[index], "{path}");
+        // The header names the declared columns in byte order, then the payload column.
+        let text = std::str::from_utf8(stored).unwrap();
+        assert!(
+            text.starts_with("active,id,name,stamp,_runnel_data_json\r\n"),
+            "{text:?}"
+        );
+        assert_eq!(
+            decode_csv_records(stored, &schema(), stored.len(), 10).unwrap(),
+            records
+        );
+    }
+    assert_eq!(
+        csv_run().stored,
+        run.stored,
+        "the same input gives the same bytes"
+    );
+}
+
+#[test]
+fn orc_sink_output_is_pinned_and_reads_back_as_the_parquet_decode_gives_it() {
+    let run = orc_run();
+    assert_eq!(layout(&run.output), expected_layout("orc"));
+    let expected = expected_records();
+    assert_eq!(run.stored.len(), expected.len());
+    let bytes: Vec<usize> = run
+        .output
+        .objects
+        .iter()
+        .map(|object| object.bytes)
+        .collect();
+    assert_eq!(bytes, ORC_BYTES, "the ORC object lengths");
+    let digests: Vec<String> = run
+        .stored
+        .iter()
+        .map(|(_, stored)| sha256_hex(stored))
+        .collect();
+    assert_eq!(digests, ORC_SHA256, "the ORC object digests");
+    for (index, ((object, (path, stored)), records)) in run
+        .output
+        .objects
+        .iter()
+        .zip(&run.stored)
+        .zip(expected)
+        .enumerate()
+    {
+        assert_eq!(&object.path, path);
+        assert_eq!(object.bytes, ORC_BYTES[index], "{path}");
+        assert_eq!(sha256_hex(stored), ORC_SHA256[index], "{path}");
+        assert_eq!(object.sha256, ORC_SHA256[index], "{path}");
+        assert_eq!(
+            decode_orc_records(stored, &schema(), stored.len(), 10).unwrap(),
+            records
+        );
+    }
+    assert_eq!(
+        orc_run().stored,
+        run.stored,
+        "the same input gives the same bytes"
+    );
+}

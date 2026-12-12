@@ -1,0 +1,19 @@
+# Written for this repository. A manifest that declares only a connection specification, with one
+# secret setting and one ordinary setting, and no stream.
+type: DeclarativeSource
+version: 0.1.0
+spec:
+  type: Spec
+  connection_specification:
+    type: object
+    additionalProperties: false
+    required:
+      - depot_token
+    properties:
+      depot_token:
+        type: string
+        description: The token of the fictional Quayside depot API.
+        secret: true
+      depot_region:
+        type: string
+        default: north

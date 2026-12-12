@@ -1,0 +1,6 @@
+id: pokeapi-example
+streams:
+  - name: pokemon
+    sync_mode: full_refresh
+config:
+  page_size: 200

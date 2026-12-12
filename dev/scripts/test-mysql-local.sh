@@ -1,0 +1,117 @@
+#!/usr/bin/env bash
+# Counted correctness checks of the MySQL destination against an explicitly disposable loopback
+# fixture. --external never provisions or calls a container tool. --local-podman starts one
+# disposable mysql:8.4 in rootless Podman for this run only, with a 768 MiB memory limit, published
+# on a free loopback port, a root password generated for the run and passed through the environment
+# (never on a command line or in a file), and removes it when the script ends.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+usage='usage: dev/scripts/test-mysql-local.sh [--external|--local-podman]'
+[[ $# -le 1 ]] || { echo "$usage" >&2; exit 64; }
+mode=${1:---local-podman}
+container_name=
+test_log=
+cleanup() {
+  [[ -z $container_name ]] || podman rm --force "$container_name" >/dev/null 2>&1 || true
+  [[ -z $test_log ]] || rm -f "$test_log"
+}
+case "$mode" in
+  --external)
+    [[ ${RUNNEL_TEST_MYSQL_DISPOSABLE:-} == 1 ]] || { echo '--external requires RUNNEL_TEST_MYSQL_DISPOSABLE=1 for a disposable loopback fixture' >&2; exit 64; }
+    [[ -n ${RUNNEL_TEST_MYSQL_PASSWORD:-} ]] || { echo '--external requires RUNNEL_TEST_MYSQL_PASSWORD, the root password of the disposable server' >&2; exit 64; }
+    port=${RUNNEL_TEST_MYSQL_PORT:-}
+    if ! [[ $port =~ ^[1-9][0-9]{0,4}$ ]] || ((port > 65535)); then
+      echo '--external requires RUNNEL_TEST_MYSQL_PORT in 1..65535' >&2
+      exit 64
+    fi
+    ;;
+  --local-podman)
+    command -v podman >/dev/null || { echo '--local-podman needs podman' >&2; exit 69; }
+    ;;
+  *) echo "$usage" >&2; exit 64 ;;
+esac
+ci_bin=$(dev/scripts/runnel-ci.sh --print-path)
+test_log=$(mktemp)
+trap cleanup EXIT
+if [[ $mode == --local-podman ]]; then
+  container_name="runnel-mysql-test-${RANDOM}-${RANDOM}"
+  # The password lives in this process's environment only; the container reads it by name.
+  RUNNEL_TEST_MYSQL_PASSWORD=$(head -c 24 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 24)
+  export RUNNEL_TEST_MYSQL_PASSWORD MYSQL_ROOT_PASSWORD=$RUNNEL_TEST_MYSQL_PASSWORD
+  podman run --detach --rm --name "$container_name" --memory 768m \
+    --env MYSQL_ROOT_PASSWORD \
+    --publish 127.0.0.1::3306 docker.io/library/mysql:8.4 \
+    --max-connections=200 --performance-schema=OFF --innodb-buffer-pool-size=128M >/dev/null
+  unset MYSQL_ROOT_PASSWORD
+  port="$(podman port "$container_name" 3306/tcp | head -n 1 | sed 's/.*://')"
+fi
+ready=false
+for _ in $(seq 1 90); do
+  if [[ -z $container_name ]] || podman exec "$container_name" sh -c 'mysqladmin ping --silent --user=root --password="$MYSQL_ROOT_PASSWORD"' >/dev/null 2>&1; then
+    if nc -z -w 1 127.0.0.1 "$port"; then ready=true; break; fi
+  fi
+  sleep 1
+done
+if [[ $ready != true ]]; then
+  [[ -z $container_name ]] || podman logs "$container_name" 2>&1 | sed 's/^/  /' >&2
+  echo 'Disposable loopback MySQL did not become ready.' >&2
+  exit 1
+fi
+export RUNNEL_TEST_MYSQL_DISPOSABLE=1 RUNNEL_TEST_MYSQL_PORT="$port"
+# Each check is one ignored test run alone, so the harness check counts exactly one passing test.
+adapter_unit_tests=(
+  tests::the_control_table_meets_the_store_contract
+  tests::racing_compare_and_swaps_have_exactly_one_winner
+  tests::the_control_table_is_created_once_and_a_foreign_one_is_kept
+)
+for test in "${adapter_unit_tests[@]}"; do
+  cargo test --locked -p runnel-mysql --lib "$test" -- --ignored --exact --nocapture | tee "$test_log"
+  if ! "$ci_bin" verify-harness "$test_log"; then
+    echo "Disposable MySQL gate must execute exactly one passing adapter test: $test." >&2
+    exit 1
+  fi
+done
+destination_tests=(
+  thirty_concurrent_runs_produce_a_single_commit
+  two_racing_runs_have_exactly_one_committer_in_each_of_thirty_rounds
+  two_connections_of_one_database_do_not_block_each_other
+  a_connection_killed_before_commit_leaves_no_rows_and_no_cursor
+  a_connection_killed_after_commit_was_sent_is_recovered_by_the_run_key
+  an_unknown_outcome_is_settled_by_the_next_attempt_without_duplicate_rows
+  an_overwrite_killed_before_commit_keeps_the_previous_rows_and_cursor
+  an_overwrite_killed_after_commit_was_sent_is_recovered_by_the_run_key
+  a_reader_of_an_overwrite_sees_the_old_state_or_the_new_state_never_a_mixture
+  overwrite_replaces_the_table_with_exactly_the_last_run
+  append_keeps_every_row_of_every_run
+  overwrite_deduped_keeps_the_latest_row_of_each_key_in_the_run
+  append_deduped_updates_by_key_and_lets_a_newer_cursor_win
+  deduplicating_modes_refuse_a_record_with_a_null_or_missing_key
+  every_type_round_trips_with_nulls_and_undeclared_fields
+  a_decimal_that_would_lose_digits_is_refused_and_publishes_nothing
+  hostile_column_names_are_quoted_and_never_executed
+  a_hostile_stream_name_makes_a_quoted_table_and_nothing_else
+  a_stream_that_would_take_the_control_table_name_or_overflow_a_name_is_refused
+  schema_evolution_accepts_additive_changes_and_refuses_the_rest
+  an_overwrite_never_retypes_a_column_and_says_so
+  a_table_built_for_another_key_policy_is_refused_and_says_so
+  a_value_a_column_cannot_take_is_refused_with_its_reason_and_publishes_nothing
+  reject_empty_overwrite_keeps_the_table_when_a_run_reads_nothing
+  a_table_the_destination_did_not_create_is_never_written_or_dropped
+  a_run_reports_its_table_and_record_count_in_the_manifest
+  conforms_to_output_contract
+  a_table_from_before_the_contract_gains_the_columns_and_keeps_its_rows
+)
+for test in "${destination_tests[@]}"; do
+  cargo test --locked -p runnel-mysql --features airbyte-import --test destination "$test" -- --ignored --exact --nocapture | tee "$test_log"
+  if ! "$ci_bin" verify-harness "$test_log"; then
+    echo "Disposable MySQL gate must execute exactly one passing destination test: $test." >&2
+    exit 1
+  fi
+done
+for test in the_binary_writes_a_loopback_source_into_mysql_twice the_binary_names_the_refusal_of_a_table_it_does_not_own; do
+  cargo test --locked -p runnel --no-default-features --features http,mysql --test mysql_destination "$test" -- --ignored --exact --nocapture | tee "$test_log"
+  if ! "$ci_bin" verify-harness "$test_log"; then
+    echo "Disposable MySQL gate must execute exactly one passing end-to-end test: $test." >&2
+    exit 1
+  fi
+done

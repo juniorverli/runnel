@@ -1,0 +1,12 @@
+/.agents/
+/target/
+.postman/
+.env*
+!.env.example
+*.tfstate*
+*.tfvars
+.DS_Store
+
+# Python bytecode
+__pycache__/
+*.pyc

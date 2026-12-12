@@ -1,0 +1,47 @@
+[package]
+name = "runnel-postgres"
+publish = false
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[features]
+# Google Cloud IAM database authentication through Application Default Credentials.
+gcp-iam = ["dep:runnel-gcp-auth"]
+# The write side: a `type: postgres` destination. It is separate from the source so that a build
+# that only reads from PostgreSQL does not link or register a writer.
+destination = ["dep:serde_json_canonicalizer", "dep:jsonschema"]
+# Reads an Airbyte-format manifest directly; the tests that feed one need it.
+airbyte-import = ["runnel-core/airbyte-import"]
+
+[dependencies]
+runnel-core = { path = "../../runnel/core" }
+runnel-gcp-auth = { path = "../../providers/gcp/gcp-auth", optional = true }
+serde_json = { workspace = true, features = ["raw_value"] }
+serde.workspace = true
+postgres = { version = "0.19.12", features = ["with-chrono-0_4", "with-uuid-1"] }
+chrono.workspace = true
+# TLS on the workspace rustls and its aws-lc-rs provider; the verifier is the one reqwest uses.
+tokio-postgres-rustls = "0.14"
+rustls.workspace = true
+rustls-platform-verifier = "0.7"
+rustls-pki-types = "1"
+fallible-iterator = "0.2.0"
+uuid.workspace = true
+# Used by the destination only: canonical schema text, and the validation of the record schema a
+# connection declares. Digests come from the core's one owner of them.
+serde_json_canonicalizer = { workspace = true, optional = true }
+jsonschema = { workspace = true, optional = true }
+
+[dev-dependencies]
+runnel-formats = { path = "../../common/formats" }
+sha2.workspace = true
+hex.workspace = true
+
+[lints]
+workspace = true
+
+[[test]]
+name = "destination_db"
+required-features = ["airbyte-import"]

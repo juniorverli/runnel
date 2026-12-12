@@ -1,0 +1,105 @@
+# Written for this repository. A fictional currency-rate API: one date in the path, a secret query
+# identifier and an incremental stream whose cursor is a Unix timestamp.
+type: DeclarativeSource
+version: 7.45.0
+check:
+  type: CheckStream
+  stream_names:
+    - rate_history
+definitions:
+  requester:
+    type: HttpRequester
+    url_base: https://tallyman.example.invalid/api
+    http_method: GET
+    request_parameters:
+      app_id: "{{ config['app_id'] }}"
+spec:
+  type: Spec
+  connection_specification:
+    type: object
+    $schema: http://json-schema.org/draft-07/schema#
+    required:
+      - app_id
+      - start_date
+      - base
+    additionalProperties: true
+    properties:
+      app_id:
+        type: string
+        title: Application identifier
+        airbyte_secret: true
+        order: 0
+      start_date:
+        type: string
+        title: Start date
+        pattern: ^[0-9]{4}-[0-9]{2}-[0-9]{2}$
+        order: 1
+      base:
+        type: string
+        title: Base currency
+        default: USD
+        order: 2
+streams:
+  - type: DeclarativeStream
+    name: rate_history
+    primary_key:
+      - timestamp
+    retriever:
+      type: SimpleRetriever
+      requester:
+        type: HttpRequester
+        url_base: https://tallyman.example.invalid/api
+        path: "historical/{{ config['start_date'] }}.json"
+        http_method: GET
+        request_parameters:
+          app_id: "{{ config['app_id'] }}"
+          base: "{{ config['base'] }}"
+      record_selector:
+        type: RecordSelector
+        extractor:
+          type: DpathExtractor
+          field_path: []
+    incremental_sync:
+      type: DatetimeBasedCursor
+      cursor_field: timestamp
+      datetime_format: "%s"
+      start_datetime:
+        type: MinMaxDatetime
+        datetime: "{{ config['start_date'] }}"
+        datetime_format: "%Y-%m-%d"
+    schema_loader:
+      type: InlineSchemaLoader
+      schema:
+        $schema: http://json-schema.org/draft-07/schema#
+        type: object
+        additionalProperties: true
+        properties:
+          base:
+            type: string
+          rates:
+            type: object
+          timestamp:
+            type: integer
+  - type: DeclarativeStream
+    name: currency_names
+    primary_key:
+      - code
+    retriever:
+      type: SimpleRetriever
+      requester:
+        $ref: "#/definitions/requester"
+        path: currencies.json
+      record_selector:
+        type: RecordSelector
+        extractor:
+          type: DpathExtractor
+          field_path: []
+    schema_loader:
+      type: InlineSchemaLoader
+      schema:
+        $schema: http://json-schema.org/draft-07/schema#
+        type: object
+        additionalProperties: true
+        properties:
+          code:
+            type: string

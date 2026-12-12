@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "connection_id": "conn",
+  "run_id": "run",
+  "source_identity": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "connection_identity": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+  "destination_identity": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+  "refresh": {
+    "items": true
+  },
+  "based_on": {
+    "items": 0
+  },
+  "streams": {
+    "items": {
+      "run_id": "run",
+      "generation_id": 1,
+      "extracted_at": "2026-09-28T12:00:00Z"
+    }
+  }
+}

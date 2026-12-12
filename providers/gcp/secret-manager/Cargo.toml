@@ -1,0 +1,29 @@
+[package]
+name = "runnel-secret-manager"
+publish = false
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Google Secret Manager access with version pins, the secret reference syntax and the credential rotation guard."
+
+[dependencies]
+runnel-core = { path = "../../../runnel/core" }
+runnel-gcp-auth = { path = "../gcp-auth" }
+runnel-gcs-client = { path = "../gcs-client" }
+google-cloud-secretmanager-v1.workspace = true
+google-cloud-gax.workspace = true
+tokio.workspace = true
+serde.workspace = true
+serde_json = { workspace = true, features = ["arbitrary_precision"] }
+crc32c.workspace = true
+chrono.workspace = true
+sha2.workspace = true
+hex.workspace = true
+
+[dev-dependencies]
+google-cloud-iam-v1 = "1.13.0"
+tokio = { workspace = true, features = ["sync"] }
+
+[lints]
+workspace = true

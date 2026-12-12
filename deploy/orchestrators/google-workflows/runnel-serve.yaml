@@ -1,0 +1,57 @@
+# Example Google Cloud Workflows definition that calls `runnel serve` on a private Cloud Run
+# Service (`POST /run`), reading the serve token from Secret Manager.
+# This is an example only and has not been run in CI or against GCP.
+#
+# Auth & secret handling:
+#   - Cloud Run IAM consumes the OIDC identity token in `Authorization` (added by `auth.type: OIDC`),
+#     so the application serve token MUST be sent in `X-Runnel-Token` (or the header named by
+#     `RUNNEL_SERVE_AUTH_HEADER`; `sluice serve` uses `X-Sluice-Token`).
+#   - The serve token must hold at least 32 bytes of printable ASCII with no space or newline (`openssl rand -base64 32 | tr -d '\n'`);
+#     `serve` refuses shorter tokens with exit code 2 (`RNL-SERVE-AUTH-TOKEN-TOO-SHORT`). The
+#     token must be stored in Secret Manager without a
+#     trailing newline (e.g. `openssl rand -base64 32 | tr -d '\n' | gcloud secrets versions add runnel-serve-auth-token --data-file=-`
+#     or `printf '%s' "$TOKEN" | gcloud secrets versions add ... --data-file=-`, never `echo`).
+#   - Never store the token literal in the workflow definition; read it from Secret Manager and do
+#     not enable Workflows `log-all-calls`, which would log the retrieved header value.
+#   - Pub/Sub push and Eventarc cannot supply the serve token, so `POST /pubsub` (and `sluice serve`
+#     `POST /commit`) cannot be invoked by push subscriptions while the token is enabled.
+#
+# Prerequisites:
+#   - Workflows service account holds `roles/run.invoker` on the target Service and
+#     `roles/secretmanager.secretAccessor` on the serve-token secret.
+main:
+  params: [args]
+  steps:
+    - init:
+        assign:
+          - project_id: ${default(map.get(args, "project_id"), "example-project")}
+          - service_url: ${args.service_url}
+          - secret_id: ${default(map.get(args, "serve_token_secret"), "runnel-serve-auth-token")}
+          - secret_version: ${default(map.get(args, "serve_token_version"), "latest")}
+          - idempotency_key: ${"wf-" + sys.get_env("GOOGLE_CLOUD_WORKFLOW_EXECUTION_ID")}
+
+    - read_serve_token:
+        call: googleapis.secretmanager.v1.projects.secrets.versions.accessString
+        args:
+          project_id: ${project_id}
+          secret_id: ${secret_id}
+          version: ${secret_version}
+        result: serve_token
+
+    - invoke_serve:
+        call: http.post
+        args:
+          url: ${service_url + "/run"}
+          auth:
+            type: OIDC
+            audience: ${service_url}
+          headers:
+            X-Runnel-Token: ${serve_token}
+            x-runnel-idempotency-key: ${idempotency_key}
+        result: response
+
+    - return_result:
+        return:
+          status: ${response.code}
+          idempotency_key: ${idempotency_key}
+          body: ${response.body}

@@ -1,0 +1,11 @@
+# Example systemd timer unit for `runnel.service`. Not tested in CI.
+[Unit]
+Description=Run Runnel API extraction every 15 minutes
+
+[Timer]
+OnCalendar=*:0/15
+# Catch up once after downtime; Runnel does not enqueue one run per missed tick.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,41 @@
+[package]
+name = "runnel-mcp"
+publish = false
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Model Context Protocol server over stdio: the read and validation commands of runnel as tools for an AI agent."
+
+[[bin]]
+name = "runnel-mcp"
+path = "src/main.rs"
+
+# The server runs the `runnel` executable for its commands. `runnel-core` gives it the document parser (to follow the
+# links of a connection) and the diagnostic registry (the `explain` tool); `runnel-runtime` the
+# shared exit codes, argument parsing and panic line. It is in `deploy/release-binaries.txt`,
+# so the release archives and the image ship it beside `runnel`: see docs/operations/mcp.md.
+[features]
+default = ["otel-otlp"]
+otel = ["runnel-runtime/otel"]
+otel-otlp = ["otel", "runnel-runtime/otel-otlp"]
+
+[dependencies]
+runnel-core = { path = "../core" }
+runnel-runtime = { path = "../../common/runtime", default-features = false }
+clap.workspace = true
+serde_json.workspace = true
+# The encoded forms of a secret value that a result is searched for.
+base64.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1.5", features = ["process"] }
+
+[dev-dependencies]
+prost = "0.14.6"
+opentelemetry-proto = { version = "0.33.0", default-features = false, features = ["gen-tonic-messages", "trace", "metrics", "logs"] }
+# The loopback source of the audit regression battery (runnel/cli/tests/audit_regression/source.rs).
+tiny_http.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,852 @@
+{
+  "schema_version": 1,
+  "binary": "runnel-ops",
+  "version": "0.1.0-rc.1",
+  "global_arguments": [
+    {
+      "long": "--log-level",
+      "value_name": "LEVEL",
+      "value_type": "string",
+      "required": false,
+      "repeatable": false,
+      "help": "Level of the structured events on stderr: `error`, `warn`, `info` (the default) or `debug`. Overrides `RUNNEL_LOG_LEVEL`"
+    },
+    {
+      "long": "--json",
+      "value_type": "boolean",
+      "required": false,
+      "repeatable": false,
+      "help": "Emit machine-readable JSON on stdout and errors on stderr"
+    },
+    {
+      "long": "--quiet",
+      "short": "-q",
+      "value_type": "boolean",
+      "required": false,
+      "repeatable": false,
+      "help": "Suppress non-error progress and info logs on stderr (mirrors `RUNNEL_QUIET=1`)"
+    }
+  ],
+  "commands": [
+    {
+      "path": [
+        "attachments",
+        "inventory"
+      ],
+      "about": "Inspect attachment metadata in one pinned committed stream; does not copy files",
+      "takes_documents": [
+        "connection:reads"
+      ],
+      "effect": "none",
+      "reaches": [
+        "destination"
+      ],
+      "arguments": [
+        {
+          "long": "--connection",
+          "value_name": "CONNECTION",
+          "value_type": "path",
+          "required": true,
+          "repeatable": false,
+          "help": "The Connection document. Its destination must be `gcs`: the bucket and the prefix are read from it, and any other type is refused before a client is built"
+        },
+        {
+          "long": "--stream",
+          "value_name": "STREAM",
+          "value_type": "string",
+          "required": true,
+          "repeatable": false,
+          "help": "The stream: its name, or `namespace/name` for a stream with a namespace"
+        },
+        {
+          "long": "--pointer-generation",
+          "value_name": "POINTER_GENERATION",
+          "value_type": "integer",
+          "required": true,
+          "repeatable": false,
+          "help": "Exact generation captured from the connection's commit pointer"
+        },
+        {
+          "long": "--descriptor",
+          "value_name": "DESCRIPTOR",
+          "value_type": "path",
+          "required": true,
+          "repeatable": false,
+          "help": "Local JSON attachment descriptor, containing paths and limits, never URLs"
+        },
+        {
+          "long": "--format",
+          "value_name": "FORMAT",
+          "value_type": "string",
+          "possible_values": [
+            "parquet",
+            "avro",
+            "csv",
+            "orc"
+          ],
+          "required": true,
+          "repeatable": false,
+          "help": "Physical format of the committed stream; checked against its identity"
+        },
+        {
+          "long": "--max-objects",
+          "value_name": "MAX_OBJECTS",
+          "value_type": "integer",
+          "default": "1024",
+          "required": false,
+          "repeatable": false
+        },
+        {
+          "long": "--max-object-bytes",
+          "value_name": "MAX_OBJECT_BYTES",
+          "value_type": "integer",
+          "default": "33554432",
+          "required": false,
+          "repeatable": false
+        },
+        {
+          "long": "--max-input-bytes",
+          "value_name": "MAX_INPUT_BYTES",
+          "value_type": "integer",
+          "default": "268435456",
+          "required": false,
+          "repeatable": false
+        },
+        {
+          "long": "--max-rows",
+          "value_name": "MAX_ROWS",
+          "value_type": "integer",
+          "default": "10000",
+          "required": false,
+          "repeatable": false
+        },
+        {
+          "long": "--memory-bytes",
+          "value_name": "MEMORY_BYTES",
+          "value_type": "integer",
+          "default": "134217728",
+          "required": false,
+          "repeatable": false,
+          "help": "Estimated total workspace, divided among decoding, inventory, retained summaries and output (not an RSS limit)"
+        },
+        {
+          "long": "--max-summary-bytes",
+          "value_name": "MAX_SUMMARY_BYTES",
+          "value_type": "integer",
+          "default": "16777216",
+          "required": false,
+          "repeatable": false,
+          "help": "Maximum serialized size of retained parent summaries"
+        },
+        {
+          "long": "--timeout-seconds",
+          "value_name": "TIMEOUT_SECONDS",
+          "value_type": "integer",
+          "default": "900",
+          "required": false,
+          "repeatable": false
+        }
+      ]
+    },
+    {
+      "path": [
+        "attachments",
+        "sync"
+      ],
+      "about": "Copy observed attachments from a pinned committed stream",
+      "takes_documents": [
+        "connection:reads"
+      ],
+      "effect": "writes_destination",
+      "reaches": [
+        "source",
+        "destination"
+      ],
+      "available": false,
+      "feature": "http",
+      "arguments": [
+        {
+          "long": "--connection",
+          "value_name": "CONNECTION",
+          "value_type": "path",
+          "required": true,
+          "repeatable": false,
+          "help": "The Connection document. Its destination must be `gcs`: the bucket and the prefix are read from it, and any other type is refused before a client is built"
+        },
+        {
+          "long": "--stream",
+          "value_name": "STREAM",
+          "value_type": "string",
+          "required": true,
+          "repeatable": false,
+          "help": "The stream: its name, or `namespace/name` for a stream with a namespace"
+        },
+        {
+          "long": "--pointer-generation",
+          "value_name": "POINTER_GENERATION",
+          "value_type": "integer",
+          "required": true,
+          "repeatable": false,
+          "help": "Exact generation captured from the connection's commit pointer"
+        },
+        {
+          "long": "--descriptor",
+          "value_name": "DESCRIPTOR",
+          "value_type": "path",
+          "required": true,
+          "repeatable": false,
+          "help": "Local JSON attachment descriptor, containing paths and limits, never URLs"
+        },
+        {
+          "long": "--format",
+          "value_name": "FORMAT",
+          "value_type": "string",
+          "possible_values": [
+            "parquet",
+            "avro",
+            "csv",
+            "orc"
+          ],
+          "required": true,
+          "repeatable": false,
+          "help": "Physical format of the committed stream; checked against its identity"
+        },
+        {
+          "long": "--max-objects",
+          "value_name": "MAX_OBJECTS",
+          "value_type": "integer",
+          "default": "1024",
+          "required": false,
+          "repeatable": false
+        },
+        {
+          "long": "--max-object-bytes",
+          "value_name": "MAX_OBJECT_BYTES",
+          "value_type": "integer",
+          "default": "33554432",
+          "required": false,
+          "repeatable": false
+        },
+        {
+          "long": "--max-input-bytes",
+          "value_name": "MAX_INPUT_BYTES",
+          "value_type": "integer",
+          "default": "268435456",
+          "required": false,
+          "repeatable": false
+        },
+        {
+          "long": "--max-rows",
+          "value_name": "MAX_ROWS",
+          "value_type": "integer",
+          "default": "10000",
+          "required": false,
+          "repeatable": false
+        },
+        {
+          "long": "--memory-bytes",
+          "value_name": "MEMORY_BYTES",
+          "value_type": "integer",
+          "default": "134217728",
+          "required": false,
+          "repeatable": false,
+          "help": "Estimated total workspace, divided among decoding, inventory, retained summaries and output (not an RSS limit)"
+        },
+        {
+          "long": "--max-summary-bytes",
+          "value_name": "MAX_SUMMARY_BYTES",
+          "value_type": "integer",
+          "default": "16777216",
+          "required": false,
+          "repeatable": false,
+          "help": "Maximum serialized size of retained parent summaries"
+        },
+        {
+          "long": "--timeout-seconds",
+          "value_name": "TIMEOUT_SECONDS",
+          "value_type": "integer",
+          "default": "900",
+          "required": false,
+          "repeatable": false
+        },
+        {
+          "long": "--target-bucket",
+          "value_name": "TARGET_BUCKET",
+          "value_type": "string",
+          "required": true,
+          "repeatable": false
+        },
+        {
+          "long": "--target-prefix",
+          "value_name": "TARGET_PREFIX",
+          "value_type": "string",
+          "required": true,
+          "repeatable": false
+        },
+        {
+          "long": "--allowed-origin",
+          "value_name": "ALLOWED_ORIGIN",
+          "value_type": "string",
+          "required": true,
+          "repeatable": true,
+          "help": "Independently reviewed HTTPS origin. Repeat for each permitted origin"
+        },
+        {
+          "long": "--max-attempts",
+          "value_name": "MAX_ATTEMPTS",
+          "value_type": "integer",
+          "default": "1000",
+          "required": false,
+          "repeatable": false
+        },
+        {
+          "long": "--max-transfer-bytes",
+          "value_name": "MAX_TRANSFER_BYTES",
+          "value_type": "integer",
+          "default": "1073741824",
+          "required": false,
+          "repeatable": false,
+          "help": "Reserve the full per-item limit for each attempted transfer, including failures"
+        },
+        {
+          "long": "--item-timeout-seconds",
+          "value_name": "ITEM_TIMEOUT_SECONDS",
+          "value_type": "integer",
+          "default": "120",
+          "required": false,
+          "repeatable": false
+        }
+      ]
+    },
+    {
+      "path": [
+        "export"
+      ],
+      "about": "Export committed parts to a directory, or decode committed rows as JSON Lines",
+      "takes_documents": [
+        "connection:reads"
+      ],
+      "effect": "none",
+      "effect_flags": {
+        "--out": "writes_files"
+      },
+      "reaches": [
+        "destination"
+      ],
+      "arguments": [
+        {
+          "long": "--connection",
+          "value_name": "PATH",
+          "value_type": "path",
+          "required": true,
+          "repeatable": false,
+          "help": "The Connection document, as `run` takes it"
+        },
+        {
+          "long": "--stream",
+          "value_name": "STREAM",
+          "value_type": "string",
+          "required": false,
+          "repeatable": false,
+          "help": "Limit the export to one committed stream: its name, `namespace/name`, or raw stream key"
+        },
+        {
+          "long": "--out",
+          "value_name": "DIR",
+          "value_type": "path",
+          "required": false,
+          "repeatable": false,
+          "help": "Write each committed part as a plain Parquet, Avro, CSV or ORC file under this directory, grouped in one folder per stream. Refuses to overwrite an existing file"
+        },
+        {
+          "long": "--jsonl",
+          "value_type": "boolean",
+          "required": false,
+          "repeatable": false,
+          "help": "Decode committed records and print them as JSON Lines on standard output"
+        },
+        {
+          "long": "--max-records",
+          "value_name": "N",
+          "value_type": "string",
+          "required": false,
+          "repeatable": false,
+          "help": "Maximum number of JSON Lines records to print with `--jsonl` (default: 100)"
+        }
+      ],
+      "conflicts": [
+        [
+          "--jsonl",
+          "--out"
+        ],
+        [
+          "--max-records",
+          "--out"
+        ]
+      ]
+    },
+    {
+      "path": [
+        "flat-parts"
+      ],
+      "about": "Finish the flat parts publication of a `layout: flat_parts` connection; --prune deletes stray names",
+      "takes_documents": [
+        "connection:reads"
+      ],
+      "effect": "writes_destination",
+      "effect_flags": {
+        "--prune": "deletes"
+      },
+      "reaches": [
+        "destination"
+      ],
+      "arguments": [
+        {
+          "long": "--connection",
+          "value_name": "CONNECTION",
+          "value_type": "path",
+          "required": false,
+          "repeatable": false,
+          "help": "The Connection document, as `run` takes it"
+        },
+        {
+          "long": "--prune",
+          "value_type": "boolean",
+          "required": false,
+          "repeatable": false,
+          "help": "Also delete published names outside each stream's current list"
+        },
+        {
+          "long": "--compact",
+          "value_type": "boolean",
+          "required": false,
+          "repeatable": false,
+          "help": "Also compact each closed day of each stream into one Parquet file"
+        },
+        {
+          "long": "--closed-before",
+          "value_name": "CLOSED_BEFORE",
+          "value_type": "string",
+          "required": false,
+          "repeatable": false,
+          "help": "With --compact: days strictly before this one (YYYY-MM-DD) are closed. Default: today, UTC"
+        },
+        {
+          "long": "--max-day-bytes",
+          "value_name": "MAX_DAY_BYTES",
+          "value_type": "integer",
+          "default": "536870912",
+          "required": false,
+          "repeatable": false,
+          "help": "With --compact: the most bytes one day's files may hold together (1 MiB to 4 GiB)"
+        },
+        {
+          "long": "--json",
+          "value_type": "boolean",
+          "required": false,
+          "repeatable": false
+        }
+      ]
+    },
+    {
+      "path": [
+        "gc"
+      ],
+      "about": "List, or delete with --delete, staged GCS objects no commit references",
+      "takes_documents": [
+        "connection:reads"
+      ],
+      "effect": "none",
+      "effect_flags": {
+        "--delete": "deletes"
+      },
+      "reaches": [
+        "destination"
+      ],
+      "arguments": [
+        {
+          "long": "--connection",
+          "value_name": "CONNECTION",
+          "value_type": "path",
+          "required": false,
+          "repeatable": false,
+          "help": "The Connection document, as `run` takes it: the connection ID, bucket and prefix collected come from it and the documents it links"
+        },
+        {
+          "long": "--min-age-hours",
+          "value_name": "MIN_AGE_HOURS",
+          "value_type": "integer",
+          "default": "24",
+          "required": false,
+          "repeatable": false,
+          "help": "Only objects last written at least this many hours ago are considered (1 to 8760)"
+        },
+        {
+          "long": "--timeout-seconds",
+          "value_name": "TIMEOUT_SECONDS",
+          "value_type": "integer",
+          "default": "900",
+          "required": false,
+          "repeatable": false,
+          "help": "The longest the whole collection may take: the listing, the history reads and every deletion share this one budget (1 to 86400). Interrupting stops it before the next call"
+        },
+        {
+          "long": "--max-objects",
+          "value_name": "MAX_OBJECTS",
+          "value_type": "integer",
+          "default": "200000",
+          "required": false,
+          "repeatable": false,
+          "help": "The most staged objects one run may list (1 to 5000000); more fails before any deletion, because the unused ones could not be told apart. Each listing costs about 250 bytes of memory"
+        },
+        {
+          "long": "--files",
+          "value_type": "boolean",
+          "required": false,
+          "repeatable": false,
+          "help": "Also collect landed raw files (`raw/<raw_path>/_files/`) that no committed row of the connection references. Only files last updated at least 7 days ago (or `--min-age-hours` when that is longer) are considered, and nothing is deleted unless every committed part was read to the end. Without `--delete` the files are only listed"
+        },
+        {
+          "long": "--delete",
+          "value_type": "boolean",
+          "required": false,
+          "repeatable": false,
+          "help": "Delete the objects found; without it they are only listed"
+        },
+        {
+          "long": "--json",
+          "value_type": "boolean",
+          "required": false,
+          "repeatable": false
+        }
+      ]
+    },
+    {
+      "path": [
+        "history",
+        "audit"
+      ],
+      "about": "Verify the pointer and complete archive chain, without changing stored state",
+      "takes_documents": [
+        "connection:reads"
+      ],
+      "effect": "none",
+      "reaches": [
+        "destination"
+      ],
+      "arguments": [
+        {
+          "long": "--connection",
+          "value_name": "CONNECTION",
+          "value_type": "path",
+          "required": true,
+          "repeatable": false,
+          "help": "The Connection whose destination holds the run history"
+        },
+        {
+          "long": "--timeout-seconds",
+          "value_name": "TIMEOUT_SECONDS",
+          "value_type": "integer",
+          "default": "60",
+          "required": false,
+          "repeatable": false,
+          "help": "Total audit deadline, including every archive read (1 to 86400 seconds)"
+        },
+        {
+          "long": "--json",
+          "value_type": "boolean",
+          "required": false,
+          "repeatable": false
+        }
+      ]
+    },
+    {
+      "path": [
+        "history",
+        "index"
+      ],
+      "about": "Build the run index of the archive chain in one walk and swap the pointer to it; with --remove, write the pointer back without the index (both refused while a run holds the lease); with --collect, list the objects under the connection's run-index/ prefix that the pointer's index does not reach and, with --apply, delete those older than a safety age",
+      "takes_documents": [
+        "connection:reads"
+      ],
+      "effect": "none",
+      "effect_flags": {
+        "--apply": "changes_state",
+        "--remove": "changes_state"
+      },
+      "reaches": [
+        "destination"
+      ],
+      "arguments": [
+        {
+          "long": "--connection",
+          "value_name": "CONNECTION",
+          "value_type": "path",
+          "required": true,
+          "repeatable": false,
+          "help": "The Connection whose destination holds the run history"
+        },
+        {
+          "long": "--remove",
+          "value_type": "boolean",
+          "required": false,
+          "repeatable": false,
+          "help": "Write the pointer back without its run index, at pointer version 8, so the release before the index can run the connection; lookups then walk the archive chain"
+        },
+        {
+          "long": "--collect",
+          "value_type": "boolean",
+          "required": false,
+          "repeatable": false,
+          "help": "Find the run index objects the pointer's index does not reach (superseded by later archive batches). Counts and bytes only, unless --apply. Needs a pointer at schema version 9 or later; a run may hold the lease meanwhile"
+        },
+        {
+          "long": "--apply",
+          "value_type": "boolean",
+          "required": false,
+          "repeatable": false,
+          "help": "With --collect, delete the objects found (at most --max-deletes, oldest first); run again to continue"
+        },
+        {
+          "long": "--min-age-hours",
+          "value_name": "MIN_AGE_HOURS",
+          "value_type": "integer",
+          "default": "24",
+          "required": false,
+          "repeatable": false,
+          "help": "With --collect, only objects last written at least this many hours ago are deleted (1 to 8760). Never less than twice the claim deadline (10 s) plus --lease-ttl-seconds"
+        },
+        {
+          "long": "--lease-ttl-seconds",
+          "value_name": "LEASE_TTL_SECONDS",
+          "value_type": "integer",
+          "default": "3600",
+          "required": false,
+          "repeatable": false,
+          "help": "With --collect, the longest lease any run of the connection can hold (1 to 604800 seconds): a DuckDB or BigQuery run holds its run deadline plus a minute, an object run 90 seconds. Set it to the longest in use"
+        },
+        {
+          "long": "--max-deletes",
+          "value_name": "MAX_DELETES",
+          "value_type": "integer",
+          "default": "1000",
+          "required": false,
+          "repeatable": false,
+          "help": "With --collect --apply, the most objects one run deletes (1 to 1000000)"
+        },
+        {
+          "long": "--max-objects",
+          "value_name": "MAX_OBJECTS",
+          "value_type": "integer",
+          "default": "200000",
+          "required": false,
+          "repeatable": false,
+          "help": "With --collect, the most objects the listing may hold (1 to 5000000); more fails before any deletion"
+        },
+        {
+          "long": "--timeout-seconds",
+          "value_name": "TIMEOUT_SECONDS",
+          "value_type": "integer",
+          "default": "600",
+          "required": false,
+          "repeatable": false,
+          "help": "Total deadline, including every archive read (1 to 86400 seconds)"
+        },
+        {
+          "long": "--json",
+          "value_type": "boolean",
+          "required": false,
+          "repeatable": false
+        }
+      ],
+      "conflicts": [
+        [
+          "--collect",
+          "--remove"
+        ]
+      ]
+    },
+    {
+      "path": [
+        "repartition",
+        "plan"
+      ],
+      "about": "Inspect the current committed view and write a create-only local plan",
+      "takes_documents": [
+        "connection:reads"
+      ],
+      "effect": "writes_files",
+      "reaches": [
+        "destination"
+      ],
+      "arguments": [
+        {
+          "long": "--connection",
+          "value_name": "CONNECTION",
+          "value_type": "path",
+          "required": false,
+          "repeatable": false,
+          "help": "The Connection document, as `run` takes it"
+        },
+        {
+          "long": "--plan",
+          "value_name": "PLAN",
+          "value_type": "path",
+          "required": true,
+          "repeatable": false,
+          "help": "Local path to create; an existing file is never overwritten"
+        },
+        {
+          "long": "--stream",
+          "value_name": "STREAM",
+          "value_type": "string",
+          "required": false,
+          "repeatable": false,
+          "help": "The selected stream: its name, or `namespace/name` for a stream with a namespace"
+        },
+        {
+          "long": "--max-objects",
+          "value_name": "MAX_OBJECTS",
+          "value_type": "integer",
+          "default": "4096",
+          "required": false,
+          "repeatable": false,
+          "help": "Maximum number of input objects"
+        },
+        {
+          "long": "--max-object-bytes",
+          "value_name": "MAX_OBJECT_BYTES",
+          "value_type": "integer",
+          "default": "33554432",
+          "required": false,
+          "repeatable": false,
+          "help": "Maximum encoded size of any input object"
+        },
+        {
+          "long": "--max-input-bytes",
+          "value_name": "MAX_INPUT_BYTES",
+          "value_type": "integer",
+          "default": "1073741824",
+          "required": false,
+          "repeatable": false,
+          "help": "Maximum encoded size of the complete input view"
+        },
+        {
+          "long": "--max-records",
+          "value_name": "MAX_RECORDS",
+          "value_type": "integer",
+          "default": "1000000",
+          "required": false,
+          "repeatable": false,
+          "help": "Maximum rows in the complete input view"
+        },
+        {
+          "long": "--memory-bytes",
+          "value_name": "MEMORY_BYTES",
+          "value_type": "integer",
+          "default": "134217728",
+          "required": false,
+          "repeatable": false,
+          "help": "Maximum retained memory for decoding and output buffers"
+        },
+        {
+          "long": "--max-output-objects",
+          "value_name": "MAX_OUTPUT_OBJECTS",
+          "value_type": "integer",
+          "default": "4096",
+          "required": false,
+          "repeatable": false,
+          "help": "Maximum number of output objects (at most 128 per input object)"
+        },
+        {
+          "long": "--timeout-seconds",
+          "value_name": "TIMEOUT_SECONDS",
+          "value_type": "integer",
+          "default": "900",
+          "required": false,
+          "repeatable": false,
+          "help": "Whole operation deadline in seconds"
+        },
+        {
+          "long": "--json",
+          "value_type": "boolean",
+          "required": false,
+          "repeatable": false
+        }
+      ]
+    },
+    {
+      "path": [
+        "repartition",
+        "apply"
+      ],
+      "about": "Revalidate and execute a previously saved maintenance plan",
+      "takes_documents": [
+        "connection:reads"
+      ],
+      "effect": "changes_state",
+      "reaches": [
+        "destination"
+      ],
+      "arguments": [
+        {
+          "long": "--connection",
+          "value_name": "CONNECTION",
+          "value_type": "path",
+          "required": false,
+          "repeatable": false,
+          "help": "The Connection document, as `run` takes it"
+        },
+        {
+          "long": "--plan",
+          "value_name": "PLAN",
+          "value_type": "path",
+          "required": true,
+          "repeatable": false
+        },
+        {
+          "long": "--json",
+          "value_type": "boolean",
+          "required": false,
+          "repeatable": false
+        }
+      ]
+    },
+    {
+      "path": [
+        "completions"
+      ],
+      "about": "Generate shell completions (`bash`, `zsh`, `fish`)",
+      "takes_documents": [],
+      "effect": "none",
+      "arguments": [
+        {
+          "positional": "shell",
+          "value_name": "SHELL",
+          "value_type": "string",
+          "required": true,
+          "repeatable": false,
+          "help": "Target shell (`bash`, `zsh`, `fish`)"
+        }
+      ]
+    },
+    {
+      "path": [
+        "help"
+      ],
+      "about": "Print help for a command, or emit the command tree as JSON",
+      "takes_documents": [],
+      "effect": "none",
+      "arguments": [
+        {
+          "positional": "path",
+          "value_name": "COMMAND",
+          "value_type": "string",
+          "required": false,
+          "repeatable": true,
+          "help": "Command path to describe, e.g. `history audit`"
+        }
+      ]
+    }
+  ]
+}

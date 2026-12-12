@@ -1,0 +1,318 @@
+# Runnel CLI reference
+
+Sluice and Ouzel are their own commands, `sluice` and `ouzel`, shipped in the same release.
+When `runnel` needs one (serve checks Sluice at startup when the project includes a transform
+connection), it probes the executable with `--version --json`: its product must be `sluice` or
+`ouzel`, respectively, and its version must exactly match Runnel's. A failed check exits 2 with
+`RNL-COMPANION-INCOMPATIBLE`.
+
+## Exit codes
+
+`runnel`, `sluice`, `ouzel`, and `runnel-ops` use the same process exit codes.
+
+| Code | Meaning |
+|---|---|
+| 0 | Command succeeded. |
+| 1 | A non-run operation was unsuccessful or returned a negative result, such as an operator lookup that found nothing or a failed `sluice develop` command. |
+| 2 | Invalid configuration or a command refused before it could start. |
+| 3 | A run or run-like operation started and failed. |
+| 4 | A run was cancelled. |
+| 64 | The argument parser rejected the command line. |
+
+## Commands by noun
+
+Reading and creating are separate commands, grouped by the noun they act on. Each operation has one
+path. Every command below takes the global `--json`.
+
+| Command | What it does | Writes |
+|---|---|---|
+| `runnel source list [--dir DIR]` | Every source manifest: the ones this binary ships and the ones under `manifests/` of the bundle. Columns `id`, `version`, `kind`, `origin` (`shipped` or `local`) and `path` for a local one. A local manifest under a shipped id with other bytes is marked as shadowing the shipped one. | nothing |
+| `runnel source describe <id> [--dir DIR]` | The manifest's streams (name, namespace, sync modes, primary key, cursor field, whether it declares a schema) and every value its `config_schema` asks for, each with the `connection create` flag that gives it. Offline. | nothing |
+| `runnel destination list` | Every destination of the compiled catalog: `id`, `destination_type`, `available`, and the Cargo feature that provides one this build leaves out. | nothing |
+| `runnel destination describe <id>` | The destination's write modes, formats, `dual_source`, `cdc_supported`, the `schema_drift` support (with `--json`), whether it is available, and every value its `config_schema` asks for. | nothing |
+| `runnel destination check --connection <file> [--timeout-seconds N]` | Loads the Connection as `validate` does, then checks access to the destination it names without publishing records. | nothing |
+| `runnel connection list [--dir DIR]` | The Connection files under `connections/` of the bundle: `id`, `source`, `destination`, the selected streams and `path`. It reads files only; a file that does not parse is listed with its diagnostic. | nothing |
+| `runnel connection create` | Writes one Connection (below). | `connections/<id>/connection.yaml`, the source manifest copy, `product.lock` |
+
+The bundle is the directory `--dir` names, default the current directory, with `manifests/` and
+`connections/` as its children.
+
+`runnel inspect --file <path>` prints what a manifest, a Connection or a run record holds, offline. For a
+Connection it prints the number of selected streams, the config as the source manifest's
+`config_normalization` leaves it (the normalized form that the checks and the run read, with every
+value that the manifest's `config_schema` marks secret shown as `[redacted]`) and the names of the
+Connection's secret references; with `--json` these are the `config` and `secrets` fields. A secret
+reference itself is never printed.
+
+A command that earlier versions had under another path leaves a hidden stub: it exits 2 with
+`RNL-COMMAND-MOVED` and names the path above that replaces it.
+
+## runnel connection create
+
+Write one Connection from a source manifest and a destination manifest, entirely offline:
+
+```sh
+runnel source describe pokeapi
+runnel destination describe local
+runnel connection create --connection pokemon --source pokeapi \
+  --destination local --destination-value path=/var/lib/runnel/pokemon \
+  --destination-value format=parquet --dir ./connections-repo --yes
+runnel connection create --connection pokemon --source pokeapi \
+  --destination gcs --destination-value bucket=example-bucket \
+  --destination-value format=parquet --dir ./connections-repo --yes
+```
+
+| Flag | Contract |
+|---|---|
+| `--connection <id>` | Required. The Connection's `id` and folder name. It names the state, so it is chosen, never derived. |
+| `--source <id>` | Required. An id `source list` shows. A shipped manifest is copied into `manifests/<id>/` and pinned in `product.lock`. |
+| `--destination <id>` | Required. An id `destination list` shows as available. |
+| `--source-value NAME=VALUE`, `--destination-value NAME=VALUE` | A non-secret value. `NAME` is the property name, dotted for a nested property. The text is read as the schema's `type` says, so numbers and booleans keep their type. Repeatable. |
+| `--source-secret NAME=REFERENCE`, `--destination-secret NAME=REFERENCE` | A secret, given only as a reference: `env:NAME` or `projects/<p>/secrets/<s>/versions/<v>`. Repeatable. |
+| `--stream NAME[:MODE]` | Select a stream; repeat for several. Use `NAMESPACE/NAME` to tell apart streams of one name. Excludes `--all`. |
+| `--all` | Select every static stream. This is also the default when no `--stream` is given. |
+| `--mode full_refresh\|incremental` | The sync mode of a selected stream that names none. Default `full_refresh`. |
+| `--write-mode append\|overwrite\|append_deduped\|overwrite_deduped` | `output.write_mode`, checked against the destination manifest's `write_modes`. Default `append`. |
+| `--dir PATH` | The bundle directory; defaults to the current directory. No git command is run. |
+| `--force` | Replace generated files that already exist. A path that holds a link is always refused. |
+| `--interactive` | Ask for every value the flags did not give, optional ones too. Needs a terminal on stdin. Excludes `--yes`. |
+| `--yes` | Never ask. A missing required value is an error. |
+
+What the command checks, before any file is written:
+
+- **Values come from the manifests.** `source describe <id>` and `destination describe <id>` list every
+  value with its flag. A value the schema does not declare, one of the wrong type, one outside its bounds
+  or one that breaks its `format` exits 2 with the diagnostic of that rule, and a value given twice exits 2
+  with `RNL-VALUE-INVALID`.
+- **Every missing required value is named.** Without a terminal, or with `--yes`, each one is reported as
+  `RNL-VALUE-REQUIRED` with the flag that gives it. With `--json` each diagnostic carries a `value` object
+  in the shape of the `values` of `source describe --json`.
+- **A secret is never raw on the command line.** `--source-value` or `--destination-value` naming a
+  property the schema marks `secret: true` exits 2 with `RNL-INLINE-SECRET` and names the `--...-secret`
+  flag to use. A `--...-secret` whose text is not a reference exits 2 with `RNL-SECRET-REFERENCE-INVALID`. Neither message repeats the
+  text that was given, and the command reads no secret value.
+- **Ids resolve.** An unknown source or destination id exits 2 with `RNL-MANIFEST-NOT-FOUND`. A local
+  manifest that has the id of a shipped one and other bytes exits 2 with `RNL-MANIFEST-ID-AMBIGUOUS`. A
+  destination this build does not compile is refused with the Cargo feature that provides it.
+- **Streams resolve.** A `--stream` that names no stream, a sync mode the stream does not offer, or the
+  same stream twice exits 2 with `RNL-CONNECTION-STREAM-INVALID`. A manifest that declares
+  `dynamic_streams` is refused, because its streams are known only by reading the API.
+- **The result loads.** The files are staged in a scratch directory and the Connection is loaded there
+  with the same offline loader as `runnel validate`. Only then are the files installed.
+
+The generated tree contains `product.lock`, `.gitattributes`, `.gitignore`, a short `README.md`,
+`schemas/*.schema.json`, `manifests/<source>/manifest.yaml` and
+`connections/<id>/connection.yaml`. The Connection starts with an editor schema modeline,
+`api_version: runnel/v1` and `kind: connection`, and holds a `source` block and a `destination` block:
+each names its manifest by id and repeats only the values the flags gave, so a default of the schema is
+not written. Schemas and the manifest are exact byte copies from the binary or from the bundle. The
+Connection of an HTTP manifest declares no output schema: each stream is written with the schema its manifest declares (a
+stream the manifest gives none is written as an open object, which its item of `streams` says). The streams of a built-in source kind are the ones named with `--stream`, and the Connection says once, in `output.schema`, that they are open objects.
+
+`product.lock` is JSON. It records the binary version, API version, schema digest and a map from each
+vendored manifest path to its SHA-256. The schema digest hashes the sorted schema file names, each
+followed by a NUL byte and that file's bytes. The same flags with the same binary produce the same file
+bytes.
+
+An existing Connection requires `--force`, even when its files would be identical; without it the
+command exits 2 with `RNL-CONNECTION-WRITE-REFUSED` and changes nothing. A new Connection reuses
+identical shared files and adds its manifest pin to the lock without changing other Connections.
+
+With `--json`, a successful run prints one object: `schema_version`, `connection` (the path of the
+Connection, relative to the bundle), `files` (the files this run wrote or changed) and
+`equivalent_command` (see below, `null` when nothing was asked). A refusal prints its diagnostics as one
+JSON array on standard error.
+
+### Questions on a terminal
+
+With a terminal on stdin and without `--yes`, the command asks for each required value no flag gave.
+With `--interactive` it also asks for the optional values that have no default. A secret is asked as a
+reference, never as the secret itself. An invalid answer is explained and asked again, at most three
+times; then the command exits 2. Questions go to standard error and the answers are read from standard
+input. After a run that asked, the command prints the equivalent flags command, which ends in `--yes`, so
+the run can be repeated without a terminal.
+
+Without a terminal the command never asks. `--interactive` without a terminal exits 2 with
+`RNL-CONNECTION-INTERACTIVE-REFUSED`.
+
+Validate the result and commit the generated files:
+
+```sh
+runnel validate --connection ./connections-repo/connections/pokemon/connection.yaml
+```
+
+## Manifest helpers
+
+- `runnel manifest create --id <id> --base-url https://<host>/ --stream NAME=PATH` writes a minimal
+  native manifest, offline: it contacts nothing and opens nothing. `--stream` is repeatable and at
+  least one is required; `--records-path NAME=FIELD.FIELD` and `--primary-key NAME=FIELD[,FIELD]`
+  (repeatable) set what each named stream holds. `--auth` is `none` (the default), `bearer`,
+  `api_key` or `basic`; `api_key` takes `--auth-header HEADER` or `--auth-param PARAMETER`. Every
+  credential becomes a `config_schema` entry with `secret: true`, which `runnel connection create`
+  takes as a reference: no flag takes a credential value. `--documentation <reference>` (an
+  `https://` URL without user information, query or fragment, or a relative path, repeatable; a signed link
+  carries its credential in the query, so it is refused) is recorded in the manifest's `description` as a
+  `Documentation:` line and never opened or fetched. The manifest has no pagination and a schema of
+  `{type: object}`: `manifest detect-pagination` and `manifest infer-schema` replace them. The base
+  URL must be `https://`, without user information, query or fragment. The YAML goes to stdout; `-o`
+  or `--out` writes a file, and an existing file is replaced only with `--force` (otherwise
+  `RNL-MANIFEST-CREATE-FILE-EXISTS`, also when another process creates the file while the manifest is
+  being written: the file appears complete or not at all). `--report-json` prints a JSON report on stderr; a refusal is a
+  JSON array of diagnostics there, each with `code`, `document`, `path` (a JSON Pointer into the
+  manifest) and `message`, and the command exits 2 without writing. The codes are
+  `RNL-MANIFEST-CREATE-ID-INVALID`, `-BASE-URL-INVALID`, `-STREAM-INVALID`, `-AUTH-INVALID` and
+  `-DOCUMENTATION-INVALID`. To start a connector from documentation, see
+  [Create a connector from documentation](../operations/connector-from-documentation.md).
+- `runnel manifest import --from airbyte manifest.yaml` converts a manifest written in another
+  format and writes the Runnel manifest YAML to stdout. It exists only in a build with the
+  `airbyte-import` feature; without it the command is refused with `RNL-TYPE-NOT-COMPILED`. A
+  default build does not need the conversion to read such a manifest: a Source document may name it
+  directly. Use `-o` or `--out` to write a file and
+  `--report-json` for a JSON report on stderr. `--id` sets the `id` of the manifest written. Without
+  it the `id` is the name of the input file, or the name of its directory when the file is named
+  `manifest` (`creatures/manifest.yaml` gives `creatures`). When neither names the manifest the
+  command exits 2 with `RNL-IMPORT-ID-REQUIRED`.
+- `runnel manifest import --from openapi openapi.yaml` derives a draft manifest from the GET
+  operations of an OpenAPI 3 document, offline. What the draft could not carry over goes to stderr,
+  one `openapi gap:` line each. Write it into a bundle with `-o manifests/<id>/manifest.yaml`.
+- `runnel manifest infer-schema --connection <file>` reads a bounded sample from the source of the
+  Connection and infers each stream's JSON Schema (supports both `kind: manifest` and Airbyte
+  declarative manifests). The manifest is the one the Connection names; `--write` updates it in place
+  and `--output` writes a copy. A stream is keyed by namespace and name: `--stream` takes `NAME` or
+  `NAMESPACE/NAME`, and streams of one name in different namespaces each get the schema of their own
+  records.
+- `runnel manifest detect-pagination --connection <file> --stream <name>` uses bounded HTTP GET probes
+  to infer a stream's pagination (supports both `kind: manifest` and Airbyte declarative manifests),
+  on the manifest the Connection names. When streams of several namespaces share the name, `--stream`
+  must be `NAMESPACE/NAME`; a bare name exits 2 with `RNL-MANIFEST-STREAM-AMBIGUOUS` before any
+  request.
+
+## runnel read
+
+Sample records from the source of a Connection without writing to any destination, taking any lease,
+or storing any state:
+
+```sh
+runnel read --connection <file> [--state <file>]
+```
+
+| Flag | Contract |
+|---|---|
+| `--connection <file>` | Connection document (`kind: connection`). |
+| `--state <file>` | State JSON from an earlier `read` of this Connection. |
+
+The output is JSON Lines on stdout (`{"record":{"stream":...,"namespace":...,"data":...}}` followed by
+`{"state":{"streams":...}}`); schema observations, warnings and diagnostics go to stderr. Outbound
+requests use the same egress allow-list and hardened HTTP client as `runnel run`.
+
+## Run output
+
+`runnel run` prints `Run <id>: <status>`, then `Idempotency key: <key>` when one was given. For a
+`gcs` or `local` destination it then prints `Run record: <URI>` and one `Committed output: <URI>`
+line per object; with `--json` the same URI is the `run_record` field. The run record is the JSON
+record of the run, written in the destination's control area at
+`[<prefix>/]_runnel/control/runs/<connection>/<run>.json`.
+
+`--idempotency-key <key>` names a run: a run started again with the same key returns the outcome of
+the first instead of running twice. The key has 1 to 128 ASCII letters, digits, `.`, `_`, `:` or `-`.
+
+`runnel validate` prints `Connection is valid (<n> selected stream(s)).`, then `Source type: <type>`
+and the digests of the three documents.
+
+Text output and command arguments name a stream by its name, or by `namespace/name` when it has a
+namespace. JSON output and the control records keep the stream key as it is stored.
+
+## State
+
+- `runnel state import --from airbyte --state-file state.json --connection connection.yaml` validates
+  a state exported from another format and imports it into the connection. `--from` is required;
+  `airbyte` is the one format so far, and the command exists only in a build with the
+  `airbyte-import` feature. `--dry-run` validates without contacting the control store.
+- `runnel state reset --connection <connection.yaml> --stream-key <stream> --confirm <stream>`
+  clears the state of one stream. `<stream>` is the stream's name, or `namespace/name`.
+
+## runnel repair
+
+`runnel repair` extracts a missing period of one stream again and adds it to the place the stream already writes
+to. The [repair reference](repair.md) describes the model, the arguments and the output. Each operation has one
+command, and a missing subcommand is an error (exit 64):
+
+| Command | What it does |
+| --- | --- |
+| `runnel repair plan --connection <file> --stream <name> [--from] [--to] [--dedup] [--step] [--count] [--low-ratio] [--json]` | Resolves the defaults, prints the repair and its `run` arguments, and writes nothing. The only command that resolves a default. |
+| `runnel repair run --connection <file> --stream <name> --from <instant> --to <instant> --dedup <value> --step <duration> [--max-runs <n>] [--json]` | Reads the range one window at a time, commits each window with its progress, and leaves the live cursor alone. Every argument is required. |
+| `runnel repair list --connection <file> [--json]` | Lists the repairs of the connection with their progress. |
+| `runnel repair abandon --connection <file> <id> [--json]` | Ends a repair and keeps the windows it committed. |
+
+`plan` and `run` take the limit and resource flags of `runnel run`. A refusal exits 2 and names a
+`RNL-REPAIR-*` code; `run` exits 3 when its run failed and 4 when it was cancelled.
+
+## Companion commands
+
+Sluice and Ouzel are separate executables with their own commands; `runnel` does not launch
+them. Run `sluice help` and `ouzel help` for their command trees, and `sluice help --json` or
+`ouzel help --json` for the same tree as JSON. For example, `ouzel taxonomy propose --help`
+shows the flags of `ouzel taxonomy propose`.
+
+## Operator commands
+
+The `runnel-ops` binary provides `export`, `history`, `gc`, `repartition`, `attachments`, and
+`flat-parts`.
+
+### runnel-ops export
+
+Read-only export of the committed parts or decoded records that a connection's commit pointer
+references. It takes no lease, lists no staging prefixes, and writes nothing to the destination store.
+Supported destination types are `local` and `gcs` (when compiled with their features).
+
+```sh
+# Print at most five committed rows as JSON Lines on standard output
+runnel-ops export --connection connection.yaml --jsonl --max-records 5
+
+# Export committed Parquet, Avro, CSV or ORC parts as plain files, grouped in one folder per stream
+runnel-ops export --connection connection.yaml --out ./exported
+```
+
+| Flag | Contract |
+|---|---|
+| `--connection PATH` | Required. Path to the Connection document. |
+| `--stream STREAM` | Limit export to one committed stream: its name, `namespace/name`, or raw stream key. An unknown stream exits 64 and lists the streams that exist. |
+| `--out DIR` | Write each committed part as a plain `.parquet`, `.avro`, `.csv` or `.orc` file under `<DIR>/<stream>/part-NNNNNNNN.<ext>` and print a summary (streams, parts, bytes, and committed records; add `--json` for JSON summary output). Refuses to overwrite an existing file (exits 2). Mutually exclusive with `--jsonl`. |
+| `--jsonl` | Decode committed records and print them as JSON Lines on standard output in a stable order (streams sorted by label, parts in committed view order, rows in file order). Nothing else is written to standard output in this mode. Mutually exclusive with `--out`. |
+| `--max-records N` | With `--jsonl`, stop after printing at most `N` records (default: `100`; `0` exits 64). |
+
+A connection with no commit yet exits 1 (`connection_not_found`). Both modes verify each
+part they read against its committed generation, byte size, and SHA-256 digest before
+writing its contents. A failed integrity check exits 1 (`export_object_corrupt`).
+For `--jsonl`, any rows already printed belong to earlier verified parts. Keep the
+output directory outside the local store.
+
+## Serve authentication variables
+
+`runnel serve` and `sluice serve` read these variables. They are read at start-up and never from a document.
+
+| Variable | Meaning |
+| --- | --- |
+| `RUNNEL_SERVE_AUTH_TOKEN`, `RUNNEL_SERVE_AUTH_PREVIOUS_TOKEN` | The current and the previous token of `runnel serve`, each at least 32 bytes. |
+| `RUNNEL_SERVE_AUTH_TOKEN_SHA256`, `RUNNEL_SERVE_AUTH_PREVIOUS_TOKEN_SHA256` | The current and the previous token of `runnel serve` as `sha256:` and 64 lowercase hex digits, from `runnel serve-token-digest`, in place of the token of the same slot. |
+| `RUNNEL_SERVE_AUTH_HEADER` | The header that carries the raw token. Default `X-Runnel-Token`. |
+| `SLUICE_SERVE_TOKEN`, `SLUICE_SERVE_PREVIOUS_TOKEN` | The current and the previous token of `sluice serve`, each at least 32 bytes. |
+| `SLUICE_SERVE_TOKEN_SHA256`, `SLUICE_SERVE_PREVIOUS_TOKEN_SHA256` | The current and the previous token of `sluice serve` as a digest, in place of the token of the same slot. |
+| `SLUICE_SERVE_TOKEN_HEADER` | The header that carries the raw token. Default `X-Sluice-Token`. |
+
+A request passes when `Authorization: Bearer <token>` or the token header holds a current or previous token. A slot takes the token or its digest, not both (`RNL-SERVE-AUTH-TOKEN-AND-DIGEST`), and a digest that is not `sha256:` and 64 lowercase hex digits stops the start with `RNL-SERVE-AUTH-DIGEST-MALFORMED` (exit code 2). With a digest the service never holds the plaintext token: it hashes the presented token and compares digests in constant time, and the digest string itself is not accepted as a token. The digest is SHA-256 of a high-entropy token (32 or more random bytes); it is not a password hash and is not meant for human-chosen passwords. A token under 32 bytes stops the start with `RNL-SERVE-AUTH-TOKEN-TOO-SHORT`, and one with a space, newline or control byte with `RNL-SERVE-AUTH-TOKEN-MALFORMED` (both exit code 2); generate it with `openssl rand -base64 32 | tr -d '\n'`. The header name may not be `Authorization`, `Host`, `Content-Length`, `Transfer-Encoding`, `Connection`, `Cookie`, `Proxy-Authorization` or `X-Serverless-Authorization`. A refused request logs at most 5 warnings per second, with a `suppressed` count on the next line. A document cannot read the eight token and digest variables through a secret given as `env:`: a Connection's `secrets` map and an Iceberg catalog `credentials_ref` are refused with `RNL-SECRET-ENV-RESERVED`, and any other place that resolves a reference fails as a secret error. `runnel serve` and the companion launchers start their children without the serve token and header variables. See [Cloud Run scheduling](../operations/cloud-run-scheduling.md#who-sends-what).
+
+### `runnel serve-token-digest`
+
+```sh
+runnel serve-token-digest < token-file    # prints sha256:<64 lowercase hex digits>
+```
+
+Prints the digest of a serve token for `RUNNEL_SERVE_AUTH_TOKEN_SHA256` and its three siblings. It works offline, reads the token on standard input only, and drops one trailing newline. It refuses a token under 32 bytes (`RNL-SERVE-AUTH-TOKEN-TOO-SHORT`) or with a space, control byte or non-ASCII character (`RNL-SERVE-AUTH-TOKEN-MALFORMED`) with exit code 2, and a token given as an argument or typed at a terminal with exit code 64. It never prints the token. The digest is the SHA-256 of a high-entropy token, not a password hash.
+
+## MCP server
+
+The `runnel-mcp` binary serves `validate`, `explain`, `discover`, `dry-run`, `check`, `read`, the
+`manifest` helpers and `status` to an AI agent as Model Context Protocol tools over stdio, and
+`run` and `state reset` only when started with `--allow-effects`. It runs `runnel` for each
+command. See [MCP server](../operations/mcp.md).

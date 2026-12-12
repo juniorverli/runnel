@@ -1,0 +1,182 @@
+//! Where a run hands a page's records to the file stage (see [`crate::execution::file_stage`]):
+//! after the records are judged and before they are mapped, so a record's row carries the outcome
+//! of its file and the file object exists before the row reaches the destination.
+use super::super::file_stage::{Control, PageLanding, PageRun};
+use super::Runner;
+use crate::execution::{
+    Clock, ExecutionError, HttpPort, HttpRequest, HttpResponse, HttpStreamResponse,
+    HttpTransportOptions, MemoryPermit, Mode, RecordSink, Result,
+};
+use serde_json::Map;
+use serde_json::Value;
+use std::time::{Duration, Instant};
+
+/// A page's file columns, and the memory the page is charged until its rows are mapped.
+pub(super) type LandedColumns = (Vec<Map<String, Value>>, Option<MemoryPermit>);
+
+/// Lends the run's transport, whatever its type, to the engine as a trait object.
+struct LentHttp<'a, H: ?Sized>(&'a mut H);
+
+impl<H: HttpPort + ?Sized> HttpPort for LentHttp<'_, H> {
+    fn supports_transport_options(&self, options: &HttpTransportOptions) -> bool {
+        self.0.supports_transport_options(options)
+    }
+
+    fn send(
+        &mut self,
+        request: &HttpRequest,
+        max_bytes: usize,
+        timeout: Duration,
+    ) -> Result<HttpResponse> {
+        self.0.send(request, max_bytes, timeout)
+    }
+
+    fn send_streaming(
+        &mut self,
+        request: &HttpRequest,
+        max_bytes: usize,
+        timeout: Duration,
+    ) -> Result<HttpStreamResponse> {
+        self.0.send_streaming(request, max_bytes, timeout)
+    }
+
+    fn streams_bodies(&self) -> bool {
+        self.0.streams_bodies()
+    }
+
+    fn open_socket(
+        &mut self,
+        url: &str,
+        timeout: Duration,
+    ) -> Result<Box<dyn super::super::BidirectionalStream>> {
+        self.0.open_socket(url, timeout)
+    }
+
+    fn fork_for_worker(&self) -> Option<Box<dyn HttpPort + Send>> {
+        self.0.fork_for_worker()
+    }
+
+    fn open_grpc_stream(
+        &mut self,
+        call: &crate::execution::GrpcCall,
+    ) -> std::result::Result<Box<dyn crate::execution::GrpcMessages>, crate::execution::GrpcFailure>
+    {
+        self.0.open_grpc_stream(call)
+    }
+}
+
+impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_, '_, '_, H, C, S> {
+    /// Land the files of a page of stream `index`. Returns each record's file columns, to add to
+    /// its mapped row, or nothing unless the stream declares `files` and the run extracts for a
+    /// destination, with the memory the page's jobs and columns are charged: the caller holds it
+    /// until the rows are mapped.
+    ///
+    /// A download under an inherited OAuth token takes the requester's token for the page. A 401 on
+    /// it refreshes the token once, for the page, and retries the files that got the 401 once; a
+    /// second 401 is that file's `auth_failed`.
+    pub(super) fn land_files(&mut self, index: usize, records: &[Value]) -> Result<LandedColumns> {
+        if !matches!(self.mode, Mode::Extract) {
+            return Ok((Vec::new(), None));
+        }
+        let Some(stream) = self.plan.file_landing.of(index) else {
+            return Ok((Vec::new(), None));
+        };
+        let stream_name = stream.stream_name.clone();
+        let credential = stream
+            .credential
+            .clone()
+            .filter(|credential| credential.is_dynamic());
+        let Some(mut run) =
+            self.with_file_page(|page, _, _| PageRun::start(page, index, records))?
+        else {
+            return Ok((Vec::new(), None));
+        };
+        let mut token = match &credential {
+            Some(credential) if !run.is_empty() => Some(self.file_token(credential)?),
+            _ => None,
+        };
+        self.with_file_page(|page, http, control| {
+            run.run(
+                page,
+                http,
+                control,
+                token.as_ref().map(|(value, _)| value.as_str()),
+                None,
+            )
+        })?;
+        let retry = run.unauthorized();
+        if let (Some(credential), false) = (&credential, retry.is_empty()) {
+            // The 401s came on this token: forget it, once, and retry those files on a new one.
+            self.forget_token(token.take().map(|(_, receipt)| receipt));
+            token = Some(self.file_token(credential)?);
+            self.with_file_page(|page, http, control| {
+                run.run(
+                    page,
+                    http,
+                    control,
+                    token.as_ref().map(|(value, _)| value.as_str()),
+                    Some(&retry),
+                )
+            })?;
+        }
+        let landed = run.finish()?;
+        let report = landed.report;
+        if let Some(observer) = &self.plan.request_observer {
+            for (status, count) in &report.counts {
+                observer.files_landed(&stream_name, status, *count);
+            }
+            observer.file_bytes_stored(&stream_name, report.stored_bytes);
+        }
+        self.report.files.entry(index).or_default().merge(&report);
+        Ok((landed.columns, landed.held))
+    }
+
+    /// Run `body` with the page's landing: the run's sinks, budget, lease heartbeat and transport.
+    fn with_file_page<R>(
+        &mut self,
+        body: impl FnOnce(&PageLanding<'_>, &mut dyn HttpPort, Control<'_>) -> Result<R>,
+    ) -> Result<R> {
+        let provider = self
+            .sink
+            .file_sinks()
+            .ok_or(ExecutionError::Configuration)?;
+        // The run's own deadline, not the lease's: a file may take longer than a third of the
+        // lease, and the heartbeat below keeps the lease alive while it does.
+        let remaining = self
+            .limits
+            .elapsed
+            .checked_sub(self.clock.elapsed().saturating_sub(self.start))
+            .filter(|left| !left.is_zero())
+            .ok_or(ExecutionError::Deadline)?;
+        let deadline = Instant::now().checked_add(remaining);
+        let page = PageLanding {
+            landing: &self.plan.file_landing,
+            state: self.usage.files(),
+            provider: provider.as_ref(),
+            memory: self.usage.memory(),
+            config: &self.config,
+            now: self.now,
+            deadline,
+        };
+        let cancellation = self.cancellation;
+        let (supervisor, clock) = (&mut self.lease_supervisor, &*self.clock);
+        let mut heartbeat = || {
+            if cancellation.is_some_and(crate::execution::CancellationPort::is_cancelled) {
+                return Err(ExecutionError::Cancelled);
+            }
+            match supervisor.as_deref_mut() {
+                Some(supervisor) => supervisor.before_effect(clock.now()),
+                None => Ok(()),
+            }
+        };
+        crate::sources::failure::set_step("file_land");
+        body(
+            &page,
+            &mut LentHttp(&mut *self.http),
+            Control {
+                cancellation,
+                heartbeat: &mut heartbeat,
+            },
+        )
+    }
+}

@@ -1,0 +1,7 @@
+label,manifest,bytes,wall_median_ms,rss_median_mib,rss_max_mib,load_median_ms
+final-paired,pokeapi,1533,14.301,20.766,20.828,8.662
+step2-runnel,pokeapi,1533,13.957,20.828,20.922,
+final-paired,herbarium-cloud,11783,18.691,22.359,22.516,13.234
+step2-runnel,herbarium-cloud,11783,19.067,22.477,22.609,
+final-paired,fleetio,230732,199.992,91.656,91.953,189.512
+step2-runnel,fleetio,230732,204.597,90.773,91.125,

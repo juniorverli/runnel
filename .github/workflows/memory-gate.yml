@@ -1,0 +1,120 @@
+name: Linux memory gate
+# Runs the extraction workloads under real cgroup memory limits (512 MiB and 1 GiB), judged by
+# the kernel's memory.peak and OOM events, with no exemption for any workload (the table is
+# dev/scripts/memory-gate-workloads.tsv). Some workloads run the shipped `runnel` binary as a child. See
+# docs/operations/memory-sizing.md. The build is long, so it runs for changes that can move memory,
+# on demand, and weekly.
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+  # The release pipeline calls this workflow on every release candidate (PRD NFR-9).
+  workflow_call:
+  schedule:
+    - cron: '17 5 * * 1'
+  pull_request:
+    # The current workloads use HTTP/core/formats, the GCS crates and CLI dry-run, not the PostgreSQL
+    # source or DuckDB sink. Add their paths when adapter workloads join the table. The test
+    # `every_path_filter_matches_a_file` in runnel/cli/tests/workflow_policy.rs fails when a filter
+    # here stops matching a file.
+    paths:
+      - 'runnel/core/**'
+      - 'runnel/airbyte/**'
+      - 'common/http/**'
+      - 'common/formats/**'
+      - 'common/runtime/**'
+      - 'providers/gcp/gcs/**'
+      - 'providers/gcp/gcs-client/**'
+      - 'providers/gcp/gcp-auth/**'
+      - 'runnel/cli/**'
+      - 'dev/benchmarks/memory/**'
+      - 'dev/scripts/memory-cgroup-gate.sh'
+      - 'dev/tools/runnel-ci/**'
+      - 'dev/scripts/runnel-ci.sh'
+      - 'dev/scripts/ci-environment.sh'
+      - 'dev/scripts/record-ci-environment.sh'
+      - 'dev/scripts/memory-gate-workloads.tsv'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - 'deploy/Dockerfile'
+      - '.github/workflows/memory-gate.yml'
+defaults:
+  run:
+    shell: bash
+permissions:
+  contents: read
+concurrency:
+  group: memory-gate-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  cgroup-gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      GATE_BUILD_JOBS: '2'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Install pinned Rust toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+      - name: Require managed Linux before any Docker call
+        env:
+          RUNNEL_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          source dev/scripts/ci-environment.sh
+          runnel_require_hosted_linux
+      - name: Record tested checkout and toolchain
+        run: dev/scripts/record-ci-environment.sh target/memory-gate/ci
+      - name: Gate verifier tests
+        run: cargo test --locked -p runnel-ci --test memory_gate
+      # The gate refuses to pull, so the pinned images come from this step. Pulling a tag in another
+      # step would not provide the digest the gate inspects.
+      - name: Pull the pinned toolchain and runtime images
+        env:
+          RUNNEL_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: dev/scripts/memory-cgroup-gate.sh pull
+      - name: Require cgroup v2 with memory.peak
+        env:
+          RUNNEL_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          docker run --rm --memory 64m "$(dev/scripts/memory-cgroup-gate.sh runtime-image)" \
+            sh -c 'test -r /sys/fs/cgroup/memory.peak && cat /sys/fs/cgroup/memory.max'
+      - name: Build the workloads and the production binary in the production toolchain image
+        env:
+          RUNNEL_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: dev/scripts/memory-cgroup-gate.sh build
+      # Each limit is judged independently; a failure at 512 MiB must not hide the 1 GiB result.
+      - name: Gate at 512 MiB
+        id: gate-512
+        continue-on-error: true
+        env:
+          RUNNEL_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: dev/scripts/memory-cgroup-gate.sh run 512
+      - name: Gate at 1 GiB
+        id: gate-1024
+        continue-on-error: true
+        env:
+          RUNNEL_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: dev/scripts/memory-cgroup-gate.sh run 1024
+      - name: Retain gate evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: memory-gate
+          path: |
+            target/memory-gate/evidence-512
+            target/memory-gate/evidence-1024
+            target/memory-gate/build-runnel.log
+            target/memory-gate/build.jsonl
+            target/memory-gate/ci
+          if-no-files-found: warn
+      - name: Fail if either limit failed
+        if: steps.gate-512.outcome != 'success' || steps.gate-1024.outcome != 'success'
+        run: |
+          echo "512 MiB: ${{ steps.gate-512.outcome }}, 1 GiB: ${{ steps.gate-1024.outcome }}" >&2
+          exit 1

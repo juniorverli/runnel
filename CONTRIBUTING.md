@@ -1,0 +1,154 @@
+# Contributing to Runnel
+
+Product code and tests are Rust. An API is a manifest (`kind: manifest`), written as YAML. An Airbyte declarative manifest can be converted with `runnel manifest import` (a build with the `airbyte-import` feature); every build also reads one directly.
+Read the [README](README.md), the [glossary](docs/reference/glossary.md) and the [build features guide](docs/operations/build-features.md) first.
+
+## Contribution terms
+
+Issues and discussion are welcome; pull requests from outside are not accepted until the contribution terms are published.
+
+## Toolchain
+
+- `rust-toolchain.toml` pins the Rust toolchain. `rustup` installs it on first use.
+- Pass `--locked` to every Cargo command.
+- Commit `Cargo.lock` changes together with the dependency change that causes them.
+
+**Rust versions.** `rust-version` in `Cargo.toml` is the minimum supported version. `rust-toolchain.toml`, the `deploy/Dockerfile` and `dev/scripts/memory-cgroup-gate.sh` use the pinned toolchain.
+The minimum may be older than the pinned toolchain, never newer. Today the two are equal, so the gate already builds with the minimum and no separate workflow does.
+`cargo test -p runnel --test toolchain_agreement` checks these rules, and fails when the two differ and no job builds with the minimum.
+
+## DuckDB needs a native library
+
+The `duckdb` crate links a system libduckdb 1.5.6. It does not bundle one.
+Set `DUCKDB_LIB_DIR` to an absolute path of a directory that holds the matching library.
+
+- Linux: `dev/scripts/install-ci-duckdb.sh <dir>` downloads the pinned archive and checks its SHA-256.
+  Then set `DUCKDB_LIB_DIR` and `LD_LIBRARY_PATH` to `<dir>`.
+- macOS with Homebrew: set `DUCKDB_LIB_DIR=/opt/homebrew/lib` and `DYLD_LIBRARY_PATH=/opt/homebrew/lib`,
+  only when that directory holds libduckdb 1.5.6.
+
+## Checks before a pull request
+
+Run the gate from the repository root. `.github/workflows/gate.yml` calls the same script, step by step.
+
+```sh
+dev/scripts/gate.sh
+```
+
+It runs these steps in order. Name one or more to run only those, for example `dev/scripts/gate.sh fmt clippy`.
+
+| Step | What it runs | What it needs |
+|---|---|---|
+| `fmt` | `cargo fmt --all -- --check` | nothing |
+| `clippy` | Clippy on the workspace and all targets, with warnings denied | libduckdb |
+| `test` | `cargo test --workspace` | libduckdb |
+| `deny` | `cargo deny check licenses bans sources advisories` | `cargo-deny` 0.20.2 |
+| `corpus` | the five pinned Airbyte manifests: content and state assertions, then `manifest-conformance --execute` against the reviewed baseline | libduckdb; the first run downloads the manifests |
+
+The `clippy`, `test` and `corpus` steps use the features `runnel/duckdb,runnel/bigquery,runnel/postgres,runnel/iceberg`. The script holds that list in one place.
+
+The `test` step includes `repository_hygiene`, which fails on a tracked file that names
+a real account, a project number, a home directory or a private address. See [Placeholders](#placeholders).
+It also includes `workflow_policy`, which fails when a workflow names a path filter, a package or a script that does not exist.
+
+The `test` step also runs the fast profile of the audit regression battery (`runnel/cli/tests/audit_regression.rs`): the `runnel` binary against a loopback source and a fake Cloud Storage, with no network. The scenarios that wait for a 90 s lease to expire are the full profile, about four minutes, and run only when named:
+
+```sh
+dev/scripts/gate.sh battery
+```
+
+A test of that file named `open_*` reproduces an open defect and is ignored with the finding's id. The change that fixes the defect removes the attribute.
+
+Run these when your change touches them:
+
+- `dev/scripts/check-host.sh`: tests for the `runnel-ci` tooling with its fixtures. It needs no Docker.
+- `dev/scripts/check-features.sh`: the feature matrix. Run it before merging changes to adapters,
+  feature gates or the composition root.
+- `cargo audit`, with `cargo-audit` 0.23.0: see [supply-chain checks](docs/operations/supply-chain.md).
+
+The PostgreSQL container gate and the Linux memory gate run only in
+GitHub Actions, in `.github/workflows/gate.yml` and `memory-gate.yml`.
+`.github/workflows/ci-platforms.yml` builds the shipped binaries and runs the library tests on
+Linux x86_64, Linux arm64 and macOS arm64, the platforms Runnel is distributed for.
+
+## Building on small machines
+
+The workspace `[profile.release]` uses fat LTO (`lto = "fat"`) with a single codegen unit (`codegen-units = 1`). That combination is slow and memory-hungry: a single `cargo build --release -p sluice-cli` took 1,185.7 s wall clock (1,388 s user) on a 10-core, 16 GiB machine with `CARGO_BUILD_JOBS=2`. Heavy local Cargo builds also need disk space — the [tooling policy](docs/operations/tooling-policy.md#resumed-hosted-qualification-boundary) recommends `CARGO_BUILD_JOBS=2`, `--locked`, a shared target directory, debug info disabled (`CARGO_PROFILE_DEV_DEBUG=0`, `CARGO_PROFILE_TEST_DEBUG=0`), incremental compilation off (`CARGO_INCREMENTAL=0`), and at least 15 GiB of free disk space before starting.
+
+When building on a laptop or constrained host:
+
+- **Never put `CARGO_TARGET_DIR` on a RAM-backed filesystem** (such as a `tmpfs` `/tmp`), because intermediate artifacts compete directly with the compiler and linker for memory.
+- **Limit compiler parallelism** with `CARGO_BUILD_JOBS=2` (or `1` on very tight RAM), and scope commands with `-p <crate>` instead of building the entire workspace at once.
+- **Use the `release-dev` profile** for local optimized builds (`cargo build --locked --profile release-dev -p runnel`). It inherits `release` and sets `lto = "thin"` and `codegen-units = 16`. Release images and published artifacts keep `--release`.
+
+## Worktrees and live-driver tests
+
+- **Worktree target directories:** Each `git worktree` defaults to its own `target/` directory, which can duplicate tens of gigabytes of Rust artifacts. Share one `CARGO_TARGET_DIR` across worktrees (or run `cargo clean` before removing a worktree) so stale build directories do not accumulate on disk.
+- **Live-driver tests:** Default `cargo test` runs strictly offline using in-memory or fake ports. Tests that hit real cloud services, PostgreSQL instances, or live HTTP drivers are marked `#[ignore]` and run only opt-in with explicit credentials or project environment variables.
+
+## Architecture rules
+
+- Core crates stay provider-agnostic. `runnel-core` must not depend on an adapter crate or an IO SDK,
+  and its source must not name a destination provider such as BigQuery.
+  Adapters register with the core through the destination contract.
+  `runnel/cli/tests/architecture.rs` enforces these rules, and `cargo test --workspace` runs it.
+- Transform crates, such as `sluice/engine`, depend on third-party crates only. Core and adapters never
+  depend on one. The `sluice` binary (`sluice/cli`) is the one composition root that depends on
+  `sluice`, and it never depends on `runnel-http`, `runnel-airbyte` or the `runnel` package. The `runnel`
+  package and `runnel-ops` never depend on `sluice`, `sluice-cli` or DataFusion, under any feature set.
+  Dev-dependencies count too: `architecture.rs` reads them for these rules, and
+  `dev/scripts/check-transform-tree.sh` proves them on the resolved dependency trees.
+- An API is a manifest under `sources/<name>/manifest.yaml`, with `api_version: runnel/v1` and
+  `kind: manifest`. Add an API as YAML, not as Rust. `runnel/core/tests/shipped_sources.rs` fails when
+  a directory of `sources/` holds anything else.
+- Exception: `sources/postgres/manifest.yaml` is the `kind: postgres` document of the built-in
+  `postgres` source type. See [PostgreSQL source](docs/reference/sources/postgres.md).
+
+## Vocabulary
+
+The [glossary](docs/reference/glossary.md) is a review rule. A change to a schema, a command, a flag, a diagnostic, a file name or a document uses the term the glossary gives for a concept, and none of the terms its last column lists. A reviewer refuses a change that brings one back.
+
+Two tests of the `test` step hold part of the rule:
+
+- `runnel/cli/tests/vocabulary.rs` reads the help of every `runnel` command, the schemas and the registered diagnostics; the `vocabulary` test of `sluice/cli`, `ouzel/cli` and `runnel/ops` reads the help of its own binary. It fails on a term the glossary bans, and on the word "Airbyte" outside the places that describe conversion: the `--from airbyte` flag, the diagnostics of the import, and the import section of the README. Runnel is never described as a version, variant, derivative or alternative of another product.
+- `runnel/cli/tests/readme_quickstart.rs` runs the commands of the README's quickstart as they are written. Change the quickstart and the test together.
+
+## Unit tests
+
+Put the file of a new unit test under the crate's `tests/unit/`, at the path of the source file it tests: a test of `src/a/b.rs` goes in `tests/unit/a/b/tests.rs`. Declare it in `src/a/b.rs` with `#[cfg(test)]`, then `#[path = "../../tests/unit/a/b/tests.rs"]`, then `mod tests;`, where the path is relative to the directory of `src/a/b.rs`. A nested `mod` line in the test file needs its own `#[path]`, and its files and fixtures go beside it in the same layout. Do not add a `tests.rs`, a `*_tests.rs` file or a `tests/` directory under `src/`. See [repository layout](docs/architecture/repository-layout.md#unit-tests).
+
+## Pull requests
+
+- Add a line under `## [Unreleased]` in [CHANGELOG.md](CHANGELOG.md) for each user-visible change.
+- Never commit credentials, tokens or customer data, including in test fixtures.
+- Report security problems privately. See [SECURITY.md](SECURITY.md).
+
+## Placeholders
+
+This repository holds the product only. Real accounts, projects, buckets, machine paths and
+contacts stay out of tracked files. Use these placeholders in code, fixtures and docs:
+
+| What | Placeholder |
+|---|---|
+| GCP project ID | `example-project` |
+| GCP project number in prose or docs | `PROJECT_NUMBER` |
+| GCP project number in a parsed fixture or test | `12345`, never a twelve-digit number |
+| Secret Manager reference | `projects/example-project/secrets/<name>/versions/latest`, or `projects/12345/...` where a number is needed |
+| Cloud Storage bucket | `example-bucket` |
+| Home directory in a command | `$HOME` |
+| Maintainer name or email | leave it out |
+
+Email addresses are allowed only on reserved example domains (`example.com`, `example.net`,
+`example.org`) and reserved top-level domains (`.invalid`, `.test`). The hygiene test
+`runnel/cli/tests/repository_hygiene.rs` enforces these rules, and its allowlist gives a
+reason per entry.
+
+## License and sign-off
+
+Runnel is open source under the Apache License, Version 2.0 ([LICENSE](LICENSE)). See also [NOTICE](NOTICE).
+
+Unless you explicitly state otherwise, any contribution you intentionally submit for inclusion in Runnel, as defined in the Apache-2.0 license, is licensed under the Apache License, Version 2.0, without any additional terms or conditions. Inbound licence equals outbound licence.
+
+Certify each contribution with the [Developer Certificate of Origin](https://developercertificate.org/). Add a `Signed-off-by` line with `git commit -s`; the line states that you have the right to submit the change under the project's licences.
+
+Third-party material keeps its own license; see [third-party notices](docs/compatibility/THIRD_PARTY_NOTICES.md).

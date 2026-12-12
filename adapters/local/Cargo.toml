@@ -1,0 +1,20 @@
+[package]
+name = "runnel-local"
+publish = false
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+runnel-core = { path = "../../runnel/core" }
+sha2.workspace = true
+hex.workspace = true
+chrono.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+jsonschema.workspace = true
+
+[lints]
+workspace = true

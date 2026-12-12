@@ -1,0 +1,24 @@
+api_version: runnel/v1
+kind: files
+format: parquet
+streams:
+  - name: survey_memos
+    path: gs://example-bucket/raw/herbarium/survey_memos/
+    primary_key: [surveyId, id]
+    columns:
+      - {name: surveyId, type: string, nullable: false}
+      - {name: id, type: string, nullable: false}
+      - {name: _runnel_file_path, type: string}
+      - {name: _runnel_file_sha256, type: string}
+      - {name: _runnel_file_content_type, type: string}
+      - {name: _runnel_file_bytes, type: integer}
+      - {name: _runnel_file_status, type: string}
+  - name: memo_skip
+    path: gs://example-bucket/raw/legacy/analyzed_survey_memos/
+    primary_key: [pipeline, unit_id, survey_date]
+    columns:
+      - {name: pipeline, type: string, nullable: false}
+      - {name: unit_id, type: string, nullable: false}
+      - {name: survey_date, type: date, nullable: false}
+      - {name: survey_id, type: string, nullable: false}
+      - {name: memo_id, type: string, nullable: false}

@@ -1,0 +1,33 @@
+api_version: runnel/v1
+kind: connection
+id: survey-memos-example
+source:
+  manifest: memos
+  config:
+    tenant: example
+destination:
+  manifest: gcs
+  config:
+    bucket: replace-with-your-bucket
+    format: parquet
+streams:
+  - name: memo_files
+    sync_mode: full_refresh
+    files:
+      allowed_origins: ["https://media.example.com"]
+      content_types: [audio/ogg, audio/opus, audio/webm, audio/mpeg, audio/wav]
+      max_file_bytes: 268435456
+      max_run_bytes: 4294967296
+      max_files_per_run: 2000
+      concurrency: 2
+      upload_chunk_bytes: 4194304
+      timeouts: {first_byte_seconds: 30, idle_seconds: 30, file_seconds: 300}
+output:
+  prefix: survey_memos/
+  write_mode: overwrite
+  schema:
+    type: object
+    properties:
+      id: {type: string}
+      surveyId: {type: string}
+    required: [id]

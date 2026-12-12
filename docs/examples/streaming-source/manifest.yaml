@@ -1,0 +1,47 @@
+# Example of an experimental streaming source: the server keeps one connection open and sends
+# events over time, and Runnel commits them in micro-batches. The service is made up and lives
+# at example.com, a domain reserved for documentation (RFC 2606). The test in
+# runnel/cli/tests/streaming_source_run.rs points this manifest at a local test server and runs it.
+# docs/streaming-sources.md explains every field.
+api_version: runnel/v1
+kind: manifest
+id: event-feed
+version: 0.1.0
+config_schema:
+  type: object
+  additionalProperties: false
+  properties: {}
+base_url: https://events.example.com/v1/
+auth:
+  type: none
+streams:
+  - name: readings
+    path: readings/stream
+    method: GET
+    streaming:
+      form: event_stream
+      # Each event is a JSON object; its `readings` array holds the records.
+      records_path: [readings]
+      # The id of the last event read is sent back as Last-Event-ID when the connection is made again.
+      position:
+        event_id: true
+        send_as: header
+        name: Last-Event-ID
+      # A batch is committed at 500 records or five seconds after its first record, whichever comes first.
+      batch:
+        max_records: 500
+        window_seconds: 5
+      max_event_bytes: 262144
+      idle_timeout_seconds: 60
+      max_duration_seconds: 3600
+      reconnect:
+        initial_delay_ms: 1000
+        max_delay_seconds: 60
+        max_attempts: 5
+    schema:
+      type: object
+      properties:
+        sensor: {type: string}
+        value: {type: number}
+        at: {type: string}
+      required: [sensor, value]

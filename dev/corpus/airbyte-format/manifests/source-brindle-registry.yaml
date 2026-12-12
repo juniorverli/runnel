@@ -1,0 +1,105 @@
+# Written for this repository. A fictional public-registry API with offset and limit paging.
+type: DeclarativeSource
+version: 7.45.0
+check:
+  type: CheckStream
+  stream_names:
+    - licence_events
+definitions:
+  requester:
+    type: HttpRequester
+    url_base: https://brindle.example.invalid/registry
+    http_method: GET
+  selector:
+    type: RecordSelector
+    extractor:
+      type: DpathExtractor
+      field_path:
+        - results
+  paginator:
+    type: DefaultPaginator
+    page_size_option:
+      type: RequestOption
+      inject_into: request_parameter
+      field_name: limit
+    page_token_option:
+      type: RequestOption
+      inject_into: request_parameter
+      field_name: skip
+    pagination_strategy:
+      type: OffsetIncrement
+      page_size: 1000
+spec:
+  type: Spec
+  connection_specification:
+    type: object
+    $schema: http://json-schema.org/draft-07/schema#
+    additionalProperties: true
+    properties: {}
+streams:
+  - type: DeclarativeStream
+    name: licence_events
+    primary_key:
+      - event_id
+    retriever:
+      type: SimpleRetriever
+      requester:
+        $ref: "#/definitions/requester"
+        path: licences/events.json
+      record_selector:
+        $ref: "#/definitions/selector"
+      paginator:
+        $ref: "#/definitions/paginator"
+    schema_loader:
+      type: InlineSchemaLoader
+      schema:
+        $schema: http://json-schema.org/draft-07/schema#
+        type: object
+        additionalProperties: true
+        properties:
+          event_id:
+            type: string
+  - type: DeclarativeStream
+    name: inspections
+    primary_key:
+      - inspection_id
+    retriever:
+      type: SimpleRetriever
+      requester:
+        $ref: "#/definitions/requester"
+        path: inspections/events.json
+      record_selector:
+        $ref: "#/definitions/selector"
+      paginator:
+        $ref: "#/definitions/paginator"
+    schema_loader:
+      type: InlineSchemaLoader
+      schema:
+        $schema: http://json-schema.org/draft-07/schema#
+        type: object
+        additionalProperties: true
+        properties:
+          inspection_id:
+            type: string
+  - type: DeclarativeStream
+    name: recalls
+    primary_key:
+      - recall_id
+    retriever:
+      type: SimpleRetriever
+      requester:
+        $ref: "#/definitions/requester"
+        path: recalls/events.json
+      record_selector:
+        $ref: "#/definitions/selector"
+      paginator:
+        $ref: "#/definitions/paginator"
+    schema_loader:
+      type: InlineSchemaLoader
+      schema:
+        $schema: http://json-schema.org/draft-07/schema#
+        type: object
+        additionalProperties: true
+        properties:
+          recall_id:
+            type: string

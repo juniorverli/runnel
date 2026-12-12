@@ -1,0 +1,28 @@
+apiVersion: run.googleapis.com/v1
+kind: Job
+metadata:
+  name: runnel-batch
+spec:
+  template:
+    spec:
+      taskCount: 1
+      parallelism: 1
+      template:
+        spec:
+          serviceAccountName: "runnel-runtime@<project-id>.iam.gserviceaccount.com"
+          maxRetries: 0
+          timeoutSeconds: "3600"
+          containers:
+            - name: runnel
+              image: "<artifact-registry-image>@sha256:<image-digest>"
+              args: ["run", "--connection", "gs://<config-bucket>/_runnel/config/connections/<connection>.yaml"]
+              env:
+                - name: RUNNEL_CONNECTION_CONFIG_SHA256
+                  value: "<connection-sha256>"
+                # BigQuery requires a control bucket. GCS output keeps state in its data bucket.
+                - name: RUNNEL_CONTROL_BUCKET
+                  value: "<control-bucket>"
+              resources:
+                limits:
+                  cpu: "1"
+                  memory: 1Gi

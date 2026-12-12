@@ -1,0 +1,222 @@
+Stage herbarium-memos-enriched
+  Input stream: survey_memos
+  Mode: online
+  Model: vertex gemini-2.5-flash (example-project, us-central1)
+  Limits:
+    Per call: input not limited, output at most 8,192 tokens a call.
+    Stage (ouzel.budget.max_tokens): 50,000,000 tokens, period day.
+    Installation: no total set (RUNNEL_TOKEN_LIMIT is not set).
+  Output memo_enrichment -> connection herbarium-memos-enriched--memo_enrichment
+    Primary key: survey_id, memo_id
+    Order by: _ouzel_enriched_at
+    Operation transcript (transcription) reads audio
+    Operation sentiment (sentiment) reads operation.transcript
+    Operation summary (summary) reads operation.transcript
+    Operation growth_topic (classification) reads operation.summary
+    Operation visit_reason (classification) reads operation.transcript
+    Schema:
+      {
+        "additionalProperties": false,
+        "properties": {
+          "_ouzel_cost_usd": {
+            "minimum": 0,
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "_ouzel_digest": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "_ouzel_enriched_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "_ouzel_errors_json": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "_ouzel_input_tokens": {
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "_ouzel_mode": {
+            "enum": [
+              "online",
+              "batch",
+              null
+            ],
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "_ouzel_model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "_ouzel_model_version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "_ouzel_output_tokens": {
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "_ouzel_status": {
+            "enum": [
+              "succeeded",
+              "partial",
+              "failed",
+              "skipped_too_large",
+              "waiting_for_batch"
+            ],
+            "type": "string"
+          },
+          "growth_topic": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "growth_topic_confidence": {
+            "maximum": 1,
+            "minimum": 0,
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "growth_topic_other_suggestion": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "growth_topic_rationale": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "growth_topic_taxonomy_version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "memo_id": {
+            "type": "string"
+          },
+          "sentiment": {
+            "enum": [
+              "positive",
+              "neutral",
+              "negative",
+              "mixed",
+              null
+            ],
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sentiment_score": {
+            "maximum": 1,
+            "minimum": -1,
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "summary": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "survey_id": {
+            "type": "string"
+          },
+          "transcript": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "transcript_duration_seconds": {
+            "minimum": 0,
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "transcript_language": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "transcript_segments_json": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "visit_reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "visit_reason_confidence": {
+            "maximum": 1,
+            "minimum": 0,
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "visit_reason_other_suggestion": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "visit_reason_rationale": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "visit_reason_taxonomy_version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "survey_id",
+          "memo_id",
+          "_ouzel_status",
+          "growth_topic_taxonomy_version",
+          "visit_reason_taxonomy_version"
+        ],
+        "type": "object"
+      }

@@ -1,0 +1,26 @@
+api_version: runnel/v1
+kind: destination_manifest
+id: devnull
+destination_type: devnull
+dual_source: false
+cdc_supported: false
+write_modes: ["append", "overwrite", "overwrite_deduped"]
+formats: []
+schema_drift:
+  typed_columns: false
+  additive: []
+  removal: []
+  widening: []
+config_schema:
+  type: object
+  additionalProperties: false
+  properties:
+    logging:
+      type: boolean
+      default: false
+      description: Emit per-stream record counts to stderr during the run.
+    test_destination_type:
+      type: string
+      enum: ["silent", "logging"]
+      default: silent
+      description: Whether the destination discards records silently or logs them. `logging` has the effect of the `logging` option.

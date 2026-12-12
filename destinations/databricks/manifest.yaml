@@ -1,0 +1,38 @@
+# Databricks destination: Unity Catalog Delta tables written through a SQL warehouse. Compiled in with the
+# Cargo feature `databricks` (runnel/cli/Cargo.toml), which also enables `gcp`; a build without it refuses
+# the type with RNL-TYPE-NOT-COMPILED. The staged Parquet files go to a Google Cloud Storage bucket
+# (staging_bucket). The fields come from adapters/databricks/src/control.rs.
+api_version: runnel/v1
+kind: destination_manifest
+id: databricks
+destination_type: databricks
+dual_source: false
+cdc_supported: false
+write_modes: ["append", "overwrite", "append_deduped", "overwrite_deduped"]
+formats: []
+schema_drift:
+  typed_columns: true
+  additive: ["apply", "refuse"]
+  removal: ["keep", "refuse"]
+  widening: ["refuse"]
+config_schema:
+  type: object
+  additionalProperties: false
+  required: ["host", "warehouse_id", "catalog", "target_schema", "staging_bucket", "staging_prefix"]
+  oneOf:
+    - {"not": {"anyOf": [{"required": ["client_id_secret"]}, {"required": ["client_secret"]}]}, "required": ["pat_secret"]}
+    - {"not": {"required": ["pat_secret"]}, "required": ["client_id_secret", "client_secret"]}
+  properties:
+    catalog: {"type": "string"}
+    client_id_secret: {"secret": true, "type": "string"}
+    client_secret: {"secret": true, "type": "string"}
+    host: {"description": "The workspace origin, such as https://adb-1234567890123456.7.azuredatabricks.net: https, with no user, path, query or fragment.", "pattern": "^https://[^/?#@]+/?$", "type": "string"}
+    nested_type: {"default": "string", "enum": ["string", "variant"]}
+    pat_secret: {"secret": true, "type": "string"}
+    publication: {"default": "atomic", "enum": ["atomic", "separate"]}
+    reject_empty_overwrite: {"default": true, "type": "boolean"}
+    staging_bucket: {"type": "string"}
+    staging_prefix: {"type": "string"}
+    staging_volume: {"type": "string"}
+    target_schema: {"type": "string"}
+    warehouse_id: {"type": "string"}

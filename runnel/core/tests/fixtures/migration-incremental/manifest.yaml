@@ -1,0 +1,76 @@
+# Neutral incremental source for the configuration migration tests. The host is a reserved name
+# (RFC 2606), so no request leaves the test process.
+type: DeclarativeSource
+version: 0.1.0
+spec:
+  type: Spec
+  connection_specification:
+    type: object
+    additionalProperties: false
+    required: [start_date]
+    properties:
+      start_date:
+        type: string
+        format: date-time
+      page_size:
+        type: integer
+        minimum: 1
+        maximum: 1000
+        default: 200
+check:
+  type: CheckStream
+  stream_names: [orders]
+streams:
+  - type: DeclarativeStream
+    name: orders
+    primary_key: [id]
+    incremental_sync:
+      type: DatetimeBasedCursor
+      cursor_field: updated_at
+      datetime_format: '%Y-%m-%dT%H:%M:%S.%fZ'
+      cursor_datetime_formats:
+        - '%Y-%m-%dT%H:%M:%S%z'
+        - '%Y-%m-%dT%H:%M:%S.%f%z'
+      start_datetime: '{{ config.get(''start_date'') }}'
+      lookback_window: P2D
+      start_time_option:
+        type: RequestOption
+        inject_into: request_parameter
+        field_name: updated_since
+    retriever:
+      type: SimpleRetriever
+      requester:
+        type: HttpRequester
+        url_base: https://example.invalid/api/
+        path: orders
+        http_method: GET
+        authenticator:
+          type: NoAuth
+      paginator:
+        type: DefaultPaginator
+        pagination_strategy:
+          type: OffsetIncrement
+          page_size: "{{ config['page_size'] }}"
+          inject_on_first_request: true
+        page_token_option:
+          type: RequestOption
+          inject_into: request_parameter
+          field_name: offset
+        page_size_option:
+          type: RequestOption
+          inject_into: request_parameter
+          field_name: limit
+      record_selector:
+        type: RecordSelector
+        extractor:
+          type: DpathExtractor
+          field_path: [results]
+    schema_loader:
+      type: InlineSchemaLoader
+      schema:
+        type: object
+        properties:
+          id: {type: integer}
+          updated_at: {type: string, format: date-time}
+          name: {type: string}
+        required: [id, updated_at]

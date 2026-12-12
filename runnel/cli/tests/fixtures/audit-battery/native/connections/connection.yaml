@@ -1,0 +1,22 @@
+api_version: runnel/v1
+kind: connection
+id: fase1-nativo
+source:
+  manifest: fase1-items
+  config:
+    page_size: 10
+    start_date: "2026-01-01"
+  network:
+    insecure_http_hosts: ["127.0.0.1:18081"]
+streams:
+  - name: items
+    sync_mode: incremental
+output:
+  write_mode: append
+  schema:
+    type: object
+    properties:
+      id: { type: integer }
+      name: { type: string }
+      updated_at: { type: string }
+    required: [id, name]

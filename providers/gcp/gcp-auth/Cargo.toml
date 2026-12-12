@@ -1,0 +1,19 @@
+[package]
+name = "runnel-gcp-auth"
+publish = false
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "What every Google Cloud adapter shares: the ADC token provider and its port, the lazily built blocking runtime, and the loopback endpoint check."
+
+[dependencies]
+google-cloud-auth.workspace = true
+# Not called here: it names `prefer-post-quantum` for every Google client built on this crate
+# (see the root Cargo.toml).
+rustls.workspace = true
+tokio.workspace = true
+url.workspace = true
+
+[lints]
+workspace = true

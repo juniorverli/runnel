@@ -1,0 +1,5 @@
+# yaml-language-server: $schema=../../schemas/runnel-view.schema.json
+api_version: runnel/v1
+kind: runnel-view
+origin: {"bucket":"example-bucket","connection_id":"pokemon","format":"parquet"}
+streams: [{"name":"pokemon"}]

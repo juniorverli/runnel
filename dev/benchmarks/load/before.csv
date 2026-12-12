@@ -1,0 +1,4 @@
+label,manifest,bytes,wall_median_ms,rss_median_mib,rss_max_mib,load_median_ms
+before,pokeapi,1533,26.863,21.805,21.891,20.944
+before,herbarium-cloud,11783,31.089,23.523,23.625,24.999
+before,fleetio,230732,221.906,86.156,92.859,217.427

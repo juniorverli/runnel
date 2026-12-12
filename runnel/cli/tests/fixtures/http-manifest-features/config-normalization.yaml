@@ -1,0 +1,51 @@
+# Experimental. Rules that run once over the Connection's config when it loads, before the config is
+# checked. Old Connections wrote `org` and `region_name`; the manifest now wants `organization` and
+# `region`. A rule never runs on a config that already has the new key.
+api_version: runnel/v1
+kind: manifest
+id: tenant-api
+version: 0.1.0
+base_url: https://api.example.test/v1/
+config_schema:
+  type: object
+  additionalProperties: false
+  required: [organization, region]
+  properties:
+    organization: {type: string}
+    org: {type: string}
+    region: {type: string, enum: [eu, us]}
+    region_name: {type: string}
+    page_size: {type: integer}
+    token: {type: string, secret: true}
+config_normalization:
+  # A renamed key, kept for compatibility: the old name still works.
+  - add_fields:
+      organization: "{{ config.get('org') }}"
+    when: "{{ config.get('organization') is none and config.get('org') is not none }}"
+  - remove_fields: [org]
+  # A simple value mapping.
+  - add_fields:
+      region: "{{ config.get('region_name') }}"
+    when: "{{ config.get('region') is none and config.get('region_name') is not none }}"
+  - remap:
+      field: region
+      values:
+        europe: eu
+        america: us
+  - remove_fields: [region_name]
+  # A derived default.
+  - add_fields:
+      page_size: {value: "{{ 50 }}", value_type: integer}
+    when: "{{ config.get('page_size') is none }}"
+streams:
+  - name: items
+    path: "{{ config.organization }}/items"
+    records_path: [data]
+    primary_key: [id]
+    params:
+      region: "{{ config.region }}"
+      limit: "{{ config.page_size }}"
+    schema:
+      type: object
+      properties:
+        id: {type: integer}

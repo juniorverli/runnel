@@ -1,0 +1,29 @@
+api_version: runnel/v1
+kind: mysql
+config_schema:
+  type: object
+  additionalProperties: false
+  required: [host, database, username]
+  properties:
+    host: { type: string, minLength: 1, maxLength: 253 }
+    port: { type: integer, minimum: 1, maximum: 65535, default: 3306 }
+    database: { type: string, minLength: 1, maxLength: 64 }
+    username: { type: string, minLength: 1, maxLength: 128 }
+    password:
+      type: string
+      minLength: 1
+      secret: true
+      description: Supplied by reference under source.secrets.password.
+    ssl_mode: { type: string, enum: [verify-full, disable], default: verify-full }
+    replication_method:
+      type: string
+      enum: [standard, cdc]
+      default: standard
+      description: "`standard` reads tables via snapshot or cursor; `cdc` streams row changes from the MySQL binlog. It needs binlog_format ROW, binlog_row_image FULL and an empty binlog_row_value_options, and the first read takes a short global read lock (RELOAD or FLUSH_TABLES privilege) to pair the snapshot with its binlog coordinate. Delivery is at-least-once."
+    server_id:
+      type: integer
+      minimum: 1
+      maximum: 4294967295
+      default: 1001
+      description: Unique MySQL replica server_id used when replication_method is cdc.
+    connect_timeout_seconds: { type: integer, minimum: 1, maximum: 60, default: 10 }

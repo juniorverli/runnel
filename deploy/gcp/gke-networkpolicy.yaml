@@ -1,0 +1,89 @@
+# Example GKE NetworkPolicy for `runnel-serve` and `runnel-sync`. Not tested in a cluster.
+# Allows egress only to DNS (UDP/TCP 53), HTTPS (TCP 443), and GKE Workload Identity metadata
+# endpoints, and allows ingress only to the serve port.
+# Operators must verify the Workload Identity metadata server IPs and ports below against the
+# current GKE documentation for their cluster's dataplane (standard GKE vs Dataplane V2).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: runnel-serve-network-policy
+spec:
+  podSelector:
+    matchLabels:
+      app: runnel-serve
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - ports:
+        - protocol: TCP
+          port: 8080
+  egress:
+    # DNS (port 53 left without a podSelector so both kube-dns and GKE NodeLocal DNSCache work).
+    - ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # Outbound HTTPS to source APIs, Secret Manager, GCS, and BigQuery.
+    - ports:
+        - protocol: TCP
+          port: 443
+    # GKE Workload Identity metadata server (`gke-metadata-server` on standard GKE).
+    - to:
+        - ipBlock:
+            cidr: 169.254.169.252/32
+      ports:
+        - protocol: TCP
+          port: 988
+        - protocol: TCP
+          port: 987
+    # GKE Dataplane V2 metadata server path.
+    - to:
+        - ipBlock:
+            cidr: 169.254.169.254/32
+      ports:
+        - protocol: TCP
+          port: 80
+        - protocol: TCP
+          port: 8080
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: runnel-sync-network-policy
+spec:
+  podSelector:
+    matchLabels:
+      app: runnel-sync
+  policyTypes:
+    - Ingress
+    - Egress
+  # No ingress rules: batch CronJob pods accept no inbound traffic.
+  egress:
+    - ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - ports:
+        - protocol: TCP
+          port: 443
+    # GKE Workload Identity metadata server (`gke-metadata-server` on standard GKE).
+    - to:
+        - ipBlock:
+            cidr: 169.254.169.252/32
+      ports:
+        - protocol: TCP
+          port: 988
+        - protocol: TCP
+          port: 987
+    # GKE Dataplane V2 metadata server path.
+    - to:
+        - ipBlock:
+            cidr: 169.254.169.254/32
+      ports:
+        - protocol: TCP
+          port: 80
+        - protocol: TCP
+          port: 8080

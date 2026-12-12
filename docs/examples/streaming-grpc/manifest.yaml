@@ -1,0 +1,68 @@
+# Example of an experimental gRPC streaming source: the server keeps one server-streaming call open
+# and sends one ReadingBatch message per event, and Runnel commits the readings in micro-batches.
+# The service is made up and lives at example.com, a domain reserved for documentation (RFC 2606).
+# The test in runnel/cli/tests/streaming_grpc_run.rs points this manifest at a local test server and
+# runs it. feed.proto defines the messages and feed.pb is its compiled descriptor set.
+# docs/reference/streaming-grpc.md explains every field.
+api_version: runnel/v1
+kind: manifest
+id: grpc-feed
+version: 0.1.0
+config_schema:
+  type: object
+  additionalProperties: false
+  required: [topic, api_key]
+  properties:
+    topic:
+      type: string
+    api_key:
+      type: string
+      secret: true
+auth:
+  type: bearer
+  token: "{{ config['api_key'] }}"
+streams:
+  - name: readings
+    # Scheme, host and port only: https is TLS, and http (plain text) needs the host in the
+    # connection's insecure_http_hosts. The credentials above travel as request metadata.
+    url: https://feed.example.com:443
+    streaming:
+      form: grpc
+      # Each response message is a ReadingBatch; its `readings` list holds the records.
+      records_path: [readings]
+      # The `seq` of the last message read is the resumption position. It goes back into the
+      # request message, in the `after` field, when the call is made again.
+      position:
+        field: [seq]
+        start: "0"
+      grpc:
+        method: example.feed.v1.Feed/Subscribe
+        # Compiled from feed.proto; it sits next to this manifest. For a server that offers
+        # reflection, write `reflection: true` instead.
+        descriptor_file: feed.pb
+        request:
+          message:
+            topic: "{{ config['topic'] }}"
+          position_field: [after]
+        connect_timeout_seconds: 10
+        keep_alive:
+          interval_seconds: 30
+          timeout_seconds: 10
+      # A batch is committed at 500 records or five seconds after its first record, whichever comes first.
+      batch:
+        max_records: 500
+        window_seconds: 5
+      # A response message larger than this fails the run; it is never truncated.
+      max_event_bytes: 262144
+      idle_timeout_seconds: 60
+      max_duration_seconds: 3600
+      reconnect:
+        initial_delay_ms: 1000
+        max_delay_seconds: 60
+        max_attempts: 5
+    schema:
+      type: object
+      properties:
+        sensor: {type: string}
+        value: {type: integer}
+      required: [sensor, value]

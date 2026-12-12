@@ -1,0 +1,19 @@
+# cargo-audit policy. Run by .github/workflows/supply-chain.yml as `cargo audit`.
+# See docs/operations/supply-chain.md before changing an entry.
+
+[advisories]
+# Every entry needs: advisory ID, crate, reason, review date (30 days), owner.
+# Reviewed 2026-11-26; review again by 2026-12-26. Owner: maintainers.
+ignore = [
+  # No fixed release exists upstream; the crates are unmaintained.
+  "RUSTSEC-2024-0436",
+  "RUSTSEC-2026-0542",
+  "RUSTSEC-2026-0543",
+  "RUSTSEC-2026-0555",
+]
+# Unmaintained, unsound and notice advisories are reported as warnings; `[output] deny` makes any warning fail.
+informational_warnings = ["unmaintained", "unsound", "notice"]
+
+[output]
+quiet = false
+deny = ["warnings"]

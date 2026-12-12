@@ -1,0 +1,53 @@
+{
+  "type": "DeclarativeSource",
+  "version": "7.32.0",
+  "check": {
+    "type": "CheckStream",
+    "stream_names": [
+      "items"
+    ]
+  },
+  "spec": {
+    "type": "Spec",
+    "connection_specification": {
+      "type": "object",
+      "title": "Extension fixture specification",
+      "properties": {}
+    }
+  },
+  "streams": [
+    {
+      "type": "DeclarativeStream",
+      "name": "items",
+      "retriever": {
+        "type": "SimpleRetriever",
+        "requester": {
+          "type": "HttpRequester",
+          "url": "https://fixture.invalid/items",
+          "http_method": "GET"
+        },
+        "record_selector": {
+          "type": "RecordSelector",
+          "extractor": {
+            "type": "CustomRecordExtractor",
+            "class_name": "independent_fixture.LegacyObjectDpath",
+            "field_path": [
+              "items"
+            ]
+          }
+        }
+      },
+      "schema_loader": {
+        "type": "InlineSchemaLoader",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "integer"
+            }
+          }
+        }
+      }
+    }
+  ]
+}

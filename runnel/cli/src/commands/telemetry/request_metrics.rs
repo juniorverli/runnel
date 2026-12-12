@@ -1,0 +1,201 @@
+//! OpenTelemetry adapter for the core's source request metrics port.
+use opentelemetry::KeyValue;
+use opentelemetry::metrics::{Counter, Gauge, Histogram, Meter};
+use runnel_core::execution::{RequestObserver, RetryAttempt, RetryReason, StatusClass};
+use std::collections::BTreeSet;
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::Duration;
+
+const MAX_STREAM_LABELS: usize = 32;
+/// The most `budget_group` labels the process reports; later groups report as `other`.
+const MAX_GROUP_LABELS: usize = 32;
+const BACKOFF_BOUNDARIES: &[f64] = &[0.1, 0.5, 1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 60.0];
+
+/// One registry for the whole process, shared even across provider lifetimes.
+static STREAM_LABELS: LazyLock<Arc<Mutex<BTreeSet<String>>>> =
+    LazyLock::new(|| Arc::new(Mutex::new(BTreeSet::new())));
+/// The `budget_group` labels of the process, kept apart from the stream labels.
+static GROUP_LABELS: LazyLock<Mutex<BTreeSet<String>>> =
+    LazyLock::new(|| Mutex::new(BTreeSet::new()));
+
+pub(super) struct RequestMetrics {
+    requests: Counter<u64>,
+    retries: Counter<u64>,
+    backoff: Histogram<f64>,
+    duration: Histogram<f64>,
+    labels: Arc<Mutex<BTreeSet<String>>>,
+    freshness: Gauge<f64>,
+    files: Counter<u64>,
+    file_bytes: Counter<u64>,
+    partition_retries: Counter<u64>,
+    group_requests: Counter<u64>,
+    group_waits: Counter<u64>,
+    group_wait_seconds: Counter<f64>,
+}
+
+impl RequestMetrics {
+    pub(super) fn new(meter: &Meter) -> Self {
+        Self::with_labels(meter, Arc::clone(&STREAM_LABELS))
+    }
+
+    fn with_labels(meter: &Meter, labels: Arc<Mutex<BTreeSet<String>>>) -> Self {
+        Self {
+            requests: meter
+                .u64_counter("runnel.http.requests")
+                .with_unit("{request}")
+                .with_description("Source HTTP request attempts ({request})")
+                .build(),
+            retries: meter
+                .u64_counter("runnel.http.retries")
+                .with_unit("{request}")
+                .with_description("Source HTTP retries scheduled ({request})")
+                .build(),
+            backoff: meter
+                .f64_histogram("runnel.http.backoff.seconds")
+                .with_unit("s")
+                .with_description("Time spent waiting before source HTTP retries (s)")
+                .with_boundaries(BACKOFF_BOUNDARIES.to_vec())
+                .build(),
+            duration: meter
+                .f64_histogram("runnel.http.request.duration")
+                .with_unit("s")
+                .with_description("Source HTTP transport send duration (s)")
+                .build(),
+            freshness: meter
+                .f64_gauge("runnel.stream.freshness.lag")
+                .with_unit("s")
+                .with_description(
+                    "Lag of the newest committed datetime cursor behind the run clock (s)",
+                )
+                .build(),
+            files: meter
+                .u64_counter("runnel.files")
+                .with_unit("{file}")
+                .with_description("Raw files landed by a run, by outcome status ({file})")
+                .build(),
+            file_bytes: meter
+                .u64_counter("runnel.file.bytes")
+                .with_unit("By")
+                .with_description("Bytes of raw files written to the destination (By)")
+                .build(),
+            partition_retries: meter
+                .u64_counter("runnel.partition_retries")
+                .with_unit("{partition}")
+                .with_description(
+                    "Owed child partitions by retry outcome: retried, landed_late, owed, postponed, dropped_<reason> ({partition})",
+                )
+                .build(),
+            group_requests: meter
+                .u64_counter("runnel.budget_group.requests")
+                .with_unit("{request}")
+                .with_description(
+                    "Source requests drawn from a shared budget_group window ({request})",
+                )
+                .build(),
+            group_waits: meter
+                .u64_counter("runnel.budget_group.waits")
+                .with_unit("{wait}")
+                .with_description("Waits for a budget_group window or Retry-After pause ({wait})")
+                .build(),
+            group_wait_seconds: meter
+                .f64_counter("runnel.budget_group.wait.duration")
+                .with_unit("s")
+                .with_description("Time spent waiting for a budget_group window or pause (s)")
+                .build(),
+            labels,
+        }
+    }
+
+    fn group(group: &str) -> KeyValue {
+        let mut labels = GROUP_LABELS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let label = if labels.contains(group) || labels.len() < MAX_GROUP_LABELS {
+            labels.insert(group.to_owned());
+            group
+        } else {
+            "other"
+        };
+        KeyValue::new("budget_group", label.to_owned())
+    }
+
+    fn stream(&self, stream: &str) -> KeyValue {
+        let mut labels = self
+            .labels
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let label = if labels.contains(stream) || labels.len() < MAX_STREAM_LABELS {
+            labels.insert(stream.to_owned());
+            stream
+        } else {
+            "other"
+        };
+        KeyValue::new("stream", label.to_owned())
+    }
+}
+
+impl RequestObserver for RequestMetrics {
+    fn attempt_finished(&self, stream: &str, status: StatusClass, duration: Duration) {
+        let attributes = [
+            self.stream(stream),
+            KeyValue::new("status_class", status.as_str()),
+        ];
+        self.requests.add(1, &attributes);
+        self.duration.record(duration.as_secs_f64(), &attributes);
+    }
+    fn retry_scheduled(&self, stream: &str, reason: RetryReason, _attempt: RetryAttempt) {
+        self.retries.add(
+            1,
+            &[
+                self.stream(stream),
+                KeyValue::new("reason", reason.as_str()),
+            ],
+        );
+    }
+    fn backoff_waited(&self, stream: &str, duration: Duration) {
+        self.backoff
+            .record(duration.as_secs_f64(), &[self.stream(stream)]);
+    }
+    fn files_landed(&self, stream: &str, status: &'static str, count: u64) {
+        self.files.add(
+            count,
+            &[self.stream(stream), KeyValue::new("status", status)],
+        );
+    }
+    fn file_bytes_stored(&self, stream: &str, bytes: u64) {
+        if bytes > 0 {
+            self.file_bytes.add(bytes, &[self.stream(stream)]);
+        }
+    }
+    fn partition_retries(&self, stream: &str, outcome: &'static str, count: u64) {
+        self.partition_retries.add(
+            count,
+            &[self.stream(stream), KeyValue::new("outcome", outcome)],
+        );
+    }
+    fn budget_group_request(&self, group: &str) {
+        self.group_requests.add(1, &[Self::group(group)]);
+    }
+    fn budget_group_waited(&self, group: &str, duration: Duration) {
+        let attributes = [Self::group(group)];
+        self.group_waits.add(1, &attributes);
+        self.group_wait_seconds
+            .add(duration.as_secs_f64(), &attributes);
+    }
+}
+
+#[cfg(test)]
+#[path = "../../../tests/unit/commands/telemetry/stream_labels.rs"]
+mod tests;
+
+impl runnel_core::execution::FreshnessObserver for RequestMetrics {
+    fn freshness_lag(&self, connection_id: &str, stream: &str, lag: Duration) {
+        self.freshness.record(
+            lag.as_secs_f64(),
+            &[
+                KeyValue::new("connection_id", connection_id.to_owned()),
+                self.stream(stream),
+            ],
+        );
+    }
+}

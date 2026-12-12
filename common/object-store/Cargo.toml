@@ -1,0 +1,17 @@
+[package]
+name = "runnel-object-store"
+publish = false
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "The object storage client port and the object store over it, shared by every object destination. Holds no provider SDK."
+
+[dependencies]
+runnel-core = { path = "../../runnel/core" }
+chrono.workspace = true
+sha2.workspace = true
+hex.workspace = true
+
+[lints]
+workspace = true

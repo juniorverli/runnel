@@ -1,0 +1,55 @@
+[package]
+name = "runnel-formats"
+publish = false
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[features]
+# Reads an Airbyte-format manifest directly; the tests that feed one need it.
+airbyte-import = ["runnel-core/airbyte-import"]
+
+[dependencies]
+apache-avro = { version = "0.23.0", features = ["snappy", "zstandard"] }
+arrow-array = "59.2.0"
+arrow-schema = "59.2.0"
+bytes = "1.0"
+chrono.workspace = true
+hex.workspace = true
+miniz_oxide = "0.9.1"
+# The ORC writer and reader the object destinations use. Its default features add an async runtime,
+# which the synchronous part sinks do not use.
+orc-rust = { version = "0.9.0", default-features = false }
+# The codecs Runnel writes (SNAPPY, GZIP, ZSTD, LZ4_RAW, UNCOMPRESSED) and reads back from its own
+# committed objects. Brotli is left out on purpose: Runnel never writes or reads it, and
+# `sluice develop` reads brotli on its own (sluice/cli/Cargo.toml).
+parquet = { version = "59.2.0", default-features = false, features = ["arrow", "snap", "flate2-zlib-rs", "zstd", "lz4", "simdutf8"] }
+runnel-core = { path = "../../runnel/core" }
+serde_json = { version = "1.0.145", features = ["arbitrary_precision"] }
+sha2 = "0.10.9"
+snap = "1.1"
+zstd = "0.13.3"
+
+[dev-dependencies]
+# An independent RFC 4180 reader: the CSV tests read the files back with it, not with the crate's own reader.
+csv = "1.4.0"
+
+[lints]
+workspace = true
+
+[[test]]
+name = "date_partition_fallback_commit"
+required-features = ["airbyte-import"]
+
+[[test]]
+name = "incremental_merge_commit"
+required-features = ["airbyte-import"]
+
+[[test]]
+name = "repartition_committed"
+required-features = ["airbyte-import"]
+
+[[test]]
+name = "committed_records_decode"
+required-features = ["airbyte-import"]

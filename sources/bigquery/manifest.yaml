@@ -1,0 +1,30 @@
+api_version: runnel/v1
+kind: bigquery
+config_schema:
+  type: object
+  additionalProperties: false
+  required: [project, dataset]
+  properties:
+    project: { type: string, minLength: 1, maxLength: 128 }
+    dataset: { type: string, minLength: 1, maxLength: 1024 }
+    location: { type: string, minLength: 1, maxLength: 64 }
+    replication_method:
+      type: string
+      enum: [standard, cdc]
+      default: standard
+      description: "`standard` queries tables via snapshot or cursor. `cdc` reads a first snapshot as of ten minutes before the run and then table changes via BigQuery CHANGES() in intervals of at most one day that end ten minutes before the current time; it needs the table option enable_change_history and a committed position inside the time travel window, and a change committed exactly at an interval boundary may be delivered again (at-least-once)."
+    api_root:
+      type: string
+      minLength: 1
+      maxLength: 512
+      description: Optional BigQuery REST API root override (HTTPS or loopback only).
+    max_results_per_page:
+      type: integer
+      minimum: 1
+      maximum: 10000
+      default: 1000
+    access_token:
+      type: string
+      minLength: 1
+      secret: true
+      description: Optional OAuth bearer token via source.secrets.access_token; defaults to Google ADC.
