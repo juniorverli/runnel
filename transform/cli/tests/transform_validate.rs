@@ -663,6 +663,11 @@ fn an_events_block_that_does_not_validate_fails() {
 #[cfg(not(feature = "iceberg"))]
 #[test]
 fn an_iceberg_table_fails_closed_without_the_iceberg_feature() {
+    // Another package of a workspace build can turn the iceberg feature of `runnel-runtime` on, which
+    // is what the refusal asks about: then this build accepts the table.
+    if runnel_runtime::ICEBERG_COMPILED {
+        return;
+    }
     let project = Project::new("iceberg", Kind::Files);
     project.write(
         "destination.yaml",

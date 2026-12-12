@@ -1,7 +1,7 @@
 #[path = "../../../../../dev/test-fixtures/src/connection.rs"]
 mod fixture_connection;
 
-#[cfg(feature = "iceberg")]
+#[cfg(all(feature = "iceberg", feature = "airbyte-import"))]
 use super::AfterRunBudget;
 use super::{Publications, publications};
 use runnel_core::commit::{IdleRun, RunManifest};

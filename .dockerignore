@@ -10,10 +10,13 @@ node_modules
 sources/
 !sources/image-manifest-allowlist.sha256
 !sources/pokeapi/manifest.yaml
-destinations/
 .github/
 docs/
 !docs/compatibility/THIRD_PARTY_NOTICES.md
+# runnel-mcp embeds these three pages (runnel/mcp/src/resources.rs).
+!docs/reference/runnel-manifest.md
+!docs/operations/connector-from-documentation.md
+!docs/reference/glossary.md
 dev/
 # Cargo loads all workspace member manifests and discovers targets during resolution.
 !dev/**/Cargo.toml

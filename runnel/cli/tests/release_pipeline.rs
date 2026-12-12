@@ -282,6 +282,159 @@ fn only_checksum_reviewed_manifests_enter_the_image_context() {
     assert_eq!(exceptions, approved);
 }
 
+/// The `.dockerignore` rules, applied the way Docker applies them: patterns are relative to the
+/// context root, the last matching rule wins, `!` re-includes, `*` stays inside one path segment and
+/// `**` spans any number of them. A pattern that matches a directory matches everything below it.
+fn docker_ignored(rules: &str, path: &str) -> bool {
+    fn segments_match(pattern: &[&str], path: &[&str]) -> bool {
+        match pattern.split_first() {
+            None => path.is_empty(),
+            Some((&"**", rest)) => (0..=path.len()).any(|skip| segments_match(rest, &path[skip..])),
+            Some((first, rest)) => path
+                .split_first()
+                .is_some_and(|(head, tail)| word_match(first, head) && segments_match(rest, tail)),
+        }
+    }
+    fn word_match(pattern: &str, word: &str) -> bool {
+        match pattern.split_once('*') {
+            None => pattern == word,
+            Some((before, after)) => word.strip_prefix(before).is_some_and(|rest| {
+                (0..=rest.len())
+                    .filter(|at| rest.is_char_boundary(*at))
+                    .any(|at| word_match(after, &rest[at..]))
+            }),
+        }
+    }
+    let parts: Vec<&str> = path.split('/').collect();
+    let mut ignored = false;
+    for rule in rules
+        .lines()
+        .map(str::trim)
+        .filter(|rule| !rule.is_empty() && !rule.starts_with('#'))
+    {
+        let (negated, pattern) = match rule.strip_prefix('!') {
+            Some(pattern) => (true, pattern),
+            None => (false, rule),
+        };
+        let pattern: Vec<&str> = pattern.trim_end_matches('/').split('/').collect();
+        if (1..=parts.len()).any(|end| segments_match(&pattern, &parts[..end])) {
+            ignored = !negated;
+        }
+    }
+    ignored
+}
+
+#[test]
+fn the_docker_ignore_matcher_follows_the_documented_rules() {
+    let rules = "docs/\n!docs/a.md\ndev/\n!dev/**/Cargo.toml\n*.tfvars\n.env.*\n";
+    assert!(docker_ignored(rules, "docs/b.md"));
+    assert!(!docker_ignored(rules, "docs/a.md"));
+    assert!(docker_ignored(rules, "dev/tools/x/src/main.rs"));
+    assert!(!docker_ignored(rules, "dev/tools/x/Cargo.toml"));
+    assert!(!docker_ignored(rules, "dev/Cargo.toml"));
+    assert!(docker_ignored(rules, "prod.tfvars"));
+    assert!(docker_ignored(rules, ".env.local"));
+    assert!(!docker_ignored(rules, "runnel/docs/x.md"));
+}
+
+/// The release image is built in a container whose context is the repository minus `.dockerignore`,
+/// and nothing runs there but the build. Every file that the image's packages read at compile time (a
+/// build script, an `include_str!` or an `include_bytes!` outside a test module) and every file the
+/// Dockerfile copies must survive the ignore rules, or the first hosted build stops on it.
+#[test]
+fn every_file_the_image_build_reads_is_in_the_docker_context() {
+    let root = workspace_root();
+    let rules = fs::read_to_string(root.join(".dockerignore")).unwrap();
+    let mut needed: Vec<String> = vec![
+        "Cargo.toml".into(),
+        "Cargo.lock".into(),
+        "rust-toolchain.toml".into(),
+        "LICENSE".into(),
+        "NOTICE".into(),
+        "deploy/build-binaries.sh".into(),
+        "deploy/release-binaries.txt".into(),
+        "deploy/third-party-notices.py".into(),
+        "docs/compatibility/THIRD_PARTY_NOTICES.md".into(),
+        // runnel/cli/build.rs: the manifest allowlist, the manifests it names and the schemas.
+        "sources/image-manifest-allowlist.sha256".into(),
+        "enrich/engine/registry/diagnostics.tsv".into(),
+        "schemas/runnel-manifest.schema.json".into(),
+        "schemas/runnel-connection.schema.json".into(),
+    ];
+    // runnel/core/build.rs reads destinations/<id>/manifest.yaml of every directory.
+    let destinations = fs::read_dir(root.join("destinations")).unwrap();
+    let mut count = 0;
+    for entry in destinations.map(|entry| entry.unwrap().path()) {
+        if entry.is_dir() {
+            let id = entry.file_name().unwrap().to_str().unwrap().to_owned();
+            needed.push(format!("destinations/{id}/manifest.yaml"));
+            count += 1;
+        }
+    }
+    assert!(count > 0, "the destination catalog is empty");
+    // runnel/cli/build.rs: every manifest of the allowlist.
+    let allowlist =
+        fs::read_to_string(root.join("sources/image-manifest-allowlist.sha256")).unwrap();
+    for entry in allowlist
+        .lines()
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+    {
+        needed.push(entry.split_once("  ").unwrap().1.to_owned());
+    }
+    // runnel/cli/build.rs: every schema of schemas/.
+    for entry in fs::read_dir(root.join("schemas")).unwrap() {
+        let name = entry.unwrap().file_name().into_string().unwrap();
+        if name.ends_with(".schema.json") {
+            needed.push(format!("schemas/{name}"));
+        }
+    }
+    // runnel-mcp embeds pages of docs/: read the include_str! lines of its resources.
+    let resources = fs::read_to_string(root.join("runnel/mcp/src/resources.rs")).unwrap();
+    let mut pages = 0;
+    for line in resources
+        .lines()
+        .filter(|line| line.contains("include_str!("))
+    {
+        let literal = line.split('"').nth(1).expect("an include_str! path");
+        needed.push(
+            literal
+                .strip_prefix("../../../")
+                .unwrap_or_else(|| panic!("unexpected include path {literal}"))
+                .to_owned(),
+        );
+        pages += 1;
+    }
+    assert!(
+        pages >= 3,
+        "runnel-mcp resources lost their include_str! lines"
+    );
+    // Every workspace member manifest is read when Cargo resolves the workspace.
+    let output = Command::new("git")
+        .args(["ls-files", "--", "*Cargo.toml"])
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    for path in String::from_utf8(output.stdout).unwrap().lines() {
+        if path.starts_with("dev/") && !path.starts_with("dev/fuzz/") {
+            needed.push(path.to_owned());
+        }
+    }
+    let missing_on_disk: Vec<&String> = needed
+        .iter()
+        .filter(|path| !root.join(path).is_file())
+        .collect();
+    assert!(missing_on_disk.is_empty(), "not files: {missing_on_disk:?}");
+    let excluded: Vec<&String> = needed
+        .iter()
+        .filter(|path| docker_ignored(&rules, path))
+        .collect();
+    assert!(
+        excluded.is_empty(),
+        ".dockerignore keeps these out of the image build context: {excluded:?}"
+    );
+}
+
 #[test]
 fn no_floating_tag_is_pushed() {
     let workflow = workflow();

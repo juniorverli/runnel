@@ -5,6 +5,13 @@
 
 use std::process::{Command, Output, Stdio};
 
+/// Whether this build has a writer for the `duckdb` destination. The feature of this package is not the
+/// only way to it: a workspace build can turn on `duckdb` of `runnel-destinations` for another package.
+fn duckdb_compiled() -> bool {
+    runnel_destinations::register().expect("destination registration");
+    runnel_core::destinations::runtime("duckdb").is_some()
+}
+
 /// Runs `runnel-ops` with `args` in a fresh directory named `name` that holds no file.
 fn run_in(name: &str, args: &[&str]) -> Output {
     let dir = std::env::temp_dir().join(format!(
@@ -117,10 +124,11 @@ fn history_audit_database_refusal_matches_the_runnel_matrix_row() {
         connection.to_str().unwrap(),
         "--json",
     ];
-    #[cfg(feature = "duckdb")]
-    let stdout = "{\"code\":\"history_unavailable\",\"hint\":\"Check the control store location and access.\"}\n";
-    #[cfg(not(feature = "duckdb"))]
-    let stdout = "{\"code\":\"RNL-TYPE-NOT-COMPILED\",\"hint\":\"Rebuild with the Cargo feature the message names, or select another type. A type that is not available in this release has no such feature.\",\"message\":\"Destination type duckdb is not compiled into this build; rebuild with the Cargo feature `duckdb`.\"}\n";
+    let stdout = if duckdb_compiled() {
+        "{\"code\":\"history_unavailable\",\"hint\":\"Check the control store location and access.\"}\n"
+    } else {
+        "{\"code\":\"RNL-TYPE-NOT-COMPILED\",\"hint\":\"Rebuild with the Cargo feature the message names, or select another type. A type that is not available in this release has no such feature.\",\"message\":\"Destination type duckdb is not compiled into this build; rebuild with the Cargo feature `duckdb`.\"}\n"
+    };
     let output = run_in("database", args);
     let _ = std::fs::remove_dir_all(&dir);
     let mut mismatches = Vec::new();

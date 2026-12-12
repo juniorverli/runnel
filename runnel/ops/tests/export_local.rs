@@ -696,6 +696,13 @@ fn mode_conflicts_and_missing_flags_exit_with_usage_code() {
     }
 }
 
+/// Whether this build has a writer for the `duckdb` destination. The feature of this package is not the
+/// only way to it: a workspace build can turn on `duckdb` of `runnel-destinations` for another package.
+fn duckdb_compiled() -> bool {
+    runnel_destinations::register().expect("destination registration");
+    runnel_core::destinations::runtime("duckdb").is_some()
+}
+
 #[test]
 fn unsupported_destination_is_refused_with_supported_types() {
     let fixture = Fixture::new("unsupported-dest", DestinationFormat::Parquet, &["alpha"]);
@@ -709,7 +716,7 @@ fn unsupported_destination_is_refused_with_supported_types() {
     assert_eq!(output.status.code(), Some(2));
     assert!(output.stdout.is_empty());
     let stderr = String::from_utf8_lossy(&output.stderr);
-    if cfg!(feature = "duckdb") {
+    if duckdb_compiled() {
         assert!(
             stderr.contains("RNL-DESTINATION-OPERATION-UNSUPPORTED"),
             "{stderr}"
