@@ -5,7 +5,7 @@
 # Auth & secret handling:
 #   - Cloud Run IAM consumes the OIDC identity token in `Authorization` (added by `auth.type: OIDC`),
 #     so the application serve token MUST be sent in `X-Runnel-Token` (or the header named by
-#     `RUNNEL_SERVE_AUTH_HEADER`; `sluice serve` uses `X-Sluice-Token`).
+#     `RUNNEL_SERVE_AUTH_HEADER`; `runnel-transform serve` uses `X-Runnel-Transform-Token`).
 #   - The serve token must hold at least 32 bytes of printable ASCII with no space or newline (`openssl rand -base64 32 | tr -d '\n'`);
 #     `serve` refuses shorter tokens with exit code 2 (`RNL-SERVE-AUTH-TOKEN-TOO-SHORT`). The
 #     token must be stored in Secret Manager without a
@@ -13,7 +13,7 @@
 #     or `printf '%s' "$TOKEN" | gcloud secrets versions add ... --data-file=-`, never `echo`).
 #   - Never store the token literal in the workflow definition; read it from Secret Manager and do
 #     not enable Workflows `log-all-calls`, which would log the retrieved header value.
-#   - Pub/Sub push and Eventarc cannot supply the serve token, so `POST /pubsub` (and `sluice serve`
+#   - Pub/Sub push and Eventarc cannot supply the serve token, so `POST /pubsub` (and `runnel-transform serve`
 #     `POST /commit`) cannot be invoked by push subscriptions while the token is enabled.
 #
 # Prerequisites:

@@ -49,5 +49,5 @@ cargo test --locked -p runnel --features s3 --test object_store_emulators -- --i
 cargo test --locked -p runnel --features s3 --test emulator_repair -- --ignored s3_emulator_repair --nocapture
 cargo test --locked -p runnel --features s3 --test object_store_emulators -- --ignored drift::s3 --nocapture
 cargo test --locked -p runnel-ops --features gcs,s3,airbyte-import --test emulator_object_stores -- --ignored s3:: --nocapture
-cargo test --locked -p sluice-cli --features s3 --test emulator_object_stores -- --ignored s3_emulator_stage --nocapture
-cargo test --locked -p ouzel-cli --features s3 --test emulator_object_stores -- --ignored s3_emulator_stage --nocapture
+cargo test --locked -p runnel-transform-cli --features s3 --test emulator_object_stores -- --ignored s3_emulator_stage --nocapture
+cargo test --locked -p runnel-enrich-cli --features s3 --test emulator_object_stores -- --ignored s3_emulator_stage --nocapture

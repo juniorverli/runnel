@@ -873,10 +873,10 @@ fn the_path_filter_matcher_follows_the_workflow_glob_rules() {
 
 #[test]
 fn the_script_readers_find_packages_and_files_and_skip_shell_variables() {
-    let script = "cargo test --locked -p runnel-core --package=sluice --package \"$package\"\n\
+    let script = "cargo test --locked -p runnel-core --package=runnel-transform --package \"$package\"\n\
                   mkdir -p target/ci\n\
                   dev/scripts/gate.sh fmt && cat \"deploy/release-binaries.txt\" \"$DIR/dev/x\"";
-    assert_eq!(named_packages(script), ["runnel-core", "sluice"]);
+    assert_eq!(named_packages(script), ["runnel-core", "runnel-transform"]);
     assert_eq!(
         named_files(script),
         ["dev/scripts/gate.sh", "deploy/release-binaries.txt"]

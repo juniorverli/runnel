@@ -12,34 +12,34 @@ fn moved_message_suggests_direct_invocation_and_notes_location_or_install() {
         "c.yaml".to_owned(),
     ];
     let beside = moved_message(
-        &SLUICE,
+        &TRANSFORM,
         &args,
         Ok(Located {
-            path: PathBuf::from("/usr/bin/sluice"),
+            path: PathBuf::from("/usr/bin/runnel-transform"),
             source: LocationSource::Beside,
         }),
     );
     assert_eq!(
         beside,
-        "RNL-COMMAND-MOVED: sluice is its own executable. Run 'sluice run --connection c.yaml' (found beside runnel)."
+        "RNL-COMMAND-MOVED: runnel-transform is its own executable. Run 'runnel-transform run --connection c.yaml' (found beside runnel)."
     );
 
     let implicit = vec!["--connection".to_owned(), "c.yaml".to_owned()];
     let via_env = moved_message(
-        &OUZEL,
+        &ENRICH,
         &implicit,
         Ok(Located {
-            path: PathBuf::from("/opt/ouzel"),
+            path: PathBuf::from("/opt/runnel-enrich"),
             source: LocationSource::Env,
         }),
     );
     assert_eq!(
         via_env,
-        "RNL-COMMAND-MOVED: ouzel is its own executable. Run 'ouzel run --connection c.yaml' (found via RUNNEL_OUZEL_BIN)."
+        "RNL-COMMAND-MOVED: runnel-enrich is its own executable. Run 'runnel-enrich run --connection c.yaml' (found via RUNNEL_ENRICH_BIN)."
     );
 
-    let missing = moved_message(&SLUICE, &[], Err("not found".to_owned()));
-    assert!(missing.contains("RNL-COMMAND-MOVED: sluice is its own executable."));
-    assert!(missing.contains("sluice run --connection ..."));
-    assert!(missing.contains("RUNNEL_SLUICE_BIN"));
+    let missing = moved_message(&TRANSFORM, &[], Err("not found".to_owned()));
+    assert!(missing.contains("RNL-COMMAND-MOVED: runnel-transform is its own executable."));
+    assert!(missing.contains("runnel-transform run --connection ..."));
+    assert!(missing.contains("RUNNEL_TRANSFORM_BIN"));
 }

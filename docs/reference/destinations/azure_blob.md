@@ -111,7 +111,7 @@ A run that succeeds prints its run record and each committed output as URIs of t
 `azure-blob://<container>/<prefix>/...`. The URI carries the container but not the account. The
 URI contract of the destination passes only the container, so two destinations in different
 accounts that share a container and a prefix print the same object URI. Read the account from the
-destination document, not from the URI.
+`destination` block of the Connection, not from the URI.
 
 ## Schema drift
 

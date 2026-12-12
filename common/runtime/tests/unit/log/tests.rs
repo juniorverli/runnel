@@ -83,8 +83,8 @@ const PROCESS_SCOPED_EVENTS: [(&str, &str); 22] = [
         "describes commits merged into one held follow-up run, not a run",
     ),
     (
-        "runnel_serve_sluice_exited",
-        "describes the exit of a Sluice child of a serve project, not a Runnel run",
+        "runnel_serve_transform_exited",
+        "describes the exit of a Runnel Transform child of a serve project, not a Runnel run",
     ),
     (
         "runnel_serve_unauthorized",
@@ -178,7 +178,7 @@ fn emitted_message_names(text: &str) -> Vec<&str> {
         .collect()
 }
 
-/// Non-test Rust sources under `common/runtime`, `runnel/cli`, and `sluice/cli`, as their text.
+/// Non-test Rust sources under `common/runtime`, `runnel/cli`, and `transform/cli`, as their text.
 fn cli_source_texts() -> Vec<String> {
     fn collect(dir: &Path, texts: &mut Vec<String>) {
         for entry in fs::read_dir(dir).expect("the CLI source directory exists") {
@@ -201,7 +201,7 @@ fn cli_source_texts() -> Vec<String> {
         .nth(2)
         .expect("workspace root");
     let mut texts = Vec::new();
-    for member in ["common/runtime", "runnel/cli", "sluice/cli"] {
+    for member in ["common/runtime", "runnel/cli", "transform/cli"] {
         let src = workspace.join(member).join("src");
         if src.is_dir() {
             collect(&src, &mut texts);

@@ -12,8 +12,8 @@
 #   instead of `echo` when writing to a secret store).
 # - When `private_cloud_run=True`, sends the Google OIDC identity token in
 #   `Authorization: Bearer <id_token>` and the serve token in `X-Runnel-Token` (or the custom
-#   `RUNNEL_SERVE_AUTH_HEADER`; `sluice serve` uses `X-Sluice-Token`).
-# - Pub/Sub push and Eventarc cannot send `X-Runnel-Token`, so `POST /pubsub` (and `sluice serve`
+#   `RUNNEL_SERVE_AUTH_HEADER`; `runnel-transform serve` uses `X-Runnel-Transform-Token`).
+# - Pub/Sub push and Eventarc cannot send `X-Runnel-Token`, so `POST /pubsub` (and `runnel-transform serve`
 #   `POST /commit`) cannot be invoked by push subscriptions while the token is enabled.
 
 from __future__ import annotations

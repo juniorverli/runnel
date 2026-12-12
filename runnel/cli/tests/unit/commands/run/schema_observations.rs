@@ -45,20 +45,17 @@ fn actual_source_schema_observations_survive_duckdb_publication_reload_reuse_and
     let fixture = FixtureDir::new();
     let source = fixture.write(
         "source.json",
+        // A native manifest: this test runs in builds without the Airbyte importer.
         &json!({
-            "type":"DeclarativeSource","version":"7.32.0",
-            "check":{"type":"CheckStream","stream_names":["items"]},
+            "api_version":"runnel/v1", "kind":"manifest", "id":"schema-handoff-source",
+            "version":"0.1.0", "base_url":"https://example.invalid/",
+            "check":{"stream_names":["items"]},
             "streams":[{
-                "type":"DeclarativeStream","name":"items",
-                "retriever":{
-                    "type":"SimpleRetriever",
-                    "requester":{"type":"HttpRequester","url":"https://example.invalid/items"},
-                    "record_selector":{"type":"RecordSelector","extractor":{"type":"DpathExtractor","field_path":["items"]}}
-                },
-                "schema_loader":{"type":"InlineSchemaLoader","schema":{
+                "name":"items", "path":"items", "records_path":["items"],
+                "schema":{
                     "type":"object","required":["id","source_value"],
                     "properties":{"id":{"type":"integer"},"source_value":{"type":"integer"}}
-                }}
+                }
             }]
         })
         .to_string(),

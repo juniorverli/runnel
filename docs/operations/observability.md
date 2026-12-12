@@ -2,7 +2,7 @@
 
 ## Status
 
-- The default builds of `runnel`, `sluice`, `ouzel`, `runnel-ops` and `runnel-mcp` include the
+- The default builds of `runnel`, `runnel-transform`, `runnel-enrich`, `runnel-ops` and `runnel-mcp` include the
   `otel-otlp` feature, including the release archives and default container images.
 - A non-blank endpoint enables each configured signal unless `OTEL_SDK_DISABLED=true`. With
   no endpoint the binaries start no export workers, open no export sockets and print no telemetry
@@ -289,24 +289,24 @@ under that mapping.
 
 | Binary | Span | Attributes |
 | --- | --- | --- |
-| `sluice` | `sluice.run`, `sluice.serve` | `outcome` |
-| `ouzel` | `ouzel.run`, `ouzel.plan` | `outcome` |
+| `runnel-transform` | `transform.run`, `transform.serve` | `outcome` |
+| `runnel-enrich` | `enrich.run`, `enrich.plan` | `outcome` |
 | `runnel-ops` | `runnel-ops.gc`, `runnel-ops.repartition`, `runnel-ops.export`, `runnel-ops.history` | `outcome` |
 | `runnel-mcp` | `runnel-mcp.tool.call` | `tool.name` (registered name or `unknown`), `tool.effect` (registered effect or `unknown`), `outcome` |
 
 | Meter | Name | Type | Unit | Attributes |
 | --- | --- | --- | --- | --- |
-| `sluice` | `sluice.commands` | counter | `{command}` | `operation`, `outcome` |
-| `ouzel` | `ouzel.commands` | counter | `{command}` | `operation`, `outcome` |
-| `ouzel` | `ouzel.model.calls` | counter | `{call}` | `mode` (`plan`, `run`) |
-| `ouzel` | `ouzel.model.tokens` | counter | `{token}` | `mode`, `direction` (`input`, `output`) |
-| `ouzel` | `ouzel.model.cost` | counter | `{USD}` | `mode` |
+| `runnel-transform` | `transform.commands` | counter | `{command}` | `operation`, `outcome` |
+| `runnel-enrich` | `enrich.commands` | counter | `{command}` | `operation`, `outcome` |
+| `runnel-enrich` | `enrich.model.calls` | counter | `{call}` | `mode` (`plan`, `run`) |
+| `runnel-enrich` | `enrich.model.tokens` | counter | `{token}` | `mode`, `direction` (`input`, `output`) |
+| `runnel-enrich` | `enrich.model.cost` | counter | `{USD}` | `mode` |
 | `runnel-ops` | `runnel-ops.commands` | counter | `{command}` | `operation`, `outcome` |
 | `runnel-mcp` | `runnel-mcp.commands` | counter | `{command}` | `operation`, `outcome` |
 
 `operation` is the span name in the corresponding row. `outcome` is `succeeded`, `failed` or `cancelled`.
-Each run admitted by `sluice serve` creates a `sluice.run` child of the service span.
-Ouzel plans contribute estimates, and runs contribute their
+Each run admitted by `runnel-transform serve` creates a `transform.run` child of the service span.
+Runnel Enrich plans contribute estimates, and runs contribute their
 reported usage. Prompt and row content stay out of telemetry. MCP spans and counters use
 the compiled tool catalog and carry neither tool arguments nor tool results.
 

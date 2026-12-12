@@ -21,7 +21,7 @@ fn production_sources() -> Vec<(String, PathBuf)> {
     let crates = fs::canonicalize(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
         .expect("crates directory");
     let mut sources = Vec::new();
-    for area in ["runnel", "sluice", "common", "sources", "destinations"] {
+    for area in ["runnel", "transform", "common", "sources", "destinations"] {
         for entry in fs::read_dir(crates.join(area)).expect("read crate area") {
             let src = entry.expect("crate entry").path().join("src");
             if !src.is_dir() {

@@ -522,8 +522,8 @@ fn an_invalid_source_document_is_refused_with_a_stable_code_and_path() {
     wrong_kind["kind"] = json!("postgres");
     cases.push(("/kind", wrong_kind));
     let mut extra_field = valid_document();
-    extra_field["sluice"] = json!("select 1");
-    cases.push(("/sluice", extra_field));
+    extra_field["transform"] = json!("select 1");
+    cases.push(("/transform", extra_field));
     let mut bad_connection = valid_document();
     bad_connection["origin"]["connection_id"] = json!("bad id");
     cases.push(("/origin/connection_id", bad_connection));

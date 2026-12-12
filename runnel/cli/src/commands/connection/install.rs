@@ -60,7 +60,7 @@ pub(super) fn check_path(root: &Path, relative: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// `ids` are the connection folders this run creates (the connection and, with `--with sluice`, its Sluice one).
+/// `ids` are the connection folders this run creates (the connection and, with `--with transform`, its Runnel Transform one).
 pub(super) fn preflight(
     root: &Path,
     files: &Files,

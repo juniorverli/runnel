@@ -6,21 +6,31 @@ example, allows an OAuth client 300 requests a minute across all of its tokens. 
 limit reads `requests_per_minute` from the source config) caps one run. Two connections that use
 the same credential each assume the whole limit unless they share it.
 
-A Source document can name a request budget group:
+The `source` block of a Connection can name a request budget group:
 
 ```yaml
 api_version: runnel/v1
-kind: source
-id: example-api
-manifest: ../../sources/example-api/manifest.yaml
-config:
-  requests_per_minute: 60
-budget_group: example-api-main
+kind: connection
+id: example-api-orders
+source:
+  manifest: example-api
+  config:
+    requests_per_minute: 60
+  budget_group: example-api-main
+destination:
+  manifest: local
+  config:
+    path: data
+    format: parquet
+output:
+  write_mode: append
+streams:
+  - name: orders
+    sync_mode: full_refresh
 ```
 
 `budget_group` is a name the operator chooses: a lowercase letter, then lowercase letters, digits,
-hyphens or underscores, at most 64 bytes. In a legacy single-file connection it sits next to
-`config`. Without it a run keeps its own windows, as before.
+hyphens or underscores, at most 64 bytes. It sits in the `source` block, next to `config`. Without it a run keeps its own windows, as before.
 
 ## What a group does
 
@@ -43,7 +53,7 @@ with other limits stops before its first request with `RNL-EXECUTION-BUDGET-GROU
 
 `runnel validate` refuses a name outside the pattern (`RNL-SOURCE-BUDGET-GROUP-INVALID`) and a group
 on a source whose manifest declares no `api_budget` (`RNL-SOURCE-BUDGET-GROUP-WITHOUT-BUDGET`). A
-Connection document that holds `budget_group` is told it belongs in the Source document.
+`budget_group` at the top of the Connection, beside `source`, is not a field of the Connection and is refused.
 
 ## One process only
 
@@ -77,6 +87,6 @@ most 32 group names; later ones report as `other`.
 
 ## Example
 
-Two Orbital Herbarium Source documents, one for the dimension lists and one for the short-interval
+Two Orbital Herbarium Connections, one for the dimension lists and one for the short-interval
 surveys, both name `budget_group: herbarium-main` and `requests_per_minute: 30`. In one process their runs draw from one
 30-a-minute window. Deployed as two Cloud Run services they hold 30 each, 60 a minute together.

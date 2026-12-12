@@ -38,46 +38,35 @@ streams:
         total: { type: number }
 ```
 
-The Source document selects the `postgres` type and supplies non-secret config,
-its secret reference and its host policy:
+A manifest of this type is saved as `manifests/<id>/manifest.yaml` of the bundle, with `api_version: runnel/v1`
+above its `kind: postgres`. The `source` block of the Connection names it by id and supplies non-secret `config`,
+its secret reference and its host policy, and the `destination` block names where the rows go:
 
 ```yaml
-# source.yaml
-api_version: runnel/v1
-kind: source
-id: orders
-type: postgres
-manifest: ../../sources/postgres/manifest.yaml
-config:
-  host: db.example.internal
-  port: 5432
-  database: commerce
-  username: runnel_reader
-  ssl_mode: verify-full
-secrets:
-  password: projects/example/secrets/postgres-reader/versions/latest
-```
-
-The Connection document links the Source and Destination and selects streams:
-
-```yaml
-# connection.yaml
+# connections/orders-prod/connection.yaml
 api_version: runnel/v1
 kind: connection
 id: orders-prod
-source: source.yaml
-destination: destination.yaml
+source:
+  manifest: orders-db
+  config:
+    host: db.example.internal
+    port: 5432
+    database: commerce
+    username: runnel_reader
+    ssl_mode: verify-full
+  secrets:
+    password: projects/example/secrets/postgres-reader/versions/latest
+destination:
+  manifest: local
+  config:
+    path: data
+    format: parquet
+output:
+  write_mode: append
 streams:
   - name: orders
     sync_mode: incremental
-config:
-  host: db.example.internal
-  port: 5432
-  database: commerce
-  username: runnel_reader
-  ssl_mode: verify-full
-secrets:
-  password: projects/example/secrets/postgres-reader/versions/latest
 ```
 
 `verify-full` is the default. TLS is required and the system TLS verifier checks

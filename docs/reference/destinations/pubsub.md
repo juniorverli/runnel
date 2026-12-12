@@ -30,7 +30,6 @@ The `pubsub` destination (`runnel-pubsub`, Cargo feature `pubsub`) publishes eac
 
 | Field | Required | Description |
 | --- | --- | --- |
-| `type` | Yes | `"pubsub"` |
 | `project` | Yes | The project that owns the topic. |
 | `topic` | Yes | The topic name. |
 | `api_root` | No | Another root for the Pub/Sub REST API (HTTPS, or loopback for tests). |
@@ -56,14 +55,25 @@ The control location is an object store or a directory of another destination ty
 - one receipt for each attempt of a run, named for this destination, which tells a later reader what the run published.
 
 ```yaml
-type: pubsub
-project: acme-gcp
-topic: raw-events
-write_mode: append
-control:
-  type: gcs
-  bucket: acme-runnel-control
-  prefix: pubsub/raw-events
+api_version: runnel/v1
+kind: connection
+id: orders-events
+source:
+  manifest: orders-api
+destination:
+  manifest: pubsub
+  config:
+    project: acme-gcp
+    topic: raw-events
+    control:
+      type: gcs
+      bucket: acme-runnel-control
+      prefix: pubsub/raw-events
+streams:
+  - name: orders
+    sync_mode: incremental
+output:
+  write_mode: append
 ```
 
 The publication has the time the lease leaves, and no more: before each batch the run checks its cancellation and the time left, publishes no further batch once the run is cancelled or that time is spent, and cuts the timeout of each request to the time left. A spent budget ends the run with `destination_write_failed`, and a cancel ends it as cancelled. The batches already published stay in the topic and the cursor stays where it was, so a retry publishes them again.

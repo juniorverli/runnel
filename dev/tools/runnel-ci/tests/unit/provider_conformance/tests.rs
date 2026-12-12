@@ -16,7 +16,7 @@ impl Temp {
         ));
         fs::create_dir_all(p.join("runnel/example/src")).unwrap();
         fs::write(p.join("runnel/example/Cargo.toml"), "[package]").unwrap();
-        for area in ["sluice", "common", "sources", "destinations"] {
+        for area in ["transform", "common", "sources", "destinations"] {
             fs::create_dir_all(p.join(area)).unwrap();
         }
         fs::create_dir_all(p.join("dev/tools/runnel-ci/src")).unwrap();

@@ -58,7 +58,7 @@ fn is_family_document(name: &str, doc: &serde_json::Value) -> bool {
         "mssql" => doc["kind"] == "mssql",
         // The BigQuery source family (`--features bigquery`).
         "bigquery" => doc["kind"] == "bigquery",
-        // The files source family, which sluice and ouzel register (adapters/files).
+        // The files source family, which runnel-transform and runnel-enrich register (adapters/files).
         "files" => doc["kind"] == "files",
         // The view source family (`--features view`, adapters/runnel-view).
         "view" => doc["kind"] == "runnel-view",

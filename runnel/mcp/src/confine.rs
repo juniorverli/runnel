@@ -29,10 +29,10 @@ pub(crate) const ARGUMENT_INVALID: &str = "RNL-MCP-ARGUMENT-INVALID";
 pub(crate) const SOURCE_TYPE_REFUSED: &str = "RNL-MCP-SOURCE-TYPE-REFUSED";
 pub(crate) const DESTINATION_TYPE_REFUSED: &str = "RNL-MCP-DESTINATION-TYPE-REFUSED";
 
-/// The source types Sluice and Ouzel read in this build: a `view` of another connection, `files`
+/// The source types Runnel Transform and Runnel Enrich read in this build: a `view` of another connection, `files`
 /// in Cloud Storage (`gs://` only, see [`Workdir::files`]), and the `derived` output of a run.
 const COMPANION_SOURCES: [&str; 3] = ["view", "files", "derived"];
-/// The destination types Sluice and Ouzel write in this build. Iceberg is left out: its catalog is
+/// The destination types Runnel Transform and Runnel Enrich write in this build. Iceberg is left out: its catalog is
 /// a host the document names, and no tool here reaches one.
 const COMPANION_DESTINATIONS: [&str; 2] = ["gcs", "local"];
 /// The destination types `status` reads: the commit pointer of a run is kept in Cloud Storage, or
@@ -53,7 +53,7 @@ pub(crate) enum Use {
     /// Reads the commit pointer of a run: the destination must be `gcs` or `bigquery`, and no
     /// source is read.
     Status,
-    /// Runs Sluice or Ouzel: reads a source of a type they read here, writes to a destination of a
+    /// Runs Runnel Transform or Runnel Enrich: reads a source of a type they read here, writes to a destination of a
     /// type they write here, and reads the local files the document names.
     Companion,
 }
@@ -64,10 +64,10 @@ pub(crate) enum Use {
 const FILE_KEYS: [&str; 4] = ["path", "file", "prompt", "sql"];
 
 /// The key of a list whose strings name files a companion tool reads: the `instructions` of an
-/// Ouzel operation, a list of paths that Ouzel joins to the connection's directory and reads.
+/// Runnel Enrich operation, a list of paths that Runnel Enrich joins to the connection's directory and reads.
 const FILE_LIST_KEY: &str = "instructions";
 
-/// Whether `document` writes a `sluice` or `ouzel` key as a map of stages.
+/// Whether `document` writes a `runnel-transform` or `enrich` key as a map of stages.
 fn holds_stages(document: &Value) -> bool {
     use runnel_core::transform::{Form, Tool, stages};
     Tool::ALL.into_iter().any(|tool| {
@@ -321,7 +321,7 @@ impl Workdir {
                                     SOURCE_TYPE_REFUSED,
                                     argument,
                                     format!(
-                                        "The source type is `{source_type}`. Sluice and Ouzel run here only on a source of type {}.",
+                                        "The source type is `{source_type}`. Runnel Transform and Runnel Enrich run here only on a source of type {}.",
                                         quoted(&COMPANION_SOURCES)
                                     ),
                                 ));
@@ -589,7 +589,7 @@ mod tests {
 
     /// A manifest of an `api` source.
     const API: &str = "kind: manifest\n";
-    /// A manifest of a `files` source, a type Sluice and Ouzel read, with no streams of its own.
+    /// A manifest of a `files` source, a type Runnel Transform and Runnel Enrich read, with no streams of its own.
     const FILES: &str = "kind: files\n";
     /// The destination block of a local directory inside the working directory.
     const LOCAL: &str = "  manifest: local\n  config:\n    path: data\n";
@@ -646,10 +646,10 @@ mod tests {
         );
     }
 
-    /// The end of a Connection document whose `ouzel` block names `skip` as the file of its skip
+    /// The end of a Connection document whose `enrich` block names `skip` as the file of its skip
     /// list.
-    fn ouzel_skip(skip: &str) -> String {
-        format!("ouzel:\n  skip:\n    path: {skip}\n")
+    fn enrich_skip(skip: &str) -> String {
+        format!("enrich:\n  skip:\n    path: {skip}\n")
     }
 
     #[test]
@@ -658,7 +658,7 @@ mod tests {
         std::fs::create_dir_all(dir.join("work/connections")).unwrap();
         std::fs::write(dir.join("work/connections/keys.csv"), "id\n1\n").unwrap();
         std::fs::write(dir.join("outside/keys.csv"), "id\n1\n").unwrap();
-        let inside = bundle(&dir, &ouzel_skip("keys.csv"), "", FILES, LOCAL);
+        let inside = bundle(&dir, &enrich_skip("keys.csv"), "", FILES, LOCAL);
         assert_eq!(workdir.connection(&inside, "/c", Use::Companion), Ok(()));
         let absolute = dir.join("outside/keys.csv");
         for skip in [
@@ -666,7 +666,7 @@ mod tests {
             "nested/../../../outside/keys.csv",
             absolute.to_str().unwrap(),
         ] {
-            let path = bundle(&dir, &ouzel_skip(skip), "", FILES, LOCAL);
+            let path = bundle(&dir, &enrich_skip(skip), "", FILES, LOCAL);
             assert_eq!(
                 code(workdir.connection(&path, "/c", Use::Companion)),
                 PATH_OUTSIDE,
@@ -675,29 +675,29 @@ mod tests {
         }
     }
 
-    /// The end of a Connection document whose ouzel operation names `files` as its instruction
+    /// The end of a Connection document whose enrich operation names `files` as its instruction
     /// files.
-    fn ouzel_instructions(files: &str) -> String {
+    fn enrich_instructions(files: &str) -> String {
         format!(
-            "ouzel:\n  outputs:\n    memo:\n      operations:\n        summary:\n          instructions: [\"{files}\"]\n"
+            "enrich:\n  outputs:\n    memo:\n      operations:\n        summary:\n          instructions: [\"{files}\"]\n"
         )
     }
 
     #[test]
-    fn an_instruction_file_of_an_ouzel_operation_must_be_inside_the_working_directory() {
+    fn an_instruction_file_of_an_enrich_operation_must_be_inside_the_working_directory() {
         let (dir, workdir) = sandbox("companion-instructions");
         std::fs::create_dir_all(dir.join("work/connections")).unwrap();
         std::fs::write(dir.join("work/connections/notes.md"), "Be brief.\n").unwrap();
         std::fs::write(dir.join("outside/secret.md"), "secret\n").unwrap();
-        let inside = bundle(&dir, &ouzel_instructions("notes.md"), "", FILES, LOCAL);
+        let inside = bundle(&dir, &enrich_instructions("notes.md"), "", FILES, LOCAL);
         assert_eq!(workdir.connection(&inside, "/c", Use::Companion), Ok(()));
-        // Ouzel reads each name from the connection's directory without a check of its own, so a
+        // Runnel Enrich reads each name from the connection's directory without a check of its own, so a
         // name with `..` would read a file outside the working directory if this check let it by.
         for files in [
             "../../outside/secret.md",
             "nested/../../../outside/secret.md",
         ] {
-            let path = bundle(&dir, &ouzel_instructions(files), "", FILES, LOCAL);
+            let path = bundle(&dir, &enrich_instructions(files), "", FILES, LOCAL);
             assert_eq!(
                 code(workdir.connection(&path, "/c", Use::Companion)),
                 PATH_OUTSIDE,
@@ -712,8 +712,8 @@ mod tests {
         let origin = dir.join("outside/origin");
         std::fs::create_dir_all(&origin).unwrap();
         let outside_view = view(&origin);
-        let prompt = "ouzel:\n  outputs:\n    t:\n      operations:\n        a:\n          prompt: ../../outside/prompt.md\n";
-        let sql = "sluice:\n  outputs:\n    t:\n      sql: /etc/passwd.sql\n";
+        let prompt = "enrich:\n  outputs:\n    t:\n      operations:\n        a:\n          prompt: ../../outside/prompt.md\n";
+        let sql = "transform:\n  outputs:\n    t:\n      sql: /etc/passwd.sql\n";
         for (rest, manifest) in [(prompt, FILES), (sql, FILES), ("", outside_view.as_str())] {
             let path = bundle(&dir, rest, "", manifest, LOCAL);
             assert_eq!(
@@ -797,7 +797,7 @@ mod tests {
     #[test]
     fn cloud_uris_are_refused_in_local_companion_file_fields() {
         let (dir, workdir) = sandbox("local-file-uri");
-        let rest = "ouzel:\n  operations:\n    summary:\n      instructions: [gs://example/instructions.md]\n";
+        let rest = "enrich:\n  operations:\n    summary:\n      instructions: [gs://example/instructions.md]\n";
         let path = bundle(&dir, rest, "", FILES, LOCAL);
         assert_eq!(
             code(workdir.connection(&path, "/c", Use::Companion)),

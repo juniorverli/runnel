@@ -4,7 +4,7 @@ use std::process::ExitCode;
 
 use clap::CommandFactory;
 use runnel_runtime::companion::{
-    LocationSource, OUZEL, SLUICE, Tool, companion_command, installed, verify,
+    ENRICH, LocationSource, TRANSFORM, Tool, companion_command, installed, verify,
 };
 use runnel_runtime::help::{CompanionInfo, HelpTree, run_help_command_with_companions};
 
@@ -45,7 +45,7 @@ fn inspect_companions() -> (Vec<CompanionInfo>, String) {
     let mut infos = Vec::new();
     let mut lines = vec!["Companion tools (separate executables, same release):".to_owned()];
 
-    for tool in [&SLUICE, &OUZEL] {
+    for tool in [&TRANSFORM, &ENRICH] {
         let verified = installed(tool).and_then(|located| {
             let version = verify(tool, &located.path)?;
             Ok((located, version))

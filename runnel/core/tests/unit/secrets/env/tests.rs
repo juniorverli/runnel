@@ -93,16 +93,16 @@ fn serve_token_variables_are_never_accepted_as_an_env_reference() {
             "RUNNEL_SERVE_AUTH_TOKEN_SHA256",
             "RUNNEL_SERVE_AUTH_PREVIOUS_TOKEN",
             "RUNNEL_SERVE_AUTH_PREVIOUS_TOKEN_SHA256",
-            "SLUICE_SERVE_TOKEN",
-            "SLUICE_SERVE_TOKEN_SHA256",
-            "SLUICE_SERVE_PREVIOUS_TOKEN",
-            "SLUICE_SERVE_PREVIOUS_TOKEN_SHA256",
+            "RUNNEL_TRANSFORM_SERVE_TOKEN",
+            "RUNNEL_TRANSFORM_SERVE_TOKEN_SHA256",
+            "RUNNEL_TRANSFORM_SERVE_PREVIOUS_TOKEN",
+            "RUNNEL_TRANSFORM_SERVE_PREVIOUS_TOKEN_SHA256",
         ]
     );
     // Neighbours stay readable.
     assert!(EnvSyntax.parses("env:RUNNEL_SERVE_AUTH_HEADER"));
-    assert!(EnvSyntax.parses("env:SLUICE_SERVE_TOKEN_HEADER"));
-    assert!(EnvSyntax.parses("env:MY_SLUICE_SERVE_TOKEN"));
+    assert!(EnvSyntax.parses("env:RUNNEL_TRANSFORM_SERVE_TOKEN_HEADER"));
+    assert!(EnvSyntax.parses("env:MY_RUNNEL_TRANSFORM_SERVE_TOKEN"));
 }
 
 /// The variable of a reserved name holds a value in the process, and `access` and `is_set` still

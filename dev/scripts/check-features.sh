@@ -10,7 +10,7 @@
 # The script also checks each Google Cloud crate (`runnel-gcp-auth`, `runnel-gcs-client`,
 # `runnel-secret-manager`, `runnel-pubsub`, `runnel-gcs`, `runnel-bigquery`, `runnel-sheets`) and
 # `runnel-iceberg` with and without its `biglake` feature, `runnel-core`, which has no adapter feature,
-# and the `sluice` transform tool (`sluice` and `sluice-cli`), whose dependency tree
+# and the `runnel-transform` transform tool (`runnel-transform` and `runnel-transform-cli`), whose dependency tree
 # `dev/scripts/check-transform-tree.sh` proves apart from `runnel`'s. It proves that each build lists
 # only the Google Cloud crates it names: a GCS-only build lists no BigQuery, Pub/Sub or Sheets crate.
 #
@@ -150,11 +150,11 @@ done
 check_post_quantum "runnel-ops default" -p runnel-ops
 check_post_quantum "runnel-ops gcs" -p runnel-ops --no-default-features --features gcs
 check_post_quantum "runnel-ops http" -p runnel-ops --no-default-features --features http
-check_post_quantum "sluice-cli default" -p sluice-cli
-check_post_quantum "sluice-cli events" -p sluice-cli --features events
-check_post_quantum "sluice-cli iceberg" -p sluice-cli --features iceberg
-check_post_quantum "ouzel-cli default" -p ouzel-cli
-check_post_quantum "ouzel-cli events" -p ouzel-cli --features events
+check_post_quantum "runnel-transform-cli default" -p runnel-transform-cli
+check_post_quantum "runnel-transform-cli events" -p runnel-transform-cli --features events
+check_post_quantum "runnel-transform-cli iceberg" -p runnel-transform-cli --features iceberg
+check_post_quantum "runnel-enrich-cli default" -p runnel-enrich-cli
+check_post_quantum "runnel-enrich-cli events" -p runnel-enrich-cli --features events
 
 echo "== runnel cloud-free local profile" >&2
 check_cloud_free_tree local || exit 1
@@ -233,21 +233,21 @@ check runnel-runtime --no-default-features --features gcs
 check runnel-runtime --no-default-features --features localfs
 check runnel-runtime --all-features
 
-echo "== sluice library (third-party crates only: no clap, no parquet, no runnel crate)" >&2
-check sluice
+echo "== runnel-transform library (third-party crates only: no clap, no parquet, no runnel crate)" >&2
+check runnel-transform
 
-echo "== ouzel engine and CLI (offline enrichment tool)" >&2
-check ouzel-engine
-check ouzel-cli
-check ouzel-cli --features events
+echo "== runnel-enrich engine and CLI (offline enrichment tool)" >&2
+check runnel-enrich-engine
+check runnel-enrich-cli
+check runnel-enrich-cli --features events
 
-echo "== sluice-cli (GCS only, events, iceberg, and events+iceberg)" >&2
-check sluice-cli
-check sluice-cli --features events
-check sluice-cli --features iceberg
-check sluice-cli --features events,iceberg
+echo "== runnel-transform-cli (GCS only, events, iceberg, and events+iceberg)" >&2
+check runnel-transform-cli
+check runnel-transform-cli --features events
+check runnel-transform-cli --features iceberg
+check runnel-transform-cli --features events,iceberg
 
-echo "== sluice-cli and runnel-runtime stay off forbidden crates and gate HTTP" >&2
+echo "== runnel-transform-cli and runnel-runtime stay off forbidden crates and gate HTTP" >&2
 run dev/scripts/check-transform-tree.sh || fail "check-transform-tree.sh failed"
 
 echo "== runnel-duckdb" >&2

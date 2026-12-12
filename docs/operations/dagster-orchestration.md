@@ -48,7 +48,7 @@ connection, or serialize them.
 
 ## Starting the Cloud Run Job from Dagster
 
-The Cloud Run Job fixes `--connection` (whose document links the source and destination documents). Dagster
+The Cloud Run Job fixes `--connection` (whose document holds the source and destination blocks). Dagster
 adds the per-run part (`--idempotency-key`, limits) as a Cloud Run Job argument
 override on each execution.
 

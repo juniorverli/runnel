@@ -4,7 +4,8 @@ use std::collections::BTreeSet;
 
 use arrow::datatypes::{Field, Schema};
 use runnel_core::Diagnostic;
-use runnel_core::mapping::{RUNNEL_COLUMN_PREFIX, file_columns::FILE_COLUMNS};
+use runnel_core::mapping::file_columns::FILE_COLUMNS;
+use runnel_core::output_contract::is_reserved_column;
 use runnel_formats::iceberg::{RUNNEL_FIELD_ID_BASE, RUNNEL_FIELD_ID_END};
 
 use super::diagnostic;
@@ -57,7 +58,7 @@ pub fn check_target(table: &str, target: &Schema, kind: TargetKind) -> Result<()
         });
         if id.is_none() {
             return Err(diagnostic(
-                "RNL-SLUICE-FIELD-ID-INVALID",
+                "RNL-TRANSFORM-FIELD-ID-INVALID",
                 output_path(table),
                 "A destination field has no unique positive Iceberg field ID outside the runnel reserved range.",
             ));
@@ -76,17 +77,18 @@ fn field_id(field: &Field) -> Option<i64> {
 }
 
 pub fn output_path(table: &str) -> String {
-    super::Block::SLUICE.output_path(table)
+    super::Block::TRANSFORM.output_path(table)
 }
 
-// File references belong to the source record. The writer adds only its own control columns.
+// File references and the Runnel Enrich row columns belong to the record. The writer adds only its
+// own control columns.
 pub fn reserved_name(name: &str) -> bool {
-    name.starts_with(RUNNEL_COLUMN_PREFIX) && !FILE_COLUMNS.contains(&name)
+    is_reserved_column(name) && !FILE_COLUMNS.contains(&name)
 }
 
 pub fn reserved_column(table: &str) -> Diagnostic {
     diagnostic(
-        "RNL-SLUICE-RESERVED-COLUMN",
+        "RNL-TRANSFORM-RESERVED-COLUMN",
         output_path(table),
         "A transform output or destination table uses a reserved _runnel_ control column name, which the writer adds itself.",
     )
@@ -115,10 +117,17 @@ mod tests {
                 check_target("table", &schema, TargetKind::Iceberg)
                     .unwrap_err()
                     .code,
-                "RNL-SLUICE-FIELD-ID-INVALID"
+                "RNL-TRANSFORM-FIELD-ID-INVALID"
             );
         }
         let unique = Schema::new(vec![field("one", 1), field("two", 2)]);
         assert!(check_target("table", &unique, TargetKind::Iceberg).is_ok());
+    }
+
+    #[test]
+    fn a_runnel_enrich_column_passes_and_another_runnel_name_stays_reserved() {
+        assert!(!reserved_name("_runnel_enrich_status"));
+        assert!(reserved_name("_runnel_extracted_at"));
+        assert!(!reserved_name("status"));
     }
 }

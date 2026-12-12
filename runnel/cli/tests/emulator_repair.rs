@@ -440,6 +440,8 @@ fn list_objects(kind: StoreKind, endpoint: &str, bucket: &str) -> Vec<String> {
 
 fn get_object(kind: StoreKind, endpoint: &str, bucket: &str, name: &str) -> Vec<u8> {
     let authority = endpoint.trim_start_matches("http://").trim_end_matches('/');
+    // Only the GCS request names the object percent-encoded.
+    #[cfg(feature = "gcs")]
     let encoded: String = name
         .bytes()
         .map(|b| match b {

@@ -5,7 +5,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
-description = "Shared runtime plumbing and post-commit publication for the runnel and sluice binaries."
+description = "Shared runtime plumbing and post-commit publication for the runnel and runnel-transform binaries."
 
 [features]
 default = []
@@ -46,7 +46,7 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 uuid.workspace = true
-# Same version as sluice and sluice-cli, so Cargo unifies them into one Arrow. `chrono-tz` lets the JSON
+# Same version as runnel-transform and runnel-transform-cli, so Cargo unifies them into one Arrow. `chrono-tz` lets the JSON
 # writer render a `UTC` timestamp column, which the output rows convert.
 # `ipc_compression` compresses the spool files of a derived run (`derived::spool`).
 arrow = { version = "=59.3.3", features = ["chrono-tz", "ipc_compression"], optional = true }

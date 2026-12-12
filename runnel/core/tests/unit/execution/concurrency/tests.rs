@@ -33,6 +33,13 @@ fn stream_group_lock_serializes_workers_after_both_reach_the_gate() {
                     || {
                         let current = active.fetch_add(1, Ordering::AcqRel) + 1;
                         maximum.fetch_max(current, Ordering::AcqRel);
+                        // Tell the test that a worker is inside the lock. The notice takes the
+                        // mutex of `attempts`, so the test cannot miss it between its check and its wait.
+                        {
+                            let (count, changed) = &*attempts;
+                            let _count = count.lock().unwrap();
+                            changed.notify_all();
+                        }
                         let (released, changed) = &*release;
                         let mut released = released.lock().unwrap();
                         while !*released {
@@ -48,10 +55,14 @@ fn stream_group_lock_serializes_workers_after_both_reach_the_gate() {
 
     let (count, changed) = &*attempts;
     let mut count = count.lock().unwrap();
-    while *count < 2 {
+    // Both workers have reached the gate and one of them is inside the lock: the other cannot be.
+    while *count < 2 || active.load(Ordering::Acquire) == 0 {
         count = changed.wait(count).unwrap();
     }
     assert_eq!(active.load(Ordering::Acquire), 1);
+    // The worker inside the lock may still be waiting for this mutex to send its notice: let go of
+    // it before joining, or the worker and this test wait for each other.
+    drop(count);
     let (released, changed) = &*release;
     *released.lock().unwrap() = true;
     changed.notify_all();

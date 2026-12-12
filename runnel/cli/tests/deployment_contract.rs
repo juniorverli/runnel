@@ -1,5 +1,5 @@
 //! Keeps `docs/operations/deployment-contract.md` true against the code: each
-//! documented variable is read by the code, each `RUNNEL_*`, `SLUICE_*` and `OUZEL_*` literal
+//! documented variable is read by the code, each `RUNNEL_*`, `RUNNEL_TRANSFORM_*` and `RUNNEL_ENRICH_*` literal
 //! the code reads is documented, the facts the contract states appear in both the document and
 //! the code, and every relative link in the document resolves.
 
@@ -60,8 +60,8 @@ fn documented_variables(section: &str) -> Vec<String> {
 /// `destinations/` hold manifests and catalog entries, not Rust code.
 const PRODUCT_AREAS: [&str; 6] = [
     "runnel",
-    "sluice",
-    "ouzel",
+    "transform",
+    "enrich",
     "common",
     "providers",
     "adapters",
@@ -124,11 +124,11 @@ fn collect_code(root: &Path, dir: &Path, files: &mut Vec<(String, String)>) {
 }
 
 /// The one environment variable prefix of each product (decision D-P23).
-const PRODUCT_PREFIXES: [&str; 3] = ["RUNNEL_", "SLUICE_", "OUZEL_"];
+const PRODUCT_PREFIXES: [&str; 3] = ["RUNNEL_", "RUNNEL_TRANSFORM_", "RUNNEL_ENRICH_"];
 
 /// Literals with a product prefix that are not environment variables: the value names clap shows
-/// for the arguments `runnel sluice` and `runnel ouzel` pass on.
-const NOT_VARIABLES: [&str; 2] = ["SLUICE_ARGS", "OUZEL_ARGS"];
+/// for the arguments `runnel transform` and `runnel enrich` pass on.
+const NOT_VARIABLES: [&str; 2] = ["RUNNEL_TRANSFORM_ARGS", "RUNNEL_ENRICH_ARGS"];
 
 /// Every string literal in `text` that starts with a product prefix and holds only `A-Z`, `0-9`
 /// and `_`.

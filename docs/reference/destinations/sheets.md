@@ -30,7 +30,6 @@ The `sheets` destination (`runnel-sheets`, Cargo feature `sheets`) writes each s
 
 | Field | Required | Description |
 | --- | --- | --- |
-| `type` | Yes | `"sheets"` |
 | `spreadsheet_id` | Yes | The ID of the target spreadsheet. |
 | `sheet_prefix` | No | Text placed before each tab name. |
 | `api_root` | No | Another root for the Sheets API (HTTPS, or loopback for tests). |
@@ -54,13 +53,24 @@ The control location is an object store or a directory of another destination ty
 - one receipt for each attempt of a run, named for this destination, which tells a later reader what the run wrote.
 
 ```yaml
-type: sheets
-spreadsheet_id: 1AbCdEfGhIjKlMnOpQrStUvWxYz
-write_mode: append
-control:
-  type: gcs
-  bucket: acme-runnel-control
-  prefix: sheets/orders
+api_version: runnel/v1
+kind: connection
+id: orders-sheet
+source:
+  manifest: orders-api
+destination:
+  manifest: sheets
+  config:
+    spreadsheet_id: 1AbCdEfGhIjKlMnOpQrStUvWxYz
+    control:
+      type: gcs
+      bucket: acme-runnel-control
+      prefix: sheets/orders
+streams:
+  - name: orders
+    sync_mode: incremental
+output:
+  write_mode: append
 ```
 
 The write of the rows has the time the lease leaves, and no more: before each request the run checks its cancellation and the time left, sends no further request once the run is cancelled or that time is spent, and cuts the timeout of each request to the time left. A spent budget ends the run with `destination_write_failed`, and a cancel ends it as cancelled. The rows already sent stay in the tabs and the cursor stays where it was, so a retry appends them again.

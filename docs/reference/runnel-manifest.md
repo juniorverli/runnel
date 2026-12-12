@@ -1,6 +1,6 @@
 # Runnel Manifest Reference (`api_version: runnel/v1`, `kind: manifest`)
 
-`kind: manifest` is Runnel's manifest: the declarative description of one HTTP API. It shares the `runnel/v1` envelope with `connection`, `sluice`, and `ouzel` documents, inherits top-level HTTP defaults (`base_url`, `auth`, `headers`, `retry`, `api_budget`) across streams, and supports MiniJinja expressions (`{{ config.page_size }}`).
+`kind: manifest` is Runnel's manifest: the declarative description of one HTTP API. It shares the `runnel/v1` envelope with `connection` documents and their `transform` and `enrich` blocks, inherits top-level HTTP defaults (`base_url`, `auth`, `headers`, `retry`, `api_budget`) across streams, and supports MiniJinja expressions (`{{ config.page_size }}`).
 
 JSON Schema: [`schemas/runnel-manifest.schema.json`](../../schemas/runnel-manifest.schema.json)
 

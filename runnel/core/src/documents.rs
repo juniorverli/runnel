@@ -37,8 +37,8 @@ pub const CONNECTION_DOCUMENT_FIELDS: &[&str] = &[
     "resources",
     "commit_granularity",
     "async_download_origins",
-    "sluice",
-    "ouzel",
+    "transform",
+    "enrich",
 ];
 
 /// Fields of the merged destination that the Connection document owns: what one connection
@@ -70,7 +70,7 @@ pub const OUTPUT_FIELDS: &[&str] = &[
     "schema_drift",
 ];
 
-/// The `output` field that holds the schema of each output table of a `sluice` or `ouzel`
+/// The `output` field that holds the schema of each output table of a `runnel-transform` or `runnel-enrich`
 /// block. A connection without one of those blocks declares a stream's schema in `streams`.
 pub const OUTPUT_TABLE_SCHEMAS_FIELD: &str = "stream_schemas";
 
@@ -144,7 +144,7 @@ fn check_envelope(
 
 /// The `output` block of a Connection document.
 fn check_connection_output(connection: &Value, errors: &mut Vec<Diagnostic>) {
-    let derived = connection.get("sluice").is_some() || connection.get("ouzel").is_some();
+    let derived = connection.get("transform").is_some() || connection.get("enrich").is_some();
     match connection.get("output") {
         None => {}
         Some(Value::Object(output)) => {

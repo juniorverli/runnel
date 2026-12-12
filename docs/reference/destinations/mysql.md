@@ -33,8 +33,8 @@ writer. See [Build features](../../operations/build-features.md).
 
 ## Settings
 
-The destination document holds the server, the target and what is written. It is one YAML
-document; `type: mysql` selects it.
+The `destination` block of the Connection holds the server, the target and what is written:
+`manifest: mysql` selects the type, `config` holds the values below, and a secret is a reference in `secrets`.
 
 | Field | Required | Meaning |
 | --- | --- | --- |
@@ -87,7 +87,7 @@ and find the control table intact. Names over 64 characters are refused with
 `RNL-MYSQL-DESTINATION-TABLE-NAME-INVALID` rather than truncated, and a stream whose table would
 be named `runnel_control_objects`, or like another stream's table, with
 `RNL-MYSQL-DESTINATION-TABLE-NAME-CONFLICT`. Column names starting with `_runnel_` and the name
-`_runnel_data_json` are reserved.
+`_runnel_data_json` are reserved, except the `_runnel_enrich_*` row columns of a Runnel Enrich stage.
 
 ## Types
 
@@ -196,6 +196,10 @@ Running the same run key again returns the committed outcome and publishes nothi
 A server answer to `COMMIT` that is an error is a plain failure; only a lost connection or a
 timeout is an unknown outcome.
 
+When the server takes about half a second or more to finish the commit, the run can report a failure
+(error kind `lease_lost`) although the commit landed. Running the same run key again returns the
+recorded success and writes no row again; the changelog lists this under known limitations.
+
 ## Repair (experimental)
 
 `runnel repair` works on the stream's table of this destination when its `write_mode` is `append`: a window is
@@ -257,7 +261,7 @@ server message is in it. Nothing of the run is published after any of these.
 | `RNL-MYSQL-DESTINATION-VALUE-REFUSED` | A value cannot be written to its column. |
 | `RNL-MYSQL-DESTINATION-DATABASE-FAILED` | MySQL refused or lost a statement; the step names which. |
 | `RNL-MYSQL-DESTINATION-CONTROL-STATE-INVALID` | The control table, the lease or the run record does not match this run. |
-| `RNL-MYSQL-DESTINATION-INVALID` | The destination document or its schema is invalid. |
+| `RNL-MYSQL-DESTINATION-INVALID` | The `destination` block or its schema is invalid. |
 
 ## What the tests ran
 

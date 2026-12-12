@@ -6,7 +6,7 @@ The initial implementation supports the existing GCS destination with Avro or Pa
 
 ## Plan and apply
 
-Prepare a Connection document whose `output` block holds the desired `date_partitioning`, retaining the original Source and Destination documents and the rest of the connection. The commands use offline configuration loading; they do not resolve source secrets or call the source API. They do read GCS control records, and apply writes GCS objects. Use the normal destination credentials for those storage operations.
+Prepare a Connection document whose `output` block holds the desired `date_partitioning`, retaining the original `source` and `destination` blocks and the rest of the connection. The commands use offline configuration loading; they do not resolve source secrets or call the source API. They do read GCS control records, and apply writes GCS objects. Use the normal destination credentials for those storage operations.
 
 ```sh
 runnel-ops repartition plan \
@@ -19,7 +19,7 @@ runnel-ops repartition apply \
   --plan repartition.json --json
 ```
 
-`--connection` names the Connection document, which links its Source and Destination documents. Each operation handles one eligible stream. Use `--stream` with the stream's name, or `namespace/name` for a stream with a namespace; it may be omitted when the connection selects exactly one stream. Keep the original connection selection intact, because its semantic digest is part of the provenance proof. Apply obtains the stream from the saved plan.
+`--connection` names the Connection document, which holds its `source` and `destination` blocks. Each operation handles one eligible stream. Use `--stream` with the stream's name, or `namespace/name` for a stream with a namespace; it may be omitted when the connection selects exactly one stream. Keep the original connection selection intact, because its semantic digest is part of the provenance proof. Apply obtains the stream from the saved plan.
 
 The local plan is create-only and stores configuration and state digests, output identities, a compact committed-view snapshot, limits and an operation ID. The snapshot identifies exact input objects through verified view segments; legacy plans store their references directly. It contains neither row data nor cursor values nor source credentials. Apply reloads the target configuration and revalidates the snapshot after acquiring its lease and before publication. A changed view or extraction state requires a fresh plan.
 

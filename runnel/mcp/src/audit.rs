@@ -273,7 +273,7 @@ fn outcome(called: &Called) -> Value {
     Value::Object(outcome)
 }
 
-/// The tokens a run of Ouzel used, as its result states them.
+/// The tokens a run of Runnel Enrich used, as its result states them.
 fn tokens(called: &Called) -> Option<Value> {
     let Called::Reply(reply) = called else {
         return None;

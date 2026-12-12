@@ -165,7 +165,7 @@ command before it touches storage, and it carries the diagnostic code named in t
 | File landing reference reader | yes | yes | yes | yes |
 | `runnel-ops export` | yes | yes | yes | yes |
 | `runnel-ops attachments` | yes | yes | yes | yes |
-| Readers through `runnel-view` (the origins of Runnel, sluice and ouzel) | yes | yes | yes | yes |
+| Readers through `runnel-view` (the origins of Runnel, runnel-transform and runnel-enrich) | yes | yes | yes | yes |
 | Events | yes | yes | yes | yes |
 
 `runnel read` reads a source, not a destination, so no format applies to it. The refusal tests are in

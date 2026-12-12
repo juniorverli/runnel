@@ -52,19 +52,19 @@ const ADAPTERS: &[&str] = &[
     "runnel-files",
 ];
 
-/// The shared runtime library used by both `runnel` and `sluice-cli` (`common/runtime`).
+/// The shared runtime library used by both `runnel` and `runnel-transform-cli` (`common/runtime`).
 const RUNTIME: &str = "runnel-runtime";
 
-/// operator binary, the `sluice` transform tool (`sluice-cli`) and the `ouzel` enrichment tool
-/// (`ouzel-cli`). Nothing may depend on them.
-/// operator binary and the `sluice` transform tool (`sluice-cli`). Nothing may depend on them.
+/// operator binary, the `runnel-transform` transform tool (`runnel-transform-cli`) and the `runnel-enrich` enrichment tool
+/// (`runnel-enrich-cli`). Nothing may depend on them.
+/// operator binary and the `runnel-transform` transform tool (`runnel-transform-cli`). Nothing may depend on them.
 /// `runnel-mcp` is the Model Context Protocol server: a binary nothing depends on, which composes
 /// no source or destination type itself and runs the `runnel` executable instead.
 const COMPOSITION_ROOTS: &[&str] = &[
     "runnel",
     "runnel-ops",
-    "sluice-cli",
-    "ouzel-cli",
+    "runnel-transform-cli",
+    "runnel-enrich-cli",
     MCP_SERVER,
 ];
 
@@ -80,38 +80,38 @@ const MCP_SERVER_ALLOWED: &[&str] = &[CORE, RUNTIME];
 /// feature set, and not through a dependency.
 const EXTRACT_LOAD_ROOTS: &[&str] = &["runnel", "runnel-ops"];
 
-/// The transform tool's package. Together with [`SLUICE_ENGINES`] it is what the extract-and-load roots
+/// The transform tool's package. Together with [`RUNNEL_TRANSFORM_ENGINES`] it is what the extract-and-load roots
 /// never depend on.
-const SLUICE_CLI: &str = "sluice-cli";
+const RUNNEL_TRANSFORM_CLI: &str = "runnel-transform-cli";
 
-/// The enrichment tool's package. It is a composition root like [`SLUICE_CLI`].
-const OUZEL_CLI: &str = "ouzel-cli";
+/// The enrichment tool's package. It is a composition root like [`RUNNEL_TRANSFORM_CLI`].
+const RUNNEL_ENRICH_CLI: &str = "runnel-enrich-cli";
 
-/// The enrichment engine's package (library `ouzel`, `ouzel/engine`). Like `sluice`, it depends on
+/// The enrichment engine's package (library `runnel-enrich`, `enrich/engine`). Like `runnel-transform`, it depends on
 /// third-party crates only. It is a transform-class crate for every edge rule: core, adapters and
-/// the shared runtime never depend on it, and only [`OUZEL_CLI`] does.
-const OUZEL_ENGINES: &[&str] = &["ouzel-engine"];
+/// the shared runtime never depend on it, and only [`RUNNEL_ENRICH_CLI`] does.
+const RUNNEL_ENRICH_ENGINES: &[&str] = &["runnel-enrich-engine"];
 
-/// The Ouzel crates. `runnel`, `runnel-ops`, `sluice-cli` and `runnel-runtime` never depend on one.
-const OUZEL_CRATES: &[&str] = &["ouzel-cli", "ouzel-engine"];
+/// The Runnel Enrich crates. `runnel`, `runnel-ops`, `runnel-transform-cli` and `runnel-runtime` never depend on one.
+const RUNNEL_ENRICH_CRATES: &[&str] = &["runnel-enrich-cli", "runnel-enrich-engine"];
 
-/// The crates `ouzel-cli` never depends on, under any feature set: the extract-and-load tools, the
+/// The crates `runnel-enrich-cli` never depends on, under any feature set: the extract-and-load tools, the
 /// Airbyte manifest engine, the transform tool and library, and any SQL engine (`datafusion*`).
-const OUZEL_CLI_FORBIDDEN: &[&str] = &[
+const RUNNEL_ENRICH_CLI_FORBIDDEN: &[&str] = &[
     "runnel",
     "runnel-airbyte",
     "runnel-ops",
-    "sluice",
-    "sluice-cli",
+    "runnel-transform",
+    "runnel-transform-cli",
 ];
 
-/// The workspace crates `ouzel-cli` may depend on. `runnel-core` is a recorded exception: the commit
+/// The workspace crates `runnel-enrich-cli` may depend on. `runnel-core` is a recorded exception: the commit
 /// and run types live there until the core split moves them into `common`, and then the
 /// entry leaves this list. `runnel-http` and `runnel-gcp-auth` are for the Vertex client.
 /// `runnel-formats` types each output table's rows (the declared Arrow schema) and `runnel-iceberg`
-/// registers the Iceberg table rules the destination documents load with, as `sluice-cli` does.
-const OUZEL_CLI_ALLOWED: &[&str] = &[
-    "ouzel-engine",
+/// registers the Iceberg table rules the destination documents load with, as `runnel-transform-cli` does.
+const RUNNEL_ENRICH_CLI_ALLOWED: &[&str] = &[
+    "runnel-enrich-engine",
     "runnel-core",
     "runnel-runtime",
     // The one registration of every destination; nothing else of the crate is named.
@@ -128,32 +128,37 @@ const OUZEL_CLI_ALLOWED: &[&str] = &[
     "runnel-pubsub",
 ];
 
-/// The crates `sluice-cli` and `runnel-runtime` never depend on, under any feature set: the
-/// Airbyte manifest engine, the extract-and-load package and the Ouzel crates.
-const SLUICE_CLI_FORBIDDEN: &[&str] = &["runnel-airbyte", "runnel", "ouzel-cli", "ouzel-engine"];
+/// The crates `runnel-transform-cli` and `runnel-runtime` never depend on, under any feature set: the
+/// Airbyte manifest engine, the extract-and-load package and the Runnel Enrich crates.
+const RUNNEL_TRANSFORM_CLI_FORBIDDEN: &[&str] = &[
+    "runnel-airbyte",
+    "runnel",
+    "runnel-enrich-cli",
+    "runnel-enrich-engine",
+];
 
 /// The crates `runnel-runtime` additionally never depends on, under any feature set: the transform
 /// library, its CLI, or the extract-and-load tools.
 const RUNTIME_FORBIDDEN: &[&str] = &[
     "runnel-airbyte",
     "runnel",
-    "sluice-cli",
-    "sluice",
+    "runnel-transform-cli",
+    "runnel-transform",
     "runnel-ops",
-    "ouzel-cli",
-    "ouzel-engine",
+    "runnel-enrich-cli",
+    "runnel-enrich-engine",
 ];
 
-/// Transport crate allowed on `sluice-cli` and `runnel-runtime` ONLY behind opt-in publication
+/// Transport crate allowed on `runnel-transform-cli` and `runnel-runtime` ONLY behind opt-in publication
 /// features (`events` for Pub/Sub and `iceberg` for Iceberg REST/BigLake).
 const HTTP_CRATE: &str = "runnel-http";
 
-/// Features of `sluice-cli` and `runnel-runtime` permitted to pull [`HTTP_CRATE`].
+/// Features of `runnel-transform-cli` and `runnel-runtime` permitted to pull [`HTTP_CRATE`].
 const HTTP_ALLOWED_FEATURES: &[&str] = &["events", "iceberg"];
 
-/// Features of `sluice-cli` permitted to pull [`HTTP_CRATE`]: the publication features, and each
+/// Features of `runnel-transform-cli` permitted to pull [`HTTP_CRATE`]: the publication features, and each
 /// destination the one registration compiles in on request, whose client speaks HTTP.
-const SLUICE_CLI_HTTP_FEATURES: &[&str] =
+const RUNNEL_TRANSFORM_CLI_HTTP_FEATURES: &[&str] =
     &["events", "iceberg", "s3", "azure", "bigquery", "databricks"];
 
 /// The GCS destination. A build that stores to GCS alone contains no BigQuery, Pub/Sub or Sheets code,
@@ -169,7 +174,7 @@ const GCS_FORBIDDEN: &[&str] = &["runnel-bigquery", "runnel-pubsub", "runnel-she
 const PROVIDER_AREAS: &[&str] = &["destinations/", "adapters/", "providers/"];
 
 /// The `common/` crates that may name providers: the shared runtime wires the adapters that `runnel`
-/// and `sluice-cli` compile in behind its features.
+/// and `runnel-transform-cli` compile in behind its features.
 const COMMON_EXEMPT: &[&str] = &[RUNTIME, "runnel-destinations"];
 
 /// The crate that holds the destination runtimes of the object path and the one registration every
@@ -200,9 +205,9 @@ const TEST_SUPPORT: &[&str] = &["runnel-test-fixtures"];
 
 /// Transform crates: the SQL engine and the conversion from raw batches to derived batches
 /// . They depend on third-party crates only, never on a workspace crate. Core and
-/// adapters never depend on them. Only the `sluice-cli` composition root does, and `runnel` and
+/// adapters never depend on them. Only the `runnel-transform-cli` composition root does, and `runnel` and
 /// `runnel-ops` never do.
-const SLUICE_ENGINES: &[&str] = &["sluice"];
+const RUNNEL_TRANSFORM_ENGINES: &[&str] = &["runnel-transform"];
 
 /// Third-party crates that mean cloud, network, storage, or file-format IO. Maintain
 /// this list when adding a dependency to the core or its reachable crates.
@@ -483,7 +488,7 @@ const DESTINATION_PROVIDER_NAMES: &[&str] = &["bigquery"];
 /// Run, recovery, publication and Iceberg orchestration that the core and the destination
 /// adapters own. The CLI calls their run entry points and never these directly. The last six names
 /// are the transform key probe and the Iceberg policy. The transform key probe moved to
-/// `sluice-cli` with the transform; the guard scans `runnel-cli` only. `KNOWN_EXCEPTIONS` records
+/// `runnel-transform-cli` with the transform; the guard scans `runnel-cli` only. `KNOWN_EXCEPTIONS` records
 /// each remaining count, with step 5 as the step that moves it.
 const CLI_FORBIDDEN_ORCHESTRATION: &[&str] = &[
     "reconcile_query_intent",
@@ -1094,7 +1099,7 @@ const KNOWN_EXCEPTIONS: &[(&str, &str, &str, usize, &str, &str)] = &[
         "common/runtime/src/derived/run_key.rs",
         "ended_by_expiry",
         2,
-        "the derived-output key probe moved here from sluice-cli with the stage; it reads the run's terminal state",
+        "the derived-output key probe moved here from runnel-transform-cli with the stage; it reads the run's terminal state",
         "step 5",
     ),
     (
@@ -1110,7 +1115,7 @@ const KNOWN_EXCEPTIONS: &[(&str, &str, &str, usize, &str, &str)] = &[
         "common/runtime/src/derived/run.rs",
         "probe_key",
         2,
-        "the derived-output key probe moved here from sluice-cli with the stage",
+        "the derived-output key probe moved here from runnel-transform-cli with the stage",
         "step 5",
     ),
     (
@@ -1335,7 +1340,7 @@ fn is_io_sdk(dependency: &str) -> bool {
 /// Whether `name` is a library that depends on third-party crates only: a transform crate or an
 /// enrichment engine.
 fn is_engine(name: &str) -> bool {
-    SLUICE_ENGINES.contains(&name) || OUZEL_ENGINES.contains(&name)
+    RUNNEL_TRANSFORM_ENGINES.contains(&name) || RUNNEL_ENRICH_ENGINES.contains(&name)
 }
 
 /// Edges that break the transform rules, as `from -> to`: core or an adapter depending on a
@@ -1547,8 +1552,8 @@ fn extract_and_load_defaults_keep_opt_in_adapters_off() {
             &["gcs", "http", "localfs", "otel-otlp", "secrets"][..],
         ),
         ("runnel-ops", &["gcs", "local", "otel-otlp"][..]),
-        ("sluice-cli", &["otel-otlp"][..]),
-        ("ouzel-cli", &["otel-otlp"][..]),
+        ("runnel-transform-cli", &["otel-otlp"][..]),
+        ("runnel-enrich-cli", &["otel-otlp"][..]),
         ("runnel-mcp", &["otel-otlp"][..]),
     ] {
         let member = members
@@ -1865,7 +1870,7 @@ fn reached_with_features_excluding(
     walk.reached
 }
 
-/// What the extract-and-load roots reach that they must not: `sluice`, `sluice-cli`, an Ouzel crate
+/// What the extract-and-load roots reach that they must not: `runnel-transform`, `runnel-transform-cli`, a Runnel Enrich crate
 /// or a DataFusion crate, through any dependency of any feature set. The manifests list every optional dependency,
 /// so the closure over them covers every feature set.
 fn extract_load_violations(members: &[Member]) -> Vec<String> {
@@ -1885,9 +1890,9 @@ fn extract_load_violations(members: &[Member]) -> Vec<String> {
             reached
                 .iter()
                 .filter(|name| {
-                    SLUICE_ENGINES.contains(&name.as_str())
-                        || name.as_str() == SLUICE_CLI
-                        || OUZEL_CRATES.contains(&name.as_str())
+                    RUNNEL_TRANSFORM_ENGINES.contains(&name.as_str())
+                        || name.as_str() == RUNNEL_TRANSFORM_CLI
+                        || RUNNEL_ENRICH_CRATES.contains(&name.as_str())
                         || name.starts_with(SQL_ENGINE_PREFIX)
                 })
                 .map(|name| format!("{root} -> {name}")),
@@ -1921,27 +1926,28 @@ fn gated_dependency_violations(
     violations
 }
 
-/// What the transform tool reaches that it must not: [`SLUICE_CLI_FORBIDDEN`] under any feature
+/// What the transform tool reaches that it must not: [`RUNNEL_TRANSFORM_CLI_FORBIDDEN`] under any feature
 /// set, or [`HTTP_CRATE`] outside [`HTTP_ALLOWED_FEATURES`].
-fn sluice_cli_violations(members: &[Member]) -> Vec<String> {
+fn runnel_transform_cli_violations(members: &[Member]) -> Vec<String> {
     gated_dependency_violations(
         members,
-        SLUICE_CLI,
-        SLUICE_CLI_FORBIDDEN,
+        RUNNEL_TRANSFORM_CLI,
+        RUNNEL_TRANSFORM_CLI_FORBIDDEN,
         false,
-        SLUICE_CLI_HTTP_FEATURES,
+        RUNNEL_TRANSFORM_CLI_HTTP_FEATURES,
     )
 }
 
-/// What the enrichment tool reaches that it must not: [`OUZEL_CLI_FORBIDDEN`] or a SQL engine
+/// What the enrichment tool reaches that it must not: [`RUNNEL_ENRICH_CLI_FORBIDDEN`] or a SQL engine
 /// (`datafusion*`), under any feature set.
-fn ouzel_cli_violations(members: &[Member]) -> Vec<String> {
-    let mut violations: Vec<String> = reached_with_features(members, OUZEL_CLI)
+fn runnel_enrich_cli_violations(members: &[Member]) -> Vec<String> {
+    let mut violations: Vec<String> = reached_with_features(members, RUNNEL_ENRICH_CLI)
         .into_iter()
         .filter(|name| {
-            OUZEL_CLI_FORBIDDEN.contains(&name.as_str()) || name.starts_with(SQL_ENGINE_PREFIX)
+            RUNNEL_ENRICH_CLI_FORBIDDEN.contains(&name.as_str())
+                || name.starts_with(SQL_ENGINE_PREFIX)
         })
-        .map(|name| format!("{OUZEL_CLI} -> {name}"))
+        .map(|name| format!("{RUNNEL_ENRICH_CLI} -> {name}"))
         .collect();
     violations.sort();
     violations
@@ -2151,8 +2157,8 @@ fn every_workspace_member_is_classified() {
         .chain(TOOLING.iter().copied())
         .chain(DESTINATION_RUNTIMES.iter().copied())
         .chain(TEST_SUPPORT.iter().copied())
-        .chain(SLUICE_ENGINES.iter().copied())
-        .chain(OUZEL_ENGINES.iter().copied())
+        .chain(RUNNEL_TRANSFORM_ENGINES.iter().copied())
+        .chain(RUNNEL_ENRICH_ENGINES.iter().copied())
     {
         assert!(
             names.contains(required),
@@ -2169,13 +2175,13 @@ fn every_workspace_member_is_classified() {
                 && !TOOLING.contains(name)
                 && !DESTINATION_RUNTIMES.contains(name)
                 && !TEST_SUPPORT.contains(name)
-                && !SLUICE_ENGINES.contains(name)
-                && !OUZEL_ENGINES.contains(name)
+                && !RUNNEL_TRANSFORM_ENGINES.contains(name)
+                && !RUNNEL_ENRICH_ENGINES.contains(name)
         })
         .collect();
     assert!(
         unclassified.is_empty(),
-        "classify these workspace members as core, shared runtime, adapter, composition root, tool, test support, sluice engine, or ouzel engine: {unclassified:?}"
+        "classify these workspace members as core, shared runtime, adapter, composition root, tool, test support, runnel-transform engine, or runnel-enrich engine: {unclassified:?}"
     );
     let groups: [(&str, &[&str]); 9] = [
         ("core", &[CORE]),
@@ -2185,8 +2191,8 @@ fn every_workspace_member_is_classified() {
         ("tool", TOOLING),
         ("destination runtimes", DESTINATION_RUNTIMES),
         ("test support", TEST_SUPPORT),
-        ("sluice engine", SLUICE_ENGINES),
-        ("ouzel engine", OUZEL_ENGINES),
+        ("runnel-transform engine", RUNNEL_TRANSFORM_ENGINES),
+        ("runnel-enrich engine", RUNNEL_ENRICH_ENGINES),
     ];
     let mut category_of = BTreeMap::new();
     for (category, group) in groups {
@@ -2429,7 +2435,7 @@ fn core_and_adapters_never_depend_on_a_transform_and_transforms_depend_on_no_mem
     );
 }
 
-/// `runnel` and `runnel-ops` extract and load: they never depend on `sluice`, `sluice-cli` or a
+/// `runnel` and `runnel-ops` extract and load: they never depend on `runnel-transform`, `runnel-transform-cli` or a
 /// DataFusion crate, under any feature set. The manifests list every optional dependency, so a
 /// dependency behind a feature is counted too.
 #[test]
@@ -2437,33 +2443,34 @@ fn the_extract_and_load_roots_never_reach_the_transform() {
     let violations = extract_load_violations(&members());
     assert!(
         violations.is_empty(),
-        "runnel and runnel-ops never depend on sluice, sluice-cli or datafusion: {violations:?}"
+        "runnel and runnel-ops never depend on runnel-transform, runnel-transform-cli or datafusion: {violations:?}"
     );
 }
 
-/// `sluice-cli` never depends on `runnel-airbyte` or the `runnel` package, and `runnel-runtime`
-/// additionally never depends on `sluice`, `sluice-cli`, or `datafusion*`; either crate may pull
+/// `runnel-transform-cli` never depends on `runnel-airbyte` or the `runnel` package, and `runnel-runtime`
+/// additionally never depends on `runnel-transform`, `runnel-transform-cli`, or `datafusion*`; either crate may pull
 /// `runnel-http` only behind opt-in publication features (`events` for Pub/Sub, `iceberg` for
 /// Iceberg REST/BigLake).
 #[test]
-fn sluice_cli_and_runtime_stay_off_forbidden_crates_and_gate_http_behind_publication_features() {
+fn runnel_transform_cli_and_runtime_stay_off_forbidden_crates_and_gate_http_behind_publication_features()
+ {
     let members = members();
-    let sluice_violations = sluice_cli_violations(&members);
+    let transform_violations = runnel_transform_cli_violations(&members);
     assert!(
-        sluice_violations.is_empty(),
-        "sluice-cli must never depend on runnel-airbyte or runnel, and must gate runnel-http behind events/iceberg: {sluice_violations:?}"
+        transform_violations.is_empty(),
+        "runnel-transform-cli must never depend on runnel-airbyte or runnel, and must gate runnel-http behind events/iceberg: {transform_violations:?}"
     );
     let shared_violations = runtime_violations(&members);
     assert!(
         shared_violations.is_empty(),
-        "runnel-runtime must never depend on runnel-airbyte, runnel, sluice, sluice-cli, or datafusion*, and must gate runnel-http behind events/iceberg: {shared_violations:?}"
+        "runnel-runtime must never depend on runnel-airbyte, runnel, runnel-transform, runnel-transform-cli, or datafusion*, and must gate runnel-http behind events/iceberg: {shared_violations:?}"
     );
 }
 
-/// `sluice` (the library) is a transform crate with no `runnel-*` dependency of any kind, and
-/// `sluice-cli` is the one composition root that depends on it.
+/// `runnel-transform` (the library) is a transform crate with no `runnel-*` dependency of any kind, and
+/// `runnel-transform-cli` is the one composition root that depends on it.
 #[test]
-fn sluice_is_a_library_with_no_runnel_dependency_and_sluice_cli_is_its_root() {
+fn transform_is_a_library_with_no_runnel_dependency_and_runnel_transform_cli_is_its_root() {
     let members = members();
     let member = |name: &str| {
         members
@@ -2471,59 +2478,62 @@ fn sluice_is_a_library_with_no_runnel_dependency_and_sluice_cli_is_its_root() {
             .find(|member| member.name == name)
             .unwrap_or_else(|| panic!("{name} is a workspace member"))
     };
-    let sluice = member("sluice");
+    let transform = member("runnel-transform");
     assert!(
-        SLUICE_ENGINES.contains(&sluice.name.as_str()),
-        "sluice is classified as a transform crate"
+        RUNNEL_TRANSFORM_ENGINES.contains(&transform.name.as_str()),
+        "runnel-transform is classified as a transform crate"
     );
-    let runnel_dependencies: Vec<&String> = sluice
+    let runnel_dependencies: Vec<&String> = transform
         .dependencies
         .iter()
-        .chain(&sluice.dev_dependencies)
-        .filter(|dependency| dependency.starts_with("runnel") || dependency.starts_with("sluice"))
+        .chain(&transform.dev_dependencies)
+        .filter(|dependency| {
+            dependency.starts_with("runnel") || dependency.starts_with("runnel-transform")
+        })
         .collect();
     assert!(
         runnel_dependencies.is_empty(),
-        "sluice has no runnel-* dependency: {runnel_dependencies:?}"
+        "runnel-transform has no runnel-* dependency: {runnel_dependencies:?}"
     );
     let workspace_names: BTreeSet<&str> =
         members.iter().map(|member| member.name.as_str()).collect();
-    let workspace_dependencies: Vec<&String> = sluice
+    let workspace_dependencies: Vec<&String> = transform
         .dependencies
         .iter()
-        .chain(&sluice.dev_dependencies)
+        .chain(&transform.dev_dependencies)
         .filter(|dependency| workspace_names.contains(dependency.as_str()))
         .collect();
     assert!(
         workspace_dependencies.is_empty(),
-        "sluice depends on no workspace crate: {workspace_dependencies:?}"
+        "runnel-transform depends on no workspace crate: {workspace_dependencies:?}"
     );
-    let root = member(SLUICE_CLI);
+    let root = member(RUNNEL_TRANSFORM_CLI);
     assert!(
-        COMPOSITION_ROOTS.contains(&SLUICE_CLI),
-        "sluice-cli is a composition root"
+        COMPOSITION_ROOTS.contains(&RUNNEL_TRANSFORM_CLI),
+        "runnel-transform-cli is a composition root"
     );
     assert!(
-        root.dependencies.contains("sluice"),
-        "sluice-cli depends on sluice"
+        root.dependencies.contains("runnel-transform"),
+        "runnel-transform-cli depends on runnel-transform"
     );
     let dependents: Vec<&str> = members
         .iter()
-        .filter(|member| member.dependencies.contains("sluice"))
+        .filter(|member| member.dependencies.contains("runnel-transform"))
         .map(|member| member.name.as_str())
         .collect();
     assert_eq!(
         dependents,
-        [SLUICE_CLI],
-        "only sluice-cli depends on sluice"
+        [RUNNEL_TRANSFORM_CLI],
+        "only runnel-transform-cli depends on runnel-transform"
     );
 }
 
-/// `ouzel-engine` (the library `ouzel`) is an enrichment engine with no workspace dependency of any
-/// kind, and `ouzel-cli` is the one composition root that depends on it. Nothing else depends on an
-/// Ouzel crate.
+/// `runnel-enrich-engine` (the library `runnel-enrich`) is an enrichment engine with no workspace dependency of any
+/// kind, and `runnel-enrich-cli` is the one composition root that depends on it. Nothing else depends on an
+/// Runnel Enrich crate.
 #[test]
-fn ouzel_engine_is_a_library_with_no_workspace_dependency_and_ouzel_cli_is_its_root() {
+fn runnel_enrich_engine_is_a_library_with_no_workspace_dependency_and_runnel_enrich_cli_is_its_root()
+ {
     let members = members();
     let member = |name: &str| {
         members
@@ -2533,7 +2543,7 @@ fn ouzel_engine_is_a_library_with_no_workspace_dependency_and_ouzel_cli_is_its_r
     };
     let workspace_names: BTreeSet<&str> =
         members.iter().map(|member| member.name.as_str()).collect();
-    let engine = member("ouzel-engine");
+    let engine = member("runnel-enrich-engine");
     let workspace_dependencies: Vec<&String> = engine
         .dependencies
         .iter()
@@ -2542,69 +2552,72 @@ fn ouzel_engine_is_a_library_with_no_workspace_dependency_and_ouzel_cli_is_its_r
         .collect();
     assert!(
         workspace_dependencies.is_empty(),
-        "ouzel-engine depends on no workspace crate: {workspace_dependencies:?}"
+        "runnel-enrich-engine depends on no workspace crate: {workspace_dependencies:?}"
     );
     assert!(
-        COMPOSITION_ROOTS.contains(&OUZEL_CLI),
-        "ouzel-cli is a composition root"
+        COMPOSITION_ROOTS.contains(&RUNNEL_ENRICH_CLI),
+        "runnel-enrich-cli is a composition root"
     );
     assert!(
-        member(OUZEL_CLI).dependencies.contains("ouzel-engine"),
-        "ouzel-cli depends on ouzel-engine"
+        member(RUNNEL_ENRICH_CLI)
+            .dependencies
+            .contains("runnel-enrich-engine"),
+        "runnel-enrich-cli depends on runnel-enrich-engine"
     );
     let dependents: Vec<&str> = members
         .iter()
         .filter(|member| {
-            member.dependencies.contains("ouzel-engine")
-                || member.dev_dependencies.contains("ouzel-engine")
+            member.dependencies.contains("runnel-enrich-engine")
+                || member.dev_dependencies.contains("runnel-enrich-engine")
         })
         .map(|member| member.name.as_str())
         .collect();
     assert_eq!(
         dependents,
-        [OUZEL_CLI],
-        "only ouzel-cli depends on ouzel-engine"
+        [RUNNEL_ENRICH_CLI],
+        "only runnel-enrich-cli depends on runnel-enrich-engine"
     );
     let on_cli: Vec<&str> = members
         .iter()
         .filter(|member| {
-            member.dependencies.contains(OUZEL_CLI) || member.dev_dependencies.contains(OUZEL_CLI)
+            member.dependencies.contains(RUNNEL_ENRICH_CLI)
+                || member.dev_dependencies.contains(RUNNEL_ENRICH_CLI)
         })
         .map(|member| member.name.as_str())
         .collect();
     assert!(
         on_cli.is_empty(),
-        "nothing depends on ouzel-cli: {on_cli:?}"
+        "nothing depends on runnel-enrich-cli: {on_cli:?}"
     );
 }
 
-/// `ouzel-cli` never reaches the extract-and-load tools, the Airbyte engine, the transform tool or a
+/// `runnel-enrich-cli` never reaches the extract-and-load tools, the Airbyte engine, the transform tool or a
 /// SQL engine, under any feature set, and its workspace dependencies are the recorded list. The edge
 /// to `runnel-core` is the exception that a later change removes.
 #[test]
-fn ouzel_cli_stays_off_the_other_products_and_depends_only_on_the_recorded_crates() {
+fn runnel_enrich_cli_stays_off_the_other_products_and_depends_only_on_the_recorded_crates() {
     let members = members();
-    let violations = ouzel_cli_violations(&members);
+    let violations = runnel_enrich_cli_violations(&members);
     assert!(
         violations.is_empty(),
-        "ouzel-cli never depends on runnel, runnel-airbyte, runnel-ops, sluice, sluice-cli or datafusion: {violations:?}"
+        "runnel-enrich-cli never depends on runnel, runnel-airbyte, runnel-ops, runnel-transform, runnel-transform-cli or datafusion: {violations:?}"
     );
     let workspace_names: BTreeSet<&str> =
         members.iter().map(|member| member.name.as_str()).collect();
     let cli = members
         .iter()
-        .find(|member| member.name == OUZEL_CLI)
-        .expect("ouzel-cli is a workspace member");
+        .find(|member| member.name == RUNNEL_ENRICH_CLI)
+        .expect("runnel-enrich-cli is a workspace member");
     let unexpected: Vec<&String> = cli
         .dependencies
         .iter()
         .chain(&cli.dev_dependencies)
         .filter(|dependency| workspace_names.contains(dependency.as_str()))
-        .filter(|dependency| !OUZEL_CLI_ALLOWED.contains(&dependency.as_str()))
+        .filter(|dependency| !RUNNEL_ENRICH_CLI_ALLOWED.contains(&dependency.as_str()))
         .collect();
     assert!(
         unexpected.is_empty(),
-        "record a workspace dependency of ouzel-cli in OUZEL_CLI_ALLOWED with its reason: {unexpected:?}"
+        "record a workspace dependency of runnel-enrich-cli in RUNNEL_ENRICH_CLI_ALLOWED with its reason: {unexpected:?}"
     );
     assert!(
         cli.dependencies.contains(CORE),
@@ -2682,7 +2695,7 @@ fn extract_and_load_rule_bites_on_a_direct_a_transitive_and_a_gated_dependency()
         "runnel-cloud",
         &manifest(
             "runnel-cloud",
-            "[dependencies]\nsluice = { path = \"../sluice\" }\n",
+            "[dependencies]\nrunnel-transform = { path = \"../runnel-transform\" }\n",
         ),
     );
     let clean = fixture_member(
@@ -2694,10 +2707,13 @@ fn extract_and_load_rule_bites_on_a_direct_a_transitive_and_a_gated_dependency()
         "runnel",
         &manifest(
             "runnel",
-            "[dependencies]\nsluice = { path = \"../sluice\", optional = true }\n\n[features]\ntransform = [\"dep:sluice\"]\n",
+            "[dependencies]\nrunnel-transform = { path = \"../runnel-transform\", optional = true }\n\n[features]\ntransform = [\"dep:runnel-transform\"]\n",
         ),
     );
-    assert_eq!(extract_load_violations(&[direct]), vec!["runnel -> sluice"]);
+    assert_eq!(
+        extract_load_violations(&[direct]),
+        vec!["runnel -> runnel-transform"]
+    );
     let transitive = fixture_member(
         "runnel-ops",
         &manifest(
@@ -2707,94 +2723,97 @@ fn extract_and_load_rule_bites_on_a_direct_a_transitive_and_a_gated_dependency()
     );
     assert_eq!(
         extract_load_violations(&[transitive, leaf]),
-        vec!["runnel-ops -> sluice"],
+        vec!["runnel-ops -> runnel-transform"],
         "a dependency of a dependency is reached"
     );
     let engine = fixture_member(
         "runnel",
         &manifest(
             "runnel",
-            "[dev-dependencies]\ndatafusion = \"52\"\nsluice-cli = { path = \"../sluice-cli\" }\n",
+            "[dev-dependencies]\ndatafusion = \"52\"\nrunnel-transform-cli = { path = \"../runnel-transform-cli\" }\n",
         ),
     );
     assert_eq!(
         extract_load_violations(&[engine]),
-        vec!["runnel -> datafusion", "runnel -> sluice-cli"],
+        vec!["runnel -> datafusion", "runnel -> runnel-transform-cli"],
         "a dev-dependency counts, and so do the engine and the tool"
     );
 }
 
 #[test]
-fn ouzel_rules_bite_on_a_forbidden_a_transitive_and_an_engine_edge() {
+fn enrich_rules_bite_on_a_forbidden_a_transitive_and_an_engine_edge() {
     let manifest = |name: &str, body: &str| format!("[package]\nname = \"{name}\"\n\n{body}");
     let clean = fixture_member(
-        "ouzel-cli",
+        "runnel-enrich-cli",
         &manifest(
-            "ouzel-cli",
-            "[dependencies]\nouzel-engine = { path = \"../engine\" }\nrunnel-core = { path = \"../core\" }\n",
+            "runnel-enrich-cli",
+            "[dependencies]\nrunnel-enrich-engine = { path = \"../engine\" }\nrunnel-core = { path = \"../core\" }\n",
         ),
     );
-    assert!(ouzel_cli_violations(&[clean]).is_empty());
+    assert!(runnel_enrich_cli_violations(&[clean]).is_empty());
     let direct = fixture_member(
-        "ouzel-cli",
+        "runnel-enrich-cli",
         &manifest(
-            "ouzel-cli",
-            "[dependencies]\nrunnel = { path = \"../runnel\" }\nsluice = { path = \"../sluice\" }\ndatafusion = \"52\"\n",
+            "runnel-enrich-cli",
+            "[dependencies]\nrunnel = { path = \"../runnel\" }\nrunnel-transform = { path = \"../runnel-transform\" }\ndatafusion = \"52\"\n",
         ),
     );
     assert_eq!(
-        ouzel_cli_violations(&[direct]),
+        runnel_enrich_cli_violations(&[direct]),
         vec![
-            "ouzel-cli -> datafusion",
-            "ouzel-cli -> runnel",
-            "ouzel-cli -> sluice"
+            "runnel-enrich-cli -> datafusion",
+            "runnel-enrich-cli -> runnel",
+            "runnel-enrich-cli -> runnel-transform"
         ]
     );
     let leaf = fixture_member(
         "runnel-cloud",
         &manifest(
             "runnel-cloud",
-            "[dependencies]\nsluice-cli = { path = \"../sluice-cli\" }\n",
+            "[dependencies]\nrunnel-transform-cli = { path = \"../runnel-transform-cli\" }\n",
         ),
     );
     let transitive = fixture_member(
-        "ouzel-cli",
+        "runnel-enrich-cli",
         &manifest(
-            "ouzel-cli",
+            "runnel-enrich-cli",
             "[dependencies]\nrunnel-cloud = { path = \"../runnel-cloud\" }\n",
         ),
     );
     assert_eq!(
-        ouzel_cli_violations(&[transitive, leaf]),
-        vec!["ouzel-cli -> sluice-cli"],
+        runnel_enrich_cli_violations(&[transitive, leaf]),
+        vec!["runnel-enrich-cli -> runnel-transform-cli"],
         "a dependency of a dependency is reached"
     );
-    // The extract-and-load roots never reach an Ouzel crate.
-    let reaches_ouzel = fixture_member(
+    // The extract-and-load roots never reach a Runnel Enrich crate.
+    let reaches_enrich = fixture_member(
         "runnel",
         &manifest(
             "runnel",
-            "[dependencies]\nouzel-engine = { path = \"../ouzel\" }\n",
+            "[dependencies]\nrunnel-enrich-engine = { path = \"../runnel-enrich\" }\n",
         ),
     );
     assert_eq!(
-        extract_load_violations(&[reaches_ouzel]),
-        vec!["runnel -> ouzel-engine"]
+        extract_load_violations(&[reaches_enrich]),
+        vec!["runnel -> runnel-enrich-engine"]
     );
     // An engine may not depend on a workspace crate, and core may not depend on an engine.
     let graph: BTreeMap<String, BTreeSet<String>> = [
-        (CORE.to_owned(), ["ouzel-engine".to_owned()].into()),
-        ("ouzel-engine".to_owned(), [CORE.to_owned()].into()),
+        (CORE.to_owned(), ["runnel-enrich-engine".to_owned()].into()),
+        ("runnel-enrich-engine".to_owned(), [CORE.to_owned()].into()),
     ]
     .into();
     assert_eq!(
         transform_edge_violations(&graph),
-        vec!["ouzel-engine -> runnel-core", "runnel-core -> ouzel-engine"]
+        vec![
+            "runnel-core -> runnel-enrich-engine",
+            "runnel-enrich-engine -> runnel-core"
+        ]
     );
 }
 
 #[test]
-fn sluice_cli_rule_follows_features_and_default_features() {
+fn runnel_transform_cli_rule_follows_features_and_default_features() {
     let manifest = |name: &str, body: &str| format!("[package]\nname = \"{name}\"\n\n{body}");
     let gcp = fixture_member(
         "runnel-cloud",
@@ -2816,15 +2835,20 @@ fn sluice_cli_rule_follows_features_and_default_features() {
     );
     let cli = |dependency: &str| {
         fixture_member(
-            "sluice-cli",
+            "runnel-transform-cli",
             &manifest(
-                "sluice-cli",
+                "runnel-transform-cli",
                 &format!("[dependencies]\nrunnel-cloud = {dependency}\n"),
             ),
         )
     };
     let check = |dependency: &str| {
-        sluice_cli_violations(&[cli(dependency), gcp.clone(), iceberg.clone(), http.clone()])
+        runnel_transform_cli_violations(&[
+            cli(dependency),
+            gcp.clone(),
+            iceberg.clone(),
+            http.clone(),
+        ])
     };
     assert!(
         check("{ path = \"../runnel-cloud\", default-features = false }").is_empty(),
@@ -2843,61 +2867,67 @@ fn sluice_cli_rule_follows_features_and_default_features() {
     ] {
         assert_eq!(
             check(dependency),
-            vec!["sluice-cli -> runnel-http"],
+            vec!["runnel-transform-cli -> runnel-http"],
             "{case} must be reported"
         );
     }
     let direct = fixture_member(
-        "sluice-cli",
+        "runnel-transform-cli",
         &manifest(
-            "sluice-cli",
+            "runnel-transform-cli",
             "[dev-dependencies]\nrunnel = { path = \"../runnel-cli\" }\n",
         ),
     );
     assert_eq!(
-        sluice_cli_violations(&[direct]),
-        vec!["sluice-cli -> runnel"]
+        runnel_transform_cli_violations(&[direct]),
+        vec!["runnel-transform-cli -> runnel"]
     );
     let gated_ok = fixture_member(
-        "sluice-cli",
+        "runnel-transform-cli",
         &manifest(
-            "sluice-cli",
+            "runnel-transform-cli",
             "[features]\ndefault = []\nevents = [\"runnel-cloud/pubsub\"]\niceberg = [\"runnel-cloud/biglake\"]\n\n[dependencies]\nrunnel-cloud = { path = \"../runnel-cloud\", default-features = false }\n",
         ),
     );
     assert!(
-        sluice_cli_violations(&[gated_ok, gcp.clone(), iceberg.clone(), http.clone()]).is_empty(),
+        runnel_transform_cli_violations(&[gated_ok, gcp.clone(), iceberg.clone(), http.clone()])
+            .is_empty(),
         "runnel-http is allowed behind events or iceberg"
     );
     let leaked_feature = fixture_member(
-        "sluice-cli",
+        "runnel-transform-cli",
         &manifest(
-            "sluice-cli",
+            "runnel-transform-cli",
             "[features]\ndefault = []\nextra = [\"runnel-cloud/pubsub\"]\n\n[dependencies]\nrunnel-cloud = { path = \"../runnel-cloud\", default-features = false }\n",
         ),
     );
     assert_eq!(
-        sluice_cli_violations(&[leaked_feature, gcp.clone(), iceberg.clone(), http.clone()]),
-        vec!["sluice-cli -> runnel-http"],
+        runnel_transform_cli_violations(&[
+            leaked_feature,
+            gcp.clone(),
+            iceberg.clone(),
+            http.clone()
+        ]),
+        vec!["runnel-transform-cli -> runnel-http"],
         "runnel-http must not be pulled outside events/iceberg"
     );
     let airbyte_behind_events = fixture_member(
-        "sluice-cli",
+        "runnel-transform-cli",
         &manifest(
-            "sluice-cli",
+            "runnel-transform-cli",
             "[features]\ndefault = []\nevents = [\"dep:runnel-airbyte\"]\n\n[dependencies]\nrunnel-airbyte = { path = \"../runnel-airbyte\", optional = true }\n",
         ),
     );
     assert_eq!(
-        sluice_cli_violations(&[airbyte_behind_events]),
-        vec!["sluice-cli -> runnel-airbyte"],
+        runnel_transform_cli_violations(&[airbyte_behind_events]),
+        vec!["runnel-transform-cli -> runnel-airbyte"],
         "forbidden crates cannot hide behind events"
     );
     let bad_runtime = fixture_member(
         "runnel-runtime",
         &manifest(
             "runnel-runtime",
-            "[features]\ndefault = []\nevents = [\"runnel-cloud/pubsub\"]\n\n[dependencies]\nrunnel-cloud = { path = \"../runnel-cloud\" }\nsluice = { path = \"../sluice\", optional = true }\ndatafusion = \"52\"\nrunnel-airbyte = { path = \"../runnel-airbyte\" }\n",
+            "[features]\ndefault = []\nevents = [\"runnel-cloud/pubsub\"]\n\n[dependencies]\nrunnel-cloud = { path = \"../runnel-cloud\" }\nrunnel-transform = { path = \"../runnel-transform\", optional = true }\ndatafusion = \"52\"\nrunnel-airbyte = { path = \"../runnel-airbyte\" }\n",
         ),
     );
     assert_eq!(
@@ -2906,7 +2936,7 @@ fn sluice_cli_rule_follows_features_and_default_features() {
             "runnel-runtime -> datafusion",
             "runnel-runtime -> runnel-airbyte",
             "runnel-runtime -> runnel-http",
-            "runnel-runtime -> sluice",
+            "runnel-runtime -> runnel-transform",
         ]
     );
 }
@@ -2920,17 +2950,20 @@ fn transform_edge_rule_reports_each_forbidden_edge_and_allows_the_composition_ro
             .collect::<BTreeSet<String>>()
     };
     let graph = BTreeMap::from([
-        (CORE.to_owned(), set(&["sluice"])),
-        ("runnel-http".to_owned(), set(&["sluice"])),
-        ("runnel".to_owned(), set(&["sluice"])),
-        ("sluice".to_owned(), set(&["arrow", "runnel-core"])),
+        (CORE.to_owned(), set(&["runnel-transform"])),
+        ("runnel-http".to_owned(), set(&["runnel-transform"])),
+        ("runnel".to_owned(), set(&["runnel-transform"])),
+        (
+            "runnel-transform".to_owned(),
+            set(&["arrow", "runnel-core"]),
+        ),
     ]);
     assert_eq!(
         transform_edge_violations(&graph),
         vec![
-            "runnel-core -> sluice",
-            "runnel-http -> sluice",
-            "sluice -> runnel-core",
+            "runnel-core -> runnel-transform",
+            "runnel-http -> runnel-transform",
+            "runnel-transform -> runnel-core",
         ],
         "core and adapters may not depend on a transform, a transform may not depend on a workspace crate, and a composition root may"
     );
@@ -2939,8 +2972,8 @@ fn transform_edge_rule_reports_each_forbidden_edge_and_allows_the_composition_ro
 #[test]
 fn transform_edge_rule_counts_dev_dependencies() {
     // A dev-dependency builds with the crate's tests, so core or a transform may not reach the other through one.
-    let core = "[package]\nname = \"runnel-core\"\n\n[dev-dependencies]\nsluice = { path = \"../sluice\" }\n";
-    let transform = "[package]\nname = \"sluice\"\n\n[dev-dependencies.runnel-core]\npath = \"../runnel-core\"\n";
+    let core = "[package]\nname = \"runnel-core\"\n\n[dev-dependencies]\nrunnel-transform = { path = \"../runnel-transform\" }\n";
+    let transform = "[package]\nname = \"runnel-transform\"\n\n[dev-dependencies.runnel-core]\npath = \"../runnel-core\"\n";
     let (core_name, core_dependencies) = crate_dependencies(core);
     let (transform_name, transform_dependencies) = crate_dependencies(transform);
     let fixture = |name: String, dependencies: BTreeSet<String>| Member {
@@ -2963,7 +2996,10 @@ fn transform_edge_rule_counts_dev_dependencies() {
     ];
     assert_eq!(
         transform_edge_violations(&transform_graph(&members)),
-        vec!["runnel-core -> sluice", "sluice -> runnel-core"],
+        vec![
+            "runnel-core -> runnel-transform",
+            "runnel-transform -> runnel-core"
+        ],
         "a dev-dependency is a dependency for the transform rules"
     );
 }
@@ -3203,7 +3239,7 @@ fn retry_release_is_limited_to_protected_staging_owners() {
     let mut files = Vec::new();
     for area in [
         "runnel",
-        "sluice",
+        "transform",
         "common",
         "sources",
         "destinations",
@@ -3766,7 +3802,7 @@ fn raw_sha256_digests_stay_at_recorded_sites() {
     let mut files = Vec::new();
     for area in [
         "runnel",
-        "sluice",
+        "transform",
         "common",
         "sources",
         "destinations",
@@ -4001,7 +4037,7 @@ runnel-http = { path = "../runnel-http", optional = true }
 // The split of `runnel-core` into a contract and the manifest interpreter.
 //
 // `runnel-core` holds the manifest interpreter and a contract (commit protocol, destinations,
-// execution ports and the run engine, mapping, dedup, documents). Sluice must not compile the
+// execution ports and the run engine, mapping, dedup, documents). Runnel Transform must not compile the
 // interpreter, so the plan cuts the crate in two: the contract becomes its own crate and
 // `runnel-core` keeps the interpreter. The plan, its cycles (C1 to C11) and its measurements are
 // in docs/architecture/ (the core-split notes). Two ratchets keep the cut cheap while it is
@@ -4011,8 +4047,8 @@ runnel-http = { path = "../runnel-http", optional = true }
 //    `runnel/core/src` on one side (SPLIT_CONTRACT or SPLIT_INTERPRETER) and counts the paths a
 //    contract file names that resolve into an interpreter module, by (contract module,
 //    interpreter module) pair. A count may only go down. The goal is an empty table.
-// 2. `sluice_chain_names_only_recorded_core_modules` records the `runnel_core::<item>` paths the
-//    crates that the Sluice binary links name. A new one fails: Sluice depends on less of the core.
+// 2. `transform_chain_names_only_recorded_core_modules` records the `runnel_core::<item>` paths the
+//    crates that the Runnel Transform binary links name. A new one fails: Runnel Transform depends on less of the core.
 //
 // Run both with `cargo test -p runnel --test architecture split`. When a count drops, lower the
 // number in CONTRACT_TO_INTERPRETER (or delete the row at 0); when a new row or a higher count
@@ -4195,10 +4231,10 @@ const CONTRACT_TO_INTERPRETER: &[(&str, &str, usize)] = &[
     ("sources", "execution::runner", 2),
 ];
 
-/// Members that the Sluice binary links, by path. They may name only the `runnel_core` modules
-/// in [`SLUICE_CHAIN_CORE_ITEMS`].
-const SLUICE_CHAIN_CRATES: &[&str] = &[
-    "sluice/cli",
+/// Members that the Runnel Transform binary links, by path. They may name only the `runnel_core` modules
+/// in [`RUNNEL_TRANSFORM_CHAIN_CORE_ITEMS`].
+const RUNNEL_TRANSFORM_CHAIN_CRATES: &[&str] = &[
+    "transform/cli",
     "adapters/files",
     "adapters/runnel-view",
     "adapters/local",
@@ -4209,7 +4245,7 @@ const SLUICE_CHAIN_CRATES: &[&str] = &[
 ];
 
 /// The `runnel_core::<module or item>` paths those members name today.
-const SLUICE_CHAIN_CORE_ITEMS: &[&str] = &[
+const RUNNEL_TRANSFORM_CHAIN_CORE_ITEMS: &[&str] = &[
     "runnel_core::CommitGranularity",
     "runnel_core::Diagnostic",
     "runnel_core::LoadPorts",
@@ -4819,8 +4855,8 @@ fn core_item_problems(found: &BTreeMap<String, Vec<String>>, recorded: &[&str]) 
     for (item, sites) in found {
         if !recorded.contains(&item.as_str()) {
             problems.push(format!(
-                "{item} is new in the crates the Sluice binary links; they may only name what \
-                 SLUICE_CHAIN_CORE_ITEMS records. Named at:\n{}",
+                "{item} is new in the crates the Runnel Transform binary links; they may only name what \
+                 RUNNEL_TRANSFORM_CHAIN_CORE_ITEMS records. Named at:\n{}",
                 sites
                     .iter()
                     .map(|site| format!("  {site}"))
@@ -4832,7 +4868,7 @@ fn core_item_problems(found: &BTreeMap<String, Vec<String>>, recorded: &[&str]) 
     for item in recorded {
         if !found.contains_key(*item) {
             problems.push(format!(
-                "{item} is recorded but no sluice-chain crate names it any more; remove it from SLUICE_CHAIN_CORE_ITEMS"
+                "{item} is recorded but no transform-chain crate names it any more; remove it from RUNNEL_TRANSFORM_CHAIN_CORE_ITEMS"
             ));
         }
     }
@@ -4840,10 +4876,10 @@ fn core_item_problems(found: &BTreeMap<String, Vec<String>>, recorded: &[&str]) 
 }
 
 #[test]
-fn sluice_chain_names_only_recorded_core_modules() {
+fn transform_chain_names_only_recorded_core_modules() {
     let root = workspace_root();
     let mut files = Vec::new();
-    for member in SLUICE_CHAIN_CRATES {
+    for member in RUNNEL_TRANSFORM_CHAIN_CRATES {
         let src = root.join(member).join("src");
         assert!(src.is_dir(), "{member}/src not found");
         source_files(&src, &mut files);
@@ -4859,10 +4895,13 @@ fn sluice_chain_names_only_recorded_core_modules() {
             )
         })
         .collect();
-    let problems = core_item_problems(&core_items_named(&sources), SLUICE_CHAIN_CORE_ITEMS);
+    let problems = core_item_problems(
+        &core_items_named(&sources),
+        RUNNEL_TRANSFORM_CHAIN_CORE_ITEMS,
+    );
     assert!(
         problems.is_empty(),
-        "the crates the Sluice binary links name a new runnel-core module (see the core split notes in docs/architecture/):\n{}",
+        "the crates the Runnel Transform binary links name a new runnel-core module (see the core split notes in docs/architecture/):\n{}",
         problems.join("\n")
     );
 }
@@ -5029,9 +5068,9 @@ fn use_trees_expand_groups_aliases_self_and_globs() {
 }
 
 #[test]
-fn sluice_chain_item_ratchet_fails_on_a_new_module_and_on_a_stale_row() {
+fn transform_chain_item_ratchet_fails_on_a_new_module_and_on_a_stale_row() {
     let files = vec![(
-        "sluice/cli/src/main.rs".to_owned(),
+        "transform/cli/src/main.rs".to_owned(),
         "use runnel_core::{commit::Pointer, execution::Limits};\nfn f() { runnel_core::mapping::map(); }\n\
          #[cfg(test)]\nmod tests { use runnel_core::secrets::X; }\n"
             .to_owned(),
@@ -5060,7 +5099,7 @@ fn sluice_chain_item_ratchet_fails_on_a_new_module_and_on_a_stale_row() {
     assert_eq!(new.len(), 1);
     assert!(
         new[0].contains("runnel_core::mapping is new")
-            && new[0].contains("sluice/cli/src/main.rs:2"),
+            && new[0].contains("transform/cli/src/main.rs:2"),
         "{new:?}"
     );
     let stale = core_item_problems(
@@ -5478,7 +5517,7 @@ fn the_control_columns_capability_agrees_with_the_conformance_registration() {
 // ---------------------------------------------------------------------------------------------
 // Companion store boundary guard.
 //
-// Sluice and Ouzel read and write only through Runnel. They may depend on `runnel-core`, on
+// Runnel Transform and Runnel Enrich read and write only through Runnel. They may depend on `runnel-core`, on
 // `runnel-runtime`, on the crate of their own family and on the adapter crates through their
 // registration function alone; they may not name a provider or a store type. Where the code
 // still does, the violation is recorded below, counted, with the unit that removes it. Both lists
@@ -5487,11 +5526,18 @@ fn the_control_columns_capability_agrees_with_the_conformance_registration() {
 // ---------------------------------------------------------------------------------------------
 
 /// The crates of the two companions: the two binaries and the two libraries.
-const COMPANION_CRATES: &[&str] = &["sluice-cli", "ouzel-cli", "sluice", "ouzel-engine"];
+const COMPANION_CRATES: &[&str] = &[
+    "runnel-transform-cli",
+    "runnel-enrich-cli",
+    "runnel-transform",
+    "runnel-enrich-engine",
+];
 
 /// The library each companion binary is built on. A companion library depends on no workspace crate.
-const COMPANION_FAMILY: &[(&str, &str)] =
-    &[("sluice-cli", "sluice"), ("ouzel-cli", "ouzel-engine")];
+const COMPANION_FAMILY: &[(&str, &str)] = &[
+    ("runnel-transform-cli", "runnel-transform"),
+    ("runnel-enrich-cli", "runnel-enrich-engine"),
+];
 
 /// The adapter crates a companion may depend on, to call their `register` function and nothing else.
 const REGISTRATION_ONLY: &[&str] = &[
@@ -5550,27 +5596,27 @@ const COMPANION_STORE_ITEMS: &[&str] = &[
 /// The third field is why the entry still exists or `permanent:` and the reason.
 const COMPANION_DEPENDENCY_RATCHET: &[(&str, &str, &str)] = &[
     (
-        "ouzel-cli",
+        "runnel-enrich-cli",
         "runnel-formats",
         "pending: route format writes through runtime",
     ),
     (
-        "ouzel-cli",
+        "runnel-enrich-cli",
         "runnel-gcp-auth",
-        "permanent: the Vertex client of Ouzel",
+        "permanent: the Vertex client of Runnel Enrich",
     ),
     (
-        "ouzel-cli",
+        "runnel-enrich-cli",
         "runnel-gcs-client",
         "permanent: the batch job files are GCS objects Vertex reads",
     ),
     (
-        "ouzel-cli",
+        "runnel-enrich-cli",
         "runnel-http",
-        "permanent: the Vertex client of Ouzel",
+        "permanent: the Vertex client of Runnel Enrich",
     ),
     (
-        "sluice-cli",
+        "runnel-transform-cli",
         "runnel-formats",
         "pending: route format writes through runtime",
     ),
@@ -5579,121 +5625,121 @@ const COMPANION_DEPENDENCY_RATCHET: &[(&str, &str, &str)] = &[
 /// Names of a provider or a store in a companion's source: `(file, name, count, reason)`.
 const COMPANION_SOURCE_RATCHET: &[(&str, &str, usize, &str)] = &[
     (
-        "ouzel/cli/src/batch/blobs.rs",
+        "enrich/cli/src/batch/blobs.rs",
         "runnel_gcs_client",
         1,
         "permanent: the batch job files are GCS objects Vertex reads",
     ),
     (
-        "ouzel/cli/src/documents.rs",
+        "enrich/cli/src/documents.rs",
         "runnel_gcs",
         1,
         "pending: route document stores through runtime",
     ),
     (
-        "ouzel/cli/src/documents.rs",
+        "enrich/cli/src/documents.rs",
         "runnel_local",
         1,
         "pending: route document stores through runtime",
     ),
     (
-        "ouzel/cli/src/enrich.rs",
+        "enrich/cli/src/enrich.rs",
         "runnel_formats",
         1,
         "pending: route format writes through runtime",
     ),
     (
-        "ouzel/cli/src/models.rs",
+        "enrich/cli/src/models.rs",
         "runnel_gcp_auth",
         3,
-        "permanent: the Vertex client of Ouzel",
+        "permanent: the Vertex client of Runnel Enrich",
     ),
     (
-        "ouzel/cli/src/output.rs",
+        "enrich/cli/src/output.rs",
         "runnel_formats",
         1,
         "pending: route format writes through runtime",
     ),
     (
-        "ouzel/cli/src/output.rs",
+        "enrich/cli/src/output.rs",
         "runnel_runtime::object",
         1,
         "pending: route object writes through runtime",
     ),
     (
-        "ouzel/cli/src/plan.rs",
+        "enrich/cli/src/plan.rs",
         "runnel_files",
         1,
         "pending: route file reads through runtime",
     ),
     (
-        "ouzel/cli/src/run.rs",
+        "enrich/cli/src/run.rs",
         "runnel_files",
         1,
         "pending: route file reads through runtime",
     ),
     (
-        "ouzel/cli/src/run.rs",
+        "enrich/cli/src/run.rs",
         "runnel_iceberg",
         1,
         "pending: route Iceberg publication through runtime",
     ),
     (
-        "ouzel/cli/src/taxonomy/candidates.rs",
+        "enrich/cli/src/taxonomy/candidates.rs",
         "runnel_files",
         1,
         "pending: route file reads through runtime",
     ),
     (
-        "ouzel/cli/src/validate.rs",
+        "enrich/cli/src/validate.rs",
         "runnel_files",
         2,
         "pending: route file reads through runtime",
     ),
     (
-        "ouzel/cli/src/vertex.rs",
+        "enrich/cli/src/vertex.rs",
         "runnel_gcp_auth",
         2,
-        "permanent: the Vertex client of Ouzel",
+        "permanent: the Vertex client of Runnel Enrich",
     ),
     (
-        "ouzel/cli/src/vertex.rs",
+        "enrich/cli/src/vertex.rs",
         "runnel_http",
         1,
-        "permanent: the Vertex client of Ouzel",
+        "permanent: the Vertex client of Runnel Enrich",
     ),
     (
-        "ouzel/cli/src/vertex/batch.rs",
+        "enrich/cli/src/vertex/batch.rs",
         "runnel_gcp_auth",
         1,
-        "permanent: the Vertex client of Ouzel",
+        "permanent: the Vertex client of Runnel Enrich",
     ),
     (
-        "sluice/cli/src/command.rs",
+        "transform/cli/src/command.rs",
         "runnel_iceberg",
         1,
         "pending: route Iceberg publication through runtime",
     ),
     (
-        "sluice/cli/src/transform/run.rs",
+        "transform/cli/src/transform/run.rs",
         "runnel_files",
         1,
         "pending: route file reads through runtime",
     ),
     (
-        "sluice/cli/src/validate.rs",
+        "transform/cli/src/validate.rs",
         "runnel_files",
         2,
         "pending: route file reads through runtime",
     ),
     (
-        "sluice/cli/src/validate.rs",
+        "transform/cli/src/validate.rs",
         "runnel_formats",
         1,
         "pending: route format writes through runtime",
     ),
     (
-        "sluice/cli/src/validate.rs",
+        "transform/cli/src/validate.rs",
         "runnel_view",
         1,
         "pending: route view reads through runtime",
@@ -5769,7 +5815,12 @@ fn companion_boundary_hits(line: &str) -> Vec<&'static str> {
 
 fn companion_source_files(root: &Path) -> Vec<PathBuf> {
     let mut files = Vec::new();
-    for crate_dir in ["sluice/cli", "sluice/engine", "ouzel/cli", "ouzel/engine"] {
+    for crate_dir in [
+        "transform/cli",
+        "transform/engine",
+        "enrich/cli",
+        "enrich/engine",
+    ] {
         source_files(&root.join(crate_dir).join("src"), &mut files);
     }
     files
@@ -5830,12 +5881,15 @@ fn the_companion_boundary_scanner_flags_a_planted_provider_path_and_spares_regis
 
 #[test]
 fn the_companion_dependency_rule_bites_on_a_new_adapter_client_and_spares_the_boundary() {
-    let sluice_cli = "[package]\nname = \"sluice-cli\"\n[dependencies]\nrunnel-core = { path = \"x\" }\nrunnel-runtime = { path = \"x\" }\nsluice = { path = \"x\" }\nrunnel-gcs = { path = \"x\" }\nrunnel-s3-client = { path = \"x\" }\n";
+    let runnel_transform_cli = "[package]\nname = \"runnel-transform-cli\"\n[dependencies]\nrunnel-core = { path = \"x\" }\nrunnel-runtime = { path = \"x\" }\nrunnel-transform = { path = \"x\" }\nrunnel-gcs = { path = \"x\" }\nrunnel-s3-client = { path = \"x\" }\n";
     let members = vec![
-        fixture_member("sluice-cli", sluice_cli),
+        fixture_member("runnel-transform-cli", runnel_transform_cli),
         fixture_member("runnel-core", "[package]\nname = \"runnel-core\"\n"),
         fixture_member("runnel-runtime", "[package]\nname = \"runnel-runtime\"\n"),
-        fixture_member("sluice", "[package]\nname = \"sluice\"\n"),
+        fixture_member(
+            "runnel-transform",
+            "[package]\nname = \"runnel-transform\"\n",
+        ),
         fixture_member("runnel-gcs", "[package]\nname = \"runnel-gcs\"\n"),
         fixture_member(
             "runnel-s3-client",
@@ -5844,6 +5898,9 @@ fn the_companion_dependency_rule_bites_on_a_new_adapter_client_and_spares_the_bo
     ];
     assert_eq!(
         companion_dependency_violations(&members),
-        BTreeSet::from([("sluice-cli".to_owned(), "runnel-s3-client".to_owned())])
+        BTreeSet::from([(
+            "runnel-transform-cli".to_owned(),
+            "runnel-s3-client".to_owned()
+        )])
     );
 }

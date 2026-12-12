@@ -1,4 +1,4 @@
-//! Stages: the `sluice` and `ouzel` keys of a Connection as maps from a stage id to a stage (unit
+//! Stages: the `runnel-transform` and `enrich` keys of a Connection as maps from a stage id to a stage (unit
 //! Connection stage definitions).
 //!
 //! A stage names the streams it reads, and holds the tool's own keys. The core checks the part
@@ -23,24 +23,24 @@ use std::collections::BTreeSet;
 /// The tool a stage is run by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tool {
-    Sluice,
-    Ouzel,
+    Transform,
+    Enrich,
 }
 
 impl Tool {
     /// Both tools.
-    pub const ALL: [Self; 2] = [Self::Sluice, Self::Ouzel];
+    pub const ALL: [Self; 2] = [Self::Transform, Self::Enrich];
 
     /// The Connection key that holds the tool's stages.
     #[must_use]
     pub const fn key(self) -> &'static str {
         match self {
-            Self::Sluice => "sluice",
-            Self::Ouzel => "ouzel",
+            Self::Transform => "transform",
+            Self::Enrich => "enrich",
         }
     }
 
-    /// The id a stage takes when the person names none: `<connection>-sluice` or `<connection>-ouzel`.
+    /// The id a stage takes when the person names none: `<connection>-transform` or `<connection>-enrich`.
     #[must_use]
     pub fn default_stage_id(self, connection_id: &str) -> String {
         format!("{connection_id}-{}", self.key())
@@ -49,27 +49,27 @@ impl Tool {
     /// The keys of the old single block: a block that holds one is the old form.
     const fn legacy_keys(self) -> &'static [&'static str] {
         match self {
-            Self::Sluice => &["outputs"],
-            Self::Ouzel => &[
+            Self::Transform => &["outputs"],
+            Self::Enrich => &[
                 "stream", "skip", "only", "recency", "mode", "batch", "audio", "model", "rate",
                 "budget", "limits", "outputs",
             ],
         }
     }
 
-    /// The key of the streams the stage reads: a list for Sluice, one object for Ouzel.
+    /// The key of the streams the stage reads: a list for Runnel Transform, one object for Runnel Enrich.
     const fn input_key(self) -> &'static str {
         match self {
-            Self::Sluice => "inputs",
-            Self::Ouzel => "input",
+            Self::Transform => "inputs",
+            Self::Enrich => "input",
         }
     }
 
     /// The stage keys the core reads and the tool's own block does not hold.
     fn envelope_keys(self) -> &'static [&'static str] {
         match self {
-            Self::Sluice => &["inputs", "output", "limits"],
-            Self::Ouzel => &["input", "output"],
+            Self::Transform => &["inputs", "output", "limits"],
+            Self::Enrich => &["input", "output"],
         }
     }
 }
@@ -305,7 +305,7 @@ fn flatten(tool: Tool, id: &str, stage: &Value, errors: &mut Vec<Diagnostic>) ->
             block.insert(key.clone(), value.clone());
         }
     }
-    if tool == Tool::Ouzel
+    if tool == Tool::Enrich
         && let Some(input) = inputs.first()
     {
         block.insert("stream".to_owned(), json!(input.relation));
@@ -317,7 +317,7 @@ fn flatten(tool: Tool, id: &str, stage: &Value, errors: &mut Vec<Diagnostic>) ->
     Some(Flat {
         block: Value::Object(block),
         output,
-        limits: if tool == Tool::Sluice {
+        limits: if tool == Tool::Transform {
             map.get("limits").cloned()
         } else {
             None
@@ -371,7 +371,7 @@ fn is_relation_name(name: &str) -> bool {
         && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
 }
 
-/// The streams a stage reads: `inputs` for Sluice, `input` for Ouzel.
+/// The streams a stage reads: `inputs` for Runnel Transform, `input` for Runnel Enrich.
 fn inputs(
     tool: Tool,
     id: &str,
@@ -384,29 +384,29 @@ fn inputs(
         errors.push(problem(
             "RNL-STAGE-INPUT-REQUIRED",
             path,
-            "A stage names the streams it reads: Sluice in inputs, Ouzel in input. The loader never fills them from streams.",
+            "A stage names the streams it reads: Runnel Transform in inputs, Runnel Enrich in input. The loader never fills them from streams.",
         ));
         return Vec::new();
     };
     let items: Vec<(&Value, String)> = match (tool, value) {
-        (Tool::Sluice, Value::Array(list)) if !list.is_empty() => list
+        (Tool::Transform, Value::Array(list)) if !list.is_empty() => list
             .iter()
             .enumerate()
             .map(|(index, item)| (item, format!("{path}/{index}")))
             .collect(),
-        (Tool::Ouzel, Value::Object(_)) => vec![(value, path.clone())],
+        (Tool::Enrich, Value::Object(_)) => vec![(value, path.clone())],
         _ => {
             errors.push(problem(
                 "RNL-STAGE-INPUT-INVALID",
                 path,
-                "inputs of a Sluice stage is a non-empty list, and input of an Ouzel stage one mapping, each naming a stream.",
+                "inputs of a Runnel Transform stage is a non-empty list, and input of a Runnel Enrich stage one mapping, each naming a stream.",
             ));
             return Vec::new();
         }
     };
     let allowed: &[&str] = match tool {
-        Tool::Sluice => &["stream", "connection", "as"],
-        Tool::Ouzel => &["stream", "connection"],
+        Tool::Transform => &["stream", "connection", "as"],
+        Tool::Enrich => &["stream", "connection"],
     };
     let mut found = Vec::new();
     let mut relations = BTreeSet::new();
@@ -427,7 +427,7 @@ fn inputs(
             errors.push(problem(
                 "RNL-STAGE-INPUT-INVALID",
                 format!("{here}/{}", pointer_segment(field)),
-                "An input holds stream, connection for a stream of another Connection, and, in a Sluice stage, as for the relation's name.",
+                "An input holds stream, connection for a stream of another Connection, and, in a Runnel Transform stage, as for the relation's name.",
             ));
         }
         let text = |field: &str| fields.get(field).map(Value::as_str);
@@ -457,7 +457,7 @@ fn inputs(
             Some(Some(name)) if is_relation_name(name) => name,
             Some(_) => {
                 errors.push(problem(
-                    "RNL-SLUICE-INPUT-NAME-INVALID",
+                    "RNL-TRANSFORM-INPUT-NAME-INVALID",
                     format!("{here}/as"),
                     "as names the relation: a lower-case identifier of letters, digits and underscores.",
                 ));
@@ -466,7 +466,7 @@ fn inputs(
         };
         if !relations.insert(relation.to_owned()) {
             errors.push(problem(
-                "RNL-SLUICE-INPUT-NAME-TAKEN",
+                "RNL-TRANSFORM-INPUT-NAME-TAKEN",
                 here.clone(),
                 "Two inputs give the same relation name: name one of them with as.",
             ));
@@ -485,8 +485,8 @@ fn inputs(
 /// The pointer of the input `index` of the stage `id`.
 fn input_at(tool: Tool, id: &str, index: usize, rest: &str) -> String {
     match tool {
-        Tool::Sluice => at(tool, id, &format!("/inputs/{index}{rest}")),
-        Tool::Ouzel => at(tool, id, &format!("/input{rest}")),
+        Tool::Transform => at(tool, id, &format!("/inputs/{index}{rest}")),
+        Tool::Enrich => at(tool, id, &format!("/input{rest}")),
     }
 }
 
@@ -501,7 +501,7 @@ fn selected(connection: &Value) -> Vec<&str> {
         .collect()
 }
 
-/// The Connection value the Sluice block is parsed against: the stage's streams and output schemas.
+/// The Connection value the Runnel Transform block is parsed against: the stage's streams and output schemas.
 fn parse_context(flat: &Flat) -> Value {
     json!({
         "streams": flat.streams(),
@@ -593,7 +593,7 @@ pub fn check(connection: &Value, source_type: Option<&str>, errors: &mut Vec<Dia
                     error
                 }));
             }
-            if tool == Tool::Sluice {
+            if tool == Tool::Transform {
                 let parsed = super::block::parse(&flat.block, &parse_context(&flat));
                 if let Err(found) = parsed {
                     errors.extend(
@@ -797,13 +797,13 @@ std::thread_local! {
 }
 
 /// Notes, for this thread, the stage a companion command loaded, or `None` when it loaded the old
-/// block. A diagnostic that names `/sluice/...` or `/ouzel/...` is then shown at the stage's own
+/// block. A diagnostic that names `/transform/...` or `/enrich/...` is then shown at the stage's own
 /// pointer by [`retarget`], so every refusal of a stage names the stage.
 pub fn note_stage(tool: Tool, id: Option<&str>) {
     NOTED.with(|noted| *noted.borrow_mut() = id.map(|id| (tool, id.to_owned())));
 }
 
-/// `path` at the pointer of the noted stage: `/ouzel/outputs/t` becomes `/ouzel/<stage>/outputs/t`.
+/// `path` at the pointer of the noted stage: `/enrich/outputs/t` becomes `/enrich/<stage>/outputs/t`.
 /// A path that names no block, or no stage noted, is returned as it is.
 #[must_use]
 pub fn retarget(path: &str) -> String {
@@ -822,7 +822,7 @@ pub fn retarget(path: &str) -> String {
     })
 }
 
-/// Moves the pointer of a diagnostic of the old block (`/sluice/...`) to the stage's.
+/// Moves the pointer of a diagnostic of the old block (`/transform/...`) to the stage's.
 fn remap(tool: Tool, id: &str, mut error: Diagnostic) -> Diagnostic {
     let old = format!("/{}", tool.key());
     if error.path == old || error.path.starts_with(&format!("{old}/")) {
@@ -967,7 +967,7 @@ pub fn in_place(connection: &Value, tool: Tool, id: &str) -> Result<Value, Vec<D
     output.insert("write_mode".to_owned(), json!("append_deduped"));
     map.insert("output".to_owned(), Value::Object(output));
     // The streams the stage reads, as the Connection writes them: its inputs, and the streams an
-    // Ouzel stage reads a list of rows from (`skip.stream`, `only.stream`).
+    // Runnel Enrich stage reads a list of rows from (`skip.stream`, `only.stream`).
     if flat.inputs.iter().any(|input| input.connection.is_some()) {
         return Err(vec![problem(
             "RNL-STAGE-INPUT-ELSEWHERE",

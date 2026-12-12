@@ -1,0 +1,21 @@
+{
+  "origin": "Project-authored example with fictional herbarium records.",
+  "license": "Product license. Repository example.",
+  "patterns": [
+    "enrich/examples/herbarium-memos/*"
+  ],
+  "files": [
+    "enrich/examples/herbarium-memos/README.md",
+    "enrich/examples/herbarium-memos/connections/growth-cause-analysis.yaml",
+    "enrich/examples/herbarium-memos/connections/herbarium-memos-enriched.yaml",
+    "enrich/examples/herbarium-memos/connections/herbarium-memos-memo-skip.yaml",
+    "enrich/examples/herbarium-memos/connections/pollination-check-analysis.yaml",
+    "enrich/examples/herbarium-memos/manifests/survey-memos-files/manifest.yaml",
+    "enrich/examples/herbarium-memos/manifests/survey-memos-listed-files/manifest.yaml",
+    "enrich/examples/herbarium-memos/manifests/survey-memos-view/manifest.yaml",
+    "enrich/examples/herbarium-memos/prompts/growth-cause-sentiment.md",
+    "enrich/examples/herbarium-memos/prompts/growth-cause-transcription.md",
+    "enrich/examples/herbarium-memos/prompts/memo_summary.j2",
+    "enrich/examples/herbarium-memos/taxonomies/growth-topic.yaml"
+  ]
+}

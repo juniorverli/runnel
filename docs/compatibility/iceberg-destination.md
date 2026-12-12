@@ -5,21 +5,26 @@ Status: implemented for BigLake catalogs over GCS, and proven end to end on 2026
 BigQuery" below). Generic REST catalogs are tested with fake transports only. What is not implemented is listed at
 the end. Nothing here changes the commit pointer: the snapshot is published after the commit.
 
-Configuration. The destination document of a GCS destination:
+Configuration. The `destination` and `output` blocks of the Connection, for a GCS destination:
 
+```yaml
+destination:
+  manifest: gcs
+  config:
+    bucket: example-bucket
     table: iceberg
     format: parquet
     iceberg:
-      catalog: { type: biglake, uri: https://biglake.googleapis.com/iceberg/v1/restcatalog,
-                 warehouse: "bl://projects/PROJECT/catalogs/CATALOG" }
+      catalog:
+        type: biglake
+        uri: https://biglake.googleapis.com/iceberg/v1/restcatalog
+        warehouse: "bl://projects/PROJECT/catalogs/CATALOG"
       namespace: name
       table: name
-
-and the Connection document's `output` block:
-
-    output:
-      write_mode: append | overwrite | overwrite_deduped | append_deduped
-      schema: { type: object, properties: { ... } }
+output:
+  write_mode: append             # or overwrite, overwrite_deduped, append_deduped
+  schema: {type: object, properties: {id: {type: string}}}
+```
 
 Implemented:
 
@@ -326,7 +331,7 @@ A publication that fails:
 - Live evidence: see the end-to-end proof above. A run was killed right after its commit, before its catalog commit,
   and the next run's snapshot added both runs' files.
 
-BigLake table location (found 2026-11-21, with a Sluice derived table):
+BigLake table location (found 2026-11-21, with a Runnel Transform derived table):
 
 - BigLake keeps a table under the catalog's default location, in the namespace path. It refuses a `table_location` outside
   that path: `400 INVALID_ARGUMENT, "Setting table location outside of namespace path is not allowed for BigLake catalogs in
@@ -342,15 +347,15 @@ BigLake table location (found 2026-11-21, with a Sluice derived table):
 
 Herbarium derived as an Iceberg table (2026-11-21):
 
-- A Sluice transform reads the committed view of the Herbarium raw connection through a `view` source. Its one output,
+- A Runnel Transform transform reads the committed view of the Herbarium raw connection through a `view` source. Its one output,
   `survey_readings`, is an `append_deduped` Iceberg table keyed by survey, reading, segment type and segment start,
   ordered by extraction time. The serve project runs it after each committed raw run (see
-  [Sluice in a serve project](../operations/sluice.md#sluice-in-a-serve-project)).
+  [Runnel Transform in a serve project](../operations/transform.md#runnel-transform-in-a-serve-project)).
 - Measured on a development BigLake catalog, in a new folder of the catalog's bucket, with the raw view at 3,075 reads over 281
   surveys: the table held 1,714 rows, 1,714 distinct leg keys and 281 surveys, and BigQuery read them through the
   four-part name. The leg keys equal the raw view's leg keys in both directions. Counts and keys only are recorded here.
 - By default (`incremental_merge` omitted or `false`), a run with new raw rewrites the whole merged view as an `overwrite`
-  that lists every live file. With `incremental_merge: true` in the Destination document (enabled in that project), `append_deduped` keeps untouched committed objects by reference and merges only
+  that lists every live file. With `incremental_merge: true` in `destination.config` (enabled in that project), `append_deduped` keeps untouched committed objects by reference and merges only
   objects whose keys appear in the new batch: a run with only new keys publishes an `append` snapshot listing only the new
   files, a run that replaces keys publishes an `overwrite` carrying untouched manifests by reference and rewriting only
   affected manifests with surviving entries marked `EXISTING`, and an unchanged run publishes nothing.

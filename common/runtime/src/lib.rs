@@ -1,4 +1,4 @@
-//! Shared runtime plumbing and post-commit publication for the `runnel` and `sluice` binaries.
+//! Shared runtime plumbing and post-commit publication for the `runnel` and `runnel-transform` binaries.
 //!
 //! Both tools execute runs against Runnel's commit protocol, enforce identical limits and resource
 //! envelopes, emit the same structured stderr events, and publish post-commit outputs (flat parts

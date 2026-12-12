@@ -1,0 +1,22 @@
+Stage pokemon-transform
+  Input pokemon <- stream pokemon of connection pokemon
+  Output pokemon -> connection pokemon-transform--pokemon
+    SQL: sql/pokemon.sql
+    Primary key: name, url
+    Schema:
+      {
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "url": {
+            "format": "uri",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "url"
+        ],
+        "type": "object"
+      }

@@ -1,6 +1,6 @@
 # Packages and executables shipped in the runtime image and release tarballs.
 runnel runnel
 runnel-ops runnel-ops
-sluice-cli sluice
-ouzel-cli ouzel
+runnel-transform-cli runnel-transform
+runnel-enrich-cli runnel-enrich
 runnel-mcp runnel-mcp

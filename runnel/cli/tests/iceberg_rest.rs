@@ -13,6 +13,11 @@ mod tests;
 #[allow(dead_code)]
 const BIGQUERY_COMMIT_PREFIX: &str = "bigquery-commits";
 
+/// Native manifests of the sources these tests read: they run in builds without the Airbyte
+/// importer.
+const NATIVE_ITEMS: &str = r#"{"api_version":"runnel/v1","kind":"manifest","id":"iceberg-source","version":"0.1.0","base_url":"https://example.invalid/","check":{"stream_names":["items"]},"streams":[{"name":"items","path":"items","records_path":["items"],"schema":{"type":"object","properties":{"id":{"type":"integer"}}}}]}"#;
+const NATIVE_INCREMENTAL_ITEMS: &str = r#"{"api_version":"runnel/v1","kind":"manifest","id":"iceberg-source","version":"0.1.0","base_url":"https://example.invalid/","check":{"stream_names":["items"]},"streams":[{"name":"items","path":"items","primary_key":["id"],"records_path":["items"],"incremental":{"cursor_field":"updated_at","format":"%Y-%m-%dT%H:%M:%SZ","start":"2026-01-01T00:00:00Z"},"schema":{"type":"object","properties":{"id":{"type":"integer"},"updated_at":{"type":"string","format":"date-time"}}}}]}"#;
+
 use runnel_core::ValidatedConfiguration;
 use runnel_core::commit::{
     CasResult, CommitControlPort, CommitError, CommitPointer, StreamView, VersionedObject,
@@ -280,10 +285,7 @@ impl GoogleTokenPort for AdcToken {
 /// A run's configuration: one stream into the table, with the given catalog object.
 fn loaded_with(catalog: &str) -> ValidatedConfiguration {
     let fixture = FixtureDir::new();
-    let source = fixture.write(
-        "manifest.json",
-        r#"{"type":"DeclarativeSource","version":"7.28.0","check":{"type":"CheckStream","stream_names":["items"]},"streams":[{"type":"DeclarativeStream","name":"items","retriever":{"type":"SimpleRetriever","requester":{"type":"HttpRequester","url":"https://example.invalid/items"},"record_selector":{"type":"RecordSelector","extractor":{"type":"DpathExtractor","field_path":["items"]}}},"schema_loader":{"type":"InlineSchemaLoader","schema":{"type":"object","properties":{"id":{"type":"integer"}}}}}]}"#,
-    );
+    let source = fixture.write("manifest.json", NATIVE_ITEMS);
     let connection = fixture.write(
         "connection.json",
         r#"{"id":"iceberg-test","streams":[{"name":"items","sync_mode":"full_refresh"}]}"#,
@@ -772,7 +774,7 @@ fn two_streams_loaded(table: &str) -> ValidatedConfiguration {
     let fixture = FixtureDir::new();
     let stream = |name: &str, properties: &str| {
         format!(
-            r#"{{"type":"DeclarativeStream","name":"{name}","retriever":{{"type":"SimpleRetriever","requester":{{"type":"HttpRequester","url":"https://example.invalid/{name}"}},"record_selector":{{"type":"RecordSelector","extractor":{{"type":"DpathExtractor","field_path":["items"]}}}}}},"schema_loader":{{"type":"InlineSchemaLoader","schema":{{"type":"object","properties":{properties}}}}}}}"#
+            r#"{{"name":"{name}","path":"{name}","records_path":["items"],"schema":{{"type":"object","properties":{properties}}}}}"#
         )
     };
     let users = r#"{"id":{"type":"integer"},"email":{"type":"string"}}"#;
@@ -780,7 +782,7 @@ fn two_streams_loaded(table: &str) -> ValidatedConfiguration {
     let source = fixture.write(
         "manifest.json",
         &format!(
-            r#"{{"type":"DeclarativeSource","version":"7.28.0","check":{{"type":"CheckStream","stream_names":["users"]}},"streams":[{},{}]}}"#,
+            r#"{{"api_version":"runnel/v1","kind":"manifest","id":"iceberg-source","version":"0.1.0","base_url":"https://example.invalid/","check":{{"stream_names":["users"]}},"streams":[{},{}]}}"#,
             stream("users", users),
             stream("orders", orders)
         ),
@@ -1819,10 +1821,7 @@ fn iceberg_the_run_after_a_failed_publication_appends_the_missing_files_and_only
 fn iceberg_incremental_merge_publishes_append_overwrite_and_skips_unchanged() {
     let fixture = FixtureDir::new();
     let catalog_json = rest_catalog("");
-    let source = fixture.write(
-        "manifest.json",
-        r#"{"type":"DeclarativeSource","version":"7.28.0","check":{"type":"CheckStream","stream_names":["items"]},"streams":[{"type":"DeclarativeStream","name":"items","primary_key":["id"],"incremental_sync":{"type":"DatetimeBasedCursor","cursor_field":"updated_at","datetime_format":"%Y-%m-%dT%H:%M:%SZ","start_datetime":"2026-01-01T00:00:00Z"},"retriever":{"type":"SimpleRetriever","requester":{"type":"HttpRequester","url":"https://example.invalid/items"},"record_selector":{"type":"RecordSelector","extractor":{"type":"DpathExtractor","field_path":["items"]}}},"schema_loader":{"type":"InlineSchemaLoader","schema":{"type":"object","properties":{"id":{"type":"integer"},"updated_at":{"type":"string","format":"date-time"}}}}}]}"#,
-    );
+    let source = fixture.write("manifest.json", NATIVE_INCREMENTAL_ITEMS);
     let connection = fixture.write(
         "connection.json",
         r#"{"id":"iceberg-test","streams":[{"name":"items","sync_mode":"incremental"}]}"#,
@@ -2000,10 +1999,7 @@ fn oversize_pointer_object_fails_the_publication_as_a_pointer_error() {
     }
 
     let fixture = FixtureDir::new();
-    let source = fixture.write(
-        "manifest.json",
-        r#"{"type":"DeclarativeSource","version":"7.28.0","check":{"type":"CheckStream","stream_names":["items"]},"streams":[{"type":"DeclarativeStream","name":"items","retriever":{"type":"SimpleRetriever","requester":{"type":"HttpRequester","url":"https://example.invalid/items"},"record_selector":{"type":"RecordSelector","extractor":{"type":"DpathExtractor","field_path":["items"]}}},"schema_loader":{"type":"InlineSchemaLoader","schema":{"type":"object","properties":{"id":{"type":"integer"}}}}}]}"#,
-    );
+    let source = fixture.write("manifest.json", NATIVE_ITEMS);
     let connection = fixture.write(
         "connection.json",
         r#"{"id":"iceberg-test","streams":[{"name":"items","sync_mode":"full_refresh"}]}"#,

@@ -1,8 +1,8 @@
 # BigQuery migration guide
 
 The BigQuery destination is configured through Runnel-owned YAML. A source is
-a Runnel `kind: manifest` document; an Airbyte declarative manifest is also
-accepted and converts with `runnel manifest import --from airbyte`. This adapter implements
+a Runnel `kind: manifest` document; an Airbyte declarative manifest is converted
+first with `runnel manifest import --from airbyte`, in a build with the `airbyte-import` feature. This adapter implements
 Runnel's table write behavior; it does not implement the Airbyte destination
 actor protocol (`spec`, `check`, or `write`). Provider conformance is still
 pending, so the compatibility matrix remains provisional and this guide is
@@ -14,28 +14,22 @@ Start from `runnel connection create --connection pokeapi-bigquery-example --sou
 --destination bigquery` with `--destination-value` for `project_id`, `dataset_id` and `location`
 (see [`runnel connection create`](../reference/cli.md#runnel-connection-create)), then set the write
 mode and `output.table_prefix` in the generated `connection.yaml` to the intended BigQuery resources.
-The documents below show the same values in the older form, a Connection that links a Destination
-document, which this release still loads. The PokeAPI example below
+The Connection below holds the same values. The PokeAPI example
 writes the `name` and `url` fields returned by the list endpoint.
 
 ```yaml
-# destination.yaml
-api_version: runnel/v1
-kind: destination
-id: bigquery-pokeapi-example
-type: bigquery
-project_id: replace-with-your-gcp-project
-dataset_id: runnel
-location: US
-```
-
-```yaml
-# connection.yaml (the keys that differ from a generated connection)
+# connections/pokeapi-bigquery-example/connection.yaml
 api_version: runnel/v1
 kind: connection
 id: pokeapi-bigquery-example
-source: source.yaml
-destination: destination.yaml
+source:
+  manifest: pokeapi
+destination:
+  manifest: bigquery
+  config:
+    project_id: replace-with-your-gcp-project
+    dataset_id: runnel
+    location: US
 streams:
   - name: pokemon
     sync_mode: full_refresh

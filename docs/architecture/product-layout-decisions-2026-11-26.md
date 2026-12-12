@@ -4,7 +4,7 @@ This page summarizes the structural rules that the repository layout, configurat
 
 ## D1. Product code lives in its product directory
 
-Runnel, Sluice, and Ouzel are separate products under `runnel/`, `sluice/`, and `ouzel/`. Each product keeps its engine/core crate and CLI composition root inside its own directory (`runnel/core`, `runnel/cli`, `runnel/ops`, `runnel/mcp`, `runnel/airbyte`; `sluice/engine`, `sluice/cli`; `ouzel/engine`, `ouzel/cli`).
+Runnel, Runnel Transform, and Runnel Enrich are separate products under `runnel/`, `transform/`, and `enrich/`. Each product keeps its engine/core crate and CLI composition root inside its own directory (`runnel/core`, `runnel/cli`, `runnel/ops`, `runnel/mcp`, `runnel/airbyte`; `transform/engine`, `transform/cli`; `enrich/engine`, `enrich/cli`).
 
 ## D2. Shared crates live in `common/`
 
@@ -19,7 +19,7 @@ Source families and destination runtimes live as Rust crates under `adapters/` (
 Under a destination's `[<prefix>/]_runnel/` directory (`runnel/core/src/commit/hidden_area.rs`), only three root directories exist:
 
 - `staging/` — uncommitted and committed staged data parts;
-- `control/` — commit pointers, leases, run records, outcomes, maintenance records, raw-folder owners, and Ouzel control records;
+- `control/` — commit pointers, leases, run records, outcomes, maintenance records, raw-folder owners, and Runnel Enrich control records;
 - `config/` — operator-published configuration bundles.
 
 Published reader-facing data lives beside `_runnel/` under `[<prefix>/]raw/`.

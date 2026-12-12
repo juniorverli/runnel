@@ -336,7 +336,7 @@ fn snapshot(root: &Path) -> Result<Value> {
     let mut paths = BTreeSet::new();
     paths.insert(root.join("Cargo.toml"));
     paths.insert(root.join("Cargo.lock"));
-    for area in ["runnel", "sluice", "common", "sources", "destinations"] {
+    for area in ["runnel", "transform", "common", "sources", "destinations"] {
         for entry in fs::read_dir(root.join(area)).map_err(|e| e.to_string())? {
             let entry = entry.map_err(|e| e.to_string())?;
             let path = entry.path();

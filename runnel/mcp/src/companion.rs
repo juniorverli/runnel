@@ -1,9 +1,9 @@
 //! The server finds optional executables by their RUNNEL_*_BIN setting or beside itself.
 //! It verifies the product and release before any tool can run them.
 //!
-//! Ouzel calls a paid model service. The server runs `ouzel run` only for a connection that caps
+//! Runnel Enrich calls a paid model service. The server runs `runnel-enrich run` only for a connection that caps
 //! its spend, names no endpoint but Google's Vertex origin, and has no `audio` block: see
-//! [`check_ouzel`].
+//! [`check_enrich`].
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
@@ -13,29 +13,29 @@ use crate::confine::Refusal;
 /// The executable of a companion is not beside the server, or the path given for it is not an
 /// absolute path to a file, or the file does not report this product and version.
 pub(crate) const UNAVAILABLE: &str = "RNL-MCP-COMPANION-UNAVAILABLE";
-/// A connection given to `ouzel_run` names a model endpoint other than Google's Vertex origin, or
+/// A connection given to `enrich_run` names a model endpoint other than Google's Vertex origin, or
 /// allows a custom endpoint.
 pub(crate) const ENDPOINT_REFUSED: &str = "RNL-MCP-ENDPOINT-REFUSED";
-/// A connection given to `ouzel_run` has an `audio` block. Ouzel would then read the audio files
+/// A connection given to `enrich_run` has an `audio` block. Runnel Enrich would then read the audio files
 /// that the rows name, from places the Connection document does not name.
 pub(crate) const AUDIO_REFUSED: &str = "RNL-MCP-AUDIO-REFUSED";
 
 /// An optional executable used by the server.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Companion {
-    Sluice,
-    Ouzel,
+    Transform,
+    Enrich,
     Ops,
 }
 
 impl Companion {
-    pub(crate) const ALL: [Self; 3] = [Self::Sluice, Self::Ouzel, Self::Ops];
+    pub(crate) const ALL: [Self; 3] = [Self::Transform, Self::Enrich, Self::Ops];
 
     fn identity(self) -> &'static runnel_runtime::companion::Tool {
-        use runnel_runtime::companion::{OUZEL, RUNNEL_OPS, SLUICE};
+        use runnel_runtime::companion::{ENRICH, RUNNEL_OPS, TRANSFORM};
         match self {
-            Self::Sluice => &SLUICE,
-            Self::Ouzel => &OUZEL,
+            Self::Transform => &TRANSFORM,
+            Self::Enrich => &ENRICH,
             Self::Ops => &RUNNEL_OPS,
         }
     }
@@ -95,37 +95,37 @@ pub(crate) fn reports_this_release(companion: Companion, output: &[u8]) -> bool 
     identity["product"] == companion.name() && identity["version"] == env!("CARGO_PKG_VERSION")
 }
 
-/// Refuses an `ouzel_run` that could send anything outside Google's Vertex origin or read a local
+/// Refuses an `enrich_run` that could send anything outside Google's Vertex origin or read a local
 /// file.
 ///
-/// Spending is not checked here: `ouzel` enforces its token limits for every caller (the stage's
-/// `budget.max_tokens`, refused by `ouzel validate` when missing, and the installation's
+/// Spending is not checked here: `runnel-enrich` enforces its token limits for every caller (the stage's
+/// `budget.max_tokens`, refused by `runnel-enrich validate` when missing, and the installation's
 /// `RUNNEL_TOKEN_LIMIT`), so this server has no limit of its own to keep in step with them. Its
 /// `audio` block, when it has one, is refused: audio files are read from the URIs of the rows,
 /// which the document does not name. The model endpoint, when the document names one, must be the
-/// Vertex origin of Google. A loopback endpoint is refused too: Ouzel reads local files for a
+/// Vertex origin of Google. A loopback endpoint is refused too: Runnel Enrich reads local files for a
 /// loopback model, and a custom endpoint is refused even with `allow_custom_endpoint`. Without an
-/// `endpoint` the model is the Vertex origin of the block's `location`, whose host Ouzel builds
+/// `endpoint` the model is the Vertex origin of the block's `location`, whose host Runnel Enrich builds
 /// under `googleapis.com`.
 ///
 /// `connection` is the document read with the parser `runnel` uses, and `argument` is the JSON
 /// Pointer of the connection argument that the refusal names.
-pub(crate) fn check_ouzel(connection: &Value, argument: &str) -> Result<(), Refusal> {
-    // Every Ouzel stage of the document is checked, whichever one the call runs: a document that
+pub(crate) fn check_enrich(connection: &Value, argument: &str) -> Result<(), Refusal> {
+    // Every Runnel Enrich stage of the document is checked, whichever one the call runs: a document that
     // holds one stage this server would not run is not run here at all.
-    for stage in runnel_core::transform::stages(connection, runnel_core::transform::Tool::Ouzel) {
-        check_ouzel_block(stage.value, argument)?;
+    for stage in runnel_core::transform::stages(connection, runnel_core::transform::Tool::Enrich) {
+        check_enrich_block(stage.value, argument)?;
     }
     Ok(())
 }
 
-/// [`check_ouzel`] for one block: the old single block, or one stage of the map.
-fn check_ouzel_block(block: &Value, argument: &str) -> Result<(), Refusal> {
+/// [`check_enrich`] for one block: the old single block, or one stage of the map.
+fn check_enrich_block(block: &Value, argument: &str) -> Result<(), Refusal> {
     if block.get("audio").is_some() {
         return Err(Refusal::new(
             AUDIO_REFUSED,
             argument,
-            "The `ouzel` block has an `audio` block. This server runs no connection with one: Ouzel would read the audio files that the rows name, from places the Connection document does not name.",
+            "The `enrich` block has an `audio` block. This server runs no connection with one: Runnel Enrich would read the audio files that the rows name, from places the Connection document does not name.",
         ));
     }
     let model = block.get("model");
@@ -135,7 +135,7 @@ fn check_ouzel_block(block: &Value, argument: &str) -> Result<(), Refusal> {
     {
         return Err(endpoint_refused(
             argument,
-            "`ouzel.model.allow_custom_endpoint` is set. This server sends model requests only to Google's Vertex origin.",
+            "`enrich.model.allow_custom_endpoint` is set. This server sends model requests only to Google's Vertex origin.",
         ));
     }
     match model.and_then(|model| model.get("endpoint")) {
@@ -143,7 +143,7 @@ fn check_ouzel_block(block: &Value, argument: &str) -> Result<(), Refusal> {
         Some(Value::String(text)) if is_vertex_origin(text) => Ok(()),
         Some(_) => Err(endpoint_refused(
             argument,
-            "`ouzel.model.endpoint` is not Google's Vertex origin, such as https://us-central1-aiplatform.googleapis.com. This server sends model requests to no other origin, not even a loopback one.",
+            "`enrich.model.endpoint` is not Google's Vertex origin, such as https://us-central1-aiplatform.googleapis.com. This server sends model requests to no other origin, not even a loopback one.",
         )),
     }
 }
@@ -185,34 +185,37 @@ mod tests {
     #[test]
     fn an_executable_must_report_its_product_and_this_version() {
         let good = format!(
-            "{{\"product\":\"sluice\",\"version\":\"{}\"}}\n",
+            "{{\"product\":\"runnel-transform\",\"version\":\"{}\"}}\n",
             env!("CARGO_PKG_VERSION")
         );
-        assert!(reports_this_release(Companion::Sluice, good.as_bytes()));
-        assert!(!reports_this_release(Companion::Ouzel, good.as_bytes()));
-        assert!(!reports_this_release(Companion::Sluice, b"sluice 0.0.0\n"));
+        assert!(reports_this_release(Companion::Transform, good.as_bytes()));
+        assert!(!reports_this_release(Companion::Enrich, good.as_bytes()));
         assert!(!reports_this_release(
-            Companion::Sluice,
-            br#"{"product":"sluice","version":"0.0.0"}"#
+            Companion::Transform,
+            b"runnel-transform 0.0.0\n"
+        ));
+        assert!(!reports_this_release(
+            Companion::Transform,
+            br#"{"product":"runnel-transform","version":"0.0.0"}"#
         ));
     }
 
     /// A connection with a token total and the given model.
     fn capped(model: Value) -> Value {
         json!({
-            "ouzel": {"budget": {"max_tokens": 1_000_000}, "model": model}
+            "enrich": {"budget": {"max_tokens": 1_000_000}, "model": model}
         })
     }
 
     #[test]
-    fn spending_is_left_to_ouzel_whatever_the_block_sets() {
-        // The token limits are Ouzel's: a block with no total is refused by `ouzel validate`, not here.
+    fn spending_is_left_to_enrich_whatever_the_block_sets() {
+        // The token limits are Runnel Enrich's: a block with no total is refused by `runnel-enrich validate`, not here.
         for connection in [
             json!({}),
-            json!({"ouzel": {"budget": {"max_calls_per_run": 5}}}),
-            json!({"ouzel": {"budget": {"max_tokens": 3, "period": "day"}}}),
+            json!({"enrich": {"budget": {"max_calls_per_run": 5}}}),
+            json!({"enrich": {"budget": {"max_tokens": 3, "period": "day"}}}),
         ] {
-            assert_eq!(check_ouzel(&connection, "/a"), Ok(()), "{connection}");
+            assert_eq!(check_enrich(&connection, "/a"), Ok(()), "{connection}");
         }
     }
 
@@ -225,7 +228,11 @@ mod tests {
             json!({"endpoint": "https://aiplatform.googleapis.com", "allow_custom_endpoint": false}),
         ];
         for model in allowed {
-            assert_eq!(check_ouzel(&capped(model.clone()), "/a"), Ok(()), "{model}");
+            assert_eq!(
+                check_enrich(&capped(model.clone()), "/a"),
+                Ok(()),
+                "{model}"
+            );
         }
         let refused = [
             json!({"endpoint": "https://attacker.example"}),
@@ -242,7 +249,7 @@ mod tests {
             json!({"endpoint": "https://aiplatform.googleapis.com", "allow_custom_endpoint": true}),
         ];
         for model in refused {
-            let refusal = check_ouzel(&capped(model.clone()), "/a").unwrap_err();
+            let refusal = check_enrich(&capped(model.clone()), "/a").unwrap_err();
             assert_eq!(refusal.code, ENDPOINT_REFUSED, "{model}");
         }
     }
@@ -251,14 +258,14 @@ mod tests {
     fn a_connection_with_an_audio_block_is_refused_before_its_endpoint_is_judged() {
         for audio in [json!({"path": "uri"}), json!({})] {
             let connection = json!({
-                "ouzel": {"budget": {"max_tokens": 1000000}, "audio": audio}
+                "enrich": {"budget": {"max_tokens": 1000000}, "audio": audio}
             });
-            let refusal = check_ouzel(&connection, "/a").unwrap_err();
+            let refusal = check_enrich(&connection, "/a").unwrap_err();
             assert_eq!(refusal.code, AUDIO_REFUSED, "{audio}");
             assert_eq!(refusal.path, "/a");
         }
-        let without = json!({"ouzel": {"budget": {"max_tokens": 1000000}}});
-        assert_eq!(check_ouzel(&without, "/a"), Ok(()));
+        let without = json!({"enrich": {"budget": {"max_tokens": 1000000}}});
+        assert_eq!(check_enrich(&without, "/a"), Ok(()));
     }
 
     #[test]
@@ -270,14 +277,13 @@ mod tests {
             }
             stage
         };
-        let plain = json!({"ouzel": {"a-ouzel": stage(json!({}))}});
-        assert_eq!(check_ouzel(&plain, "/a"), Ok(()));
-        let audio =
-            json!({"ouzel": {"a-ouzel": stage(json!({})), "b-ouzel": stage(json!({"audio": {}}))}});
-        assert_eq!(check_ouzel(&audio, "/a").unwrap_err().code, AUDIO_REFUSED);
-        let endpoint = json!({"ouzel": {"a-ouzel": stage(json!({"model": {"endpoint": "http://127.0.0.1:1"}}))}});
+        let plain = json!({"enrich": {"a-enrich": stage(json!({}))}});
+        assert_eq!(check_enrich(&plain, "/a"), Ok(()));
+        let audio = json!({"enrich": {"a-enrich": stage(json!({})), "b-enrich": stage(json!({"audio": {}}))}});
+        assert_eq!(check_enrich(&audio, "/a").unwrap_err().code, AUDIO_REFUSED);
+        let endpoint = json!({"enrich": {"a-enrich": stage(json!({"model": {"endpoint": "http://127.0.0.1:1"}}))}});
         assert_eq!(
-            check_ouzel(&endpoint, "/a").unwrap_err().code,
+            check_enrich(&endpoint, "/a").unwrap_err().code,
             ENDPOINT_REFUSED
         );
     }

@@ -29,7 +29,7 @@ pub fn check_output(
     let rows: u64 = batches.iter().map(|batch| batch.num_rows() as u64).sum();
     if rows > max_rows {
         return Err(diagnostic(
-            "RNL-SLUICE-LIMIT-EXCEEDED",
+            "RNL-TRANSFORM-LIMIT-EXCEEDED",
             block.output_path(table),
             "The transform input or one output exceeded its row or memory limit, so it stopped without output.",
         ));
@@ -41,7 +41,7 @@ pub fn check_output(
                 .is_none_or(|array| array.null_count() > 0);
             if holds_null {
                 return Err(diagnostic(
-                    "RNL-SLUICE-PRIMARY-KEY-NULL",
+                    "RNL-TRANSFORM-PRIMARY-KEY-NULL",
                     column_path(block, table, column),
                     "A primary key column of an output is missing or holds NULL, so a retry could not deduplicate the row.",
                 ));
@@ -61,7 +61,7 @@ pub fn check_output(
             };
             if !finite {
                 return Err(diagnostic(
-                    "RNL-SLUICE-NON-FINITE-NUMBER",
+                    "RNL-TRANSFORM-NON-FINITE-NUMBER",
                     column_path(block, table, field.name()),
                     "An output column holds NaN or an infinity, which the destination cannot store: the row would lose the value.",
                 ));
@@ -77,7 +77,7 @@ pub fn check_output(
 pub fn check_memory(path: &str, held_bytes: u64, budget: u64) -> Result<(), Diagnostic> {
     if held_bytes > budget {
         return Err(diagnostic(
-            "RNL-SLUICE-LIMIT-EXCEEDED",
+            "RNL-TRANSFORM-LIMIT-EXCEEDED",
             path.to_owned(),
             "The transform buffers passed their memory budget, so the run stopped before any output committed.",
         ));
@@ -99,7 +99,7 @@ pub fn check_merge_budget(
 ) -> Result<(), Diagnostic> {
     if view_records.saturating_add(new_rows) > max_records || view_bytes > max_bytes {
         return Err(diagnostic(
-            "RNL-SLUICE-LIMIT-EXCEEDED",
+            "RNL-TRANSFORM-LIMIT-EXCEEDED",
             block.output_path(table),
             "The transform input or one output exceeded its row or memory limit, so it stopped without output.",
         ));

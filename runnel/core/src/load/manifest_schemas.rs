@@ -18,7 +18,7 @@ struct Selected<'a> {
 /// with by default, and refuse a declared schema that contradicts the manifest. Returns whether
 /// `destination` changed.
 ///
-/// A connection with a `sluice` or an `ouzel` block is left as written: its schemas are those
+/// A connection with a `runnel-transform` or an `enrich` block is left as written: its schemas are those
 /// of its output tables. While HTTP-resolved dynamic streams are still stand-ins (`resolved` is
 /// false) a selected stream the source does not name yet is written as an open object.
 pub(super) fn apply_manifest_schemas(
@@ -27,7 +27,7 @@ pub(super) fn apply_manifest_schemas(
     destination: &mut Value,
     resolved: bool,
 ) -> Result<bool, ValidationFailure> {
-    if connection.get("sluice").is_some() || connection.get("ouzel").is_some() {
+    if connection.get("transform").is_some() || connection.get("enrich").is_some() {
         return Ok(false);
     }
     let streams = source.get("streams").and_then(Value::as_array);

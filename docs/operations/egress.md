@@ -1,9 +1,9 @@
 # Egress: private hosts a source may reach
 
 A run does not send a request to a private, loopback or local destination unless the
-Source document names that host. A source request uses HTTPS unless the Source also lists the host
+`source` block of the Connection names that host. A source request uses HTTPS unless the block also lists the host
 for [plain HTTP](#plain-http-for-named-hosts). The network rules of a source live in one place,
-the `network` block of its Source document. This page covers the default refusal, the
+the `network` block inside the `source` block of the Connection. This page covers the default refusal, the
 `network.allow_hosts` field that lifts it for named hosts, and what the block means for the
 connection's pin.
 
@@ -43,19 +43,30 @@ places.
 
 ## Allow a host
 
-Name the host in the Source document:
+Name the host in the `network` block of the Connection's `source` block:
 
 ```yaml
 api_version: runnel/v1
-kind: source
-id: orders-api
-manifest: manifest.yaml
-network:
-  allow_hosts: [intranet.example.com, 10.1.2.3]
+kind: connection
+id: orders-private
+source:
+  manifest: orders-api
+  network:
+    allow_hosts: [intranet.example.com, 10.1.2.3]
+destination:
+  manifest: local
+  config:
+    path: data
+    format: parquet
+output:
+  write_mode: append
+streams:
+  - name: orders
+    sync_mode: full_refresh
 ```
 
-A Connection document holds no network field: one that names `network`, or any of its fields,
-fails validation.
+The `network` block belongs inside `source`. A `network` key beside `source`, at the top of the
+Connection, is not a field of the Connection and fails validation.
 
 - The list holds at most 16 entries. Each entry is a DNS name or an IP address, with no
   scheme, port, path, brackets, wildcard or whitespace.
@@ -81,19 +92,30 @@ fails validation.
 
 **This is for proofs of concept, tests and private networks. Production should use HTTPS.**
 
-HTTPS stays the default. A source request over `http://` is refused unless the Source lists
+HTTPS stays the default. A source request over `http://` is refused unless the `source` block lists
 the host in `network.insecure_http_hosts`. The opt-in is per host, never a global switch, and it
 sits beside `allow_hosts` in the same `network` block, because both describe how this one source
 reaches its network and both are read before the connection loads.
 
 ```yaml
 api_version: runnel/v1
-kind: source
-id: assets-api
-manifest: manifest.yaml
-network:
-  insecure_http_hosts: [assets.example.internal:8080]
-  allow_hosts: [assets.example.internal]
+kind: connection
+id: assets-private
+source:
+  manifest: assets-api
+  network:
+    insecure_http_hosts: [assets.example.internal:8080]
+    allow_hosts: [assets.example.internal]
+destination:
+  manifest: local
+  config:
+    path: data
+    format: parquet
+output:
+  write_mode: append
+streams:
+  - name: assets
+    sync_mode: full_refresh
 ```
 
 - The list holds at most 16 entries. Each is a DNS name or an IP address, with an optional port:
@@ -118,7 +140,7 @@ For a listed host:
 - The identity of the server is not verified: whatever answers at the address is trusted.
 - Anyone on the network path can read or change the requests and the responses.
 
-`runnel validate` prints this block when the Source lists any host, and `--json` carries it as
+`runnel validate` prints this block when the `source` block lists any host, and `--json` carries it as
 `insecure_transport` (`insecure_http_hosts` and `warning`). `read`, `check`, `discover` and
 `dry-run` print the same block to stderr, never to stdout, so their output stays what it was:
 
@@ -159,17 +181,32 @@ The attachment backup (`runnel-ops attachments`) never takes plain HTTP.
 The certificates are added to the platform's trusted roots for `https://` requests of the source:
 
 ```yaml
-network:
-  extra_ca_file: /etc/runnel/private-ca.pem
+api_version: runnel/v1
+kind: connection
+id: orders-private-ca
+source:
+  manifest: orders-api
+  network:
+    extra_ca_file: /etc/runnel/private-ca.pem
+destination:
+  manifest: local
+  config:
+    path: data
+    format: parquet
+output:
+  write_mode: append
+streams:
+  - name: orders
+    sync_mode: full_refresh
 ```
 
 - It adds roots and never turns verification off: the server's host name and the certificate's
   validity are still checked, and a certificate from an authority that is not in the file is still
   refused (`RNL-EXECUTION-HTTP-CERTIFICATE`). **No setting disables certificate verification.**
 - It works in release builds. The debug-only `RUNNEL_TEST_CA_CERT` hook stays as it was.
-- It is a Source field, not an environment variable, because the source client is built after
-  the Source document is read. The `RUNNEL_CONNECTION_CONFIG_SHA256` pin covers neither the path nor
-  the content of the PEM file. Protect the file and the Source document the way you protect the
+- It is a field of the `source` block, not an environment variable, because the source client is built after
+  the Connection is read. The `RUNNEL_CONNECTION_CONFIG_SHA256` pin covers the path, which is in the
+  Connection, and not the content of the PEM file. Protect the file the way you protect the
   Connection document. The path is read when the run starts. A file
   that is missing, is not a regular file, is over 1 MiB or holds no certificate stops the run
   before any request, with `RNL-EXECUTION-CONFIGURATION`; the message names no path.
@@ -177,12 +214,13 @@ network:
 
 ## The connection pin
 
-The `network` block is part of the Source document, not of the Connection document. The
+The `network` block is part of the Connection document, inside its `source` block. The
 `RUNNEL_CONNECTION_CONFIG_SHA256` pin is the SHA-256 of the Connection document's bytes, so it
-covers which Source document the connection links and does not cover the block: adding or
-changing a network field leaves the pin as it is. `run` checks the pin against the Connection
-bytes before it follows the link and builds the client, and again before any load request.
-Control who may write the Source document the way you control the Connection document.
+covers the block: adding or changing a network field changes the pin. It does not cover the
+manifest file the block's source names, which `RUNNEL_MANIFEST_SHA256` pins, or the content of
+the file `extra_ca_file` names. `run` checks the pin against the Connection bytes before it builds
+the client, and again before any load request. Control who may write the Connection document and
+the PEM file.
 
 ## Debug and release builds
 
@@ -193,13 +231,13 @@ The test hook `RUNNEL_TEST_EGRESS_STRICT` makes a debug build refuse as a releas
 It has no effect in a release build, and a production deployment must not set it. The
 source's `network.allow_hosts` applies in both builds whenever the policy is strict.
 
-The `run`, `dry-run`, `check` and `discover` commands read the allow list from the Source
-document the connection links, before the connection loads. The `state import` and `read`
+The `run`, `dry-run`, `check` and `discover` commands read the allow list from the `source`
+block of the Connection, before the connection loads. The `state import` and `read`
 commands read it from the loaded source. The `attachments` command builds a strict client in every build, so it
 refuses every private host even in a debug build.
 
 ## When a run refuses a host
 
 A refused request fails the run with `RNL-EXECUTION-UNSAFE-REQUEST`. The request is not sent,
-and it is not retried. To reach the host, add it to `network.allow_hosts` in the Source document.
+and it is not retried. To reach the host, add it to `network.allow_hosts` in the `source` block of the Connection.
 Do not point the source at a different host to avoid the refusal.

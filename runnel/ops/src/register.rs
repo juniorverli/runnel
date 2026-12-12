@@ -1,5 +1,5 @@
 //! The destinations the operator commands register before they load configuration: the one
-//! registration of the build (`runnel-destinations`), which `runnel`, `sluice` and `ouzel` call
+//! registration of the build (`runnel-destinations`), which `runnel`, `runnel-transform` and `runnel-enrich` call
 //! too. So `history` opens the same control store that `runnel run` writes, and a destination type
 //! compiled out is reported with its missing feature.
 

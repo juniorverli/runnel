@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Runnel serve project",
-  "description": "A serve project (kind: serve) for runnel serve --serve-project: the Connection documents one process hosts, each on its own cadence (interval_seconds, else the uniform period of its schedule) or after another connection, and the limits of the whole process. The listed documents are the one-document Connection form, unchanged; a document with a sluice block runs as a sluice run child. Keys not listed here are rejected. This schema checks shape only; runnel validate --serve-project stays authoritative.",
+  "description": "A serve project (kind: serve) for runnel serve --serve-project: the Connection documents one process hosts, each on its own cadence (interval_seconds, else the uniform period of its schedule) or after another connection, and the limits of the whole process. The listed documents are the one-document Connection form, unchanged; a document with a transform block runs as a runnel-transform run child. Keys not listed here are rejected. This schema checks shape only; runnel validate --serve-project stays authoritative.",
   "type": "object",
   "required": ["api_version", "kind", "limits", "connections"],
   "additionalProperties": false,
@@ -27,7 +27,7 @@
           "maximum": 64
         },
         "memory_bytes": {
-          "description": "The total estimated run memory of the process, in bytes, in place of --memory-limit-bytes. Each run gets memory_bytes / max_concurrent_runs, which must be at least 8 times the batch and record sizes together. A sluice run child gets the same share, as its --memory-limit-bytes and its RUNNEL_INSTANCE_MEMORY_BYTES.",
+          "description": "The total estimated run memory of the process, in bytes, in place of --memory-limit-bytes. Each run gets memory_bytes / max_concurrent_runs, which must be at least 8 times the batch and record sizes together. A runnel-transform run child gets the same share, as its --memory-limit-bytes and its RUNNEL_INSTANCE_MEMORY_BYTES.",
           "type": "integer",
           "minimum": 1
         },
@@ -71,7 +71,7 @@
         "additionalProperties": false,
         "properties": {
           "connection": {
-            "description": "Path to a Connection document in its one-document form (it names its source and destination). Relative paths resolve from the serve project. A document with a sluice block runs as a sluice run child, checked by sluice validate.",
+            "description": "Path to a Connection document in its one-document form (it names its source and destination). Relative paths resolve from the serve project. A document with a transform block runs as a runnel-transform run child, checked by runnel-transform validate.",
             "type": "string",
             "minLength": 1
           },
@@ -91,7 +91,7 @@
             "pattern": "^[a-z][a-z0-9_-]{0,63}$"
           },
           "stage": {
-            "description": "A stage of the Connection's sluice key (a map of stage ids). The entry then runs sluice run --stage <id> in place of the Connection's extraction, and its id in the project, in after links and in the state is the stage id. Usually combined with after: <the Connection id>, so the stage runs once after each extraction that committed.",
+            "description": "A stage of the Connection's transform key (a map of stage ids). The entry then runs runnel-transform run --stage <id> in place of the Connection's extraction, and its id in the project, in after links and in the state is the stage id. Usually combined with after: <the Connection id>, so the stage runs once after each extraction that committed.",
             "type": "string",
             "pattern": "^[a-z][a-z0-9_-]{0,63}$"
           }

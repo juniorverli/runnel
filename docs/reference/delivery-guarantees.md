@@ -53,7 +53,7 @@ pointer history use the same store for a Connection.
 | Snowflake | `runnel_control_objects` in the configured target schema. |
 | ClickHouse | No commit pointer. Publication markers are rows of `<table_prefix>_control`, and the lease log is `<table_prefix>_lease_log`, both in the target database. |
 | Redshift | `_runnel_control_objects` in the target schema. |
-| Google Sheets, Pub/Sub | The `control` location of the destination document, when it declares one: the pointer, lease and cursor in `[<prefix>/]_runnel/control/` of an object store or a directory of another destination type (`gcs`, `s3`, `azure_blob` or `local`), and the receipts of the attempts under `sheets-commits/` or `pubsub-commits/` of that store. Without it, none: a full refresh keeps no pointer, lease or committed cursor. |
+| Google Sheets, Pub/Sub | The `control` location in `destination.config`, when it declares one: the pointer, lease and cursor in `[<prefix>/]_runnel/control/` of an object store or a directory of another destination type (`gcs`, `s3`, `azure_blob` or `local`), and the receipts of the attempts under `sheets-commits/` or `pubsub-commits/` of that store. Without it, none: a full refresh keeps no pointer, lease or committed cursor. |
 | devnull | None. It keeps no commit pointer, lease or committed cursor. |
 
 ## Control tables of the SQL destinations
@@ -579,7 +579,7 @@ call with the registry's not-compiled diagnostic (`RNL-TYPE-NOT-COMPILED`), nami
 
 ### Publication of a derived output
 
-Each output of a Sluice or Ouzel connection publishes after its own run, while the
+Each output of a Runnel Transform or Runnel Enrich connection publishes after its own run, while the
 connection that holds the outputs still holds its lease and nothing renews that lease
 during the publication. The tests listed below verify the following for the flat parts of
 an output, its events, the calls its Iceberg snapshot makes to a REST catalog and to the
@@ -592,7 +592,7 @@ run result and the log name each pending output and its reason, and the next run
 connection finishes the publication, also for an output that publishes flat parts only.
 An output that reaches its publication with no time left makes no call to storage and is
 pending. A run that loses its lease to another holder keeps its exit code and its
-diagnostic. No test drives an Ouzel connection through this path end to end, and nothing
+diagnostic. No test drives a Runnel Enrich connection through this path end to end, and nothing
 here was run against Google Cloud Storage, a real catalog or Pub/Sub, except the
 emulator test `a_publication_that_runs_out_of_budget_is_pending_and_the_next_run_finishes_it`,
 which is ignored without the emulator. Tests

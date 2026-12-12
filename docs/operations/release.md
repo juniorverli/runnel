@@ -2,7 +2,7 @@
 
 This page holds the release rules of the production image: the procedure, what the pipeline proves, how to verify a published image, and the base-image pins.
 
-The pipeline is `.github/workflows/release.yml`. Until the first version tag is pushed it has not run on GitHub: every statement below about its behavior describes the workflow text and the Rust tests that hold it (`runnel/cli/tests/release_pipeline.rs`), not an observed run.
+The pipeline is `.github/workflows/release.yml`. It has run on GitHub as a dry run; no tagged publication has happened yet. Every statement below about what a tag push does describes the workflow text and the Rust tests that hold it (`runnel/cli/tests/release_pipeline.rs`), not an observed publication.
 
 ## Release procedure
 

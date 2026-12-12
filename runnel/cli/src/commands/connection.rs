@@ -1,16 +1,16 @@
 //! `runnel connection list`, `runnel connection create` and `runnel connection add`: read the
 //! Connection files of a bundle, write one Connection from flags and from what each manifest's
-//! `config_schema` says must be filled, and add one stage of a companion tool (Sluice or Ouzel) to a
+//! `config_schema` says must be filled, and add one stage of a companion tool (Runnel Transform or Runnel Enrich) to a
 //! Connection file that exists, checked against the schemas before the file is touched.
 mod add;
 mod create;
+mod enrich_stage;
 mod insert;
 mod install;
 pub(super) mod interactive;
 mod list;
-mod ouzel_stage;
 pub(super) mod selection;
-mod sluice_stage;
+mod transform_stage;
 
 use clap::Subcommand;
 use serde_json::{Value, json};
@@ -32,7 +32,7 @@ enum ConnectionCommand {
     List(list::ListArgs),
     /// Write one Connection from flags and from what each manifest asks for; secrets only as references.
     Create(Box<create::CreateArgs>),
-    /// Add one Sluice or Ouzel stage to a Connection file, inserting its lines without reformatting the rest.
+    /// Add one Runnel Transform or Runnel Enrich stage to a Connection file, inserting its lines without reformatting the rest.
     Add(Box<add::AddArgs>),
 }
 

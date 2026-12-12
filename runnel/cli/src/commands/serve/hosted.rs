@@ -1,7 +1,7 @@
 //! `runnel serve --serve-project`: the process side of hosting several connections. It reads the
 //! serve project, runs each run of a Runnel connection in this process (so runs that name one
-//! `budget_group` draw from one window) and each run of a Sluice connection as a `sluice run` child
-//! (`sluice`), answers the routes with a connection selector, and stops within the project's
+//! `budget_group` draw from one window) and each run of a Runnel Transform connection as a `runnel-transform run` child
+//! (`runnel-transform`), answers the routes with a connection selector, and stops within the project's
 //! shutdown deadline. The loops, the admission and the `after` chains are in `multi`.
 use runnel_runtime::exit::{EXIT_NOT_STARTED, EXIT_SUCCESS};
 use std::collections::BTreeMap;
@@ -24,7 +24,7 @@ use super::project::{self, ServeProject, Trigger};
 use super::readiness::{self, Readiness};
 use super::routes::{Reply, read_limited};
 use super::server::ConnTimers;
-use super::sluice::{self, SluiceRunner};
+use super::transform::{self, TransformRunner};
 use super::{
     Children, PUBSUB_BODY_TIMEOUT, PUBSUB_ENVELOPE_LIMIT, ServeArgs, log, maintenance,
     pubsub_answer, pubsub_idempotency_key, resolve_run_idempotency_key,
@@ -161,18 +161,18 @@ impl RequestObserver for ServeObserver {
 struct Entry {
     connection: PathBuf,
     pin: Option<String>,
-    /// A Sluice connection: its runs are `sluice run` children.
+    /// A Runnel Transform connection: its runs are `runnel-transform run` children.
     transform: bool,
-    /// The stage a Sluice run executes, passed as `--stage`.
+    /// The stage a Runnel Transform run executes, passed as `--stage`.
     stage: Option<String>,
 }
 
 /// Runs each run of a Runnel connection in this process, with the body `runnel run` itself uses,
-/// and each run of a Sluice connection as a `sluice run` child.
+/// and each run of a Runnel Transform connection as a `runnel-transform run` child.
 struct InProcessRunner {
     entries: BTreeMap<String, Entry>,
-    /// Present when the project lists a Sluice connection.
-    sluice: Option<SluiceRunner>,
+    /// Present when the project lists a Runnel Transform connection.
+    transform: Option<TransformRunner>,
     resources: super::super::resources::ResourceArgs,
     runs_sharing: u32,
     telemetry: Arc<Telemetry>,
@@ -186,8 +186,8 @@ impl HostedRunner for InProcessRunner {
             return (500, br#"{"code":"configuration_invalid"}"#.to_vec());
         };
         if entry.transform {
-            return match &self.sluice {
-                Some(sluice) => sluice.run(
+            return match &self.transform {
+                Some(transform) => transform.run(
                     &connection.id,
                     &entry.connection,
                     entry.stage.as_deref(),
@@ -376,7 +376,7 @@ pub(super) async fn dispatch(
             else {
                 return Reply::json(400, br#"{"code":"run_id_invalid"}"#.as_slice());
             };
-            // A Sluice connection has no status route: `sluice` reads its own runs.
+            // A Runnel Transform connection has no status route: `runnel-transform` reads its own runs.
             let Some(args) = hosted.statuses.get(&connection.id).cloned() else {
                 return Reply::json(501, br#"{"code":"status_unavailable"}"#.as_slice());
             };
@@ -493,7 +493,7 @@ pub(super) fn serve_project(args: ServeArgs, path: &Path) -> ExitCode {
             return ExitCode::from(EXIT_NOT_STARTED);
         }
     };
-    let sluice_program = match sluice::startup_check(&project) {
+    let transform_program = match transform::startup_check(&project) {
         Ok(program) => program,
         Err(diagnostics) => {
             eprintln!("runnel serve configuration is invalid");
@@ -501,7 +501,9 @@ pub(super) fn serve_project(args: ServeArgs, path: &Path) -> ExitCode {
             return ExitCode::from(EXIT_NOT_STARTED);
         }
     };
-    let sluice_version = sluice_program.as_ref().map(|_| env!("CARGO_PKG_VERSION"));
+    let transform_version = transform_program
+        .as_ref()
+        .map(|_| env!("CARGO_PKG_VERSION"));
     for loaded in project
         .entries
         .iter()
@@ -541,7 +543,7 @@ pub(super) fn serve_project(args: ServeArgs, path: &Path) -> ExitCode {
         observer: &observer,
         stopping: &stopping,
         children: &children,
-        sluice: sluice_program,
+        transform: transform_program,
     };
     let (host, hosted) = build(&args, &project, parts);
     let loops = host.spawn_loops();
@@ -563,13 +565,13 @@ pub(super) fn serve_project(args: ServeArgs, path: &Path) -> ExitCode {
     log::emit(&json!({
         "severity": "NOTICE",
         "message": "runnel_serve_started",
-        "sluice_version": sluice_version,
+        "transform_version": transform_version,
         "connections": project.entries.len(),
         "max_concurrent_runs": project.limits.max_concurrent_runs,
     }));
     let service = super::routes::Service::hosted(Arc::new(args), hosted, Arc::clone(&stopping))
         .with_auth(serve_auth);
-    // The registry hands SIGTERM to every Sluice child when the process stops.
+    // The registry hands SIGTERM to every Runnel Transform child when the process stops.
     let drain_grace = super::shutdown_drain_grace(project.limits.shutdown, &telemetry);
     let served = super::server::run_server_with_stop_time(
         listener,
@@ -610,19 +612,19 @@ struct Parts<'a> {
     observer: &'a Arc<ServeObserver>,
     stopping: &'a Arc<AtomicBool>,
     children: &'a Arc<Children>,
-    /// The `sluice` executable, when the project lists a Sluice connection.
-    sluice: Option<PathBuf>,
+    /// The `runnel-transform` executable, when the project lists a Runnel Transform connection.
+    transform: Option<PathBuf>,
 }
 
 /// The host and the routes of `project`.
 fn build(args: &ServeArgs, project: &ServeProject, parts: Parts<'_>) -> (Arc<Host>, Arc<Hosted>) {
     let resources = project.resources(&args.resources);
     let runs = project.limits.max_concurrent_runs;
-    let sluice = parts.sluice.map(|program| SluiceRunner {
+    let transform = parts.transform.map(|program| TransformRunner {
         program,
         runs,
         resources: resources.clone(),
-        memory: sluice::memory_environment(project.limits.memory_bytes, runs),
+        memory: transform::memory_environment(project.limits.memory_bytes, runs),
         children: Arc::clone(parts.children),
     });
     let runner = InProcessRunner {
@@ -641,7 +643,7 @@ fn build(args: &ServeArgs, project: &ServeProject, parts: Parts<'_>) -> (Arc<Hos
                 )
             })
             .collect(),
-        sluice,
+        transform,
         resources,
         runs_sharing: runs,
         telemetry: Arc::clone(parts.telemetry),
@@ -681,7 +683,7 @@ fn build(args: &ServeArgs, project: &ServeProject, parts: Parts<'_>) -> (Arc<Hos
     for entry in &project.entries {
         let id = entry.connection_id().to_owned();
         let Some(loaded) = entry.loaded() else {
-            let probes = sluice::TransformProbes {
+            let probes = transform::TransformProbes {
                 connection: entry.connection.clone(),
                 connection_id: id.clone(),
                 stage: entry.stage().map(str::to_owned),

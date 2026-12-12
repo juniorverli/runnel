@@ -630,7 +630,11 @@ fn run_cli_run(paths: &(PathBuf, PathBuf, PathBuf)) -> std::process::Output {
 #[test]
 fn bigquery_project_validates_and_run_serve_require_control_bucket_before_cloud_effects() {
     let dir = FixtureDir::new();
-    dir.write("source.yaml", source_yaml("").as_bytes());
+    // A native manifest: this test runs in builds without the Airbyte importer.
+    dir.write(
+        "source.yaml",
+        b"api_version: runnel/v1\nkind: manifest\nid: test-source\nversion: 0.1.0\nbase_url: https://example.invalid/\ncheck: {stream_names: [items]}\nstreams:\n  - name: items\n    path: items\n    records_path: []\n    schema: {type: object}\n",
+    );
     dir.write("connection.yaml", CONNECTION.as_bytes());
     dir.write(
         "bigquery.yaml",

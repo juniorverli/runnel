@@ -42,7 +42,7 @@ An append stream can start with a full-refresh baseline and switch to incrementa
 Runnel records each stream's definition (key, cursor field and cursor type) beside its committed state, at `connections/<connection_id>/definitions/<hash>.json`, and compares against it before any source request. Limits:
 
 - A stream committed by a build that did not record its definition has no key comparison. Its cursor is still compared by the digest the commit pointer holds, and the diagnostic then names the cursor kind it has but not the old field. The record is written by the first run that passes the check, so the next change is compared in full.
-- In a plain `append` or `overwrite` on an object store the key decides nothing that is stored, so a key change there is not drift. A changed source document still ends in `RNL-STATE-IDENTITY-MISMATCH`.
+- In a plain `append` or `overwrite` on an object store the key decides nothing that is stored, so a key change there is not drift. A changed source still ends in `RNL-STATE-IDENTITY-MISMATCH`.
 - MySQL and SQL Server also refuse a key change of an existing table with their own diagnostics.
 
 ## Policy

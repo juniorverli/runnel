@@ -36,3 +36,7 @@ required-features = ["airbyte-import"]
 [[test]]
 name = "run"
 required-features = ["airbyte-import"]
+
+[[test]]
+name = "repair_resume"
+required-features = ["airbyte-import"]

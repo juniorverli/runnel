@@ -7,7 +7,7 @@ A deployment that uses only some adapters can leave the rest out. That gives a
 smaller image, less to load at Cloud Run cold start, quicker builds, and no linked
 dependencies (or their vulnerabilities) that the deployment never runs.
 
-The default builds of `sluice`, `ouzel`, `runnel-ops` and `runnel-mcp` also include
+The default builds of `runnel-transform`, `runnel-enrich`, `runnel-ops` and `runnel-mcp` also include
 `otel-otlp`. The standard release archives and container images use these defaults.
 When an image build supplies a replacement feature list, include `otel-otlp` to retain
 the exporter. `--no-default-features` without `otel` and `otel-otlp` compiles the
@@ -46,7 +46,7 @@ telemetry hooks to no-ops.
 | `events` | The Connection's `output.events` block: one Pub/Sub event per row a committed GCS run wrote, after the commit (enables `gcs`, `runnel-pubsub` and the core `events` feature); see [destination events](../destination-events.md) | Projects that publish domain events after a run |
 | `otel` | OpenTelemetry instrumentation and context propagation | OpenTelemetry instrumentation |
 | `otel-otlp` (default) | Enables `otel` and adds OTLP/HTTP export for traces, metrics and logs when a base or signal endpoint is configured. See [observability](observability.md). | The exporter |
-| `airbyte-import` | `runnel-airbyte` and the conversion code of `runnel-core`: `runnel manifest import --from airbyte` and `runnel state import --from airbyte`. Not in the default set. Without it a build reads Runnel manifests only, does not embed the pinned component schema, and refuses a document in the declarative format. Runnel is not affiliated with or endorsed by Airbyte; a person who imports or runs a manifest written by someone else is responsible for its licence, see [Bring your own Airbyte manifest](../compatibility/bring-your-own-airbyte-manifest.md) | Both commands are refused with `RNL-TYPE-NOT-COMPILED`. Native `kind: manifest` documents are unaffected. A manifest written in the declarative format that a Source document names is refused with the same code. With the feature, the build runs Runnel manifests only as well, and refuses that document with `RNL-MANIFEST-INVALID` and a message that names the import command |
+| `airbyte-import` | `runnel-airbyte` and the conversion code of `runnel-core`: `runnel manifest import --from airbyte` and `runnel state import --from airbyte`. Not in the default set. Without it a build reads Runnel manifests only, does not embed the pinned component schema, and refuses a document in the declarative format. Runnel is not affiliated with or endorsed by Airbyte; a person who imports or runs a manifest written by someone else is responsible for its licence, see [Bring your own Airbyte manifest](../compatibility/bring-your-own-airbyte-manifest.md) | Both commands are refused with `RNL-TYPE-NOT-COMPILED`. Native `kind: manifest` documents are unaffected. A manifest written in the declarative format that a Connection names is refused with the same code. With the feature, the build runs Runnel manifests only as well, and refuses that document with `RNL-MANIFEST-INVALID` and a message that names the import command |
 
 To link the DuckDB tests, install the pinned library with
 `dev/scripts/install-libduckdb.sh`. It downloads the v1.5.6 release for the
@@ -67,13 +67,13 @@ not a feature: the native grammar alone refuses about one in six of the manifest
 (measured on the 7.45.0 corpus; that record was removed on 2026-12-05), and the engine reads the rest. A
 template outside the engine's supported set is refused at validation with `RNL-TEMPLATE-UNSUPPORTED`.
 
-## The sluice block
+## The transform block
 
-The `runnel` binary does not transform and has no feature for it: a Connection with a `sluice` block is
-refused with `RNL-SLUICE-NOT-IN-RUNNEL` in `validate`, `run` and `serve`, before any request or store access.
-The block belongs to Sluice, a separate tool: `sluice run` applies it (see [Sluice](sluice.md)). A block that the
+The `runnel` binary does not transform and has no feature for it: a Connection with a `transform` block is
+refused with `RNL-TRANSFORM-NOT-IN-RUNNEL` in `validate`, `run` and `serve`, before any request or store access.
+The block belongs to Runnel Transform, a separate tool: `runnel-transform run` applies it (see [Runnel Transform](transform.md)). A block that the
 core refuses for its own reason (an invalid block, or a source other than `view`) is reported with that code
-first. `dev/scripts/check-transform-tree.sh` proves that no `runnel` build lists `sluice`, `sluice-cli` or `datafusion`.
+first. `dev/scripts/check-transform-tree.sh` proves that no `runnel` build lists `runnel-transform`, `runnel-transform-cli` or `datafusion`.
 
 ## Source concurrency is not a Cargo feature
 
@@ -204,8 +204,8 @@ feature. It is never a panic and never a silent skip.
 
 - A destination left out (`azure_blob`, `bigquery`, `gcs`, `duckdb`, `mssql`, `mysql`, `postgres-destination`, or `s3`) fails validation, in `validate` and
   in every command that loads configuration (`run` reports it under
-  `configuration_invalid`, with the diagnostic). The destination document reports one
-  diagnostic at `/type`; a project manifest reports it at `/destination/type`.
+  `configuration_invalid`, with the diagnostic). The Connection reports one
+  diagnostic, which names the missing feature.
   Fields that only the missing adapter allows are not reported as unknown.
 
   ```text
@@ -285,7 +285,7 @@ Measured with `cargo build --release --locked -p runnel --no-default-features --
 | `http,gcs,bigquery` | 39,973,288 | +1,146,376 | 346 |
 | `http,gcs,events,iceberg,sheets` | 39,361,400 | +534,488 | 346 |
 | `http,gcs,bigquery,sheets,iceberg,events,postgres,view` | 41,643,704 | +2,816,792 | 372 |
-| `sluice-cli` (separate transform binary) | 84,020,736 | +45,193,824 | 416 |
+| `runnel-transform-cli` (separate transform binary) | 84,020,736 | +45,193,824 | 416 |
 
 Key takeaways from that audit:
 
@@ -338,9 +338,9 @@ rules, which `runnel-gcs` cannot link, so a build with `events` installs them wi
 `runnel_runtime::events::register_validation()`; a build without `events` refuses the block with
 `RNL-DESTINATION-EVENTS-NOT-COMPILED`.
 
-## sluice-cli and runnel-runtime features
+## runnel-transform-cli and runnel-runtime features
 
-`runnel-runtime` holds the CLI plumbing and post-commit publication shared by `runnel` and `sluice-cli`:
+`runnel-runtime` holds the CLI plumbing and post-commit publication shared by `runnel` and `runnel-transform-cli`:
 
 - `secrets`: Cloud Secret Manager composition (`dep:runnel-secret-manager`). `gcp` is a
   compatibility alias of it.
@@ -349,17 +349,17 @@ rules, which `runnel-gcs` cannot link, so a build with `events` installs them wi
 - `iceberg`: Iceberg pre-run field IDs and snapshot publication (`gcs`, `runnel-iceberg/biglake`, `runnel-iceberg/publish`, `runnel-iceberg/rest`).
 - `events`: Post-commit domain event publication to Pub/Sub (`gcs`, `dep:runnel-pubsub`, `runnel-core/events`).
 
-`sluice-cli` has an empty default feature list and always enables `gcs`, `localfs`, `derived` and `secrets` in `runnel-runtime`. Post-commit output publication uses the opt-in `events` and `iceberg` features:
+`runnel-transform-cli` has an empty default feature list and always enables `gcs`, `localfs`, `derived` and `secrets` in `runnel-runtime`. Post-commit output publication uses the opt-in `events` and `iceberg` features:
 
 ```sh
-cargo build --locked --release -p sluice-cli
-cargo build --locked --release -p sluice-cli --features events,iceberg
+cargo build --locked --release -p runnel-transform-cli
+cargo build --locked --release -p runnel-transform-cli --features events,iceberg
 ```
 
 Release binaries are built with separate `-p` invocations, because one invocation that builds both
 merges their features: Cargo unifies features across packages in a single build graph, so enabling
-`runnel/iceberg` or `runnel/events` in the same command as `-p sluice-cli` turns those features on in
-`runnel-runtime` for `sluice` too. Runtime refusal decisions and feature-dependent tests therefore
+`runnel/iceberg` or `runnel/events` in the same command as `-p runnel-transform-cli` turns those features on in
+`runnel-runtime` for `runnel-transform` too. Runtime refusal decisions and feature-dependent tests therefore
 read `runnel_runtime::EVENTS_COMPILED` and `runnel_runtime::ICEBERG_COMPILED` rather than the
 dependent crate's own `cfg!(feature = ...)`.
 
@@ -376,7 +376,7 @@ profiles cover additive composition. Together with each Google Cloud crate, `run
 `cargo tree`, that each build lists only the Google Cloud crates it names: the default build lists
 `runnel-gcs` and no `runnel-bigquery`, `runnel-pubsub` or `runnel-sheets`; with `events` it lists `runnel-pubsub`
 and still no `runnel-bigquery`. `dev/scripts/check-transform-tree.sh` proves the same for `runnel-ops`,
-`runnel-runtime` and `sluice-cli`.
+`runnel-runtime` and `runnel-transform-cli`.
 
 [CI](../../.github/workflows/gate.yml) calls the script and separately runs
 workspace tests/Clippy with DuckDB, the five immutable external manifests and a

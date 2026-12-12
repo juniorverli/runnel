@@ -23,7 +23,7 @@ miniz_oxide = "0.9.1"
 orc-rust = { version = "0.9.0", default-features = false }
 # The codecs Runnel writes (SNAPPY, GZIP, ZSTD, LZ4_RAW, UNCOMPRESSED) and reads back from its own
 # committed objects. Brotli is left out on purpose: Runnel never writes or reads it, and
-# `sluice develop` reads brotli on its own (sluice/cli/Cargo.toml).
+# `runnel-transform develop` reads brotli on its own (transform/cli/Cargo.toml).
 parquet = { version = "59.2.0", default-features = false, features = ["arrow", "snap", "flate2-zlib-rs", "zstd", "lz4", "simdutf8"] }
 runnel-core = { path = "../../runnel/core" }
 serde_json = { version = "1.0.145", features = ["arbitrary_precision"] }

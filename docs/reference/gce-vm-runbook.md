@@ -30,7 +30,7 @@ the managed-folder layout, OAuth guard object path and BigQuery grants.
 ## Install and verify a run
 
 Stage the release binary and the connection bundle in `$HOME/runnel-install`.
-The connection document must resolve both the source and destination. Copy any
+The Connection must resolve both its source manifest and its destination. Copy any
 referenced files under `/etc/runnel` with the same relative layout. Use
 Secret Manager references for credentials and keep `runnel.env` limited to
 non-secret settings. The dynamic user must be able to traverse the configuration

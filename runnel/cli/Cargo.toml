@@ -62,7 +62,7 @@ pubsub = ["secrets", "dep:runnel-pubsub", "runnel-destinations/pubsub"]
 iceberg = ["gcs", "dep:runnel-gcp-auth", "runnel-iceberg/biglake", "runnel-iceberg/publish", "runnel-iceberg/rest", "runnel-runtime/iceberg"]
 # View source: the `runnel-view` family reads another connection's committed view, in a GCS
 # bucket (`gcs`) or a local directory (`localfs`). The `runnel` binary never transforms: a
-# connection with a `sluice` block is run by `sluice run`.
+# connection with a `transform` block is run by `runnel-transform run`.
 view = ["dep:runnel-view", "runnel-destinations/view"]
 # Multi-format files source (`kind: files`): reads Parquet, CSV, JSON, JSONL, Avro, ORC and
 # Microsoft Excel (`.xlsx`) from local `file:///` directories (and `gs://` when `gcs` is on).
@@ -176,7 +176,7 @@ name = "exit_code_matrix"
 required-features = ["airbyte-import"]
 
 [[test]]
-name = "sluice_block"
+name = "transform_block"
 required-features = ["airbyte-import"]
 
 [[test]]
@@ -207,7 +207,7 @@ name = "raw_files_run"
 required-features = ["airbyte-import"]
 
 [[test]]
-name = "serve_sluice"
+name = "serve_transform"
 required-features = ["airbyte-import"]
 
 [[test]]

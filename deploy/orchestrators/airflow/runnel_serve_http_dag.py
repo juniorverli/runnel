@@ -5,13 +5,13 @@
 # Auth & secret handling:
 # - Behind Cloud Run IAM, the Google OIDC identity token travels in `Authorization: Bearer <id_token>`
 #   and Cloud Run strips its signature before reaching the container. Therefore, send the Runnel serve
-#   token in `X-Runnel-Token` (or `RUNNEL_SERVE_AUTH_HEADER`; `sluice serve` uses `X-Sluice-Token`).
+#   token in `X-Runnel-Token` (or `RUNNEL_SERVE_AUTH_HEADER`; `runnel-transform serve` uses `X-Runnel-Transform-Token`).
 # - Read the serve token (>= 32 bytes of printable ASCII, no space or newline, generated with `openssl rand -base64 32 | tr -d '\n'`)
 #   from an Airflow Connection password or Variable/Secrets backend, never hardcoded in DAG code.
 #   Write it without a trailing newline (for
 #   example `airflow variables set runnel_serve_auth_token "$(openssl rand -base64 32 | tr -d '\n')"`
 #   or `printf '%s' "$TOKEN"` when seeding a secrets backend).
-# - Pub/Sub push and Eventarc cannot send `X-Runnel-Token`, so `POST /pubsub` (and `sluice serve`
+# - Pub/Sub push and Eventarc cannot send `X-Runnel-Token`, so `POST /pubsub` (and `runnel-transform serve`
 #   `POST /commit`) cannot be reached by push subscriptions while the token is enabled.
 
 from __future__ import annotations

@@ -44,24 +44,6 @@ word bronze
 word silver
 word gold
 
-# Tool names are canonical: the commands, blocks, codes and schema are sluice and ouzel.
-exact runnel transform
-exact runnel enrich
-exact --with transform
-exact --with enrich
-exact RNL-TRANSFORM-
-exact RNL-ENRICH-
-exact RNL-SERVE-TRANSFORM-
-exact OUZ-ENRICH-
-exact OUZ-TRANSFORM-
-exact ouzel-enrich.schema
-exact "/transform/
-exact "/enrich/
-yaml-top transform
-yaml-top enrich
-json-top transform
-json-top enrich
-
 # Names of real services in Rust source. Describe the shape of a manifest, never the vendor.
 vendor toggl
 vendor mailgun

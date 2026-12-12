@@ -33,33 +33,34 @@ impl Drop for Scratch {
 #[test]
 fn u13_t23_lookup_never_searches_path_and_refuses_relative_env() {
     let scratch = Scratch::new("t23");
-    let beside = executable(&scratch.0.join("install"), "sluice");
-    let explicit = executable(&scratch.0.join("custom"), "my-sluice");
+    let beside = executable(&scratch.0.join("install"), "runnel-transform");
+    let explicit = executable(&scratch.0.join("custom"), "my-transform");
 
-    // Relative RUNNEL_SLUICE_BIN is refused even when a sibling executable exists.
+    // Relative RUNNEL_TRANSFORM_BIN is refused even when a sibling executable exists.
     let relative = locate(
-        &SLUICE,
-        Some(OsString::from("sluice")),
+        &TRANSFORM,
+        Some(OsString::from("runnel-transform")),
         Some(&scratch.0.join("install/runnel")),
     )
     .unwrap_err();
-    assert!(relative.contains("RUNNEL_SLUICE_BIN"), "{relative}");
+    assert!(relative.contains("RUNNEL_TRANSFORM_BIN"), "{relative}");
     assert!(relative.contains("not an absolute path"), "{relative}");
 
-    // Relative RUNNEL_OUZEL_BIN is refused too.
-    let relative_ouzel = locate(&OUZEL, Some(OsString::from("./ouzel")), None).unwrap_err();
+    // Relative RUNNEL_ENRICH_BIN is refused too.
+    let relative_enrich =
+        locate(&ENRICH, Some(OsString::from("./runnel-enrich")), None).unwrap_err();
     assert!(
-        relative_ouzel.contains("RUNNEL_OUZEL_BIN"),
-        "{relative_ouzel}"
+        relative_enrich.contains("RUNNEL_ENRICH_BIN"),
+        "{relative_enrich}"
     );
     assert!(
-        relative_ouzel.contains("not an absolute path"),
-        "{relative_ouzel}"
+        relative_enrich.contains("not an absolute path"),
+        "{relative_enrich}"
     );
 
     // Absolute env var wins over beside caller.
     let from_env = locate(
-        &SLUICE,
+        &TRANSFORM,
         Some(explicit.clone().into_os_string()),
         Some(&scratch.0.join("install/runnel")),
     )
@@ -74,7 +75,7 @@ fn u13_t23_lookup_never_searches_path_and_refuses_relative_env() {
 
     // Unset (or empty) env var finds sibling beside caller.
     let from_beside = locate(
-        &SLUICE,
+        &TRANSFORM,
         Some(OsString::new()),
         Some(&scratch.0.join("install/runnel")),
     )
@@ -89,8 +90,11 @@ fn u13_t23_lookup_never_searches_path_and_refuses_relative_env() {
 
     // When neither env var nor sibling exists, lookup fails even if an executable is elsewhere
     // (PATH is not even an input to `locate` and is never searched).
-    let missing = locate(&SLUICE, None, Some(&scratch.0.join("elsewhere/runnel"))).unwrap_err();
-    assert!(missing.contains("RUNNEL_SLUICE_BIN: not set"), "{missing}");
+    let missing = locate(&TRANSFORM, None, Some(&scratch.0.join("elsewhere/runnel"))).unwrap_err();
+    assert!(
+        missing.contains("RUNNEL_TRANSFORM_BIN: not set"),
+        "{missing}"
+    );
     assert!(missing.contains("beside caller"), "{missing}");
     assert!(!missing.contains("PATH"), "{missing}");
 }
@@ -98,25 +102,25 @@ fn u13_t23_lookup_never_searches_path_and_refuses_relative_env() {
 #[test]
 fn u13_t23_non_executable_file_or_directory_is_refused() {
     let scratch = Scratch::new("non-exec");
-    std::fs::create_dir_all(scratch.0.join("dir/sluice")).unwrap();
-    assert!(locate(&SLUICE, None, Some(&scratch.0.join("dir/runnel"))).is_err());
+    std::fs::create_dir_all(scratch.0.join("dir/runnel-transform")).unwrap();
+    assert!(locate(&TRANSFORM, None, Some(&scratch.0.join("dir/runnel"))).is_err());
 
     #[cfg(unix)]
     {
         let plain = scratch.0.join("plain");
         std::fs::create_dir_all(&plain).unwrap();
-        let file = plain.join("sluice");
+        let file = plain.join("runnel-transform");
         std::fs::write(&file, "#!/bin/sh\n").unwrap();
         std::fs::set_permissions(&file, std::os::unix::fs::PermissionsExt::from_mode(0o644))
             .unwrap();
-        assert!(locate(&SLUICE, Some(file.into_os_string()), None).is_err());
-        assert!(locate(&SLUICE, None, Some(&plain.join("runnel"))).is_err());
+        assert!(locate(&TRANSFORM, Some(file.into_os_string()), None).is_err());
+        assert!(locate(&TRANSFORM, None, Some(&plain.join("runnel"))).is_err());
     }
 }
 
 #[test]
 fn companion_command_strips_serve_token_variables() {
-    let command = companion_command("sluice");
+    let command = companion_command("runnel-transform");
     let removed: Vec<_> = command
         .get_envs()
         .filter(|(_, value)| value.is_none())

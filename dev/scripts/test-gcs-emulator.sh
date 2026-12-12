@@ -62,8 +62,8 @@ test_log=$(mktemp)
   cargo test --locked -p runnel --test emulator_repair -- --ignored gcs_emulator_repair --nocapture
   cargo test --locked -p runnel --test object_store_emulators -- --ignored drift::gcs --nocapture
   cargo test --locked -p runnel-ops --features gcs,airbyte-import --test emulator_object_stores -- --ignored gcs:: --nocapture
-  cargo test --locked -p sluice-cli --test emulator_object_stores -- --ignored gcs_emulator_stage --nocapture
-  cargo test --locked -p ouzel-cli --test emulator_object_stores -- --ignored gcs_emulator_stage --nocapture
+  cargo test --locked -p runnel-transform-cli --test emulator_object_stores -- --ignored gcs_emulator_stage --nocapture
+  cargo test --locked -p runnel-enrich-cli --test emulator_object_stores -- --ignored gcs_emulator_stage --nocapture
 } 2>&1 | tee "$test_log"
 if grep -q ': skipped, ' "$test_log"; then
   echo 'An emulator test skipped itself.' >&2

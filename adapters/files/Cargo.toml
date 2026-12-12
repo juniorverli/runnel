@@ -17,7 +17,7 @@ hex.workspace = true
 base64.workspace = true
 chrono.workspace = true
 bytes = "1.11.0"
-# Same versions as sluice-cli, runnel-formats and runnel-core, so Cargo unifies them with zero
+# Same versions as runnel-transform-cli, runnel-formats and runnel-core, so Cargo unifies them with zero
 # duplicate dependencies.
 arrow = "=59.3.3"
 parquet = { version = "59.2.0", default-features = false, features = ["arrow", "brotli", "snap", "flate2-zlib-rs", "zstd", "lz4", "simdutf8"] }

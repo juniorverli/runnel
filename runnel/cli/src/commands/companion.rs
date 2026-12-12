@@ -1,7 +1,7 @@
-//! Companion executable integration and moved-command stubs (`runnel sluice`, `runnel ouzel`).
+//! Companion executable integration and moved-command stubs (`runnel transform`, `runnel enrich`).
 //!
 //! Lookup and identity verification live in `runnel_runtime::companion` (P4: `RUNNEL_<TOOL>_BIN`
-//! or beside the calling executable, never `PATH`). `runnel sluice` and `runnel ouzel` are hidden
+//! or beside the calling executable, never `PATH`). `runnel transform` and `runnel enrich` are hidden
 //! stubs that refuse with `RNL-COMMAND-MOVED` and exit code 2.
 use std::process::ExitCode;
 
@@ -9,7 +9,7 @@ use runnel_runtime::companion::{LocationSource, Tool};
 use runnel_runtime::exit::EXIT_NOT_STARTED;
 
 pub(crate) use runnel_runtime::companion::{
-    INCOMPATIBLE, OUZEL, SLUICE, ToolValidation, installed, validate_program, validate_quietly,
+    ENRICH, INCOMPATIBLE, TRANSFORM, ToolValidation, installed, validate_program, validate_quietly,
     verify,
 };
 
@@ -51,7 +51,7 @@ fn moved_message(
     }
 }
 
-/// Refuse `runnel sluice ...` or `runnel ouzel ...` with exit code 2 and `RNL-COMMAND-MOVED`.
+/// Refuse `runnel transform ...` or `runnel enrich ...` with exit code 2 and `RNL-COMMAND-MOVED`.
 pub(crate) fn moved(tool: &Tool, args: &[String]) -> ExitCode {
     eprintln!("{}", moved_message(tool, args, installed(tool)));
     ExitCode::from(EXIT_NOT_STARTED)

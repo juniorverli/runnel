@@ -9,7 +9,7 @@
 | Sync modes | `incremental` only. |
 | Change capture | No. |
 | What a stream is | One stream of the committed view of another connection in the same deployment (Avro or Parquet objects). |
-| Required settings | `origin` with `connection_id` and `format`, plus the bucket and prefix of a Cloud Storage origin, or a local directory. Read by `sluice run` only. |
+| Required settings | `origin` with `connection_id` and `format`, plus the bucket and prefix of a Cloud Storage origin, or a local directory. Read by `runnel-transform run` only. |
 | Against a real server | Tested in the tests of this repository; no live cloud store is involved. |
 
 
@@ -18,7 +18,9 @@ deployment. A run using it does not call an API or a database. It reads the orig
 `commit-pointer.json`, finds the stream view, and decodes only the objects its cursor has not
 consumed yet. It is compiled in by the `view` feature, see [build features](../../operations/build-features.md).
 
-## Source document
+## The view document
+
+The document is saved as `manifests/<id>/manifest.yaml`, and the `source.manifest` of a Connection names `<id>`:
 
 ```yaml
 api_version: runnel/v1
@@ -36,12 +38,12 @@ streams:
 - `origin.bucket` is the bucket of the origin's control store. The composition root opens the
   store for it; this family names no storage provider.
 - `origin.prefix` is the origin connection's `output.prefix`, when it has one: its commit pointer lies under
-  `<prefix>/_runnel/`, not under the bucket's `_runnel/`. Copy the value from the origin's Connection document.
+  `<prefix>/_runnel/`, not under the bucket's `_runnel/`. Copy the value from the origin Connection's `output.prefix`.
   Without it, a prefixed origin has no pointer where the run looks, and the run is idle with no row (it does not
   fail). It goes with `bucket` only; a local origin's `path` is its whole store. The origin's `layout`,
   `raw_path` and the streams' `raw_name` do not matter here: the view reads the committed objects the pointer
   names, by the origin's own stream names (the manifest's, not the `raw_name` folders). See
-  [pointing an origin at a deployed connection](../../operations/sluice.md#pointing-sluice-at-a-deployed-runnel-connection).
+  [pointing an origin at a deployed connection](../../operations/transform.md#pointing-runnel-transform-at-a-deployed-runnel-connection).
 - `origin.path` is the other way to name the origin: the absolute directory of an origin that wrote to a `type: local`
   destination (see [Run locally](../../operations/run-locally.md)). Name exactly one of `bucket` and `path`; both, or
   neither, is `RNL-VIEW-ORIGIN-INVALID` at `/origin`. A path must be absolute, with no empty, `.` or `..` segment
@@ -162,14 +164,14 @@ not change its answer to avoid redelivery.
 
 ## Transforming the view
 
-A connection with this source may carry a `sluice` block: one SQL file per output table, run over the
+A connection with this source may carry a `transform` block: one SQL file per output table, run over the
 origin rows the cursor has not consumed, each output written to its own table. The input stream is then not
 written, and the origin cursor advances after every output has committed. A stream with no new row in a run that has rows in another is an
 empty relation, and a join sees only the unconsumed increment of each side, by design.
 
 To transform Parquet that no Runnel connection committed, use a [files source](files.md) instead; it
-has no origin commit to rely on, and [Sluice](../../operations/sluice.md#which-source-to-use) compares the two.
+has no origin commit to rely on, and [Runnel Transform](../../operations/transform.md#which-source-to-use) compares the two.
 
-`runnel` does not run such a connection: it refuses the block with `RNL-SLUICE-NOT-IN-RUNNEL`. The Sluice tool
-runs it, with `sluice run`, after `runnel run` has committed the origin connection this source reads. See
-[Sluice](../../operations/sluice.md) and [the sluice block](../../operations/sluice.md#the-sluice-block).
+`runnel` does not run such a connection: it refuses the block with `RNL-TRANSFORM-NOT-IN-RUNNEL`. The Runnel Transform tool
+runs it, with `runnel-transform run`, after `runnel run` has committed the origin connection this source reads. See
+[Runnel Transform](../../operations/transform.md) and [the transform block](../../operations/transform.md#the-transform-block).

@@ -254,6 +254,7 @@ fn gcs_empty_overwrite_policy_is_optional_boolean_and_append_still_accepts_empty
     assert_eq!(manifest.counts.records, 1);
 }
 
+#[cfg(feature = "airbyte-import")]
 #[cfg(feature = "bigquery")]
 #[test]
 fn bigquery_empty_overwrite_failure_is_durable_and_has_no_provider_effects() {

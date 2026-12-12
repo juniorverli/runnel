@@ -54,12 +54,12 @@ fn several_outputs_each_with_a_key_parse_in_table_order() {
 fn a_missing_or_empty_primary_key_is_refused_with_its_pointer() {
     let no_key = json!({"outputs": {"calls": {"sql": "a.sql"}}});
     let errors = parse(&no_key, &connection(None)).expect_err("no key");
-    assert_eq!(errors[0].code, "RNL-SLUICE-PRIMARY-KEY-REQUIRED");
-    assert_eq!(errors[0].path, "/sluice/outputs/calls/primary_key");
+    assert_eq!(errors[0].code, "RNL-TRANSFORM-PRIMARY-KEY-REQUIRED");
+    assert_eq!(errors[0].path, "/transform/outputs/calls/primary_key");
     let empty = json!({"outputs": {"calls": output("a.sql", &[])}});
     assert_eq!(
         codes(&empty, &connection(None)),
-        ["RNL-SLUICE-PRIMARY-KEY-REQUIRED"]
+        ["RNL-TRANSFORM-PRIMARY-KEY-REQUIRED"]
     );
 }
 
@@ -76,7 +76,7 @@ fn a_key_that_is_not_a_list_of_distinct_column_names_is_refused() {
         let block = json!({"outputs": {"calls": {"sql": "a.sql", "primary_key": key}}});
         assert_eq!(
             codes(&block, &connection(None)),
-            ["RNL-SLUICE-PRIMARY-KEY-INVALID"],
+            ["RNL-TRANSFORM-PRIMARY-KEY-INVALID"],
             "key {key}"
         );
     }
@@ -88,8 +88,8 @@ fn a_key_column_missing_from_the_declared_stream_schema_is_refused() {
         json!({"calls": {"type": "object", "properties": {"pokemon_id": {"type": "integer"}}}});
     let unknown = json!({"outputs": {"calls": output("a.sql", &["ability_name"])}});
     let errors = parse(&unknown, &connection(Some(schemas.clone()))).expect_err("unknown column");
-    assert_eq!(errors[0].code, "RNL-SLUICE-PRIMARY-KEY-INVALID");
-    assert_eq!(errors[0].path, "/sluice/outputs/calls/primary_key/0");
+    assert_eq!(errors[0].code, "RNL-TRANSFORM-PRIMARY-KEY-INVALID");
+    assert_eq!(errors[0].path, "/transform/outputs/calls/primary_key/0");
     let known = json!({"outputs": {"calls": output("a.sql", &["pokemon_id"])}});
     assert!(parse(&known, &connection(Some(schemas))).is_ok());
 }
@@ -118,22 +118,22 @@ fn an_order_column_is_kept_and_checked_against_a_declared_schema() {
     for column in [json!("day"), json!("missing"), json!(1), json!("")] {
         let block = json!({"outputs": {"calls": {"sql": "a.sql", "primary_key": ["id"], "order_by": column}}});
         let errors = parse(&block, &connection(Some(typed.clone()))).expect_err("refused");
-        assert_eq!(errors[0].code, "RNL-SLUICE-ORDER-INVALID", "{column}");
-        assert_eq!(errors[0].path, "/sluice/outputs/calls/order_by");
+        assert_eq!(errors[0].code, "RNL-TRANSFORM-ORDER-INVALID", "{column}");
+        assert_eq!(errors[0].path, "/transform/outputs/calls/order_by");
     }
 }
 
 #[test]
 fn a_block_that_is_not_a_mapping_or_names_no_output_is_refused() {
     let good = connection(None);
-    assert_eq!(codes(&json!("sql"), &good), ["RNL-SLUICE-INVALID"]);
-    assert_eq!(codes(&json!({}), &good), ["RNL-SLUICE-INVALID"]);
+    assert_eq!(codes(&json!("sql"), &good), ["RNL-TRANSFORM-INVALID"]);
+    assert_eq!(codes(&json!({}), &good), ["RNL-TRANSFORM-INVALID"]);
     assert_eq!(
         codes(&json!({"outputs": {}}), &good),
-        ["RNL-SLUICE-INVALID"]
+        ["RNL-TRANSFORM-INVALID"]
     );
     let extra = json!({"outputs": {"a": output("a.sql", &["id"])}, "extra": 1});
-    assert_eq!(codes(&extra, &good), ["RNL-SLUICE-INVALID"]);
+    assert_eq!(codes(&extra, &good), ["RNL-TRANSFORM-INVALID"]);
 }
 
 #[test]
@@ -143,7 +143,7 @@ fn more_than_the_output_limit_is_refused() {
         .collect();
     assert_eq!(
         codes(&json!({"outputs": outputs}), &connection(None)),
-        ["RNL-SLUICE-INVALID"]
+        ["RNL-TRANSFORM-INVALID"]
     );
 }
 
@@ -151,8 +151,8 @@ fn more_than_the_output_limit_is_refused() {
 fn a_bad_output_name_is_refused_with_its_pointer() {
     let block = json!({"outputs": {"Call-Legs": output("a.sql", &["id"])}});
     let errors = parse(&block, &connection(None)).expect_err("bad name");
-    assert_eq!(errors[0].code, "RNL-SLUICE-OUTPUT-NAME-INVALID");
-    assert_eq!(errors[0].path, "/sluice/outputs/Call-Legs");
+    assert_eq!(errors[0].code, "RNL-TRANSFORM-OUTPUT-NAME-INVALID");
+    assert_eq!(errors[0].path, "/transform/outputs/Call-Legs");
 }
 
 #[test]
@@ -170,7 +170,7 @@ fn a_sql_path_that_escapes_or_is_not_sql_is_refused() {
         let block = json!({"outputs": {"calls": output(path, &["id"])}});
         assert_eq!(
             codes(&block, &connection(None)),
-            ["RNL-SLUICE-SQL-PATH-INVALID"],
+            ["RNL-TRANSFORM-SQL-PATH-INVALID"],
             "path {path:?}"
         );
     }
@@ -180,10 +180,10 @@ fn a_sql_path_that_escapes_or_is_not_sql_is_refused() {
 fn an_output_with_another_field_or_a_stream_name_that_is_no_identifier_is_refused() {
     let block =
         json!({"outputs": {"calls": {"sql": "a.sql", "primary_key": ["id"], "schema": {}}}});
-    assert_eq!(codes(&block, &connection(None)), ["RNL-SLUICE-INVALID"]);
+    assert_eq!(codes(&block, &connection(None)), ["RNL-TRANSFORM-INVALID"]);
     let bad_stream = json!({"streams": [{"name": "Pokemon-Stream", "sync_mode": "full_refresh"}]});
     let block = json!({"outputs": {"calls": output("a.sql", &["id"])}});
     let errors = parse(&block, &bad_stream).expect_err("bad stream name");
-    assert_eq!(errors[0].code, "RNL-SLUICE-INPUT-NAME-INVALID");
+    assert_eq!(errors[0].code, "RNL-TRANSFORM-INPUT-NAME-INVALID");
     assert_eq!(errors[0].path, "/streams/0/name");
 }

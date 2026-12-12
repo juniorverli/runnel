@@ -343,9 +343,15 @@ fn pinned_schema_inventory_and_runtime_allowlist_match_the_compatibility_matrix(
                 continue;
             }
             if reference.ends_with(".rs") {
-                let path = if ["runnel/", "sluice/", "common/", "sources/", "destinations/"]
-                    .iter()
-                    .any(|prefix| reference.starts_with(prefix))
+                let path = if [
+                    "runnel/",
+                    "transform/",
+                    "common/",
+                    "sources/",
+                    "destinations/",
+                ]
+                .iter()
+                .any(|prefix| reference.starts_with(prefix))
                 {
                     crate_root.join("../..").join(reference)
                 } else {

@@ -351,7 +351,7 @@ fn reads_in_place(source_type: &str) -> bool {
     matches!(source_type, "view" | "files")
 }
 
-/// The first stage a Connection writes in a map of stages: a Sluice one, else an Ouzel one.
+/// The first stage a Connection writes in a map of stages: a Runnel Transform one, else a Runnel Enrich one.
 fn first_stage(connection: &Value) -> Option<(crate::transform::Tool, String)> {
     crate::transform::Tool::ALL.into_iter().find_map(|tool| {
         crate::transform::stages(connection, tool)
@@ -566,7 +566,7 @@ fn merged_from_blocks(
 /// attached: no file is read and no manifest is resolved by id. The destination block names the
 /// adapter that writes it, by type, as the destination manifest of a bundle does.
 ///
-/// This is the entry of a tool that derives tables from another Connection's rows (Sluice, Ouzel):
+/// This is the entry of a tool that derives tables from another Connection's rows (Runnel Transform, Runnel Enrich):
 /// each output table is one Connection built as a value, and the family document is the one the
 /// source adapter compiles. The values are those of the Connection; no `config_schema` is read,
 /// because the Connection that holds them was checked when it was loaded.

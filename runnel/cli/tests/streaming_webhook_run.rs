@@ -1,4 +1,6 @@
 #![cfg(feature = "http")]
+// Most of its helpers serve the tests of the local destination; a build without it leaves some unused.
+#![cfg_attr(not(feature = "localfs"), allow(dead_code, unused_imports))]
 //! End-to-end tests of webhook streaming sources through the `runnel` binary with a local test
 //! client: signed requests committed in micro-batches over time and acknowledged only after the
 //! commit, on local, GCS, S3 and Azure Blob destinations; a wrong or missing signature, a replayed

@@ -1,6 +1,6 @@
 # MCP server (`runnel-mcp`)
 
-`runnel-mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server over stdio. An AI agent connects to it and gets the read and validation commands of `runnel` as tools, so the agent can write a manifest and the three documents of a connection, validate them, and test them against the API, without a person writing code.
+`runnel-mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server over stdio. An AI agent connects to it and gets the read and validation commands of `runnel` as tools, so the agent can write a manifest and a Connection (its source and destination blocks inline), validate them, and test them against the API, without a person writing code.
 
 Each tool invokes its CLI command and returns the result. The explain tool uses the same diagnostic registry in-process.
 
@@ -20,7 +20,7 @@ cargo build --release --locked -p runnel
 
 On a laptop or small machine, substitute `--profile release-dev` for `--release` (see [CONTRIBUTING.md](../../CONTRIBUTING.md#building-on-small-machines)).
 
-Install runnel and any optional executables from the same release beside runnel-mcp. The server resolves each executable from the absolute path in RUNNEL_BIN, RUNNEL_SLUICE_BIN, RUNNEL_OUZEL_BIN or RUNNEL_OPS_BIN, or beside itself when the corresponding variable is unset. It never searches PATH. An explicit path is the only candidate. The server verifies each executable's product and version at start-up.
+Install runnel and any optional executables from the same release beside runnel-mcp. The server resolves each executable from the absolute path in RUNNEL_BIN, RUNNEL_TRANSFORM_BIN, RUNNEL_ENRICH_BIN or RUNNEL_OPS_BIN, or beside itself when the corresponding variable is unset. It never searches PATH. An explicit path is the only candidate. The server verifies each executable's product and version at start-up.
 
 The tools that reach a source or destination need the same build features as the `runnel` command they run. A `runnel` built with the defaults reads HTTP APIs and writes `gcs` and `local` destinations. The local database form of `status` requires a `runnel` built with the `duckdb` feature. See [build features](build-features.md).
 
@@ -37,7 +37,7 @@ The tools that reach a source or destination need the same build features as the
 | `--secret-env NAME` | Give `runnel` this environment variable, which holds a secret. Its value must be UTF-8 and at least 6 bytes; it is masked in everything the server sends. Repeatable. |
 | `--pass-env NAME` | Give `runnel` this environment variable, which holds no secret. Repeatable. |
 
-> **Warning — outbound secret exfiltration with `--secret-env`:** The agent writes the Source document, including its `base_url` and `network.allow_hosts`. A secret passed with `--secret-env` can therefore be sent in an outbound HTTP request to any public host that document names: masking covers what comes back from `runnel` to the client and the start-up line, not where requests go. Pass only credentials scoped to the API under test, and never pass production credentials.
+> **Warning — outbound secret exfiltration with `--secret-env`:** The agent writes the Connection's `source` block, including its `base_url` and `network.allow_hosts`. A secret passed with `--secret-env` can therefore be sent in an outbound HTTP request to any public host that document names: masking covers what comes back from `runnel` to the client and the start-up line, not where requests go. Pass only credentials scoped to the API under test, and never pass production credentials.
 
 The client starts the server; a person does not run it by hand. The server reads JSON-RPC 2.0 messages on standard input and writes them on standard output, one per line. Standard error carries one start-up line (plus warnings for any unset `--secret-env` or `--pass-env` names) and nothing about the messages.
 
@@ -72,7 +72,7 @@ Requests are served one at a time, in the order they arrive. A request other tha
 
 ## Tools
 
-The table lists the leaf commands from the published help trees. Tools for Sluice, Ouzel and runnel-ops require the corresponding executable from the same release. Tools for Iceberg maintenance and attachment sync require the corresponding build feature. Calling a compiled-out tool returns RNL-COMMAND-NOT-COMPILED and names the feature. `manifest_import` and `state_import` run the `runnel` executable, so with `from: airbyte` they need a `runnel` built with the `airbyte-import` feature; a build without it returns the command's `RNL-TYPE-NOT-COMPILED` refusal.
+The table lists the leaf commands from the published help trees. Tools for Runnel Transform, Runnel Enrich and runnel-ops require the corresponding executable from the same release. Tools for Iceberg maintenance and attachment sync require the corresponding build feature. Calling a compiled-out tool returns RNL-COMMAND-NOT-COMPILED and names the feature. `manifest_import` and `state_import` run the `runnel` executable, so with `from: airbyte` they need a `runnel` built with the `airbyte-import` feature; a build without it returns the command's `RNL-TYPE-NOT-COMPILED` refusal.
 
 | Command path | MCP tool or reason |
 |---|---|
@@ -108,24 +108,24 @@ The table lists the leaf commands from the published help trees. Tools for Sluic
 | `runnel serve-token-digest` | None. This is an offline helper that reads a token from standard input, and the token must not pass through the agent. |
 | `runnel validate` | `validate` |
 | `runnel help` | `help` |
-| `sluice run` | `sluice_run` |
-| `sluice serve` | None. This is a long-lived service triggered by upstream commits. |
-| `sluice develop` | `sluice_develop` |
-| `sluice validate` | `sluice_validate` |
-| `sluice describe` | `sluice_describe` |
-| `sluice completions` | None. Shell setup is performed outside MCP. |
-| `sluice help` | `sluice_help` |
-| `ouzel run` | `ouzel_run` |
-| `ouzel plan` | `ouzel_plan` |
-| `ouzel validate` | `ouzel_validate` |
-| `ouzel describe` | `ouzel_describe` |
-| `ouzel cache prune` | `ouzel_cache_prune` |
-| `ouzel ledger release` | None. The installation-wide ledger can release reservations still held by live runs. The operator verifies the invocation has stopped before releasing its reservations from a shell. |
-| `ouzel taxonomy propose` | `ouzel_taxonomy_propose` |
-| `ouzel taxonomy approve` | `ouzel_taxonomy_approve` |
-| `ouzel taxonomy drift` | `ouzel_taxonomy_drift` |
-| `ouzel completions` | None. Shell setup is performed outside MCP. |
-| `ouzel help` | `ouzel_help` |
+| `runnel-transform run` | `transform_run` |
+| `runnel-transform serve` | None. This is a long-lived service triggered by upstream commits. |
+| `runnel-transform develop` | `transform_develop` |
+| `runnel-transform validate` | `transform_validate` |
+| `runnel-transform describe` | `transform_describe` |
+| `runnel-transform completions` | None. Shell setup is performed outside MCP. |
+| `runnel-transform help` | `transform_help` |
+| `runnel-enrich run` | `enrich_run` |
+| `runnel-enrich plan` | `enrich_plan` |
+| `runnel-enrich validate` | `enrich_validate` |
+| `runnel-enrich describe` | `enrich_describe` |
+| `runnel-enrich cache prune` | `enrich_cache_prune` |
+| `runnel-enrich ledger release` | None. The installation-wide ledger can release reservations still held by live runs. The operator verifies the invocation has stopped before releasing its reservations from a shell. |
+| `runnel-enrich taxonomy propose` | `enrich_taxonomy_propose` |
+| `runnel-enrich taxonomy approve` | `enrich_taxonomy_approve` |
+| `runnel-enrich taxonomy drift` | `enrich_taxonomy_drift` |
+| `runnel-enrich completions` | None. Shell setup is performed outside MCP. |
+| `runnel-enrich help` | `enrich_help` |
 | `runnel-ops attachments inventory` | `ops_attachments_inventory` |
 | `runnel-ops attachments sync` | `ops_attachments_sync` |
 | `runnel-ops export` | `ops_export` |
@@ -142,9 +142,9 @@ The tools accept named arguments in closed JSON schemas. Each tool's schema desc
 
 `connection_create` accepts lists such as `source_value` and `destination_value` for `NAME=VALUE` entries, and `source_secret` and `destination_secret` for `NAME=REFERENCE` entries. References use `env:VARIABLE` or `projects/PROJECT/secrets/NAME/versions/VERSION`. Creation runs without a prompt, writes only inside the working directory, and requires `force` to replace generated files or update an existing `product.lock`. A Connection allow-list applies to the new Connection path, and a destination allow-list requires the creation values to specify an allowed location.
 
-destination_check requires effects because the CLI probes write access and can create local store files or write probe objects. ouzel_cache_prune also requires effects because opening a local cache can create its store. ops_history_index normally rebuilds an index. Its collect mode lists candidates and its apply flag deletes them. state_import can validate a state file with dry_run. Deletion or reset flags require typed confirm in addition to the flag. `sluice_run` and `ouzel_run` take `stage` when the Connection holds more than one stage of the tool, and `connection_add` inserts a Sluice or Ouzel stage into an existing Connection without contacting a source, destination or model.
+destination_check requires effects because the CLI probes write access and can create local store files or write probe objects. enrich_cache_prune also requires effects because opening a local cache can create its store. ops_history_index normally rebuilds an index. Its collect mode lists candidates and its apply flag deletes them. state_import can validate a state file with dry_run. Deletion or reset flags require typed confirm in addition to the flag. `transform_run` and `enrich_run` take `stage` when the Connection holds more than one stage of the tool, and `connection_add` inserts a Runnel Transform or Runnel Enrich stage into an existing Connection without contacting a source, destination or model.
 
-validate accepts either connection or serve_project. Every Connection named in a serve project goes through confinement and allow-list checks. Network and paid operations use credentials configured by the operator. Ouzel plan makes no model calls. Ouzel taxonomy proposal uses the same approval digest and model restrictions as ouzel_run.
+validate accepts either connection or serve_project. Every Connection named in a serve project goes through confinement and allow-list checks. Network and paid operations use credentials configured by the operator. Runnel Enrich plan makes no model calls. Runnel Enrich taxonomy proposal uses the same approval digest and model restrictions as enrich_run.
 
 ### The guard
 
@@ -153,7 +153,7 @@ One rule applies to every tool, from the class of its effect. The server checks 
 | Class | Offered without --allow-effects | Call requirements |
 |---|---|---|
 | Read | Yes | Tool arguments. |
-| Write or spend | No | Tool arguments. Ouzel enforces its token limits. |
+| Write or spend | No | Tool arguments. Runnel Enrich enforces its token limits. |
 | Delete or reset | No | Typed confirmation and the tool's other arguments. |
 
 **Read-only mode.** A server without `--allow-effects` is the read-only mode. It lists only the read class, and a call by name to any other tool is refused with `RNL-MCP-EFFECTS-DISABLED`. There is no second switch.
@@ -175,11 +175,11 @@ One rule applies to every tool, from the class of its effect. The server checks 
 | `network` | Whether the tool sends requests to the source or to a store. |
 | `outcome` | `status` (`completed`, `refused`, `timed_out`, `cancelled` or `unknown_tool`), the `exit_code` of the command, the `codes` of its diagnostics, and for a run stopped by a token limit, the `limit` (`level`, `key`, `used`, `limit`). |
 | `duration_ms` | How long the call took. |
-| `tokens` | For `ouzel_run`: `input` and `output`, as its result states them. |
+| `tokens` | For `enrich_run`: `input` and `output`, as its result states them. |
 
 The file is opened for append at start-up, so a start that cannot write it fails there. A line that cannot be written later, the intent line of a call included, makes the server refuse that call and every later tool with an effect (`RNL-MCP-AUDIT-LOG-FAILED`): a call that cannot be recorded does not run. The server will not start with a log where a tool could read or change it: a path inside `--workdir`, or inside a path an allow-list names, is refused with `RNL-MCP-AUDIT-LOG-EXPOSED`, with every symbolic link followed. A tool that is given the resolved path of the log, by any name or link that reaches it, is refused with the same code before anything runs. Keep the log in a directory only the operator can change.
 
-**Token limits.** A limit stop of Ouzel is not a failure. The tool returns `isError` false and Ouzel's own result, with `status` `limit_reached` and the `limit` object (`level`, `key`, `used`, `limit`, `remaining`, `needed`, `period`, `items_done`, `items_remaining`). A refusal of Ouzel by a limit, such as an unreachable ledger (`OUZ-TOKEN-LEDGER-UNREACHABLE`, exit code 3), arrives as a result with `isError` true, the `exit_code` and the `diagnostics`.
+**Token limits.** A limit stop of Runnel Enrich is not a failure. The tool returns `isError` false and Runnel Enrich's own result, with `status` `limit_reached` and the `limit` object (`level`, `key`, `used`, `limit`, `remaining`, `needed`, `period`, `items_done`, `items_remaining`). A refusal of Runnel Enrich by a limit, such as an unreachable ledger (`ENR-TOKEN-LEDGER-UNREACHABLE`, exit code 3), arrives as a result with `isError` true, the `exit_code` and the `diagnostics`.
 
 **Symbolic links between the check and the child.** The server resolves every path of a call once, with the links of the Connection, its Source, Destination and manifest, and keeps the digest of each file. Just before it starts the child it resolves them again, compares the paths and the digests, and runs the confinement check a second time. A change refuses the call with `RNL-MCP-DOCUMENT-CHANGED`.
 
@@ -205,7 +205,7 @@ A call the server refuses by itself has only `diagnostics`, with one of these co
 |---|---|
 | `RNL-MCP-ARGUMENT-INVALID` | An argument is unknown, missing, of the wrong type, out of range, or names no file; or a document that a companion reads cannot be read. |
 | `RNL-MCP-PATH-OUTSIDE-WORKDIR` | A path given to a tool, or a file a connection names (a linked document, a companion's file, or a CA file), leaves the working directory. |
-| `RNL-MCP-SOURCE-TYPE-REFUSED` | A tool was given a source whose type it does not read: a tool that reads from a source takes only `api`; `sluice_run` and `ouzel_run` take only `view`, `files`, and `derived`. |
+| `RNL-MCP-SOURCE-TYPE-REFUSED` | A tool was given a source whose type it does not read: a tool that reads from a source takes only `api`; `transform_run` and `enrich_run` take only `view`, `files`, and `derived`. |
 | `RNL-MCP-DESTINATION-TYPE-REFUSED` | A tool received an unsupported destination type. For example, `status` accepts `gcs`, `bigquery` and `duckdb`. |
 | `RNL-MCP-EFFECTS-DISABLED` | A tool with an effect was called on a server started without `--allow-effects`. |
 | `RNL-MCP-CONFIRM-REQUIRED` | A tool that deletes or resets was called without `confirm`, or with a value other than the expected text. |
@@ -215,26 +215,26 @@ A call the server refuses by itself has only `diagnostics`, with one of these co
 | `RNL-MCP-AUDIT-LOG-EXPOSED` | A tool was given the path of the audit log, by any name or link that reaches it. |
 | `RNL-MCP-AUDIT-LOG-FAILED` | The audit log could not be written, so no tool with an effect runs. |
 | `RNL-MCP-RUNNEL-UNAVAILABLE` | The `runnel` executable did not start. |
-| `RNL-MCP-COMPANION-UNAVAILABLE` | A Sluice, Ouzel or runnel-ops executable is missing or could not start. |
+| `RNL-MCP-COMPANION-UNAVAILABLE` | A Runnel Transform, Runnel Enrich or runnel-ops executable is missing or could not start. |
 | `RNL-MCP-COMMAND-FAILED` | The command failed without reporting a registered RNL diagnostic. Its details remain in the result. |
 | `RNL-COMMAND-NOT-COMPILED` | The installed executable omitted the feature that implements this command. |
-| `RNL-MCP-ENDPOINT-REFUSED` | `ouzel_run` was given a connection whose model endpoint is not Google's Vertex origin, or that allows a custom endpoint. |
-| `RNL-MCP-AUDIO-REFUSED` | `ouzel_run` was given a connection with an `audio` block. |
+| `RNL-MCP-ENDPOINT-REFUSED` | `enrich_run` was given a connection whose model endpoint is not Google's Vertex origin, or that allows a custom endpoint. |
+| `RNL-MCP-AUDIO-REFUSED` | `enrich_run` was given a connection with an `audio` block. |
 
 `runnel explain` and the `explain` tool describe each.
 
-## Ouzel and its budget
+## Runnel Enrich and its budget
 
-`ouzel_run` calls a paid model service, so the server runs Ouzel only for a call that is bounded. Each check below is made before Ouzel starts, and a connection that fails one is refused:
+`enrich_run` calls a paid model service, so the server runs Runnel Enrich only for a call that is bounded. Each check below is made before Runnel Enrich starts, and a connection that fails one is refused:
 
 - The caller gives `max_runs`, from 1 to 1000. The server gives it no default.
 - A Connection document that the server cannot read is refused before any of this, as an unreadable document (`RNL-MCP-ARGUMENT-INVALID`).
-- The `ouzel` block has no `audio` block (`RNL-MCP-AUDIO-REFUSED`). Ouzel would read the audio files that the rows name, from places the document does not name.
-- The model endpoint, when the document names one, is Google's Vertex origin: `https://aiplatform.googleapis.com` or `https://<region>-aiplatform.googleapis.com`, with no path, no user information, and no port but 443. A custom endpoint (`allow_custom_endpoint`) and a loopback origin are refused (`RNL-MCP-ENDPOINT-REFUSED`). Without an endpoint, the model is the Vertex origin of the block's `location`, and Ouzel builds that host under `googleapis.com`.
+- The `enrich` block has no `audio` block (`RNL-MCP-AUDIO-REFUSED`). Runnel Enrich would read the audio files that the rows name, from places the document does not name.
+- The model endpoint, when the document names one, is Google's Vertex origin: `https://aiplatform.googleapis.com` or `https://<region>-aiplatform.googleapis.com`, with no path, no user information, and no port but 443. A custom endpoint (`allow_custom_endpoint`) and a loopback origin are refused (`RNL-MCP-ENDPOINT-REFUSED`). Without an endpoint, the model is the Vertex origin of the block's `location`, and Runnel Enrich builds that host under `googleapis.com`.
 
-The operator reviews the Ouzel Connection and sets its SHA-256 digest in `OUZEL_MCP_CONNECTION_SHA256`, then starts MCP with `--pass-env OUZEL_MCP_CONNECTION_SHA256`. Ouzel reports USD cost using the prices in those approved bytes; its limits are in tokens, not in USD. Reapprove the digest whenever the Connection changes.
+The operator reviews the Runnel Enrich Connection and sets its SHA-256 digest in `RUNNEL_ENRICH_MCP_CONNECTION_SHA256`, then starts MCP with `--pass-env RUNNEL_ENRICH_MCP_CONNECTION_SHA256`. Runnel Enrich reports USD cost using the prices in those approved bytes; its limits are in tokens, not in USD. Reapprove the digest whenever the Connection changes.
 
-Ouzel authenticates with the Application Default Credentials of the environment the server was started with, for example through `--pass-env GOOGLE_APPLICATION_CREDENTIALS`.
+Runnel Enrich authenticates with the Application Default Credentials of the environment the server was started with, for example through `--pass-env GOOGLE_APPLICATION_CREDENTIALS`.
 
 ## Resources
 
@@ -272,19 +272,19 @@ An agent writes the documents the server then reads, so the server treats every 
 
 **Read and validation only by default.** Without --allow-effects, tools with effects are hidden and effectful calls return RNL-MCP-EFFECTS-DISABLED before a command starts. Read-only calls can contact the source or destination within the command's limits.
 
-**No secret in a result (but outbound hosts are chosen by the Source document).** `runnel` prints no credential in an output, a log, or an error; the audit regression battery checks that. The server adds a second line that does not depend on it: the value of every `--secret-env` variable is replaced by `[REDACTED]` in every message the server sends and in its start-up line, as text, as base64 (without padding), and as the base64 of `Bearer <value>`. The output of `sluice_run` and `ouzel_run` is masked in the same way. A value shorter than 6 bytes or not valid UTF-8 is refused at start-up (`RNL-MCP-SECRET-UNMASKABLE`). The server logs no message, no argument, and no result. However, because the agent writes the Source document (including `base_url` and `network.allow_hosts`), any `--secret-env` value can be sent to any public host that document names; masking protects responses, not outbound requests. Pass only credentials scoped to the API under test, and never production credentials.
+**No secret in a result (but outbound hosts are chosen by the source block).** `runnel` prints no credential in an output, a log, or an error; the audit regression battery checks that. The server adds a second line that does not depend on it: the value of every `--secret-env` variable is replaced by `[REDACTED]` in every message the server sends and in its start-up line, as text, as base64 (without padding), and as the base64 of `Bearer <value>`. The output of `transform_run` and `enrich_run` is masked in the same way. A value shorter than 6 bytes or not valid UTF-8 is refused at start-up (`RNL-MCP-SECRET-UNMASKABLE`). The server logs no message, no argument, and no result. However, because the agent writes the source block (including `base_url` and `network.allow_hosts`), any `--secret-env` value can be sent to any public host that document names; masking protects responses, not outbound requests. Pass only credentials scoped to the API under test, and never production credentials.
 
-**A closed environment.** A `runnel` child does not inherit the environment of the server. It receives `PATH`, the temporary directory (`TMPDIR`, `TMP`, `TEMP`), the locale (`LANG`, `LC_ALL`, `TZ`), the shared-library path (`LD_LIBRARY_PATH`, `DYLD_LIBRARY_PATH`, `DYLD_FALLBACK_LIBRARY_PATH`), the certificate-authority variables (`SSL_CERT_FILE`, `SSL_CERT_DIR`), and `SYSTEMROOT`, plus the variables named with `--secret-env` and `--pass-env`, and nothing else. `sluice` and `ouzel` receive the base environment, explicitly passed Google ADC settings, and explicitly passed Runnel configuration pin and memory or spill limits. Cloud `status` receives the base environment and explicitly passed ADC settings and control bucket. DuckDB `status` and executable version probes receive only the base environment. A Source document names a secret as `env:NAME`; with the closed environment a document reaches only the variables a person named at start-up. `HOME` is not passed either, so a `runnel` child finds no cloud credential file; a secret in Secret Manager, a `gcs` destination, or `state_reset` need `--pass-env HOME` or `--pass-env GOOGLE_APPLICATION_CREDENTIALS`. On a Compute Engine or Cloud Run machine the metadata server still answers: do not run the server there with documents you have not read.
+**A closed environment.** A `runnel` child does not inherit the environment of the server. It receives `PATH`, the temporary directory (`TMPDIR`, `TMP`, `TEMP`), the locale (`LANG`, `LC_ALL`, `TZ`), the shared-library path (`LD_LIBRARY_PATH`, `DYLD_LIBRARY_PATH`, `DYLD_FALLBACK_LIBRARY_PATH`), the certificate-authority variables (`SSL_CERT_FILE`, `SSL_CERT_DIR`), and `SYSTEMROOT`, plus the variables named with `--secret-env` and `--pass-env`, and nothing else. `runnel-transform` and `runnel-enrich` receive the base environment, explicitly passed Google ADC settings, and explicitly passed Runnel configuration pin and memory or spill limits. Cloud `status` receives the base environment and explicitly passed ADC settings and control bucket. DuckDB `status` and executable version probes receive only the base environment. A Connection names a secret in `source.secrets` or `destination.secrets` as `env:NAME`; with the closed environment a document reaches only the variables a person named at start-up. `HOME` is not passed either, so a `runnel` child finds no cloud credential file; a secret in Secret Manager, a `gcs` destination, or `state_reset` need `--pass-env HOME` or `--pass-env GOOGLE_APPLICATION_CREDENTIALS`. On a Compute Engine or Cloud Run machine the metadata server still answers: do not run the server there with documents you have not read.
 
-**Paths stay in the working directory.** A path argument is resolved from `--workdir`, symbolic links are followed component by component, and the result must be inside the working directory; otherwise the call is refused with `RNL-MCP-PATH-OUTSIDE-WORKDIR`. A storage or web address (`gs://...`) is refused the same way. The rule also covers what a connection links: its Source and Destination documents, the manifest of the Source, the `network.extra_ca_file` of the Source, and, for a tool that writes, the `path` of the Destination. For `sluice_run` and `ouzel_run`, every file that a Connection, Source, or Source manifest names is judged the same way: its `path`, `file`, `prompt`, and `sql` values, and each name in the `instructions` list of an Ouzel operation, which Ouzel reads relative to the document. Examples are the origin directory of a `view` source and the skip list of an Ouzel run. A `gs://` address is accepted for a `files` source path. Local companion stores also check their internal paths for symbolic links. `runnel` is given the resolved absolute path, so a bare name is never looked up in the configuration directory.
+**Paths stay in the working directory.** A path argument is resolved from `--workdir`, symbolic links are followed component by component, and the result must be inside the working directory; otherwise the call is refused with `RNL-MCP-PATH-OUTSIDE-WORKDIR`. A storage or web address (`gs://...`) is refused the same way. The rule also covers what a connection names: the manifest of its source, the `network.extra_ca_file` of its `source` block, and, for a tool that writes, the `path` in its `destination` block. For `transform_run` and `enrich_run`, every file that a Connection or the manifest of its source names is judged the same way: its `path`, `file`, `prompt`, and `sql` values, and each name in the `instructions` list of a Runnel Enrich operation, which Runnel Enrich reads relative to the document. Examples are the origin directory of a `view` source and the skip list of a Runnel Enrich run. A `gs://` address is accepted for a `files` source path. Local companion stores also check their internal paths for symbolic links. `runnel` is given the resolved absolute path, so a bare name is never looked up in the configuration directory.
 
-**Only `api` sources are read or run.** A tool that reads from or runs a source refuses a Source whose `type` is not `api` (`RNL-MCP-SOURCE-TYPE-REFUSED`), because the other types read a database, a spreadsheet, or files that the working directory does not hold. `sluice_run` and `ouzel_run` take a `view`, `files`, or `derived` source and refuse the rest with the same code. `validate` accepts every type: it is offline.
+**Only `api` sources are read or run.** A tool that reads from or runs a source refuses a Source whose `type` is not `api` (`RNL-MCP-SOURCE-TYPE-REFUSED`), because the other types read a database, a spreadsheet, or files that the working directory does not hold. `transform_run` and `enrich_run` take a `view`, `files`, or `derived` source and refuse the rest with the same code. `validate` accepts every type: it is offline.
 
-**The network rules and the limits of the connection apply.** The server passes no limit flag and no network option to any command. `sluice_run` and `ouzel_run` add only the flags in their table, so the limits of the Connection document apply to them as they do to `run`. The hosts a source may reach are the ones its Source document allows under `network` (see [egress](egress.md)); the requests, pages, records, bytes, and the deadline are the `limits` of the Connection document or the defaults of the command. `dry_run` accepts `sample_pages` from 1 to 10, and the two manifest helpers their own bounds, which the commands cap. The output kept from one command is capped as the table above says.
+**The network rules and the limits of the connection apply.** The server passes no limit flag and no network option to any command. `transform_run` and `enrich_run` add only the flags in their table, so the limits of the Connection document apply to them as they do to `run`. The hosts a source may reach are the ones its `source.network` allows (see [egress](egress.md)); the requests, pages, records, bytes, and the deadline are the `limits` of the Connection document or the defaults of the command. `dry_run` accepts `sample_pages` from 1 to 10, and the two manifest helpers their own bounds, which the commands cap. The output kept from one command is capped as the table above says.
 
-**Ouzel spends only within its token limits, and enforces them for every caller.** `ouzel_run` calls a paid model service. It runs only when the caller gives `max_runs`, the block has no `audio` block, and the model endpoint is Google's Vertex origin; the token limits are Ouzel's own, so a call from this server meets the same ones as a call from a shell: the stage's `budget.max_tokens` (`ouzel validate` refuses a stage without it) and the installation's `RUNNEL_TOKEN_LIMIT`, `RUNNEL_TOKEN_LIMIT_PERIOD` and `RUNNEL_TOKEN_LEDGER`, which the server passes to every `ouzel` it starts when they are set in its own environment (see [Ouzel and its budget](#ouzel-and-its-budget)).
+**Runnel Enrich spends only within its token limits, and enforces them for every caller.** `enrich_run` calls a paid model service. It runs only when the caller gives `max_runs`, the block has no `audio` block, and the model endpoint is Google's Vertex origin; the token limits are Runnel Enrich's own, so a call from this server meets the same ones as a call from a shell: the stage's `budget.max_tokens` (`runnel-enrich validate` refuses a stage without it) and the installation's `RUNNEL_TOKEN_LIMIT`, `RUNNEL_TOKEN_LIMIT_PERIOD` and `RUNNEL_TOKEN_LEDGER`, which the server passes to every `runnel-enrich` it starts when they are set in its own environment (see [Runnel Enrich and its budget](#runnel-enrich-and-its-budget)).
 
-**One child at a time, and it can be stopped.** The server runs one child process at a time: a `runnel`, `sluice`, or `ouzel` process. Tool execution has a 15-minute deadline and startup version checks have a 10-second deadline. A cancellation or deadline stops the process group on Unix and the direct child on other platforms.
+**One child at a time, and it can be stopped.** The server runs one child process at a time: a `runnel`, `runnel-transform`, or `runnel-enrich` process. Tool execution has a 15-minute deadline and startup version checks have a 10-second deadline. A cancellation or deadline stops the process group on Unix and the direct child on other platforms.
 
 ### What the server does not protect against
 
@@ -292,7 +292,7 @@ The guard narrows what a client can do. It does not close these four paths.
 
 | What a client can still do | Mitigation |
 | --- | --- |
-| Cause a `--secret-env` value to be sent to a host that its Source document names. The client writes `base_url` and `network.allow_hosts`, and masking covers responses, not outbound requests. | Restrict egress of the server's process to the hosts you expect. Pass only credentials scoped to the API under test, never production credentials. |
+| Cause a `--secret-env` value to be sent to a host that its source block names. The client writes `base_url` and `network.allow_hosts`, and masking covers responses, not outbound requests. | Restrict egress of the server's process to the hosts you expect. Pass only credentials scoped to the API under test, never production credentials. |
 | Change a document, a link or a local store in the window between the server's path check and the command's open. The server narrows this window (see [The guard](#the-guard)) and cannot close it. | Run the server under a dedicated user with a dedicated working directory that no other process writes, and give that user access to nothing else. |
 | Reach the network with read-only tools. `discover`, `dry_run`, `check`, `read`, `status` and the manifest helpers send requests without `--allow-effects`. | Restrict egress, and on a cloud machine block the metadata server for the dedicated user. |
 | With `--allow-effects`, write to any destination that its confined documents allow, with the credentials of the environment. A companion also reads and writes the buckets its documents name. | Leave `--allow-effects` off unless the session needs it. When it is on, list the Connections and places with `--allow-connection` and `--allow-destination-location`, and read the audit log. |
@@ -301,9 +301,9 @@ A client that also has file tools reads and writes the working directory itself,
 
 ## Limits of this version
 
-- `status` reads the commit pointer of a `gcs` or `bigquery` destination, or a local DuckDB database. `runnel status` refuses a `local` destination, so the `status` tool does not take one. The result of `run` carries the status of that run.
+- `status` reads the commit pointer of a `gcs` or `bigquery` destination, or a local DuckDB database. `runnel status` itself reads a `local` store; the limit is the MCP server's: its `status` tool takes only `gcs`, `bigquery` and `duckdb` destinations. The result of `run` carries the status of that run.
 - `read` reads whole streams within the limits of the connection. A stream larger than the limits is refused by the command with `RNL-RUN-BUDGET`; `dry_run` then gives a sample count, and it returns counts, not records.
 - The server validates a document only through a connection: `runnel` has no command that validates one manifest alone.
 - The stdio transport is the only one. There is no HTTP transport and no OAuth authentication, so a client that connects to a remote server cannot reach it.
-- Some tests run the real `sluice` and `ouzel` executables, without a live Google Cloud service or model call: `sluice_run` runs over a local directory, and `ouzel_run` is refused by Ouzel's own configuration check before any call. Other tests use stub executables that record their invocation. The test gate builds runnel, sluice, ouzel and runnel-ops in the same profile before running the MCP tests.
-- A batch connection (`ouzel.mode: batch`) is run through `ouzel_run` like any other; the server adds no separate tool for its jobs.
+- Some tests run the real `runnel-transform` and `runnel-enrich` executables, without a live Google Cloud service or model call: `transform_run` runs over a local directory, and `enrich_run` is refused by Runnel Enrich's own configuration check before any call. Other tests use stub executables that record their invocation. The test gate builds runnel, runnel-transform, runnel-enrich and runnel-ops in the same profile before running the MCP tests.
+- A batch connection (`enrich.mode: batch`) is run through `enrich_run` like any other; the server adds no separate tool for its jobs.

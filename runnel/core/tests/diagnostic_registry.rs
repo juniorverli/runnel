@@ -71,14 +71,14 @@ const HEADER: &str = "code\tfamily\tcrate\tsummary\taction";
 /// The longest `summary` or `action`, in characters.
 const MAX_TEXT_CHARS: usize = 160;
 
-const OUZEL_REGISTRY: &str = "../../../ouzel/engine/registry/diagnostics.tsv";
+const RUNNEL_ENRICH_REGISTRY: &str = "../../../enrich/engine/registry/diagnostics.tsv";
 const REGISTRY_FILES: [&str; 6] = [
     "core-1.tsv",
     "core-2.tsv",
     "cli.tsv",
     "other.tsv",
     "ops.tsv",
-    OUZEL_REGISTRY,
+    RUNNEL_ENRICH_REGISTRY,
 ];
 
 #[derive(Debug, PartialEq, Eq)]
@@ -175,8 +175,8 @@ fn collect_files(dir: &Path, extension: &str, out: &mut Vec<PathBuf>, skip_dirs:
 fn crate_directories(root: &Path) -> impl Iterator<Item = PathBuf> + '_ {
     let areas = [
         "runnel",
-        "sluice",
-        "ouzel",
+        "transform",
+        "enrich",
         "common",
         "sources",
         "destinations",
@@ -534,7 +534,11 @@ fn registry_is_well_formed() {
                 }
             } else {
                 let groups: Vec<&str> = code.split('-').collect();
-                let prefix = if name == OUZEL_REGISTRY { "OUZ" } else { "RNL" };
+                let prefix = if name == RUNNEL_ENRICH_REGISTRY {
+                    "ENR"
+                } else {
+                    "RNL"
+                };
                 let well_formed_code = groups.len() >= 3
                     && groups[0] == prefix
                     && groups[1..].iter().all(|group| {
@@ -727,7 +731,7 @@ fn json_diagnostics_include_registry_actions_when_available() {
     assert_eq!(value["message"], "Moved");
     assert!(value.get("http_error").is_none());
 
-    for code in ["gc_scope_invalid", "OUZ-ANALYSIS-AUTOMATIC-DUPLICATE"] {
+    for code in ["gc_scope_invalid", "ENR-ANALYSIS-AUTOMATIC-DUPLICATE"] {
         let value = with_hint(json!({"code": code, "message": "detail"}));
         assert_eq!(value["hint"], lookup(code).unwrap().action.as_str());
         assert_eq!(value["message"], "detail");

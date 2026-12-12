@@ -1,11 +1,11 @@
-//! `runnel connection add`: one stage of Sluice or Ouzel added to a Connection file that exists.
+//! `runnel connection add`: one stage of Runnel Transform or Runnel Enrich added to a Connection file that exists.
 //!
 //! The file is never reformatted: the stage's lines are inserted, the result is written to a temporary
 //! file beside the Connection, checked as `validate` checks it (the Connection itself, then the tool's
 //! own offline check as a child), and only then does it replace the file. Every refusal happens
 //! before the Connection file is touched.
 use super::insert::insert_stage;
-use super::{Built, Problem, StreamInfo, ouzel_stage, print_problems, sluice_stage};
+use super::{Built, Problem, StreamInfo, enrich_stage, print_problems, transform_stage};
 use crate::commands::companion::{self, ToolValidation};
 use runnel_core::transform::{Form, Tool, stages};
 use runnel_runtime::exit::{EXIT_NOT_STARTED, EXIT_SUCCESS};
@@ -21,60 +21,60 @@ pub(super) struct AddArgs {
     /// The Connection file to add the stage to.
     #[arg(long)]
     connection: PathBuf,
-    /// The tool of the stage: `sluice` (SQL over the committed view) or `ouzel` (model classification).
-    #[arg(long, value_parser = ["sluice", "ouzel"])]
+    /// The tool of the stage: `transform` (SQL over the committed view) or `enrich` (model classification).
+    #[arg(long, value_parser = ["transform", "enrich"])]
     with: String,
-    /// The stage id. Default `<connection id>-sluice`.
-    #[arg(long = "sluice-stage", value_name = "ID")]
-    sluice_stage: Option<String>,
+    /// The stage id. Default `<connection id>-transform`.
+    #[arg(long = "transform-stage", value_name = "ID")]
+    transform_stage: Option<String>,
     /// A stream the stage reads: STREAM, or CONNECTION:STREAM for another Connection of the bundle, with =AS to name the relation. Repeatable. Default every selected stream.
-    #[arg(long = "sluice-input", value_name = "[CONNECTION:]STREAM[=AS]")]
-    sluice_input: Vec<String>,
+    #[arg(long = "transform-input", value_name = "[CONNECTION:]STREAM[=AS]")]
+    transform_input: Vec<String>,
     /// The output table of an input, TABLE=RELATION. Repeatable. Default one table named after each input.
-    #[arg(long = "sluice-table", value_name = "NAME=RELATION")]
-    sluice_table: Vec<String>,
+    #[arg(long = "transform-table", value_name = "NAME=RELATION")]
+    transform_table: Vec<String>,
     /// The deduplication key of a table, TABLE=COLUMN[,COLUMN]. Default the stream's primary key.
-    #[arg(long = "sluice-key", value_name = "TABLE=COLUMNS")]
-    sluice_key: Vec<String>,
-    /// The stage id. Default `<connection id>-ouzel`.
-    #[arg(long = "ouzel-stage", value_name = "ID")]
-    ouzel_stage: Option<String>,
+    #[arg(long = "transform-key", value_name = "TABLE=COLUMNS")]
+    transform_key: Vec<String>,
+    /// The stage id. Default `<connection id>-enrich`.
+    #[arg(long = "enrich-stage", value_name = "ID")]
+    enrich_stage: Option<String>,
     /// The stream the stage reads. Needed when the Connection selects several streams.
-    #[arg(long = "ouzel-stream", value_name = "STREAM")]
-    ouzel_stream: Option<String>,
+    #[arg(long = "enrich-stream", value_name = "STREAM")]
+    enrich_stream: Option<String>,
     /// What the model reads: text:COLUMN, file, or files:CONTENT_TYPE_PREFIX.
-    #[arg(long = "ouzel-input", value_name = "INPUT")]
-    ouzel_input: Option<String>,
+    #[arg(long = "enrich-input", value_name = "INPUT")]
+    enrich_input: Option<String>,
     /// An approved taxonomy file of the bundle. Default: a taxonomy to propose and approve.
-    #[arg(long = "ouzel-taxonomy", value_name = "FILE")]
-    ouzel_taxonomy: Option<String>,
+    #[arg(long = "enrich-taxonomy", value_name = "FILE")]
+    enrich_taxonomy: Option<String>,
     /// The classification operation's name. Default `classification`.
-    #[arg(long = "ouzel-operation", value_name = "NAME")]
-    ouzel_operation: Option<String>,
+    #[arg(long = "enrich-operation", value_name = "NAME")]
+    enrich_operation: Option<String>,
     /// The output table. Default `<stream>_enriched`.
-    #[arg(long = "ouzel-table", value_name = "NAME")]
-    ouzel_table: Option<String>,
+    #[arg(long = "enrich-table", value_name = "NAME")]
+    enrich_table: Option<String>,
     /// The output table's key, COLUMN[,COLUMN]. Default the stream's primary key.
-    #[arg(long = "ouzel-key", value_name = "COLUMNS")]
-    ouzel_key: Option<String>,
+    #[arg(long = "enrich-key", value_name = "COLUMNS")]
+    enrich_key: Option<String>,
     /// The Vertex model, PROJECT/LOCATION/NAME.
-    #[arg(long = "ouzel-model", value_name = "P/L/N")]
-    ouzel_model: Option<String>,
+    #[arg(long = "enrich-model", value_name = "P/L/N")]
+    enrich_model: Option<String>,
     /// The most tokens, input plus output, the stage may use.
-    #[arg(long = "ouzel-max-tokens", value_name = "N")]
-    ouzel_max_tokens: Option<u64>,
+    #[arg(long = "enrich-max-tokens", value_name = "N")]
+    enrich_max_tokens: Option<u64>,
     /// The period of that limit: day or month. Default: the total never restarts.
-    #[arg(long = "ouzel-period", value_parser = ["day", "month"])]
-    ouzel_period: Option<String>,
+    #[arg(long = "enrich-period", value_parser = ["day", "month"])]
+    enrich_period: Option<String>,
     /// The most input tokens one call may use.
-    #[arg(long = "ouzel-max-input-tokens-per-item", value_name = "N")]
-    ouzel_max_input_tokens_per_item: Option<u64>,
+    #[arg(long = "enrich-max-input-tokens-per-item", value_name = "N")]
+    enrich_max_input_tokens_per_item: Option<u64>,
     /// The most output tokens one call may use.
-    #[arg(long = "ouzel-max-output-tokens-per-item", value_name = "N")]
-    ouzel_max_output_tokens_per_item: Option<u64>,
+    #[arg(long = "enrich-max-output-tokens-per-item", value_name = "N")]
+    enrich_max_output_tokens_per_item: Option<u64>,
     /// Model prices for reporting, INPUT_TEXT,INPUT_AUDIO,OUTPUT, USD per million tokens.
-    #[arg(long = "ouzel-pricing", value_name = "PRICES")]
-    ouzel_pricing: Option<String>,
+    #[arg(long = "enrich-pricing", value_name = "PRICES")]
+    enrich_pricing: Option<String>,
 }
 
 /// What a successful run reports.
@@ -132,29 +132,29 @@ impl Drop for Cleanup {
 }
 
 fn refuse_foreign_flags(args: &AddArgs) -> Result<(), Problem> {
-    let sluice_flags = args.sluice_stage.is_some()
-        || !args.sluice_input.is_empty()
-        || !args.sluice_table.is_empty()
-        || !args.sluice_key.is_empty();
-    let ouzel_flags = args.ouzel_stage.is_some()
-        || args.ouzel_stream.is_some()
-        || args.ouzel_input.is_some()
-        || args.ouzel_taxonomy.is_some()
-        || args.ouzel_operation.is_some()
-        || args.ouzel_table.is_some()
-        || args.ouzel_key.is_some()
-        || args.ouzel_model.is_some()
-        || args.ouzel_max_tokens.is_some()
-        || args.ouzel_period.is_some()
-        || args.ouzel_max_input_tokens_per_item.is_some()
-        || args.ouzel_max_output_tokens_per_item.is_some()
-        || args.ouzel_pricing.is_some();
-    match (args.with.as_str(), sluice_flags, ouzel_flags) {
-        ("sluice", _, true) => Err(Problem::refused(
-            "--with sluice does not take --ouzel-* flags",
+    let transform_flags = args.transform_stage.is_some()
+        || !args.transform_input.is_empty()
+        || !args.transform_table.is_empty()
+        || !args.transform_key.is_empty();
+    let enrich_flags = args.enrich_stage.is_some()
+        || args.enrich_stream.is_some()
+        || args.enrich_input.is_some()
+        || args.enrich_taxonomy.is_some()
+        || args.enrich_operation.is_some()
+        || args.enrich_table.is_some()
+        || args.enrich_key.is_some()
+        || args.enrich_model.is_some()
+        || args.enrich_max_tokens.is_some()
+        || args.enrich_period.is_some()
+        || args.enrich_max_input_tokens_per_item.is_some()
+        || args.enrich_max_output_tokens_per_item.is_some()
+        || args.enrich_pricing.is_some();
+    match (args.with.as_str(), transform_flags, enrich_flags) {
+        ("transform", _, true) => Err(Problem::refused(
+            "--with transform does not take --enrich-* flags",
         )),
-        ("ouzel", true, _) => Err(Problem::refused(
-            "--with ouzel does not take --sluice-* flags",
+        ("enrich", true, _) => Err(Problem::refused(
+            "--with enrich does not take --transform-* flags",
         )),
         _ => Ok(()),
     }
@@ -181,38 +181,38 @@ fn build(
     schema: Option<&Value>,
 ) -> Result<Built, Problem> {
     let selected: Vec<String> = streams.iter().map(|stream| stream.name.clone()).collect();
-    if args.with == "sluice" {
-        sluice_stage::build(
+    if args.with == "transform" {
+        transform_stage::build(
             connection_id,
             streams,
             &selected,
-            &sluice_stage::Flags {
-                stage: args.sluice_stage.clone(),
-                inputs: args.sluice_input.clone(),
-                tables: args.sluice_table.clone(),
-                keys: args.sluice_key.clone(),
+            &transform_stage::Flags {
+                stage: args.transform_stage.clone(),
+                inputs: args.transform_input.clone(),
+                tables: args.transform_table.clone(),
+                keys: args.transform_key.clone(),
             },
         )
     } else {
-        ouzel_stage::build(
+        enrich_stage::build(
             connection_id,
             directory,
             streams,
             &selected,
-            &ouzel_stage::Flags {
-                stage: args.ouzel_stage.clone(),
-                stream: args.ouzel_stream.clone(),
-                input: args.ouzel_input.clone(),
-                taxonomy: args.ouzel_taxonomy.clone(),
-                operation: args.ouzel_operation.clone(),
-                table: args.ouzel_table.clone(),
-                key: args.ouzel_key.clone(),
-                model: args.ouzel_model.clone(),
-                max_tokens: args.ouzel_max_tokens,
-                period: args.ouzel_period.clone(),
-                max_input_tokens_per_item: args.ouzel_max_input_tokens_per_item,
-                max_output_tokens_per_item: args.ouzel_max_output_tokens_per_item,
-                pricing: args.ouzel_pricing.clone(),
+            &enrich_stage::Flags {
+                stage: args.enrich_stage.clone(),
+                stream: args.enrich_stream.clone(),
+                input: args.enrich_input.clone(),
+                taxonomy: args.enrich_taxonomy.clone(),
+                operation: args.enrich_operation.clone(),
+                table: args.enrich_table.clone(),
+                key: args.enrich_key.clone(),
+                model: args.enrich_model.clone(),
+                max_tokens: args.enrich_max_tokens,
+                period: args.enrich_period.clone(),
+                max_input_tokens_per_item: args.enrich_max_input_tokens_per_item,
+                max_output_tokens_per_item: args.enrich_max_output_tokens_per_item,
+                pricing: args.enrich_pricing.clone(),
             },
             schema,
         )
@@ -233,9 +233,9 @@ fn child_args(temporary: &Path, stage: &str) -> Vec<OsString> {
     ]
 }
 
-/// The output schema Ouzel computes for the stage's table, or why it could not be read.
+/// The output schema Runnel Enrich computes for the stage's table, or why it could not be read.
 fn computed_schema(temporary: &Path, stage: &str, table: &str) -> Result<Option<Value>, Problem> {
-    let program = match companion::installed(&companion::OUZEL) {
+    let program = match companion::installed(&companion::ENRICH) {
         Ok(located) => located.path,
         Err(_) => return Ok(None),
     };
@@ -246,18 +246,18 @@ fn computed_schema(temporary: &Path, stage: &str, table: &str) -> Result<Option<
         .args(["--print-schema", table]);
     let output = command
         .output()
-        .map_err(|error| Problem::refused(format!("could not start ouzel: {error}")))?;
+        .map_err(|error| Problem::refused(format!("could not start enrich: {error}")))?;
     if !output.status.success() {
         let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
         text.push_str(&String::from_utf8_lossy(&output.stderr));
         return Err(Problem::refused(format!(
-            "ouzel refused the stage: {}",
+            "runnel-enrich refused the stage: {}",
             text.trim()
         )));
     }
     serde_json::from_slice(&output.stdout)
         .map(Some)
-        .map_err(|_| Problem::refused("ouzel did not print a table schema"))
+        .map_err(|_| Problem::refused("runnel-enrich did not print a table schema"))
 }
 
 fn add(args: &AddArgs) -> Result<Done, Vec<Problem>> {
@@ -271,10 +271,10 @@ fn add(args: &AddArgs) -> Result<Done, Vec<Problem>> {
             path.display()
         ))]
     })?;
-    let tool = if args.with == "sluice" {
-        Tool::Sluice
+    let tool = if args.with == "transform" {
+        Tool::Transform
     } else {
-        Tool::Ouzel
+        Tool::Enrich
     };
     // A key written in flow style is refused first: no check of what is there could make it extendable.
     insert_stage(&text, tool.key(), "probe", &[])
@@ -309,7 +309,7 @@ fn add(args: &AddArgs) -> Result<Done, Vec<Problem>> {
             format!("{:?} is not a valid stage id", first.id),
         )]);
     }
-    let taken = [Tool::Sluice, Tool::Ouzel].iter().any(|other| {
+    let taken = [Tool::Transform, Tool::Enrich].iter().any(|other| {
         stages(&value, *other)
             .iter()
             .any(|entry| entry.id == Some(first.id.as_str()))
@@ -380,7 +380,7 @@ fn add(args: &AddArgs) -> Result<Done, Vec<Problem>> {
             }
             None => {
                 warning = Some(
-                    "ouzel is not installed: the output schema of the stage is the placeholder {type: object}; run `ouzel validate --print-schema` and write the schema in".to_owned(),
+                    "runnel-enrich is not installed: the output schema of the stage is the placeholder {type: object}; run `runnel-enrich validate --print-schema` and write the schema in".to_owned(),
                 );
             }
         }
@@ -390,10 +390,10 @@ fn add(args: &AddArgs) -> Result<Done, Vec<Problem>> {
 
     runnel_core::load_connection(&temporary, runnel_core::LoadScope::All, None)
         .map_err(|failure| failure.0.iter().map(Problem::of).collect::<Vec<_>>())?;
-    let companion_tool = if tool == Tool::Sluice {
-        &companion::SLUICE
+    let companion_tool = if tool == Tool::Transform {
+        &companion::TRANSFORM
     } else {
-        &companion::OUZEL
+        &companion::ENRICH
     };
     match companion::validate_quietly(companion_tool, &child_args(&temporary, &built.id)) {
         ToolValidation::Passed => {}

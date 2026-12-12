@@ -102,12 +102,13 @@ fn main() {
                     ("runnel", Some("http,gcs,sheets")) => {
                         println!("runnel-gcs v0.1.0\nrunnel-sheets v0.1.0")
                     }
-                    ("sluice-cli", _) => println!(
-                        "sluice v0.1.0\ndatafusion v1.0.0\nrunnel-runtime v0.1.0\nclap v1.0.0\nparquet v1.0.0"
+                    ("runnel-transform-cli", _) => println!(
+                        "runnel-transform v0.1.0\ndatafusion v1.0.0\nrunnel-runtime v0.1.0\nclap v1.0.0\nparquet v1.0.0"
                     ),
                     _ => (),
                 }
-                if matches!(package, "sluice-cli" | "runnel-runtime") && features == Some("events")
+                if matches!(package, "runnel-transform-cli" | "runnel-runtime")
+                    && features == Some("events")
                 {
                     println!("runnel-pubsub v0.1.0");
                 }

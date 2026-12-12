@@ -70,11 +70,11 @@ fn declarative_source_without_http_fails_validation_naming_the_feature() {
     let source = failure
         .0
         .iter()
-        .filter(|error| error.document == "source")
+        .filter(|error| error.path == "/source/manifest")
         .collect::<Vec<_>>();
     assert_eq!(source.len(), 1, "{:?}", failure.0);
+    assert_eq!(source[0].document, "connection");
     assert_eq!(source[0].code, "RNL-TYPE-NOT-COMPILED");
-    assert_eq!(source[0].path, "/type");
     assert_eq!(
         source[0].message,
         "The api source type is not compiled into this build; rebuild with the Cargo feature `http`."

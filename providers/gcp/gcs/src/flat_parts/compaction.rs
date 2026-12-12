@@ -5,7 +5,7 @@
 //! A file of another extension, and a file of an open day, is left alone.
 //!
 //! Only the raw area changes. The commit pointer, the views, the staged objects and the publication
-//! record stay as they are, so a reader through the pointer (`runnel-view`, Sluice) sees the same
+//! record stay as they are, so a reader through the pointer (`runnel-view`, Runnel Transform) sees the same
 //! rows before and after, and the staging collector has nothing new to consider.
 //!
 //! Safety. The merged file is written create-only and read back: its bytes must hash as the merge

@@ -60,7 +60,7 @@ For every intent exactly one command applies. One sentence states each boundary.
 | `runnel-ops flat-parts` | Finishes publication, prunes and compacts the raw folder from the pointer (`runnel/ops/src/commands/flat_parts.rs:1`). | `flat-parts` lays out rows already committed, and `--adopt` commits files that already exist; `repair run` commits rows it extracts from the source. |
 | `runnel-ops gc` | Deletes staged objects no commit references (`runnel/core/src/commit/gc.rs:1`). | `gc` deletes unreferenced staging; `repair abandon` deletes nothing. |
 | `runnel-ops repartition` | Rewrites committed history under another date partitioning (`docs/operations/repartition.md`). | `repartition` rewrites rows already committed; a repair adds rows from the source. |
-| `ouzel run --backfill` | Fills analysis fields that Ouzel rows lack (`docs/operations/ouzel.md:14`). | Ouzel's `--backfill` computes missing derived fields; a repair extracts missing source rows. |
+| `runnel-enrich run --backfill` | Fills analysis fields that Runnel Enrich rows lack (`docs/operations/enrich.md:14`). | Runnel Enrich's `--backfill` computes missing derived fields; a repair extracts missing source rows. |
 
 No flag of an existing command repairs, and no repair flag runs, prints records, or changes a cursor. `plan`
 never writes and `run` never only prints.
@@ -416,8 +416,8 @@ repair's publication under it.
   today (it moves past runs in order, `docs/destination-events.md:182`). It would also leave derived data without the
   repaired rows, which defeats the purpose. Not offered.
 - **Readers through the pointer.** A `runnel-view` cursor reads only the objects after those it consumed while the
-  consumed ones are still the first of the view (`docs/reference/sources/view.md:85`). A repair only appends, so Sluice
-  and Ouzel inputs read the repaired rows as new rows, with no rewrite and no full re-read. A derived table that
+  consumed ones are still the first of the view (`docs/reference/sources/view.md:85`). A repair only appends, so Runnel Transform
+  and Runnel Enrich inputs read the repaired rows as new rows, with no rewrite and no full re-read. A derived table that
   aggregates per day must recompute the days the repair touched; that is the derived connection's own logic.
 
 ## J. Adoption: `runnel-ops flat-parts --adopt`
@@ -638,7 +638,7 @@ pub trait RepairDestination {
 - **State in a record of its own.** Two writes where one is atomic: a crash between them repeats a window.
 - **Carrying staged objects across runs, as continuation does.** It needs collection to protect them, and that path
   had two loss defects in the integrity review. A window is short; reading it again is cheaper than protecting it.
-- **Writing parts directly to the raw folder.** Readers through the pointer (Sluice, Ouzel, `runnel-view`) would never
+- **Writing parts directly to the raw folder.** Readers through the pointer (Runnel Transform, Runnel Enrich, `runnel-view`) would never
   see them, and prune would delete them.
 - **Comparing keys in the raw folder.** The raw folder trails the pointer and compaction rewrites it; the view is the
   authority and does not move under compaction.
@@ -698,7 +698,7 @@ catch-up, so that "repair" and "catch-up" each have one meaning.
 
 Historical notes (`docs/architecture/window-bounds-in-identity-2026-11-24.md`,
 `checkpoint-partitioned-streams-2026-11-23.md`, test names) keep their wording: they record what was decided then.
-Ouzel's `--backfill` is another product's flag with another meaning; renaming it is a separate decision.
+Runnel Enrich's `--backfill` is another product's flag with another meaning; renaming it is a separate decision.
 
 ## Implementation plan
 
@@ -730,7 +730,7 @@ build.
 
 Each has a recommendation.
 
-1. **The name.** `repair` also names the run index repair of `runnel-ops history index`, and Ouzel keeps a
+1. **The name.** `repair` also names the run index repair of `runnel-ops history index`, and Runnel Enrich keeps a
    `--backfill` that fills analysis fields. Recommendation: keep `repair` for the command group; it is a separate
    binary from `runnel-ops history`.
 2. **One stream per command.** The request allowed several `--stream`. Recommendation: one, because each stream has its

@@ -13,7 +13,7 @@
 //! - **Isolation.** A run executes on a thread of its own inside `catch_unwind`: a failure or a
 //!   panic is counted for its connection and the loop goes on.
 //! - **Chains.** A connection that runs `after` another has no loop: each run of the other that
-//!   commits a new generation (rows written, for a Runnel run; not idle, for a Sluice run; never a
+//!   commits a new generation (rows written, for a Runnel run; not idle, for a Runnel Transform run; never a
 //!   reused run) asks for one run of it, under the key
 //!   `after:<run ID>`. A request that finds it running, or no slot free, is held (`coalesced`):
 //!   one follow-up per connection, the latest request's, starts when a run of the process ends.
@@ -160,7 +160,7 @@ pub(super) struct HostedConnection {
     pub(super) jitter: Duration,
     /// The connection whose committed runs start this one; it then has no loop.
     pub(super) after: Option<String>,
-    /// A Sluice connection: its result lists no output of its own, so a run that is not idle
+    /// A Runnel Transform connection: its result lists no output of its own, so a run that is not idle
     /// committed. A Runnel run committed when it wrote rows.
     pub(super) transform: bool,
     running: AtomicBool,
@@ -201,7 +201,7 @@ impl HostedConnection {
         }
     }
 
-    /// The same connection, run by Sluice.
+    /// The same connection, run by Runnel Transform.
     pub(super) fn with_transform(self, transform: bool) -> Self {
         Self { transform, ..self }
     }
@@ -720,9 +720,9 @@ fn lease_held(status: u16, body: &[u8]) -> bool {
 const OUTPUT_KEYS: [&str; 3] = ["outputs", "duckdb_outputs", "bigquery_outputs"];
 
 /// The run ID of a run that committed a new generation: answered `200`, `succeeded`, neither idle
-/// nor reused, and, for a Runnel run (`sluice` false), with rows written: a run that read
-/// nothing new leaves the view as it was. A Sluice result lists no output of its own (each table is
-/// committed by a run of its own), so a Sluice run committed when it is not idle. A run ID that is
+/// nor reused, and, for a Runnel run (`runnel-transform` false), with rows written: a run that read
+/// nothing new leaves the view as it was. A Runnel Transform result lists no output of its own (each table is
+/// committed by a run of its own), so a Runnel Transform run committed when it is not idle. A run ID that is
 /// not a UUID is left out, and the follow-up gets a key of its own.
 fn committed_run_id(status: u16, body: &[u8], transform: bool) -> Option<String> {
     if status != 200 {

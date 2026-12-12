@@ -184,7 +184,7 @@ fn chained_local_references_resolve_and_cycles_fail_closed() {
 
 #[test]
 fn the_token_limits_of_an_enrich_block_are_not_credentials() {
-    let connection = json!({"ouzel": {
+    let connection = json!({"enrich": {
         "rate": {"tokens_per_minute": 2000000},
         "budget": {
             "max_input_tokens_per_item": 200000,
@@ -198,11 +198,11 @@ fn the_token_limits_of_an_enrich_block_are_not_credentials() {
     inspect_inline_secrets(&connection, "connection", "", &mut errors);
     assert!(errors.is_empty(), "{errors:?}");
     // A credential in the same block is still one.
-    let connection = json!({"ouzel": {"rate": {"tokens_per_minute": 1}, "api_token": "abc"}});
+    let connection = json!({"enrich": {"rate": {"tokens_per_minute": 1}, "api_token": "abc"}});
     let mut errors = Vec::new();
     inspect_inline_secrets(&connection, "connection", "", &mut errors);
     assert_eq!(errors.len(), 1, "{errors:?}");
-    assert_eq!(errors[0].path, "/ouzel/api_token");
+    assert_eq!(errors[0].path, "/enrich/api_token");
 }
 
 fn oauth_secret_paths(source: &Value) -> Vec<String> {

@@ -1,0 +1,91 @@
+[package]
+name = "runnel-enrich-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+description = "The runnel-enrich binary: `runnel-enrich validate` checks a connection's enrich block, its taxonomy and prompt files and its output table schemas offline."
+
+[lib]
+name = "runnel_enrich_cli"
+path = "src/lib.rs"
+
+[[bin]]
+name = "runnel-enrich"
+path = "src/main.rs"
+
+# The enrichment tool. It never links the extract-and-load runtime (no `runnel` package and no
+# `runnel-airbyte`), the transform tool (`runnel-transform`, `runnel-transform-cli`) or a SQL engine;
+# `runnel/cli/tests/architecture.rs` enforces it. The edge to `runnel-core` is a recorded exception:
+# the commit and run types live there until the core split moves them into `common`.
+[features]
+default = ["otel-otlp"]
+otel = ["runnel-runtime/otel"]
+otel-otlp = ["otel", "runnel-runtime/otel-otlp"]
+# Domain event publication to Pub/Sub after a committed output run.
+events = ["runnel-runtime/events", "runnel-core/events", "runnel-destinations/events"]
+
+# The destinations a build writes to, as `runnel` offers them: one registration serves every tool.
+s3 = ["runnel-destinations/s3"]
+azure = ["runnel-destinations/azure"]
+bigquery = ["runnel-destinations/bigquery"]
+databricks = ["runnel-destinations/databricks"]
+mssql = ["runnel-destinations/mssql"]
+mysql = ["runnel-destinations/mysql"]
+duckdb = ["runnel-destinations/duckdb"]
+postgres-destination = ["runnel-destinations/postgres-destination"]
+
+[dependencies]
+runnel-enrich-engine = { path = "../engine" }
+runnel-core = { path = "../../runnel/core" }
+runnel-destinations = { path = "../../common/destinations", default-features = false, features = ["gcs", "localfs", "view", "files"] }
+runnel-runtime = { path = "../../common/runtime", default-features = false, features = ["gcs", "localfs", "derived", "secrets"] }
+runnel-formats = { path = "../../common/formats" }
+# No default features: the Iceberg table rules validate offline; no REST or BigLake client.
+runnel-iceberg = { path = "../../adapters/iceberg", default-features = false }
+runnel-files = { path = "../../adapters/files" }
+runnel-local = { path = "../../adapters/local" }
+# No default features: `bigquery`, `pubsub` and `biglake` pull in `runnel-http` and are gated.
+runnel-gcs = { path = "../../providers/gcp/gcs", default-features = false }
+runnel-gcs-client = { path = "../../providers/gcp/gcs-client" }
+runnel-gcp-auth = { path = "../../providers/gcp/gcp-auth" }
+runnel-http = { path = "../../common/http" }
+reqwest.workspace = true
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serde-saphyr.workspace = true
+jsonschema.workspace = true
+base64 = "0.22"
+chrono.workspace = true
+uuid.workspace = true
+# Same version as runnel-runtime and runnel-formats, so Cargo unifies them into one Arrow.
+arrow = "=59.3.3"
+httpdate = "1.0.3"
+csv = "1"
+parquet = { version = "59.2.0", default-features = false, features = ["arrow", "snap", "flate2-zlib-rs", "zstd", "lz4", "simdutf8"] }
+
+[dev-dependencies]
+opentelemetry = { version = "0.33.0", default-features = false, features = ["metrics"] }
+opentelemetry_sdk = { version = "0.33.0", default-features = false, features = ["metrics", "testing"] }
+prost = "0.14.6"
+opentelemetry-proto = { version = "0.33.0", default-features = false, features = ["gen-tonic-messages", "trace", "metrics", "logs"] }
+tiny_http.workspace = true
+# The fake Cloud Storage of the batch tests (`providers/gcp/gcs-client/tests/support/fake_gcs.rs`, included by
+# path) binds the SDK clients to a loopback endpoint.
+google-cloud-auth.workspace = true
+google-cloud-gax.workspace = true
+google-cloud-storage = "1.19.0"
+tokio.workspace = true
+crc32c.workspace = true
+url.workspace = true
+runnel-pubsub = { path = "../../providers/gcp/pubsub" }
+
+# The drift event goes out through the shared events path, which a build without `events` lacks.
+[[test]]
+name = "drift_events"
+required-features = ["events"]
+
+[lints]
+workspace = true

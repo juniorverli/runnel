@@ -1,0 +1,186 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Runnel Transform stages",
+  "description": "The `transform` key of a Runnel Connection document: a map from stage id to stage, each naming the streams it reads in inputs and one SQL file per output table. The old single block (outputs) is read too, until the repository's documents are migrated. `runnel-transform validate` is authoritative: this schema checks shape only. `runnel run` runs the Connection's extraction and ignores stages; `runnel-transform run --stage` runs one.",
+  "anyOf": [
+    {
+      "$ref": "#/$defs/block"
+    },
+    {
+      "$ref": "#/$defs/stages"
+    }
+  ],
+  "$defs": {
+    "block": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "outputs"
+      ],
+      "properties": {
+        "outputs": {
+          "description": "Output tables, keyed by table name: a lower-case identifier of at most 64 characters. Between 1 and 16 entries. Every output must name a primary_key, which a retry deduplicates on.",
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 16,
+          "propertyNames": {
+            "pattern": "^[a-z_][a-z0-9_]{0,63}$"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "sql",
+              "primary_key"
+            ],
+            "properties": {
+              "sql": {
+                "description": "Relative path to one .sql file, at most 256 bytes, with no backslash and no .. segment. It holds one SELECT.",
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256,
+                "pattern": "^(?!/)(?!.*\\\\)(?!.*(^|/)\\.\\.(/|$))(?!.*//)[^\\x00-\\x1f\\x7f]+\\.sql$"
+              },
+              "primary_key": {
+                "description": "The primary key of the output: a non-empty list of distinct column names, at most 16. Each column must be a property of output.stream_schemas.<table> when that schema declares properties.",
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 16,
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
+                }
+              },
+              "order_by": {
+                "description": "Optional. One column of the output that output.stream_schemas.<table> types as an integer or a date-time string: the row with the greatest value of a primary key wins, in the run and against committed rows. Without it, a row of the run wins, and within the run the row the SQL gives last.",
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              }
+            }
+          }
+        }
+      }
+    },
+    "stage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "inputs",
+        "outputs"
+      ],
+      "properties": {
+        "outputs": {
+          "description": "Output tables, keyed by table name: a lower-case identifier of at most 64 characters. Between 1 and 16 entries. Every output must name a primary_key, which a retry deduplicates on.",
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 16,
+          "propertyNames": {
+            "pattern": "^[a-z_][a-z0-9_]{0,63}$"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "sql",
+              "primary_key",
+              "schema"
+            ],
+            "properties": {
+              "sql": {
+                "description": "Relative path to one .sql file, at most 256 bytes, with no backslash and no .. segment. It holds one SELECT.",
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256,
+                "pattern": "^(?!/)(?!.*\\\\)(?!.*(^|/)\\.\\.(/|$))(?!.*//)[^\\x00-\\x1f\\x7f]+\\.sql$"
+              },
+              "primary_key": {
+                "description": "The primary key of the output: a non-empty list of distinct column names, at most 16. Each column must be a property of output.stream_schemas.<table> when that schema declares properties.",
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 16,
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
+                }
+              },
+              "order_by": {
+                "description": "Optional. One column of the output that output.stream_schemas.<table> types as an integer or a date-time string: the row with the greatest value of a primary key wins, in the run and against committed rows. Without it, a row of the run wins, and within the run the row the SQL gives last.",
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "schema": {
+                "description": "The JSON schema of the output table.",
+                "type": "object"
+              }
+            }
+          }
+        },
+        "inputs": {
+          "description": "The streams the stage reads, each a relation named by the stream (or by as). Written, never filled from the Connection's streams.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "stream"
+            ],
+            "properties": {
+              "stream": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "connection": {
+                "type": "string"
+              },
+              "as": {
+                "type": "string",
+                "pattern": "^[a-z_][a-z0-9_]{0,63}$"
+              }
+            }
+          }
+        },
+        "output": {
+          "description": "The stage's connection-owned destination fields for its outputs. Its outputs are always written append_deduped, so write_mode is not accepted. schema_drift is the policy of the stage's tables. The Connection's own output block applies to the raw streams only.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "prefix": {
+              "type": "string"
+            },
+            "table_prefix": {
+              "type": "string"
+            },
+            "raw_path": {
+              "type": "string"
+            },
+            "date_partitioning": {},
+            "events": {},
+            "schema_drift": {}
+          }
+        },
+        "limits": {
+          "description": "The stage's limits (the same keys as the Connection's limits). The Connection's own limits never apply to a stage.",
+          "type": "object"
+        }
+      }
+    },
+    "stages": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/stage"
+      }
+    }
+  }
+}

@@ -28,8 +28,8 @@ pub fn read_connection_limits(connection: Option<&Path>) -> execution::Connectio
 /// The limits a stage of `tool` runs within, read before loading as [`read_connection_limits`] is.
 ///
 /// A Connection that holds the old single block gives its own `limits`. A Connection that holds a
-/// map of stages gives a Sluice stage its `limits` key and an Ouzel stage none: the raw
-/// Connection's limits bound the extraction, never a stage (the run caps of an Ouzel stage are in its
+/// map of stages gives a Runnel Transform stage its `limits` key and a Runnel Enrich stage none: the raw
+/// Connection's limits bound the extraction, never a stage (the run caps of a Runnel Enrich stage are in its
 /// block).
 pub fn read_stage_limits(
     connection: Option<&Path>,
@@ -47,7 +47,7 @@ pub fn read_stage_limits(
             let limits = entry
                 .value
                 .get("limits")
-                .filter(|_| tool == crate::transform::Tool::Sluice);
+                .filter(|_| tool == crate::transform::Tool::Transform);
             execution::ConnectionLimits::from_connection(&serde_json::json!({"limits": limits}))
         }
         _ => execution::ConnectionLimits::from_connection(&document),

@@ -68,7 +68,7 @@ fn a_prefix_that_starts_with_the_hidden_area_is_refused() {
         "runs/a",
         "commits/",
         "owners",
-        "ouzel",
+        "enrich",
     ] {
         assert!(!reserved_prefix(prefix), "{prefix}");
     }

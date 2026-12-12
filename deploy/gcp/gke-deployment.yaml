@@ -109,8 +109,8 @@ spec:
               drop:
                 - ALL
           volumeMounts:
-            # Preserves the bundle layout (`connections/` beside `manifests/`) so relative manifest links
-            # (`../../manifests/example-source/manifest.yaml`) resolve inside `/etc/runnel/config`.
+            # Preserves the bundle layout (`connections/` beside `manifests/`) so `source.manifest`
+            # (`example-source`, the folder `manifests/example-source/`) resolves inside `/etc/runnel/config`.
             - name: runnel-config
               mountPath: /etc/runnel/config
               readOnly: true
@@ -125,10 +125,6 @@ spec:
             items:
               - key: connection.yaml
                 path: connections/example-connection/connection.yaml
-              - key: source.yaml
-                path: connections/example-connection/source.yaml
-              - key: destination.yaml
-                path: connections/example-connection/destination.yaml
               - key: manifest.yaml
                 path: manifests/example-source/manifest.yaml
         - name: tmp

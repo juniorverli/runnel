@@ -304,7 +304,7 @@ No code path may break these rules. Each has a test in the design note's plan.
 - **R6. No overlap.** Two `open` entries of one stream never have overlapping ranges.
 - **R7. Monotonic progress.** `done_through` never goes back, and `complete` is final until the entry is
   abandoned.
-- **R8. No configuration is changed.** No repair writes a Connection, Source or Destination document, and
+- **R8. No configuration is changed.** No repair writes a Connection, and
   the window bounds never pass through `config`: they are given to the runner directly, so the stream's output
   identity is the live one.
 

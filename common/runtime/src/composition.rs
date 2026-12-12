@@ -1,4 +1,4 @@
-//! Provider selection shared by `runnel` and `sluice`: local and cloud secrets composition
+//! Provider selection shared by `runnel` and `runnel-transform`: local and cloud secrets composition
 //! plus the GCS loopback/default client factory. Local secrets retain the existing reference/pin
 //! contract and never fall back to a cloud backend.
 #[cfg(not(feature = "secrets"))]

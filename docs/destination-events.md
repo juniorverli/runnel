@@ -41,7 +41,7 @@ The fields are:
   the topic also receives a `run.committed` CloudEvent with `connection_id`,
   `run_id`, and the committed `streams`. The event has a stable ID and shares
   the row events' publication cursor, so a failed delivery stays pending.
-  [Sluice can use it to start a transform](operations/sluice.md#sluice-serve).
+  [Runnel Transform can use it to start a transform](operations/transform.md#runnel-transform-serve).
 - `source`, required. The CloudEvents `source` of every event: a URI-reference that names this connection. Choose it
   once and keep it. It must be unique to the connection across deployments, because consumers tell events apart by
   `(source, id)`. An absolute URI is recommended, such as `urn:runnel:example-org:connections:example-connection`. It

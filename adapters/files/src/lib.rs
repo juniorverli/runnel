@@ -802,7 +802,7 @@ fn arrow_schema_to_json_schema(schema: &arrow::datatypes::SchemaRef) -> Value {
     obj
 }
 
-/// Hands one Arrow batch to the sink via `typed_page` when supported (Sluice/Ouzel), or converts
+/// Hands one Arrow batch to the sink via `typed_page` when supported (Runnel Transform/Runnel Enrich), or converts
 /// each row into JSON records for standard Runnel sinks (`runnel run`, `read`, `dry-run`, etc.).
 fn emit_batch(
     sink: &mut dyn runnel_core::execution::RecordSink,

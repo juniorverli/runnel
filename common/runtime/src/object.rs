@@ -1,4 +1,4 @@
-//! The object-store run and post-commit publication path of the GCS runtime and `sluice run`:
+//! The object-store run and post-commit publication path of the GCS runtime and `runnel-transform run`:
 //! one run through the core's commit protocol, staging records as objects with the configured
 //! format adapter, plus pre-run field ID loading and post-commit Iceberg snapshot and domain event
 //! publication.

@@ -425,7 +425,7 @@ table ends in the same state; with `skip_existing` or `when_changed` the second 
 
 ## What readers see
 
-- **Through the commit pointer** (`runnel-view`, Sluice, Ouzel): a repair window's files appear with the commit
+- **Through the commit pointer** (`runnel-view`, Runnel Transform, Runnel Enrich): a repair window's files appear with the commit
   that adds them, after every file committed before. A `runnel-view` cursor reads them as new objects of a view
   that only grew, so the derived tables receive the repaired rows on their next run.
 - **The raw folder** (`raw/<raw_path>/<raw_name>/[dt=D/]part-<n>.parquet`): the files arrive after the commit,

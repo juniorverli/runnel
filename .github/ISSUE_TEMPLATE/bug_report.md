@@ -1,6 +1,6 @@
 ---
 name: Bug report
-about: Report a defect in runnel, sluice, ouzel, runnel-ops or runnel-mcp
+about: Report a defect in runnel, runnel-transform, runnel-enrich, runnel-ops or runnel-mcp
 title: ""
 labels: bug
 ---

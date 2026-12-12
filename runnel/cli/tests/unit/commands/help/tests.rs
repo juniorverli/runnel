@@ -23,8 +23,8 @@ fn u12_t19_clap_tree_and_json_tree_have_no_drift() {
         "gc",
         "repartition",
         "attachments",
-        "sluice",
-        "ouzel",
+        "transform",
+        "enrich",
     ] {
         assert!(!completions.iter().any(|name| name == hidden));
     }

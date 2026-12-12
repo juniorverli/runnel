@@ -3,10 +3,10 @@
 A `type: local` destination keeps everything a run writes in one directory on your machine: the
 output objects, the commit pointer, the lease, the run records and the history. The commit protocol
 above it is the one a GCS destination uses, so a laptop or a CI job gets the same guarantees with no
-bucket, no credentials and no network beyond the source API. `sluice run` reads that directory through
-the `view` source and writes its own output to another directory.
+bucket, no credentials and no network beyond the source API. A Runnel Transform stage of the same Connection reads
+that directory and writes its own output tables to the same destination ([Derived](#derived-runnel-transform-reads-that-directory-and-writes-more-tables)).
 
-The default `runnel` build includes the `localfs` feature, and `sluice` always has it. A build made
+The default `runnel` build includes the `localfs` feature, and `runnel-transform` always has it. A build made
 with `--no-default-features` adds it with `--features localfs` (the `local` profile includes it), see
 [build features](build-features.md).
 
@@ -128,161 +128,105 @@ streams:
       required: [name, url]
 ```
 
-## The destination document
+## The destination block
 
-```yaml
-# raw-destination.yaml
-api_version: runnel/v1
-kind: destination
-id: raw-local
-type: local
-path: data/raw         # relative to this YAML; created at the first run
-format: parquet                 # avro, parquet, csv or orc
+A Connection holds its destination as a block: `manifest` names the destination type and `config` holds its settings. There is no separate destination document. `runnel connection create` writes the block from flags, so the commands below produce the document shown after them. Run them from the repository root with `runnel` on the `PATH` (the quickstart's `target/release` directory); the bundle is a directory that holds `manifests/` and `connections/`.
+
+```sh
+# 1. A bundle for this guide, and one Connection that reads the PokeAPI manifest shipped inside the binary.
+mkdir -p target/local-guide && cd target/local-guide
+runnel connection create --connection pokeapi-raw --source pokeapi \
+  --destination local --destination-value path=data/raw --destination-value format=parquet \
+  --write-mode append --yes
+
+# 2. Validate offline: no network, nothing written.
+runnel validate --connection connections/pokeapi-raw/connection.yaml
 ```
 
-The write mode, an optional `prefix` below the directory, and a schema that differs from the manifest's belong to the Connection document's `output` block, as for every destination.
+Step 2 prints `Connection is valid (1 selected stream(s)).` The file the first command wrote is `connections/pokeapi-raw/connection.yaml`:
 
-`path` takes the place of `bucket`. It may be absolute or relative to the destination YAML, regardless of the working directory. A leading `./` is allowed; `..` is refused. It is checked offline by `runnel validate` without creating the store:
+```yaml
+# yaml-language-server: $schema=../../schemas/runnel-connection.schema.json
+api_version: runnel/v1
+kind: connection
+destination: {"config":{"format":"parquet","path":"data/raw"},"manifest":"local"}
+id: "pokeapi-raw"
+output: {"write_mode":"append"}
+source: {"manifest":"pokeapi"}
+streams: [{"name":"pokemon","sync_mode":"full_refresh"}]
+```
+
+The command also copied the manifest to `manifests/pokeapi/manifest.yaml` and pinned it in `product.lock`. The write mode and an optional `prefix` below the directory belong to the Connection's `output` block, as for every destination.
+
+`path` takes the place of `bucket`. It may be absolute or relative to the directory of the Connection file (here `connections/pokeapi-raw/data/raw`), whatever the working directory is. A leading `./` is allowed; `..` is refused. `runnel validate` checks it offline without creating the store:
 
 | Code | When |
 |---|---|
-| `RNL-DESTINATION-PATH-REQUIRED` | `path` is missing, empty or not text |
-| `RNL-DESTINATION-PATH-RELATIVE` | An adapter receives an unresolved relative path directly; load it through its YAML document. |
+| `RNL-VALUE-REQUIRED` | `path` is missing, at `/destination/config/path` |
 | `RNL-DESTINATION-PATH-INVALID` | a path with a parent, empty or dot segment, a trailing slash, a backslash or a control character; a leading `./` is allowed |
 
-A local destination has no `bucket` and no `table: iceberg`, and its Connection has no `output.events` block; each is refused as an unknown
-field. The control state lives in the same directory, so `RUNNEL_CONTROL_BUCKET` does not apply. A run record URI
-is a `file://` URI, for example `file:///srv/lake/raw/runs/<connection>/<run>.json`.
+A local destination has no `bucket` and no `table: iceberg`, and its Connection has no `output.events` block; each is refused as an unknown field. The control state lives in the same directory, so `RUNNEL_CONTROL_BUCKET` does not apply. A run record URI is a `file://` URI, for example `file:///srv/lake/raw/runs/<connection>/<run>.json`.
 
 ## Raw: Runnel writes a directory
 
-The source is any declarative API manifest, named by a Source document. The connection links the Source and
-Destination documents and selects incremental sync:
-
-```yaml
-# raw-source.yaml
-api_version: runnel/v1
-kind: source
-id: items-api
-manifest: manifest.yaml
-```
-
-```yaml
-# raw-connection.yaml
-api_version: runnel/v1
-kind: connection
-id: raw-items
-source: raw-source.yaml
-destination: raw-destination.yaml
-streams:
-  - name: items
-    sync_mode: incremental
-output:
-  write_mode: append
-```
-
-The stream is written with the schema its manifest declares.
+The Connection above is the whole configuration of the raw run. Any manifest works in its place, and a stream with a cursor can select `incremental` with `--stream NAME:incremental` when it is created. The stream is written with the schema its manifest declares. This command contacts `pokeapi.co`:
 
 ```sh
-runnel run --connection raw-connection.yaml --idempotency-key items-2026-11-20
+# 3. Read the list of Pokémon and commit it to connections/pokeapi-raw/data/raw.
+runnel run --connection connections/pokeapi-raw/connection.yaml --idempotency-key pokeapi-raw-1
 ```
 
-A rerun with the same `--idempotency-key` returns the stored outcome (`"reused": true`) and reads nothing. A run
-with a new key reads from the cursor the previous run committed.
+A rerun with the same `--idempotency-key` returns the stored outcome (`"reused": true` with `--json`) and reads nothing. A run with a new key reads again, and from the cursor the previous run committed when the stream is incremental. Here the stream is `full_refresh` with `append`, so each new key adds the records again.
 
 ## Export committed data
 
-Because a local store keeps objects under hashed names with a 20-byte header, use `runnel-ops export` to inspect or extract committed rows without modifying the store:
+Because a local store keeps objects under hashed names with a 20-byte header, use `runnel-ops export` to inspect or extract committed rows without modifying the store. It is a separate executable (`cargo build --release --locked -p runnel-ops`), run from the same bundle:
 
 ```sh
 # Decode and print up to 5 committed rows as JSON Lines (default limit: 100)
-runnel-ops export --connection raw-connection.yaml --jsonl --max-records 5
+runnel-ops export --connection connections/pokeapi-raw/connection.yaml --jsonl --max-records 5
 
 # Copy each committed part as a plain Parquet, Avro, CSV or ORC file, one folder per stream
-runnel-ops export --connection raw-connection.yaml --out ./exported
+runnel-ops export --connection connections/pokeapi-raw/connection.yaml --out ./exported
 ```
 
-`--stream <name>` limits either mode to one committed stream (an unknown stream exits 64 and lists the streams that exist). `--out` verifies each part's generation, size, and SHA-256 digest, strips the store header, refuses to overwrite an existing file, and prints a summary of streams, parts, bytes, and committed records. Use an output directory outside the store. `--jsonl` writes only JSON Lines to standard output in a stable order. A connection with no commit yet exits 1 (`connection_not_found`).
+`--stream <name>` limits either mode to one committed stream (an unknown stream exits 64 and lists the streams that exist). `--out` verifies each part's generation, size, and SHA-256 digest, strips the store header, refuses to overwrite an existing file, and prints a summary of streams, parts, bytes, and committed records. Use an output directory outside the store. `--jsonl` writes only JSON Lines to standard output in a stable order. A connection with no commit yet exits 1 (`connection_not_found`), which is what both commands print before step 3 has run.
 
-## Derived: Sluice reads that directory and writes another
+## Derived: Runnel Transform reads that directory and writes more tables
 
-The origin document names the raw connection and its directory. `origin.path` takes the place of
-`origin.bucket` (name exactly one); the directory must exist, and Sluice never creates it.
+A Runnel Transform stage is a block of the same Connection. `runnel run` ignores it; `runnel-transform run` reads what `runnel run` committed to the directory and writes its output tables through the same commit protocol to the same destination. `runnel connection add` writes the stage and one starter SQL file for each table; the check it runs on the new stage is skipped when no `runnel-transform` executable is installed.
+
+```sh
+# 4. Add a Runnel Transform stage to the Connection. The default is one output table for the one selected stream.
+runnel connection add --connection connections/pokeapi-raw/connection.yaml --with transform
+```
+
+The lines it adds to `connection.yaml` are:
 
 ```yaml
-# derived-source.yaml
-api_version: runnel/v1
-kind: source
-id: derived-items
-type: view
-manifest: derived-origin.yaml
+transform:
+  pokeapi-raw-transform:
+    inputs: [{"stream":"pokemon"}]
+    outputs: {"pokemon":{"primary_key":["name","url"],"schema":{"properties":{"name":{"type":"string"},"url":{"format":"uri","type":"string"}},"required":["name","url"],"type":"object"},"sql":"sql/pokemon.sql"}}
 ```
 
-```yaml
-# derived-origin.yaml
-api_version: runnel/v1
-kind: runnel-view
-origin:
-  connection_id: raw-items
-  path: /srv/lake/raw
-  format: parquet
-streams:
-  - name: items
-```
-
-```yaml
-# derived-connection.yaml
-api_version: runnel/v1
-kind: connection
-id: derived-items
-source: derived-source.yaml
-destination: derived-destination.yaml
-streams:
-  - name: items
-    sync_mode: incremental
-sluice:
-  outputs:
-    items_clean:
-      sql: items_clean.sql
-      primary_key: [id]
-output:
-  write_mode: append_deduped
-  schema:
-    type: object
-    properties:
-      value: {type: integer}
-  stream_schemas:
-    items_clean:
-      type: object
-      properties:
-        id: {type: integer}
-        name: {type: string}
-        updated_at: {type: string}
-```
+and `connections/pokeapi-raw/sql/pokemon.sql` holds a query to edit: rename, cast and filter the columns of the relation `pokemon`, which is the raw rows.
 
 ```sql
--- items_clean.sql
-SELECT id, name, updated_at FROM items
-```
-
-```yaml
-# derived-destination.yaml
-api_version: runnel/v1
-kind: destination
-id: derived-local
-type: local
-path: /srv/lake/derived
-format: parquet
+-- Runnel Transform starter for stream `pokemon`. Edit freely: rename, cast and filter columns.
+-- `pokemon` is the raw relation: the rows the raw connection committed.
+SELECT
+  "name",
+  "url"
+FROM pokemon
 ```
 
 ```sh
-sluice run --connection derived-connection.yaml --idempotency-key items-2026-11-20
+# 5. After step 3 has committed, transform what it committed.
+runnel-transform run --connection connections/pokeapi-raw/connection.yaml --idempotency-key pokeapi-raw-transform-1
 ```
 
-Each run of Sluice reads only the raw objects its cursor has not consumed, deduplicates by `id` and commits.
-A rerun with nothing new in raw is idle: it releases the lease and leaves the output's commit pointer as it
-was, except for its fencing epoch. A raw rewrite is read again in full, and the deduplication absorbs it,
-as for GCS.
+`runnel-transform run` needs the `runnel-transform` executable ([Runnel Transform](transform.md#stages-in-the-connection) describes stages, `--stage` for a Connection with several, and the stage's output connection). Each run of Runnel Transform reads only the committed objects its cursor has not consumed, deduplicates by the output's `primary_key` and commits. A rerun with nothing new in raw is idle: it releases the lease and leaves the output's commit pointer as it was, except for its fencing epoch. A raw rewrite is read again in full, and the deduplication absorbs it, as for GCS.
 
 ## Guarantees
 
@@ -313,14 +257,14 @@ The argument is written out in the [crate documentation](../../adapters/local/sr
 - **One machine, a local file system.** The lock is an advisory `flock`. Do not put the directory on NFS, SMB, a
   FUSE mount, or a folder a sync client shares (Dropbox, iCloud Drive, a network home): the lock may not exclude
   writers there, and a sync client can copy a store in a state no writer left. Unix only.
-- **Cooperating processes.** The lock protects against other Runnel and Sluice processes. A process, or a person,
+- **Cooperating processes.** The lock protects against other Runnel and Runnel Transform processes. A process, or a person,
   that edits or deletes files in the directory is outside the guarantee. The store refuses a counter file that is
   missing or behind its objects, and a damaged object file, instead of guessing.
 - **A store, not a tree.** Objects are kept under hashed file names so that any object name is a safe file name on
   every file system. The `file://` URIs name objects; they are not paths to open in other tools. Read the data with
-  `runnel-ops export` or with Sluice.
+  `runnel-ops export` or with Runnel Transform.
 - **Throughput.** Each write syncs the file and the directory, so a local run is bound by the speed of `fsync`, not
   of the network.
-- **Not supported for a local destination:** Iceberg tables, domain events, `runnel status`, `runnel state`, and
-  the `runnel-ops` commands (`gc`, `history`, `repartition`, `attachments`), which address a GCS bucket or a DuckDB database. Staged objects of a failed run stay in the
-  directory until the directory is removed.
+- **Not supported for a local destination:** Iceberg tables, domain events and `runnel-ops repartition`. `runnel status`,
+  `runnel state reset` and `runnel-ops gc` work on it; the [destination page](../reference/destinations/local.md) lists
+  the operations. Staged objects of an interrupted run stay in the directory until `runnel-ops gc --delete` removes them.

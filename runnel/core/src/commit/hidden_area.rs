@@ -6,13 +6,13 @@
 //!
 //! - `staging/`: staged output, `[<prefix>/]_runnel/staging/<connection>/<run>/<attempt>/...`.
 //! - `control/`: mutable run state (commit pointers, run records, prepared commits, outcomes,
-//!   maintenance records, raw-folder owners and Ouzel's records), under
+//!   maintenance records, raw-folder owners and Runnel Enrich's records), under
 //!   `[<prefix>/]_runnel/control/<logical path>`.
 //! - `config/`: the configuration bundle an operator publishes (connections, sources,
 //!   destinations and manifests), under `[<prefix>/]_runnel/config/<kind>/...`.
 //!
 //! The core names control records with logical paths (`connections/...`, `runs/...`,
-//! `commits/...`, `outcomes/...`, `maintenance/...`, `owners/...`, `quality/...`, `ouzel/...`), and an object
+//! `commits/...`, `outcomes/...`, `maintenance/...`, `owners/...`, `quality/...`, `enrich/...`), and an object
 //! store maps a logical path to its object name under the destination's hidden root with
 //! [`control_object_name`]. Configuration documents are read, never written, by the runtime.
 //!
@@ -31,7 +31,7 @@ pub const CONTROL_DIR: &str = "control";
 /// The directory of operator-published configuration inside the hidden area.
 pub const CONFIG_DIR: &str = "config";
 
-/// The first segment of every logical control path the core writes. `ouzel` holds the enrichment
+/// The first segment of every logical control path the core writes. `runnel-enrich` holds the enrichment
 /// product's records (result cache, taxonomy locks, stats and batch state) in the same control
 /// area, so one rule governs every record that is not staged output or configuration.
 pub const CONTROL_ROOTS: [&str; 11] = [
@@ -41,7 +41,7 @@ pub const CONTROL_ROOTS: [&str; 11] = [
     "outcomes",
     "maintenance",
     "owners",
-    "ouzel",
+    "enrich",
     "bigquery-commits",
     "duckdb-commits",
     "object-revisions",
@@ -107,7 +107,7 @@ pub fn config_root(prefix: &str) -> String {
 
 /// Whether a destination prefix would collide with the hidden area: its first segment is
 /// `_runnel` itself. Control, staging and configuration directories live *inside* the hidden
-/// area, so a prefix named `control`, `config`, `staging` or `ouzel` cannot collide with them.
+/// area, so a prefix named `control`, `config`, `staging` or `runnel-enrich` cannot collide with them.
 pub fn reserved_prefix(prefix: &str) -> bool {
     prefix
         .trim_start_matches('/')

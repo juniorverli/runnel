@@ -1,6 +1,6 @@
 //! Shared CLI help tree walker, drift checker, text help renderer, and completions extractor.
 //!
-//! Every binary (`runnel`, `runnel-ops`, `sluice`, `ouzel`, `runnel-mcp`) walks its real Clap
+//! Every binary (`runnel`, `runnel-ops`, `runnel-transform`, `runnel-enrich`, `runnel-mcp`) walks its real Clap
 //! `Command` through this module so `help`, `help --json`, `completions`, and MCP tool generation
 //! read one source of truth.
 use std::any::TypeId;

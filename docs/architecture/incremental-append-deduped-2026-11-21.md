@@ -132,7 +132,7 @@ repeated publication of the same generation stays `AlreadyPublished`.
 
 ## Status
 
-Implemented offline and enabled in `examples/herbarium-cloud/sluice-derived/`:
+Implemented offline and enabled in `examples/herbarium-cloud/transform-derived/`:
 - Destination option `incremental_merge: bool` (default `false`) in `runnel/core/src/destinations/objects.rs` with `RNL-DESTINATION-INCREMENTAL-MERGE-INVALID` validation and `ProtocolWrite` exclusion.
 - Core commit protocol (`PreparedStream.kept_objects`, `validate_prepared_with_view`, `prepare_incremental_with_view`, `idle_release`, `run_manifest.rs`, `execute_commit.rs`): validates kept refs against the live view (including segmented views), records only newly staged objects in `history`, and releases idle when the full view is kept unchanged.
 - Iceberg diff publication (`common/formats/src/iceberg.rs` `encode_diff_snapshot` / `encode_existing_manifest`, `destinations/iceberg/src/publish.rs` `plan_diff`, `common/runtime/src/iceberg_publication.rs`): `append` on new keys only, `overwrite` carrying untouched manifests and rewriting only affected manifests with `EXISTING` (`status = 0`) entries on replacements, and no publication on unchanged runs.

@@ -1,6 +1,6 @@
 # Test image of dev/scripts/cloud-build-test-image/cloudbuild.yaml: the binaries that its build step
 # leaves in out/ (the list is deploy/release-binaries.txt), and the official manifests, on a
-# distroless glibc base. `runnel sluice` finds `sluice` beside `runnel`. There is
+# distroless glibc base. `runnel transform` finds `runnel-transform` beside `runnel`. There is
 # no tini: `runnel serve` runs as PID 1, handles SIGTERM itself and waits for its own `run` children.
 # The release image is built from deploy/Dockerfile.
 FROM rust:1.98.1-slim-bookworm@sha256:ff521445a372125ed4f76e1453a1f8098f2d05332d1601d30db1c1f62757e730 AS manifests

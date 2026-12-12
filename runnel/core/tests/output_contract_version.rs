@@ -5,7 +5,7 @@
 use runnel_core::output_contract::{
     CHANGE_TYPES, CONTRACT_VERSION, CONTROL_COLUMNS, FIELD_CHANGE_FIELDS, FILE_LANDING_COLUMNS,
     FILES_COLUMN, META_FIELDS, ORIGIN_REPAIR, ORIGIN_RUN, PAYLOAD_COLUMN, REASON_TYPES,
-    RESERVED_CDC_PREFIX, definition,
+    RESERVED_CDC_PREFIX, definition, is_reserved_column,
 };
 use serde_json::Value;
 use std::path::PathBuf;
@@ -117,4 +117,18 @@ fn the_timestamp_definition_distinguishes_databases_from_object_destinations() {
     let loaded_at = loaded_at.split("\n## ").next().unwrap();
     assert!(loaded_at.contains("**Object store destinations** with the staged commit"));
     assert!(loaded_at.contains("**Database destinations**"));
+}
+
+#[test]
+fn the_reserved_prefix_has_one_exception_the_enrich_row_columns() {
+    for column in CONTROL_COLUMNS {
+        assert!(is_reserved_column(column.name), "{}", column.name);
+    }
+    assert!(is_reserved_column(PAYLOAD_COLUMN));
+    assert!(is_reserved_column("_runnel_enrich"));
+    assert!(is_reserved_column("_runnel_transform_status"));
+    assert!(is_reserved_column("_runnel_anything"));
+    assert!(!is_reserved_column("_runnel_enrich_status"));
+    assert!(!is_reserved_column("_runnel_enrich_enriched_at"));
+    assert!(!is_reserved_column("status"));
 }

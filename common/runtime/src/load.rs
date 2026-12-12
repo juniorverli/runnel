@@ -1,5 +1,5 @@
 //! Shared connection loading (offline and with ports) plus compiled-adapter checks for the
-//! `runnel` and `sluice` binaries.
+//! `runnel` and `runnel-transform` binaries.
 use std::path::Path;
 
 use runnel_core::execution::{Clock, HttpPort, Limits, SecretPort};

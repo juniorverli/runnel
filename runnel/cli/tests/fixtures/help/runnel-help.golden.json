@@ -326,7 +326,7 @@
         "connection",
         "add"
       ],
-      "about": "Add one Sluice or Ouzel stage to a Connection file, inserting its lines without reformatting the rest",
+      "about": "Add one Runnel Transform or Runnel Enrich stage to a Connection file, inserting its lines without reformatting the rest",
       "takes_documents": [
         "connection:writes",
         "source_manifest:reads"
@@ -346,23 +346,23 @@
           "value_name": "WITH",
           "value_type": "string",
           "possible_values": [
-            "sluice",
-            "ouzel"
+            "transform",
+            "enrich"
           ],
           "required": true,
           "repeatable": false,
-          "help": "The tool of the stage: `sluice` (SQL over the committed view) or `ouzel` (model classification)"
+          "help": "The tool of the stage: `transform` (SQL over the committed view) or `enrich` (model classification)"
         },
         {
-          "long": "--sluice-stage",
+          "long": "--transform-stage",
           "value_name": "ID",
           "value_type": "string",
           "required": false,
           "repeatable": false,
-          "help": "The stage id. Default `<connection id>-sluice`"
+          "help": "The stage id. Default `<connection id>-transform`"
         },
         {
-          "long": "--sluice-input",
+          "long": "--transform-input",
           "value_name": "[CONNECTION:]STREAM[=AS]",
           "value_type": "key_value",
           "required": false,
@@ -370,7 +370,7 @@
           "help": "A stream the stage reads: STREAM, or CONNECTION:STREAM for another Connection of the bundle, with =AS to name the relation. Repeatable. Default every selected stream"
         },
         {
-          "long": "--sluice-table",
+          "long": "--transform-table",
           "value_name": "NAME=RELATION",
           "value_type": "key_value",
           "required": false,
@@ -378,7 +378,7 @@
           "help": "The output table of an input, TABLE=RELATION. Repeatable. Default one table named after each input"
         },
         {
-          "long": "--sluice-key",
+          "long": "--transform-key",
           "value_name": "TABLE=COLUMNS",
           "value_type": "key_value",
           "required": false,
@@ -386,15 +386,15 @@
           "help": "The deduplication key of a table, TABLE=COLUMN[,COLUMN]. Default the stream's primary key"
         },
         {
-          "long": "--ouzel-stage",
+          "long": "--enrich-stage",
           "value_name": "ID",
           "value_type": "string",
           "required": false,
           "repeatable": false,
-          "help": "The stage id. Default `<connection id>-ouzel`"
+          "help": "The stage id. Default `<connection id>-enrich`"
         },
         {
-          "long": "--ouzel-stream",
+          "long": "--enrich-stream",
           "value_name": "STREAM",
           "value_type": "string",
           "required": false,
@@ -402,7 +402,7 @@
           "help": "The stream the stage reads. Needed when the Connection selects several streams"
         },
         {
-          "long": "--ouzel-input",
+          "long": "--enrich-input",
           "value_name": "INPUT",
           "value_type": "string",
           "required": false,
@@ -410,7 +410,7 @@
           "help": "What the model reads: text:COLUMN, file, or files:CONTENT_TYPE_PREFIX"
         },
         {
-          "long": "--ouzel-taxonomy",
+          "long": "--enrich-taxonomy",
           "value_name": "FILE",
           "value_type": "string",
           "required": false,
@@ -418,7 +418,7 @@
           "help": "An approved taxonomy file of the bundle. Default: a taxonomy to propose and approve"
         },
         {
-          "long": "--ouzel-operation",
+          "long": "--enrich-operation",
           "value_name": "NAME",
           "value_type": "string",
           "required": false,
@@ -426,7 +426,7 @@
           "help": "The classification operation's name. Default `classification`"
         },
         {
-          "long": "--ouzel-table",
+          "long": "--enrich-table",
           "value_name": "NAME",
           "value_type": "string",
           "required": false,
@@ -434,7 +434,7 @@
           "help": "The output table. Default `<stream>_enriched`"
         },
         {
-          "long": "--ouzel-key",
+          "long": "--enrich-key",
           "value_name": "COLUMNS",
           "value_type": "string",
           "required": false,
@@ -442,7 +442,7 @@
           "help": "The output table's key, COLUMN[,COLUMN]. Default the stream's primary key"
         },
         {
-          "long": "--ouzel-model",
+          "long": "--enrich-model",
           "value_name": "P/L/N",
           "value_type": "string",
           "required": false,
@@ -450,7 +450,7 @@
           "help": "The Vertex model, PROJECT/LOCATION/NAME"
         },
         {
-          "long": "--ouzel-max-tokens",
+          "long": "--enrich-max-tokens",
           "value_name": "N",
           "value_type": "integer",
           "required": false,
@@ -458,8 +458,8 @@
           "help": "The most tokens, input plus output, the stage may use"
         },
         {
-          "long": "--ouzel-period",
-          "value_name": "OUZEL_PERIOD",
+          "long": "--enrich-period",
+          "value_name": "ENRICH_PERIOD",
           "value_type": "string",
           "possible_values": [
             "day",
@@ -470,7 +470,7 @@
           "help": "The period of that limit: day or month. Default: the total never restarts"
         },
         {
-          "long": "--ouzel-max-input-tokens-per-item",
+          "long": "--enrich-max-input-tokens-per-item",
           "value_name": "N",
           "value_type": "integer",
           "required": false,
@@ -478,7 +478,7 @@
           "help": "The most input tokens one call may use"
         },
         {
-          "long": "--ouzel-max-output-tokens-per-item",
+          "long": "--enrich-max-output-tokens-per-item",
           "value_name": "N",
           "value_type": "integer",
           "required": false,
@@ -486,7 +486,7 @@
           "help": "The most output tokens one call may use"
         },
         {
-          "long": "--ouzel-pricing",
+          "long": "--enrich-pricing",
           "value_name": "PRICES",
           "value_type": "string",
           "required": false,

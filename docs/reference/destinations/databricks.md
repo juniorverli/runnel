@@ -25,11 +25,10 @@ The `databricks` destination writes a Unity Catalog Delta table through a Databr
 
 ## Connection settings
 
-The destination document holds the connection to the workspace. The record schema, `write_mode` and `table_prefix` belong to the connection document, as the [destination manifest schema](../../../schemas/runnel-destination-manifest.schema.json) states.
+The `destination` block of the Connection (`manifest: databricks`) holds the connection to the workspace. The record schema, `write_mode` and `table_prefix` belong to the `output` block of the Connection, as the [destination manifest schema](../../../schemas/runnel-destination-manifest.schema.json) states.
 
 | Field | Required | Meaning |
 | --- | --- | --- |
-| `type` | yes | `databricks` |
 | `host` | yes | `https` origin of the workspace, with no path, query, fragment or userinfo. |
 | `warehouse_id` | yes | Id of the SQL warehouse that runs every statement. |
 | `catalog` | yes | Unity Catalog catalog that holds the target tables. |

@@ -15,8 +15,8 @@
 //!     class: backfill
 //! ```
 //!
-//! A listed document with a `sluice` block is a Sluice connection: Runnel reads only its
-//! `connection_id` and its cadence, and each run is a `sluice run` child (see `sluice`). An entry
+//! A listed document with a `transform` block is a Runnel Transform connection: Runnel reads only its
+//! `connection_id` and its cadence, and each run is a `runnel-transform run` child (see `runnel-transform`). An entry
 //! with `after` has no timer: it runs once after each run of the named connection that committed a
 //! new generation.
 //!
@@ -57,7 +57,7 @@ const CLASS_FIELDS: [&str; 1] = ["max_concurrent_runs"];
 const ENTRY_FIELDS: [&str; 5] = ["connection", "class", "sha256", "after", "stage"];
 /// The most `after` links from an entry to a connection with its own timer.
 pub(crate) const MAX_CHAIN_DEPTH: usize = 3;
-/// The largest Connection document read to tell a Sluice connection from a Runnel one.
+/// The largest Connection document read to tell a Runnel Transform connection from a Runnel one.
 const MAX_CONNECTION_BYTES: u64 = 1024 * 1024;
 
 const SHAPE: &str = "RNL-SERVE-PROJECT-INVALID";
@@ -75,18 +75,18 @@ pub(crate) struct ProcessLimits {
 pub(crate) enum EntryRunner {
     /// A Runnel connection, loaded and validated offline. Its runs execute in this process.
     InProcess(Box<ValidatedConfiguration>),
-    /// A connection with a `sluice` block. Each run is a `sluice run` child, and `sluice
+    /// A connection with a `transform` block. Each run is a `runnel-transform run` child, and `runnel-transform
     /// validate` is its offline check: Runnel reads only its ID and its cadence.
-    Sluice(TransformEntry),
+    Transform(TransformEntry),
 }
 
-/// What Runnel reads of a Sluice connection.
+/// What Runnel reads of a Runnel Transform connection.
 pub(crate) struct TransformEntry {
     /// The Connection's `id`, or the stage id when the entry names a stage.
     pub(crate) connection_id: String,
-    /// The stage the entry runs: `sluice run --stage <id>`; `None` for the old single block.
+    /// The stage the entry runs: `runnel-transform run --stage <id>`; `None` for the old single block.
     pub(crate) stage: Option<String>,
-    /// The SHA-256 of the document's bytes, as `sluice run` computes it for a pin.
+    /// The SHA-256 of the document's bytes, as `runnel-transform run` computes it for a pin.
     pub(crate) connection_sha256: String,
 }
 
@@ -113,40 +113,40 @@ impl ProjectEntry {
     pub(crate) fn connection_id(&self) -> &str {
         match &self.runner {
             EntryRunner::InProcess(loaded) => &loaded.connection_id,
-            EntryRunner::Sluice(transform) => &transform.connection_id,
+            EntryRunner::Transform(transform) => &transform.connection_id,
         }
     }
 
     pub(crate) fn connection_sha256(&self) -> &str {
         match &self.runner {
             EntryRunner::InProcess(loaded) => &loaded.report.connection_sha256,
-            EntryRunner::Sluice(transform) => &transform.connection_sha256,
+            EntryRunner::Transform(transform) => &transform.connection_sha256,
         }
     }
 
-    /// The stage a Sluice entry runs, when it names one.
+    /// The stage a Runnel Transform entry runs, when it names one.
     pub(crate) fn stage(&self) -> Option<&str> {
         match &self.runner {
-            EntryRunner::Sluice(transform) => transform.stage.as_deref(),
+            EntryRunner::Transform(transform) => transform.stage.as_deref(),
             EntryRunner::InProcess(_) => None,
         }
     }
 
-    /// The loaded configuration of a Runnel connection; `None` for a Sluice one.
+    /// The loaded configuration of a Runnel connection; `None` for a Runnel Transform one.
     pub(crate) fn loaded(&self) -> Option<&ValidatedConfiguration> {
         match &self.runner {
             EntryRunner::InProcess(loaded) => Some(loaded),
-            EntryRunner::Sluice(_) => None,
+            EntryRunner::Transform(_) => None,
         }
     }
 
-    /// The source's request budget group. A Sluice run sends no source request, so it has none.
+    /// The source's request budget group. A Runnel Transform run sends no source request, so it has none.
     pub(crate) fn budget_group(&self) -> Option<&str> {
         self.loaded().and_then(|loaded| loaded.plan.budget_group())
     }
 
     pub(crate) fn is_transform(&self) -> bool {
-        matches!(self.runner, EntryRunner::Sluice(_))
+        matches!(self.runner, EntryRunner::Transform(_))
     }
 }
 
@@ -414,8 +414,8 @@ fn parse(
 }
 
 /// Load one listed document and find when it runs. Its own diagnostics keep their document and
-/// gain the entry's place in their path. A document with a `sluice` block is read, not loaded:
-/// `sluice validate` is its check.
+/// gain the entry's place in their path. A document with a `transform` block is read, not loaded:
+/// `runnel-transform validate` is its check.
 fn load_entry(
     index: usize,
     connection: &Path,
@@ -448,7 +448,7 @@ fn load_entry(
                 return Err(ValidationFailure(vec![diagnostic(
                     "RNL-STAGE-NOT-FOUND",
                     format!("/connections/{index}/stage"),
-                    "stage must name a stage of the Connection's sluice key: a map of stage ids.",
+                    "stage must name a stage of the Connection's transform key: a map of stage ids.",
                 )]));
             }
             Some((document, bytes))
@@ -470,7 +470,7 @@ fn load_entry(
             let interval = runnel_core::interval::parse_interval_config(&document)
                 .map_err(|diagnostic| prefix(ValidationFailure(vec![diagnostic])))?
                 .map(|interval| interval.interval_seconds);
-            (EntryRunner::Sluice(transform), document, interval)
+            (EntryRunner::Transform(transform), document, interval)
         }
         None => {
             let loaded = load(connection).map_err(prefix)?;
@@ -503,9 +503,9 @@ fn load_entry(
     ))
 }
 
-/// The code of a Sluice connection Runnel cannot name, or `sluice validate` refused.
-pub(crate) const TRANSFORM_INVALID: &str = "RNL-SERVE-SLUICE-INVALID";
-pub(crate) const TRANSFORM_INVALID_MESSAGE: &str = "A connection with a sluice block must name a valid connection_id, and sluice validate must accept it.";
+/// The code of a Runnel Transform connection Runnel cannot name, or `runnel-transform validate` refused.
+pub(crate) const TRANSFORM_INVALID: &str = "RNL-SERVE-TRANSFORM-INVALID";
+pub(crate) const TRANSFORM_INVALID_MESSAGE: &str = "A connection with a transform block must name a valid connection_id, and runnel-transform validate must accept it.";
 
 /// The Connection document at `path` and its bytes. An unreadable or oversize document is left
 /// to the loader, whose diagnostics name it.
@@ -523,15 +523,15 @@ fn read_connection_document(path: &Path) -> Option<(Value, Vec<u8>)> {
     Some((document, bytes))
 }
 
-/// Whether the Connection holds a Sluice stage named `id`.
+/// Whether the Connection holds a Runnel Transform stage named `id`.
 fn has_stage(document: &Value, id: &str) -> bool {
-    runnel_core::transform::stages(document, runnel_core::transform::Tool::Sluice)
+    runnel_core::transform::stages(document, runnel_core::transform::Tool::Transform)
         .iter()
         .any(|entry| entry.form == runnel_core::transform::Form::Mapped && entry.id == Some(id))
 }
 
-/// The Connection document at `path` and its bytes, when it holds a Sluice block in the old
-/// single form and no Ouzel one: a Sluice connection of its own. A Connection whose `sluice` key
+/// The Connection document at `path` and its bytes, when it holds a Runnel Transform block in the old
+/// single form and no Runnel Enrich one: a Runnel Transform connection of its own. A Connection whose `transform` key
 /// is a map of stages is an extraction, and its stages are served by entries that name them.
 fn read_transform_document(path: &Path) -> Option<(Value, Vec<u8>)> {
     let (document, bytes) = read_connection_document(path)?;
@@ -540,23 +540,24 @@ fn read_transform_document(path: &Path) -> Option<(Value, Vec<u8>)> {
             .iter()
             .any(|entry| entry.form == runnel_core::transform::Form::Legacy)
     };
-    (legacy(runnel_core::transform::Tool::Sluice) && !legacy(runnel_core::transform::Tool::Ouzel))
-        .then_some((document, bytes))
+    (legacy(runnel_core::transform::Tool::Transform)
+        && !legacy(runnel_core::transform::Tool::Enrich))
+    .then_some((document, bytes))
 }
 
-/// The `connection_id` of the Sluice connection at `path`, when it still reads as one.
+/// The `connection_id` of the Runnel Transform connection at `path`, when it still reads as one.
 pub(crate) fn transform_connection_id(path: &Path) -> Option<String> {
     let (document, bytes) = read_transform_document(path)?;
     transform_entry(&document, &bytes, None).map(|entry| entry.connection_id)
 }
 
-/// The id of the Sluice stage `stage` of the Connection at `path`, when it is still there.
+/// The id of the Runnel Transform stage `stage` of the Connection at `path`, when it is still there.
 pub(crate) fn transform_stage_id(path: &Path, stage: &str) -> Option<String> {
     let (document, _) = read_connection_document(path)?;
     has_stage(&document, stage).then(|| stage.to_owned())
 }
 
-/// What Runnel keeps of a Sluice connection: its `id`, when valid, and its digest.
+/// What Runnel keeps of a Runnel Transform connection: its `id`, when valid, and its digest.
 fn transform_entry(document: &Value, bytes: &[u8], stage: Option<&str>) -> Option<TransformEntry> {
     document
         .get("id")
@@ -710,7 +711,7 @@ pub(crate) fn report(project: &ServeProject) -> Value {
             };
             serde_json::json!({
                 "connection_id": entry.connection_id(),
-                "runner": if entry.is_transform() { "sluice" } else { "runnel" },
+                "runner": if entry.is_transform() { "runnel-transform" } else { "runnel" },
                 "class": entry.class,
                 "cadence_seconds": cadence,
                 "phase_seconds": phase,

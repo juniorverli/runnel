@@ -64,8 +64,8 @@ impl Bundle {
             .arg(self.connection())
             .args(extra)
             // No companion tool is installed for these tests: the stage's own check is skipped.
-            .env("RUNNEL_SLUICE_BIN", "/nonexistent/sluice")
-            .env("RUNNEL_OUZEL_BIN", "/nonexistent/ouzel")
+            .env("RUNNEL_TRANSFORM_BIN", "/nonexistent/runnel-transform")
+            .env("RUNNEL_ENRICH_BIN", "/nonexistent/runnel-enrich")
             .env("HTTP_PROXY", "http://127.0.0.1:1")
             .env("HTTPS_PROXY", "http://127.0.0.1:1")
             .output()
@@ -118,8 +118,8 @@ fn validates(bundle: &Bundle) {
     let output = Command::new(env!("CARGO_BIN_EXE_runnel"))
         .args(["validate", "--connection"])
         .arg(bundle.connection())
-        .env("RUNNEL_SLUICE_BIN", "/nonexistent/sluice")
-        .env("RUNNEL_OUZEL_BIN", "/nonexistent/ouzel")
+        .env("RUNNEL_TRANSFORM_BIN", "/nonexistent/runnel-transform")
+        .env("RUNNEL_ENRICH_BIN", "/nonexistent/runnel-enrich")
         .output()
         .unwrap();
     assert!(output.status.success(), "{}", output_text(&output));
@@ -129,25 +129,28 @@ fn succeeded(output: &Output) {
     assert!(output.status.success(), "{}", output_text(output));
 }
 
-const OUZEL_FLAGS: [&str; 10] = [
+const RUNNEL_ENRICH_FLAGS: [&str; 10] = [
     "--with",
-    "ouzel",
-    "--ouzel-input",
+    "enrich",
+    "--enrich-input",
     "text:name",
-    "--ouzel-model",
+    "--enrich-model",
     "my-project/us-central1/gemini-2.5-flash",
-    "--ouzel-max-tokens",
+    "--enrich-max-tokens",
     "5000000",
-    "--ouzel-key",
+    "--enrich-key",
     "name",
 ];
 
 #[test]
-fn t49_a_sluice_stage_is_added_and_is_the_stage_the_connection_loads() {
+fn t49_a_transform_stage_is_added_and_is_the_stage_the_connection_loads() {
     let bundle = Bundle::new();
-    succeeded(&bundle.add(&["--with", "sluice"]));
+    succeeded(&bundle.add(&["--with", "transform"]));
     let text = bundle.text();
-    assert!(text.contains("\nsluice:\n  pokemon-sluice:\n"), "{text}");
+    assert!(
+        text.contains("\ntransform:\n  pokemon-transform:\n"),
+        "{text}"
+    );
     let sql = bundle.0.join("connections/pokemon/sql/pokemon.sql");
     assert!(sql.is_file());
     // The Connection with the stage is a Connection `validate` accepts.
@@ -155,11 +158,11 @@ fn t49_a_sluice_stage_is_added_and_is_the_stage_the_connection_loads() {
 }
 
 #[test]
-fn t49_an_ouzel_stage_is_added_with_the_default_id_and_table() {
+fn t49_an_enrich_stage_is_added_with_the_default_id_and_table() {
     let bundle = Bundle::new();
-    succeeded(&bundle.add(&OUZEL_FLAGS));
+    succeeded(&bundle.add(&RUNNEL_ENRICH_FLAGS));
     let text = bundle.text();
-    assert!(text.contains("\nouzel:\n  pokemon-ouzel:\n"), "{text}");
+    assert!(text.contains("\nenrich:\n  pokemon-enrich:\n"), "{text}");
     assert!(text.contains("pokemon_enriched"), "{text}");
     assert!(text.contains("\"max_tokens\":5000000"), "{text}");
     validates(&bundle);
@@ -171,7 +174,7 @@ fn t50_every_byte_outside_the_inserted_lines_is_kept() {
     let original = bundle.text();
     let commented = format!("# a note the owner wrote\n{original}# a closing note\n");
     std::fs::write(bundle.connection(), &commented).unwrap();
-    succeeded(&bundle.add(&["--with", "sluice"]));
+    succeeded(&bundle.add(&["--with", "transform"]));
     let after = bundle.text();
     assert!(
         after.starts_with(&commented),
@@ -179,21 +182,21 @@ fn t50_every_byte_outside_the_inserted_lines_is_kept() {
     );
     let inserted = &after[commented.len()..];
     assert!(
-        inserted.starts_with("sluice:\n  pokemon-sluice:\n"),
+        inserted.starts_with("transform:\n  pokemon-transform:\n"),
         "{inserted}"
     );
     // A second stage lands inside the key that exists, and the bytes after it stay.
     succeeded(&bundle.add(&[
         "--with",
-        "sluice",
-        "--sluice-stage",
+        "transform",
+        "--transform-stage",
         "second",
-        "--sluice-table",
+        "--transform-table",
         "pokemon_two=pokemon",
     ]));
     let twice = bundle.text();
     assert!(twice.starts_with(&commented));
-    assert_eq!(twice.matches("\nsluice:\n").count(), 1);
+    assert_eq!(twice.matches("\ntransform:\n").count(), 1);
     assert!(twice.contains("\n  second:\n"));
     assert!(twice.ends_with('\n'));
 }
@@ -201,15 +204,15 @@ fn t50_every_byte_outside_the_inserted_lines_is_kept() {
 #[test]
 fn t50_flow_style_is_refused_and_the_file_is_unchanged() {
     let bundle = Bundle::new();
-    let flow = format!("{}sluice: {{}}\n", bundle.text());
+    let flow = format!("{}transform: {{}}\n", bundle.text());
     // An empty flow map is the old single form; a map of stages in flow style is what cannot be extended.
     let flow = flow.replace(
-        "sluice: {}",
-        "sluice: {existing: {inputs: [{stream: pokemon}], outputs: {pokemon: {sql: sql/pokemon.sql, primary_key: [name]}}}}",
+        "transform: {}",
+        "transform: {existing: {inputs: [{stream: pokemon}], outputs: {pokemon: {sql: sql/pokemon.sql, primary_key: [name]}}}}",
     );
     std::fs::write(bundle.connection(), &flow).unwrap();
     let before = bundle.files();
-    let output = bundle.add(&["--with", "sluice", "--sluice-stage", "other"]);
+    let output = bundle.add(&["--with", "transform", "--transform-stage", "other"]);
     assert_eq!(refusals(&output), ["RNL-CONNECTION-ADD-FLOW-STYLE"]);
     assert_eq!(bundle.files(), before);
 }
@@ -217,9 +220,9 @@ fn t50_flow_style_is_refused_and_the_file_is_unchanged() {
 #[test]
 fn t50_a_stage_id_that_is_taken_changes_nothing() {
     let bundle = Bundle::new();
-    succeeded(&bundle.add(&["--with", "sluice"]));
+    succeeded(&bundle.add(&["--with", "transform"]));
     let before = bundle.files();
-    let output = bundle.add(&["--with", "sluice"]);
+    let output = bundle.add(&["--with", "transform"]);
     assert_eq!(refusals(&output), ["RNL-STAGE-ID-TAKEN"]);
     assert_eq!(bundle.files(), before);
 }
@@ -230,10 +233,10 @@ fn t51_each_refusal_comes_before_any_write() {
         (
             vec![
                 "--with",
-                "ouzel",
-                "--ouzel-model",
+                "enrich",
+                "--enrich-model",
                 "p/l/n",
-                "--ouzel-max-tokens",
+                "--enrich-max-tokens",
                 "10",
             ],
             "RNL-CONNECTION-ADD-REFUSED",
@@ -241,27 +244,27 @@ fn t51_each_refusal_comes_before_any_write() {
         (
             vec![
                 "--with",
-                "ouzel",
-                "--ouzel-input",
+                "enrich",
+                "--enrich-input",
                 "text:name",
-                "--ouzel-model",
+                "--enrich-model",
                 "p/l/n",
-                "--ouzel-key",
+                "--enrich-key",
                 "name",
             ],
-            "OUZ-TOKEN-LIMIT-REQUIRED",
+            "ENR-TOKEN-LIMIT-REQUIRED",
         ),
         (
             vec![
                 "--with",
-                "ouzel",
-                "--ouzel-input",
+                "enrich",
+                "--enrich-input",
                 "text:nothing",
-                "--ouzel-model",
+                "--enrich-model",
                 "p/l/n",
-                "--ouzel-max-tokens",
+                "--enrich-max-tokens",
                 "10",
-                "--ouzel-key",
+                "--enrich-key",
                 "name",
             ],
             "RNL-CONNECTION-ADD-REFUSED",
@@ -269,33 +272,33 @@ fn t51_each_refusal_comes_before_any_write() {
         (
             vec![
                 "--with",
-                "ouzel",
-                "--ouzel-input",
+                "enrich",
+                "--enrich-input",
                 "text:name",
-                "--ouzel-model",
+                "--enrich-model",
                 "p/l/n",
-                "--ouzel-max-tokens",
+                "--enrich-max-tokens",
                 "10",
-                "--ouzel-key",
+                "--enrich-key",
                 "name",
-                "--ouzel-taxonomy",
+                "--enrich-taxonomy",
                 "missing.yaml",
             ],
-            "OUZ-TAXONOMY-DRAFT",
+            "ENR-TAXONOMY-DRAFT",
         ),
         (
             vec![
                 "--with",
-                "ouzel",
-                "--ouzel-input",
+                "enrich",
+                "--enrich-input",
                 "text:name",
-                "--ouzel-model",
+                "--enrich-model",
                 "p/l/n",
-                "--ouzel-max-tokens",
+                "--enrich-max-tokens",
                 "10",
-                "--ouzel-key",
+                "--enrich-key",
                 "name",
-                "--ouzel-stream",
+                "--enrich-stream",
                 "nope",
             ],
             "RNL-STAGE-INPUT-INVALID",
@@ -303,46 +306,46 @@ fn t51_each_refusal_comes_before_any_write() {
         (
             vec![
                 "--with",
-                "ouzel",
-                "--ouzel-input",
+                "enrich",
+                "--enrich-input",
                 "text:name",
-                "--ouzel-model",
+                "--enrich-model",
                 "p/l/n",
-                "--ouzel-max-tokens",
+                "--enrich-max-tokens",
                 "10",
-                "--ouzel-key",
+                "--enrich-key",
                 "name",
-                "--ouzel-stream",
+                "--enrich-stream",
                 "other:pokemon",
             ],
             "RNL-STAGE-INPUT-ELSEWHERE",
         ),
         (
-            vec!["--with", "sluice", "--sluice-input", "nope"],
+            vec!["--with", "transform", "--transform-input", "nope"],
             "RNL-STAGE-INPUT-INVALID",
         ),
         (
-            vec!["--with", "sluice", "--ouzel-input", "file"],
+            vec!["--with", "transform", "--enrich-input", "file"],
             "RNL-CONNECTION-ADD-REFUSED",
         ),
         (
             // A stream of a Connection that is not in the bundle.
             vec![
                 "--with",
-                "sluice",
-                "--sluice-input",
+                "transform",
+                "--transform-input",
                 "pokemon",
-                "--sluice-input",
+                "--transform-input",
                 "battles:moves=battle_moves",
             ],
             "RNL-STAGE-INPUT-ELSEWHERE",
         ),
         (
-            vec!["--with", "sluice", "--sluice-stage", "Not Valid"],
+            vec!["--with", "transform", "--transform-stage", "Not Valid"],
             "RNL-STAGE-ID-INVALID",
         ),
         (
-            vec!["--with", "sluice", "--sluice-stage", "pokemon"],
+            vec!["--with", "transform", "--transform-stage", "pokemon"],
             "RNL-STAGE-ID-TAKEN",
         ),
     ];

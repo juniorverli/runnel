@@ -1,5 +1,5 @@
 //! Structured run lifecycle/resource log events, console output, JSON run results, and error
-//! formatting shared by `runnel run` and `sluice run`.
+//! formatting shared by `runnel run` and `runnel-transform run`.
 use runnel_core::commit::{HistoryReadDiagnostic, RunFailure, RunManifest, TerminalStatus};
 use runnel_core::destinations::RunOutputs;
 use runnel_core::digest::sha256_hex;

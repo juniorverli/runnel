@@ -93,8 +93,8 @@ pub(super) fn load_registered_source(
             "resources",
             "secrets",
             "config",
-            "sluice",
-            "ouzel",
+            "transform",
+            "enrich",
         ],
         &mut errors,
     );
@@ -231,9 +231,9 @@ pub(super) fn load_registered_source(
         serde_json::to_vec(&destination).expect("a JSON value serializes")
     };
     // A connection that declares no schema is written with the one the source declares, when its
-    // selected streams all declare the same one. An output connection of a `sluice` or an
-    // `ouzel` block keeps its own rule, below.
-    let derived = connection.get("sluice").is_some() || connection.get("ouzel").is_some();
+    // selected streams all declare the same one. An output connection of a `runnel-transform` or an
+    // `enrich` block keeps its own rule, below.
+    let derived = connection.get("transform").is_some() || connection.get("enrich").is_some();
     let declared: Vec<(&str, Option<Value>)> = source_plan
         .selected_streams
         .iter()
@@ -288,10 +288,10 @@ pub(super) fn load_registered_source(
         registration.contract.storage_requirements().data == destinations::DataStorage::Objects;
     // Native source plans do not implement per-stream object schemas, periodic
     // compaction or page continuations. Reject these options before effects. A connection with a
-    // `sluice` or an `ouzel` block is the exception for `stream_schemas`: there it holds the
+    // `runnel-transform` or an `enrich` block is the exception for `stream_schemas`: there it holds the
     // destination table schema of each output table, which the composition root reads. The input
     // stream is never written.
-    let transform = connection.get("sluice").is_some() || connection.get("ouzel").is_some();
+    let transform = connection.get("transform").is_some() || connection.get("enrich").is_some();
     let fields = registration
         .contract
         .allowed_fields()

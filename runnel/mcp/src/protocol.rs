@@ -433,10 +433,10 @@ mod tests {
             let mut server = server(allow, &[]);
             server
                 .companions
-                .set(Companion::Sluice, "/nonexistent/sluice".into());
+                .set(Companion::Transform, "/nonexistent/runnel-transform".into());
             server
                 .companions
-                .set(Companion::Ouzel, "/nonexistent/ouzel".into());
+                .set(Companion::Enrich, "/nonexistent/runnel-enrich".into());
             let responses = exchange(&server, &lines);
             responses[1]["result"]["tools"]
                 .as_array()
@@ -449,17 +449,17 @@ mod tests {
                             "run",
                             "state_reset",
                             "connection_add",
-                            "sluice_run",
-                            "ouzel_run",
+                            "transform_run",
+                            "enrich_run",
                             "destination_check",
                             "connection_create",
                             "state_import",
                             "repair_run",
                             "repair_abandon",
-                            "ouzel_cache_prune",
-                            "ouzel_taxonomy_propose",
-                            "ouzel_taxonomy_approve",
-                            "ouzel_taxonomy_drift",
+                            "enrich_cache_prune",
+                            "enrich_taxonomy_propose",
+                            "enrich_taxonomy_approve",
+                            "enrich_taxonomy_drift",
                         ]
                         .contains(&tool["name"].as_str().unwrap())
                     );
@@ -473,15 +473,15 @@ mod tests {
             "run",
             "state_reset",
             "connection_add",
-            "sluice_run",
-            "ouzel_run",
+            "transform_run",
+            "enrich_run",
         ] {
             assert!(!default.contains(&writing.to_owned()), "{writing}");
         }
         let allowed = names(true);
         assert_eq!(allowed.len(), default.len() + 14);
         assert!(allowed.contains(&"run".to_owned()));
-        assert!(allowed.contains(&"ouzel_run".to_owned()));
+        assert!(allowed.contains(&"enrich_run".to_owned()));
     }
 
     #[test]
@@ -491,7 +491,7 @@ mod tests {
         lines.push(request(
             3,
             "tools/call",
-            json!({"name": "ouzel_run", "arguments": {"connection": "connection.yaml", "max_runs": 1}}),
+            json!({"name": "enrich_run", "arguments": {"connection": "connection.yaml", "max_runs": 1}}),
         ));
         let responses = exchange(&server(true, &[]), &lines);
         let offered: Vec<&str> = responses[1]["result"]["tools"]
@@ -500,8 +500,8 @@ mod tests {
             .iter()
             .map(|tool| tool["name"].as_str().unwrap())
             .collect();
-        assert!(!offered.contains(&"sluice_run"));
-        assert!(!offered.contains(&"ouzel_run"));
+        assert!(!offered.contains(&"transform_run"));
+        assert!(!offered.contains(&"enrich_run"));
         let result = &responses[2]["result"];
         assert_eq!(result["isError"], true);
         assert_eq!(

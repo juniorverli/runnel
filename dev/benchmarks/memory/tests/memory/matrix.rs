@@ -440,7 +440,7 @@ fn matrix_source(cell: &Cell, origin: &str) -> Value {
                 "http_method":"POST","request_body_json":{"kind":"matrix"}},
             "polling_requester":{"type":"HttpRequester","url_base":origin,"path":job},
             "status_extractor":{"type":"DpathExtractor","field_path":["status"]},
-            "status_mapping":{"type":"AsyncJobStatusMap","running":["RUNNING"],
+            "status_mapping":{"running":["RUNNING"],
                 "completed":["FULFILLED"],"failed":["FAILED"],"timeout":["EXPIRED"]},
             "download_requester":{"type":"HttpRequester","url_base":origin,
                 "path":format!("{job}/results")},

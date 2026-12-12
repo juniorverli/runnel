@@ -4245,64 +4245,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1a80800c0488c3a21695ea981a54918fbb37abf04f4d0720c453632255e2ff0e"
 
 [[package]]
-name = "ouzel-cli"
-version = "0.1.0-rc.1"
-dependencies = [
- "arrow 59.3.3",
- "base64 0.22.1",
- "chrono",
- "clap",
- "crc32c",
- "csv",
- "google-cloud-auth",
- "google-cloud-gax",
- "google-cloud-storage",
- "httpdate",
- "jsonschema",
- "opentelemetry",
- "opentelemetry-proto",
- "opentelemetry_sdk",
- "ouzel-engine",
- "parquet",
- "prost 0.14.6",
- "reqwest",
- "runnel-core",
- "runnel-destinations",
- "runnel-files",
- "runnel-formats",
- "runnel-gcp-auth",
- "runnel-gcs",
- "runnel-gcs-client",
- "runnel-http",
- "runnel-iceberg",
- "runnel-local",
- "runnel-pubsub",
- "runnel-runtime",
- "serde",
- "serde-saphyr",
- "serde_json",
- "tiny_http",
- "tokio",
- "url",
- "uuid",
-]
-
-[[package]]
-name = "ouzel-engine"
-version = "0.1.0-rc.1"
-dependencies = [
- "chrono",
- "hex",
- "jsonschema",
- "minijinja",
- "proptest",
- "serde",
- "serde-saphyr",
- "serde_json",
- "sha2 0.11.3",
-]
-
-[[package]]
 name = "parking_lot"
 version = "0.12.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5322,6 +5264,64 @@ dependencies = [
 ]
 
 [[package]]
+name = "runnel-enrich-cli"
+version = "0.1.0-rc.1"
+dependencies = [
+ "arrow 59.3.3",
+ "base64 0.22.1",
+ "chrono",
+ "clap",
+ "crc32c",
+ "csv",
+ "google-cloud-auth",
+ "google-cloud-gax",
+ "google-cloud-storage",
+ "httpdate",
+ "jsonschema",
+ "opentelemetry",
+ "opentelemetry-proto",
+ "opentelemetry_sdk",
+ "parquet",
+ "prost 0.14.6",
+ "reqwest",
+ "runnel-core",
+ "runnel-destinations",
+ "runnel-enrich-engine",
+ "runnel-files",
+ "runnel-formats",
+ "runnel-gcp-auth",
+ "runnel-gcs",
+ "runnel-gcs-client",
+ "runnel-http",
+ "runnel-iceberg",
+ "runnel-local",
+ "runnel-pubsub",
+ "runnel-runtime",
+ "serde",
+ "serde-saphyr",
+ "serde_json",
+ "tiny_http",
+ "tokio",
+ "url",
+ "uuid",
+]
+
+[[package]]
+name = "runnel-enrich-engine"
+version = "0.1.0-rc.1"
+dependencies = [
+ "chrono",
+ "hex",
+ "jsonschema",
+ "minijinja",
+ "proptest",
+ "serde",
+ "serde-saphyr",
+ "serde_json",
+ "sha2 0.11.3",
+]
+
+[[package]]
 name = "runnel-files"
 version = "0.1.0-rc.1"
 dependencies = [
@@ -5789,6 +5789,47 @@ dependencies = [
 [[package]]
 name = "runnel-test-fixtures"
 version = "0.1.0-rc.1"
+
+[[package]]
+name = "runnel-transform"
+version = "0.1.0-rc.1"
+dependencies = [
+ "arrow 59.3.3",
+ "datafusion",
+ "datafusion-functions-json",
+ "object_store",
+ "tokio",
+ "url",
+]
+
+[[package]]
+name = "runnel-transform-cli"
+version = "0.1.0-rc.1"
+dependencies = [
+ "arrow 59.3.3",
+ "base64 0.23.1",
+ "chrono",
+ "clap",
+ "hex",
+ "opentelemetry-proto",
+ "parquet",
+ "prost 0.14.6",
+ "runnel-core",
+ "runnel-destinations",
+ "runnel-files",
+ "runnel-formats",
+ "runnel-gcs",
+ "runnel-gcs-client",
+ "runnel-iceberg",
+ "runnel-local",
+ "runnel-runtime",
+ "runnel-transform",
+ "runnel-view",
+ "serde_json",
+ "sha2 0.11.3",
+ "tiny_http",
+ "uuid",
+]
 
 [[package]]
 name = "runnel-view"
@@ -6285,47 +6326,6 @@ name = "slab"
 version = "0.4.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5"
-
-[[package]]
-name = "sluice"
-version = "0.1.0-rc.1"
-dependencies = [
- "arrow 59.3.3",
- "datafusion",
- "datafusion-functions-json",
- "object_store",
- "tokio",
- "url",
-]
-
-[[package]]
-name = "sluice-cli"
-version = "0.1.0-rc.1"
-dependencies = [
- "arrow 59.3.3",
- "base64 0.23.1",
- "chrono",
- "clap",
- "hex",
- "opentelemetry-proto",
- "parquet",
- "prost 0.14.6",
- "runnel-core",
- "runnel-destinations",
- "runnel-files",
- "runnel-formats",
- "runnel-gcs",
- "runnel-gcs-client",
- "runnel-iceberg",
- "runnel-local",
- "runnel-runtime",
- "runnel-view",
- "serde_json",
- "sha2 0.11.3",
- "sluice",
- "tiny_http",
- "uuid",
-]
 
 [[package]]
 name = "smallvec"

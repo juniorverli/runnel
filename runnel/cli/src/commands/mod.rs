@@ -91,14 +91,14 @@ pub(crate) fn load_connection_for_source(
     runnel_core::load_connection_for_source(&connection, runnel_core::LoadScope::All, None)
 }
 
-/// `validate`, `run` and `serve` refuse a connection with a `sluice` block or an `ouzel` block.
-/// Runnel does not transform or enrich: the `sluice` block belongs to Sluice, and `sluice run` runs
-/// the connection that carries it; the `ouzel` block belongs to Ouzel, and `ouzel run` runs it.
+/// `validate`, `run` and `serve` refuse a connection with a `transform` block or an `enrich` block.
+/// Runnel does not transform or enrich: the `transform` block belongs to Runnel Transform, and `runnel-transform run` runs
+/// the connection that carries it; the `enrich` block belongs to Runnel Enrich, and `runnel-enrich run` runs it.
 /// The refusal comes before any source or commit effect, from the one reading of the block the
 /// core's `connection_document` gives, so the three commands refuse the same configurations. A
 /// command that never runs a connection (`state`, `read`, `discover`, ...) does not call this. A
-/// serve project reads a connection with a `sluice` block before this check and runs it as a
-/// `sluice run` child instead (`serve::sluice`); it still refuses an `ouzel` block here. A
+/// serve project reads a connection with a `transform` block before this check and runs it as a
+/// `runnel-transform run` child instead (`serve::runnel-transform`); it still refuses an `enrich` block here. A
 /// block the core refuses for its own reason (an invalid block, a source other than `runnel-view`)
 /// surfaces from the load first.
 pub(crate) fn check_transform(
@@ -110,23 +110,23 @@ pub(crate) fn check_transform(
             .as_ref()
             .is_some_and(|connection| connection.get(key).is_some())
     };
-    if has("ouzel") {
+    if has("enrich") {
         return Err(runnel_core::ValidationFailure(vec![
             runnel_core::Diagnostic {
-                code: "RNL-OUZEL-NOT-IN-RUNNEL",
+                code: "RNL-ENRICH-NOT-IN-RUNNEL",
                 document: "connection",
-                path: "/ouzel".to_owned(),
+                path: "/enrich".to_owned(),
                 message: ENRICH_NOT_IN_RUNNEL_MESSAGE,
                 http_error: None,
             },
         ]));
     }
-    if has("sluice") {
+    if has("transform") {
         return Err(runnel_core::ValidationFailure(vec![
             runnel_core::Diagnostic {
-                code: "RNL-SLUICE-NOT-IN-RUNNEL",
+                code: "RNL-TRANSFORM-NOT-IN-RUNNEL",
                 document: "connection",
-                path: "/sluice".to_owned(),
+                path: "/transform".to_owned(),
                 message: NOT_IN_RUNNEL_MESSAGE,
                 http_error: None,
             },
@@ -135,11 +135,11 @@ pub(crate) fn check_transform(
     Ok(())
 }
 
-/// The message of `RNL-OUZEL-NOT-IN-RUNNEL`.
-const ENRICH_NOT_IN_RUNNEL_MESSAGE: &str = "Runnel does not enrich. A connection with an ouzel block is run by `ouzel run`, and the origin connection it reads is run by `runnel run`.";
+/// The message of `RNL-ENRICH-NOT-IN-RUNNEL`.
+const ENRICH_NOT_IN_RUNNEL_MESSAGE: &str = "Runnel does not enrich. A connection with an enrich block is run by `runnel-enrich run`, and the origin connection it reads is run by `runnel run`.";
 
-/// The message of `RNL-SLUICE-NOT-IN-RUNNEL`.
-const NOT_IN_RUNNEL_MESSAGE: &str = "Runnel does not transform. A connection with a sluice block is run by `sluice run`, and the origin connection it reads is run by `runnel run`.";
+/// The message of `RNL-TRANSFORM-NOT-IN-RUNNEL`.
+const NOT_IN_RUNNEL_MESSAGE: &str = "Runnel does not transform. A connection with a transform block is run by `runnel-transform run`, and the origin connection it reads is run by `runnel run`.";
 
 /// Load the full configuration and check linked adapters for maintenance.
 #[cfg(feature = "iceberg")]

@@ -1,5 +1,5 @@
 //! Every source and destination type has a page under `docs/reference/sources/` or
-//! `docs/reference/destinations/`, the README links each page, and the write modes a destination
+//! `docs/reference/destinations/`, the README links both indexes, and the write modes a destination
 //! page states are the ones the destination accepts. The modes come from the shipped manifest
 //! under `destinations/`; for each adapter this build compiles they are also compared with the
 //! pairs of source and write mode that `runnel validate` accepts (`operation_capabilities`).
@@ -121,7 +121,7 @@ fn destination_types() -> Vec<String> {
     catalog_ids().into_iter().map(str::to_owned).collect()
 }
 
-/// A directory of `sources/` is a source type, except `derived` (the family a sluice or ouzel
+/// A directory of `sources/` is a source type, except `derived` (the family a runnel-transform or runnel-enrich
 /// connection reads through) and `pokeapi` (a shipped example manifest of the `api` type).
 fn source_types() -> Vec<String> {
     let mut types: Vec<String> = std::fs::read_dir(root().join("sources"))
@@ -148,9 +148,13 @@ fn cargo_features() -> BTreeSet<String> {
 }
 
 #[test]
-fn every_destination_type_has_a_page_the_index_and_the_readme_link() {
-    let index = read("docs/reference/destinations/README.md");
-    let readme = read("README.md");
+fn every_destination_page_is_reachable_through_its_index() {
+    let index_path = "docs/reference/destinations/README.md";
+    let index = read(index_path);
+    assert!(
+        read("README.md").contains(&format!("]({index_path})")),
+        "the README does not link {index_path}"
+    );
     for id in destination_types()
         .into_iter()
         .chain(["iceberg".to_owned()])
@@ -162,10 +166,6 @@ fn every_destination_type_has_a_page_the_index_and_the_readme_link() {
             "the index does not link {id}"
         );
         assert!(
-            readme.contains(&format!("({page})")),
-            "the README does not link {page}"
-        );
-        assert!(
             read(&page).contains("\n## At a glance\n"),
             "{page} has no fact table"
         );
@@ -173,9 +173,13 @@ fn every_destination_type_has_a_page_the_index_and_the_readme_link() {
 }
 
 #[test]
-fn every_source_type_has_a_page_the_index_and_the_readme_link() {
-    let index = read("docs/reference/sources/README.md");
-    let readme = read("README.md");
+fn every_source_page_is_reachable_through_its_index() {
+    let index_path = "docs/reference/sources/README.md";
+    let index = read(index_path);
+    assert!(
+        read("README.md").contains(&format!("]({index_path})")),
+        "the README does not link {index_path}"
+    );
     let types = source_types();
     assert!(types.len() >= 9, "sources found: {types:?}");
     for id in types {
@@ -184,10 +188,6 @@ fn every_source_type_has_a_page_the_index_and_the_readme_link() {
         assert!(
             index.contains(&format!("]({id}.md)")),
             "the index does not link {id}"
-        );
-        assert!(
-            readme.contains(&format!("({page})")),
-            "the README does not link {page}"
         );
         assert!(
             read(&page).contains("\n## At a glance\n"),

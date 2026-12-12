@@ -167,10 +167,10 @@ pub(crate) fn validate(connection: Option<&Path>, json: bool) -> ExitCode {
 }
 
 /// The exit of a valid Connection: when it holds stages, the companion tool of each checks its
-/// stage as a child (`sluice validate --stage`, `ouzel validate --stage`). A tool that is not
+/// stage as a child (`runnel-transform validate --stage`, `runnel-enrich validate --stage`). A tool that is not
 /// installed is a warning, because the Connection itself is valid.
 fn stages_exit(connection: Option<&Path>) -> ExitCode {
-    use super::companion::{OUZEL, SLUICE, ToolValidation, validate_quietly};
+    use super::companion::{ENRICH, TRANSFORM, ToolValidation, validate_quietly};
     use runnel_core::transform::{Tool, stages};
     let Some(path) = connection else {
         return ExitCode::from(EXIT_SUCCESS);
@@ -178,7 +178,7 @@ fn stages_exit(connection: Option<&Path>) -> ExitCode {
     let Ok(document) = runnel_core::read_document_value(path, "connection") else {
         return ExitCode::from(EXIT_SUCCESS);
     };
-    for (tool, program) in [(Tool::Sluice, &SLUICE), (Tool::Ouzel, &OUZEL)] {
+    for (tool, program) in [(Tool::Transform, &TRANSFORM), (Tool::Enrich, &ENRICH)] {
         for entry in stages(&document, tool) {
             let Some(id) = entry.id else { continue };
             let arguments = [
@@ -206,8 +206,8 @@ fn stages_exit(connection: Option<&Path>) -> ExitCode {
 }
 
 /// `runnel validate --serve-project`: the serve project and every Connection document it lists,
-/// offline, with the resource options at their defaults. A connection with a `sluice` block is
-/// checked by `sluice validate` as a child, or skipped with a warning when Sluice is not installed.
+/// offline, with the resource options at their defaults. A connection with a `transform` block is
+/// checked by `runnel-transform validate` as a child, or skipped with a warning when Runnel Transform is not installed.
 pub(crate) fn validate_serve_project(path: &Path, json: bool) -> ExitCode {
     let resources = super::resources::ResourceArgs::default();
     let load = |connection: &Path| load_connection(Some(connection));
@@ -225,7 +225,7 @@ pub(crate) fn validate_serve_project(path: &Path, json: bool) -> ExitCode {
             return ExitCode::from(EXIT_NOT_STARTED);
         }
     };
-    let checks = super::serve::sluice::check_transforms(&project);
+    let checks = super::serve::transform::check_transforms(&project);
     if !checks.failures.is_empty() {
         if json {
             eprintln!("{}", serde_json::Value::Array(checks.failures));
@@ -256,7 +256,7 @@ pub(crate) fn validate_serve_project(path: &Path, json: bool) -> ExitCode {
             .map(|group| format!(", budget_group {group}"))
             .unwrap_or_default();
         let runner = if entry.is_transform() {
-            ", runs sluice"
+            ", runs runnel-transform"
         } else {
             ""
         };

@@ -1,5 +1,5 @@
 //! The derived-output runner shared by the tools that write tables derived from a connection's
-//! committed rows: Sluice (SQL over the rows) and Ouzel (enrichment of the rows).
+//! committed rows: Runnel Transform (SQL over the rows) and Runnel Enrich (enrichment of the rows).
 //!
 //! The runner owns what is the same for every such tool: the input run that captures the origin
 //! view ([`sink`]), the output connection `<connection>--<table>` of each table ([`output`]), the
@@ -27,25 +27,25 @@ pub mod spool;
 pub mod table;
 pub mod target;
 
-/// The block of the connection document that a derived stage runs for: `sluice` or `ouzel`. A
+/// The block of the connection document that a derived stage runs for: `runnel-transform` or `runnel-enrich`. A
 /// refusal of the stage points at the block's own keys, so each tool's diagnostics name its own
 /// block.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Block(&'static str);
 
 impl Block {
-    /// The `sluice` block.
-    pub const SLUICE: Self = Self("sluice");
-    /// The `ouzel` block.
-    pub const OUZEL: Self = Self("ouzel");
+    /// The `transform` block.
+    pub const TRANSFORM: Self = Self("transform");
+    /// The `enrich` block.
+    pub const ENRICH: Self = Self("enrich");
 
     /// The run outcome code of a stage whose input streams cannot be named.
     #[must_use]
     pub fn input_invalid_code(self) -> &'static str {
-        if self == Self::OUZEL {
-            "ouzel_input_invalid"
+        if self == Self::ENRICH {
+            "enrich_input_invalid"
         } else {
-            "sluice_input_invalid"
+            "transform_input_invalid"
         }
     }
 

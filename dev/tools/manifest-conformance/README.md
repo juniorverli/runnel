@@ -111,10 +111,11 @@ target/debug/manifest-conformance --execute \
   --report target/in-repository-five-conformance.json
 ```
 
-For each manifest the tool writes three documents to a scratch directory: a Source (the manifest's
-absolute path, `config` and `secrets`), a Destination, and a Connection that links both
-and holds the streams and the `output` block. It then calls `runnel validate --connection` on the
-Connection document. `--keep` leaves the three files in place. `--runnel` defaults to
+For each manifest the tool writes a bundle to a scratch directory: the manifest under
+`manifests/<id>/manifest.yaml`, and a Connection whose `source` block names it (with its `config` and
+`secrets`), whose `destination` block names the destination, and which holds the streams and the `output`
+block. It then calls `runnel validate --connection` on the Connection document. `--keep` leaves the
+bundle in place. `--runnel` defaults to
 `debug/runnel` under `CARGO_TARGET_DIR`, or under `target` when that variable is not set.
 
 Native DuckDB 1.5.6 must be installed and available to the linker/loader. CI uses

@@ -174,18 +174,14 @@ fn row_schema() -> Value {
     })
 }
 
+/// A native manifest: these tests run in builds without the Airbyte importer.
 fn origin_source() -> Value {
     json!({
-        "type": "DeclarativeSource", "version": "7.32.0",
-        "check": {"type": "CheckStream", "stream_names": [STREAM]},
+        "api_version": "runnel/v1", "kind": "manifest", "id": "origin-source", "version": "0.1.0",
+        "base_url": "https://fixture.invalid/api/",
+        "check": {"stream_names": [STREAM]},
         "streams": [{
-            "type": "DeclarativeStream", "name": STREAM,
-            "retriever": {"type": "SimpleRetriever", "requester": {
-                "type": "HttpRequester", "url_base": "https://fixture.invalid/api/", "path": STREAM
-            }, "record_selector": {"type": "RecordSelector", "extractor": {
-                "type": "DpathExtractor", "field_path": ["records"]
-            }}},
-            "schema_loader": {"type": "InlineSchemaLoader", "schema": row_schema()}
+            "name": STREAM, "path": STREAM, "records_path": ["records"], "schema": row_schema()
         }]
     })
 }

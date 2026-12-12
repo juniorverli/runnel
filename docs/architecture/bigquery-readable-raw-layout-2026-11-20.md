@@ -281,7 +281,7 @@ is strictly before `--closed-before` (default: today in UTC), so the open day is
   finds nothing to do and writes nothing. Files compacted by an earlier build (`part-<first>-<last>`)
   are merged and retired like the rest.
 - Only the raw area changes. The pointer, the views, the staged objects and the publication record
-  stay byte for byte the same, so `runnel-view` and Sluice, which read through the pointer, see the
+  stay byte for byte the same, so `runnel-view` and Runnel Transform, which read through the pointer, see the
   same rows before and after, and the staging collector has nothing new to consider.
 - Safety, in order. The merged file is written create-only and read back: its bytes must hash as the
   merge produced them, and its rows must equal the sum of the rows of the files it merges. Only then

@@ -224,20 +224,101 @@ fn component_at(manifest: &Value, path: &str) -> String {
         .to_owned()
 }
 
-fn validate(
-    args: &Args,
+/// Sets `additionalProperties: false` on every object schema that leaves it open.
+fn close_objects(schema: &mut Value) {
+    match schema {
+        Value::Object(object) => {
+            let is_object_schema =
+                object.get("type") == Some(&json!("object")) || object.contains_key("properties");
+            if is_object_schema
+                && object.get("additionalProperties") != Some(&json!(false))
+                && !object
+                    .get("additionalProperties")
+                    .is_some_and(Value::is_object)
+            {
+                object.insert("additionalProperties".into(), json!(false));
+            }
+            object.values_mut().for_each(close_objects);
+        }
+        Value::Array(items) => items.iter_mut().for_each(close_objects),
+        _ => {}
+    }
+}
+
+/// A corpus document converted by the importer: the native manifest as a value, and written to a
+/// file the loader reads. The corpus is in the Airbyte declarative format; Runnel runs manifests of
+/// its own, so what the tool validates and runs is what `runnel manifest import --from airbyte`
+/// writes for the document. The fixture generator keeps reading the Airbyte-format document, which
+/// holds the spec, the schemas and the response shapes it derives its stand-ins from.
+struct Converted {
+    manifest: Value,
+    /// The converted manifest, written for the loader.
+    path: PathBuf,
+    /// The document in the corpus it was converted from.
+    original: PathBuf,
+}
+
+/// Converts `manifest` (the document at `source`) with the importer, the code `runnel manifest
+/// import --from airbyte` runs, and writes the result under `scratch/native/<name>.yaml` (JSON,
+/// which is YAML). A conversion the importer refuses is reported with its first diagnostic.
+fn convert(
     scratch: &Path,
     name: &str,
     source: &Path,
     manifest: &Value,
+) -> Result<Converted, Box<Outcome>> {
+    let refused = |code: &str, message: String| {
+        let mut outcome = Outcome::failed(name, code);
+        outcome.message = message;
+        Box::new(outcome)
+    };
+    let native = runnel_core::native_manifest::import_airbyte(manifest.clone(), name, Some(source))
+        .map_err(|failure| {
+            let first = failure.0.first();
+            let code = first.map_or("TOOL-IMPORT", |diagnostic| diagnostic.code);
+            let path = first.map_or("", |diagnostic| diagnostic.path.as_str());
+            let mut outcome = Outcome::failed(name, code);
+            outcome.path = path.to_owned();
+            outcome.message = format!("{code} at {path} (import)");
+            Box::new(outcome)
+        })?;
+    let mut native = native;
+    // A Runnel `config_schema` closes every object; the specification of the declarative format
+    // leaves them open. The corpus is measured with them closed, as an author closes them.
+    if let Some(schema) = native.get_mut("config_schema") {
+        close_objects(schema);
+    }
+    let directory = scratch.join("native");
+    let path = directory.join(format!("{name}.yaml"));
+    std::fs::create_dir_all(&directory)
+        .and_then(|()| {
+            std::fs::write(
+                &path,
+                serde_json::to_vec_pretty(&native).unwrap_or_default(),
+            )
+        })
+        .map_err(|_| refused("TOOL-WRITE", "TOOL-WRITE".to_owned()))?;
+    Ok(Converted {
+        manifest: native,
+        path,
+        original: source.to_owned(),
+    })
+}
+
+fn validate(
+    args: &Args,
+    scratch: &Path,
+    name: &str,
+    manifest: &Value,
     text: &str,
     adapted: bool,
+    native: &Converted,
 ) -> Outcome {
     // The streams that run, and the ones the loader leaves out (a Custom component, a validation
     // failure or a compile failure). The connection fixture over every stream supplies the config
     // that picks a selective authenticator and that the passes read.
     let every = generate::documents_for(name, manifest, text, None);
-    let support = runnel_core::stream_support(manifest, &every.connection).ok();
+    let support = runnel_core::stream_support(&native.manifest, &every.connection).ok();
     let counts = support.as_ref().map(|support| StreamCounts {
         supported: if support.shared.is_some() {
             0
@@ -290,7 +371,7 @@ fn validate(
     let document = generate::connection_document(name, &documents);
     if std::fs::create_dir_all(&manifest_dir)
         .and_then(|()| std::fs::create_dir_all(&connection_dir))
-        .and_then(|()| std::fs::copy(source, manifest_dir.join("manifest.yaml")).map(|_| ()))
+        .and_then(|()| std::fs::copy(&native.path, manifest_dir.join("manifest.yaml")).map(|_| ()))
         .and_then(|()| {
             std::fs::write(
                 &connection,
@@ -305,7 +386,7 @@ fn validate(
         // Only this process has the supplied overlays. Compile the original input here so
         // the loader can apply the patch after checking it against the original digest.
         runnel_secret_manager::register_secret_syntax();
-        runnel_core::load_source_execution(source, documents.connection.clone())
+        runnel_core::load_source_execution(&native.original, documents.connection.clone())
             .map_err(|error| {
                 let diagnostic = error.0.first();
                 let code = diagnostic.map_or("UNKNOWN", |diagnostic| diagnostic.code);
@@ -334,9 +415,9 @@ fn validate(
                         .filter(|(stream, _)| allowed.contains(stream))
                         .map(|(name, incremental)| execute::StreamPlan { name, incremental })
                         .collect();
-                    execute::smoke_streams(source, manifest, &documents.connection, &plan)
+                    execute::smoke_streams(&native.path, manifest, &documents.connection, &plan)
                 }
-                None => execute::smoke(source, manifest, &documents.connection),
+                None => execute::smoke(&native.path, manifest, &documents.connection),
             });
         }
         return outcome;
@@ -581,17 +662,20 @@ fn main() -> ExitCode {
                 let patched = (manifest != published)
                     .then(|| serde_json::to_string(&manifest).unwrap_or_default());
                 let read = patched.as_deref().unwrap_or(&text);
-                let outcome = args.manifest_policy.core().scoped(|| {
-                    validate(
-                        &args,
-                        &scratch,
-                        name,
-                        &source,
-                        &manifest,
-                        read,
-                        applied_overlay.is_some(),
-                    )
-                });
+                let outcome = match convert(&scratch, name, &source, &manifest) {
+                    Ok(native) => args.manifest_policy.core().scoped(|| {
+                        validate(
+                            &args,
+                            &scratch,
+                            name,
+                            &manifest,
+                            read,
+                            applied_overlay.is_some(),
+                            &native,
+                        )
+                    }),
+                    Err(outcome) => *outcome,
+                };
                 let component = if outcome.code.is_some() {
                     component_at(&manifest, &outcome.path)
                 } else {

@@ -1,6 +1,6 @@
 //! The output connections of a derived output: one synthetic connection per output table.
 //!
-//! A tool that derives tables from another connection's committed rows (Sluice with SQL, Ouzel with
+//! A tool that derives tables from another connection's committed rows (Runnel Transform with SQL, Runnel Enrich with
 //! enrichment) writes each output table through a nested run of its own, under the connection ID
 //! `<connection>--<table>`. This module reads the output definition ([`OutputSpec`]), builds the
 //! one Connection of each nested run, with the document of its source family attached, and names the
@@ -22,7 +22,7 @@ const OUTPUT_ID_JOINER: &str = "--";
 /// The connection-owned destination fields, from the one list the document model owns.
 const OUTPUT_FIELDS: &[&str] = runnel_core::documents::CONNECTION_OWNED_DESTINATION_FIELDS;
 
-/// One output table of a derived output, read: the text that defines its rows (the SQL of a Sluice
+/// One output table of a derived output, read: the text that defines its rows (the SQL of a Runnel Transform
 /// block) and the destination schema its rows are checked against.
 #[derive(Clone)]
 pub struct OutputSpec {
@@ -130,7 +130,7 @@ pub fn output_configurations(
             let connection_id = format!("{}{OUTPUT_ID_JOINER}{}", loaded.connection_id, output.table);
             if !runnel_core::commit::valid_segment(&connection_id) {
                 return Err(refuse(
-                    "RNL-SLUICE-OUTPUT-CONNECTION-INVALID",
+                    "RNL-TRANSFORM-OUTPUT-CONNECTION-INVALID",
                     &block.output_path(&output.table),
                     "The connection ID joined with the output table name is not a valid connection ID: it is too long or holds a character a connection ID does not allow.",
                 ));

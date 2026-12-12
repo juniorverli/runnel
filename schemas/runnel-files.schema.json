@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Runnel files document",
-  "description": "The document of a files source (kind: files). It declares streams of Parquet, CSV, JSON, JSONL, Avro, ORC or Excel (.xlsx) objects under local file:/// or object-storage prefixes, written by anything. This schema checks shape only; runnel validate and sluice run stay authoritative: they also refuse overlapping prefixes (RNL-FILES-PATH-OVERLAP) and duplicate column names (RNL-FILES-COLUMN-DUPLICATE). See docs/reference/sources/files.md.",
+  "description": "The document of a files source (kind: files). It declares streams of Parquet, CSV, JSON, JSONL, Avro, ORC or Excel (.xlsx) objects under local file:/// or object-storage prefixes, written by anything. This schema checks shape only; runnel validate and runnel-transform run stay authoritative: they also refuse overlapping prefixes (RNL-FILES-PATH-OVERLAP) and duplicate column names (RNL-FILES-COLUMN-DUPLICATE). See docs/reference/sources/files.md.",
   "type": "object",
   "required": ["api_version", "kind", "format", "streams"],
   "additionalProperties": false,
@@ -41,7 +41,7 @@
         "additionalProperties": false,
         "properties": {
           "name": {
-            "description": "The stream, and the relation its SQL reads. 1 to 512 characters without control characters; a sluice block also requires a lower-case identifier.",
+            "description": "The stream, and the relation its SQL reads. 1 to 512 characters without control characters; a transform block also requires a lower-case identifier.",
             "type": "string",
             "minLength": 1,
             "maxLength": 512
@@ -74,7 +74,7 @@
             "items": {"type": "string", "minLength": 1, "maxLength": 256}
           },
           "columns": {
-            "description": "Optional: the columns the stream reads, as a projection. The relation the SQL reads is exactly these columns, in this order; other columns of the objects are ignored. Every object must hold each declared column with a compatible Parquet type, or the run stops with RNL-FILES-SCHEMA-MISMATCH. Without columns the stream reads the objects' own columns. sluice validate plans the SQL over them. Adding or changing columns on a stream that has a cursor is refused as a changed source document until the stream is reset with runnel state reset.",
+            "description": "Optional: the columns the stream reads, as a projection. The relation the SQL reads is exactly these columns, in this order; other columns of the objects are ignored. Every object must hold each declared column with a compatible Parquet type, or the run stops with RNL-FILES-SCHEMA-MISMATCH. Without columns the stream reads the objects' own columns. runnel-transform validate plans the SQL over them. Adding or changing columns on a stream that has a cursor is refused as a changed source document until the stream is reset with runnel state reset.",
             "type": "array",
             "minItems": 1,
             "maxItems": 1024,

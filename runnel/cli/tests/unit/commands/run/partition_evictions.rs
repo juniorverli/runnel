@@ -50,22 +50,29 @@ impl SecretPort for NoSecrets {
 #[test]
 fn real_partition_evictions_survive_duckdb_publication_reload_and_cli_projection() {
     let fixture = FixtureDir::new();
-    let stream = |name: &str, path: &str| {
-        json!({
-            "type":"DeclarativeStream", "name":name,
-            "retriever":{"type":"SimpleRetriever", "requester":{"type":"HttpRequester","url":format!("https://example.invalid/{path}")},
-                "record_selector":{"type":"RecordSelector","extractor":{"type":"DpathExtractor","field_path":["items"]}}},
-            "schema_loader":{"type":"InlineSchemaLoader","schema":{"type":"object","properties":{"id":{"type":"integer"},"date":{"type":"string"}}}}
+    // A native manifest: this test runs in builds without the Airbyte importer.
+    let schema =
+        json!({"type":"object","properties":{"id":{"type":"integer"},"date":{"type":"string"}}});
+    let parent = json!({
+        "name":"parents", "path":"parents", "records_path":["items"], "schema":schema.clone()
+    });
+    let child = json!({
+        "name":"child", "path":"child/{{ stream_partition['parent_id'] }}",
+        "records_path":["items"], "schema":schema,
+        "incremental":{"cursor_field":"date", "format":"%Y-%m-%d", "start":"2024-01-01"},
+        "partitions":{"resolve":{
+            "parent_stream":"parents", "parent_key":"id", "param":"parent_id", "inject_into":"path"
+        }}
+    });
+    let source = fixture.write(
+        "source.json",
+        &json!({
+            "api_version":"runnel/v1", "kind":"manifest", "id":"partition-proof-source",
+            "version":"0.1.0", "base_url":"https://example.invalid/",
+            "check":{"stream_names":["child"]}, "streams":[parent, child]
         })
-    };
-    let parent = stream("parents", "parents");
-    let mut child = stream("child", "child/{{ stream_partition.parent_id }}");
-    child["retriever"]["partition_router"] = json!({"type":"SubstreamPartitionRouter","parent_stream_configs":[{
-        "type":"ParentStreamConfig","stream":parent.clone(),"parent_key":"id","partition_field":"parent_id"}]});
-    child["incremental_sync"] = json!({"type":"DatetimeBasedCursor","cursor_field":"date","datetime_format":"%Y-%m-%d","start_datetime":"2024-01-01"});
-    let source = fixture.write("source.json", &json!({
-        "type":"DeclarativeSource","version":"7.32.0", "check":{"type":"CheckStream","stream_names":["child"]}, "streams":[parent,child]
-    }).to_string());
+        .to_string(),
+    );
     let connection = fixture.write(
         "connection.yaml",
         "id: partition-proof\nstreams:\n  - name: child\n    sync_mode: incremental\n",

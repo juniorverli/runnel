@@ -298,7 +298,7 @@ fn what_a_stream_is_written_with_moves_to_the_merged_destination() {
         );
     }
     let mut derived = connection.clone();
-    derived["sluice"] = json!({"outputs": {}});
+    derived["transform"] = json!({"outputs": {}});
     derived["output"]["stream_schemas"] = json!({"surveys_derived": schema});
     crate::documents::check_connection_blocks(&derived).unwrap();
     let composed = crate::documents::merge_connection_blocks(&derived, DESTINATION);

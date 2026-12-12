@@ -1,5 +1,5 @@
 //! The tools: one per command the server offers. A tool checks its arguments, keeps every path
-//! inside the working directory, runs `runnel` with the command's own flags, or Sluice or Ouzel for
+//! inside the working directory, runs `runnel` with the command's own flags, or Runnel Transform or Runnel Enrich for
 //! the two companion tools, and hands back what the command printed. No tool extracts, validates or
 //! writes by itself.
 use std::ffi::{OsStr, OsString};
@@ -55,10 +55,10 @@ pub(crate) struct Server {
     pub(crate) allow_effects: bool,
     /// The `runnel` executable.
     pub(crate) runnel: PathBuf,
-    /// The Sluice and Ouzel executables found at start-up. A companion that was not found has none.
+    /// The Runnel Transform and Runnel Enrich executables found at start-up. A companion that was not found has none.
     pub(crate) companions: Executables,
     pub(crate) feature_commands: std::collections::BTreeSet<&'static str>,
-    /// The whole environment of a child: the same for `runnel`, Sluice and Ouzel.
+    /// The whole environment of a child: the same for `runnel`, Runnel Transform and Runnel Enrich.
     pub(crate) environment: Vec<(OsString, OsString)>,
     pub(crate) mask: Mask,
     pub(crate) running: Arc<Running>,
@@ -178,14 +178,16 @@ impl Tool {
         };
         match self.name {
             "state_import" if enabled("dry_run") => Class::Read,
-            "sluice_develop" if arguments.contains_key("output") => Class::Writes("writes_files"),
+            "transform_develop" if arguments.contains_key("output") => {
+                Class::Writes("writes_files")
+            }
             "ops_gc" if enabled("delete") => deletes("gc"),
             "ops_flat_parts" if enabled("prune") => deletes("flat_parts"),
             "ops_history_index" if enabled("remove") || enabled("apply") => {
                 deletes("history_index")
             }
             "ops_history_index" if enabled("collect") => Class::Read,
-            "ouzel_cache_prune" if enabled("delete") => deletes("cache_prune"),
+            "enrich_cache_prune" if enabled("delete") => deletes("cache_prune"),
             "repair_run" if catalog::replaces_rows(arguments) => catalog::REPAIR_REPLACE,
             _ => self.class,
         }
@@ -732,8 +734,8 @@ fn validate(
         argv.push(path_flag("--serve-project", project));
     }
     let mut command = command_for(server, &server.runnel, ChildEnvironment::Probe);
-    if let Some(sluice) = server.companions.get(Companion::Sluice) {
-        command.env("RUNNEL_SLUICE_BIN", sluice);
+    if let Some(transform) = server.companions.get(Companion::Transform) {
+        command.env("RUNNEL_TRANSFORM_BIN", transform);
     }
     let captured = spawn(
         server,
@@ -995,9 +997,9 @@ fn state_reset(
     ))
 }
 
-/// `sluice run` of the `sluice` block of a Connection. Sluice reads a `view` or `files` source and
+/// `runnel-transform run` of the `transform` block of a Connection. Runnel Transform reads a `view` or `files` source and
 /// writes a `gcs` or `local` destination; the connection's documents are confined as for a companion.
-fn sluice_run(
+fn transform_run(
     server: &Server,
     arguments: &Arguments<'_>,
     id: &Value,
@@ -1009,22 +1011,22 @@ fn sluice_run(
     arguments.flag("max_runs", "--max-runs", &mut argv);
     arguments.flag("idempotency_key", "--idempotency-key", &mut argv);
     Ok(report(
-        companion_run(server, id, admitted, Companion::Sluice, argv, None)?,
+        companion_run(server, id, admitted, Companion::Transform, argv, None)?,
         Shape::Json,
     ))
 }
 
-/// `ouzel run` of the `ouzel` block of a Connection. The operator must have approved the
-/// Connection's digest and the model endpoint must be allowed before Ouzel starts: see
-/// [`check_ouzel_connection`]. The token limits are Ouzel's own, for every caller.
-fn ouzel_run(
+/// `runnel-enrich run` of the `enrich` block of a Connection. The operator must have approved the
+/// Connection's digest and the model endpoint must be allowed before Runnel Enrich starts: see
+/// [`check_enrich_connection`]. The token limits are Runnel Enrich's own, for every caller.
+fn enrich_run(
     server: &Server,
     arguments: &Arguments<'_>,
     id: &Value,
     admitted: &Admitted,
 ) -> Result<Reply, Stop> {
     let path = admitted.connection();
-    let pinned = approved_ouzel(server, path)?;
+    let pinned = approved_enrich(server, path)?;
     let mut argv = words(&["run", "--json", "--quiet", "--connection"]);
     argv.push(path.into());
     arguments.flag("stage", "--stage", &mut argv);
@@ -1032,18 +1034,18 @@ fn ouzel_run(
     arguments.flag("idempotency_key", "--idempotency-key", &mut argv);
     arguments.flag("backfill", "--backfill", &mut argv);
     Ok(report(
-        companion_run(server, id, admitted, Companion::Ouzel, argv, Some(&pinned))?,
+        companion_run(server, id, admitted, Companion::Enrich, argv, Some(&pinned))?,
         Shape::Json,
     ))
 }
 
-fn approved_ouzel(server: &Server, path: &Path) -> Result<String, Stop> {
+fn approved_enrich(server: &Server, path: &Path) -> Result<String, Stop> {
     let pin = server.environment.iter().find_map(|(name, value)| {
-        (name == "OUZEL_MCP_CONNECTION_SHA256")
+        (name == "RUNNEL_ENRICH_MCP_CONNECTION_SHA256")
             .then_some(value)
             .and_then(|value| value.to_str())
     });
-    check_ouzel_connection(path, &pointer("connection"), pin)
+    check_enrich_connection(path, &pointer("connection"), pin)
 }
 
 fn command_report(captured: Captured) -> Reply {
@@ -1072,14 +1074,14 @@ fn command_report(captured: Captured) -> Reply {
 }
 
 /// Check the budget and the operator-approved digest against the same Connection bytes.
-fn check_ouzel_connection(path: &Path, argument: &str, pin: Option<&str>) -> Result<String, Stop> {
+fn check_enrich_connection(path: &Path, argument: &str, pin: Option<&str>) -> Result<String, Stop> {
     use std::io::Read;
 
     let invalid = || {
         Refusal::new(
             ARGUMENT_INVALID,
             argument,
-            "The Ouzel Connection document cannot be read or parsed.",
+            "The Runnel Enrich Connection document cannot be read or parsed.",
         )
     };
     let mut bytes = Vec::new();
@@ -1087,13 +1089,13 @@ fn check_ouzel_connection(path: &Path, argument: &str, pin: Option<&str>) -> Res
         .and_then(|file| file.take(16 * 1024 * 1024 + 1).read_to_end(&mut bytes))
         .map_err(|_| invalid())?;
     let document = runnel_core::transform::connection_document(&bytes).ok_or_else(invalid)?;
-    companion::check_ouzel(&document, argument)?;
+    companion::check_enrich(&document, argument)?;
     let digest = runnel_core::digest::sha256_hex(&bytes);
     if !pin.is_some_and(|pin| pin.eq_ignore_ascii_case(&digest)) {
         return Err(Refusal::new(
             ARGUMENT_INVALID,
             argument,
-            "The Ouzel Connection must match the operator-approved OUZEL_MCP_CONNECTION_SHA256 digest. The Connection sets the model pricing used to estimate spend.",
+            "The Runnel Enrich Connection must match the operator-approved RUNNEL_ENRICH_MCP_CONNECTION_SHA256 digest. The Connection sets the model pricing used to estimate spend.",
         ).into());
     }
     Ok(digest)
@@ -1103,27 +1105,27 @@ fn check_ouzel_connection(path: &Path, argument: &str, pin: Option<&str>) -> Res
 /// and with `_` for `-`.
 const CONNECTION_ADD_OPTIONS: &[&str] = &[
     "with",
-    "sluice_stage",
-    "sluice_input",
-    "sluice_table",
-    "sluice_key",
-    "ouzel_stage",
-    "ouzel_stream",
-    "ouzel_input",
-    "ouzel_taxonomy",
-    "ouzel_operation",
-    "ouzel_table",
-    "ouzel_key",
-    "ouzel_model",
-    "ouzel_max_tokens",
-    "ouzel_period",
-    "ouzel_max_input_tokens_per_item",
-    "ouzel_max_output_tokens_per_item",
-    "ouzel_pricing",
+    "transform_stage",
+    "transform_input",
+    "transform_table",
+    "transform_key",
+    "enrich_stage",
+    "enrich_stream",
+    "enrich_input",
+    "enrich_taxonomy",
+    "enrich_operation",
+    "enrich_table",
+    "enrich_key",
+    "enrich_model",
+    "enrich_max_tokens",
+    "enrich_period",
+    "enrich_max_input_tokens_per_item",
+    "enrich_max_output_tokens_per_item",
+    "enrich_pricing",
 ];
 
 /// `runnel connection add`: one stage inserted into a Connection document of the working
-/// directory. The command writes only that document and, for a Sluice stage, starter SQL files
+/// directory. The command writes only that document and, for a Runnel Transform stage, starter SQL files
 /// named after its tables beside it. The taxonomy file it reads is confined here, because the
 /// command resolves it from the Connection's directory.
 fn connection_add(
@@ -1133,11 +1135,11 @@ fn connection_add(
     admitted: &Admitted,
 ) -> Result<Reply, Stop> {
     let path = admitted.connection();
-    if let Some(taxonomy) = arguments.text("ouzel_taxonomy") {
+    if let Some(taxonomy) = arguments.text("enrich_taxonomy") {
         let directory = path.parent().unwrap_or(server.workdir.root());
         server
             .workdir
-            .inside(directory, taxonomy, &pointer("ouzel_taxonomy"))?;
+            .inside(directory, taxonomy, &pointer("enrich_taxonomy"))?;
     }
     let mut argv = words(&["--json", "connection", "add", "--connection"]);
     argv.push(path.into());
@@ -1371,8 +1373,8 @@ mod tests {
     fn every_golden_command_has_one_tool_or_a_documented_reason() {
         let trees = [
             include_str!("../../cli/tests/fixtures/help/runnel-help.golden.json"),
-            include_str!("../../../sluice/cli/tests/fixtures/help/sluice-help.golden.json"),
-            include_str!("../../../ouzel/cli/tests/fixtures/help/ouzel-help.golden.json"),
+            include_str!("../../../transform/cli/tests/fixtures/help/transform-help.golden.json"),
+            include_str!("../../../enrich/cli/tests/fixtures/help/enrich-help.golden.json"),
             include_str!("../../ops/tests/fixtures/help/runnel-ops-help.golden.json"),
         ];
         let doc = include_str!("../../../docs/operations/mcp.md");
@@ -1416,8 +1418,8 @@ mod tests {
                 let verb = path.join("_").replace('-', "_");
                 let (prefix, companion) = match binary {
                     "runnel" => ("", None),
-                    "sluice" => ("sluice_", Some(Companion::Sluice)),
-                    "ouzel" => ("ouzel_", Some(Companion::Ouzel)),
+                    "runnel-transform" => ("transform_", Some(Companion::Transform)),
+                    "runnel-enrich" => ("enrich_", Some(Companion::Enrich)),
                     "runnel-ops" => ("ops_", Some(Companion::Ops)),
                     _ => panic!("unexpected binary {binary}"),
                 };
@@ -1469,7 +1471,7 @@ mod tests {
         assert!(tool.class.has_effect() && !tool.network);
         let schema = input_schema(tool);
         assert_eq!(schema["required"], json!(["connection", "with"]));
-        assert_eq!(schema["properties"]["sluice_input"]["type"], "array");
+        assert_eq!(schema["properties"]["transform_input"]["type"], "array");
         // Every option of the command but `--connection` is an argument of the same name.
         for name in CONNECTION_ADD_OPTIONS {
             assert!(schema["properties"].get(*name).is_some(), "{name}");
@@ -1480,23 +1482,24 @@ mod tests {
         );
         let given = json!({
             "connection": "c.yaml",
-            "with": "sluice",
-            "sluice_input": ["items", "other:orders=other_orders"],
+            "with": "transform",
+            "transform_input": ["items", "other:orders=other_orders"],
         });
         let arguments = Arguments::checked(tool, given.as_object().unwrap())
             .ok()
             .unwrap();
         let mut argv = Vec::new();
-        arguments.flag("sluice_input", "--sluice-input", &mut argv);
+        arguments.flag("transform_input", "--transform-input", &mut argv);
         assert_eq!(
             argv,
             [
-                "--sluice-input=items",
-                "--sluice-input=other:orders=other_orders"
+                "--transform-input=items",
+                "--transform-input=other:orders=other_orders"
             ]
         );
         for wrong in [json!("items"), json!([]), json!([""]), json!([1])] {
-            let given = json!({"connection": "c.yaml", "with": "sluice", "sluice_input": wrong});
+            let given =
+                json!({"connection": "c.yaml", "with": "transform", "transform_input": wrong});
             assert!(
                 Arguments::checked(tool, given.as_object().unwrap()).is_err(),
                 "{wrong}"
@@ -1505,8 +1508,8 @@ mod tests {
     }
 
     #[test]
-    fn ouzel_run_has_no_default_that_spends() {
-        let tool = TOOLS.iter().find(|tool| tool.name == "ouzel_run").unwrap();
+    fn enrich_run_has_no_default_that_spends() {
+        let tool = TOOLS.iter().find(|tool| tool.name == "enrich_run").unwrap();
         let schema = input_schema(tool);
         assert_eq!(schema["required"], json!(["connection", "max_runs"]));
         assert!(schema["properties"]["max_runs"].get("default").is_none());
@@ -1514,37 +1517,40 @@ mod tests {
             tool.description
                 .contains("No argument has a default that spends")
         );
-        let sluice = TOOLS.iter().find(|tool| tool.name == "sluice_run").unwrap();
-        assert_eq!(input_schema(sluice)["required"], json!(["connection"]));
+        let transform = TOOLS
+            .iter()
+            .find(|tool| tool.name == "transform_run")
+            .unwrap();
+        assert_eq!(input_schema(transform)["required"], json!(["connection"]));
     }
 
     #[test]
-    fn ouzel_reads_a_connection_and_refuses_one_it_cannot_read_or_that_changed_after_approval() {
+    fn enrich_reads_a_connection_and_refuses_one_it_cannot_read_or_that_changed_after_approval() {
         let dir = std::env::temp_dir().join(format!("runnel-mcp-budget-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let capped = dir.join("capped.yaml");
         std::fs::write(
             &capped,
-            "kind: connection\nouzel:\n  budget:\n    max_tokens: 1000000\n",
+            "kind: connection\nenrich:\n  budget:\n    max_tokens: 1000000\n",
         )
         .unwrap();
         let uncapped = dir.join("uncapped.yaml");
-        std::fs::write(&uncapped, "kind: connection\nouzel:\n  model: {}\n").unwrap();
+        std::fs::write(&uncapped, "kind: connection\nenrich:\n  model: {}\n").unwrap();
         let broken = dir.join("broken.yaml");
         std::fs::write(&broken, "kind: [\n").unwrap();
         let pin = runnel_core::digest::sha256_hex(std::fs::read(&capped).unwrap());
-        assert!(check_ouzel_connection(&capped, "/a", Some(&pin)).is_ok());
-        assert!(check_ouzel_connection(&capped, "/a", None).is_err());
-        // Ouzel, not this server, refuses a block with no token total.
+        assert!(check_enrich_connection(&capped, "/a", Some(&pin)).is_ok());
+        assert!(check_enrich_connection(&capped, "/a", None).is_err());
+        // Runnel Enrich, not this server, refuses a block with no token total.
         let uncapped_pin = runnel_core::digest::sha256_hex(std::fs::read(&uncapped).unwrap());
-        assert!(check_ouzel_connection(&uncapped, "/a", Some(&uncapped_pin)).is_ok());
-        assert!(check_ouzel_connection(&broken, "/a", Some(&pin)).is_err());
+        assert!(check_enrich_connection(&uncapped, "/a", Some(&uncapped_pin)).is_ok());
+        assert!(check_enrich_connection(&broken, "/a", Some(&pin)).is_err());
 
         let mut changed = std::fs::read_to_string(&capped).unwrap();
         changed.push_str("  model:\n    pricing: {input_text: 0, input_audio: 0, output: 0}\n");
         std::fs::write(&capped, changed).unwrap();
-        assert!(check_ouzel_connection(&capped, "/a", Some(&pin)).is_err());
+        assert!(check_enrich_connection(&capped, "/a", Some(&pin)).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

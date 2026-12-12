@@ -45,12 +45,18 @@ fn run_with_secrets(fixture: &Fixture, key: &str, secrets: Option<&std::path::Pa
 #[test]
 fn local_cli_persists_output_reuses_run_and_inspects_control_without_cloud() {
     let fixture = Fixture::new(vec![Reply::new(200, RECORDS), Reply::new(200, RECORDS)]);
-    let source = json!({"type":"DeclarativeSource","version":"7.32.0",
-    "check":{"type":"CheckStream","stream_names":["items"]},
-    "streams":[{"type":"DeclarativeStream","name":"items","retriever":{
-        "type":"SimpleRetriever","requester":{"type":"HttpRequester","url":fixture.url},
-        "record_selector":{"type":"RecordSelector","extractor":{"type":"DpathExtractor","field_path":["items"]}}
-    }}]});
+    // A native manifest: this test runs in builds without the Airbyte importer.
+    let (origin, _) = fixture
+        .url
+        .rsplit_once("/items")
+        .expect("the fixture serves /items");
+    let source = json!({
+        "api_version": "runnel/v1", "kind": "manifest", "id": "local-composition",
+        "version": "0.1.0", "base_url": format!("{origin}/"),
+        "config_schema": {"type": "object", "additionalProperties": false, "properties": {}},
+        "check": {"stream_names": ["items"]},
+        "streams": [{"name": "items", "path": "items", "records_path": ["items"]}]
+    });
     let initial = fixture.local_run(&source);
     assert!(initial.status.success(), "{}", safe_output(&initial));
     let first: Value = serde_json::from_slice(&initial.stdout).unwrap();
@@ -162,7 +168,12 @@ fn local_cli_rejects_cloud_control_and_missing_secrets_before_effects() {
         );
     }
     let fixture = Fixture::new(vec![Reply::new(200, RECORDS)]);
-    let _ = fixture.command(None, json!(["items"]), 0, "read");
+    let _ = fixture.native_command(json!(["items"]), 0, "read");
+    // The connection below names a secret `token`; the manifest declares it.
+    let path = fixture.dir.join("source.json");
+    let mut source: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    source["config_schema"]["properties"]["token"] = json!({"type": "string", "secret": true});
+    std::fs::write(&path, serde_json::to_vec(&source).unwrap()).unwrap();
     let connection = json!({"id":"local","streams":[{"name":"items","sync_mode":"full_refresh"}],
         "secrets":{"token":"projects/local/secrets/token/versions/latest"}});
     std::fs::write(

@@ -15,7 +15,7 @@ controlled fixtures do not claim a live API contract check.
 
 ## Complete component inventory
 
-Counts are occurrences of each typed component in the source document, as
+Counts are occurrences of each typed component in the source manifest, as
 `airbyte-usage report --manifests-dir dev/corpus/airbyte-format/manifests` counts them: a shared
 definition counts once per use. `ABM-DEF` and `ABM-ROOT` refer
 to the approved behavior and limits in
@@ -55,7 +55,7 @@ placement. The relevant Rust tests live beside the parser/executor in
 ## Running the corpus
 
 ```sh
-cargo test -p runnel-core --test airbyte_corpus
+cargo test -p runnel-core --features airbyte-import --test airbyte_corpus
 dev/scripts/gate.sh corpus
 ```
 

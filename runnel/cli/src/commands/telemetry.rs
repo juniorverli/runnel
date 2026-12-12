@@ -27,7 +27,7 @@ use super::resources;
 
 /// A stream's retry summary. The stream digest joins lifecycle logs; partition values and media
 /// URLs never enter the event. The caller emits it once for fresh work, not a replayed outcome.
-/// It lives in the `runnel` binary because the Sluice chain links `common/runtime` and may not
+/// It lives in the `runnel` binary because the Runnel Transform chain links `common/runtime` and may not
 /// name `runnel_core::partition_retry`.
 pub(crate) fn partition_retry_event(
     run_id: &str,

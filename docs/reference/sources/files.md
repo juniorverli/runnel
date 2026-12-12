@@ -9,16 +9,18 @@
 | Sync modes | `full_refresh`, `incremental` (the cursor is the family's own token over the objects it has read). |
 | Change capture | No. |
 | What a stream is | The objects under one prefix of a bucket or of a local directory: `parquet`, `csv`, `json`, `jsonl`, `avro`, `orc` or `xlsx`. |
-| Required settings | `format` and a list of `streams`, each with a `name` and a `path` (`gs://` prefix or `file:///` directory). Read by `sluice run` only. |
+| Required settings | `format` and a list of `streams`, each with a `name` and a `path` (`gs://` prefix or `file:///` directory). Read by `runnel-transform run` only. |
 | Against a real server | Tested in the tests of this repository; no live cloud store is involved. The sections below describe Parquet objects; the rules for the other formats are in `adapters/files/src/format.rs`. |
 
 
 The `files` source family reads Parquet objects that any writer put under an object-storage prefix: a
 Spark or DuckDB export, a vendor drop, another pipeline's output. No Runnel commit has to exist, and the
-rows need no Runnel control column. Only `sluice run` reads it, for a connection with a `sluice`
-block; see [Sluice](../../operations/sluice.md). The crate is `sources/files`.
+rows need no Runnel control column. Only `runnel-transform run` reads it, for a connection with a `transform`
+block; see [Runnel Transform](../../operations/transform.md). The crate is `sources/files`.
 
-## Source document
+## The files document
+
+The document is saved as `manifests/<id>/manifest.yaml`, and the `source.manifest` of a Connection names `<id>`:
 
 ```yaml
 api_version: runnel/v1
@@ -43,7 +45,7 @@ streams:
   refused with `RNL-FILES-FORMAT-UNSUPPORTED`.
 - `streams` lists 1 to 256 streams, each an object with:
   - `name`: the stream, and the relation its SQL reads. 1 to 512 characters, no duplicate
-    (`RNL-FILES-STREAM-DUPLICATE`). A sluice block also requires a lower-case identifier.
+    (`RNL-FILES-STREAM-DUPLICATE`). A transform block also requires a lower-case identifier.
   - `path`: the prefix of the stream's objects, `<scheme>://<bucket>/<prefix>/`. This build reads
     `gs://` and local `file:///` directories (`RNL-FILES-SCHEME-UNSUPPORTED` otherwise). The prefix is empty (the whole bucket) or ends
     with `/`, so `exports/orders/` never reaches `exports/orders_old/`, and has no empty, `.` or `..`
@@ -126,11 +128,11 @@ Declaring `columns` is checked offline: a name that is empty or unusable is refu
 `nullable` that is not a boolean) with `RNL-FILES-COLUMNS-INVALID`.
 
 The stream's stored column schema (the digest in the cursor's token, below) is the declared projection, and an
-idle run types its empty relation with the declared columns even when it never read an object. `sluice validate`
+idle run types its empty relation with the declared columns even when it never read an object. `runnel-transform validate`
 plans the SQL over empty tables with these columns, so an unknown column, a type error and the key and order
-columns are found before a run; see [Sluice](../../operations/sluice.md#what-the-sql-is-planned-against).
+columns are found before a run; see [Runnel Transform](../../operations/transform.md#what-the-sql-is-planned-against).
 
-**Adding or changing `columns` on a stream that has a cursor.** The cursor is bound to the source document, as
+**Adding or changing `columns` on a stream that has a cursor.** The cursor is bound to the files document, as
 it is for every source: any change to the document, `columns` included, makes the next run refuse to start
 from that cursor, before it reads an object. Reset the stream with `runnel state reset`; the next run reads
 every object under the prefix again under the new declaration, and the deduplicated outputs converge. Putting
@@ -154,7 +156,7 @@ a time besides the rows the transform buffers:
 
 An object over one of them stops the run with `RNL-FILES-OBJECT-TOO-LARGE`, naming the object. An
 object that is not Parquet stops it with `RNL-FILES-OBJECT-UNREADABLE`. The transform then holds the
-batches of every stream against its own memory budget (`RNL-SLUICE-LIMIT-EXCEEDED`).
+batches of every stream against its own memory budget (`RNL-TRANSFORM-LIMIT-EXCEEDED`).
 
 ## Cursor
 
@@ -218,7 +220,7 @@ object.
 
 ## Identity of output rows
 
-Input rows carry no Runnel control column, and none is required. Output tables written by Sluice carry
+Input rows carry no Runnel control column, and none is required. Output tables written by Runnel Transform carry
 Runnel's control columns as every output does. For a `files` source, an output row's `_runnel_raw_id`
 is a UUID derived from the output connection, the table and the row's content, not from the run and the
 row's position, so the same row has the same raw ID in every run that writes it, whatever window it

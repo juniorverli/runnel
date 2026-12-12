@@ -57,7 +57,7 @@ step_deny() {
 
 step_corpus() {
   local target=${CARGO_TARGET_DIR:-target} corpus=dev/corpus/airbyte-format
-  run cargo test --locked -p runnel-core --test airbyte_corpus
+  run cargo test --locked -p runnel-core --features airbyte-import --test airbyte_corpus
   run cargo build --locked -p manifest-conformance -p runnel --features "$FEATURES"
   run "$target/debug/manifest-conformance" --execute \
     --manifests "$corpus/manifests" \

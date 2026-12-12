@@ -9,8 +9,8 @@ name: Release
 # them as workflow artifacts. It never logs in to the registry, pushes, signs or creates a release.
 # Tag filters are glob patterns, not regular expressions: `+` repeats the character before it and `.`
 # is literal (GitHub Docs, "Workflow syntax", filter pattern cheat sheet).
-# See docs/operations/release.md (NFR-9, NFR-10). Until the first version tag is pushed, the workflow
-# has not run on GitHub; the maintainer steps that precede the first release are in that page.
+# See docs/operations/release.md (NFR-9, NFR-10). The workflow has run on GitHub as a dry run; no tagged
+# publication has happened yet. The maintainer steps that precede the first release are in that page.
 on:
   push:
     tags:

@@ -31,8 +31,8 @@ const SOURCES: [(&str, &str); 6] = [
     ("other.tsv", include_str!("../registry/other.tsv")),
     ("ops.tsv", include_str!("../registry/ops.tsv")),
     (
-        "ouzel/engine/registry/diagnostics.tsv",
-        include_str!("../../../ouzel/engine/registry/diagnostics.tsv"),
+        "enrich/engine/registry/diagnostics.tsv",
+        include_str!("../../../enrich/engine/registry/diagnostics.tsv"),
     ),
 ];
 
@@ -112,7 +112,7 @@ pub fn render_reference() -> String {
     let mut out = String::new();
     out.push_str("# Runnel diagnostic codes\n\n");
     out.push_str(
-        "This page is generated from the Runnel and Ouzel registry TSV files. Do not edit it by hand. \
+        "This page is generated from the Runnel and Runnel Enrich registry TSV files. Do not edit it by hand. \
          Regenerate it with `cargo test -p runnel-core --test diagnostic_registry \
          regenerate_reference -- --ignored`.\n\n",
     );

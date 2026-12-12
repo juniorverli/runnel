@@ -4,9 +4,9 @@ The [release workflow](../../.github/workflows/release.yml) builds the [product 
 
 ## Image contents
 
-The [binary list](../../deploy/release-binaries.txt) selects the packages and executables. The builder installs `runnel`, `runnel-ops`, `sluice`, `ouzel` and `runnel-mcp` together in `/usr/local/bin/`. Both images use the pinned Debian base and run as `runnel` (UID and GID 65532).
+The [binary list](../../deploy/release-binaries.txt) selects the packages and executables. The builder installs `runnel`, `runnel-ops`, `runnel-transform`, `runnel-enrich` and `runnel-mcp` together in `/usr/local/bin/`. Both images use the pinned Debian base and run as `runnel` (UID and GID 65532).
 
-The builder checks each manifest against the [SHA-256 allowlist](../../sources/image-manifest-allowlist.sha256) before installing it under `/usr/share/runnel/manifests/<name>.yaml`. `runnel connection create --source <name>` copies a shipped manifest into `manifests/<name>/` of the bundle, where a Connection that names the manifest by id finds it. A Connection that still links a Source document selects a listed file with `official:<name>`. Supply other manifests through the [deployment configuration](runnel-config-outside-image.md).
+The builder checks each manifest against the [SHA-256 allowlist](../../sources/image-manifest-allowlist.sha256) before installing it under `/usr/share/runnel/manifests/<name>.yaml`. `runnel connection create --source <name>` copies a shipped manifest into `manifests/<name>/` of the bundle, where a Connection that names the manifest by id finds it. Supply other manifests through the [deployment configuration](runnel-config-outside-image.md).
 
 ## Release assets
 

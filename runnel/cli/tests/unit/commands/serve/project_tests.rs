@@ -192,13 +192,13 @@ fn after_is_read_from_its_entry() {
     assert_eq!(listed[0].after.as_deref(), Some("raw"));
 }
 
-/// A Sluice entry, which needs no loaded configuration, on its own timer or after `after`.
-fn sluice_entry(id: &str, after: Option<&str>) -> ProjectEntry {
+/// A Runnel Transform entry, which needs no loaded configuration, on its own timer or after `after`.
+fn transform_entry(id: &str, after: Option<&str>) -> ProjectEntry {
     ProjectEntry {
         connection: PathBuf::from(format!("{id}.yaml")),
         class: DEFAULT_CLASS.to_owned(),
         sha256: None,
-        runner: EntryRunner::Sluice(TransformEntry {
+        runner: EntryRunner::Transform(TransformEntry {
             connection_id: id.to_owned(),
             stage: None,
             connection_sha256: "00".repeat(32),
@@ -231,11 +231,11 @@ fn chain_codes(entries: Vec<ProjectEntry>) -> Vec<(&'static str, String)> {
 #[test]
 fn a_chain_of_three_after_links_is_accepted() {
     let found = chain_codes(vec![
-        sluice_entry("raw", None),
-        sluice_entry("derived", Some("raw")),
-        sluice_entry("enriched", Some("derived")),
-        sluice_entry("report", Some("enriched")),
-        sluice_entry("other-derived", Some("raw")),
+        transform_entry("raw", None),
+        transform_entry("derived", Some("raw")),
+        transform_entry("enriched", Some("derived")),
+        transform_entry("report", Some("enriched")),
+        transform_entry("other-derived", Some("raw")),
     ]);
     assert_eq!(found, []);
 }
@@ -243,17 +243,17 @@ fn a_chain_of_three_after_links_is_accepted() {
 #[test]
 fn an_unknown_a_looping_or_a_too_long_chain_is_refused() {
     assert_eq!(
-        chain_codes(vec![sluice_entry("derived", Some("raw"))]),
+        chain_codes(vec![transform_entry("derived", Some("raw"))]),
         [("RNL-SERVE-AFTER-UNKNOWN", "/connections/0/after".to_owned())]
     );
     assert_eq!(
-        chain_codes(vec![sluice_entry("derived", Some("derived"))]),
+        chain_codes(vec![transform_entry("derived", Some("derived"))]),
         [("RNL-SERVE-AFTER-CYCLE", "/connections/0/after".to_owned())]
     );
     assert_eq!(
         chain_codes(vec![
-            sluice_entry("a", Some("b")),
-            sluice_entry("b", Some("a")),
+            transform_entry("a", Some("b")),
+            transform_entry("b", Some("a")),
         ]),
         [
             ("RNL-SERVE-AFTER-CYCLE", "/connections/0/after".to_owned()),
@@ -262,11 +262,11 @@ fn an_unknown_a_looping_or_a_too_long_chain_is_refused() {
     );
     assert_eq!(
         chain_codes(vec![
-            sluice_entry("raw", None),
-            sluice_entry("one", Some("raw")),
-            sluice_entry("two", Some("one")),
-            sluice_entry("three", Some("two")),
-            sluice_entry("four", Some("three")),
+            transform_entry("raw", None),
+            transform_entry("one", Some("raw")),
+            transform_entry("two", Some("one")),
+            transform_entry("three", Some("two")),
+            transform_entry("four", Some("three")),
         ]),
         [(
             "RNL-SERVE-AFTER-DEPTH-EXCEEDED",
@@ -283,19 +283,19 @@ fn chain_depth_counts_the_links_to_a_timed_connection() {
     assert_eq!(chain_depth("x", &BTreeMap::from([("x", "x")])), None);
 }
 
-/// A Connection document with a `sluice` block is read, not loaded: the loader is never called,
+/// A Connection document with a `transform` block is read, not loaded: the loader is never called,
 /// and its ID, digest and cadence come from the document itself.
 #[test]
 fn a_transform_connection_is_read_without_the_loader() {
     let dir = std::env::temp_dir().join(format!("runnel-serve-project-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let connection = dir.join("derived.yaml");
-    let text = "api_version: runnel/v1\nkind: connection\nid: example-derived\nschedule: \"* * * * *\"\ninterval_seconds: 30\nsource:\n  manifest: origin\ndestination:\n  manifest: local\n  config:\n    path: out\n    format: parquet\nstreams:\n  - name: items\n    sync_mode: incremental\nsluice:\n  outputs:\n    items_clean: {sql: items.sql, primary_key: [id]}\n";
+    let text = "api_version: runnel/v1\nkind: connection\nid: example-derived\nschedule: \"* * * * *\"\ninterval_seconds: 30\nsource:\n  manifest: origin\ndestination:\n  manifest: local\n  config:\n    path: out\n    format: parquet\nstreams:\n  - name: items\n    sync_mode: incremental\ntransform:\n  outputs:\n    items_clean: {sql: items.sql, primary_key: [id]}\n";
     std::fs::write(&connection, text).unwrap();
     let load: &Loader = &|_| unreachable!("a transform connection is not loaded");
     let (runner, trigger) = load_entry(0, &connection, None, None, load).unwrap();
-    let EntryRunner::Sluice(transform) = runner else {
-        panic!("a transform connection runs in Sluice");
+    let EntryRunner::Transform(transform) = runner else {
+        panic!("a transform connection runs in Runnel Transform");
     };
     assert_eq!(transform.connection_id, "example-derived");
     assert_eq!(
@@ -342,26 +342,26 @@ fn an_entry_that_names_a_stage_runs_that_stage_of_an_extraction() {
     let dir = std::env::temp_dir().join(format!("runnel-serve-stage-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let connection = dir.join("pokemon.yaml");
-    let text = "api_version: runnel/v1\nkind: connection\nid: pokemon\ninterval_seconds: 60\nsource: source.yaml\ndestination: destination.yaml\nstreams:\n  - name: pokemon\n    sync_mode: full_refresh\nsluice:\n  pokemon-sluice:\n    inputs: [{stream: pokemon}]\n";
+    let text = "api_version: runnel/v1\nkind: connection\nid: pokemon\ninterval_seconds: 60\nsource: source.yaml\ndestination: destination.yaml\nstreams:\n  - name: pokemon\n    sync_mode: full_refresh\ntransform:\n  pokemon-transform:\n    inputs: [{stream: pokemon}]\n";
     std::fs::write(&connection, text).unwrap();
     let load: &Loader = &|_| unreachable!("a stage is not loaded by the process");
     let (runner, trigger) = load_entry(
         0,
         &connection,
         Some("pokemon".into()),
-        Some("pokemon-sluice".into()),
+        Some("pokemon-transform".into()),
         load,
     )
     .unwrap();
-    let EntryRunner::Sluice(transform) = runner else {
-        panic!("a stage runs in Sluice");
+    let EntryRunner::Transform(transform) = runner else {
+        panic!("a stage runs in Runnel Transform");
     };
-    assert_eq!(transform.connection_id, "pokemon-sluice");
-    assert_eq!(transform.stage.as_deref(), Some("pokemon-sluice"));
+    assert_eq!(transform.connection_id, "pokemon-transform");
+    assert_eq!(transform.stage.as_deref(), Some("pokemon-transform"));
     assert_eq!(trigger, Trigger::After("pokemon".into()));
     assert_eq!(
-        transform_stage_id(&connection, "pokemon-sluice").as_deref(),
-        Some("pokemon-sluice")
+        transform_stage_id(&connection, "pokemon-transform").as_deref(),
+        Some("pokemon-transform")
     );
     // A stage the Connection does not hold is refused at the entry's stage.
     let failure = load_entry(2, &connection, None, Some("nope".into()), load)
@@ -377,11 +377,11 @@ fn an_entry_that_names_a_stage_runs_that_stage_of_an_extraction() {
 fn a_stage_key_is_read_from_its_entry() {
     let listed = parse(
         &document(
-            "api_version: runnel/v1\nkind: serve\nlimits: {max_concurrent_runs: 2}\nconnections:\n  - {connection: a.yaml, stage: a-sluice, after: a}\n",
+            "api_version: runnel/v1\nkind: serve\nlimits: {max_concurrent_runs: 2}\nconnections:\n  - {connection: a.yaml, stage: a-transform, after: a}\n",
         ),
         Path::new("/srv"),
     )
     .unwrap()
     .2;
-    assert_eq!(listed[0].stage.as_deref(), Some("a-sluice"));
+    assert_eq!(listed[0].stage.as_deref(), Some("a-transform"));
 }

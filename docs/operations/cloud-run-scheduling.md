@@ -68,7 +68,7 @@ token at start-up with `RNL-SERVE-AUTH-TOKEN-TOO-SHORT` (exit code 2). The lengt
 
 A Pub/Sub push subscription and an Eventarc trigger send a Google identity token and cannot add a
 custom header, so they cannot carry the serve token. `POST /pubsub` on `runnel serve` and `POST /commit`
-on `sluice serve` stay behind the token and answer `401` to such a call. They are not usable behind the
+on `runnel-transform serve` stay behind the token and answer `401` to such a call. They are not usable behind the
 token until Google identity-token verification is added to the application; that verification does not
 exist yet. Cloud Run IAM does not replace the token check: IAM decides who may reach the Service, and the
 application still requires the token. Until then, use `POST /run` from a caller that can send a header,
@@ -302,7 +302,7 @@ waiting on its provider job. SIGHUP is handled like SIGTERM.
 
 `runnel serve --serve-project serve.yaml` hosts several connections in one process, for a VM or a
 Cloud Run service with always-on CPU and `min-instances: 1`. The serve project (`kind: serve`,
-`schemas/runnel-serve.schema.json`) lists Connection documents in their one-document form and sets
+`schemas/runnel-serve.schema.json`) lists Connection documents (each with its own source and destination blocks) and sets
 the limits of the whole process:
 
 ```yaml
@@ -337,10 +337,10 @@ connections:
   budget to export the final metrics and traces.
 - A change to the serve project or to a listed document takes effect on restart. Pin a document with
   the `sha256` of its entry; `RUNNEL_CONNECTION_CONFIG_SHA256` is refused with a serve project.
-- A listed document with a `sluice` block runs as a `sluice run` child, holding a slot and one run's
+- A listed document with a `transform` block runs as a `runnel-transform run` child, holding a slot and one run's
   share of the memory like any run; `after: <connection_id>` runs an entry once after each run of that
   connection that committed new rows, instead of on a timer, one at a time with one follow-up held. See
-  [Sluice in a serve project](sluice.md#sluice-in-a-serve-project).
+  [Runnel Transform in a serve project](transform.md#runnel-transform-in-a-serve-project).
 
 Check a serve project offline with `runnel validate --serve-project serve.yaml`. Without
 `--serve-project`, `runnel serve` is unchanged. The design and a local load test are in
@@ -448,7 +448,7 @@ These values were deployed on a first-generation Cloud Run revision with 256 MiB
 period_seconds`. Cloud Run's platform probes reached `/readyz` and `/healthz` on a service that allows
 only IAM-authenticated invocations, so the probes need no invoker grant.
 
-Before planning, validate the Connection document (which links its Source and Destination documents) and pass the same
+Before planning, validate the Connection document (which holds its source and destination blocks) and pass the same
 connection document to Terraform. Use [Run status and Cloud Run logs](run-status-and-logs.md)
 to inspect a Run after delivery:
 

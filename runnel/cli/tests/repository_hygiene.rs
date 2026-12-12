@@ -35,7 +35,7 @@ const ALLOWED_EMAILS_IN_FILE: &[(&str, &str, &str)] = &[
         "names the suffix of Google's default Compute Engine account in a rule; it is no address",
     ),
     (
-        "dev/scripts/live-proofs/prove-cloud-run-sluice-pubsub.sh",
+        "dev/scripts/live-proofs/prove-cloud-run-transform-pubsub.sh",
         "project_number@gcp-sa-pubsub.iam.gserviceaccount.com",
         "a shell template: `$project_number` is a variable that holds the project number, and the \
          address is Google's Pub/Sub service agent, which must end in its real domain to be granted a role",
@@ -364,7 +364,7 @@ const HYGIENE_DIR: &str = "runnel/cli/tests/hygiene/";
 const USER_MANIFESTS: &str = "sources/";
 const RULE_SENTENCE: &str = "Source code, tests, fixtures and examples carry no knowledge of a particular API, vendor or \
      business domain, and name data by what Runnel does with it (raw, derived, enriched), never by an \
-     architecture's layer names; tools are named sluice and ouzel.";
+     architecture's layer names; tools are named runnel-transform and runnel-enrich.";
 
 #[derive(Debug, PartialEq, Eq)]
 enum Rule {
@@ -631,14 +631,22 @@ fn the_domain_guard_matches_words_exact_names_top_level_keys_and_vendors() {
     assert!(hits("a.md", "write_silver and Silver-first").contains(&"silver".to_owned()));
     assert!(hits("a.md", "a golden file, a goldfish, silvers").is_empty());
     assert!(hits("a.md", "a contact center").contains(&"contact center".to_owned()));
-    // Exact names are matched as written.
-    assert!(hits("a.md", "run `runnel transform`").contains(&"runnel transform".to_owned()));
+    // Exact names are matched as written, and a top-level key in the file kinds that have keys.
+    let mut lines = data_lines("deny.txt");
+    lines.extend(["exact RNL-EXAMPLE-", "yaml-top example", "json-top example"].map(str::to_owned));
+    let rules = parse_rules(&lines);
+    let hits = |file: &str, text: &str| -> Vec<String> {
+        domain_findings(file, text, &rules)
+            .into_iter()
+            .map(|(_, term)| term)
+            .collect()
+    };
+    assert!(hits("a.md", "the code `RNL-EXAMPLE-ONE`").contains(&"RNL-EXAMPLE-".to_owned()));
     assert!(hits("a.md", "the transform and the enrich steps").is_empty());
-    // A top-level key, in the file kinds that have keys.
-    assert!(hits("c.yaml", "transform:\n  a: 1").contains(&"transform".to_owned()));
-    assert!(hits("c.yaml", "sluice:\n  transform: 1").is_empty());
-    assert!(hits("c.json", "{\n  \"enrich\": {}\n}").contains(&"enrich".to_owned()));
-    assert!(hits("c.json", "{\n  \"a\": {\n    \"enrich\": {}\n  }\n}").is_empty());
+    assert!(hits("c.yaml", "example:\n  a: 1").contains(&"example".to_owned()));
+    assert!(hits("c.yaml", "a:\n  example: 1").is_empty());
+    assert!(hits("c.json", "{\n  \"example\": {}\n}").contains(&"example".to_owned()));
+    assert!(hits("c.json", "{\n  \"a\": {\n    \"example\": {}\n  }\n}").is_empty());
     // A vendor: in Rust source only; a common word only as `name's` or in backticks.
     assert!(hits("x/src/a.rs", "// like Mailgun does").contains(&"mailgun".to_owned()));
     assert!(hits("x/tests/a.rs", "// like Mailgun does").is_empty());
@@ -805,11 +813,6 @@ const ALLOWED_WORDING_IN_FILE: &[(&str, &str, &str)] = &[
         "runnel/core/schema/airbyte-cdk-v7.45.0-declarative-component-schema.json",
         "no-data-loss",
         "generated JSON copy of the pinned upstream Airbyte CDK v7.45.0 schema",
-    ),
-    (
-        "README.md",
-        "real-time",
-        "links to the existing filename docs/operations/near-real-time.md",
     ),
     (
         "docs/README.md",

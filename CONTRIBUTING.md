@@ -1,6 +1,6 @@
 # Contributing to Runnel
 
-Product code and tests are Rust. An API is a manifest (`kind: manifest`), written as YAML. An Airbyte declarative manifest can be converted with `runnel manifest import` (a build with the `airbyte-import` feature); every build also reads one directly.
+Product code and tests are Rust. An API is a manifest (`kind: manifest`), written as YAML. An Airbyte declarative manifest is converted first, with `runnel manifest import` in a build that enables the `airbyte-import` feature; the default build reads native manifests only and refuses a manifest in the declarative format with `RNL-TYPE-NOT-COMPILED`.
 Read the [README](README.md), the [glossary](docs/reference/glossary.md) and the [build features guide](docs/operations/build-features.md) first.
 
 ## Contribution terms
@@ -73,7 +73,7 @@ Linux x86_64, Linux arm64 and macOS arm64, the platforms Runnel is distributed f
 
 ## Building on small machines
 
-The workspace `[profile.release]` uses fat LTO (`lto = "fat"`) with a single codegen unit (`codegen-units = 1`). That combination is slow and memory-hungry: a single `cargo build --release -p sluice-cli` took 1,185.7 s wall clock (1,388 s user) on a 10-core, 16 GiB machine with `CARGO_BUILD_JOBS=2`. Heavy local Cargo builds also need disk space — the [tooling policy](docs/operations/tooling-policy.md#resumed-hosted-qualification-boundary) recommends `CARGO_BUILD_JOBS=2`, `--locked`, a shared target directory, debug info disabled (`CARGO_PROFILE_DEV_DEBUG=0`, `CARGO_PROFILE_TEST_DEBUG=0`), incremental compilation off (`CARGO_INCREMENTAL=0`), and at least 15 GiB of free disk space before starting.
+The workspace `[profile.release]` uses fat LTO (`lto = "fat"`) with a single codegen unit (`codegen-units = 1`). That combination is slow and memory-hungry: a single `cargo build --release -p runnel-transform-cli` took 1,185.7 s wall clock (1,388 s user) on a 10-core, 16 GiB machine with `CARGO_BUILD_JOBS=2`. Heavy local Cargo builds also need disk space — the [tooling policy](docs/operations/tooling-policy.md#resumed-hosted-qualification-boundary) recommends `CARGO_BUILD_JOBS=2`, `--locked`, a shared target directory, debug info disabled (`CARGO_PROFILE_DEV_DEBUG=0`, `CARGO_PROFILE_TEST_DEBUG=0`), incremental compilation off (`CARGO_INCREMENTAL=0`), and at least 15 GiB of free disk space before starting.
 
 When building on a laptop or constrained host:
 
@@ -92,10 +92,10 @@ When building on a laptop or constrained host:
   and its source must not name a destination provider such as BigQuery.
   Adapters register with the core through the destination contract.
   `runnel/cli/tests/architecture.rs` enforces these rules, and `cargo test --workspace` runs it.
-- Transform crates, such as `sluice/engine`, depend on third-party crates only. Core and adapters never
-  depend on one. The `sluice` binary (`sluice/cli`) is the one composition root that depends on
-  `sluice`, and it never depends on `runnel-http`, `runnel-airbyte` or the `runnel` package. The `runnel`
-  package and `runnel-ops` never depend on `sluice`, `sluice-cli` or DataFusion, under any feature set.
+- Transform crates, such as `transform/engine`, depend on third-party crates only. Core and adapters never
+  depend on one. The `runnel-transform` binary (`transform/cli`) is the one composition root that depends on
+  `runnel-transform`, and it never depends on `runnel-http`, `runnel-airbyte` or the `runnel` package. The `runnel`
+  package and `runnel-ops` never depend on `runnel-transform`, `runnel-transform-cli` or DataFusion, under any feature set.
   Dev-dependencies count too: `architecture.rs` reads them for these rules, and
   `dev/scripts/check-transform-tree.sh` proves them on the resolved dependency trees.
 - An API is a manifest under `sources/<name>/manifest.yaml`, with `api_version: runnel/v1` and
@@ -110,8 +110,8 @@ The [glossary](docs/reference/glossary.md) is a review rule. A change to a schem
 
 Two tests of the `test` step hold part of the rule:
 
-- `runnel/cli/tests/vocabulary.rs` reads the help of every `runnel` command, the schemas and the registered diagnostics; the `vocabulary` test of `sluice/cli`, `ouzel/cli` and `runnel/ops` reads the help of its own binary. It fails on a term the glossary bans, and on the word "Airbyte" outside the places that describe conversion: the `--from airbyte` flag, the diagnostics of the import, and the import section of the README. Runnel is never described as a version, variant, derivative or alternative of another product.
-- `runnel/cli/tests/readme_quickstart.rs` runs the commands of the README's quickstart as they are written. Change the quickstart and the test together.
+- `runnel/cli/tests/vocabulary.rs` reads the help of every `runnel` command, the schemas and the registered diagnostics; the `vocabulary` test of `transform/cli`, `enrich/cli` and `runnel/ops` reads the help of its own binary. It fails on a term the glossary bans, and on the word "Airbyte" outside the places that describe conversion: the `--from airbyte` flag, the diagnostics of the import, and the import section of the README. Runnel is never described as a version, variant, derivative or alternative of another product.
+- `runnel/cli/tests/readme_default_quickstart.rs` runs the commands of the README's quickstart as they are written. `runnel/cli/tests/readme_quickstart.rs` does the same for the DuckDB quickstart of [Run locally](docs/operations/run-locally.md), and `runnel/cli/tests/run_locally_guide.rs` and `runnel/ops/tests/run_locally_guide.rs` for its local directory sections. Change a quickstart and its test together.
 
 ## Unit tests
 

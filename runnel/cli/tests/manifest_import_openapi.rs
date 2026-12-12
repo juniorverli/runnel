@@ -1,3 +1,5 @@
+// Its helper serves the tests that write a Connection to the local destination.
+#![cfg_attr(not(all(feature = "http", feature = "localfs")), allow(dead_code))]
 //! `runnel manifest import --from openapi` derives a draft manifest offline, and `runnel connection
 //! create` then writes a Connection over it that validates.
 use std::path::PathBuf;

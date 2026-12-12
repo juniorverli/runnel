@@ -870,7 +870,7 @@ fn gate_async(
                 "http_method":"POST","request_body_json":{"kind":"daily"}},
             "polling_requester":{"type":"HttpRequester",
                 "url":format!("{origin}/exports/{{{{ creation_response.id }}}}")},
-            "status_mapping":{"type":"AsyncJobStatusMap","running":["RUNNING"],
+            "status_mapping":{"running":["RUNNING"],
                 "completed":["DONE"],"failed":["ERROR"],"timeout":["EXPIRED"],"skipped":["EMPTY"]},
             "status_extractor":{"type":"DpathExtractor","field_path":["status"]},
             "download_target_extractor":{"type":"DpathExtractor","field_path":["download_url"]},

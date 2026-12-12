@@ -6,8 +6,7 @@
 #
 # Prerequisites in the target namespace:
 # - ServiceAccount `runnel-workload-identity` (see `deploy/gcp/gke-cronjob.yaml`).
-# - ConfigMap `runnel-connection-config` holding `connection.yaml`, `source.yaml`,
-#   `destination.yaml`, and `manifest.yaml` (see `docs/operations/kubernetes.md`).
+# - ConfigMap `runnel-connection-config` holding `connection.yaml` and `manifest.yaml` (see `docs/operations/kubernetes.md`).
 # - Pod label `app: runnel-sync` so `deploy/gcp/gke-networkpolicy.yaml` selects this Pod.
 #
 # Idempotency and retry contract:
@@ -92,14 +91,6 @@ with DAG(
                         k8s.V1KeyToPath(
                             key="connection.yaml",
                             path="connections/example-connection/connection.yaml",
-                        ),
-                        k8s.V1KeyToPath(
-                            key="source.yaml",
-                            path="connections/example-connection/source.yaml",
-                        ),
-                        k8s.V1KeyToPath(
-                            key="destination.yaml",
-                            path="connections/example-connection/destination.yaml",
                         ),
                         k8s.V1KeyToPath(
                             key="manifest.yaml",

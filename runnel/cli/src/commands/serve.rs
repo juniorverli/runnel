@@ -29,8 +29,8 @@ mod readiness;
 mod routes;
 #[path = "serve/server.rs"]
 mod server;
-#[path = "serve/sluice.rs"]
-pub(crate) mod sluice;
+#[path = "serve/transform.rs"]
+pub(crate) mod transform;
 #[path = "serve/webhook.rs"]
 mod webhook;
 

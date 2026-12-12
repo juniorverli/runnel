@@ -860,6 +860,7 @@ impl Clock for AtClock {
     }
 }
 
+#[cfg(feature = "airbyte-import")]
 #[cfg(all(feature = "bigquery", feature = "http"))]
 #[test]
 fn bigquery_cli_composes_source_cursor_publication_and_terminal_manifest() {
@@ -1044,6 +1045,7 @@ fn bigquery_cli_composes_source_cursor_publication_and_terminal_manifest() {
     }));
 }
 
+#[cfg(feature = "airbyte-import")]
 #[cfg(all(feature = "bigquery", feature = "http"))]
 #[test]
 fn bigquery_load_jobs_stage_rows_from_the_control_bucket_without_streaming_inserts() {
@@ -1157,6 +1159,7 @@ fn bigquery_load_jobs_stage_rows_from_the_control_bucket_without_streaming_inser
     assert_eq!(row["_runnel_stage_ordinal"], 0);
 }
 
+#[cfg(feature = "airbyte-import")]
 #[cfg(all(feature = "bigquery", feature = "http"))]
 #[test]
 fn bigquery_cli_recovers_expired_intent_after_query_success_evidence_write_fails() {
@@ -1306,6 +1309,7 @@ fn bigquery_cli_recovers_expired_intent_after_query_success_evidence_write_fails
     }));
 }
 
+#[cfg(feature = "airbyte-import")]
 #[cfg(all(feature = "bigquery", feature = "http"))]
 #[test]
 fn bigquery_cli_recovers_cancelled_intent_without_resubmitting_provider_job() {
@@ -1541,6 +1545,7 @@ fn read_bq_failure<S: runnel_core::commit::CommitControlPort + ?Sized>(
     )
 }
 
+#[cfg(feature = "airbyte-import")]
 #[cfg(all(feature = "bigquery", feature = "http"))]
 #[test]
 fn bigquery_cli_claims_not_found_job_id_before_failing_and_rejects_late_submission() {
@@ -1692,6 +1697,7 @@ fn bigquery_cli_claims_not_found_job_id_before_failing_and_rejects_late_submissi
     );
 }
 
+#[cfg(feature = "airbyte-import")]
 #[cfg(all(feature = "bigquery", feature = "http"))]
 #[test]
 fn bigquery_cli_reconciles_real_job_when_job_id_claim_is_a_duplicate() {
@@ -1781,6 +1787,7 @@ fn bigquery_cli_reconciles_real_job_when_job_id_claim_is_a_duplicate() {
     );
 }
 
+#[cfg(feature = "airbyte-import")]
 #[cfg(all(feature = "bigquery", feature = "http"))]
 #[test]
 fn bigquery_cli_keeps_run_active_when_duplicate_claim_reveals_a_running_job() {
@@ -1850,6 +1857,7 @@ fn bigquery_cli_keeps_run_active_when_duplicate_claim_reveals_a_running_job() {
     assert_eq!(inserts[1].1, JOB_ID_CLAIM_SQL);
 }
 
+#[cfg(feature = "airbyte-import")]
 #[cfg(all(feature = "bigquery", feature = "http"))]
 #[test]
 fn bigquery_cli_keeps_run_active_when_job_id_claim_fails() {
@@ -1936,6 +1944,7 @@ fn bigquery_cli_keeps_run_active_when_job_id_claim_fails() {
     );
 }
 
+#[cfg(feature = "airbyte-import")]
 #[cfg(all(feature = "bigquery", feature = "http"))]
 #[test]
 fn bigquery_cli_recovery_claims_in_the_intent_project_after_config_change() {
@@ -2023,6 +2032,7 @@ fn bigquery_cli_recovery_claims_in_the_intent_project_after_config_change() {
     assert_eq!(claim["configuration"]["query"]["query"], JOB_ID_CLAIM_SQL);
 }
 
+#[cfg(feature = "airbyte-import")]
 #[cfg(all(feature = "bigquery", feature = "http"))]
 #[test]
 fn bigquery_cli_reports_unowned_target_table_before_any_dml() {
@@ -4390,6 +4400,7 @@ impl HttpPort for DailyRecords {
     }
 }
 
+#[cfg(feature = "airbyte-import")]
 #[cfg(all(feature = "bigquery", feature = "http"))]
 #[test]
 fn a_bigquery_backfill_longer_than_one_run_finishes_over_runs_that_each_succeed() {
@@ -5849,6 +5860,7 @@ fn golden_result_value_of_a_duckdb_run_keeps_its_rows_whatever_the_status() {
 
 /// Two selected streams whose names map to one table stop the run before it asks anything of the
 /// source, the catalog or the buckets.
+#[cfg(feature = "airbyte-import")]
 #[cfg(all(feature = "gcs", feature = "http", feature = "iceberg"))]
 #[test]
 fn iceberg_table_collision_refuses_before_effects() {

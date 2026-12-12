@@ -108,8 +108,8 @@ fn u12_t19_help_text_matches_dash_dash_help_and_completions_stay_in_sync() {
         "gc",
         "repartition",
         "attachments",
-        "sluice",
-        "ouzel",
+        "transform",
+        "enrich",
     ] {
         assert!(
             !bash_out.contains(hidden),
@@ -225,7 +225,7 @@ fn u12_t20_golden_help_json() {
         assert!(
             !matches!(
                 first,
-                "history" | "gc" | "repartition" | "attachments" | "sluice" | "ouzel"
+                "history" | "gc" | "repartition" | "attachments" | "transform" | "enrich"
             ),
             "hidden command leaked into help --json: {first}"
         );
@@ -424,27 +424,27 @@ fn u14_companions_section_lists_found_commands_and_missing_install_hint() {
         uuid::Uuid::new_v4()
     ));
     std::fs::create_dir_all(&dir).unwrap();
-    let fake_sluice = dir.join("sluice");
+    let fake_transform = dir.join("runnel-transform");
     let version = env!("CARGO_PKG_VERSION");
     std::fs::write(
-        &fake_sluice,
+        &fake_transform,
         format!(
-            "#!/bin/sh\nif [ \"$*\" = '--version --json' ]; then echo '{{\"product\":\"sluice\",\"version\":\"{version}\"}}'; exit 0; fi\nif [ \"$*\" = 'help --json' ]; then echo '{{\"schema_version\":1,\"binary\":\"sluice\",\"version\":\"{version}\",\"commands\":[{{\"path\":[\"run\"],\"about\":\"\",\"takes_documents\":[],\"effect\":\"writes_destination\",\"arguments\":[]}},{{\"path\":[\"validate\"],\"about\":\"\",\"takes_documents\":[],\"effect\":\"none\",\"arguments\":[]}}]}}'; exit 0; fi\nexit 0\n"
+            "#!/bin/sh\nif [ \"$*\" = '--version --json' ]; then echo '{{\"product\":\"runnel-transform\",\"version\":\"{version}\"}}'; exit 0; fi\nif [ \"$*\" = 'help --json' ]; then echo '{{\"schema_version\":1,\"binary\":\"runnel-transform\",\"version\":\"{version}\",\"commands\":[{{\"path\":[\"run\"],\"about\":\"\",\"takes_documents\":[],\"effect\":\"writes_destination\",\"arguments\":[]}},{{\"path\":[\"validate\"],\"about\":\"\",\"takes_documents\":[],\"effect\":\"none\",\"arguments\":[]}}]}}'; exit 0; fi\nexit 0\n"
         ),
     )
     .unwrap();
     #[cfg(unix)]
     std::fs::set_permissions(
-        &fake_sluice,
+        &fake_transform,
         std::os::unix::fs::PermissionsExt::from_mode(0o755),
     )
     .unwrap();
-    let missing_ouzel = dir.join("absent-ouzel");
+    let missing_enrich = dir.join("absent-enrich");
 
     let text_out = Command::new(env!("CARGO_BIN_EXE_runnel"))
         .arg("help")
-        .env("RUNNEL_SLUICE_BIN", &fake_sluice)
-        .env("RUNNEL_OUZEL_BIN", &missing_ouzel)
+        .env("RUNNEL_TRANSFORM_BIN", &fake_transform)
+        .env("RUNNEL_ENRICH_BIN", &missing_enrich)
         .output()
         .unwrap();
     assert_eq!(text_out.status.code(), Some(0));
@@ -454,37 +454,39 @@ fn u14_companions_section_lists_found_commands_and_missing_install_hint() {
         "{text}"
     );
     assert!(
-        text.contains("sluice")
+        text.contains("transform")
             && text.contains("commands: run, validate")
-            && text.contains("run `sluice help`"),
+            && text.contains("run `runnel-transform help`"),
         "{text}"
     );
     assert!(
-        text.contains("ouzel") && text.contains("not found:") && text.contains("RUNNEL_OUZEL_BIN"),
+        text.contains("enrich")
+            && text.contains("not found:")
+            && text.contains("RUNNEL_ENRICH_BIN"),
         "{text}"
     );
 
     let json_out = Command::new(env!("CARGO_BIN_EXE_runnel"))
         .args(["help", "--json"])
-        .env("RUNNEL_SLUICE_BIN", &fake_sluice)
-        .env("RUNNEL_OUZEL_BIN", &missing_ouzel)
+        .env("RUNNEL_TRANSFORM_BIN", &fake_transform)
+        .env("RUNNEL_ENRICH_BIN", &missing_enrich)
         .output()
         .unwrap();
     assert_eq!(json_out.status.code(), Some(0));
     let tree: Value = serde_json::from_str(&stdout(&json_out)).expect("valid JSON");
     let companions = tree["companions"].as_array().expect("companions array");
     assert_eq!(companions.len(), 2);
-    assert_eq!(companions[0]["binary"], "sluice");
+    assert_eq!(companions[0]["binary"], "runnel-transform");
     assert_eq!(companions[0]["available"], true);
     assert_eq!(companions[0]["version"], version);
-    assert_eq!(companions[0]["path"], fake_sluice.display().to_string());
-    assert_eq!(companions[1]["binary"], "ouzel");
+    assert_eq!(companions[0]["path"], fake_transform.display().to_string());
+    assert_eq!(companions[1]["binary"], "runnel-enrich");
     assert_eq!(companions[1]["available"], false);
     assert!(
         companions[1]["install"]
             .as_str()
             .unwrap()
-            .contains("RUNNEL_OUZEL_BIN")
+            .contains("RUNNEL_ENRICH_BIN")
     );
 
     let _ = std::fs::remove_dir_all(&dir);

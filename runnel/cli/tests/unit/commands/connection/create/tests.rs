@@ -1,4 +1,8 @@
 //! The questions `connection create` asks on a terminal, and the cases where it asks none.
+//!
+//! The bundle of these tests writes to the `local` destination, which the `localfs` feature
+//! compiles; a build without it has no destination of that type to ask about.
+#![cfg_attr(not(feature = "localfs"), allow(dead_code, unused_imports))]
 use super::*;
 use clap::Parser;
 
@@ -121,6 +125,7 @@ fn written(bundle: &Bundle) -> String {
     std::fs::read_to_string(bundle.0.join("connections/support/connection.yaml")).unwrap()
 }
 
+#[cfg(feature = "localfs")]
 #[test]
 fn a_terminal_is_asked_only_for_the_required_values_no_flag_gave() {
     let bundle = Bundle::new();
@@ -149,6 +154,7 @@ fn a_terminal_is_asked_only_for_the_required_values_no_flag_gave() {
     assert!(command.ends_with("--yes"), "{command}");
 }
 
+#[cfg(feature = "localfs")]
 #[test]
 fn a_value_a_flag_gave_is_not_asked() {
     let bundle = Bundle::new();
@@ -161,6 +167,7 @@ fn a_value_a_flag_gave_is_not_asked() {
     assert!(script.asked[0].contains("start_date"));
 }
 
+#[cfg(feature = "localfs")]
 #[test]
 fn a_secret_answer_must_be_a_reference_and_is_asked_again_until_it_is_one() {
     let bundle = Bundle::new();
@@ -176,6 +183,7 @@ fn a_secret_answer_must_be_a_reference_and_is_asked_again_until_it_is_one() {
     assert!(!text.contains("sk-live-1234567890"), "{text}");
 }
 
+#[cfg(feature = "localfs")]
 #[test]
 fn without_a_terminal_nothing_is_asked_and_every_missing_value_is_named() {
     let bundle = Bundle::new();
@@ -196,6 +204,7 @@ fn without_a_terminal_nothing_is_asked_and_every_missing_value_is_named() {
     assert!(!bundle.0.join("connections").exists());
 }
 
+#[cfg(feature = "localfs")]
 #[test]
 fn yes_never_asks_even_on_a_terminal() {
     let bundle = Bundle::new();
@@ -210,6 +219,7 @@ fn yes_never_asks_even_on_a_terminal() {
     assert_eq!(problems.len(), 2);
 }
 
+#[cfg(feature = "localfs")]
 #[test]
 fn interactive_asks_for_the_optional_values_too_and_an_empty_answer_skips_one() {
     let bundle = Bundle::new();

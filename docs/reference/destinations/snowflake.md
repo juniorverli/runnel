@@ -61,16 +61,26 @@ the refusal is always on (see [What a run does](#what-a-run-does)).
 
 ```yaml
 api_version: runnel/v1
-kind: destination
-id: snowflake_prod
-type: snowflake
-account: myorg-myaccount
-database: ANALYTICS
-target_schema: PUBLIC
-warehouse: COMPUTE_WH
-user: RUNNEL_SVC
-private_key_secret: env:SNOWFLAKE_PRIVATE_KEY_PEM
-public_key_fingerprint: "<base64-sha256-spki-fingerprint>"
+kind: connection
+id: snowflake-prod
+source:
+  manifest: orders-api
+destination:
+  manifest: snowflake
+  config:
+    account: myorg-myaccount
+    database: ANALYTICS
+    target_schema: PUBLIC
+    warehouse: COMPUTE_WH
+    user: RUNNEL_SVC
+    public_key_fingerprint: "<base64-sha256-spki-fingerprint>"
+  secrets:
+    private_key_secret: env:SNOWFLAKE_PRIVATE_KEY_PEM
+output:
+  write_mode: append
+streams:
+  - name: orders
+    sync_mode: full_refresh
 ```
 
 The role needs `USAGE` on the database, the schema and the warehouse, `CREATE TABLE` on the

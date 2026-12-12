@@ -252,10 +252,17 @@ pub fn canonical_json(record: &Value) -> Result<String, serde_json::Error> {
     crate::mapping::lossless_json(record)
 }
 
+/// The prefix of the row columns Runnel Enrich writes into the output table of a stage
+/// (`_runnel_enrich_status`, `_runnel_enrich_enriched_at`, ...). They are columns of the table's own
+/// schema, not columns the writer adds, so they are the one exception to the reserved prefix.
+pub const ENRICH_COLUMN_PREFIX: &str = "_runnel_enrich_";
+
 /// Whether `name` may not be a column of a stream's own schema: it takes the prefix of the
-/// columns the writer adds. Every contract column has the prefix, so the prefix is the whole rule.
+/// columns the writer adds. Every contract column has the prefix, so the prefix is the whole rule,
+/// except for the row columns of Runnel Enrich ([`ENRICH_COLUMN_PREFIX`]), which a stage's output
+/// table declares itself.
 pub fn is_reserved_column(name: &str) -> bool {
-    name.starts_with(COLUMN_PREFIX)
+    name.starts_with(COLUMN_PREFIX) && !name.starts_with(ENRICH_COLUMN_PREFIX)
 }
 
 /// Whether `name` is a column the writer adds, whether control, payload or conditional.

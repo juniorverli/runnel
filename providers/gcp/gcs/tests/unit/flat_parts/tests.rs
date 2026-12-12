@@ -949,7 +949,7 @@ fn the_layout_is_off_by_default_validated_and_refused_with_iceberg() {
         "control",
         "config",
         "staging",
-        "ouzel",
+        "enrich",
     ] {
         let mut accepted = base.clone();
         accepted["prefix"] = json!(prefix);

@@ -1052,7 +1052,7 @@ fn the_hidden_area_writes_only_staging_and_control() {
         "outcomes/",
         "maintenance/",
         "raw-owners/",
-        "_ouzel/",
+        "_runnel_enrich/",
     ] {
         assert!(
             !store

@@ -1,4 +1,4 @@
-//! The panic hook of the `runnel` and `sluice` binaries. A panic writes one `runnel_panic` line
+//! The panic hook of the `runnel` and `runnel-transform` binaries. A panic writes one `runnel_panic` line
 //! on stderr in place of Rust's default text. The line names a panic's text only when that text is
 //! a string literal: a formatted panic can hold run-time data, so its text is withheld and its
 //! location is named.

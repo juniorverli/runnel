@@ -337,7 +337,7 @@ fn scan_inline_secrets(
                         "expiry",
                         "expiresat",
                         "tokentype",
-                        // The model-token limits of an `ouzel` block (`tokens_per_minute`,
+                        // The model-token limits of an `enrich` block (`tokens_per_minute`,
                         // `max_tokens`, `max_input_tokens_per_item`): counts, not credentials.
                         "maxtokens",
                         "tokensperminute",
@@ -620,8 +620,8 @@ pub(crate) fn validate_configs(
             "resources",
             execution::ASYNC_DOWNLOAD_ORIGINS_FIELD,
             crate::egress::NETWORK_FIELD,
-            "sluice",
-            "ouzel",
+            "transform",
+            "enrich",
         ],
         &mut errors,
     );

@@ -1,6 +1,6 @@
 //! The vocabulary rule of `docs/reference/glossary.md`, as code. The `vocabulary` test of each
 //! command-line crate includes this file by path: a test can run only the binary of its own
-//! package, so `runnel`, `sluice`, `ouzel` and `runnel-ops` each check their own help with the
+//! package, so `runnel`, `runnel-transform`, `runnel-enrich` and `runnel-ops` each check their own help with the
 //! one list below.
 //!
 //! The list holds the terms of the glossary's "Do not use" column that a program can tell apart
@@ -55,8 +55,6 @@ pub const BANNED: &[(&str, &str)] = &[
     ("overlays", "import"),
     ("adaptation", "import"),
     ("adaptations", "import"),
-    ("transform block", "sluice block"),
-    ("enrich block", "ouzel block"),
     ("legacy", "nothing: there is one form"),
     ("lowers", "import, or nothing: it is an internal step"),
     ("lowered", "import, or nothing: it is an internal step"),

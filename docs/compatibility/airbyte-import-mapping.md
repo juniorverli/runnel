@@ -22,7 +22,7 @@ build without it refuses it with `RNL-TYPE-NOT-COMPILED`.
 |---|---|
 | `type: DeclarativeSource` + `version` | `api_version: runnel/v1`, `kind: manifest`, `version` |
 | `spec.connection_specification` | `config_schema` |
-| `airbyte_secret: true` on a specification field | `secret: true` on the `config_schema` field; the Source document then supplies the value in `secrets`, by reference |
+| `airbyte_secret: true` on a specification field | `secret: true` on the `config_schema` field; the Connection's `source.secrets` then supplies the value, by reference |
 | `requester.url_base` | Top-level `base_url` with optional stream `base_url` overrides |
 | `requester.authenticator` | Stream `auth` |
 | `requester.url` | Stream `url` |

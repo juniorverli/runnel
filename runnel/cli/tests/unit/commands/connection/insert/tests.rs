@@ -32,13 +32,13 @@ fn only_inserted(before: &str, after: &str) -> Vec<String> {
 
 #[test]
 fn a_stage_is_appended_when_the_tool_key_is_absent_and_every_other_byte_stays() {
-    let after = insert_stage(FILE, "sluice", "tickets-raw-sluice", &stage()).unwrap();
+    let after = insert_stage(FILE, "transform", "tickets-raw-transform", &stage()).unwrap();
     assert!(after.starts_with(FILE));
     assert_eq!(
         only_inserted(FILE, &after),
         [
-            "sluice:",
-            "  tickets-raw-sluice:",
+            "transform:",
+            "  tickets-raw-transform:",
             "    inputs: [{\"stream\":\"tickets\"}]",
             "    outputs: {\"tickets\":{\"sql\":\"sql/tickets.sql\"}}",
         ]
@@ -48,16 +48,16 @@ fn a_stage_is_appended_when_the_tool_key_is_absent_and_every_other_byte_stays() 
 #[test]
 fn a_file_without_a_final_newline_gets_one_before_the_stage() {
     let text = FILE.trim_end();
-    let after = insert_stage(text, "ouzel", "a", &stage()).unwrap();
+    let after = insert_stage(text, "enrich", "a", &stage()).unwrap();
     assert!(after.starts_with(text));
-    assert!(after[text.len()..].starts_with("\nouzel:\n"));
+    assert!(after[text.len()..].starts_with("\nenrich:\n"));
 }
 
-const WITH_BLOCK: &str = "id: x\nsluice:   # stages\n  first:\n    inputs: [{\"stream\":\"a\"}]\n\n    # keep\n    outputs: {}\n  # trailing comment\n\nstreams: []\nlimits: {}\n";
+const WITH_BLOCK: &str = "id: x\ntransform:   # stages\n  first:\n    inputs: [{\"stream\":\"a\"}]\n\n    # keep\n    outputs: {}\n  # trailing comment\n\nstreams: []\nlimits: {}\n";
 
 #[test]
 fn a_stage_goes_after_the_last_line_of_the_block_of_its_tool() {
-    let after = insert_stage(WITH_BLOCK, "sluice", "second", &stage()).unwrap();
+    let after = insert_stage(WITH_BLOCK, "transform", "second", &stage()).unwrap();
     let inserted = only_inserted(WITH_BLOCK, &after);
     assert_eq!(inserted[0], "  second:");
     assert_eq!(inserted.len(), 3);
@@ -70,22 +70,22 @@ fn a_stage_goes_after_the_last_line_of_the_block_of_its_tool() {
 
 #[test]
 fn the_indent_of_the_block_is_the_one_the_file_uses() {
-    let text = "sluice:\n    first:\n        inputs: []\nid: x\n";
-    let after = insert_stage(text, "sluice", "second", &stage()).unwrap();
+    let text = "transform:\n    first:\n        inputs: []\nid: x\n";
+    let after = insert_stage(text, "transform", "second", &stage()).unwrap();
     assert!(after.contains("\n    second:\n        inputs:"), "{after}");
 }
 
 #[test]
 fn a_tool_key_in_flow_style_is_refused() {
     for text in [
-        "id: x\nsluice: {first: {}}\n",
-        "id: x\nouzel: {}\n",
+        "id: x\ntransform: {first: {}}\n",
+        "id: x\nenrich: {}\n",
         "{\"id\": \"x\"}",
     ] {
-        let tool = if text.contains("ouzel") {
-            "ouzel"
+        let tool = if text.contains("enrich") {
+            "enrich"
         } else {
-            "sluice"
+            "transform"
         };
         let refused = insert_stage(text, tool, "second", &stage()).unwrap_err();
         assert_eq!(refused.code, "RNL-CONNECTION-ADD-FLOW-STYLE", "{text}");
@@ -95,7 +95,7 @@ fn a_tool_key_in_flow_style_is_refused() {
 #[test]
 fn crlf_files_keep_their_line_endings() {
     let text = FILE.replace('\n', "\r\n");
-    let after = insert_stage(&text, "sluice", "s", &stage()).unwrap();
+    let after = insert_stage(&text, "transform", "s", &stage()).unwrap();
     assert!(after.starts_with(&text));
     assert!(!after[text.len()..].contains("\n\n") && after[text.len()..].lines().count() == 4);
     assert!(after[text.len()..].replace("\r\n", "").find('\n').is_none());

@@ -1,6 +1,6 @@
 # Runnel diagnostic codes
 
-This page is generated from the Runnel and Ouzel registry TSV files. Do not edit it by hand. Regenerate it with `cargo test -p runnel-core --test diagnostic_registry regenerate_reference -- --ignored`.
+This page is generated from the Runnel and Runnel Enrich registry TSV files. Do not edit it by hand. Regenerate it with `cargo test -p runnel-core --test diagnostic_registry regenerate_reference -- --ignored`.
 
 867 codes in 103 families.
 
@@ -14,12 +14,12 @@ This page is generated from the Runnel and Ouzel registry TSV files. Do not edit
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `OUZ-ANALYSIS-AUTOMATIC-DUPLICATE` | An automatic field is listed twice in the analysis. | List each built-in field once. |
-| `OUZ-ANALYSIS-AUTOMATIC-UNKNOWN` | An automatic field is not one Ouzel has: the built-in fields are summary and sentiment. | Use summary or sentiment, or write the field as a manual field under fields. |
-| `OUZ-ANALYSIS-FIELD-DUPLICATE` | Two fields of one analysis produce a column of the same name. | Rename one of the fields, or remove the automatic field it repeats. |
-| `OUZ-ANALYSIS-FIELD-INVALID` | A manual field is not a JSON-schema property Ouzel can use: its name, type, enum or instruction is malformed. | Give each field a lower-case name and one JSON type, or a pair with null; give enum as a non-empty list of strings. |
-| `OUZ-ANALYSIS-FIELDS-EMPTY` | The analysis asks for no automatic and no manual field, so there is nothing to answer. | List at least one automatic field or one manual field. |
-| `OUZ-ANALYSIS-GROUP-INVALID` | A group is malformed: it names a field the analysis does not have, or a field that is already in another group. | Name only fields of the analysis, and put each field in at most one group. |
+| `ENR-ANALYSIS-AUTOMATIC-DUPLICATE` | An automatic field is listed twice in the analysis. | List each built-in field once. |
+| `ENR-ANALYSIS-AUTOMATIC-UNKNOWN` | An automatic field is not one Runnel Enrich has: the built-in fields are summary and sentiment. | Use summary or sentiment, or write the field as a manual field under fields. |
+| `ENR-ANALYSIS-FIELD-DUPLICATE` | Two fields of one analysis produce a column of the same name. | Rename one of the fields, or remove the automatic field it repeats. |
+| `ENR-ANALYSIS-FIELD-INVALID` | A manual field is not a JSON-schema property Runnel Enrich can use: its name, type, enum or instruction is malformed. | Give each field a lower-case name and one JSON type, or a pair with null; give enum as a non-empty list of strings. |
+| `ENR-ANALYSIS-FIELDS-EMPTY` | The analysis asks for no automatic and no manual field, so there is nothing to answer. | List at least one automatic field or one manual field. |
+| `ENR-ANALYSIS-GROUP-INVALID` | A group is malformed: it names a field the analysis does not have, or a field that is already in another group. | Name only fields of the analysis, and put each field in at most one group. |
 
 ## api
 
@@ -101,9 +101,9 @@ This page is generated from the Runnel and Ouzel registry TSV files. Do not edit
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `OUZ-BATCH-JOB-FAILED` | A batch job failed or expired, was submitted once more and failed again, so the window failed and committed nothing. | Read the provider's job state, fix the cause (quota, model, input), then run again: the collected answers are cached. |
-| `OUZ-BATCH-REQUIRES-BATCH-MODE` | A batch block is set but the mode is not batch. | Set ouzel.mode to batch, or remove the batch block. |
-| `OUZ-BATCH-SUBMIT-FAILED` | The provider refused a batch job call (create, search or status), so the run stopped and committed nothing. | Check the model settings, the quota and the access of the Vertex service agent to the destination bucket. |
+| `ENR-BATCH-JOB-FAILED` | A batch job failed or expired, was submitted once more and failed again, so the window failed and committed nothing. | Read the provider's job state, fix the cause (quota, model, input), then run again: the collected answers are cached. |
+| `ENR-BATCH-REQUIRES-BATCH-MODE` | A batch block is set but the mode is not batch. | Set enrich.mode to batch, or remove the batch block. |
+| `ENR-BATCH-SUBMIT-FAILED` | The provider refused a batch job call (create, search or status), so the run stopped and committed nothing. | Check the model settings, the quota and the access of the Vertex service agent to the destination bucket. |
 
 ## bigquery
 
@@ -130,13 +130,13 @@ This page is generated from the Runnel and Ouzel registry TSV files. Do not edit
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `OUZ-BLOCK-REQUIRED` | The connection has no ouzel block, so there is nothing for Ouzel to run. | Add an ouzel block, or run the connection with runnel or sluice. |
+| `ENR-BLOCK-REQUIRED` | The connection has no enrich block, so there is nothing for Runnel Enrich to run. | Add an enrich block, or run the connection with runnel or runnel-transform. |
 
 ## budget
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `OUZ-BUDGET-EXHAUSTED` | The next model call would pass limits.max_calls_per_run, so the run stopped and committed nothing. | Run again: the result cache keeps the paid work, and the next run makes only the calls that are missing. |
+| `ENR-BUDGET-EXHAUSTED` | The next model call would pass limits.max_calls_per_run, so the run stopped and committed nothing. | Run again: the result cache keeps the paid work, and the next run makes only the calls that are missing. |
 
 ## catalog
 
@@ -154,13 +154,13 @@ This page is generated from the Runnel and Ouzel registry TSV files. Do not edit
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `OUZ-CIRCUIT-OPEN` | The model failed too many calls in a row, or every row of the window failed on a retryable error, so nothing was committed. | Wait for the provider, then run again: the paid results are cached and only the missing calls are made. |
+| `ENR-CIRCUIT-OPEN` | The model failed too many calls in a row, or every row of the window failed on a retryable error, so nothing was committed. | Wait for the provider, then run again: the paid results are cached and only the missing calls are made. |
 
 ## classification
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `OUZ-CLASSIFICATION-MODE-INVALID` | A classification is not exactly one of manual (labels and a taxonomy name and version) or smart (a taxonomy file). | Use taxonomy name and version with labels, or taxonomy file alone; propose and drift only with a file. |
+| `ENR-CLASSIFICATION-MODE-INVALID` | A classification is not exactly one of manual (labels and a taxonomy name and version) or smart (a taxonomy file). | Use taxonomy name and version with labels, or taxonomy file alone; propose and drift only with a file. |
 
 ## cli
 
@@ -445,6 +445,15 @@ This page is generated from the Runnel and Ouzel registry TSV files. Do not edit
 | `RNL-EGRESS-INSECURE-HTTP-HOST-NOT-LISTED` | A source URL uses plain http:// for a host that the source's network.insecure_http_hosts does not list. | Use https://, or list the host in network.insecure_http_hosts. Data and credentials then travel unencrypted; use it for POC, tests, private networks. |
 | `RNL-EGRESS-INSECURE-HTTP-HOSTS-INVALID` | network.insecure_http_hosts must list at most 16 hosts, each a name or IP address with an optional port, no scheme, path or wildcard, and no metadata host. | Write each host as a name or IP address with an optional port (host:port, or [ipv6]:port). Remove any cloud metadata name or address. |
 
+## enrich
+
+| Code | Meaning | Action |
+| --- | --- | --- |
+| `RNL-ENRICH-NOT-IN-RUNNEL` | A runnel or runnel-transform command found an enrich block, which neither runs: runnel-enrich run runs the connection that carries it. | Run the connection with runnel-enrich run, after runnel run has committed the origin connection it reads. |
+| `RNL-ENRICH-SKIP-INVALID` | The exclusion list or an input key is missing or invalid. | Fix the list and its key columns before running Runnel Enrich. |
+| `RNL-ENRICH-SOURCE-UNSUPPORTED` | The enrich block reads a source other than runnel-view or files. | Use a files source (any Parquet under a prefix) or a runnel-view source (a committed view) for the connection, or remove the block. |
+| `RNL-ENRICH-WITH-TRANSFORM` | A connection holds both an enrich block and a transform block. | Put the enrich block in one connection and the transform block in a connection that reads its output. |
+
 ## events
 
 | Code | Meaning | Action |
@@ -554,8 +563,8 @@ This page is generated from the Runnel and Ouzel registry TSV files. Do not edit
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `OUZ-FIELD-INVALID` | A value has the wrong type or is out of range. | Fix the value at the reported pointer; the detail names what is expected. |
-| `OUZ-FIELD-REQUIRED` | A required field is missing. | Add the field at the reported pointer. |
+| `ENR-FIELD-INVALID` | A value has the wrong type or is out of range. | Fix the value at the reported pointer; the detail names what is expected. |
+| `ENR-FIELD-REQUIRED` | A required field is missing. | Add the field at the reported pointer. |
 
 ## file
 
@@ -620,12 +629,12 @@ This page is generated from the Runnel and Ouzel registry TSV files. Do not edit
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `OUZ-FROM-CYCLE` | Operations read each other's results in a cycle. | Break the cycle: an operation reads the audio, an input column or an operation that does not read it back. |
-| `OUZ-FROM-INVALID` | The from value is not allowed for this kind of operation. | A transcription reads the audio; a summary reads text; use audio, an operation name or input.<column> as the kind allows. |
-| `OUZ-FROM-NOT-TEXT` | from names an operation whose result is not text. | Read a transcription or a summary. |
-| `OUZ-FROM-REQUIRED` | An operation needs a from value because the output has no single transcription to default to. | Set from to an operation name or input.<column>. |
-| `OUZ-FROM-UNKNOWN-INPUT` | from names an input column that the input stream does not have. | Use a column of the input stream. |
-| `OUZ-FROM-UNKNOWN-OPERATION` | from names an operation that the output does not have. | Use the name of an operation of the same output. |
+| `ENR-FROM-CYCLE` | Operations read each other's results in a cycle. | Break the cycle: an operation reads the audio, an input column or an operation that does not read it back. |
+| `ENR-FROM-INVALID` | The from value is not allowed for this kind of operation. | A transcription reads the audio; a summary reads text; use audio, an operation name or input.<column> as the kind allows. |
+| `ENR-FROM-NOT-TEXT` | from names an operation whose result is not text. | Read a transcription or a summary. |
+| `ENR-FROM-REQUIRED` | An operation needs a from value because the output has no single transcription to default to. | Set from to an operation name or input.<column>. |
+| `ENR-FROM-UNKNOWN-INPUT` | from names an input column that the input stream does not have. | Use a column of the input stream. |
+| `ENR-FROM-UNKNOWN-OPERATION` | from names an operation that the output does not have. | Use the name of an operation of the same output. |
 
 ## gc
 
@@ -690,8 +699,8 @@ This page is generated from the Runnel and Ouzel registry TSV files. Do not edit
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `OUZ-INPUT-INVALID` | An input row has no value for a primary key column of the output, so its output row could not be deduplicated. | Fix the origin rows, or name a primary key that every input row has. |
-| `OUZ-INPUT-SCHEMA-UNDECLARED` | The input columns are not declared offline, so name collisions and unknown properties were not checked against them. | Declare the input columns in the files source, or accept that a run finds the rest. |
+| `ENR-INPUT-INVALID` | An input row has no value for a primary key column of the output, so its output row could not be deduplicated. | Fix the origin rows, or name a primary key that every input row has. |
+| `ENR-INPUT-SCHEMA-UNDECLARED` | The input columns are not declared offline, so name collisions and unknown properties were not checked against them. | Declare the input columns in the files source, or accept that a run finds the rest. |
 
 ## inspect
 
@@ -710,19 +719,19 @@ This page is generated from the Runnel and Ouzel registry TSV files. Do not edit
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `OUZ-ITEM-LIMIT` | The captured input window has more rows than limits.max_items_per_run permits. | Use a smaller input window or raise the limit for the instance. |
+| `ENR-ITEM-LIMIT` | The captured input window has more rows than limits.max_items_per_run permits. | Use a smaller input window or raise the limit for the instance. |
 
 ## label
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `OUZ-LABEL-INVALID` | A label identifier is other, or appears twice. | Give each label a unique identifier; other is reserved for items that fit no label. |
+| `ENR-LABEL-INVALID` | A label identifier is other, or appears twice. | Give each label a unique identifier; other is reserved for items that fit no label. |
 
 ## log
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `RNL-LOG-LEVEL-INVALID` | The --log-level flag or the binary's LOG_LEVEL variable names no level, so the binary stops before any other effect with exit code 2. | Pass error, warn, info or debug, or unset RUNNEL_LOG_LEVEL (SLUICE_LOG_LEVEL for sluice, OUZEL_LOG_LEVEL for ouzel). |
+| `RNL-LOG-LEVEL-INVALID` | The --log-level flag or the binary's LOG_LEVEL variable names no level, so the binary stops before any other effect with exit code 2. | Pass error, warn, info or debug, or unset RUNNEL_LOG_LEVEL (RUNNEL_TRANSFORM_LOG_LEVEL for runnel-transform, RUNNEL_ENRICH_LOG_LEVEL for runnel-enrich). |
 
 ## maintenance
 
@@ -797,31 +806,31 @@ This page is generated from the Runnel and Ouzel registry TSV files. Do not edit
 | --- | --- | --- |
 | `RNL-MCP-ALLOW-LIST-INVALID` | An --allow-connection of runnel-mcp is not a path inside the working directory, or an --allow-destination-location is empty. | Give --allow-connection a path from the working directory, and --allow-destination-location a bucket, a directory or a host and schema. |
 | `RNL-MCP-ARGUMENT-INVALID` | A tool of runnel-mcp was called with an argument that is unknown, missing, of the wrong type, out of range, or that names no file. | Send the arguments the tool's input schema declares; the path in the diagnostic names the argument at fault. |
-| `RNL-MCP-AUDIO-REFUSED` | An ouzel_run of runnel-mcp was given a connection with an `audio` block, which lets Ouzel read audio files that its rows name. | Remove the `audio` block; run ouzel yourself for a connection that reads audio files. |
+| `RNL-MCP-AUDIO-REFUSED` | An enrich_run of runnel-mcp was given a connection with an `audio` block, which lets Runnel Enrich read audio files that its rows name. | Remove the `audio` block; run runnel-enrich yourself for a connection that reads audio files. |
 | `RNL-MCP-AUDIT-LOG-EXPOSED` | The --audit-log file of runnel-mcp is where a tool could reach it: inside the working directory or an allow-listed path, or named as a tool argument. | Give --audit-log a path outside the working directory and outside every --allow-destination-location, in a directory only the operator can change. |
 | `RNL-MCP-AUDIT-LOG-FAILED` | runnel-mcp could not append a line to its audit log, so it refuses every tool with an effect until it is started again. | Free the disk or fix the permissions of the file given to --audit-log, then restart runnel-mcp. |
 | `RNL-MCP-AUDIT-LOG-REQUIRED` | runnel-mcp was started with --allow-effects and no --audit-log, so it would run calls that change something without recording them. | Start runnel-mcp with --audit-log FILE, in a directory only the operator can change, or without --allow-effects. |
 | `RNL-MCP-AUDIT-LOG-UNWRITABLE` | The file given to --audit-log of runnel-mcp cannot be opened for append. | Give a path in a directory that exists and that the server may write. |
 | `RNL-MCP-COMMAND-FAILED` | A mirrored command failed without reporting a registered diagnostic. | Read the command output and messages in the result. |
-| `RNL-MCP-COMPANION-UNAVAILABLE` | A tool of runnel-mcp has no usable Sluice, Ouzel or runnel-ops executable. | Install that executable from the same release beside runnel-mcp, or set RUNNEL_SLUICE_BIN, RUNNEL_OUZEL_BIN or RUNNEL_OPS_BIN to its absolute path. |
+| `RNL-MCP-COMPANION-UNAVAILABLE` | A tool of runnel-mcp has no usable Runnel Transform, Runnel Enrich or runnel-ops executable. | Install that executable from the same release beside runnel-mcp, or set RUNNEL_TRANSFORM_BIN, RUNNEL_ENRICH_BIN or RUNNEL_OPS_BIN to its absolute path. |
 | `RNL-MCP-CONFIRM-REQUIRED` | A tool of runnel-mcp that deletes or resets was called without `confirm`, or with a value other than the Connection id, the effect and the stream joined by `:`. | Send `confirm` as <connection id>:<effect>[:<stream>], for example orders:state_reset:items. The refusal names the text it expects. A boolean is never accepted. |
-| `RNL-MCP-DESTINATION-TYPE-REFUSED` | A tool of runnel-mcp was given a destination type it does not use: status takes gcs or bigquery; sluice_run and ouzel_run take gcs or local. | Give a connection whose destination has a type the tool takes, or run the command yourself for another type. |
+| `RNL-MCP-DESTINATION-TYPE-REFUSED` | A tool of runnel-mcp was given a destination type it does not use: status takes gcs or bigquery; transform_run and enrich_run take gcs or local. | Give a connection whose destination has a type the tool takes, or run the command yourself for another type. |
 | `RNL-MCP-DESTRUCTIVE-LIMIT` | runnel-mcp has run as many calls of tools that delete or reset as --max-destructive-calls allows, so it refuses the rest. | A person restarts runnel-mcp, or raises --max-destructive-calls, once the calls so far are reviewed. |
 | `RNL-MCP-DOCUMENT-CHANGED` | A document or a link of a call to runnel-mcp changed between the check of the call and the start of its command, so the call was refused. | Send the call again once nothing changes the files in the working directory. |
 | `RNL-MCP-EFFECTS-DISABLED` | A tool of runnel-mcp that has an effect was called on a server that offers only the tools that read and validate. | A person restarts runnel-mcp with --allow-effects to offer the tools that write. |
-| `RNL-MCP-ENDPOINT-REFUSED` | An ouzel_run of runnel-mcp was given a connection whose model endpoint is not Google's Vertex origin, or that allows a custom endpoint. | Remove the custom endpoint setting, or name Google's Vertex origin, such as https://us-central1-aiplatform.googleapis.com, or omit the endpoint. |
+| `RNL-MCP-ENDPOINT-REFUSED` | An enrich_run of runnel-mcp was given a connection whose model endpoint is not Google's Vertex origin, or that allows a custom endpoint. | Remove the custom endpoint setting, or name Google's Vertex origin, such as https://us-central1-aiplatform.googleapis.com, or omit the endpoint. |
 | `RNL-MCP-NOT-ALLOWED` | A tool of runnel-mcp was given a Connection that is not on --allow-connection, or whose destination is not at an --allow-destination-location. | Use a Connection or a destination the operator listed; a person adds it when starting runnel-mcp. |
 | `RNL-MCP-PATH-OUTSIDE-WORKDIR` | A path given to a tool, or a file a connection names (a linked document, a companion's file or a CA file), leaves the working directory of the server. | Keep the documents inside the directory given to --workdir and name them by a path inside it. |
 | `RNL-MCP-RUNNEL-UNAVAILABLE` | runnel-mcp found no runnel executable, or the one it found did not start or reported another version. | Install runnel from the same release beside runnel-mcp, or set RUNNEL_BIN to its absolute path. |
 | `RNL-MCP-SECRET-UNMASKABLE` | A variable named with --secret-env holds a value shorter than 6 bytes or one that is not UTF-8, which cannot be masked. | Use a longer secret, or name the variable with --pass-env to hand it to runnel unmasked. |
-| `RNL-MCP-SOURCE-TYPE-REFUSED` | A tool of runnel-mcp was given a source type it does not read: tools that read a source take only api; sluice_run and ouzel_run take view, files and derived. | Give a connection whose source has a type the tool takes; run the runnel, sluice or ouzel command yourself for another type. |
+| `RNL-MCP-SOURCE-TYPE-REFUSED` | A runnel-mcp tool was given a source type it does not read: tools that read a source take only api; transform_run and enrich_run take view, files and derived. | Give a connection whose source has a type the tool takes; run the runnel, runnel-transform or runnel-enrich command yourself for another type. |
 | `RNL-MCP-WORKDIR-INVALID` | The path given to --workdir of runnel-mcp is not an existing directory. | Create the directory, or give --workdir the directory that holds the documents. |
 
 ## model
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `OUZ-MODEL-AUTH-FAILED` | The model refused the credentials (401 or 403), so the run stopped and committed nothing. | Grant the caller the Vertex AI user role in the project, then run again. |
+| `ENR-MODEL-AUTH-FAILED` | The model refused the credentials (401 or 403), so the run stopped and committed nothing. | Grant the caller the Vertex AI user role in the project, then run again. |
 
 ## mssql
 
@@ -883,38 +892,29 @@ This page is generated from the Runnel and Ouzel registry TSV files. Do not edit
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `OUZ-ONLY-LIST-INVALID` | ouzel.only names no source or both, or its stream is not a full-refresh stream of its own, or its list cannot be read. | Name one of path or stream, make the stream a full_refresh stream of its own, and check the list's key column. |
+| `ENR-ONLY-LIST-INVALID` | enrich.only names no source or both, or its stream is not a full-refresh stream of its own, or its list cannot be read. | Name one of path or stream, make the stream a full_refresh stream of its own, and check the list's key column. |
 
 ## operation
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `OUZ-OPERATION-COLUMN-COLLISION` | Two operations produce a column of the same name. | Rename one operation. |
-| `OUZ-OPERATION-KIND-INVALID` | The kind is not transcription, summary, sentiment, classification, structured or analysis. | Use one of the six kinds. |
-| `OUZ-OPERATION-NAME-COLLIDES` | An operation name, or a column it produces, is the name of an input column. | Rename the operation. |
-| `OUZ-OPERATION-NAME-INVALID` | An operation name is not a lower-case identifier of at most 32 bytes. | Use letters, digits and underscores, starting with a letter. |
+| `ENR-OPERATION-COLUMN-COLLISION` | Two operations produce a column of the same name. | Rename one operation. |
+| `ENR-OPERATION-KIND-INVALID` | The kind is not transcription, summary, sentiment, classification, structured or analysis. | Use one of the six kinds. |
+| `ENR-OPERATION-NAME-COLLIDES` | An operation name, or a column it produces, is the name of an input column. | Rename the operation. |
+| `ENR-OPERATION-NAME-INVALID` | An operation name is not a lower-case identifier of at most 32 bytes. | Use letters, digits and underscores, starting with a letter. |
 | `cancelled` | The operation was cancelled. | Rerun the operation when it can finish. |
 
 ## order
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `OUZ-ORDER-BY-NOT-DECLARED` | order_by names a column that the table's schema does not declare. | Declare the column in output.stream_schemas, or use _ouzel_enriched_at. |
+| `ENR-ORDER-BY-NOT-DECLARED` | order_by names a column that the table's schema does not declare. | Declare the column in output.stream_schemas, or use _runnel_enrich_enriched_at. |
 
 ## output
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `OUZ-OUTPUT-INVALID` | The enriched rows do not fit the table schema in output.stream_schemas, or the table is not an output of the block. | Declare each column with the type the operation produces, and list required columns every row has. |
-
-## ouzel
-
-| Code | Meaning | Action |
-| --- | --- | --- |
-| `RNL-OUZEL-NOT-IN-RUNNEL` | A runnel or sluice command found an ouzel block, which neither runs: ouzel run runs the connection that carries it. | Run the connection with ouzel run, after runnel run has committed the origin connection it reads. |
-| `RNL-OUZEL-SKIP-INVALID` | The exclusion list or an input key is missing or invalid. | Fix the list and its key columns before running Ouzel. |
-| `RNL-OUZEL-SOURCE-UNSUPPORTED` | The ouzel block reads a source other than runnel-view or files. | Use a files source (any Parquet under a prefix) or a runnel-view source (a committed view) for the connection, or remove the block. |
-| `RNL-OUZEL-WITH-SLUICE` | A connection holds both an ouzel block and a sluice block. | Put the ouzel block in one connection and the sluice block in a connection that reads its output. |
+| `ENR-OUTPUT-INVALID` | The enriched rows do not fit the table schema in output.stream_schemas, or the table is not an output of the block. | Declare each column with the type the operation produces, and list required columns every row has. |
 
 ## overlay
 
@@ -969,7 +969,7 @@ This page is generated from the Runnel and Ouzel registry TSV files. Do not edit
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `OUZ-PRICING-MISSING` | Model pricing is missing, so USD estimates and costs are zero. | Set ouzel.model.pricing to the model prices per million tokens. |
+| `ENR-PRICING-MISSING` | Model pricing is missing, so USD estimates and costs are zero. | Set enrich.model.pricing to the model prices per million tokens. |
 
 ## primary
 
@@ -983,7 +983,7 @@ This page is generated from the Runnel and Ouzel registry TSV files. Do not edit
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `OUZ-PROMPT-FILE-UNREADABLE` | A prompt file cannot be read, or is not a valid MiniJinja template. | Fix the path or the template syntax. |
+| `ENR-PROMPT-FILE-UNREADABLE` | A prompt file cannot be read, or is not a valid MiniJinja template. | Fix the path or the template syntax. |
 
 ## pubsub
 
@@ -1085,13 +1085,13 @@ This page is generated from the Runnel and Ouzel registry TSV files. Do not edit
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `OUZ-REQUIRED-COLUMN-MISSING` | The table's schema does not require or declare a column every row has: the primary key, _ouzel_status, or a taxonomy version. | Add the column to required and to properties; `ouzel describe` prints them. |
+| `ENR-REQUIRED-COLUMN-MISSING` | The table's schema does not require or declare a column every row has: the primary key, _runnel_enrich_status, or a taxonomy version. | Add the column to required and to properties; `runnel-enrich describe` prints them. |
 
 ## result
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `OUZ-RESULT-CACHE-FAILED` | The store that holds the result cache or the taxonomy locks failed, so the run stopped: it never pays for a result it cannot keep. | Check the destination's access and run again. |
+| `ENR-RESULT-CACHE-FAILED` | The store that holds the result cache or the taxonomy locks failed, so the run stopped: it never pays for a result it cannot keep. | Check the destination's access and run again. |
 
 ## retry
 
@@ -1144,7 +1144,7 @@ This page is generated from the Runnel and Ouzel registry TSV files. Do not edit
 | Code | Meaning | Action |
 | --- | --- | --- |
 | `RNL-SECRET-BACKEND-UNAVAILABLE` | The secret backend cannot be opened, or an env: reference names a variable with no value. | Set the variable named by each env: reference, or fix RUNNEL_LOCAL_SECRETS_FILE. |
-| `RNL-SECRET-ENV-RESERVED` | A secret given as env: names a variable that holds a serve token (runnel serve or sluice serve), which a document may not read. | Reference another variable or a secret manager entry; see docs/reference/cli.md for the four reserved names. |
+| `RNL-SECRET-ENV-RESERVED` | A secret given as env: names a variable that holds a serve token (runnel serve or runnel-transform serve), which a document may not read. | Reference another variable or a secret manager entry; see docs/reference/cli.md for the four reserved names. |
 | `RNL-SECRET-REFERENCE-INVALID` | A source names each secret by its config field name, not by a dotted path. |  |
 | `RNL-SECRET-REFERENCE-REQUIRED` | API key authentication must take its config field from secrets. |  |
 | `RNL-SECRET-WRITER-UNAVAILABLE` | The plan needs coordinated secret rotation, which the local secret backend cannot write. |  |
@@ -1156,10 +1156,10 @@ This page is generated from the Runnel and Ouzel registry TSV files. Do not edit
 | `RNL-SERVE-AFTER-CYCLE` | The after links of a serve project loop: a connection would run after itself, directly or through others. | Break the loop: give one connection of the chain its own cadence and remove its after. |
 | `RNL-SERVE-AFTER-DEPTH-EXCEEDED` | A chain of after links in a serve project is more than 3 connections long behind the connection with its own timer. | Shorten the chain: point a later connection's after at an earlier one, or give it its own cadence. |
 | `RNL-SERVE-AFTER-UNKNOWN` | A connection of a serve project names in after a connection id the project does not list. | Name the id of another listed connection, or list that connection. |
-| `RNL-SERVE-AUTH-DIGEST-MALFORMED` | A serve token digest (runnel serve or sluice serve) is not sha256: and 64 lowercase hex digits, so the service refuses to start with exit code 2. | Create it with runnel serve-token-digest, the token on standard input, and give its output unchanged: no space, no newline. |
-| `RNL-SERVE-AUTH-TOKEN-AND-DIGEST` | The current or the previous serve token is set as a token and as a digest, so runnel serve or sluice serve refuses to start with exit code 2. | Set one variable per slot: the token, or its digest from runnel serve-token-digest. Unset the other. |
-| `RNL-SERVE-AUTH-TOKEN-MALFORMED` | A serve token (runnel serve or sluice serve) holds a space, newline, control byte or non-ASCII character, so no request could match it. | Use at least 32 bytes of printable ASCII with no space or newline: openssl rand -base64 32 with the newline removed by tr -d, stored without a trailing newline. |
-| `RNL-SERVE-AUTH-TOKEN-TOO-SHORT` | A serve bearer token (runnel serve or sluice serve, current or previous) is shorter than 32 bytes, so the service refuses to start with exit code 2. | Use at least 32 bytes of printable ASCII with no space or newline: openssl rand -base64 32 with the newline removed by tr -d, stored without a trailing newline. |
+| `RNL-SERVE-AUTH-DIGEST-MALFORMED` | A serve token digest (runnel serve or runnel-transform serve) is not sha256: and 64 lowercase hex digits, so the service refuses to start with exit code 2. | Create it with runnel serve-token-digest, the token on standard input, and give its output unchanged: no space, no newline. |
+| `RNL-SERVE-AUTH-TOKEN-AND-DIGEST` | The current or the previous serve token is set as a token and as a digest, so runnel serve or runnel-transform serve refuses to start with exit code 2. | Set one variable per slot: the token, or its digest from runnel serve-token-digest. Unset the other. |
+| `RNL-SERVE-AUTH-TOKEN-MALFORMED` | A serve token (runnel serve or runnel-transform serve) holds a space, newline, control byte or non-ASCII character, so no request could match it. | Use at least 32 bytes of printable ASCII with no space or newline: openssl rand -base64 32 with the newline removed by tr -d, stored without a trailing newline. |
+| `RNL-SERVE-AUTH-TOKEN-TOO-SHORT` | A serve bearer token (runnel serve or runnel-transform serve, current or previous) is shorter than 32 bytes, so the service refuses to start with exit code 2. | Use at least 32 bytes of printable ASCII with no space or newline: openssl rand -base64 32 with the newline removed by tr -d, stored without a trailing newline. |
 | `RNL-SERVE-BUDGET-GROUP-MISMATCH` | Two connections of a serve project share a budget_group but declare different api_budget limits. | Give every source of the group the same api_budget limits, or name another budget_group. |
 | `RNL-SERVE-CADENCE-UNSUPPORTED` | A connection of a serve project has no interval_seconds and a schedule that does not fire at a constant interval. | Set interval_seconds, or a schedule with a constant period such as */15 * * * *. |
 | `RNL-SERVE-CLASS-INVALID` | A serve project class has an invalid name or a max_concurrent_runs above the process's. | Name the class with lowercase letters, digits, - or _, and cap it at most at limits.max_concurrent_runs. |
@@ -1168,8 +1168,8 @@ This page is generated from the Runnel and Ouzel registry TSV files. Do not edit
 | `RNL-SERVE-CONNECTION-PIN-MISMATCH` | A connection document's SHA-256 differs from the sha256 its serve project entry pins. | Update the entry's sha256 after editing the document, or restore the pinned document. |
 | `RNL-SERVE-LIMITS-INVALID` | Each run's share of the serve project's memory is below 8 times the batch and record sizes together. | Raise limits.memory_bytes, lower limits.max_concurrent_runs, or lower resources.batch_bytes and resources.record_bytes. |
 | `RNL-SERVE-PROJECT-INVALID` | A serve project is not a mapping with api_version runnel/v1, kind serve, limits and connections, or holds another key. | Fix the field at the reported path; see schemas/runnel-serve.schema.json. |
-| `RNL-SERVE-SLUICE-INVALID` | A connection of a serve project with a sluice block names no valid id, or sluice validate refused it. | Fix the connection's id, or the diagnostics of sluice validate that follow, which carry the entry's place in their path. |
-| `RNL-SERVE-SLUICE-MISSING` | A serve project lists a connection with a sluice block, and no sluice executable was found (RUNNEL_SLUICE_BIN, beside runnel, PATH). | Install Sluice beside runnel or on PATH, or set RUNNEL_SLUICE_BIN; runnel validate only warns, runnel serve refuses to start. |
+| `RNL-SERVE-TRANSFORM-INVALID` | A connection of a serve project with a transform block names no valid id, or runnel-transform validate refused it. | Fix the connection's id, or the diagnostics of runnel-transform validate that follow, which carry the entry's place in their path. |
+| `RNL-SERVE-TRANSFORM-MISSING` | A serve project lists a connection with a transform block, and runnel-transform was not found (RUNNEL_TRANSFORM_BIN, or beside runnel; not PATH). | Install Runnel Transform beside runnel, or set RUNNEL_TRANSFORM_BIN to its absolute path; runnel validate only warns, runnel serve refuses to start. |
 | `RNL-SERVE-WEBHOOK-ACTIVE-RUNS` | runnel serve was started with a webhook stream and --max-active-runs above 1, so it did not start: another run would bind the listener's port. | Start the service with --max-active-runs 1, which is the default. |
 | `RNL-SERVE-WEBHOOK-PORT-REQUIRED` | runnel serve was started with a webhook stream and no --webhook-port, or port 0, so it did not start: the port must stay the same across restarts. | Pass --webhook-port with a fixed port, and --webhook-bind only if the listener must not stay on loopback. |
 | `RNL-SERVE-WEBHOOK-STOPPED` | The run holding the webhook listener of runnel serve could not start, or kept failing, so the service stopped instead of restarting it for ever. | Read the diagnostic code in the service log, fix the cause (the secret, the port or the bind address, the configuration), and start the service again. |
@@ -1179,47 +1179,6 @@ This page is generated from the Runnel and Ouzel registry TSV files. Do not edit
 | Code | Meaning | Action |
 | --- | --- | --- |
 | `RNL-SHEETS-DESTINATION-INVALID` | The Destination document of a Google Sheets destination is invalid. | Provide spreadsheet_id and valid optional settings in destination.config. |
-
-## sluice
-
-| Code | Meaning | Action |
-| --- | --- | --- |
-| `OUZ-SLUICE-BLOCK-PRESENT` | A connection holds both a sluice block and an ouzel block. | Split them: enrich in one connection, transform in a connection that reads its output. |
-| `RNL-SLUICE-BLOCK-REQUIRED` | sluice run was given a connection without a sluice block, so it has nothing to run. | Run the connection with runnel run, or add a sluice block. |
-| `RNL-SLUICE-CANCELLED` | A transform query was cancelled before any output committed. | Retry the run once the cancellation reason (such as shutdown) clears. |
-| `RNL-SLUICE-DEADLINE-EXCEEDED` | The run deadline left too little time for the next output table, so the run stopped without committing it. | Raise the run deadline. Outputs already committed stay committed, and the next run reads the same window and skips them. |
-| `RNL-SLUICE-ENGINE-FAILED` | The SQL engine failed for a reason that is not the SQL or the input, so no output was written. | Retry the run; if it repeats, report the code with the connection document. |
-| `RNL-SLUICE-FIELD-ID-INVALID` | A destination table field has no Iceberg field ID, a non-positive or duplicate one, or one in the runnel reserved range. | Give every destination field a unique positive field ID below the runnel reserved range. |
-| `RNL-SLUICE-INPUT-INVALID` | The SQL reads a relation that is not an input stream, or the transform request or its input batches are malformed. | Read only the connection's streams, by stream name, and give each stream one schema. |
-| `RNL-SLUICE-INPUT-NAME-INVALID` | A stream name is not a lower-case identifier, so a transform cannot read it as a relation. | Rename the stream to letters, digits and underscores, starting with a letter or underscore. |
-| `RNL-SLUICE-INPUT-NAME-TAKEN` | Two inputs of a Sluice stage would be read under one relation name, so the SQL could not tell them apart. | Give the second input `as: <name>` or read only one of the streams. |
-| `RNL-SLUICE-INPUT-SCHEMA-UNDECLARED` | sluice validate warning: the input columns are not declared offline, so the SQL was checked for syntax and input names only. | Declare columns on the files stream, or the input complete (properties, additionalProperties: false) in the destination; a runnel-view input cannot be planned. |
-| `RNL-SLUICE-INVALID` | The sluice block is not a mapping of outputs, or names no output, more than 16 outputs, or an unknown field. | Keep only outputs, a mapping of 1 to 16 output tables, each with a sql, a primary_key and an optional order_by field. |
-| `RNL-SLUICE-LIMIT-EXCEEDED` | The transform input or one output query exceeded its row or memory limit, so it stopped without output. | Reduce the input rows or simplify the SQL. |
-| `RNL-SLUICE-NON-FINITE-NUMBER` | An output column holds NaN or an infinity, which the destination cannot store; the row would silently lose the value, so the run stopped before any commit. | Make the SQL give a finite number or NULL, for example CASE WHEN isnan(x) THEN NULL ELSE x END. |
-| `RNL-SLUICE-NOT-IN-RUNNEL` | A runnel command found a sluice block, which Runnel does not run: sluice run runs the connection that carries it. | Run the connection with sluice run, after runnel run has committed the origin connection it reads. |
-| `RNL-SLUICE-ORDER-INVALID` | An output's order_by is not one column that its stream schema declares as an integer or a date-time string. | Name one column of the output that its stream schema types as integer, or as string with format date-time, or remove order_by. |
-| `RNL-SLUICE-ORDER-NOT-IN-OUTPUT` | order_by names a column that the output's SQL result does not have. | Select the order_by column in the output's SQL, or change order_by. |
-| `RNL-SLUICE-ORDER-TYPE-INVALID` | order_by names an output column whose SQL type is neither an integer nor a timestamp. | Cast the order_by column in the output's SQL to an integer or a timestamp. |
-| `RNL-SLUICE-OUTPUT-CONNECTION-IN-USE` | The connection ID of an output run, connection--table, is used by another connection or marked by another transform, so the run stopped before any commit. | Rename the connection or the output table so the joined ID is unique in the control store. |
-| `RNL-SLUICE-OUTPUT-CONNECTION-INVALID` | The connection ID joined with an output table name, as connection--table, is not a valid connection ID: too long, or a character it does not allow. | Shorten the connection ID or the output table name, and use letters, digits, hyphens and underscores. |
-| `RNL-SLUICE-OUTPUT-NAME-INVALID` | An output table name is not a lower-case identifier of at most 64 bytes. | Rename the output table to letters, digits and underscores, starting with a letter or underscore. |
-| `RNL-SLUICE-OUTPUT-RAW-FOLDER-OWNED` | The raw folder of an output belongs to another connection, so its run stopped before writing. A new connection ID gives the output a new ID. | Set a raw_path of its own in the connection's output block, or keep the old connection ID. |
-| `RNL-SLUICE-PRIMARY-KEY-INVALID` | A primary key column is not a distinct name of at most 64 bytes, or is not a property of the output's declared stream schema. | Name distinct columns that the output's stream schema declares. |
-| `RNL-SLUICE-PRIMARY-KEY-NOT-IN-OUTPUT` | A primary key column is not a column of the output's SQL result. | Select every primary_key column in the output's SQL, under the same name. |
-| `RNL-SLUICE-PRIMARY-KEY-NULL` | An output has a NULL, or no column, for a primary key column, so a retry could not deduplicate its rows; the run stops before any output commits. | Make the SQL give every row a value for each primary key column of the output, for example with COALESCE or a WHERE filter. |
-| `RNL-SLUICE-PRIMARY-KEY-REQUIRED` | An output names no primary key, or an empty one, so a retry cannot deduplicate it. | Name the output's primary key in primary_key: a non-empty list of its columns. |
-| `RNL-SLUICE-RESERVED-COLUMN` | A transform output or destination table uses a reserved _runnel_ control column name, which the writer adds itself. | Rename the column; only the known _runnel_file_* reference columns may pass through. |
-| `RNL-SLUICE-SCHEMA-MISMATCH` | A transform output does not match its destination table: a column is missing, extra, of another type, or null where the table requires a value. | Make the SQL output match the destination table schema, or change the schema. |
-| `RNL-SLUICE-SOURCE-UNSUPPORTED` | The sluice block reads a source other than runnel-view or files. | Use a files source (any Parquet under a prefix) or a runnel-view source (a committed view) for the connection, or remove the block. |
-| `RNL-SLUICE-SQL-INVALID` | The output SQL does not parse, plan or run as one SELECT over the input streams. | Fix the SQL file of the output named in the path. |
-| `RNL-SLUICE-SQL-PATH-INVALID` | An output sql path is not a relative path to a .sql file without .. segments, backslashes or control characters. | Point sql at a relative .sql file inside the connection's directory. |
-| `RNL-SLUICE-SQL-PLAN` | The SQL of an output parses but does not plan over the input columns: an unknown column or function, or a type error. | Fix the SQL file of the output named in the path; the detail line has the engine's message. |
-| `RNL-SLUICE-SQL-SYNTAX` | The SQL of an output does not parse as one SELECT statement. | Fix the SQL file of the output named in the path; the detail line has the parser's message. |
-| `RNL-SLUICE-SQL-UNREADABLE` | The SQL file of an output is missing, is not a regular text file, or is larger than 1 MiB. | Put the SQL file at the path the output names, relative to the Connection document. |
-| `RNL-SLUICE-STAGE-TIMEOUT` | A transform query ran longer than the time the run's lease leaves it, so the stage stopped before any output committed. | Read fewer origin rows per run, or simplify the SQL, so every query ends well inside the lease. |
-| `RNL-SLUICE-TARGET-MISSING` | An output table has no destination table schema to check its rows against. | Declare the destination table schema for every output table. |
-| `RNL-SLUICE-WORKER-UNAVAILABLE` | The run clock or cancellation signal has no worker view, so output runs could not share its deadline or its cancellation. | Report the runtime to its owner. The transform is refused before any commit, so nothing was written. |
 
 ## snowflake
 
@@ -1245,19 +1204,19 @@ This page is generated from the Runnel and Ouzel registry TSV files. Do not edit
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `OUZ-SPEND-STORE-FAILED` | The store that records billed usage failed, so the run stopped. | Restore the destination control store and check its spend records before retrying. |
+| `ENR-SPEND-STORE-FAILED` | The store that records billed usage failed, so the run stopped. | Restore the destination control store and check its spend records before retrying. |
 
 ## stage
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `RNL-STAGE-BELONGS-IN-ORIGIN` | A view Connection with a stage reads a Connection of the same bundle on the same store, so the stage has two places to be written. | Write the stage in the Connection it reads, under its sluice or ouzel key, and remove the view Connection. |
+| `RNL-STAGE-BELONGS-IN-ORIGIN` | A view Connection with a stage reads a Connection of the same bundle on the same store, so the stage has two places to be written. | Write the stage in the Connection it reads, under its transform or enrich key, and remove the view Connection. |
 | `RNL-STAGE-DESTINATION-UNSUPPORTED` | A stage's Connection writes to a destination type a stage cannot be rebuilt for; stages support gcs and local. | Use a gcs or local destination for the Connection, or keep the companion as its own Connection. |
 | `RNL-STAGE-ID-INVALID` | A stage id is not a valid document id, or is one of the reserved keys of the old single block. | Use lower-case letters, digits and hyphens, starting with a letter, and not a tool's block key. |
 | `RNL-STAGE-ID-TAKEN` | A stage id, or an output id <stage>--<table>, is already the id of a Connection, a stage or an output in the same bundle. | Rename one stage; a stage id also names its state. |
 | `RNL-STAGE-INPUT-ELSEWHERE` | A stage input names a Connection outside the bundle, without the stream, or in another store or prefix; or the stage reads a view or files source. | Name a Connection of the same bundle that writes to this Connection's store and prefix, or an output <stage>--<table> of the bundle. |
 | `RNL-STAGE-INPUT-INVALID` | A stage input is not a stream name with an optional connection and relation name, or names a stream the Connection does not select. | Name a stream listed under the Connection's streams, or another Connection's stream with connection. |
-| `RNL-STAGE-INPUT-REQUIRED` | A stage names no input stream, and the Connection does not select exactly one for it to default to. | Add inputs (Sluice) or input.stream (Ouzel) to the stage. |
+| `RNL-STAGE-INPUT-REQUIRED` | A stage names no input stream, and the Connection does not select exactly one for it to default to. | Add inputs (Runnel Transform) or input.stream (Runnel Enrich) to the stage. |
 | `RNL-STAGE-INVALID` | A stage is not an object, or holds a key its tool does not define. | Write the stage as a map of the tool's keys; see the stage schema. |
 | `RNL-STAGE-NOT-FOUND` | --stage names a stage the connection does not hold. | Name a stage the connection holds, or leave --stage out when it holds one; describe prints the stage ids. |
 | `RNL-STAGE-OUTPUT-INVALID` | A stage's output block holds a key that is not placement or schema_drift, such as write_mode, or a value of the wrong type. | Keep prefix, table_prefix, raw_path, date_partitioning, events and schema_drift in a stage's output. |
@@ -1297,10 +1256,10 @@ This page is generated from the Runnel and Ouzel registry TSV files. Do not edit
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `OUZ-STREAM-SCHEMA-MISSING` | An output table has no schema in output.stream_schemas. | Declare the table's schema; `ouzel describe` prints one to copy. |
-| `OUZ-STREAM-SCHEMA-PROPERTY-UNKNOWN` | A property of a table's schema is neither an input column nor a column an operation or the row produces. | Remove it, or fix the name; `ouzel describe` lists the columns. |
-| `OUZ-STREAM-SCHEMA-UNKNOWN-TABLE` | output.stream_schemas names a table that is not an output of the ouzel block. | Remove the schema or add the output. |
-| `OUZ-STREAM-UNKNOWN` | The enrich stream is not one of the connection's streams. | Name a stream of the connection. |
+| `ENR-STREAM-SCHEMA-MISSING` | An output table has no schema in output.stream_schemas. | Declare the table's schema; `runnel-enrich describe` prints one to copy. |
+| `ENR-STREAM-SCHEMA-PROPERTY-UNKNOWN` | A property of a table's schema is neither an input column nor a column an operation or the row produces. | Remove it, or fix the name; `runnel-enrich describe` lists the columns. |
+| `ENR-STREAM-SCHEMA-UNKNOWN-TABLE` | output.stream_schemas names a table that is not an output of the enrich block. | Remove the schema or add the output. |
+| `ENR-STREAM-UNKNOWN` | The enrich stream is not one of the connection's streams. | Name a stream of the connection. |
 | `RNL-STREAM-DESCRIPTOR-INVALID` | Each selected stream requires a non-empty name and optional string namespace. |  |
 | `RNL-STREAM-DUPLICATE` | Stream is selected more than once. |  |
 | `RNL-STREAM-DYNAMIC-INSTANCE-MISSING` | A selected stream is not one the manifest generates now, and the manifest generates streams from a list: the instance it came from may have disappeared. | Check the list the manifest reads, then restore the instance or remove the stream from the Connection's streams. |
@@ -1320,23 +1279,23 @@ This page is generated from the Runnel and Ouzel registry TSV files. Do not edit
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `OUZ-TABLE-UNKNOWN` | describe names a table that is not an output of the ouzel block. | Use the name of an output table. |
+| `ENR-TABLE-UNKNOWN` | describe names a table that is not an output of the enrich block. | Use the name of an output table. |
 
 ## taxonomy
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `OUZ-TAXONOMY-ALREADY-APPROVED` | A taxonomy that is already approved was given to approve: a version is approved once. | Edit a draft of the next version and approve that one. |
-| `OUZ-TAXONOMY-DRAFT` | A taxonomy file is a draft: Ouzel classifies only with an approved taxonomy. | Approve the draft with ouzel taxonomy approve. |
-| `OUZ-TAXONOMY-EDITED-WITHOUT-VERSION` | The labels of a taxonomy version differ from the label set it was first locked with. | Raise the taxonomy version instead of editing the labels in place, or restore the locked labels. |
-| `OUZ-TAXONOMY-FILE-UNREADABLE` | A taxonomy file cannot be read. | Fix the path, or check that the file is in the configuration repository. |
-| `OUZ-TAXONOMY-NAME-MISMATCH` | The approved taxonomy file in the configuration repository has another name than the draft. | Approve into the file of the same taxonomy, or pass the right --out. |
-| `OUZ-TAXONOMY-NOT-APPROVED-YET` | A smart classification names a taxonomy file that does not exist yet, so its column stays null until one is approved. | Run ouzel taxonomy propose, review the draft and approve it. |
-| `OUZ-TAXONOMY-OPERATION-UNKNOWN` | The connection has no single smart classification the command could act on. | Pass --operation with the name of a classification whose taxonomy is a file. |
-| `OUZ-TAXONOMY-PROPOSE-FAILED` | The model could not propose a taxonomy, or its answer held no usable label. | Read the detail, check the model settings and run propose again: nothing was written. |
-| `OUZ-TAXONOMY-SAMPLE-EMPTY` | There is no text to sample for a proposal. | Run the connection so its results are cached, or classify an input column. |
-| `OUZ-TAXONOMY-VERSION-NOT-NEWER` | The approved taxonomy file already holds this version or a newer one. | Propose and approve the next version instead of overwriting one. |
-| `OUZ-TAXONOMY-WRITE-FAILED` | A taxonomy or backfill file could not be written. | Check the path and its permissions. |
+| `ENR-TAXONOMY-ALREADY-APPROVED` | A taxonomy that is already approved was given to approve: a version is approved once. | Edit a draft of the next version and approve that one. |
+| `ENR-TAXONOMY-DRAFT` | A taxonomy file is a draft: Runnel Enrich classifies only with an approved taxonomy. | Approve the draft with runnel-enrich taxonomy approve. |
+| `ENR-TAXONOMY-EDITED-WITHOUT-VERSION` | The labels of a taxonomy version differ from the label set it was first locked with. | Raise the taxonomy version instead of editing the labels in place, or restore the locked labels. |
+| `ENR-TAXONOMY-FILE-UNREADABLE` | A taxonomy file cannot be read. | Fix the path, or check that the file is in the configuration repository. |
+| `ENR-TAXONOMY-NAME-MISMATCH` | The approved taxonomy file in the configuration repository has another name than the draft. | Approve into the file of the same taxonomy, or pass the right --out. |
+| `ENR-TAXONOMY-NOT-APPROVED-YET` | A smart classification names a taxonomy file that does not exist yet, so its column stays null until one is approved. | Run runnel-enrich taxonomy propose, review the draft and approve it. |
+| `ENR-TAXONOMY-OPERATION-UNKNOWN` | The connection has no single smart classification the command could act on. | Pass --operation with the name of a classification whose taxonomy is a file. |
+| `ENR-TAXONOMY-PROPOSE-FAILED` | The model could not propose a taxonomy, or its answer held no usable label. | Read the detail, check the model settings and run propose again: nothing was written. |
+| `ENR-TAXONOMY-SAMPLE-EMPTY` | There is no text to sample for a proposal. | Run the connection so its results are cached, or classify an input column. |
+| `ENR-TAXONOMY-VERSION-NOT-NEWER` | The approved taxonomy file already holds this version or a newer one. | Propose and approve the next version instead of overwriting one. |
+| `ENR-TAXONOMY-WRITE-FAILED` | A taxonomy or backfill file could not be written. | Check the path and its permissions. |
 
 ## template
 
@@ -1348,11 +1307,52 @@ This page is generated from the Runnel and Ouzel registry TSV files. Do not edit
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `OUZ-TOKEN-LEDGER-INVALID` | A RUNNEL_TOKEN_* variable holds a value Ouzel cannot read. | Set RUNNEL_TOKEN_LIMIT to a positive integer, RUNNEL_TOKEN_LIMIT_PERIOD to day or month, and RUNNEL_TOKEN_LEDGER to an absolute directory or a gs:// location. |
-| `OUZ-TOKEN-LEDGER-REQUIRED` | RUNNEL_TOKEN_LIMIT is set but RUNNEL_TOKEN_LEDGER is not, so the installation total has nowhere to live. | Set RUNNEL_TOKEN_LEDGER to an absolute directory or a gs:// location. |
-| `OUZ-TOKEN-LEDGER-UNREACHABLE` | RUNNEL_TOKEN_LIMIT is set and the token ledger cannot be read or written, so no model call was made. | Restore access to the ledger named by RUNNEL_TOKEN_LEDGER and run again. |
-| `OUZ-TOKEN-LIMIT-REACHED` | The next model call would pass the stage total (budget.max_tokens) or the installation total (RUNNEL_TOKEN_LIMIT), so no call was made. | Raise the named key or wait for the period to end; the window is published when it completes and paid results are reused from the cache. |
-| `OUZ-TOKEN-LIMIT-REQUIRED` | The stage sets no budget.max_tokens, so nothing bounds what it may spend. | Set ouzel.budget.max_tokens, and an optional ouzel.budget.period (day or month). |
+| `ENR-TOKEN-LEDGER-INVALID` | A RUNNEL_TOKEN_* variable holds a value Runnel Enrich cannot read. | Set RUNNEL_TOKEN_LIMIT to a positive integer, RUNNEL_TOKEN_LIMIT_PERIOD to day or month, and RUNNEL_TOKEN_LEDGER to an absolute directory or a gs:// location. |
+| `ENR-TOKEN-LEDGER-REQUIRED` | RUNNEL_TOKEN_LIMIT is set but RUNNEL_TOKEN_LEDGER is not, so the installation total has nowhere to live. | Set RUNNEL_TOKEN_LEDGER to an absolute directory or a gs:// location. |
+| `ENR-TOKEN-LEDGER-UNREACHABLE` | RUNNEL_TOKEN_LIMIT is set and the token ledger cannot be read or written, so no model call was made. | Restore access to the ledger named by RUNNEL_TOKEN_LEDGER and run again. |
+| `ENR-TOKEN-LIMIT-REACHED` | The next model call would pass the stage total (budget.max_tokens) or the installation total (RUNNEL_TOKEN_LIMIT), so no call was made. | Raise the named key or wait for the period to end; the window is published when it completes and paid results are reused from the cache. |
+| `ENR-TOKEN-LIMIT-REQUIRED` | The stage sets no budget.max_tokens, so nothing bounds what it may spend. | Set enrich.budget.max_tokens, and an optional enrich.budget.period (day or month). |
+
+## transform
+
+| Code | Meaning | Action |
+| --- | --- | --- |
+| `ENR-TRANSFORM-BLOCK-PRESENT` | A connection holds both a transform block and an enrich block. | Split them: enrich in one connection, transform in a connection that reads its output. |
+| `RNL-TRANSFORM-BLOCK-REQUIRED` | runnel-transform run was given a connection without a transform block, so it has nothing to run. | Run the connection with runnel run, or add a transform block. |
+| `RNL-TRANSFORM-CANCELLED` | A transform query was cancelled before any output committed. | Retry the run once the cancellation reason (such as shutdown) clears. |
+| `RNL-TRANSFORM-DEADLINE-EXCEEDED` | The run deadline left too little time for the next output table, so the run stopped without committing it. | Raise the run deadline. Outputs already committed stay committed, and the next run reads the same window and skips them. |
+| `RNL-TRANSFORM-ENGINE-FAILED` | The SQL engine failed for a reason that is not the SQL or the input, so no output was written. | Retry the run; if it repeats, report the code with the connection document. |
+| `RNL-TRANSFORM-FIELD-ID-INVALID` | A destination table field has no Iceberg field ID, a non-positive or duplicate one, or one in the runnel reserved range. | Give every destination field a unique positive field ID below the runnel reserved range. |
+| `RNL-TRANSFORM-INPUT-INVALID` | The SQL reads a relation that is not an input stream, or the transform request or its input batches are malformed. | Read only the connection's streams, by stream name, and give each stream one schema. |
+| `RNL-TRANSFORM-INPUT-NAME-INVALID` | A stream name is not a lower-case identifier, so a transform cannot read it as a relation. | Rename the stream to letters, digits and underscores, starting with a letter or underscore. |
+| `RNL-TRANSFORM-INPUT-NAME-TAKEN` | Two inputs of a Runnel Transform stage would be read under one relation name, so the SQL could not tell them apart. | Give the second input `as: <name>` or read only one of the streams. |
+| `RNL-TRANSFORM-INPUT-SCHEMA-UNDECLARED` | runnel-transform validate warning: the input columns are not declared offline, so the SQL was checked for syntax and input names only. | Declare columns on the files stream, or the input complete (properties, additionalProperties: false) in the destination; a runnel-view input cannot be planned. |
+| `RNL-TRANSFORM-INVALID` | The transform block is not a mapping of outputs, or names no output, more than 16 outputs, or an unknown field. | Keep only outputs, a mapping of 1 to 16 output tables, each with a sql, a primary_key and an optional order_by field. |
+| `RNL-TRANSFORM-LIMIT-EXCEEDED` | The transform input or one output query exceeded its row or memory limit, so it stopped without output. | Reduce the input rows or simplify the SQL. |
+| `RNL-TRANSFORM-NON-FINITE-NUMBER` | An output column holds NaN or an infinity, which the destination cannot store; the row would silently lose the value, so the run stopped before any commit. | Make the SQL give a finite number or NULL, for example CASE WHEN isnan(x) THEN NULL ELSE x END. |
+| `RNL-TRANSFORM-NOT-IN-RUNNEL` | A runnel command found a transform block, which Runnel does not run: runnel-transform run runs the connection that carries it. | Run the connection with runnel-transform run, after runnel run has committed the origin connection it reads. |
+| `RNL-TRANSFORM-ORDER-INVALID` | An output's order_by is not one column that its stream schema declares as an integer or a date-time string. | Name one column of the output that its stream schema types as integer, or as string with format date-time, or remove order_by. |
+| `RNL-TRANSFORM-ORDER-NOT-IN-OUTPUT` | order_by names a column that the output's SQL result does not have. | Select the order_by column in the output's SQL, or change order_by. |
+| `RNL-TRANSFORM-ORDER-TYPE-INVALID` | order_by names an output column whose SQL type is neither an integer nor a timestamp. | Cast the order_by column in the output's SQL to an integer or a timestamp. |
+| `RNL-TRANSFORM-OUTPUT-CONNECTION-IN-USE` | The connection ID of an output run, connection--table, is used by another connection or marked by another transform, so the run stopped before any commit. | Rename the connection or the output table so the joined ID is unique in the control store. |
+| `RNL-TRANSFORM-OUTPUT-CONNECTION-INVALID` | The connection ID joined with an output table name, as connection--table, is not a valid connection ID: too long, or a character it does not allow. | Shorten the connection ID or the output table name, and use letters, digits, hyphens and underscores. |
+| `RNL-TRANSFORM-OUTPUT-NAME-INVALID` | An output table name is not a lower-case identifier of at most 64 bytes. | Rename the output table to letters, digits and underscores, starting with a letter or underscore. |
+| `RNL-TRANSFORM-OUTPUT-RAW-FOLDER-OWNED` | The raw folder of an output belongs to another connection, so its run stopped before writing. A new connection ID gives the output a new ID. | Set a raw_path of its own in the connection's output block, or keep the old connection ID. |
+| `RNL-TRANSFORM-PRIMARY-KEY-INVALID` | A primary key column is not a distinct name of at most 64 bytes, or is not a property of the output's declared stream schema. | Name distinct columns that the output's stream schema declares. |
+| `RNL-TRANSFORM-PRIMARY-KEY-NOT-IN-OUTPUT` | A primary key column is not a column of the output's SQL result. | Select every primary_key column in the output's SQL, under the same name. |
+| `RNL-TRANSFORM-PRIMARY-KEY-NULL` | An output has a NULL, or no column, for a primary key column, so a retry could not deduplicate its rows; the run stops before any output commits. | Make the SQL give every row a value for each primary key column of the output, for example with COALESCE or a WHERE filter. |
+| `RNL-TRANSFORM-PRIMARY-KEY-REQUIRED` | An output names no primary key, or an empty one, so a retry cannot deduplicate it. | Name the output's primary key in primary_key: a non-empty list of its columns. |
+| `RNL-TRANSFORM-RESERVED-COLUMN` | A transform output or destination table uses a reserved _runnel_ control column name, which the writer adds itself. | Rename the column; only the known _runnel_file_* and _runnel_enrich_* columns may pass through. |
+| `RNL-TRANSFORM-SCHEMA-MISMATCH` | A transform output does not match its destination table: a column is missing, extra, of another type, or null where the table requires a value. | Make the SQL output match the destination table schema, or change the schema. |
+| `RNL-TRANSFORM-SOURCE-UNSUPPORTED` | The transform block reads a source other than runnel-view or files. | Use a files source (any Parquet under a prefix) or a runnel-view source (a committed view) for the connection, or remove the block. |
+| `RNL-TRANSFORM-SQL-INVALID` | The output SQL does not parse, plan or run as one SELECT over the input streams. | Fix the SQL file of the output named in the path. |
+| `RNL-TRANSFORM-SQL-PATH-INVALID` | An output sql path is not a relative path to a .sql file without .. segments, backslashes or control characters. | Point sql at a relative .sql file inside the connection's directory. |
+| `RNL-TRANSFORM-SQL-PLAN` | The SQL of an output parses but does not plan over the input columns: an unknown column or function, or a type error. | Fix the SQL file of the output named in the path; the detail line has the engine's message. |
+| `RNL-TRANSFORM-SQL-SYNTAX` | The SQL of an output does not parse as one SELECT statement. | Fix the SQL file of the output named in the path; the detail line has the parser's message. |
+| `RNL-TRANSFORM-SQL-UNREADABLE` | The SQL file of an output is missing, is not a regular text file, or is larger than 1 MiB. | Put the SQL file at the path the output names, relative to the Connection document. |
+| `RNL-TRANSFORM-STAGE-TIMEOUT` | A transform query ran longer than the time the run's lease leaves it, so the stage stopped before any output committed. | Read fewer origin rows per run, or simplify the SQL, so every query ends well inside the lease. |
+| `RNL-TRANSFORM-TARGET-MISSING` | An output table has no destination table schema to check its rows against. | Declare the destination table schema for every output table. |
+| `RNL-TRANSFORM-WORKER-UNAVAILABLE` | The run clock or cancellation signal has no worker view, so output runs could not share its deadline or its cancellation. | Report the runtime to its owner. The transform is refused before any commit, so nothing was written. |
 
 ## type
 
@@ -1364,7 +1364,7 @@ This page is generated from the Runnel and Ouzel registry TSV files. Do not edit
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `OUZ-UNKNOWN-KEY` | A document holds a key it does not define. | Remove the key or fix its spelling. |
+| `ENR-UNKNOWN-KEY` | A document holds a key it does not define. | Remove the key or fix its spelling. |
 
 ## value
 

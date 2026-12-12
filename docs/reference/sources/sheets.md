@@ -30,7 +30,7 @@ Followed:
 
 Deliberate differences:
 
-- Compilation is offline, so the source document declares each tab's columns instead of
+- Compilation is offline, so the manifest declares each tab's columns instead of
   discovering them. The first row of a tab must name exactly those columns, or the run fails before
   any data is read. Airbyte's renaming of duplicate headers does not apply.
 - Airbyte's batch size counts rows it processes at once. Here `batch_size` is the rows read per

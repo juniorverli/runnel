@@ -269,8 +269,8 @@ fn declarative_source_without_http_fails_validation_before_any_effect() {
         let diagnostics: Value = serde_json::from_slice(&output.stderr).unwrap();
         let diagnostic = single_diagnostic(&diagnostics);
         assert_eq!(diagnostic["code"], "RNL-TYPE-NOT-COMPILED", "{command}");
-        assert_eq!(diagnostic["document"], "source", "{command}");
-        assert_eq!(diagnostic["path"], "/type", "{command}");
+        assert_eq!(diagnostic["document"], "connection", "{command}");
+        assert_eq!(diagnostic["path"], "/source/manifest", "{command}");
         assert_eq!(diagnostic["message"], message, "{command}");
     }
 
@@ -284,8 +284,8 @@ fn declarative_source_without_http_fails_validation_before_any_effect() {
     assert!(error.get("run_id").is_none());
     let diagnostic = single_diagnostic(&error["diagnostics"]);
     assert_eq!(diagnostic["code"], "RNL-TYPE-NOT-COMPILED");
-    assert_eq!(diagnostic["document"], "source");
-    assert_eq!(diagnostic["path"], "/type");
+    assert_eq!(diagnostic["document"], "connection");
+    assert_eq!(diagnostic["path"], "/source/manifest");
     assert_eq!(diagnostic["message"], message);
 
     assert_serve_rejects(&project, message);

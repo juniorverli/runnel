@@ -4,7 +4,7 @@
 //! an invalid or missing path and an origin that names no usable location, offline. A declarative
 //! manifest source reads a scripted fake HTTP API and `runnel run` writes raw to a directory;
 //! a rerun with the same idempotency key is reused, a second run reads only what changed, and
-//! `sluice run` reads that raw through `runnel-view` and writes a deduplicated output to
+//! `runnel-transform run` reads that raw through `runnel-view` and writes a deduplicated output to
 //! another directory. An idle rerun leaves the output's pointer as it was but for its epoch.
 
 #[path = "support/legacy_args.rs"]
@@ -254,7 +254,7 @@ fn validate_refuses_a_path_written_two_ways_a_bucket_and_the_cloud_fields() {
 }
 
 /// `runnel validate` on a `runnel-view` origin needs the `view` feature; it is covered by the
-/// origin unit tests of `runnel-view` in every build, and by `sluice run` below.
+/// origin unit tests of `runnel-view` in every build, and by `runnel-transform run` below.
 #[test]
 fn the_destination_description_is_the_local_one() {
     let output = Command::new(env!("CARGO_BIN_EXE_runnel"))
@@ -476,15 +476,22 @@ fn runnel_run(workspace: &Workspace, key: &str) -> Output {
         .expect("run runnel")
 }
 
-/// The `sluice` binary of the same build profile, built when it is not there. `sluice-cli` cannot
+/// The `runnel-transform` binary of the same build profile, built when it is not there. `runnel-transform-cli` cannot
 /// be a dependency of this package, so the test builds the binary the way a user would.
-fn sluice_binary() -> PathBuf {
+fn transform_binary() -> PathBuf {
     let runnel = Path::new(env!("CARGO_BIN_EXE_runnel"));
     let profile_dir = runnel.parent().expect("the binary has a directory");
     let target_dir = profile_dir.parent().expect("the profile has a target dir");
     let mut build = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
     build
-        .args(["build", "--locked", "-p", "sluice-cli", "--bin", "sluice"])
+        .args([
+            "build",
+            "--locked",
+            "-p",
+            "runnel-transform-cli",
+            "--bin",
+            "runnel-transform",
+        ])
         .arg("--target-dir")
         .arg(target_dir);
     if profile_dir
@@ -493,12 +500,17 @@ fn sluice_binary() -> PathBuf {
     {
         build.arg("--release");
     }
-    let status = build.status().expect("run cargo build for sluice");
-    assert!(status.success(), "the sluice binary did not build");
-    profile_dir.join("sluice")
+    let status = build
+        .status()
+        .expect("run cargo build for runnel-transform");
+    assert!(
+        status.success(),
+        "the runnel-transform binary did not build"
+    );
+    profile_dir.join("runnel-transform")
 }
 
-fn sluice_run(workspace: &Workspace, binary: &Path, key: &str) -> Output {
+fn transform_run(workspace: &Workspace, binary: &Path, key: &str) -> Output {
     Command::new(binary)
         .args(["run", "--json", "--idempotency-key", key])
         .args(["--connection", "derived-connection.yaml"])
@@ -506,7 +518,7 @@ fn sluice_run(workspace: &Workspace, binary: &Path, key: &str) -> Output {
         .env_remove("RUNNEL_CONNECTION_CONFIG_SHA256")
         .current_dir(&workspace.0)
         .output()
-        .expect("run sluice")
+        .expect("run runnel-transform")
 }
 
 /// The JSON result printed on stdout, after asserting the run succeeded.
@@ -663,7 +675,7 @@ fn raw_then_derived_on_a_laptop_with_no_cloud_account() {
     );
     assert_eq!(raw.len(), 4, "append keeps every row of both runs: {raw:?}");
 
-    // 4. Sluice reads that raw through runnel-view and writes a deduplicated output.
+    // 4. Runnel Transform reads that raw through runnel-view and writes a deduplicated output.
     workspace.write(
         "../manifests/derived-origin/manifest.yaml",
         &format!(
@@ -673,11 +685,11 @@ fn raw_then_derived_on_a_laptop_with_no_cloud_account() {
     );
     workspace.write(
         "derived-connection.yaml",
-        &format!("api_version: runnel/v1\nkind: connection\nid: derived-items\nsource:\n  manifest: derived-origin\ndestination:\n  manifest: local\n  config:\n    path: {}\n    format: parquet\nstreams:\n  - name: items\n    sync_mode: incremental\nsluice:\n  outputs:\n    items_clean:\n      sql: items_clean.sql\n      primary_key: [id]\noutput:\n  write_mode: append_deduped\n  schema:\n    type: object\n    properties:\n      value: {{type: integer}}\n  stream_schemas:\n    items_clean:\n      type: object\n      properties:\n        id: {{type: integer}}\n        name: {{type: string}}\n        updated_at: {{type: string}}\n", workspace.derived().display()),
+        &format!("api_version: runnel/v1\nkind: connection\nid: derived-items\nsource:\n  manifest: derived-origin\ndestination:\n  manifest: local\n  config:\n    path: {}\n    format: parquet\nstreams:\n  - name: items\n    sync_mode: incremental\ntransform:\n  outputs:\n    items_clean:\n      sql: items_clean.sql\n      primary_key: [id]\noutput:\n  write_mode: append_deduped\n  schema:\n    type: object\n    properties:\n      value: {{type: integer}}\n  stream_schemas:\n    items_clean:\n      type: object\n      properties:\n        id: {{type: integer}}\n        name: {{type: string}}\n        updated_at: {{type: string}}\n", workspace.derived().display()),
     );
     workspace.write("items_clean.sql", "SELECT id, name, updated_at FROM items");
-    let sluice = sluice_binary();
-    let derived = succeeded(&sluice_run(&workspace, &sluice, "derived-1"));
+    let transform = transform_binary();
+    let derived = succeeded(&transform_run(&workspace, &transform, "derived-1"));
     assert_eq!(derived["reused"], false);
     let manifest = derived["run_record"].as_str().unwrap();
     assert!(
@@ -705,7 +717,7 @@ fn raw_then_derived_on_a_laptop_with_no_cloud_account() {
     // 5. Nothing new in raw: an idle rerun leaves the output's pointer as it was, but for its epoch.
     let before = pointer(&workspace.derived(), output_connection);
     let input_before = pointer(&workspace.derived(), "derived-items");
-    let idle = succeeded(&sluice_run(&workspace, &sluice, "derived-2"));
+    let idle = succeeded(&transform_run(&workspace, &transform, "derived-2"));
     assert_eq!(idle["idle"], true, "{idle}");
     assert_eq!(record_count(&idle), 0);
     let after = pointer(&workspace.derived(), output_connection);

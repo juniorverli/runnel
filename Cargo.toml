@@ -1,5 +1,5 @@
 [workspace]
-members = ["runnel/airbyte", "runnel/core", "common/runtime", "common/destinations", "runnel/cli", "runnel/ops", "runnel/mcp", "common/http", "common/object-store", "providers/azure/blob-client", "providers/azure/blob", "providers/aws/s3-client", "providers/aws/s3", "providers/gcp/gcp-auth", "providers/gcp/gcs-client", "providers/gcp/secret-manager", "providers/gcp/pubsub", "providers/gcp/gcs", "providers/gcp/bigquery", "adapters/sheets", "adapters/local", "common/formats", "adapters/iceberg", "adapters/postgres", "adapters/duckdb", "adapters/clickhouse", "adapters/databricks", "adapters/mssql", "adapters/mysql", "adapters/redshift", "adapters/snowflake", "dev/benchmarks/cloud-run", "dev/benchmarks/reference-run", "dev/benchmarks/memory", "dev/tools/airbyte-usage", "dev/tools/airbyte-catalog", "dev/tools/manifest-conformance", "dev/tools/openapi-streams", "dev/tools/runnel-ci", "dev/test-fixtures", "adapters/runnel-view", "sluice/engine", "sluice/cli", "adapters/files", "ouzel/engine", "ouzel/cli"]
+members = ["runnel/airbyte", "runnel/core", "common/runtime", "common/destinations", "runnel/cli", "runnel/ops", "runnel/mcp", "common/http", "common/object-store", "providers/azure/blob-client", "providers/azure/blob", "providers/aws/s3-client", "providers/aws/s3", "providers/gcp/gcp-auth", "providers/gcp/gcs-client", "providers/gcp/secret-manager", "providers/gcp/pubsub", "providers/gcp/gcs", "providers/gcp/bigquery", "adapters/sheets", "adapters/local", "common/formats", "adapters/iceberg", "adapters/postgres", "adapters/duckdb", "adapters/clickhouse", "adapters/databricks", "adapters/mssql", "adapters/mysql", "adapters/redshift", "adapters/snowflake", "dev/benchmarks/cloud-run", "dev/benchmarks/reference-run", "dev/benchmarks/memory", "dev/tools/airbyte-usage", "dev/tools/airbyte-catalog", "dev/tools/manifest-conformance", "dev/tools/openapi-streams", "dev/tools/runnel-ci", "dev/test-fixtures", "adapters/runnel-view", "transform/engine", "transform/cli", "adapters/files", "enrich/engine", "enrich/cli"]
 exclude = ["dev/fuzz"]
 resolver = "3"
 
@@ -45,7 +45,7 @@ rcgen = { version = "0.14.0", default-features = false, features = ["pem", "aws_
 # Every TLS client offers the hybrid X25519MLKEM768 key exchange first. rustls 0.23.46 includes
 # `prefer-post-quantum` in its default features, and the builds that link runnel-http or
 # runnel-postgres already had it through them. A build that reaches rustls only through reqwest or
-# the Google client crates (which turn the defaults off) did not: `sluice`, `runnel-ops`, and
+# the Google client crates (which turn the defaults off) did not: `runnel-transform`, `runnel-ops`, and
 # `runnel` without `http` (GCS-only, Sheets-only). Naming the feature here, and in runnel-gcp-auth,
 # covers them, and does not depend on the defaults staying as they are.
 rustls = { version = "0.23.35", features = ["prefer-post-quantum"] }

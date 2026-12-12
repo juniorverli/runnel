@@ -30,7 +30,7 @@ connections:
 
 Rules enforced offline by `runnel/cli/src/commands/serve/project.rs`:
 
-- **Connections (`1..=256`):** each entry points to a Connection document in its one-document form (paths resolve relative to the serve project file). Duplicate connection IDs fail with `RNL-SERVE-CONNECTION-DUPLICATE`.
+- **Connections (`1..=256`):** each entry points to a Connection document (paths resolve relative to the serve project file). Duplicate connection IDs fail with `RNL-SERVE-CONNECTION-DUPLICATE`.
 - **Cadence:** for timer-driven entries, cadence comes from `interval_seconds` when set, otherwise the uniform period of `schedule` (default `*/15 * * * *`, `900 s`). Non-uniform schedules are refused (`RNL-SERVE-CADENCE-UNSUPPORTED`) because the serve host runs an interval timer rather than a general cron engine.
 - **Memory budget:** `limits.memory_bytes` overrides `--memory-limit-bytes` and instance memory detection. Each concurrent run receives `memory_bytes / max_concurrent_runs`, which must satisfy the per-run minimum (`8 * (batch + record)`).
 - **Document pins:** `RUNNEL_CONNECTION_CONFIG_SHA256` applies to a single document and is refused in serve-project mode. Set per-entry `sha256` instead; it is checked at startup and before every run (`RNL-SERVE-CONNECTION-PIN-MISMATCH`).
@@ -48,11 +48,11 @@ Runnel connections execute in process via `run::execute` (`runnel/cli/src/comman
 - Cooperative cancellation flows through a per-host stop flag via `CancellationPort`.
 - Because runs share one address space, an abort or OOM kill terminates the whole process; the platform restarts it and expired leases mark interrupted runs failed with `ended_by_expiry`. Connections requiring process isolation should run in separate single-connection services.
 
-### Sluice connections (child process)
+### Runnel Transform connections (child process)
 
-A listed Connection document carrying a `sluice` block runs as a `sluice run` child process (`runnel/cli/src/commands/serve/sluice.rs`), keeping DataFusion out of the `runnel` binary:
+A listed Connection document carrying a `transform` block runs as a `runnel-transform run` child process (`runnel/cli/src/commands/serve/transform.rs`), keeping DataFusion out of the `runnel` binary:
 
-- `runnel validate --serve-project` invokes `sluice validate` for each Sluice entry (emitting `RNL-SERVE-SLUICE-MISSING` as a warning if `sluice` is not installed; `runnel serve` refuses to start without it; invalid documents report `RNL-SERVE-SLUICE-INVALID`).
+- `runnel validate --serve-project` invokes `runnel-transform validate` for each Runnel Transform entry (emitting `RNL-SERVE-TRANSFORM-MISSING` as a warning if `runnel-transform` is not installed; `runnel serve` refuses to start without it; invalid documents report `RNL-SERVE-TRANSFORM-INVALID`).
 - The child consumes one global slot and one slot of its class, receives one run's memory share via `--memory-limit-bytes` and `RUNNEL_INSTANCE_MEMORY_BYTES`, receives any entry `sha256` via `RUNNEL_CONNECTION_CONFIG_SHA256`, and receives `SIGTERM` on shutdown.
 
 ## Scheduling, admission, and `after` chains
@@ -68,21 +68,21 @@ A listed Connection document carrying a `sluice` block runs as a `sluice run` ch
 | --- | --- |
 | `POST /run?connection=<id>` | Runs the named connection once under normal admission (`400 connection_required`, `404 connection_unknown`, `503 service_busy`). Cloud Scheduler headers do not start a nested interval loop. |
 | `POST /pubsub?connection=<id>` | Same connection selection and admission rules as `POST /run`, with Pub/Sub push answer formatting. |
-| `GET /status?connection=<id>&run_id=<uuid>` | Queries the control store for any supported Runnel destination; returns `501 status_unavailable` for Sluice connections. |
+| `GET /status?connection=<id>&run_id=<uuid>` | Queries the control store for any supported Runnel destination; returns `501 status_unavailable` for Runnel Transform connections. |
 | `GET /readyz` | Runs each connection's readiness checks in parallel (cached 5 seconds) and reports ready only when every connection is ready. |
 | `GET /healthz` | Process liveness check. |
 
 ## Telemetry, failure isolation, and shutdown
 
 - **Metrics:** `runnel.serve.starts` (labels: `connection_id`, `class`, `outcome` in `started`, `skipped_running`, `skipped_busy`, `skipped_backoff`) and `runnel.serve.runs` (labels: `connection_id`, `outcome` in `succeeded`, `failed`, `panicked`), alongside existing run and budget-group metrics.
-- **Logs:** `runnel_serve_started`, `runnel_serve_interval_skipped`, `runnel_serve_after_coalesced`, `runnel_serve_after_finished`, `runnel_serve_sluice_exited`, `runnel_serve_summary` (on exit), and `runnel_serve_shutdown_incomplete` if runs outlive `shutdown_seconds`.
+- **Logs:** `runnel_serve_started`, `runnel_serve_interval_skipped`, `runnel_serve_after_coalesced`, `runnel_serve_after_finished`, `runnel_serve_transform_exited`, `runnel_serve_summary` (on exit), and `runnel_serve_shutdown_incomplete` if runs outlive `shutdown_seconds`.
 - **Failure isolation:** startup validates the entire project and refuses to start if any entry is invalid. Once running, a failed or panicked run affects only its own connection.
-- **Shutdown:** `SIGTERM` closes the listener, stops new starts and follow-ups, cancels active in-process runs and Sluice children, and waits up to `limits.shutdown_seconds` before exiting.
+- **Shutdown:** `SIGTERM` closes the listener, stops new starts and follow-ups, cancels active in-process runs and Runnel Transform children, and waits up to `limits.shutdown_seconds` before exiting.
 
 ## Limits
 
 - Configuration changes require a process restart; live reload is not implemented.
 - Memory is split uniformly across `max_concurrent_runs`; per-connection memory budgets are not configurable.
 - Priority classes and wait queues are not implemented; concurrency isolation relies on class caps.
-- `GET /status` is unavailable for Sluice entries (`501 status_unavailable`); inspect Sluice runs with `sluice` directly.
-- See [Cloud Run scheduling](../operations/cloud-run-scheduling.md) and [Sluice operations](../operations/sluice.md) for deployment sizing and measured commit-to-derived timing.
+- `GET /status` is unavailable for Runnel Transform entries (`501 status_unavailable`); inspect Runnel Transform runs with `runnel-transform` directly.
+- See [Cloud Run scheduling](../operations/cloud-run-scheduling.md) and [Runnel Transform operations](../operations/transform.md) for deployment sizing and measured commit-to-derived timing.

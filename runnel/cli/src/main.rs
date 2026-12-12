@@ -122,12 +122,12 @@ enum Command {
     ServeTokenDigest(commands::serve_token_digest::ServeTokenDigestArgs),
     // Moved to their own executables. These hidden stubs refuse with exit code 2 and RNL-COMMAND-MOVED.
     #[command(hide = true, disable_help_flag = true)]
-    Sluice {
+    Transform {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
     #[command(hide = true, disable_help_flag = true)]
-    Ouzel {
+    Enrich {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
@@ -618,11 +618,11 @@ fn main() -> ExitCode {
     });
     // The archive writer's collection warnings go through the same level filter as every event.
     runnel_core::commit::set_run_index_warning_sink(runnel_runtime::log::emit);
-    if let Command::Sluice { args } = &cli.command {
-        return commands::companion::moved(&commands::companion::SLUICE, args);
+    if let Command::Transform { args } = &cli.command {
+        return commands::companion::moved(&commands::companion::TRANSFORM, args);
     }
-    if let Command::Ouzel { args } = &cli.command {
-        return commands::companion::moved(&commands::companion::OUZEL, args);
+    if let Command::Enrich { args } = &cli.command {
+        return commands::companion::moved(&commands::companion::ENRICH, args);
     }
     if let Command::Explain { code } = &cli.command {
         return commands::explain::run(code);
@@ -678,7 +678,9 @@ fn main() -> ExitCode {
             }
         }
         Command::Serve(args) => commands::serve::serve(args),
-        Command::Sluice { .. } => unreachable!("`sluice` returns before the adapters register"),
+        Command::Transform { .. } => {
+            unreachable!("`runnel-transform` returns before the adapters register")
+        }
         Command::Explain { .. } => unreachable!("`explain` returns before the adapters register"),
         Command::Help(_) => unreachable!("`help` returns before the adapters register"),
         Command::ServeTokenDigest(_) => {
@@ -689,7 +691,9 @@ fn main() -> ExitCode {
             let names: Vec<&str> = subcommands.iter().map(String::as_str).collect();
             runnel_runtime::exit::print_shell_completions("runnel", &shell, &names)
         }
-        Command::Ouzel { .. } => unreachable!("`ouzel` returns before the adapters register"),
+        Command::Enrich { .. } => {
+            unreachable!("`runnel-enrich` returns before the adapters register")
+        }
         Command::Validate {
             serve_project: Some(serve_project),
             json,

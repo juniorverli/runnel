@@ -1,4 +1,6 @@
 #![cfg(feature = "http")]
+// Most of its helpers serve the tests of the local destination; a build without it leaves some unused.
+#![cfg_attr(not(feature = "localfs"), allow(dead_code, unused_imports))]
 //! End-to-end tests of streaming sources through the `runnel` binary against a local test server:
 //! server-sent events committed in micro-batches over time on local, GCS, S3, and Azure Blob
 //! destinations, disconnect resumption without losing the uncommitted tail, destination commit

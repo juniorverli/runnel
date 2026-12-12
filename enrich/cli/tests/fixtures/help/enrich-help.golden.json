@@ -1,0 +1,631 @@
+{
+  "schema_version": 1,
+  "binary": "runnel-enrich",
+  "version": "0.1.0-rc.1",
+  "global_arguments": [
+    {
+      "long": "--log-level",
+      "value_name": "LEVEL",
+      "value_type": "string",
+      "required": false,
+      "repeatable": false,
+      "help": "Level of the structured events on stderr: `error`, `warn`, `info` (the default) or `debug`. Overrides `RUNNEL_ENRICH_LOG_LEVEL`"
+    },
+    {
+      "long": "--json",
+      "value_type": "boolean",
+      "required": false,
+      "repeatable": false,
+      "help": "Emit machine-readable JSON on stdout and errors on stderr"
+    },
+    {
+      "long": "--quiet",
+      "short": "-q",
+      "value_type": "boolean",
+      "required": false,
+      "repeatable": false,
+      "help": "Suppress non-error progress and info logs on stderr (mirrors `RUNNEL_ENRICH_QUIET=1`)"
+    }
+  ],
+  "commands": [
+    {
+      "path": [
+        "run"
+      ],
+      "about": "Enrich what Runnel committed: call the model for each input row and write each output table to the connection's GCS or local destination. Exit codes: 0 succeeded, 2 could not start, 3 failed (budget, breaker, credentials), 4 cancelled",
+      "takes_documents": [
+        "connection:reads"
+      ],
+      "effect": "spends",
+      "reaches": [
+        "destination",
+        "model"
+      ],
+      "arguments": [
+        {
+          "long": "--connection",
+          "value_name": "CONNECTION",
+          "value_type": "path",
+          "required": false,
+          "repeatable": false,
+          "help": "Connection document that holds the `enrich` block. It names its source and destination documents itself"
+        },
+        {
+          "long": "--stage",
+          "value_name": "STAGE",
+          "value_type": "string",
+          "required": false,
+          "repeatable": false,
+          "help": "The stage of the Connection to run: its key under `enrich`. Needed only when the Connection holds more than one"
+        },
+        {
+          "long": "--idempotency-key",
+          "value_name": "IDEMPOTENCY_KEY",
+          "value_type": "string",
+          "required": false,
+          "repeatable": false,
+          "help": "Names this run: a run started again with the same key returns the outcome of the first instead of running twice"
+        },
+        {
+          "long": "--json",
+          "value_type": "boolean",
+          "required": false,
+          "repeatable": false,
+          "help": "Print the result, or the failure, as JSON"
+        },
+        {
+          "long": "--memory-limit-bytes",
+          "value_name": "MEMORY_LIMIT_BYTES",
+          "value_type": "integer",
+          "required": false,
+          "repeatable": false,
+          "help": "Estimated heap one run may retain at once, in bytes [default a quarter of the instance memory, 72 to 256 MiB; 256 MiB when no instance limit is known; at most 64 GiB]. It must be at least 8 times the batch and record sizes together (72 MiB with their defaults). It is not process memory: leave room for the allocator, TLS and destination engines. When one process runs several runs at once, this budget is divided among them"
+        },
+        {
+          "long": "--max-runs",
+          "value_name": "MAX_RUNS",
+          "value_type": "integer",
+          "default": "1",
+          "required": false,
+          "repeatable": false,
+          "help": "Run again, up to this many runs in all (1 to 1000), while each succeeds leaving windows for the next (`windows_remaining`). Each run has its own deadline and limits"
+        },
+        {
+          "long": "--backfill",
+          "value_name": "BACKFILL",
+          "value_type": "string",
+          "required": false,
+          "repeatable": true,
+          "help": "Backfill these analysis fields (comma-separated): the input is read from its start, and each row that lacks one of them asks the model once, for the missing fields only. The cursor of the connection is not moved, and rows that need nothing make no call"
+        }
+      ]
+    },
+    {
+      "path": [
+        "plan"
+      ],
+      "about": "Print what a run would call and cost: items, model calls, cache hits, tokens and USD. Nothing is paid and nothing is written",
+      "takes_documents": [
+        "connection:reads"
+      ],
+      "effect": "none",
+      "reaches": [
+        "destination"
+      ],
+      "arguments": [
+        {
+          "long": "--connection",
+          "value_name": "CONNECTION",
+          "value_type": "path",
+          "required": false,
+          "repeatable": false,
+          "help": "Connection document that holds the `enrich` block. It names its source and destination documents itself"
+        },
+        {
+          "long": "--stage",
+          "value_name": "STAGE",
+          "value_type": "string",
+          "required": false,
+          "repeatable": false,
+          "help": "The stage of the Connection to plan: its key under `enrich`. Needed only when the Connection holds more than one"
+        },
+        {
+          "long": "--json",
+          "value_type": "boolean",
+          "required": false,
+          "repeatable": false,
+          "help": "Print the estimate as JSON"
+        },
+        {
+          "long": "--backfill",
+          "value_name": "BACKFILL",
+          "value_type": "string",
+          "required": false,
+          "repeatable": true,
+          "help": "Estimate a backfill of these analysis fields (comma-separated), as `runnel-enrich run --backfill` would run it: the input from its start, and only the rows that lack one of them"
+        },
+        {
+          "long": "--count-tokens",
+          "value_type": "boolean",
+          "required": false,
+          "repeatable": false,
+          "help": "Unsupported: planning never makes provider calls"
+        }
+      ]
+    },
+    {
+      "path": [
+        "validate"
+      ],
+      "about": "Check a connection's enrich block, its taxonomy and prompt files and its output table schemas without network, store or lease: exit code 0 when valid, 2 when not",
+      "takes_documents": [
+        "connection:reads"
+      ],
+      "effect": "none",
+      "arguments": [
+        {
+          "long": "--connection",
+          "value_name": "CONNECTION",
+          "value_type": "path",
+          "required": false,
+          "repeatable": false,
+          "help": "Connection document that holds the `enrich` block. It names its source and destination documents itself"
+        },
+        {
+          "long": "--stage",
+          "value_name": "STAGE",
+          "value_type": "string",
+          "required": false,
+          "repeatable": false,
+          "help": "The stage of the Connection to check: its key under `enrich`. Needed only when the Connection holds more than one"
+        },
+        {
+          "long": "--json",
+          "value_type": "boolean",
+          "required": false,
+          "repeatable": false,
+          "help": "Print the report, or the diagnostics, as JSON"
+        }
+      ]
+    },
+    {
+      "path": [
+        "describe"
+      ],
+      "about": "Print what a connection's enrich stage reads, calls and writes, offline: the input stream, what each operation reads, the model, the three token limits and, per output table, its complete schema and output connection id",
+      "takes_documents": [
+        "connection:reads"
+      ],
+      "effect": "none",
+      "reaches": [
+        "destination"
+      ],
+      "arguments": [
+        {
+          "long": "--connection",
+          "value_name": "CONNECTION",
+          "value_type": "path",
+          "required": false,
+          "repeatable": false,
+          "help": "Connection document that holds the `enrich` stage. It names its source and destination documents itself"
+        },
+        {
+          "long": "--stage",
+          "value_name": "ID",
+          "value_type": "string",
+          "required": false,
+          "repeatable": false,
+          "help": "The stage to describe: its key under `enrich`. Without it, every Runnel Enrich stage of the Connection is described"
+        },
+        {
+          "long": "--table",
+          "value_name": "TABLE",
+          "value_type": "string",
+          "required": false,
+          "repeatable": false,
+          "help": "Describe only this output table"
+        },
+        {
+          "long": "--with-usage",
+          "value_type": "boolean",
+          "required": false,
+          "repeatable": false,
+          "help": "Add what each total has spent in its period: the stage's, read from the destination's store, and the installation's, read from the ledger. Without it the command stays offline"
+        },
+        {
+          "long": "--json",
+          "value_type": "boolean",
+          "required": false,
+          "repeatable": false,
+          "help": "Print the description as JSON"
+        }
+      ]
+    },
+    {
+      "path": [
+        "cache",
+        "prune"
+      ],
+      "about": "List the analysis field entries that no connection references, and with `--delete`, remove the unreferenced ones stored before the retention. Nothing is deleted without the flag",
+      "takes_documents": [
+        "connection:reads"
+      ],
+      "effect": "none",
+      "effect_flags": {
+        "--delete": "deletes"
+      },
+      "reaches": [
+        "destination"
+      ],
+      "arguments": [
+        {
+          "long": "--connection",
+          "value_name": "PATH",
+          "value_type": "path",
+          "required": true,
+          "repeatable": true,
+          "help": "A connection whose analysis fields keep their entries. Repeat it for each connection"
+        },
+        {
+          "long": "--delete",
+          "value_type": "boolean",
+          "required": false,
+          "repeatable": false,
+          "help": "Remove the unreferenced entries stored before the retention"
+        },
+        {
+          "long": "--retention-days",
+          "value_name": "RETENTION_DAYS",
+          "value_type": "integer",
+          "default": "30",
+          "required": false,
+          "repeatable": false,
+          "help": "Days an unreferenced entry is kept before it may be deleted"
+        },
+        {
+          "long": "--json",
+          "value_type": "boolean",
+          "required": false,
+          "repeatable": false,
+          "help": "Print the plan as JSON"
+        }
+      ]
+    },
+    {
+      "path": [
+        "ledger",
+        "release"
+      ],
+      "about": "Take back the reservations of a run that died, so they stop counting against the installation total. Tokens it really used stay counted",
+      "takes_documents": [],
+      "effect": "changes_state",
+      "arguments": [
+        {
+          "long": "--entry",
+          "value_name": "ID",
+          "value_type": "string",
+          "required": true,
+          "repeatable": false,
+          "help": "The ledger entry whose reservations are taken back: the name of its record, without `.json`, as `runnel-enrich run` prints it on standard error when it starts"
+        },
+        {
+          "long": "--json",
+          "value_type": "boolean",
+          "required": false,
+          "repeatable": false,
+          "help": "Print the result as JSON"
+        }
+      ]
+    },
+    {
+      "path": [
+        "taxonomy",
+        "propose"
+      ],
+      "about": "Draft a taxonomy from a deterministic sample of the texts a smart classification reads. The draft `v<N>.draft.yaml` is written to the destination's store, create-only: a second propose for the same version changes nothing and pays nothing. Exit codes: 0 done, 2 refused before any call (invalid documents, no text to sample), 3 the model or the store failed",
+      "takes_documents": [
+        "connection:reads"
+      ],
+      "effect": "spends",
+      "reaches": [
+        "destination",
+        "model"
+      ],
+      "arguments": [
+        {
+          "long": "--connection",
+          "value_name": "CONNECTION",
+          "value_type": "path",
+          "required": false,
+          "repeatable": false,
+          "help": "Connection document that holds the `enrich` block. It names its source and destination documents itself"
+        },
+        {
+          "long": "--stage",
+          "value_name": "STAGE",
+          "value_type": "string",
+          "required": false,
+          "repeatable": false,
+          "help": "The stage of the Connection: its key under `enrich`. Needed only when the Connection holds more than one"
+        },
+        {
+          "long": "--operation",
+          "value_name": "OPERATION",
+          "value_type": "string",
+          "required": false,
+          "repeatable": false,
+          "help": "The classification to propose for, when the connection has several with a taxonomy file"
+        },
+        {
+          "long": "--name",
+          "value_name": "NAME",
+          "value_type": "string",
+          "required": false,
+          "repeatable": false,
+          "help": "The taxonomy's name. Default: the name in the approved file, else the file's name"
+        },
+        {
+          "long": "--version",
+          "value_name": "VERSION",
+          "value_type": "integer",
+          "required": false,
+          "repeatable": false,
+          "help": "The version of the draft. Default: the approved file's version plus one, or 1",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        {
+          "long": "--sample-size",
+          "value_name": "SAMPLE_SIZE",
+          "value_type": "integer",
+          "required": false,
+          "repeatable": false,
+          "help": "How many texts to sample. Default: `propose.sample_size` of the block, else 300",
+          "minimum": 1,
+          "maximum": 100000
+        },
+        {
+          "long": "--seed",
+          "value_name": "SEED",
+          "value_type": "integer",
+          "required": false,
+          "repeatable": false,
+          "help": "The seed of the sample. Default: `propose.seed` of the block, else 0"
+        },
+        {
+          "long": "--max-labels",
+          "value_name": "MAX_LABELS",
+          "value_type": "integer",
+          "required": false,
+          "repeatable": false,
+          "help": "The most labels of the draft. Default: `propose.max_labels` of the block, else 20"
+        },
+        {
+          "long": "--chunk-tokens",
+          "value_name": "CHUNK_TOKENS",
+          "value_type": "integer",
+          "default": "30000",
+          "required": false,
+          "repeatable": false,
+          "help": "The most input tokens of one model call: the sample is split into chunks that fit",
+          "minimum": 500,
+          "maximum": 9223372036854775807
+        },
+        {
+          "long": "--out-dir",
+          "value_name": "DIR",
+          "value_type": "path",
+          "required": false,
+          "repeatable": false,
+          "help": "Also write `v<N>.draft.yaml` into this directory (created if needed), unless it is there"
+        },
+        {
+          "long": "--json",
+          "value_type": "boolean",
+          "required": false,
+          "repeatable": false,
+          "help": "Print the result as JSON"
+        }
+      ]
+    },
+    {
+      "path": [
+        "taxonomy",
+        "approve"
+      ],
+      "about": "Check an edited draft, stamp it approved and write the approved taxonomy file. With `on_version_change: reclassify` also write the backfill connection stub. Exit codes: 0 done, 2 refused (the draft is invalid, or the file in the repository is as new or newer), 3 a file could not be written",
+      "takes_documents": [
+        "connection:reads"
+      ],
+      "effect": "writes_files",
+      "reaches": [
+        "destination"
+      ],
+      "arguments": [
+        {
+          "long": "--connection",
+          "value_name": "CONNECTION",
+          "value_type": "path",
+          "required": false,
+          "repeatable": false,
+          "help": "Connection document that holds the `enrich` block. It names its source and destination documents itself"
+        },
+        {
+          "long": "--stage",
+          "value_name": "STAGE",
+          "value_type": "string",
+          "required": false,
+          "repeatable": false,
+          "help": "The stage of the Connection: its key under `enrich`. Needed only when the Connection holds more than one"
+        },
+        {
+          "long": "--operation",
+          "value_name": "OPERATION",
+          "value_type": "string",
+          "required": false,
+          "repeatable": false,
+          "help": "The classification the taxonomy is for, when the connection has several with a taxonomy file"
+        },
+        {
+          "long": "--draft",
+          "value_name": "FILE",
+          "value_type": "path",
+          "required": true,
+          "repeatable": false,
+          "help": "The draft to approve, as edited. It stays where it is"
+        },
+        {
+          "long": "--by",
+          "value_name": "NAME",
+          "value_type": "string",
+          "required": true,
+          "repeatable": false,
+          "help": "Who approves: written to `approved.by`"
+        },
+        {
+          "long": "--out",
+          "value_name": "FILE",
+          "value_type": "path",
+          "required": false,
+          "repeatable": false,
+          "help": "The approved file to write. Default: the taxonomy file the connection names"
+        },
+        {
+          "long": "--json",
+          "value_type": "boolean",
+          "required": false,
+          "repeatable": false,
+          "help": "Print the result as JSON"
+        }
+      ]
+    },
+    {
+      "path": [
+        "taxonomy",
+        "drift"
+      ],
+      "about": "Check whether the active taxonomy still covers the items: sum the stats of the committed runs over the window and, with at least `min_items` items and an `other` share above the threshold, write the draft `v<N+1>.draft.yaml` (create-only, never active), seeded with the current labels and the model's suggestions, and announce it with a `taxonomy.proposed` event when the destination has `events`. A repeat changes nothing. Exit codes: 0 checked, 2 refused (invalid documents, no approved taxonomy yet), 3 the store failed or the event could not be sent after the draft was written",
+      "takes_documents": [
+        "connection:reads"
+      ],
+      "effect": "spends",
+      "reaches": [
+        "destination",
+        "model"
+      ],
+      "arguments": [
+        {
+          "long": "--connection",
+          "value_name": "CONNECTION",
+          "value_type": "path",
+          "required": false,
+          "repeatable": false,
+          "help": "Connection document that holds the `enrich` block. It names its source and destination documents itself"
+        },
+        {
+          "long": "--stage",
+          "value_name": "STAGE",
+          "value_type": "string",
+          "required": false,
+          "repeatable": false,
+          "help": "The stage of the Connection: its key under `enrich`. Needed only when the Connection holds more than one"
+        },
+        {
+          "long": "--operation",
+          "value_name": "OPERATION",
+          "value_type": "string",
+          "required": false,
+          "repeatable": false,
+          "help": "The classification to check, when the connection has several with a taxonomy file"
+        },
+        {
+          "long": "--name",
+          "value_name": "NAME",
+          "value_type": "string",
+          "required": false,
+          "repeatable": false,
+          "help": "The taxonomy's name. Default: the name in the approved file"
+        },
+        {
+          "long": "--threshold",
+          "value_name": "THRESHOLD",
+          "value_type": "number",
+          "required": false,
+          "repeatable": false,
+          "help": "Act when the share of `other` is greater than this (0 to 1). Default: `drift.other_threshold` of the block, else 0.15"
+        },
+        {
+          "long": "--min-items",
+          "value_name": "MIN_ITEMS",
+          "value_type": "integer",
+          "required": false,
+          "repeatable": false,
+          "help": "Act only when at least this many items were classified in the window. Default: `drift.min_items` of the block, else 200",
+          "minimum": 1,
+          "maximum": 10000000
+        },
+        {
+          "long": "--window-days",
+          "value_name": "WINDOW_DAYS",
+          "value_type": "integer",
+          "required": false,
+          "repeatable": false,
+          "help": "The days the stats are summed over, today included. Default: `drift.window_days` of the block, else 7",
+          "minimum": 1,
+          "maximum": 365
+        },
+        {
+          "long": "--max-labels",
+          "value_name": "MAX_LABELS",
+          "value_type": "integer",
+          "required": false,
+          "repeatable": false,
+          "help": "The most labels of the draft. Default: `propose.max_labels` of the block, else 20"
+        },
+        {
+          "long": "--json",
+          "value_type": "boolean",
+          "required": false,
+          "repeatable": false,
+          "help": "Print the result as JSON"
+        }
+      ]
+    },
+    {
+      "path": [
+        "completions"
+      ],
+      "about": "Generate shell completions (`bash`, `zsh`, `fish`)",
+      "takes_documents": [],
+      "effect": "none",
+      "arguments": [
+        {
+          "positional": "shell",
+          "value_name": "SHELL",
+          "value_type": "string",
+          "required": true,
+          "repeatable": false,
+          "help": "Target shell (`bash`, `zsh`, `fish`)"
+        }
+      ]
+    },
+    {
+      "path": [
+        "help"
+      ],
+      "about": "Print help for a command, or emit the command tree as JSON",
+      "takes_documents": [],
+      "effect": "none",
+      "arguments": [
+        {
+          "positional": "path",
+          "value_name": "COMMAND",
+          "value_type": "string",
+          "required": false,
+          "repeatable": true,
+          "help": "Command path to describe, e.g. `taxonomy propose`"
+        }
+      ]
+    }
+  ]
+}

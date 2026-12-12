@@ -44,11 +44,11 @@ fn walk(dir: &Path, extension: &str, found: &mut Vec<PathBuf>) {
     for entry in entries {
         let path = entry.unwrap().path();
         if path.is_dir() {
-            // A `sluice/` or `sluice-*/` folder is a Sluice project; `sluice-cli` tests validate it.
+            // A `transform/` or `transform-*/` folder is a Runnel Transform project; `runnel-transform-cli` tests validate it.
             if path
                 .file_name()
                 .and_then(|name| name.to_str())
-                .is_some_and(|name| name == "sluice" || name.starts_with("sluice-"))
+                .is_some_and(|name| name == "transform" || name.starts_with("transform-"))
             {
                 continue;
             }
@@ -761,11 +761,11 @@ fn connection_schema_takes_blocks_and_the_fields_of_each_stream() {
         assert!(!validator.is_valid(&named), "{retired}");
     }
     // The per-stream maps of the earlier shape are refused, except the table schemas of a
-    // transform or an ouzel block.
+    // transform or an enrich block.
     let mut tables = connection.clone();
     tables["output"]["stream_schemas"] = json!({"pokemon_derived": {"type": "object"}});
     assert!(!validator.is_valid(&tables));
-    tables["sluice"] =
+    tables["transform"] =
         json!({"outputs": {"pokemon_derived": {"sql": "pokemon.sql", "primary_key": ["name"]}}});
     assert!(
         validator.is_valid(&tables),

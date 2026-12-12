@@ -1,5 +1,5 @@
 //! The store a destination's runtime opens for a tool that reads and writes beside a run: the
-//! control records of a connection and the data objects of its outputs. A tool (`sluice`, `ouzel`)
+//! control records of a connection and the data objects of its outputs. A tool (`runnel-transform`, `runnel-enrich`)
 //! asks the runtime of the connection's destination type for it ([`DestinationRuntime::open_store`])
 //! and never builds a store of a provider itself, so every object store Runnel writes to serves the
 //! tools, and a destination without an object store refuses them.

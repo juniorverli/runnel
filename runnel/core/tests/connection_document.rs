@@ -36,10 +36,10 @@ const DOCUMENT_ROOTS: &[&str] = &[
     "deploy",
     "destinations",
     "dev",
-    "ouzel",
+    "enrich",
     "providers",
     "runnel",
-    "sluice",
+    "transform",
     "sources",
 ];
 

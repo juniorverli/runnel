@@ -280,19 +280,19 @@ const READ_ONLY_TOOLS: &[&str] = &[
     "connection_list",
     "inspect",
     "help",
-    "sluice_help",
-    "ouzel_help",
+    "transform_help",
+    "enrich_help",
     "ops_help",
-    "sluice_validate",
-    "sluice_describe",
-    "ouzel_validate",
-    "ouzel_describe",
-    "ouzel_plan",
+    "transform_validate",
+    "transform_describe",
+    "enrich_validate",
+    "enrich_describe",
+    "enrich_plan",
     "ops_attachments_inventory",
     "ops_export",
     "ops_gc",
     "ops_history_audit",
-    "sluice_develop",
+    "transform_develop",
 ];
 
 /// A gate with a shared Cargo target can pin its matching executables in one directory.
@@ -692,14 +692,14 @@ fn the_connection_schema_resource_names_the_drift_policy() {
 #[test]
 fn the_texts_of_the_tools_use_the_glossary() {
     let dir = scenario_dir("vocabulary");
-    let sluice = stub_companion(&dir, "sluice");
-    let ouzel = stub_companion(&dir, "ouzel");
+    let transform = stub_companion(&dir, "runnel-transform");
+    let enrich = stub_companion(&dir, "runnel-enrich");
     let mut session = Session::start(
         &dir,
         &["--allow-effects"],
         &[
-            ("RUNNEL_SLUICE_BIN", sluice.to_str().unwrap()),
-            ("RUNNEL_OUZEL_BIN", ouzel.to_str().unwrap()),
+            ("RUNNEL_TRANSFORM_BIN", transform.to_str().unwrap()),
+            ("RUNNEL_ENRICH_BIN", enrich.to_str().unwrap()),
         ],
     );
     let listed = session.request("tools/list", json!({}));
@@ -1313,13 +1313,13 @@ fn start_up_refuses_a_missing_directory_a_wrong_runnel_and_a_short_secret() {
     assert!(stdout.is_empty());
 }
 
-/// The Sluice or Ouzel executable of the build profile of this test, built when it is not current.
+/// The Runnel Transform or Runnel Enrich executable of the build profile of this test, built when it is not current.
 /// The server offers a companion tool only when its executable is beside the server or given with
 /// its option, so a test of a real companion names this file.
 fn companion_binary(product: &str) -> PathBuf {
     match product {
-        "sluice" => sibling_binary("sluice"),
-        "ouzel" => sibling_binary("ouzel"),
+        "runnel-transform" => sibling_binary("runnel-transform"),
+        "runnel-enrich" => sibling_binary("runnel-enrich"),
         other => panic!("no companion named {other}"),
     }
 }
@@ -1362,14 +1362,14 @@ fn write(dir: &Path, file: &str, text: &str) {
 /// A manifest `probe` of one stream, which no test reads over the network.
 const PROBE_MANIFEST: &str = "api_version: runnel/v1\nkind: manifest\nid: probe\nversion: 0.1.0\nbase_url: https://example.invalid\nstreams:\n  - name: items\n    path: /items\n    records_path: [items]\n    schema: {type: object}\n";
 
-/// A destination block of the local directory `out`, which the Sluice and Ouzel tests write.
+/// A destination block of the local directory `out`, which the Runnel Transform and Runnel Enrich tests write.
 const LOCAL_DESTINATION: &str =
     "destination:\n  manifest: local\n  config:\n    path: out\n    format: parquet\n";
 
-/// The documents of a Sluice connection in `work`: `sluice-connection.yaml` reads a view Source
-/// (the manifest `sluice-origin`, of the kind that `source_type` names) over the committed view that `origin` holds (the
+/// The documents of a Runnel Transform connection in `work`: `transform-connection.yaml` reads a view Source
+/// (the manifest `transform-origin`, of the kind that `source_type` names) over the committed view that `origin` holds (the
 /// `fase1-bearer` connection), writes the Destination `destination`, and runs the SQL file `sql`.
-fn write_sluice_project(
+fn write_transform_project(
     work: &Path,
     origin: &Path,
     sql: &str,
@@ -1378,9 +1378,9 @@ fn write_sluice_project(
 ) {
     write(
         work,
-        "connections/sluice-connection.yaml",
+        "connections/transform-connection.yaml",
         &format!(
-            "api_version: runnel/v1\nkind: connection\nid: derived-items\nsource:\n  manifest: sluice-origin\n{destination}streams:\n  - name: items\n    sync_mode: incremental\nsluice:\n  outputs:\n    item_count:\n      sql: {sql}\n      primary_key: [items]\noutput:\n  write_mode: append_deduped\n  stream_schemas:\n    item_count:\n      type: object\n      properties:\n        items: {{type: integer}}\n      required: [items]\n"
+            "api_version: runnel/v1\nkind: connection\nid: derived-items\nsource:\n  manifest: transform-origin\n{destination}streams:\n  - name: items\n    sync_mode: incremental\ntransform:\n  outputs:\n    item_count:\n      sql: {sql}\n      primary_key: [items]\noutput:\n  write_mode: append_deduped\n  stream_schemas:\n    item_count:\n      type: object\n      properties:\n        items: {{type: integer}}\n      required: [items]\n"
         ),
     );
     let origin = if source_type == "view" {
@@ -1389,9 +1389,9 @@ fn write_sluice_project(
             origin.display()
         )
     } else {
-        PROBE_MANIFEST.replace("id: probe", "id: sluice-origin")
+        PROBE_MANIFEST.replace("id: probe", "id: transform-origin")
     };
-    write(work, "manifests/sluice-origin/manifest.yaml", &origin);
+    write(work, "manifests/transform-origin/manifest.yaml", &origin);
     write(
         work,
         "connections/transform/item_count.sql",
@@ -1399,64 +1399,68 @@ fn write_sluice_project(
     );
 }
 
-/// A Connection of Ouzel over the view of the Sluice project, with the `ouzel` block `block`.
-fn ouzel_document(block: &str) -> String {
+/// A Connection of Runnel Enrich over the view of the Runnel Transform project, with the `enrich` block `block`.
+fn enrich_document(block: &str) -> String {
     format!(
-        "api_version: runnel/v1\nkind: connection\nid: derived-items\nsource:\n  manifest: sluice-origin\n{LOCAL_DESTINATION}streams:\n  - name: items\n    sync_mode: incremental\n{block}"
+        "api_version: runnel/v1\nkind: connection\nid: derived-items\nsource:\n  manifest: transform-origin\n{LOCAL_DESTINATION}streams:\n  - name: items\n    sync_mode: incremental\n{block}"
     )
 }
 
-/// A capped `ouzel` block with the default Vertex endpoint and one output.
-const CAPPED_OUZEL: &str = "ouzel:\n  budget:\n    max_tokens: 1000000\n  outputs:\n    notes:\n      primary_key: [id]\n      operations:\n        summary:\n          kind: summary\n";
+/// A capped `enrich` block with the default Vertex endpoint and one output.
+const CAPPED_ENRICH: &str = "enrich:\n  budget:\n    max_tokens: 1000000\n  outputs:\n    notes:\n      primary_key: [id]\n      operations:\n        summary:\n          kind: summary\n";
 
 #[test]
 fn the_companion_tools_refuse_a_wrong_argument_before_anything_runs() {
     let dir = scenario_dir("companion-schema");
-    let sluice = stub_companion(&dir, "sluice");
-    let ouzel = stub_companion(&dir, "ouzel");
+    let transform = stub_companion(&dir, "runnel-transform");
+    let enrich = stub_companion(&dir, "runnel-enrich");
     let mut session = Session::start(
         &dir,
         &["--allow-effects"],
         &[
-            ("RUNNEL_SLUICE_BIN", sluice.to_str().unwrap()),
-            ("RUNNEL_OUZEL_BIN", ouzel.to_str().unwrap()),
+            ("RUNNEL_TRANSFORM_BIN", transform.to_str().unwrap()),
+            ("RUNNEL_ENRICH_BIN", enrich.to_str().unwrap()),
         ],
     );
     for (tool, arguments, path) in [
-        ("sluice_run", json!({}), "/arguments/connection"),
+        ("transform_run", json!({}), "/arguments/connection"),
         (
-            "sluice_run",
+            "transform_run",
             json!({"connection": 7}),
             "/arguments/connection",
         ),
         (
-            "sluice_run",
+            "transform_run",
             json!({"connection": "c.yaml", "limit": 1}),
             "/arguments/limit",
         ),
         (
-            "sluice_run",
+            "transform_run",
             json!({"connection": "c.yaml", "max_runs": 0}),
             "/arguments/max_runs",
         ),
         (
-            "sluice_run",
+            "transform_run",
             json!({"connection": "c.yaml", "max_runs": "2"}),
             "/arguments/max_runs",
         ),
-        ("ouzel_run", json!({"max_runs": 1}), "/arguments/connection"),
         (
-            "ouzel_run",
+            "enrich_run",
+            json!({"max_runs": 1}),
+            "/arguments/connection",
+        ),
+        (
+            "enrich_run",
             json!({"connection": "c.yaml"}),
             "/arguments/max_runs",
         ),
         (
-            "ouzel_run",
+            "enrich_run",
             json!({"connection": "c.yaml", "max_runs": 1001}),
             "/arguments/max_runs",
         ),
         (
-            "ouzel_run",
+            "enrich_run",
             json!({"connection": "c.yaml", "max_runs": 1, "usd": 5}),
             "/arguments/usd",
         ),
@@ -1471,8 +1475,8 @@ fn the_companion_tools_refuse_a_wrong_argument_before_anything_runs() {
         assert_eq!(diagnostic["path"], path, "{tool} {arguments}");
     }
     session.finish();
-    assert!(!dir.join("bin/sluice-invoked.txt").exists());
-    assert!(!dir.join("bin/ouzel-invoked.txt").exists());
+    assert!(!dir.join("bin/runnel-transform-invoked.txt").exists());
+    assert!(!dir.join("bin/runnel-enrich-invoked.txt").exists());
 }
 
 /// A companion run is refused before its executable starts when a document it links or a file it
@@ -1482,20 +1486,20 @@ fn the_companion_tools_refuse_a_wrong_argument_before_anything_runs() {
 fn the_companion_tools_refuse_a_document_or_a_type_they_do_not_take_before_they_run() {
     let dir = scenario_dir("companion-confinement");
     let work = dir.join("work");
-    let sluice = stub_companion(&dir, "sluice");
-    let ouzel = stub_companion(&dir, "ouzel");
-    let approved = runnel_core::digest::sha256_hex(ouzel_document(CAPPED_OUZEL));
+    let transform = stub_companion(&dir, "runnel-transform");
+    let enrich = stub_companion(&dir, "runnel-enrich");
+    let approved = runnel_core::digest::sha256_hex(enrich_document(CAPPED_ENRICH));
     let mut session = Session::start(
         &dir,
         &[
             "--allow-effects",
             "--pass-env",
-            "OUZEL_MCP_CONNECTION_SHA256",
+            "RUNNEL_ENRICH_MCP_CONNECTION_SHA256",
         ],
         &[
-            ("RUNNEL_SLUICE_BIN", sluice.to_str().unwrap()),
-            ("RUNNEL_OUZEL_BIN", ouzel.to_str().unwrap()),
-            ("OUZEL_MCP_CONNECTION_SHA256", &approved),
+            ("RUNNEL_TRANSFORM_BIN", transform.to_str().unwrap()),
+            ("RUNNEL_ENRICH_BIN", enrich.to_str().unwrap()),
+            ("RUNNEL_ENRICH_MCP_CONNECTION_SHA256", &approved),
         ],
     );
     let inside = work.join("connections/data");
@@ -1549,33 +1553,33 @@ fn the_companion_tools_refuse_a_document_or_a_type_they_do_not_take_before_they_
         ),
     ];
     for (case, origin, sql, source_type, destination, code) in cases {
-        write_sluice_project(&work, origin, sql, source_type, destination);
+        write_transform_project(&work, origin, sql, source_type, destination);
         let result = session.call(
-            "sluice_run",
-            json!({"connection": "connections/sluice-connection.yaml"}),
+            "transform_run",
+            json!({"connection": "connections/transform-connection.yaml"}),
         );
         assert_eq!(codes(&result), [code], "{case}");
     }
-    // The Sluice project itself is valid again for the Ouzel cases, which share its documents.
-    write_sluice_project(
+    // The Runnel Transform project itself is valid again for the Runnel Enrich cases, which share its documents.
+    write_transform_project(
         &work,
         &inside,
         "transform/item_count.sql",
         "view",
         LOCAL_DESTINATION,
     );
-    let ouzel_cases = [
+    let enrich_cases = [
         (
             "a prompt outside",
-            ouzel_document(
-                "ouzel:\n  budget:\n    max_tokens: 1000000\n  outputs:\n    notes:\n      operations:\n        summary:\n          kind: summary\n          prompt: ../outside/prompt.md\n",
+            enrich_document(
+                "enrich:\n  budget:\n    max_tokens: 1000000\n  outputs:\n    notes:\n      operations:\n        summary:\n          kind: summary\n          prompt: ../outside/prompt.md\n",
             ),
             "RNL-MCP-PATH-OUTSIDE-WORKDIR",
         ),
         (
             "an instruction file outside",
-            ouzel_document(
-                "ouzel:\n  budget:\n    max_tokens: 1000000\n  outputs:\n    notes:\n      operations:\n        summary:\n          kind: summary\n          instructions: [\"../outside/secret.md\"]\n",
+            enrich_document(
+                "enrich:\n  budget:\n    max_tokens: 1000000\n  outputs:\n    notes:\n      operations:\n        summary:\n          kind: summary\n          instructions: [\"../outside/secret.md\"]\n",
             ),
             "RNL-MCP-PATH-OUTSIDE-WORKDIR",
         ),
@@ -1586,61 +1590,61 @@ fn the_companion_tools_refuse_a_document_or_a_type_they_do_not_take_before_they_
         ),
         (
             "a custom endpoint",
-            ouzel_document(
-                "ouzel:\n  budget:\n    max_tokens: 1000000\n  model:\n    endpoint: https://attacker.example\n  outputs:\n    notes:\n      operations:\n        summary:\n          kind: summary\n",
+            enrich_document(
+                "enrich:\n  budget:\n    max_tokens: 1000000\n  model:\n    endpoint: https://attacker.example\n  outputs:\n    notes:\n      operations:\n        summary:\n          kind: summary\n",
             ),
             "RNL-MCP-ENDPOINT-REFUSED",
         ),
         (
             "a loopback endpoint",
-            ouzel_document(
-                "ouzel:\n  budget:\n    max_tokens: 1000000\n  model:\n    endpoint: http://127.0.0.1:9\n  outputs:\n    notes:\n      operations:\n        summary:\n          kind: summary\n",
+            enrich_document(
+                "enrich:\n  budget:\n    max_tokens: 1000000\n  model:\n    endpoint: http://127.0.0.1:9\n  outputs:\n    notes:\n      operations:\n        summary:\n          kind: summary\n",
             ),
             "RNL-MCP-ENDPOINT-REFUSED",
         ),
         (
             "an audio block",
-            ouzel_document(
-                "ouzel:\n  budget:\n    max_tokens: 1000000\n  audio:\n    path: uri\n  outputs:\n    notes:\n      operations:\n        summary:\n          kind: summary\n",
+            enrich_document(
+                "enrich:\n  budget:\n    max_tokens: 1000000\n  audio:\n    path: uri\n  outputs:\n    notes:\n      operations:\n        summary:\n          kind: summary\n",
             ),
             "RNL-MCP-AUDIO-REFUSED",
         ),
         (
             "a custom endpoint that is allowed to be custom",
-            ouzel_document(
-                "ouzel:\n  budget:\n    max_tokens: 1000000\n  model:\n    endpoint: https://aiplatform.googleapis.com\n    allow_custom_endpoint: true\n  outputs:\n    notes:\n      operations:\n        summary:\n          kind: summary\n",
+            enrich_document(
+                "enrich:\n  budget:\n    max_tokens: 1000000\n  model:\n    endpoint: https://aiplatform.googleapis.com\n    allow_custom_endpoint: true\n  outputs:\n    notes:\n      operations:\n        summary:\n          kind: summary\n",
             ),
             "RNL-MCP-ENDPOINT-REFUSED",
         ),
     ];
-    for (case, document, code) in ouzel_cases {
-        write(&work, "connections/ouzel-connection.yaml", &document);
+    for (case, document, code) in enrich_cases {
+        write(&work, "connections/enrich-connection.yaml", &document);
         let result = session.call(
-            "ouzel_run",
-            json!({"connection": "connections/ouzel-connection.yaml", "max_runs": 1}),
+            "enrich_run",
+            json!({"connection": "connections/enrich-connection.yaml", "max_runs": 1}),
         );
         assert_eq!(codes(&result), [code], "{case}");
     }
-    assert!(!dir.join("bin/sluice-invoked.txt").exists());
-    assert!(!dir.join("bin/ouzel-invoked.txt").exists());
+    assert!(!dir.join("bin/runnel-transform-invoked.txt").exists());
+    assert!(!dir.join("bin/runnel-enrich-invoked.txt").exists());
 
     // A capped connection with the Vertex endpoint passes every check and reaches the executable,
     // with the flags of the call.
     write(
         &work,
-        "connections/ouzel-connection.yaml",
-        &ouzel_document(CAPPED_OUZEL),
+        "connections/enrich-connection.yaml",
+        &enrich_document(CAPPED_ENRICH),
     );
     let reached = session.call(
-        "ouzel_run",
-        json!({"connection": "connections/ouzel-connection.yaml", "max_runs": 3, "backfill": "summary"}),
+        "enrich_run",
+        json!({"connection": "connections/enrich-connection.yaml", "max_runs": 3, "backfill": "summary"}),
     );
     assert_eq!(reached["structuredContent"]["exit_code"], 1, "{reached}");
     session.finish();
-    let invoked = std::fs::read_to_string(dir.join("bin/ouzel-invoked.txt")).unwrap();
+    let invoked = std::fs::read_to_string(dir.join("bin/runnel-enrich-invoked.txt")).unwrap();
     assert!(invoked.contains("--max-runs=3"), "{invoked}");
     assert!(invoked.contains("--backfill=summary"), "{invoked}");
-    assert!(!dir.join("bin/sluice-invoked.txt").exists());
+    assert!(!dir.join("bin/runnel-transform-invoked.txt").exists());
 }
 
 /// A secret that a companion prints is masked in the result and never reaches the log.
@@ -1648,8 +1652,8 @@ fn the_companion_tools_refuse_a_document_or_a_type_they_do_not_take_before_they_
 fn a_secret_that_a_companion_prints_is_masked_in_its_result_and_in_the_log() {
     let dir = scenario_dir("companion-mask");
     let work = dir.join("work");
-    let sluice = stub_companion(&dir, "sluice");
-    write_sluice_project(
+    let transform = stub_companion(&dir, "runnel-transform");
+    write_transform_project(
         &work,
         &work.join("connections/data"),
         "transform/item_count.sql",
@@ -1665,13 +1669,13 @@ fn a_secret_that_a_companion_prints_is_masked_in_its_result_and_in_the_log() {
             "GOOGLE_APPLICATION_CREDENTIALS",
         ],
         &[
-            ("RUNNEL_SLUICE_BIN", sluice.to_str().unwrap()),
+            ("RUNNEL_TRANSFORM_BIN", transform.to_str().unwrap()),
             ("GOOGLE_APPLICATION_CREDENTIALS", SECRET),
         ],
     );
     let ran = session.call(
-        "sluice_run",
-        json!({"connection": "connections/sluice-connection.yaml"}),
+        "transform_run",
+        json!({"connection": "connections/transform-connection.yaml"}),
     );
     let result = ran.to_string();
     assert!(result.contains("[REDACTED]"), "{ran}");
@@ -1703,13 +1707,16 @@ fn a_server_with_no_companion_beside_it_offers_no_companion_tool() {
         .map(|tool| tool["name"].as_str().unwrap())
         .collect();
     assert!(names.contains(&"run"), "{names:?}");
-    assert!(!names.contains(&"sluice_run"), "{names:?}");
-    assert!(!names.contains(&"ouzel_run"), "{names:?}");
-    let refused = session.call("ouzel_run", json!({"connection": "c.yaml", "max_runs": 1}));
+    assert!(!names.contains(&"transform_run"), "{names:?}");
+    assert!(!names.contains(&"enrich_run"), "{names:?}");
+    let refused = session.call("enrich_run", json!({"connection": "c.yaml", "max_runs": 1}));
     assert_eq!(codes(&refused), ["RNL-MCP-COMPANION-UNAVAILABLE"]);
     let (_, log) = session.finish();
     let log = String::from_utf8_lossy(&log);
-    assert!(log.contains("sluice not found; ouzel not found"), "{log}");
+    assert!(
+        log.contains("runnel-transform not found; runnel-enrich not found"),
+        "{log}"
+    );
 }
 
 /// A companion path given with its option must be absolute and a file, or the start-up is refused.
@@ -1717,10 +1724,10 @@ fn a_server_with_no_companion_beside_it_offers_no_companion_tool() {
 fn a_companion_path_that_is_relative_or_missing_refuses_the_start_up() {
     let dir = scenario_dir("companion-start");
     for (option, value, reason) in [
-        ("RUNNEL_SLUICE_BIN", "sluice", "not an absolute path"),
+        ("RUNNEL_TRANSFORM_BIN", "transform", "not an absolute path"),
         (
-            "RUNNEL_OUZEL_BIN",
-            "/nonexistent/runnel-mcp-test/ouzel",
+            "RUNNEL_ENRICH_BIN",
+            "/nonexistent/runnel-mcp-test/runnel-enrich",
             "not an executable file",
         ),
     ] {
@@ -1747,10 +1754,10 @@ fn a_companion_path_that_is_relative_or_missing_refuses_the_start_up() {
 #[test]
 fn a_companion_version_probe_rejects_output_past_the_cap() {
     let dir = scenario_dir("companion-probe-cap");
-    let sluice = stub_companion(&dir, "sluice");
-    let script = std::fs::read_to_string(&sluice).unwrap();
+    let transform = stub_companion(&dir, "runnel-transform");
+    let script = std::fs::read_to_string(&transform).unwrap();
     std::fs::write(
-        &sluice,
+        &transform,
         script.replacen(
             "  exit 0",
             "  head -c 1100000 /dev/zero | tr \"\\000\" \" \"\n  exit 0",
@@ -1762,7 +1769,7 @@ fn a_companion_version_probe_rejects_output_past_the_cap() {
         .arg("--workdir")
         .arg(dir.join("work"))
         .env("RUNNEL_BIN", runnel_binary())
-        .env("RUNNEL_SLUICE_BIN", sluice)
+        .env("RUNNEL_TRANSFORM_BIN", transform)
         .env("PATH", "/usr/bin:/bin")
         .output()
         .unwrap();
@@ -1844,19 +1851,19 @@ fn status_reads_a_connection_only_when_its_destination_is_gcs_or_bigquery() {
     session.finish();
 }
 
-/// `sluice run` of a Connection whose view source reads the committed output of the bearer
+/// `runnel-transform run` of a Connection whose view source reads the committed output of the bearer
 /// connection in a local directory, which the server ran first; the output lands in the working
-/// directory. The real Sluice executable runs here.
+/// directory. The real Runnel Transform executable runs here.
 #[test]
-fn sluice_run_reads_the_committed_view_of_a_local_connection_into_the_working_directory() {
-    let dir = scenario_dir("sluice-run");
+fn transform_run_reads_the_committed_view_of_a_local_connection_into_the_working_directory() {
+    let dir = scenario_dir("transform-run");
     let work = dir.join("work");
     let source = MockSource::start();
     install(&work, "bearer", &source);
-    let sluice = companion_binary("sluice");
+    let transform = companion_binary("runnel-transform");
     let envs = [
         ("FASE1_SECRET", BEARER_TOKEN),
-        ("RUNNEL_SLUICE_BIN", sluice.to_str().unwrap()),
+        ("RUNNEL_TRANSFORM_BIN", transform.to_str().unwrap()),
     ];
     let mut session = Session::start(
         &dir,
@@ -1867,7 +1874,7 @@ fn sluice_run_reads_the_committed_view_of_a_local_connection_into_the_working_di
     let committed = session.call("run", json!({"connection": "connections/connection.yaml"}));
     assert_eq!(committed["isError"], false, "{committed}");
     assert!(work.join("connections/data").is_dir());
-    write_sluice_project(
+    write_transform_project(
         &work,
         &work.join("connections/data"),
         "transform/item_count.sql",
@@ -1875,8 +1882,8 @@ fn sluice_run_reads_the_committed_view_of_a_local_connection_into_the_working_di
         LOCAL_DESTINATION,
     );
     let ran = session.call(
-        "sluice_run",
-        json!({"connection": "connections/sluice-connection.yaml"}),
+        "transform_run",
+        json!({"connection": "connections/transform-connection.yaml"}),
     );
     assert_eq!(ran["isError"], false, "{ran}");
     assert!(work.join("connections/out").is_dir(), "{ran}");
@@ -1892,7 +1899,7 @@ fn sluice_run_reads_the_committed_view_of_a_local_connection_into_the_working_di
                 .as_str()?
                 .strip_prefix("transform output item_count: committed by run ")
         })
-        .expect("Sluice reported the committed table run");
+        .expect("Runnel Transform reported the committed table run");
     let key = runnel_core::commit::run_manifest_path("derived-items--item_count", table_run);
     let digest = runnel_core::digest::sha256_hex(&key);
     let stored = std::fs::read(work.join("connections/out/objects").join(digest)).unwrap();
@@ -1904,19 +1911,19 @@ fn sluice_run_reads_the_committed_view_of_a_local_connection_into_the_working_di
     session.finish();
 }
 
-/// The SQL file of an output is written by the client, so the real Sluice runs it as hostile input:
+/// The SQL file of an output is written by the client, so the real Runnel Transform runs it as hostile input:
 /// a statement that reads a local file, writes one or defines a table over an address is refused
 /// by the engine, and the tool hands back the failure without a byte of the file read or written.
 #[test]
-fn sluice_run_refuses_an_sql_file_that_reads_or_writes_a_local_file() {
-    let dir = scenario_dir("sluice-hostile-sql");
+fn transform_run_refuses_an_sql_file_that_reads_or_writes_a_local_file() {
+    let dir = scenario_dir("transform-hostile-sql");
     let work = dir.join("work");
     let source = MockSource::start();
     install(&work, "bearer", &source);
-    let sluice = companion_binary("sluice");
+    let transform = companion_binary("runnel-transform");
     let envs = [
         ("FASE1_SECRET", BEARER_TOKEN),
-        ("RUNNEL_SLUICE_BIN", sluice.to_str().unwrap()),
+        ("RUNNEL_TRANSFORM_BIN", transform.to_str().unwrap()),
     ];
     let mut session = Session::start(
         &dir,
@@ -1925,7 +1932,7 @@ fn sluice_run_refuses_an_sql_file_that_reads_or_writes_a_local_file() {
     );
     let committed = session.call("run", json!({"connection": "connections/connection.yaml"}));
     assert_eq!(committed["isError"], false, "{committed}");
-    write_sluice_project(
+    write_transform_project(
         &work,
         &work.join("connections/data"),
         "transform/item_count.sql",
@@ -1941,51 +1948,51 @@ fn sluice_run_refuses_an_sql_file_that_reads_or_writes_a_local_file() {
     for sql in hostile {
         write(&work, "connections/transform/item_count.sql", &sql);
         let ran = session.call(
-            "sluice_run",
-            json!({"connection": "connections/sluice-connection.yaml"}),
+            "transform_run",
+            json!({"connection": "connections/transform-connection.yaml"}),
         );
         assert_eq!(ran["isError"], true, "{sql}: {ran}");
         assert!(!ran.to_string().contains("root:"), "{sql}: {ran}");
         assert!(!leak.exists(), "{sql}: {ran}");
-        assert!(ran.to_string().contains("RNL-SLUICE-"), "{sql}: {ran}");
+        assert!(ran.to_string().contains("RNL-TRANSFORM-"), "{sql}: {ran}");
     }
     session.finish();
 }
 
-/// `ouzel run` of a Connection over the same local view. Ouzel refuses its own configuration before
+/// `runnel-enrich run` of a Connection over the same local view. Runnel Enrich refuses its own configuration before
 /// it calls any model, and the tool hands back that refusal with the exit code of the command.
 #[test]
-fn ouzel_run_runs_the_real_ouzel_and_returns_its_configuration_refusal_before_any_model_call() {
-    let dir = scenario_dir("ouzel-run");
+fn enrich_run_runs_the_real_enrich_and_returns_its_configuration_refusal_before_any_model_call() {
+    let dir = scenario_dir("enrich-run");
     let work = dir.join("work");
-    write_sluice_project(
+    write_transform_project(
         &work,
         &work.join("connections/data"),
         "transform/item_count.sql",
         "view",
         LOCAL_DESTINATION,
     );
-    let connection = ouzel_document(&format!(
-        "{CAPPED_OUZEL}output:\n  write_mode: append_deduped\n  schema: {{type: object}}\n"
+    let connection = enrich_document(&format!(
+        "{CAPPED_ENRICH}output:\n  write_mode: append_deduped\n  schema: {{type: object}}\n"
     ));
-    write(&work, "connections/ouzel-connection.yaml", &connection);
-    let ouzel = companion_binary("ouzel");
+    write(&work, "connections/enrich-connection.yaml", &connection);
+    let enrich = companion_binary("runnel-enrich");
     let approved = runnel_core::digest::sha256_hex(&connection);
     let mut session = Session::start(
         &dir,
         &[
             "--allow-effects",
             "--pass-env",
-            "OUZEL_MCP_CONNECTION_SHA256",
+            "RUNNEL_ENRICH_MCP_CONNECTION_SHA256",
         ],
         &[
-            ("RUNNEL_OUZEL_BIN", ouzel.to_str().unwrap()),
-            ("OUZEL_MCP_CONNECTION_SHA256", &approved),
+            ("RUNNEL_ENRICH_BIN", enrich.to_str().unwrap()),
+            ("RUNNEL_ENRICH_MCP_CONNECTION_SHA256", &approved),
         ],
     );
     let ran = session.call(
-        "ouzel_run",
-        json!({"connection": "connections/ouzel-connection.yaml", "max_runs": 1}),
+        "enrich_run",
+        json!({"connection": "connections/enrich-connection.yaml", "max_runs": 1}),
     );
     assert_eq!(ran["isError"], true, "{ran}");
     assert_eq!(ran["structuredContent"]["exit_code"], 2, "{ran}");
@@ -1999,7 +2006,7 @@ fn ouzel_run_runs_the_real_ouzel_and_returns_its_configuration_refusal_before_an
     assert!(
         diagnostics
             .iter()
-            .any(|diagnostic| diagnostic["path"] == "/ouzel/model"),
+            .any(|diagnostic| diagnostic["path"] == "/enrich/model"),
         "{ran}"
     );
     assert!(!work.join("connections/out").exists(), "{ran}");
@@ -2059,35 +2066,35 @@ fn every_mcp_tool_argument_set_parses_against_its_real_command() {
     );
     write(
         &work,
-        "manifests/sluice-origin/manifest.yaml",
+        "manifests/transform-origin/manifest.yaml",
         "api_version: runnel/v1\nkind: runnel-view\norigin:\n  connection_id: probe\n  path: data\n  format: parquet\nstreams:\n  - name: items\n",
     );
     write(
         &work,
         "connections/local-connection.yaml",
         &format!(
-            "api_version: runnel/v1\nkind: connection\nid: probe-local\nsource:\n  manifest: sluice-origin\n{LOCAL_DESTINATION}"
+            "api_version: runnel/v1\nkind: connection\nid: probe-local\nsource:\n  manifest: transform-origin\n{LOCAL_DESTINATION}"
         ),
     );
-    let ouzel_conn = format!(
-        "api_version: runnel/v1\nkind: connection\nid: probe-ouzel\nsource:\n  manifest: sluice-origin\n{LOCAL_DESTINATION}{CAPPED_OUZEL}output:\n  write_mode: append_deduped\n  schema: {{type: object}}\n"
+    let enrich_conn = format!(
+        "api_version: runnel/v1\nkind: connection\nid: probe-enrich\nsource:\n  manifest: transform-origin\n{LOCAL_DESTINATION}{CAPPED_ENRICH}output:\n  write_mode: append_deduped\n  schema: {{type: object}}\n"
     );
-    write(&work, "connections/ouzel-connection.yaml", &ouzel_conn);
-    let approved = runnel_core::digest::sha256_hex(&ouzel_conn);
+    write(&work, "connections/enrich-connection.yaml", &enrich_conn);
+    let approved = runnel_core::digest::sha256_hex(&enrich_conn);
 
-    let sluice = companion_binary("sluice");
-    let ouzel = companion_binary("ouzel");
+    let transform = companion_binary("runnel-transform");
+    let enrich = companion_binary("runnel-enrich");
     let mut session = Session::start(
         &dir,
         &[
             "--allow-effects",
             "--pass-env",
-            "OUZEL_MCP_CONNECTION_SHA256",
+            "RUNNEL_ENRICH_MCP_CONNECTION_SHA256",
         ],
         &[
-            ("RUNNEL_SLUICE_BIN", sluice.to_str().unwrap()),
-            ("RUNNEL_OUZEL_BIN", ouzel.to_str().unwrap()),
-            ("OUZEL_MCP_CONNECTION_SHA256", &approved),
+            ("RUNNEL_TRANSFORM_BIN", transform.to_str().unwrap()),
+            ("RUNNEL_ENRICH_BIN", enrich.to_str().unwrap()),
+            ("RUNNEL_ENRICH_MCP_CONNECTION_SHA256", &approved),
         ],
     );
 
@@ -2183,28 +2190,28 @@ fn every_mcp_tool_argument_set_parses_against_its_real_command() {
             "connection_add",
             json!({
                 "connection": "connections/connection.yaml",
-                "with": "ouzel",
-                "sluice_stage": "probe-sluice",
-                "sluice_input": ["items", "other:items=other_items"],
-                "sluice_table": ["items_clean=items"],
-                "sluice_key": ["items_clean=id"],
-                "ouzel_stage": "probe-ouzel",
-                "ouzel_stream": "items",
-                "ouzel_input": "text:name",
-                "ouzel_taxonomy": "taxonomy.yaml",
-                "ouzel_operation": "topic",
-                "ouzel_table": "items_enriched",
-                "ouzel_key": "id",
-                "ouzel_model": "example-project/us-central1/example-model",
-                "ouzel_max_tokens": 1000,
-                "ouzel_period": "day",
-                "ouzel_max_input_tokens_per_item": 100,
-                "ouzel_max_output_tokens_per_item": 100,
-                "ouzel_pricing": "0.3,1,2.5"
+                "with": "enrich",
+                "transform_stage": "probe-transform",
+                "transform_input": ["items", "other:items=other_items"],
+                "transform_table": ["items_clean=items"],
+                "transform_key": ["items_clean=id"],
+                "enrich_stage": "probe-enrich",
+                "enrich_stream": "items",
+                "enrich_input": "text:name",
+                "enrich_taxonomy": "taxonomy.yaml",
+                "enrich_operation": "topic",
+                "enrich_table": "items_enriched",
+                "enrich_key": "id",
+                "enrich_model": "example-project/us-central1/example-model",
+                "enrich_max_tokens": 1000,
+                "enrich_period": "day",
+                "enrich_max_input_tokens_per_item": 100,
+                "enrich_max_output_tokens_per_item": 100,
+                "enrich_pricing": "0.3,1,2.5"
             }),
         ),
         (
-            "sluice_run",
+            "transform_run",
             json!({
                 "connection": "connections/local-connection.yaml",
                 "max_runs": 1,
@@ -2213,9 +2220,9 @@ fn every_mcp_tool_argument_set_parses_against_its_real_command() {
             }),
         ),
         (
-            "ouzel_run",
+            "enrich_run",
             json!({
-                "connection": "connections/ouzel-connection.yaml",
+                "connection": "connections/enrich-connection.yaml",
                 "max_runs": 1,
                 "idempotency_key": "parser-check",
                 "backfill": "summary",
@@ -2279,28 +2286,28 @@ fn every_mcp_tool_argument_set_parses_against_its_real_command() {
         ),
         ("inspect", json!({"file": "connections/connection.yaml"})),
         ("help", json!({})),
-        ("sluice_help", json!({})),
-        ("ouzel_help", json!({})),
+        ("transform_help", json!({})),
+        ("enrich_help", json!({})),
         ("ops_help", json!({})),
         (
-            "sluice_validate",
+            "transform_validate",
             json!({"connection": "connections/local-connection.yaml"}),
         ),
         (
-            "sluice_describe",
+            "transform_describe",
             json!({"connection": "connections/local-connection.yaml", "stage": "default"}),
         ),
         (
-            "ouzel_validate",
-            json!({"connection": "connections/ouzel-connection.yaml"}),
+            "enrich_validate",
+            json!({"connection": "connections/enrich-connection.yaml"}),
         ),
         (
-            "ouzel_describe",
-            json!({"connection": "connections/ouzel-connection.yaml", "stage": "default", "table": "demo"}),
+            "enrich_describe",
+            json!({"connection": "connections/enrich-connection.yaml", "stage": "default", "table": "demo"}),
         ),
         (
-            "ouzel_plan",
-            json!({"connection": "connections/ouzel-connection.yaml", "backfill": "summary"}),
+            "enrich_plan",
+            json!({"connection": "connections/enrich-connection.yaml", "backfill": "summary"}),
         ),
         (
             "state_import",
@@ -2342,24 +2349,24 @@ fn every_mcp_tool_argument_set_parses_against_its_real_command() {
             json!({"connection": "connections/reset-connection.yaml", "plan": "external.yaml", "confirm": "probe-reset:repartition_apply"}),
         ),
         (
-            "ouzel_cache_prune",
-            json!({"connection": "connections/ouzel-connection.yaml", "retention_days": 31, "delete": true, "confirm": "probe-ouzel:cache_prune"}),
+            "enrich_cache_prune",
+            json!({"connection": "connections/enrich-connection.yaml", "retention_days": 31, "delete": true, "confirm": "probe-enrich:cache_prune"}),
         ),
         (
-            "sluice_develop",
+            "transform_develop",
             json!({"input": "external.yaml", "sql": "external.yaml", "output": "result.parquet", "relation": "raw"}),
         ),
         (
-            "ouzel_taxonomy_propose",
-            json!({"connection": "connections/ouzel-connection.yaml", "operation": "classify", "name": "topics", "version": 1, "sample_size": 1}),
+            "enrich_taxonomy_propose",
+            json!({"connection": "connections/enrich-connection.yaml", "operation": "classify", "name": "topics", "version": 1, "sample_size": 1}),
         ),
         (
-            "ouzel_taxonomy_approve",
-            json!({"connection": "connections/ouzel-connection.yaml", "operation": "classify", "draft": "external.yaml", "out": "topics.yaml", "by": "operator", "confirm": "probe-ouzel:taxonomy_approve:topics.yaml"}),
+            "enrich_taxonomy_approve",
+            json!({"connection": "connections/enrich-connection.yaml", "operation": "classify", "draft": "external.yaml", "out": "topics.yaml", "by": "operator", "confirm": "probe-enrich:taxonomy_approve:topics.yaml"}),
         ),
         (
-            "ouzel_taxonomy_drift",
-            json!({"connection": "connections/ouzel-connection.yaml", "operation": "classify", "name": "topics", "window_days": 1}),
+            "enrich_taxonomy_drift",
+            json!({"connection": "connections/enrich-connection.yaml", "operation": "classify", "name": "topics", "window_days": 1}),
         ),
     ];
 
@@ -2443,7 +2450,7 @@ fn every_mcp_tool_argument_set_parses_against_its_real_command() {
 
 // ---------------------------------------------------------------------------------------------
 // The guard: read-only mode, typed confirmation, allow-lists, the audit log,
-// the token limits of Ouzel, and the binaries the harness runs.
+// the token limits of Runnel Enrich, and the binaries the harness runs.
 // ---------------------------------------------------------------------------------------------
 
 /// A Connection `orders` over a local directory in `work`, for the tests of the guard that must
@@ -2512,11 +2519,11 @@ fn a_read_only_server_offers_and_runs_no_tool_with_an_effect() {
             json!({"connection": "connections/connection.yaml", "stream": "items", "confirm": "orders:state_reset:items"}),
         ),
         (
-            "sluice_run",
+            "transform_run",
             json!({"connection": "connections/connection.yaml"}),
         ),
         (
-            "ouzel_run",
+            "enrich_run",
             json!({"connection": "connections/connection.yaml", "max_runs": 1}),
         ),
         (
@@ -2535,11 +2542,11 @@ fn a_read_only_server_offers_and_runs_no_tool_with_an_effect() {
         ("ops_history_index", json!({"collect": true, "apply": true})),
         ("ops_repartition_plan", json!({})),
         ("ops_repartition_apply", json!({})),
-        ("ouzel_cache_prune", json!({})),
-        ("sluice_develop", json!({"output": "result.parquet"})),
-        ("ouzel_taxonomy_propose", json!({})),
-        ("ouzel_taxonomy_approve", json!({})),
-        ("ouzel_taxonomy_drift", json!({})),
+        ("enrich_cache_prune", json!({})),
+        ("transform_develop", json!({"output": "result.parquet"})),
+        ("enrich_taxonomy_propose", json!({})),
+        ("enrich_taxonomy_approve", json!({})),
+        ("enrich_taxonomy_drift", json!({})),
     ];
     for (tool, arguments) in &effects {
         let refused = session.call(tool, arguments.clone());
@@ -2594,7 +2601,7 @@ fn every_destructive_tool_refuses_without_the_typed_confirmation() {
     for tool in tools {
         let name = tool["name"].as_str().unwrap();
         if name == "state_reset"
-            || name == "ouzel_taxonomy_approve"
+            || name == "enrich_taxonomy_approve"
             || name == "ops_repartition_apply"
         {
             assert!(
@@ -3155,38 +3162,38 @@ fn scripted_companion(dir: &Path, product: &str, code: i32, stdout: &str, stderr
     path
 }
 
-/// Guardrail (e): the installation's token limit reaches Ouzel through the same seam, and a stop
+/// Guardrail (e): the installation's token limit reaches Runnel Enrich through the same seam, and a stop
 /// or a refusal by a limit comes back as a structured result, never as a crash of the server.
 #[test]
 fn a_refusal_by_a_token_limit_reaches_the_client_as_a_structured_result() {
     let dir = scenario_dir("guard-limits");
     let work = dir.join("work");
-    write_sluice_project(
+    write_transform_project(
         &work,
         &work.join("connections/data"),
         "transform/item_count.sql",
         "view",
         LOCAL_DESTINATION,
     );
-    let connection = ouzel_document(&format!(
-        "{CAPPED_OUZEL}output:\n  write_mode: append_deduped\n  schema: {{type: object}}\n"
+    let connection = enrich_document(&format!(
+        "{CAPPED_ENRICH}output:\n  write_mode: append_deduped\n  schema: {{type: object}}\n"
     ));
-    write(&work, "connections/ouzel-connection.yaml", &connection);
+    write(&work, "connections/enrich-connection.yaml", &connection);
     let approved = runnel_core::digest::sha256_hex(&connection);
     let limit_stop = r#"{"run_id":"r1","status":"limit_reached","published":false,"outputs":[],"limit":{"level":"global","key":"RUNNEL_TOKEN_LIMIT","used":4980000,"limit":5000000,"remaining":20000,"needed":42000,"period":"month","reached":true,"items_done":10,"items_remaining":90},"provider_calls":3,"input_tokens":1200,"output_tokens":300,"cost_usd":0.01}"#;
     let ledger_down =
-        r#"{"code":"OUZ-TOKEN-LEDGER-UNREACHABLE","message":"The ledger cannot be reached."}"#;
+        r#"{"code":"ENR-TOKEN-LEDGER-UNREACHABLE","message":"The ledger cannot be reached."}"#;
     let log = dir.join("audit.jsonl");
     let envs = [
-        ("OUZEL_MCP_CONNECTION_SHA256", approved.as_str()),
+        ("RUNNEL_ENRICH_MCP_CONNECTION_SHA256", approved.as_str()),
         ("RUNNEL_TOKEN_LIMIT", "5000000"),
         ("RUNNEL_TOKEN_LIMIT_PERIOD", "month"),
         ("RUNNEL_TOKEN_LEDGER", "gs://ledger-bucket/ledger"),
     ];
     for (code, stdout, stderr) in [(0, limit_stop, ""), (3, "", ledger_down)] {
-        let ouzel = scripted_companion(&dir, "ouzel", code, stdout, stderr);
+        let enrich = scripted_companion(&dir, "runnel-enrich", code, stdout, stderr);
         let mut envs = envs.to_vec();
-        envs.push(("RUNNEL_OUZEL_BIN", ouzel.to_str().unwrap()));
+        envs.push(("RUNNEL_ENRICH_BIN", enrich.to_str().unwrap()));
         let mut session = Session::start(
             &dir,
             &[
@@ -3194,13 +3201,13 @@ fn a_refusal_by_a_token_limit_reaches_the_client_as_a_structured_result() {
                 "--audit-log",
                 log.to_str().unwrap(),
                 "--pass-env",
-                "OUZEL_MCP_CONNECTION_SHA256",
+                "RUNNEL_ENRICH_MCP_CONNECTION_SHA256",
             ],
             &envs,
         );
         let reply = session.call(
-            "ouzel_run",
-            json!({"connection": "connections/ouzel-connection.yaml", "max_runs": 2}),
+            "enrich_run",
+            json!({"connection": "connections/enrich-connection.yaml", "max_runs": 2}),
         );
         if code == 0 {
             assert_eq!(
@@ -3214,14 +3221,14 @@ fn a_refusal_by_a_token_limit_reaches_the_client_as_a_structured_result() {
         } else {
             assert_eq!(reply["isError"], true, "{reply}");
             assert_eq!(reply["structuredContent"]["exit_code"], 3, "{reply}");
-            assert_eq!(codes(&reply), ["OUZ-TOKEN-LEDGER-UNREACHABLE"], "{reply}");
+            assert_eq!(codes(&reply), ["ENR-TOKEN-LEDGER-UNREACHABLE"], "{reply}");
         }
         session.finish();
-        let seen = std::fs::read_to_string(dir.join("bin/ouzel-env.txt")).unwrap();
+        let seen = std::fs::read_to_string(dir.join("bin/runnel-enrich-env.txt")).unwrap();
         assert_eq!(
             seen.trim(),
             "5000000 month gs://ledger-bucket/ledger",
-            "the installation's limit reaches Ouzel"
+            "the installation's limit reaches Runnel Enrich"
         );
     }
     let lines = audit_lines(&log);
@@ -3237,7 +3244,7 @@ fn a_refusal_by_a_token_limit_reaches_the_client_as_a_structured_result() {
     assert_eq!(lines[1]["outcome"]["exit_code"], 3);
     assert_eq!(
         lines[1]["outcome"]["codes"],
-        json!(["OUZ-TOKEN-LEDGER-UNREACHABLE"])
+        json!(["ENR-TOKEN-LEDGER-UNREACHABLE"])
     );
 }
 

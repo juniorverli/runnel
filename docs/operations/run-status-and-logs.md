@@ -250,8 +250,8 @@ written each time `POST /pubsub` answers a redelivery of a failed or cancelled r
 `run_already_failed`. The failed run's own lifecycle events carry its `run_id`. `runnel_serve_unauthorized` (`WARNING`)
 is written when a request fails the token check and is answered `401`. It carries `method` and `route` (`/run`, `/pubsub`,
 `/status` or `other`), never the request's own path, query or a header. At most 5 are written per second, and the next
-one carries `suppressed`, the count of the refused requests that were not logged. `sluice serve` writes the same
-event as `sluice_serve_unauthorized`, with the route `/commit` or `other`.
+one carries `suppressed`, the count of the refused requests that were not logged. `runnel-transform serve` writes the same
+event as `transform_serve_unauthorized`, with the route `/commit` or `other`.
 
 Probe configuration for Cloud Run: set the startup probe on `GET /readyz` and the liveness probe on
 `GET /healthz` (see [Cloud Run scheduling](cloud-run-scheduling.md#health-probes) for the values). `/readyz` answers

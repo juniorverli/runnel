@@ -4,7 +4,7 @@
 //! The GCS, local directory, Amazon S3 and Azure Blob Storage runtimes live here, not in their
 //! adapter crates: they share the run path of `runnel-runtime`, and that crate reaches the GCS and
 //! local adapters, so an adapter holding its runtime would close a dependency cycle. A binary
-//! (`runnel`, `sluice`, `ouzel`) calls [`register`] and lists no destination itself.
+//! (`runnel`, `runnel-transform`, `runnel-enrich`) calls [`register`] and lists no destination itself.
 #[cfg(feature = "azure")]
 mod azure;
 pub mod devnull;
@@ -28,7 +28,7 @@ pub use s3::S3Runtime;
 /// reference syntaxes every build needs, each destination type its features compile in with its
 /// contract and its runtime, and every other type as not compiled (naming the feature) or not
 /// available in this release. A binary lists no destination itself, so a destination added here
-/// reaches `runnel`, `sluice` and `ouzel` together. Idempotent.
+/// reaches `runnel`, `runnel-transform` and `runnel-enrich` together. Idempotent.
 ///
 /// # Errors
 /// The stable message of the registration the core rejected.
@@ -319,7 +319,7 @@ mod store_tests {
     }
 }
 
-/// What a tool that reads and writes beside a run (`sluice`, `ouzel`) gets from each destination
+/// What a tool that reads and writes beside a run (`runnel-transform`, `runnel-enrich`) gets from each destination
 /// kind: an object store opens a store for it, and every other kind refuses it, by its port.
 #[cfg(test)]
 mod tool_store_tests {

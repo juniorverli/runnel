@@ -30,7 +30,6 @@ The `redshift` destination (`runnel-redshift`, compiled in with the Cargo featur
 
 | Field | Required | Description |
 | --- | --- | --- |
-| `type` | Yes | `"redshift"` |
 | `region` | Yes | AWS region (for example `us-east-1`). |
 | `database` | Yes | Target Redshift database name. |
 | `target_schema` | No | The database schema of the stream tables and of the control table. Default `public`. Letters, digits and underscores, not starting with a digit. The run creates it when it is absent. |
@@ -43,7 +42,7 @@ The `redshift` destination (`runnel-redshift`, compiled in with the Cargo featur
 | `s3_prefix` | No | Key prefix in that bucket. |
 | `iam_role_arn` | Yes | IAM role of the adapter's Parquet staging path. The runtime of this release does not use it. |
 
-The record schema of the connection (`output.schema`) reaches the destination as `schema`, as for every table destination. A document that sets `schema` to the name of a database schema is refused with `RNL-REDSHIFT-CONFIG`; name the database schema in `target_schema`.
+The record schema of the connection (`output.schema`) reaches the destination as `schema`, as for every table destination. A Connection that sets `schema` to the name of a database schema is refused with `RNL-REDSHIFT-CONFIG`; name the database schema in `target_schema`.
 
 ## Connection settings
 

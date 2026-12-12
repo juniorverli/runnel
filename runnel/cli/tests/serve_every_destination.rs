@@ -1,6 +1,22 @@
 //! `runnel serve --connection` accepts every destination type that `runnel
 //! run` accepts, by consulting the destination contract instead of a hardcoded type list.
 #![cfg(feature = "http")]
+// Its helpers serve the tests of the destinations; a build with none leaves them unused.
+#![cfg_attr(
+    not(any(
+        feature = "gcs",
+        feature = "bigquery",
+        feature = "databricks",
+        feature = "azure",
+        feature = "duckdb",
+        feature = "localfs",
+        feature = "mssql",
+        feature = "mysql",
+        feature = "postgres-destination",
+        feature = "s3"
+    )),
+    allow(dead_code, unused_imports)
+)]
 
 #[cfg(any(feature = "gcs", feature = "bigquery", feature = "databricks"))]
 #[allow(dead_code)]

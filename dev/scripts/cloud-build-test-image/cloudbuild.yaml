@@ -2,7 +2,7 @@
 # directory. It is not the production image: that one is `deploy/Dockerfile --target runtime`, built
 # with the release profile (fat LTO) and started by tini. This one builds the release profile with
 # LTO off and 16 codegen units, keeps `target/` as a tar object in GCS between builds, and copies the
-# binaries (runnel, runnel-ops, sluice and ouzel, listed in deploy/release-binaries.txt) onto a distroless
+# binaries (runnel, runnel-ops, runnel-transform and runnel-enrich, listed in deploy/release-binaries.txt) onto a distroless
 # glibc base (Dockerfile.runtime-only beside this file). Configuration is supplied at runtime.
 # The release image of the same binaries is dev/scripts/cloud-build-release-image/.
 #

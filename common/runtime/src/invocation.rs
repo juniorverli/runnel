@@ -1,5 +1,5 @@
 //! Run identity derivation, `--max-runs` continuation policy, idempotency-key validation, and
-//! pinned connection digest checking shared by `runnel` and `sluice`.
+//! pinned connection digest checking shared by `runnel` and `runnel-transform`.
 use runnel_core::commit::{RunManifest, TerminalStatus};
 use uuid::Uuid;
 

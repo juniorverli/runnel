@@ -105,7 +105,7 @@ impl Inputs {
             total = total.saturating_add(relation.array_bytes());
             if total > self.memory_bytes {
                 let refusal = super::diagnostic(
-                    "RNL-SLUICE-LIMIT-EXCEEDED",
+                    "RNL-TRANSFORM-LIMIT-EXCEEDED",
                     self.block.stream_path(name),
                     "The origin rows the run buffers for the transform passed its memory budget, so the run stopped before any output committed.",
                 );
@@ -152,7 +152,7 @@ pub trait OutputProducer {
     ) -> Result<Vec<RecordBatch>, ExecutionError>;
 
     /// [`Self::produce`] with the run's lease supervision, for a stage that runs longer than the
-    /// lease time to live and must renew the lease while it works (Ouzel's model calls). The
+    /// lease time to live and must renew the lease while it works (Runnel Enrich's model calls). The
     /// default ignores `progress`: a stage that fits in `budget` needs no renewal.
     fn produce_supervised(
         &mut self,
@@ -367,7 +367,7 @@ fn spool_failure(path: &str, error: &SpoolError) -> ExecutionError {
     match error {
         SpoolError::CapExceeded { bytes, max_bytes } => {
             let refusal = super::diagnostic(
-                "RNL-SLUICE-LIMIT-EXCEEDED",
+                "RNL-TRANSFORM-LIMIT-EXCEEDED",
                 path.to_owned(),
                 "The rows the run spools to local files for the transform passed the spool byte limit, so the run stopped before any output committed.",
             );
@@ -737,7 +737,7 @@ fn claim_output_ids<C: CommitControlPort>(
     let timeout = Duration::from_secs(10);
     let in_use = |output: &OutputConfig| {
         refused(Diagnostic {
-            code: "RNL-SLUICE-OUTPUT-CONNECTION-IN-USE",
+            code: "RNL-TRANSFORM-OUTPUT-CONNECTION-IN-USE",
             document: "connection",
             path: block.output_path(&output.table),
             message: "The connection ID of an output run is used by another connection or another transform, so the run would write into its view.",
@@ -788,7 +788,7 @@ fn claim_output_ids<C: CommitControlPort>(
 /// on the same `raw_path` and stream refuses the new one before it writes anything.
 fn raw_folder_owned(table: &str) -> ExecutionError {
     refused(Diagnostic {
-        code: "RNL-SLUICE-OUTPUT-RAW-FOLDER-OWNED",
+        code: "RNL-TRANSFORM-OUTPUT-RAW-FOLDER-OWNED",
         document: "destination",
         path: format!("/raw_path (output {table})"),
         message: "The raw folder of this output belongs to another connection, so its run stopped before writing. A new connection ID gives the output a new ID, which cannot publish into the folder an older connection owns. Set a raw_path of its own in the connection's output block, or keep the old connection ID.",
@@ -809,7 +809,7 @@ pub fn refused(diagnostic: Diagnostic) -> ExecutionError {
 /// run fails with the outputs committed so far, and the next run replays them by key.
 fn deadline_exceeded(path: String) -> ExecutionError {
     refused(Diagnostic {
-        code: "RNL-SLUICE-DEADLINE-EXCEEDED",
+        code: "RNL-TRANSFORM-DEADLINE-EXCEEDED",
         document: "connection",
         path,
         message: "The run deadline left too little time for the next output table, so the run stopped without committing it.",
@@ -821,7 +821,7 @@ fn deadline_exceeded(path: String) -> ExecutionError {
 /// code before the input run starts, so nothing is committed.
 fn worker_unavailable(block: Block) -> RunFailure {
     let diagnostic = Diagnostic {
-        code: "RNL-SLUICE-WORKER-UNAVAILABLE",
+        code: "RNL-TRANSFORM-WORKER-UNAVAILABLE",
         document: "connection",
         path: block.path(),
         message: "The run's clock or cancellation signal has no worker view, so the output runs could not share its deadline or its cancellation. Nothing is committed.",

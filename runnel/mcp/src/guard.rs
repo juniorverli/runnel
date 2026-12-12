@@ -10,7 +10,7 @@
 //!   just before the child starts, so a link that is swapped in between is noticed.
 //!
 //! The lists and the bound are options of the server, never arguments of a tool. A tool that
-//! spends has no check of its own here: Ouzel enforces its token limits for every caller.
+//! spends has no check of its own here: Runnel Enrich enforces its token limits for every caller.
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -32,7 +32,7 @@ pub(crate) enum Class {
     Read,
     /// Writes, and keeps what was committed. The effect is named in the audit record.
     Writes(&'static str),
-    /// Calls a paid model. Ouzel's token limits bound it.
+    /// Calls a paid model. Runnel Enrich's token limits bound it.
     Spends,
     /// Deletes, or resets state that cannot be recovered. `effect` is the word of `confirm`;
     /// `scope`, when there is one, names the argument that narrows it (the stream).
@@ -638,7 +638,7 @@ fn serve_project(
         let written = parent.join(text);
         // Runnel loads each entry using the path as written, so relative links use that parent.
         let usage = if runnel_core::read_document_value(&resolved, "connection")
-            .is_ok_and(|document| document.get("sluice").is_some())
+            .is_ok_and(|document| document.get("transform").is_some())
         {
             Use::Companion
         } else {
@@ -691,16 +691,16 @@ pub(crate) fn admit(
                 let path = server
                     .workdir
                     .inside(server.workdir.root(), text, &argument)?;
-                if path.exists() && (!path.is_file() || tool.name == "sluice_develop") {
+                if path.exists() && (!path.is_file() || tool.name == "transform_develop") {
                     return Err(Refusal::new(
                         ARGUMENT_INVALID,
                         &argument,
                         "The output path is occupied.",
                     ));
                 }
-                if tool.name == "ouzel_taxonomy_approve" {
+                if tool.name == "enrich_taxonomy_approve" {
                     let mut temporary = path.as_os_str().to_owned();
-                    temporary.push(".ouzel-tmp");
+                    temporary.push(".enrich-tmp");
                     let temporary = PathBuf::from(temporary);
                     pin_output(
                         &server.workdir,
@@ -729,16 +729,16 @@ pub(crate) fn admit(
                 let path = server.workdir.file(text, &argument)?;
                 server.workdir.connection(&path, &argument, usage)?;
                 allowed(server, &path, &argument)?;
-                if tool.name == "ouzel_plan" {
+                if tool.name == "enrich_plan" {
                     let document =
                         runnel_core::read_document_value(&path, "connection").map_err(|_| {
                             Refusal::new(
                                 ARGUMENT_INVALID,
                                 &argument,
-                                "The Ouzel Connection could not be read.",
+                                "The Runnel Enrich Connection could not be read.",
                             )
                         })?;
-                    crate::companion::check_ouzel(&document, &argument)?;
+                    crate::companion::check_enrich(&document, &argument)?;
                 }
                 admitted.pins.push(Pinned::take(path.clone()));
                 for linked in server.workdir.bundle_documents(&path) {

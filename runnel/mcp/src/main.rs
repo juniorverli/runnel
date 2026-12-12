@@ -68,7 +68,7 @@ A client starts this program and exchanges JSON-RPC messages with it on standard
 `runnel` executable with the flags of one command and returns what the command printed. By default only tools that \
 read and validate are offered; `--allow-effects` adds the tools that write, and it needs `--audit-log`. A tool that \
 deletes or resets also needs the typed `confirm` of its call.\n\n\
-Executables are found through RUNNEL_BIN, RUNNEL_SLUICE_BIN, RUNNEL_OUZEL_BIN, and \
+Executables are found through RUNNEL_BIN, RUNNEL_TRANSFORM_BIN, RUNNEL_ENRICH_BIN, and \
 RUNNEL_OPS_BIN, or beside this program. They must be from the same release. PATH is never searched."
 )]
 struct Cli {
@@ -169,7 +169,7 @@ fn environment(cli: &Cli) -> Result<(Vec<(OsString, OsString)>, Mask), String> {
         }
     }
     // The installation's token limit is the operator's, set where the server runs, and every
-    // `ouzel` the server starts must keep it.
+    // `runnel-enrich` the server starts must keep it.
     for name in TOKEN_ENVIRONMENT {
         if let Some(value) = std::env::var_os(name) {
             variables.push((OsString::from(name), value));
@@ -465,12 +465,12 @@ fn main() -> ExitCode {
     eprintln!(
         "{}",
         server.mask.text(&format!(
-            "runnel-mcp {}: working directory {}; runnel {}; sluice {}; ouzel {}; runnel-ops {}; tools that write: {}; audit log: {}",
+            "runnel-mcp {}: working directory {}; runnel {}; runnel-transform {}; runnel-enrich {}; runnel-ops {}; tools that write: {}; audit log: {}",
             env!("CARGO_PKG_VERSION"),
             server.workdir.root().display(),
             server.runnel.display(),
-            companion_line(Companion::Sluice),
-            companion_line(Companion::Ouzel),
+            companion_line(Companion::Transform),
+            companion_line(Companion::Enrich),
             companion_line(Companion::Ops),
             if server.allow_effects { "on" } else { "off" },
             if server.audit.is_some() { "on" } else { "off" }

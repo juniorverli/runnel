@@ -604,6 +604,11 @@ fn destination_pins_survive_source_updates_and_fencing_refuses_stale_writes() {
 /// A renewal reads the pointer, writes it, and reads again to settle a write whose answer was
 /// lost: up to five calls. They share the time the lease has left, so a renewal never goes on
 /// past the lease it renews (each call used to take the policy's whole renewal timeout).
+///
+/// The test asserts on the timeout each call is given and on the time each call sleeps, which a
+/// store cannot sleep less than: the time one call is given is never more than the lease had left
+/// when the call began. It never measures the elapsed time of the renewal, which a slow host
+/// stretches.
 #[test]
 fn a_renewal_ends_by_the_lease_it_renews() {
     use crate::commit::{ActiveRun, CommitPointer, ManifestInputs};
@@ -611,13 +616,17 @@ fn a_renewal_ends_by_the_lease_it_renews() {
         object: VersionedObject,
         delay: Duration,
         reached: usize,
+        /// The timeout each call was given, and the time it slept (at least this long).
+        calls: Vec<(Duration, Duration)>,
     }
     impl Slow {
         fn take(&mut self, timeout: Duration) -> std::result::Result<(), CommitError> {
             if timeout < self.delay {
+                self.calls.push((timeout, timeout));
                 std::thread::sleep(timeout);
                 return Err(CommitError::StoreFailure);
             }
+            self.calls.push((timeout, self.delay));
             std::thread::sleep(self.delay);
             self.reached += 1;
             Ok(())
@@ -679,8 +688,9 @@ fn a_renewal_ends_by_the_lease_it_renews() {
             bytes: serde_json::to_vec(&pointer).unwrap(),
             generation: 7,
         },
-        delay: Duration::from_millis(300),
+        delay: Duration::from_millis(150),
         reached: 0,
+        calls: Vec::new(),
     };
     let mut run = DestinationRunControl {
         store: &mut store,
@@ -701,10 +711,8 @@ fn a_renewal_ends_by_the_lease_it_renews() {
         repair: None,
         deferred_metadata: Default::default(),
     };
-    let started = std::time::Instant::now();
     let outcome =
         <DestinationRunControl<'_, Slow> as LeaseSupervisor>::before_effect(&mut run, now);
-    let took = started.elapsed();
     drop(run);
     assert!(
         store.reached >= 1,
@@ -712,9 +720,19 @@ fn a_renewal_ends_by_the_lease_it_renews() {
         store.reached
     );
     assert_eq!(outcome, Err(ExecutionError::Lease), "the renewal fails");
+    let mut slept = Duration::ZERO;
+    for (index, (given, call_slept)) in store.calls.iter().enumerate() {
+        assert!(
+            *given <= remaining - slept,
+            "call {index} was given {given:?} with only {:?} of the lease left: {:?}",
+            remaining - slept,
+            store.calls
+        );
+        slept += *call_slept;
+    }
     assert!(
-        took < remaining + Duration::from_millis(100),
-        "the renewal ran {took:?} against a lease with {remaining:?} left"
+        slept <= remaining,
+        "the calls of the renewal slept {slept:?} against a lease with {remaining:?} left"
     );
 }
 

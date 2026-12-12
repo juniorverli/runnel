@@ -7,7 +7,7 @@ use super::*;
 use runnel_core::authoring::{MAX_DOCUMENTATION, MAX_STREAMS};
 
 const CONNECTION: &str = "Path of the Connection document (`kind: connection`), inside the working directory. The Source, Destination and manifest it links must be inside it too.";
-const OUZEL_CONNECTION: &str = "Path of the Connection document (`kind: connection`) with an `ouzel` block, inside the working directory. Its model endpoint must be Google's Vertex origin, and it has no `audio` block. An operator must approve its pricing and budget by passing its SHA-256 digest in OUZEL_MCP_CONNECTION_SHA256. The Source, Destination and manifest it links must be inside it too.";
+const RUNNEL_ENRICH_CONNECTION: &str = "Path of the Connection document (`kind: connection`) with an `enrich` block, inside the working directory. Its model endpoint must be Google's Vertex origin, and it has no `audio` block. An operator must approve its pricing and budget by passing its SHA-256 digest in RUNNEL_ENRICH_MCP_CONNECTION_SHA256. The Source, Destination and manifest it links must be inside it too.";
 /// What `confirm` is, for every tool that deletes or resets.
 const CONFIRM: &str = "Confirms the call: the id of the Connection, the effect and the stream, joined by `:`, such as `orders:state_reset:items`. A boolean, or any other text, is refused.";
 
@@ -49,7 +49,7 @@ macro_rules! command_tool {
                 let captured = match $companion {
                     Some(companion) => {
                         let pin = ($class == Class::Spends)
-                            .then(|| approved_ouzel(server, admitted.connection()))
+                            .then(|| approved_enrich(server, admitted.connection()))
                             .transpose()?;
                         companion_run(server, id, admitted, companion, argv, pin.as_deref())?
                     },
@@ -341,7 +341,7 @@ pub(crate) const TOOLS: &[Tool] = &[
     Tool {
         name: "status",
         title: "Status of a run",
-        description: "Run `runnel status --connection <path> --run-id <id> --json`: the status of one run. It reads the commit pointer of the Connection's destination (`gcs`, `bigquery`, or `duckdb`) and writes nothing. Cloud credentials come from the environment the server was started with, never from an argument. `runnel status` reads no `local` directory destination; the result of `run` carries the status of that run.",
+        description: "Run `runnel status --connection <path> --run-id <id> --json`: the status of one run. It reads the commit pointer of the Connection's destination (`gcs`, `bigquery`, or `duckdb`) and writes nothing. Cloud credentials come from the environment the server was started with, never from an argument. This tool does not take a `local` directory destination; the result of `run` carries the status of that run.",
         class: Class::Read,
         network: true,
         companion: None,
@@ -397,12 +397,12 @@ pub(crate) const TOOLS: &[Tool] = &[
     REPAIR_LIST,
     REPAIR_ABANDON,
     Tool {
-        name: "sluice_run",
-        title: "Run Sluice on a connection",
-        description: "Run `sluice run --json --quiet --connection <path>`: run the `sluice` block of a Connection document. It reads the input, a `view` or `files` source, runs one SQL file per output and commits the outputs to a destination of type `gcs` or `local`. This writes. The limits of the Connection document apply: the command's limit and resource flags are not offered. `max_runs` defaults to 1. The `sluice` executable must be beside runnel-mcp or given with `RUNNEL_SLUICE_BIN`; without it the tool is not offered.",
+        name: "transform_run",
+        title: "Run Runnel Transform on a connection",
+        description: "Run `runnel-transform run --json --quiet --connection <path>`: run the `transform` block of a Connection document. It reads the input, a `view` or `files` source, runs one SQL file per output and commits the outputs to a destination of type `gcs` or `local`. This writes. The limits of the Connection document apply: the command's limit and resource flags are not offered. `max_runs` defaults to 1. The `runnel-transform` executable must be beside runnel-mcp or given with `RUNNEL_TRANSFORM_BIN`; without it the tool is not offered.",
         class: Class::Writes("writes_destination"),
         network: true,
-        companion: Some(Companion::Sluice),
+        companion: Some(Companion::Transform),
         one_of: &[],
         properties: &[
             required("connection", Kind::Connection(Use::Companion), CONNECTION),
@@ -422,21 +422,21 @@ pub(crate) const TOOLS: &[Tool] = &[
                 "The stage to run: its key under the tool's key of the Connection (`--stage`). Needed only when the Connection holds more than one stage of the tool.",
             ),
         ],
-        call: sluice_run,
+        call: transform_run,
     },
     Tool {
-        name: "ouzel_run",
-        title: "Run Ouzel on a connection",
-        description: "Run `ouzel run --json --quiet --connection <path> --max-runs <n>`: run the `ouzel` block of a Connection document. The rows of its input go to a model, and the model's answers are committed to a destination of type `gcs` or `local`. This calls a paid model service and writes. No argument has a default that spends: `max_runs` must be given, and the Connection document must set `ouzel.budget.max_tokens` (`ouzel` refuses the run without it) and the installation's `RUNNEL_TOKEN_LIMIT`, when set in the server's environment, is passed on. Calls go only to Google's Vertex origin, and a connection with an `audio` block is refused. The `ouzel` executable must be beside runnel-mcp or given with `RUNNEL_OUZEL_BIN`; without it the tool is not offered.",
+        name: "enrich_run",
+        title: "Run Runnel Enrich on a connection",
+        description: "Run `runnel-enrich run --json --quiet --connection <path> --max-runs <n>`: run the `enrich` block of a Connection document. The rows of its input go to a model, and the model's answers are committed to a destination of type `gcs` or `local`. This calls a paid model service and writes. No argument has a default that spends: `max_runs` must be given, and the Connection document must set `enrich.budget.max_tokens` (`runnel-enrich` refuses the run without it) and the installation's `RUNNEL_TOKEN_LIMIT`, when set in the server's environment, is passed on. Calls go only to Google's Vertex origin, and a connection with an `audio` block is refused. The `runnel-enrich` executable must be beside runnel-mcp or given with `RUNNEL_ENRICH_BIN`; without it the tool is not offered.",
         class: Class::Spends,
         network: true,
-        companion: Some(Companion::Ouzel),
+        companion: Some(Companion::Enrich),
         one_of: &[],
         properties: &[
             required(
                 "connection",
                 Kind::Connection(Use::Companion),
-                OUZEL_CONNECTION,
+                RUNNEL_ENRICH_CONNECTION,
             ),
             required(
                 "max_runs",
@@ -459,7 +459,7 @@ pub(crate) const TOOLS: &[Tool] = &[
                 "The stage to run: its key under the tool's key of the Connection (`--stage`). Needed only when the Connection holds more than one stage of the tool.",
             ),
         ],
-        call: ouzel_run,
+        call: enrich_run,
     },
     command_tool!(
         "source_list",
@@ -571,7 +571,7 @@ pub(crate) const TOOLS: &[Tool] = &[
     Tool {
         name: "connection_add",
         title: "Add a stage to a Connection",
-        description: "Run `runnel connection add --connection <path> --with <tool>`: add one Sluice or Ouzel stage to a Connection document that exists. This writes files in the working directory: the stage's lines are inserted into the Connection document, which is otherwise kept byte for byte, and a Sluice stage also writes one starter SQL file for each table beside it. Nothing is written when a check fails. It contacts no source, destination or model. With `with: sluice` give the `sluice_*` arguments, with `with: ouzel` the `ouzel_*` ones; `ouzel_input`, `ouzel_model` and `ouzel_max_tokens` are required for an Ouzel stage.",
+        description: "Run `runnel connection add --connection <path> --with <tool>`: add one Runnel Transform or Runnel Enrich stage to a Connection document that exists. This writes files in the working directory: the stage's lines are inserted into the Connection document, which is otherwise kept byte for byte, and a Runnel Transform stage also writes one starter SQL file for each table beside it. Nothing is written when a check fails. It contacts no source, destination or model. With `with: runnel-transform` give the `transform_*` arguments, with `with: runnel-enrich` the `enrich_*` ones; `enrich_input`, `enrich_model` and `enrich_max_tokens` are required for a Runnel Enrich stage.",
         class: Class::Writes("writes_files"),
         network: false,
         companion: None,
@@ -580,71 +580,71 @@ pub(crate) const TOOLS: &[Tool] = &[
             required("connection", Kind::Connection(Use::Validate), CONNECTION),
             required(
                 "with",
-                Kind::Choice(&["sluice", "ouzel"]),
+                Kind::Choice(&["transform", "enrich"]),
                 "The tool of the stage (`--with`).",
             ),
             optional(
-                "sluice_stage",
+                "transform_stage",
                 Kind::Text,
-                "The stage id. Default `<connection id>-sluice`.",
+                "The stage id. Default `<connection id>-transform`.",
             ),
             optional(
-                "sluice_input",
+                "transform_input",
                 Kind::Texts { max: 16 },
                 "The streams the stage reads, each `STREAM`, or `CONNECTION:STREAM` for another Connection of the bundle, with `=AS` to name the relation. Default every selected stream.",
             ),
             optional(
-                "sluice_table",
+                "transform_table",
                 Kind::Texts { max: 16 },
                 "The output tables, each `TABLE=RELATION`. Default one table named after each input.",
             ),
             optional(
-                "sluice_key",
+                "transform_key",
                 Kind::Texts { max: 16 },
                 "The deduplication keys, each `TABLE=COLUMN[,COLUMN]`. Default the stream's primary key.",
             ),
             optional(
-                "ouzel_stage",
+                "enrich_stage",
                 Kind::Text,
-                "The stage id. Default `<connection id>-ouzel`.",
+                "The stage id. Default `<connection id>-enrich`.",
             ),
             optional(
-                "ouzel_stream",
+                "enrich_stream",
                 Kind::Text,
                 "The stream the stage reads. Needed when the Connection selects several streams.",
             ),
             optional(
-                "ouzel_input",
+                "enrich_input",
                 Kind::Text,
                 "What the model reads: `text:COLUMN`, `file`, or `files:CONTENT_TYPE_PREFIX`.",
             ),
             optional(
-                "ouzel_taxonomy",
+                "enrich_taxonomy",
                 Kind::Text,
                 "An approved taxonomy file, relative to the Connection document and inside the working directory. Default: a taxonomy to propose and approve.",
             ),
             optional(
-                "ouzel_operation",
+                "enrich_operation",
                 Kind::Text,
                 "The classification operation's name. Default `classification`.",
             ),
             optional(
-                "ouzel_table",
+                "enrich_table",
                 Kind::Text,
                 "The output table. Default `<stream>_enriched`.",
             ),
             optional(
-                "ouzel_key",
+                "enrich_key",
                 Kind::Text,
                 "The output table's key, `COLUMN[,COLUMN]`. Default the stream's primary key.",
             ),
             optional(
-                "ouzel_model",
+                "enrich_model",
                 Kind::Text,
                 "The Vertex model, `PROJECT/LOCATION/NAME`.",
             ),
             optional(
-                "ouzel_max_tokens",
+                "enrich_max_tokens",
                 Kind::Integer {
                     min: 1,
                     max: 1_000_000_000_000_000,
@@ -652,12 +652,12 @@ pub(crate) const TOOLS: &[Tool] = &[
                 "The most tokens, input plus output, the stage may use.",
             ),
             optional(
-                "ouzel_period",
+                "enrich_period",
                 Kind::Choice(&["day", "month"]),
                 "The period of that limit. Default: the total never restarts.",
             ),
             optional(
-                "ouzel_max_input_tokens_per_item",
+                "enrich_max_input_tokens_per_item",
                 Kind::Integer {
                     min: 1,
                     max: 1_000_000_000_000,
@@ -665,7 +665,7 @@ pub(crate) const TOOLS: &[Tool] = &[
                 "The most input tokens one call may use.",
             ),
             optional(
-                "ouzel_max_output_tokens_per_item",
+                "enrich_max_output_tokens_per_item",
                 Kind::Integer {
                     min: 1,
                     max: 1_000_000_000_000,
@@ -673,7 +673,7 @@ pub(crate) const TOOLS: &[Tool] = &[
                 "The most output tokens one call may use.",
             ),
             optional(
-                "ouzel_pricing",
+                "enrich_pricing",
                 Kind::Text,
                 "Model prices for reporting, `INPUT_TEXT,INPUT_AUDIO,OUTPUT`, USD per million tokens.",
             ),
@@ -703,22 +703,22 @@ pub(crate) const TOOLS: &[Tool] = &[
         ["--json"]
     ),
     command_tool!(
-        "sluice_help",
-        "Return the Sluice command tree.",
+        "transform_help",
+        "Return the Runnel Transform command tree.",
         Class::Read,
         false,
-        Some(Companion::Sluice),
+        Some(Companion::Transform),
         ["help"],
         [],
         [],
         ["--json"]
     ),
     command_tool!(
-        "ouzel_help",
-        "Return the Ouzel command tree.",
+        "enrich_help",
+        "Return the Runnel Enrich command tree.",
         Class::Read,
         false,
-        Some(Companion::Ouzel),
+        Some(Companion::Enrich),
         ["help"],
         [],
         [],
@@ -736,44 +736,44 @@ pub(crate) const TOOLS: &[Tool] = &[
         ["--json"]
     ),
     command_tool!(
-        "sluice_validate",
-        "Validate the Sluice block of a Connection offline.",
+        "transform_validate",
+        "Validate the Runnel Transform block of a Connection offline.",
         Class::Read,
         false,
-        Some(Companion::Sluice),
+        Some(Companion::Transform),
         ["validate"],
         [COMPANION_CONNECTION],
         [],
         ["--json"]
     ),
     command_tool!(
-        "sluice_describe",
-        "Describe the outputs of a Sluice stage.",
+        "transform_describe",
+        "Describe the outputs of a Runnel Transform stage.",
         Class::Read,
         false,
-        Some(Companion::Sluice),
+        Some(Companion::Transform),
         ["describe"],
         [COMPANION_CONNECTION, STAGE],
         [],
         ["--json"]
     ),
     command_tool!(
-        "ouzel_validate",
-        "Validate the Ouzel block of a Connection offline.",
+        "enrich_validate",
+        "Validate the Runnel Enrich block of a Connection offline.",
         Class::Read,
         false,
-        Some(Companion::Ouzel),
+        Some(Companion::Enrich),
         ["validate"],
         [COMPANION_CONNECTION],
         [],
         ["--json"]
     ),
     command_tool!(
-        "ouzel_describe",
-        "Describe the outputs and token limits of an Ouzel stage.",
+        "enrich_describe",
+        "Describe the outputs and token limits of a Runnel Enrich stage.",
         Class::Read,
         false,
-        Some(Companion::Ouzel),
+        Some(Companion::Enrich),
         ["describe"],
         [
             COMPANION_CONNECTION,
@@ -784,11 +784,11 @@ pub(crate) const TOOLS: &[Tool] = &[
         ["--json"]
     ),
     command_tool!(
-        "ouzel_plan",
-        "Estimate an Ouzel run without making model calls.",
+        "enrich_plan",
+        "Estimate a Runnel Enrich run without making model calls.",
         Class::Read,
         true,
-        Some(Companion::Ouzel),
+        Some(Companion::Enrich),
         ["plan"],
         [COMPANION_CONNECTION, BACKFILL],
         [],
@@ -999,11 +999,11 @@ pub(crate) const TOOLS: &[Tool] = &[
         ["--json"]
     ),
     command_tool!(
-        "ouzel_cache_prune",
-        "List or delete expired and unreferenced Ouzel cache entries.",
+        "enrich_cache_prune",
+        "List or delete expired and unreferenced Runnel Enrich cache entries.",
         Class::Writes("writes_destination"),
         true,
-        Some(Companion::Ouzel),
+        Some(Companion::Enrich),
         ["cache", "prune"],
         [
             COMPANION_CONNECTION,
@@ -1022,11 +1022,11 @@ pub(crate) const TOOLS: &[Tool] = &[
         ["--json"]
     ),
     command_tool!(
-        "sluice_develop",
+        "transform_develop",
         "Run one local SQL file against one Parquet input.",
         Class::Read,
         false,
-        Some(Companion::Sluice),
+        Some(Companion::Transform),
         ["develop"],
         [
             required("input", Kind::Path, "Parquet input file."),
@@ -1046,11 +1046,11 @@ pub(crate) const TOOLS: &[Tool] = &[
         []
     ),
     command_tool!(
-        "ouzel_taxonomy_propose",
+        "enrich_taxonomy_propose",
         "Draft a taxonomy with the approved Connection and token limits.",
         Class::Spends,
         true,
-        Some(Companion::Ouzel),
+        Some(Companion::Enrich),
         ["taxonomy", "propose"],
         [
             COMPANION_CONNECTION,
@@ -1077,14 +1077,14 @@ pub(crate) const TOOLS: &[Tool] = &[
         ["--json"]
     ),
     command_tool!(
-        "ouzel_taxonomy_approve",
+        "enrich_taxonomy_approve",
         "Approve an edited taxonomy draft.",
         Class::Deletes {
             effect: "taxonomy_approve",
             scope: Some("out")
         },
         false,
-        Some(Companion::Ouzel),
+        Some(Companion::Enrich),
         ["taxonomy", "approve"],
         [
             COMPANION_CONNECTION,
@@ -1098,11 +1098,11 @@ pub(crate) const TOOLS: &[Tool] = &[
         ["--json"]
     ),
     command_tool!(
-        "ouzel_taxonomy_drift",
+        "enrich_taxonomy_drift",
         "Check recorded classification statistics and draft a revision if needed.",
         Class::Writes("writes_destination"),
         true,
-        Some(Companion::Ouzel),
+        Some(Companion::Enrich),
         ["taxonomy", "drift"],
         [
             COMPANION_CONNECTION,

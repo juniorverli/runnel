@@ -1,4 +1,3 @@
-#![cfg_attr(not(feature = "airbyte-import"), allow(dead_code, unused_imports))]
 #![cfg(all(feature = "http", feature = "mysql"))]
 //! The `runnel` binary writes a loopback HTTP source's fictional records into a disposable MySQL
 //! server, twice, and the table holds exactly one run's rows after each.
@@ -9,8 +8,6 @@
 
 #[path = "support/legacy_args.rs"]
 mod legacy_args;
-#[path = "support/native.rs"]
-mod native;
 
 use mysql_async::{Conn, Opts, OptsBuilder, prelude::Queryable};
 use std::{
@@ -168,42 +165,36 @@ fn source_server(stop: Arc<AtomicBool>, served: Arc<AtomicUsize>) -> (u16, threa
     (port, handle)
 }
 
+/// A native manifest of one stream over the loopback source: the test runs in builds without the
+/// Airbyte importer.
 fn source(port: u16) -> String {
     format!(
-        "type: DeclarativeSource
+        "api_version: runnel/v1
+kind: manifest
+id: people-source
 version: 0.1.0
-check: {{type: CheckStream, stream_names: [people]}}
+base_url: http://127.0.0.1:{port}/
+check: {{stream_names: [people]}}
 streams:
-  - type: DeclarativeStream
-    name: people
+  - name: people
+    path: people
+    method: GET
     primary_key: [id]
-    retriever:
-      type: SimpleRetriever
-      requester:
-        type: HttpRequester
-        url_base: http://127.0.0.1:{port}/
-        path: people
-        http_method: GET
-        authenticator: {{type: NoAuth}}
-      record_selector:
-        type: RecordSelector
-        extractor: {{type: DpathExtractor, field_path: []}}
-    schema_loader:
-      type: InlineSchemaLoader
-      schema:
-        type: object
-        properties:
-          id: {{type: integer}}
-          name: {{type: string}}
-          joined: {{type: string, format: date-time}}
-          score: {{type: [number, \"null\"]}}
-        required: [id, name]
+    records_path: []
+    schema:
+      type: object
+      properties:
+        id: {{type: integer}}
+        name: {{type: string}}
+        joined: {{type: string, format: date-time}}
+        score: {{type: [number, \"null\"]}}
+      required: [id, name]
 "
     )
 }
 
 fn run(workspace: &Workspace, source_port: u16, mysql_port: u16, database: &str) -> Output {
-    let source = workspace.write("source.yaml", &native::native_text(&source(source_port)));
+    let source = workspace.write("source.yaml", &source(source_port));
     let connection = workspace.write(
         "connection.yaml",
         &format!(
@@ -253,7 +244,6 @@ fn people(port: u16, database: &str) -> Vec<(String, String, Option<String>)> {
         .collect()
 }
 
-#[cfg(feature = "airbyte-import")]
 #[test]
 #[ignore = "needs a disposable loopback MySQL: RUNNEL_TEST_MYSQL_DISPOSABLE=1, RUNNEL_TEST_MYSQL_PORT and RUNNEL_TEST_MYSQL_PASSWORD"]
 fn the_binary_writes_a_loopback_source_into_mysql_twice() {
@@ -314,7 +304,6 @@ fn the_binary_writes_a_loopback_source_into_mysql_twice() {
     server.join().unwrap();
 }
 
-#[cfg(feature = "airbyte-import")]
 #[test]
 #[ignore = "needs a disposable loopback MySQL: RUNNEL_TEST_MYSQL_DISPOSABLE=1, RUNNEL_TEST_MYSQL_PORT and RUNNEL_TEST_MYSQL_PASSWORD"]
 fn the_binary_names_the_refusal_of_a_table_it_does_not_own() {

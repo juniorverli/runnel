@@ -137,7 +137,13 @@ fn every_declared_binary_is_a_workspace_binary() {
     }
     let names: BTreeSet<&str> = list.iter().map(|(_, binary)| binary.as_str()).collect();
     assert_eq!(names.len(), list.len(), "{LIST} repeats a binary");
-    for required in ["runnel", "runnel-ops", "sluice", "ouzel", "runnel-mcp"] {
+    for required in [
+        "runnel",
+        "runnel-ops",
+        "runnel-transform",
+        "runnel-enrich",
+        "runnel-mcp",
+    ] {
         assert!(names.contains(required), "{LIST} must name {required}");
     }
 }
@@ -348,7 +354,7 @@ fn write_executable(path: &Path, text: &str) {
 fn fake_cargo(directory: &Path, log: &Path) -> PathBuf {
     let path = directory.join("fake-cargo");
     let script = format!(
-        "#!/usr/bin/env bash\nset -eu\nprintf '%s\\n' \"$*\" >> '{}'\nwhile [ $# -gt 0 ]; do [ \"$1\" = --package ] && package=$2; shift; done\ncase $package in sluice-cli) name=sluice;; ouzel-cli) name=ouzel;; *) name=$package;; esac\nmkdir -p \"$CARGO_TARGET_DIR/release\"\nprintf 'binary' > \"$CARGO_TARGET_DIR/release/$name\"\nchmod +x \"$CARGO_TARGET_DIR/release/$name\"\n",
+        "#!/usr/bin/env bash\nset -eu\nprintf '%s\\n' \"$*\" >> '{}'\nwhile [ $# -gt 0 ]; do [ \"$1\" = --package ] && package=$2; shift; done\ncase $package in runnel-transform-cli) name=runnel-transform;; runnel-enrich-cli) name=runnel-enrich;; *) name=$package;; esac\nmkdir -p \"$CARGO_TARGET_DIR/release\"\nprintf 'binary' > \"$CARGO_TARGET_DIR/release/$name\"\nchmod +x \"$CARGO_TARGET_DIR/release/$name\"\n",
         log.display()
     );
     write_executable(&path, &script);
@@ -414,7 +420,11 @@ fn the_build_script_follows_a_list_with_one_more_line() {
     let log = directory.join("cargo.log");
     let cargo = fake_cargo(&directory, &log);
     let list = directory.join("list.txt");
-    fs::write(&list, "# comment\n\nrunnel runnel\nouzel-cli ouzel\n").expect("write list");
+    fs::write(
+        &list,
+        "# comment\n\nrunnel runnel\nrunnel-enrich-cli runnel-enrich\n",
+    )
+    .expect("write list");
     let output_dir = directory.join("out");
     let output = run(Command::new("bash")
         .arg(root().join(BUILD_SCRIPT))
@@ -427,9 +437,9 @@ fn the_build_script_follows_a_list_with_one_more_line() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    assert!(output_dir.join("runnel").is_file() && output_dir.join("ouzel").is_file());
+    assert!(output_dir.join("runnel").is_file() && output_dir.join("runnel-enrich").is_file());
     assert!(
-        !output_dir.join("sluice").exists(),
+        !output_dir.join("runnel-transform").exists(),
         "a binary that is not listed is not built"
     );
     let _ = fs::remove_dir_all(&directory);
@@ -592,10 +602,10 @@ fn the_publish_script_refuses_before_any_upload() {
         Some(2),
         "a version is one path segment"
     );
-    fs::remove_file(bin.join("sluice")).expect("remove sluice");
+    fs::remove_file(bin.join("runnel-transform")).expect("remove runnel-transform");
     let missing = publish(&bin, "gs://example-bucket/releases", "1.2.3");
     assert_eq!(missing.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&missing.stderr).contains("sluice is missing"));
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("runnel-transform is missing"));
     assert!(!log.exists(), "no upload happened");
     let _ = fs::remove_dir_all(&directory);
 }

@@ -68,7 +68,7 @@ The Azure Blob and S3 destinations are written against the object-store port in 
 ## Other planned work
 
 - **`runnel repair` follow-ups**: `runnel repair` (`plan` with `--count metadata|data|source`, `run` with `--dedup none|skip_existing|when_changed`, `list`, `abandon`, and matching MCP tools) is built as an experimental feature for the object-store destinations (`gcs`, `local`, `s3`, `azure_blob`; proven on the Cloud Storage, S3 and Azure Blob emulators) and for the table destinations `duckdb`, `postgres`, `mysql`, `mssql`, `snowflake` and `redshift` (see [the repair reference](reference/repair.md) and [the state contract](reference/repair-state.md)). Still planned: proofs of the table destinations against live servers, `repair` metadata on `run.committed` events, `runnel-ops flat-parts --adopt`, `append_deduped` and overwrite-mode repairs, parallel repair windows, and `runnel serve`-scheduled repairs.
-- **Table formats other than Iceberg** (Delta Lake, Paimon) for Sluice outputs.
+- **Table formats other than Iceberg** (Delta Lake, Paimon) for Runnel Transform outputs.
 - **Proofs against live services.** Amazon S3, Azure Blob Storage, ClickHouse, Snowflake, Redshift, Databricks, Google Sheets and Pub/Sub, plus every experimental feature, have not run against the live service. The ignored emulator tests accept loopback endpoints only; a variant that takes a real endpoint and credentials does not exist yet.
 - **Memo audio as a step after the metadata commit**, so that a memos stream commits its metadata first and fetches audio from the committed rows.
 

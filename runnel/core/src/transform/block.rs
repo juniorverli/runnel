@@ -1,4 +1,4 @@
-//! Parses and checks the `sluice` block of a Connection document. Every refusal is collected, so
+//! Parses and checks the `transform` block of a Connection document. Every refusal is collected, so
 //! one run reports them all, each with its JSON pointer and a registered transform code.
 
 use crate::diagnostics::{Diagnostic, diagnostic};
@@ -28,13 +28,13 @@ pub struct TransformOutput {
     pub order_by: Option<String>,
 }
 
-/// A checked `sluice` block. Outputs are sorted by table name.
+/// A checked `transform` block. Outputs are sorted by table name.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TransformBlock {
     pub outputs: Vec<TransformOutput>,
 }
 
-/// Parses `block` (the value of `sluice`) against its Connection document. Each stream name
+/// Parses `block` (the value of `runnel-transform`) against its Connection document. Each stream name
 /// becomes the name of the relation its SQL reads, so it must be a relation name too. A primary key
 /// column must be a property of the output's destination schema, `output.stream_schemas.<table>`,
 /// when that schema declares properties.
@@ -53,7 +53,7 @@ pub fn parse(block: &Value, connection: &Value) -> Result<TransformBlock, Vec<Di
             .is_some_and(is_identifier)
         {
             errors.push(diagnostic(
-                "RNL-SLUICE-INPUT-NAME-INVALID",
+                "RNL-TRANSFORM-INPUT-NAME-INVALID",
                 "connection",
                 format!("/streams/{index}/name"),
                 "A transform reads each stream by its name, so the name must be a lower-case identifier of letters, digits and underscores, at most 64 bytes.",
@@ -61,16 +61,16 @@ pub fn parse(block: &Value, connection: &Value) -> Result<TransformBlock, Vec<Di
         }
     }
     let Some(object) = block.as_object() else {
-        errors.push(invalid("/sluice"));
+        errors.push(invalid("/transform"));
         return Err(errors);
     };
     for key in object.keys().filter(|key| key.as_str() != "outputs") {
-        errors.push(invalid(&format!("/sluice/{}", pointer_segment(key))));
+        errors.push(invalid(&format!("/transform/{}", pointer_segment(key))));
     }
     let outputs = match object.get("outputs").and_then(Value::as_object) {
         Some(outputs) if !outputs.is_empty() && outputs.len() <= MAX_OUTPUTS => outputs,
         _ => {
-            errors.push(invalid("/sluice/outputs"));
+            errors.push(invalid("/transform/outputs"));
             return Err(errors);
         }
     };
@@ -79,10 +79,10 @@ pub fn parse(block: &Value, connection: &Value) -> Result<TransformBlock, Vec<Di
         .and_then(Value::as_object);
     let mut parsed = Vec::new();
     for (table, output) in outputs {
-        let base = format!("/sluice/outputs/{}", pointer_segment(table));
+        let base = format!("/transform/outputs/{}", pointer_segment(table));
         if !is_identifier(table) {
             errors.push(diagnostic(
-                "RNL-SLUICE-OUTPUT-NAME-INVALID",
+                "RNL-TRANSFORM-OUTPUT-NAME-INVALID",
                 "connection",
                 base.clone(),
                 "An output table name must be a lower-case identifier of letters, digits and underscores, at most 64 bytes.",
@@ -102,7 +102,7 @@ pub fn parse(block: &Value, connection: &Value) -> Result<TransformBlock, Vec<Di
         let sql_ok = matches!(sql, Some(path) if is_sql_path(path));
         if !sql_ok {
             errors.push(diagnostic(
-                "RNL-SLUICE-SQL-PATH-INVALID",
+                "RNL-TRANSFORM-SQL-PATH-INVALID",
                 "connection",
                 format!("{base}/sql"),
                 "Each output names one SQL file in sql: a relative path of at most 256 bytes that ends in .sql, with no backslash, no empty segment and no .. segment.",
@@ -193,7 +193,7 @@ fn order_by(
         Some(name) => Some(name.to_owned()),
         None => {
             errors.push(diagnostic(
-                "RNL-SLUICE-ORDER-INVALID",
+                "RNL-TRANSFORM-ORDER-INVALID",
                 "connection",
                 format!("{base}/order_by"),
                 "order_by names one column that the output's stream schema declares as an integer or a date-time string.",
@@ -214,7 +214,7 @@ pub fn order_column_is_typed(schema: &Value, column: &str) -> bool {
 
 fn required(path: &str) -> Diagnostic {
     diagnostic(
-        "RNL-SLUICE-PRIMARY-KEY-REQUIRED",
+        "RNL-TRANSFORM-PRIMARY-KEY-REQUIRED",
         "connection",
         path.to_owned(),
         "Each output names its primary key in primary_key: a non-empty list of columns that a replayed output deduplicates on.",
@@ -223,7 +223,7 @@ fn required(path: &str) -> Diagnostic {
 
 fn key_invalid(path: &str) -> Diagnostic {
     diagnostic(
-        "RNL-SLUICE-PRIMARY-KEY-INVALID",
+        "RNL-TRANSFORM-PRIMARY-KEY-INVALID",
         "connection",
         path.to_owned(),
         "A primary key column is a distinct name of at most 64 bytes, and must be a property of the output's stream schema when that schema declares properties.",
@@ -232,10 +232,10 @@ fn key_invalid(path: &str) -> Diagnostic {
 
 fn invalid(path: &str) -> Diagnostic {
     diagnostic(
-        "RNL-SLUICE-INVALID",
+        "RNL-TRANSFORM-INVALID",
         "connection",
         path.to_owned(),
-        "The sluice block holds only outputs, a mapping of 1 to 16 output tables, each with a sql, a primary_key and an optional order_by field.",
+        "The transform block holds only outputs, a mapping of 1 to 16 output tables, each with a sql, a primary_key and an optional order_by field.",
     )
 }
 

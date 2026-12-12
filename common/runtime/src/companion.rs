@@ -2,7 +2,7 @@
 //!
 //! Every Runnel binary resolves another Runnel executable in the same order:
 //! 1. The absolute path in `RUNNEL_<TOOL>_BIN` (`RUNNEL_BIN`, `RUNNEL_OPS_BIN`,
-//!    `RUNNEL_SLUICE_BIN`, `RUNNEL_OUZEL_BIN`). When set, it is the only candidate.
+//!    `RUNNEL_TRANSFORM_BIN`, `RUNNEL_ENRICH_BIN`). When set, it is the only candidate.
 //! 2. An executable file of the tool's name in the directory of the calling executable.
 //!
 //! `PATH` is never searched. Before running a companion with user documents, [`verify`] probes
@@ -52,18 +52,18 @@ pub const RUNNEL_OPS: Tool = Tool {
     install: "Install `runnel-ops` from the same release beside `runnel`, or set RUNNEL_OPS_BIN to its absolute path.",
 };
 
-/// Sluice, the transform companion.
-pub const SLUICE: Tool = Tool {
-    bin_env: "RUNNEL_SLUICE_BIN",
-    name: "sluice",
+/// Runnel Transform, the transform companion.
+pub const TRANSFORM: Tool = Tool {
+    bin_env: "RUNNEL_TRANSFORM_BIN",
+    name: "runnel-transform",
     subcommands: &["run", "serve", "develop", "validate", "completions", "help"],
-    install: "Install `sluice` from the same release beside `runnel`, or set RUNNEL_SLUICE_BIN to its absolute path.",
+    install: "Install `runnel-transform` from the same release beside `runnel`, or set RUNNEL_TRANSFORM_BIN to its absolute path.",
 };
 
-/// Ouzel, the enrichment companion.
-pub const OUZEL: Tool = Tool {
-    bin_env: "RUNNEL_OUZEL_BIN",
-    name: "ouzel",
+/// Runnel Enrich, the enrichment companion.
+pub const ENRICH: Tool = Tool {
+    bin_env: "RUNNEL_ENRICH_BIN",
+    name: "runnel-enrich",
     subcommands: &[
         "run",
         "plan",
@@ -73,7 +73,7 @@ pub const OUZEL: Tool = Tool {
         "completions",
         "help",
     ],
-    install: "Install `ouzel` from the same release beside `runnel`, or set RUNNEL_OUZEL_BIN to its absolute path.",
+    install: "Install `runnel-enrich` from the same release beside `runnel`, or set RUNNEL_ENRICH_BIN to its absolute path.",
 };
 
 /// Where [`locate`] found the executable.

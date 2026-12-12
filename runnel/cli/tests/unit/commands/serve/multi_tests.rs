@@ -810,7 +810,7 @@ fn only_a_succeeded_run_that_wrote_and_is_neither_idle_nor_reused_committed() {
         committed_run_id(200, &body(duckdb), false),
         Some(id.to_owned())
     );
-    // A Runnel run that read nothing new wrote nothing; a Sluice run lists no output of its own.
+    // A Runnel run that read nothing new wrote nothing; a Runnel Transform run lists no output of its own.
     let nothing = json!({"run_id": id, "status": "succeeded", "reused": false, "outputs": [], "duckdb_outputs": []});
     assert_eq!(committed_run_id(200, &body(nothing.clone()), false), None);
     assert_eq!(

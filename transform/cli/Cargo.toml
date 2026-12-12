@@ -1,0 +1,83 @@
+[package]
+name = "runnel-transform-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+description = "The runnel-transform binary: `runnel-transform run` applies a connection's transform block to Parquet under a GCS prefix or to what Runnel committed to GCS or a local directory, and `runnel-transform develop` runs one SQL file over a local Parquet file."
+
+[lib]
+name = "runnel_transform_cli"
+path = "src/lib.rs"
+
+[[bin]]
+name = "runnel-transform"
+path = "src/main.rs"
+
+# The transform tool. It never links the extract-and-load runtime: no `runnel` package and no
+# `runnel-airbyte`. `runnel-http` is allowed only behind opt-in `events` (Pub/Sub) or `iceberg`
+# (REST/BigLake) publication features; `runnel/cli/tests/architecture.rs` enforces both.
+[features]
+default = ["otel-otlp"]
+otel = ["runnel-runtime/otel"]
+otel-otlp = ["otel", "runnel-runtime/otel-otlp"]
+# The shared test fixtures convert a manifest in the Airbyte declarative format when this is on.
+airbyte-import = ["runnel-core/airbyte-import"]
+# Domain event publication to Pub/Sub after a committed output run.
+events = ["runnel-runtime/events", "runnel-core/events", "runnel-destinations/events"]
+# Iceberg table field IDs and snapshot publication for committed output runs.
+iceberg = ["runnel-runtime/iceberg", "runnel-iceberg/biglake", "runnel-iceberg/publish", "runnel-iceberg/rest"]
+
+# The destinations a build writes to, as `runnel` offers them: one registration serves every tool.
+s3 = ["runnel-destinations/s3"]
+azure = ["runnel-destinations/azure"]
+bigquery = ["runnel-destinations/bigquery"]
+databricks = ["runnel-destinations/databricks"]
+mssql = ["runnel-destinations/mssql"]
+mysql = ["runnel-destinations/mysql"]
+duckdb = ["runnel-destinations/duckdb"]
+postgres-destination = ["runnel-destinations/postgres-destination"]
+
+[dependencies]
+runnel-transform = { path = "../engine" }
+runnel-core = { path = "../../runnel/core" }
+runnel-destinations = { path = "../../common/destinations", default-features = false, features = ["gcs", "localfs", "view", "files"] }
+runnel-runtime = { path = "../../common/runtime", default-features = false, features = ["gcs", "localfs", "derived", "secrets"] }
+runnel-formats = { path = "../../common/formats" }
+runnel-iceberg = { path = "../../adapters/iceberg", default-features = false }
+runnel-view = { path = "../../adapters/runnel-view" }
+runnel-files = { path = "../../adapters/files" }
+base64.workspace = true
+tiny_http.workspace = true
+clap.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+uuid.workspace = true
+sha2.workspace = true
+hex.workspace = true
+# Same version as runnel-transform and runnel-formats, so Cargo unifies them into one Arrow.
+arrow = "=59.3.3"
+# `runnel-transform develop` reads user Parquet files in every common codec, brotli included. Runnel's
+# runnel-formats does not enable brotli: it only reads its own committed objects.
+parquet = { version = "59.2.0", default-features = false, features = ["arrow", "brotli", "snap", "flate2-zlib-rs", "zstd", "lz4", "simdutf8"] }
+
+# The tests build stores of their own to stand in for a destination. The product code opens every
+# store through the destination's runtime and names none of these crates.
+[dev-dependencies]
+prost = "0.14.6"
+opentelemetry-proto = { version = "0.33.0", default-features = false, features = ["gen-tonic-messages", "trace", "metrics", "logs"] }
+runnel-local = { path = "../../adapters/local" }
+runnel-gcs = { path = "../../providers/gcp/gcs", default-features = false }
+runnel-gcs-client = { path = "../../providers/gcp/gcs-client" }
+
+# `tests/memory.rs` installs a counting `#[global_allocator]`, and implementing `GlobalAlloc`
+# needs `unsafe impl`. The workspace forbids unsafe code, and a forbid cannot be relaxed per item,
+# so this package restates the workspace lints with `unsafe_code = "deny"` and that test allows it
+# on that single impl, as `transform/engine` and `dev/benchmarks/memory` do. The library and the
+# binary have no unsafe code.
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+all = "warn"

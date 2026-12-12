@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 fn sink(seen: Rc<RefCell<Vec<String>>>) -> CaptureSink {
     CaptureSink::new(
-        Block::SLUICE,
+        Block::TRANSFORM,
         BTreeMap::from([(0, "surveys".to_owned())]),
         1 << 20,
         Box::new(move |captured, _| {
@@ -69,7 +69,7 @@ fn typed_pages_are_held_digested_and_an_announced_stream_without_rows_is_an_empt
     let captured = Rc::new(RefCell::new(None));
     let seen = captured.clone();
     let mut sink = CaptureSink::new(
-        Block::SLUICE,
+        Block::TRANSFORM,
         BTreeMap::from([(0, "orders".to_owned()), (1, "customers".to_owned())]),
         1 << 20,
         Box::new(move |captured, _| {
@@ -100,7 +100,7 @@ fn typed_pages_are_held_digested_and_an_announced_stream_without_rows_is_an_empt
         let found = Rc::new(RefCell::new(String::new()));
         let into = found.clone();
         let mut sink = CaptureSink::new(
-            Block::SLUICE,
+            Block::TRANSFORM,
             BTreeMap::from([(0, "orders".to_owned()), (1, "customers".to_owned())]),
             1 << 20,
             Box::new(move |captured, _| {
@@ -127,7 +127,7 @@ fn typed_pages_are_held_digested_and_an_announced_stream_without_rows_is_an_empt
 fn rows_over_the_memory_budget_are_refused_with_a_registered_code() {
     let seen = Rc::new(RefCell::new(Vec::new()));
     let mut small = CaptureSink::new(
-        Block::SLUICE,
+        Block::TRANSFORM,
         BTreeMap::from([(0, "surveys".to_owned())]),
         16,
         Box::new(|_, _| Ok(())),
@@ -135,8 +135,8 @@ fn rows_over_the_memory_budget_are_refused_with_a_registered_code() {
     let error = small.hold(0, tiny_batch()).expect_err("over the budget");
     assert!(matches!(error, ExecutionError::Budget));
     let refusal = small.refusal().expect("the refusal is kept");
-    assert_eq!(refusal.code, "RNL-SLUICE-LIMIT-EXCEEDED");
-    assert_eq!(refusal.path, "/sluice/streams/surveys");
+    assert_eq!(refusal.code, "RNL-TRANSFORM-LIMIT-EXCEEDED");
+    assert_eq!(refusal.path, "/transform/streams/surveys");
 
     // A budget that fits the batch holds it, and counts it against the next one.
     let mut roomy = sink(seen);
@@ -166,7 +166,7 @@ fn a_spooling_sink_keeps_its_pages_in_files_whatever_the_memory_budget() {
     let seen = captured.clone();
     // A memory budget no batch fits: the pages are not held in memory, so it refuses nothing.
     let mut sink = CaptureSink::new(
-        Block::SLUICE,
+        Block::TRANSFORM,
         BTreeMap::from([(0, "surveys".to_owned())]),
         16,
         Box::new(move |captured, _| {
@@ -197,7 +197,7 @@ fn a_spooling_sink_keeps_its_pages_in_files_whatever_the_memory_budget() {
 fn pages_over_the_spool_limit_are_refused_with_a_registered_code() {
     let (dir, session) = spool("limit", 8);
     let mut sink = CaptureSink::new(
-        Block::SLUICE,
+        Block::TRANSFORM,
         BTreeMap::from([(0, "surveys".to_owned())]),
         1 << 20,
         Box::new(|_, _| Ok(())),
@@ -208,7 +208,7 @@ fn pages_over_the_spool_limit_are_refused_with_a_registered_code() {
         .expect_err("over the limit");
     assert!(matches!(error, ExecutionError::Budget));
     let refusal = sink.refusal().expect("the refusal is kept");
-    assert_eq!(refusal.code, "RNL-SLUICE-LIMIT-EXCEEDED");
-    assert_eq!(refusal.path, "/sluice/streams/surveys");
+    assert_eq!(refusal.code, "RNL-TRANSFORM-LIMIT-EXCEEDED");
+    assert_eq!(refusal.path, "/transform/streams/surveys");
     let _ = std::fs::remove_dir_all(dir);
 }

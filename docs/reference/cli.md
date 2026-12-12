@@ -1,19 +1,19 @@
 # Runnel CLI reference
 
-Sluice and Ouzel are their own commands, `sluice` and `ouzel`, shipped in the same release.
-When `runnel` needs one (serve checks Sluice at startup when the project includes a transform
-connection), it probes the executable with `--version --json`: its product must be `sluice` or
-`ouzel`, respectively, and its version must exactly match Runnel's. A failed check exits 2 with
+Runnel Transform and Runnel Enrich are their own commands, `runnel-transform` and `runnel-enrich`, shipped in the same release.
+When `runnel` needs one (serve checks Runnel Transform at startup when the project includes a transform
+connection), it probes the executable with `--version --json`: its product must be `runnel-transform` or
+`runnel-enrich`, respectively, and its version must exactly match Runnel's. A failed check exits 2 with
 `RNL-COMPANION-INCOMPATIBLE`.
 
 ## Exit codes
 
-`runnel`, `sluice`, `ouzel`, and `runnel-ops` use the same process exit codes.
+`runnel`, `runnel-transform`, `runnel-enrich`, and `runnel-ops` use the same process exit codes.
 
 | Code | Meaning |
 |---|---|
 | 0 | Command succeeded. |
-| 1 | A non-run operation was unsuccessful or returned a negative result, such as an operator lookup that found nothing or a failed `sluice develop` command. |
+| 1 | A non-run operation was unsuccessful or returned a negative result, such as an operator lookup that found nothing or a failed `runnel-transform develop` command. |
 | 2 | Invalid configuration or a command refused before it could start. |
 | 3 | A run or run-like operation started and failed. |
 | 4 | A run was cancelled. |
@@ -166,7 +166,7 @@ runnel validate --connection ./connections-repo/connections/pokemon/connection.y
 - `runnel manifest import --from airbyte manifest.yaml` converts a manifest written in another
   format and writes the Runnel manifest YAML to stdout. It exists only in a build with the
   `airbyte-import` feature; without it the command is refused with `RNL-TYPE-NOT-COMPILED`. A
-  default build does not need the conversion to read such a manifest: a Source document may name it
+  default build does not need the conversion to read such a manifest: a Connection may name it
   directly. Use `-o` or `--out` to write a file and
   `--report-json` for a JSON report on stderr. `--id` sets the `id` of the manifest written. Without
   it the `id` is the name of the input file, or the name of its directory when the file is named
@@ -217,7 +217,7 @@ record of the run, written in the destination's control area at
 the first instead of running twice. The key has 1 to 128 ASCII letters, digits, `.`, `_`, `:` or `-`.
 
 `runnel validate` prints `Connection is valid (<n> selected stream(s)).`, then `Source type: <type>`
-and the digests of the three documents.
+and the digests of the Connection, its source and its destination.
 
 Text output and command arguments name a stream by its name, or by `namespace/name` when it has a
 namespace. JSON output and the control records keep the stream key as it is stored.
@@ -249,10 +249,10 @@ command, and a missing subcommand is an error (exit 64):
 
 ## Companion commands
 
-Sluice and Ouzel are separate executables with their own commands; `runnel` does not launch
-them. Run `sluice help` and `ouzel help` for their command trees, and `sluice help --json` or
-`ouzel help --json` for the same tree as JSON. For example, `ouzel taxonomy propose --help`
-shows the flags of `ouzel taxonomy propose`.
+Runnel Transform and Runnel Enrich are separate executables with their own commands; `runnel` does not launch
+them. Run `runnel-transform help` and `runnel-enrich help` for their command trees, and `runnel-transform help --json` or
+`runnel-enrich help --json` for the same tree as JSON. For example, `runnel-enrich taxonomy propose --help`
+shows the flags of `runnel-enrich taxonomy propose`.
 
 ## Operator commands
 
@@ -289,16 +289,16 @@ output directory outside the local store.
 
 ## Serve authentication variables
 
-`runnel serve` and `sluice serve` read these variables. They are read at start-up and never from a document.
+`runnel serve` and `runnel-transform serve` read these variables. They are read at start-up and never from a document.
 
 | Variable | Meaning |
 | --- | --- |
 | `RUNNEL_SERVE_AUTH_TOKEN`, `RUNNEL_SERVE_AUTH_PREVIOUS_TOKEN` | The current and the previous token of `runnel serve`, each at least 32 bytes. |
 | `RUNNEL_SERVE_AUTH_TOKEN_SHA256`, `RUNNEL_SERVE_AUTH_PREVIOUS_TOKEN_SHA256` | The current and the previous token of `runnel serve` as `sha256:` and 64 lowercase hex digits, from `runnel serve-token-digest`, in place of the token of the same slot. |
 | `RUNNEL_SERVE_AUTH_HEADER` | The header that carries the raw token. Default `X-Runnel-Token`. |
-| `SLUICE_SERVE_TOKEN`, `SLUICE_SERVE_PREVIOUS_TOKEN` | The current and the previous token of `sluice serve`, each at least 32 bytes. |
-| `SLUICE_SERVE_TOKEN_SHA256`, `SLUICE_SERVE_PREVIOUS_TOKEN_SHA256` | The current and the previous token of `sluice serve` as a digest, in place of the token of the same slot. |
-| `SLUICE_SERVE_TOKEN_HEADER` | The header that carries the raw token. Default `X-Sluice-Token`. |
+| `RUNNEL_TRANSFORM_SERVE_TOKEN`, `RUNNEL_TRANSFORM_SERVE_PREVIOUS_TOKEN` | The current and the previous token of `runnel-transform serve`, each at least 32 bytes. |
+| `RUNNEL_TRANSFORM_SERVE_TOKEN_SHA256`, `RUNNEL_TRANSFORM_SERVE_PREVIOUS_TOKEN_SHA256` | The current and the previous token of `runnel-transform serve` as a digest, in place of the token of the same slot. |
+| `RUNNEL_TRANSFORM_SERVE_TOKEN_HEADER` | The header that carries the raw token. Default `X-Runnel-Transform-Token`. |
 
 A request passes when `Authorization: Bearer <token>` or the token header holds a current or previous token. A slot takes the token or its digest, not both (`RNL-SERVE-AUTH-TOKEN-AND-DIGEST`), and a digest that is not `sha256:` and 64 lowercase hex digits stops the start with `RNL-SERVE-AUTH-DIGEST-MALFORMED` (exit code 2). With a digest the service never holds the plaintext token: it hashes the presented token and compares digests in constant time, and the digest string itself is not accepted as a token. The digest is SHA-256 of a high-entropy token (32 or more random bytes); it is not a password hash and is not meant for human-chosen passwords. A token under 32 bytes stops the start with `RNL-SERVE-AUTH-TOKEN-TOO-SHORT`, and one with a space, newline or control byte with `RNL-SERVE-AUTH-TOKEN-MALFORMED` (both exit code 2); generate it with `openssl rand -base64 32 | tr -d '\n'`. The header name may not be `Authorization`, `Host`, `Content-Length`, `Transfer-Encoding`, `Connection`, `Cookie`, `Proxy-Authorization` or `X-Serverless-Authorization`. A refused request logs at most 5 warnings per second, with a `suppressed` count on the next line. A document cannot read the eight token and digest variables through a secret given as `env:`: a Connection's `secrets` map and an Iceberg catalog `credentials_ref` are refused with `RNL-SECRET-ENV-RESERVED`, and any other place that resolves a reference fails as a secret error. `runnel serve` and the companion launchers start their children without the serve token and header variables. See [Cloud Run scheduling](../operations/cloud-run-scheduling.md#who-sends-what).
 

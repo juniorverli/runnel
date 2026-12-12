@@ -32,8 +32,8 @@ does not link a writer, and the reverse holds: build with `postgres-destination`
 
 ## Settings
 
-The destination document holds the server, the target and what is written. It is one YAML
-document; `type: postgres` selects it.
+The `destination` block of the Connection holds the server, the target and what is written:
+`manifest: postgres` selects the type, `config` holds the values below, and the password is a reference in `secrets`.
 
 | Field | Required | Meaning |
 | --- | --- | --- |
@@ -84,7 +84,7 @@ Because an identifier comes from a document, a schema or a stream name, every id
 when it enters SQL. A double quote is doubled and every other character, a semicolon or a space
 included, is part of the name. Every value is a bind parameter or `COPY` data. An empty name, a
 name with NUL and a name over 63 bytes are refused when the document is validated. Column names
-that start with `_runnel_` and the name `_runnel_data_json` are reserved.
+that start with `_runnel_` and the name `_runnel_data_json` are reserved, except the `_runnel_enrich_*` row columns of a Runnel Enrich stage.
 
 ## Types
 

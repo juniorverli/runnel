@@ -589,7 +589,7 @@ read.
 (16 MiB or more), `threads` (1 to 256), `temp_directory` and
 `max_temp_directory_bytes` (1 MiB or more). They are validated offline and applied to
 the writer connection before its first statement. They are not part of the commit
-identity, but the destination document's digest covers every field, so adding one
+identity, but the digest of the Connection's `destination` block covers every field, so adding one
 changes `destination_sha256` like any other edit (apply Terraform again for a
 digest-pinned deployment). An unset field takes the instance-derived value of the table above:
 the memory limit, the threads and the temp cap. The derivation applies only when an instance limit

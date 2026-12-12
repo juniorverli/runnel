@@ -713,7 +713,12 @@ fn every_shipped_binary_is_checked_for_the_post_quantum_preference_before_any_bu
                     .any(|pair| pair[0] == "-i" && pair[1] == "rustls")
         })
         .collect();
-    for package in ["runnel", "runnel-ops", "sluice-cli", "ouzel-cli"] {
+    for package in [
+        "runnel",
+        "runnel-ops",
+        "runnel-transform-cli",
+        "runnel-enrich-cli",
+    ] {
         assert!(
             inverted.iter().any(|c| c["args"]
                 .as_array()

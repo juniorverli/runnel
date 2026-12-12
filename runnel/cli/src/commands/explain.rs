@@ -27,10 +27,10 @@ mod tests {
     use runnel_runtime::result::Collect;
 
     #[test]
-    fn explains_runnel_ouzel_and_ops_codes() {
+    fn explains_runnel_enrich_and_ops_codes() {
         for code in [
             "RNL-COMMAND-MOVED",
-            "OUZ-ANALYSIS-AUTOMATIC-DUPLICATE",
+            "ENR-ANALYSIS-AUTOMATIC-DUPLICATE",
             "gc_scope_invalid",
         ] {
             let mut console = Collect::default();

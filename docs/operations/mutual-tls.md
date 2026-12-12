@@ -1,25 +1,37 @@
 # Client certificate (mutual TLS)
 
-A Source document can say that a run presents a client certificate to the source API. The
-certificate and its private key are one secret. The Source names that secret; it never
+The `source` block of a Connection can say that a run presents a client certificate to the source API. The
+certificate and its private key are one secret. The block names that secret; it never
 holds the certificate itself.
 
 ## The field
 
-`client_certificate` is an optional field of the `network` block of the Source document. Its
-value is the name of one key of the same document's `secrets`:
+`client_certificate` is an optional field of the `network` block inside the `source` block. Its
+value is the name of one key of the same block's `secrets`:
 
 ```yaml
-# source.yaml (Source document)
+# connections/partner/connection.yaml
 api_version: runnel/v1
-kind: source
-id: partner-api
-config:
-  base_url: https://api.partner.example.com
-secrets:
-  client_pem: projects/<project>/secrets/<secret>/versions/<version>
-network:
-  client_certificate: client_pem
+kind: connection
+id: partner
+source:
+  manifest: partner-api
+  config:
+    base_url: https://api.partner.example.com
+  secrets:
+    client_pem: projects/example-project/secrets/partner-client/versions/1
+  network:
+    client_certificate: client_pem
+destination:
+  manifest: local
+  config:
+    path: data
+    format: parquet
+output:
+  write_mode: append
+streams:
+  - name: partners
+    sync_mode: full_refresh
 ```
 
 The name uses the same syntax as `secrets`: a flat key such as `client_pem`, or a
@@ -65,7 +77,7 @@ not supported. The leaf certificate must match the private key.
 
 - The bundle is never logged, never written to run state, and never included in a URL, a
   header, a diagnostic or an error.
-- One Source names at most one client certificate. A reference that names a version keeps
+- One `source` block names at most one client certificate. A reference that names a version keeps
   reading that version. A `latest` reference reads the newest version when a run starts, so
   adding a new version rotates the certificate for later runs.
 
