@@ -86,7 +86,8 @@ codegen-units = 1
 strip = "symbols"
 
 # Lighter optimized profile for local development and constrained machines.
-# Release images keep the `release` profile above.
+# Release images keep the `release` profile above, except for `runnel-transform-cli`
+# (deploy/build-binaries.sh sets these two values for that one package).
 [profile.release-dev]
 inherits = "release"
 lto = "thin"

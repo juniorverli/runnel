@@ -350,12 +350,18 @@ fn write_executable(path: &Path, text: &str) {
     fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("chmod");
 }
 
+/// Where the fake cargo logs, for each call, the package and the profile settings it was given.
+fn profile_log(log: &Path) -> PathBuf {
+    log.with_file_name("profile.log")
+}
+
 /// A fake cargo that logs its arguments and leaves a file for the package's binary.
 fn fake_cargo(directory: &Path, log: &Path) -> PathBuf {
     let path = directory.join("fake-cargo");
     let script = format!(
-        "#!/usr/bin/env bash\nset -eu\nprintf '%s\\n' \"$*\" >> '{}'\nwhile [ $# -gt 0 ]; do [ \"$1\" = --package ] && package=$2; shift; done\ncase $package in runnel-transform-cli) name=runnel-transform;; runnel-enrich-cli) name=runnel-enrich;; *) name=$package;; esac\nmkdir -p \"$CARGO_TARGET_DIR/release\"\nprintf 'binary' > \"$CARGO_TARGET_DIR/release/$name\"\nchmod +x \"$CARGO_TARGET_DIR/release/$name\"\n",
-        log.display()
+        "#!/usr/bin/env bash\nset -eu\nprintf '%s\\n' \"$*\" >> '{}'\nwhile [ $# -gt 0 ]; do [ \"$1\" = --package ] && package=$2; shift; done\nprintf '%s lto=%s cgu=%s\\n' \"$package\" \"${{CARGO_PROFILE_RELEASE_LTO-unset}}\" \"${{CARGO_PROFILE_RELEASE_CODEGEN_UNITS-unset}}\" >> '{}'\ncase $package in runnel-transform-cli) name=runnel-transform;; runnel-enrich-cli) name=runnel-enrich;; *) name=$package;; esac\nmkdir -p \"$CARGO_TARGET_DIR/release\"\nprintf 'binary' > \"$CARGO_TARGET_DIR/release/$name\"\nchmod +x \"$CARGO_TARGET_DIR/release/$name\"\n",
+        log.display(),
+        profile_log(log).display()
     );
     write_executable(&path, &script);
     path
@@ -411,6 +417,87 @@ fn the_build_script_builds_and_stages_exactly_the_declared_binaries() {
             .any(|call| call.ends_with("--package runnel-ops")),
         "empty features keep the package default"
     );
+    let _ = fs::remove_dir_all(&directory);
+}
+
+/// The profile settings the fake cargo saw, as `package -> "lto=... cgu=..."`.
+fn profile_settings(log: &Path) -> std::collections::BTreeMap<String, String> {
+    fs::read_to_string(profile_log(log))
+        .expect("profile log")
+        .lines()
+        .map(|line| {
+            let (package, settings) = line.split_once(' ').expect("package and settings");
+            (package.to_owned(), settings.to_owned())
+        })
+        .collect()
+}
+
+/// The release profile (fat LTO, one codegen unit) is the one of every binary of the image but one:
+/// `runnel-transform` links the DataFusion SQL engine, and fat LTO over it ran out of memory on a 16 GB
+/// builder, so `deploy/build-binaries.sh` builds that package with the values of `release-dev`. A
+/// second package, or the loss of the exception, is a decision that changes this test.
+#[test]
+fn only_the_transform_binary_is_built_with_thin_lto_and_16_codegen_units() {
+    let cargo_toml = read("Cargo.toml");
+    let release_dev = cargo_toml
+        .split("[profile.release-dev]")
+        .nth(1)
+        .expect("a release-dev profile");
+    assert!(release_dev.contains("lto = \"thin\"") && release_dev.contains("codegen-units = 16"));
+    let release = cargo_toml
+        .split("[profile.release]")
+        .nth(1)
+        .and_then(|text| text.split("[profile.").next())
+        .expect("a release profile");
+    assert!(release.contains("lto = \"fat\"") && release.contains("codegen-units = 1\n"));
+
+    let directory = scratch("build-profile");
+    let log = directory.join("cargo.log");
+    let cargo = fake_cargo(&directory, &log);
+    let run_build = |name: &str, setting: Option<(&str, &str)>| {
+        let _ = fs::remove_file(profile_log(&log));
+        let output_dir = directory.join(name);
+        let mut command = Command::new("bash");
+        command
+            .arg(root().join(BUILD_SCRIPT))
+            .arg(&output_dir)
+            .env("CARGO", &cargo)
+            .env("CARGO_TARGET_DIR", directory.join("target"))
+            .env_remove("CARGO_PROFILE_RELEASE_LTO")
+            .env_remove("CARGO_PROFILE_RELEASE_CODEGEN_UNITS");
+        if let Some((key, value)) = setting {
+            command.env(key, value);
+        }
+        let output = run(&mut command);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        profile_settings(&log)
+    };
+    let packages: BTreeSet<String> = declared().into_iter().map(|(package, _)| package).collect();
+    assert!(packages.contains("runnel-transform-cli"));
+
+    let seen = run_build("default", None);
+    assert_eq!(seen.keys().cloned().collect::<BTreeSet<_>>(), packages);
+    for (package, settings) in &seen {
+        let expected = if package == "runnel-transform-cli" {
+            "lto=thin cgu=16"
+        } else {
+            "lto=unset cgu=unset"
+        };
+        assert_eq!(settings, expected, "{package}");
+    }
+
+    // A setting of the caller wins over the exception, as in the Cloud Build test image (no LTO).
+    let seen = run_build("caller", Some(("CARGO_PROFILE_RELEASE_LTO", "off")));
+    assert_eq!(seen["runnel-transform-cli"], "lto=off cgu=16");
+    assert_eq!(seen["runnel"], "lto=off cgu=unset");
+
+    // The Dockerfile sets nothing: the exception is in the script alone.
+    let dockerfile = read(MAIN_DOCKERFILE);
+    assert!(!dockerfile.contains("CARGO_PROFILE") && !dockerfile.contains("RUSTFLAGS"));
     let _ = fs::remove_dir_all(&directory);
 }
 

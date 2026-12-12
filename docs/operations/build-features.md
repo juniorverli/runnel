@@ -298,7 +298,7 @@ Key takeaways from that audit:
 
 Historical measurements, before cloud-free composition. These do not measure the new local profile. Measured with the release profile (`cargo build --locked --release -p runnel ...`).
 The release profile now sets `lto = "fat"`, `codegen-units = 1` and `strip = "symbols"`
-(workspace `Cargo.toml`), so these rows describe an older build.
+(workspace `Cargo.toml`), so these rows describe an older build. The release image and the release archives build every binary with that profile except `runnel-transform`, which `deploy/build-binaries.sh` builds with `lto = "thin"` and `codegen-units = 16` (the values of `release-dev`).
 These are the file sizes as built at that time, without a separate `strip`. Measured
 on aarch64-apple-darwin with Rust 1.98.1:
 

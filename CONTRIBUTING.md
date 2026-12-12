@@ -79,7 +79,7 @@ When building on a laptop or constrained host:
 
 - **Never put `CARGO_TARGET_DIR` on a RAM-backed filesystem** (such as a `tmpfs` `/tmp`), because intermediate artifacts compete directly with the compiler and linker for memory.
 - **Limit compiler parallelism** with `CARGO_BUILD_JOBS=2` (or `1` on very tight RAM), and scope commands with `-p <crate>` instead of building the entire workspace at once.
-- **Use the `release-dev` profile** for local optimized builds (`cargo build --locked --profile release-dev -p runnel`). It inherits `release` and sets `lto = "thin"` and `codegen-units = 16`. Release images and published artifacts keep `--release`.
+- **Use the `release-dev` profile** for local optimized builds (`cargo build --locked --profile release-dev -p runnel`). It inherits `release` and sets `lto = "thin"` and `codegen-units = 16`. Release images and published artifacts keep `--release`; `deploy/build-binaries.sh` builds `runnel-transform` with the `release-dev` values for LTO and codegen units.
 
 ## Worktrees and live-driver tests
 
