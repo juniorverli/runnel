@@ -1039,8 +1039,16 @@ fn a_second_run_whose_writer_is_killed_leaves_the_first_run_whole_and_its_retry_
         "the killed run recorded no commit"
     );
 
-    // The same run key again, with the relay spent: its rows arrive once, after the first run's.
-    let (manifest, reused) = run(&loaded, "run-2", &second).unwrap();
+    // A terminal failure is final for its key: the same key again returns the stored failure and
+    // writes nothing (docs/operations/orchestrators.md, "Keys and retries").
+    let (stored, reused) = run(&loaded, "run-2", &second).unwrap();
+    assert!(reused);
+    assert_eq!(stored.status, TerminalStatus::Failed);
+    assert_eq!(id_name(&world, "id"), pairs(&[(1, "one"), (2, "two")]));
+    assert_eq!(commit_records(&world), 1);
+
+    // The retry takes a new key, with the relay spent: its rows arrive once, after the first run's.
+    let (manifest, reused) = run(&loaded, "run-3", &second).unwrap();
     assert!(!reused);
     assert_eq!(manifest.status, TerminalStatus::Succeeded);
     assert_eq!(
