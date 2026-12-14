@@ -203,8 +203,27 @@ pub fn run_lifecycle_event(
         event["component"] = serde_json::json!(failure.component);
         event["step"] = serde_json::json!(failure.step);
         event["diagnostic"] = serde_json::json!(failure.code);
+        add_landing_fault(&mut event, failure);
     }
     event
+}
+
+/// Adds what a raw-file landing refusal noted to a failed run's event: its closed `reason`, and the
+/// `file_key` of its object when the key is short printable ASCII (see
+/// [`runnel_core::sources::failure::is_forwardable_file_key`]). Nothing is added for any other
+/// failure. No provider text, URL or header is ever held in either.
+fn add_landing_fault(event: &mut Value, failure: &runnel_core::sources::failure::StepFailure) {
+    use runnel_core::sources::failure::{is_forwardable_file_key, is_safe_token};
+    if let Some(reason) = failure.reason.filter(|reason| is_safe_token(reason)) {
+        event["reason"] = serde_json::json!(reason);
+    }
+    if let Some(key) = failure
+        .file_key
+        .as_deref()
+        .filter(|key| is_forwardable_file_key(key))
+    {
+        event["file_key"] = serde_json::json!(key);
+    }
 }
 
 /// Payload fields for emitting one `runnel_run_terminal` log event per run.
@@ -311,6 +330,7 @@ pub fn run_terminal_event(
         payload["component"] = serde_json::json!(failure.component);
         payload["step"] = serde_json::json!(failure.step);
         payload["diagnostic"] = serde_json::json!(failure.code);
+        add_landing_fault(&mut payload, failure);
         payload["transport_kind"] = serde_json::json!(classify_transport_kind(
             event.error_code,
             event.http_error,

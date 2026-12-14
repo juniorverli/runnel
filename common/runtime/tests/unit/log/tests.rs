@@ -414,3 +414,32 @@ fn formatted_events_omit_ids_for_invalid_span_context() {
     assert!(formatted.get("trace_id").is_none());
     assert!(formatted.get("span_id").is_none());
 }
+
+#[test]
+fn a_failed_landing_prints_its_reason_in_the_text_line_and_not_its_file_key() {
+    let terminal = format_event(&serde_json::json!({
+        "severity": "ERROR",
+        "message": "runnel_run_terminal",
+        "run_id": "7a1b2c3d-1111",
+        "pipeline_id": "orders-sync",
+        "state": "failed",
+        "error_code": "execution_failed",
+        "component": "sink",
+        "step": "file_land",
+        "diagnostic": "RNL-FILES-WRITE-FAILED",
+        "reason": "sink_deadline",
+        "file_key": "c1/a file name.opus",
+        "transport_kind": "sink",
+        "streams_selected": 1,
+        "records": 0,
+        "output_objects": 0,
+        "duration_ms": 31000
+    }));
+    let message = terminal["message"].as_str().unwrap();
+    assert!(
+        message.contains("diag=RNL-FILES-WRITE-FAILED reason=sink_deadline transport=sink"),
+        "{message}"
+    );
+    // A key may hold a space, so the one-line text leaves it to the JSON field.
+    assert!(!message.contains("file name"), "{message}");
+}
