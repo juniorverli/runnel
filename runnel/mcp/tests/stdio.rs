@@ -2856,6 +2856,66 @@ fn every_call_writes_one_audit_line_with_secrets_masked() {
     assert_eq!(audit_lines(&log).len(), 5);
 }
 
+/// A failed `run --json` writes its one error object to standard output (CHANGELOG 0.1.0-rc.3,
+/// Breaking), which the tool returns as `output`. Its code is the code of the failure in the audit
+/// line, and the server adds no generic code beside it.
+#[test]
+fn the_audit_line_of_a_failed_run_carries_the_code_of_its_error_object() {
+    let dir = scenario_dir("audit-failed-run");
+    let work = dir.join("work");
+    let source = MockSource::start();
+    install(&work, "bearer", &source);
+    let log = dir.join("audit.jsonl");
+    let mut session = Session::start(
+        &dir,
+        &[
+            "--allow-effects",
+            "--audit-log",
+            log.to_str().unwrap(),
+            "--secret-env",
+            "FASE1_SECRET",
+        ],
+        &[("FASE1_SECRET", BEARER_TOKEN)],
+    );
+    let failed = session.call(
+        "run",
+        json!({"pipeline": "pipelines/pipeline.yaml", "idempotency_key": "has a space"}),
+    );
+    session.call(
+        "status",
+        json!({"run_id": "--help", "pipeline": "pipelines/pipeline.yaml"}),
+    );
+    session.finish();
+
+    assert_eq!(failed["isError"], true, "{failed}");
+    assert_eq!(
+        failed["structuredContent"]["output"]["code"], "RNL-RUN-IDEMPOTENCY-KEY-INVALID",
+        "{failed}"
+    );
+    assert!(
+        !codes(&failed).contains(&"RNL-MCP-COMMAND-FAILED".to_owned()),
+        "a failure that names its code is not a generic one: {failed}"
+    );
+    let lines = audit_lines(&log);
+    assert_eq!(lines.len(), 2, "{lines:#?}");
+    assert_eq!(lines[0]["tool"], "run");
+    assert_eq!(lines[0]["outcome"]["status"], "completed", "{}", lines[0]);
+    assert_eq!(lines[0]["outcome"]["exit_code"], 2, "{}", lines[0]);
+    assert_eq!(
+        lines[0]["outcome"]["codes"],
+        json!(["RNL-RUN-IDEMPOTENCY-KEY-INVALID"]),
+        "{}",
+        lines[0]
+    );
+    assert_eq!(lines[1]["tool"], "status");
+    assert_eq!(
+        lines[1]["outcome"]["codes"],
+        json!(["RNL-STATUS-RUN-ID-INVALID"]),
+        "{}",
+        lines[1]
+    );
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn audit_write_failure_refuses_the_first_effect_call() {

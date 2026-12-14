@@ -15,7 +15,7 @@ use crate::companion::{self, Companion, Executables};
 use crate::confine::{ARGUMENT_INVALID, Refusal, Use, Workdir};
 use crate::guard::{self, Admitted, Class, Policy};
 use crate::redact::Mask;
-use crate::report::{Shape, report};
+use crate::report::{Shape, output_codes, report};
 
 mod catalog;
 mod manifest;
@@ -1088,16 +1088,17 @@ fn approved_enrich(server: &Server, path: &Path) -> Result<String, Stop> {
 
 fn command_report(captured: Captured) -> Reply {
     let mut reply = report(captured, Shape::Json);
-    let known = |item: &Value| {
-        item["code"].as_str().is_some_and(|code| {
-            code.starts_with("RNL-") && runnel_core::diagnostic_registry::lookup(code).is_some()
-        })
+    let known = |code: &str| {
+        code.starts_with("RNL-") && runnel_core::diagnostic_registry::lookup(code).is_some()
     };
-    if reply.is_error
-        && !reply.body["diagnostics"]
-            .as_array()
-            .is_some_and(|items| items.iter().any(known))
-    {
+    // The code of a failure is on standard error as a diagnostic, or in the error object of
+    // standard output, which the tool returns as `output` (CHANGELOG 0.1.0-rc.3, Breaking).
+    let on_stderr = reply.body["diagnostics"].as_array().is_some_and(|items| {
+        items
+            .iter()
+            .any(|item| item["code"].as_str().is_some_and(known))
+    });
+    if reply.is_error && !on_stderr && !output_codes(&reply.body).into_iter().any(known) {
         let diagnostic = json!({
             "code": "RNL-MCP-COMMAND-FAILED",
             "message": "The command failed. Read its output and messages for details.",

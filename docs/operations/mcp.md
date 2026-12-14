@@ -178,7 +178,7 @@ One rule applies to every tool, from the class of its effect. The server checks 
 | `intent` | On the line that ends a call with an effect: the id of its intent line. |
 | `effect` | `none`, `writes_destination`, `spends` or `state_reset`; `unknown` for a name that is no tool. |
 | `network` | Whether the tool sends requests to the source or to a store. |
-| `outcome` | `status` (`completed`, `refused`, `timed_out`, `cancelled` or `unknown_tool`), the `exit_code` of the command, the `codes` of its diagnostics, and for a run stopped by a token limit, the `limit` (`level`, `key`, `used`, `limit`). |
+| `outcome` | `status` (`completed`, `refused`, `timed_out`, `cancelled` or `unknown_tool`), the `exit_code` of the command, the `codes` of its diagnostics (those on standard error and, for a failed command, the codes in the error object it wrote to standard output: `code`, the `code` of each of its `diagnostics`, of its `http_error` and of its `history_error`; codes only, never a message), and for a run stopped by a token limit, the `limit` (`level`, `key`, `used`, `limit`). |
 | `duration_ms` | How long the call took. |
 | `tokens` | For `enrich_run`: `input` and `output`, as its result states them. |
 
@@ -223,7 +223,7 @@ A call the server refuses by itself has only `diagnostics`, with one of these co
 | `RNL-MCP-AUDIT-LOG-FAILED` | The audit log could not be written, so no tool with an effect runs. |
 | `RNL-MCP-RUNNEL-UNAVAILABLE` | The `runnel` executable did not start. |
 | `RNL-MCP-COMPANION-UNAVAILABLE` | A Runnel Transform, Runnel Enrich or runnel-ops executable is missing or could not start. |
-| `RNL-MCP-COMMAND-FAILED` | The command failed without reporting a registered RNL diagnostic. Its details remain in the result. |
+| `RNL-MCP-COMMAND-FAILED` | The command failed without reporting a registered RNL diagnostic, on standard error or in the error object of standard output. Its details remain in the result. |
 | `RNL-COMMAND-NOT-COMPILED` | The installed executable omitted the feature that implements this command. |
 | `RNL-MCP-ENDPOINT-REFUSED` | `enrich_run` was given a pipeline whose model endpoint is not Google's Vertex origin, or that allows a custom endpoint. |
 | `RNL-MCP-AUDIO-REFUSED` | `enrich_run` was given a pipeline with an `audio` block. |
