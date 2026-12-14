@@ -1973,11 +1973,14 @@ fn enrich_run_runs_the_real_enrich_and_returns_its_configuration_refusal_before_
     );
     assert_eq!(ran["isError"], true, "{ran}");
     assert_eq!(ran["structuredContent"]["exit_code"], 2, "{ran}");
+    // A failed `runnel-enrich run --json` writes its one error object to standard output, which
+    // the tool returns as `output`; standard error holds the text diagnostic (CHANGELOG 0.1.0-rc.3,
+    // Breaking).
     assert_eq!(
-        ran["structuredContent"]["diagnostics"][0]["code"], "configuration_invalid",
+        ran["structuredContent"]["output"]["code"], "configuration_invalid",
         "{ran}"
     );
-    let diagnostics = ran["structuredContent"]["diagnostics"][0]["diagnostics"]
+    let diagnostics = ran["structuredContent"]["output"]["diagnostics"]
         .as_array()
         .unwrap();
     assert!(
@@ -2280,6 +2283,10 @@ fn every_mcp_tool_argument_set_parses_against_its_real_command() {
         (
             "enrich_status",
             json!({"pipeline": "pipelines/enrich-pipeline.yaml", "stage": "default"}),
+        ),
+        (
+            "state_show",
+            json!({"pipeline": "pipelines/reset-pipeline.yaml"}),
         ),
         (
             "state_import",
