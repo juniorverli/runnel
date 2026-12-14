@@ -314,21 +314,27 @@ docker build -f deploy/Dockerfile --target ops -t runnel-ops .   # default: gcs,
 
 ## Binary size
 
-### Hosted release binaries (to fill from the release job)
+### Hosted release binaries
 
-> **Placeholder: no size is stated here yet.** The table below is empty on purpose. It is filled from the `binary-size-<arch>` files of the release job ([Release procedure](release.md)) after a tagged release has run, and from nothing else. A number measured on another build, machine or commit does not belong in it.
+The figures below come from the release job of `v0.1.0-rc.1` ([run 49304940475](https://github.com/juniorverli/runnel/actions/runs/49304940475)) and from nothing else: a number measured on another build, machine or commit does not belong here. They are the sizes of the files the release workflow publishes, built with the default features of each binary (`http`, `gcs`, `localfs`, `secrets`, `otel-otlp` for `runnel`; see [Features](#features)). The next release refreshes them from its own job ([Release procedure](release.md)).
 
-Sizes of the files that the release workflow publishes, built with the default features of each binary (`http`, `gcs`, `localfs`, `secrets`, `otel-otlp` for `runnel`; see [Features](#features)):
+Published archives (`.tar.gz`, compressed), as listed on the [release page](https://github.com/juniorverli/runnel/releases/tag/v0.1.0-rc.1):
 
-| Binary | Linux `amd64` bytes | Linux `arm64` bytes | Release | Source of the figure |
-| --- | ---: | ---: | --- | --- |
-| `runnel` | _to fill_ | _to fill_ | _to fill_ | _to fill_ |
-| `runnel-transform` | _to fill_ | _to fill_ | _to fill_ | _to fill_ |
-| `runnel-enrich` | _to fill_ | _to fill_ | _to fill_ | _to fill_ |
-| `runnel-ops` | _to fill_ | _to fill_ | _to fill_ | _to fill_ |
-| `runnel-mcp` | _to fill_ | _to fill_ | _to fill_ | _to fill_ |
+| Binary | Linux `amd64` bytes | Linux `arm64` bytes |
+| --- | ---: | ---: |
+| `runnel` | 21,832,452 | 20,175,461 |
+| `runnel-transform` | 59,749,018 | 55,968,077 |
+| `runnel-enrich` | 24,193,186 | 22,219,691 |
+| `runnel-ops` | 20,952,405 | 19,341,280 |
+| `runnel-mcp` | 3,759,057 | 3,475,714 |
 
-Fill in the unstripped or stripped size as the release job reports it, and say which. The sections below are measurements of older builds on a different machine and stay as the history they are.
+The binary itself, unpacked: the release job reports the size of the `runnel` executable only (`binary-size-amd64.txt`, `binary-size-arm64.txt`).
+
+| Binary | Linux `amd64` bytes | Linux `arm64` bytes |
+| --- | ---: | ---: |
+| `runnel` | 55,459,328 | 46,359,712 |
+
+The sizes of the other four executables unpacked are not reported by the job and are not stated. The sections below are measurements of older builds on a different machine and stay as the history they are.
 
 ### Measured builds and crate counts (2026-11-19 loading audit)
 
