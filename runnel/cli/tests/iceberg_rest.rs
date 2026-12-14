@@ -672,7 +672,9 @@ fn iceberg_rest_oauth2_posts_the_form_once_and_reuses_the_token() {
 }
 
 /// A `sigv4` catalog authenticates in its transport, not with a bearer: the client opens it and
-/// every request goes to the Glue host with no `Authorization` bearer from the catalog layer.
+/// every request goes to the Glue host with no `Authorization` bearer from the catalog layer. The
+/// destination is an `s3` one, which only a build with the `s3` feature registers.
+#[cfg(feature = "s3")]
 #[test]
 fn iceberg_rest_sigv4_sends_no_bearer_and_reads_the_account_as_the_warehouse() {
     const RUN: &str = "run-sigv4";
