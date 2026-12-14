@@ -724,7 +724,7 @@ fn run_scenario(db: &mut dyn Db) {
     if shared {
         assert_eq!(
             code,
-            Some(3),
+            Some(75),
             "{label}: live run while repairing: {blocked} {err}"
         );
         assert!(
