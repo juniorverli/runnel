@@ -95,6 +95,7 @@ pub(crate) fn schema_validator() -> Result<(&'static Value, &'static Validator),
 
 #[cfg(feature = "airbyte-import")]
 pub(crate) fn validate_source_schema(source: &Value, validator: &Validator) -> Vec<Diagnostic> {
+    let source = &with_protobuf_decoder_stand_ins(source);
     let source = &with_download_target_extractor(source);
     validator
         .iter_errors(source)
@@ -108,6 +109,43 @@ pub(crate) fn validate_source_schema(source: &Value, validator: &Validator) -> V
             )
         })
         .collect()
+}
+
+#[cfg(feature = "airbyte-import")]
+/// The pinned schema lists the decoders of the Airbyte CDK, and a `ProtobufDecoder` is not one of
+/// them: it is Runnel's own, and the compiler (`execution::decode`) is what decides whether its
+/// fields are right. The schema check sees a `JsonDecoder` in its place, wherever it sits (a
+/// stream's decoder, or one inside a `gzip` or `zip` decoder).
+fn with_protobuf_decoder_stand_ins(source: &Value) -> std::borrow::Cow<'_, Value> {
+    fn holds(value: &Value) -> bool {
+        match value {
+            Value::Object(object) => {
+                object.get("type").and_then(Value::as_str) == Some("ProtobufDecoder")
+                    || object.values().any(holds)
+            }
+            Value::Array(items) => items.iter().any(holds),
+            _ => false,
+        }
+    }
+    fn replace(value: &mut Value) {
+        match value {
+            Value::Object(object) => {
+                if object.get("type").and_then(Value::as_str) == Some("ProtobufDecoder") {
+                    *value = serde_json::json!({"type": "JsonDecoder"});
+                } else {
+                    object.values_mut().for_each(replace);
+                }
+            }
+            Value::Array(items) => items.iter_mut().for_each(replace),
+            _ => {}
+        }
+    }
+    if !holds(source) {
+        return std::borrow::Cow::Borrowed(source);
+    }
+    let mut source = source.clone();
+    replace(&mut source);
+    std::borrow::Cow::Owned(source)
 }
 
 #[cfg(feature = "airbyte-import")]
