@@ -77,22 +77,24 @@ def test_a_refusal_or_unknown_outcome_fails_without_a_retry(fake, fixture: str) 
 
 
 def test_a_busy_pipeline_is_tried_again_with_the_same_key(fake, monkeypatch: pytest.MonkeyPatch) -> None:
+    """One try of the step: the example waits and calls `runnel run` again with the key it started with.
+
+    The asset is called directly, not through `dagster.materialize`. Materialized, a busy pipeline
+    ends the step with a retryable `Failure`, and the example's `RetryPolicy(max_retries=2, delay=60)`
+    runs the step again: three tries of `BUSY_ATTEMPTS` calls each, the second and the third with the
+    keys `-r1` and `-r2` (docs/operations/orchestrators.md, "Keys and retries"), 60 seconds apart.
+    That is the design, and it is why a test that materializes cannot count three calls.
+    """
     monkeypatch.setattr(runnel_asset, "BUSY_ATTEMPTS", 3)
     binary, log = fake("busy")
-    # Step retries are turned off here so that the 60-second retry delay does not run; the executor
-    # setting is unverified (written from memory of the Dagster in-process executor).
-    result = dagster.materialize(
-        [runnel_asset.runnel_pipeline_extract],
-        run_config={
-            "ops": {"runnel_pipeline_extract": {"config": _config(binary)}},
-            "execution": {"config": {"retries": {"disabled": {}}}},
-        },
-        raise_on_error=False,
-    )
-    assert not result.success
-    keys = {json.loads(line)[json.loads(line).index("--idempotency-key") + 1] for line in log.read_text().splitlines()}
-    assert len(log.read_text().splitlines()) == 3
-    assert len(keys) == 1
+    config = runnel_asset.RunnelPipelineConfig(**_config(binary))
+    with pytest.raises(dagster.Failure) as raised:
+        runnel_asset.runnel_pipeline_extract(dagster.build_asset_context(), config)
+    assert raised.value.allow_retries is not False
+    keys = [json.loads(line)[json.loads(line).index("--idempotency-key") + 1] for line in log.read_text().splitlines()]
+    assert len(keys) == 3
+    assert len(set(keys)) == 1
+    assert re.fullmatch(r"dagster-[0-9a-f-]+", keys[0]), keys[0]
 
 
 def test_the_multi_asset_materializes_one_result_per_stream(fake) -> None:
