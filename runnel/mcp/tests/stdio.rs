@@ -2284,10 +2284,7 @@ fn every_mcp_tool_argument_set_parses_against_its_real_command() {
             "enrich_status",
             json!({"pipeline": "pipelines/enrich-pipeline.yaml", "stage": "default"}),
         ),
-        (
-            "state_show",
-            json!({"pipeline": "pipelines/reset-pipeline.yaml"}),
-        ),
+        ("state_show", json!({"pipeline": "pipelines/pipeline.yaml"})),
         (
             "state_import",
             json!({"pipeline": "pipelines/reset-pipeline.yaml", "from": "airbyte", "state_file": "external.yaml", "dry_run": false, "replace": true, "confirm": "probe-reset:state_import"}),
@@ -2865,6 +2862,14 @@ fn the_audit_line_of_a_failed_run_carries_the_code_of_its_error_object() {
     let work = dir.join("work");
     let source = MockSource::start();
     install(&work, "bearer", &source);
+    // `status` reads the commit pointer of a `gcs`, `bigquery` or `duckdb` destination only, and
+    // refuses a local one before the command starts.
+    write(
+        &work,
+        "pipelines/gcs-pipeline.yaml",
+        "api_version: runnel/v1\nkind: pipeline\nid: fase1-bearer\nsource:\n  manifest: probe\ndestination:\n  manifest: gcs\n  config:\n    bucket: offline-example\n    format: parquet\n",
+    );
+    write(&work, "manifests/probe/manifest.yaml", PROBE_MANIFEST);
     let log = dir.join("audit.jsonl");
     let mut session = Session::start(
         &dir,
@@ -2883,7 +2888,7 @@ fn the_audit_line_of_a_failed_run_carries_the_code_of_its_error_object() {
     );
     session.call(
         "status",
-        json!({"run_id": "--help", "pipeline": "pipelines/pipeline.yaml"}),
+        json!({"run_id": "--help", "pipeline": "pipelines/gcs-pipeline.yaml"}),
     );
     session.finish();
 

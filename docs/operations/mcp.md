@@ -178,7 +178,7 @@ One rule applies to every tool, from the class of its effect. The server checks 
 | `intent` | On the line that ends a call with an effect: the id of its intent line. |
 | `effect` | `none`, `writes_destination`, `spends` or `state_reset`; `unknown` for a name that is no tool. |
 | `network` | Whether the tool sends requests to the source or to a store. |
-| `outcome` | `status` (`completed`, `refused`, `timed_out`, `cancelled` or `unknown_tool`), the `exit_code` of the command, the `codes` of its diagnostics (those on standard error and, for a failed command, the codes in the error object it wrote to standard output: `code`, the `code` of each of its `diagnostics`, of its `http_error` and of its `history_error`; codes only, never a message), and for a run stopped by a token limit, the `limit` (`level`, `key`, `used`, `limit`). |
+| `outcome` | `status` (`completed`, `refused`, `timed_out`, `cancelled` or `unknown_tool`), the `exit_code` of the command, the `codes` of its diagnostics (those on standard error and, for a failed command, the codes in the error object it wrote to standard output: `code` and the `code` of each of its `diagnostics`; codes only, never a message), and for a run stopped by a token limit, the `limit` (`level`, `key`, `used`, `limit`). |
 | `duration_ms` | How long the call took. |
 | `tokens` | For `enrich_run`: `input` and `output`, as its result states them. |
 

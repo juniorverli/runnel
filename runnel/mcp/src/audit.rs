@@ -352,7 +352,6 @@ mod tests {
             "output": {
                 "code": "RNL-RUN-IDEMPOTENCY-KEY-INVALID",
                 "diagnostics": [{"code": "ENR-FIELD-REQUIRED", "message": "a secret text"}],
-                "http_error": {"code": "RNL-HTTP-STATUS"},
             },
             "messages": ["RNL-RUN-IDEMPOTENCY-KEY-INVALID"],
         }));
@@ -361,11 +360,7 @@ mod tests {
         assert_eq!(outcome["exit_code"], 2);
         assert_eq!(
             outcome["codes"],
-            json!([
-                "RNL-RUN-IDEMPOTENCY-KEY-INVALID",
-                "ENR-FIELD-REQUIRED",
-                "RNL-HTTP-STATUS"
-            ])
+            json!(["RNL-RUN-IDEMPOTENCY-KEY-INVALID", "ENR-FIELD-REQUIRED"])
         );
         assert!(!outcome.to_string().contains("secret"), "{outcome}");
     }

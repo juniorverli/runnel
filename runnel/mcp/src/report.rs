@@ -25,21 +25,22 @@ fn leading_code(line: &str) -> Option<&str> {
 }
 
 /// The codes in the error object a failed command wrote to standard output, which the tool returns
-/// as `output`: its `code`, the `code` of each of its `diagnostics`, and the `code` of its
-/// `http_error` and `history_error`. Only a string that has the shape of a code is taken, so no text
-/// of a message can pass for one. A command that succeeded has none: the `code` of an output that
-/// is no failure, such as the one `explain` prints, is not a diagnostic.
+/// as `output`: its `code` and the `code` of each of its `diagnostics`. (Its `http_error` and
+/// `history_error` carry a status, a category and counters, no code.) Only a string that has the
+/// shape of a code is taken, so no text of a message can pass for one. A command that succeeded
+/// has none: the `code` of an output that is no failure, such as the one `explain` prints, is not a
+/// diagnostic.
 pub(crate) fn output_codes(body: &Value) -> Vec<&str> {
     let output = &body["output"];
     if !output.is_object() {
         return Vec::new();
     }
     let nested = output["diagnostics"].as_array().into_iter().flatten();
-    let objects = std::iter::once(output)
-        .chain(nested)
-        .chain([&output["http_error"], &output["history_error"]]);
     let mut codes: Vec<&str> = Vec::new();
-    for code in objects.filter_map(|object| object["code"].as_str()) {
+    for code in std::iter::once(output)
+        .chain(nested)
+        .filter_map(|object| object["code"].as_str())
+    {
         if code_shaped(code) && !codes.contains(&code) {
             codes.push(code);
         }
