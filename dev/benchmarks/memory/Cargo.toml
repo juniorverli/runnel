@@ -12,6 +12,10 @@ description = "Offline peak-heap measurement of each sync mode and the Linux cgr
 # of `runnel-core`, which this crate always enables on its own dependency.
 default = ["airbyte-import"]
 airbyte-import = []
+# The shared test helpers of `runnel-core` (`runnel/core/tests/common`) name this feature for the
+# helper that encodes protobuf bodies. The benchmark never enables it and does not depend on the
+# crates that helper needs; the line only declares the name the helpers check.
+protobuf = []
 
 # The measurement installs a counting `#[global_allocator]`, and implementing
 # `GlobalAlloc` needs `unsafe impl`. The workspace forbids unsafe code, and a
