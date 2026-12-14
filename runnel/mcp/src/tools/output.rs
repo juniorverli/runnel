@@ -158,7 +158,7 @@ fn enrich_status() -> Value {
                     "type": "object",
                     "properties": {
                         "entry": {"type": "string"},
-                        "kind": {"enum": ["batch_job", "invocation"]},
+                        "kind": {"enum": ["batch_job", "run"]},
                         "reserved": counter(),
                         "used": counter()
                     },

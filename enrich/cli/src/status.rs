@@ -152,7 +152,7 @@ fn read_found(
 fn entry_value(entry: &ledger::EntryView) -> Value {
     json!({
         "entry": entry.entry,
-        "kind": if entry.is_job() { "batch_job" } else { "invocation" },
+        "kind": if entry.is_job() { "batch_job" } else { "run" },
         "reserved": entry.reserved,
         "used": entry.used,
     })

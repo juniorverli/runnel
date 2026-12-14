@@ -598,13 +598,13 @@ tokens it has used; it prints the entry on standard error when it starts.
 - **An unreachable ledger** (it cannot be opened, read or written) lets no call through: the run stops with
   `ENR-TOKEN-LEDGER-UNREACHABLE` and exit code 3, and the window publishes nothing. `RUNNEL_TOKEN_LIMIT` without
   `RUNNEL_TOKEN_LEDGER`, and a value that cannot be read, stop the run before it starts (exit code 2).
-- A period is the UTC day or month in which the invocation started. One invocation that runs across midnight
+- A period is the UTC day or month in which the run started. One run that runs across midnight
   keeps writing to the record of the period in which it started.
 
 **Reading the state.** `runnel-enrich status --pipeline FILE [--stage ID] [--json]` prints, for one stage, the limits and the
 tokens used in the period at the stage and installation levels, the batch state (open jobs, the last poll and submit,
 the failed calls), each batch job (id, table, model, phase, attempt, calls, the estimate it held and the ledger entry that
-holds it) and every record of the installation ledger for the period, told apart as `batch_job` or `invocation`. It
+holds it) and every record of the installation ledger for the period, told apart as `batch_job` or `run`. It
 reads and writes nothing, calls no model, and an unreachable store or ledger is a refusal (`ENR-SPEND-STORE-FAILED`,
 `ENR-TOKEN-LEDGER-UNREACHABLE`, exit code 2). The MCP tool `enrich_status` runs the same command.
 
