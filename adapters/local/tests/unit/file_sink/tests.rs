@@ -93,7 +93,7 @@ fn an_existing_file_is_hashed_by_a_bounded_read() {
     assert_eq!(adopted.sha256, runnel_core::digest::sha256_hex(b"payload"));
     assert_eq!(
         sink.adopt(&existing, 3),
-        Err(FileSinkError::Unavailable),
+        Err(FileSinkError::InvalidInput),
         "a file over the bound is not read to the end"
     );
 }
@@ -203,11 +203,31 @@ fn a_name_that_leaves_the_directory_is_refused() {
     let root = temp_root("names");
     let mut sink = LocalFileSink::new(&root);
     for name in ["../x", "files/../../x", "/etc/x", "files//x", ""] {
-        assert!(
-            sink.create(&request(name), &mut Cursor::new(Vec::new()))
-                .is_err(),
+        assert_eq!(
+            sink.create(&request(name), &mut Cursor::new(Vec::new())),
+            Err(FileSinkError::InvalidInput),
             "{name}"
         );
-        assert!(sink.existing(name).is_err(), "{name}");
+        assert_eq!(
+            sink.existing(name),
+            Err(FileSinkError::InvalidInput),
+            "{name}"
+        );
     }
+}
+
+#[test]
+fn a_file_that_vanished_after_it_was_seen_is_not_found_and_a_directory_is_invalid_input() {
+    let root = temp_root("vanished");
+    let mut sink = LocalFileSink::new(&root);
+    let name = "raw/c/_files/s/r6.opus";
+    sink.create(&request(name), &mut Cursor::new(b"payload".to_vec()))
+        .unwrap();
+    let existing = sink.existing(name).unwrap().expect("exists");
+    fs::remove_file(root.join(name)).unwrap();
+    assert_eq!(sink.adopt(&existing, 1 << 20), Err(FileSinkError::NotFound));
+    assert_eq!(sink.touch(&existing), Err(FileSinkError::NotFound));
+    // A directory at the name is not a file the sink may read or replace.
+    fs::create_dir_all(root.join(name)).unwrap();
+    assert_eq!(sink.existing(name), Err(FileSinkError::InvalidInput));
 }

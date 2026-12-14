@@ -282,7 +282,9 @@ pub struct FileObject {
     pub content_type: Option<String>,
 }
 
-/// What a sink reports. No variant carries text, so no URL can travel in one.
+/// What a sink reports. No variant carries text, so no URL can travel in one. Each has a closed
+/// label (`sink_deadline`, ...) that a failed run reports as its `reason`; a sink names the most
+/// exact variant it can, and `Unavailable` is for one that cannot say more.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FileSinkError {
     /// Create-only write refused: an object exists at the name (another writer won).
@@ -291,8 +293,18 @@ pub enum FileSinkError {
     Source,
     /// The stored object does not match the bytes sent.
     Integrity,
-    /// The sink could not be reached or refused the write.
+    /// The sink could not be reached or refused the write, and cannot say more.
     Unavailable,
+    /// A call to the store ran out of its time; it may have taken effect (`sink_deadline`).
+    Deadline,
+    /// The store answered a call with an error (`sink_storage`).
+    Storage,
+    /// No client to talk to the store could be built (`sink_client`).
+    Client,
+    /// The object, or a directory of its path, is gone (`sink_not_found`).
+    NotFound,
+    /// The request was refused as input: a name or path, a size over the bound (`sink_invalid`).
+    InvalidInput,
 }
 
 /// What a create-only write needs to know before it reads the first byte.
@@ -364,8 +376,10 @@ pub trait FileSink {
     /// Record the digest of a completed upload.
     ///
     /// # Errors
-    /// [`FileSinkError::Unavailable`] when the digest cannot be recorded, or
-    /// [`FileSinkError::Integrity`] when the stored object does not match.
+    /// [`FileSinkError::Integrity`] when the stored object does not match. With
+    /// [`FileSinkError::Deadline`] or [`FileSinkError::Storage`] the stage tries the file again: the
+    /// next `create` returns [`FileSinkError::Exists`] and the object is adopted. Any other error
+    /// stops the run.
     fn seal(
         &mut self,
         created: &CreatedFile,
@@ -555,6 +569,9 @@ enum Attempt {
         outcome: FileOutcome,
         retry_after: Option<Duration>,
     },
+    /// The upload completed and its seal failed with a deadline or a storage error. The next
+    /// attempt adopts the object; with the attempts used up, the fault stops the run.
+    RetrySeal(FileLandingFault),
 }
 
 fn retryable(outcome: FileOutcome) -> Attempt {
@@ -572,6 +589,9 @@ fn retryable(outcome: FileOutcome) -> Attempt {
 /// A non-empty object already at `request.name` is `reused` and makes no source call. An empty
 /// object is replaceable only by a sink that can guard its observed generation. `run_deadline`,
 /// when set, defers the file if less than the file timeout remains.
+///
+/// A seal that fails with [`FileSinkError::Deadline`] or [`FileSinkError::Storage`] is retried for
+/// this file like a stream timeout: the retry adopts the object (`reused`).
 ///
 /// # Errors
 /// [`ExecutionError::FileLanding`] when the destination refuses the object at the key (its code and
@@ -644,14 +664,16 @@ pub fn fetch_file(
             Attempt::Retry {
                 outcome,
                 retry_after,
-            } => (outcome, retry_after),
+            } => (Ok(outcome), retry_after),
+            // A seal that failed takes the same attempts and file deadline as a stream timeout.
+            Attempt::RetrySeal(fault) => (Err(fault), None),
         };
         let wait = retry_after.map_or(policy.retry_delay, |after| {
             after.min(policy.max_retry_after)
         });
         let fits = deadline.saturating_duration_since(Instant::now()) > wait;
         if attempts > policy.retries || !fits {
-            return Ok(outcome);
+            return outcome.map_err(ExecutionError::FileLanding);
         }
         // A retry-after longer than the cap is not honoured by waiting longer.
         std::thread::sleep(wait);
@@ -672,6 +694,11 @@ pub(crate) fn sink_reason(error: FileSinkError) -> &'static str {
         FileSinkError::Source => "sink_source",
         FileSinkError::Integrity => "sink_integrity",
         FileSinkError::Unavailable => "sink_unavailable",
+        FileSinkError::Deadline => "sink_deadline",
+        FileSinkError::Storage => "sink_storage",
+        FileSinkError::Client => "sink_client",
+        FileSinkError::NotFound => "sink_not_found",
+        FileSinkError::InvalidInput => "sink_invalid",
     }
 }
 
@@ -1112,6 +1139,13 @@ fn stream_body(
                     FileReason::Integrity,
                     status,
                 ))),
+                Err(error @ (FileSinkError::Deadline | FileSinkError::Storage)) => {
+                    Ok(Attempt::RetrySeal(FileLandingFault {
+                        code: CODE_WRITE_FAILED,
+                        key: Some(key_of(&request.name)),
+                        reason: sink_reason(error),
+                    }))
+                }
                 Err(error) => Err(write_failed(error)),
             }
         }
@@ -1130,9 +1164,7 @@ fn stream_body(
             &request.name,
             "sink_incomplete",
         )),
-        Err(error @ (FileSinkError::Source | FileSinkError::Unavailable)) => {
-            Err(write_failed(error))
-        }
+        Err(error) => Err(write_failed(error)),
     }
 }
 

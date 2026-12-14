@@ -128,6 +128,15 @@ struct MemorySink {
     /// The `max` each adoption was bounded by, in order.
     adopt_caps: Vec<u64>,
     next_generation: u64,
+    /// The error `existing` returns, whatever the object.
+    existing_error: Option<FileSinkError>,
+    /// The error every create returns before it reads the body.
+    create_error: Option<FileSinkError>,
+    /// The errors the next seals return, in order. The object stays as the upload left it (all
+    /// its bytes, no digest) unless `seal_failure_drops_object` is set.
+    seal_errors: VecDeque<FileSinkError>,
+    /// A failed seal also removes the object, as a sink does that cannot keep an unsealed one.
+    seal_failure_drops_object: bool,
 }
 
 impl MemorySink {
@@ -159,6 +168,9 @@ fn digest(bytes: &[u8]) -> String {
 
 impl FileSink for MemorySink {
     fn existing(&mut self, name: &str) -> Result<Option<ExistingFile>, FileSinkError> {
+        if let Some(error) = self.existing_error {
+            return Err(error);
+        }
         if self.broken {
             return Err(FileSinkError::Unavailable);
         }
@@ -192,6 +204,9 @@ impl FileSink for MemorySink {
         request: &FileCreate<'_>,
         source: &mut (dyn Read + Send),
     ) -> Result<CreatedFile, FileSinkError> {
+        if let Some(error) = self.create_error {
+            return Err(error);
+        }
         if self.broken || self.fail_create {
             return Err(FileSinkError::Unavailable);
         }
@@ -262,6 +277,12 @@ impl FileSink for MemorySink {
         content_type: &str,
     ) -> Result<FileObject, FileSinkError> {
         let name = created.path.strip_prefix("mem://").unwrap();
+        if let Some(error) = self.seal_errors.pop_front() {
+            if self.seal_failure_drops_object {
+                self.objects.remove(name);
+            }
+            return Err(error);
+        }
         let entry = self.objects.get_mut(name).unwrap();
         assert_eq!(entry.0.len() as u64, bytes);
         entry.1 = Some(sha256.to_owned());
@@ -916,6 +937,213 @@ fn a_sink_failure_fails_the_run_with_its_code_and_key_and_names_no_url() {
         !text.contains("files.example.com") && !text.contains(CANARY),
         "{text}"
     );
+}
+
+/// The fault a failed landing carries.
+fn fault_of(result: Result<FileOutcome, ExecutionError>) -> FileLandingFault {
+    match result {
+        Err(ExecutionError::FileLanding(fault)) => fault,
+        other => panic!("expected a landing fault, got {other:?}"),
+    }
+}
+
+/// The sink errors a store can answer with and the closed label each gives a failed run.
+const SINK_LABELS: [(FileSinkError, &str); 9] = [
+    (FileSinkError::Exists, "sink_exists"),
+    (FileSinkError::Source, "sink_source"),
+    (FileSinkError::Integrity, "sink_integrity"),
+    (FileSinkError::Unavailable, "sink_unavailable"),
+    (FileSinkError::Deadline, "sink_deadline"),
+    (FileSinkError::Storage, "sink_storage"),
+    (FileSinkError::Client, "sink_client"),
+    (FileSinkError::NotFound, "sink_not_found"),
+    (FileSinkError::InvalidInput, "sink_invalid"),
+];
+
+#[test]
+fn every_sink_error_has_its_own_closed_label() {
+    for (error, label) in SINK_LABELS {
+        assert_eq!(sink_reason(error), label);
+    }
+    let distinct: std::collections::BTreeSet<_> =
+        SINK_LABELS.iter().map(|(_, label)| *label).collect();
+    assert_eq!(
+        distinct.len(),
+        SINK_LABELS.len(),
+        "two errors share a label"
+    );
+    for (_, label) in SINK_LABELS {
+        assert!(
+            label.starts_with("sink_")
+                && label
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || byte == b'_'),
+            "{label}"
+        );
+    }
+}
+
+#[test]
+fn a_failed_create_names_the_sink_error_that_stopped_it() {
+    for (error, label) in SINK_LABELS {
+        if matches!(
+            error,
+            FileSinkError::Exists | FileSinkError::Source | FileSinkError::Integrity
+        ) {
+            // These three have their own paths: a race, a source fault, a refused object.
+            continue;
+        }
+        let mut sink = MemorySink {
+            create_error: Some(error),
+            ..MemorySink::default()
+        };
+        let (result, _) = run(vec![ok(b"abc")], &mut sink, &request(URL));
+        let fault = fault_of(result);
+        assert_eq!(
+            fault,
+            FileLandingFault {
+                code: CODE_WRITE_FAILED,
+                key: Some("c1/r1.opus".into()),
+                reason: label,
+            }
+        );
+        let text = ExecutionError::FileLanding(fault).to_string();
+        assert_eq!(
+            text,
+            format!("RNL-FILES-WRITE-FAILED: key=c1/r1.opus reason={label}")
+        );
+    }
+}
+
+#[test]
+fn a_failed_lookup_of_the_object_names_the_sink_error_that_stopped_it() {
+    for (error, label) in SINK_LABELS {
+        let mut sink = MemorySink {
+            existing_error: Some(error),
+            ..MemorySink::default()
+        };
+        let (result, http) = run(vec![ok(b"abc")], &mut sink, &request(URL));
+        assert_eq!(
+            fault_of(result),
+            FileLandingFault {
+                code: CODE_EXISTING_UNREADABLE,
+                key: Some("c1/r1.opus".into()),
+                reason: label,
+            }
+        );
+        assert!(http.seen.is_empty(), "{label}: no source call");
+    }
+}
+
+#[test]
+fn a_seal_that_hits_its_deadline_is_retried_for_the_file_and_the_object_is_adopted() {
+    let body = vec![7_u8; 500];
+    let mut sink = MemorySink {
+        seal_errors: VecDeque::from([FileSinkError::Deadline]),
+        ..MemorySink::default()
+    };
+    let (result, http) = run(vec![ok(&body), ok(&body)], &mut sink, &request(URL));
+    let result = result.expect("the second attempt lands the file");
+    // The first attempt left an object that holds every byte and no digest. The second attempt's
+    // create is refused as existing, and the object is adopted by a bounded read.
+    assert_eq!(pair(&result), (FileStatus::Reused, None));
+    let object = result.object.unwrap();
+    assert_eq!(
+        (object.bytes, object.sha256.as_str()),
+        (500, digest(&body).as_str())
+    );
+    assert_eq!(http.seen.len(), 2);
+    assert_eq!(sink.adopted, ["mem://c1/r1.opus"]);
+    assert_eq!(
+        sink.objects["c1/r1.opus"].1.as_deref(),
+        Some(digest(&body).as_str()),
+        "the digest is recorded on the object"
+    );
+}
+
+#[test]
+fn a_seal_retry_that_creates_the_object_again_ends_stored() {
+    let body = vec![7_u8; 500];
+    let mut sink = MemorySink {
+        seal_errors: VecDeque::from([FileSinkError::Storage]),
+        seal_failure_drops_object: true,
+        ..MemorySink::default()
+    };
+    let (result, http) = run(vec![ok(&body), ok(&body)], &mut sink, &request(URL));
+    let result = result.expect("the second attempt lands the file");
+    assert_eq!(pair(&result), (FileStatus::Stored, None));
+    assert_eq!(result.object.unwrap().sha256, digest(&body));
+    assert_eq!(http.seen.len(), 2);
+    assert!(sink.adopted.is_empty());
+}
+
+#[test]
+fn a_seal_that_keeps_failing_stops_the_run_after_the_attempts_with_the_sink_reason() {
+    let body = vec![7_u8; 500];
+    for (error, label) in [
+        (FileSinkError::Deadline, "sink_deadline"),
+        (FileSinkError::Storage, "sink_storage"),
+    ] {
+        let mut sink = MemorySink {
+            seal_errors: VecDeque::from([error; 3]),
+            seal_failure_drops_object: true,
+            ..MemorySink::default()
+        };
+        let (result, http) = run(
+            vec![ok(&body), ok(&body), ok(&body), ok(&body)],
+            &mut sink,
+            &request(URL),
+        );
+        assert_eq!(
+            fault_of(result),
+            FileLandingFault {
+                code: CODE_WRITE_FAILED,
+                key: Some("c1/r1.opus".into()),
+                reason: label,
+            }
+        );
+        // The first attempt and the policy's two retries.
+        assert_eq!(http.seen.len(), 3, "{label}");
+    }
+}
+
+#[test]
+fn a_seal_failure_that_names_no_retryable_cause_stops_the_run_at_once() {
+    let body = vec![7_u8; 500];
+    for (error, label) in [
+        (FileSinkError::Unavailable, "sink_unavailable"),
+        (FileSinkError::InvalidInput, "sink_invalid"),
+        (FileSinkError::NotFound, "sink_not_found"),
+        (FileSinkError::Client, "sink_client"),
+    ] {
+        let mut sink = MemorySink {
+            seal_errors: VecDeque::from([error]),
+            ..MemorySink::default()
+        };
+        let (result, http) = run(vec![ok(&body), ok(&body)], &mut sink, &request(URL));
+        assert_eq!(fault_of(result).reason, label);
+        assert_eq!(http.seen.len(), 1, "{label}: not retried");
+    }
+}
+
+#[test]
+fn a_seal_is_not_retried_when_the_file_has_no_time_for_the_wait() {
+    let body = vec![7_u8; 500];
+    let mut policy = policy();
+    // The wait is longer than the file's 30 s: the retry cannot fit, so the first failure ends it.
+    policy.retry_delay = Duration::from_secs(60);
+    let mut sink = MemorySink {
+        seal_errors: VecDeque::from([FileSinkError::Deadline]),
+        ..MemorySink::default()
+    };
+    let (result, http) = run_with(
+        vec![ok(&body), ok(&body)],
+        &mut sink,
+        &request(URL),
+        &policy,
+    );
+    assert_eq!(fault_of(result).reason, "sink_deadline");
+    assert_eq!(http.seen.len(), 1);
 }
 
 /// A `file_download` key is the name below the stream directory, whatever the raw path.

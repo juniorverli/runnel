@@ -62,8 +62,14 @@ fn safe_name(name: &str) -> bool {
             .all(|segment| !segment.is_empty() && segment != "." && segment != "..")
 }
 
-fn unavailable(_: std::io::Error) -> FileSinkError {
-    FileSinkError::Unavailable
+/// What an I/O error says to the stage: a missing file or directory is `NotFound`, a timeout is
+/// `Deadline`, and every other error of the file system is `Storage`.
+fn io_error(error: std::io::Error) -> FileSinkError {
+    match error.kind() {
+        ErrorKind::NotFound => FileSinkError::NotFound,
+        ErrorKind::TimedOut => FileSinkError::Deadline,
+        _ => FileSinkError::Storage,
+    }
 }
 
 impl LocalFileSink {
@@ -80,7 +86,7 @@ impl LocalFileSink {
         if safe_name(name) {
             Ok(self.root.join(name))
         } else {
-            Err(FileSinkError::Unavailable)
+            Err(FileSinkError::InvalidInput)
         }
     }
 
@@ -91,12 +97,12 @@ impl LocalFileSink {
     fn path_of(&self, uri: &str) -> Result<PathBuf, FileSinkError> {
         let path = PathBuf::from(
             uri.strip_prefix(FILE_URI_PREFIX)
-                .ok_or(FileSinkError::Unavailable)?,
+                .ok_or(FileSinkError::InvalidInput)?,
         );
         if path.starts_with(&self.root) {
             Ok(path)
         } else {
-            Err(FileSinkError::Unavailable)
+            Err(FileSinkError::InvalidInput)
         }
     }
 }
@@ -112,9 +118,10 @@ impl FileSink for LocalFileSink {
                 sha256: None,
                 content_type: None,
             })),
-            Ok(_) => Err(FileSinkError::Unavailable),
+            // Something other than a file holds the name.
+            Ok(_) => Err(FileSinkError::InvalidInput),
             Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(unavailable(error)),
+            Err(error) => Err(io_error(error)),
         }
     }
 
@@ -124,18 +131,18 @@ impl FileSink for LocalFileSink {
 
     fn adopt(&mut self, file: &ExistingFile, max_bytes: u64) -> Result<FileObject, FileSinkError> {
         let path = self.path_of(&file.path)?;
-        let mut reader = File::open(&path).map_err(unavailable)?;
+        let mut reader = File::open(&path).map_err(io_error)?;
         let mut digest = runnel_core::digest::BodyDigest::new();
         let mut block = vec![0_u8; READ_BLOCK_BYTES];
         let mut bytes = 0_u64;
         loop {
-            let read = reader.read(&mut block).map_err(unavailable)?;
+            let read = reader.read(&mut block).map_err(io_error)?;
             if read == 0 {
                 break;
             }
             bytes += read as u64;
             if bytes > max_bytes {
-                return Err(FileSinkError::Unavailable);
+                return Err(FileSinkError::InvalidInput);
             }
             digest.update(&block[..read]);
         }
@@ -155,8 +162,8 @@ impl FileSink for LocalFileSink {
         source: &mut (dyn Read + Send),
     ) -> Result<CreatedFile, FileSinkError> {
         let target = self.target(request.name)?;
-        let directory = target.parent().ok_or(FileSinkError::Unavailable)?;
-        create_dir_all_durable(directory).map_err(unavailable)?;
+        let directory = target.parent().ok_or(FileSinkError::InvalidInput)?;
+        create_dir_all_durable(directory).map_err(io_error)?;
         let (temporary, file) = open_temporary(directory)?;
         let result = stage(file, source).and_then(|()| link(&temporary, &target, directory));
         // The temporary name is never left behind, whatever happened.
@@ -175,7 +182,7 @@ impl FileSink for LocalFileSink {
         content_type: &str,
     ) -> Result<FileObject, FileSinkError> {
         let path = self.path_of(&created.path)?;
-        if fs::metadata(&path).map_err(unavailable)?.len() != bytes {
+        if fs::metadata(&path).map_err(io_error)?.len() != bytes {
             return Err(FileSinkError::Integrity);
         }
         Ok(FileObject {
@@ -194,7 +201,7 @@ fn refresh_age(path: &Path) -> Result<(), FileSinkError> {
         .write(true)
         .open(path)
         .and_then(|file| file.set_modified(std::time::SystemTime::now()))
-        .map_err(unavailable)
+        .map_err(io_error)
 }
 
 /// Create a new temporary file in `directory`. A name that exists is a leftover of a crashed
@@ -213,10 +220,10 @@ fn open_temporary(directory: &Path) -> Result<(PathBuf, File), FileSinkError> {
         {
             Ok(file) => return Ok((temporary, file)),
             Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
-            Err(error) => return Err(unavailable(error)),
+            Err(error) => return Err(io_error(error)),
         }
     }
-    Err(FileSinkError::Unavailable)
+    Err(FileSinkError::Storage)
 }
 
 /// Write `source` into the new fsynced temporary `file`. A source error stores nothing.
@@ -227,18 +234,18 @@ fn stage(mut file: File, source: &mut (dyn Read + Send)) -> Result<(), FileSinkE
         if read == 0 {
             break;
         }
-        file.write_all(&block[..read]).map_err(unavailable)?;
+        file.write_all(&block[..read]).map_err(io_error)?;
     }
-    file.flush().map_err(unavailable)?;
-    file.sync_all().map_err(unavailable)
+    file.flush().map_err(io_error)?;
+    file.sync_all().map_err(io_error)
 }
 
 /// Make `temporary` visible at `target` without replacing anything, then sync the directory.
 fn link(temporary: &Path, target: &Path, directory: &Path) -> Result<(), FileSinkError> {
     match fs::hard_link(temporary, target) {
-        Ok(()) => sync_dir(directory).map_err(unavailable),
+        Ok(()) => sync_dir(directory).map_err(io_error),
         Err(error) if error.kind() == ErrorKind::AlreadyExists => Err(FileSinkError::Exists),
-        Err(error) => Err(unavailable(error)),
+        Err(error) => Err(io_error(error)),
     }
 }
 
