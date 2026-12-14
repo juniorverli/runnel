@@ -156,6 +156,11 @@ struct Store {
     next_generation: Mutex<u64>,
     /// `seal` fails, as when the process dies between the upload and the digest.
     fail_seal: bool,
+    /// The errors the next seals return, in order. The object stays as the upload left it (all
+    /// its bytes, no digest) unless `seal_failure_drops_object` is set.
+    seal_errors: Mutex<std::collections::VecDeque<FileSinkError>>,
+    /// A failed seal also removes the object, as a sink does that cannot keep an unsealed one.
+    seal_failure_drops_object: bool,
 }
 
 /// A destination in memory that every worker's sink shares.
@@ -166,6 +171,15 @@ impl Memory {
     fn failing_seal() -> Self {
         Self(Arc::new(Store {
             fail_seal: true,
+            ..Store::default()
+        }))
+    }
+
+    /// A destination whose next seals fail with `errors`, in order, and then succeed.
+    fn sealing_with(errors: &[FileSinkError], drops_object: bool) -> Self {
+        Self(Arc::new(Store {
+            seal_errors: Mutex::new(errors.iter().copied().collect()),
+            seal_failure_drops_object: drops_object,
             ..Store::default()
         }))
     }
@@ -266,6 +280,13 @@ impl FileSink for Memory {
             return Err(FileSinkError::Unavailable);
         }
         let name = created.path.strip_prefix("mem://").unwrap();
+        let failure = self.0.seal_errors.lock().unwrap().pop_front();
+        if let Some(error) = failure {
+            if self.0.seal_failure_drops_object {
+                self.0.objects.lock().unwrap().remove(name);
+            }
+            return Err(error);
+        }
         self.0.objects.lock().unwrap().get_mut(name).unwrap().sha256 = Some(sha256.to_owned());
         Ok(FileObject {
             path: created.path.clone(),
@@ -681,6 +702,70 @@ fn a_destination_failure_fails_the_page_instead_of_becoming_a_status() {
             reason: "sink_unavailable",
         })
     );
+}
+
+#[test]
+fn a_seal_that_hits_its_deadline_is_retried_for_its_file_and_the_page_goes_on() {
+    let host = Host::new(false);
+    host.serve("/r1", 200, b"payload", 0);
+    host.serve("/r2", 200, b"second", 0);
+    let memory = Memory::sealing_with(&[FileSinkError::Deadline], false);
+    let run = Run::new(json!({}));
+    let mut records = vec![record("r1"), record("r2")];
+    let report = run
+        .page(&memory, &mut records, &mut host.clone())
+        .expect("the retry of the file lands it, and the run goes on");
+    // The first attempt uploaded the file and could not seal it. The retry finds the object at
+    // its name, adopts it by a bounded read and reports it reused; the next file lands as usual.
+    assert_eq!(status_of(&records[0]), "reused");
+    assert_eq!(
+        records[0]["_runnel_file_sha256"],
+        crate::digest::sha256_hex(b"payload")
+    );
+    assert_eq!(status_of(&records[1]), "stored");
+    assert_eq!(report.count(FileStatus::Reused), 1);
+    assert_eq!(report.count(FileStatus::Stored), 1);
+    assert_eq!(host.requests(), ["/r1", "/r1", "/r2"]);
+    assert_eq!(memory.creates(), 2);
+}
+
+#[test]
+fn a_seal_retry_that_uploads_the_file_again_ends_the_page_stored() {
+    let host = Host::new(false);
+    host.serve("/r1", 200, b"payload", 0);
+    let memory = Memory::sealing_with(&[FileSinkError::Storage], true);
+    let run = Run::new(json!({}));
+    let mut records = vec![record("r1")];
+    let report = run
+        .page(&memory, &mut records, &mut host.clone())
+        .expect("the second attempt lands the file");
+    assert_eq!(status_of(&records[0]), "stored");
+    assert_eq!(report.count(FileStatus::Stored), 1);
+    assert_eq!(report.stored_bytes, "payload".len() as u64);
+    assert_eq!(host.requests(), ["/r1", "/r1"]);
+    assert_eq!(memory.names(), [object_name("r1")]);
+}
+
+#[test]
+fn a_seal_that_keeps_failing_fails_the_page_with_the_reason_after_the_attempts() {
+    let host = Host::new(false);
+    host.serve("/r1", 200, b"payload", 0);
+    let memory = Memory::sealing_with(&[FileSinkError::Deadline; 3], true);
+    let run = Run::new(json!({}));
+    let mut records = vec![record("r1")];
+    let error = run
+        .page(&memory, &mut records, &mut host.clone())
+        .unwrap_err();
+    assert_eq!(
+        error,
+        ExecutionError::FileLanding(crate::execution::FileLandingFault {
+            code: crate::file_download::CODE_WRITE_FAILED,
+            key: Some("example/c1/r1.opus".into()),
+            reason: "sink_deadline",
+        })
+    );
+    // The first attempt and the policy's two retries.
+    assert_eq!(host.requests().len(), 3);
 }
 
 #[test]
