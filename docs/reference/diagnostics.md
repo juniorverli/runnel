@@ -603,7 +603,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-FILES-UNSUPPORTED-DESTINATION` | A stream declares files, but the destination cannot land raw files (files_unsupported_destination). Only gcs and local without an Iceberg table can. | Remove the files block, or use a gcs or local destination without an Iceberg table. |
 | `RNL-FILES-UPLOADER-INVALID` | The file_uploader is outside the supported subset: not a GET to the download target or a record template, or has a body, extractor, other auth or unknown field. | Rewrite the file_uploader inside the supported subset described in the diagnostic path. |
 | `RNL-FILES-UPLOADER-MISSING` | A stream declares files, but its manifest stream has no file_uploader to say how to fetch the file. | Add a file_uploader to the manifest stream, or remove the files block. |
-| `RNL-FILES-WRITE-FAILED` | The destination could not write a new file at its key, or did not finish the write, so the run stops. | Check the destination's storage access and availability, then run again. No partial object is visible. |
+| `RNL-FILES-WRITE-FAILED` | The destination could not write a new file at its key, or did not finish the write, so the run stops. | Read the reason in the failed run event and follow docs/operations/run-status-and-logs.md, then run again. No partial object is visible. |
 
 ## flat-parts
 
