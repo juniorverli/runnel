@@ -16,7 +16,9 @@
 # Statements about Dagster here are unverified (written from memory, not checked against a pinned
 # version): `Config`, `@op`, `@job` and `Failure(allow_retries=False)`.
 
-from __future__ import annotations
+# No `from __future__ import annotations` here on purpose: Dagster reads the `config` or resource
+# annotation of the step function when it decorates it, and a postponed annotation is a string that
+# Dagster 1.9 cannot resolve (DagsterInvalidConfigDefinitionError).
 
 import json
 import os

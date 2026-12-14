@@ -27,10 +27,12 @@
 # - `400`, `401`: the request must change first; the step fails without a retry (unverified: that
 #   `Failure(allow_retries=False)` skips the step `RetryPolicy`, from memory of the Dagster API).
 
-from __future__ import annotations
+# No `from __future__ import annotations` here on purpose: Dagster reads the `config` or resource
+# annotation of the step function when it decorates it, and a postponed annotation is a string that
+# Dagster 1.9 cannot resolve (DagsterInvalidConfigDefinitionError).
 
 import time
-from typing import Any
+from typing import Any, Optional
 
 import requests
 from dagster import (
@@ -57,7 +59,7 @@ class RunnelServeResource(ConfigurableResource):
     private_cloud_run: bool = True
     request_timeout_seconds: int = 1800
 
-    def trigger_run(self, idempotency_key: str) -> tuple[int, dict[str, Any], float | None]:
+    def trigger_run(self, idempotency_key: str) -> tuple[int, dict[str, Any], Optional[float]]:
         """POST /run once; return the status, the JSON body and the `Retry-After` seconds."""
         headers: dict[str, str] = {
             self.token_header: self.serve_token,
@@ -78,7 +80,7 @@ class RunnelServeResource(ConfigurableResource):
             body = {}
         if not isinstance(body, dict):
             body = {}
-        retry_after: float | None = None
+        retry_after: Optional[float] = None
         try:
             retry_after = float(response.headers.get("Retry-After", ""))
         except ValueError:

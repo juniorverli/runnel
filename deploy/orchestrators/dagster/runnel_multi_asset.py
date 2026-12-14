@@ -19,7 +19,9 @@
 # Needs: copy deploy/orchestrators/lib/runnel_result.py beside this file. It uses the same key
 # policy and subprocess handling as runnel_asset.py.
 
-from __future__ import annotations
+# No `from __future__ import annotations` here on purpose: Dagster reads the `config` or resource
+# annotation of the step function when it decorates it, and a postponed annotation is a string that
+# Dagster 1.9 cannot resolve (DagsterInvalidConfigDefinitionError).
 
 import os
 import signal
