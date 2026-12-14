@@ -15,9 +15,9 @@ Releases are cut by `.github/workflows/release.yml`: before tagging `vX.Y.Z` (or
 ### Documentation
 
 - The README says which destinations exist in the tree and which of them the default build carries (GCS, local directory and `devnull`), with links to the destination list and the build features.
-- [Build features](docs/operations/build-features.md#hosted-release-binaries-to-fill-from-the-release-job) has a placeholder table for the sizes of the hosted release binaries, to be filled from the release job. It holds no size yet.
+- [Build features](docs/operations/build-features.md#hosted-release-binaries) states the sizes of the hosted release binaries of `v0.1.0-rc.1`: the published archives of the five executables for `amd64` and `arm64`, and the unpacked size of `runnel`, all from the release job.
 
-## [0.1.0-rc.2] - 2026-12-12
+## [0.1.0-rc.2] - 2026-12-14
 
 ### Breaking
 
