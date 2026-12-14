@@ -124,6 +124,17 @@ fn run_in(world: &World, binary: &Path, args: &[&str]) -> Output {
         .env_clear()
         .env("HOME", world.dir.join("audio"))
         .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        // DuckDB links dynamically: a child with a cleared environment finds `libduckdb` only
+        // through the library path the gate sets.
+        .envs(
+            [
+                "LD_LIBRARY_PATH",
+                "DYLD_LIBRARY_PATH",
+                "DYLD_FALLBACK_LIBRARY_PATH",
+            ]
+            .into_iter()
+            .filter_map(|name| std::env::var_os(name).map(|value| (name, value))),
+        )
         .current_dir(&world.dir)
         .stdin(Stdio::null())
         .output()
