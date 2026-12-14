@@ -13,12 +13,12 @@ const UNLABELLED: &str = r#"{"labels":{}}"#;
 const TARGET: &str = "smoke_0123456789ab_abc";
 const BQ_LABEL: &str = "f8613153db9e1636841cd5bd97a6694a";
 const IAM_LABEL: &str = "353811963e098976770c99793803880c";
-/// The cargo runs of the PostgreSQL script: the five source checks, the 25 destination checks of
+/// The cargo runs of the PostgreSQL script: the five source checks, the 32 destination checks of
 /// the adapter and the 2 end-to-end checks of the binary, each one exact ignored test.
-const POSTGRES_CARGO_RUNS: usize = 5 + 25 + 2;
-/// The cargo runs of the MySQL script: 3 adapter checks, 28 destination checks and the 2
+const POSTGRES_CARGO_RUNS: usize = 5 + 32 + 2;
+/// The cargo runs of the MySQL script: 3 adapter checks, 35 destination checks and the 2
 /// end-to-end checks of the binary, each one exact ignored test.
-const MYSQL_CARGO_RUNS: usize = 3 + 28 + 2;
+const MYSQL_CARGO_RUNS: usize = 3 + 35 + 2;
 struct Fixture {
     temp: Temp,
     kind: String,
@@ -299,6 +299,7 @@ fn smoke_consumes_current_cli_streams_and_rejects_obsolete_envelopes() {
             "gcs-concurrent-conflict",
         ),
         ("FAKE_LIFECYCLE_ERROR_ONLY", "gcs-concurrent-conflict"),
+        ("FAKE_RC2_RUN_ERROR", "gcs-concurrent-conflict"),
     ] {
         let f = Fixture::new("smoke");
         let mut vars = valid();
@@ -527,16 +528,22 @@ fn postgres_unready_never_runs_cargo_and_still_cleans_up() {
 }
 
 #[test]
-fn local_feature_matrix_requires_no_gcp_tree_and_keeps_build_test_clippy() {
+fn local_feature_matrix_requires_no_gcp_tree_and_type_checks_or_builds_each_set() {
     let f = Fixture::new("features");
     let r = f.command("check-features.sh").output().unwrap();
     code(&r, 0);
     let calls = f.calls();
+    // A set that is not a full profile is type-checked and linted, and nothing else runs for it.
     for features in ["local", "http,gcs", "http,gcs,bigquery"] {
-        for action in ["build", "test", "clippy"] {
-            assert!(calls.iter().any(|c| c["args"][0] == action
-                && c["args"].as_array().unwrap().iter().any(|v| v == features)));
-        }
+        assert_eq!(actions_for(&calls, features), ["clippy"], "{features}");
+    }
+    // The small host and the two builds that only a build with a feature off runs are full.
+    for features in ["http,localfs", "gcs", "http,otel"] {
+        assert_eq!(
+            actions_for(&calls, features),
+            ["build", "test", "clippy"],
+            "{features}"
+        );
     }
     for (package, features) in [
         ("runnel-gcs", None),
@@ -544,6 +551,9 @@ fn local_feature_matrix_requires_no_gcp_tree_and_keeps_build_test_clippy() {
         ("runnel", Some("http,events")),
         ("runnel", Some("http,gcs,bigquery")),
         ("runnel", Some("http,gcs,sheets")),
+        ("runnel", Some("s3,iceberg-rest")),
+        ("runnel-iceberg", Some("rest,publish,sigv4")),
+        ("runnel-runtime", Some("iceberg-rest")),
     ] {
         assert!(calls.iter().any(|c| {
             let args = c["args"].as_array().unwrap();
@@ -612,6 +622,102 @@ fn actions_for(calls: &[Value], features: &str) -> Vec<String> {
         .collect()
 }
 
+/// The cargo actions of the fixture that build, test or lint `package` with exactly `selection`
+/// after the package name (`--all-targets` of a lint is not counted as part of it).
+fn actions_with(calls: &[Value], package: &str, selection: &[&str]) -> Vec<String> {
+    calls
+        .iter()
+        .filter(|c| {
+            let args: Vec<&str> = c["args"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|word| word.as_str().unwrap())
+                .collect();
+            let Some(at) = args
+                .windows(2)
+                .position(|pair| pair[0] == "-p" && pair[1] == package)
+            else {
+                return false;
+            };
+            let rest: Vec<&str> = args[at + 2..]
+                .iter()
+                .copied()
+                .take_while(|word| *word != "--")
+                .filter(|word| *word != "--all-targets")
+                .collect();
+            rest == selection
+        })
+        .filter_map(|c| c["args"][0].as_str())
+        .filter(|action| matches!(*action, "build" | "test" | "clippy"))
+        .map(str::to_owned)
+        .collect()
+}
+
+#[test]
+fn every_package_with_features_is_built_and_tested_with_all_features_and_with_its_defaults() {
+    let f = Fixture::new("features");
+    code(&f.command("check-features.sh").output().unwrap(), 0);
+    let calls = f.calls();
+    let full = ["build", "test", "clippy"];
+    // Every feature at once: the one build that runs a test gated on a feature.
+    for package in [
+        "runnel",
+        "runnel-runtime",
+        "runnel-core",
+        "runnel-transform-cli",
+        "runnel-enrich-cli",
+        "runnel-iceberg",
+        "runnel-postgres",
+        "runnel-gcs",
+        "runnel-bigquery",
+        "runnel-pubsub",
+        "runnel-duckdb",
+        "runnel-mysql",
+    ] {
+        assert_eq!(
+            actions_with(&calls, package, &["--all-features"]),
+            full,
+            "{package} --all-features"
+        );
+    }
+    // The default features, where a test gated on the absence of a feature runs. `runnel-runtime`
+    // has no default features and the matrix names that as `--no-default-features`.
+    assert_eq!(actions_with(&calls, "runnel", &[]), full);
+    assert_eq!(
+        actions_with(&calls, "runnel-runtime", &["--no-default-features"]),
+        full
+    );
+    for package in [
+        "runnel-core",
+        "runnel-transform-cli",
+        "runnel-enrich-cli",
+        "runnel-iceberg",
+        "runnel-postgres",
+    ] {
+        assert_eq!(actions_with(&calls, package, &[]), full, "{package}");
+    }
+    // A feature set between the two is type-checked and linted only.
+    for (package, selection) in [
+        ("runnel-core", vec!["--features", "protobuf"]),
+        ("runnel-transform-cli", vec!["--features", "events"]),
+        ("runnel-transform-cli", vec!["--features", "iceberg"]),
+        ("runnel-enrich-cli", vec!["--features", "events"]),
+        ("runnel-iceberg", vec!["--features", "biglake,publish"]),
+        ("runnel-postgres", vec!["--features", "destination"]),
+        (
+            "runnel-runtime",
+            vec!["--no-default-features", "--features", "gcs"],
+        ),
+    ] {
+        assert_eq!(
+            actions_with(&calls, package, &selection),
+            ["clippy"],
+            "{package} {selection:?}"
+        );
+    }
+}
+
 #[test]
 fn the_matrix_runs_every_combination_and_lists_each_failure_at_the_end() {
     let f = Fixture::new("features");
@@ -619,22 +725,20 @@ fn the_matrix_runs_every_combination_and_lists_each_failure_at_the_end() {
         .command("check-features.sh")
         .env(
             "FAKE_FAIL",
-            "build:http test:gcs clippy:bigquery clippy:http,gcs,bigquery",
+            "build:http,localfs test:gcs clippy:bigquery clippy:http,gcs,bigquery",
         )
         .output()
         .unwrap();
     code(&r, 1);
     let calls = f.calls();
-    // A failed build skips the test run and the lint of the same combination.
-    assert_eq!(actions_for(&calls, "http"), ["build"]);
+    // A failed build of a full profile skips the test run and the lint of the same combination.
+    assert_eq!(actions_for(&calls, "http,localfs"), ["build"]);
     // A failed test run still lints; a failed lint is the last step.
     assert_eq!(actions_for(&calls, "gcs"), ["build", "test", "clippy"]);
-    assert_eq!(actions_for(&calls, "bigquery"), ["build", "test", "clippy"]);
+    // A combination that is only type-checked has one step, and its failure is listed too.
+    assert_eq!(actions_for(&calls, "bigquery"), ["clippy"]);
     // Every combination after the first failure ran, and so did the groups after the combinations.
-    assert_eq!(
-        actions_for(&calls, "http,gcs,bigquery"),
-        ["build", "test", "clippy"]
-    );
+    assert_eq!(actions_for(&calls, "http,gcs,bigquery"), ["clippy"]);
     assert!(
         calls.iter().any(|c| c["args"]
             .as_array()
@@ -648,13 +752,11 @@ fn the_matrix_runs_every_combination_and_lists_each_failure_at_the_end() {
     assert_eq!(
         summary.lines().collect::<Vec<_>>(),
         [
-            "5 failure(s)",
-            "  build failed: runnel --no-default-features --features http",
+            "4 failure(s)",
             "  test failed: runnel --no-default-features --features gcs",
             "  clippy failed: runnel --no-default-features --features bigquery",
             "  clippy failed: runnel --no-default-features --features http,gcs,bigquery",
-            // The same fixture failure also reaches the later group that builds `gcs`.
-            "  test failed: runnel-runtime --no-default-features --features gcs",
+            "  build failed: runnel --no-default-features --features http,localfs",
         ],
         "{stderr}"
     );
@@ -669,6 +771,143 @@ fn a_matrix_without_a_failure_prints_no_summary_of_failures() {
     let stderr = String::from_utf8_lossy(&r.stderr);
     assert!(stderr.contains("feature matrix passed"), "{stderr}");
     assert!(!stderr.contains("feature matrix failed"), "{stderr}");
+}
+
+/// The build, test and lint calls of the fixture, one sorted line per call.
+fn work_calls(calls: &[Value]) -> Vec<String> {
+    let mut work: Vec<String> = calls
+        .iter()
+        .filter(|c| matches!(c["args"][0].as_str(), Some("build" | "test" | "clippy")))
+        .map(|c| {
+            let words: Vec<&str> = c["args"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|word| word.as_str().unwrap())
+                .collect();
+            words.join(" ")
+        })
+        .collect();
+    work.sort();
+    work
+}
+
+#[test]
+fn the_groups_together_run_exactly_the_checks_of_the_whole_matrix() {
+    let whole = Fixture::new("features");
+    code(&whole.command("check-features.sh").output().unwrap(), 0);
+    let whole = work_calls(&whole.calls());
+    let listing = Fixture::new("features")
+        .command("check-features.sh")
+        .arg("list")
+        .output()
+        .unwrap();
+    code(&listing, 0);
+    let groups: Vec<String> = String::from_utf8(listing.stdout)
+        .unwrap()
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    assert!(groups.len() > 1, "{groups:?}");
+    let mut together = Vec::new();
+    for group in &groups {
+        let f = Fixture::new("features");
+        code(
+            &f.command("check-features.sh").arg(group).output().unwrap(),
+            0,
+        );
+        let work = work_calls(&f.calls());
+        assert!(!work.is_empty(), "group {group} runs no check");
+        together.extend(work);
+    }
+    together.sort();
+    // No check is left out, and no check runs in two groups.
+    assert_eq!(together, whole);
+}
+
+#[test]
+fn a_named_group_states_the_proofs_first_and_runs_only_its_own_checks() {
+    let f = Fixture::new("features");
+    let r = f
+        .command("check-features.sh")
+        .arg("enrich-runtime-core")
+        .output()
+        .unwrap();
+    code(&r, 0);
+    let calls = f.calls();
+    let first_work = calls
+        .iter()
+        .position(|c| matches!(c["args"][0].as_str(), Some("build" | "test" | "clippy")))
+        .unwrap();
+    assert!(
+        calls[..first_work].iter().all(|c| c["args"][0] == "tree"),
+        "only the proofs come before the first build"
+    );
+    assert!(
+        calls[..first_work].iter().any(|c| {
+            let args = c["args"].as_array().unwrap();
+            args.windows(2)
+                .any(|pair| pair[0] == "--features" && pair[1] == "local")
+        }),
+        "the cloud-free tree proof runs in every group"
+    );
+    assert!(actions_for(&calls, "local").is_empty());
+    assert!(calls.iter().any(|c| {
+        c["args"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| a == "runnel-core")
+    }));
+    assert!(contains_text(
+        &r,
+        "feature matrix passed: enrich-runtime-core"
+    ));
+}
+
+/// Whether the standard error of an output holds `needle`.
+fn contains_text(output: &Output, needle: &str) -> bool {
+    String::from_utf8_lossy(&output.stderr).contains(needle)
+}
+
+#[test]
+fn a_failure_in_a_named_group_is_listed_and_fails_the_script() {
+    let f = Fixture::new("features");
+    let r = f
+        .command("check-features.sh")
+        .arg("profiles")
+        .env("FAKE_FAIL", "test:gcs")
+        .output()
+        .unwrap();
+    code(&r, 1);
+    let stderr = String::from_utf8_lossy(&r.stderr);
+    let summary = stderr.split_once("feature matrix failed: ").unwrap().1;
+    assert_eq!(
+        summary.lines().collect::<Vec<_>>(),
+        [
+            "1 failure(s)",
+            "  test failed: runnel --no-default-features --features gcs",
+        ],
+        "{stderr}"
+    );
+}
+
+#[test]
+fn an_unknown_group_or_a_second_argument_is_refused_before_any_cargo_call() {
+    for arguments in [vec!["nonsense"], vec!["profiles", "databases"]] {
+        let f = Fixture::new("features");
+        let r = f
+            .command("check-features.sh")
+            .args(&arguments)
+            .output()
+            .unwrap();
+        code(&r, 2);
+        contains(
+            &r,
+            "usage: dev/scripts/check-features.sh [all|list|profiles|",
+        );
+        assert!(f.calls().is_empty(), "{arguments:?}");
+    }
 }
 
 #[test]

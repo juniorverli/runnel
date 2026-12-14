@@ -1,0 +1,20 @@
+{
+  "name": "killed",
+  "recorded": false,
+  "source": "written by hand from common/runtime/src/result.rs and runnel/cli/src/commands/run.rs; not recorded from a binary",
+  "exit_code": 137,
+  "stdout": "",
+  "stderr": "",
+  "expected": {
+    "kind": "unknown_outcome",
+    "retryable": true,
+    "next_key": "keep",
+    "run_id": null,
+    "error_code": null,
+    "reused": false,
+    "idle": false,
+    "records": 0,
+    "windows_remaining": false,
+    "exit_code": 137
+  }
+}

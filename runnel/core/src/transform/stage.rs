@@ -51,8 +51,19 @@ impl Tool {
         match self {
             Self::Transform => &["outputs"],
             Self::Enrich => &[
-                "stream", "skip", "only", "recency", "mode", "batch", "audio", "model", "rate",
-                "budget", "limits", "outputs",
+                "stream",
+                "skip",
+                "only",
+                "recency",
+                "allow_input",
+                "mode",
+                "batch",
+                "audio",
+                "model",
+                "rate",
+                "budget",
+                "limits",
+                "outputs",
             ],
         }
     }

@@ -34,6 +34,7 @@ fn fixture(
     plan.set_freshness_observer(Some(observer.clone()));
     let checkpoint = CursorCheckpoint {
         boundary_records: Default::default(),
+        http_validators: None,
         schema_version: CURSOR_STATE_SCHEMA_VERSION,
         kind,
         identity: CursorIdentity {

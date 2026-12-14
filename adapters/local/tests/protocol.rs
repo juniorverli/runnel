@@ -272,6 +272,7 @@ fn an_expired_lease_is_recovered_and_its_owner_is_fenced_out() {
 fn checkpoint() -> CursorCheckpoint {
     CursorCheckpoint {
         boundary_records: Default::default(),
+        http_validators: None,
         schema_version: CURSOR_STATE_SCHEMA_VERSION,
         kind: CursorStateKind::Datetime,
         identity: CursorIdentity {

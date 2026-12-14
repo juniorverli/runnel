@@ -283,7 +283,7 @@ nothing is read or written.
 | `write_mode: append` | Allowed, with every `--dedup` value. |
 | `write_mode: append_deduped` | Not in this release (`RNL-REPAIR-WRITE-MODE-UNSUPPORTED`). |
 | `write_mode: overwrite` or `overwrite_deduped` | Refused: `RNL-REPAIR-WRITE-MODE-UNSUPPORTED`. The folder holds one complete view, and a repair would add rows to a view that the next run replaces. Run the pipeline instead. |
-| A destination that names no repair in its manifest | Refused at preflight: `RNL-REPAIR-DESTINATION-UNSUPPORTED`, naming the destination type and why. The object stores (`gcs` in both `staging` and `flat_parts` layouts, `local`, `s3`, `azure_blob`) repair through the commit pointer; `duckdb`, `postgres`, `mysql`, `mssql`, `snowflake` and `redshift` repair in their tables, see [Repair on table destinations](#repair-on-table-destinations-experimental). `bigquery`, `databricks`, `clickhouse`, `sheets`, `pubsub` and `devnull` are refused before any read or write. |
+| A destination that names no repair in its manifest | Refused at preflight: `RNL-REPAIR-DESTINATION-UNSUPPORTED`, naming the destination type and why. The object stores (`gcs` in both `staging` and `flat_parts` layouts, `local`, `s3`, `azure_blob`) repair through the commit pointer; `duckdb`, `postgres`, `mysql`, `mssql`, `snowflake` and `redshift` repair in their tables, see [Repair on table destinations](#repair-on-table-destinations-experimental). `bigquery`, `databricks`, `clickhouse`, `sheets`, `pubsub`, `kafka` and `devnull` are refused before any read or write. |
 | A table destination whose `write_mode` is not `append` | Refused at preflight: `RNL-REPAIR-WRITE-MODE-UNSUPPORTED`, naming the destination type. A repair changes rows of a table that a live run only appends to. |
 | The pipeline's documents give another output identity than the committed view (a manifest change that changed the columns or the transformations) | Refused: `RNL-REPAIR-IDENTITY-MISMATCH`. A repair writes into the same folder only under the same identity. |
 
@@ -330,7 +330,7 @@ the live cursor.
 | `bigquery` | No: `RNL-REPAIR-DESTINATION-UNSUPPORTED` | | |
 | `databricks` | No: `RNL-REPAIR-DESTINATION-UNSUPPORTED` | | |
 | `clickhouse` | No: `RNL-REPAIR-DESTINATION-UNSUPPORTED`; it keeps no commit pointer to record a repair's progress in | | |
-| `sheets`, `pubsub`, `devnull` | No: they keep no table of rows that a range could be replaced in | | |
+| `sheets`, `pubsub`, `kafka`, `devnull` | No: they keep no table of rows that a range could be replaced in | | |
 
 The destination's manifest declares what its repair accepts (`repair.dedup` and `repair.commit`), and the repair
 commands refuse what it does not declare before they read anything. A table destination repairs a stream whose

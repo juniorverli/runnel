@@ -1,0 +1,17 @@
+api_version: runnel/v1
+kind: pipeline
+id: api-first-page
+source:
+  manifest: api
+  config:
+    page_size: 100
+destination:
+  manifest: local
+  config:
+    path: data
+    format: parquet
+output:
+  write_mode: append
+streams:
+  - name: items
+    sync_mode: full_refresh

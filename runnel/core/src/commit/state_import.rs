@@ -293,6 +293,7 @@ fn import_stream_cursor_states_inner(
                 stream_key.clone(),
                 CursorCheckpoint {
                     boundary_records: Default::default(),
+                    http_validators: None,
                     schema_version: if value.is_object() {
                         super::PARTITIONED_CURSOR_STATE_SCHEMA_VERSION
                     } else {

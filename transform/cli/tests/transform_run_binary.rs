@@ -91,12 +91,16 @@ fn a_run_without_inputs_refuses_with_the_input_selection_code_and_exit_code_2() 
         text(&output.stderr),
         "configuration_invalid\nRNL-CLI-PIPELINE-REQUIRED [pipeline] Provide --pipeline.\n"
     );
+    // A failed `--json` run prints its error document on stdout and the code as text on stderr.
     let output = transform(&["run", "--json"], &[], &dir);
     assert_eq!(output.status.code(), Some(2));
-    assert_eq!(text(&output.stdout), "");
+    assert_eq!(
+        text(&output.stdout),
+        "{\"code\":\"configuration_invalid\",\"diagnostics\":[{\"code\":\"RNL-CLI-PIPELINE-REQUIRED\",\"document\":\"pipeline\",\"message\":\"Provide --pipeline.\",\"path\":\"\"}],\"hint\":\"Run runnel validate against the same pipeline and fix the diagnostics.\"}\n"
+    );
     assert_eq!(
         text(&output.stderr),
-        "{\"code\":\"configuration_invalid\",\"diagnostics\":[{\"code\":\"RNL-CLI-PIPELINE-REQUIRED\",\"document\":\"pipeline\",\"message\":\"Provide --pipeline.\",\"path\":\"\"}],\"hint\":\"Run runnel validate against the same pipeline and fix the diagnostics.\"}\n"
+        "configuration_invalid\nRNL-CLI-PIPELINE-REQUIRED [pipeline] Provide --pipeline.\n"
     );
 }
 
@@ -117,7 +121,7 @@ fn an_invalid_idempotency_key_max_runs_deadline_and_a_wrong_pin_stop_the_run_wit
     let project = Project::new("start");
     let file = project.project_file();
     let file = file.to_str().unwrap();
-    for (args, env, stderr) in [
+    for (args, env, stdout, stderr) in [
         (
             vec![
                 "run",
@@ -127,6 +131,7 @@ fn an_invalid_idempotency_key_max_runs_deadline_and_a_wrong_pin_stop_the_run_wit
                 "has a space",
             ],
             vec![],
+            "",
             "RNL-RUN-IDEMPOTENCY-KEY-INVALID\n",
         ),
         (
@@ -142,6 +147,7 @@ fn an_invalid_idempotency_key_max_runs_deadline_and_a_wrong_pin_stop_the_run_wit
             ],
             vec![],
             "{\"code\":\"RNL-RUN-MAX-RUNS-INVALID\",\"hint\":\"Pass a --max-runs from 1 to 1000.\"}\n",
+            "RNL-RUN-MAX-RUNS-INVALID\n",
         ),
         (
             vec!["run", "--pipeline", file, "--idempotency-key", "matrix-key"],
@@ -150,6 +156,7 @@ fn an_invalid_idempotency_key_max_runs_deadline_and_a_wrong_pin_stop_the_run_wit
                 PIN,
                 "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
             )],
+            "",
             "RNL-RUN-PIPELINE-CONFIG-MISMATCH\n",
         ),
     ] {
@@ -160,7 +167,7 @@ fn an_invalid_idempotency_key_max_runs_deadline_and_a_wrong_pin_stop_the_run_wit
             "{args:?}: {}",
             text(&output.stderr)
         );
-        assert_eq!(text(&output.stdout), "", "{args:?}");
+        assert_eq!(text(&output.stdout), stdout, "{args:?}");
         assert_eq!(text(&output.stderr), stderr, "{args:?}");
     }
 }
@@ -242,12 +249,12 @@ fn domain_events_on_the_destination_fail_closed_without_the_events_feature() {
     );
     let stderr = text(&output.stderr);
     assert_eq!(output.status.code(), Some(2), "{stderr}");
-    assert_eq!(text(&output.stdout), "");
-    let failure: serde_json::Value = serde_json::from_str(stderr.trim()).expect("a JSON failure");
-    assert_eq!(failure["code"], "configuration_invalid", "{stderr}");
+    let stdout = text(&output.stdout);
+    let failure: serde_json::Value = serde_json::from_str(stdout.trim()).expect("a JSON failure");
+    assert_eq!(failure["code"], "configuration_invalid", "{stdout}");
     assert_eq!(
         failure["diagnostics"][0]["code"], "RNL-DESTINATION-EVENTS-NOT-COMPILED",
-        "{stderr}"
+        "{stdout}"
     );
 }
 
@@ -272,12 +279,12 @@ fn iceberg_table_on_the_destination_fails_closed_without_the_iceberg_feature() {
     );
     let stderr = text(&output.stderr);
     assert_eq!(output.status.code(), Some(2), "{stderr}");
-    assert_eq!(text(&output.stdout), "");
-    let failure: serde_json::Value = serde_json::from_str(stderr.trim()).expect("a JSON failure");
-    assert_eq!(failure["code"], "configuration_invalid", "{stderr}");
+    let stdout = text(&output.stdout);
+    let failure: serde_json::Value = serde_json::from_str(stdout.trim()).expect("a JSON failure");
+    assert_eq!(failure["code"], "configuration_invalid", "{stdout}");
     assert_eq!(
         failure["diagnostics"][0]["code"], "RNL-DESTINATION-ICEBERG-NOT-COMPILED",
-        "{stderr}"
+        "{stdout}"
     );
 }
 
@@ -328,7 +335,7 @@ fn unusable_memory_options_exit_2_naming_the_setting_to_change() {
     );
     assert_eq!(output.status.code(), Some(2));
     let failure: serde_json::Value =
-        serde_json::from_str(text(&output.stderr).trim()).expect("JSON failure");
+        serde_json::from_str(text(&output.stdout).trim()).expect("JSON failure");
     assert_eq!(failure["code"], "resources_invalid", "{failure}");
     assert!(
         failure["message"]

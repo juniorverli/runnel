@@ -32,7 +32,7 @@ all options are unspecified.
 Run these cases without an external corpus, provider, credentials or destination:
 
 ```sh
-cargo test --locked -p runnel-core --test semantic_replays
+cargo test --locked -p runnel-core --features airbyte-import --test integration semantic_replays::
 cargo run --locked -p manifest-conformance -- --replay-only \
   --report target/independent-semantic-replays.json
 ```

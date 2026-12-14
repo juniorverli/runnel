@@ -1,10 +1,10 @@
 //! `runnel iceberg maintain`: expires the old snapshot references of the Iceberg tables a destination
 //! publishes. It opens the catalog and reads the credential the way `runnel run` does, through
 //! `iceberg_publication::maintain_destination`, so the maintenance commit uses the run's own catalog.
-#[cfg(feature = "iceberg")]
+#[cfg(feature = "iceberg-rest")]
 use runnel_runtime::exit::{EXIT_FAILURE, EXIT_NOT_STARTED, EXIT_SUCCESS};
 use std::path::PathBuf;
-#[cfg(feature = "iceberg")]
+#[cfg(feature = "iceberg-rest")]
 use std::process::ExitCode;
 
 #[derive(clap::Args)]
@@ -21,7 +21,7 @@ pub(crate) enum IcebergCommand {
 }
 
 #[derive(clap::Args)]
-#[cfg_attr(not(feature = "iceberg"), allow(dead_code))]
+#[cfg_attr(not(feature = "iceberg-rest"), allow(dead_code))]
 pub(crate) struct MaintainArgs {
     /// Pipeline document; it names its source and destination.
     #[arg(long)]
@@ -32,7 +32,7 @@ pub(crate) struct MaintainArgs {
     retain_snapshots: u32,
 }
 
-#[cfg(feature = "iceberg")]
+#[cfg(feature = "iceberg-rest")]
 pub(crate) fn run(args: IcebergArgs) -> ExitCode {
     let IcebergCommand::Maintain(args) = args.command;
     let loaded = match super::load_executable_pipeline(args.pipeline.as_deref()) {

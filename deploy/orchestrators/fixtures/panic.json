@@ -1,0 +1,20 @@
+{
+  "name": "panic",
+  "recorded": false,
+  "source": "written by hand from common/runtime/src/result.rs and runnel/cli/src/commands/run.rs; not recorded from a binary",
+  "exit_code": 101,
+  "stdout": "",
+  "stderr": "{\"severity\":\"ERROR\",\"message\":\"runnel_panic\",\"panic_message\":null,\"panic_payload\":\"formatted\",\"location\":\"src/lib.rs:1:1\",\"run_id\":\"4292e6a0-80d6-58ea-9fab-5429880617b9\",\"pipeline_id\":\"example-pipeline\"}\n",
+  "expected": {
+    "kind": "panic",
+    "retryable": true,
+    "next_key": "new",
+    "run_id": "4292e6a0-80d6-58ea-9fab-5429880617b9",
+    "error_code": null,
+    "reused": false,
+    "idle": false,
+    "records": 0,
+    "windows_remaining": false,
+    "exit_code": 101
+  }
+}

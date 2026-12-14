@@ -681,3 +681,66 @@ The native schema also accepts `decoder: default` to use the implicit JSON decod
 additional cursor read formats. An incremental bound can be a string using the cursor format,
 a `{datetime, format}` mapping with its own optional format, or a `{template}` mapping for a
 bare date expression.
+
+### The `protobuf` decoder
+
+A stream whose response body is one protobuf message sets `decoder` to `protobuf`:
+
+```yaml
+streams:
+  - name: snapshots
+    path: feed
+    decoder:
+      type: protobuf
+      descriptor: feed.pb
+      message: feed.v1.Feed
+      carry:
+        - {from: [header, taken_at], into: [entity], as: snapshot_time}
+    records_path: [entity]
+```
+
+- `descriptor` is the path, beside the manifest, of a serialized `FileDescriptorSet`, as
+  `protoc --include_imports --descriptor_set_out=feed.pb feed.proto` writes it. The file stays inside
+  the manifest's folder (`RNL-PROTOBUF-DESCRIPTOR-OUTSIDE-BUNDLE`), is read when the Pipeline
+  loads (`RNL-PROTOBUF-DESCRIPTOR-READ`) and is at most 4 MiB (`RNL-PROTOBUF-DESCRIPTOR-TOO-LARGE`).
+- `message` is the full name of the message the body holds, `package.Name`. A name the descriptor
+  does not define is refused when the Pipeline loads (`RNL-EXECUTION-PROTOBUF-MESSAGE`), and a
+  file that is not a descriptor set with `RNL-EXECUTION-PROTOBUF-DESCRIPTOR`.
+- The message becomes one JSON document with the proto field names, 64-bit integers as numbers,
+  enums by name and bytes as base64; `records_path` then selects the records from it, as for any
+  JSON body. It is the same conversion the [gRPC streaming source](streaming-grpc.md) applies, so a
+  record has the same shape in both. No code is generated for the API.
+- `carry` (optional, up to 8 entries) copies a value of the message into every element of one of its
+  repeated fields: `from` and `into` are field names from the root of the message, and `as` is the
+  field each element gets. It is for a value a record needs and its own part of the message does
+  not hold, such as the time a snapshot was taken. A path that is not in the message copies
+  nothing; an element that already has a field of that name stops the read with
+  `RNL-EXECUTION-COLLISION`.
+- The body is read whole, like an XML body, and may not be larger than the response limit
+  (`RNL-EXECUTION-PROTOBUF-BODY-TOO-LARGE`); bytes that are not the message fail with
+  `RNL-EXECUTION-PROTOBUF-BODY`. The decoded JSON is charged to the run's memory budget.
+- A `transformations.filter` condition may read `stream_state`, the committed cursor of the stream,
+  next to `record`. With an `incrementing_count` cursor on a carried value, a filter such as
+  `{{ record.snapshot_time > stream_state.get('snapshot_time', 0) }}` keeps a feed that the
+  publisher replaces from writing the same snapshot twice.
+- The decoder is in the `protobuf` Cargo feature, which the `grpc` feature includes. A build
+  without it loads and validates the manifest, and a read fails with `RNL-EXECUTION-UNSUPPORTED`.
+  See [build features](../operations/build-features.md). The shipped
+  [`gtfs-realtime` source](sources/gtfs-realtime.md) is one use.
+
+### Conditional requests
+
+A stream that pulls a snapshot the publisher replaces can ask the server for the response only when
+it changed. Set `conditional_get: true` on a stream that is one `GET` with an `incrementing_count`
+cursor (no `pagination`, `partitions`, `body`, `job`, `files` or `streaming`, no secret in the
+`url` or the `path`, and no credential sent in the query; send a key in a header, and keep a secret
+out of `params`: the loader does not check `params` for one yet). The first request of a run sends the
+`ETag` of the response the last run committed as `If-None-Match` and its `Last-Modified` as
+`If-Modified-Since`, whichever the response carried. A `304 Not Modified` ends the read with no
+record and changes nothing: the checkpoint stays as it was, and `runnel run --json` lists the
+stream under `not_modified`. A `200` brings its own validators, which are stored with the stream's
+cursor in the same commit, together with a digest of the URL they answered, so a changed
+configuration value never sends them to another URL. A server that sends no validator, or answers
+`200` whatever it is sent, costs the download and nothing else. The flag is `true` or absent.
+Status: written without a compiler and not run; whether a publisher sends validators and answers
+`304` is unverified. The [design note](../architecture/conditional-get-note.md) has the details.

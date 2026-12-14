@@ -19,7 +19,7 @@
 //! every live file in one manifest instead (a regroup), so the manifest list stays far below the read
 //! cap. `expire_snapshots` removes old snapshot references by a metadata commit that asserts `main`
 //! and keeps every snapshot a ref names. It deletes no object.
-use crate::catalog::{CatalogError, IcebergCatalog, LoadedTable, TableObjectRead};
+use crate::catalog::{CatalogError, IcebergCatalog, LoadedTable, LocationScheme, TableObjectRead};
 use runnel_core::digest::sha256_hex;
 use runnel_core::execution::{ExecutionError, ObjectPort};
 use runnel_formats::iceberg::{
@@ -82,6 +82,8 @@ pub struct Publication<'a> {
     /// The destination's bucket. The table's location must lie in it: the publication writes its metadata
     /// objects there, and reads them back from there.
     pub bucket: &'a str,
+    /// The object store the bucket belongs to. The table's location must use this store's scheme.
+    pub scheme: LocationScheme,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -140,16 +142,20 @@ impl PublishError {
 /// metadata object.
 ///
 /// # Errors
-/// `LocationBucket` for another bucket, and `Catalog(InvalidResponse)` for a location that is not a
-/// `gs://` URI with a safe path.
-pub fn check_table_bucket(table: &LoadedTable, bucket: &str) -> Result<(), PublishError> {
+/// `LocationBucket` for another bucket, and `Catalog(InvalidResponse)` for a location that is not a URI of
+/// the destination's scheme with a safe path.
+pub fn check_table_bucket(
+    table: &LoadedTable,
+    scheme: LocationScheme,
+    bucket: &str,
+) -> Result<(), PublishError> {
     let location = table
         .metadata
         .get("location")
         .and_then(Value::as_str)
         .ok_or(PublishError::Catalog(CatalogError::InvalidResponse))?;
-    let (table_bucket, _) =
-        split_location(location).ok_or(PublishError::Catalog(CatalogError::InvalidResponse))?;
+    let (table_bucket, _) = split_location(location, scheme)
+        .ok_or(PublishError::Catalog(CatalogError::InvalidResponse))?;
     if table_bucket == bucket {
         Ok(())
     } else {
@@ -197,7 +203,7 @@ pub fn publish_snapshot<C: IcebergCatalog, S: ObjectPort + TableObjectRead>(
         publication.partition_column,
         timeout,
     )?;
-    check_table_bucket(&loaded, publication.bucket)?;
+    check_table_bucket(&loaded, publication.scheme, publication.bucket)?;
     // Checked before anything is written: this publication writes format version 2 metadata only.
     if loaded
         .metadata
@@ -213,9 +219,13 @@ pub fn publish_snapshot<C: IcebergCatalog, S: ObjectPort + TableObjectRead>(
         .get("location")
         .and_then(Value::as_str)
         .ok_or(PublishError::Catalog(CatalogError::InvalidResponse))?;
-    let (bucket, prefix) = split_location(table_location)
+    let (bucket, prefix) = split_location(table_location, publication.scheme)
         .ok_or(PublishError::Catalog(CatalogError::InvalidResponse))?;
-    let root = TableLocation { bucket, prefix };
+    let root = TableLocation {
+        scheme: publication.scheme,
+        bucket,
+        prefix,
+    };
     let current_schema_id = loaded
         .metadata
         .get("current-schema-id")
@@ -585,8 +595,9 @@ fn expired_snapshots(metadata: &Value, retain: usize) -> Result<Vec<i64>, Publis
         .collect())
 }
 
-/// The table's location in its bucket: the bucket, and the object prefix of its files.
+/// The table's location in its bucket: the store's scheme, the bucket, and the object prefix of its files.
 struct TableLocation<'a> {
+    scheme: LocationScheme,
     bucket: &'a str,
     prefix: &'a str,
 }
@@ -751,7 +762,8 @@ fn plan_diff<S: TableObjectRead>(
         Vec::with_capacity(base_manifests.len());
     let mut all_base_files: Vec<IcebergDataFile> = Vec::new();
     for list_entry in &base_manifests {
-        let (bucket, path) = split_location(&list_entry.manifest_path).ok_or(unreadable)?;
+        let (bucket, path) =
+            split_location(&list_entry.manifest_path, table.scheme).ok_or(unreadable)?;
         let under_table =
             table.prefix.is_empty() || path.starts_with(&format!("{}/", table.prefix));
         if bucket != table.bucket || !under_table {
@@ -867,7 +879,7 @@ fn read_manifest_list<S: TableObjectRead>(
         .get("manifest-list")
         .and_then(Value::as_str)
         .ok_or(unreadable)?;
-    let (bucket, path) = split_location(uri).ok_or(unreadable)?;
+    let (bucket, path) = split_location(uri, table.scheme).ok_or(unreadable)?;
     let under_table = table.prefix.is_empty() || path.starts_with(&format!("{}/", table.prefix));
     if bucket != table.bucket || !under_table {
         return Err(unreadable);
@@ -1126,10 +1138,14 @@ fn current_main(metadata: &Value) -> Result<Option<i64>, PublishError> {
     }
 }
 
-/// Splits `gs://BUCKET/PREFIX` into the bucket and the object prefix (empty for a bucket root).
+/// Splits `SCHEME://BUCKET/PREFIX` into the bucket and the object prefix (empty for a bucket root).
+/// The scheme must be one `scheme` accepts: `gs` for Google Cloud Storage, `s3` or `s3a` for S3.
 /// Refuses empty segments and dot-segments, so no object name escapes the table.
-fn split_location(location: &str) -> Option<(&str, &str)> {
-    let rest = location.strip_prefix("gs://")?;
+fn split_location(location: &str, scheme: LocationScheme) -> Option<(&str, &str)> {
+    let (written, rest) = location.split_once("://")?;
+    if !scheme.accepts(written) {
+        return None;
+    }
     let (bucket, prefix) = rest.split_once('/').unwrap_or((rest, ""));
     let safe_prefix = prefix.is_empty()
         || prefix

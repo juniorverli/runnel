@@ -51,7 +51,7 @@ pub(crate) fn repair_refusal_detail(code: &str, destination_type: &str) -> Strin
         "clickhouse" => {
             "it keeps no commit pointer, so a repair has no state to record its progress in"
         }
-        "pubsub" | "sheets" | "devnull" => {
+        "pubsub" | "kafka" | "sheets" | "devnull" => {
             "it keeps no table of rows that a range could be replaced in"
         }
         _ => "this release repairs the destinations that name a repair in their manifest",

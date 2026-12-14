@@ -1,0 +1,36 @@
+# Example Kestra flow that runs `runnel run` on a schedule in a Docker task runner.
+# Example only: not run in CI or against Kestra. Every statement about Kestra below is unverified
+# (written from memory, not checked against a pinned version), including the task and trigger type
+# names, the `taskRunner` block and the expression fields.
+#
+# Key       : `kestra-<execution id>`: stable for one execution (unverified: that the id is made of
+#             characters `--idempotency-key` accepts; render it before relying on it).
+# Retry     : none here. A retry of the same execution would reuse the key and return a stored
+#             failure; start a new execution instead, which has a new key.
+# Cancel    : killing the task stops the container with SIGTERM first (unverified).
+# Logs      : the task log carries the one-line JSON events from stderr.
+# Image     : the image entrypoint is `runnel`. Whether the Docker task runner replaces it, so that the
+#             command line must start with `runnel` as below, and how to give the container the
+#             pipeline documents (a volume or input files) are unverified.
+# Result    : the JSON result is on stdout for a success. A fresh failure prints its error object on
+#             stderr, so a flow that parses stdout sees nothing on failure; read the exit code.
+id: runnel_sync
+namespace: example.runnel
+tasks:
+  - id: run
+    type: io.kestra.plugin.scripts.shell.Commands
+    timeout: PT14M
+    taskRunner:
+      type: io.kestra.plugin.scripts.runner.docker.Docker
+      # Replace `<version>@sha256:<image-digest>` with the release image tag and digest.
+      image: "ghcr.io/juniorverli/runnel:<version>@sha256:<image-digest>"
+    commands:
+      - >-
+        runnel run
+        --pipeline /etc/runnel/config/pipelines/example-pipeline/pipeline.yaml
+        --idempotency-key kestra-{{ execution.id }}
+        --json
+triggers:
+  - id: every_15_minutes
+    type: io.kestra.plugin.core.trigger.Schedule
+    cron: "*/15 * * * *"

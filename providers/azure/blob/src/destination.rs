@@ -165,8 +165,8 @@ impl DestinationContract for AzureBlobDestinationContract {
         }
         Some(spec)
     }
-    /// The object fields without `bucket`, `table`, `iceberg` and `raw_path`, plus this destination's
-    /// own fields. The container replaces the bucket as the namespace.
+    /// The object fields without `bucket` and `raw_path`, plus this destination's own fields. The
+    /// container replaces the bucket as the namespace.
     fn allowed_fields(&self) -> &'static [&'static str] {
         static FIELDS: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
         FIELDS

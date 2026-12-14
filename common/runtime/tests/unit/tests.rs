@@ -1,7 +1,7 @@
 #[test]
 fn compiled_feature_constants_match_runtime_crate_features() {
     assert_eq!(super::EVENTS_COMPILED, cfg!(feature = "events"));
-    assert_eq!(super::ICEBERG_COMPILED, cfg!(feature = "iceberg"));
+    assert_eq!(super::ICEBERG_COMPILED, cfg!(feature = "iceberg-rest"));
 }
 
 #[test]

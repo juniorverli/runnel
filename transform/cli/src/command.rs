@@ -27,7 +27,7 @@ use uuid::Uuid;
 use runnel_runtime::cancellation::{self, SignalCancellation};
 use runnel_runtime::cloud_execution::{attach_cloud_run_execution, cloud_run_execution_reference};
 use runnel_runtime::composition;
-use runnel_runtime::exit::{EXIT_RUN_FAILED, EXIT_SUCCESS, failed_exit_code};
+use runnel_runtime::exit::{EXIT_SUCCESS, failed_exit_code, run_failure_exit_code};
 pub use runnel_runtime::invocation::logical_run_id;
 use runnel_runtime::invocation::{
     chained_run_id, configured_pipeline_digest, pipeline_digest_matches, runs_again,
@@ -301,7 +301,7 @@ fn load_for_run(args: &RunArgs) -> Result<ValidatedConfiguration, ValidationFail
 }
 
 /// Refuses what `runnel-transform run` does not run: a destination that is neither GCS nor local, or an Iceberg table
-/// when `runnel-runtime` was built without the `iceberg` feature. Nothing has run when it
+/// when `runnel-runtime` was built without the `iceberg-rest` feature. Nothing has run when it
 /// refuses.
 pub fn refuse_unsupported(loaded: &ValidatedConfiguration) -> Result<(), ValidationFailure> {
     if !runnel_core::destinations::runtime(&loaded.destination_type)
@@ -662,6 +662,8 @@ where
                     .and_then(|(manifest, _)| idle_published(manifest)),
             },
         );
+        // The code of a failed run borrows from the result, which the match below takes apart.
+        let failure_exit = run_failure_exit_code(terminal_state, error_code);
         match result {
             Ok((manifest, reused)) => {
                 if runs_again(&manifest, runs, args.max_runs, cancellation.is_cancelled()) {
@@ -714,7 +716,7 @@ where
                     None,
                     failure.history_diagnostic(),
                 );
-                return failed_exit_code(terminal_state).unwrap_or(EXIT_RUN_FAILED);
+                return failure_exit;
             }
         }
         break;

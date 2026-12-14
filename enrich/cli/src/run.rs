@@ -44,7 +44,7 @@ use runnel_runtime::derived::publication::{
     output_retry_shared, output_runner_reporting, retry_idle_outputs,
 };
 use runnel_runtime::derived::run::{NoHttp, OutputProducer, Stage, run_derived};
-use runnel_runtime::exit::{EXIT_RUN_FAILED, EXIT_SUCCESS, failed_exit_code};
+use runnel_runtime::exit::{EXIT_SUCCESS, failed_exit_code, run_failure_exit_code};
 use runnel_runtime::invocation::{
     chained_run_id, configured_pipeline_digest, pipeline_digest_matches, runs_again,
     valid_idempotency_key,
@@ -857,6 +857,8 @@ pub fn execute<K: CancellationPort>(
                 step_failure: None,
             },
         );
+        // The code of a failed run borrows from the result, which the match below takes apart.
+        let failure_exit = run_failure_exit_code(terminal_state, error_code);
         match result {
             Ok((manifest, reused)) => {
                 // After the output commit only: a run that failed, or that found its outcome already
@@ -923,7 +925,7 @@ pub fn execute<K: CancellationPort>(
                     None,
                     failure.history_diagnostic(),
                 );
-                return failed_exit_code(terminal_state).unwrap_or(EXIT_RUN_FAILED);
+                return failure_exit;
             }
         }
         break;

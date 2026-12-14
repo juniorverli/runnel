@@ -4,6 +4,7 @@ publish = false
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+autotests = false
 rust-version.workspace = true
 
 [features]
@@ -11,8 +12,10 @@ default = []
 # gRPC server streams for streaming reads (experimental): the `open_grpc_stream` method of the
 # port, over tonic's HTTP/2 client and the rustls the workspace already uses. Messages are
 # converted to JSON dynamically from a descriptor set or from server reflection (prost-reflect);
-# no code is generated per API.
+# no code is generated per API. The conversion itself is `runnel_core::protobuf`, shared with the
+# `protobuf` response decoder, so this feature turns that feature of the core on.
 grpc = [
+    "runnel-core/protobuf",
     "dep:tonic",
     "dep:prost",
     "dep:prost-reflect",
@@ -56,3 +59,24 @@ sha2.workspace = true
 
 [lints]
 workspace = true
+
+# One integration test executable: the test files of `tests/` that are not standalone are modules of
+# `tests/integration.rs`.
+[[test]]
+name = "integration"
+path = "tests/integration.rs"
+
+# standalone: asserts that a refused request returns within one second
+[[test]]
+name = "egress"
+path = "tests/egress.rs"
+
+# standalone: asserts that a stalled body times out within six seconds
+[[test]]
+name = "file_download"
+path = "tests/file_download.rs"
+
+# standalone: reads RUNNEL_LIVE_POKEAPI and sends a real request when it is set
+[[test]]
+name = "pokeapi_live"
+path = "tests/pokeapi_live.rs"

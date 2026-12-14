@@ -22,6 +22,7 @@
     "destinations/devnull/manifest.yaml",
     "destinations/duckdb/manifest.yaml",
     "destinations/gcs/manifest.yaml",
+    "destinations/kafka/manifest.yaml",
     "destinations/local/manifest.yaml",
     "destinations/mssql/manifest.yaml",
     "destinations/mysql/manifest.yaml",

@@ -255,6 +255,7 @@ fn check_probes_the_declared_key_and_cursor_with_quoted_names() {
         statements.table,
         r#"SELECT * FROM "public"."orders" LIMIT 0"#
     );
+    assert_eq!(statements.all_columns, None);
     assert_eq!(
         statements.columns.as_deref(),
         Some(r#"SELECT "we""ird", "id", "updated_id" FROM "public"."orders" LIMIT 0"#)
@@ -569,4 +570,82 @@ fn local_postgres_snapshot_and_incremental_resume() {
         &Limits::default(),
     );
     assert_eq!(failed.err(), Some(ExecutionError::Unsupported));
+}
+
+fn column_documents() -> (Value, Value) {
+    let (mut source, mut pipeline) = documents();
+    source["streams"][0]["json_schema"] = json!({
+        "type": "object",
+        "required": ["id"],
+        "properties": {
+            "id": {"type": "integer"},
+            "updated_id": {"type": "integer"},
+            "email": {"type": "string"},
+            "total": {"type": "number"}
+        }
+    });
+    pipeline["streams"][0]["columns"] = json!(["id", "updated_id", "total"]);
+    (source, pipeline)
+}
+
+#[test]
+fn listed_columns_reach_the_plan_and_narrow_the_declared_schema() {
+    let (source, pipeline) = column_documents();
+    let plan = compile_document(&source, &pipeline).unwrap();
+    assert_eq!(
+        plan.adapter_plan["queries"][0]["columns"],
+        json!(["id", "updated_id", "total"])
+    );
+    let schema = plan.streams[0].json_schema.as_ref().unwrap();
+    assert!(schema["properties"].get("email").is_none());
+    assert!(schema["properties"].get("total").is_some());
+    assert!(
+        plan.adapter_plan["queries"][0]["json_schema"]["properties"]
+            .get("email")
+            .is_none()
+    );
+}
+
+#[test]
+fn an_unknown_column_and_a_dropped_key_or_cursor_are_refused_offline() {
+    let (source, mut pipeline) = column_documents();
+    pipeline["streams"][0]["columns"] = json!(["id", "updated_id", "nope"]);
+    assert_eq!(
+        compile_document(&source, &pipeline).unwrap_err().code,
+        "RNL-COLUMNS-UNKNOWN"
+    );
+    pipeline["streams"][0]["columns"] = json!(["updated_id", "total"]);
+    assert_eq!(
+        compile_document(&source, &pipeline).unwrap_err().code,
+        "RNL-COLUMNS-KEY-OMITTED"
+    );
+    pipeline["streams"][0]["columns"] = json!(["id", "total"]);
+    assert_eq!(
+        compile_document(&source, &pipeline).unwrap_err().code,
+        "RNL-COLUMNS-KEY-OMITTED"
+    );
+    pipeline["streams"][0]["columns"] = json!([]);
+    assert_eq!(
+        compile_document(&source, &pipeline).unwrap_err().code,
+        "RNL-COLUMNS-INVALID"
+    );
+}
+
+#[test]
+fn check_of_a_listed_stream_probes_the_listed_columns_and_proves_each_exists() {
+    let plan =
+        json!({"schema":"public","table":"orders","primary_key":["id"],"columns":["id","total"]});
+    let statements = check_statements(&plan, false).unwrap();
+    assert_eq!(
+        statements.table,
+        r#"SELECT "id", "total" FROM "public"."orders" LIMIT 0"#
+    );
+    assert_eq!(
+        statements.all_columns.as_deref(),
+        Some(r#"SELECT * FROM "public"."orders" LIMIT 0"#)
+    );
+    assert_eq!(
+        statements.selected,
+        Some(vec!["id".to_owned(), "total".to_owned()])
+    );
 }

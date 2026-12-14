@@ -54,6 +54,8 @@ fn register_compiled() -> Vec<&'static str> {
         runnel_redshift::register().expect("redshift");
         #[cfg(feature = "clickhouse")]
         runnel_clickhouse::register().expect("clickhouse");
+        #[cfg(feature = "kafka")]
+        runnel_kafka::register().expect("kafka");
     });
     types.push("devnull");
     #[cfg(feature = "sheets")]
@@ -86,6 +88,8 @@ fn register_compiled() -> Vec<&'static str> {
     types.push("redshift");
     #[cfg(feature = "clickhouse")]
     types.push("clickhouse");
+    #[cfg(feature = "kafka")]
+    types.push("kafka");
     types
 }
 

@@ -91,7 +91,7 @@ cleanup_failures=0
 json_get() { # file dotted.path -> value or empty
   "$ci_bin" json-get "$1" "$2" --optional
 }
-run_error_code() { # Lifecycle events precede the final error envelope on stderr.
+run_error_code() { # The error envelope is the last line of the --json output file (standard output).
   tail -n 1 "$1" | "$ci_bin" json-get - code --optional
 }
 record() { # scenario status detail
@@ -252,11 +252,11 @@ cli_run g2b gcs g2b
 refused_rc=$rc
 wait "$holder" || true
 rm -f "$work/slow"
-if ((holding)) && [[ $(cat "$work/g2a.rc" 2>/dev/null) == 0 ]] && [[ $refused_rc != 0 ]] &&
-  [[ $(run_error_code "$work/g2b.err") == pipeline_active ]]; then
+if ((holding)) && [[ $(cat "$work/g2a.rc" 2>/dev/null) == 0 ]] && [[ $refused_rc == 75 ]] &&
+  [[ $(run_error_code "$work/g2b.json") == pipeline_active ]]; then
   record gcs-concurrent-conflict passed "second run refused with pipeline_active while the first held the lease"
 else
-  record gcs-concurrent-conflict failed "holding=$holding holder_rc=$(cat "$work/g2a.rc" 2>/dev/null) second rc=$refused_rc code=$(run_error_code "$work/g2b.err")"
+  record gcs-concurrent-conflict failed "holding=$holding holder_rc=$(cat "$work/g2a.rc" 2>/dev/null) second rc=$refused_rc code=$(run_error_code "$work/g2b.json")"
 fi
 
 # 3. BigQuery: publish, reuse, then refuse a table whose ownership label was removed.

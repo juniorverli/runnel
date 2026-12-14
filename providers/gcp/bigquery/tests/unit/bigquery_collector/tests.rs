@@ -127,6 +127,7 @@ fn bigquery_record_collector_uses_validated_stream_selection_and_bounds_pages() 
     assert_eq!(collector.page(9, &[]), Err(ExecutionError::Sink));
     let checkpoint = CursorCheckpoint {
         boundary_records: Default::default(),
+        http_validators: None,
         schema_version: 2,
         identity: CursorIdentity {
             manifest_version: "0.1.0".into(),

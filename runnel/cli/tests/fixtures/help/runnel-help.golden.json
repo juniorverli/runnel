@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "binary": "runnel",
-  "version": "0.1.0-rc.2",
+  "version": "0.1.0-rc.3",
   "global_arguments": [
     {
       "long": "--log-level",
@@ -884,6 +884,9 @@
         "pipeline:reads"
       ],
       "effect": "none",
+      "effect_flags": {
+        "--record": "writes_files"
+      },
       "reaches": [
         "source"
       ],
@@ -909,7 +912,29 @@
           "default": "1",
           "required": false,
           "repeatable": false
+        },
+        {
+          "long": "--record",
+          "value_name": "RECORD",
+          "value_type": "path",
+          "required": false,
+          "repeatable": false,
+          "help": "Write the requests and answers of this run to a new folder, without a credential in them"
+        },
+        {
+          "long": "--replay",
+          "value_name": "REPLAY",
+          "value_type": "path",
+          "required": false,
+          "repeatable": false,
+          "help": "Serve this run from a folder made with `--record`, with no network; an unmatched request fails"
         }
+      ],
+      "conflicts": [
+        [
+          "--record",
+          "--replay"
+        ]
       ]
     },
     {
@@ -921,6 +946,9 @@
         "pipeline:reads"
       ],
       "effect": "none",
+      "effect_flags": {
+        "--record": "writes_files"
+      },
       "reaches": [
         "source"
       ],
@@ -946,7 +974,29 @@
           "default": "1",
           "required": false,
           "repeatable": false
+        },
+        {
+          "long": "--record",
+          "value_name": "RECORD",
+          "value_type": "path",
+          "required": false,
+          "repeatable": false,
+          "help": "Write the requests and answers of this run to a new folder, without a credential in them"
+        },
+        {
+          "long": "--replay",
+          "value_name": "REPLAY",
+          "value_type": "path",
+          "required": false,
+          "repeatable": false,
+          "help": "Serve this run from a folder made with `--record`, with no network; an unmatched request fails"
         }
+      ],
+      "conflicts": [
+        [
+          "--record",
+          "--replay"
+        ]
       ]
     },
     {
@@ -1372,7 +1422,7 @@
       "path": [
         "status"
       ],
-      "about": "Inspect one logical run through its pipeline-scoped commit pointer",
+      "about": "Inspect one logical run through its pipeline-scoped commit pointer, or list the newest runs",
       "takes_documents": [
         "pipeline:reads"
       ],
@@ -1393,8 +1443,61 @@
           "long": "--run-id",
           "value_name": "RUN_ID",
           "value_type": "string",
-          "required": true,
+          "required": false,
+          "repeatable": false,
+          "help": "The run to inspect, a UUID. Without it, the newest runs of the pipeline are listed"
+        },
+        {
+          "long": "--limit",
+          "value_name": "LIMIT",
+          "value_type": "integer",
+          "default": "10",
+          "required": false,
+          "repeatable": false,
+          "help": "With no --run-id, the most runs to list, newest first (1 to 100)"
+        },
+        {
+          "long": "--json",
+          "value_type": "boolean",
+          "required": false,
           "repeatable": false
+        }
+      ],
+      "conflicts": [
+        [
+          "--limit",
+          "--run-id"
+        ]
+      ]
+    },
+    {
+      "path": [
+        "state",
+        "show"
+      ],
+      "about": "Show the committed state of every stream of a pipeline: cursor, output schema, last committed run",
+      "takes_documents": [
+        "pipeline:reads"
+      ],
+      "effect": "none",
+      "reaches": [
+        "destination"
+      ],
+      "arguments": [
+        {
+          "long": "--pipeline",
+          "value_name": "PIPELINE",
+          "value_type": "path",
+          "required": true,
+          "repeatable": false,
+          "help": "The Pipeline document whose destination holds the commit pointer"
+        },
+        {
+          "long": "--redact-cursors",
+          "value_type": "boolean",
+          "required": false,
+          "repeatable": false,
+          "help": "Leave out the cursor values: show each cursor's kind, mode and partition count only"
         },
         {
           "long": "--json",

@@ -121,6 +121,36 @@ opening a connection. Check performs a bounded connection probe; discover uses
 the declared schemas and does not connect; read/run stream from PostgreSQL and
 publish through the existing shared fenced commit path.
 
+## Column selection
+
+A stream of the Pipeline can list the columns to read, with `columns: [id, updated_at, email]` in
+its `streams` entry (1 to 1000 distinct names). The list is validated before any connection is
+opened, against the schema the source document declares for the stream:
+
+- a name the schema does not hold is refused with `RNL-COLUMNS-UNKNOWN`;
+- a list that leaves out a primary-key column or the cursor column is refused with
+  `RNL-COLUMNS-KEY-OMITTED` (with change capture the key is always needed, because a delete is known
+  only by its key);
+- an empty list, a repeated name, a name that is not a plain identifier or a list over 1000 names is
+  refused with `RNL-COLUMNS-INVALID`.
+
+Without `columns` the stream reads every column, as before. With it, snapshot and cursor reads
+select only the listed columns, the declared output schema carries only them, and the record JSON
+lacks the others; the output contract (the `_runnel_*` control columns) is unchanged. In change
+capture the database still sends the whole row image of a change (PostgreSQL logical decoding, the
+MySQL binlog, SQL Server change tracking joins the listed columns only, BigQuery `CHANGES()`), and
+Runnel drops the unlisted columns once it has decoded them; this narrows the output, not the work
+the server does for a change.
+
+Selecting is not erasing. A table that already exists in the destination keeps a column that is no
+longer listed: new rows carry null there, under the destination's schema-drift `removal` policy
+(default `keep`; see [schema drift](../schema-drift.md)). Adding a column to the list later is a
+column addition under the same policy.
+
+When the source document omits `streams` (dynamic catalog), there is no declared schema, so the
+offline check cannot see an unknown column or a missing key: the live `check` and the run find it and
+refuse with a configuration error, which has no registered code of its own.
+
 ## JSON and JSONB values
 
 JSON/JSONB columns can contain objects, arrays, strings, booleans, numbers and

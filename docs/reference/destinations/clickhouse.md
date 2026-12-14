@@ -4,7 +4,8 @@
 
 | Fact | clickhouse |
 |---|---|
-| Status | Experimental. |
+| Evidence | Stand-ins only. Never run against a ClickHouse server. |
+| Stability | Experimental |
 | Cargo feature | `clickhouse` |
 | Full refresh write modes | `append`, `overwrite`, `overwrite_deduped` |
 | Incremental write modes | `append` |

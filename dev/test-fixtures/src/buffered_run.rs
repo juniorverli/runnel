@@ -193,8 +193,9 @@ static NEXT: AtomicUsize = AtomicUsize::new(0);
 impl Documents {
     pub(crate) fn new(label: &str) -> Self {
         let dir = std::env::temp_dir().join(format!(
-            "runnel-run-{label}-{}-{}",
+            "runnel-run-{label}-{}-{}-{}",
             std::process::id(),
+            module_path!().replace("::", "-"),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
         std::fs::create_dir_all(&dir).unwrap();

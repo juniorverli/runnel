@@ -338,6 +338,14 @@ fn compile_document(
     }
 
     let selected_streams = parse_selection(pipeline, &streams)?;
+    runnel_core::sources::columns::apply_column_selections(
+        pipeline,
+        &selected_streams,
+        &mut streams,
+        &mut query_plans,
+        &valid_identifier,
+        false,
+    )?;
     let plan = SourceDocumentPlan {
         streams,
         selected_streams,
@@ -676,28 +684,34 @@ fn execute(mut context: SourceRunContext<'_>) -> Result<ExecutionOutcome, Execut
         };
 
         let table_sql = format!("{}.{}", quote_identifier(schema), quote_identifier(table));
+        // Only the columns the pipeline lists are selected; none listed reads them all.
+        let selected_columns = runnel_core::sources::columns::from_plan(query)?;
+        let select_list = runnel_core::sources::columns::select_list(
+            selected_columns.as_deref(),
+            &quote_identifier,
+        );
         let (sql, bound_param): (String, Option<String>) = if incremental {
             let cursor_col = quote_identifier(cursor_field.ok_or(ExecutionError::Configuration)?);
             match &committed_cursor {
                 Some(CursorValue::Integer(n)) => (
                     format!(
-                        "SELECT * FROM {table_sql} WHERE {cursor_col} > CAST(? AS BIGINT) ORDER BY {cursor_col} ASC"
+                        "SELECT {select_list} FROM {table_sql} WHERE {cursor_col} > CAST(? AS BIGINT) ORDER BY {cursor_col} ASC"
                     ),
                     Some(n.to_string()),
                 ),
                 Some(CursorValue::Datetime(dt)) => (
                     format!(
-                        "SELECT * FROM {table_sql} WHERE {cursor_col} > CAST(? AS TIMESTAMPTZ) ORDER BY {cursor_col} ASC"
+                        "SELECT {select_list} FROM {table_sql} WHERE {cursor_col} > CAST(? AS TIMESTAMPTZ) ORDER BY {cursor_col} ASC"
                     ),
                     Some(dt.to_rfc3339_opts(chrono::SecondsFormat::Micros, true)),
                 ),
                 None => (
-                    format!("SELECT * FROM {table_sql} ORDER BY {cursor_col} ASC"),
+                    format!("SELECT {select_list} FROM {table_sql} ORDER BY {cursor_col} ASC"),
                     None,
                 ),
             }
         } else {
-            (format!("SELECT * FROM {table_sql}"), None)
+            (format!("SELECT {select_list} FROM {table_sql}"), None)
         };
 
         let mut stmt = conn.prepare(&sql).map_err(|_| ExecutionError::Http)?;
@@ -939,6 +953,14 @@ fn compile_dynamic_document(
             "json_schema": null,
         }));
     }
+    runnel_core::sources::columns::apply_column_selections(
+        pipeline,
+        &selected_streams,
+        &mut streams,
+        &mut queries,
+        &valid_identifier,
+        false,
+    )?;
     let plan = SourceDocumentPlan {
         streams,
         selected_streams,
@@ -1330,5 +1352,42 @@ mod tests {
         assert!(second.next_cursor_states.contains_key(&0));
 
         let _ = std::fs::remove_file(&db_path);
+    }
+
+    #[test]
+    fn listed_columns_are_validated_offline_and_reach_the_plan() {
+        let _ = register_source();
+        let doc = json!({
+            "api_version": "runnel/v1",
+            "kind": "duckdb",
+            "streams": [{
+                "name": "orders",
+                "primary_key": ["id"],
+                "cursor_field": "id",
+                "cursor_kind": "incrementing",
+                "json_schema": {"type": "object", "properties": {
+                    "id": {"type": "integer"},
+                    "customer": {"type": "string"}
+                }}
+            }]
+        });
+        let pipeline = |columns: Value| {
+            json!({
+                "config": { "path": "/tmp/runnel-columns-offline.duckdb" },
+                "streams": [{ "name": "orders", "sync_mode": "incremental", "columns": columns }]
+            })
+        };
+        let plan = compile_document(&doc, &pipeline(json!(["id"]))).unwrap();
+        assert_eq!(plan.adapter_plan["queries"][0]["columns"], json!(["id"]));
+        for (columns, code) in [
+            (json!(["id", "nope"]), "RNL-COLUMNS-UNKNOWN"),
+            (json!(["customer"]), "RNL-COLUMNS-KEY-OMITTED"),
+            (json!([]), "RNL-COLUMNS-INVALID"),
+        ] {
+            assert_eq!(
+                compile_document(&doc, &pipeline(columns)).unwrap_err().code,
+                code
+            );
+        }
     }
 }

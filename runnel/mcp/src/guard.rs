@@ -729,7 +729,7 @@ pub(crate) fn admit(
                 let path = server.workdir.file(text, &argument)?;
                 server.workdir.pipeline(&path, &argument, usage)?;
                 allowed(server, &path, &argument)?;
-                if tool.name == "enrich_plan" {
+                if matches!(tool.name, "enrich_plan" | "enrich_status") {
                     let document =
                         runnel_core::read_document_value(&path, "pipeline").map_err(|_| {
                             Refusal::new(

@@ -4,6 +4,7 @@ publish = false
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+autotests = false
 rust-version.workspace = true
 description = "The destination runtimes that run through the commit protocol's object path (GCS, local directory, Amazon S3, Azure Blob Storage) and the one registration every binary calls."
 
@@ -17,8 +18,8 @@ cloud-control = ["dep:runnel-gcs", "dep:runnel-gcs-client"]
 gcp = ["cloud-control", "secrets"]
 gcs = ["cloud-control", "runnel-runtime/gcs"]
 localfs = ["dep:runnel-local", "runnel-runtime/localfs"]
-s3 = ["dep:runnel-s3", "dep:runnel-http", "runnel-runtime/object"]
-azure = ["dep:runnel-azure-blob", "dep:runnel-http", "runnel-runtime/object"]
+s3 = ["dep:runnel-s3", "dep:runnel-http", "runnel-runtime/object", "runnel-iceberg/object-store"]
+azure = ["dep:runnel-azure-blob", "dep:runnel-http", "runnel-runtime/object", "runnel-iceberg/object-store"]
 bigquery = ["gcp", "dep:runnel-bigquery"]
 databricks = ["gcp", "dep:runnel-databricks"]
 mssql = ["dep:runnel-mssql"]
@@ -33,6 +34,7 @@ view = ["dep:runnel-view"]
 files = ["dep:runnel-files"]
 sheets = ["dep:runnel-sheets"]
 pubsub = ["dep:runnel-pubsub"]
+kafka = ["dep:runnel-kafka"]
 clickhouse = ["dep:runnel-clickhouse"]
 snowflake = ["dep:runnel-snowflake"]
 redshift = ["dep:runnel-redshift"]
@@ -57,6 +59,7 @@ runnel-view = { path = "../../adapters/runnel-view", optional = true }
 runnel-files = { path = "../../adapters/files", optional = true }
 runnel-sheets = { path = "../../adapters/sheets", optional = true }
 runnel-pubsub = { path = "../../providers/gcp/pubsub", optional = true }
+runnel-kafka = { path = "../../adapters/kafka", optional = true }
 runnel-clickhouse = { path = "../../adapters/clickhouse", optional = true }
 runnel-snowflake = { path = "../../adapters/snowflake", optional = true }
 runnel-redshift = { path = "../../adapters/redshift", optional = true }
@@ -66,3 +69,8 @@ serde_json.workspace = true
 
 [lints]
 workspace = true
+
+# One integration test executable: every file of `tests/` is a module of `tests/integration.rs`.
+[[test]]
+name = "integration"
+path = "tests/integration.rs"

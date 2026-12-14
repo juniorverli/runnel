@@ -1,17 +1,13 @@
 //! The BigLake catalog: the Iceberg REST client of `runnel-iceberg`, with Google's ADC token as its
 //! authentication and the `X-Goog-User-Project` quota header. The REST protocol has one owner, in
 //! `runnel-iceberg`; this module adds only what BigLake needs.
-use crate::TableObjectRead;
 use crate::rest::{BearerToken, CatalogAuth, CatalogExchange};
 pub use crate::rest::{
     CatalogHttpPort, CatalogHttpResponse, CatalogMethod, ReqwestCatalogHttp, RestCatalog,
 };
 pub use crate::{CatalogError, CommitOutcome, LoadedTable};
-use runnel_core::execution::ExecutionError;
 use runnel_gcp_auth::GoogleTokenPort;
-use runnel_gcs::GcsObjectStore;
 use runnel_gcs::biglake_warehouse::biglake_project;
-use runnel_gcs_client::StorageClient;
 use std::fmt;
 use std::time::Duration;
 
@@ -76,18 +72,6 @@ pub fn biglake_catalog<H: CatalogHttpPort, T: GoogleTokenPort>(
         http,
         GoogleCatalogAuth::new(token),
     )
-}
-
-/// The manifest lists and other objects a publication reads back, from the table's own bucket.
-impl<C: StorageClient> TableObjectRead for GcsObjectStore<C> {
-    fn read_table_object(
-        &mut self,
-        path: &str,
-        max_bytes: usize,
-        timeout: Duration,
-    ) -> Result<Vec<u8>, ExecutionError> {
-        self.read_object(path, max_bytes, timeout)
-    }
 }
 
 #[cfg(test)]

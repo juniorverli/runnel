@@ -150,7 +150,7 @@ In one long-lived process, a serve project runs the second right after each comm
 The two commands share nothing but the GCS buckets. Each takes its own idempotency key, and a retry of either step
 under its key returns that step's stored outcome (`reused`). If step 1 runs again, step 2 reads whatever is new in
 the origin view; with nothing new it commits nothing and the run is `idle`. See
-[Dagster orchestration](dagster-orchestration.md) for how an orchestrator keys and retries runs, and
+[Orchestrators](orchestrators.md#keys-and-retries) for how an orchestrator keys and retries runs, and
 [the runnel-view source](../reference/sources/view.md) for the origin side.
 
 ### Pointing Runnel Transform at a deployed Runnel pipeline
@@ -680,8 +680,8 @@ nanoseconds without a zone, so write `arrow_cast(x, 'Timestamp(Microsecond, Some
   records of the run. The definition is a SHA-256 over the output's SQL text, its declared table schema and its
   primary key, so an edited SQL is not skipped as already written. `n` starts at 0 and increases for each earlier
   run of that window, table and definition that ended in a terminal failure, which the operations guide already
-  requires: "A terminal failure is final for its key ... To re-attempt any other failure, start a new run with a new
-  key" ([Dagster orchestration](dagster-orchestration.md)). A succeeded output is not run again under its key: the
+  requires: a terminal failure is final for its key, so a retry after one starts a new run with a new key
+  ([Orchestrators](orchestrators.md#keys-and-retries)). A succeeded output is not run again under its key: the
   run finds it and moves on, so it is not committed twice while the window and definition are unchanged. A run
   whose instance was killed keeps its key, as for any run.
 - The output pipeline ID `<pipeline>--<table>` belongs to the transform. Before anything commits, the input run

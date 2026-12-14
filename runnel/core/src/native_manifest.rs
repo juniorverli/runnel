@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use crate::{Diagnostic, ValidationFailure, diagnostic};
 
 mod auth;
+mod conditional_get;
 mod config_rules;
 mod dynamic;
 mod files;
@@ -700,6 +701,9 @@ fn lower_stream(
             );
             lowered["retriever"]["request_window_splitting"] = node;
         }
+    }
+    if stream.get("conditional_get").is_some() {
+        conditional_get::lower(stream, &mut lowered, path)?;
     }
     if let Some(transforms) = stream.get("transformations") {
         lower_transformations(transforms, &mut lowered, &format!("{path}/transformations"))?;
@@ -2002,6 +2006,73 @@ mod tests {
             ir["streams"][0]["retriever"]["record_selector"]["schema_normalization"],
             json!("Default")
         );
+    }
+
+    /// A manifest of one stream over an incrementing cursor, `edit` applied to the stream.
+    fn conditional_manifest(edit: impl FnOnce(&mut Value)) -> Value {
+        let mut manifest = json!({
+            "api_version": "runnel/v1", "kind": "manifest", "id": "snapshot", "version": "0.1.0",
+            "base_url": "https://feeds.example/",
+            "streams": [{
+                "name": "snapshot", "path": "snapshot", "records_path": ["entity"],
+                "incremental": {"type": "incrementing_count", "cursor_field": "taken_at", "start": 0},
+                "conditional_get": true,
+                "schema": {"type": "object", "properties": {"id": {"type": "string"}}}
+            }]
+        });
+        edit(&mut manifest["streams"][0]);
+        manifest
+    }
+
+    #[test]
+    fn lower_conditional_get_to_the_retriever_key() {
+        let ir = lower(&conditional_manifest(|_| {})).unwrap();
+        assert_eq!(
+            ir["streams"][0]["retriever"]["conditional_get"],
+            json!(true)
+        );
+        let ir = lower(&conditional_manifest(|stream| {
+            stream.as_object_mut().unwrap().remove("conditional_get");
+        }))
+        .unwrap();
+        assert!(
+            ir["streams"][0]["retriever"]
+                .get("conditional_get")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn conditional_get_is_refused_for_what_is_not_one_request_of_an_incrementing_cursor() {
+        let refuses = |edit: &dyn Fn(&mut Value)| {
+            let failure = lower(&conditional_manifest(|stream| edit(stream))).unwrap_err();
+            assert!(
+                failure
+                    .0
+                    .iter()
+                    .all(|diagnostic| diagnostic.path.starts_with("/streams/0")),
+                "{failure}"
+            );
+        };
+        refuses(&|stream| {
+            stream["pagination"] =
+                json!({"type": "offset", "offset_param": "o", "limit_param": "l", "page_size": 10});
+        });
+        refuses(&|stream| stream["method"] = json!("POST"));
+        refuses(&|stream| stream["body"] = json!({"form": {"a": "b"}}));
+        refuses(&|stream| {
+            stream["incremental"] = json!({
+                "cursor_field": "updated_at", "format": "%Y-%m-%d", "start": "2026-01-01"
+            });
+        });
+        refuses(&|stream| {
+            stream.as_object_mut().unwrap().remove("incremental");
+        });
+        // The schema takes `true` and nothing else.
+        let mut manifest = conditional_manifest(|stream| stream["conditional_get"] = json!(false));
+        assert!(lower(&manifest).is_err());
+        manifest["streams"][0]["conditional_get"] = json!("yes");
+        assert!(lower(&manifest).is_err());
     }
 
     #[test]

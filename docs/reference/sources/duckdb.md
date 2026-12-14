@@ -17,3 +17,11 @@ The `duckdb` source type reads tables of a DuckDB database file. A stream with a
 | What a stream is | One table of a DuckDB file. |
 | Required settings | `path`. |
 | Against a real server | Runs against a DuckDB file with the pinned library. No service is involved. |
+
+## Column selection
+
+A stream of the Pipeline can list the columns to read with `columns: [...]`. The list is checked
+against the declared schema (`RNL-COLUMNS-UNKNOWN`, `RNL-COLUMNS-KEY-OMITTED`,
+`RNL-COLUMNS-INVALID`), the output carries only the listed columns, and the output contract is
+unchanged. See [Column selection](postgres.md#column-selection) for the rules and for what the
+destination does with a column that is no longer listed.

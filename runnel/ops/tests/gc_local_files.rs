@@ -123,7 +123,7 @@ impl Workspace {
 
     /// Commit one part whose rows name `files`, written by the production sink.
     fn commit(&self, run: &str, files: &[&str]) {
-        crate::register();
+        crate::gc_local_files::register();
         let loaded = fixture_pipeline::load(
             &self.dir.join("source.yaml"),
             &self.dir.join("pipeline.yaml"),

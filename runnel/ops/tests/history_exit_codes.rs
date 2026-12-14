@@ -65,7 +65,7 @@ fn history_audit_scope_refusal_matches_the_runnel_matrix_rows() {
         (
             &["history", "audit", "--pipeline", "missing.yaml", "--json"],
             "{\"code\":\"RNL-CONFIGURATION-INVALID\",\"hint\":\"Run runnel validate against the same pipeline and fix the diagnostics.\"}\n",
-            "",
+            "History audit failed: RNL-CONFIGURATION-INVALID\n",
         ),
         (
             &["history", "audit", "--pipeline", "missing.yaml"],
@@ -75,7 +75,7 @@ fn history_audit_scope_refusal_matches_the_runnel_matrix_rows() {
         (
             &["history", "index", "--pipeline", "missing.yaml", "--json"],
             "{\"code\":\"RNL-CONFIGURATION-INVALID\",\"hint\":\"Run runnel validate against the same pipeline and fix the diagnostics.\"}\n",
-            "",
+            "History index failed: RNL-CONFIGURATION-INVALID\n",
         ),
         (
             &["history", "index", "--pipeline", "missing.yaml", "--remove"],
@@ -126,6 +126,12 @@ fn history_audit_database_refusal_matches_the_runnel_matrix_row() {
     let output = run_in("database", args);
     let _ = std::fs::remove_dir_all(&dir);
     let mut mismatches = Vec::new();
-    compare(&mut mismatches, args, &output, 2, stdout, "");
+    // A refused `--json` command prints its document on stdout and the failing code on stderr.
+    let stderr = if duckdb_compiled() {
+        "History audit failed: history_unavailable\n"
+    } else {
+        ""
+    };
+    compare(&mut mismatches, args, &output, 2, stdout, stderr);
     assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
 }

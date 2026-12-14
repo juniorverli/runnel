@@ -1,0 +1,20 @@
+{
+  "name": "cancelled",
+  "recorded": false,
+  "source": "written by hand from common/runtime/src/result.rs and runnel/cli/src/commands/run.rs; not recorded from a binary",
+  "exit_code": 4,
+  "stdout": "{\"run_id\":\"4292e6a0-80d6-58ea-9fab-5429880617b9\",\"status\":\"cancelled\",\"reused\":false,\"run_record\":null,\"outputs\":[],\"error_code\":null,\"bigquery_outputs\":[],\"duckdb_outputs\":[],\"idempotency_key\":\"airflow-demo-1\"}\n",
+  "stderr": "{\"severity\":\"ERROR\",\"message\":\"runnel_run_lifecycle\",\"run_id\":\"4292e6a0-80d6-58ea-9fab-5429880617b9\",\"pipeline_id\":\"example-pipeline\",\"phase\":\"run\",\"state\":\"cancelled\",\"error_code\":null}\n{\"severity\":\"ERROR\",\"message\":\"runnel_run_terminal\",\"run_id\":\"4292e6a0-80d6-58ea-9fab-5429880617b9\",\"pipeline_id\":\"example-pipeline\",\"state\":\"cancelled\",\"reused\":false,\"idle\":false,\"records\":0,\"duration_ms\":1200,\"error_code\":null}\n",
+  "expected": {
+    "kind": "cancelled",
+    "retryable": true,
+    "next_key": "new",
+    "run_id": "4292e6a0-80d6-58ea-9fab-5429880617b9",
+    "error_code": null,
+    "reused": false,
+    "idle": false,
+    "records": 0,
+    "windows_remaining": false,
+    "exit_code": 4
+  }
+}

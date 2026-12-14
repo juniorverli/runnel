@@ -364,6 +364,21 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                 } else {
                     action
                 };
+                // A `304` to the validators of a conditional stream says nothing changed since the
+                // last commit: the read ends with no record, as an ignored response ends it, and
+                // the run reports the stream as not modified. A `304` to any other request is
+                // the failure every redirect status is.
+                let action = if stream.conditional_get
+                    && response.status == 304
+                    && execution::conditional_get::carries_validators(&request)
+                {
+                    self.report
+                        .not_modified
+                        .insert(stream.metric_stream.clone());
+                    "IGNORE"
+                } else {
+                    action
+                };
                 // A body that is not the page is still bounded: read as a buffered response would
                 // have been, so an oversized error body is refused with its status (`Budget`)
                 // instead of being dropped unread and retried.

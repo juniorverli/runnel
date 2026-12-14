@@ -1629,9 +1629,49 @@ fn a_removed_field_keeps_its_column_with_nulls_or_is_refused_by_policy() {
     assert_eq!(rows[1], vec![Some("3".into()), None]);
 }
 
+/// The type of a column of the items table, as the server spells it.
+fn column_type(world: &World, name: &str) -> String {
+    world
+        .rows(&format!(
+            "SELECT CAST(COLUMN_TYPE AS CHAR) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = '{}' AND TABLE_NAME = 'runnel_items' AND COLUMN_NAME = '{name}'",
+            world.database
+        ))
+        .first()
+        .and_then(|row| row[0].clone())
+        .unwrap_or_default()
+}
+
+/// The `id` and the `score` of every row, the score without the zeros a decimal pads.
+fn id_scores(world: &World) -> Vec<(String, Option<String>)> {
+    world
+        .rows(&format!(
+            "SELECT CAST(id AS CHAR), CAST(score AS CHAR) FROM {} ORDER BY id",
+            world.table("runnel_items")
+        ))
+        .into_iter()
+        .map(|row| {
+            let score = row[1].as_ref().map(|text| {
+                if text.contains('.') {
+                    text.trim_end_matches('0').trim_end_matches('.').to_owned()
+                } else {
+                    text.clone()
+                }
+            });
+            (row[0].clone().unwrap(), score)
+        })
+        .collect()
+}
+
+fn scores(values: &[(&str, Option<&str>)]) -> Vec<(String, Option<String>)> {
+    values
+        .iter()
+        .map(|(id, score)| ((*id).to_owned(), score.map(str::to_owned)))
+        .collect()
+}
+
 #[test]
 #[ignore = "needs a disposable loopback MySQL: RUNNEL_TEST_MYSQL_DISPOSABLE=1, RUNNEL_TEST_MYSQL_PORT and RUNNEL_TEST_MYSQL_PASSWORD"]
-fn a_widening_is_refused_and_the_destination_does_not_offer_to_apply_it() {
+fn a_widening_is_refused_by_default_and_retypes_the_column_when_allowed() {
     let mut world = World::new("drift-widen");
     let first = world.load("append", &scored(), &["id", "name"], false);
     run(
@@ -1640,6 +1680,7 @@ fn a_widening_is_refused_and_the_destination_does_not_offer_to_apply_it() {
         &records(vec![scored_row(1, "a", json!(7))]),
     )
     .unwrap();
+    assert_eq!(column_type(&world, "score"), "bigint");
     let mut wider = scored();
     wider["score"] = json!({"type": "number"});
 
@@ -1651,32 +1692,124 @@ fn a_widening_is_refused_and_the_destination_does_not_offer_to_apply_it() {
         &records(vec![scored_row(2, "b", json!(2.5))]),
     ));
     assert_eq!(result.diagnostic().1, "RNL-SCHEMA-DRIFT-WIDENING");
+    assert_eq!(
+        noted_drift(),
+        vec![drift("RNL-SCHEMA-DRIFT-WIDENING", "score", "refused")]
+    );
+    assert_eq!(column_type(&world, "score"), "bigint");
     assert_eq!(id_name(&world, "id"), pairs(&[(1, "a")]));
 
-    // The manifest of this destination does not list `apply` for a widening: validation refuses.
     world.extra = "schema_drift: {widening: apply}\n".to_owned();
-    let dir = world.dir.join("unsupported");
-    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        world.load_in(
-            &dir,
-            "append",
-            &wider,
-            &["id", "name"],
-            false,
-            "items-pipeline",
-        )
-    }));
-    let Err(failure) = outcome else {
-        panic!("the document was accepted");
-    };
-    let message = failure
-        .downcast_ref::<String>()
-        .cloned()
-        .unwrap_or_default();
-    assert!(
-        message.contains("RNL-SCHEMA-DRIFT-POLICY-UNSUPPORTED"),
-        "{message}"
+    let allowed = world.load("append", &wider, &["id", "name"], false);
+    run(
+        &allowed,
+        "run-3",
+        &records(vec![scored_row(2, "b", json!(2.5))]),
+    )
+    .unwrap();
+    assert_eq!(
+        noted_drift(),
+        vec![drift("RNL-SCHEMA-DRIFT-WIDENING", "score", "applied")]
     );
+    // `number` is decimal(65,30): every stored integer is kept, and the new row has its fraction.
+    assert_eq!(column_type(&world, "score"), "decimal(65,30)");
+    assert_eq!(
+        id_scores(&world),
+        scores(&[("1", Some("7")), ("2", Some("2.5"))])
+    );
+}
+
+#[test]
+#[ignore = "needs a disposable loopback MySQL: RUNNEL_TEST_MYSQL_DISPOSABLE=1, RUNNEL_TEST_MYSQL_PORT and RUNNEL_TEST_MYSQL_PASSWORD"]
+fn an_integer_that_becomes_text_keeps_its_digits_and_the_rows_stay() {
+    let mut world = World::new("drift-widen-text");
+    let first = world.load("append", &scored(), &["id", "name"], false);
+    run(
+        &first,
+        "run-1",
+        &records(vec![scored_row(1, "a", json!(7))]),
+    )
+    .unwrap();
+    let mut text = scored();
+    text["score"] = json!({"type": "string"});
+    world.extra = "schema_drift: {widening: apply}\n".to_owned();
+    let allowed = world.load("append", &text, &["id", "name"], false);
+    run(
+        &allowed,
+        "run-2",
+        &records(vec![scored_row(2, "b", json!("high"))]),
+    )
+    .unwrap();
+    assert_eq!(
+        noted_drift(),
+        vec![drift("RNL-SCHEMA-DRIFT-WIDENING", "score", "applied")]
+    );
+    assert_eq!(column_type(&world, "score"), "longtext");
+    assert_eq!(
+        id_scores(&world),
+        scores(&[("1", Some("7")), ("2", Some("high"))])
+    );
+}
+
+#[test]
+#[ignore = "needs a disposable loopback MySQL: RUNNEL_TEST_MYSQL_DISPOSABLE=1, RUNNEL_TEST_MYSQL_PORT and RUNNEL_TEST_MYSQL_PASSWORD"]
+fn an_overwrite_takes_an_approved_widening_and_holds_only_the_last_run() {
+    let mut world = World::new("drift-widen-overwrite");
+    let first = world.load("overwrite", &scored(), &["id", "name"], false);
+    run(
+        &first,
+        "run-1",
+        &records(vec![scored_row(1, "a", json!(7))]),
+    )
+    .unwrap();
+    let mut wider = scored();
+    wider["score"] = json!({"type": "number"});
+    world.extra = "schema_drift: {widening: apply}\n".to_owned();
+    let allowed = world.load("overwrite", &wider, &["id", "name"], false);
+    run(
+        &allowed,
+        "run-2",
+        &records(vec![scored_row(2, "b", json!(2.5))]),
+    )
+    .unwrap();
+    assert_eq!(column_type(&world, "score"), "decimal(65,30)");
+    assert_eq!(id_scores(&world), scores(&[("2", Some("2.5"))]));
+}
+
+#[test]
+#[ignore = "needs a disposable loopback MySQL: RUNNEL_TEST_MYSQL_DISPOSABLE=1, RUNNEL_TEST_MYSQL_PORT and RUNNEL_TEST_MYSQL_PASSWORD"]
+fn a_widening_that_would_change_how_values_read_is_a_type_conflict_and_changes_nothing() {
+    let mut world = World::new("drift-widen-conflict");
+    let decimal = json!({
+        "type": "number", "format": "decimal",
+        "x-runnel-precision": 10, "x-runnel-scale": 2
+    });
+    let mut first_properties = scored();
+    first_properties["score"] = decimal;
+    let first = world.load("append", &first_properties, &["id", "name"], false);
+    run(
+        &first,
+        "run-1",
+        &records(vec![scored_row(1, "a", json!(7.5))]),
+    )
+    .unwrap();
+    assert_eq!(column_type(&world, "score"), "decimal(10,2)");
+
+    // The drift check approves a decimal that becomes text, and the destination does not apply
+    // it: the stored values would read `7.50`, not `7.5`.
+    let mut text = scored();
+    text["score"] = json!({"type": "string"});
+    world.extra = "schema_drift: {widening: apply}\n".to_owned();
+    let loaded = world.load("append", &text, &["id", "name"], false);
+    let _ = noted_drift();
+    let result = refusal(run(
+        &loaded,
+        "run-2",
+        &records(vec![scored_row(2, "b", json!("high"))]),
+    ));
+    assert_eq!(result.diagnostic().1, "RNL-MYSQL-DESTINATION-TYPE-CONFLICT");
+    assert_eq!(column_type(&world, "score"), "decimal(10,2)");
+    assert_eq!(id_scores(&world), scores(&[("1", Some("7.5"))]));
 }
 
 #[test]

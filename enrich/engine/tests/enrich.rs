@@ -316,6 +316,70 @@ fn from_naming_an_unknown_input_column_is_refused_when_the_columns_are_known() {
 }
 
 #[test]
+fn allow_input_lists_the_columns_and_paths_the_model_may_see() {
+    let listed = edited(|c| {
+        c["enrich"]["allow_input"] = json!(["survey_id", "payload.customer.note"]);
+    });
+    let block = parse(&listed).expect("valid");
+    assert_eq!(
+        block.allow_input.as_deref(),
+        Some(&["survey_id".to_owned(), "payload.customer.note".to_owned()][..])
+    );
+    assert!(parse(&pipeline()).unwrap().allow_input.is_none());
+}
+
+#[test]
+fn an_allow_input_entry_that_is_not_an_input_column_is_refused_when_the_columns_are_known() {
+    let pipeline = edited(|c| {
+        c["enrich"]["allow_input"] = json!(["survey_id", "nope.deep"]);
+    });
+    let diagnostics = parse_with_inputs(&pipeline, &["survey_id", "memo_id"]).unwrap_err();
+    assert_eq!(
+        found(&diagnostics),
+        [("ENR-ALLOW-PATH-UNKNOWN", "/enrich/allow_input/1".to_owned())]
+    );
+    // Unknown columns are not checked.
+    parse(&pipeline).expect("valid without known input columns");
+}
+
+#[test]
+fn a_malformed_allow_input_is_refused_at_its_pointer() {
+    for value in [
+        json!("survey_id"),
+        json!([]),
+        json!([3]),
+        json!(["a..b"]),
+        json!(["a", "a"]),
+    ] {
+        let pipeline = edited(|c| c["enrich"]["allow_input"] = value.clone());
+        let diagnostics = refused(&pipeline);
+        assert!(
+            diagnostics
+                .iter()
+                .all(|(_, pointer)| pointer.starts_with("/enrich/allow_input")),
+            "{value}: {diagnostics:?}"
+        );
+    }
+}
+
+#[test]
+fn an_operation_may_read_only_a_whole_column_that_allow_input_names() {
+    let reading = |allowed: Value| {
+        edited(|c| {
+            c["enrich"]["allow_input"] = allowed.clone();
+            c["enrich"]["outputs"]["memo_enrichment"]["operations"]["summary"]["from"] =
+                json!("input.notes");
+        })
+    };
+    parse(&reading(json!(["notes"]))).expect("the column is listed");
+    let diagnostics = parse(&reading(json!(["survey_id"]))).unwrap_err();
+    assert_eq!(
+        found(&diagnostics),
+        [("ENR-INPUT-NOT-ALLOWED", format!("{OPS}/summary/from"))]
+    );
+}
+
+#[test]
 fn a_text_operation_may_not_read_the_audio() {
     let pipeline = edited(|c| {
         c["enrich"]["outputs"]["memo_enrichment"]["operations"]["summary"]["from"] = json!("audio");

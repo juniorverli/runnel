@@ -1,0 +1,131 @@
+api_version: runnel/v1
+kind: destination_manifest
+id: kafka
+destination_type: kafka
+stability: experimental
+dual_source: false
+cdc_supported: false
+write_modes: ["append"]
+formats: []
+schema_drift:
+  typed_columns: false
+  additive: []
+  removal: []
+  widening: []
+config_schema:
+  type: object
+  additionalProperties: false
+  required: ["bootstrap_servers", "topic"]
+  properties:
+    bootstrap_servers:
+      type: array
+      minItems: 1
+      maxItems: 16
+      items:
+        type: string
+        minLength: 3
+        maxLength: 260
+      description: The brokers to ask first, each as `host:port`. A bracketed host takes an IPv6 address. The client learns the rest of the cluster from them.
+    topic:
+      type: string
+      minLength: 1
+      maxLength: 249
+      description: The topic the messages go to. It must exist; the destination does not create it. Letters, digits, `.`, `_` and `-` only.
+    tls:
+      type: boolean
+      default: true
+      description: Whether the connection to the brokers uses TLS. The certificate is checked against the platform trust store. A login without TLS is accepted only when every broker is on this machine.
+    sasl_mechanism:
+      type: string
+      enum: ["plain", "scram-sha-256", "scram-sha-512"]
+      description: The SASL mechanism of the login. Set it together with `sasl_username` and `sasl_password_secret`, or none of the three.
+    sasl_username:
+      type: string
+      minLength: 1
+      maxLength: 256
+      description: The user name of the SASL login.
+    sasl_password_secret:
+      type: string
+      maxLength: 512
+      secret: true
+      description: Secret reference of the password of the SASL login.
+    message_key:
+      type: string
+      enum: ["primary_key", "none"]
+      default: primary_key
+      description: Where the key of a message comes from. `primary_key` takes the primary key of the stream, so the records of one key stay in order inside one partition; `none` sends no key and spreads the messages over the partitions in turn.
+    compression:
+      type: string
+      enum: ["none", "gzip", "snappy"]
+      default: none
+      description: The compression of each batch sent to a partition. `lz4` and `zstd` are not offered.
+    max_message_bytes:
+      type: integer
+      minimum: 1024
+      maximum: 16777216
+      default: 1000000
+      description: The largest message, key, value and headers together. A larger message ends the run as a sink failure before anything is sent. Keep it under the `message.max.bytes` of the broker.
+    batch_max_records:
+      type: integer
+      minimum: 1
+      maximum: 10000
+      default: 500
+      description: The most messages in one request to a partition.
+    batch_max_bytes:
+      type: integer
+      minimum: 1024
+      maximum: 67108864
+      description: The most bytes in one request to a partition, never less than `max_message_bytes`. The default is `max_message_bytes` or 1000000, whichever is larger.
+    request_timeout_seconds:
+      type: integer
+      minimum: 1
+      maximum: 300
+      default: 30
+      description: How long one call to the brokers may take before the run counts the batch as not acknowledged.
+    control:
+      type: object
+      required: ["type"]
+      additionalProperties: false
+      properties:
+        type:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: The destination type that keeps the control records, one that offers a conditional write (`gcs`, `s3`, `azure_blob` or `local`).
+        bucket:
+          type: string
+          description: The bucket of a `gcs` or `s3` control location.
+        container:
+          type: string
+          description: The container of an `azure_blob` control location.
+        path:
+          type: string
+          description: The directory of a `local` control location.
+        prefix:
+          type: string
+          maxLength: 512
+          description: Optional prefix inside the control location.
+        region:
+          type: string
+          description: The region of an `s3` control location.
+        endpoint:
+          type: string
+          description: The endpoint of an `s3` or `azure_blob` control location, for a store that is not the provider's own.
+        account:
+          type: string
+          description: The storage account of an `azure_blob` control location.
+        auth:
+          type: string
+          description: The authentication mode of an `azure_blob` control location.
+        client_id:
+          type: string
+          description: The client identity of an `azure_blob` control location that uses a managed identity.
+        allow_insecure_loopback:
+          type: boolean
+          description: Allows a plain HTTP loopback endpoint for an `s3` or `azure_blob` control location, for tests.
+      description: Where the commit pointer, the run lease, the committed cursor and the receipt of every run are kept. A topic holds no cursor, so an incremental stream needs it. The block takes the settings the control location's own destination type needs to open its store. Without it a full refresh runs as before and an incremental stream is refused.
+    control_secret:
+      type: string
+      maxLength: 512
+      secret: true
+      description: Optional secret reference for the control location, for a type whose store needs a credential.

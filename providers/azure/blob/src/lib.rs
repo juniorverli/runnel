@@ -5,7 +5,11 @@
 //!
 //! The object rules are the core's shared ones, so a run commits the same way it does on Cloud
 //! Storage. Control records lie under the prefix's hidden root in the control container. This
-//! destination lands no raw files, and it publishes neither events nor Iceberg tables.
+//! destination lands no raw files and publishes no events. A document with `table: iceberg`
+//! publishes an Iceberg snapshot after the commit, in a build with `iceberg-rest`: the table is at
+//! `abfss://CONTAINER@ACCOUNT.dfs.core.windows.net/...`, which the adapter forms from the container
+//! and the storage account this crate records, and the metadata objects go through this crate's own
+//! store. Experimental: no real storage account has run it.
 //!
 //! A build that leaves this crate out refuses the type with `RNL-TYPE-NOT-COMPILED`.
 mod config;

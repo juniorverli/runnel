@@ -387,6 +387,7 @@ impl ExecutionPlan {
                             report.partitions += output.report.partitions;
                             report.retries += output.report.retries;
                             report.merge_credentials(&output.report);
+                            report.merge_conditional(&output.report);
                             report.incomplete_sampling |= output.report.incomplete_sampling;
                             report.checked_streams += output.report.checked_streams;
                             report.schemas_validated += output.report.schemas_validated;
@@ -1148,6 +1149,7 @@ impl ExecutionPlan {
                 .first()
                 .and_then(|index| next_cursor_states.get(index).cloned());
             let mut report = report;
+            super::conditional_get::note_not_modified(&report.not_modified);
             report.memory = usage.memory().metrics();
             sink.source_schema_observations(&report.source_schema_observations);
             for (index, count) in &report.partition_states_evicted_by_stream {

@@ -45,10 +45,11 @@ pub(crate) struct GcArgs {
 const MAX_OBJECTS_LIMIT: usize = 5_000_000;
 
 fn fail(json: bool, code: &str) -> Exit {
+    // The diagnostic with its code is on stderr in both modes; with `--json` stdout also holds the
+    // document.
+    eprintln!("Garbage collection failed: {code}");
     if json {
         println!("{}", with_hint(serde_json::json!({ "code": code })));
-    } else {
-        eprintln!("Garbage collection failed: {code}");
     }
     Exit::code(EXIT_NOT_STARTED)
 }

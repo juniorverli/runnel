@@ -1,0 +1,27 @@
+# Example systemd unit: one long-lived `runnel serve --serve-project` process that pulls the feeds
+# every 20 seconds on its own timer (the `interval_seconds` of pipeline.yaml). No systemd timer is
+# needed. Not tested in CI. See deploy/systemd/runnel.service for the one-shot form and
+# docs/operations/deployment-contract.md for the environment variables.
+[Unit]
+Description=Runnel serve project: transit feeds every 20 seconds
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+# Writable directory at /var/lib/runnel for local destinations or local control state.
+StateDirectory=runnel
+# Exceeds the serve project's `limits.shutdown_seconds` (9 by default), so in-flight runs can record
+# a cancelled outcome before SIGKILL.
+TimeoutStopSec=15s
+# Restart the process if it ends: the process is the timer. A failed run does not end it.
+Restart=on-failure
+RestartSec=5s
+EnvironmentFile=/etc/runnel/runnel.env
+MemoryMax=512M
+# Binds to loopback by default; the health and status routes are for the host only.
+ExecStart=/usr/local/bin/runnel serve --serve-project /etc/runnel/serve.yaml
+
+[Install]
+WantedBy=multi-user.target

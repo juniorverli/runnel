@@ -70,6 +70,8 @@ pub(super) struct Stream {
     pub(super) rules: Vec<Rule>,
     pub(super) pagination_reset: Option<PaginationResetPlan>,
     pub(super) request_window_splitting: Option<RequestWindowSplittingPlan>,
+    /// The stream sends the validators of its last committed response and ends its read on a `304`.
+    pub(super) conditional_get: bool,
     pub(super) partition: Option<Partition>,
     pub(super) cursor: Option<Cursor>,
     /// Convert the pre-stream-state object map used by Airbyte's legacy
@@ -1067,6 +1069,7 @@ impl ExecutionPlan {
                         .get(index)
                         .cloned()
                         .unwrap_or_default(),
+                    http_validators: outcome.report.http_validators.get(index).cloned(),
                     schema_version,
                     kind: *outcome
                         .cursor_state_kinds

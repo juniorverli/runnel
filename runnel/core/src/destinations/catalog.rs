@@ -43,6 +43,21 @@ pub fn catalog_entry(id: &str) -> Option<CatalogEntry> {
     })
 }
 
+/// The stability a destination manifest declares: `experimental` for a type that has no proof
+/// against a real service or an emulator and may change, `stable` otherwise. `None` for a type
+/// that has no manifest in the catalog, and for a manifest that names neither word.
+pub fn stability_declared(destination_type: &str) -> Option<&'static str> {
+    let entry = catalog_ids()
+        .into_iter()
+        .filter_map(catalog_entry)
+        .find(|entry| entry.connector == destination_type)?;
+    match entry.manifest.get("stability")?.as_str()? {
+        "stable" => Some("stable"),
+        "experimental" => Some("experimental"),
+        _ => None,
+    }
+}
+
 /// What the destination manifest of `destination_type` declares of a repair: the deduplication
 /// modes (`none`, `skip_existing`, `when_changed`) a repair may ask for, or `None` for a type whose
 /// manifest has no `repair` block and so takes no part in one.

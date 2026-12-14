@@ -332,16 +332,36 @@ pub(crate) const TOOLS: &[Tool] = &[
     Tool {
         name: "status",
         title: "Status of a run",
-        description: "Run `runnel status --pipeline <path> --run-id <id> --json`: the status of one run. It reads the commit pointer of the Pipeline's destination (`gcs`, `bigquery`, or `duckdb`) and writes nothing. Cloud credentials come from the environment the server was started with, never from an argument. This tool does not take a `local` directory destination; the result of `run` carries the status of that run.",
+        description: "Run `runnel status --pipeline <path> --json`: with `run_id`, the status of one run; without it, the newest runs of the Pipeline (`limit`, default 10, at most 100), each with its id, start, end, outcome, rows and exit code. It reads the commit pointer of the Pipeline's destination (`gcs`, `bigquery`, or `duckdb`) and writes nothing. Cloud credentials come from the environment the server was started with, never from an argument. This tool does not take a `local` directory destination; the result of `run` carries the status of that run.",
         class: Class::Read,
         network: true,
         companion: None,
         one_of: &[],
         properties: &[
             required("pipeline", Kind::Pipeline(Use::Status), PIPELINE),
-            required("run_id", Kind::Text, "The id of the run, a UUID."),
+            optional(
+                "run_id",
+                Kind::Text,
+                "The id of one run, a UUID. Omit it to list the newest runs.",
+            ),
+            optional(
+                "limit",
+                Kind::Integer { min: 1, max: 100 },
+                "How many of the newest runs to list when no run_id is given. Default 10.",
+            ),
         ],
         call: status,
+    },
+    Tool {
+        name: "state_show",
+        title: "Committed state of a pipeline",
+        description: "Run `runnel state show --pipeline <path> --redact-cursors --json`: the committed state of every stream of a Pipeline, read from the commit pointer of its destination (`gcs`, `bigquery`, or `duckdb`) and writing nothing: the last committed run, the output schema version and the cursor of each stream. Cursor values are never returned here: each cursor shows its kind, its sync mode and the manifest version only; run the command in a terminal for the values. Cloud credentials come from the environment the server was started with, never from an argument.",
+        class: Class::Read,
+        network: true,
+        companion: None,
+        one_of: &[],
+        properties: &[required("pipeline", Kind::Pipeline(Use::Status), PIPELINE)],
+        call: state_show,
     },
     Tool {
         name: "run",
@@ -782,6 +802,17 @@ pub(crate) const TOOLS: &[Tool] = &[
         Some(Companion::Enrich),
         ["plan"],
         [COMPANION_PIPELINE, BACKFILL],
+        [],
+        ["--json"]
+    ),
+    command_tool!(
+        "enrich_status",
+        "List the open batch jobs, the token reservations and the usage of a Runnel Enrich stage, without making model calls.",
+        Class::Read,
+        true,
+        Some(Companion::Enrich),
+        ["status"],
+        [COMPANION_PIPELINE, STAGE],
         [],
         ["--json"]
     ),

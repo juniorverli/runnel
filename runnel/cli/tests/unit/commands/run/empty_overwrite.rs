@@ -103,6 +103,7 @@ fn gcs_empty_overwrite_policy_preserves_all_views_and_cursors_for_an_empty_selec
                         "[null,\"second\"]".into(),
                         runnel_core::commit::CursorCheckpoint {
                             boundary_records: Default::default(),
+                            http_validators: None,
                             schema_version: 2,
                             kind: runnel_core::commit::CursorStateKind::Datetime,
                             // The identity the plan itself gives the stream: the schema drift

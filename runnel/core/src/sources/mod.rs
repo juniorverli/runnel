@@ -6,6 +6,7 @@ use serde_json::Value;
 use crate::Diagnostic;
 use crate::secrets::SecretRef;
 
+pub mod columns;
 pub mod failure;
 mod objects;
 pub use objects::SourceObjectStore;

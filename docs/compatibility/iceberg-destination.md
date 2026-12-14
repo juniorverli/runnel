@@ -2,8 +2,12 @@
 
 Status: implemented for BigLake catalogs over GCS, and proven end to end on 2026-11-20: a PokeAPI pipeline in
 `append` mode wrote a real BigLake Iceberg table, and BigQuery read it (see "End-to-end proof against BigLake and
-BigQuery" below). Generic REST catalogs are tested with fake transports only. What is not implemented is listed at
-the end. Nothing here changes the commit pointer: the snapshot is published after the commit.
+BigQuery" below). Generic REST catalogs, on a `gcs`, an `s3` or an `azure_blob` destination, are tested with fake
+transports only, and so are the AWS Glue profile, the Amazon S3 Tables profile, nested namespaces and the SigV4 signing:
+they are Experimental. Iceberg on an `azure_blob` destination has run against no storage account, not even an emulator
+of the Azure service that serves `abfss://`: it is Experimental. A live proof is written and has not been run (see
+"Evidence for REST catalogs"). What is not implemented is listed at the end. Nothing here changes the commit pointer: the
+snapshot is published after the commit.
 
 Configuration. The `destination` and `output` blocks of the Pipeline, for a GCS destination:
 
@@ -42,7 +46,7 @@ Implemented:
   Parquet objects the destination commits; the publication writes only metadata (one manifest and one manifest
   list per snapshot) and never copies or rewrites a data file. The readers of committed records ignore field-ID
   metadata, so Parquet written with IDs still decodes.
-- REST catalog client (`runnel-iceberg`, `biglake.rs`, behind the `biglake` feature): configuration prefix, namespace, load,
+- REST catalog client (`runnel-iceberg`, `rest.rs`, behind the `rest` feature; `biglake.rs`, behind the `biglake` feature): configuration prefix, namespace, load,
   create (the catalog chooses the table location), and commit guarded by
   `assert-ref-snapshot-id`.
 - Snapshot publication (`runnel-iceberg`, `publish.rs`): publishes a view so the table equals the Runnel
@@ -72,32 +76,60 @@ Evidence:
   outside the prefix. See `destinations/iceberg/tests/iceberg_live.rs`.
 - Live, with the `runnel` binary and BigQuery: see "End-to-end proof against BigLake and BigQuery" below.
 
-Generic REST catalogs (`catalog.type: rest`):
+Generic REST catalogs (`catalog.type: rest`), on a `gcs` or an `s3` destination:
 
     iceberg:
       catalog:
         type: rest
         uri: https://catalog.example.com/api/catalog   # https; no userinfo, query or fragment; 2048 bytes at most
         warehouse: optional string                     # 1 to 2048 bytes when given
-        auth: { type: none | bearer | oauth2, scope: optional, token_uri: optional https }
-        credentials_ref: secret reference              # required for bearer and oauth2; forbidden for none
-      namespace: name
+        allow_insecure_loopback: false                 # optional, test aid: plain http on a loopback address
+        auth:
+          type: none | bearer | oauth2 | sigv4
+          scope: optional                              # oauth2 only
+          token_uri: optional https                    # oauth2 only
+          client_auth: body | basic                    # oauth2 only; default body
+          region: us-east-1                            # sigv4 only
+          service: glue | s3tables                     # sigv4 only
+        credentials_ref: secret reference              # required for bearer and oauth2; optional for sigv4; forbidden for none
+      namespace: name                                  # a rest catalog: up to 8 levels separated by dots, area.sales
       table: name
-      table_location: gs://BUCKET/PREFIX               # optional
+      table_location: gs://BUCKET/PREFIX               # s3://BUCKET/PREFIX under an s3 destination, abfss://CONTAINER@ACCOUNT.dfs.core.windows.net/PREFIX under azure_blob; optional
 
 - `none` sends no `Authorization` header. `bearer` sends the secret's token on every request.
   `oauth2` posts a client-credentials form to `token_uri`, or to `{uri}/v1/oauth/tokens` when
   `token_uri` is omitted. The token is cached until 60 seconds before it expires. One run reuses the
   same catalog, and so the same token, for its table read before the run and its publication after the
   commit.
+- `client_auth` says how the client proves itself at the token endpoint. `body` (the default) puts
+  `client_id` and `client_secret` in the form. `basic` sends them as HTTP Basic authentication and leaves
+  them out of the form; the client id may not hold a colon. The Basic credentials are sent as given, not
+  form-encoded first. `client_auth` needs `oauth2`.
+- `sigv4` signs every request with AWS Signature Version 4, using the signer and the credential chain of the
+  Amazon S3 client, and sends no bearer. `region` is a region such as `us-east-1`, `service` is `glue` or `s3tables` (the
+  two services this release signs for), and the uri must be on the service's host, `https://glue.REGION.amazonaws.com/iceberg`
+  or `https://s3tables.REGION.amazonaws.com/iceberg`, so the signature and the credentials never go to another host.
+  `region` and `service` belong to `sigv4` only.
 - Secret JSON, read from the secret named by `credentials_ref`: bearer `{"token": "..."}`; oauth2
-  `{"client_id": "...", "client_secret": "..."}`. The JSON must hold exactly these fields. An unknown
-  field, a missing one, a non-string value or a duplicate key fails the run before any request is
-  sent. The failure message names no value.
+  `{"client_id": "...", "client_secret": "..."}`; sigv4 `{"access_key_id": "...", "secret_access_key": "...",
+  "session_token": "..."}` with `session_token` only for a temporary key. The JSON must hold exactly these fields. An
+  unknown field, a missing one, a non-string value or a duplicate key fails the run before any request is
+  sent. The failure message names no value. A `sigv4` catalog without `credentials_ref` is signed with the AWS credential chain
+  (environment, shared config, web identity, instance metadata), as the `s3` destination is.
 - `scope` is 1 to 256 characters of letters, digits, `:`, `.`, `_`, space or `-`, and needs `oauth2`.
   `token_uri` needs `oauth2`. `auth.type` defaults to `none`.
-- `table_location` must start with `gs://<bucket>/`, where the bucket is the destination's own. It needs a path after the bucket, and no `..`
-  or `?`. The catalog gets it when it creates the table; an existing table keeps its location.
+- `allow_insecure_loopback: true` allows plain `http://` for the catalog uri and the `token_uri` when the host is
+  `127.0.0.1`, `localhost` or `[::1]` and the port is not 80. Any other `http://` uri is refused before a connection,
+  as the S3 destination refuses it. It is for a catalog on the same machine, such as a container used to test a pipeline;
+  never set it for a remote catalog. It takes a `rest` catalog, and a `biglake` catalog refuses it.
+- `table_location` starts with `gs://<bucket>/` under a `gcs` destination, `s3://<bucket>/` under an `s3`
+  destination and `abfss://<container>@<account>.dfs.core.windows.net/` under an `azure_blob` destination, where the
+  bucket, or the container and the storage account, are the destination's own. It needs a path after the bucket, and no `..`
+  or `?`. The catalog gets it when it creates the table; an existing table keeps its location. An existing table
+  whose location is `s3a://<bucket>/...` is accepted under an `s3` destination. Data file paths in a snapshot are written with the destination's scheme.
+- Under an `s3` destination the data files are the Parquet objects the destination committed, in its own bucket, and the
+  publication writes the manifests and the manifest lists there through the destination's own object store, with the
+  destination's own credentials. The catalog writes `metadata.json` with its own. The two never share a credential.
 - The BigLake rules stay as they were, with two refusals added. The uri must name
   `biglake.googleapis.com`, since the Google token is sent to it. `auth` and `credentials_ref` are refused,
   since Google's application default credentials authenticate BigLake.
@@ -116,8 +148,180 @@ Evidence for REST catalogs, all with fake transports and no network:
   `none` sends no authorization (`iceberg_rest_none_sends_no_authorization`); a malformed secret is refused
   without a request or a value in the message (`iceberg_rest_secret_json_is_strict`); the BigLake path
   uses the document's uri and the ADC token (`iceberg_biglake_uses_the_document_uri_and_the_adc_token`).
-- Not proven: a live run against any REST catalog (Polaris, Nessie, Lakekeeper or another). That run is
-  still to be done by a maintainer with a catalog.
+- Fake transports also cover: the `s3` destination's snapshot publication and its location rules (`adapters/iceberg/tests/unit/publish/tests.rs`,
+  `runnel/cli/tests/iceberg_rest.rs`), loopback http and its refusals (`adapters/iceberg/tests/rest_catalog.rs`,
+  `bearer_hardening.rs`), the SigV4 signer (`adapters/iceberg/tests/unit/sigv4/tests.rs`, one vector copied from memory
+  of the AWS test suite, which a reviewer must check against the published suite), Basic client authentication
+  (`rest_catalog.rs`), and the Glue profile rules (`validation_golden.rs`).
+- Not proven: a live run against any REST catalog (Polaris, Nessie, Lakekeeper, Glue or another). A gated proof is written and
+  has not been run: `adapters/iceberg/tests/rest_live.rs` (ignored; opt in with `RUNNEL_LIVE_REST_ICEBERG=1` and the
+  `RUNNEL_LIVE_REST_ICEBERG_*` variables, which it names and for which it has no default) creates a table in the namespace and bucket the operator names, publishes
+  two snapshots, retries the second and checks the catalog reports both. `dev/scripts/live-proofs/prove-rest-iceberg.sh` runs it, then counts the rows through Trino,
+  and through a second Trino catalog with vended credentials when one is named. Until a maintainer runs it and records the result here, every `rest` catalog
+  below is Experimental.
+
+### Catalog recipes
+
+One configuration block for each catalog. The evidence label is Experimental for every `rest` catalog, because no run against
+a real server is recorded. Facts about an outside product, marked **unverified**, come from memory of its documentation, were
+not checked against the product and are claims to check before relying on them. Facts about this code are tested with fake transports only.
+
+| Catalog | Auth | Evidence | Unverified claims to check |
+|---|---|---|---|
+| Apache Polaris | `oauth2` | Experimental | Base `https://HOST/api/catalog`; `warehouse` is the catalog name; the token endpoint is the default `{uri}/v1/oauth/tokens`; scope `PRINCIPAL_ROLE:ALL`; the catalog's storage configuration must allow the table location. |
+| Snowflake Open Catalog | `oauth2` | Experimental | The managed Polaris; base `https://ORG-ACCOUNT.snowflakecomputing.com/polaris/api/catalog`; same settings as Polaris. |
+| Lakekeeper | `oauth2` or `bearer` | Experimental | Base `https://HOST/catalog`; the OIDC provider's token endpoint goes in `token_uri` with its scope. |
+| Nessie | `none` or `bearer` | Experimental | Base `https://HOST/iceberg`; the prefix is a branch name such as `main`. |
+| AWS Glue | `sigv4` | Experimental | Endpoint `https://glue.REGION.amazonaws.com/iceberg`; `warehouse` is the 12-digit account ID; the IAM actions needed (`glue:GetCatalog`, `GetDatabase`, `GetDatabases`, `CreateDatabase`, `GetTable`, `GetTables`, `CreateTable`, `UpdateTable`); a Glue database has no default table location; Glue lower-cases names. |
+| Amazon S3 Tables | `sigv4` with `service: s3tables` | Experimental, likely unfit (see below) | Endpoint `https://s3tables.REGION.amazonaws.com/iceberg`; signing name `s3tables`; `warehouse` is the table bucket ARN; the config prefix is the URL-encoded ARN, with `%3A` and `%2F`; whether the service takes a table location outside its own bucket. |
+| BigLake | Google application default credentials | Live run 2026-11-20 (see below) | None for the BigLake path. |
+| Databricks Unity Catalog | `bearer`, or `oauth2` with `client_auth: basic` | Unproven; do not rely on it | Base `https://WORKSPACE/api/2.1/unity-catalog/iceberg-rest`; token endpoint `https://WORKSPACE/oidc/v1/token` with scope `all-apis` and Basic client authentication; whether an external engine may create an Iceberg table and commit snapshots, and under which grants (external data access enabled, an `EXTERNAL USE SCHEMA` grant); `warehouse` is the Unity Catalog catalog name. |
+
+A catalog that owns the table's storage, such as a Unity Catalog managed table, does not fit: the publication writes
+manifests into the destination's own bucket with the destination's own credentials. Amazon S3 Tables is in the same case and is
+described below. A Hive metastore speaks Thrift, not the REST protocol,
+and is not supported.
+
+Polaris, Lakekeeper or Nessie on an `s3` destination (**unverified** as to the catalog's side; the Runnel side is tested with fake transports):
+
+```yaml
+destination:
+  manifest: s3
+  config:
+    bucket: example-bucket
+    region: us-east-1
+    table: iceberg
+    format: parquet
+    iceberg:
+      catalog:
+        type: rest
+        uri: https://catalog.example.com/api/catalog
+        warehouse: example-catalog
+        auth: {type: oauth2, scope: "PRINCIPAL_ROLE:ALL"}
+        credentials_ref: env:CATALOG_CLIENT
+      namespace: raw
+      table: records
+      table_location: s3://example-bucket/records
+```
+
+A catalog on this machine, over plain http, for a test:
+
+```yaml
+      catalog:
+        type: rest
+        uri: http://127.0.0.1:8181/api/catalog
+        allow_insecure_loopback: true
+        auth: {type: oauth2}
+        credentials_ref: env:CATALOG_CLIENT
+```
+
+AWS Glue (**unverified** as to Glue's side; the signing and the validation rules are tested with fake transports, and the signer's published vector is copied from memory):
+
+```yaml
+destination:
+  manifest: s3
+  config:
+    bucket: example-bucket
+    region: us-east-1
+    table: iceberg
+    format: parquet
+    iceberg:
+      catalog:
+        type: rest
+        uri: https://glue.us-east-1.amazonaws.com/iceberg
+        warehouse: "123456789012"
+        auth: {type: sigv4, region: us-east-1, service: glue}
+      namespace: raw
+      table: records
+      table_location: s3://example-bucket/raw/records
+```
+
+The Glue profile is a set of validation rules, with the code `RNL-DESTINATION-ICEBERG-GLUE-INVALID`: the `warehouse` is a 12-digit
+account ID, the destination is `s3`, `table_location` is given, and the namespace and table names are lowercase letters, digits and underscores. They apply when
+`auth.type` is `sigv4` with `service: glue`. Each rule restates a Glue constraint from memory, **unverified**, and none was checked on an account.
+
+Amazon S3 Tables (**unverified** and probably unfit; the signing, the host pin and the warehouse rule are tested with fake transports):
+
+```yaml
+destination:
+  manifest: s3
+  config:
+    bucket: example-bucket
+    region: us-east-1
+    table: iceberg
+    format: parquet
+    iceberg:
+      catalog:
+        type: rest
+        uri: https://s3tables.us-east-1.amazonaws.com/iceberg
+        warehouse: arn:aws:s3tables:us-east-1:123456789012:bucket/example-table-bucket
+        auth: {type: sigv4, region: us-east-1, service: s3tables}
+      namespace: raw
+      table: records
+```
+
+The S3 Tables profile is a set of validation rules, reported as `RNL-DESTINATION-ICEBERG-CATALOG-INVALID`: `warehouse` is a table bucket ARN,
+`arn:aws:s3tables:REGION:ACCOUNT:bucket/NAME`, in the region of the signature; the destination is `s3`; the namespace has one name. They apply when
+`auth.type` is `sigv4` with `service: s3tables`. The client takes the percent escapes and the colons of the prefix the service returns (the ARN
+URL-encoded), and refuses an escape that hides a dot or a control byte. Every statement about the service is from memory and **unverified**: the signing name,
+the endpoint, the prefix form, whether the service needs the `x-amz-content-sha256` header, and whether it double-encodes a path as the signer
+does for a service other than Amazon S3.
+
+**Why it is probably unfit.** A table of S3 Tables lives in a bucket the service owns. The publication writes its metadata into the destination's own
+bucket and refuses a table whose location is in another bucket (`RNL-ICEBERG-PUBLICATION-LOCATION-BUCKET`), so a table the service created in its
+own bucket is refused at the first run unless the service accepts a table location in the destination's bucket, which is not known. The Runnel control
+records and staging objects cannot be put in a table bucket either. The profile keeps the door open for an operator with an account to
+check this; it is not a supported way to publish.
+
+Iceberg on Azure Blob Storage (**experimental**; no storage account has run it, and no emulator serves the `abfss://` endpoint):
+
+```yaml
+destination:
+  manifest: azure_blob
+  config:
+    container: warehouse
+    account: examplestorage
+    auth: managed_identity
+    table: iceberg
+    format: parquet
+    iceberg:
+      catalog:
+        type: rest
+        uri: https://catalog.example.com/api/catalog
+        warehouse: example-catalog
+        auth: {type: oauth2, scope: "PRINCIPAL_ROLE:ALL"}
+        credentials_ref: env:CATALOG_CLIENT
+      namespace: raw
+      table: records
+      table_location: abfss://warehouse@examplestorage.dfs.core.windows.net/records
+```
+
+- The table's location is `abfss://CONTAINER@ACCOUNT.dfs.core.windows.net/PATH`: the container and the storage account of the destination
+  document, with the Data Lake Storage domain `dfs.core.windows.net`. The publication writes its metadata through the destination's own Blob client,
+  to the container, at the path after the authority, and compares the table's location with that authority as it does a bucket. A table in another
+  container, another account or another store is refused before the run writes a data file. A storage account of a sovereign cloud (another domain), and
+  an `endpoint` other than the public one, are not formed into an `abfss://` location: **unverified**.
+- A `biglake` catalog is refused for this destination, as for `s3`. The `rest` catalogs above need the catalog's own side to accept an `abfss://` location,
+  which each of them does with its own storage configuration: **unverified**.
+- A storage account with a hierarchical namespace (Azure Data Lake Storage Gen2) is the one an engine reads through `abfss://`. Runnel writes through the Blob
+  endpoint, the same objects. Whether a reader sees the same paths on an account without a hierarchical namespace is not checked.
+- The build needs `azure` and `iceberg-rest` (or `iceberg`).
+
+Databricks Unity Catalog (**unproven**; whether a workspace accepts the writes is not known):
+
+```yaml
+      catalog:
+        type: rest
+        uri: https://WORKSPACE.example.com/api/2.1/unity-catalog/iceberg-rest
+        warehouse: example_catalog
+        auth: {type: oauth2, token_uri: "https://WORKSPACE.example.com/oidc/v1/token", scope: all-apis, client_auth: basic}
+        credentials_ref: env:CATALOG_CLIENT
+```
+
+A reader that uses vended credentials (Trino or Spark against Polaris, **unverified**) gets credentials scoped to the table location, and
+the data files lie under the destination's staging folders, which may be outside a table location the catalog chose. Set `table_location` to the destination prefix
+root, as in the first block, and expect the catalog to limit one table to one prefix if it forbids overlapping locations. The gated proof above is what
+settles this; until it runs, it is a risk, not a result.
 
 Date partitioning (one identity partition):
 
@@ -134,7 +338,20 @@ Date partitioning (one identity partition):
 - `date_partitioning` inside `stream_overrides` is refused with `RNL-DESTINATION-ICEBERG-PARTITIONING-INVALID`.
 - Not supported: other transforms (`day` or `hour` on a source column, `bucket`, `truncate`), several
   partition fields, and changing the spec of a table that exists.
-- Data location: the CLI builds each data file's path as `gs://BUCKET/...`. Only GCS data is written and published.
+- Data location: the CLI builds each data file's path as `gs://BUCKET/...` under a `gcs` destination, `s3://BUCKET/...` under an `s3` destination and `abfss://CONTAINER@ACCOUNT.dfs.core.windows.net/...` under an `azure_blob` destination.
+
+Nested namespaces (a `rest` catalog; **unverified** against any catalog):
+
+- `iceberg.namespace` is one name or up to 8 names separated by dots, such as `area.sales.eu`; each name is 1 to 128
+  letters, digits, underscores or hyphens. A namespace of one name behaves as it always did. Anything else is refused with
+  `RNL-DESTINATION-ICEBERG-IDENTIFIER-INVALID` at `/iceberg/namespace`, before any request. A `biglake` catalog and a
+  `sigv4` catalog for `s3tables` take one name, and a Glue catalog takes lowercase names without a dot.
+- The client creates each level, the outermost first, because a catalog refuses a child whose parent does not exist; a level
+  that exists is not an error. Every request path carries the levels joined by the unit separator (0x1F), written `%1F`, and every body
+  carries the levels as an array, as the Iceberg REST specification describes. Whether Polaris, Lakekeeper or Nessie accept this form for
+  each of their versions, and how deep each lets a namespace go, is not checked. The limit of 8 levels is this release's own.
+- A dotted name is the only way to write a nested namespace. The catalog's `namespace-separator` configuration
+  property, which a newer REST specification lets a catalog return, is not read: the client always sends `%1F`.
 
 Several streams (one table per stream):
 
@@ -361,9 +578,14 @@ Herbarium derived as an Iceberg table (2026-11-21):
   affected manifests with surviving entries marked `EXISTING`, and an unchanged run publishes nothing.
 - An idle run (no new raw) commits nothing, publishes nothing and reports `idle: true`.
 
+Cargo features: `iceberg-rest` builds the REST catalog client, the snapshot publication and the SigV4 signer, with no Google Cloud crate, so
+`--features s3,iceberg-rest` and `--features azure,iceberg-rest` publish to a catalog of Amazon or Azure without compiling Google's code. `biglake` adds the
+BigLake client, Google's application default credentials and Cloud Storage (and enables `gcs`). `iceberg` is both, as it was before the split.
+See [Build features](../operations/build-features.md).
+
 Maintenance:
 
-- `runnel iceberg maintain` (feature `iceberg`) expires old snapshot references. It keeps the newest 20
+- `runnel iceberg maintain` (feature `iceberg-rest`, or `iceberg`) expires old snapshot references. It keeps the newest 20
   snapshots by sequence number (`--retain-snapshots`, at least 1) and every snapshot a ref names: `main`, other
   branches and tags. The count is the number of newest snapshots, so `main` counts among them when it is one of the
   newest, and it is kept in addition to them when a rollback moved it back. A snapshot a ref names counts once. The
@@ -392,6 +614,8 @@ Not implemented yet:
 
 - Rewriting small data files (see "Maintenance").
 - Partition transforms other than `identity` on `_runnel_partition_date`, several partition fields, and
-  spec evolution. REST catalogs: several streams, pinning the catalog credential, vended storage
-  credentials (`X-Iceberg-Access-Delegation`), SigV4-signed catalogs, and namespace hierarchies deeper
-  than one level.
+  spec evolution. REST catalogs: pinning the catalog credential, vended storage
+  credentials (`X-Iceberg-Access-Delegation`), and the `namespace-separator` configuration property of a
+  catalog (the client always sends `%1F`).
+- A SigV4 service other than `glue` and `s3tables`; an `abfss://` location on a sovereign cloud; a prefix with an escape
+  that decodes to a dot or a control byte (refused on purpose).

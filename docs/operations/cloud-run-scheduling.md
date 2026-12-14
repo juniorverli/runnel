@@ -19,8 +19,9 @@ token from that header on a call that comes through IAM. The job therefore sends
 
 This repository does not contain a Scheduler Terraform module (`deploy/terraform/multi-pipeline`
 creates Pub/Sub topics and push subscriptions, secrets and an Artifact Registry repository). The
-description of the Scheduler job below is what a job you create yourself must do, and the later sections
-that mention Terraform describe the external reference module that leaves this repository.
+description of the Scheduler job below is what a job you create yourself must do. The later sections that
+mention Terraform describe the Cloud Run Service module of a deployment outside this repository; no file here
+creates a Scheduler job or a role for an orchestrator.
 
 ## Who sends what
 

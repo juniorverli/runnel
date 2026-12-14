@@ -98,7 +98,7 @@ pub fn publish_after_commit_within<C: CommitControlPort>(
     budget: AfterRunBudget,
 ) -> u64 {
     if budget.is_exhausted() {
-        log::emit(&pending_event(run_id, crate::flat_parts::BUDGET_EXHAUSTED));
+        log::emit(&pending_event(run_id, crate::budget::BUDGET_EXHAUSTED));
         return 0;
     }
     let mut publisher = PubSubPublisher::production();

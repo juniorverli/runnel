@@ -4,7 +4,8 @@
 
 | Fact | pubsub |
 |---|---|
-| Status | Experimental. |
+| Evidence | Stand-ins only. Not run against the live service. |
+| Stability | Experimental |
 | Cargo feature | `pubsub` |
 | Full refresh write modes | `append` |
 | Incremental write modes | `append` (needs a `control` location) |

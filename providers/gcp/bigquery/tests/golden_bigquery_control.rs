@@ -79,6 +79,7 @@ fn target() -> BigQueryTableRef {
 fn checkpoint() -> CursorCheckpoint {
     CursorCheckpoint {
         boundary_records: Default::default(),
+        http_validators: None,
         schema_version: CURSOR_STATE_SCHEMA_VERSION,
         identity: CursorIdentity {
             manifest_version: "7.28.0".into(),

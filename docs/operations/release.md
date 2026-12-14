@@ -8,15 +8,18 @@ The workflow is `.github/workflows/release.yml`. It has run on GitHub as a dry r
 
 1. Move `## [Unreleased]` in `CHANGELOG.md` to `## [X.Y.Z] - YYYY-MM-DD` and leave a new empty `## [Unreleased]` above it. The section must not be empty.
 2. Set `version = "X.Y.Z"` (or `"X.Y.Z-rc.N"` for a candidate) in the `[workspace.package]` table of `Cargo.toml`, and let `Cargo.lock` follow. A candidate's section in `CHANGELOG.md` is then `## [X.Y.Z-rc.N]`.
-3. Run the toolchain and pin tests: `cargo test -p runnel --test toolchain_agreement --test dockerfile_pins --test workflow_policy --test release_workflow`.
-4. Start the workflow by hand first (Actions, Release, Run workflow). A manual run is always a dry run, see [Dry run](#dry-run). Then push `vX.Y.Z-rc.1`. That run publishes a GitHub pre-release and a signed image tagged `X.Y.Z-rc.1`, and nothing under a floating tag.
-5. Push `vX.Y.Z` from the commit that passed the dry run.
+3. Run the toolchain and pin tests: `cargo test -p runnel --test integration -- toolchain_agreement:: dockerfile_pins:: workflow_policy::` and `cargo test -p runnel --test release_workflow`.
+4. Optionally run the [release sweep](release-sweep.md) by hand on the commit to tag. The tag workflow does not call it.
+5. Start the workflow by hand first (Actions, Release, Run workflow). A manual run is always a dry run, see [Dry run](#dry-run). Then push `vX.Y.Z-rc.1`. That run publishes a GitHub pre-release and a signed image tagged `X.Y.Z-rc.1`, and nothing under a floating tag.
+6. Push `vX.Y.Z` from the commit that passed the dry run.
+
+A tag is only accepted for a commit on which the Gate workflow already succeeded: the `require-gate` job reads the checks of the tagged commit and fails with a message that names the missing or failed check. Push the tag after the Gate run of that commit on `main` has finished.
 
 A tag that is not `vX.Y.Z` or `vX.Y.Z-rc.N` does not start the workflow. The two tag filters are glob patterns, not regular expressions: `+` repeats the character class before it and `.` is literal. `v0.1.0-rc.1` matches the second filter only. A release candidate is created as a pre-release and is never marked as the latest release.
 
 ## Dry run
 
-A manual start (`workflow_dispatch`) takes no input and never publishes. It runs `verify` (with the tag the workspace version would get), the memory gate, and the `build` job on both architectures. The images are built without attestations into the runner's local image store (`--load`), so the size reading and the packaging steps run on them as usual. The registry login, the push, the signature, the SBOM and the GitHub release are skipped: the `publish` and `release` jobs run only for a pushed tag. The release archives, their checksums and the binary sizes stay as workflow artifacts (`release-packages-<arch>`, `binary-size-<arch>`).
+A manual start (`workflow_dispatch`) takes no input and never publishes. It runs `verify` (with the tag the workspace version would get), `require-gate` (which passes without a query, because there is no tag to publish), the memory gate, and the `build` job on both architectures. The images are built without attestations into the runner's local image store (`--load`), so the size reading and the packaging steps run on them as usual. The registry login, the push, the signature, the SBOM and the GitHub release are skipped: the `publish` and `release` jobs run only for a pushed tag. The release archives, their checksums and the binary sizes stay as workflow artifacts (`release-packages-<arch>`, `binary-size-<arch>`).
 
 A dry run proves the build and the packaging. It does not prove the push, the multi-architecture index, the signature or the release step, which only a tag push exercises.
 
@@ -25,10 +28,11 @@ A dry run proves the build and the packaging. It does not prove the push, the mu
 | Job | Proves |
 |---|---|
 | `verify` | The tag (the pushed tag, or for a manual run the tag the workspace version would get) equals the workspace `version`, or the tag without its `-rc.N` suffix does. `CHANGELOG.md` has a non-empty section named after the tag (`## [X.Y.Z-rc.N]`) or after the tag without the suffix (`## [X.Y.Z]`); an `-rc` tag may use `## [Unreleased]` instead. `Cargo.lock` resolves with `--locked`. The section becomes the release notes. |
+| `require-gate` | For a tag push, the checks `gate`, `feature-matrix`, `postgres` and `mysql` of the Gate workflow (`gate.yml`) concluded `success` on the tagged commit. The job reads them with the workflow token (`checks: read`) and names each check that is missing, still running or not successful. `gcs-emulator` does not gate yet and is not read. A manual dry run passes without a query. |
 | `memory-gate` | The hosted cgroup gate at 512 MiB and 1 GiB passes, the same workflow as `.github/workflows/memory-gate.yml` (NFR-9). No image is built before it passes. |
 | `build` | The `runtime` and `ops` images build on a native amd64 runner and a native arm64 runner, with no emulation. Each build pushes `<image>:<version>-<arch>` and `<image>:<version>-<arch>-ops` with an SPDX SBOM and provenance (`--sbom=true --provenance=mode=max`). The size of `/usr/local/bin/runnel` is read from the pushed runtime image. |
-| `publish` | The two per-architecture runtime images are joined into one image index `<image>:<version>`, and the two operator images into `<image>:<version>-ops`. Both index digests are signed keylessly with cosign, and the job fails unless `cosign verify` accepts each signature for this workflow and the GitHub OIDC issuer. The SBOM is extracted and must be non-empty JSON. |
-| `release` | The GitHub release carries the changelog section, both image digests, the release numbers rendered by `runnel-ci memory-report` (cgroup peaks and binary sizes), the SBOM, the size files, binary tarballs and checksums for both architectures, `LICENSE`, `NOTICE`, `THIRD_PARTY_NOTICES` and the JSON schemas under `schemas/`. An `-rc` tag creates a pre-release. |
+| `publish` | In the environment `release`. The two per-architecture runtime images are joined into one image index `<image>:<version>`, and the two operator images into `<image>:<version>-ops`. Both index digests are signed keylessly with cosign, and the job fails unless `cosign verify` accepts each signature for this workflow and the GitHub OIDC issuer. The SBOM is extracted and must be non-empty JSON. |
+| `release` | In the environment `release`. The GitHub release carries the changelog section, both image digests, the release numbers rendered by `runnel-ci memory-report` (cgroup peaks and binary sizes), the SBOM, the size files, binary tarballs and checksums for both architectures, `LICENSE`, `NOTICE`, `THIRD_PARTY_NOTICES` and the JSON schemas under `schemas/`. An `-rc` tag creates a pre-release. |
 
 `runnel-ci memory-report` measures a file with `fs::metadata`. The `build` job keeps only the byte count, so the `release` job creates an empty file of exactly that size to stand in for the binary. The page shows the real size, and no instruction here relies on that file's content.
 
@@ -71,7 +75,8 @@ The repository holds no secret for any step below.
 4. Confirm that both base-image digests name image indexes with `linux/amd64` and `linux/arm64` (see the check below). A single-platform digest fails one of the two native builds.
 5. Run `vX.Y.Z-rc.1` in a fork first. The workflow was never run: the `docker buildx` attestation handling of per-architecture indexes, the extraction of `.SBOM`, the `go install` of cosign and the artifact layout that `release` reads are written from documentation and unobserved.
 6. Pin the BuildKit builder image. The `build` job runs `docker buildx create --driver docker-container`, which pulls `moby/buildkit` by tag. Read its digest and pass it with `--driver-opt image=` once the maintainers have chosen the version.
-7. Decide the version policy text (semantic versioning); this page does not state one.
+7. Create the environment `release` (Settings, Environments) and, when a human should approve a release, add a required reviewer to it. The `publish` and `release` jobs name this environment and wait for that approval. The `build` job does not: it pushes the per-architecture images `<version>-amd64`, `<version>-arm64` and their `-ops` tags before the approval, and only the multi-architecture index, the signature and the GitHub release wait for it. Whether `build` should wait too is a maintainer decision.
+8. Decide the version policy text (semantic versioning); this page does not state one.
 
 ## Base images
 
@@ -88,7 +93,7 @@ The digests were read from the local image store, which records the digest a tag
 
 1. Read the new digest with `docker buildx imagetools inspect <tag> --format '{{json .Manifest.Digest}}'`.
 2. Edit three places for that image: the `FROM` line in `deploy/Dockerfile`, the digest date in this table, and the matching default in `dev/scripts/memory-cgroup-gate.sh`.
-3. Run `cargo test -p runnel --test dockerfile_pins`. The test fails when a `FROM` names an external image without a digest, when a digest is not 64 lowercase hex digits, or when the gate defaults differ from the Dockerfile's references.
+3. Run `cargo test -p runnel --test integration dockerfile_pins::`. The test fails when a `FROM` names an external image without a digest, when a digest is not 64 lowercase hex digits, or when the gate defaults differ from the Dockerfile's references.
 4. When a tag is raised, change the digest with it; a tag change that keeps the old digest pins the old image.
 
 The test checks the shape of the digest, not its value. It cannot tell whether a digest is correct or still exists in the registry.

@@ -11,6 +11,8 @@ const LIST: &str = "deploy/release-binaries.txt";
 const BUILD_SCRIPT: &str = "deploy/build-binaries.sh";
 const PUBLISH_SCRIPT: &str = "dev/scripts/publish-release-binaries.sh";
 const TEST_DOCKERFILE: &str = "dev/scripts/cloud-build-test-image/Dockerfile.runtime-only";
+/// The image of the Kubernetes end-to-end job: ubuntu, tini and the small binary, never published.
+const E2E_DOCKERFILE: &str = "deploy/orchestrators/e2e/kubernetes/Dockerfile";
 const RELEASE_WORKFLOW: &str = ".github/workflows/release.yml";
 const TEST_BUILD: &str = "dev/scripts/cloud-build-test-image/cloudbuild.yaml";
 const MAIN_DOCKERFILE: &str = "deploy/Dockerfile";
@@ -203,7 +205,9 @@ fn every_dockerfile_uses_the_reviewed_context_and_copy_rules() {
         .collect();
     assert_eq!(
         paths,
-        [MAIN_DOCKERFILE, TEST_DOCKERFILE].into_iter().collect()
+        [MAIN_DOCKERFILE, TEST_DOCKERFILE, E2E_DOCKERFILE]
+            .into_iter()
+            .collect()
     );
     for path in paths {
         assert!(instructions(&read(path), "ADD").is_empty(), "{path}");

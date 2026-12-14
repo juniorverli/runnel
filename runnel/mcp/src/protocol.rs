@@ -120,14 +120,22 @@ fn result(id: Value, result: Value) -> Value {
 struct Session {
     /// `initialize` was answered.
     initialized: bool,
+    /// The revision `initialize` answered with: the client's own when the server speaks it, the newest
+    /// otherwise. Empty before `initialize`.
+    revision: &'static str,
 }
 
-fn initialize(params: &Value) -> Value {
+/// The revision the session speaks: the client's when it is one of [`PROTOCOL_VERSIONS`], the newest
+/// otherwise.
+fn negotiate(params: &Value) -> &'static str {
     let requested = params.get("protocolVersion").and_then(Value::as_str);
-    let version = PROTOCOL_VERSIONS
+    PROTOCOL_VERSIONS
         .iter()
         .find(|version| Some(**version) == requested)
-        .unwrap_or(&PROTOCOL_VERSIONS[0]);
+        .unwrap_or(&PROTOCOL_VERSIONS[0])
+}
+
+fn initialize(version: &'static str) -> Value {
     json!({
         "protocolVersion": version,
         "capabilities": {
@@ -205,7 +213,8 @@ fn answer(server: &Server, session: &mut Session, message: &Value) -> Option<Val
     match method {
         "initialize" => {
             session.initialized = true;
-            Some(result(id, initialize(params)))
+            session.revision = negotiate(params);
+            Some(result(id, initialize(session.revision)))
         }
         "ping" => Some(result(id, json!({}))),
         _ if !session.initialized => Some(error(
@@ -213,7 +222,10 @@ fn answer(server: &Server, session: &mut Session, message: &Value) -> Option<Val
             INVALID_REQUEST,
             "The session is not initialized: send `initialize` first.",
         )),
-        "tools/list" => Some(result(id, tools::list(server))),
+        "tools/list" => Some(result(
+            id,
+            tools::list(server, tools::output_schemas_offered(session.revision)),
+        )),
         "tools/call" => {
             let Some(name) = params.get("name").and_then(Value::as_str) else {
                 return Some(error(id, INVALID_PARAMS, "`name` is required."));

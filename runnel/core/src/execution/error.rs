@@ -497,6 +497,14 @@ pub enum ExecutionError {
     /// set, the request does not fit the method's request message, or a response message does not
     /// decode as the method's response message.
     StreamGrpcDescriptor,
+    /// A `protobuf` response decoder's descriptor is empty or is not a valid descriptor set.
+    ProtobufDescriptor,
+    /// A `protobuf` response decoder names a message the descriptor does not define.
+    ProtobufMessage,
+    /// A response body does not decode as the `protobuf` decoder's message.
+    ProtobufBody,
+    /// A response body is larger than the response limit a `protobuf` decoder may read.
+    ProtobufBodyTooLarge,
     /// A worker task panicked while executing a bounded concurrent run.
     Concurrency,
     /// A cursor pagination token repeated within one stream partition.
@@ -733,6 +741,10 @@ impl ExecutionError {
             Self::StreamReconnectsExhausted => "RNL-EXECUTION-STREAM-RECONNECTS-EXHAUSTED",
             Self::StreamGrpcMethod => "RNL-EXECUTION-STREAM-GRPC-METHOD",
             Self::StreamGrpcDescriptor => "RNL-EXECUTION-STREAM-GRPC-DESCRIPTOR",
+            Self::ProtobufDescriptor => "RNL-EXECUTION-PROTOBUF-DESCRIPTOR",
+            Self::ProtobufMessage => "RNL-EXECUTION-PROTOBUF-MESSAGE",
+            Self::ProtobufBody => "RNL-EXECUTION-PROTOBUF-BODY",
+            Self::ProtobufBodyTooLarge => "RNL-EXECUTION-PROTOBUF-BODY-TOO-LARGE",
             Self::Concurrency => "RNL-EXECUTION-CONCURRENCY",
             Self::PageTokenRepeated => "RNL-EXECUTION-PAGE-TOKEN-REPEATED",
             Self::PaginationResetRequested => "RNL-EXECUTION-PAGINATION-RESET-REQUESTED",

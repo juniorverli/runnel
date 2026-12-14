@@ -1,0 +1,189 @@
+name: Full sweep
+# What a local release sweep runs, on hosted runners, started by hand only (workflow_dispatch): the
+# tests of every workspace package with all of its features, the database suites (PostgreSQL and
+# MySQL, as service containers), the emulator suites (Cloud Storage, S3, Azure Blob), and the Linux
+# memory gate, which is the reusable workflow memory-gate.yml. The release workflow does not call
+# this workflow yet. Every job keeps its logs as a workflow artifact, and `sweep` is the one result:
+# it fails when any job failed. See docs/operations/release-sweep.md.
+#
+# An emulator pass shows that Runnel's commit protocol works against a third-party implementation of
+# a storage service; it says nothing about the real service. The emulator scripts start their
+# container with Podman, which the hosted runner image is expected to provide (unverified here).
+on:
+  workflow_dispatch:
+defaults:
+  run:
+    shell: bash
+permissions:
+  contents: read
+concurrency:
+  group: full-sweep-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  CARGO_BUILD_JOBS: '2'
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  # A hosted runner has about 14 GiB of free disk, less than the workspace's test binaries need even
+  # without debug information: leave the symbol tables out of the linked binaries too.
+  CARGO_PROFILE_DEV_STRIP: symbols
+  CARGO_PROFILE_TEST_STRIP: symbols
+jobs:
+  package-tests:
+    # The sorted list of workspace packages, cut into four shards; each shard runs its packages one
+    # by one with `--all-features` (dev/scripts/sweep-package-tests.sh).
+    name: package-tests (shard ${{ matrix.shard }} of 4)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    env:
+      DUCKDB_LIB_DIR: ${{ github.workspace }}/target/native-duckdb
+      LD_LIBRARY_PATH: ${{ github.workspace }}/target/native-duckdb
+      SHARD: ${{ matrix.shard }}
+      RUNNEL_SWEEP_LOG_DIR: ${{ github.workspace }}/target/ci/sweep/package-tests
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Free disk space
+        env:
+          RUNNEL_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: dev/scripts/free-ci-disk.sh
+      - run: rustup show active-toolchain || rustup toolchain install
+      - run: dev/scripts/install-ci-duckdb.sh "$DUCKDB_LIB_DIR"
+      - run: dev/scripts/record-ci-environment.sh target/ci/sweep/environment
+      - name: Test each package with all features
+        run: dev/scripts/sweep-package-tests.sh "$SHARD" 4
+      - name: Retain the package test logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: sweep-package-tests-${{ matrix.shard }}
+          path: target/ci/sweep
+          if-no-files-found: warn
+  postgres:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      DUCKDB_LIB_DIR: ${{ github.workspace }}/target/native-duckdb
+      LD_LIBRARY_PATH: ${{ github.workspace }}/target/native-duckdb
+      RUNNEL_TEST_POSTGRES_DISPOSABLE: '1'
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: runnel_test
+          POSTGRES_USER: runnel_test
+          POSTGRES_PASSWORD: runnel-test
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready --username=runnel_test --dbname=runnel_test"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: rustup show active-toolchain || rustup toolchain install
+      - run: dev/scripts/install-ci-duckdb.sh "$DUCKDB_LIB_DIR"
+      - run: dev/scripts/record-ci-environment.sh target/ci/sweep/environment
+      - name: PostgreSQL source and destination suites against the service container
+        env:
+          RUNNEL_TEST_POSTGRES_PORT: ${{ job.services.postgres.ports['5432'] }}
+        run: dev/scripts/test-postgres-local.sh --external 2>&1 | tee target/ci/sweep/postgres.log
+      - name: Retain the PostgreSQL logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: sweep-postgres
+          path: target/ci/sweep
+          if-no-files-found: warn
+  mysql:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      RUNNEL_TEST_MYSQL_DISPOSABLE: '1'
+      RUNNEL_TEST_MYSQL_PASSWORD: runnel-test
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: runnel-test
+        ports:
+          - 3306/tcp
+        options: >-
+          --health-cmd "mysqladmin ping --silent --host=127.0.0.1 --user=root --password=runnel-test"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: rustup show active-toolchain || rustup toolchain install
+      - run: dev/scripts/record-ci-environment.sh target/ci/sweep/environment
+      - name: MySQL destination suite against the service container
+        env:
+          RUNNEL_TEST_MYSQL_PORT: ${{ job.services.mysql.ports['3306'] }}
+        run: dev/scripts/test-mysql-local.sh --external 2>&1 | tee target/ci/sweep/mysql.log
+      - name: Retain the MySQL logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: sweep-mysql
+          path: target/ci/sweep
+          if-no-files-found: warn
+  emulators:
+    # One job per emulator. Each script starts its pinned emulator image with Podman, runs every
+    # ignored emulator test of its store and removes the container; the image pins live in the
+    # scripts, not here.
+    name: emulators (${{ matrix.store }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - store: gcs
+            script: dev/scripts/test-gcs-emulator.sh
+          - store: s3
+            script: dev/scripts/test-s3-emulator.sh
+          - store: azure
+            script: dev/scripts/test-azure-emulator.sh
+    env:
+      STORE: ${{ matrix.store }}
+      SCRIPT: ${{ matrix.script }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: rustup show active-toolchain || rustup toolchain install
+      - run: dev/scripts/record-ci-environment.sh target/ci/sweep/environment
+      - name: Require Podman
+        run: podman --version
+      - name: Emulator suite of the store
+        run: |
+          mkdir -p target/ci/sweep
+          "$SCRIPT" 2>&1 | tee "target/ci/sweep/emulator-$STORE.log"
+      - name: Retain the emulator logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: sweep-emulator-${{ matrix.store }}
+          path: target/ci/sweep
+          if-no-files-found: warn
+  memory-gate:
+    uses: ./.github/workflows/memory-gate.yml
+    permissions:
+      contents: read
+  sweep:
+    # The one result of the sweep: it fails when any job above failed, was cancelled or did not run.
+    needs: [package-tests, postgres, mysql, emulators, memory-gate]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require every job of the sweep
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "job results: $RESULTS"
+          for result in $RESULTS; do
+            if [ "$result" != success ]; then
+              echo 'the sweep did not pass: a job failed, was cancelled or did not run' >&2
+              exit 1
+            fi
+          done

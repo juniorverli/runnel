@@ -724,7 +724,7 @@ fn run_scenario(db: &mut dyn Db) {
     if shared {
         assert_eq!(
             code,
-            Some(3),
+            Some(75),
             "{label}: live run while repairing: {blocked} {err}"
         );
         assert!(
@@ -816,7 +816,8 @@ fn listed(ws: &Workspace) -> Value {
 }
 
 /// Run a repair again until the lease a killed process left behind has run out: a re-run is
-/// refused as `pipeline_active` (exit 3) until then, which is the fence working as designed.
+/// refused as `pipeline_active` (exit 75, retry later) until then, which is the fence working as
+/// designed.
 fn rerun_after_kill(ws: &Workspace, label: &str, from: &str, to: &str) -> Value {
     let started = Instant::now();
     loop {
@@ -825,7 +826,7 @@ fn rerun_after_kill(ws: &Workspace, label: &str, from: &str, to: &str) -> Value 
             return out;
         }
         assert!(
-            code == Some(3)
+            code == Some(75)
                 && (out["error_code"] == "pipeline_active" || err.contains("pipeline_active")),
             "{label}: the re-run failed for another reason: {code:?} {out} {err}"
         );

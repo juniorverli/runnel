@@ -443,6 +443,7 @@ pub fn prepared(
         },
         cursor_checkpoint: cursor.map(|value| CursorCheckpoint {
             boundary_records: Default::default(),
+            http_validators: None,
             schema_version: CURSOR_STATE_SCHEMA_VERSION,
             kind: CursorStateKind::Incrementing,
             identity: CursorIdentity {

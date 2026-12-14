@@ -1012,6 +1012,17 @@
           "description": "A population: only the rows whose key is in the list are enriched. A row outside it is counted as not_in_population.",
           "$ref": "#/$defs/list"
         },
+        "allow_input": {
+          "description": "The input fields that may reach the model: columns, or paths into a JSON column written as names joined by dots. Only these appear in the input a prompt or a metadata template sees. An operation that reads `input.<column>` needs that whole column listed.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 64,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}(\\.[A-Za-z_][A-Za-z0-9_]{0,63}){0,7}$"
+          }
+        },
         "recency": {
           "description": "Leave out rows older than max_age_days, by the timestamp in column. A row left out is counted as too_old.",
           "type": "object",
@@ -2007,6 +2018,17 @@
         "only": {
           "description": "A population: only the rows whose key is in the list are enriched. A row outside it is counted as not_in_population.",
           "$ref": "#/$defs/list"
+        },
+        "allow_input": {
+          "description": "The input fields that may reach the model: columns, or paths into a JSON column written as names joined by dots. Only these appear in the input a prompt or a metadata template sees. An operation that reads `input.<column>` needs that whole column listed.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 64,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}(\\.[A-Za-z_][A-Za-z0-9_]{0,63}){0,7}$"
+          }
         },
         "recency": {
           "description": "Leave out rows older than max_age_days, by the timestamp in column. A row left out is counted as too_old.",

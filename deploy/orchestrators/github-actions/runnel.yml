@@ -1,0 +1,63 @@
+# Example GitHub Actions workflow that runs `runnel run` on a schedule.
+# Example only: it lives under deploy/, not .github/workflows/, so it does not run here. Copy it to
+# the `.github/workflows/` folder of the repository that holds your pipeline documents. Every
+# statement about GitHub Actions below is unverified (written from memory, not checked against the
+# current documentation).
+#
+# Key       : `gha-<run_id>-<run_attempt>`. A manual "Re-run" of a workflow run raises `run_attempt`
+#             (unverified), so a re-run after a failure gets a new key, as a failure is final for its
+#             key. A scheduled run has a new `run_id` each time. Both are digits: the key is 1 to 128
+#             characters of `[A-Za-z0-9._:-]`.
+# Retry     : none inside the job. A re-run is a new attempt with a new key.
+# Concurrency: one run per pipeline; `cancel-in-progress: false` lets a running extraction finish.
+# Cancel    : cancelling a workflow run stops the job (unverified: how the runner ends a container
+#             step). Prefer `runnel`'s own deadline settings over relying on it.
+# Schedule  : the cron runs in UTC; the shortest interval is 5 minutes, a run can start late or be
+#             dropped under load, and a scheduled workflow in a public repository is disabled after
+#             60 days without repository activity (all unverified). Not a fit for a pipeline that must
+#             not miss a tick; for that use `runnel serve` with an external scheduler.
+# Cloud access: use workload identity federation through the cloud's official login action instead
+#             of a stored key. This example reads no cloud credentials; add the login step you need.
+# Result    : the JSON result is written to the job summary.
+# Check     : `actionlint` (unverified: that it accepts this file).
+name: runnel-sync
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: runnel-sync
+  cancel-in-progress: false
+jobs:
+  run:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    env:
+      # Replace `<version>@sha256:<image-digest>` with the release image tag and digest.
+      RUNNEL_IMAGE: "ghcr.io/juniorverli/runnel:<version>@sha256:<image-digest>"
+      IDEMPOTENCY_KEY: "gha-${{ github.run_id }}-${{ github.run_attempt }}"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Run
+        run: |
+          set +e
+          docker run --rm \
+            --user 65532:65532 \
+            --volume "$PWD/config:/etc/runnel/config:ro" \
+            --env RUNNEL_INSTANCE_MEMORY_BYTES=536870912 \
+            "$RUNNEL_IMAGE" run \
+            --pipeline /etc/runnel/config/pipelines/example-pipeline/pipeline.yaml \
+            --idempotency-key "$IDEMPOTENCY_KEY" \
+            --json > result.json 2> events.log
+          code=$?
+          {
+            echo "### runnel run: exit $code"
+            echo '```json'
+            cat result.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          # A fresh failure prints its error object on stderr: show the last lines.
+          if [ "$code" -ne 0 ]; then tail -n 5 events.log; fi
+          exit "$code"

@@ -1,0 +1,20 @@
+# Example systemd unit for one pull: a one-shot `runnel run` that runnel-pull.timer starts every 20
+# seconds. This form starts a process for every pull; prefer runnel-serve.service, which keeps one
+# process and runs the pulls in it. Not tested in CI.
+[Unit]
+Description=Runnel pull of the transit feeds
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+StateDirectory=runnel
+Restart=no
+# A pull that runs past its interval is cancelled rather than left to pile up behind the next one.
+TimeoutStartSec=60s
+TimeoutStopSec=15s
+EnvironmentFile=/etc/runnel/runnel.env
+MemoryMax=512M
+# `--json` prints one object: `idle: true` when the pull found nothing new.
+ExecStart=/usr/local/bin/runnel run --pipeline /etc/runnel/pipelines/transit-feeds/pipeline.yaml --json

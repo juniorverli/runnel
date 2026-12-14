@@ -73,3 +73,7 @@ pub fn register_objects() {
 
 /// Scripted ports and a temporary document directory for the neutral execution tests.
 pub mod scripted;
+
+/// A descriptor set built in code, and bodies encoded through it, for the protobuf tests.
+#[cfg(feature = "protobuf")]
+pub mod protobuf_descriptor;

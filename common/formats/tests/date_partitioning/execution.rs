@@ -47,8 +47,9 @@ impl Project {
             "date_partitioning":{"source_path":["modified"],"source_type":"date-time"}});
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let dir = std::env::temp_dir().join(format!(
-            "runnel-date-routing-{}-{label}-{}",
+            "runnel-date-routing-{}-{}-{label}-{}",
             std::process::id(),
+            module_path!().replace("::", "-"),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
         std::fs::create_dir_all(&dir).unwrap();

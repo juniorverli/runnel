@@ -56,6 +56,7 @@ impl DuckDbRecordSink {
             &config.table_name(&stream),
             &config,
             &stream,
+            &[],
         )?;
         let context = self
             .contexts

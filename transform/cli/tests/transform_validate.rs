@@ -650,7 +650,7 @@ fn an_events_block_that_does_not_validate_fails() {
     );
 }
 
-#[cfg(not(feature = "iceberg"))]
+#[cfg(not(feature = "iceberg-rest"))]
 #[test]
 fn an_iceberg_table_fails_closed_without_the_iceberg_feature() {
     // Another package of a workspace build can turn the iceberg feature of `runnel-runtime` on, which
@@ -669,7 +669,7 @@ fn an_iceberg_table_fails_closed_without_the_iceberg_feature() {
     assert_eq!(codes(&findings), ["RNL-DESTINATION-ICEBERG-NOT-COMPILED"]);
 }
 
-#[cfg(feature = "iceberg")]
+#[cfg(feature = "iceberg-rest")]
 #[test]
 fn an_iceberg_declaration_that_does_not_validate_fails() {
     let project = Project::new("iceberg-bad", Kind::Files);

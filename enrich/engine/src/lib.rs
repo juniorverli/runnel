@@ -21,6 +21,7 @@
 //! pointer of the offending value. The composition root, `runnel-enrich-cli`, reads the files and passes the
 //! parsed documents in. The library depends on third-party crates only.
 
+mod allow;
 mod analysis;
 mod block;
 mod budget;

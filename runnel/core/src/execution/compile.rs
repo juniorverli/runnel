@@ -923,6 +923,7 @@ pub(super) fn compile_with_declarations(
             rules,
             pagination_reset,
             request_window_splitting,
+            conditional_get: super::conditional_get::declared(r)?,
             partition,
             cursor,
             legacy_partition_state_migration,
@@ -958,6 +959,7 @@ pub(super) fn compile_with_declarations(
             &stream,
             delegated_incremental.contains_key(&stream_index),
         )?;
+        super::conditional_get::validate_stream(&stream)?;
         stream.collisions()?;
         if let Some(delegation) = delegated_incremental.get(&stream_index) {
             let full_cursor = stream.cursor.as_ref().ok_or(ExecutionError::Unsupported)?;

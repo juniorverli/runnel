@@ -658,6 +658,10 @@ pub fn print_run_error(
 }
 
 /// Prints a run failure or startup error with optional history-read diagnostics to `console`.
+///
+/// The text diagnostic, with its code, is always written to standard error. With `json`, standard
+/// output also carries the one JSON error object, so a wrapper reads one document from standard
+/// output for every outcome of a run and finds the code on standard error without parsing.
 pub fn print_run_error_with_history(
     console: &mut dyn Console,
     json: bool,
@@ -667,33 +671,34 @@ pub fn print_run_error_with_history(
     details: Option<ValidationFailure>,
     history_error: Option<&HistoryReadDiagnostic>,
 ) {
+    // The text form is written from this copy: the JSON object takes the failure itself.
+    let details_text = details.as_ref().map(ToString::to_string);
     if json {
         let value = run_error_value(run_id, idempotency_key, code, details, history_error);
-        console.err(&value.to_string());
+        console.out(&value.to_string());
+    }
+    if let Some(id) = run_id {
+        console.err(&format!("Run {id}: {code}"));
     } else {
-        if let Some(id) = run_id {
-            console.err(&format!("Run {id}: {code}"));
-        } else {
-            console.err(code);
-        }
-        if let Some((_, message)) = commit_failure_outcome(code) {
-            console.err(message);
-        }
-        if let Some(key) = idempotency_key {
-            console.err(&format!("Idempotency key: {key}"));
-        }
-        if let Some(details) = details {
-            console.err_raw(&details.to_string());
-        }
-        if let Some(diagnostic) = history_error {
-            console.err(&format!(
-                "History: {:?}; segment={:?}; verified={}; elapsed_ms={}",
-                diagnostic.failure,
-                diagnostic.segment_sequence,
-                diagnostic.segments_verified,
-                diagnostic.elapsed_ms,
-            ));
-        }
+        console.err(code);
+    }
+    if let Some((_, message)) = commit_failure_outcome(code) {
+        console.err(message);
+    }
+    if let Some(key) = idempotency_key {
+        console.err(&format!("Idempotency key: {key}"));
+    }
+    if let Some(text) = details_text {
+        console.err_raw(&text);
+    }
+    if let Some(diagnostic) = history_error {
+        console.err(&format!(
+            "History: {:?}; segment={:?}; verified={}; elapsed_ms={}",
+            diagnostic.failure,
+            diagnostic.segment_sequence,
+            diagnostic.segments_verified,
+            diagnostic.elapsed_ms,
+        ));
     }
 }
 
@@ -711,7 +716,8 @@ pub fn start_failed(
 }
 
 /// Refuses an unusable combination of resource options: prints `resources_invalid` and, when one
-/// can be named, the sentence naming the setting to change, and returns `EXIT_NOT_STARTED` (`2`).
+/// can be named, the sentence naming the setting to change, on standard error, and with `json` the
+/// one JSON object on standard output as well. Returns `EXIT_NOT_STARTED` (`2`).
 pub fn resources_invalid(
     console: &mut dyn Console,
     json: bool,
@@ -723,12 +729,11 @@ pub fn resources_invalid(
         if let Some(message) = &message {
             value["message"] = serde_json::json!(message);
         }
-        console.err(&value.to_string());
-    } else {
-        console.err("resources_invalid");
-        if let Some(message) = &message {
-            console.err(message);
-        }
+        console.out(&value.to_string());
+    }
+    console.err("resources_invalid");
+    if let Some(message) = &message {
+        console.err(message);
     }
     crate::exit::EXIT_NOT_STARTED
 }

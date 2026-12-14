@@ -37,6 +37,7 @@ const ADAPTERS: &[&str] = &[
     "runnel-gcs-client",
     "runnel-http",
     "runnel-iceberg",
+    "runnel-kafka",
     "runnel-local",
     "runnel-mysql",
     "runnel-object-store",
@@ -150,16 +151,25 @@ const RUNTIME_FORBIDDEN: &[&str] = &[
 ];
 
 /// Transport crate allowed on `runnel-transform-cli` and `runnel-runtime` ONLY behind opt-in publication
-/// features (`events` for Pub/Sub and `iceberg` for Iceberg REST/BigLake).
+/// features (`events` for Pub/Sub, and `iceberg-rest`, `biglake` and their union `iceberg` for Iceberg
+/// REST and BigLake catalogs).
 const HTTP_CRATE: &str = "runnel-http";
 
 /// Features of `runnel-transform-cli` and `runnel-runtime` permitted to pull [`HTTP_CRATE`].
-const HTTP_ALLOWED_FEATURES: &[&str] = &["events", "iceberg"];
+const HTTP_ALLOWED_FEATURES: &[&str] = &["events", "iceberg-rest", "biglake", "iceberg"];
 
 /// Features of `runnel-transform-cli` permitted to pull [`HTTP_CRATE`]: the publication features, and each
 /// destination the one registration compiles in on request, whose client speaks HTTP.
-const RUNNEL_TRANSFORM_CLI_HTTP_FEATURES: &[&str] =
-    &["events", "iceberg", "s3", "azure", "bigquery", "databricks"];
+const RUNNEL_TRANSFORM_CLI_HTTP_FEATURES: &[&str] = &[
+    "events",
+    "iceberg-rest",
+    "biglake",
+    "iceberg",
+    "s3",
+    "azure",
+    "bigquery",
+    "databricks",
+];
 
 /// The GCS destination. A build that stores to GCS alone contains no BigQuery, Pub/Sub or Sheets code,
 /// so the crate never reaches [`GCS_FORBIDDEN`] by construction, through any dependency or feature.
@@ -351,6 +361,16 @@ const ALLOWED_EDGES: &[(&str, &str, &str)] = &[
     ),
     (
         "runnel-iceberg",
+        "runnel-object-store",
+        "permanent: behind its object-store feature the catalog client reads table objects through the shared object store, and the Iceberg trait it implements for that store can only be implemented here",
+    ),
+    (
+        "runnel-iceberg",
+        "runnel-s3-client",
+        "permanent: behind its sigv4 feature the catalog client signs its requests with the S3 client's SigV4 signer and credential chain",
+    ),
+    (
+        "runnel-iceberg",
         "runnel-gcs",
         "permanent: behind its biglake feature the catalog client reads table objects through the GCS object store, and the Iceberg trait it implements for that store can only be implemented here",
     ),
@@ -443,6 +463,11 @@ const ALLOWED_DEV_EDGES: &[(&str, &str, &str)] = &[
         "runnel-pubsub",
         "runnel-local",
         "permanent: the incremental run tests of the Pub/Sub destination keep the cursor in a local directory, the control location its document declares, and open it through the shared local object store",
+    ),
+    (
+        "runnel-kafka",
+        "runnel-local",
+        "permanent: the incremental run tests of the Kafka destination keep the cursor in a local directory, the control location its document declares, and open it through the shared local object store",
     ),
     (
         "runnel-clickhouse",
@@ -598,7 +623,19 @@ const CORE_PROVIDER_ALLOWLIST: &[(&str, &str, usize, &str)] = &[
     (
         "runnel/core/src/destinations/objects.rs",
         "iceberg",
-        4,
+        5,
+        "18-6c permanent: document keys",
+    ),
+    (
+        "runnel/core/src/destinations/objects.rs",
+        "gcs",
+        1,
+        "18-6c permanent: document keys",
+    ),
+    (
+        "runnel/core/src/destinations/objects.rs",
+        "s3",
+        1,
         "18-6c permanent: document keys",
     ),
     (
@@ -1080,9 +1117,33 @@ const KNOWN_EXCEPTIONS: &[(&str, &str, &str, usize, &str, &str)] = &[
     ),
     (
         CLI_ORCHESTRATION_RULE,
-        "common/runtime/src/iceberg_publication.rs",
+        "common/runtime/src/iceberg_publication/catalog.rs",
         "declares_iceberg_table",
-        4,
+        1,
+        "the Iceberg publication decides from the destination's Iceberg declaration",
+        "step 5",
+    ),
+    (
+        CLI_ORCHESTRATION_RULE,
+        "common/runtime/src/iceberg_publication/maintain.rs",
+        "declares_iceberg_table",
+        1,
+        "the Iceberg publication decides from the destination's Iceberg declaration",
+        "step 5",
+    ),
+    (
+        CLI_ORCHESTRATION_RULE,
+        "common/runtime/src/iceberg_publication/prerun.rs",
+        "declares_iceberg_table",
+        1,
+        "the Iceberg publication decides from the destination's Iceberg declaration",
+        "step 5",
+    ),
+    (
+        CLI_ORCHESTRATION_RULE,
+        "common/runtime/src/iceberg_publication/publish.rs",
+        "declares_iceberg_table",
+        1,
         "the Iceberg publication decides from the destination's Iceberg declaration",
         "step 5",
     ),
@@ -1532,6 +1593,7 @@ fn extract_and_load_defaults_keep_opt_in_adapters_off() {
         "postgres",
         "sheets",
         "pubsub",
+        "kafka",
         "duckdb",
         "postgres-destination",
         "mssql",
@@ -1540,6 +1602,8 @@ fn extract_and_load_defaults_keep_opt_in_adapters_off() {
         "files",
         "events",
         "iceberg",
+        "iceberg-rest",
+        "biglake",
         "azure",
         "s3",
         "redshift",
@@ -1596,6 +1660,7 @@ fn extract_and_load_defaults_keep_opt_in_adapters_off() {
             "runnel-clickhouse",
             "runnel-mssql",
             "runnel-mysql",
+            "runnel-kafka",
             "runnel-view",
             "runnel-local",
             "runnel-gcs",
@@ -4136,6 +4201,8 @@ const SPLIT_CONTRACT: &[&str] = &[
 /// are the cycles still to break.
 const SPLIT_INTERPRETER: &[&str] = &[
     "native_manifest",
+    "protobuf",
+    "recording",
     "authoring",
     "components",
     "files",
@@ -4153,6 +4220,7 @@ const SPLIT_INTERPRETER: &[&str] = &[
     "execution::quality_plan",
     "execution::compile_transformations",
     "execution::concurrency",
+    "execution::conditional_get",
     "execution::cursor",
     "execution::cursor_boundary",
     "execution::decode",
@@ -5203,6 +5271,7 @@ const CONTRACT_NAME_CRATES: &[&str] = &[
     "adapters/databricks",
     "adapters/duckdb",
     "adapters/iceberg",
+    "adapters/kafka",
     "adapters/local",
     "adapters/mssql",
     "adapters/mysql",
@@ -5336,6 +5405,7 @@ const CONFORMANCE_HOMES: &[(&str, &str, &str)] = &[
     ("devnull", "common/destinations", ""),
     ("duckdb", "adapters/duckdb", ""),
     ("gcs", "common/formats", "providers/gcp/gcs"),
+    ("kafka", "adapters/kafka", ""),
     ("local", "common/formats", "runnel/cli"),
     ("mssql", "adapters/mssql", ""),
     ("mysql", "adapters/mysql", ""),

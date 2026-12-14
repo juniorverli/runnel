@@ -699,6 +699,8 @@ enum Cut {
 
 struct Relay {
     port: u16,
+    /// Whether the relay still cuts at the next publication `COMMIT`.
+    armed: Arc<AtomicBool>,
     fired: Arc<AtomicBool>,
     /// While false and after the cut, the relay accepts a connection and drops it at once, so the
     /// run cannot ask the server what became of its `COMMIT`.
@@ -708,6 +710,18 @@ struct Relay {
 impl Relay {
     fn start(cut: Cut) -> Self {
         Self::start_with(cut, true)
+    }
+
+    /// A relay that forwards every run untouched until `arm` is called, so that a first run goes
+    /// through and the cut falls on a later one.
+    fn start_disarmed(cut: Cut) -> Self {
+        let relay = Self::start_with(cut, true);
+        relay.armed.store(false, Ordering::SeqCst);
+        relay
+    }
+
+    fn arm(&self) {
+        self.armed.store(true, Ordering::SeqCst);
     }
 
     /// A relay that stays unreachable after the cut until `reachable` is set.
@@ -736,6 +750,7 @@ impl Relay {
         });
         Self {
             port,
+            armed,
             fired,
             reachable,
         }
@@ -976,6 +991,167 @@ fn an_unknown_outcome_is_settled_by_the_next_attempt_without_duplicate_rows() {
         id_name(&world, "id, name"),
         pairs(&[(1, "one"), (1, "one"), (2, "two"), (2, "two")])
     );
+}
+
+// ---- the second run -------------------------------------------------------------------------
+//
+// A first run has committed. Each test then fails the second one in one way: the writer is killed
+// before its COMMIT, the answer to its COMMIT is lost, or its schema changed. What the first run
+// published stays whole, and the second run's rows arrive once or not at all.
+
+fn commit_records(world: &World) -> usize {
+    world
+        .rows(&format!(
+            "SELECT path FROM {} WHERE path LIKE 'postgres-commits/%'",
+            world.table("runnel_control_objects")
+        ))
+        .len()
+}
+
+#[test]
+#[ignore = "needs a disposable loopback PostgreSQL: RUNNEL_TEST_POSTGRES_DISPOSABLE=1 and RUNNEL_TEST_POSTGRES_PORT"]
+fn a_second_run_whose_writer_is_killed_leaves_the_first_run_whole_and_its_retry_adds_it_once() {
+    let mut world = World::new("second_kill");
+    let relay = Relay::start_disarmed(Cut::BeforeCommit);
+    world.port = relay.port;
+    let loaded = world.load("append", &plain_properties(), &["id", "name"], false);
+    run(
+        &loaded,
+        "run-1",
+        &records(vec![record(1, "one"), record(2, "two")]),
+    )
+    .unwrap();
+    assert_eq!(commit_records(&world), 1);
+
+    // The writer of the second run dies before the server hears its COMMIT.
+    relay.arm();
+    let second = records(vec![record(3, "three")]);
+    let refused = refusal(run(&loaded, "run-2", &second));
+    assert!(
+        relay.fired.load(Ordering::SeqCst),
+        "the relay never saw the COMMIT"
+    );
+    assert_ne!(refused.code, "commit_outcome_unknown");
+    assert_eq!(id_name(&world, "id"), pairs(&[(1, "one"), (2, "two")]));
+    assert_eq!(
+        commit_records(&world),
+        1,
+        "the killed run recorded no commit"
+    );
+
+    // A terminal failure is final for its key: the same key again returns the stored failure and
+    // writes nothing (docs/operations/orchestrators.md, "Keys and retries").
+    let (stored, reused) = run(&loaded, "run-2", &second).unwrap();
+    assert!(reused);
+    assert_eq!(stored.status, TerminalStatus::Failed);
+    assert_eq!(id_name(&world, "id"), pairs(&[(1, "one"), (2, "two")]));
+    assert_eq!(commit_records(&world), 1);
+
+    // The retry takes a new key, with the relay spent: its rows arrive once, after the first run's.
+    let (manifest, reused) = run(&loaded, "run-3", &second).unwrap();
+    assert!(!reused);
+    assert_eq!(manifest.status, TerminalStatus::Succeeded);
+    assert_eq!(
+        id_name(&world, "id"),
+        pairs(&[(1, "one"), (2, "two"), (3, "three")])
+    );
+    assert_eq!(commit_records(&world), 2);
+}
+
+#[test]
+#[ignore = "needs a disposable loopback PostgreSQL: RUNNEL_TEST_POSTGRES_DISPOSABLE=1 and RUNNEL_TEST_POSTGRES_PORT"]
+fn a_second_run_whose_commit_answer_is_lost_is_settled_by_its_key_without_duplicates() {
+    let mut world = World::new("second_lost");
+    let relay = Relay::start_disarmed(Cut::AfterCommitSent);
+    world.port = relay.port;
+    let loaded = world.load("append", &plain_properties(), &["id", "name"], false);
+    let requests = Arc::new(AtomicUsize::new(0));
+    let first = records(vec![record(1, "one"), record(2, "two")]);
+    run_with(
+        &loaded,
+        "run-1",
+        "attempt-1",
+        &first,
+        &requests,
+        Duration::ZERO,
+    )
+    .unwrap();
+
+    // The server commits the second run and the client never hears: the run still ends well.
+    relay.arm();
+    let second = records(vec![record(3, "three")]);
+    let (manifest, reused) = run_with(
+        &loaded,
+        "run-2",
+        "attempt-2",
+        &second,
+        &requests,
+        Duration::ZERO,
+    )
+    .unwrap();
+    assert!(
+        relay.fired.load(Ordering::SeqCst),
+        "the relay never saw the COMMIT"
+    );
+    assert!(!reused);
+    assert_eq!(manifest.status, TerminalStatus::Succeeded);
+    let all = pairs(&[(1, "one"), (2, "two"), (3, "three")]);
+    assert_eq!(id_name(&world, "id"), all);
+
+    // The same key again finds its record: it reads no source and writes nothing.
+    let (again, reused) = run_with(
+        &loaded,
+        "run-2",
+        "attempt-3",
+        &second,
+        &requests,
+        Duration::ZERO,
+    )
+    .unwrap();
+    assert!(reused);
+    assert_eq!(again.run_id, manifest.run_id);
+    assert_eq!(requests.load(Ordering::SeqCst), 0);
+    assert_eq!(id_name(&world, "id"), all);
+    assert_eq!(commit_records(&world), 2);
+}
+
+#[test]
+#[ignore = "needs a disposable loopback PostgreSQL: RUNNEL_TEST_POSTGRES_DISPOSABLE=1 and RUNNEL_TEST_POSTGRES_PORT"]
+fn a_second_run_with_a_changed_schema_is_judged_against_the_first_before_anything_is_written() {
+    let world = World::new("second_schema");
+    let first = world.load("append", &plain_properties(), &["id", "name"], false);
+    run(&first, "run-1", &records(vec![record(1, "one")])).unwrap();
+
+    // The column `name` becomes an integer: refused, with the first run's table and record untouched.
+    let retyped = json!({"id": {"type": "integer"}, "name": {"type": "integer"}});
+    let changed = world.load("append", &retyped, &["id", "name"], false);
+    let refused = refusal(run(
+        &changed,
+        "run-2",
+        &records(vec![json!({"id": 2, "name": 2})]),
+    ));
+    assert_eq!(refused.diagnostic().1, "RNL-SCHEMA-DRIFT-BREAKING");
+    assert_eq!(id_name(&world, "id"), pairs(&[(1, "one")]));
+    assert_eq!(
+        commit_records(&world),
+        1,
+        "the refused run recorded no commit"
+    );
+
+    // A terminal failure is final for its key: the same key returns the stored refusal and
+    // writes nothing (docs/operations/orchestrators.md, "Keys and retries").
+    let (stored, reused) = run(&first, "run-2", &records(vec![record(2, "two")])).unwrap();
+    assert!(reused);
+    assert_eq!(stored.status, TerminalStatus::Failed);
+    assert_eq!(id_name(&world, "id"), pairs(&[(1, "one")]));
+    assert_eq!(commit_records(&world), 1);
+
+    // A new key with the schema as it was: the run goes through and appends its row once.
+    let (manifest, reused) = run(&first, "run-3", &records(vec![record(2, "two")])).unwrap();
+    assert!(!reused);
+    assert_eq!(manifest.status, TerminalStatus::Succeeded);
+    assert_eq!(id_name(&world, "id"), pairs(&[(1, "one"), (2, "two")]));
+    assert_eq!(commit_records(&world), 2);
 }
 
 // ---- write modes, with exact contents --------------------------------------------------------

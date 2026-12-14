@@ -28,7 +28,7 @@ path. Every command below takes the global `--json`.
 |---|---|---|
 | `runnel source list [--dir DIR]` | Every source manifest: the ones this binary ships and the ones under `manifests/` of the bundle. Columns `id`, `version`, `kind`, `origin` (`shipped` or `local`) and `path` for a local one. A local manifest under a shipped id with other bytes is marked as shadowing the shipped one. | nothing |
 | `runnel source describe <id> [--dir DIR]` | The manifest's streams (name, namespace, sync modes, primary key, cursor field, whether it declares a schema) and every value its `config_schema` asks for, each with the `pipeline create` flag that gives it. Offline. | nothing |
-| `runnel destination list` | Every destination of the compiled catalog: `id`, `destination_type`, `available`, and the Cargo feature that provides one this build leaves out. | nothing |
+| `runnel destination list` | Every destination of the compiled catalog: `id`, `destination_type`, `available`, `stability` (`stable` or `experimental`), and the Cargo feature that provides one this build leaves out. | nothing |
 | `runnel destination describe <id>` | The destination's write modes, formats, `dual_source`, `cdc_supported`, the `schema_drift` support (with `--json`), whether it is available, and every value its `config_schema` asks for. | nothing |
 | `runnel destination check --pipeline <file> [--timeout-seconds N]` | Loads the Pipeline as `validate` does, then checks access to the destination it names without publishing records. | nothing |
 | `runnel pipeline list [--dir DIR]` | The Pipeline files under `pipelines/` of the bundle: `id`, `source`, `destination`, the selected streams and `path`. It reads files only; a file that does not parse is listed with its diagnostic. | nothing |
@@ -213,14 +213,46 @@ line per object; with `--json` the same URI is the `run_record` field. The run r
 record of the run, written in the destination's control area at
 `[<prefix>/]_runnel/control/runs/<pipeline>/<run>.json`.
 
+A stream that sets [`conditional_get`](runnel-manifest.md#conditional-requests) and whose server
+answered `304 Not Modified` is named in the result: `--json` adds `not_modified`, a list of stream
+names, and the text output prints `Not modified at the source: <stream>` after the result. Only a
+succeeded run reports it, and a run that read nothing else is idle (`idle: true`).
+
 `--idempotency-key <key>` names a run: a run started again with the same key returns the outcome of
 the first instead of running twice. The key has 1 to 128 ASCII letters, digits, `.`, `_`, `:` or `-`.
 
 `runnel validate` prints `Pipeline is valid (<n> selected stream(s)).`, then `Source type: <type>`
-and the digests of the Pipeline, its source and its destination.
+and the digests of the Pipeline, its source and its destination. When the destination type is
+declared `experimental` in its manifest, it then prints one line that starts with `Notice:` and names
+the destination page, and `--json` adds an `experimental_destination` block with the same sentence.
+The notice does not change the exit status: a Pipeline that is valid stays valid.
 
 Text output and command arguments name a stream by its name, or by `namespace/name` when it has a
 namespace. JSON output and the control records keep the stream key as it is stored.
+
+## Status and state, read-only
+
+Two commands read what a pipeline has committed, for every control store `runnel status` supports
+(`local`, `gcs`, `bigquery`, `duckdb`). Neither takes the pipeline's lease, neither writes, and
+neither reads the pipeline's data.
+
+- `runnel status --pipeline <file> [--json]` without `--run-id` lists the newest runs of the
+  pipeline, newest first. `--limit <n>` sets how many (1 to 100, default 10; `--limit` with
+  `--run-id` is refused with `RNL-STATUS-LIMIT-INVALID`, exit 2). Each run carries its `run_id`,
+  `attempt_id`, `state` (`succeeded`, `failed` or `cancelled`), `started_at`, `finished_at`, `rows`
+  (the records the run committed), `error_code` for a run that did not succeed, and `exit_code`
+  (the exit code `runnel run` returned for that outcome: 0, 3 or 4). `more` is true when older runs
+  exist, and `active_run` names a run that holds the lease now. A run that found nothing new
+  stores no record and is not listed. With `--run-id` the command is unchanged: one run.
+- `runnel state show --pipeline <file> [--redact-cursors] [--json]` prints the committed state of
+  each stream: the last committed run (`run_id`, `attempt_id`, write and source mode), the output
+  schema and format digests (the schema version of what the stream wrote), and the cursor (kind,
+  sync mode, the manifest version it was saved under, and its value). `--redact-cursors` removes
+  the cursor values, which can be business data; the MCP tool `state_show` always does.
+
+Both exit 0 on success, 2 when the pipeline has no commit pointer under its destination
+(`pipeline_not_found`) or the control store cannot be read (`RNL-STATUS-UNAVAILABLE`), and 64 for
+arguments the parser refuses.
 
 ## State
 
@@ -246,6 +278,20 @@ command, and a missing subcommand is an error (exit 64):
 
 `plan` and `run` take the limit and resource flags of `runnel run`. A refusal exits 2 and names a
 `RNL-REPAIR-*` code; `run` exits 3 when its run failed and 4 when it was cancelled.
+
+## Record and replay a source's HTTP exchanges
+
+`runnel dry-run` and `runnel check` take two flags that keep a source's HTTP exchanges as files, so a manifest can be tested again with no network and no credential. They are experimental and their tests have not been run (unverified).
+
+- `--record <folder>` runs the command against the live source as usual and, when it succeeds, writes the folder: `index.json`, one `NNNN.request.json` and `NNNN.response.json` per exchange, and a copy of the pipeline document as `pipeline.yaml`. The folder must not exist. The index holds the SHA-256 digest of every file, and a replay refuses a file that does not match. `--record` writes files, so it is an effect of the command, and `runnel-mcp` does not pass it.
+- `--replay <folder>` runs the same command against the recording: nothing leaves the machine, and secrets are answered with a placeholder. The run fails with `RNL-RECORDING-UNMATCHED` when it sends a request the recording does not hold, and with `RNL-RECORDING-UNUSED` when it leaves an exchange unasked for. A request matches on method, URL and body; the order of the query parameters and a fragment decide nothing, and headers are not compared. Each exchange answers once.
+- The two flags cannot be used together.
+
+A recording is made to be committed, so the credentials are removed by construction, not by review. Only the `accept` and `content-type` request headers are kept, response headers that set cookies or carry credentials are dropped, and every value of every secret the run read is replaced by `redacted` in URLs and bodies, in its raw, percent-encoded, JSON-escaped and Base64 spellings. A secret shorter than 8 bytes cannot be removed safely, and the recording is refused. So is a recording of a source whose answer echoes a credential, a run that sends more than 64 requests, a body over 256 KiB or a recording over 2 MiB. Nothing is written when a recording is refused. The codes are `RNL-RECORDING-REFUSED`, `RNL-RECORDING-INVALID`, `RNL-RECORDING-IO`, `RNL-RECORDING-UNMATCHED` and `RNL-RECORDING-UNUSED`; see the [diagnostic codes](diagnostics.md).
+
+Limits. Only HTTP sources can be recorded: a source that reads over gRPC, a WebSocket or a client identity, or a database, a file or a Google API, is refused or out of scope. A request URL or body that depends on the clock (a date range that ends today, a timestamp) never matches a later replay. A credential in a URL that no secret reference covers cannot be detected: read the files before committing them. A recording written by hand is marked with a `note` in its index and is unverified until a live run has recorded it.
+
+The [source conformance page](source-conformance.md) lists, for each source shipped in `sources/`, whether a recording exists and whether a test replays it.
 
 ## Companion commands
 

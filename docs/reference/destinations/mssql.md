@@ -4,7 +4,8 @@
 
 | Fact | mssql |
 |---|---|
-| Status | Tested against the SQL Server 2019 engine (Azure SQL Edge). |
+| Evidence | Tested against the SQL Server 2019 engine (Azure SQL Edge). |
+| Stability | Stable |
 | Cargo feature | `mssql` |
 | Full refresh write modes | `append`, `overwrite`, `overwrite_deduped` |
 | Incremental write modes | `append`, `append_deduped` |

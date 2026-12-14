@@ -50,7 +50,7 @@ struct Snapshot {
 /// pipeline, then close it before starting the CLI's independent process.
 fn snapshot(database: &Path) -> Snapshot {
     let store = DuckDbControlStore::open_read_only(database).unwrap();
-    let shared = store.pipeline();
+    let shared = store.connection();
     let pipeline = shared.lock().unwrap();
     let mut statement = pipeline
         .prepare("SELECT path, generation, bytes FROM runnel_control_objects ORDER BY path")
@@ -147,7 +147,7 @@ fn seed(database: &Path, corrupt_parent: bool) {
             .unwrap(),
         CasResult::Written { generation: 2 }
     );
-    let shared = store.pipeline();
+    let shared = store.connection();
     let pipeline = shared.lock().unwrap();
     pipeline.execute_batch("CREATE TABLE destination_rows (id BIGINT PRIMARY KEY, payload VARCHAR NOT NULL); INSERT INTO destination_rows VALUES (1, 'preserved first row'), (2, 'preserved second row');").unwrap();
     if corrupt_parent {

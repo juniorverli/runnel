@@ -46,11 +46,17 @@ curl --silent --max-time 5 --output /dev/null --request PUT \
   --header 'x-ms-version: 2021-08-06' --header 'Content-Length: 0' \
   "$endpoint/devacct/$container?restype=container"
 export RUNNEL_TEST_FLOCI_AZ=$endpoint RUNNEL_TEST_FLOCI_AZ_KEY=$account_key RUNNEL_TEST_FLOCI_AZ_CONTAINER=$container
-cargo test --locked -p runnel-azure-blob-client --test emulator_blob -- --ignored --skip a_block_upload_refuses_to_replace_an_existing_blob --nocapture
-cargo test --locked -p runnel-azure-blob --test emulator_conformance -- --ignored --nocapture
-cargo test --locked -p runnel --features azure --test object_store_emulators -- --ignored azure_proof:: --nocapture
-cargo test --locked -p runnel --features azure --test emulator_repair -- --ignored azure_blob_emulator_repair --nocapture
-cargo test --locked -p runnel --features azure --test object_store_emulators -- --ignored drift::azure --nocapture
-cargo test --locked -p runnel-ops --features gcs,azure,airbyte-import --test emulator_object_stores -- --ignored azure:: --nocapture
-cargo test --locked -p runnel-transform-cli --features azure --test emulator_object_stores -- --ignored azure_emulator_stage --nocapture
-cargo test --locked -p runnel-enrich-cli --features azure --test emulator_object_stores -- --ignored azure_emulator_stage --nocapture
+test_log=$(mktemp)
+trap 'rm -f "$test_log"; cleanup' EXIT
+{
+  cargo test --locked -p runnel-azure-blob-client --test emulator_blob -- --ignored --skip a_block_upload_refuses_to_replace_an_existing_blob --nocapture
+  cargo test --locked -p runnel-azure-blob --test emulator_conformance -- --ignored --nocapture
+  cargo test --locked -p runnel --features azure --test object_store_emulators -- --ignored azure_proof:: --nocapture
+  cargo test --locked -p runnel --features azure --test emulator_repair -- --ignored azure_blob_emulator_repair --nocapture
+  cargo test --locked -p runnel --features azure --test object_store_emulators -- --ignored drift::azure --nocapture
+  cargo test --locked -p runnel-ops --features gcs,azure,airbyte-import --test emulator_object_stores -- --ignored azure:: --nocapture
+  cargo test --locked -p runnel-transform-cli --features azure --test emulator_object_stores -- --ignored azure_emulator_stage --nocapture
+  cargo test --locked -p runnel-enrich-cli --features azure --test emulator_object_stores -- --ignored azure_emulator_stage --nocapture
+} 2>&1 | tee "$test_log"
+# A test that finds no emulator returns early and counts as passed: a skip, or a run of no test, fails the script.
+dev/scripts/count-executed-tests.sh 'Azure Blob emulator' "$test_log"

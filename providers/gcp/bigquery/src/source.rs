@@ -391,6 +391,14 @@ fn compile_document(
     }
 
     let selected_streams = parse_selection(pipeline, &streams)?;
+    runnel_core::sources::columns::apply_column_selections(
+        pipeline,
+        &selected_streams,
+        &mut streams,
+        &mut query_plans,
+        &valid_identifier,
+        false,
+    )?;
     let plan = SourceDocumentPlan {
         streams,
         selected_streams,
@@ -957,6 +965,7 @@ fn execute(mut context: SourceRunContext<'_>) -> Result<ExecutionOutcome, Execut
             committed_cursor.as_ref(),
             max_results,
             location.as_deref(),
+            runnel_core::sources::columns::from_plan(query)?.as_deref(),
         )?;
         let mut max_cursor: Option<CursorValue> = None;
         let sink_index = selected.source_index;
@@ -1063,14 +1072,17 @@ fn build_query_request(
     committed_cursor: Option<&CursorValue>,
     max_results: u64,
     location: Option<&str>,
+    columns: Option<&[String]>,
 ) -> Result<Value, ExecutionError> {
     let fq_table = format!("`{project}.{dataset}.{table}`");
+    let select_list =
+        runnel_core::sources::columns::select_list(columns, &|name| format!("`{name}`"));
     let (sql, params) = if incremental {
         let cursor = cursor_field.ok_or(ExecutionError::Configuration)?;
         match committed_cursor {
             Some(CursorValue::Integer(n)) => (
                 format!(
-                    "SELECT * FROM {fq_table} WHERE `{cursor}` > @cursor ORDER BY `{cursor}` ASC"
+                    "SELECT {select_list} FROM {fq_table} WHERE `{cursor}` > @cursor ORDER BY `{cursor}` ASC"
                 ),
                 Some(json!([{
                     "name": "cursor",
@@ -1080,7 +1092,7 @@ fn build_query_request(
             ),
             Some(CursorValue::Datetime(dt)) => (
                 format!(
-                    "SELECT * FROM {fq_table} WHERE `{cursor}` > @cursor ORDER BY `{cursor}` ASC"
+                    "SELECT {select_list} FROM {fq_table} WHERE `{cursor}` > @cursor ORDER BY `{cursor}` ASC"
                 ),
                 Some(json!([{
                     "name": "cursor",
@@ -1089,12 +1101,12 @@ fn build_query_request(
                 }])),
             ),
             None => (
-                format!("SELECT * FROM {fq_table} ORDER BY `{cursor}` ASC"),
+                format!("SELECT {select_list} FROM {fq_table} ORDER BY `{cursor}` ASC"),
                 None,
             ),
         }
     } else {
-        (format!("SELECT * FROM {fq_table}"), None)
+        (format!("SELECT {select_list} FROM {fq_table}"), None)
     };
     let mut req = json!({
         "query": sql,

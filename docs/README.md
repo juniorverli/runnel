@@ -1,7 +1,7 @@
 # Runnel Documentation
 
 - **Tutorials**: [Run locally without a cloud account](operations/run-locally.md) generates a PokeAPI Pipeline with `runnel pipeline create`, runs it into a local directory, reads the result back and adds a Runnel Transform stage. The [CLI reference](reference/cli.md#runnel-pipeline-create) has the flags of `pipeline create`, and the [PokeAPI source manifest](../sources/pokeapi/manifest.yaml) is the manifest it uses.
-- **How-to Guides**: [Bring your own Airbyte manifest](compatibility/bring-your-own-airbyte-manifest.md), GKE/systemd deployment (`deploy/gcp`, `deploy/systemd`), [Orchestrators](operations/orchestrators.md), [Docker Compose](operations/docker-compose.md), [Kubernetes deployment](operations/kubernetes.md), [Short intervals, streaming reads and chaining](operations/near-real-time.md), [Streaming HTTP sources (experimental)](streaming-sources.md), [Runnel Transform transforms](operations/transform.md), [Runnel Enrich enrichment](operations/enrich.md).
+- **How-to Guides**: [Bring your own Airbyte manifest](compatibility/bring-your-own-airbyte-manifest.md), GKE/systemd deployment (`deploy/gcp`, `deploy/systemd`), [Orchestrators](operations/orchestrators.md), [Scheduling on AWS](operations/aws-scheduling.md), [Docker Compose](operations/docker-compose.md), [Kubernetes deployment](operations/kubernetes.md), [Short intervals, streaming reads and chaining](operations/near-real-time.md), [Streaming HTTP sources (experimental)](streaming-sources.md), [Runnel Transform transforms](operations/transform.md), [Runnel Enrich enrichment](operations/enrich.md).
 - **Features of 0.1.0-rc.1** (all experimental except where the page says otherwise):
   - [Streaming reads](streaming-sources.md): server-sent events, NDJSON and long polling, WebSocket; [webhook streams](reference/streaming-webhooks.md) and [gRPC server streaming](reference/streaming-grpc.md)
   - [Repair a stream's history (`runnel repair`)](reference/repair.md) and its [state contract](reference/repair-state.md)
@@ -9,7 +9,7 @@
   - [Schema drift and typed columns](reference/schema-drift.md)
   - [Change capture](reference/change-capture.md) on PostgreSQL, MySQL, SQL Server and BigQuery
   - [MCP server](operations/mcp.md), [MCP client recipes](operations/mcp-clients.md) and [build features](operations/build-features.md)
-  - [Release procedure](operations/release.md)
+  - [Release procedure](operations/release.md) and [release sweep](operations/release-sweep.md)
   - [Source types](reference/sources/README.md): one page per source type, with a comparison table. [source execution](source-execution.md) describes how a run reads.
   - [Destination types](reference/destinations/README.md): one page per destination type, with a comparison table. See also [destination events](destination-events.md) and the [output contract](reference/output-contract.md).
   - More operations pages: [attachment backup](operations/attachment-backup.md), [destination capabilities](operations/destination-capabilities.md), [mutual TLS](operations/mutual-tls.md), [release and upgrades runbook](operations/release-and-upgrades-runbook.md), [stream selection](operations/stream-selection.md)

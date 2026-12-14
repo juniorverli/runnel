@@ -139,6 +139,11 @@ pub fn register() -> Result<(), &'static str> {
     #[cfg(not(feature = "pubsub"))]
     runnel_runtime::composition::register_uncompiled_destination("pubsub", "pubsub")
         .map_err(|_| "Pub/Sub destination unavailable-adapter registration rejected")?;
+    #[cfg(feature = "kafka")]
+    runnel_kafka::register().map_err(|_| "Kafka destination registration rejected")?;
+    #[cfg(not(feature = "kafka"))]
+    runnel_runtime::composition::register_uncompiled_destination("kafka", "kafka")
+        .map_err(|_| "Kafka destination unavailable-adapter registration rejected")?;
     #[cfg(feature = "snowflake")]
     runnel_snowflake::register().map_err(|_| "Snowflake destination registration rejected")?;
     #[cfg(not(feature = "snowflake"))]

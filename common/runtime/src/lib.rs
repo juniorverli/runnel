@@ -9,8 +9,8 @@ pub use runnel_core::commit as commit_protocol;
 
 /// Whether `runnel-runtime` was compiled with Pub/Sub domain event publication (`events` feature).
 pub const EVENTS_COMPILED: bool = cfg!(feature = "events");
-/// Whether `runnel-runtime` was compiled with Iceberg field ID and snapshot publication (`iceberg` feature).
-pub const ICEBERG_COMPILED: bool = cfg!(feature = "iceberg");
+/// Whether `runnel-runtime` was compiled with Iceberg field ID and snapshot publication (`iceberg-rest` feature).
+pub const ICEBERG_COMPILED: bool = cfg!(feature = "iceberg-rest");
 
 pub mod budget;
 pub mod cancellation;
@@ -25,7 +25,7 @@ pub mod exit;
 #[cfg(feature = "gcs")]
 pub mod flat_parts;
 pub mod help;
-#[cfg(feature = "iceberg")]
+#[cfg(feature = "iceberg-rest")]
 pub mod iceberg_publication;
 pub mod invocation;
 pub mod limits;

@@ -11,7 +11,7 @@ use std::time::Duration;
 use base64::Engine;
 use chrono::{NaiveDate, NaiveDateTime, NaiveTime};
 use mysql_async::prelude::Queryable;
-use mysql_async::{Conn, Opts, OptsBuilder, Row, SslOpts, Value as MysqlValue};
+use mysql_async::{Conn, Opts, OptsBuilder, Row, Value as MysqlValue};
 use runnel_core::commit::{CursorStateKind, SourceSyncMode};
 use runnel_core::execution::{ExecutionError, ExecutionOutcome, Mode, SyncMode};
 use runnel_core::postgres_contract::{CursorKind, CursorValue, parse_datetime, valid_identifier};
@@ -346,6 +346,14 @@ fn compile_document(
     }
 
     let selected_streams = parse_selection(pipeline, &streams)?;
+    runnel_core::sources::columns::apply_column_selections(
+        pipeline,
+        &selected_streams,
+        &mut streams,
+        &mut query_plans,
+        &valid_identifier,
+        cdc_enabled,
+    )?;
     let plan = SourceDocumentPlan {
         streams,
         selected_streams,
@@ -587,7 +595,7 @@ fn build_opts(config: &Map<String, Value>, password: String) -> Result<Opts, Exe
         .pass(Some(password))
         .prefer_socket(false)
         .stmt_cache_size(0)
-        .ssl_opts(use_tls.then(SslOpts::default))
+        .ssl_opts(use_tls.then(crate::config::tls_options))
         .into())
 }
 
@@ -776,18 +784,22 @@ fn execute(mut context: SourceRunContext<'_>) -> Result<ExecutionOutcome, Execut
         };
 
         let table_sql = format!("{}.{}", sql::quote(database), sql::quote(table));
+        // Only the columns the pipeline lists are selected; none listed reads them all.
+        let selected_columns = runnel_core::sources::columns::from_plan(query)?;
+        let select_list =
+            runnel_core::sources::columns::select_list(selected_columns.as_deref(), &sql::quote);
         let (query_sql, params): (String, Vec<MysqlValue>) = if incremental {
             let cursor_col = sql::quote(cursor_field.ok_or(ExecutionError::Configuration)?);
             match &committed_cursor {
                 Some(CursorValue::Integer(n)) => (
                     format!(
-                        "SELECT * FROM {table_sql} WHERE {cursor_col} > ? ORDER BY {cursor_col} ASC"
+                        "SELECT {select_list} FROM {table_sql} WHERE {cursor_col} > ? ORDER BY {cursor_col} ASC"
                     ),
                     vec![MysqlValue::Int(*n)],
                 ),
                 Some(CursorValue::Datetime(dt)) => (
                     format!(
-                        "SELECT * FROM {table_sql} WHERE {cursor_col} > ? ORDER BY {cursor_col} ASC"
+                        "SELECT {select_list} FROM {table_sql} WHERE {cursor_col} > ? ORDER BY {cursor_col} ASC"
                     ),
                     vec![MysqlValue::Bytes(
                         dt.naive_utc()
@@ -797,12 +809,12 @@ fn execute(mut context: SourceRunContext<'_>) -> Result<ExecutionOutcome, Execut
                     )],
                 ),
                 None => (
-                    format!("SELECT * FROM {table_sql} ORDER BY {cursor_col} ASC"),
+                    format!("SELECT {select_list} FROM {table_sql} ORDER BY {cursor_col} ASC"),
                     Vec::new(),
                 ),
             }
         } else {
-            (format!("SELECT * FROM {table_sql}"), Vec::new())
+            (format!("SELECT {select_list} FROM {table_sql}"), Vec::new())
         };
 
         let rows: Vec<Row> = runtime
@@ -1140,6 +1152,55 @@ mod tests {
             plan.streams[0].cursor_kind,
             Some(SourceCursorKind::Datetime)
         );
+    }
+
+    #[test]
+    fn listed_columns_are_validated_offline_and_reach_the_plan() {
+        let _ = register_source();
+        let doc = json!({
+            "api_version": "runnel/v1",
+            "kind": "mysql",
+            "streams": [{
+                "name": "orders",
+                "primary_key": ["id"],
+                "cursor_field": "updated_at",
+                "cursor_kind": "datetime",
+                "json_schema": {"type": "object", "properties": {
+                    "id": {"type": "integer"},
+                    "updated_at": {"type": "string"},
+                    "email": {"type": "string"}
+                }}
+            }]
+        });
+        let pipeline = |columns: Value| {
+            json!({
+                "config": {
+                    "host": "127.0.0.1", "port": 3306, "database": "app",
+                    "username": "reader", "ssl_mode": "disable"
+                },
+                "secrets": { "password": "env:MYSQL_PASSWORD" },
+                "streams": [{ "name": "orders", "sync_mode": "incremental", "columns": columns }]
+            })
+        };
+        let plan = compile_document(&doc, &pipeline(json!(["id", "updated_at"]))).unwrap();
+        assert_eq!(
+            plan.adapter_plan["queries"][0]["columns"],
+            json!(["id", "updated_at"])
+        );
+        assert!(
+            plan.streams[0].json_schema.as_ref().unwrap()["properties"]
+                .get("email")
+                .is_none()
+        );
+        for (columns, code) in [
+            (json!(["id", "updated_at", "nope"]), "RNL-COLUMNS-UNKNOWN"),
+            (json!(["updated_at"]), "RNL-COLUMNS-KEY-OMITTED"),
+            (json!(["id"]), "RNL-COLUMNS-KEY-OMITTED"),
+            (json!([]), "RNL-COLUMNS-INVALID"),
+        ] {
+            let error = compile_document(&doc, &pipeline(columns)).unwrap_err();
+            assert_eq!(error.code, code);
+        }
     }
 
     #[test]

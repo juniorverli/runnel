@@ -449,9 +449,13 @@ fn native_files_land_only_from_allowed_origins() {
             "destination": {"manifest": "gcs", "config": {"bucket": "replace-with-your-bucket", "format": "parquet"}},
             "streams": [{
                 "name": "artifacts", "sync_mode": "full_refresh",
+                // The run holds `max_file_bytes` for every file in flight, and two workers start
+                // both records at once: with `max_run_bytes` equal to `max_file_bytes` the one
+                // that starts second is deferred, whichever it is. The room for two keeps this
+                // test about origins.
                 "files": {
                     "allowed_origins": [FILE_ORIGIN], "content_types": ["audio/ogg"],
-                    "max_file_bytes": 1000, "max_run_bytes": 1000, "max_files_per_run": 10
+                    "max_file_bytes": 1000, "max_run_bytes": 2000, "max_files_per_run": 10
                 }
             }],
             "output": {"write_mode": "overwrite"}
@@ -471,7 +475,7 @@ fn native_files_land_only_from_allowed_origins() {
     assert_eq!(outcome.rows.len(), 2);
     assert_eq!(status(&outcome.rows[0]), "stored");
     assert_eq!(outcome.rows[0]["_runnel_file_bytes"], 8);
-    assert_ne!(status(&outcome.rows[1]), "stored");
+    assert_eq!(status(&outcome.rows[1]), "skipped");
     assert_eq!(world.requested(), ["/a1"]);
 }
 

@@ -81,6 +81,8 @@ fn emit_error(
         payload["message"] = serde_json::Value::String(message.to_owned());
     }
     if json && !args.jsonl {
+        // The document is the result on stdout; the diagnostic and its code are on stderr.
+        eprintln!("Export failed: {code}");
         println!("{}", with_hint(payload));
     } else if json && args.jsonl {
         eprintln!("{}", with_hint(payload));
@@ -116,6 +118,7 @@ fn fail_with_diagnostics(
         if args.jsonl {
             eprintln!("{payload}");
         } else {
+            eprintln!("Export failed: {code}");
             println!("{payload}");
         }
     } else {

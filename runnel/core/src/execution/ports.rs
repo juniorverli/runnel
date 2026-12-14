@@ -807,6 +807,13 @@ pub trait LeaseSupervisor: Send {
         BTreeMap::new()
     }
 
+    /// Transfer the validators (`ETag`, `Last-Modified`) the last commit of one conditional
+    /// stream stored. The default holds none, so a supervisor that does not keep them never
+    /// makes a stream send a conditional request.
+    fn take_http_validators(&mut self, _: usize) -> Option<crate::commit::HttpValidators> {
+        None
+    }
+
     fn record_context(
         &mut self,
         _stream: &str,

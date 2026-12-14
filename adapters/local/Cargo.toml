@@ -5,6 +5,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
+autotests = false
 
 [dependencies]
 runnel-core = { path = "../../runnel/core" }
@@ -18,3 +19,12 @@ jsonschema.workspace = true
 
 [lints]
 workspace = true
+
+[[test]]
+name = "integration"
+path = "tests/integration.rs"
+
+# standalone: it starts copies of its own test executable by the exact name `child_worker` and passes them environment variables, and it measures waits
+[[test]]
+name = "store"
+path = "tests/store.rs"

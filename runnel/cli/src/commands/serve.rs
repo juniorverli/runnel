@@ -705,9 +705,36 @@ fn status_run_id(url: &str) -> Option<String> {
         .map(|id| id.to_string())
 }
 
+/// The `limit` of `GET /status` without `run_id`: `Some(None)` for `/status`, `Some(Some(n))` for
+/// `/status?limit=<n>`, and `None` for anything else. The list needs `runnel status` to take
+/// `--limit` and to list the newest runs when it has no `--run-id`.
+fn status_list_limit(url: &str) -> Option<Option<u64>> {
+    if url == "/status" {
+        return Some(None);
+    }
+    let value = url.strip_prefix("/status?limit=")?;
+    (!value.contains('&'))
+        .then(|| value.parse::<u64>().ok())
+        .flatten()
+        .map(Some)
+}
+
 /// Look a run up through `runnel status`, scoped to this service's pipeline
 /// and destination. The service never reads the pointer itself.
 fn execute_service_status(run_id: &str, args: &ServeArgs) -> (u16, Vec<u8>) {
+    service_status(&["--run-id", run_id], args)
+}
+
+/// List the newest runs through `runnel status` without `--run-id`, scoped like
+/// [`execute_service_status`]. `limit` is the child's own `--limit` (its default when `None`).
+fn execute_service_status_list(limit: Option<u64>, args: &ServeArgs) -> (u16, Vec<u8>) {
+    match limit {
+        Some(limit) => service_status(&["--limit", &limit.to_string()], args),
+        None => service_status(&[], args),
+    }
+}
+
+fn service_status(selector: &[&str], args: &ServeArgs) -> (u16, Vec<u8>) {
     let Ok(exe) = std::env::current_exe() else {
         return (500, br#"{"code":"runtime_unavailable"}"#.to_vec());
     };
@@ -717,7 +744,9 @@ fn execute_service_status(run_id: &str, args: &ServeArgs) -> (u16, Vec<u8>) {
     let mut command = ProcessCommand::new(exe);
     runnel_core::serve_auth::remove_serve_variables(&mut command);
     command
-        .args(["status", "--run-id", run_id, "--json"])
+        .arg("status")
+        .args(selector)
+        .arg("--json")
         .arg("--pipeline")
         .arg(pipeline);
     run_status_child(&mut command)
@@ -731,7 +760,7 @@ fn run_status_child(command: &mut ProcessCommand) -> (u16, Vec<u8>) {
 }
 
 /// Map `runnel status --json` to an HTTP answer: its exit code `0` carries the
-/// run, `1` means the run is unknown, anything else is an opaque failure.
+/// run or the list of runs, `1` means the run is unknown, anything else is an opaque failure.
 fn project_status_output(exit_code: Option<i32>, stdout: &[u8]) -> (u16, Vec<u8>) {
     match exit_code {
         Some(0)
@@ -830,22 +859,15 @@ const FORWARDED_EVENTS: [&str; 15] = [
     "runnel_webhook_counters",
 ];
 
+/// Runs `command` as a service child and returns its output. The service reads the child's
+/// stderr itself to forward its structured events, so the `stderr` of the output stays empty. A
+/// failed `run --json` writes its one JSON error object (`{"code":"RNL-…"}`) to stdout, which
+/// the output keeps.
 fn service_child_output(
     command: &mut ProcessCommand,
     children: &Children,
-    forward: impl FnMut(serde_json::Value) + Send + 'static,
-) -> std::io::Result<std::process::Output> {
-    service_child_answer(command, children, forward).map(|(output, _)| output)
-}
-
-/// The same, with the child's last error answer (`{"code":"RNL-…"}`) that names the diagnostic
-/// code of a failure, when it wrote one. The service reads the child's stderr itself, so the
-/// `stderr` of the output stays empty.
-fn service_child_answer(
-    command: &mut ProcessCommand,
-    children: &Children,
     mut forward: impl FnMut(serde_json::Value) + Send + 'static,
-) -> std::io::Result<(std::process::Output, Option<String>)> {
+) -> std::io::Result<std::process::Output> {
     use std::io::BufRead;
     let mut child = command
         .stdout(Stdio::piped())
@@ -854,8 +876,6 @@ fn service_child_answer(
     let registered = children.register(child.id());
     let stderr = child.stderr.take().expect("stderr is piped");
     let logs = thread::spawn(move || {
-        // The last error answer of the child, a `{"code":"RNL-…"}` line without an event name.
-        let mut error_answer = None;
         for line in std::io::BufReader::new(stderr)
             .lines()
             .map_while(Result::ok)
@@ -863,14 +883,6 @@ fn service_child_answer(
             let Ok(mut event) = serde_json::from_str::<serde_json::Value>(&line) else {
                 continue;
             };
-            if event.get("event").is_none()
-                && event
-                    .get("code")
-                    .and_then(serde_json::Value::as_str)
-                    .is_some_and(|code| code.starts_with("RNL-"))
-            {
-                error_answer = Some(line.clone());
-            }
             let event_name = event["event"]
                 .as_str()
                 .or_else(|| event["message"].as_str())
@@ -959,13 +971,12 @@ fn service_child_answer(
                 forward(event);
             }
         }
-        error_answer
     });
     let output = child.wait_with_output();
     // Out of the registry as soon as the child is reaped, before its id can be reused.
     drop(registered);
-    let error_answer = logs.join().ok().flatten();
-    output.map(|output| (output, error_answer))
+    let _ = logs.join();
+    output
 }
 
 /// Retry telemetry forwards only the closed counter names and unsigned counts, never partition

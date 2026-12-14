@@ -47,6 +47,28 @@ pub trait GlobalTokens: Send + Sync + std::fmt::Debug {
 
     /// Adds `used` tokens, what a batch job cost, when its results are collected.
     fn record(&self, used: u64) -> Result<(), String>;
+
+    /// Holds `tokens`, the upper bound of the batch job `job`, against the installation's total
+    /// before the job is sent: the hold is written first and the total read after it, so two jobs
+    /// submitted at the same moment see one another's and together cannot pass the limit. The hold
+    /// is its own entry, keyed by the job, so the invocation that settles it need not be the one that
+    /// made it. Returns the handle ([`Self::settle_job`] takes it back); `Over` and `Unreachable` leave
+    /// nothing held.
+    ///
+    /// The default checks the total without holding anything, which is what a ledger that keeps no
+    /// per-job entries can do.
+    fn reserve_job(&self, _job: &str, tokens: u64) -> Result<String, GlobalError> {
+        self.check(tokens).map(|()| String::new())
+    }
+
+    /// Ends the hold of `job`: the hold becomes the `used` tokens the job really cost, zero when it
+    /// cost nothing that can be read. `used` is the job's whole figure, not an increment, so a second
+    /// settlement of the same job leaves the ledger as it was.
+    ///
+    /// The default adds `used` to the invocation's own record, as [`Self::record`] does.
+    fn settle_job(&self, _job: &str, _handle: &str, used: u64) -> Result<(), String> {
+        self.record(used)
+    }
 }
 
 /// Why the global total did not let a call through.

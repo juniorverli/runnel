@@ -2,13 +2,19 @@
 
 This page is generated from the Runnel and Runnel Enrich registry TSV files. Do not edit it by hand. Regenerate it with `cargo test -p runnel-core --test diagnostic_registry regenerate_reference -- --ignored`.
 
-867 codes in 103 families.
+890 codes in 109 families.
 
 ## adapter
 
 | Code | Meaning | Action |
 | --- | --- | --- |
 | `adapter_not_compiled` | The selected destination type is not compiled into this build. | Use a runnel-ops build with the feature of that type enabled. |
+
+## allow
+
+| Code | Meaning | Action |
+| --- | --- | --- |
+| `ENR-ALLOW-PATH-UNKNOWN` | An allow_input entry starts with a name that is not an input column, so nothing it names would reach the model. | Start each entry with an input column; a path continues with keys of nested objects joined by dots. |
 
 ## analysis
 
@@ -181,6 +187,14 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | --- | --- | --- |
 | `RNL-CLIENT-CERTIFICATE-DYNAMIC-UNSUPPORTED` | A client certificate is not supported together with dynamic streams that resolve over HTTP. |  |
 
+## columns
+
+| Code | Meaning | Action |
+| --- | --- | --- |
+| `RNL-COLUMNS-INVALID` | A stream's columns list is empty, over 1000 entries, repeats a name or holds one that is not an identifier, or the source cannot narrow its reads. | List each column once as a plain identifier, 1 to 1000 names, or remove columns to read every column. |
+| `RNL-COLUMNS-KEY-OMITTED` | A stream's columns list leaves out a primary-key column or the cursor column (and, for change capture, the change keys), so the run is refused. | Add the primary-key and cursor columns to the list, or remove columns to read every column. |
+| `RNL-COLUMNS-UNKNOWN` | A stream's columns list names a column the stream's discovered schema does not hold, so the run is refused. | Correct the column name against the schema runnel source discover prints, or remove it from columns. |
+
 ## command
 
 | Code | Meaning | Action |
@@ -334,7 +348,8 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-DESTINATION-ICEBERG-CATALOG-INVALID` | The catalog must be biglake with an https uri and a non-empty warehouse. |  |
 | `RNL-DESTINATION-ICEBERG-COMPACTION-INVALID` | append_deduped on an Iceberg table needs compact_every_runs 1, so each snapshot is duplicate-free. |  |
 | `RNL-DESTINATION-ICEBERG-FORMAT-INVALID` | An Iceberg table writes Parquet data files. |  |
-| `RNL-DESTINATION-ICEBERG-IDENTIFIER-INVALID` | Iceberg namespace and table names must be 1-128 letters, digits, underscores or hyphens; a table may hold one {stream} placeholder. | Use a name or template that meets the rule, and select streams whose table names differ. |
+| `RNL-DESTINATION-ICEBERG-GLUE-INVALID` | The AWS Glue catalog settings break a Glue rule: account ID, s3 destination, table location or lowercase names. | Set warehouse to the 12-digit account ID, use an s3 destination and iceberg.table_location, and use lowercase names. Unverified. |
+| `RNL-DESTINATION-ICEBERG-IDENTIFIER-INVALID` | Iceberg names are 1-128 letters, digits, underscores or hyphens; a namespace has up to 8 dot-separated levels; a table may hold one {stream}. | Use a name or template that meets the rule, and select streams whose table names differ. |
 | `RNL-DESTINATION-ICEBERG-INVALID` | An Iceberg table requires iceberg.catalog, iceberg.namespace and iceberg.table. |  |
 | `RNL-DESTINATION-ICEBERG-NOT-COMPILED` | The destination writes an Apache Iceberg table, and this build leaves out the iceberg feature, so the table is refused. | Rebuild with the iceberg feature, or remove the Iceberg table settings. |
 | `RNL-DESTINATION-ICEBERG-PARTITIONING-INVALID` | An Iceberg table takes date_partitioning in the output block only; a stream cannot set its own. | Move date_partitioning to the Pipeline's output block and remove it from the stream. |
@@ -426,6 +441,14 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-ENRICH-SOURCE-UNSUPPORTED` | The enrich block reads a source other than runnel-view or files. | Use a files source (any Parquet under a prefix) or a runnel-view source (a committed view) for the pipeline, or remove the block. |
 | `RNL-ENRICH-WITH-TRANSFORM` | A pipeline holds both an enrich block and a transform block. | Put the enrich block in one pipeline and the transform block in a pipeline that reads its output. |
 
+## eval
+
+| Code | Meaning | Action |
+| --- | --- | --- |
+| `ENR-EVAL-SELECTION-INVALID` | An evaluation needs two or more distinct models and an operation of the table that reads text. | Name at least two models, an operation of one table, and an operation chain without audio. |
+| `ENR-EVAL-SET-INVALID` | The labelled set cannot be read, is too large, or has a line that is not an object with the keys id, input and label. | Write one JSON object per line with a unique id, an input object and a label that is not null. |
+| `ENR-EVAL-STOPPED` | An evaluation stopped before every model answered the whole set. | Read the detail, fix the cause and run the evaluation again; nothing is written. |
+
 ## events
 
 | Code | Meaning | Action |
@@ -484,6 +507,10 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-EXECUTION-PAGE-TOKEN-REPEATED` | A cursor pagination token repeated within one stream partition. |  |
 | `RNL-EXECUTION-PAGINATION-RESET-NO-PROGRESS` | A pagination reset could not advance the cursor window safely. |  |
 | `RNL-EXECUTION-PAGINATION-RESET-REQUESTED` | A response rule chose RESET_PAGINATION, so the runner restarts the window's pagination instead of failing. |  |
+| `RNL-EXECUTION-PROTOBUF-BODY` | A response body does not decode as the protobuf message that the stream's decoder names. | Check that the endpoint answers with a protobuf body of decoder.message (an error page or JSON does not decode) and that the descriptor matches the API. |
+| `RNL-EXECUTION-PROTOBUF-BODY-TOO-LARGE` | A response body is larger than the response limit, so a protobuf decoder does not read it. | Raise limits.max_response_bytes in the pipeline if the body is expected, or ask the endpoint for less. A retry fails the same way. |
+| `RNL-EXECUTION-PROTOBUF-DESCRIPTOR` | The descriptor of a protobuf decoder is empty, or is not a valid descriptor set (a file it imports may be missing from the set). | Build the descriptor with protoc --include_imports --descriptor_set_out from the proto files of the API, and name it in decoder.descriptor. |
+| `RNL-EXECUTION-PROTOBUF-MESSAGE` | A protobuf decoder names a message that its descriptor does not define. | Set decoder.message to the full name (package.Message) of a message in the descriptor set. |
 | `RNL-EXECUTION-REQUEST-WINDOW-SPLIT-AFTER-DELIVERY` | The source refused a request window after a page of it was delivered, and splitting it would deliver that page twice. | Narrow the request window with incremental.step in the manifest, or the pipeline start and end. A retry fails the same way. |
 | `RNL-EXECUTION-REQUEST-WINDOW-SPLIT-NO-PROGRESS` | A request window could not be split within its configured bounds, so the request cannot make progress. |  |
 | `RNL-EXECUTION-REQUEST-WINDOW-SPLIT-REQUESTED` | A response rule chose SPLIT_REQUEST_WINDOW, so the runner queues the two halves of the request window. |  |
@@ -672,6 +699,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | Code | Meaning | Action |
 | --- | --- | --- |
 | `ENR-INPUT-INVALID` | An input row has no value for a primary key column of the output, so its output row could not be deduplicated. | Fix the origin rows, or name a primary key that every input row has. |
+| `ENR-INPUT-NOT-ALLOWED` | An operation reads an input column that enrich.allow_input does not list. | Add the whole column to allow_input, or read another column. |
 | `ENR-INPUT-SCHEMA-UNDECLARED` | The input columns are not declared offline, so name collisions and unknown properties were not checked against them. | Declare the input columns in the files source, or accept that a run finds the rest. |
 
 ## inspect
@@ -692,6 +720,12 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | Code | Meaning | Action |
 | --- | --- | --- |
 | `ENR-ITEM-LIMIT` | The captured input window has more rows than limits.max_items_per_run permits. | Use a smaller input window or raise the limit for the instance. |
+
+## kafka
+
+| Code | Meaning | Action |
+| --- | --- | --- |
+| `RNL-KAFKA-DESTINATION-INVALID` | The Destination document of a Kafka destination is invalid. | Provide bootstrap_servers and topic, and valid optional settings, in destination.config; a login needs TLS unless every broker is on this machine. |
 
 ## label
 
@@ -985,6 +1019,14 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | --- | --- | --- |
 | `ENR-PROMPT-FILE-UNREADABLE` | A prompt file cannot be read, or is not a valid MiniJinja template. | Fix the path or the template syntax. |
 
+## protobuf
+
+| Code | Meaning | Action |
+| --- | --- | --- |
+| `RNL-PROTOBUF-DESCRIPTOR-OUTSIDE-BUNDLE` | The descriptor file of a protobuf decoder is outside the directory of the manifest. | Put the compiled descriptor set inside the manifest's folder and name it with a relative path in decoder.descriptor. |
+| `RNL-PROTOBUF-DESCRIPTOR-READ` | The descriptor file of a protobuf decoder could not be read, or is empty. | Check that decoder.descriptor names an existing, non-empty file next to the manifest. |
+| `RNL-PROTOBUF-DESCRIPTOR-TOO-LARGE` | The descriptor file of a protobuf decoder is larger than 4 MiB. | Build the descriptor set from the proto files the message needs, not from the whole API. |
+
 ## pubsub
 
 | Code | Meaning | Action |
@@ -1007,6 +1049,16 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | Code | Meaning | Action |
 | --- | --- | --- |
 | `RNL-READ-SOURCE-IDENTITY-UNSUPPORTED` | runnel read cannot bind the state it is given, or the state it prints, to source_identity. | Use runnel run for a pipeline that sets source_identity, or omit source_identity for a read. |
+
+## recording
+
+| Code | Meaning | Action |
+| --- | --- | --- |
+| `RNL-RECORDING-INVALID` | The folder given to --replay is not a recording this build reads: a file is missing, was changed after it was made, or has another format. | Record again with --record, or give --replay the folder of a recording. |
+| `RNL-RECORDING-IO` | The folder given to --record exists already, or a recording file or the pipeline document copied beside it could not be written or read. | Give --record a folder that does not exist, under a parent you can write to. |
+| `RNL-RECORDING-REFUSED` | The recording would hold a credential or pass a bound, so nothing was written: a secret under 8 bytes, a token from an answer, a big body, too many requests. | Record with a longer test credential, a lower --sample-pages or page size, and a source that takes its credential from a secret. |
+| `RNL-RECORDING-UNMATCHED` | A request of the replayed run is in no recorded exchange (method, URL and body must match), so the manifest or pipeline differs from the recording. | Restore the manifest or pipeline, or record again after the change. The message names the method, the path and the query parameter names. |
+| `RNL-RECORDING-UNUSED` | A recorded exchange was not asked for by the replayed run, so the manifest or pipeline no longer sends a request that the recording holds. | Restore the manifest or pipeline, or record again after the change. |
 
 ## redshift
 
@@ -1242,6 +1294,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 
 | Code | Meaning | Action |
 | --- | --- | --- |
+| `RNL-STATUS-LIMIT-INVALID` | status was given a --limit outside 1 to 100, or both --limit and --run-id, so it listed nothing. | Pass --limit as an integer from 1 to 100, and leave out --run-id when listing runs. |
 | `RNL-STATUS-RUN-ID-INVALID` | status was given a --run-id that is not a UUID, so it looked nothing up. | Pass the run id as a UUID, as run prints it. |
 | `RNL-STATUS-RUN-NOT-FOUND` | The destination holds no record of the run for this pipeline, so status exits 1. A run that found nothing new stores no record. | Check the run id and the Pipeline document; a run that reported idle leaves no record to find. |
 | `RNL-STATUS-UNAVAILABLE` | status could not read the state of the run: the destination's control state could not be opened or read, or it is not valid. No detail is printed. | Check access to the destination and its credentials, then run status again. |

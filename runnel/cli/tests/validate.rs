@@ -594,8 +594,9 @@ fn run_and_serve_fail_closed_when_packaged_pipeline_digest_mismatches() {
         .output()
         .expect("run the CLI with an incorrect packaged-config digest");
     assert_eq!(run.status.code(), Some(2));
-    let run_report: Value = serde_json::from_slice(&run.stderr).unwrap();
+    let run_report: Value = serde_json::from_slice(&run.stdout).unwrap();
     assert_eq!(run_report["code"], "RNL-RUN-PIPELINE-CONFIG-MISMATCH");
+    assert!(String::from_utf8_lossy(&run.stderr).contains("RNL-RUN-PIPELINE-CONFIG-MISMATCH"));
 
     let serve = command_with_triple("serve", &paths, &["--bind", "127.0.0.1", "--port", "0"])
         .env("RUNNEL_PIPELINE_CONFIG_SHA256", &wrong_digest)
@@ -658,9 +659,9 @@ fn bigquery_project_validates_and_run_serve_require_control_bucket_before_cloud_
         .output()
         .expect("reject BigQuery execution without its state bucket");
     assert_eq!(run.status.code(), Some(2));
-    let diagnostic: Value = serde_json::from_slice(&run.stderr).unwrap();
+    let diagnostic: Value = serde_json::from_slice(&run.stdout).unwrap();
     assert_eq!(diagnostic["code"], "control_bucket_invalid");
-    assert!(run.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&run.stderr).contains("control_bucket_invalid"));
 
     let serve = project_args::command(&[
         "serve",
@@ -699,9 +700,9 @@ fn run_rejects_invalid_configuration_before_creating_effect_adapters() {
     );
     let output = run_cli_run(&paths);
     assert_eq!(output.status.code(), Some(2));
-    assert!(output.stdout.is_empty());
-    let error: Value = serde_json::from_slice(&output.stderr).expect("run errors are JSON");
+    let error: Value = serde_json::from_slice(&output.stdout).expect("run errors are JSON");
     assert_eq!(error["code"], "configuration_invalid");
+    assert!(String::from_utf8_lossy(&output.stderr).starts_with("configuration_invalid"));
     assert!(error.get("run_id").is_none());
 }
 

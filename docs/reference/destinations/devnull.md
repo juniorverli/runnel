@@ -6,7 +6,8 @@ Reads the source and discards every record. Use it to test a manifest or to meas
 
 | Fact | devnull |
 |---|---|
-| Status | Tested. |
+| Evidence | Tested. |
+| Stability | Stable |
 | Cargo feature | Always compiled |
 | Full refresh write modes | `append`, `overwrite`, `overwrite_deduped` |
 | Incremental write modes | none |

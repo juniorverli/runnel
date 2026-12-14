@@ -1,0 +1,20 @@
+{
+  "name": "unknown_outcome",
+  "recorded": false,
+  "source": "written by hand from common/runtime/src/result.rs and runnel/cli/src/commands/run.rs; not recorded from a binary",
+  "exit_code": 3,
+  "stdout": "",
+  "stderr": "{\"severity\":\"ERROR\",\"message\":\"runnel_run_lifecycle\",\"run_id\":\"4292e6a0-80d6-58ea-9fab-5429880617b9\",\"pipeline_id\":\"example-pipeline\",\"phase\":\"run\",\"state\":\"failed\",\"error_code\":\"commit_outcome_unknown\"}\n{\"code\":\"commit_outcome_unknown\",\"run_id\":\"4292e6a0-80d6-58ea-9fab-5429880617b9\",\"commit_outcome\":\"unknown\",\"hint\":\"The commit outcome is unknown. Run again with the same idempotency key to converge.\"}\n",
+  "expected": {
+    "kind": "unknown_outcome",
+    "retryable": true,
+    "next_key": "keep",
+    "run_id": "4292e6a0-80d6-58ea-9fab-5429880617b9",
+    "error_code": "commit_outcome_unknown",
+    "reused": false,
+    "idle": false,
+    "records": 0,
+    "windows_remaining": false,
+    "exit_code": 3
+  }
+}

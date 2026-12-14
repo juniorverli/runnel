@@ -6,7 +6,8 @@ Writes committed objects to a Cloud Storage bucket and records the commit in a p
 
 | Fact | gcs |
 |---|---|
-| Status | Tested. A live proof ran through an operator-run smoke script; the repository tests use an emulator. |
+| Evidence | Tested. A live proof ran through an operator-run smoke script; the repository tests use an emulator. |
+| Stability | Stable |
 | Cargo feature | `gcs` (default build) |
 | Full refresh write modes | `append`, `overwrite`, `overwrite_deduped` |
 | Incremental write modes | `append`, `append_deduped` |
@@ -26,3 +27,4 @@ Writes committed objects to a Cloud Storage bucket and records the commit in a p
 - [Output contract](../output-contract.md)
 - [Iceberg](iceberg.md) (`table: iceberg` on this destination)
 - [Repair](../repair.md)
+- [Read the raw prefix with BigQuery](../../operations/bigquery-external-table.md) (`layout: flat_parts`)

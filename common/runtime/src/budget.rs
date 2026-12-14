@@ -9,6 +9,10 @@
 //! then ends as pending, and the next run finishes it.
 use std::time::{Duration, Instant};
 
+/// The reason a publication names when its budget ran out before it started. Every publication
+/// (flat parts, Iceberg snapshot, events) names it, so it lives here and not in one of them.
+pub const BUDGET_EXHAUSTED: &str = "deadline_exceeded";
+
 /// A deadline for the publications that follow one run, shared by all of them: flat parts, Iceberg
 /// snapshot and events draw on what is left, in that order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

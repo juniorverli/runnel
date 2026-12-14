@@ -272,6 +272,7 @@ const READ_ONLY_TOOLS: &[&str] = &[
     "manifest_infer_schema",
     "manifest_detect_pagination",
     "status",
+    "state_show",
     "repair_plan",
     "repair_list",
     "source_list",
@@ -288,6 +289,7 @@ const READ_ONLY_TOOLS: &[&str] = &[
     "enrich_validate",
     "enrich_describe",
     "enrich_plan",
+    "enrich_status",
     "ops_attachments_inventory",
     "ops_export",
     "ops_gc",
@@ -1971,11 +1973,14 @@ fn enrich_run_runs_the_real_enrich_and_returns_its_configuration_refusal_before_
     );
     assert_eq!(ran["isError"], true, "{ran}");
     assert_eq!(ran["structuredContent"]["exit_code"], 2, "{ran}");
+    // A failed `runnel-enrich run --json` writes its one error object to standard output, which
+    // the tool returns as `output`; standard error holds the text diagnostic (CHANGELOG 0.1.0-rc.3,
+    // Breaking).
     assert_eq!(
-        ran["structuredContent"]["diagnostics"][0]["code"], "configuration_invalid",
+        ran["structuredContent"]["output"]["code"], "configuration_invalid",
         "{ran}"
     );
-    let diagnostics = ran["structuredContent"]["diagnostics"][0]["diagnostics"]
+    let diagnostics = ran["structuredContent"]["output"]["diagnostics"]
         .as_array()
         .unwrap();
     assert!(
@@ -2275,6 +2280,11 @@ fn every_mcp_tool_argument_set_parses_against_its_real_command() {
             "enrich_plan",
             json!({"pipeline": "pipelines/enrich-pipeline.yaml", "backfill": "summary"}),
         ),
+        (
+            "enrich_status",
+            json!({"pipeline": "pipelines/enrich-pipeline.yaml", "stage": "default"}),
+        ),
+        ("state_show", json!({"pipeline": "pipelines/pipeline.yaml"})),
         (
             "state_import",
             json!({"pipeline": "pipelines/reset-pipeline.yaml", "from": "airbyte", "state_file": "external.yaml", "dry_run": false, "replace": true, "confirm": "probe-reset:state_import"}),
@@ -2841,6 +2851,74 @@ fn every_call_writes_one_audit_line_with_secrets_masked() {
     session.call("explain", json!({"code": "RNL-SYNC-MODE-INVALID"}));
     session.finish();
     assert_eq!(audit_lines(&log).len(), 5);
+}
+
+/// A failed `run --json` writes its one error object to standard output (CHANGELOG 0.1.0-rc.3,
+/// Breaking), which the tool returns as `output`. Its code is the code of the failure in the audit
+/// line, and the server adds no generic code beside it.
+#[test]
+fn the_audit_line_of_a_failed_run_carries_the_code_of_its_error_object() {
+    let dir = scenario_dir("audit-failed-run");
+    let work = dir.join("work");
+    let source = MockSource::start();
+    install(&work, "bearer", &source);
+    // `status` reads the commit pointer of a `gcs`, `bigquery` or `duckdb` destination only, and
+    // refuses a local one before the command starts.
+    write(
+        &work,
+        "pipelines/gcs-pipeline.yaml",
+        "api_version: runnel/v1\nkind: pipeline\nid: fase1-bearer\nsource:\n  manifest: probe\ndestination:\n  manifest: gcs\n  config:\n    bucket: offline-example\n    format: parquet\n",
+    );
+    write(&work, "manifests/probe/manifest.yaml", PROBE_MANIFEST);
+    let log = dir.join("audit.jsonl");
+    let mut session = Session::start(
+        &dir,
+        &[
+            "--allow-effects",
+            "--audit-log",
+            log.to_str().unwrap(),
+            "--secret-env",
+            "FASE1_SECRET",
+        ],
+        &[("FASE1_SECRET", BEARER_TOKEN)],
+    );
+    let failed = session.call(
+        "run",
+        json!({"pipeline": "pipelines/pipeline.yaml", "idempotency_key": "has a space"}),
+    );
+    session.call(
+        "status",
+        json!({"run_id": "--help", "pipeline": "pipelines/gcs-pipeline.yaml"}),
+    );
+    session.finish();
+
+    assert_eq!(failed["isError"], true, "{failed}");
+    assert_eq!(
+        failed["structuredContent"]["output"]["code"], "RNL-RUN-IDEMPOTENCY-KEY-INVALID",
+        "{failed}"
+    );
+    assert!(
+        !codes(&failed).contains(&"RNL-MCP-COMMAND-FAILED".to_owned()),
+        "a failure that names its code is not a generic one: {failed}"
+    );
+    let lines = audit_lines(&log);
+    assert_eq!(lines.len(), 2, "{lines:#?}");
+    assert_eq!(lines[0]["tool"], "run");
+    assert_eq!(lines[0]["outcome"]["status"], "completed", "{}", lines[0]);
+    assert_eq!(lines[0]["outcome"]["exit_code"], 2, "{}", lines[0]);
+    assert_eq!(
+        lines[0]["outcome"]["codes"],
+        json!(["RNL-RUN-IDEMPOTENCY-KEY-INVALID"]),
+        "{}",
+        lines[0]
+    );
+    assert_eq!(lines[1]["tool"], "status");
+    assert_eq!(
+        lines[1]["outcome"]["codes"],
+        json!(["RNL-STATUS-RUN-ID-INVALID"]),
+        "{}",
+        lines[1]
+    );
 }
 
 #[cfg(target_os = "linux")]
@@ -3479,14 +3557,22 @@ fn every_documentation_entry_the_prompt_repeats_is_one_the_tool_accepts() {
 }
 
 #[test]
-fn the_server_announces_prompts_and_lists_create_connector() {
+fn the_server_announces_prompts_and_lists_three() {
     let dir = scenario_dir("prompts-list");
     let work = dir.join("work");
     std::fs::create_dir_all(&work).unwrap();
     let mut session = Session::start(&dir, &[], &[]);
     let listed = session.request("prompts/list", json!({}));
     let prompts = listed["result"]["prompts"].as_array().expect("prompts");
-    assert_eq!(prompts.len(), 1, "{listed}");
+    assert_eq!(prompts.len(), 3, "{listed}");
+    let names: Vec<&str> = prompts
+        .iter()
+        .map(|prompt| prompt["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        ["create_connector", "diagnose_run", "draft_transform"]
+    );
     assert_eq!(prompts[0]["name"], "create_connector");
     let arguments: Vec<(&str, bool)> = prompts[0]["arguments"]
         .as_array()
@@ -3537,6 +3623,77 @@ fn the_server_announces_prompts_and_lists_create_connector() {
         at += found;
     }
     raw.finish();
+}
+
+#[test]
+fn output_schemas_are_listed_from_the_revision_that_defines_them() {
+    let dir = scenario_dir("output-schemas");
+    std::fs::create_dir_all(dir.join("work")).unwrap();
+    // `Session::start` negotiates 2025-06-18, the first revision with `outputSchema`.
+    let mut session = Session::start(&dir, &[], &[]);
+    let listed = session.request("tools/list", json!({}));
+    let tools = listed["result"]["tools"].as_array().expect("tools");
+    for tool in tools {
+        assert_eq!(tool["outputSchema"]["type"], "object", "{tool}");
+        assert!(tool["outputSchema"]["required"].is_null(), "{tool}");
+    }
+    let by_name = |name: &str| {
+        tools
+            .iter()
+            .find(|tool| tool["name"] == name)
+            .unwrap_or_else(|| panic!("{name} in {listed}"))
+    };
+    for name in ["enrich_plan", "enrich_status"] {
+        assert!(
+            by_name(name)["outputSchema"]["properties"]["output"].is_object(),
+            "{name}"
+        );
+    }
+    assert!(by_name("explain")["outputSchema"]["properties"]["output"].is_null());
+
+    // A client on an earlier revision gets the list it always got.
+    let initialized = session.request(
+        "initialize",
+        json!({"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}}),
+    );
+    assert_eq!(initialized["result"]["protocolVersion"], "2025-03-26");
+    let listed = session.request("tools/list", json!({}));
+    for tool in listed["result"]["tools"].as_array().expect("tools") {
+        assert!(tool.get("outputSchema").is_none(), "{tool}");
+    }
+    session.finish();
+}
+
+#[test]
+fn the_triage_and_transform_prompts_return_one_message_each() {
+    let dir = scenario_dir("prompts-new");
+    std::fs::create_dir_all(dir.join("work")).unwrap();
+    let mut session = Session::start(&dir, &[], &[]);
+
+    let triage = session.request(
+        "prompts/get",
+        json!({"name": "diagnose_run", "arguments": {"code": "RNL-SYNC-MODE-INVALID", "exit_code": "2"}}),
+    );
+    assert_eq!(triage["result"]["messages"].as_array().unwrap().len(), 1);
+    let text = prompt_text(&triage);
+    assert!(text.contains("\"RNL-SYNC-MODE-INVALID\""), "{text}");
+    assert!(text.contains("Call `explain`"), "{text}");
+    assert!(text.contains("do not call `run` or `repair_run`"), "{text}");
+
+    let draft = session.request(
+        "prompts/get",
+        json!({"name": "draft_transform", "arguments": {"input": "orders", "schema": "id:int64"}}),
+    );
+    let text = prompt_text(&draft);
+    assert!(text.contains("transform_develop"), "{text}");
+    assert!(text.contains("do not call `transform_run`"), "{text}");
+
+    let refused = session.request(
+        "prompts/get",
+        json!({"name": "diagnose_run", "arguments": {"code": "not a code"}}),
+    );
+    assert_eq!(refused["error"]["code"], -32602, "{refused}");
+    session.finish();
 }
 
 fn prompt_text(response: &Value) -> &str {

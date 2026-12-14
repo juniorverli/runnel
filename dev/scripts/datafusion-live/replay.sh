@@ -128,7 +128,7 @@ d)
     fi
     first="$(echo "$DF_CORR_TABLES" | cut -d' ' -f1)"
     # The killed run still holds the input pipeline's lease, so an immediate re-run is answered
-    # pipeline_active (exit 3), as for any killed run. The re-run retries every 15 s until the lease
+    # pipeline_active (exit 75), as for any killed run. The re-run retries every 15 s until the lease
     # expires (the run lease is 90 s) and records how long it waited.
     echo "proof: re-running after the kill" >&2
     waited=0

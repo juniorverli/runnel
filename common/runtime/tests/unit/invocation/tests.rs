@@ -61,3 +61,35 @@ fn a_pin_matches_only_its_own_digest_or_when_unset() {
     assert!(!pipeline_digest_matches(a, Some(&"f".repeat(64))));
     assert!(!pipeline_digest_matches(a, Some("short")));
 }
+
+/// The vectors that `docs/operations/orchestrators.md` quotes for a caller that computes the run id
+/// of its own key, so it can ask `runnel status` about it.
+#[test]
+fn the_run_ids_the_orchestrators_page_quotes_are_the_ones_derived() {
+    let first = logical_run_id("example-pipeline", "airflow-demo-1");
+    assert_eq!(first, "4292e6a0-80d6-58ea-9fab-5429880617b9");
+    assert_eq!(
+        chained_run_id("example-pipeline", "airflow-demo-1", 1),
+        first
+    );
+    assert_eq!(
+        chained_run_id("example-pipeline", "airflow-demo-1", 2),
+        "158d271f-35f4-5f1b-a72e-d763707216d8"
+    );
+    // A retry key `<key>-r1` is a different key, so a different run.
+    assert_eq!(
+        logical_run_id("example-pipeline", "airflow-demo-1-r1"),
+        "96f4ee55-b6ef-59da-b711-bc984d108351"
+    );
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let page = std::fs::read_to_string(root.join("docs/operations/orchestrators.md"))
+        .expect("the orchestrators page is in the repository");
+    for quoted in [
+        "runnel:pipeline:{pipeline_id}:invocation:{key}",
+        "4292e6a0-80d6-58ea-9fab-5429880617b9",
+        "158d271f-35f4-5f1b-a72e-d763707216d8",
+        "96f4ee55-b6ef-59da-b711-bc984d108351",
+    ] {
+        assert!(page.contains(quoted), "the page does not quote {quoted}");
+    }
+}

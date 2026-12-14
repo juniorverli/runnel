@@ -1,0 +1,14 @@
+# Example systemd timer for runnel-pull.service: a pull 20 seconds after the previous one started.
+# Not tested in CI. systemd does not start a oneshot unit that is still running, so a pull that
+# overruns delays the next one instead of overlapping it.
+[Unit]
+Description=Pull the transit feeds every 20 seconds
+
+[Timer]
+OnBootSec=30s
+# Counted from the last time the service was activated.
+OnUnitActiveSec=20s
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

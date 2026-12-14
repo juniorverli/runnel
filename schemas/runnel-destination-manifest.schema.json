@@ -8,6 +8,7 @@
     "kind",
     "id",
     "destination_type",
+    "stability",
     "dual_source",
     "cdc_supported",
     "write_modes",
@@ -31,6 +32,13 @@
       "type": "string",
       "pattern": "^[a-z][a-z0-9_]{0,63}$",
       "description": "The code that executes the destination type."
+    },
+    "stability": {
+      "enum": [
+        "stable",
+        "experimental"
+      ],
+      "description": "Whether the destination type may change without notice. experimental: the type has no proof against a real service or an emulator in this repository's tests (only stand-ins such as recording transports), or its behaviour is still moving; runnel destination list shows it and runnel validate prints a notice for a pipeline that uses it. stable: the type has such a proof. Stability is one fact and the evidence behind it, stated on the destination's page, is another."
     },
     "status": {
       "const": "unavailable",

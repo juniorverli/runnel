@@ -1,0 +1,20 @@
+{
+  "name": "busy_error_on_stdout",
+  "recorded": false,
+  "source": "written by hand for the build that writes the error object to stdout (the CLI change in this release); not recorded from a binary",
+  "exit_code": 3,
+  "stdout": "{\"code\":\"pipeline_active\",\"run_id\":\"4292e6a0-80d6-58ea-9fab-5429880617b9\"}\n",
+  "stderr": "{\"severity\":\"ERROR\",\"message\":\"runnel_run_lifecycle\",\"run_id\":\"4292e6a0-80d6-58ea-9fab-5429880617b9\",\"pipeline_id\":\"example-pipeline\",\"phase\":\"run\",\"state\":\"failed\",\"error_code\":\"pipeline_active\"}\nRun 4292e6a0-80d6-58ea-9fab-5429880617b9: pipeline_active\n",
+  "expected": {
+    "kind": "busy",
+    "retryable": true,
+    "next_key": "keep",
+    "run_id": "4292e6a0-80d6-58ea-9fab-5429880617b9",
+    "error_code": "pipeline_active",
+    "reused": false,
+    "idle": false,
+    "records": 0,
+    "windows_remaining": false,
+    "exit_code": 3
+  }
+}

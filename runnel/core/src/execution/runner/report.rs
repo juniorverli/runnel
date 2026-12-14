@@ -1,6 +1,6 @@
 //! Run observations and bounded partition-state eviction reporting.
 use crate::execution::SourceSchemaObservation;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub const PARTITION_STATE_EVICTION_WARNING: &str = "Partition cursor states exceeded the size bound and were evicted. These partitions may be read again from the start; append can contain duplicates. Use append_deduped with stable primary keys when repeated records must be collapsed.";
 
@@ -88,6 +88,14 @@ pub struct ExecutionReport {
     /// What the partition being read gave so far, for `partition_retry`. Never serialized.
     #[serde(skip)]
     pub(crate) partition_watch: Option<crate::partition_retry::PartitionWatch>,
+    /// The streams whose read ended on a `304 Not Modified`, by name: the source had nothing new
+    /// since the last commit, and the run read no record of them.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub not_modified: BTreeSet<String>,
+    /// The validators of the `200` response each conditional stream read, by source index. The
+    /// commit stores them with the stream's cursor. Never serialized.
+    #[serde(skip)]
+    pub(crate) http_validators: BTreeMap<usize, crate::commit::HttpValidators>,
     /// What the run's shared memory budget saw: estimated retained bytes, never RSS. Serialized
     /// as `memory_estimate` so a reader cannot take it for the process or cgroup figure, which
     /// have their own names (`process_peak_rss_kib`, the cgroup's `memory.peak`).
@@ -108,6 +116,18 @@ impl ExecutionReport {
                 self.credentials_removed.push(label.clone());
             }
         }
+    }
+
+    /// Add what a worker's conditional streams saw: the streams that answered `304` and the
+    /// validators of the ones that answered `200`.
+    pub(in crate::execution) fn merge_conditional(&mut self, other: &Self) {
+        self.not_modified.extend(other.not_modified.iter().cloned());
+        self.http_validators.extend(
+            other
+                .http_validators
+                .iter()
+                .map(|(index, validators)| (*index, validators.clone())),
+        );
     }
 
     pub(in crate::execution) fn merge_schema_observations(

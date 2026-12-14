@@ -1,4 +1,5 @@
 code	family	crate	summary	action
+ENR-ALLOW-PATH-UNKNOWN	allow	runnel-enrich-engine	An allow_input entry starts with a name that is not an input column, so nothing it names would reach the model.	Start each entry with an input column; a path continues with keys of nested objects joined by dots.
 ENR-ANALYSIS-AUTOMATIC-DUPLICATE	analysis	runnel-enrich-engine	An automatic field is listed twice in the analysis.	List each built-in field once.
 ENR-ANALYSIS-AUTOMATIC-UNKNOWN	analysis	runnel-enrich-engine	An automatic field is not one Runnel Enrich has: the built-in fields are summary and sentiment.	Use summary or sentiment, or write the field as a manual field under fields.
 ENR-ANALYSIS-FIELD-DUPLICATE	analysis	runnel-enrich-engine	Two fields of one analysis produce a column of the same name.	Rename one of the fields, or remove the automatic field it repeats.
@@ -12,6 +13,9 @@ ENR-BLOCK-REQUIRED	block	runnel-enrich-cli	The pipeline has no enrich block, so 
 ENR-BUDGET-EXHAUSTED	budget	runnel-enrich-engine	The next model call would pass limits.max_calls_per_run, so the run stopped and committed nothing.	Run again: the result cache keeps the paid work, and the next run makes only the calls that are missing.
 ENR-CIRCUIT-OPEN	circuit	runnel-enrich-cli	The model failed too many calls in a row, or every row of the window failed on a retryable error, so nothing was committed.	Wait for the provider, then run again: the paid results are cached and only the missing calls are made.
 ENR-CLASSIFICATION-MODE-INVALID	classification	runnel-enrich-engine	A classification is not exactly one of manual (labels and a taxonomy name and version) or smart (a taxonomy file).	Use taxonomy name and version with labels, or taxonomy file alone; propose and drift only with a file.
+ENR-EVAL-SELECTION-INVALID	eval	runnel-enrich-cli	An evaluation needs two or more distinct models and an operation of the table that reads text.	Name at least two models, an operation of one table, and an operation chain without audio.
+ENR-EVAL-SET-INVALID	eval	runnel-enrich-cli	The labelled set cannot be read, is too large, or has a line that is not an object with the keys id, input and label.	Write one JSON object per line with a unique id, an input object and a label that is not null.
+ENR-EVAL-STOPPED	eval	runnel-enrich-cli	An evaluation stopped before every model answered the whole set.	Read the detail, fix the cause and run the evaluation again; nothing is written.
 ENR-FIELD-INVALID	field	runnel-enrich-engine	A value has the wrong type or is out of range.	Fix the value at the reported pointer; the detail names what is expected.
 ENR-FIELD-REQUIRED	field	runnel-enrich-engine	A required field is missing.	Add the field at the reported pointer.
 ENR-FROM-CYCLE	from	runnel-enrich-engine	Operations read each other's results in a cycle.	Break the cycle: an operation reads the audio, an input column or an operation that does not read it back.
@@ -21,6 +25,7 @@ ENR-FROM-REQUIRED	from	runnel-enrich-engine	An operation needs a from value beca
 ENR-FROM-UNKNOWN-INPUT	from	runnel-enrich-engine	from names an input column that the input stream does not have.	Use a column of the input stream.
 ENR-FROM-UNKNOWN-OPERATION	from	runnel-enrich-engine	from names an operation that the output does not have.	Use the name of an operation of the same output.
 ENR-INPUT-INVALID	input	runnel-enrich-cli	An input row has no value for a primary key column of the output, so its output row could not be deduplicated.	Fix the origin rows, or name a primary key that every input row has.
+ENR-INPUT-NOT-ALLOWED	input	runnel-enrich-engine	An operation reads an input column that enrich.allow_input does not list.	Add the whole column to allow_input, or read another column.
 ENR-INPUT-SCHEMA-UNDECLARED	input	runnel-enrich-cli	The input columns are not declared offline, so name collisions and unknown properties were not checked against them.	Declare the input columns in the files source, or accept that a run finds the rest.
 ENR-ITEM-LIMIT	item	runnel-enrich-cli	The captured input window has more rows than limits.max_items_per_run permits.	Use a smaller input window or raise the limit for the instance.
 ENR-LABEL-INVALID	label	runnel-enrich-engine	A label identifier is other, or appears twice.	Give each label a unique identifier; other is reserved for items that fit no label.

@@ -63,6 +63,7 @@ impl Executor {
             plan,
             &Inputs {
                 columns: &item.columns,
+                allow: self.block.allow_input.as_deref(),
                 text: text.as_deref(),
             },
             audio.map(|a| AudioRef {

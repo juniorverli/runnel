@@ -52,6 +52,10 @@ const CANARY: &str = "canary-7f3a9c";
 // (`tests/unit/tests.rs`) compiles against either one.
 fn register_destinations() -> Result<(), &'static str> {
     runnel_gcs::register_gcs().unwrap();
+    #[cfg(feature = "s3")]
+    runnel_s3::register_s3().unwrap();
+    #[cfg(feature = "azure")]
+    runnel_azure_blob::register_azure_blob().unwrap();
     runnel_iceberg::register();
     Ok(())
 }
@@ -74,6 +78,8 @@ struct Catalog {
     /// Apply a commit's new snapshot and `main` ref to the stored table, as a catalog does. Off by
     /// default: most tests read the commit request only.
     apply_commits: bool,
+    /// Where a created table lives, when it is not the gs:// warehouse of the default.
+    store_location: Option<String>,
 }
 
 impl Catalog {
@@ -142,7 +148,9 @@ impl CatalogHttpPort for Catalog {
                 let metadata = json!({
                     "format-version": 2,
                     "table-uuid": "7a0c5bd8",
-                    "location": "gs://warehouse-bucket/warehouse/example_records",
+                    "location": self.store_location.clone().unwrap_or_else(|| {
+                        "gs://warehouse-bucket/warehouse/example_records".to_owned()
+                    }),
                     "last-sequence-number": 0,
                     "last-column-id": last_column,
                     "refs": {},
@@ -284,6 +292,23 @@ impl GoogleTokenPort for AdcToken {
 
 /// A run's configuration: one stream into the table, with the given catalog object.
 fn loaded_with(catalog: &str) -> ValidatedConfiguration {
+    loaded_for("gcs", catalog).unwrap()
+}
+
+/// [`loaded_with`] for a destination of the given type, or the refusal that loading it ends in.
+fn loaded_for(
+    destination_type: &str,
+    catalog: &str,
+) -> Result<ValidatedConfiguration, runnel_core::ValidationFailure> {
+    loaded_located(destination_type, catalog, "")
+}
+
+/// [`loaded_for`] with more fields in the `iceberg` block, written as `,"name":value` text.
+fn loaded_located(
+    destination_type: &str,
+    catalog: &str,
+    iceberg_fields: &str,
+) -> Result<ValidatedConfiguration, runnel_core::ValidationFailure> {
     let fixture = FixtureDir::new();
     let source = fixture.write("manifest.json", NATIVE_ITEMS);
     let pipeline = fixture.write(
@@ -293,10 +318,29 @@ fn loaded_with(catalog: &str) -> ValidatedConfiguration {
     let destination = fixture.write(
         "destination.json",
         &format!(
-            r#"{{"type":"gcs","bucket":"warehouse-bucket","format":"parquet","write_mode":"append","table":"iceberg","iceberg":{{"catalog":{catalog},"namespace":"raw","table":"example_records"}},"schema":{{"type":"object","properties":{{"id":{{"type":"integer"}}}}}}}}"#
+            r#"{{"type":"{destination_type}","bucket":"warehouse-bucket","format":"parquet","write_mode":"append","table":"iceberg","iceberg":{{"catalog":{catalog},"namespace":"raw","table":"example_records"{iceberg_fields}}},"schema":{{"type":"object","properties":{{"id":{{"type":"integer"}}}}}}}}"#
         ),
     );
-    load_files(&source, &pipeline, &destination).unwrap()
+    load_files(&source, &pipeline, &destination)
+}
+
+/// The same document for an `azure_blob` destination: a container and a storage account, and no
+/// bucket. The identity of the instance metadata service needs no secret, so the document names none.
+#[cfg(feature = "azure")]
+fn loaded_azure(catalog: &str) -> Result<ValidatedConfiguration, runnel_core::ValidationFailure> {
+    let fixture = FixtureDir::new();
+    let source = fixture.write("manifest.json", NATIVE_ITEMS);
+    let pipeline = fixture.write(
+        "pipeline.json",
+        r#"{"id":"iceberg-test","streams":[{"name":"items","sync_mode":"full_refresh"}]}"#,
+    );
+    let destination = fixture.write(
+        "destination.json",
+        &format!(
+            r#"{{"type":"azure_blob","container":"warehouse","account":"examplestorage","auth":"managed_identity","format":"parquet","write_mode":"append","table":"iceberg","iceberg":{{"catalog":{catalog},"namespace":"raw","table":"example_records"}},"schema":{{"type":"object","properties":{{"id":{{"type":"integer"}}}}}}}}"#
+        ),
+    );
+    load_files(&source, &pipeline, &destination)
 }
 
 /// A pointer that commits the selected stream with no objects, so the publication has no data files.
@@ -434,6 +478,162 @@ fn iceberg_rest_run_uses_the_document_uri_and_auth() {
     );
 }
 
+/// An `s3` destination publishes to a table in its own bucket: the metadata objects go under the
+/// table's prefix and the snapshot's manifest list is named with the s3:// scheme.
+#[cfg(feature = "s3")]
+#[test]
+fn iceberg_an_s3_destination_publishes_to_an_s3_table() {
+    const RUN: &str = "run-s3";
+    let loaded =
+        loaded_for("s3", &rest_catalog("")).expect("an s3 destination takes an Iceberg table");
+    let catalog = Catalog {
+        store_location: Some("s3://warehouse-bucket/warehouse/example_records".to_owned()),
+        ..Catalog::default()
+    };
+    run_once(&catalog, &loaded, "", RUN);
+    let commit = catalog
+        .requests()
+        .into_iter()
+        .rev()
+        .find(|request| {
+            request.method == CatalogMethod::Post
+                && request.url.ends_with("/tables/example_records")
+        })
+        .expect("the snapshot is committed");
+    let body: Value = serde_json::from_str(commit.body.as_deref().unwrap_or_default()).unwrap();
+    let snapshot = body["updates"]
+        .as_array()
+        .and_then(|updates| {
+            updates
+                .iter()
+                .find(|update| update["action"] == "add-snapshot")
+        })
+        .map(|update| update["snapshot"].clone())
+        .expect("the commit adds a snapshot");
+    let list = snapshot["manifest-list"].as_str().unwrap_or_default();
+    assert!(
+        list.starts_with("s3://warehouse-bucket/warehouse/example_records/"),
+        "{list}"
+    );
+}
+
+/// A table whose location is in another bucket than the `s3` destination's is refused before the
+/// run writes a data file.
+#[cfg(feature = "s3")]
+#[test]
+fn iceberg_an_s3_destination_refuses_a_table_in_another_bucket_or_store() {
+    for (run, location) in [
+        (
+            "run-s3-other-bucket",
+            "s3://other-bucket/warehouse/example_records",
+        ),
+        (
+            "run-s3-gs",
+            "gs://warehouse-bucket/warehouse/example_records",
+        ),
+    ] {
+        let loaded = loaded_for("s3", &rest_catalog("")).expect("loads");
+        let catalog = Catalog {
+            store_location: Some(location.to_owned()),
+            ..Catalog::default()
+        };
+        let prepared = prepare_catalog_with(&loaded, &mut Secret(String::new()), catalog.clone())
+            .expect("the catalog opens");
+        let refused = pre_run_field_ids(&loaded, run, prepared);
+        assert!(refused.is_err(), "{location}");
+        forget_pre_run(run);
+    }
+}
+
+/// An `s3` destination cannot publish to a BigLake catalog, which fronts Cloud Storage only.
+#[cfg(feature = "s3")]
+#[test]
+fn iceberg_an_s3_destination_refuses_a_biglake_catalog() {
+    let catalog =
+        format!(r#"{{"type":"biglake","uri":"{BIGLAKE_URI}","warehouse":"{WAREHOUSE}"}}"#);
+    assert!(loaded_for("s3", &catalog).is_err());
+}
+
+/// The authority of an `abfss://` location: the container and the storage account of the destination.
+#[cfg(feature = "azure")]
+const ABFSS_TABLE: &str =
+    "abfss://warehouse@examplestorage.dfs.core.windows.net/warehouse/example_records";
+
+/// An `azure_blob` destination publishes to a table in its own container: the metadata objects go
+/// under the table's prefix and the snapshot's manifest list is named with the abfss:// scheme.
+#[cfg(feature = "azure")]
+#[test]
+fn iceberg_an_azure_destination_publishes_to_an_abfss_table() {
+    const RUN: &str = "run-azure";
+    let loaded =
+        loaded_azure(&rest_catalog("")).expect("an azure_blob destination takes an Iceberg table");
+    let catalog = Catalog {
+        store_location: Some(ABFSS_TABLE.to_owned()),
+        ..Catalog::default()
+    };
+    run_once(&catalog, &loaded, "", RUN);
+    let commit = catalog
+        .requests()
+        .into_iter()
+        .rev()
+        .find(|request| {
+            request.method == CatalogMethod::Post
+                && request.url.ends_with("/tables/example_records")
+        })
+        .expect("the snapshot is committed");
+    let body: Value = serde_json::from_str(commit.body.as_deref().unwrap_or_default()).unwrap();
+    let snapshot = body["updates"]
+        .as_array()
+        .and_then(|updates| {
+            updates
+                .iter()
+                .find(|update| update["action"] == "add-snapshot")
+        })
+        .map(|update| update["snapshot"].clone())
+        .expect("the commit adds a snapshot");
+    let list = snapshot["manifest-list"].as_str().unwrap_or_default();
+    assert!(list.starts_with(&format!("{ABFSS_TABLE}/")), "{list}");
+}
+
+/// A table whose location is in another container, another account or another store than the
+/// `azure_blob` destination's is refused before the run writes a data file.
+#[cfg(feature = "azure")]
+#[test]
+fn iceberg_an_azure_destination_refuses_a_table_in_another_container_account_or_store() {
+    for (run, location) in [
+        (
+            "run-azure-other-container",
+            "abfss://other@examplestorage.dfs.core.windows.net/warehouse/example_records",
+        ),
+        (
+            "run-azure-other-account",
+            "abfss://warehouse@otheraccount.dfs.core.windows.net/warehouse/example_records",
+        ),
+        ("run-azure-gs", "gs://warehouse/warehouse/example_records"),
+        ("run-azure-s3", "s3://warehouse/warehouse/example_records"),
+    ] {
+        let loaded = loaded_azure(&rest_catalog("")).expect("loads");
+        let catalog = Catalog {
+            store_location: Some(location.to_owned()),
+            ..Catalog::default()
+        };
+        let prepared = prepare_catalog_with(&loaded, &mut Secret(String::new()), catalog.clone())
+            .expect("the catalog opens");
+        let refused = pre_run_field_ids(&loaded, run, prepared);
+        assert!(refused.is_err(), "{location}");
+        forget_pre_run(run);
+    }
+}
+
+/// An `azure_blob` destination cannot publish to a BigLake catalog, which fronts Cloud Storage only.
+#[cfg(feature = "azure")]
+#[test]
+fn iceberg_an_azure_destination_refuses_a_biglake_catalog() {
+    let catalog =
+        format!(r#"{{"type":"biglake","uri":"{BIGLAKE_URI}","warehouse":"{WAREHOUSE}"}}"#);
+    assert!(loaded_azure(&catalog).is_err());
+}
+
 #[test]
 fn iceberg_rest_oauth2_posts_the_form_once_and_reuses_the_token() {
     const RUN: &str = "run-oauth";
@@ -468,6 +668,44 @@ fn iceberg_rest_oauth2_posts_the_form_once_and_reuses_the_token() {
             .iter()
             .all(|request| request.bearer.as_deref() == Some("tok-oauth")),
         "every catalog request reuses the one token"
+    );
+}
+
+/// A `sigv4` catalog authenticates in its transport, not with a bearer: the client opens it and
+/// every request goes to the Glue host with no `Authorization` bearer from the catalog layer. The
+/// destination is an `s3` one, which only a build with the `s3` feature registers.
+#[cfg(feature = "s3")]
+#[test]
+fn iceberg_rest_sigv4_sends_no_bearer_and_reads_the_account_as_the_warehouse() {
+    const RUN: &str = "run-sigv4";
+    const GLUE: &str = "https://glue.us-east-1.amazonaws.com/iceberg";
+    // AWS Glue registers tables stored in Amazon S3, so the destination is an s3 one.
+    let loaded = loaded_located(
+        "s3",
+        &format!(
+            r#"{{"type":"rest","uri":"{GLUE}","warehouse":"123456789012","auth":{{"type":"sigv4","region":"us-east-1","service":"glue"}}}}"#
+        ),
+        r#","table_location":"s3://warehouse-bucket/glue""#,
+    )
+    .expect("an s3 destination takes a glue catalog");
+    let catalog = Catalog {
+        store_location: Some("s3://warehouse-bucket/glue/example_records".to_owned()),
+        ..Catalog::default()
+    };
+    run_once(&catalog, &loaded, "", RUN);
+    let requests = catalog.requests();
+    assert!(!requests.is_empty());
+    assert!(
+        requests
+            .iter()
+            .all(|request| request.bearer.is_none() && request.url.starts_with(GLUE)),
+        "{requests:?}"
+    );
+    assert!(
+        requests
+            .iter()
+            .any(|request| request.url == format!("{GLUE}/v1/config?warehouse=123456789012")),
+        "the account id is the config warehouse"
     );
 }
 

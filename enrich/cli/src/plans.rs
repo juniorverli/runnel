@@ -192,6 +192,33 @@ pub fn window(
 
 type Keys<'a> = Option<(&'a str, HashSet<String>)>;
 
+/// The allow-list names only columns the input stream has: a path that starts with a column the
+/// window lacks would send nothing and hide the mistake. Offline the check runs when the input
+/// columns are declared; here it runs against the columns the window really has.
+fn check_allowed_columns(block: &EnrichBlock, relations: &Relations) -> Result<(), RowError> {
+    let Some(allow) = &block.allow_input else {
+        return Ok(());
+    };
+    let Some(schema) = relations
+        .get(&block.stream)
+        .and_then(|batches| batches.first())
+        .map(|batch| batch.schema())
+    else {
+        return Ok(());
+    };
+    for (index, entry) in allow.iter().enumerate() {
+        let column = entry.split('.').next().unwrap_or(entry);
+        if schema.column_with_name(column).is_none() {
+            return Err(RowError::list(
+                "ENR-ALLOW-PATH-UNKNOWN",
+                &format!("/enrich/allow_input/{index}"),
+                format!("the input has no column `{column}` for the entry `{entry}`"),
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Row guards whose lists and cutoff are shared across the batches in a table.
 pub(crate) struct WindowFilter<'a> {
     block: &'a EnrichBlock,
@@ -229,6 +256,7 @@ impl<'a> WindowFilter<'a> {
             .recency
             .as_ref()
             .map(|recency| now - chrono::Duration::days(i64::from(recency.max_age_days)));
+        check_allowed_columns(block, relations)?;
         Ok(Self {
             block,
             output,

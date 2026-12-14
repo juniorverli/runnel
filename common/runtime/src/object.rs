@@ -370,7 +370,7 @@ fn claim_raw_folders(
 /// The REST catalog of an Iceberg destination, opened before the run with its credential read. A
 /// credential that does not resolve fails the run before any table or object effect. `None` for any
 /// other destination.
-#[cfg(feature = "iceberg")]
+#[cfg(feature = "iceberg-rest")]
 pub fn prepare_iceberg_catalog(
     loaded: &runnel_core::ValidatedConfiguration,
     secrets: &mut impl runnel_core::execution::SecretPort,
@@ -383,7 +383,7 @@ pub fn prepare_iceberg_catalog(
 }
 
 /// [`prepare_iceberg_catalog`] using a caller-supplied catalog HTTP transport (for tests).
-#[cfg(feature = "iceberg")]
+#[cfg(feature = "iceberg-rest")]
 pub fn prepare_iceberg_catalog_with<H>(
     loaded: &runnel_core::ValidatedConfiguration,
     secrets: &mut impl runnel_core::execution::SecretPort,
@@ -398,8 +398,8 @@ where
     })
 }
 
-/// A build without `iceberg` opens no catalog. A REST catalog there is refused as not compiled.
-#[cfg(not(feature = "iceberg"))]
+/// A build without `iceberg-rest` opens no catalog. A REST catalog there is refused as not compiled.
+#[cfg(not(feature = "iceberg-rest"))]
 pub fn prepare_iceberg_catalog(
     loaded: &runnel_core::ValidatedConfiguration,
     _secrets: &mut impl runnel_core::execution::SecretPort,
@@ -428,14 +428,14 @@ fn declares_iceberg(loaded: &runnel_core::ValidatedConfiguration) -> bool {
 
 /// Reads an Iceberg destination's pre-run table metadata (including its `main` snapshot run ID
 /// and carried REST catalog) for an idle output retry without opening a record sink. No-op for any
-/// non-Iceberg destination; refuses when built without `iceberg`.
+/// non-Iceberg destination; refuses when built without `iceberg-rest`.
 pub fn iceberg_prepare_idle_run(
     loaded: &runnel_core::ValidatedConfiguration,
     run_id: &str,
     prepared: Option<Box<dyn runnel_iceberg::IcebergCatalog + Send>>,
     budget: AfterRunBudget,
 ) -> Result<(), runnel_core::commit::RunFailure> {
-    #[cfg(feature = "iceberg")]
+    #[cfg(feature = "iceberg-rest")]
     {
         crate::iceberg_publication::pre_run_field_ids_within(loaded, run_id, prepared, budget)
             .map(|_| ())
@@ -444,7 +444,7 @@ pub fn iceberg_prepare_idle_run(
                 runnel_core::commit::RunFailure::Execution("iceberg_catalog")
             })
     }
-    #[cfg(not(feature = "iceberg"))]
+    #[cfg(not(feature = "iceberg-rest"))]
     {
         let _ = (run_id, prepared, budget);
         if declares_iceberg(loaded) {
@@ -458,24 +458,24 @@ pub fn iceberg_prepare_idle_run(
 }
 
 /// Drops any pre-run Iceberg table metadata cached for `run_id` when publication is skipped after
-/// preparing it (for example after cancellation or deadline expiry). No-op without `iceberg`.
+/// preparing it (for example after cancellation or deadline expiry). No-op without `iceberg-rest`.
 pub fn forget_iceberg_pre_run(run_id: &str) {
-    #[cfg(feature = "iceberg")]
+    #[cfg(feature = "iceberg-rest")]
     crate::iceberg_publication::forget_pre_run(run_id);
-    #[cfg(not(feature = "iceberg"))]
+    #[cfg(not(feature = "iceberg-rest"))]
     let _ = run_id;
 }
 
 /// Gives the run's sink the Iceberg field IDs of each selected stream's table, loaded before the run.
 /// The sink stays as it is for any other destination. A destination that declares an Iceberg table
-/// fails closed in a build without the `iceberg` feature.
+/// fails closed in a build without the `iceberg-rest` feature.
 fn with_pre_run_field_ids<O: runnel_core::execution::ObjectPort>(
     sink: runnel_formats::ConfiguredRecordSink<O>,
     loaded: &runnel_core::ValidatedConfiguration,
     run_id: &str,
     prepared: Option<Box<dyn runnel_iceberg::IcebergCatalog + Send>>,
 ) -> Result<runnel_formats::ConfiguredRecordSink<O>, runnel_core::execution::ExecutionError> {
-    #[cfg(feature = "iceberg")]
+    #[cfg(feature = "iceberg-rest")]
     {
         crate::iceberg_publication::with_pre_run_field_ids(sink, loaded, run_id, prepared).map_err(
             |reason| {
@@ -489,7 +489,7 @@ fn with_pre_run_field_ids<O: runnel_core::execution::ObjectPort>(
             },
         )
     }
-    #[cfg(not(feature = "iceberg"))]
+    #[cfg(not(feature = "iceberg-rest"))]
     {
         let _ = (run_id, prepared);
         if declares_iceberg(loaded) {
@@ -620,7 +620,7 @@ pub fn publish_after_run_within<C: CommitControlPort>(
         |control, loaded, manifest, run_id| {
             crate::flat_parts::publish_after_run_within(control, loaded, manifest, run_id, budget)
         },
-        #[cfg(feature = "iceberg")]
+        #[cfg(feature = "iceberg-rest")]
         |control, loaded, manifest, run_id| {
             crate::iceberg_publication::publish_after_commit_within(
                 control, loaded, manifest, run_id, budget,
@@ -644,7 +644,7 @@ pub fn publish_after_run_within<C: CommitControlPort>(
     if events_ran_out.get() {
         manifest.publication_warnings.push(format!(
             "Domain events publication pending ({}). A later successful run can send the events that are left.",
-            crate::flat_parts::BUDGET_EXHAUSTED
+            crate::budget::BUDGET_EXHAUSTED
         ));
     }
 }
@@ -675,7 +675,7 @@ pub fn publish_after_run_with_flat_parts_within<
                 control, data, loaded, manifest, run_id, budget,
             )
         },
-        #[cfg(feature = "iceberg")]
+        #[cfg(feature = "iceberg-rest")]
         |control, loaded, manifest, run_id| {
             crate::iceberg_publication::publish_after_commit_within(
                 control, loaded, manifest, run_id, budget,
@@ -716,7 +716,7 @@ pub fn publish_after_run_with_publisher<
         events_before,
         #[cfg(feature = "gcs")]
         crate::flat_parts::publish_after_run,
-        #[cfg(feature = "iceberg")]
+        #[cfg(feature = "iceberg-rest")]
         |control, loaded, manifest, run_id| {
             crate::iceberg_publication::publish_after_commit(control, loaded, manifest, run_id)
         },
@@ -758,7 +758,7 @@ pub fn publish_after_run_with_flat_parts_and_publisher<
         |control, loaded, manifest, run_id| {
             crate::flat_parts::publish_after_run_with(control, data, loaded, manifest, run_id)
         },
-        #[cfg(feature = "iceberg")]
+        #[cfg(feature = "iceberg-rest")]
         |control, loaded, manifest, run_id| {
             crate::iceberg_publication::publish_after_commit(control, loaded, manifest, run_id)
         },
@@ -776,7 +776,7 @@ pub fn publish_after_run_with_flat_parts_and_publisher<
 }
 
 /// [`publish_after_run`] with a caller-supplied Iceberg object store (for tests).
-#[cfg(feature = "iceberg")]
+#[cfg(feature = "iceberg-rest")]
 pub fn publish_after_run_with_iceberg_objects<
     C: CommitControlPort,
     O: runnel_core::execution::ObjectPort + runnel_iceberg::TableObjectRead,
@@ -794,6 +794,7 @@ pub fn publish_after_run_with_iceberg_objects<
         manifest,
         run_id,
         events_before,
+        #[cfg(feature = "gcs")]
         crate::flat_parts::publish_after_run,
         |control, loaded, manifest, run_id| {
             crate::iceberg_publication::publish_after_commit_with_objects(
@@ -811,9 +812,39 @@ pub fn publish_after_run_with_iceberg_objects<
     );
 }
 
+/// [`publish_after_run`] for a destination whose own object store carries its Iceberg snapshot: the
+/// manifests are written to, and read back from, `objects`, the store of the destination's bucket. A
+/// build without the `iceberg-rest` feature publishes no snapshot and ignores `objects`.
+pub fn publish_after_run_with_objects<
+    C: CommitControlPort,
+    O: runnel_core::execution::ObjectPort + runnel_iceberg::TableObjectRead,
+>(
+    control: &mut C,
+    loaded: &runnel_core::ValidatedConfiguration,
+    manifest: &mut RunManifest,
+    run_id: &str,
+    events_before: EventsBefore,
+    objects: &mut O,
+) {
+    #[cfg(feature = "iceberg-rest")]
+    publish_after_run_with_iceberg_objects(
+        control,
+        loaded,
+        manifest,
+        run_id,
+        events_before,
+        objects,
+    );
+    #[cfg(not(feature = "iceberg-rest"))]
+    {
+        let _ = objects;
+        publish_after_run(control, loaded, manifest, run_id, events_before);
+    }
+}
+
 /// [`publish_after_run`] with both a caller-supplied Iceberg object store and event publisher (for
 /// tests).
-#[cfg(all(feature = "events", feature = "iceberg"))]
+#[cfg(all(feature = "events", feature = "iceberg-rest"))]
 pub fn publish_after_run_with<
     C: CommitControlPort,
     O: runnel_core::execution::ObjectPort + runnel_iceberg::TableObjectRead,
@@ -833,6 +864,7 @@ pub fn publish_after_run_with<
         manifest,
         run_id,
         events_before,
+        #[cfg(feature = "gcs")]
         crate::flat_parts::publish_after_run,
         |control, loaded, manifest, run_id| {
             crate::iceberg_publication::publish_after_commit_with_objects(
@@ -871,13 +903,13 @@ fn publish_after_run_inner<C: CommitControlPort>(
         &RunManifest,
         &str,
     ) -> crate::flat_parts::AfterCommit,
-    #[cfg(feature = "iceberg")] publish_iceberg: impl FnOnce(
+    #[cfg(feature = "iceberg-rest")]
+    publish_iceberg: impl FnOnce(
         &mut C,
         &runnel_core::ValidatedConfiguration,
         &RunManifest,
         &str,
-    )
-        -> crate::iceberg_publication::AfterCommit,
+    ) -> crate::iceberg_publication::AfterCommit,
     #[cfg(feature = "events")] publish_events: impl FnOnce(
         &mut C,
         &runnel_core::ValidatedConfiguration,
@@ -905,10 +937,10 @@ fn publish_after_run_inner<C: CommitControlPort>(
     let flat_parts = crate::flat_parts::declares(loaded);
     #[cfg(not(feature = "gcs"))]
     let raw_pending = false;
-    #[cfg(feature = "iceberg")]
+    #[cfg(feature = "iceberg-rest")]
     let iceberg_pending =
         |newest: Option<&str>| crate::iceberg_publication::pending_for_idle(run_id, newest);
-    #[cfg(not(feature = "iceberg"))]
+    #[cfg(not(feature = "iceberg-rest"))]
     let iceberg_pending = |_: Option<&str>| false;
     #[cfg(feature = "events")]
     let events_pending = |newest: Option<&str>| {
@@ -922,10 +954,10 @@ fn publish_after_run_inner<C: CommitControlPort>(
         false
     };
     let publish = publications(manifest, iceberg_pending, events_pending);
-    #[cfg(all(feature = "otel", any(feature = "events", feature = "iceberg")))]
+    #[cfg(all(feature = "otel", any(feature = "events", feature = "iceberg-rest")))]
     let _publish_span = (publish.iceberg || publish.events)
         .then(|| runnel_core::telemetry::Phase::start("runnel.publish"));
-    #[cfg(feature = "iceberg")]
+    #[cfg(feature = "iceberg-rest")]
     let snapshot = if publish.iceberg {
         publish_iceberg(control, loaded, manifest, run_id)
     } else {
@@ -955,7 +987,7 @@ fn publish_after_run_inner<C: CommitControlPort>(
             published: 0,
         }
     };
-    #[cfg(feature = "iceberg")]
+    #[cfg(feature = "iceberg-rest")]
     for event in snapshot
         .listing_events
         .iter()
@@ -963,13 +995,13 @@ fn publish_after_run_inner<C: CommitControlPort>(
     {
         log::emit(event);
     }
-    #[cfg(feature = "iceberg")]
+    #[cfg(feature = "iceberg-rest")]
     let durable = snapshot.durable;
-    #[cfg(feature = "iceberg")]
+    #[cfg(feature = "iceberg-rest")]
     let durable_through = snapshot.durable_through;
-    #[cfg(not(feature = "iceberg"))]
+    #[cfg(not(feature = "iceberg-rest"))]
     let durable = true;
-    #[cfg(not(feature = "iceberg"))]
+    #[cfg(not(feature = "iceberg-rest"))]
     let durable_through: Option<String> = None;
     // When raw files are required, cap the event walk at the run the caller observed.
     // The current pointer may advance again between publication and the event walk.
@@ -999,23 +1031,23 @@ fn publish_after_run_inner<C: CommitControlPort>(
     #[cfg(not(feature = "events"))]
     let events_published = 0;
     // A snapshot that is not in the catalog is reported with its reason, as the raw publication is.
-    #[cfg(feature = "iceberg")]
+    #[cfg(feature = "iceberg-rest")]
     if let Some(reason) = &snapshot.pending_reason {
         manifest.publication_warnings.push(format!(
             "Iceberg snapshot publication pending ({reason}). A later successful run can finish publishing it."
         ));
     }
     // While the snapshot is pending, the events wait for it, and the run logs that they do.
-    #[cfg(all(feature = "events", feature = "iceberg"))]
+    #[cfg(all(feature = "events", feature = "iceberg-rest"))]
     if publish.events
         && !durable
         && let Some(reason) = &snapshot.pending_reason
     {
         log::emit(&crate::events::pending_event(run_id, reason));
     }
-    #[cfg(feature = "iceberg")]
+    #[cfg(feature = "iceberg-rest")]
     let table_snapshots = snapshot.published;
-    #[cfg(not(feature = "iceberg"))]
+    #[cfg(not(feature = "iceberg-rest"))]
     let table_snapshots = 0;
     if let Some(idle) = manifest.idle.as_mut() {
         idle.table_snapshots = table_snapshots;

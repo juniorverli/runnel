@@ -8,6 +8,23 @@ fn an_exit_code_follows_the_terminal_state() {
 }
 
 #[test]
+fn a_run_refused_because_the_pipeline_is_held_exits_75_and_any_other_failure_keeps_its_code() {
+    assert_eq!(EXIT_RETRY_LATER, 75);
+    assert_eq!(
+        run_failure_exit_code("failed", Some("pipeline_active")),
+        EXIT_RETRY_LATER
+    );
+    assert_eq!(run_failure_exit_code("failed", Some("storage_failed")), 3);
+    assert_eq!(run_failure_exit_code("failed", None), 3);
+    assert_eq!(run_failure_exit_code("cancelled", Some("cancelled")), 4);
+    // An outcome that is not known stays a failed run.
+    assert_eq!(
+        run_failure_exit_code("unknown", Some("commit_outcome_unknown")),
+        3
+    );
+}
+
+#[test]
 fn process_codes_are_stable_across_binaries() {
     assert_eq!(
         [
@@ -17,8 +34,9 @@ fn process_codes_are_stable_across_binaries() {
             EXIT_RUN_FAILED,
             EXIT_RUN_CANCELLED,
             EXIT_USAGE,
+            EXIT_RETRY_LATER,
         ],
-        [0, 1, 2, 3, 4, 64]
+        [0, 1, 2, 3, 4, 64, 75]
     );
     assert_eq!(Exit::code(EXIT_NOT_STARTED).0, ExitCode::from(2));
     assert_eq!(failed_exit_code("running"), None);

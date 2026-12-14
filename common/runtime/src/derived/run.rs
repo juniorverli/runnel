@@ -22,7 +22,7 @@
 //! `append_deduped` on it, so a retry over a larger window does not duplicate rows. The key of an
 //! output run, `H(window, table, n)`, is what makes the retry safe for a run that already
 //! succeeded: it returns its stored manifest and is not committed twice. A terminal failure is
-//! final for its key (see `docs/operations/dagster-orchestration.md`), so `n` counts the failed
+//! final for its key (see `docs/operations/orchestrators.md`), so `n` counts the failed
 //! runs the window already has, and the retry runs under the next one.
 
 use std::cell::OnceCell;

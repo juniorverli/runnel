@@ -1,4 +1,5 @@
-//! `runnel state`: reset the state of one stream, or import a state exported from another format.
+//! `runnel state`: show the committed state of a pipeline, reset the state of one stream, or import a
+//! state exported from another format.
 use runnel_runtime::exit::{EXIT_NOT_STARTED, EXIT_SUCCESS, Exit};
 use std::{borrow::Cow, fs::File, io::Read, path::PathBuf, process::ExitCode};
 
@@ -19,6 +20,8 @@ pub(crate) struct StateArgs {
 
 #[derive(Subcommand)]
 pub(crate) enum StateCommand {
+    /// Show the committed state of every stream of a pipeline: cursor, output schema, last committed run.
+    Show(super::state_show::ShowStateArgs),
     /// Clear the state of exactly one stream and release its committed identity.
     Reset(ResetStateArgs),
     /// Validate a state exported from another format and import it into a pipeline.

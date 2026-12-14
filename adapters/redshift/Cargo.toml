@@ -5,6 +5,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
+autotests = false
 description = "The Amazon Redshift destination: Data API client with SigV4, planner, control records and recovery."
 
 [features]
@@ -31,5 +32,11 @@ tiny_http.workspace = true
 workspace = true
 
 [[test]]
+name = "integration_tests"
+path = "tests/integration_tests.rs"
+
+# standalone: reads RUNNEL_TEST_REDSHIFT_* and AWS_REGION in its ignored live test (it reads the environment)
+[[test]]
 name = "runs"
+path = "tests/runs.rs"
 required-features = ["airbyte-import"]

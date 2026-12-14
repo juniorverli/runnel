@@ -317,3 +317,70 @@ fn status_refuses_a_pipeline_with_no_pointer_under_the_given_prefix() {
     );
     assert_ne!(value["code"], "pipeline_not_found", "{exit_code} {value}");
 }
+
+fn listed_runs() -> serde_json::Value {
+    let run = |state: &'static str, id: &str, rows: u64, error: Option<&str>| {
+        serde_json::json!({
+            "run_id": id,
+            "attempt_id": "attempt-1",
+            "state": state,
+            "started_at": "2026-12-01T10:00:00Z",
+            "finished_at": "2026-12-01T10:05:00Z",
+            "rows": rows,
+            "error_code": error,
+        })
+    };
+    serde_json::json!({
+        "pipeline_id": "orders",
+        "pointer_generation": 4,
+        "active_run": null,
+        "more": true,
+        "runs": [
+            run("succeeded", "run-3", 120, None),
+            run("failed", "run-2", 0, Some("execution_failed")),
+            run("cancelled", "run-1", 0, None),
+        ],
+    })
+}
+
+#[test]
+fn the_run_list_text_has_one_line_per_run_and_says_when_older_runs_exist() {
+    let lines = run_list_lines(&listed_runs());
+    assert_eq!(lines.len(), 4, "{lines:#?}");
+    assert!(lines[0].contains("3 shown"), "{lines:#?}");
+    assert!(lines[0].contains("raise --limit"), "{lines:#?}");
+    assert!(
+        lines[1].starts_with("run-3  2026-12-01T10:00:00Z"),
+        "{lines:#?}"
+    );
+    assert!(
+        lines[2].contains("failed") && lines[2].contains("execution_failed"),
+        "{lines:#?}"
+    );
+}
+
+#[test]
+fn the_run_list_gives_each_run_the_exit_code_of_its_outcome() {
+    let list = runnel_core::commit::RunList {
+        pipeline_id: "orders".to_owned(),
+        pointer_generation: 4,
+        active_run: None,
+        runs: vec![runnel_core::commit::RunSummary {
+            run_id: "run-2".to_owned(),
+            attempt_id: "attempt-1".to_owned(),
+            state: "failed",
+            started_at: DateTime::parse_from_rfc3339("2026-12-01T10:00:00Z")
+                .unwrap()
+                .into(),
+            finished_at: DateTime::parse_from_rfc3339("2026-12-01T10:05:00Z")
+                .unwrap()
+                .into(),
+            rows: 0,
+            error_code: Some("execution_failed".to_owned()),
+        }],
+        more: false,
+    };
+    let value = runs_value(&list);
+    assert_eq!(value["runs"][0]["exit_code"], 3);
+    assert_eq!(value["runs"][0]["state"], "failed");
+}

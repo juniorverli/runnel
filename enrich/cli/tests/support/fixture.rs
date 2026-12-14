@@ -151,7 +151,12 @@ pub struct World {
 
 impl World {
     pub fn new(name: &str) -> Self {
-        let bundle = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("enrich-run-{name}"));
+        // The module path keeps two test files that name a world alike apart: each of them
+        // includes this file as a module of its own in the one test process.
+        let bundle = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
+            "enrich-run-{}-{name}",
+            module_path!().replace("::", "-")
+        ));
         let _ = std::fs::remove_dir_all(&bundle);
         // The directory of the test is the `pipelines` folder of a bundle, so that a Pipeline
         // in it finds `manifests/<id>/manifest.yaml` beside the folder.
@@ -584,7 +589,7 @@ const FULL_OPERATIONS: &str = "        transcript:
               description: Cabinet or drawer breakdown.
 ";
 
-fn origin_schema() -> Value {
+pub fn origin_schema() -> Value {
     json!({"type": "object", "properties": {
         "survey_id": {"type": "string"},
         "memo_id": {"type": "string"},

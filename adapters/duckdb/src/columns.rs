@@ -43,6 +43,34 @@ impl Kind {
         }
     }
 
+    /// Whether a column stored as `existing` (spelled as [`canonical_type`] spells it) may be
+    /// changed to this kind by a widening, without changing a stored value or the text it reads
+    /// as. Only the schema drift policy asks for a widening; every other pair is refused.
+    ///
+    /// * `BIGINT` to `DOUBLE`: exact up to 2^53, which the drift page says before the policy is
+    ///   set to `apply`. To a decimal with at least 19 digits before the point. To text.
+    /// * a decimal to a decimal with at least as many digits before and after the point.
+    /// * `DATE` to a `TIMESTAMP` (midnight), and to text. Not to `TIMESTAMPTZ`: DuckDB casts a
+    ///   date in the session's time zone, which this destination does not set.
+    ///
+    /// A boolean, a timestamp or a decimal changed to text would read differently afterwards, so
+    /// those are refused.
+    pub(crate) fn widens_from(self, existing: &str) -> bool {
+        match (existing, self) {
+            ("BIGINT", Self::Double) | ("BIGINT" | "DATE", Self::Text) => true,
+            ("BIGINT", Self::Decimal { precision, scale }) => precision.saturating_sub(scale) >= 19,
+            ("DATE", Self::LocalTimestamp) => true,
+            (existing, Self::Decimal { precision, scale }) => {
+                decimal_of(existing).is_some_and(|(old_precision, old_scale)| {
+                    scale >= old_scale
+                        && precision.saturating_sub(scale)
+                            >= old_precision.saturating_sub(old_scale)
+                })
+            }
+            _ => false,
+        }
+    }
+
     fn of_contract(column: &ContractColumn) -> Self {
         match column.logical_type {
             // The payload is the record's JSON text; DuckDB's JSON type keeps the text as it is.
@@ -106,6 +134,23 @@ impl Kind {
             Some(_) => return Err("schema_invalid".to_owned()),
         })
     }
+}
+
+/// A column type as `duckdb_columns()` spells it, in the form [`Kind::sql`] has: upper case, no
+/// spaces, `TIMESTAMPTZ` for `TIMESTAMP WITH TIME ZONE`.
+pub(crate) fn canonical_type(name: &str) -> String {
+    let upper = name.trim().to_uppercase();
+    if upper == "TIMESTAMP WITH TIME ZONE" {
+        return "TIMESTAMPTZ".to_owned();
+    }
+    upper.replace(' ', "")
+}
+
+/// The precision and the scale of a canonical `DECIMAL(p,s)` type.
+fn decimal_of(canonical: &str) -> Option<(u8, u8)> {
+    let inner = canonical.strip_prefix("DECIMAL(")?.strip_suffix(')')?;
+    let (precision, scale) = inner.split_once(',')?;
+    Some((precision.parse().ok()?, scale.parse().ok()?))
 }
 
 /// One column of the output table.

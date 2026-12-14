@@ -42,6 +42,8 @@ pub(crate) use compile_selection::{
 mod compile_router;
 mod compile_transformations;
 pub(crate) mod concurrency;
+mod conditional_get;
+pub use conditional_get::take_not_modified;
 mod continuation;
 mod cursor;
 mod cursor_boundary;

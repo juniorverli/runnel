@@ -441,6 +441,7 @@ pub(super) fn incremental_prepared(
 pub(super) fn checkpoint(version: &str) -> CursorCheckpoint {
     CursorCheckpoint {
         boundary_records: Default::default(),
+        http_validators: None,
         schema_version: CURSOR_STATE_SCHEMA_VERSION,
         kind: super::CursorStateKind::Datetime,
         identity: CursorIdentity {

@@ -238,6 +238,8 @@ pub fn run_duckdb_with_ports(
                 .map_err(CommittedExecutionError::Commit)?;
             validate_append_targets(&pointer, &config, &streams, &proofs)
                 .map_err(CommittedExecutionError::Commit)?;
+            // The publication retypes the columns of a widening the policy approved.
+            let staged = staged.with_evolutions(proofs.clone());
             // A table written before the output contract has another layout and another
             // identity: it is refused with the same diagnostic as a changed identity.
             if staged
@@ -507,9 +509,10 @@ fn appends(
     Ok(matches!(mode, WriteMode::Append | WriteMode::AppendDeduped))
 }
 
-/// The proof, per append stream, that this run's identity continues the view the pointer
-/// holds under another identity. A change the core cannot show additive gets no proof, and
-/// [`validate_append_targets`] refuses it.
+/// The proof, per stream, that this run's identity continues the view the pointer holds under
+/// another identity. A table outlives an overwrite, so a change of its columns (an added column,
+/// a widening the policy approved) is carried in every mode. A change the core cannot show
+/// continues the view gets no proof, and [`validate_append_targets`] refuses it for an append.
 fn continuation_proofs(
     control: &mut impl CommitControlPort,
     pipeline_id: &str,
@@ -522,9 +525,6 @@ fn continuation_proofs(
         .map_err(|_| CommitError::InvalidPreparedOutput)?;
     let mut proofs = BTreeMap::new();
     for stream in streams {
-        if !appends(config, stream)? {
-            continue;
-        }
         let Some(view) = pointer.external_streams.get(&stream.stream_key) else {
             continue;
         };

@@ -1,6 +1,6 @@
 //! Release workflow structure guard. `.github/workflows/release.yml` must keep the
-//! shape NFR-9 and NFR-10 rely on: version tags only, a verified tag, the hosted memory gate before
-//! any image is built, native amd64 and arm64 builds with an SBOM and provenance, one signed
+//! shape NFR-9 and NFR-10 rely on: version tags only, a verified tag, the Gate workflow's success
+//! for the tagged commit and the hosted memory gate before any image is built, native amd64 and arm64 builds with an SBOM and provenance, one signed
 //! multi-architecture image, no floating tag, and a GitHub release. The workflow has run on GitHub as a dry
 //! run, and no tagged publication has happened yet; this test holds only its text. The `verify` step's shell text is run here on temp files.
 
@@ -12,7 +12,15 @@ use serde_json::Value;
 
 const WORKFLOW: &str = ".github/workflows/release.yml";
 const VERIFY_STEP: &str = "Check the tag against Cargo.toml and CHANGELOG.md";
-const JOBS: &[&str] = &["verify", "memory-gate", "build", "publish", "release"];
+const JOBS: &[&str] = &[
+    "verify",
+    "require-gate",
+    "memory-gate",
+    "build",
+    "publish",
+    "release",
+];
+const REQUIRE_GATE_STEP: &str = "Require the Gate workflow to have succeeded for this commit";
 
 fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -130,7 +138,8 @@ fn jobs_form_the_needs_chain() {
     expected.sort_unstable();
     assert_eq!(found, expected);
     assert!(needs(&jobs["verify"]).is_empty());
-    assert_eq!(needs(&jobs["memory-gate"]), ["verify"]);
+    assert_eq!(needs(&jobs["require-gate"]), ["verify"]);
+    assert_eq!(needs(&jobs["memory-gate"]), ["verify", "require-gate"]);
     assert_eq!(needs(&jobs["build"]), ["verify", "memory-gate"]);
     assert_eq!(needs(&jobs["publish"]), ["verify", "build"]);
     assert_eq!(needs(&jobs["release"]), ["verify", "publish"]);
@@ -177,6 +186,39 @@ fn the_build_matrix_is_exactly_amd64_and_arm64_on_native_runners() {
         .as_object()
         .unwrap();
     assert_eq!(matrix.keys().collect::<Vec<_>>(), ["include"]);
+}
+
+/// The two jobs that publish name the environment `release`, where the repository settings can
+/// require a reviewer. A job that publishes nothing names none.
+#[test]
+fn the_publishing_jobs_use_the_release_environment() {
+    let workflow = workflow();
+    let jobs = jobs(&workflow);
+    for (name, job) in jobs {
+        let expected = matches!(name.as_str(), "publish" | "release");
+        assert_eq!(
+            job["environment"].as_str() == Some("release"),
+            expected,
+            "{name}: environment {:?}",
+            job["environment"]
+        );
+    }
+}
+
+/// The job that reads the Gate checks only needs to read them: `checks: read`, nothing written.
+#[test]
+fn the_gate_check_reads_the_commit_checks_with_a_read_only_token() {
+    let workflow = workflow();
+    let job = &jobs(&workflow)["require-gate"];
+    let permissions = job["permissions"].as_object().expect("job permissions");
+    assert_eq!(permissions.len(), 2, "{permissions:?}");
+    assert_eq!(permissions["contents"].as_str(), Some("read"));
+    assert_eq!(permissions["checks"].as_str(), Some("read"));
+    let script = require_gate_script();
+    assert!(script.contains("commits/$GITHUB_SHA/check-runs"));
+    for check in ["gate", "feature-matrix", "postgres", "mysql"] {
+        assert!(script.contains(check), "the script does not name {check}");
+    }
 }
 
 #[test]
@@ -552,6 +594,142 @@ fn the_release_job_reads_the_sizes_the_report_command_can_use() {
     assert!(text.contains("truncate -s"));
     assert!(text.contains("--binary \"amd64=sizes/runnel-amd64\""));
     assert!(text.contains("--bin runnel-ci"), "runnel-ci has two bins");
+}
+
+// ---- the Gate check, run with a fake `gh` ----
+
+fn require_gate_script() -> String {
+    let workflow = workflow();
+    let step = steps(&jobs(&workflow)["require-gate"])
+        .iter()
+        .find(|step| step["name"].as_str() == Some(REQUIRE_GATE_STEP))
+        .unwrap_or_else(|| panic!("require-gate has no step named {REQUIRE_GATE_STEP:?}"));
+    step["run"]
+        .as_str()
+        .expect("the step has a run script")
+        .to_string()
+}
+
+/// Every Gate check as the API lists it: name, status, conclusion, tab separated. The
+/// `gcs-emulator` check reports and does not gate, so it fails here without blocking a release.
+const GATE_CHECKS_PASSED: &str = "\
+gate\tcompleted\tsuccess
+feature-group (profiles)\tcompleted\tsuccess
+feature-matrix\tcompleted\tsuccess
+postgres\tcompleted\tsuccess
+mysql\tcompleted\tsuccess
+gcs-emulator\tcompleted\tfailure
+";
+
+/// The passing checks with one check in another state.
+fn gate_checks_with(check: &str, status: &str, conclusion: &str) -> String {
+    let passed = format!("{check}\tcompleted\tsuccess\n");
+    assert!(GATE_CHECKS_PASSED.contains(&passed), "{check}");
+    GATE_CHECKS_PASSED.replace(&passed, &format!("{check}\t{status}\t{conclusion}\n"))
+}
+
+/// The passing checks without one check.
+fn gate_checks_without(check: &str) -> String {
+    let passed = format!("{check}\tcompleted\tsuccess\n");
+    assert!(GATE_CHECKS_PASSED.contains(&passed), "{check}");
+    GATE_CHECKS_PASSED.replace(&passed, "")
+}
+
+/// What one run of the Gate check did.
+struct GateRun {
+    ok: bool,
+    stderr: String,
+    /// Whether the script called `gh`.
+    queried: bool,
+}
+
+/// Runs the Gate check with a `gh` that prints `checks` and records that it was called.
+fn run_require_gate(case: &str, event: &str, ref_type: &str, checks: &str) -> GateRun {
+    use std::os::unix::fs::PermissionsExt;
+    let dir =
+        std::env::temp_dir().join(format!("runnel-release-gate-{}-{case}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("bin")).unwrap();
+    fs::write(dir.join("checks.tsv"), checks).unwrap();
+    let gh = dir.join("bin/gh");
+    fs::write(
+        &gh,
+        "#!/bin/sh\ntouch \"$FAKE_GH_CALLED\"\ncat \"$FAKE_GH_CHECKS\"\n",
+    )
+    .unwrap();
+    fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!(
+        "{}:{}",
+        dir.join("bin").display(),
+        std::env::var("PATH").unwrap()
+    );
+    let output = Command::new("bash")
+        .args(["--noprofile", "--norc", "-eo", "pipefail", "-c"])
+        .arg(require_gate_script())
+        .current_dir(&dir)
+        .env("PATH", path)
+        .env("GITHUB_EVENT_NAME", event)
+        .env("GITHUB_REF_TYPE", ref_type)
+        .env("GITHUB_REPOSITORY", "example/runnel")
+        .env("GITHUB_SHA", "0123456789abcdef0123456789abcdef01234567")
+        .env("FAKE_GH_CHECKS", dir.join("checks.tsv"))
+        .env("FAKE_GH_CALLED", dir.join("called"))
+        .output()
+        .expect("bash runs");
+    let run = GateRun {
+        ok: output.status.success(),
+        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        queried: dir.join("called").exists(),
+    };
+    let _ = fs::remove_dir_all(&dir);
+    run
+}
+
+#[test]
+fn a_tag_push_passes_the_gate_check_when_every_gating_check_succeeded() {
+    let run = run_require_gate("pass", "push", "tag", GATE_CHECKS_PASSED);
+    assert!(run.ok, "stderr: {}", run.stderr);
+    assert!(run.queried, "a tag push queries the checks");
+}
+
+#[test]
+fn a_tag_push_is_refused_when_a_gating_check_failed_is_missing_or_is_still_running() {
+    for (case, checks, named) in [
+        (
+            "failed",
+            gate_checks_with("feature-matrix", "completed", "failure"),
+            "feature-matrix",
+        ),
+        ("missing", gate_checks_without("mysql"), "mysql"),
+        (
+            "running",
+            gate_checks_with("gate", "in_progress", "none"),
+            "gate",
+        ),
+        (
+            "cancelled",
+            gate_checks_with("postgres", "completed", "cancelled"),
+            "postgres",
+        ),
+        ("none", String::new(), "gate"),
+    ] {
+        let run = run_require_gate(case, "push", "tag", &checks);
+        assert!(!run.ok, "{case}: the check passed");
+        assert!(
+            run.stderr
+                .contains(&format!("Gate check '{named}' did not conclude success")),
+            "{case}: {}",
+            run.stderr
+        );
+        assert!(run.stderr.contains("Release refused"), "{case}");
+    }
+}
+
+#[test]
+fn a_manual_run_passes_the_gate_check_without_querying_anything() {
+    let run = run_require_gate("dispatch", "workflow_dispatch", "branch", "");
+    assert!(run.ok, "stderr: {}", run.stderr);
+    assert!(!run.queried, "a manual dry run queries no checks");
 }
 
 // ---- the verify step, run on temp files ----

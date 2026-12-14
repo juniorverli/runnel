@@ -367,3 +367,58 @@ fn mysql_repair_statements_replace_a_window_or_compare_keys() {
         "{count}"
     );
 }
+
+#[test]
+fn mysql_a_widening_is_applied_only_to_a_pair_that_keeps_every_value_and_its_text() {
+    let number = Kind::Decimal {
+        precision: 65,
+        scale: 30,
+    };
+    let decimal = |precision, scale| Kind::Decimal { precision, scale };
+    // An integer reads the same as a wider decimal, and as text.
+    assert!(sql::widens("bigint", number));
+    assert!(sql::widens("bigint", decimal(19, 0)));
+    assert!(!sql::widens("bigint", decimal(18, 0)));
+    assert!(!sql::widens("bigint", decimal(38, 30)));
+    assert!(sql::widens("bigint", Kind::Text));
+    // A decimal keeps its digits before and after the point.
+    assert!(sql::widens("decimal(10,2)", decimal(12, 4)));
+    assert!(sql::widens("decimal(10,2)", decimal(10, 2)));
+    assert!(!sql::widens("decimal(10,2)", decimal(11, 4)));
+    assert!(!sql::widens("decimal(10,2)", decimal(12, 1)));
+    // A date keeps its value as a timestamp at midnight, and reads the same as text.
+    assert!(sql::widens("date", Kind::Timestamp));
+    assert!(sql::widens("date", Kind::LocalTimestamp));
+    assert!(sql::widens("date", Kind::Text));
+    // Text that would read differently after the change, and every other pair, stay refused.
+    assert!(!sql::widens("decimal(10,2)", Kind::Text));
+    assert!(!sql::widens("tinyint(1)", Kind::Text));
+    assert!(!sql::widens("datetime(6)", Kind::Text));
+    assert!(!sql::widens("longtext", Kind::Integer));
+    assert!(!sql::widens("longtext", number));
+    assert!(!sql::widens("bigint", Kind::Boolean));
+    assert!(!sql::widens("bigint", Kind::Json));
+    assert!(!sql::widens("json", Kind::Text));
+    assert!(!sql::widens("decimal(x,y)", number));
+}
+
+#[test]
+fn mysql_a_widening_statement_changes_one_column_and_keeps_it_nullable() {
+    let column = sql::Column {
+        name: "score".to_owned(),
+        kind: Kind::Decimal {
+            precision: 65,
+            scale: 30,
+        },
+    };
+    assert_eq!(
+        sql::modify_column("runnel_items", &column),
+        "ALTER TABLE `runnel_items` MODIFY COLUMN `score` decimal(65,30) NULL"
+    );
+    let hostile = sql::Column {
+        name: "a`; DROP TABLE x; --".to_owned(),
+        kind: Kind::Text,
+    };
+    let statement = sql::modify_column("runnel_items", &hostile);
+    assert!(statement.contains("`a``; DROP TABLE x; --`"), "{statement}");
+}

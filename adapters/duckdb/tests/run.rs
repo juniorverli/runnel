@@ -1843,7 +1843,7 @@ fn duckdb_a_removed_column_is_kept_by_default_and_refused_when_the_policy_says()
 }
 
 #[test]
-fn duckdb_a_widening_is_refused_and_a_breaking_change_is_refused_under_every_policy() {
+fn duckdb_a_widening_is_refused_by_default_and_a_breaking_change_is_refused_under_every_policy() {
     let workspace = Workspace::new("drift-widening");
     let database = workspace.dir.join("out.duckdb");
     let mut control = runnel_duckdb::DuckDbControlStore::open(&database).unwrap();
@@ -1868,23 +1868,6 @@ fn duckdb_a_widening_is_refused_and_a_breaking_change_is_refused_under_every_pol
         vec![drift("RNL-SCHEMA-DRIFT-WIDENING", "note", "refused")]
     );
     assert_eq!(count(&control, "runnel_items"), 3);
-
-    // This destination does not retype a column: a policy that asks for it fails validation.
-    let apply = format!("{ITEMS_NUMBER}schema_drift: {{widening: apply}}\n");
-    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        load_items(&workspace, &database, "append", &apply)
-    }));
-    let Err(failure) = outcome else {
-        panic!("the document was accepted");
-    };
-    let message = failure
-        .downcast_ref::<String>()
-        .cloned()
-        .unwrap_or_default();
-    assert!(
-        message.contains("RNL-SCHEMA-DRIFT-POLICY-UNSUPPORTED"),
-        "{message}"
-    );
 
     // A string column that becomes an integer loses values: breaking, whatever the policy.
     let workspace = Workspace::new("drift-breaking");
@@ -1912,6 +1895,221 @@ fn duckdb_a_widening_is_refused_and_a_breaking_change_is_refused_under_every_pol
     assert_eq!(refused[0].old_type.as_deref(), Some("string"));
     assert_eq!(refused[0].new_type.as_deref(), Some("integer"));
     assert_eq!(count(&control, "runnel_items"), 3);
+}
+
+/// The type of a column of the items table, as DuckDB spells it.
+fn item_column_type(control: &runnel_duckdb::DuckDbControlStore, column: &str) -> String {
+    control
+        .connection()
+        .lock()
+        .unwrap()
+        .query_row(
+            "SELECT data_type FROM duckdb_columns() WHERE table_name = 'runnel_items' AND column_name = ?",
+            [column],
+            |row| row.get(0),
+        )
+        .unwrap()
+}
+
+/// The `id` and the `note` of every row of the items table, the note as text.
+fn id_notes(control: &runnel_duckdb::DuckDbControlStore) -> Vec<(i64, Option<String>)> {
+    let connection = control.connection();
+    let connection = connection.lock().unwrap();
+    let mut statement = connection
+        .prepare("SELECT id, CAST(note AS VARCHAR) FROM runnel_items ORDER BY id")
+        .unwrap();
+    statement
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+}
+
+fn notes(values: &[(i64, Option<&str>)]) -> Vec<(i64, Option<String>)> {
+    values
+        .iter()
+        .map(|(id, note)| (*id, note.map(str::to_owned)))
+        .collect()
+}
+
+const WITH_INTEGER_NOTES: &str =
+    r#"{"results":[{"id":1,"name":"one","note":7},{"id":2,"name":"two","note":9}]}"#;
+const WITH_FRACTION_NOTE: &str = r#"{"results":[{"id":3,"name":"three","note":2.5}]}"#;
+const WITH_TEXT_NOTE: &str = r#"{"results":[{"id":3,"name":"three","note":"high"}]}"#;
+
+/// Run the items pipeline once over a fixed body and say whether the run stopped without success.
+fn run_body(
+    workspace: &Workspace,
+    database: &std::path::Path,
+    control: &mut runnel_duckdb::DuckDbControlStore,
+    write_mode: &str,
+    run_id: &str,
+    schema: &str,
+    body: &'static str,
+) -> bool {
+    let loaded = load_items(workspace, database, write_mode, schema);
+    let requests = Arc::new(AtomicUsize::new(0));
+    // A destination that refuses the change ends the run with an error, not a failed manifest.
+    stopped(run_items(
+        &loaded,
+        control,
+        run_id,
+        &mut BodyHttp { requests, body },
+    ))
+}
+
+#[test]
+fn duckdb_a_widening_retypes_the_column_when_the_policy_allows_and_keeps_the_rows() {
+    let workspace = Workspace::new("drift-widen-apply");
+    let database = workspace.dir.join("out.duckdb");
+    let mut control = runnel_duckdb::DuckDbControlStore::open(&database).unwrap();
+    assert!(!run_body(
+        &workspace,
+        &database,
+        &mut control,
+        "append",
+        "run-1",
+        ITEMS_INTEGER,
+        WITH_INTEGER_NOTES
+    ));
+    let _ = noted_drift();
+    assert_eq!(item_column_type(&control, "note"), "BIGINT");
+
+    // Refused by default: the column and the rows stay as they were.
+    assert!(run_body(
+        &workspace,
+        &database,
+        &mut control,
+        "append",
+        "run-2",
+        ITEMS_NUMBER,
+        WITH_FRACTION_NOTE
+    ));
+    assert_eq!(
+        noted_drift(),
+        vec![drift("RNL-SCHEMA-DRIFT-WIDENING", "note", "refused")]
+    );
+    assert_eq!(item_column_type(&control, "note"), "BIGINT");
+    assert_eq!(id_notes(&control).len(), 2);
+
+    let apply = format!("{ITEMS_NUMBER}schema_drift: {{widening: apply}}\n");
+    assert!(!run_body(
+        &workspace,
+        &database,
+        &mut control,
+        "append",
+        "run-3",
+        &apply,
+        WITH_FRACTION_NOTE
+    ));
+    assert_eq!(
+        noted_drift(),
+        vec![drift("RNL-SCHEMA-DRIFT-WIDENING", "note", "applied")]
+    );
+    assert_eq!(item_column_type(&control, "note"), "DOUBLE");
+    assert_eq!(
+        id_notes(&control),
+        notes(&[(1, Some("7.0")), (2, Some("9.0")), (3, Some("2.5"))])
+    );
+}
+
+#[test]
+fn duckdb_an_integer_that_becomes_text_keeps_its_digits_and_the_rows_stay() {
+    let workspace = Workspace::new("drift-widen-text");
+    let database = workspace.dir.join("out.duckdb");
+    let mut control = runnel_duckdb::DuckDbControlStore::open(&database).unwrap();
+    assert!(!run_body(
+        &workspace,
+        &database,
+        &mut control,
+        "append",
+        "run-1",
+        ITEMS_INTEGER,
+        WITH_INTEGER_NOTES
+    ));
+    let _ = noted_drift();
+    let apply = format!("{ITEMS_V2}schema_drift: {{widening: apply}}\n");
+    assert!(!run_body(
+        &workspace,
+        &database,
+        &mut control,
+        "append",
+        "run-2",
+        &apply,
+        WITH_TEXT_NOTE
+    ));
+    assert_eq!(
+        noted_drift(),
+        vec![drift("RNL-SCHEMA-DRIFT-WIDENING", "note", "applied")]
+    );
+    assert_eq!(item_column_type(&control, "note"), "VARCHAR");
+    assert_eq!(
+        id_notes(&control),
+        notes(&[(1, Some("7")), (2, Some("9")), (3, Some("high"))])
+    );
+}
+
+#[test]
+fn duckdb_an_overwrite_takes_an_approved_widening_and_holds_only_the_last_run() {
+    let workspace = Workspace::new("drift-widen-overwrite");
+    let database = workspace.dir.join("out.duckdb");
+    let mut control = runnel_duckdb::DuckDbControlStore::open(&database).unwrap();
+    assert!(!run_body(
+        &workspace,
+        &database,
+        &mut control,
+        "overwrite",
+        "run-1",
+        ITEMS_INTEGER,
+        WITH_INTEGER_NOTES
+    ));
+    let _ = noted_drift();
+    let apply = format!("{ITEMS_NUMBER}schema_drift: {{widening: apply}}\n");
+    assert!(!run_body(
+        &workspace,
+        &database,
+        &mut control,
+        "overwrite",
+        "run-2",
+        &apply,
+        WITH_FRACTION_NOTE
+    ));
+    assert_eq!(item_column_type(&control, "note"), "DOUBLE");
+    assert_eq!(id_notes(&control), notes(&[(3, Some("2.5"))]));
+}
+
+#[test]
+fn duckdb_a_widening_that_would_change_how_values_read_fails_and_changes_nothing() {
+    let workspace = Workspace::new("drift-widen-conflict");
+    let database = workspace.dir.join("out.duckdb");
+    let mut control = runnel_duckdb::DuckDbControlStore::open(&database).unwrap();
+    let decimal = "  type: object\n  properties:\n    id: {type: integer}\n    name: {type: string}\n    note: {type: number, format: decimal, x-runnel-precision: 10, x-runnel-scale: 2}\n  required: [id, name]\n";
+    assert!(!run_body(
+        &workspace,
+        &database,
+        &mut control,
+        "append",
+        "run-1",
+        decimal,
+        r#"{"results":[{"id":1,"name":"one","note":7.5}]}"#
+    ));
+    let _ = noted_drift();
+    assert_eq!(item_column_type(&control, "note"), "DECIMAL(10,2)");
+
+    // The drift check approves a decimal that becomes text; the destination does not apply it,
+    // because the stored `7.50` would read differently from the `7.5` the source sends.
+    let apply = format!("{ITEMS_V2}schema_drift: {{widening: apply}}\n");
+    assert!(run_body(
+        &workspace,
+        &database,
+        &mut control,
+        "append",
+        "run-2",
+        &apply,
+        WITH_TEXT_NOTE
+    ));
+    assert_eq!(item_column_type(&control, "note"), "DECIMAL(10,2)");
+    assert_eq!(id_notes(&control), notes(&[(1, Some("7.50"))]));
 }
 
 #[test]

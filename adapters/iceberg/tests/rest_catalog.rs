@@ -1,10 +1,10 @@
 //! The REST catalog client against a scripted HTTP port: request shapes, authentication, prefix
 //! rules, refusals and the canary rule. Every reply is scripted; nothing leaves the process.
-use runnel_iceberg::CatalogError;
 use runnel_iceberg::rest::{
-    BearerToken, CatalogHttpPort, CatalogHttpResponse, CatalogMethod, NoAuth,
+    BasicCredentials, BearerToken, CatalogHttpPort, CatalogHttpResponse, CatalogMethod, NoAuth,
     OAuth2ClientCredentials, RestCatalog, StaticBearer,
 };
+use runnel_iceberg::{CatalogError, ClientAuth};
 use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -22,6 +22,8 @@ struct Sent {
     method: CatalogMethod,
     url: String,
     token: Option<String>,
+    /// The id and secret of an HTTP Basic request, when the port was asked to send one.
+    basic: Option<(String, String)>,
     content_type: String,
     body: Option<String>,
 }
@@ -61,8 +63,34 @@ impl CatalogHttpPort for Wire {
             method,
             url: url.to_owned(),
             token: token.map(|token| token.expose().to_owned()),
+            basic: None,
             content_type: content_type.to_owned(),
             body: body.map(|bytes| String::from_utf8(bytes).unwrap()),
+        });
+        self.replies
+            .borrow_mut()
+            .pop_front()
+            .ok_or(CatalogError::Transport)
+    }
+
+    fn send_basic(
+        &mut self,
+        url: &str,
+        credentials: &BasicCredentials,
+        body: Vec<u8>,
+        content_type: &str,
+        _timeout: Duration,
+    ) -> Result<CatalogHttpResponse, CatalogError> {
+        self.sent.borrow_mut().push(Sent {
+            method: CatalogMethod::Post,
+            url: url.to_owned(),
+            token: None,
+            basic: Some((
+                credentials.expose_id().to_owned(),
+                credentials.expose_secret().to_owned(),
+            )),
+            content_type: content_type.to_owned(),
+            body: Some(String::from_utf8(body).unwrap()),
         });
         self.replies
             .borrow_mut()
@@ -268,6 +296,73 @@ fn rest_catalog_oauth2_form_cache_and_refresh() {
     assert_eq!(token_requests, 1);
 }
 
+/// With `client_auth: basic` the id and secret travel as HTTP Basic authentication, raw and not
+/// form-encoded, and the form body carries neither of them; the scope stays in the form.
+#[test]
+fn rest_catalog_oauth2_basic_client_auth_leaves_the_credentials_out_of_the_form() {
+    let auth =
+        OAuth2ClientCredentials::new("runnel-client", "s3cr+t/=", Some("all-apis".into()), None)
+            .unwrap()
+            .with_client_auth(ClientAuth::Basic);
+    let wire = Wire::new(vec![
+        token_reply("tok-1", Some(3600)),
+        reply(200, json!({})),
+        reply(200, json!({})),
+    ]);
+    let mut catalog = RestCatalog::new(BASE, None, wire.clone(), auth).unwrap();
+    catalog.ensure_namespace("raw", TIMEOUT).unwrap();
+    let sent = wire.sent();
+    assert_eq!(sent[0].url, format!("{BASE}/v1/oauth/tokens"));
+    assert_eq!(sent[0].content_type, TOKEN_URL_FORM);
+    assert_eq!(sent[0].token, None);
+    assert_eq!(
+        sent[0].basic,
+        Some(("runnel-client".to_owned(), "s3cr+t/=".to_owned()))
+    );
+    assert_eq!(
+        sent[0].body.as_deref(),
+        Some("grant_type=client_credentials&scope=all-apis")
+    );
+    // The catalog calls carry the bearer and no Basic credentials.
+    assert_eq!(sent[1].token.as_deref(), Some("tok-1"));
+    assert_eq!(sent[1].basic, None);
+}
+
+/// The default client auth is unchanged: the credentials are in the form, none as Basic.
+#[test]
+fn rest_catalog_oauth2_body_client_auth_is_the_default() {
+    let auth = OAuth2ClientCredentials::new("runnel-client", "s3cr+t/=", None, None).unwrap();
+    // The token, the configuration read (no prefix is set), then the namespace.
+    let wire = Wire::new(vec![
+        token_reply("tok-1", Some(3600)),
+        reply(200, json!({})),
+        reply(200, json!({})),
+    ]);
+    let mut catalog = RestCatalog::new(BASE, None, wire.clone(), auth).unwrap();
+    catalog.ensure_namespace("raw", TIMEOUT).unwrap();
+    assert_eq!(wire.sent()[0].basic, None);
+    assert!(
+        wire.sent()[0]
+            .body
+            .as_deref()
+            .unwrap()
+            .contains("client_secret=")
+    );
+}
+
+/// A client id with a colon cannot be sent as Basic (the user name would end early), so the token
+/// fetch fails as a credential error, before any request.
+#[test]
+fn rest_catalog_oauth2_basic_refuses_a_client_id_with_a_colon() {
+    let auth = OAuth2ClientCredentials::new("run:nel", "secret", None, None)
+        .unwrap()
+        .with_client_auth(ClientAuth::Basic);
+    let wire = Wire::new(vec![]);
+    let mut catalog = RestCatalog::new(BASE, None, wire.clone(), auth).unwrap();
+    assert!(catalog.ensure_namespace("raw", TIMEOUT).is_err());
+    assert!(wire.sent().is_empty());
+}
+
 #[test]
 fn rest_catalog_oauth2_refetches_after_expiry_by_the_injected_clock() {
     // expires_in 3600 is cached until 60 seconds before expiry: at 3539 s the first token serves,
@@ -455,6 +550,132 @@ fn rest_catalog_prefix_rules() {
     );
 }
 
+/// A federated catalog names its warehouse in the prefix, with percent escapes and colons. They are
+/// sent as they came; an escape that hides a dot, a control byte or a stray percent is refused.
+#[test]
+fn rest_catalog_prefix_takes_escapes_and_colons_but_not_hidden_dots() {
+    let arn = "arn%3Aaws%3As3tables%3Aus-east-1%3A123456789012%3Abucket%2Fdata";
+    assert_eq!(
+        namespace_url_after(json!({"overrides": {"prefix": arn}})),
+        Ok(format!("{BASE}/v1/{arn}/namespaces"))
+    );
+    assert_eq!(
+        namespace_url_after(json!({"defaults": {"prefix": "a:b"}})),
+        Ok(format!("{BASE}/v1/a:b/namespaces"))
+    );
+    for refused in [
+        "a%2eb", "a%2Eb", "%2e%2e", "a..b", "a%", "a%4", "a%zz", "a%00b", "a%1fb", "a%7fb", "a%+1",
+        "a#b",
+    ] {
+        assert_eq!(
+            namespace_url_after(json!({"defaults": {"prefix": refused}})),
+            Err(CatalogError::InvalidResponse),
+            "{refused}"
+        );
+    }
+}
+
+/// A namespace of several levels is created level by level, outermost first, and every path carries
+/// its levels joined by the unit separator written `%1F`, while every body carries a level array.
+#[test]
+fn rest_catalog_nested_namespaces_use_the_unit_separator() {
+    let wire = Wire::new(vec![
+        reply(200, json!({})),
+        reply(200, json!({})),
+        reply(409, json!({"error": {"message": "exists"}})),
+        reply(200, json!({})),
+        reply(404, json!({"error": {"message": "no table"}})),
+        reply(
+            200,
+            json!({"metadata-location": "gs://b/t/metadata/1.json", "metadata": {}}),
+        ),
+    ]);
+    let mut catalog = RestCatalog::new(BASE, None, wire.clone(), NoAuth).unwrap();
+    catalog.ensure_namespace("area.sales.eu", TIMEOUT).unwrap();
+    assert_eq!(
+        catalog.load_table("area.sales.eu", "orders", TIMEOUT),
+        Ok(None)
+    );
+    catalog
+        .commit("area.sales.eu", "orders", Vec::new(), Vec::new(), TIMEOUT)
+        .unwrap();
+    let sent = wire.sent();
+    assert_eq!(sent.len(), 6);
+    let bodies: Vec<Value> = sent[1..4]
+        .iter()
+        .map(|request| serde_json::from_str(request.body.as_deref().unwrap()).unwrap())
+        .collect();
+    assert_eq!(
+        bodies,
+        [
+            json!({"namespace": ["area"], "properties": {}}),
+            json!({"namespace": ["area", "sales"], "properties": {}}),
+            json!({"namespace": ["area", "sales", "eu"], "properties": {}}),
+        ]
+    );
+    assert!(
+        sent[1..4]
+            .iter()
+            .all(|request| request.url == format!("{BASE}/v1/namespaces"))
+    );
+    assert_eq!(
+        sent[4].url,
+        format!("{BASE}/v1/namespaces/area%1Fsales%1Feu/tables/orders")
+    );
+    assert_eq!(sent[5].url, sent[4].url);
+    let commit: Value = serde_json::from_str(sent[5].body.as_deref().unwrap()).unwrap();
+    assert_eq!(
+        commit["identifier"],
+        json!({"namespace": ["area", "sales", "eu"], "name": "orders"})
+    );
+
+    // A namespace of one level is what it was: one request, the name in the path as it is.
+    let wire = Wire::new(vec![reply(200, json!({})), reply(404, json!({}))]);
+    let mut catalog = RestCatalog::new(BASE, None, wire.clone(), NoAuth).unwrap();
+    assert_eq!(catalog.load_table("raw", "records", TIMEOUT), Ok(None));
+    assert_eq!(
+        wire.sent()[1].url,
+        format!("{BASE}/v1/namespaces/raw/tables/records")
+    );
+}
+
+/// An empty level, a stray dot, a character outside the identifier set or more than eight levels is
+/// refused before any request, so no path or body is built from it.
+#[test]
+fn rest_catalog_refuses_a_malformed_nested_namespace_before_any_request() {
+    let nine = ["l"; 9].join(".");
+    let eight = ["l"; 8].join(".");
+    for refused in [
+        "",
+        ".",
+        "a.",
+        ".a",
+        "a..b",
+        "a b",
+        "a/b",
+        "a%1Fb",
+        "a\u{1f}b",
+        nine.as_str(),
+    ] {
+        let wire = Wire::new(vec![reply(200, json!({}))]);
+        let mut catalog = RestCatalog::new(BASE, None, wire.clone(), NoAuth).unwrap();
+        assert_eq!(
+            catalog.ensure_namespace(refused, TIMEOUT),
+            Err(CatalogError::InvalidResponse),
+            "{refused:?}"
+        );
+        assert_eq!(
+            catalog.load_table(refused, "t", TIMEOUT),
+            Err(CatalogError::InvalidResponse),
+            "{refused:?}"
+        );
+        assert!(wire.sent().is_empty(), "{refused:?} reached the wire");
+    }
+    let wire = Wire::new(vec![reply(200, json!({})), reply(404, json!({}))]);
+    let mut catalog = RestCatalog::new(BASE, None, wire, NoAuth).unwrap();
+    assert_eq!(catalog.load_table(&eight, "t", TIMEOUT), Ok(None));
+}
+
 #[test]
 fn rest_catalog_refusals_and_canaries() {
     // Base URI refusals: plain HTTP, userinfo, a query, a fragment, no host, a space.
@@ -571,4 +792,80 @@ fn rest_catalog_refusals_and_canaries() {
     let error = catalog.load_table("raw", "records", TIMEOUT).unwrap_err();
     assert_eq!(error, CatalogError::Credentials);
     assert!(!format!("{error:?}").contains(CLIENT_SECRET));
+}
+
+/// A catalog the document marks for loopback takes plain http on a loopback address, and only there:
+/// the same endpoint rule the S3 destination applies. The URL rules of an https catalog stay.
+#[test]
+fn rest_catalog_loopback_endpoint_rules() {
+    for base in [
+        "http://127.0.0.1:8181/api/catalog",
+        "http://localhost:8181/api/catalog",
+        "http://[::1]:8181/api/catalog",
+        "https://catalog.example.com/api/catalog",
+    ] {
+        assert!(
+            RestCatalog::new_allowing_loopback(base, None, Wire::default(), NoAuth).is_ok(),
+            "{base} must be accepted"
+        );
+    }
+    for base in [
+        // Not a loopback host, a port 80 or none, userinfo, a query, a fragment and a space.
+        "http://catalog.example.com:8181/api",
+        "http://127.0.0.1/api",
+        "http://127.0.0.1:80/api",
+        "http://127.0.0.1.example.com:8181/api",
+        "http://user@127.0.0.1:8181/api",
+        "http://127.0.0.1:8181/api?x=1",
+        "http://127.0.0.1:8181/api#frag",
+        "http://127.0.0.1:8181/a b",
+        "ftp://127.0.0.1:8181/api",
+    ] {
+        assert!(
+            RestCatalog::new_allowing_loopback(base, None, Wire::default(), NoAuth).is_err(),
+            "{base} must be refused"
+        );
+    }
+    // Without the switch, plain http stays refused even on a loopback address.
+    assert!(RestCatalog::new("http://127.0.0.1:8181/api", None, Wire::default(), NoAuth).is_err());
+}
+
+#[test]
+fn rest_catalog_loopback_http_catalog_sends_its_requests_to_the_loopback_url() {
+    let wire = Wire::new(vec![reply(200, json!({})), table_found()]);
+    let mut catalog = RestCatalog::new_allowing_loopback(
+        "http://127.0.0.1:8181/api/catalog",
+        None,
+        wire.clone(),
+        NoAuth,
+    )
+    .unwrap();
+    catalog.load_table("raw", "t", TIMEOUT).unwrap();
+    assert!(
+        wire.sent()
+            .iter()
+            .all(|sent| sent.url.starts_with("http://127.0.0.1:8181/api/catalog/v1")),
+        "{:?}",
+        wire.sent()
+    );
+}
+
+/// The token URL of an OAuth2 client follows the same rule as the catalog's endpoint.
+#[test]
+fn rest_catalog_loopback_token_url_rules() {
+    let loopback = "http://127.0.0.1:8181/api/catalog/v1/oauth/tokens";
+    assert!(
+        OAuth2ClientCredentials::new_allowing_loopback("id", "secret", None, Some(loopback.into()))
+            .is_ok()
+    );
+    assert!(OAuth2ClientCredentials::new("id", "secret", None, Some(loopback.into())).is_err());
+    assert!(
+        OAuth2ClientCredentials::new_allowing_loopback(
+            "id",
+            "secret",
+            None,
+            Some("http://auth.example.com:8181/token".into())
+        )
+        .is_err()
+    );
 }
