@@ -358,6 +358,7 @@ fn summarize_lifecycle(
     push_str(fields, "component", "component", parts);
     push_str(fields, "step", "step", parts);
     push_str(fields, "diagnostic", "diag", parts);
+    push_str(fields, "reason", "reason", parts);
     if let Some(http) = fields
         .get("http_error")
         .and_then(serde_json::Value::as_object)
@@ -392,6 +393,7 @@ fn summarize_terminal(
     push_str(fields, "component", "component", parts);
     push_str(fields, "step", "step", parts);
     push_str(fields, "diagnostic", "diag", parts);
+    push_str(fields, "reason", "reason", parts);
     push_str(fields, "transport_kind", "transport", parts);
     push_u64(fields, "streams_selected", "streams", parts);
     push_u64(fields, "records", "records", parts);

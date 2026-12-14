@@ -12,6 +12,8 @@ fn the_first_note_of_a_run_wins_and_a_take_clears_it() {
             component: "files",
             step: "object_read",
             code: "RNL-EXECUTION-SINK".to_owned(),
+            reason: None,
+            file_key: None,
         }
     );
     assert_eq!(
@@ -68,4 +70,103 @@ fn commit_failure_and_safe_token_never_carry_values() {
     assert!(!is_safe_token("has space"));
     assert!(!is_safe_token("https://example.com"));
     assert!(!is_safe_token(""));
+}
+
+fn landing(reason: &'static str, key: Option<&str>) -> ExecutionError {
+    ExecutionError::FileLanding(crate::execution::FileLandingFault {
+        code: "RNL-FILES-WRITE-FAILED",
+        key: key.map(str::to_owned),
+        reason,
+    })
+}
+
+#[test]
+fn a_landing_refusal_notes_its_reason_and_its_key_beside_the_step() {
+    let _ = take_failure();
+    note_failure(
+        "sink",
+        "file_land",
+        &landing("sink_deadline", Some("c1/r1.opus")),
+    );
+    let noted = take_failure().expect("a note");
+    assert_eq!(
+        noted,
+        StepFailure {
+            component: "sink",
+            step: "file_land",
+            code: "RNL-FILES-WRITE-FAILED".to_owned(),
+            reason: Some("sink_deadline"),
+            file_key: Some("c1/r1.opus".to_owned()),
+        }
+    );
+    // The line printed beside the outcome keeps its shape.
+    assert_eq!(
+        noted.to_string(),
+        "Failure: sink step=file_land code=RNL-FILES-WRITE-FAILED"
+    );
+}
+
+#[test]
+fn a_landing_refusal_without_a_key_notes_only_its_reason() {
+    let _ = take_failure();
+    note_failure("sink", "file_land", &landing("sink_client", None));
+    let noted = take_failure().expect("a note");
+    assert_eq!(noted.reason, Some("sink_client"));
+    assert_eq!(noted.file_key, None);
+}
+
+#[test]
+fn a_key_that_is_not_short_printable_ascii_is_not_noted() {
+    for key in [
+        "".to_owned(),
+        "c1/line\nbreak.opus".to_owned(),
+        "c1/tab\there.opus".to_owned(),
+        "c1/nul\0.opus".to_owned(),
+        "c1/\u{7f}.opus".to_owned(),
+        "c1/m\u{e9}mo.opus".to_owned(),
+        format!("c1/{}", "a".repeat(FILE_KEY_MAX_BYTES - 2)),
+    ] {
+        let _ = take_failure();
+        note_failure("sink", "file_land", &landing("sink_storage", Some(&key)));
+        let noted = take_failure().expect("a note");
+        assert_eq!(noted.file_key, None, "{key:?}");
+        assert_eq!(noted.reason, Some("sink_storage"), "the reason is kept");
+        assert!(!is_forwardable_file_key(&key), "{key:?}");
+    }
+}
+
+#[test]
+fn a_key_of_printable_ascii_up_to_the_limit_is_forwardable() {
+    assert!(is_forwardable_file_key("c1/r1.opus"));
+    assert!(is_forwardable_file_key("survey 7/memo (1).webm"));
+    assert!(is_forwardable_file_key(&"a".repeat(FILE_KEY_MAX_BYTES)));
+    assert!(!is_forwardable_file_key(
+        &"a".repeat(FILE_KEY_MAX_BYTES + 1)
+    ));
+    assert!(!is_forwardable_file_key(""));
+}
+
+#[test]
+fn a_reason_that_is_not_a_closed_token_is_not_noted() {
+    let _ = take_failure();
+    note_failure(
+        "sink",
+        "file_land",
+        &landing("https://example.com/x?sig=1", Some("c1/r1.opus")),
+    );
+    let noted = take_failure().expect("a note");
+    assert_eq!(noted.reason, None);
+}
+
+#[test]
+fn a_failure_that_is_not_a_landing_refusal_notes_no_reason_and_no_key() {
+    let _ = take_failure();
+    note_failure("sink", "file_land", &ExecutionError::Sink);
+    let noted = take_failure().expect("a note");
+    assert_eq!((noted.reason, noted.file_key), (None, None));
+    let _ = take_failure();
+    note_code("commit", "prepare", "RNL-COMMIT-APPEND-IDENTITY-MISMATCH");
+    let noted = take_failure().expect("a note");
+    assert_eq!((noted.reason, noted.file_key), (None, None));
+    assert_eq!(unrecorded(None).reason, None);
 }
