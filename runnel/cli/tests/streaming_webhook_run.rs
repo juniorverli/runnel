@@ -254,9 +254,22 @@ impl Drop for Running {
     }
 }
 
+/// Whether something other than a self-connection accepts connections on `port`.
+///
+/// A port that nothing listens on yet and that lies in the range the system also uses for the
+/// local side of outgoing connections can be chosen as the local port of the probe itself. TCP
+/// then connects the socket to itself (a simultaneous open), `connect` returns `Ok` with no
+/// listener, and a probe that only looks at that result says "ready" while the next connection
+/// is still refused. A connection whose local address is its peer address is such a
+/// self-connect: it is dropped and the probe goes on.
 fn wait_for_listener(port: u16) {
     let until = Instant::now() + Duration::from_secs(30);
-    while TcpStream::connect(("127.0.0.1", port)).is_err() {
+    loop {
+        if let Ok(probe) = TcpStream::connect(("127.0.0.1", port))
+            && probe.local_addr().ok() != probe.peer_addr().ok()
+        {
+            return;
+        }
         assert!(Instant::now() < until, "the listener never started");
         thread::sleep(Duration::from_millis(50));
     }
