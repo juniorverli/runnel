@@ -1,6 +1,11 @@
-<h1 align="center">Runnel</h1>
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/runnel-banner-dark.png">
+    <img src="docs/assets/runnel-banner-light.png" alt="Runnel" width="640">
+  </picture>
+</h1>
 
-Runnel is a Rust CLI for extract and load (EL) jobs. Describe an HTTP API’s authentication and pagination in a YAML manifest, then use your scheduler to load the data into a local directory or Google Cloud Storage (GCS).
+Runnel is a Rust CLI for extract and load (EL) jobs. Describe an HTTP API’s authentication and pagination in a YAML manifest, then use your scheduler to load the data into a local directory or Google Cloud Storage (GCS). Runnel is open source under the [Apache-2.0](LICENSE) licence.
 
 I built Runnel to make API integrations simple and inexpensive. I wanted to run them as often as practical on machines with little memory and CPU.
 
@@ -10,7 +15,7 @@ If keeping a dedicated integration service running costs too much, you can run R
 
 Load the public PokeAPI list of Pokémon, then read back one record. You need no credentials or cloud account.
 
-[0.1.0-rc.1](CHANGELOG.md) has no published binaries yet. Build both commands from source with Rust (`rust-toolchain.toml` pins 1.98.1).
+[0.1.0-rc.2](CHANGELOG.md) has no published binaries yet. Build both commands from source with Rust (`rust-toolchain.toml` pins 1.98.1).
 
 ```sh
 git clone https://github.com/juniorverli/runnel.git
@@ -27,27 +32,27 @@ Steps 1 and 2 work offline. Steps 3 and 4 contact `pokeapi.co`. Each run replace
 ```sh
 mkdir -p target/quickstart && cd target/quickstart
 
-# 1. Create a connection from the bundled PokeAPI manifest.
-runnel connection create --connection pokeapi-local --source pokeapi \
+# 1. Create a pipeline from the bundled PokeAPI manifest.
+runnel pipeline create --pipeline pokeapi-local --source pokeapi \
   --destination local --destination-value path=data --destination-value format=parquet \
   --write-mode overwrite --yes
 
-# 2. Validate the connection offline.
-runnel validate --connection connections/pokeapi-local/connection.yaml
+# 2. Validate the pipeline offline.
+runnel validate --pipeline pipelines/pokeapi-local/pipeline.yaml
 
 # 3. Read a sample page and discard it.
-runnel dry-run --connection connections/pokeapi-local/connection.yaml
+runnel dry-run --pipeline pipelines/pokeapi-local/pipeline.yaml
 
 # 4. Load the list.
-runnel run --connection connections/pokeapi-local/connection.yaml
+runnel run --pipeline pipelines/pokeapi-local/pipeline.yaml
 ```
 
-Look for `Connection is valid (1 selected stream(s)).` in step 2 and `Run <id>: succeeded` in step 4.
+Look for `Pipeline is valid (1 selected stream(s)).` in step 2 and `Run <id>: succeeded` in step 4.
 
-The [local store](docs/operations/run-locally.md) at `connections/pokeapi-local/data` holds Parquet objects, state and run history. Use `runnel-ops` to read the committed data.
+The [local store](docs/operations/run-locally.md) at `pipelines/pokeapi-local/data` holds Parquet objects, state and run history. Use `runnel-ops` to read the committed data.
 
 ```sh
-runnel-ops export --connection connections/pokeapi-local/connection.yaml --jsonl --max-records 1
+runnel-ops export --pipeline pipelines/pokeapi-local/pipeline.yaml --jsonl --max-records 1
 ```
 
 For [Bulbasaur](https://pokeapi.co/api/v2/pokemon?limit=1), look for this record in the `_runnel_data_json` field.
@@ -55,6 +60,12 @@ For [Bulbasaur](https://pokeapi.co/api/v2/pokemon?limit=1), look for this record
 ```json
 {"name":"bulbasaur","url":"https://pokeapi.co/api/v2/pokemon/1/"}
 ```
+
+## One channel; the rest is optional
+
+![A spring feeds a channel that runs to a lake with a sign. A gate stands on a branch of the channel, a second gate sits by a sign with sound waves, and a blue bird holds a fish on a stone by a pool.](docs/assets/runnel-scene.svg)
+
+`runnel` alone is a complete load: it extracts from the source and lands the data in the destination, as the quickstart above does. [`runnel-transform` and `runnel-enrich`](#companion-tools) are optional companions that read what `runnel` committed. `runnel-transform` transforms the committed rows with SQL, and `runnel-enrich` enriches them with billed Vertex AI calls (experimental). Use neither, one or both.
 
 ## How it works
 
@@ -82,6 +93,8 @@ On these destinations, if Runnel loses the acknowledgement and cannot confirm th
 <a id="sources"></a>
 
 The default build reads native Runnel manifests only. It includes HTTP, local storage and GCS. Most SQL adapters require [optional features](docs/operations/build-features.md). Use `runnel-transform` to read [files](docs/reference/sources/files.md).
+
+The tree holds seventeen destination types: GCS, local directory, S3, Azure Blob Storage, BigQuery, DuckDB, Iceberg (an option of GCS), PostgreSQL, MySQL, SQL Server, Databricks, ClickHouse, Snowflake, Redshift, Google Sheets, Pub/Sub and `devnull`. The default build (features `http`, `gcs`, `localfs`, `secrets` and `otel-otlp`) carries a subset of them: GCS, local directory and `devnull`. Each of the others is a Cargo feature you add when you build, so a default build does not write to S3 until you build with the `s3` feature. The [destinations page](docs/reference/destinations/README.md) lists every type with its status and feature name, and [build features](docs/operations/build-features.md) says how to select them.
 
 The [output contract](docs/reference/output-contract.md) gives every table and file row the full record in `_runnel_data_json` alongside `_runnel_*` control columns. [Pub/Sub](docs/reference/destinations/pubsub.md) carries JSON in the message body and control values in attributes. `devnull` discards records.
 

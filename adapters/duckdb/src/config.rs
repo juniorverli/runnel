@@ -288,14 +288,14 @@ impl DestinationContract for DuckDbDestinationContract {
                     _ => {
                         return Some(diagnostic(
                             "RNL-SYNC-DESTINATION-INCOMPATIBLE",
-                            "connection",
+                            "pipeline",
                             format!("/streams/{}", stream.index),
                             "DuckDB does not support the selected source sync mode.",
                         ));
                     }
                 };
                 let mode_error = config.mode_for_source(source_mode).err().map(|mut error| {
-                    error.path = format!("{} (connection /streams/{})", error.path, stream.index);
+                    error.path = format!("{} (pipeline /streams/{})", error.path, stream.index);
                     error
                 });
                 if mode_error.is_some() {
@@ -366,7 +366,7 @@ pub struct LoadedDuckDb {
     identity: OutputIdentity,
 }
 
-/// The validated local DuckDB destination settings from a loaded connection.
+/// The validated local DuckDB destination settings from a loaded pipeline.
 pub fn destination_config(
     loaded: &runnel_core::ValidatedConfiguration,
 ) -> Option<&DestinationConfig> {
@@ -398,7 +398,7 @@ impl LoadedDestination for LoadedDuckDb {
             "RNL-DUCKDB-DESTINATION-MISMATCH",
             "destination",
             "/schema",
-            "DuckDB destination output identity does not match the selected connection.",
+            "DuckDB destination output identity does not match the selected pipeline.",
         )
     }
 

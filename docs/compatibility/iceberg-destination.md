@@ -1,11 +1,11 @@
 # Iceberg destination (BigLake and generic REST catalogs)
 
-Status: implemented for BigLake catalogs over GCS, and proven end to end on 2026-11-20: a PokeAPI connection in
+Status: implemented for BigLake catalogs over GCS, and proven end to end on 2026-11-20: a PokeAPI pipeline in
 `append` mode wrote a real BigLake Iceberg table, and BigQuery read it (see "End-to-end proof against BigLake and
 BigQuery" below). Generic REST catalogs are tested with fake transports only. What is not implemented is listed at
 the end. Nothing here changes the commit pointer: the snapshot is published after the commit.
 
-Configuration. The `destination` and `output` blocks of the Connection, for a GCS destination:
+Configuration. The `destination` and `output` blocks of the Pipeline, for a GCS destination:
 
 ```yaml
 destination:
@@ -49,10 +49,10 @@ Implemented:
   pointer's view. An `overwrite` lists every live data file; an `append` lists only the files that are new
   since the table's current snapshot (see "Appends and the snapshot summary" below). A retry writes nothing.
   A lost commit reply is resolved by reading the catalog back. A catalog ahead of the pointer is refused as stale.
-- Run lineage on every snapshot: the summary properties `runnel.connection-id`, `runnel.run-id` and
+- Run lineage on every snapshot: the summary properties `runnel.pipeline-id`, `runnel.run-id` and
   `runnel.origin-generation` (the Iceberg spec allows any string property in a snapshot summary), and the standard
-  `parent-snapshot-id`, which names the snapshot the commit replaced as `main`. The connection ID and the run ID
-  locate the run's manifest (`manifests/CONNECTION/RUN.json` in the destination bucket).
+  `parent-snapshot-id`, which names the snapshot the commit replaced as `main`. The pipeline ID and the run ID
+  locate the run's manifest (`manifests/PIPELINE/RUN.json` in the destination bucket).
 - A failed publication is caught up by the next run (see "A publication that fails" below).
 
 Evidence:
@@ -198,7 +198,7 @@ Verification of the write modes against the development catalog:
 
 The control columns:
 
-- The table takes the four `_runnel_*` control columns every connection's output carries, which the
+- The table takes the four `_runnel_*` control columns every pipeline's output carries, which the
   sink writes into every data file: `_runnel_raw_id` (string, required), `_runnel_generation_id` (long,
   optional), `_runnel_extracted_at` (timestamp with zone, required) and `_runnel_metadata_json` (string, required).
 - Reserved field IDs. Each `_runnel_*` column has a fixed Iceberg field ID, not a number counted from the
@@ -253,9 +253,9 @@ Appends and the snapshot summary:
   and `total-records` (the totals cover the carried manifests too):
   - `runnel.origin-generation`: the origin pointer generation. It equals the snapshot ID.
   - `runnel.run-id`: the ID of the run that committed that generation, 1 to 256 printable ASCII characters without spaces.
-  - `runnel.connection-id`: the connection whose commit pointer holds the view, with the same character rule. A
-    connection ID the summary cannot hold is refused before anything is written
-    (`a_connection_id_that_is_not_printable_ascii_is_refused_before_any_effect`).
+  - `runnel.pipeline-id`: the pipeline whose commit pointer holds the view, with the same character rule. A
+    pipeline ID the summary cannot hold is refused before anything is written
+    (`a_pipeline_id_that_is_not_printable_ascii_is_refused_before_any_effect`).
   - `runnel.view-files` and `runnel.view-sha256`: the base for the next append, described above.
 - Every snapshot after the first names its parent (`parent-snapshot-id`): the snapshot `main` named when the commit
   was planned, which `assert-ref-snapshot-id` asserts in the same commit. The manifest list's Avro metadata carries the
@@ -276,8 +276,8 @@ Proof date: 2026-11-20.
 
 - Setup. A multi-bucket BigLake catalog (`gcloud beta biglake iceberg catalogs create runnel_e2e_iceberg
   --catalog-type=biglake --default-location=gs://example-bucket/warehouse`) and a namespace of the same name, in a
-  development project (`example-project` here) and a regional bucket in `us-central1`. The connection is
-  the PokeAPI connection that `runnel connection create --source pokeapi` generates, with `write_mode: append`, and the destination
+  development project (`example-project` here) and a regional bucket in `us-central1`. The pipeline is
+  the PokeAPI pipeline that `runnel pipeline create --source pokeapi` generates, with `write_mode: append`, and the destination
   of the configuration above with `warehouse: bl://projects/example-project/catalogs/runnel_e2e_iceberg` and table
   `pokemon_append`. The binary is `runnel` built with `--features iceberg`. Underscores, not hyphens, in the catalog,
   namespace and table names keep the BigQuery name valid.
@@ -292,7 +292,7 @@ Proof date: 2026-11-20.
   wrote, carried by reference, and one new manifest whose only entry is the third run's data file (`added_files 1`,
   summary `added-data-files 1`, `total-data-files 3`). No manifest was rewritten: the table holds one manifest and one
   manifest list per snapshot.
-- Lineage, read from the table metadata: every snapshot's summary holds `runnel.connection-id`
+- Lineage, read from the table metadata: every snapshot's summary holds `runnel.pipeline-id`
   (`runnel-e2e-iceberg-append`), `runnel.run-id`, `runnel.origin-generation`, `runnel.view-files` and
   `runnel.view-sha256`, and snapshots 2 to 4 name their parent.
 - A failed publication. Run 4 was killed with SIGKILL as soon as its commit appeared in the commit pointer (12.4 s
@@ -304,7 +304,7 @@ Proof date: 2026-11-20.
   reads them; `JSON_VALUE(_runnel_metadata_json, '$.runnel.run_id')` gives each row's run.
 - Visibility in BigQuery. The time from the catalog commit (the `snapshot published` line, printed when the commit
   returns) to BigQuery seeing the new snapshot was below what the probe can resolve: in all 11 samples (runs 1, 2, 3 and 5
-  of this table, and runs 1, 2, 3, 5, 7, 8 and 9 of a first table with the same connection shape, made before
+  of this table, and runs 1, 2, 3, 5, 7, 8 and 9 of a first table with the same pipeline shape, made before
   `parent-snapshot-id` was added) the first query, started 0.00 to 0.09 s after the commit, already returned the new count.
   The query itself took 4.6 to 16.0 s from start to result (median 10.6 s), so a reader sees a new snapshot about one
   query time after the commit.
@@ -347,7 +347,7 @@ BigLake table location (found 2026-11-21, with a Runnel Transform derived table)
 
 Herbarium derived as an Iceberg table (2026-11-21):
 
-- A Runnel Transform transform reads the committed view of the Herbarium raw connection through a `view` source. Its one output,
+- A Runnel Transform transform reads the committed view of the Herbarium raw pipeline through a `view` source. Its one output,
   `survey_readings`, is an `append_deduped` Iceberg table keyed by survey, reading, segment type and segment start,
   ordered by extraction time. The serve project runs it after each committed raw run (see
   [Runnel Transform in a serve project](../operations/transform.md#runnel-transform-in-a-serve-project)).

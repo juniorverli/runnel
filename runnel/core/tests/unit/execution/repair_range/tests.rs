@@ -38,11 +38,11 @@ fn hour_cursor() -> Value {
 }
 
 fn with_cursor(cursor: Value) -> (Value, Value) {
-    let (mut source, mut connection) = documents();
-    connection["streams"][0]["sync_mode"] = json!("incremental");
+    let (mut source, mut pipeline) = documents();
+    pipeline["streams"][0]["sync_mode"] = json!("incremental");
     source["streams"][0]["incremental_sync"] = cursor;
     source["streams"][0]["primary_key"] = json!("id");
-    (source, connection)
+    (source, pipeline)
 }
 
 fn destination(format: DestinationFormat, write_mode: WriteMode) -> DestinationConfig {
@@ -63,7 +63,7 @@ fn destination(format: DestinationFormat, write_mode: WriteMode) -> DestinationC
     }
 }
 
-fn plan_for(source: &Value, connection: &Value, destination: DestinationConfig) -> ExecutionPlan {
+fn plan_for(source: &Value, pipeline: &Value, destination: DestinationConfig) -> ExecutionPlan {
     let mapper = crate::mapping::Mapper::compile(
         &json!({"type":"object","properties":{"id":{"type":"integer"}}}),
         match destination.format {
@@ -74,8 +74,7 @@ fn plan_for(source: &Value, connection: &Value, destination: DestinationConfig) 
         },
     )
     .unwrap();
-    let mut plan =
-        compile_with_mapper(source, connection, Some(mapper), Some(destination)).unwrap();
+    let mut plan = compile_with_mapper(source, pipeline, Some(mapper), Some(destination)).unwrap();
     plan.set_cursor_identity(CursorIdentity {
         manifest_version: "0.1.0".into(),
         manifest_sha256: "a".repeat(64),
@@ -85,10 +84,10 @@ fn plan_for(source: &Value, connection: &Value, destination: DestinationConfig) 
 }
 
 fn plan(cursor: Value) -> ExecutionPlan {
-    let (source, connection) = with_cursor(cursor);
+    let (source, pipeline) = with_cursor(cursor);
     plan_for(
         &source,
-        &connection,
+        &pipeline,
         destination(DestinationFormat::Parquet, WriteMode::Append),
     )
 }
@@ -122,7 +121,7 @@ fn pointer(plan: &ExecutionPlan, live: &str) -> CommitPointer {
 
 fn request<'a>(from: &'a str, to: &'a str, step: &'a str) -> RepairRequest<'a> {
     RepairRequest {
-        connection_id: "conn",
+        pipeline_id: "conn",
         stream: "items",
         from,
         to,
@@ -521,10 +520,10 @@ fn day_request() -> RepairRequest<'static> {
     request("2026-03-01", "2026-03-04", "P1D")
 }
 
-fn built(source: Value, connection: Value, live: Option<&str>) -> (ExecutionPlan, CommitPointer) {
+fn built(source: Value, pipeline: Value, live: Option<&str>) -> (ExecutionPlan, CommitPointer) {
     let plan = plan_for(
         &source,
-        &connection,
+        &pipeline,
         destination(DestinationFormat::Parquet, WriteMode::Append),
     );
     let mut pointer = pointer(&plan, live.unwrap_or("2026-05-01"));
@@ -538,7 +537,7 @@ fn rows() -> Vec<Row> {
     use RepairRefusalCode as Code;
     vec![
         Row {
-            name: "a stream the connection does not select",
+            name: "a stream the pipeline does not select",
             code: Code::StreamNotSelected,
             build: || {
                 let (plan, pointer) = day_plan_and_pointer();
@@ -551,12 +550,12 @@ fn rows() -> Vec<Row> {
             name: "a child of a parent or a stream with a partition router",
             code: Code::StreamUnsupported,
             build: || {
-                let (mut source, connection) = with_cursor(day_cursor());
+                let (mut source, pipeline) = with_cursor(day_cursor());
                 source["streams"][0]["retriever"]["partition_router"] = json!({
                     "type":"ListPartitionRouter","values":["a","b"],"cursor_field":"tenant",
                     "request_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"tenant"}
                 });
-                let (plan, pointer) = built(source, connection, Some("2026-05-01"));
+                let (plan, pointer) = built(source, pipeline, Some("2026-05-01"));
                 (plan, pointer, day_request())
             },
         },
@@ -564,11 +563,11 @@ fn rows() -> Vec<Row> {
             name: "an asynchronous job",
             code: Code::StreamUnsupported,
             build: || {
-                let (mut source, mut connection) = super::super::tests::async_documents();
-                connection["streams"][0]["sync_mode"] = json!("incremental");
-                connection["streams"][0]["name"] = json!("exports");
+                let (mut source, mut pipeline) = super::super::tests::async_documents();
+                pipeline["streams"][0]["sync_mode"] = json!("incremental");
+                pipeline["streams"][0]["name"] = json!("exports");
                 source["streams"][0]["incremental_sync"] = day_cursor();
-                let (plan, mut pointer) = built(source, connection, Some("2026-05-01"));
+                let (plan, mut pointer) = built(source, pipeline, Some("2026-05-01"));
                 pointer.cursor_states.clear();
                 let mut asked = day_request();
                 asked.stream = "exports";
@@ -579,9 +578,9 @@ fn rows() -> Vec<Row> {
             name: "a full refresh stream",
             code: Code::CursorUnsupported,
             build: || {
-                let (source, mut connection) = with_cursor(day_cursor());
-                connection["streams"][0]["sync_mode"] = json!("full_refresh");
-                let (plan, pointer) = built(source, connection, Some("2026-05-01"));
+                let (source, mut pipeline) = with_cursor(day_cursor());
+                pipeline["streams"][0]["sync_mode"] = json!("full_refresh");
+                let (plan, pointer) = built(source, pipeline, Some("2026-05-01"));
                 (plan, pointer, day_request())
             },
         },
@@ -589,12 +588,12 @@ fn rows() -> Vec<Row> {
             name: "a stream without a cursor",
             code: Code::CursorUnsupported,
             build: || {
-                let (mut source, connection) = with_cursor(day_cursor());
+                let (mut source, pipeline) = with_cursor(day_cursor());
                 source["streams"][0]
                     .as_object_mut()
                     .unwrap()
                     .remove("incremental_sync");
-                let (plan, pointer) = built(source, connection, Some("2026-05-01"));
+                let (plan, pointer) = built(source, pipeline, Some("2026-05-01"));
                 (plan, pointer, day_request())
             },
         },
@@ -607,8 +606,8 @@ fn rows() -> Vec<Row> {
                     .as_object_mut()
                     .unwrap()
                     .remove("end_time_option");
-                let (source, connection) = with_cursor(start_only);
-                let (plan, pointer) = built(source, connection, Some("2026-05-01"));
+                let (source, pipeline) = with_cursor(start_only);
+                let (plan, pointer) = built(source, pipeline, Some("2026-05-01"));
                 (plan, pointer, day_request())
             },
         },
@@ -621,8 +620,8 @@ fn rows() -> Vec<Row> {
                     .as_object_mut()
                     .unwrap()
                     .remove("start_time_option");
-                let (source, connection) = with_cursor(end_only);
-                let (plan, pointer) = built(source, connection, Some("2026-05-01"));
+                let (source, pipeline) = with_cursor(end_only);
+                let (plan, pointer) = built(source, pipeline, Some("2026-05-01"));
                 (plan, pointer, day_request())
             },
         },
@@ -632,11 +631,11 @@ fn rows() -> Vec<Row> {
             build: || {
                 let mut configured = day_cursor();
                 configured["start_datetime"] = json!("{{ config['start_date'] }}");
-                let (mut source, mut connection) = with_cursor(configured);
-                connection["config"] = json!({"start_date":"2026-01-01"});
+                let (mut source, mut pipeline) = with_cursor(configured);
+                pipeline["config"] = json!({"start_date":"2026-01-01"});
                 source["streams"][0]["retriever"]["requester"]["request_parameters"] =
                     json!({"since":"{{ config['start_date'] }}"});
-                let (plan, pointer) = built(source, connection, Some("2026-05-01"));
+                let (plan, pointer) = built(source, pipeline, Some("2026-05-01"));
                 (plan, pointer, day_request())
             },
         },
@@ -644,10 +643,10 @@ fn rows() -> Vec<Row> {
             name: "overwrite",
             code: Code::WriteModeUnsupported,
             build: || {
-                let (source, connection) = with_cursor(day_cursor());
+                let (source, pipeline) = with_cursor(day_cursor());
                 let plan = plan_for(
                     &source,
-                    &connection,
+                    &pipeline,
                     destination(DestinationFormat::Parquet, WriteMode::Overwrite),
                 );
                 let pointer = pointer(&plan, "2026-05-01");
@@ -658,10 +657,10 @@ fn rows() -> Vec<Row> {
             name: "append_deduped",
             code: Code::WriteModeUnsupported,
             build: || {
-                let (source, connection) = with_cursor(day_cursor());
+                let (source, pipeline) = with_cursor(day_cursor());
                 let plan = plan_for(
                     &source,
-                    &connection,
+                    &pipeline,
                     destination(DestinationFormat::Parquet, WriteMode::AppendDeduped),
                 );
                 let pointer = pointer(&plan, "2026-05-01");
@@ -682,12 +681,12 @@ fn rows() -> Vec<Row> {
             name: "skip_existing without a primary key",
             code: Code::DedupRequiresKey,
             build: || {
-                let (mut source, connection) = with_cursor(day_cursor());
+                let (mut source, pipeline) = with_cursor(day_cursor());
                 source["streams"][0]
                     .as_object_mut()
                     .unwrap()
                     .remove("primary_key");
-                let (plan, pointer) = built(source, connection, Some("2026-05-01"));
+                let (plan, pointer) = built(source, pipeline, Some("2026-05-01"));
                 let mut asked = day_request();
                 asked.dedup = RepairDedup::SkipExisting;
                 (plan, pointer, asked)
@@ -697,10 +696,10 @@ fn rows() -> Vec<Row> {
             name: "when_changed on Avro output",
             code: Code::DedupFormatUnsupported,
             build: || {
-                let (source, connection) = with_cursor(day_cursor());
+                let (source, pipeline) = with_cursor(day_cursor());
                 let plan = plan_for(
                     &source,
-                    &connection,
+                    &pipeline,
                     destination(DestinationFormat::Avro, WriteMode::Append),
                 );
                 let pointer = pointer(&plan, "2026-05-01");
@@ -721,8 +720,8 @@ fn rows() -> Vec<Row> {
             name: "a stream with no committed cursor",
             code: Code::NoLiveCursor,
             build: || {
-                let (source, connection) = with_cursor(day_cursor());
-                let (plan, pointer) = built(source, connection, None);
+                let (source, pipeline) = with_cursor(day_cursor());
+                let (plan, pointer) = built(source, pipeline, None);
                 (plan, pointer, day_request())
             },
         },

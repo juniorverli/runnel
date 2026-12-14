@@ -343,13 +343,13 @@ fn has(errors: &[Diagnostic], code: &str) -> bool {
 
 #[test]
 fn gcs_dedup_requires_the_cursor_as_a_typed_destination_column() {
-    let connection =
+    let pipeline =
         |mode| json!({"id": "sample", "streams": [{"name": "items", "sync_mode": mode}]});
     for (sync_mode, write_mode) in [
         ("incremental", "append_deduped"),
         ("full_refresh", "overwrite_deduped"),
     ] {
-        let connection = connection(sync_mode);
+        let pipeline = pipeline(sync_mode);
         for (format, typed) in [
             (
                 "%Y-%m-%dT%H:%M:%SZ",
@@ -367,7 +367,7 @@ fn gcs_dedup_requires_the_cursor_as_a_typed_destination_column() {
                 write_mode,
                 json!({"id": {"type": "integer"}, "updated_at": typed}),
             );
-            let errors = crate::validate_configs(&cursor_source(format), &connection, &destination);
+            let errors = crate::validate_configs(&cursor_source(format), &pipeline, &destination);
             assert!(errors.is_empty(), "{write_mode} {typed}: {errors:?}");
         }
         let source = cursor_source("%Y-%m-%dT%H:%M:%SZ");
@@ -376,7 +376,7 @@ fn gcs_dedup_requires_the_cursor_as_a_typed_destination_column() {
             json!({"id": {"type": "integer"}, "updated_at": {"type": "string"}}),
         ] {
             let destination = gcs_destination(write_mode, invalid.clone());
-            let errors = crate::validate_configs(&source, &connection, &destination);
+            let errors = crate::validate_configs(&source, &pipeline, &destination);
             assert!(
                 has(&errors, CURSOR_UNTYPED_CODE),
                 "{write_mode} {invalid}: {errors:?}"
@@ -388,14 +388,14 @@ fn gcs_dedup_requires_the_cursor_as_a_typed_destination_column() {
             write_mode,
             json!({"id": {"type": "integer"}, "updated_at": {"type": ["null", "string"], "format": "date-time"}}),
         );
-        let errors = crate::validate_configs(&source, &connection, &union);
+        let errors = crate::validate_configs(&source, &pipeline, &union);
         assert!(errors.is_empty(), "{write_mode}: {errors:?}");
         // A union of two kinds is still JSON text, so it cannot rank.
         let union = gcs_destination(
             write_mode,
             json!({"id": {"type": "integer"}, "updated_at": {"type": ["integer", "string"]}}),
         );
-        let errors = crate::validate_configs(&source, &connection, &union);
+        let errors = crate::validate_configs(&source, &pipeline, &union);
         assert!(has(&errors, CURSOR_UNTYPED_CODE), "{errors:?}");
         // A day-formatted cursor cannot fill a date-time or integer column.
         for column in [
@@ -407,7 +407,7 @@ fn gcs_dedup_requires_the_cursor_as_a_typed_destination_column() {
                 json!({"id": {"type": "integer"}, "updated_at": column}),
             );
             let errors =
-                crate::validate_configs(&cursor_source("%Y-%m-%d"), &connection, &destination);
+                crate::validate_configs(&cursor_source("%Y-%m-%d"), &pipeline, &destination);
             assert!(has(&errors, CURSOR_FORMAT_CODE), "{column}: {errors:?}");
         }
     }
@@ -420,7 +420,7 @@ fn gcs_dedup_requires_the_cursor_as_a_typed_destination_column() {
         ("full_refresh", "overwrite"),
     ] {
         let destination = gcs_destination(write_mode, json!({"id": {"type": "integer"}}));
-        let errors = crate::validate_configs(&source, &connection(sync_mode), &destination);
+        let errors = crate::validate_configs(&source, &pipeline(sync_mode), &destination);
         assert!(errors.is_empty(), "{write_mode}: {errors:?}");
     }
 
@@ -431,7 +431,7 @@ fn gcs_dedup_requires_the_cursor_as_a_typed_destination_column() {
         .unwrap()
         .remove("incremental_sync");
     let destination = gcs_destination("overwrite_deduped", json!({"id": {"type": "integer"}}));
-    let errors = crate::validate_configs(&no_cursor, &connection("full_refresh"), &destination);
+    let errors = crate::validate_configs(&no_cursor, &pipeline("full_refresh"), &destination);
     assert!(errors.is_empty(), "{errors:?}");
 
     // A cursor declared through a local reference is still found.
@@ -440,13 +440,13 @@ fn gcs_dedup_requires_the_cursor_as_a_typed_destination_column() {
     referenced["definitions"] = json!({"cursor": cursor});
     referenced["streams"][0]["incremental_sync"] = json!({"$ref": "#/definitions/cursor"});
     let destination = gcs_destination("append_deduped", json!({"id": {"type": "integer"}}));
-    let errors = crate::validate_configs(&referenced, &connection("incremental"), &destination);
+    let errors = crate::validate_configs(&referenced, &pipeline("incremental"), &destination);
     assert!(has(&errors, CURSOR_UNTYPED_CODE), "{errors:?}");
 }
 
 #[test]
 fn dedup_cursors_must_be_static_fields_of_the_source_schema() {
-    let connection =
+    let pipeline =
         json!({"id": "sample", "streams": [{"name": "items", "sync_mode": "incremental"}]});
     let destination = gcs_destination(
         "append_deduped",
@@ -457,20 +457,20 @@ fn dedup_cursors_must_be_static_fields_of_the_source_schema() {
         .as_object_mut()
         .unwrap()
         .remove("updated_at");
-    let errors = crate::validate_configs(&missing, &connection, &destination);
+    let errors = crate::validate_configs(&missing, &pipeline, &destination);
     assert!(has(&errors, CURSOR_SCHEMA_CODE), "{errors:?}");
     assert!(!has(&errors, CURSOR_UNTYPED_CODE), "{errors:?}");
 
     let mut templated = cursor_source("%Y-%m-%dT%H:%M:%SZ");
     templated["streams"][0]["incremental_sync"]["cursor_field"] = json!("{{ config['cursor'] }}");
-    let errors = crate::validate_configs(&templated, &connection, &destination);
+    let errors = crate::validate_configs(&templated, &pipeline, &destination);
     assert!(has(&errors, CURSOR_TEMPLATED_CODE), "{errors:?}");
     assert!(!has(&errors, CURSOR_UNTYPED_CODE), "{errors:?}");
 
     // Outside dedup modes the source cursor is not parsed here.
     let mut append = destination.clone();
     append["write_mode"] = json!("append");
-    assert!(crate::validate_configs(&missing, &connection, &append).is_empty());
+    assert!(crate::validate_configs(&missing, &pipeline, &append).is_empty());
 }
 
 #[test]

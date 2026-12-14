@@ -1,8 +1,8 @@
 //! Bounded PostgreSQL source-family adapter.
 //!
 //! The source document is Runnel-native and describes only table/query
-//! metadata. Connection secrets are supplied separately by the project
-//! connection and are resolved at execution time.
+//! metadata. Pipeline secrets are supplied separately by the project
+//! pipeline and are resolved at execution time.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
@@ -69,7 +69,7 @@ impl SourceAdapter for PostgresSource {
                     "ssl_mode": {"type": "string", "enum": ["verify-full", "disable"], "default": "verify-full"},
                     "auth": {"type": "string", "enum": ["password", "gcp_iam"], "default": "password", "description": "`password` uses secrets.password; `gcp_iam` uses an Application Default Credentials token and needs a build with the gcp-iam feature."},
                     "replication_method": {"type": "string", "enum": ["standard", "cdc"], "default": "standard", "description": "`standard` reads tables via snapshot/cursor; `cdc` streams WAL changes from a logical replication slot."},
-                    "replication_slot": {"type": "string", "minLength": 1, "maxLength": 63, "description": "Prefix of the logical replication slot name when replication_method is cdc; each connection completes it with a digest of its id."},
+                    "replication_slot": {"type": "string", "minLength": 1, "maxLength": 63, "description": "Prefix of the logical replication slot name when replication_method is cdc; each pipeline completes it with a digest of its id."},
                     "schemas": {"type": "array", "items": {"type": "string", "minLength": 1, "maxLength": 63}, "description": "Optional schema filter for dynamic catalog discovery."},
                     "connect_timeout_seconds": {"type": "integer", "minimum": 1, "maximum": 60, "default": 10},
                     "statement_timeout_seconds": {"type": "integer", "minimum": 1, "maximum": 3600, "default": 120}
@@ -81,9 +81,9 @@ impl SourceAdapter for PostgresSource {
     fn compile_source_document(
         &self,
         source_document: &Value,
-        connection: &Value,
+        pipeline: &Value,
     ) -> Result<SourceDocumentPlan, runnel_core::Diagnostic> {
-        compile_document(source_document, connection)
+        compile_document(source_document, pipeline)
     }
 
     fn execute(&self, context: SourceRunContext<'_>) -> Result<ExecutionOutcome, ExecutionError> {
@@ -98,7 +98,7 @@ fn validate_auth_tls(auth: &str, ssl_mode: PostgresSslMode) -> Result<(), runnel
     if auth == "gcp_iam" && ssl_mode == PostgresSslMode::Disable {
         return Err(diag(
             "RNL-POSTGRES-IAM-NEEDS-TLS",
-            "connection",
+            "pipeline",
             "/config/ssl_mode",
             "GCP IAM authentication requires TLS. Set ssl_mode to verify-full.",
         ));
@@ -173,18 +173,18 @@ fn check_statements(
 
 fn compile_document(
     document: &Value,
-    connection: &Value,
+    pipeline: &Value,
 ) -> Result<SourceDocumentPlan, runnel_core::Diagnostic> {
-    let config = connection
+    let config = pipeline
         .get("config")
         .and_then(Value::as_object)
         .cloned()
         .ok_or_else(|| {
             diag(
                 "RNL-POSTGRES-CONFIG-INVALID",
-                "connection",
+                "pipeline",
                 "/config",
-                "Connection requires a PostgreSQL config object.",
+                "Pipeline requires a PostgreSQL config object.",
             )
         })?;
     if let Some(error) =
@@ -194,26 +194,26 @@ fn compile_document(
     {
         return Err(error);
     }
-    let auth = connection
+    let auth = pipeline
         .get("config")
         .and_then(|config| config.get("auth"))
         .and_then(Value::as_str)
         .unwrap_or("password");
     let ssl_mode = PostgresSslMode::parse(
-        connection
+        pipeline
             .get("config")
             .and_then(|config| config.get("ssl_mode")),
     )
     .ok_or_else(|| {
         diag(
             "RNL-POSTGRES-SSL-MODE-INVALID",
-            "connection",
+            "pipeline",
             "/config/ssl_mode",
             "ssl_mode must be verify-full or disable.",
         )
     })?;
     validate_auth_tls(auth, ssl_mode)?;
-    let has_password_ref = connection
+    let has_password_ref = pipeline
         .get("secrets")
         .and_then(Value::as_object)
         .and_then(|refs| refs.get("password"))
@@ -223,7 +223,7 @@ fn compile_document(
         "password" if !has_password_ref => {
             return Err(diag(
                 "RNL-POSTGRES-PASSWORD-REFERENCE-MISSING",
-                "connection",
+                "pipeline",
                 "/secrets/password",
                 "PostgreSQL password must be supplied through a secret reference.",
             ));
@@ -231,7 +231,7 @@ fn compile_document(
         "gcp_iam" if !cfg!(feature = "gcp-iam") => {
             return Err(diag(
                 "RNL-POSTGRES-IAM-NOT-COMPILED",
-                "connection",
+                "pipeline",
                 "/config/auth",
                 "GCP IAM authentication needs a build with the gcp-iam feature.",
             ));
@@ -240,14 +240,14 @@ fn compile_document(
         _ => {
             return Err(diag(
                 "RNL-POSTGRES-AUTH-INVALID",
-                "connection",
+                "pipeline",
                 "/config/auth",
                 "auth must be password or gcp_iam.",
             ));
         }
     }
     let secret_reference = |name: &str| {
-        connection
+        pipeline
             .get("secrets")
             .and_then(Value::as_object)
             .and_then(|refs| refs.get(name))
@@ -259,7 +259,7 @@ fn compile_document(
     if has_certificate != has_key {
         return Err(diag(
             "RNL-POSTGRES-CLIENT-CERTIFICATE-INCOMPLETE",
-            "connection",
+            "pipeline",
             "/secrets/client_certificate",
             "Client authentication needs both client_certificate and client_key secret references.",
         ));
@@ -267,7 +267,7 @@ fn compile_document(
     if has_certificate && ssl_mode == PostgresSslMode::Disable {
         return Err(diag(
             "RNL-POSTGRES-CLIENT-CERTIFICATE-NEEDS-TLS",
-            "connection",
+            "pipeline",
             "/config/ssl_mode",
             "Client authentication needs TLS; ssl_mode disable is not compatible with a client certificate.",
         ));
@@ -287,15 +287,15 @@ fn compile_document(
             "Source kind must be postgres.",
         ));
     }
-    let cdc_enabled = connection
+    let cdc_enabled = pipeline
         .get("config")
         .and_then(|c| c.get("replication_method"))
         .and_then(Value::as_str)
         == Some("cdc");
     // Dynamic mode: when the source document omits `streams`, tables are either named directly in
-    // `connection.streams` or discovered dynamically from `information_schema` during `discover`.
+    // `pipeline.streams` or discovered dynamically from `information_schema` during `discover`.
     if document.get("streams").is_none() {
-        return cdc::compile_dynamic_document(connection, cdc_enabled);
+        return cdc::compile_dynamic_document(pipeline, cdc_enabled);
     }
     let definitions = document
         .get("streams")
@@ -445,15 +445,15 @@ fn compile_document(
         };
         query_plans.push(json!({"schema":schema,"table":table,"primary_key":primary_key,"cursor_field":cursor,"cursor_kind":cursor_kind,"json_schema":item.get("json_schema").cloned().unwrap_or_else(|| json!({"type":"object"}))}));
     }
-    let selections = connection
+    let selections = pipeline
         .get("streams")
         .and_then(Value::as_array)
         .ok_or_else(|| {
             diag(
                 "RNL-POSTGRES-SELECTION-INVALID",
-                "connection",
+                "pipeline",
                 "/streams",
-                "Connection must select PostgreSQL streams.",
+                "Pipeline must select PostgreSQL streams.",
             )
         })?;
     let mut selected_streams = Vec::with_capacity(selections.len());
@@ -462,7 +462,7 @@ fn compile_document(
         reject_unknown(
             selection,
             &["name", "sync_mode"],
-            "connection",
+            "pipeline",
             "/streams",
             "RNL-POSTGRES-SELECTION-INVALID",
         )?;
@@ -472,7 +472,7 @@ fn compile_document(
             .ok_or_else(|| {
                 diag(
                     "RNL-POSTGRES-SELECTION-INVALID",
-                    "connection",
+                    "pipeline",
                     "/streams",
                     "Each stream selection requires a name.",
                 )
@@ -483,17 +483,17 @@ fn compile_document(
             .ok_or_else(|| {
                 diag(
                     "RNL-POSTGRES-SELECTION-INVALID",
-                    "connection",
+                    "pipeline",
                     "/streams",
-                    "Connection selects a stream not declared by the source.",
+                    "Pipeline selects a stream not declared by the source.",
                 )
             })?;
         if !selected.insert(index) {
             return Err(diag(
                 "RNL-POSTGRES-SELECTION-INVALID",
-                "connection",
+                "pipeline",
                 "/streams",
-                "Connection selects the same stream more than once.",
+                "Pipeline selects the same stream more than once.",
             ));
         }
         let mode = match selection.get("sync_mode").and_then(Value::as_str) {
@@ -502,7 +502,7 @@ fn compile_document(
             _ => {
                 return Err(diag(
                     "RNL-POSTGRES-SELECTION-INVALID",
-                    "connection",
+                    "pipeline",
                     "/streams",
                     "sync_mode must be full_refresh or incremental.",
                 ));
@@ -511,7 +511,7 @@ fn compile_document(
         if !streams[index].supported_sync_modes.contains(&mode) {
             return Err(diag(
                 "RNL-POSTGRES-SELECTION-INVALID",
-                "connection",
+                "pipeline",
                 "/streams",
                 "Incremental mode requires a cursor_field in the source document.",
             ));
@@ -524,14 +524,14 @@ fn compile_document(
     if selected_streams.is_empty() {
         return Err(diag(
             "RNL-POSTGRES-SELECTION-INVALID",
-            "connection",
+            "pipeline",
             "/streams",
-            "Connection must select at least one stream.",
+            "Pipeline must select at least one stream.",
         ));
     }
     let mut adapter_plan = json!({"version":1,"queries":query_plans});
     if cdc_enabled {
-        adapter_plan["cdc_slot"] = json!(cdc::connection_slot_name(connection)?);
+        adapter_plan["cdc_slot"] = json!(cdc::pipeline_slot_name(pipeline)?);
     }
     Ok(SourceDocumentPlan {
         streams,

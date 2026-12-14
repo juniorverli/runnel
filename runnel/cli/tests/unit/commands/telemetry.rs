@@ -9,7 +9,7 @@ fn summary<'a>(outcome: &'static str, error_code: Option<&'a str>) -> RunSummary
     let started = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
     RunSummary {
         run_id: "run-1",
-        connection_id: "orders-daily",
+        pipeline_id: "orders-daily",
         destination_type: "gcs",
         outcome,
         error_code,
@@ -41,7 +41,7 @@ fn partition_retry_logs_survive_a_disabled_sdk() {
     const MODE: &str = "RUNNEL_TEST_PARTITION_RETRY_LOG_MODE";
     if let Ok(mode) = std::env::var(MODE) {
         crate::register_destinations().unwrap();
-        // A native manifest of one stream with a parent, and a connection that asks for partition
+        // A native manifest of one stream with a parent, and a pipeline that asks for partition
         // retries on it.
         let dir = crate::tests::FixtureDir::new();
         let retry = serde_json::json!({"max_attempts": 1, "rules": [{"action": "ignore", "http_codes": [404]}]});
@@ -73,17 +73,17 @@ fn partition_retry_logs_survive_a_disabled_sdk() {
             }]
         });
         let source = dir.write("source.json", &manifest.to_string());
-        let connection = dir.write(
-            "connection.yaml",
+        let pipeline = dir.write(
+            "pipeline.yaml",
             "id: survey-memos-retry-example\nstreams:\n- name: memos\n  sync_mode: incremental\n  partition_retry: {retention: PT24H, max_retries_per_run: 50}\nconfig:\n  start_date: '2026-11-21T00:00:00Z'\n",
         );
         let destination = dir.write(
             "destination.yaml",
             "type: gcs\nbucket: example-bucket\nformat: parquet\nwrite_mode: append\nschema: {type: object, additionalProperties: true}\n",
         );
-        let loaded = crate::tests::load_files(&source, &connection, &destination).unwrap();
+        let loaded = crate::tests::load_files(&source, &pipeline, &destination).unwrap();
         let mut manifest: RunManifest = serde_json::from_value(serde_json::json!({
-            "schema_version": 1, "connection_id": "survey-memos-retry-example",
+            "schema_version": 1, "pipeline_id": "survey-memos-retry-example",
             "run_id": "run-1", "attempt_id": "attempt-1", "status": "succeeded",
             "created_at": "2026-11-21T12:00:00Z", "finished_at": "2026-11-21T12:00:01Z",
             "configuration": runnel_core::commit::ManifestInputs::default(),
@@ -109,7 +109,7 @@ fn partition_retry_logs_survive_a_disabled_sdk() {
         };
         let telemetry = Telemetry::disabled();
         let started = SystemTime::now();
-        let trace = telemetry.begin_run(&loaded.connection_id, "key", started);
+        let trace = telemetry.begin_run(&loaded.pipeline_id, "key", started);
         telemetry.record_result(
             &loaded,
             "run-1",
@@ -148,7 +148,7 @@ fn partition_retry_logs_survive_a_disabled_sdk() {
             let event = &events[0];
             assert_eq!(event["severity"], "INFO");
             assert_eq!(event["run_id"], "run-1");
-            assert_eq!(event["connection_id"], "survey-memos-retry-example");
+            assert_eq!(event["pipeline_id"], "survey-memos-retry-example");
             assert_eq!(
                 event["stream_sha256"],
                 runnel_core::digest::sha256_hex(br#"[null,"memos"]"#)
@@ -216,7 +216,7 @@ fn a_build_with_the_exporter_never_warns_that_it_is_unavailable() {
 }
 
 // No span or metric is recorded in these tests, so nothing is exported: building the
-// exporters opens no connection, and the shutdown of an empty pipeline sends nothing.
+// exporters opens no connection, and the shutdown of an empty exporter list sends nothing.
 #[cfg(feature = "otel-otlp")]
 mod exporter {
     use super::*;
@@ -335,9 +335,9 @@ mod signals {
         } = harness();
         let telemetry = std::sync::Arc::new(telemetry);
         let worker = std::sync::Arc::clone(&telemetry);
-        for connection_id in ["first", "second"] {
+        for pipeline_id in ["first", "second"] {
             worker.record_maintenance(&MaintenanceSummary {
-                connection_id,
+                pipeline_id,
                 outcome: "stopped",
                 listed: 1,
                 deleted: 0,
@@ -349,9 +349,9 @@ mod signals {
         telemetry.shutdown();
         let exported = metrics.get_finished_metrics().unwrap();
         let points = metric_points(&exported, "runnel.maintenance.passes");
-        for connection_id in ["first", "second"] {
+        for pipeline_id in ["first", "second"] {
             assert!(points.iter().any(|(attributes, _, _)| {
-                text(attributes, "connection_id").as_deref() == Some(connection_id)
+                text(attributes, "pipeline_id").as_deref() == Some(pipeline_id)
                     && text(attributes, "outcome").as_deref() == Some("stopped")
             }));
         }
@@ -490,7 +490,7 @@ mod signals {
                 Some(run_id)
             );
             assert_eq!(
-                text(&root.attributes, "runnel.connection_id").as_deref(),
+                text(&root.attributes, "runnel.pipeline_id").as_deref(),
                 Some("orders-daily")
             );
             assert_eq!(
@@ -645,7 +645,7 @@ mod signals {
         summary.started = SystemTime::now();
         summary.loaded = summary.started;
         let trace = harness.telemetry.begin_run_with_parent(
-            summary.connection_id,
+            summary.pipeline_id,
             "example-secret-invocation",
             summary.started,
             &parent,

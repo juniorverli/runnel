@@ -13,19 +13,19 @@ use super::log;
 pub(crate) struct CredentialLog {
     inner: Option<Arc<dyn RequestObserver>>,
     run_id: String,
-    connection_id: String,
+    pipeline_id: String,
 }
 
 impl CredentialLog {
     pub(crate) fn new(
         inner: Option<Arc<dyn RequestObserver>>,
         run_id: &str,
-        connection_id: &str,
+        pipeline_id: &str,
     ) -> Self {
         Self {
             inner,
             run_id: run_id.to_owned(),
-            connection_id: connection_id.to_owned(),
+            pipeline_id: pipeline_id.to_owned(),
         }
     }
 
@@ -34,7 +34,7 @@ impl CredentialLog {
             "severity": "WARNING",
             "message": message,
             "run_id": self.run_id,
-            "connection_id": self.connection_id,
+            "pipeline_id": self.pipeline_id,
             "stream": stream,
             "credential": credential,
         }));

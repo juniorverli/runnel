@@ -39,13 +39,13 @@ streams:
 ```
 
 A manifest of this type is saved as `manifests/<id>/manifest.yaml` of the bundle, with `api_version: runnel/v1`
-above its `kind: postgres`. The `source` block of the Connection names it by id and supplies non-secret `config`,
+above its `kind: postgres`. The `source` block of the Pipeline names it by id and supplies non-secret `config`,
 its secret reference and its host policy, and the `destination` block names where the rows go:
 
 ```yaml
-# connections/orders-prod/connection.yaml
+# pipelines/orders-prod/pipeline.yaml
 api_version: runnel/v1
-kind: connection
+kind: pipeline
 id: orders-prod
 source:
   manifest: orders-db
@@ -199,10 +199,10 @@ of the `test_decoding` output plugin. The server needs `wal_level = logical`, an
 must be allowed to create and read replication slots; `check` verifies the first and that each selected table
 is readable.
 
-Each connection owns one slot. `replication_slot` is a prefix (default `runnel_cdc`, lower-case
-letters, digits and underscores), and the connection completes it with a digest of its id, so two
-connections of the same database never advance each other's slot. A slot holds write-ahead log
-until it is advanced: drop the slot of a connection you remove.
+Each pipeline owns one slot. `replication_slot` is a prefix (default `runnel_cdc`, lower-case
+letters, digits and underscores), and the pipeline completes it with a digest of its id, so two
+pipelines of the same database never advance each other's slot. A slot holds write-ahead log
+until it is advanced: drop the slot of a pipeline you remove.
 
 The first read of a table is a snapshot. It waits, for up to 60 seconds, until every transaction
 that was open when the read started has ended, and the token records which transactions the
@@ -240,7 +240,7 @@ verification. The original A4 report retains its earlier failed attempts.
 
 The database tests execute fixture SQL, so they require both
 `RUNNEL_TEST_POSTGRES_DISPOSABLE=1` and an explicit nonzero u16
-`RUNNEL_TEST_POSTGRES_PORT`. Connections stay on `127.0.0.1`; missing or malformed
+`RUNNEL_TEST_POSTGRES_PORT`. Pipelines stay on `127.0.0.1`; missing or malformed
 selection refuses before opening the connection. The marker acknowledges that
 the selected database is an owned disposable fixture. It does not discover or
 authorize an ambient database. The shared hosted gate uses the same five exact

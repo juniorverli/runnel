@@ -154,7 +154,7 @@ fn item() -> (
         row: 0,
     };
     let record = serde_json::json!({"id":1,"count":1,"images":[{"id":2,"url":"https://files.example/a?token=canary","size":3}]});
-    let inventory = inventory_record("connection", &d, p, &record).unwrap();
+    let inventory = inventory_record("pipeline", &d, p, &record).unwrap();
     (d, inventory)
 }
 #[test]

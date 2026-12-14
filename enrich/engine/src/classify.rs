@@ -80,13 +80,13 @@ pub struct Classified {
 }
 
 fn refusal(code: &'static str, message: &'static str, detail: String) -> Vec<Diagnostic> {
-    vec![Diagnostic::new(code, "connection", "", message).with_detail(detail)]
+    vec![Diagnostic::new(code, "pipeline", "", message).with_detail(detail)]
 }
 
 impl Classifier {
     /// Plans the classification `operation`.
     ///
-    /// Manual mode takes its labels from the connection. Smart mode takes them from `taxonomy_file`,
+    /// Manual mode takes its labels from the pipeline. Smart mode takes them from `taxonomy_file`,
     /// the parsed file the operation names: `None` when the file does not exist, which waits for a
     /// taxonomy, and an error when it is a draft. `prompt_text` is the operation's `prompt:` file, a
     /// MiniJinja template that replaces the built-in prompt; it sees `taxonomy_name`,
@@ -174,7 +174,7 @@ impl Classifier {
     pub fn request(
         &self,
         input: ModelPart,
-        connection: &str,
+        pipeline: &str,
         default_model: &str,
         thinking_budget: Option<u32>,
     ) -> ModelRequest {
@@ -186,7 +186,7 @@ impl Classifier {
             seed: GENERATION_SEED,
             max_output_tokens: CLASSIFY_MAX_OUTPUT_TOKENS,
             thinking_budget: thinking_budget.unwrap_or(0),
-            connection: connection.to_owned(),
+            pipeline: pipeline.to_owned(),
             operation: self.operation.clone(),
         }
     }
@@ -197,11 +197,11 @@ impl Classifier {
         &self,
         model: &mut dyn Model,
         input: ModelPart,
-        connection: &str,
+        pipeline: &str,
         default_model: &str,
         thinking_budget: Option<u32>,
     ) -> Result<Classified, ModelError> {
-        let request = self.request(input, connection, default_model, thinking_budget);
+        let request = self.request(input, pipeline, default_model, thinking_budget);
         let response = model.generate(&request)?;
         Ok(Classified {
             verdict: self.interpret(&response.output)?,

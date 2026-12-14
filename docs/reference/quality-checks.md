@@ -7,7 +7,7 @@ A stream can declare checks on what a run is about to commit. Runnel evaluates t
 
 ## Declare the checks
 
-A stream selection of a Connection takes a `quality` block:
+A stream selection of a Pipeline takes a `quality` block:
 
 ```yaml
 streams:
@@ -24,7 +24,7 @@ streams:
         max_age: PT6H
 ```
 
-A manifest stream takes the same block as a default for every Connection that selects it. A check that the Connection declares replaces the manifest's check of the same name, as a whole: `on_fail` is not merged. The two schemas, `schemas/runnel-connection.schema.json` and `schemas/runnel-manifest.schema.json`, describe the block. A malformed block is refused by `runnel validate` with `RNL-QUALITY-CONFIG-INVALID`, and its path names the field.
+A manifest stream takes the same block as a default for every Pipeline that selects it. A check that the Pipeline declares replaces the manifest's check of the same name, as a whole: `on_fail` is not merged. The two schemas, `schemas/runnel-pipeline.schema.json` and `schemas/runnel-manifest.schema.json`, describe the block. A malformed block is refused by `runnel validate` with `RNL-QUALITY-CONFIG-INVALID`, and its path names the field.
 
 | Check | Settings | Passes when |
 | --- | --- | --- |
@@ -85,10 +85,10 @@ They appear in four places:
 
 - **The run result.** `runnel run --json` carries them as `quality` for a run that committed, a warning included. The text output prints one line per result that did not pass and the count of those that passed.
 - **The event.** Every run that evaluated checks writes one `runnel_quality_checks` event with the same results, at severity `ERROR` for a failure, `WARNING` for a warning and `INFO` otherwise. It is the place to read the results of a run that a check stopped. The event holds counts, field paths and timestamps, never a record or a value of a record.
-- **The control store.** A run records `RNL-QUALITY-CHECK-FAILED` as its terminal error code when a check stops publication. The object-store commit path stores the check results next to the run record at `quality/<connection>/<run>/<attempt>.json` with outcome `committed` or `stopped`. The shared table execution path also attempts to store a `stopped` report. The result write is best effort. Where a destination cannot store the report, read the run result and the `runnel_quality_checks` event.
-- **`runnel status`.** With `--run-id`, `runnel status` adds a `quality` object: `configured`, the checks of the Connection as they are now, and `result`, the record the run kept.
+- **The control store.** A run records `RNL-QUALITY-CHECK-FAILED` as its terminal error code when a check stops publication. The object-store commit path stores the check results next to the run record at `quality/<pipeline>/<run>/<attempt>.json` with outcome `committed` or `stopped`. The shared table execution path also attempts to store a `stopped` report. The result write is best effort. Where a destination cannot store the report, read the run result and the `runnel_quality_checks` event.
+- **`runnel status`.** With `--run-id`, `runnel status` adds a `quality` object: `configured`, the checks of the Pipeline as they are now, and `result`, the record the run kept.
 
-`runnel inspect --file <connection>` lists the configured checks of each stream, with the manifest defaults applied, as `quality` in `--json` and one `quality <stream>:` line in text.
+`runnel inspect --file <pipeline>` lists the configured checks of each stream, with the manifest defaults applied, as `quality` in `--json` and one `quality <stream>:` line in text.
 
 ## Diagnostics
 

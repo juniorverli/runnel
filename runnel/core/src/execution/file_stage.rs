@@ -65,7 +65,7 @@ pub const RAW_DIRECTORY: &str = "raw";
 /// reads a file.
 pub const FILES_DIRECTORY: &str = "_files";
 
-/// One stream's file landing, compiled from the connection's `files` block and the manifest's
+/// One stream's file landing, compiled from the pipeline's `files` block and the manifest's
 /// `file_uploader`.
 #[derive(Clone)]
 pub(crate) struct StreamFiles {
@@ -254,7 +254,7 @@ fn render_text(
 /// Whether `name` is `/`-separated segments of `[A-Za-z0-9._-]`, none empty, `.` or `..`, within
 /// [`MAX_FILE_NAME_BYTES`] of the rendered part.
 pub(crate) fn valid_object_name(name: &str) -> bool {
-    // `raw/<connection>/_files/<stream>/` comes first; the rest is the rendered name.
+    // `raw/<pipeline>/_files/<stream>/` comes first; the rest is the rendered name.
     let rendered = name.splitn(5, '/').nth(4).unwrap_or_default();
     !rendered.is_empty()
         && rendered.len() <= MAX_FILE_NAME_BYTES
@@ -268,7 +268,7 @@ pub(crate) fn valid_object_name(name: &str) -> bool {
         })
 }
 
-/// Whether `segment` is one layout segment (a stream or connection name).
+/// Whether `segment` is one layout segment (a stream or pipeline name).
 pub(crate) fn valid_layout_segment(segment: &str) -> bool {
     !segment.is_empty()
         && segment != "."
@@ -417,7 +417,7 @@ type PooledSink = Box<dyn FileSink + Send>;
 pub(super) struct FileRunState {
     counters: Mutex<RunCounters>,
     /// The sinks of earlier pages, by stream, kept to the end of the run. Opening a sink can build
-    /// a storage client with its own token and connections, and a child stream's page often holds
+    /// a storage client with its own token and pipelines, and a child stream's page often holds
     /// the one file of one parent record, so each worker's sink is opened once per run, never once
     /// per page. A sink whose page failed is dropped, never reused.
     sinks: Mutex<BTreeMap<usize, Vec<PooledSink>>>,

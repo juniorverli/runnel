@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Deletes what the cloud proof wrote: the control prefix and the data prefix of each
-# connection in CLOUD_PROOF_OWN_CONNECTIONS, or of the subset named in CLOUD_PROOF_ONLY (a space-separated list
+# pipeline in CLOUD_PROOF_OWN_PIPELINES, or of the subset named in CLOUD_PROOF_ONLY (a space-separated list
 # of those ids). Nothing else is deleted. Other proofs' objects under the same prefixes are listed
 # and left in place. The script lists first, saves the list, deletes, then checks that each prefix
 # it touched is empty.
@@ -13,12 +13,12 @@ set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
 cloud_proof_require_work
 
-selected="$CLOUD_PROOF_OWN_CONNECTIONS"
+selected="$CLOUD_PROOF_OWN_PIPELINES"
 if [[ -n "${CLOUD_PROOF_ONLY:-}" ]]; then
     for id in $CLOUD_PROOF_ONLY; do
-        case " $CLOUD_PROOF_OWN_CONNECTIONS " in
+        case " $CLOUD_PROOF_OWN_PIPELINES " in
             *" $id "*) ;;
-            *) cloud_proof_die "not one of this proof's connections: $id" ;;
+            *) cloud_proof_die "not one of this proof's pipelines: $id" ;;
         esac
     done
     selected="$CLOUD_PROOF_ONLY"
@@ -48,13 +48,13 @@ objects="$(grep -c -v '^#' "$LISTING" || true)"
 echo "proof: $objects objects listed under $(echo "$prefixes" | wc -l | tr -d ' ') prefixes, saved to $LISTING" >&2
 
 # Other proofs' state under the same families: listed for the record, never deleted here.
-others="$(gcloud storage ls --project "$CLOUD_PROOF_PROJECT" "gs://$CLOUD_PROOF_BUCKET/connections/" 2>/dev/null | sed "s#gs://$CLOUD_PROOF_BUCKET/##" |
-    grep "^connections/$CLOUD_PROOF_CONNECTION_PREFIX" || true)"
+others="$(gcloud storage ls --project "$CLOUD_PROOF_PROJECT" "gs://$CLOUD_PROOF_BUCKET/pipelines/" 2>/dev/null | sed "s#gs://$CLOUD_PROOF_BUCKET/##" |
+    grep "^pipelines/$CLOUD_PROOF_PIPELINE_PREFIX" || true)"
 while IFS= read -r prefix; do
     [[ -n "$prefix" ]] || continue
     own=0
-    for id in $CLOUD_PROOF_OWN_CONNECTIONS; do
-        [[ "$prefix" == "connections/$id/" ]] && own=1
+    for id in $CLOUD_PROOF_OWN_PIPELINES; do
+        [[ "$prefix" == "pipelines/$id/" ]] && own=1
     done
     if [[ $own -eq 0 ]]; then
         echo "proof: left in place, not this proof's: $prefix" >&2

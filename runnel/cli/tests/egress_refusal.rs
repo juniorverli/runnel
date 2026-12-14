@@ -1,6 +1,6 @@
 #![cfg(all(feature = "http", any(feature = "gcs", feature = "localfs")))]
 //! The egress policy of the source client, seen from the CLI: a `dry-run` against a private or
-//! metadata address is refused as `UnsafeRequest` unless the connection allows the host, and a
+//! metadata address is refused as `UnsafeRequest` unless the pipeline allows the host, and a
 //! debug build reaches loopback addresses only when the strict hook is not set.
 
 #[path = "support/legacy_args.rs"]
@@ -56,8 +56,8 @@ streams:
     )
 }
 
-/// A connection, with `network.allow_hosts` written as the given YAML list when one is passed.
-fn connection(allow_hosts: Option<&str>) -> String {
+/// A pipeline, with `network.allow_hosts` written as the given YAML list when one is passed.
+fn pipeline(allow_hosts: Option<&str>) -> String {
     let allow = allow_hosts
         .map(|hosts| format!("network:\n  allow_hosts: {hosts}\n"))
         .unwrap_or_default();
@@ -86,7 +86,7 @@ fn file_read(name: &str, url_base: &str, allow_hosts: Option<&str>) -> (Output, 
     run_cli(name, url_base, allow_hosts, true, &["read"])
 }
 
-/// Runs the command `args` with a source and a connection written from the arguments.
+/// Runs the command `args` with a source and a pipeline written from the arguments.
 fn run_cli(
     name: &str,
     url_base: &str,
@@ -102,16 +102,16 @@ fn run_cli(
     )
     .unwrap();
     std::fs::write(
-        dir.join("connection.yaml"),
-        format!("{}limits:\n  max_retries: 0\n", connection(allow_hosts)),
+        dir.join("pipeline.yaml"),
+        format!("{}limits:\n  max_retries: 0\n", pipeline(allow_hosts)),
     )
     .unwrap();
     let mut expanded: Vec<String> = args.iter().map(|argument| (*argument).to_owned()).collect();
     expanded.extend([
         "--source".to_owned(),
         dir.join("source.yaml").to_string_lossy().into_owned(),
-        "--connection".to_owned(),
-        dir.join("connection.yaml").to_string_lossy().into_owned(),
+        "--pipeline".to_owned(),
+        dir.join("pipeline.yaml").to_string_lossy().into_owned(),
     ]);
     let mut command = Command::new(env!("CARGO_BIN_EXE_runnel"));
     command
@@ -136,7 +136,7 @@ fn rendered(output: &Output) -> String {
 }
 
 #[test]
-fn strict_hook_refuses_loopback_before_any_connection() {
+fn strict_hook_refuses_loopback_before_any_pipeline() {
     let (output, elapsed) = dry_run("strict-loopback", "https://127.0.0.1:1/", None, true);
     let text = rendered(&output);
     assert!(!output.status.success(), "{text}");

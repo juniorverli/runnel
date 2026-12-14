@@ -12,7 +12,7 @@ fn external_terminal_status_carries_the_success_facts() {
     let created_at: DateTime<Utc> = "2026-11-01T10:00:00Z".parse().unwrap();
     let facts = ExternalRecordFacts {
         schema_version: POINTER_SCHEMA_VERSION,
-        connection_id: "connection-1",
+        pipeline_id: "pipeline-1",
         run_id: "run-1",
         attempt_id: "attempt-1",
         created_at,

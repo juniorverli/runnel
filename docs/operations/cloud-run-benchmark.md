@@ -16,7 +16,7 @@ image runs `runnel serve`, which accepts authenticated `POST /run` requests at t
 Cloud Run platform boundary and calls the same CLI/core transaction.
 
 The repository [Dockerfile](../../deploy/Dockerfile) builds the locked runtime binary as a
-non-root image and carries no connection configuration: the deployment supplies it at runtime. Check the image locally before any registry
+non-root image and carries no pipeline configuration: the deployment supplies it at runtime. Check the image locally before any registry
 publication:
 
 ```sh
@@ -31,7 +31,7 @@ Create four different service accounts before planning:
 * **Benchmark:** Terraform grants Cloud Run invocation only on the candidate Job.
   Benchmark operators use this identity for Job trials.
 * **Runtime:** Terraform grants object access on managed folders under the
-  connection's `connections`, `commits`, `outcomes`, `runs`, `staging`, and
+  pipeline's `pipelines`, `commits`, `outcomes`, `runs`, `staging`, and
   `data` prefixes, and Secret Manager access only on the listed secret IDs. Managed
   folders make prefix-scoped object listing possible; a bucket-level condition on
   `resource.name` cannot scope `storage.objects.list`. The existing bucket must have
@@ -44,19 +44,19 @@ Create four different service accounts before planning:
 
 The Terraform variables require four distinct identities. It never selects the
 default Compute or Cloud Run service account, grants unauthenticated invocation, or
-sets a nonzero minimum instance count. GCS conditional IAM is connection scoped;
-the exact configured destination prefix must remain beneath the same connection
+sets a nonzero minimum instance count. GCS conditional IAM is pipeline scoped;
+the exact configured destination prefix must remain beneath the same pipeline
 namespace, as required by the Runnel commit contract.
 
-The source, connection, and destination paths are container-local paths. Package
+The source, pipeline, and destination paths are container-local paths. Package
 reviewed immutable configuration with the benchmark image or its deployment bundle;
 do not put credentials or secret values in the image. The Service endpoint does not
 accept configuration paths from requests. Configure `secret_ids` with exact Secret
-Manager resources referenced by that connection.
+Manager resources referenced by that pipeline.
 
 For rotating OAuth credentials, list the refresh-token secret in
 `rotating_secret_ids` and configure a shared `oauth_coordination_bucket` when
-connections use different buckets. Terraform grants access only to each
+pipelines use different buckets. Terraform grants access only to each
 credential's exact guard object. See [OAuth rotation and recovery](oauth-rotation.md)
 for the shared-bucket contract and generation-matched recovery procedure.
 
@@ -65,8 +65,8 @@ for the shared-bucket contract and generation-matched recovery procedure.
 Start with [example-workload.json](../../dev/benchmarks/cloud-run/example-workload.json).
 It defines 20 configurations, a 15-minute default cadence, one explicit 30-minute
 override, a region, and a grouping mode. Replace the example IDs, groups, and region
-with the approved workload. For `per_connection`, provide a distinct group label for
-each connection. `grouped` uses labels to assign connections to concurrent
+with the approved workload. For `per_pipeline`, provide a distinct group label for
+each pipeline. `grouped` uses labels to assign pipelines to concurrent
 measurement cohorts. The generated matrix includes one Job and one Service trial
 per configuration. Both current deployment candidates run one configuration per
 resource; co-locating several configs in one runtime is a separate, deferred
@@ -78,10 +78,10 @@ cargo run --release --manifest-path dev/benchmarks/cloud-run/Cargo.toml -- \
 ```
 
 Create a separate Terraform variable file and isolated state workspace for each
-connection candidate. The module intentionally provisions one connection at a time;
+pipeline candidate. The module intentionally provisions one pipeline at a time;
 reusing one workspace would replace the preceding candidate. Each variable file must
-contain explicit `project_id`, `region`, bucket, image digest, connection ID, the
-local `connection_config_file` used for the managed cadence, container config paths,
+contain explicit `project_id`, `region`, bucket, image digest, pipeline ID, the
+local `pipeline_config_file` used for the managed cadence, container config paths,
 the scheduler, benchmark, runtime, and deployment identity emails, and exact secret
 IDs. Run formatting and static validation only:
 
@@ -92,25 +92,25 @@ terraform -chdir=<runnel-deploy>/gcp validate
 terraform -chdir=<runnel-deploy>/gcp plan -var-file=/path/to/approved.tfvars
 ```
 
-Use a distinct Terraform workspace or backend key for each connection and preserve
-the approved variable file-to-connection mapping with the benchmark artifacts. The
-`group` field assigns connections to a trial cohort; this candidate deployment runs
-each connection independently. It does not co-locate multiple connection configs
+Use a distinct Terraform workspace or backend key for each pipeline and preserve
+the approved variable file-to-pipeline mapping with the benchmark artifacts. The
+`group` field assigns pipelines to a trial cohort; this candidate deployment runs
+each pipeline independently. It does not co-locate multiple pipeline configs
 inside one Cloud Run runtime. A co-located runtime comparison remains open for a
 future benchmark implementation.
 
 These commands do not apply infrastructure. Inspect the plan for distinct principals,
-conditional connection paths, exact secret bindings, authenticated invocation, and
+conditional pipeline paths, exact secret bindings, authenticated invocation, and
 zero minimum instances. Destroy the temporary deployment after the approved trial
-using the same variable file. Each deployment also creates that connection's UTC
-Cloud Scheduler job; the connection YAML schedule controls its cadence. Do not run
+using the same variable file. Each deployment also creates that pipeline's UTC
+Cloud Scheduler job; the pipeline YAML schedule controls its cadence. Do not run
 apply/destroy without approved target values and an explicit operator decision.
 
-For each topology, launch all 20 independently provisioned connection trials as one
+For each topology, launch all 20 independently provisioned pipeline trials as one
 concurrent wave: execute
 the Job candidates with the dedicated benchmark identity and invoke the Service candidates
 with authenticated HTTP `POST /run` requests using the scheduler identity. Include
-an explicit stable `x-runnel-idempotency-key` for each connection and topology. Use
+an explicit stable `x-runnel-idempotency-key` for each pipeline and topology. Use
 the profile's grouping arrangement, then repeat the normal 15-minute cadence when
 projecting monthly cost; cadence does not mean spacing the 20 benchmark invocations
 15 minutes apart. Finish one topology's wave before starting the other so the
@@ -126,8 +126,8 @@ Startup and memory metrics are sampled every 60 seconds; retain their raw
 distributions and mark a sample incomplete when no observation covers its execution
 window. Do not claim an exact peak from a window with no memory observation. Record
 configured vCPU and memory allocations separately from observed memory. A measurement is complete
-only when all 20 connections have one sample for each topology and every sample has:
-`sample_id`, `topology` (`job` or `service`), `connection_id`, `group`, actual
+only when all 20 pipelines have one sample for each topology and every sample has:
+`sample_id`, `topology` (`job` or `service`), `pipeline_id`, `group`, actual
 `concurrency`, UTC execution start time, `startup_ms`, `peak_memory_bytes`,
 `metrics_export_reference`, positive `startup_observation_count` and
 `memory_observation_count`, `duration_ms` (including startup), `allocated_vcpu`,
@@ -138,7 +138,7 @@ references alongside the JSON. Do not substitute declared allocation for observe
 memory or elapsed time times allocation for billable units.
 
 The report checks concurrency against the measured execution windows: all 20
-connections must overlap for each topology, and each sample's group concurrency must
+pipelines must overlap for each topology, and each sample's group concurrency must
 match the maximum overlap in that group. Use Cloud Run execution/service timestamps
 and durations for those windows; a planned group size or manually entered
 concurrency number alone is rejected as evidence.
@@ -149,7 +149,7 @@ exclusion flags set to true. The baseline must use the same cost basis; prefer
 effective rates from the approved billing account when comparing an actual measured
 baseline. Billing units must come from the Cloud Billing export
 and include startup and any platform minimums as billed. The monthly projection uses
-those measured units and the connection cadence; startup, elapsed duration, peak
+those measured units and the pipeline cadence; startup, elapsed duration, peak
 memory, and configured allocation remain separately reported measurements and do
 not stand in for billed usage. It excludes shared GCS storage and network for both
 sides. Preserve the raw samples in the output so another operator can recompute the
@@ -177,7 +177,7 @@ approved project, billing and the deployment identities in
 [Prerequisites and identity boundaries](#prerequisites-and-identity-boundaries). No command in
 this repository runs it, and this page records no result.
 
-1. Set the candidate's memory to 512 MiB in each connection's variable file:
+1. Set the candidate's memory to 512 MiB in each pipeline's variable file:
    `job_memory = "512Mi"` and `service_memory = "512Mi"`. The variables are defined in
    `gcp/variables.tf` of the deployment repository (`runnel-deploy`): `job_memory` at line 166 and `service_memory` at
    line 200, both defaulting to `"1Gi"`. Keep `job_cpu` and `service_cpu` at `"1"` (lines 160

@@ -59,11 +59,11 @@ fn gcs_empty_overwrite_policy_preserves_all_views_and_cursors_for_an_empty_selec
                 for filtered in [false, true] {
                     let fixture = FixtureDir::new();
                     let source_path = fixture.write("source.json", &source().to_string());
-                    let connection = json!({"id":"empty-guard","streams":[
+                    let pipeline = json!({"id":"empty-guard","streams":[
                         {"name":"first","sync_mode":"full_refresh"},
                         {"name":"second","sync_mode":"full_refresh"}
                     ]});
-                    let connection_path = fixture.write("connection.json", &connection.to_string());
+                    let pipeline_path = fixture.write("pipeline.json", &pipeline.to_string());
                     let destination = json!({"type":"gcs", "bucket":"example-bucket", "format":format,
                         "write_mode":mode, "reject_empty_overwrite":enabled,
                         "schema":{"type":"object","required":["id"],"properties":{"id":{"type":"integer"}}}
@@ -71,7 +71,7 @@ fn gcs_empty_overwrite_policy_preserves_all_views_and_cursors_for_an_empty_selec
                     let destination_path =
                         fixture.write("destination.json", &destination.to_string());
                     let loaded =
-                        load_files(&source_path, &connection_path, &destination_path).unwrap();
+                        load_files(&source_path, &pipeline_path, &destination_path).unwrap();
                     let store = Store::default();
                     let mut control = store.clone();
                     let policy = runnel_core::commit::gcs_run_lease_policy(60).unwrap();
@@ -94,7 +94,7 @@ fn gcs_empty_overwrite_policy_preserves_all_views_and_cursors_for_an_empty_selec
                     )
                     .unwrap();
                     assert_eq!(initial.status, TerminalStatus::Succeeded);
-                    let path = "connections/empty-guard/commit-pointer.json";
+                    let path = "pipelines/empty-guard/commit-pointer.json";
                     let previous = control.read(path, Duration::from_secs(1)).unwrap().unwrap();
                     let mut prior: CommitPointer = serde_json::from_slice(&previous.bytes).unwrap();
                     // Overwrite normally clears existing incremental state. A refused
@@ -139,7 +139,7 @@ fn gcs_empty_overwrite_policy_preserves_all_views_and_cursors_for_an_empty_selec
                         fixture.write("source.json", &filtered_source.to_string());
                     }
                     let loaded =
-                        load_files(&source_path, &connection_path, &destination_path).unwrap();
+                        load_files(&source_path, &pipeline_path, &destination_path).unwrap();
                     let mut http = SourceRows {
                         empty_second: !filtered,
                         calls: 0,
@@ -202,8 +202,8 @@ fn gcs_empty_overwrite_policy_preserves_all_views_and_cursors_for_an_empty_selec
 fn gcs_empty_overwrite_policy_is_optional_boolean_and_append_still_accepts_empty_streams() {
     let fixture = FixtureDir::new();
     let source_path = fixture.write("source.json", &source().to_string());
-    let connection_path = fixture.write(
-        "connection.json",
+    let pipeline_path = fixture.write(
+        "pipeline.json",
         &json!({"id":"empty-append","streams":[
             {"name":"first","sync_mode":"full_refresh"},{"name":"second","sync_mode":"full_refresh"}
         ]})
@@ -213,12 +213,12 @@ fn gcs_empty_overwrite_policy_is_optional_boolean_and_append_still_accepts_empty
         "schema":{"type":"object","properties":{"id":{"type":"integer"}}}
     });
     let destination_path = fixture.write("destination.json", &destination.to_string());
-    let original = load_files(&source_path, &connection_path, &destination_path).unwrap();
+    let original = load_files(&source_path, &pipeline_path, &destination_path).unwrap();
     assert!(original.plan.destination().unwrap().reject_empty_overwrite);
     for invalid in [json!("true"), json!(1), json!(null)] {
         destination["reject_empty_overwrite"] = invalid;
         fixture.write("destination.json", &destination.to_string());
-        let failure = load_files(&source_path, &connection_path, &destination_path)
+        let failure = load_files(&source_path, &pipeline_path, &destination_path)
             .err()
             .unwrap();
         assert!(
@@ -230,7 +230,7 @@ fn gcs_empty_overwrite_policy_is_optional_boolean_and_append_still_accepts_empty
     }
     destination["reject_empty_overwrite"] = json!(true);
     fixture.write("destination.json", &destination.to_string());
-    let loaded = load_files(&source_path, &connection_path, &destination_path).unwrap();
+    let loaded = load_files(&source_path, &pipeline_path, &destination_path).unwrap();
     let store = Store::default();
     let (manifest, _) = run_with_ports(
         &loaded,
@@ -268,16 +268,16 @@ fn bigquery_empty_overwrite_failure_is_durable_and_has_no_provider_effects() {
                 });
             }
             let source_path = fixture.write("source.json", &document.to_string());
-            let connection = json!({"id":"empty-bq", "streams":[
+            let pipeline = json!({"id":"empty-bq", "streams":[
                 {"name":"first","sync_mode":"full_refresh"}, {"name":"second","sync_mode":"full_refresh"}
             ]});
-            let connection_path = fixture.write("connection.json", &connection.to_string());
+            let pipeline_path = fixture.write("pipeline.json", &pipeline.to_string());
             let destination_path = fixture.write("destination.json", &json!({
                 "type":"bigquery", "project_id":"test-project", "dataset_id":"test_dataset", "location":"US",
                 "table_prefix":"runnel", "write_mode":mode, "reject_empty_overwrite":true,
                 "schema":{"type":"object","required":["id"],"properties":{"id":{"type":"integer"}}}
             }).to_string());
-            let loaded = load_files(&source_path, &connection_path, &destination_path).unwrap();
+            let loaded = load_files(&source_path, &pipeline_path, &destination_path).unwrap();
             let requests = Arc::new(std::sync::Mutex::new(Vec::new()));
             let mut bigquery = runnel_bigquery::BigQueryRestClient::new(
                 BigQueryReplies {

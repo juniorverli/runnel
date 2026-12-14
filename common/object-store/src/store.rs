@@ -11,7 +11,7 @@ use std::time::Duration;
 /// What a staging collection found and, when it deleted, what became of each object.
 #[derive(Debug, Default)]
 pub struct StagingGarbage {
-    /// Objects the listing of the connection's staging prefix held.
+    /// Objects the listing of the pipeline's staging prefix held.
     pub listed: u64,
     /// Unreferenced objects, when nothing was deleted.
     pub found: Vec<runnel_core::commit::StagedListing>,
@@ -44,7 +44,7 @@ pub struct ObjectStore<C> {
     /// The hidden root control records live under: `[<prefix>/]_runnel`.
     pub control_root: String,
     pub client: C,
-    /// Where this store lands raw files, when the run's connection declares any.
+    /// Where this store lands raw files, when the run's pipeline declares any.
     file_sinks: Option<std::sync::Arc<dyn runnel_core::execution::FileSinkProvider>>,
 }
 
@@ -140,7 +140,7 @@ impl<C: StorageClient> ObjectStore<C> {
         Ok(object.bytes)
     }
 
-    /// The connection's staged objects (under `<prefix>/_runnel/staging/<connection>/`) that nothing
+    /// The pipeline's staged objects (under `<prefix>/_runnel/staging/<pipeline>/`) that nothing
     /// references and that were last written before `now - min_age`; with `delete`, each is
     /// deleted at the generation listed (an object rewritten since is kept). One monotonic
     /// budget and the cancellation signal cover the listing, the reference traversal and the
@@ -148,18 +148,18 @@ impl<C: StorageClient> ObjectStore<C> {
     /// every reference check completed. See [`runnel_core::commit::unreferenced_staging`].
     pub fn collect_staging_garbage(
         &mut self,
-        connection_id: &str,
+        pipeline_id: &str,
         prefix: &str,
         now: chrono::DateTime<chrono::Utc>,
         options: &StagingGcOptions<'_>,
     ) -> Result<StagingGarbage, CommitError> {
-        if !runnel_core::commit::valid_segment(connection_id) {
-            return Err(CommitError::InvalidConnectionId);
+        if !runnel_core::commit::valid_segment(pipeline_id) {
+            return Err(CommitError::InvalidPipelineId);
         }
         // The pointer that names what is referenced lies under the same prefix as the staging.
         self.set_control_prefix(prefix);
         let staging = format!(
-            "{}/{connection_id}/",
+            "{}/{pipeline_id}/",
             runnel_core::commit::hidden_area::staging_root(prefix)
         );
         let mut history =
@@ -177,7 +177,7 @@ impl<C: StorageClient> ObjectStore<C> {
         };
         let garbage = runnel_core::commit::unreferenced_staging_with_history(
             self,
-            connection_id,
+            pipeline_id,
             &listed,
             now,
             options.min_age,
@@ -263,45 +263,45 @@ impl<C: StorageClient> ObjectPort for ObjectStore<C> {
     }
 }
 
-/// Why a tool that reads an existing connection stopped: no commit pointer under the hidden root
-/// it was given. Starting the connection over there would lose its state, so the tool refuses.
+/// Why a tool that reads an existing pipeline stopped: no commit pointer under the hidden root
+/// it was given. Starting the pipeline over there would lose its state, so the tool refuses.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ConnectionLookup {
-    /// No commit pointer for the connection under `location`.
+pub enum PipelineLookup {
+    /// No commit pointer for the pipeline under `location`.
     NotFound { location: String },
     /// The control store could not be read.
     Unavailable,
 }
 
-/// The diagnostic code of a connection that has no commit pointer under the given prefix.
-pub const CONNECTION_NOT_FOUND: &str = "connection_not_found";
+/// The diagnostic code of a pipeline that has no commit pointer under the given prefix.
+pub const PIPELINE_NOT_FOUND: &str = "pipeline_not_found";
 
-impl std::fmt::Display for ConnectionLookup {
+impl std::fmt::Display for PipelineLookup {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::NotFound { location } => write!(
                 f,
-                "{CONNECTION_NOT_FOUND}: no commit pointer for this connection under {location}; check the destination prefix (the connection documents' prefix, or --prefix)"
+                "{PIPELINE_NOT_FOUND}: no commit pointer for this pipeline under {location}; check the destination prefix (the pipeline documents' prefix, or --prefix)"
             ),
             Self::Unavailable => f.write_str("control_store_unavailable"),
         }
     }
 }
 
-/// Require that `connection_id` has a commit pointer in `control`, whose hidden root `location`
+/// Require that `pipeline_id` has a commit pointer in `control`, whose hidden root `location`
 /// names. A read-only or maintenance tool calls it before anything else.
-pub fn require_connection(
+pub fn require_pipeline(
     control: &mut impl CommitControlPort,
     location: &str,
-    connection_id: &str,
+    pipeline_id: &str,
     timeout: Duration,
-) -> Result<(), ConnectionLookup> {
-    match control.read(&runnel_core::commit::pointer_path(connection_id), timeout) {
+) -> Result<(), PipelineLookup> {
+    match control.read(&runnel_core::commit::pointer_path(pipeline_id), timeout) {
         Ok(Some(_)) => Ok(()),
-        Ok(None) => Err(ConnectionLookup::NotFound {
+        Ok(None) => Err(PipelineLookup::NotFound {
             location: location.to_owned(),
         }),
-        Err(_) => Err(ConnectionLookup::Unavailable),
+        Err(_) => Err(PipelineLookup::Unavailable),
     }
 }
 

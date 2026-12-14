@@ -2,9 +2,9 @@
 //! class of its effect:
 //!
 //! - a tool with an effect is refused unless the server was started with `--allow-effects`;
-//! - a tool that deletes or resets takes `confirm`, `<connection id>:<effect>[:<stream>]`, and the
+//! - a tool that deletes or resets takes `confirm`, `<pipeline id>:<effect>[:<stream>]`, and the
 //!   server refuses the call after `--max-destructive-calls` of them;
-//! - `--allow-connection` and `--allow-destination-location` bound the Connections a tool may
+//! - `--allow-pipeline` and `--allow-destination-location` bound the Pipelines a tool may
 //!   load and the places it may write;
 //! - every path the call names is resolved once, here, and the same files are compared again
 //!   just before the child starts, so a link that is swapped in between is noticed.
@@ -64,8 +64,8 @@ impl Class {
 
 /// The lists and the bound the operator started the server with.
 pub(crate) struct Policy {
-    /// The Connection documents a tool may load, resolved. Empty: any inside the working directory.
-    pub(crate) connections: Vec<PathBuf>,
+    /// The Pipeline documents a tool may load, resolved. Empty: any inside the working directory.
+    pub(crate) pipelines: Vec<PathBuf>,
     /// The places a tool may write, as the Destination document names them. Empty: any.
     pub(crate) locations: Vec<String>,
     /// The calls of tools that delete or reset that one process allows.
@@ -78,12 +78,12 @@ pub(crate) const DEFAULT_MAX_DESTRUCTIVE: usize = 10;
 
 impl Policy {
     pub(crate) fn new(
-        connections: Vec<PathBuf>,
+        pipelines: Vec<PathBuf>,
         locations: Vec<String>,
         max_destructive: usize,
     ) -> Self {
         Self {
-            connections,
+            pipelines,
             locations,
             max_destructive,
             used: AtomicUsize::new(0),
@@ -150,7 +150,7 @@ fn digest_of(path: &Path) -> Option<String> {
 
 /// What the guard let through: the paths of the call as they were resolved, once.
 pub(crate) struct Admitted {
-    connections: Vec<(PathBuf, Use)>,
+    pipelines: Vec<(PathBuf, Use)>,
     paths: Vec<(&'static str, PathBuf)>,
     pins: Vec<Pinned>,
 }
@@ -159,15 +159,15 @@ impl Admitted {
     /// A call that names no path.
     pub(crate) fn none() -> Self {
         Self {
-            connections: Vec::new(),
+            pipelines: Vec::new(),
             paths: Vec::new(),
             pins: Vec::new(),
         }
     }
 
-    /// The Connection of the call. A tool that takes one is never run without it.
-    pub(crate) fn connection(&self) -> &Path {
-        self.connections
+    /// The Pipeline of the call. A tool that takes one is never run without it.
+    pub(crate) fn pipeline(&self) -> &Path {
+        self.pipelines
             .first()
             .map(|(path, _)| path.as_path())
             .unwrap_or_else(|| Path::new(""))
@@ -183,7 +183,7 @@ impl Admitted {
     }
 
     /// Resolve the same paths again and compare them with what the guard admitted: the files, their
-    /// content, and the links the Connection follows. A change refuses the call.
+    /// content, and the links the Pipeline follows. A change refuses the call.
     ///
     /// This closes the gap between the guard and the first thing a tool does. It does not close the
     /// instant between this check and the moment the child opens the file by name: the child, not
@@ -211,9 +211,9 @@ impl Admitted {
                 return Err(changed(&pinned.path));
             }
         }
-        for (path, usage) in &self.connections {
+        for (path, usage) in &self.pipelines {
             workdir
-                .connection(path, &pointer("connection"), *usage)
+                .pipeline(path, &pointer("pipeline"), *usage)
                 .map_err(|_| changed(path))?;
         }
         Ok(())
@@ -222,8 +222,8 @@ impl Admitted {
 
 /// The places a Destination document names: a bucket, a directory, or a database host and schema.
 /// A list entry allows a place when it equals one of these, or names a directory above it.
-fn locations(workdir: &Workdir, connection: &Path, document: &Value) -> Option<Vec<String>> {
-    let directory = connection.parent().unwrap_or(workdir.root());
+fn locations(workdir: &Workdir, pipeline: &Path, document: &Value) -> Option<Vec<String>> {
+    let directory = pipeline.parent().unwrap_or(workdir.root());
     let destination = document
         .get("destination")
         .filter(|block| block.is_object())?;
@@ -287,7 +287,7 @@ fn locations_allowed(workdir: &Workdir, entries: &[String], places: &[String]) -
     }
 }
 
-/// Check the Connection of a call against the lists. Nothing is learned that the call would not
+/// Check the Pipeline of a call against the lists. Nothing is learned that the call would not
 /// read anyway: the document is read here once, and a document that cannot be read is not allowed
 /// when a list is set.
 fn allowed(server: &Server, path: &Path, argument: &str) -> Result<(), Refusal> {
@@ -299,31 +299,31 @@ fn allowed(server: &Server, path: &Path, argument: &str) -> Result<(), Refusal> 
             format!("{what} is not on a list this server was started with."),
         )
     };
-    if !policy.connections.is_empty() && !policy.connections.iter().any(|entry| entry == path) {
-        return Err(refuse("This Connection"));
+    if !policy.pipelines.is_empty() && !policy.pipelines.iter().any(|entry| entry == path) {
+        return Err(refuse("This Pipeline"));
     }
     if !policy.locations.is_empty() {
-        let document = runnel_core::read_document_value(path, "connection")
-            .map_err(|_| refuse("The destination of this Connection"))?;
+        let document = runnel_core::read_document_value(path, "pipeline")
+            .map_err(|_| refuse("The destination of this Pipeline"))?;
         let places = locations(&server.workdir, path, &document)
-            .ok_or_else(|| refuse("The destination of this Connection"))?;
+            .ok_or_else(|| refuse("The destination of this Pipeline"))?;
         let on_list = locations_allowed(&server.workdir, &policy.locations, &places);
         if !on_list {
-            return Err(refuse("The destination of this Connection"));
+            return Err(refuse("The destination of this Pipeline"));
         }
     }
     Ok(())
 }
 
-/// The `confirm` a call must carry: the Connection's id, the effect, and the stream when the tool
+/// The `confirm` a call must carry: the Pipeline's id, the effect, and the stream when the tool
 /// has one, joined by `:`. Anything else, a boolean among it, is refused.
 fn confirmed(
-    connection: &Path,
+    pipeline: &Path,
     arguments: &Arguments<'_>,
     effect: &str,
     scope: Option<&str>,
 ) -> Result<(), Refusal> {
-    let id = runnel_core::read_document_value(connection, "connection")
+    let id = runnel_core::read_document_value(pipeline, "pipeline")
         .ok()
         .and_then(|document| {
             document
@@ -344,11 +344,11 @@ fn confirmed(
         CONFIRM_REQUIRED,
         &pointer("confirm"),
         format!(
-            "This tool deletes or resets. Set `confirm` to the text `{}`: the id of the Connection, the effect{}. A boolean is never accepted.",
+            "This tool deletes or resets. Set `confirm` to the text `{}`: the id of the Pipeline, the effect{}. A boolean is never accepted.",
             if id.is_some() {
                 expected.as_str()
             } else {
-                "<connection id>:<effect>"
+                "<pipeline id>:<effect>"
             },
             if scope.is_some() {
                 " and the target argument"
@@ -434,9 +434,9 @@ fn bundle(
             "The bundle directory must exist.",
         ));
     }
-    let listing_connections = tool.name == "connection_list";
-    let (folder, leaf) = if listing_connections {
-        ("connections", "connection.yaml")
+    let listing_pipelines = tool.name == "pipeline_list";
+    let (folder, leaf) = if listing_pipelines {
+        ("pipelines", "pipeline.yaml")
     } else {
         ("manifests", "manifest.yaml")
     };
@@ -458,7 +458,7 @@ fn bundle(
             let path = workdir.inside(&dir, &relative, at)?;
             if path.is_file() {
                 not_the_audit_log(server, path.to_str().unwrap_or_default(), at)?;
-                if listing_connections {
+                if listing_pipelines {
                     allowed(server, &path, at)?;
                     for linked in workdir.bundle_documents(&path) {
                         admitted.pins.push(Pinned::take(linked));
@@ -468,7 +468,7 @@ fn bundle(
             }
         }
     }
-    if tool.name == "connection_create" {
+    if tool.name == "pipeline_create" {
         create_paths(server, arguments, admitted, &dir)?;
     }
     admitted.paths.push(("dir", dir));
@@ -482,10 +482,10 @@ fn create_paths(
     dir: &Path,
 ) -> Result<(), Refusal> {
     let workdir = &server.workdir;
-    let at = &pointer("connection");
-    let connection = arguments.text("connection").unwrap_or_default();
+    let at = &pointer("pipeline");
+    let pipeline = arguments.text("pipeline").unwrap_or_default();
     let source = arguments.text("source").unwrap_or_default();
-    for (name, value) in [("connection", connection), ("source", source)] {
+    for (name, value) in [("pipeline", pipeline), ("source", source)] {
         if !runnel_core::valid_document_id(value) {
             return Err(Refusal::new(
                 ARGUMENT_INVALID,
@@ -494,9 +494,9 @@ fn create_paths(
             ));
         }
     }
-    let connection_file = format!("connections/{connection}/connection.yaml");
+    let pipeline_file = format!("pipelines/{pipeline}/pipeline.yaml");
     for relative in [
-        connection_file.as_str(),
+        pipeline_file.as_str(),
         &format!("manifests/{source}/manifest.yaml"),
         "product.lock",
         ".gitattributes",
@@ -536,17 +536,17 @@ fn create_paths(
             }
         }
     }
-    let target = dir.join(connection_file);
-    if !server.policy.connections.is_empty() && !server.policy.connections.contains(&target) {
+    let target = dir.join(pipeline_file);
+    if !server.policy.pipelines.is_empty() && !server.policy.pipelines.contains(&target) {
         return Err(Refusal::new(
             NOT_ALLOWED,
             at,
-            "The new Connection is not on the allow-list.",
+            "The new Pipeline is not on the allow-list.",
         ));
     }
     if dir.join("product.lock").exists() && arguments.value("force") != Some(&Value::Bool(true)) {
         return Err(Refusal::new(
-            "RNL-CONNECTION-WRITE-REFUSED",
+            "RNL-PIPELINE-WRITE-REFUSED",
             at,
             "Set force to update an existing product.lock.",
         ));
@@ -618,33 +618,33 @@ fn serve_project(
             "The serve project could not be read.",
         )
     })?;
-    let Some(entries) = project["connections"].as_array() else {
+    let Some(entries) = project["pipelines"].as_array() else {
         return Ok(());
     };
     let parent = path.parent().unwrap_or(workdir.root());
     for (index, entry) in entries.iter().enumerate() {
-        let Some(text) = entry["connection"].as_str() else {
+        let Some(text) = entry["pipeline"].as_str() else {
             continue;
         };
-        let at = &format!("{argument}/connections/{index}/connection");
+        let at = &format!("{argument}/pipelines/{index}/pipeline");
         let resolved = workdir.inside(parent, text, at)?;
         if !resolved.is_file() {
             return Err(Refusal::new(
                 ARGUMENT_INVALID,
                 at,
-                "The serve project must name a regular Connection file.",
+                "The serve project must name a regular Pipeline file.",
             ));
         }
         let written = parent.join(text);
         // Runnel loads each entry using the path as written, so relative links use that parent.
-        let usage = if runnel_core::read_document_value(&resolved, "connection")
+        let usage = if runnel_core::read_document_value(&resolved, "pipeline")
             .is_ok_and(|document| document.get("transform").is_some())
         {
             Use::Companion
         } else {
             Use::Validate
         };
-        workdir.connection(&written, at, usage)?;
+        workdir.pipeline(&written, at, usage)?;
         allowed(server, &resolved, at)?;
         admitted.pins.push(Pinned::take(written.clone()));
         admitted.pins.extend(
@@ -653,7 +653,7 @@ fn serve_project(
                 .into_iter()
                 .map(Pinned::take),
         );
-        admitted.connections.push((written, usage));
+        admitted.pipelines.push((written, usage));
     }
     Ok(())
 }
@@ -677,7 +677,7 @@ pub(crate) fn admit(
         let argument = pointer(property.name);
         if matches!(
             property.kind,
-            Kind::Path | Kind::OutputPath | Kind::ServeProject | Kind::Connection(_)
+            Kind::Path | Kind::OutputPath | Kind::ServeProject | Kind::Pipeline(_)
         ) {
             not_the_audit_log(server, text, &argument)?;
         }
@@ -725,17 +725,17 @@ pub(crate) fn admit(
                 serve_project(server, &path, &argument, &mut admitted)?;
                 admitted.paths.push((property.name, path));
             }
-            Kind::Connection(usage) => {
+            Kind::Pipeline(usage) => {
                 let path = server.workdir.file(text, &argument)?;
-                server.workdir.connection(&path, &argument, usage)?;
+                server.workdir.pipeline(&path, &argument, usage)?;
                 allowed(server, &path, &argument)?;
                 if tool.name == "enrich_plan" {
                     let document =
-                        runnel_core::read_document_value(&path, "connection").map_err(|_| {
+                        runnel_core::read_document_value(&path, "pipeline").map_err(|_| {
                             Refusal::new(
                                 ARGUMENT_INVALID,
                                 &argument,
-                                "The Runnel Enrich Connection could not be read.",
+                                "The Runnel Enrich Pipeline could not be read.",
                             )
                         })?;
                     crate::companion::check_enrich(&document, &argument)?;
@@ -745,7 +745,7 @@ pub(crate) fn admit(
                     admitted.pins.push(Pinned::take(linked));
                 }
                 admitted.paths.push((property.name, path.clone()));
-                admitted.connections.push((path, usage));
+                admitted.pipelines.push((path, usage));
             }
             Kind::Bundle
             | Kind::Boolean
@@ -758,7 +758,7 @@ pub(crate) fn admit(
         }
     }
     if let Class::Deletes { effect, scope } = class {
-        confirmed(admitted.connection(), arguments, effect, scope)?;
+        confirmed(admitted.pipeline(), arguments, effect, scope)?;
         server.policy.spend_destructive_call()?;
     }
     if tool.name == "ops_attachments_sync" && !server.policy.locations.is_empty() {
@@ -826,35 +826,35 @@ mod tests {
 
     const MANIFEST: &str = "api_version: runnel/v1\nkind: manifest\nid: s\nversion: 1.0.0\n";
 
-    /// A Connection of a bundle with its manifest, checked and pinned as a call would be.
-    fn admitted_connection(dir: &Path, workdir: &Workdir) -> Admitted {
+    /// A Pipeline of a bundle with its manifest, checked and pinned as a call would be.
+    fn admitted_pipeline(dir: &Path, workdir: &Workdir) -> Admitted {
         let work = dir.join("work");
-        std::fs::create_dir_all(work.join("connections")).unwrap();
+        std::fs::create_dir_all(work.join("pipelines")).unwrap();
         std::fs::create_dir_all(work.join("manifests/s")).unwrap();
         std::fs::write(
-            work.join("connections/c.yaml"),
-            "kind: connection\nid: c\nsource:\n  manifest: s\ndestination:\n  manifest: local\n  config:\n    path: data\n",
+            work.join("pipelines/c.yaml"),
+            "kind: pipeline\nid: c\nsource:\n  manifest: s\ndestination:\n  manifest: local\n  config:\n    path: data\n",
         )
         .unwrap();
         std::fs::write(work.join("manifests/s/manifest.yaml"), MANIFEST).unwrap();
-        let path = workdir.file("connections/c.yaml", "/connection").unwrap();
+        let path = workdir.file("pipelines/c.yaml", "/pipeline").unwrap();
         let mut admitted = Admitted::none();
         admitted.pins.push(Pinned::take(path.clone()));
         for linked in workdir.bundle_documents(&path) {
             admitted.pins.push(Pinned::take(linked));
         }
-        admitted.connections.push((path, Use::Write));
+        admitted.pipelines.push((path, Use::Write));
         admitted
     }
 
     #[test]
-    fn a_connection_that_is_unchanged_passes_the_check_before_the_child_starts() {
+    fn a_pipeline_that_is_unchanged_passes_the_check_before_the_child_starts() {
         let (dir, workdir) = sandbox("same");
-        let admitted = admitted_connection(&dir, &workdir);
+        let admitted = admitted_pipeline(&dir, &workdir);
         assert_eq!(
             admitted.pins.len(),
             2,
-            "the Connection and the manifest it names"
+            "the Pipeline and the manifest it names"
         );
         assert!(admitted.verify(&workdir).is_ok());
     }
@@ -862,7 +862,7 @@ mod tests {
     #[test]
     fn a_document_edited_between_the_check_and_the_child_refuses_the_call() {
         let (dir, workdir) = sandbox("edited");
-        let admitted = admitted_connection(&dir, &workdir);
+        let admitted = admitted_pipeline(&dir, &workdir);
         std::fs::write(
             dir.join("work/manifests/s/manifest.yaml"),
             MANIFEST.replace("version: 1.0.0", "version: 2.0.0"),
@@ -878,7 +878,7 @@ mod tests {
     #[test]
     fn a_link_swapped_between_the_check_and_the_child_refuses_the_call() {
         let (dir, workdir) = sandbox("swapped");
-        let admitted = admitted_connection(&dir, &workdir);
+        let admitted = admitted_pipeline(&dir, &workdir);
         // The manifest becomes a link to a document outside the working directory.
         let manifest = dir.join("work/manifests/s/manifest.yaml");
         std::fs::write(dir.join("outside/manifest.yaml"), MANIFEST).unwrap();
@@ -892,12 +892,12 @@ mod tests {
         // A directory above a document becomes a link: the same file by name, another by path.
         let (dir, workdir) = sandbox("swapped-parent");
         std::fs::create_dir_all(dir.join("work/docs")).unwrap();
-        std::fs::write(dir.join("work/docs/a.yaml"), "kind: connection\nid: a\n").unwrap();
-        let path = workdir.file("docs/a.yaml", "/connection").unwrap();
+        std::fs::write(dir.join("work/docs/a.yaml"), "kind: pipeline\nid: a\n").unwrap();
+        let path = workdir.file("docs/a.yaml", "/pipeline").unwrap();
         let mut admitted = Admitted::none();
         admitted.pins.push(Pinned::take(path));
         std::fs::create_dir_all(dir.join("outside/docs")).unwrap();
-        std::fs::write(dir.join("outside/docs/a.yaml"), "kind: connection\nid: a\n").unwrap();
+        std::fs::write(dir.join("outside/docs/a.yaml"), "kind: pipeline\nid: a\n").unwrap();
         std::fs::rename(dir.join("work/docs"), dir.join("work/docs-moved")).unwrap();
         std::os::unix::fs::symlink(dir.join("outside/docs"), dir.join("work/docs")).unwrap();
         assert_eq!(

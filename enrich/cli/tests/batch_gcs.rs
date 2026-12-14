@@ -31,7 +31,7 @@ use runnel_enrich_cli::store::{ProcessStores, ResultStore};
 use runnel_enrich_cli::validate::{ValidateArgs, check};
 use serde_json::json;
 
-const CONNECTION: &str = "surveys-gcs";
+const PIPELINE: &str = "surveys-gcs";
 const TABLE: &str = "memo_enrichment";
 const CADENCE: &str = "    poll_interval_seconds: 10\n    submit_interval_seconds: 60\n";
 const INPUT_FOLDER: &str = "_runnel/control/enrich/surveys-gcs/batch/input/";
@@ -103,15 +103,15 @@ fn rig(name: &str) -> Rig {
         script.objects = Some(Arc::new(Bucket(gcs.state.clone())));
     }
     let (vertex, _) = responder::start(script);
-    let mut settings = Settings::new(CONNECTION, &vertex.endpoint);
+    let mut settings = Settings::new(PIPELINE, &vertex.endpoint);
     settings.ops = Ops::TranscriptOnly;
     settings.mode = Box::leak(format!("  mode: batch\n  batch:\n{CADENCE}").into_boxed_str());
-    let connection = world.write_connection(&settings);
+    let pipeline = world.write_pipeline(&settings);
     let valid = check(&ValidateArgs {
-        connection: Some(connection),
+        pipeline: Some(pipeline),
         ..ValidateArgs::default()
     })
-    .unwrap_or_else(|failure| panic!("a valid connection: {failure:?}"));
+    .unwrap_or_else(|failure| panic!("a valid pipeline: {failure:?}"));
     let results = Arc::new(ResultStore::new(
         ProcessStores::open_document("local", b"{}", world.destination().to_str().unwrap(), "")
             .unwrap(),
@@ -120,7 +120,7 @@ fn rig(name: &str) -> Rig {
     let store = Arc::new(BatchStore::new(
         Arc::clone(&results),
         Arc::new(GcsBlobs::new(BUCKET, gcs.client())),
-        CONNECTION,
+        PIPELINE,
         &hidden_root(""),
     ));
     let executor = Executor::new(
@@ -129,7 +129,7 @@ fn rig(name: &str) -> Rig {
         runnel_enrich_cli::run::tables(&valid)[TABLE]
             .operations
             .clone(),
-        RunOptions::new(CONNECTION, "2026-11-21T10:00:00Z"),
+        RunOptions::new(PIPELINE, "2026-11-21T10:00:00Z"),
     )
     .expect("an executor");
     let stage = BatchStage::new(

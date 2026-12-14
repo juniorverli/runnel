@@ -53,7 +53,7 @@ impl Builtin {
         }
     }
 
-    /// The default instruction, used when the connection gives none.
+    /// The default instruction, used when the pipeline gives none.
     pub fn text(self) -> &'static str {
         match self {
             Self::Summary => SUMMARY_TEXT,
@@ -414,7 +414,7 @@ pub fn request(
     units: &[PlannedUnit],
     asked: &[usize],
     parts: Vec<ModelPart>,
-    connection: &str,
+    pipeline: &str,
     operation: &Operation,
     model: &ModelConfig,
     max_output_tokens: u32,
@@ -444,7 +444,7 @@ pub fn request(
         seed: GENERATION_SEED,
         max_output_tokens,
         thinking_budget: model.thinking_budget.unwrap_or(0),
-        connection: connection.to_owned(),
+        pipeline: pipeline.to_owned(),
         operation: operation.name.clone(),
     }
 }
@@ -548,7 +548,7 @@ pub struct PruneEntry {
     pub bytes: u64,
 }
 
-/// What a prune would remove: the entries no connection references, and of those the ones stored
+/// What a prune would remove: the entries no pipeline references, and of those the ones stored
 /// before the retention.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PrunePlan {
@@ -557,7 +557,7 @@ pub struct PrunePlan {
     pub deletable: Vec<String>,
 }
 
-/// The prune plan of `entries` against the digests that connections reference now. Nothing is
+/// The prune plan of `entries` against the digests that pipelines reference now. Nothing is
 /// deleted here: the caller decides, and only entries older than `retention_days` may go.
 pub fn prune_plan(
     entries: &[PruneEntry],

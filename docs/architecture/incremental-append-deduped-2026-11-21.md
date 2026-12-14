@@ -96,7 +96,7 @@ repeated publication of the same generation stays `AlreadyPublished`.
   re-reads the pointer and re-validates kept refs against it. No retry blindly writes the old view.
 - Lease and fencing: the merge still runs under the run's fenced lease. Reads of committed objects renew
   the lease exactly as today; the commit still checks the fence and the lease deadline.
-- Invocation-key idempotency: each run stages under its own `staging/<connection>/<run>/<attempt>/`
+- Invocation-key idempotency: each run stages under its own `staging/<pipeline>/<run>/<attempt>/`
   prefix. A replayed attempt writes the same content-addressed paths or new ones; kept refs are immutable
   generations, so a replay does not change the view.
 - Failed run commits nothing: staged objects are invisible until the pointer names them. A failed merge

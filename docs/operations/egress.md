@@ -1,13 +1,13 @@
 # Egress: private hosts a source may reach
 
 A run does not send a request to a private, loopback or local destination unless the
-`source` block of the Connection names that host. A source request uses HTTPS unless the block also lists the host
+`source` block of the Pipeline names that host. A source request uses HTTPS unless the block also lists the host
 for [plain HTTP](#plain-http-for-named-hosts). The network rules of a source live in one place,
-the `network` block inside the `source` block of the Connection. This page covers the default refusal, the
+the `network` block inside the `source` block of the Pipeline. This page covers the default refusal, the
 `network.allow_hosts` field that lifts it for named hosts, and what the block means for the
-connection's pin.
+pipeline's pin.
 
-Status: the block is validated offline and read before a connection loads. The `run`,
+Status: the block is validated offline and read before a pipeline loads. The `run`,
 `dry-run`, `check` and `discover` commands apply the default refusal and honor the field.
 The `state import` and `read` commands read the allow list
 from the source the same way. The `attachments`
@@ -43,11 +43,11 @@ places.
 
 ## Allow a host
 
-Name the host in the `network` block of the Connection's `source` block:
+Name the host in the `network` block of the Pipeline's `source` block:
 
 ```yaml
 api_version: runnel/v1
-kind: connection
+kind: pipeline
 id: orders-private
 source:
   manifest: orders-api
@@ -66,7 +66,7 @@ streams:
 ```
 
 The `network` block belongs inside `source`. A `network` key beside `source`, at the top of the
-Connection, is not a field of the Connection and fails validation.
+Pipeline, is not a field of the Pipeline and fails validation.
 
 - The list holds at most 16 entries. Each entry is a DNS name or an IP address, with no
   scheme, port, path, brackets, wildcard or whitespace.
@@ -95,11 +95,11 @@ Connection, is not a field of the Connection and fails validation.
 HTTPS stays the default. A source request over `http://` is refused unless the `source` block lists
 the host in `network.insecure_http_hosts`. The opt-in is per host, never a global switch, and it
 sits beside `allow_hosts` in the same `network` block, because both describe how this one source
-reaches its network and both are read before the connection loads.
+reaches its network and both are read before the pipeline loads.
 
 ```yaml
 api_version: runnel/v1
-kind: connection
+kind: pipeline
 id: assets-private
 source:
   manifest: assets-api
@@ -154,7 +154,7 @@ Warning: plain HTTP is enabled (insecure_http_hosts). It is for a proof of conce
 ```
 
 Every `run` emits one structured event, `runnel_insecure_transport`, at `WARNING` severity before
-its first lifecycle event. It carries `run_id`, `connection_id`, `insecure_http_hosts` (the entries as
+its first lifecycle event. It carries `run_id`, `pipeline_id`, `insecure_http_hosts` (the entries as
 written, no URL, path, query or secret) and `insecure_transport_warning`. `serve` forwards it. The
 `--json` result of the run carries `insecure_transport: true`, and the text result prints one line.
 
@@ -182,7 +182,7 @@ The certificates are added to the platform's trusted roots for `https://` reques
 
 ```yaml
 api_version: runnel/v1
-kind: connection
+kind: pipeline
 id: orders-private-ca
 source:
   manifest: orders-api
@@ -205,21 +205,21 @@ streams:
   refused (`RNL-EXECUTION-HTTP-CERTIFICATE`). **No setting disables certificate verification.**
 - It works in release builds. The debug-only `RUNNEL_TEST_CA_CERT` hook stays as it was.
 - It is a field of the `source` block, not an environment variable, because the source client is built after
-  the Connection is read. The `RUNNEL_CONNECTION_CONFIG_SHA256` pin covers the path, which is in the
-  Connection, and not the content of the PEM file. Protect the file the way you protect the
-  Connection document. The path is read when the run starts. A file
+  the Pipeline is read. The `RUNNEL_PIPELINE_CONFIG_SHA256` pin covers the path, which is in the
+  Pipeline, and not the content of the PEM file. Protect the file the way you protect the
+  Pipeline document. The path is read when the run starts. A file
   that is missing, is not a regular file, is over 1 MiB or holds no certificate stops the run
   before any request, with `RNL-EXECUTION-CONFIGURATION`; the message names no path.
 - A relative path is refused at validation (`RNL-EGRESS-EXTRA-CA-FILE-INVALID`).
 
-## The connection pin
+## The pipeline pin
 
-The `network` block is part of the Connection document, inside its `source` block. The
-`RUNNEL_CONNECTION_CONFIG_SHA256` pin is the SHA-256 of the Connection document's bytes, so it
+The `network` block is part of the Pipeline document, inside its `source` block. The
+`RUNNEL_PIPELINE_CONFIG_SHA256` pin is the SHA-256 of the Pipeline document's bytes, so it
 covers the block: adding or changing a network field changes the pin. It does not cover the
 manifest file the block's source names, which `RUNNEL_MANIFEST_SHA256` pins, or the content of
-the file `extra_ca_file` names. `run` checks the pin against the Connection bytes before it builds
-the client, and again before any load request. Control who may write the Connection document and
+the file `extra_ca_file` names. `run` checks the pin against the Pipeline bytes before it builds
+the client, and again before any load request. Control who may write the Pipeline document and
 the PEM file.
 
 ## Debug and release builds
@@ -232,12 +232,12 @@ It has no effect in a release build, and a production deployment must not set it
 source's `network.allow_hosts` applies in both builds whenever the policy is strict.
 
 The `run`, `dry-run`, `check` and `discover` commands read the allow list from the `source`
-block of the Connection, before the connection loads. The `state import` and `read`
+block of the Pipeline, before the pipeline loads. The `state import` and `read`
 commands read it from the loaded source. The `attachments` command builds a strict client in every build, so it
 refuses every private host even in a debug build.
 
 ## When a run refuses a host
 
 A refused request fails the run with `RNL-EXECUTION-UNSAFE-REQUEST`. The request is not sent,
-and it is not retried. To reach the host, add it to `network.allow_hosts` in the `source` block of the Connection.
+and it is not retried. To reach the host, add it to `network.allow_hosts` in the `source` block of the Pipeline.
 Do not point the source at a different host to avoid the refusal.

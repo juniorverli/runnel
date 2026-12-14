@@ -6,7 +6,7 @@ const INTERVAL: Duration = Duration::from_secs(3600);
 
 fn policy() -> MaintenancePolicy {
     MaintenancePolicy {
-        connection_id: "example-connection".to_owned(),
+        pipeline_id: "example-pipeline".to_owned(),
         config: MaintenanceConfig {
             interval: INTERVAL,
             min_age: Duration::from_secs(1800),
@@ -79,12 +79,11 @@ fn run(
 }
 
 #[test]
-fn the_first_tick_waits_one_interval_plus_the_connection_jitter_and_later_ones_follow_the_interval()
-{
+fn the_first_tick_waits_one_interval_plus_the_pipeline_jitter_and_later_ones_follow_the_interval() {
     let clock = JumpClock::new();
     let pass = CountingPass::default();
     run(&RunSlots::new(1), &pass, &clock, 3);
-    let jitter = connection_jitter("example-connection", INTERVAL.as_secs());
+    let jitter = pipeline_jitter("example-pipeline", INTERVAL.as_secs());
     assert!(jitter < Duration::from_secs(5));
     let deadlines = clock.deadlines.lock().unwrap().clone();
     assert_eq!(
@@ -142,7 +141,7 @@ fn a_pass_that_outlasts_its_interval_makes_the_next_tick_due_one_interval_after_
     }
     let clock = JumpClock::new();
     run(&RunSlots::new(1), &SlowPass(&clock), &clock, 2);
-    let jitter = connection_jitter("example-connection", INTERVAL.as_secs());
+    let jitter = pipeline_jitter("example-pipeline", INTERVAL.as_secs());
     let deadlines = clock.deadlines.lock().unwrap().clone();
     assert_eq!(deadlines[0], INTERVAL + jitter);
     // The first pass ended 2.5 intervals after it began.
@@ -169,9 +168,9 @@ fn a_service_told_to_stop_never_ticks() {
 }
 
 #[test]
-fn events_carry_counts_and_the_connection_and_nothing_else() {
+fn events_carry_counts_and_the_pipeline_and_nothing_else() {
     let clean = pass_event(
-        "example-connection",
+        "example-pipeline",
         &PassSummary {
             listed: 10,
             deleted: 2,
@@ -186,7 +185,7 @@ fn events_carry_counts_and_the_connection_and_nothing_else() {
         json!({
             "severity": "INFO",
             "message": "runnel_maintenance_pass",
-            "connection_id": "example-connection",
+            "pipeline_id": "example-pipeline",
             "objects_listed": 10,
             "objects_deleted": 2,
             "bytes_deleted": 2048,
@@ -208,11 +207,11 @@ fn events_carry_counts_and_the_connection_and_nothing_else() {
         assert_eq!(pass_event("c", &summary)["severity"], "WARNING");
     }
     assert_eq!(
-        skipped_event("example-connection"),
+        skipped_event("example-pipeline"),
         json!({
             "severity": "INFO",
             "message": "runnel_maintenance_skipped",
-            "connection_id": "example-connection",
+            "pipeline_id": "example-pipeline",
             "reason": "run_active",
         })
     );

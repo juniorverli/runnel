@@ -12,9 +12,9 @@ use super::source_client;
 
 #[derive(clap::Args)]
 pub(crate) struct ExecutionArgs {
-    /// Connection document; it names its source and destination.
+    /// Pipeline document; it names its source and destination.
     #[arg(long)]
-    pub(crate) connection: Option<PathBuf>,
+    pub(crate) pipeline: Option<PathBuf>,
     #[arg(long)]
     json: bool,
     #[arg(long, default_value_t = 1)]
@@ -55,17 +55,15 @@ pub(crate) fn execute(args: ExecutionArgs, check: bool) -> ExitCode {
 
 fn execute_report(args: &ExecutionArgs, check: bool) -> Result<ExecutionReport, ExecutionFailure> {
     use runnel_core::execution::SystemClock;
-    let limits = limits::probe_limits(&runnel_core::read_connection_limits(
-        args.connection.as_deref(),
-    ));
-    let mut http = source_client(runnel_core::read_connection_transport(
-        args.connection.as_deref(),
+    let limits = limits::probe_limits(&runnel_core::read_pipeline_limits(args.pipeline.as_deref()));
+    let mut http = source_client(runnel_core::read_pipeline_transport(
+        args.pipeline.as_deref(),
     ))
     .map_err(ExecutionFailure::Runtime)?;
     let mut secrets = super::composition::secrets().map_err(ExecutionFailure::Runtime)?;
     let mut clock = SystemClock::default();
-    let loaded = super::load_executable_source_connection_with_ports(
-        args.connection.as_deref(),
+    let loaded = super::load_executable_source_pipeline_with_ports(
+        args.pipeline.as_deref(),
         runnel_core::LoadScope::All,
         &mut http,
         &mut secrets,

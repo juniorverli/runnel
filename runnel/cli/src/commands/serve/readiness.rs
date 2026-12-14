@@ -1,9 +1,9 @@
 //! `GET /readyz` of `runnel serve`: whether the service can run, not only whether it is up.
 //!
-//! Three checks, each named in the answer: the configuration of the connection still loads and
+//! Three checks, each named in the answer: the configuration of the pipeline still loads and
 //! validates (the offline path of `runnel validate`, no network), the secret backend serves every
-//! secret reference the connection declares (syntax, and a metadata call where the backend has one;
-//! never a secret value), and the control store answers a bounded read of the connection's commit
+//! secret reference the pipeline declares (syntax, and a metadata call where the backend has one;
+//! never a secret value), and the control store answers a bounded read of the pipeline's commit
 //! pointer path (a pointer that exists or is absent are both fine). Results are cached for
 //! [`READINESS_CACHE_TTL`], so a probe storm does not reach the backends.
 use std::sync::{Mutex, PoisonError};
@@ -140,7 +140,7 @@ impl Readiness {
     }
 }
 
-/// The probes of a running service: a configuration check, the secret references the connection
+/// The probes of a running service: a configuration check, the secret references the pipeline
 /// declares, and its control store.
 pub(super) struct LiveProbes<S, C> {
     configuration: Box<dyn Fn() -> bool + Send + Sync>,
@@ -156,14 +156,14 @@ impl<S: SecretProbe, C: ControlProbe> LiveProbes<S, C> {
         references: Vec<String>,
         secrets: S,
         control: C,
-        connection_id: &str,
+        pipeline_id: &str,
     ) -> Self {
         Self {
             configuration,
             references,
             secrets: Mutex::new(secrets),
             control: Mutex::new(control),
-            pointer_path: runnel_core::commit::pointer_path(connection_id),
+            pointer_path: runnel_core::commit::pointer_path(pipeline_id),
         }
     }
 }
@@ -196,7 +196,7 @@ pub(super) fn configuration_check(
     args: std::sync::Arc<super::ServeArgs>,
 ) -> Box<dyn Fn() -> bool + Send + Sync> {
     Box::new(move || {
-        super::load_selected_connection(args.connection.as_deref())
+        super::load_selected_pipeline(args.pipeline.as_deref())
             .is_ok_and(|loaded| super::super::check_transform(&loaded).is_ok())
     })
 }
@@ -206,7 +206,7 @@ pub(super) struct ComposedSecrets(Option<runnel_runtime::composition::Secrets>);
 
 impl ComposedSecrets {
     /// `None` inside when the composition cannot start (an unreadable local secrets file): every
-    /// reference then fails, and a connection with no reference still passes.
+    /// reference then fails, and a pipeline with no reference still passes.
     pub(super) fn new() -> Self {
         Self(super::super::composition::secrets().ok())
     }
@@ -222,11 +222,11 @@ impl SecretProbe for ComposedSecrets {
     }
 }
 
-/// Where the connection's commit pointer lives.
+/// Where the pipeline's commit pointer lives.
 pub(super) enum ControlTarget {
     /// Any destination whose registered contract opens its commit control store via `open_control`.
-    Connection {
-        connection: std::path::PathBuf,
+    Pipeline {
+        pipeline: std::path::PathBuf,
         configured_bucket: Option<String>,
     },
     /// A local directory target constructed directly by readiness unit tests.
@@ -262,11 +262,11 @@ pub(super) fn read_pointer(
 impl ControlProbe for ControlStore {
     fn read(&mut self, path: &str, timeout: Duration) -> Result<(), CheckFailed> {
         match self.target.as_ref().ok_or(CheckFailed)? {
-            ControlTarget::Connection {
-                connection,
+            ControlTarget::Pipeline {
+                pipeline,
                 configured_bucket,
             } => {
-                let loaded = super::load_selected_connection(Some(connection.as_path()))
+                let loaded = super::load_selected_pipeline(Some(pipeline.as_path()))
                     .map_err(|_| CheckFailed)?;
                 let mut secrets = runnel_runtime::composition::LazySecrets::default();
                 let request = runnel_core::destinations::ControlRequest {
@@ -292,7 +292,7 @@ impl ControlProbe for ControlStore {
     }
 }
 
-/// Locate the service Connection whose registered contract opens the control store.
+/// Locate the service Pipeline whose registered contract opens the control store.
 pub(super) fn control_target(
     loaded: &runnel_core::ValidatedConfiguration,
     args: &super::ServeArgs,
@@ -303,9 +303,9 @@ pub(super) fn control_target(
     let configured_bucket = std::env::var("RUNNEL_CONTROL_BUCKET").ok();
     super::super::destination_control_bucket(&loaded.destination_type, configured_bucket.clone())
         .ok()?;
-    let connection = args.connection.clone()?;
-    Some(ControlTarget::Connection {
-        connection,
+    let pipeline = args.pipeline.clone()?;
+    Some(ControlTarget::Pipeline {
+        pipeline,
         configured_bucket,
     })
 }

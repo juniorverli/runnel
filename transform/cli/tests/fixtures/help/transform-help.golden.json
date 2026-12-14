@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "binary": "runnel-transform",
-  "version": "0.1.0-rc.1",
+  "version": "0.1.0-rc.2",
   "global_arguments": [
     {
       "long": "--log-level",
@@ -32,9 +32,9 @@
       "path": [
         "run"
       ],
-      "about": "Apply a connection's transform block to what Runnel committed, and write each output table to the GCS destination",
+      "about": "Apply a pipeline's transform block to what Runnel committed, and write each output table to the GCS destination",
       "takes_documents": [
-        "connection:reads"
+        "pipeline:reads"
       ],
       "effect": "writes_destination",
       "reaches": [
@@ -42,12 +42,12 @@
       ],
       "arguments": [
         {
-          "long": "--connection",
-          "value_name": "CONNECTION",
+          "long": "--pipeline",
+          "value_name": "PIPELINE",
           "value_type": "path",
           "required": false,
           "repeatable": false,
-          "help": "Connection document that holds the `transform` block. It names its source and destination documents itself"
+          "help": "Pipeline document that holds the `transform` block. It names its source and destination documents itself"
         },
         {
           "long": "--stage",
@@ -55,7 +55,7 @@
           "value_type": "string",
           "required": false,
           "repeatable": false,
-          "help": "The stage of the Connection to run: its key under `transform`. Needed only when the Connection holds more than one"
+          "help": "The stage of the Pipeline to run: its key under `transform`. Needed only when the Pipeline holds more than one"
         },
         {
           "long": "--idempotency-key",
@@ -97,7 +97,7 @@
       ],
       "about": "Run a transform when an upstream commit notification matches its rules",
       "takes_documents": [
-        "connection:reads"
+        "pipeline:reads"
       ],
       "effect": "writes_destination",
       "reaches": [
@@ -105,12 +105,12 @@
       ],
       "arguments": [
         {
-          "long": "--connection",
-          "value_name": "CONNECTION",
+          "long": "--pipeline",
+          "value_name": "PIPELINE",
           "value_type": "path",
           "required": true,
           "repeatable": false,
-          "help": "Transform connection document"
+          "help": "Transform pipeline document"
         },
         {
           "long": "--stage",
@@ -118,7 +118,7 @@
           "value_type": "string",
           "required": false,
           "repeatable": false,
-          "help": "The stage of the Connection to serve: its key under `transform`. Needed only when the Connection holds more than one"
+          "help": "The stage of the Pipeline to serve: its key under `transform`. Needed only when the Pipeline holds more than one"
         },
         {
           "long": "--rules",
@@ -126,7 +126,7 @@
           "value_type": "path",
           "required": true,
           "repeatable": false,
-          "help": "JSON array of downstream rules targeting this connection"
+          "help": "JSON array of downstream rules targeting this pipeline"
         },
         {
           "long": "--listen",
@@ -207,19 +207,19 @@
       "path": [
         "validate"
       ],
-      "about": "Check a transform connection's documents and SQL without network, store or lease: exit code 0 when valid, 2 when not",
+      "about": "Check a transform pipeline's documents and SQL without network, store or lease: exit code 0 when valid, 2 when not",
       "takes_documents": [
-        "connection:reads"
+        "pipeline:reads"
       ],
       "effect": "none",
       "arguments": [
         {
-          "long": "--connection",
-          "value_name": "CONNECTION",
+          "long": "--pipeline",
+          "value_name": "PIPELINE",
           "value_type": "path",
           "required": false,
           "repeatable": false,
-          "help": "Connection document that holds the `transform` block. It names its source and destination documents itself"
+          "help": "Pipeline document that holds the `transform` block. It names its source and destination documents itself"
         },
         {
           "long": "--stage",
@@ -227,7 +227,7 @@
           "value_type": "string",
           "required": false,
           "repeatable": false,
-          "help": "The stage of the Connection to check: its key under `transform`. Needed only when the Connection holds more than one"
+          "help": "The stage of the Pipeline to check: its key under `transform`. Needed only when the Pipeline holds more than one"
         },
         {
           "long": "--json",
@@ -242,19 +242,19 @@
       "path": [
         "describe"
       ],
-      "about": "Print what a connection's transform stage reads and writes, offline: each input's relation, origin connection and stream, and each output's SQL file, primary key, schema and output connection id",
+      "about": "Print what a pipeline's transform stage reads and writes, offline: each input's relation, origin pipeline and stream, and each output's SQL file, primary key, schema and output pipeline id",
       "takes_documents": [
-        "connection:reads"
+        "pipeline:reads"
       ],
       "effect": "none",
       "arguments": [
         {
-          "long": "--connection",
-          "value_name": "CONNECTION",
+          "long": "--pipeline",
+          "value_name": "PIPELINE",
           "value_type": "path",
           "required": false,
           "repeatable": false,
-          "help": "Connection document that holds the `transform` stage. It names its source and destination documents itself"
+          "help": "Pipeline document that holds the `transform` stage. It names its source and destination documents itself"
         },
         {
           "long": "--stage",
@@ -262,7 +262,7 @@
           "value_type": "string",
           "required": false,
           "repeatable": false,
-          "help": "The stage to describe: its key under `transform`. Without it, every Runnel Transform stage of the Connection is described"
+          "help": "The stage to describe: its key under `transform`. Without it, every Runnel Transform stage of the Pipeline is described"
         },
         {
           "long": "--json",

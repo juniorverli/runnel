@@ -410,12 +410,12 @@ fn cancellation_during_provider_poll_stops_waiting_and_preserves_unknown_job_sta
 
 #[test]
 fn ensure_table_labels_new_tables_and_refuses_unowned_existing_tables() {
-    let label = crate::bigquery_planner::connection_label_value("conn").unwrap();
+    let label = crate::bigquery_planner::pipeline_label_value("conn").unwrap();
     let definition = serde_json::json!({
         "schema":{"fields":[{"name":"id","type":"INT64","mode":"REQUIRED"}]}
     });
     let owned = owned_by(definition.clone(), "conn");
-    let foreign = owned_by(definition.clone(), "other-connection");
+    let foreign = owned_by(definition.clone(), "other-pipeline");
     let ensure = |responses: Vec<BigQueryHttpResponse>, owner: Option<&str>| {
         let mut client = BigQueryRestClient::new(
             FakeBigQueryHttp {
@@ -436,7 +436,7 @@ fn ensure_table_labels_new_tables_and_refuses_unowned_existing_tables() {
         (result, client.http.requests)
     };
 
-    // A new table is created with the connection label.
+    // A new table is created with the pipeline label.
     let (result, requests) = ensure(
         vec![status(404), ok(owned.to_string().into_bytes())],
         Some(&label),
@@ -446,10 +446,10 @@ fn ensure_table_labels_new_tables_and_refuses_unowned_existing_tables() {
     assert_eq!(requests[1].0, BigQueryHttpMethod::Post);
     assert_eq!(
         created["labels"],
-        serde_json::json!({"runnel-connection": label})
+        serde_json::json!({"runnel-pipeline": label})
     );
 
-    // An existing table owned by this connection is reused.
+    // An existing table owned by this pipeline is reused.
     let (result, requests) = ensure(vec![ok(owned.to_string().into_bytes())], Some(&label));
     result.unwrap();
     assert_eq!(requests.len(), 1);
@@ -469,7 +469,7 @@ fn ensure_table_labels_new_tables_and_refuses_unowned_existing_tables() {
         Some(&label),
     );
     assert_eq!(result, Err(BigQueryApiError::TableNotOwned));
-    // An ambiguous create that reveals another connection's table fails.
+    // An ambiguous create that reveals another pipeline's table fails.
     let (result, requests) = ensure(
         vec![
             status(404),
@@ -572,7 +572,7 @@ fn claimed_job_id_rejects_late_submission_and_reconciles_as_claimed() {
 
     let intent = crate::bigquery_control::BigQueryQueryIntent {
         schema_version: crate::bigquery_control::BIGQUERY_QUERY_INTENT_SCHEMA_VERSION,
-        connection_id: "connection".into(),
+        pipeline_id: "pipeline".into(),
         run_id: "run".into(),
         attempt_id: "attempt".into(),
         job_id: "runnel_job_late".into(),
@@ -636,7 +636,7 @@ fn bigquery_query_recovery_checks_stable_job_and_intent_digest() {
     let query = "SELECT 1";
     let intent = crate::bigquery_control::BigQueryQueryIntent {
         schema_version: crate::bigquery_control::BIGQUERY_QUERY_INTENT_SCHEMA_VERSION,
-        connection_id: "connection".into(),
+        pipeline_id: "pipeline".into(),
         run_id: "run".into(),
         attempt_id: "attempt".into(),
         job_id: "runnel_job_recovery".into(),
@@ -931,7 +931,7 @@ fn ensure_table_patches_only_when_allowed() {
     const OWNER: &str = "0123456789abcdef";
     const FOREIGN: &str = "fedcba9876543210";
     let label =
-        |owner: &str| serde_json::json!({crate::bigquery_planner::CONNECTION_LABEL_KEY: owner});
+        |owner: &str| serde_json::json!({crate::bigquery_planner::PIPELINE_LABEL_KEY: owner});
     let id = column("id", "INT64", "REQUIRED");
     let note = column("note", "STRING", "NULLABLE");
     let before = serde_json::json!({"schema": columns(vec![id.clone()]), "labels": label(OWNER)});
@@ -1025,7 +1025,7 @@ fn ensure_table_patches_only_when_allowed() {
     );
     assert_eq!(patches(&client), 1);
 
-    // A table another connection owns is refused before any PATCH.
+    // A table another pipeline owns is refused before any PATCH.
     let foreign =
         serde_json::json!({"schema": columns(vec![id.clone()]), "labels": label(FOREIGN)});
     let mut client = client_with(vec![ok(body(&foreign))]);

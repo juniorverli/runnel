@@ -1,5 +1,5 @@
 # Experimental. One stream for each board the API lists: the response of `GET boards` is read when
-# the Connection loads, and each board becomes a stream named `cards_<slug>`.
+# the Pipeline loads, and each board becomes a stream named `cards_<slug>`.
 api_version: runnel/v1
 kind: manifest
 id: boards

@@ -123,7 +123,7 @@ impl SourceAdapter for FilesSource {
     fn compile_source_document(
         &self,
         source_document: &Value,
-        _connection: &Value,
+        _pipeline: &Value,
     ) -> Result<SourceDocumentPlan, Diagnostic> {
         compile_document(source_document, self.schemes)
     }

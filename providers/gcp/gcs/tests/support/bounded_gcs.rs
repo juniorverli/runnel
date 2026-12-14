@@ -26,7 +26,7 @@ pub(crate) struct Ledger {
 impl Ledger {
     pub(crate) fn new(
         bucket: &str,
-        connection: &str,
+        pipeline: &str,
         prefix: &str,
         max_operations: usize,
         max_bytes: usize,
@@ -35,11 +35,11 @@ impl Ledger {
         Self {
             bucket: bucket.into(),
             prefixes: vec![
-                format!("_runnel/control/connections/{connection}/"),
-                format!("_runnel/control/commits/{connection}/"),
-                format!("_runnel/control/outcomes/{connection}/"),
-                format!("_runnel/control/runs/{connection}/"),
-                format!("{prefix}/_runnel/staging/{connection}/"),
+                format!("_runnel/control/pipelines/{pipeline}/"),
+                format!("_runnel/control/commits/{pipeline}/"),
+                format!("_runnel/control/outcomes/{pipeline}/"),
+                format!("_runnel/control/runs/{pipeline}/"),
+                format!("{prefix}/_runnel/staging/{pipeline}/"),
             ],
             confirmed: BTreeSet::new(),
             operations: 0,

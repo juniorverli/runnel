@@ -12,7 +12,7 @@ mod unreadable_etag;
 
 pub use client::StorageClient;
 pub use store::{
-    CONNECTION_NOT_FOUND, ConnectionLookup, ObjectStore, StagingGarbage, StagingGcOptions,
-    require_connection,
+    ObjectStore, PIPELINE_NOT_FOUND, PipelineLookup, StagingGarbage, StagingGcOptions,
+    require_pipeline,
 };
 pub use unreadable_etag::log_unreadable_etag;

@@ -2,7 +2,7 @@ use super::*;
 use crate::commit::tests::*;
 use crate::commit::*;
 
-const POINTER: &str = "connections/conn/commit-pointer.json";
+const POINTER: &str = "pipelines/conn/commit-pointer.json";
 const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(1);
 
 fn unbounded() -> Option<std::time::Duration> {

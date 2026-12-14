@@ -1,7 +1,7 @@
 //! The texts a classification reads, as `runnel-enrich taxonomy propose` finds them.
 //!
-//! The connection's input is read from the start, through the same input run `runnel-enrich plan` uses but
-//! over a store that remembers nothing, so the cursor of the connection neither limits the texts
+//! The pipeline's input is read from the start, through the same input run `runnel-enrich plan` uses but
+//! over a store that remembers nothing, so the cursor of the pipeline neither limits the texts
 //! nor moves. Each input row becomes an item, and its text is what the classification reads for it:
 //! an input column, or the result of the operation before it, taken from the result cache. A result
 //! that is not cached is not there: proposing pays for no call but its own.
@@ -36,7 +36,7 @@ const READ_MEMORY_BYTES: u64 = 1 << 30;
 struct Reader {
     block: EnrichBlock,
     skip_base: std::path::PathBuf,
-    connection: String,
+    pipeline: String,
     table: String,
     operation: String,
     plan: TablePlan,
@@ -83,7 +83,7 @@ impl OutputProducer for Reader {
             &self.block,
             table,
             self.plan.operations.clone(),
-            RunOptions::new(self.connection.clone(), "1970-01-01T00:00:00Z"),
+            RunOptions::new(self.pipeline.clone(), "1970-01-01T00:00:00Z"),
         )
         .map_err(|_| ExecutionError::Configuration)?;
         let mut found = Vec::new();
@@ -121,7 +121,7 @@ impl OutputProducer for Reader {
     }
 }
 
-/// The texts `operation` of `table` reads, for every row of the connection's input. The error is the
+/// The texts `operation` of `table` reads, for every row of the pipeline's input. The error is the
 /// code of a run that cannot start.
 pub(crate) fn collect(
     valid: &Valid,
@@ -148,7 +148,7 @@ pub(crate) fn collect(
         producer: Box::new(Reader {
             block: valid.block.clone(),
             skip_base: skip_base.to_path_buf(),
-            connection: loaded.connection_id.clone(),
+            pipeline: loaded.pipeline_id.clone(),
             table: table.to_owned(),
             operation: operation.to_owned(),
             plan,
@@ -167,7 +167,7 @@ pub(crate) fn collect(
     let lease = runnel_core::commit::object_run_lease_policy(limits.elapsed.as_secs())
         .map_err(|_| "deadline_invalid")?;
     let key = format!("propose-{}", Uuid::new_v4());
-    let run_id = runnel_runtime::invocation::chained_run_id(&loaded.connection_id, &key, 1);
+    let run_id = runnel_runtime::invocation::chained_run_id(&loaded.pipeline_id, &key, 1);
     // The run ends cancelled by design once the texts are read: only `found` matters.
     let _ = run_derived(
         loaded,

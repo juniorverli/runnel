@@ -2,7 +2,7 @@
 //! implements to supply them.
 //!
 //! Adaptations are opt-in for maintainer tooling ([`ManifestPolicy::scoped`]).
-//! Ordinary connections run the published document. Maintainer tools may register
+//! Ordinary pipelines run the published document. Maintainer tools may register
 //! an adaptation provider through `register_manifest_adaptation`.
 use crate::diagnostics::Diagnostic;
 use serde::{Deserialize, Serialize};
@@ -41,7 +41,7 @@ impl ManifestPolicy {
     }
 
     /// Run `work` with `self` as the policy of the loads this thread makes. Maintainer tooling
-    /// uses it to try an explicit adaptation; a connection always loads as `Strict`.
+    /// uses it to try an explicit adaptation; a pipeline always loads as `Strict`.
     pub fn scoped<T>(self, work: impl FnOnce() -> T) -> T {
         struct Restore(ManifestPolicy);
         impl Drop for Restore {

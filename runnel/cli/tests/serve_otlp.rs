@@ -1,5 +1,5 @@
 #![cfg(all(unix, feature = "otel-otlp", feature = "http", feature = "localfs"))]
-//! `runnel serve --connection` with a collector: each run phase reaches the collector once,
+//! `runnel serve --pipeline` with a collector: each run phase reaches the collector once,
 //! exported by the `run` child that executed it, not again by the service that relays its line.
 #[allow(dead_code)]
 #[path = "../../../dev/test-fixtures/src/otlp.rs"]
@@ -29,13 +29,13 @@ fn project(authority: &str) -> Project {
     let fixture =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/audit-battery/native");
     for path in [
-        "connections/connection.yaml",
+        "pipelines/pipeline.yaml",
         "manifests/fase1-items/manifest.yaml",
     ] {
         let mut text = std::fs::read_to_string(fixture.join(path))
             .unwrap()
             .replace("127.0.0.1:18081", authority);
-        if path.starts_with("connections/") {
+        if path.starts_with("pipelines/") {
             text = text.replacen(
                 "streams:\n",
                 "destination:\n  manifest: local\n  config:\n    path: data\n    format: parquet\nstreams:\n",
@@ -85,7 +85,7 @@ fn a_hosted_child_lifecycle_event_is_exported_once() {
     let service = command
         .current_dir(&directory.0)
         .args(["serve", "--bind", "127.0.0.1", "--port", &port.to_string()])
-        .args(["--connection", "connections/connection.yaml"])
+        .args(["--pipeline", "pipelines/pipeline.yaml"])
         .env("OTEL_EXPORTER_OTLP_ENDPOINT", receiver.endpoint())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

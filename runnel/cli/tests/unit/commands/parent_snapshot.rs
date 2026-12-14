@@ -40,7 +40,7 @@ pub(crate) struct SnapshotLimits {
 /// dot-joined path, as in `stream_slice.extra_fields`. Missing payload fields stay absent.
 /// Declared optional columns cannot preserve missing versus null and are rejected as extras.
 pub(crate) struct SnapshotRequest<'a> {
-    pub connection_id: &'a str,
+    pub pipeline_id: &'a str,
     pub stream: &'a str,
     pub pointer_generation: u64,
     pub pointer_sha256: &'a str,
@@ -81,7 +81,7 @@ pub(crate) struct ParentPartition {
 #[derive(Serialize)]
 pub(crate) struct ParentSnapshot {
     pub encoding_version: &'static str,
-    pub connection_id: String,
+    pub pipeline_id: String,
     pub stream: String,
     pub pointer_generation: u64,
     pub pointer_sha256: String,
@@ -116,7 +116,7 @@ fn remaining(started: Instant, timeout: Duration) -> Result<Duration, SnapshotEr
 fn valid_request(request: &SnapshotRequest<'_>) -> bool {
     let limits = &request.limits;
     let mut names = std::collections::BTreeSet::new();
-    commit::valid_segment(request.connection_id)
+    commit::valid_segment(request.pipeline_id)
         && !request.stream.is_empty()
         && request.stream.len() <= 512
         && !request.stream.chars().any(char::is_control)
@@ -394,7 +394,7 @@ pub(crate) fn capture<S: CommitControlPort>(
     }
     let started = Instant::now();
     let timeout = request.limits.timeout;
-    let path = commit::pointer_path(request.connection_id);
+    let path = commit::pointer_path(request.pipeline_id);
     let pointer = store
         .read(&path, remaining(started, timeout)?)
         .map_err(|_| SnapshotError::PointerUnavailable)?
@@ -421,7 +421,7 @@ pub(crate) fn capture<S: CommitControlPort>(
     let mut failure = None;
     let result = commit::visit_stream_view_for_read(
         store,
-        request.connection_id,
+        request.pipeline_id,
         request.stream,
         remaining(started, timeout)?,
         |store, identity, refs, history| {
@@ -432,7 +432,7 @@ pub(crate) fn capture<S: CommitControlPort>(
                 if schema.is_none() {
                     let document = commit::read_schema_document(
                         store,
-                        request.connection_id,
+                        request.pipeline_id,
                         &identity.schema,
                         history
                             .timeout(remaining(started, timeout)?)
@@ -543,7 +543,7 @@ pub(crate) fn capture<S: CommitControlPort>(
     }
     let snapshot = ParentSnapshot {
         encoding_version: "runnel-parent-snapshot-v1:json-scalar-byte-order",
-        connection_id: request.connection_id.to_owned(),
+        pipeline_id: request.pipeline_id.to_owned(),
         stream: request.stream.to_owned(),
         pointer_generation: pointer.generation,
         pointer_sha256: request.pointer_sha256.to_owned(),
@@ -577,7 +577,7 @@ mod tests {
 
     fn request<'a>(identity: &'a OutputIdentity, extras: &'a [Vec<String>]) -> SnapshotRequest<'a> {
         SnapshotRequest {
-            connection_id: "test_connection",
+            pipeline_id: "test_pipeline",
             stream: "[null,\"parents\"]",
             pointer_generation: 5,
             pointer_sha256: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
@@ -761,7 +761,7 @@ mod tests {
     fn live_captures_pinned_parent_view_without_sql() {
         let file = std::env::var("RUNNEL_PARENT_POINTER_FILE").unwrap();
         let bucket = std::env::var("RUNNEL_PARENT_BUCKET").unwrap();
-        let connection = std::env::var("RUNNEL_PARENT_CONNECTION").unwrap();
+        let pipeline = std::env::var("RUNNEL_PARENT_PIPELINE").unwrap();
         let stream = std::env::var("RUNNEL_PARENT_STREAM").unwrap();
         let generation: u64 = std::env::var("RUNNEL_PARENT_GENERATION")
             .unwrap()
@@ -776,7 +776,7 @@ mod tests {
         let pointer: commit::CommitPointer = serde_json::from_slice(&bytes).unwrap();
         let identity = &pointer.streams.get(&stream).unwrap().identity;
         let request = SnapshotRequest {
-            connection_id: &connection,
+            pipeline_id: &pipeline,
             stream: &stream,
             pointer_generation: generation,
             pointer_sha256: &digest,

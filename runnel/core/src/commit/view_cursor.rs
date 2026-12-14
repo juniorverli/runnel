@@ -1,4 +1,4 @@
-//! Incremental reads of another connection's committed stream view.
+//! Incremental reads of another pipeline's committed stream view.
 //!
 //! A reader keeps a cursor of three values: the origin pointer generation it read, how many view
 //! objects it consumed, and a SHA-256 over those objects' identities in view order. The view is
@@ -62,7 +62,7 @@ pub(crate) struct ViewScan {
 /// The origin and stream a read names.
 #[derive(Clone, Copy)]
 struct ViewRef<'a> {
-    connection_id: &'a str,
+    pipeline_id: &'a str,
     stream: &'a str,
     timeout: Duration,
 }
@@ -74,7 +74,7 @@ struct Located {
     scan: ViewScan,
 }
 
-/// Visit the objects of `stream` in `connection_id`'s committed view that `cursor` has not
+/// Visit the objects of `stream` in `pipeline_id`'s committed view that `cursor` has not
 /// consumed, oldest first, through `visit`, and return the cursor to commit with them. `None`
 /// means the origin has no pointer or no such stream yet: nothing is visited and the caller keeps
 /// its cursor.
@@ -90,7 +90,7 @@ struct Located {
 /// `visit` stops the read and is returned as it is.
 pub fn read_view_increment<S, E, V>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     stream: &str,
     timeout: Duration,
     cursor: Option<&ViewCursor>,
@@ -102,7 +102,7 @@ where
     V: FnMut(&mut S, &OutputIdentity, &[ObjectRef]) -> Result<(), E>,
 {
     let at = ViewRef {
-        connection_id,
+        pipeline_id,
         stream,
         timeout,
     };
@@ -145,13 +145,13 @@ fn scan_stream<S: CommitControlPort + ?Sized>(
     history: &mut HistoryReadContext<'_>,
     cursor: Option<&ViewCursor>,
 ) -> Result<Option<Located>, CommitError> {
-    if !valid_segment(at.connection_id) || at.stream.is_empty() || at.stream.len() > 512 {
+    if !valid_segment(at.pipeline_id) || at.stream.is_empty() || at.stream.len() > 512 {
         return Err(CommitError::InvalidPreparedOutput);
     }
     if cursor.is_some_and(|cursor| cursor.schema_version != VIEW_CURSOR_SCHEMA_VERSION) {
         return Err(CommitError::InvalidPointer);
     }
-    let path = pointer_path(at.connection_id);
+    let path = pointer_path(at.pipeline_id);
     let Some(object) = history.complete(store.read(&path, history.timeout(at.timeout)?))? else {
         return Ok(None);
     };
@@ -163,7 +163,7 @@ fn scan_stream<S: CommitControlPort + ?Sized>(
     if !valid_identity(&view.identity) {
         return Err(CommitError::InvalidPointer);
     }
-    let mut scanner = Scanner::new(at.connection_id, cursor);
+    let mut scanner = Scanner::new(at.pipeline_id, cursor);
     for_each_batch(
         store,
         at,
@@ -213,7 +213,7 @@ where
         let objects = history
             .complete(read_segment(
                 store,
-                at.connection_id,
+                at.pipeline_id,
                 at.stream,
                 reference,
                 read_timeout,
@@ -232,7 +232,7 @@ where
 /// Hashes the objects of a view in order, and keeps those past the consumed prefix for as long as
 /// the prefix still matches the cursor's digest.
 struct Scanner<'a> {
-    connection_id: &'a str,
+    pipeline_id: &'a str,
     /// How many objects the cursor consumed. Zero for a first read.
     consumed: u64,
     /// The cursor's digest of the consumed prefix, if there is a cursor.
@@ -246,7 +246,7 @@ struct Scanner<'a> {
 }
 
 impl<'a> Scanner<'a> {
-    fn new(connection_id: &'a str, cursor: Option<&'a ViewCursor>) -> Self {
+    fn new(pipeline_id: &'a str, cursor: Option<&'a ViewCursor>) -> Self {
         let consumed = cursor.map_or(0, |cursor| cursor.consumed_objects);
         let expected = cursor.map(|cursor| cursor.consumed_sha256.as_str());
         // A cursor that consumed nothing matches only the digest of nothing.
@@ -255,7 +255,7 @@ impl<'a> Scanner<'a> {
             Some(_) => consumed == 0 && expected == Some(digest_hex(&Sha256::new()).as_str()),
         };
         Self {
-            connection_id,
+            pipeline_id,
             consumed,
             expected,
             digest: Sha256::new(),
@@ -269,7 +269,7 @@ impl<'a> Scanner<'a> {
     /// that prefix matches the cursor.
     fn absorb(&mut self, batch: &[ObjectRef]) -> Result<(), CommitError> {
         for reference in batch {
-            validate_visible_ref(reference, self.connection_id)?;
+            validate_visible_ref(reference, self.pipeline_id)?;
             absorb_object(&mut self.digest, reference);
             self.total += 1;
             if self.total == self.consumed

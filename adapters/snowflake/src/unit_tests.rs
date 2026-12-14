@@ -538,7 +538,7 @@ mod run_path {
     fn the_publication_is_one_guarded_transaction_and_truncates_nothing() {
         let ctl = "\"D\".\"S\".\"runnel_control_objects\"";
         let swap = (
-            "connections/c/commit-pointer.json".to_owned(),
+            "pipelines/c/commit-pointer.json".to_owned(),
             7,
             b"{\"p\":1}".to_vec(),
         );
@@ -571,14 +571,14 @@ mod run_path {
                 runnel_core::digest::sha256_hex(bytes)
             )
         };
-        let fenced = exactly("connections/c/commit-pointer.json", 8, pointer);
+        let fenced = exactly("pipelines/c/commit-pointer.json", 8, pointer);
         let receipt_held = exactly("snowflake-commits/c/r/a.json", 1, receipt);
         assert_eq!(
             statements,
             [
                 "BEGIN".to_owned(),
                 format!(
-                    "UPDATE {ctl} SET \"bytes\" = '{pointer}', \"generation\" = \"generation\" + 1, \"updated_at\" = CURRENT_TIMESTAMP() WHERE \"path\" = 'connections/c/commit-pointer.json' AND \"generation\" = 7"
+                    "UPDATE {ctl} SET \"bytes\" = '{pointer}', \"generation\" = \"generation\" + 1, \"updated_at\" = CURRENT_TIMESTAMP() WHERE \"path\" = 'pipelines/c/commit-pointer.json' AND \"generation\" = 7"
                 ),
                 format!("SELECT 1 / IFF({fenced}, 1, 0)"),
                 format!(
@@ -599,7 +599,7 @@ mod run_path {
         );
         // A path that could end a literal never reaches a statement.
         let hostile = (
-            "connections/c'; DROP TABLE x; --/p.json".to_owned(),
+            "pipelines/c'; DROP TABLE x; --/p.json".to_owned(),
             7,
             Vec::new(),
         );
@@ -612,7 +612,7 @@ mod run_path {
     #[test]
     fn the_control_table_binds_every_path_and_every_byte() {
         // A path and bytes that a string literal would read differently.
-        let path = "connections/it's\\n/commit-pointer.json";
+        let path = "pipelines/it's\\n/commit-pointer.json";
         let bytes = b"{\"note\":\"a'b\\\\n\"}".to_vec();
         let encoded = "eyJub3RlIjoiYSdiXFxuIn0=";
         let (mut store, sent) = control(vec![

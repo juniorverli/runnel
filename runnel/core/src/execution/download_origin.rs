@@ -2,7 +2,7 @@
 //!
 //! The download target comes from the provider's polling or target response. A download request
 //! that carries a credential (an authenticator, a secret read, or a credential-looking header or
-//! parameter) must stay at an origin the manifest or the connection named; a provider answer must
+//! parameter) must stay at an origin the manifest or the pipeline named; a provider answer must
 //! not be able to send that credential elsewhere. A download that carries none (a pre-signed URL)
 //! may go to any safe HTTPS target, as before.
 use super::request::QueryParameter;
@@ -11,10 +11,10 @@ use crate::expression::Template;
 use serde_json::Value;
 use std::collections::BTreeSet;
 
-/// The most origins a connection may add.
+/// The most origins a pipeline may add.
 pub(crate) const MAX_ASYNC_DOWNLOAD_ORIGINS: usize = 16;
 
-/// The connection field that names the origins, beside the configured one, a credentialed
+/// The pipeline field that names the origins, beside the configured one, a credentialed
 /// download may reach.
 pub(crate) const ASYNC_DOWNLOAD_ORIGINS_FIELD: &str = "async_download_origins";
 
@@ -80,7 +80,7 @@ pub(super) fn origin_of(url: &str) -> Option<String> {
         .map(|url| url.origin().ascii_serialization())
 }
 
-/// One entry of the connection's origin list: a bare `https://host[:port]` origin, no path
+/// One entry of the pipeline's origin list: a bare `https://host[:port]` origin, no path
 /// beyond `/`, no userinfo, query or fragment.
 pub(crate) fn parse_origin(text: &str) -> Option<String> {
     let url = safe_https_url(text).ok()?;
@@ -88,9 +88,9 @@ pub(crate) fn parse_origin(text: &str) -> Option<String> {
         .then(|| url.origin().ascii_serialization())
 }
 
-/// The connection's extra origins, or an error for an entry that is not one.
-pub(crate) fn connection_origins(connection: &Value) -> Result<Vec<String>> {
-    let Some(entries) = connection.get(ASYNC_DOWNLOAD_ORIGINS_FIELD) else {
+/// The pipeline's extra origins, or an error for an entry that is not one.
+pub(crate) fn pipeline_origins(pipeline: &Value) -> Result<Vec<String>> {
+    let Some(entries) = pipeline.get(ASYNC_DOWNLOAD_ORIGINS_FIELD) else {
         return Ok(Vec::new());
     };
     let entries = entries
@@ -122,7 +122,7 @@ pub(super) struct DownloadOrigins {
     credentialed: bool,
     /// The origin of the manifest's own download URL, when it opens with a literal one.
     configured: Option<String>,
-    /// The origins the connection names, besides the configured one.
+    /// The origins the pipeline names, besides the configured one.
     extra: Vec<String>,
 }
 
@@ -133,7 +133,7 @@ impl DownloadOrigins {
     pub(super) fn compile(
         download: &Stream,
         download_url: &str,
-        connection: &Value,
+        pipeline: &Value,
         secret_keys: &BTreeSet<String>,
     ) -> Result<Self> {
         // Only a literal `https://host/` start (or a URL with no template at all, such as a bare
@@ -143,7 +143,7 @@ impl DownloadOrigins {
         Ok(Self {
             credentialed: download.carries_credentials(secret_keys),
             configured,
-            extra: connection_origins(connection)?,
+            extra: pipeline_origins(pipeline)?,
         })
     }
 

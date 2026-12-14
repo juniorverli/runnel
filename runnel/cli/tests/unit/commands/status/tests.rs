@@ -32,7 +32,7 @@ fn committed_bigquery_run() -> Store {
     };
     store
         .create_immutable(
-            "connections/conn/commit-pointer.json",
+            "pipelines/conn/commit-pointer.json",
             serde_json::to_vec(&pointer).unwrap(),
             timeout,
         )
@@ -164,7 +164,7 @@ fn status_projection_reports_pending_and_terminal_manifest_reference() {
 #[test]
 fn status_projection_reports_the_estimate_a_run_recorded() {
     let value = status_value(
-        "connection",
+        "pipeline",
         "run",
         runnel_core::commit::RunInspection::Terminal(Box::new(
             runnel_core::commit::TerminalRunStatus {
@@ -192,7 +192,7 @@ fn status_projection_reports_the_estimate_a_run_recorded() {
 #[test]
 fn status_projection_preserves_failed_http_evidence() {
     let value = status_value(
-        "connection",
+        "pipeline",
         "run",
         runnel_core::commit::RunInspection::Terminal(Box::new(
             runnel_core::commit::TerminalRunStatus {
@@ -290,24 +290,24 @@ fn golden_status_manifest_is_the_gcs_uri_and_null_for_the_other_types() {
 }
 
 #[test]
-fn status_refuses_a_connection_with_no_pointer_under_the_given_prefix() {
+fn status_refuses_a_pipeline_with_no_pointer_under_the_given_prefix() {
     let mut store = committed_bigquery_run();
     let (exit_code, value) = status_of_existing(
         &mut store,
         "gs://example-bucket/other-prefix/_runnel/",
-        "missing-connection",
+        "missing-pipeline",
         "run-1",
         &runnel_core::execution::NeverCancelled,
     );
     assert_eq!(exit_code, 2, "{value}");
-    assert_eq!(value["code"], "connection_not_found");
+    assert_eq!(value["code"], "pipeline_not_found");
     assert!(
         value["message"]
             .as_str()
             .unwrap()
             .contains("gs://example-bucket/other-prefix/_runnel/")
     );
-    // The connection that exists is read as before.
+    // The pipeline that exists is read as before.
     let (exit_code, value) = status_of_existing(
         &mut store,
         "gs://example-bucket/_runnel/",
@@ -315,5 +315,5 @@ fn status_refuses_a_connection_with_no_pointer_under_the_given_prefix() {
         "run-unknown",
         &runnel_core::execution::NeverCancelled,
     );
-    assert_ne!(value["code"], "connection_not_found", "{exit_code} {value}");
+    assert_ne!(value["code"], "pipeline_not_found", "{exit_code} {value}");
 }

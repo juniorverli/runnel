@@ -692,7 +692,7 @@ impl LocalObjectStore {
         }
     }
 
-    /// Collect the staged objects of `connection_id` under `_runnel/staging/<connection>/` that
+    /// Collect the staged objects of `pipeline_id` under `_runnel/staging/<pipeline>/` that
     /// nothing references: parts of runs that died or were superseded before publishing them.
     /// An object is a candidate only when it was last written before `now - options.min_age`
     /// and does not belong to the attempt the commit pointer names as active; one that a
@@ -701,19 +701,19 @@ impl LocalObjectStore {
     /// rewritten since is reported as skipped.
     ///
     /// # Errors
-    /// `InvalidConnectionId`, `StagingLimitExceeded`, `HistoryRead` for a deadline or an
+    /// `InvalidPipelineId`, `StagingLimitExceeded`, `HistoryRead` for a deadline or an
     /// interruption before every reference was checked, or `StoreFailure`.
     pub fn collect_staging_garbage(
         &mut self,
-        connection_id: &str,
+        pipeline_id: &str,
         now: DateTime<Utc>,
         options: &LocalStagingGcOptions<'_>,
     ) -> Result<LocalStagingGarbage, CommitError> {
-        if !runnel_core::commit::valid_segment(connection_id) {
-            return Err(CommitError::InvalidConnectionId);
+        if !runnel_core::commit::valid_segment(pipeline_id) {
+            return Err(CommitError::InvalidPipelineId);
         }
         let prefix = format!(
-            "{}/{connection_id}/",
+            "{}/{pipeline_id}/",
             runnel_core::commit::hidden_area::staging_root("")
         );
         let mut history =
@@ -731,7 +731,7 @@ impl LocalObjectStore {
         };
         let garbage = runnel_core::commit::unreferenced_staging_with_history(
             self,
-            connection_id,
+            pipeline_id,
             &listed,
             now,
             options.min_age,

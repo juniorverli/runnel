@@ -20,12 +20,12 @@ pub(super) fn table_admission(
     desired: &Value,
     owner_label: Option<&str>,
 ) -> Result<TableAdmission, BigQueryApiError> {
-    // Ownership is checked first: a table another connection owns (or an
+    // Ownership is checked first: a table another pipeline owns (or an
     // unlabeled pre-existing table) is refused whatever its schema.
     if let Some(label) = owner_label
         && actual
             .get("labels")
-            .and_then(|labels| labels.get(crate::bigquery_planner::CONNECTION_LABEL_KEY))
+            .and_then(|labels| labels.get(crate::bigquery_planner::PIPELINE_LABEL_KEY))
             .and_then(Value::as_str)
             != Some(label)
     {

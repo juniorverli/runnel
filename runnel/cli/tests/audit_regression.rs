@@ -42,7 +42,7 @@
 //! versions that `append` keeps.
 //!
 //! Not in this battery: every scenario on the `flat_parts` layout (its rewrite needs the gRPC
-//! surface, which the fake does not serve), the DuckDB destination, the 16 connections killed at
+//! surface, which the fake does not serve), the DuckDB destination, the 16 pipelines killed at
 //! varying instants, the 300-run growth table, the held-write variants `z-cas` and `z-cas-alone`,
 //! `status` after a run, and the 7 TLS cases of the authentication matrix.
 

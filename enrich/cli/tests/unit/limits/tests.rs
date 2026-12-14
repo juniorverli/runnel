@@ -8,9 +8,9 @@ use crate::validate::{ValidateArgs, check};
 
 fn example() -> crate::validate::Valid {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../examples/herbarium-memos/connections/herbarium-memos-enriched.yaml");
+        .join("../examples/herbarium-memos/pipelines/herbarium-memos-enriched.yaml");
     check(&ValidateArgs {
-        connection: Some(path),
+        pipeline: Some(path),
         ..ValidateArgs::default()
     })
     .expect("the example is valid")
@@ -41,7 +41,7 @@ fn without_usage_the_view_is_the_limits_only() {
         view.to_json(),
         json!({
             "call": {"max_input_tokens_per_item": null, "max_output_tokens_per_item": 8192},
-            "connection": {
+            "pipeline": {
                 "key": "enrich.budget.max_tokens",
                 "max_tokens": 50000000,
                 "period": "day",
@@ -83,7 +83,7 @@ fn with_usage_each_total_shows_what_is_used_and_what_remains() {
         view.to_json(),
         json!({
             "call": {"max_input_tokens_per_item": null, "max_output_tokens_per_item": 8192},
-            "connection": {
+            "pipeline": {
                 "key": "enrich.budget.max_tokens",
                 "max_tokens": 50000000,
                 "period": "day",

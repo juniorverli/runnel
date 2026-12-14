@@ -197,7 +197,7 @@ impl LoadedDestination for LoadedClickHouse {
             code: "RNL-CLICKHOUSE-DESTINATION-MISMATCH",
             document: "destination",
             path: "/schema".to_owned(),
-            message: "ClickHouse destination output identity does not match the selected connection.",
+            message: "ClickHouse destination output identity does not match the selected pipeline.",
             http_error: None,
         }
     }
@@ -284,7 +284,7 @@ impl DestinationContract for ClickHouseContract {
                     .filter(|_| config.write_mode != "append")
                     .map(|stream| Diagnostic {
                         code: "RNL-SYNC-DESTINATION-INCOMPATIBLE",
-                        document: "connection",
+                        document: "pipeline",
                         path: format!("/streams/{}/sync_mode", stream.index),
                         message: "The ClickHouse destination accepts incremental streams with write_mode append only.",
                         http_error: None,

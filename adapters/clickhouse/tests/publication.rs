@@ -107,7 +107,7 @@ fn publish(
         control: &control,
         write_mode: mode,
         columns: &columns,
-        connection_id: "conn",
+        pipeline_id: "conn",
         run_id: "run-1",
         attempt_id: attempt,
         version: 7,
@@ -143,7 +143,7 @@ fn marker_row(status: &str, attempt: &str, rows: u64) -> String {
 
 fn markers_query() -> String {
     format!(
-        "SELECT status, payload FROM {CONTROL} WHERE connection_id = {{conn:String}} AND run_id = {{run:String}} AND status IN ('publishing', 'published') ORDER BY recorded_at FORMAT JSONEachRow"
+        "SELECT status, payload FROM {CONTROL} WHERE pipeline_id = {{conn:String}} AND run_id = {{run:String}} AND status IN ('publishing', 'published') ORDER BY recorded_at FORMAT JSONEachRow"
     )
 }
 
@@ -552,7 +552,7 @@ fn incremental_selections_are_accepted_with_append_only() {
 }
 
 /// The control table is the state of a stream: the generation of a run is one more than the number
-/// of other runs of the connection that published it, asked for by stream and with the run's own
+/// of other runs of the pipeline that published it, asked for by stream and with the run's own
 /// markers left out, so a retry of the run takes the same generation.
 #[test]
 fn a_stream_takes_one_more_than_the_runs_that_published_it() {
@@ -681,7 +681,7 @@ fn an_append_reconciles_against_the_attempt_whose_row_count_it_landed() {
 #[test]
 fn the_lease_is_renewed_and_checked_before_a_stream_becomes_visible() {
     let lease = runnel_clickhouse::control::Lease {
-        connection_id: "conn".to_owned(),
+        pipeline_id: "conn".to_owned(),
         run_id: "run-1".to_owned(),
         attempt_id: "a1".to_owned(),
         owner: "owner".to_owned(),
@@ -701,7 +701,7 @@ fn the_lease_is_renewed_and_checked_before_a_stream_becomes_visible() {
             control: &control,
             write_mode: WriteMode::Overwrite,
             columns: &columns,
-            connection_id: "conn",
+            pipeline_id: "conn",
             run_id: "run-1",
             attempt_id: "a1",
             version: 7,
@@ -721,10 +721,10 @@ fn the_lease_is_renewed_and_checked_before_a_stream_becomes_visible() {
     let position =
         |wire: &Wire, needle: &str| wire.statements.iter().position(|s| s.contains(needle));
 
-    // Nobody else holds the connection: the claim is renewed, then the intent is recorded.
+    // Nobody else holds the pipeline: the claim is renewed, then the intent is recorded.
     let (result, wire) = run("0\n");
     result.unwrap();
-    let renewed = position(&wire, "runnel_lease_log` (connection_id").unwrap();
+    let renewed = position(&wire, "runnel_lease_log` (pipeline_id").unwrap();
     let intent = wire
         .bodies
         .iter()
@@ -732,7 +732,7 @@ fn the_lease_is_renewed_and_checked_before_a_stream_becomes_visible() {
         .unwrap();
     assert!(renewed < intent);
 
-    // Another run claimed the connection while this one loaded: nothing becomes visible.
+    // Another run claimed the pipeline while this one loaded: nothing becomes visible.
     let (result, wire) = run("1\n");
     assert_eq!(result, Err("lease_lost"));
     assert!(position(&wire, "EXCHANGE").is_none());

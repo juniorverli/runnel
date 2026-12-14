@@ -137,7 +137,7 @@ impl Drop for MockServer {
     }
 }
 
-fn write_source_and_connection(
+fn write_source_and_pipeline(
     dir: &Path,
     base_url: &str,
     method: &str,
@@ -145,7 +145,7 @@ fn write_source_and_connection(
     paginator: Option<serde_json::Value>,
 ) -> (PathBuf, PathBuf, PathBuf) {
     let source_path = dir.join("manifest.yaml");
-    let conn_path = dir.join("connection.yaml");
+    let conn_path = dir.join("pipeline.yaml");
     let dest_path = dir.join("destination.yaml");
 
     let mut retriever = serde_json::json!({
@@ -222,7 +222,7 @@ fn write_source_and_connection(
 }
 
 fn assert_validate_passes(source: &Path, conn: &Path, dest: &Path) {
-    // The probe only requires HTTP; validating the generated connection also needs its sink.
+    // The probe only requires HTTP; validating the generated pipeline also needs its sink.
     if !cfg!(feature = "localfs") {
         return;
     }
@@ -230,7 +230,7 @@ fn assert_validate_passes(source: &Path, conn: &Path, dest: &Path) {
         "validate",
         "--source",
         source.to_str().unwrap(),
-        "--connection",
+        "--pipeline",
         conn.to_str().unwrap(),
         "--destination",
         dest.to_str().unwrap(),
@@ -278,8 +278,7 @@ fn infer_schema_merges_types_nullability_dates_nested_and_omits_values() {
     });
 
     let dir = temp_dir("infer-merge");
-    let (source, conn, dest) =
-        write_source_and_connection(&dir, &server.addr, "GET", "/items", None);
+    let (source, conn, dest) = write_source_and_pipeline(&dir, &server.addr, "GET", "/items", None);
     let out_manifest = dir.join("inferred.yaml");
 
     let out = runnel(&[
@@ -287,7 +286,7 @@ fn infer_schema_merges_types_nullability_dates_nested_and_omits_values() {
         "infer-schema",
         "--source",
         source.to_str().unwrap(),
-        "--connection",
+        "--pipeline",
         conn.to_str().unwrap(),
         "--stream",
         "items",
@@ -344,8 +343,8 @@ fn infer_schema_merges_types_nullability_dates_nested_and_omits_values() {
     assert_validate_passes(&out_manifest, &conn, &dest);
 }
 
-/// A native manifest of two streams called `items`, one per namespace, and a connection that
-/// selects `selected` of them (a connection reads one stream at a time here). A third stream, `ping`, comes first and has a name of its own: the check of a
+/// A native manifest of two streams called `items`, one per namespace, and a pipeline that
+/// selects `selected` of them (a pipeline reads one stream at a time here). A third stream, `ping`, comes first and has a name of its own: the check of a
 /// source names a stream by its name alone, so it needs one that no other stream shares.
 fn write_two_namespaces(dir: &Path, base_url: &str, selected: &[&str]) -> (PathBuf, PathBuf) {
     let stream = |namespace: &str| {
@@ -372,13 +371,13 @@ fn write_two_namespaces(dir: &Path, base_url: &str, selected: &[&str]) -> (PathB
             "sync_mode": "full_refresh"
         })
     };
-    let conn = dir.join("connection.yaml");
-    let connection = serde_json::json!({
+    let conn = dir.join("pipeline.yaml");
+    let pipeline = serde_json::json!({
         "id": "demo-conn",
         "network": {"insecure_http_hosts": ["127.0.0.1"]},
         "streams": selected.iter().map(|namespace| select(namespace)).collect::<Vec<_>>()
     });
-    std::fs::write(&conn, serde_saphyr::to_string(&connection).unwrap()).unwrap();
+    std::fs::write(&conn, serde_saphyr::to_string(&pipeline).unwrap()).unwrap();
     (source, conn)
 }
 
@@ -401,7 +400,7 @@ fn infer_schema_keeps_two_streams_of_one_name_in_different_namespaces_apart() {
         "infer-schema",
         "--source",
         source.to_str().unwrap(),
-        "--connection",
+        "--pipeline",
         conn.to_str().unwrap(),
         "--output",
         output.to_str().unwrap(),
@@ -450,7 +449,7 @@ fn detect_pagination_needs_the_namespace_when_two_streams_share_a_name() {
             "detect-pagination",
             "--source",
             source.to_str().unwrap(),
-            "--connection",
+            "--pipeline",
             conn.to_str().unwrap(),
             "--stream",
             stream,
@@ -514,14 +513,14 @@ fn infer_schema_respects_max_records_and_rejects_excessive_caps() {
         }
     });
     let (source, conn, _) =
-        write_source_and_connection(&dir, &server.addr, "GET", "/items", Some(paginator));
+        write_source_and_pipeline(&dir, &server.addr, "GET", "/items", Some(paginator));
 
     let bounded = runnel(&[
         "manifest",
         "infer-schema",
         "--source",
         source.to_str().unwrap(),
-        "--connection",
+        "--pipeline",
         conn.to_str().unwrap(),
         "--max-pages",
         "1",
@@ -544,7 +543,7 @@ fn infer_schema_respects_max_records_and_rejects_excessive_caps() {
         "infer-schema",
         "--source",
         source.to_str().unwrap(),
-        "--connection",
+        "--pipeline",
         conn.to_str().unwrap(),
         "--max-pages",
         "11",
@@ -560,14 +559,14 @@ fn infer_schema_respects_max_records_and_rejects_excessive_caps() {
 fn detect_pagination_refuses_post_stream_before_any_request() {
     let server = MockServer::start(|_| (200, vec![], "{\"data\": []}".to_owned()));
     let dir = temp_dir("detect-post");
-    let (source, conn, _) = write_source_and_connection(&dir, &server.addr, "POST", "/items", None);
+    let (source, conn, _) = write_source_and_pipeline(&dir, &server.addr, "POST", "/items", None);
 
     let out = runnel(&[
         "manifest",
         "detect-pagination",
         "--source",
         source.to_str().unwrap(),
-        "--connection",
+        "--pipeline",
         conn.to_str().unwrap(),
         "--stream",
         "items",
@@ -599,15 +598,14 @@ fn detect_pagination_link_header_next() {
     });
 
     let dir = temp_dir("detect-link");
-    let (source, conn, dest) =
-        write_source_and_connection(&dir, &server.addr, "GET", "/items", None);
+    let (source, conn, dest) = write_source_and_pipeline(&dir, &server.addr, "GET", "/items", None);
     let out_manifest = dir.join("out.yaml");
     let out = runnel(&[
         "manifest",
         "detect-pagination",
         "--source",
         source.to_str().unwrap(),
-        "--connection",
+        "--pipeline",
         conn.to_str().unwrap(),
         "--stream",
         "items",
@@ -643,15 +641,14 @@ fn detect_pagination_body_next_url() {
         )
     });
     let dir = temp_dir("detect-next-url");
-    let (source, conn, dest) =
-        write_source_and_connection(&dir, &server.addr, "GET", "/items", None);
+    let (source, conn, dest) = write_source_and_pipeline(&dir, &server.addr, "GET", "/items", None);
     let out_manifest = dir.join("out.yaml");
     let out = runnel(&[
         "manifest",
         "detect-pagination",
         "--source",
         source.to_str().unwrap(),
-        "--connection",
+        "--pipeline",
         conn.to_str().unwrap(),
         "--stream",
         "items",
@@ -691,15 +688,14 @@ fn detect_pagination_cursor_token() {
         }
     });
     let dir = temp_dir("detect-cursor");
-    let (source, conn, dest) =
-        write_source_and_connection(&dir, &server.addr, "GET", "/items", None);
+    let (source, conn, dest) = write_source_and_pipeline(&dir, &server.addr, "GET", "/items", None);
     let out_manifest = dir.join("out.yaml");
     let out = runnel(&[
         "manifest",
         "detect-pagination",
         "--source",
         source.to_str().unwrap(),
-        "--connection",
+        "--pipeline",
         conn.to_str().unwrap(),
         "--stream",
         "items",
@@ -739,15 +735,14 @@ fn detect_pagination_offset_limit() {
         )
     });
     let dir = temp_dir("detect-offset");
-    let (source, conn, dest) =
-        write_source_and_connection(&dir, &server.addr, "GET", "/items", None);
+    let (source, conn, dest) = write_source_and_pipeline(&dir, &server.addr, "GET", "/items", None);
     let out_manifest = dir.join("out.yaml");
     let out = runnel(&[
         "manifest",
         "detect-pagination",
         "--source",
         source.to_str().unwrap(),
-        "--connection",
+        "--pipeline",
         conn.to_str().unwrap(),
         "--stream",
         "items",
@@ -788,15 +783,14 @@ fn detect_pagination_page_increment() {
         )
     });
     let dir = temp_dir("detect-page");
-    let (source, conn, dest) =
-        write_source_and_connection(&dir, &server.addr, "GET", "/items", None);
+    let (source, conn, dest) = write_source_and_pipeline(&dir, &server.addr, "GET", "/items", None);
     let out_manifest = dir.join("out.yaml");
     let out = runnel(&[
         "manifest",
         "detect-pagination",
         "--source",
         source.to_str().unwrap(),
-        "--connection",
+        "--pipeline",
         conn.to_str().unwrap(),
         "--stream",
         "items",
@@ -831,15 +825,14 @@ fn detect_pagination_unknown_envelope_writes_gap_without_guessing() {
         )
     });
     let dir = temp_dir("detect-gap");
-    let (source, conn, dest) =
-        write_source_and_connection(&dir, &server.addr, "GET", "/items", None);
+    let (source, conn, dest) = write_source_and_pipeline(&dir, &server.addr, "GET", "/items", None);
     let out_manifest = dir.join("out.yaml");
     let out = runnel(&[
         "manifest",
         "detect-pagination",
         "--source",
         source.to_str().unwrap(),
-        "--connection",
+        "--pipeline",
         conn.to_str().unwrap(),
         "--stream",
         "items",

@@ -25,11 +25,10 @@ fn run_binary(
     provider: &TlsProvider,
     fake: &FakeGcs,
 ) -> (Value, u64) {
-    let [manifest, connection, destination] = write_shape_for_binary(name, source, &["items"]);
-    // The command takes the one connection document, which names its source and destination.
-    let documents =
-        fixture_connection::ConnectionFixture::new(&manifest, &connection, &destination)
-            .unwrap_or_else(|_| panic!("{name}: synthetic configuration must validate"));
+    let [manifest, pipeline, destination] = write_shape_for_binary(name, source, &["items"]);
+    // The command takes the one pipeline document, which names its source and destination.
+    let documents = fixture_pipeline::PipelineFixture::new(&manifest, &pipeline, &destination)
+        .unwrap_or_else(|_| panic!("{name}: synthetic configuration must validate"));
     let dir = scenario_dir(name);
     let certificate = dir.join("provider.pem");
     std::fs::write(&certificate, &provider.certificate_pem).unwrap();
@@ -39,8 +38,8 @@ fn run_binary(
         .as_nanos();
     let mut command = std::process::Command::new(binary);
     command
-        .args(["run", "--json", "--connection"])
-        .arg(&documents.connection)
+        .args(["run", "--json", "--pipeline"])
+        .arg(&documents.pipeline)
         .arg("--idempotency-key")
         .arg(format!("{name}-{}-{nanos}", std::process::id()))
         .current_dir(&dir)

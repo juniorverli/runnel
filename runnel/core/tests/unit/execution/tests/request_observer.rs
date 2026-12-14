@@ -31,11 +31,11 @@ impl RequestObserver for Observer {
 }
 
 fn observe(replies: Vec<(u16, Value)>, retry_after: Option<&str>) -> Vec<Event> {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     source["streams"][0]["retriever"]["requester"]["path"] = json!("private?token=query-canary");
     source["streams"][0]["retriever"]["requester"]["request_headers"] =
         json!({"X-Private":"header-canary"});
-    let mut plan = compile(&source, &connection).unwrap();
+    let mut plan = compile(&source, &pipeline).unwrap();
     let observer = Arc::new(Observer::default());
     plan.set_request_observer(Some(observer.clone()));
     let mut http = Http::new(replies);
@@ -187,8 +187,8 @@ fn request_observer_transport_failure_and_bounded_attempt() {
 
 #[test]
 fn request_observer_async_requests_and_retries() {
-    let (source, connection) = async_documents();
-    let mut plan = compile(&source, &connection).unwrap();
+    let (source, pipeline) = async_documents();
+    let mut plan = compile(&source, &pipeline).unwrap();
     let observer = Arc::new(Observer::default());
     plan.set_request_observer(Some(observer.clone()));
     let mut http = AsyncHttp::new(vec![
@@ -246,8 +246,8 @@ fn request_observer_measures_each_transport_attempt_with_the_injected_clock() {
             self.inner.send(request, max_bytes, timeout)
         }
     }
-    let (source, connection) = documents();
-    let mut plan = compile(&source, &connection).unwrap();
+    let (source, pipeline) = documents();
+    let mut plan = compile(&source, &pipeline).unwrap();
     let observer = Arc::new(Observer::default());
     plan.set_request_observer(Some(observer.clone()));
     let elapsed = Arc::new(Mutex::new(Duration::ZERO));

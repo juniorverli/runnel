@@ -5,7 +5,7 @@ use std::sync::atomic::AtomicU64;
 pub(super) fn test_serve_args() -> ServeArgs {
     ServeArgs {
         serve_project: None,
-        connection: Some("connection.yaml".into()),
+        pipeline: Some("pipeline.yaml".into()),
         bind: Some("127.0.0.1".into()),
         port: 8080,
         max_active_runs: 1,
@@ -113,7 +113,7 @@ fn service_http_trigger_forwards_explicit_key_and_uses_parameterized_config() {
         "POST /run HTTP/1.1\r\nHost: localhost\r\nx-runnel-idempotency-key: retry-17\r\nContent-Length: 0\r\n\r\n",
         |key, args| {
             assert_eq!(key, "retry-17");
-            assert_eq!(args.connection, Some(PathBuf::from("connection.yaml")));
+            assert_eq!(args.pipeline, Some(PathBuf::from("pipeline.yaml")));
             (200, br#"{"run_id":"run-1","status":"succeeded"}"#.to_vec())
         },
     );
@@ -143,9 +143,9 @@ fn scheduler_occurrences_are_stable_and_timezone_normalized() {
         scheduled_idempotency_key("2026-09-28T12:15:00Z").unwrap()
     );
     assert_eq!(
-        logical_run_id("connection-a", &first),
+        logical_run_id("pipeline-a", &first),
         logical_run_id(
-            "connection-a",
+            "pipeline-a",
             &scheduled_idempotency_key("2026-09-28T12:00:00Z").unwrap()
         )
     );
@@ -153,12 +153,12 @@ fn scheduler_occurrences_are_stable_and_timezone_normalized() {
 }
 
 #[test]
-fn packaged_connection_digest_must_match_the_schedule_source() {
+fn packaged_pipeline_digest_must_match_the_schedule_source() {
     let digest = "a".repeat(64);
-    assert!(connection_digest_matches(&digest, None));
-    assert!(connection_digest_matches(&digest, Some(&digest)));
-    assert!(!connection_digest_matches(&digest, Some(&"b".repeat(64))));
-    assert!(!connection_digest_matches(&digest, Some("not-a-digest")));
+    assert!(pipeline_digest_matches(&digest, None));
+    assert!(pipeline_digest_matches(&digest, Some(&digest)));
+    assert!(!pipeline_digest_matches(&digest, Some(&"b".repeat(64))));
+    assert!(!pipeline_digest_matches(&digest, Some("not-a-digest")));
 }
 
 #[test]
@@ -285,7 +285,7 @@ fn service_child_forwards_lifecycle_logs_and_keeps_response_separate() {
 fn service_forwards_partition_retry_counts_with_their_run_scope() {
     let events = Arc::new(std::sync::Mutex::new(Vec::new()));
     let observed = Arc::clone(&events);
-    let line = r#"{"severity":"INFO","message":"runnel_partition_retries","run_id":"r1","connection_id":"survey_memos","stream_sha256":"ab12","partition_retries":{"retried":2,"landed_late":1,"pending":1,"owed":"canary","partition":"canary","dropped":{"retention":1,"overflow":2,"canary":3}},"url":"canary"}"#;
+    let line = r#"{"severity":"INFO","message":"runnel_partition_retries","run_id":"r1","pipeline_id":"survey_memos","stream_sha256":"ab12","partition_retries":{"retried":2,"landed_late":1,"pending":1,"owed":"canary","partition":"canary","dropped":{"retention":1,"overflow":2,"canary":3}},"url":"canary"}"#;
     let mut command = ProcessCommand::new("sh");
     command.args(["-c", "printf '%s\\n' \"$1\" >&2", "retry-event", line]);
     service_child_output(&mut command, &Children::default(), move |event| {
@@ -296,7 +296,7 @@ fn service_forwards_partition_retry_counts_with_their_run_scope() {
     assert_eq!(events.len(), 1, "the service must forward the retry event");
     let event = &events[0];
     assert_eq!(event["run_id"], "r1");
-    assert_eq!(event["connection_id"], "survey_memos");
+    assert_eq!(event["pipeline_id"], "survey_memos");
     assert_eq!(event["stream_sha256"], "ab12");
     assert_eq!(
         event["partition_retries"],
@@ -316,7 +316,7 @@ fn service_forwards_http_error_and_error_kind_without_url_body_or_message() {
     let events = Arc::new(std::sync::Mutex::new(Vec::new()));
     let observed = Arc::clone(&events);
     let line = concat!(
-        r#"{"severity":"ERROR","message":"runnel_run_lifecycle","run_id":"r1","connection_id":"orders","#,
+        r#"{"severity":"ERROR","message":"runnel_run_lifecycle","run_id":"r1","pipeline_id":"orders","#,
         r#""stream_sha256":"ab12","phase":"run","state":"failed","error_code":"execution_failed","#,
         r#""http_error":{"status":401,"category":"config_error","action":"FAIL","attempts":1,"#,
         r#""retry_exhausted":false,"url":"https://api.invalid/items?token=canary-query","body":"canary-body"},"#,
@@ -354,13 +354,13 @@ fn service_forwards_component_step_and_diagnostic_without_values() {
     let events = Arc::new(std::sync::Mutex::new(Vec::new()));
     let observed = Arc::clone(&events);
     let safe = concat!(
-        r#"{"severity":"ERROR","message":"runnel_run_lifecycle","run_id":"r1","connection_id":"orders","#,
+        r#"{"severity":"ERROR","message":"runnel_run_lifecycle","run_id":"r1","pipeline_id":"orders","#,
         r#""stream_sha256":"ab12","phase":"run","state":"failed","error_code":"execution_failed","#,
         r#""error":{"kind":"other"},"component":"api","step":"file_land","#,
         r#""diagnostic":"RNL-RUN-BUDGET"}"#
     );
     let unsafe_line = concat!(
-        r#"{"severity":"ERROR","message":"runnel_run_lifecycle","run_id":"r2","connection_id":"orders","#,
+        r#"{"severity":"ERROR","message":"runnel_run_lifecycle","run_id":"r2","pipeline_id":"orders","#,
         r#""stream_sha256":"ab12","phase":"run","state":"failed","error_code":"execution_failed","#,
         r#""error":{"kind":"other"},"component":"bad component","step":"https://canary.invalid/step","#,
         r#""diagnostic":"secret canary value"}"#
@@ -391,7 +391,7 @@ fn service_forwards_runnel_run_terminal_and_strips_unsafe_fields() {
     let events = Arc::new(std::sync::Mutex::new(Vec::new()));
     let observed = Arc::clone(&events);
     let line = concat!(
-        r#"{"severity":"ERROR","message":"runnel_run_terminal","run_id":"r1","connection_id":"orders","#,
+        r#"{"severity":"ERROR","message":"runnel_run_terminal","run_id":"r1","pipeline_id":"orders","#,
         r#""state":"failed","error_code":"execution_failed","component":"http","step":"fetch","#,
         r#""diagnostic":"RNL-SOURCE-HTTP","transport_kind":"rate_limited","streams_selected":2,"#,
         r#""records":0,"output_objects":0,"duration_ms":350,"secret_payload":"canary-value"}"#
@@ -413,14 +413,14 @@ fn service_forwards_runnel_run_terminal_and_strips_unsafe_fields() {
 }
 
 /// A child's panic line reaches the service log with its location and text, and with the run and
-/// connection it names. Any other field the line carries is dropped.
+/// pipeline it names. Any other field the line carries is dropped.
 #[cfg(unix)]
 #[test]
 fn service_forwards_a_child_panic_with_its_location_and_text_only() {
     let events = Arc::new(std::sync::Mutex::new(Vec::new()));
     let observed = Arc::clone(&events);
     let line = concat!(
-        r#"{"connection_id":"orders","location":"runnel/cli/src/commands/run.rs:10","#,
+        r#"{"pipeline_id":"orders","location":"runnel/cli/src/commands/run.rs:10","#,
         r#""message":"runnel_panic","panic_message":"index out of bounds","#,
         r#""panic_payload":"static","run_id":"r9","severity":"ERROR","#,
         r#""backtrace":"canary-backtrace"}"#
@@ -440,7 +440,7 @@ fn service_forwards_a_child_panic_with_its_location_and_text_only() {
     assert_eq!(event["panic_payload"], "static");
     assert_eq!(event["location"], "runnel/cli/src/commands/run.rs:10");
     assert_eq!(event["run_id"], "r9");
-    assert_eq!(event["connection_id"], "orders");
+    assert_eq!(event["pipeline_id"], "orders");
     assert!(event.get("backtrace").is_none());
     assert!(!event.to_string().contains("canary"));
 }
@@ -570,7 +570,7 @@ fn service_forwards_the_insecure_transport_event_with_the_hosts_and_nothing_else
     let events = Arc::new(std::sync::Mutex::new(Vec::new()));
     let observed = Arc::clone(&events);
     let mut command = ProcessCommand::new("sh");
-    command.args(["-c", r#"printf '%s\n' '{"severity":"WARNING","message":"runnel_insecure_transport","run_id":"r1","connection_id":"assets","insecure_http_hosts":["assets.example.internal:8080"],"insecure_transport_warning":"Plain HTTP is enabled","url":"http://assets.example.internal:8080/api?token=secret-canary","diagnostics":"secret-canary"}' >&2"#]);
+    command.args(["-c", r#"printf '%s\n' '{"severity":"WARNING","message":"runnel_insecure_transport","run_id":"r1","pipeline_id":"assets","insecure_http_hosts":["assets.example.internal:8080"],"insecure_transport_warning":"Plain HTTP is enabled","url":"http://assets.example.internal:8080/api?token=secret-canary","diagnostics":"secret-canary"}' >&2"#]);
     assert!(
         service_child_output(&mut command, &Children::default(), move |event| {
             observed.lock().unwrap().push(event);
@@ -1006,7 +1006,7 @@ fn a_run_child_gets_its_share_of_the_service_resources() {
     }
     let args = Probe::try_parse_from([
         "probe",
-        "--connection",
+        "--pipeline",
         "c.yaml",
         "--max-active-runs",
         "2",
@@ -1024,7 +1024,7 @@ fn a_run_child_gets_its_share_of_the_service_resources() {
         arguments,
         [
             "run",
-            "--connection",
+            "--pipeline",
             "c.yaml",
             "--idempotency-key=key-1",
             "--memory-limit-bytes",
@@ -1038,23 +1038,23 @@ fn a_run_child_gets_its_share_of_the_service_resources() {
 
 fn test_serve_args_without_inputs() -> ServeArgs {
     ServeArgs {
-        connection: None,
+        pipeline: None,
         ..test_serve_args()
     }
 }
 
 #[test]
-fn service_hands_a_connection_document_alone_to_its_run_child() {
-    // `run --connection <document>` is the one-document form. The service accepts the same
+fn service_hands_a_pipeline_document_alone_to_its_run_child() {
+    // `run --pipeline <document>` is the one-document form. The service accepts the same
     // form at startup, so its child must receive it, or every request fails before a run.
     let args = test_serve_args();
     let command = run_command("runnel".into(), "key-1", &args)
-        .expect("a connection document alone is a complete input");
+        .expect("a pipeline document alone is a complete input");
     let arguments: Vec<_> = command
         .get_args()
         .map(|argument| argument.to_string_lossy().into_owned())
         .collect();
-    assert_eq!(&arguments[..3], ["run", "--connection", "connection.yaml"]);
+    assert_eq!(&arguments[..3], ["run", "--pipeline", "pipeline.yaml"]);
     assert!(!arguments.iter().any(|argument| argument == "--source"));
     assert!(!arguments.iter().any(|argument| argument == "--destination"));
 }
@@ -1096,7 +1096,7 @@ fn pubsub_envelope_of_length(length: usize) -> String {
 fn a_pubsub_push_runs_under_its_message_id_key_and_ignores_data_and_attributes() {
     let response = service_response(&pubsub_request(PUBSUB_ENVELOPE), |key, args| {
         assert_eq!(key, "pubsub-1234567890");
-        assert_eq!(args.connection, Some(PathBuf::from("connection.yaml")));
+        assert_eq!(args.pipeline, Some(PathBuf::from("pipeline.yaml")));
         (
             200,
             br#"{"run_id":"run-1","status":"succeeded","records":0}"#.to_vec(),
@@ -2018,7 +2018,7 @@ mod trace_context {
             telemetry.finish_run(
                 &RunSummary {
                     run_id: "run-1",
-                    connection_id: "orders",
+                    pipeline_id: "orders",
                     destination_type: "gcs",
                     outcome: "succeeded",
                     error_code: None,

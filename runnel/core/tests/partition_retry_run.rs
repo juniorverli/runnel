@@ -31,22 +31,22 @@ const START: &str = "2026-11-21T12:00:00Z";
 const MEDIA: &str = "https://media.example.com";
 const STREAM_KEY: &str = r#"[null,"survey_memos"]"#;
 /// The files of the fixture bundle and where each lands in a copy: the manifest keeps its place
-/// under `manifests/`, and the Connection document is written as `connections/connection.yaml`.
+/// under `manifests/`, and the Pipeline document is written as `pipelines/pipeline.yaml`.
 const FIXTURE_FILES: [(&str, &str); 2] = [
     (
         "manifests/memos/manifest.yaml",
         "manifests/memos/manifest.yaml",
     ),
     (
-        "connections/survey-memos-retry-example/connection.yaml",
-        "connections/connection.yaml",
+        "pipelines/survey-memos-retry-example/pipeline.yaml",
+        "pipelines/pipeline.yaml",
     ),
 ];
 /// The run's deadline leaves room for one file: the fixture's file timeout is 60 seconds.
 const RUN_SECONDS: u64 = 900;
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 
-/// A copy of the fixture with the connection edited.
+/// A copy of the fixture with the pipeline edited.
 fn documents(edits: &[(&str, &str)]) -> PathBuf {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/partition-retry");
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
@@ -56,7 +56,7 @@ fn documents(edits: &[(&str, &str)]) -> PathBuf {
     ));
     for (from_fixture, to_copy) in FIXTURE_FILES {
         let mut text = std::fs::read_to_string(fixture.join(from_fixture)).unwrap();
-        if to_copy.ends_with("connection.yaml") {
+        if to_copy.ends_with("pipeline.yaml") {
             for (from, to) in edits {
                 assert!(text.contains(from), "no `{from}` in the fixture");
                 text = text.replacen(from, to, 1);
@@ -68,12 +68,12 @@ fn documents(edits: &[(&str, &str)]) -> PathBuf {
         // The fixture manifest is in the Airbyte declarative format: Runnel runs its conversion.
         native::nativize(&target);
     }
-    dir.join("connections/connection.yaml")
+    dir.join("pipelines/pipeline.yaml")
 }
 
 fn load(path: &Path) -> ValidatedConfiguration {
     common::register_objects();
-    runnel_core::load_connection(path, runnel_core::LoadScope::All, None)
+    runnel_core::load_pipeline(path, runnel_core::LoadScope::All, None)
         .unwrap_or_else(|error| panic!("{error}"))
 }
 
@@ -865,22 +865,22 @@ fn partition_retry_is_refused_on_a_stream_it_does_not_cover() {
     common::register_objects();
     // A stream with no parent.
     let path = documents(&[("sync_mode: incremental", "sync_mode: full_refresh")]);
-    let error = runnel_core::load_connection(&path, runnel_core::LoadScope::All, None)
+    let error = runnel_core::load_pipeline(&path, runnel_core::LoadScope::All, None)
         .err()
         .expect("refused")
         .to_string();
     assert!(
-        error.contains("RNL-PARTITION-RETRY-UNSUPPORTED [connection]"),
+        error.contains("RNL-PARTITION-RETRY-UNSUPPORTED [pipeline]"),
         "{error}"
     );
     assert!(error.contains("/streams/0/partition_retry"), "{error}");
     let path = documents(&[("retention: PT24H", "retention: P30D")]);
-    let error = runnel_core::load_connection(&path, runnel_core::LoadScope::All, None)
+    let error = runnel_core::load_pipeline(&path, runnel_core::LoadScope::All, None)
         .err()
         .expect("refused")
         .to_string();
     assert!(
-        error.contains("RNL-PARTITION-RETRY-CONFIG-INVALID [connection]"),
+        error.contains("RNL-PARTITION-RETRY-CONFIG-INVALID [pipeline]"),
         "{error}"
     );
     assert!(

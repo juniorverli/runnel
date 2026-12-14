@@ -33,7 +33,7 @@ fn a_build_without_otel_ignores_an_otlp_endpoint() {
             "plan",
             "--stream",
             "unused",
-            "--connection",
+            "--pipeline",
             "missing-observability-test.yaml",
         ])
         .env("OTEL_EXPORTER_OTLP_ENDPOINT", "invalid endpoint")
@@ -80,13 +80,13 @@ fn repo() -> PathBuf {
 fn project(dir: &FixtureDir, kind: &str, destination: &str) -> PathBuf {
     dir.write("destination.yaml", destination);
     dir.write(
-        "connection.yaml",
+        "pipeline.yaml",
         "id: pokeapi-example\nstreams:\n  - name: pokemon\n    sync_mode: full_refresh\nconfig:\n  page_size: 200\n",
     );
     dir.write(
         "runnel.yaml",
         &format!(
-            "api_version: runnel/v1\nsource:\n  id: pokeapi\n  manifest: {}\nconnection: connection.yaml\ndestination:\n  type: {kind}\n  config: destination.yaml\n",
+            "api_version: runnel/v1\nsource:\n  id: pokeapi\n  manifest: {}\npipeline: pipeline.yaml\ndestination:\n  type: {kind}\n  config: destination.yaml\n",
             repo().join("sources/pokeapi/manifest.yaml").display(),
         ),
     )
@@ -98,7 +98,7 @@ fn runnel(args: &[&str], project: &Path) -> Output {
         .args(project_args::triple(project))
         .env_remove("RUNNEL_LOCAL_SECRETS_FILE")
         .env_remove("RUNNEL_CONTROL_BUCKET")
-        .env_remove("RUNNEL_CONNECTION_CONFIG_SHA256")
+        .env_remove("RUNNEL_PIPELINE_CONFIG_SHA256")
         .output()
         .expect("run the Runnel CLI")
 }
@@ -111,7 +111,7 @@ fn serve(project: &Path) -> (Option<i32>, String) {
         .args(project_args::triple(project))
         .env_remove("RUNNEL_LOCAL_SECRETS_FILE")
         .env_remove("RUNNEL_CONTROL_BUCKET")
-        .env_remove("RUNNEL_CONNECTION_CONFIG_SHA256")
+        .env_remove("RUNNEL_PIPELINE_CONFIG_SHA256")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -269,7 +269,7 @@ fn declarative_source_without_http_fails_validation_before_any_effect() {
         let diagnostics: Value = serde_json::from_slice(&output.stderr).unwrap();
         let diagnostic = single_diagnostic(&diagnostics);
         assert_eq!(diagnostic["code"], "RNL-TYPE-NOT-COMPILED", "{command}");
-        assert_eq!(diagnostic["document"], "connection", "{command}");
+        assert_eq!(diagnostic["document"], "pipeline", "{command}");
         assert_eq!(diagnostic["path"], "/source/manifest", "{command}");
         assert_eq!(diagnostic["message"], message, "{command}");
     }
@@ -284,7 +284,7 @@ fn declarative_source_without_http_fails_validation_before_any_effect() {
     assert!(error.get("run_id").is_none());
     let diagnostic = single_diagnostic(&error["diagnostics"]);
     assert_eq!(diagnostic["code"], "RNL-TYPE-NOT-COMPILED");
-    assert_eq!(diagnostic["document"], "connection");
+    assert_eq!(diagnostic["document"], "pipeline");
     assert_eq!(diagnostic["path"], "/source/manifest");
     assert_eq!(diagnostic["message"], message);
 

@@ -1,6 +1,6 @@
 #![cfg(all(feature = "http", feature = "localfs"))]
 //! `runnel serve` answers `GET /readyz` from its real checks: the configuration, the secret
-//! references of the connection and the control store, and `GET /healthz` stays liveness only.
+//! references of the pipeline and the control store, and `GET /healthz` stays liveness only.
 //! The service runs as a child process on a loopback port, with a local destination and no cloud.
 
 #[path = "support/legacy_args.rs"]
@@ -15,7 +15,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// An environment variable the connection's secret reference names. Its value must never appear.
+/// An environment variable the pipeline's secret reference names. Its value must never appear.
 const TOKEN_VARIABLE: &str = "RUNNEL_SERVE_READINESS_TOKEN";
 const TOKEN_VALUE: &str = "canary-token-value-8f3a";
 
@@ -91,8 +91,8 @@ impl Service {
             listener.local_addr().unwrap().port()
         };
         let source = workspace.write("source.yaml", SOURCE);
-        let connection = workspace.write(
-            "connection.yaml",
+        let pipeline = workspace.write(
+            "pipeline.yaml",
             &format!(
                 "id: serve-readiness\nsecrets:\n  token: env:{TOKEN_VARIABLE}\nstreams:\n  - name: items\n    sync_mode: full_refresh\n"
             ),
@@ -113,8 +113,8 @@ impl Service {
                 port.to_string(),
                 "--source".to_owned(),
                 source.to_string_lossy().into_owned(),
-                "--connection".to_owned(),
-                connection.to_string_lossy().into_owned(),
+                "--pipeline".to_owned(),
+                pipeline.to_string_lossy().into_owned(),
                 "--destination".to_owned(),
                 destination.to_string_lossy().into_owned(),
             ]))
@@ -243,7 +243,7 @@ fn a_service_that_can_run_is_ready_and_healthy() {
 fn a_secret_reference_the_backend_cannot_serve_is_named_and_leaks_nothing() {
     let workspace = Workspace::new("secret");
     let control = control_directory(&workspace);
-    // The variable the connection's reference names is not set.
+    // The variable the pipeline's reference names is not set.
     let mut service = Service::start(&workspace, &control, false);
     let (status, body) = service.get("/readyz");
     assert_eq!(status, 503);

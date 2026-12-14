@@ -112,7 +112,7 @@ pub fn emit_run_log_events(loaded: &ValidatedConfiguration, event: RunLogEvent<'
     for descriptor in loaded.plan.selected_stream_descriptors() {
         let stream = &descriptor.stream_key;
         let mut value = run_lifecycle_event(
-            &loaded.connection_id,
+            &loaded.pipeline_id,
             &loaded.report.source_sha256,
             &sha256_hex(stream.as_bytes()),
             event.run_id,
@@ -126,7 +126,7 @@ pub fn emit_run_log_events(loaded: &ValidatedConfiguration, event: RunLogEvent<'
             event.execution_failure,
             event.step_failure,
         );
-        value["connection_id"] = serde_json::json!(loaded.connection_id);
+        value["pipeline_id"] = serde_json::json!(loaded.pipeline_id);
         value["stream_index"] = serde_json::json!(descriptor.source_index);
         if let Some(stream_desc) = discovered.get(descriptor.source_index) {
             value["stream"] = serde_json::json!(stream_desc.name);
@@ -152,7 +152,7 @@ pub fn emit_run_log_events(loaded: &ValidatedConfiguration, event: RunLogEvent<'
 /// Builds a `runnel_run_lifecycle` JSON log event.
 #[allow(clippy::too_many_arguments)]
 pub fn run_lifecycle_event(
-    connection_id: &str,
+    pipeline_id: &str,
     source_sha256: &str,
     stream_sha256: &str,
     run_id: &str,
@@ -172,7 +172,7 @@ pub fn run_lifecycle_event(
         "run_id": run_id,
         "invocation_id": invocation_id,
         "attempt_id": committed_attempt_id,
-        "connection_id": connection_id,
+        "pipeline_id": pipeline_id,
         "source_sha256": source_sha256,
         "stream_sha256": stream_sha256,
         "phase": phase,
@@ -260,7 +260,7 @@ pub fn classify_transport_kind(
 
 /// Builds a single run-level `runnel_run_terminal` JSON log event.
 pub fn run_terminal_event(
-    connection_id: &str,
+    pipeline_id: &str,
     source_sha256: &str,
     event: &RunTerminalEvent<'_>,
 ) -> Value {
@@ -270,7 +270,7 @@ pub fn run_terminal_event(
         "run_id": event.run_id,
         "invocation_id": event.invocation_id,
         "attempt_id": event.committed_attempt_id,
-        "connection_id": connection_id,
+        "pipeline_id": pipeline_id,
         "source_sha256": source_sha256,
         "state": event.state,
         "reused": event.reused,
@@ -322,7 +322,7 @@ pub fn run_terminal_event(
 
 /// Emits exactly one `runnel_run_terminal` structured log event for the run.
 pub fn emit_run_terminal_event(loaded: &ValidatedConfiguration, event: RunTerminalEvent<'_>) {
-    let payload = run_terminal_event(&loaded.connection_id, &loaded.report.source_sha256, &event);
+    let payload = run_terminal_event(&loaded.pipeline_id, &loaded.report.source_sha256, &event);
     log::emit(&payload);
 }
 
@@ -376,7 +376,7 @@ pub fn manifest_uri_of_with(
         .and_then(|runtime| {
             runtime.manifest_uri(
                 &manifest.configuration.destination_bucket,
-                &manifest.connection_id,
+                &manifest.pipeline_id,
                 &manifest.run_id,
             )
         })

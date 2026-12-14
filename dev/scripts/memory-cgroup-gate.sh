@@ -40,7 +40,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 repo=$PWD
 source dev/scripts/ci-environment.sh
-# Refuse before Docker discovery, build, cleanup, or a daemon connection.
+# Refuse before Docker discovery, build, cleanup, or a daemon pipeline.
 runnel_require_hosted_linux
 toolchain_image=${GATE_TOOLCHAIN_IMAGE:-rust:1.98.1-slim-bookworm@sha256:ff521445a372125ed4f76e1453a1f8098f2d05332d1601d30db1c1f62757e730}
 runtime_image=${GATE_RUNTIME_IMAGE:-debian:bookworm-slim@sha256:734a72b3d6142a71993b4bc580ca01d8ca687f77a2c422d96a961d3376b179bc}

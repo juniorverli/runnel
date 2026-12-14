@@ -1,23 +1,23 @@
 # Commit pointer archive
 
-Each connection's commit pointer, `connections/<connection_id>/commit-pointer.json`,
-stays bounded no matter how many runs the connection has committed. The pointer
+Each pipeline's commit pointer, `pipelines/<pipeline_id>/commit-pointer.json`,
+stays bounded no matter how many runs the pipeline has committed. The pointer
 keeps only its newest committed-history entries, terminal outcome refs, and state
 reset audits. Older entries move into immutable archive segments that the pointer
 reaches through its `archive_head`. Nothing is dropped.
 
-Control paths on this page (`connections/...`, `runs/...`, `commits/...`, `outcomes/...`,
+Control paths on this page (`pipelines/...`, `runs/...`, `commits/...`, `outcomes/...`,
 `maintenance/...`) are logical. In a GCS bucket each is the object `[<prefix>/]_runnel/<path>`, under
-the hidden root of the destination's prefix; every tool takes that prefix from the connection
-documents or from `--prefix`, and refuses with `connection_not_found` when no commit pointer is
+the hidden root of the destination's prefix; every tool takes that prefix from the pipeline
+documents or from `--prefix`, and refuses with `pipeline_not_found` when no commit pointer is
 there (see [BigQuery-readable raw data](../architecture/bigquery-readable-raw-layout-2026-11-20.md#layout)).
 
 ## Where segments live
 
-Segments are stored under the connection's control prefix:
+Segments are stored under the pipeline's control prefix:
 
 ```text
-connections/<connection_id>/pointer-archive/<sequence>-<sha256>.json
+pipelines/<pipeline_id>/pointer-archive/<sequence>-<sha256>.json
 ```
 
 - `sequence` is 1 for the oldest segment, and each newer segment adds one.
@@ -27,7 +27,7 @@ connections/<connection_id>/pointer-archive/<sequence>-<sha256>.json
 A segment contains:
 
 - `schema_version` (1)
-- `connection_id`
+- `pipeline_id`
 - `sequence`
 - `parent`: a ref to the next-older segment (path, generation, sha256, bytes,
   sequence), or `null` for the oldest segment
@@ -40,15 +40,15 @@ ignore it. A retry with the same content reuses the same object.
 
 Readers check the pointer first, then follow `archive_head` newest to oldest.
 At every hop they verify the segment's exact path, generation, size, digest,
-connection, and sequence. A missing or corrupt segment fails closed: status, manifest
-reads, duplicate-run detection, and new claims for that connection return a safe
+pipeline, and sequence. A missing or corrupt segment fails closed: status, manifest
+reads, duplicate-run detection, and new claims for that pipeline return a safe
 error instead of guessing. A lookup of one run ID (a claim, the prior-outcome lookup,
 status, the expiry retry count) first asks the pointer's run index, when it has a
 current one, which segments can hold that ID, and reads only those; see
 [Run index](#run-index).
 
 `runnel status` and run recovery read segments with the same access as the pointer,
-because segments sit under the `connections` folder.
+because segments sit under the `pipelines` folder.
 
 History lookups now share one monotonic deadline across their nested terminal,
 manifest and checkpoint-history searches. A segment read receives only the time
@@ -73,13 +73,13 @@ Run a complete archive-chain check without claiming, recovering, materializing a
 manifest or writing any control object. The check is `runnel-ops history audit`, from the separate operator binary that the `ops` image target ships; `runnel` refuses `history` with `RNL-COMMAND-MOVED`:
 
 ```sh
-runnel-ops history audit --connection <connection-file> --json
+runnel-ops history audit --pipeline <pipeline-file> --json
 ```
 
 `--timeout-seconds` sets one total audit bound (60 seconds by default, from 1 to
 86400); each read receives at most 10 seconds of that remaining budget.
 Interrupting the command stops it at the next control-read boundary.
-GCS needs only read access under `connections/<id>/`; DuckDB is opened in read-only
+GCS needs only read access under `pipelines/<id>/`; DuckDB is opened in read-only
 mode. Success reports the exact pointer generation, head sequence, verified
 segment count, inline-plus-archived entry counts and elapsed time. The audit
 verifies that pointer snapshot and the complete immutable chain it reaches; a
@@ -88,7 +88,7 @@ snapshot and chain passed, exit 1 means the pointer was absent, and exit 2 means
 the audit could not complete. A partial traversal never reports success.
 
 The audit checks pointer schema, archive reference paths, exact generations,
-sizes, digests, segment schema, connection identity and descending parent
+sizes, digests, segment schema, pipeline identity and descending parent
 sequence. **It does not audit terminal payloads, destination output objects or
 append-view segments**, and does not establish their availability or correctness.
 It verifies the serialized archive envelopes and chain links; it does not validate
@@ -106,14 +106,14 @@ If an audit fails:
    permissions and storage availability.
 2. For an invalid link, read the pointer snapshot and follow the canonical
    `archive_head`/`parent` references to the reported sequence. Treat the stored
-   paths as untrusted input; use the documented connection prefix and expected
+   paths as untrusted input; use the documented pipeline prefix and expected
    content-addressed path. Check the exact referenced generation, byte length and
    SHA-256 before taking any recovery action.
 3. If the exact object was deleted, use the storage provider's version/soft-delete
    recovery or a verified backup to restore the **original referenced generation
    and bytes**. A restore that creates a new generation does not satisfy the old
    reference. Re-run this read-only audit before resuming runs.
-4. If the original referenced generation cannot be restored, keep the connection
+4. If the original referenced generation cannot be restored, keep the pipeline
    stopped and preserve all surviving objects for a separately reviewed recovery.
    Do not remove the head, rewrite hashes/generations, drop history, reset the
    pointer or use garbage collection as a repair. This command deliberately
@@ -145,12 +145,12 @@ and then every archive segment, one after another; the claim has one 10-second b
 so a long enough chain fails every claim closed (see
 [claim cost as terminal history grows](commit-history-claim-scaling.md)). The run index
 bounds that proof to three reads at any chain length. Its objects are immutable and
-content-addressed under the connection's control prefix:
+content-addressed under the pipeline's control prefix:
 
 ```text
-connections/<connection_id>/run-index/root-<covers>-<sha256>.json
-connections/<connection_id>/run-index/page-<P>-<k>-<sha256>.json
-connections/<connection_id>/run-index/segments-<chunk>-<sha256>.json
+pipelines/<pipeline_id>/run-index/root-<covers>-<sha256>.json
+pipelines/<pipeline_id>/run-index/page-<P>-<k>-<sha256>.json
+pipelines/<pipeline_id>/run-index/segments-<chunk>-<sha256>.json
 ```
 
 - The pointer's `run_index` references the root by path, generation, size, SHA-256 and
@@ -159,9 +159,9 @@ connections/<connection_id>/run-index/segments-<chunk>-<sha256>.json
   least 16, raised when the average page would pass 4,096 run IDs; at most 1,024) and
   the segment directory.
 - Page `k` holds, sorted, every run ID whose digest (the first 16 bytes of the SHA-256
-  of `<connection_id>/<run_id>`) starts with the bits `k`, each with the sequences of
+  of `<pipeline_id>/<run_id>`) starts with the bits `k`, each with the sequences of
   every segment holding a terminal outcome of that ID. Every reference of the shape
-  `<prefix>/<connection_id>/<run_id>/<attempt>.json` is indexed, whatever its prefix.
+  `<prefix>/<pipeline_id>/<run_id>/<attempt>.json` is indexed, whatever its prefix.
 - The segment directory holds the exact reference of every covered segment, 256 per
   chunk, so a listed segment is read without walking to it.
 
@@ -187,17 +187,17 @@ chunk: about 18 reads and 18 writes per archive batch, about 0.14 of each per ru
 first segment of a chain starts a new index. A chain archived before the index existed,
 or one whose index was dropped, gets no index from the writer, which never walks: a
 store failure while reading the index fails the write, and an index whose own objects
-fail their checks is dropped from the pointer. Such a connection walks until an
+fail their checks is dropped from the pointer. Such a pipeline walks until an
 operator builds its index:
 
 ```sh
-runnel-ops history index --connection <connection-file> --json
-runnel-ops history index --connection <connection-file> --remove --json
+runnel-ops history index --pipeline <pipeline-file> --json
+runnel-ops history index --pipeline <pipeline-file> --remove --json
 ```
 
 `history index` reads the pointer, walks the chain once, writes the index objects, and
 swaps the pointer to reference them with a compare-and-swap on the generation it read.
-It refuses (`connection_active`, exit 2) while a run holds the lease, because a run's
+It refuses (`pipeline_active`, exit 2) while a run holds the lease, because a run's
 fenced writes and renewals expect the generation they last wrote. When a run moved the
 pointer during the walk, it reads the pointer again and reads only the segments added
 since (at most 8 rounds, then `commit_failed`). An index that is already current is
@@ -210,7 +210,7 @@ again. `--timeout-seconds` sets one total bound (600 by default, 1 to 86400); ea
 gets at most 10 seconds of it. Exit 0 reports the status, the pointer generation and
 version, the head and covered sequences, the segments read and the elapsed time; exit 1
 means the pointer was absent. The identity needs read and create access under
-`connections/<connection_id>/` and write access to the pointer.
+`pipelines/<pipeline_id>/` and write access to the pointer.
 
 ### Collecting superseded index objects
 
@@ -239,12 +239,12 @@ the step itself failed, and the command to run) and the write goes on. In steady
 the store holds the pointer's generation and the one before it.
 
 **`runnel-ops history index --collect` collects everything else.** It lists
-`connections/<connection_id>/run-index/`, keeps what the pointer's `run_index` reaches
+`pipelines/<pipeline_id>/run-index/`, keeps what the pointer's `run_index` reaches
 (the root, its pages, its directory chunks) and reports the rest, by count and bytes:
 
 ```sh
-runnel-ops history index --connection <connection-file> --collect --json
-runnel-ops history index --connection <connection-file> --collect --apply \
+runnel-ops history index --pipeline <pipeline-file> --collect --json
+runnel-ops history index --pipeline <pipeline-file> --collect --apply \
   --lease-ttl-seconds <longest lease in use> --json
 ```
 
@@ -254,7 +254,7 @@ runnel-ops history index --connection <connection-file> --collect --apply \
 - **The safety age.** `--min-age-hours` (24 by default, 1 to 8760) is counted from the
   object store's write time of each object, never from a name. It may not be less than
   twice the claim deadline (10 seconds) plus `--lease-ttl-seconds`, the longest lease any
-  run of the connection can hold (3,600 by default; an object run holds 90 seconds, a
+  run of the pipeline can hold (3,600 by default; an object run holds 90 seconds, a
   DuckDB or BigQuery run its run deadline plus a minute). A smaller age is refused
   (`history_scope_invalid`). The age protects healthy runs, not correctness: a reader that
   still holds an older reference (a claim that read the pointer one generation earlier)
@@ -274,8 +274,8 @@ runnel-ops history index --connection <connection-file> --collect --apply \
 - **It refuses to guess.** A pointer at a schema version before 9 fails with
   `run_index_unavailable`, an unreadable pointer or an unreadable current root with
   `control_state_invalid`; nothing is deleted. A store that cannot list objects with
-  their write time (a DuckDB destination) fails with `collection_unsupported`. A connection
-  without a pointer exits 1 (`connection_not_found`).
+  their write time (a DuckDB destination) fails with `collection_unsupported`. A pipeline
+  without a pointer exits 1 (`pipeline_not_found`).
 
 One residual race, and why it is harmless: an index batch that finds an identical object
 already stored (left by a crashed attempt of the very same batch more than the safety
@@ -290,7 +290,7 @@ An `append` stream view lists every object it ever published. When any stream vi
 holds more than 256 objects inline, or the pointer is still over 512 KiB after
 archiving, the writer moves the view's inline objects, oldest first, into
 immutable view segments under
-`connections/<connection_id>/view-segments/<sha256>.json` (each at most 1 MiB)
+`pipelines/<pipeline_id>/view-segments/<sha256>.json` (each at most 1 MiB)
 and records them in the view's `segments` list, in the same pointer write. The
 newest segment takes the moved objects while it has room (the merged segment is a
 new object and the old one an orphan), so a view's references stay few: thousands
@@ -298,10 +298,10 @@ of segments, millions of objects, fit a pointer. Segmentation does not depend on
 the inline history, which may already have been archived. An object too large for a segment fails the
 write with `ArchiveEntryTooLarge`. Reading a view reads every one of its segments,
 so its cost grows with the view's history (a dedup run reads its previous view). A
-segment holds `schema_version` (1), `connection_id`, `stream` and its `objects`.
+segment holds `schema_version` (1), `pipeline_id`, `stream` and its `objects`.
 A view's objects are its segments' objects in order, then its inline `objects`;
 an external reader of the pointer must follow `segments` too. Readers verify each
-segment's path, generation, size, digest, connection, stream and object count, and
+segment's path, generation, size, digest, pipeline, stream and object count, and
 fail closed. A mode that replaces the view (`overwrite`, `overwrite_deduped`,
 `append_deduped`) drops its segments from the pointer; the segment objects stay,
 like the staging objects they point to.
@@ -327,46 +327,46 @@ like the staging objects they point to.
 ## Rollback
 
 A binary built before the run index accepts versions up to 8 and refuses a version 9
-pointer for that connection. Before rolling back to it, run
-`runnel-ops history index --remove` for each connection whose pointer is at 9; the
-connection then runs on the older binary, walking its chain. Note that a removal sets
+pointer for that pipeline. Before rolling back to it, run
+`runnel-ops history index --remove` for each pipeline whose pointer is at 9; the
+pipeline then runs on the older binary, walking its chain. Note that a removal sets
 version 8 even on a pointer whose content would need less, so binaries older than
 maintenance (version 8) still refuse it.
 
 A binary built before view segments accepts versions 1 and 2 only, so it refuses a
-version 3 pointer for that connection (fail closed, no data lost) until a binary
+version 3 pointer for that pipeline (fail closed, no data lost) until a binary
 with view segments is redeployed.
 
-Binaries built before archive support accept only `schema_version: 1`. Once a connection
+Binaries built before archive support accept only `schema_version: 1`. Once a pipeline
 has archived, its pointer is version 2, and an older binary refuses it with a
-control-state error for every run, status lookup, and reset on that connection. This
-fails closed and corrupts nothing, but it is an outage for that connection until a
+control-state error for every run, status lookup, and reset on that pipeline. This
+fails closed and corrupts nothing, but it is an outage for that pipeline until a
 binary with archive support is redeployed. Plan rollbacks with that in mind.
 
 ## Retention
 
 Never apply bucket lifecycle rules, retention deletion, or cleanup jobs to
-`connections/<connection_id>/pointer-archive/`,
-`connections/<connection_id>/view-segments/` or
-`connections/<connection_id>/run-index/`. A deleted run-index object makes the lookups
+`pipelines/<pipeline_id>/pointer-archive/`,
+`pipelines/<pipeline_id>/view-segments/` or
+`pipelines/<pipeline_id>/run-index/`. A deleted run-index object makes the lookups
 walk again (the index fails closed), but only `runnel-ops history index` builds it again;
 superseded run-index objects are collected by the archive writer and by
 `history index --collect` (see [Run index](#collecting-superseded-index-objects)), which
 keep everything the pointer reaches, so no lifecycle rule is needed or safe. Archive segments are the only copy
 of the archived run history, and view segments may be the only list of a view's
-older objects. Deleting one breaks the chain or the view, and the connection then
+older objects. Deleting one breaks the chain or the view, and the pipeline then
 fails closed on any lookup or `append_deduped` run that reaches it.
 
-Staged output under `<prefix>/_runnel/staging/<connection_id>/` is also never safe for an
+Staged output under `<prefix>/_runnel/staging/<pipeline_id>/` is also never safe for an
 age-based lifecycle rule: committed views and history reference those objects in
-place. `runnel-ops gc --connection <c>` takes the connection ID, bucket and prefix from the connection's GCS
+place. `runnel-ops gc --pipeline <c>` takes the pipeline ID, bucket and prefix from the pipeline's GCS
 documents and lists the staged parts nothing references: a path of exactly
-`<prefix>/_runnel/staging/<connection_id>/<run>/<attempt>/<stream dir>/part-NNNNN.<avro|parquet|csv|orc>`
+`<prefix>/_runnel/staging/<pipeline_id>/<run>/<attempt>/<stream dir>/part-NNNNN.<avro|parquet|csv|orc>`
 (`<stream dir>` is `stream=<name>`, or `stream=<namespace>.<name>`, each
 percent-encoded outside `[A-Za-z0-9_-]`; output staged before named directories,
 or for a name longer than the 200-byte segment
 limit uses `stream-NNNNN`, the stream's index in that run's source; another
-connection's output under a nested prefix never matches), in no stream
+pipeline's output under a nested prefix never matches), in no stream
 view or view segment, in no history entry (inline or archived), outside the
 active attempt, last written at least `--min-age-hours` ago (24 by default, up to
 8760). These are parts of runs that failed or were superseded before publishing
@@ -380,21 +380,21 @@ Landed raw files (`<prefix>/raw/<raw_path>/_files/<raw_name>/`, from a stream's 
 the same way with `runnel-ops gc --files`, which lists them without deleting; add `--delete` to remove them.
 A file is a candidate when no row of a committed part carries its `gs://` path in `_runnel_file_path` and it
 was last updated at least seven days ago (a longer `--min-age-hours` wins; a reuse of the file refreshes the
-update time). The command reads that column of every committed part of the connection's stream views, by
+update time). The command reads that column of every committed part of the pipeline's stream views, by
 projection, before it deletes anything, and a deadline, an interruption or an unreadable part ends it with
 nothing deleted and exit code 1. It deletes each file at the generation listed, so a file rewritten since is
 kept (`skipped`). With `--json` the result has a `files` object beside the staging lists. A lifecycle rule on
 `raw/*/_files/` is not safe for the same reason as one on staging: committed rows point at those objects.
 The local destination follows the same rule with the file's modification time as its age
 (`runnel_local::files_gc`). The local destination collects staged objects too: `runnel-ops gc` on a local
-destination lists, and with `--delete` removes, the objects under `_runnel/staging/<connection_id>/` that no
+destination lists, and with `--delete` removes, the objects under `_runnel/staging/<pipeline_id>/` that no
 committed view or history references, that do not belong to the attempt the commit pointer names as active, and
 that were last written at least `--min-age-hours` ago, the same rule as the object stores. The staging of a run that
-is alive is therefore never touched, and neither is anything outside that folder, another connection's staging
+is alive is therefore never touched, and neither is anything outside that folder, another pipeline's staging
 included. Each object is deleted at the generation listed, so one rewritten since is `skipped`. The store
 directory is read as a store: an entry that is a link, not a regular file, is skipped and never followed.
 `--files` adds the landed files. The command reads the `file://` paths, lists by default and deletes with
-`--delete`, refuses a directory that holds no commit pointer of the connection (`connection_not_found`), and with
+`--delete`, refuses a directory that holds no commit pointer of the pipeline (`pipeline_not_found`), and with
 `--json` prints `{"path": ..., "staging": {...}, "files": {...}}`, where `files` is null without `--files`. Each
 object list (`found`, `deleted`, `skipped`, `failed`, `not_attempted`) carries `path`, `generation` and
 `updated_at` for staged objects and `path`, `bytes` and `modified` for files.
@@ -421,7 +421,7 @@ Retained state is bounded. `--max-objects` (200000, 1 to 5000000) caps how many
 staged objects one run may list, at roughly 250 bytes of memory each (about 50 MB
 at the default); a prefix with more fails with `gc_object_limit_exceeded` before
 any history read or deletion, because the unused objects could not be told apart.
-The limit counts every object under the connection's staging prefix, before the age
+The limit counts every object under the pipeline's staging prefix, before the age
 and active-attempt filters, so `--min-age-hours` does not shrink it. Raise the flag
 (5000000 is the hard ceiling, about 1.25 GB of memory); a prefix beyond that needs
 out-of-band review, because a lifecycle rule would also delete objects a commit
@@ -440,8 +440,8 @@ generation. A cancellation raised during the single listing call is observed whe
 that call returns, so a very large listing can run until its remaining budget.
 
 The identity running it needs `storage.objects.list` and `storage.objects.delete`
-on `<prefix>/_runnel/staging/<connection_id>/` and read access to
-`<prefix>/_runnel/control/connections/<connection_id>/` (the pointer, its archive and view segments). With
+on `<prefix>/_runnel/staging/<pipeline_id>/` and read access to
+`<prefix>/_runnel/control/pipelines/<pipeline_id>/` (the pointer, its archive and view segments). With
 soft delete enabled on the bucket (the GCS default), a deleted part can be
 restored during its retention window. On a bucket with object versioning, a
 deletion leaves a noncurrent version that `gc` does not list; such a bucket needs

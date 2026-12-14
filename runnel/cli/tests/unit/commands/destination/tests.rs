@@ -30,9 +30,9 @@ impl Drop for TestDir {
 }
 
 #[test]
-fn check_destination_refuses_a_zero_timeout_before_it_reads_the_connection() {
+fn check_destination_refuses_a_zero_timeout_before_it_reads_the_pipeline() {
     let dir = TestDir::new();
-    let missing = dir.0.join("connections/none/connection.yaml");
+    let missing = dir.0.join("pipelines/none/pipeline.yaml");
     assert_eq!(
         check_destination(Some(&missing), std::time::Duration::ZERO),
         Err("RNL-DESTINATION-CHECK-DEADLINE".to_owned())
@@ -40,13 +40,13 @@ fn check_destination_refuses_a_zero_timeout_before_it_reads_the_connection() {
 }
 
 #[test]
-fn check_destination_refuses_a_connection_that_does_not_load_with_its_diagnostic() {
+fn check_destination_refuses_a_pipeline_that_does_not_load_with_its_diagnostic() {
     let dir = TestDir::new();
-    let connection = dir.write(
-        "connection.yaml",
+    let pipeline = dir.write(
+        "pipeline.yaml",
         b"api_version: runnel/v1\nkind: destination\n",
     );
-    let refusal = check_destination(Some(&connection), std::time::Duration::from_secs(1))
-        .expect_err("a retired document kind is not a Connection");
+    let refusal = check_destination(Some(&pipeline), std::time::Duration::from_secs(1))
+        .expect_err("a retired document kind is not a Pipeline");
     assert!(refusal.contains("RNL-DOCUMENT-KIND-RETIRED"), "{refusal}");
 }

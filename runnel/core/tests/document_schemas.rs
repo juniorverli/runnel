@@ -4,10 +4,10 @@ mod common;
 
 use runnel_core::ValidationFailure;
 use runnel_core::documents::{
-    CONNECTION_DOCUMENT_FIELDS, CONNECTION_OWNED_DESTINATION_FIELDS, DESTINATION_BLOCK_FIELDS,
-    OUTPUT_FIELDS, OUTPUT_TABLE_SCHEMAS_FIELD, SOURCE_BLOCK_FIELDS, STREAM_OUTPUT_FIELDS,
+    DESTINATION_BLOCK_FIELDS, OUTPUT_FIELDS, OUTPUT_TABLE_SCHEMAS_FIELD, PIPELINE_DOCUMENT_FIELDS,
+    PIPELINE_OWNED_DESTINATION_FIELDS, SOURCE_BLOCK_FIELDS, STREAM_OUTPUT_FIELDS,
 };
-use runnel_core::execution::CONNECTION_LIMIT_FIELDS;
+use runnel_core::execution::PIPELINE_LIMIT_FIELDS;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -16,7 +16,7 @@ fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// The schema of one document kind (`connection` or `serve`), read as JSON.
+/// The schema of one document kind (`pipeline` or `serve`), read as JSON.
 fn schema_file(name: &str) -> Value {
     let path = repo_root()
         .join("schemas")
@@ -59,12 +59,12 @@ fn walk(dir: &Path, extension: &str, found: &mut Vec<PathBuf>) {
     }
 }
 
-/// The Connection documents of the fixture bundles.
-fn fixture_connections() -> Vec<PathBuf> {
+/// The Pipeline documents of the fixture bundles.
+fn fixture_pipelines() -> Vec<PathBuf> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
     let mut found = Vec::new();
     for bundle in ["pokeapi", "raw-files", "partition-retry"] {
-        walk(&dir.join(bundle).join("connections"), "yaml", &mut found);
+        walk(&dir.join(bundle).join("pipelines"), "yaml", &mut found);
     }
     found.sort();
     found
@@ -89,7 +89,7 @@ fn kind_of(value: &Value) -> &str {
         .and_then(Value::as_str)
         .unwrap_or_else(|| panic!("a document declares no kind: {value}"));
     assert!(
-        matches!(kind, "connection" | "serve"),
+        matches!(kind, "pipeline" | "serve"),
         "unknown document kind {kind}"
     );
     kind
@@ -109,7 +109,7 @@ fn assert_valid(validator: &jsonschema::Validator, kind: &str, path: &Path, valu
 
 #[test]
 fn schemas_compile() {
-    for name in ["connection", "serve"] {
+    for name in ["pipeline", "serve"] {
         let schema = schema_file(name);
         assert_eq!(
             schema["$schema"], "https://json-schema.org/draft/2020-12/schema",
@@ -141,10 +141,10 @@ fn schemas_compile() {
 
 #[test]
 fn repository_documents_validate() {
-    let three = fixture_connections();
+    let three = fixture_pipelines();
     assert!(
         three.len() >= 4,
-        "found {} fixture connections, expected at least 4",
+        "found {} fixture pipelines, expected at least 4",
         three.len()
     );
     let examples = kinded_example_files();
@@ -155,10 +155,10 @@ fn repository_documents_validate() {
     }
 }
 
-fn connection_document() -> Value {
+fn pipeline_document() -> Value {
     json!({
         "api_version": "runnel/v1",
-        "kind": "connection",
+        "kind": "pipeline",
         "id": "pokeapi-example",
         "source": {"manifest": "pokeapi", "config": {"page_size": 200}},
         "destination": {"manifest": "gcs", "config": {"bucket": "example", "format": "parquet"}},
@@ -170,9 +170,9 @@ fn connection_document() -> Value {
     })
 }
 
-/// The Connection with one field of its `source` or `destination` block set to `value`.
+/// The Pipeline with one field of its `source` or `destination` block set to `value`.
 fn with_block_field(block: &str, key: &str, value: Value) -> Value {
-    let mut document = connection_document();
+    let mut document = pipeline_document();
     document[block][key] = value;
     document
 }
@@ -196,54 +196,54 @@ fn without_field(mut document: Value, key: &str) -> Value {
 fn invalid_documents_are_rejected() {
     // Each base document is valid, so a rejection below comes from the one change made to it.
     for (kind, document) in [
-        ("connection", connection_document()),
+        ("pipeline", pipeline_document()),
         (
-            "connection",
-            without_field(connection_document(), "destination"),
+            "pipeline",
+            without_field(pipeline_document(), "destination"),
         ),
         (
-            "connection",
-            with_field(connection_document(), "interval_seconds", json!(30)),
+            "pipeline",
+            with_field(pipeline_document(), "interval_seconds", json!(30)),
         ),
     ] {
         assert_valid(&validator(kind), kind, Path::new("<base>"), &document);
     }
 
-    let connection_with = |key: &str, value: Value| with_field(connection_document(), key, value);
+    let pipeline_with = |key: &str, value: Value| with_field(pipeline_document(), key, value);
     let cases = [
         (
             "wrong api_version",
-            "connection",
-            connection_with("api_version", json!("runnel/v2")),
+            "pipeline",
+            pipeline_with("api_version", json!("runnel/v2")),
         ),
         (
             "missing kind",
-            "connection",
-            without_field(connection_document(), "kind"),
+            "pipeline",
+            without_field(pipeline_document(), "kind"),
         ),
         (
             "kind of a retired document",
-            "connection",
-            connection_with("kind", json!("destination")),
+            "pipeline",
+            pipeline_with("kind", json!("destination")),
         ),
         (
             "source manifest id with an uppercase letter",
-            "connection",
+            "pipeline",
             with_block_field("source", "manifest", json!("PokeAPI")),
         ),
         (
             "a linked Source document",
-            "connection",
-            connection_with("source", json!("source.yaml")),
+            "pipeline",
+            pipeline_with("source", json!("source.yaml")),
         ),
         (
             "a linked Destination document",
-            "connection",
-            connection_with("destination", json!("destination.yaml")),
+            "pipeline",
+            pipeline_with("destination", json!("destination.yaml")),
         ),
         (
             "destination carrying write_mode",
-            "connection",
+            "pipeline",
             with_block_field(
                 "destination",
                 "config",
@@ -251,60 +251,60 @@ fn invalid_documents_are_rejected() {
             ),
         ),
         (
-            "connection carrying config",
-            "connection",
-            connection_with("config", json!({"page_size": 200})),
+            "pipeline carrying config",
+            "pipeline",
+            pipeline_with("config", json!({"page_size": 200})),
         ),
         (
-            "connection output with a non-owned key (bucket)",
-            "connection",
+            "pipeline output with a non-owned key (bucket)",
+            "pipeline",
             with_field(
-                connection_document(),
+                pipeline_document(),
                 "output",
                 json!({"write_mode": "overwrite", "bucket": "example"}),
             ),
         ),
         (
             "empty streams",
-            "connection",
-            connection_with("streams", json!([])),
+            "pipeline",
+            pipeline_with("streams", json!([])),
         ),
         (
             "limits.max_pages of 0",
-            "connection",
-            connection_with("limits", json!({"max_pages": 0})),
+            "pipeline",
+            pipeline_with("limits", json!({"max_pages": 0})),
         ),
         (
             "limits.max_pages of 10001",
-            "connection",
-            connection_with("limits", json!({"max_pages": 10001})),
+            "pipeline",
+            pipeline_with("limits", json!({"max_pages": 10001})),
         ),
         (
             "sync_mode weekly",
-            "connection",
-            connection_with(
+            "pipeline",
+            pipeline_with(
                 "streams",
                 json!([{"name": "pokemon", "sync_mode": "weekly"}]),
             ),
         ),
         (
             "schedule every day",
-            "connection",
-            connection_with("schedule", json!("every day")),
+            "pipeline",
+            pipeline_with("schedule", json!("every day")),
         ),
         (
             "interval_seconds below minimum",
-            "connection",
-            connection_with("interval_seconds", json!(0)),
+            "pipeline",
+            pipeline_with("interval_seconds", json!(0)),
         ),
         (
-            "connection carrying the retired field_mappings",
-            "connection",
-            connection_with("field_mappings", json!([])),
+            "pipeline carrying the retired field_mappings",
+            "pipeline",
+            pipeline_with("field_mappings", json!([])),
         ),
         (
             "source block carrying streams",
-            "connection",
+            "pipeline",
             with_block_field("source", "streams", json!([])),
         ),
     ];
@@ -329,46 +329,46 @@ fn names(object: &Value) -> BTreeSet<&str> {
 
 #[test]
 fn schema_fields_match_the_loader_constants() {
-    let connection = schema_file("connection");
+    let pipeline = schema_file("pipeline");
     assert_eq!(
-        names(&connection["properties"]),
-        CONNECTION_DOCUMENT_FIELDS.iter().copied().collect(),
-        "Connection top-level fields"
+        names(&pipeline["properties"]),
+        PIPELINE_DOCUMENT_FIELDS.iter().copied().collect(),
+        "Pipeline top-level fields"
     );
     assert_eq!(
-        names(&connection["properties"]["output"]["properties"]),
+        names(&pipeline["properties"]["output"]["properties"]),
         OUTPUT_FIELDS
             .iter()
             .chain(&[OUTPUT_TABLE_SCHEMAS_FIELD])
             .copied()
             .collect(),
-        "Connection output fields"
+        "Pipeline output fields"
     );
-    let stream = names(&connection["properties"]["streams"]["items"]["properties"]);
+    let stream = names(&pipeline["properties"]["streams"]["items"]["properties"]);
     for field in STREAM_OUTPUT_FIELDS {
         assert!(stream.contains(field), "a stream item declares {field}");
     }
 
-    let limits = &connection["properties"]["limits"]["properties"];
+    let limits = &pipeline["properties"]["limits"]["properties"];
     assert_eq!(
         names(limits),
-        CONNECTION_LIMIT_FIELDS
+        PIPELINE_LIMIT_FIELDS
             .iter()
             .map(|(field, _, _)| *field)
             .collect(),
         "limits fields"
     );
-    for (field, low, high) in CONNECTION_LIMIT_FIELDS {
+    for (field, low, high) in PIPELINE_LIMIT_FIELDS {
         assert_eq!(limits[*field]["minimum"], json!(low), "{field} minimum");
         assert_eq!(limits[*field]["maximum"], json!(high), "{field} maximum");
     }
 
     assert_eq!(
-        names(&connection["properties"]["source"]["properties"]),
+        names(&pipeline["properties"]["source"]["properties"]),
         SOURCE_BLOCK_FIELDS.iter().copied().collect(),
         "source block fields"
     );
-    let destination = &connection["properties"]["destination"]["properties"];
+    let destination = &pipeline["properties"]["destination"]["properties"];
     assert_eq!(
         names(destination),
         DESTINATION_BLOCK_FIELDS.iter().copied().collect(),
@@ -383,11 +383,8 @@ fn schema_fields_match_the_loader_constants() {
             .collect();
         assert_eq!(
             forbidden,
-            CONNECTION_OWNED_DESTINATION_FIELDS
-                .iter()
-                .copied()
-                .collect(),
-            "destination.{values} forbids the connection-owned fields"
+            PIPELINE_OWNED_DESTINATION_FIELDS.iter().copied().collect(),
+            "destination.{values} forbids the pipeline-owned fields"
         );
     }
 }
@@ -395,10 +392,10 @@ fn schema_fields_match_the_loader_constants() {
 const SOURCE: &str = "source:\n  manifest: pokeapi\n  config:\n    page_size: 200\n";
 const DESTINATION: &str =
     "destination:\n  manifest: gcs\n  config:\n    bucket: example\n    format: parquet\n";
-const HEAD: &str = "api_version: runnel/v1\nkind: connection\nid: pokeapi-example\n";
+const HEAD: &str = "api_version: runnel/v1\nkind: pipeline\nid: pokeapi-example\n";
 const TAIL: &str = "streams:\n  - name: pokemon\n    sync_mode: full_refresh\noutput:\n  write_mode: overwrite\n  schema:\n    type: object\n";
 
-/// Write one bundle under the target directory, with the shipped manifest; returns its Connection
+/// Write one bundle under the target directory, with the shipped manifest; returns its Pipeline
 /// document, whose `source` and `destination` blocks are the ones given and which ends with `extra`.
 fn stage(tag: &str, source: &str, destination: &str, extra: &str) -> PathBuf {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
@@ -406,26 +403,26 @@ fn stage(tag: &str, source: &str, destination: &str, extra: &str) -> PathBuf {
         .join(tag);
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("manifests/pokeapi")).unwrap();
-    std::fs::create_dir_all(dir.join("connections")).unwrap();
+    std::fs::create_dir_all(dir.join("pipelines")).unwrap();
     std::fs::copy(
         repo_root().join("sources/pokeapi/manifest.yaml"),
         dir.join("manifests/pokeapi/manifest.yaml"),
     )
     .unwrap();
-    let connection = dir.join("connections/connection.yaml");
+    let pipeline = dir.join("pipelines/pipeline.yaml");
     std::fs::write(
-        &connection,
+        &pipeline,
         format!("{HEAD}{source}{destination}{TAIL}{extra}"),
     )
     .unwrap();
-    connection
+    pipeline
 }
 
 #[test]
 fn schema_and_loader_agree_on_placement_errors() {
     common::register_objects();
     // Each case: the staged bundle, the loader's code and the path the loader reports in the
-    // Connection document.
+    // Pipeline document.
     let cases = [
         (
             "destination-write-mode",
@@ -439,9 +436,9 @@ fn schema_and_loader_agree_on_placement_errors() {
             "/destination/config/write_mode",
         ),
         (
-            "connection-config",
+            "pipeline-config",
             stage(
-                "connection-config",
+                "pipeline-config",
                 SOURCE,
                 DESTINATION,
                 "config:\n  page_size: 200\n",
@@ -450,9 +447,9 @@ fn schema_and_loader_agree_on_placement_errors() {
             "/config",
         ),
         (
-            "connection-output-bucket",
+            "pipeline-output-bucket",
             stage(
-                "connection-output-bucket",
+                "pipeline-output-bucket",
                 SOURCE,
                 DESTINATION,
                 "  bucket: example\n",
@@ -461,9 +458,9 @@ fn schema_and_loader_agree_on_placement_errors() {
             "/output/bucket",
         ),
         (
-            "connection-field-mappings",
+            "pipeline-field-mappings",
             stage(
-                "connection-field-mappings",
+                "pipeline-field-mappings",
                 SOURCE,
                 DESTINATION,
                 "field_mappings: []\n",
@@ -478,15 +475,15 @@ fn schema_and_loader_agree_on_placement_errors() {
             "/source",
         ),
     ];
-    for (tag, connection, code, path) in cases {
-        let document = "connection";
-        let mutated = load_yaml(&connection);
+    for (tag, pipeline, code, path) in cases {
+        let document = "pipeline";
+        let mutated = load_yaml(&pipeline);
         let kind = kind_of(&mutated);
         assert!(
             validator(kind).iter_errors(&mutated).next().is_some(),
             "{tag}: the {kind} schema must reject the document"
         );
-        match runnel_core::load_connection(&connection, runnel_core::LoadScope::All, None) {
+        match runnel_core::load_pipeline(&pipeline, runnel_core::LoadScope::All, None) {
             Ok(_) => panic!("{tag}: the loader accepts a set the schema rejects"),
             Err(ValidationFailure(diagnostics)) => assert!(
                 diagnostics
@@ -499,7 +496,7 @@ fn schema_and_loader_agree_on_placement_errors() {
 }
 
 fn files_schema() -> Value {
-    schema_file("connection")["properties"]["streams"]["items"]["properties"]["files"].clone()
+    schema_file("pipeline")["properties"]["streams"]["items"]["properties"]["files"].clone()
 }
 
 fn files_block() -> Value {
@@ -512,8 +509,8 @@ fn files_block() -> Value {
     })
 }
 
-fn connection_with_files(files: Value) -> Value {
-    let mut document = connection_document();
+fn pipeline_with_files(files: Value) -> Value {
+    let mut document = pipeline_document();
     document["streams"][0]["files"] = files;
     document
 }
@@ -521,18 +518,13 @@ fn connection_with_files(files: Value) -> Value {
 #[test]
 fn the_raw_files_fixture_and_a_minimal_files_block_validate() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/raw-files/connections/survey-memos-example/connection.yaml");
+        .join("tests/fixtures/raw-files/pipelines/survey-memos-example/pipeline.yaml");
+    assert_valid(&validator("pipeline"), "pipeline", &path, &load_yaml(&path));
     assert_valid(
-        &validator("connection"),
-        "connection",
-        &path,
-        &load_yaml(&path),
-    );
-    assert_valid(
-        &validator("connection"),
-        "connection",
+        &validator("pipeline"),
+        "pipeline",
         Path::new("<minimal files>"),
-        &connection_with_files(files_block()),
+        &pipeline_with_files(files_block()),
     );
 }
 
@@ -615,12 +607,12 @@ fn invalid_files_blocks_are_rejected_by_the_schema() {
     let with = |key: &str, value: Value| {
         let mut files = files_block();
         files[key] = value;
-        connection_with_files(files)
+        pipeline_with_files(files)
     };
     let without = |key: &str| {
         let mut files = files_block();
         files.as_object_mut().unwrap().remove(key);
-        connection_with_files(files)
+        pipeline_with_files(files)
     };
     let cases = [
         ("origins missing", without("allowed_origins")),
@@ -672,12 +664,12 @@ fn invalid_files_blocks_are_rejected_by_the_schema() {
             with("timeouts", json!({"total_seconds": 5})),
         ),
         ("unknown files field", with("follow_redirects", json!(true))),
-        ("files as a list", connection_with_files(json!([]))),
+        ("files as a list", pipeline_with_files(json!([]))),
     ];
     for (name, document) in cases {
         assert!(
-            validator("connection").iter_errors(&document).count() > 0,
-            "case `{name}` must be rejected by the connection schema"
+            validator("pipeline").iter_errors(&document).count() > 0,
+            "case `{name}` must be rejected by the pipeline schema"
         );
     }
 }
@@ -689,9 +681,9 @@ fn serve_document() -> Value {
         "kind": "serve",
         "limits": {"max_concurrent_runs": 3, "memory_bytes": 1_073_741_824u64, "shutdown_seconds": 9},
         "classes": {"backfill": {"max_concurrent_runs": 1}},
-        "connections": [
-            {"connection": "frequent/connection.yaml"},
-            {"connection": "dimensions/connection.yaml", "class": "backfill", "sha256": "ab".repeat(32)}
+        "pipelines": [
+            {"pipeline": "frequent/pipeline.yaml"},
+            {"pipeline": "dimensions/pipeline.yaml", "class": "backfill", "sha256": "ab".repeat(32)}
         ]
     })
 }
@@ -706,10 +698,10 @@ fn the_serve_schema_accepts_a_serve_project_and_rejects_what_the_reader_rejects(
         &serve_document(),
     );
     let rejected = [
-        with_field(serve_document(), "kind", json!("connection")),
+        with_field(serve_document(), "kind", json!("pipeline")),
         with_field(serve_document(), "schedule", json!("* * * * *")),
         without_field(serve_document(), "limits"),
-        with_field(serve_document(), "connections", json!([])),
+        with_field(serve_document(), "pipelines", json!([])),
         with_field(
             serve_document(),
             "limits",
@@ -727,13 +719,13 @@ fn the_serve_schema_accepts_a_serve_project_and_rejects_what_the_reader_rejects(
         ),
         with_field(
             serve_document(),
-            "connections",
-            json!([{"connection": "a.yaml", "every": 30}]),
+            "pipelines",
+            json!([{"pipeline": "a.yaml", "every": 30}]),
         ),
         with_field(
             serve_document(),
-            "connections",
-            json!([{"connection": "a.yaml", "sha256": "abc"}]),
+            "pipelines",
+            json!([{"pipeline": "a.yaml", "sha256": "abc"}]),
         ),
     ];
     for document in rejected {
@@ -745,24 +737,24 @@ fn the_serve_schema_accepts_a_serve_project_and_rejects_what_the_reader_rejects(
 }
 
 #[test]
-fn connection_schema_takes_blocks_and_the_fields_of_each_stream() {
-    let validator = validator("connection");
-    let mut connection = connection_document();
-    assert!(validator.is_valid(&connection));
+fn pipeline_schema_takes_blocks_and_the_fields_of_each_stream() {
+    let validator = validator("pipeline");
+    let mut pipeline = pipeline_document();
+    assert!(validator.is_valid(&pipeline));
     // What a stream is written with belongs to its item of `streams`.
-    connection["streams"][0]["schema"] = json!({"type": "object"});
-    connection["streams"][0]["write_mode"] = json!("append");
-    connection["streams"][0]["date_partitioning"] = json!(null);
-    assert!(validator.is_valid(&connection));
+    pipeline["streams"][0]["schema"] = json!({"type": "object"});
+    pipeline["streams"][0]["write_mode"] = json!("append");
+    pipeline["streams"][0]["date_partitioning"] = json!(null);
+    assert!(validator.is_valid(&pipeline));
     // A manifest is named by id: neither a retired `official:` name nor a path is one.
     for retired in ["official:pokeapi", "manifests/pokeapi/manifest.yaml"] {
-        let mut named = connection.clone();
+        let mut named = pipeline.clone();
         named["source"]["manifest"] = json!(retired);
         assert!(!validator.is_valid(&named), "{retired}");
     }
     // The per-stream maps of the earlier shape are refused, except the table schemas of a
     // transform or an enrich block.
-    let mut tables = connection.clone();
+    let mut tables = pipeline.clone();
     tables["output"]["stream_schemas"] = json!({"pokemon_derived": {"type": "object"}});
     assert!(!validator.is_valid(&tables));
     tables["transform"] =
@@ -775,23 +767,23 @@ fn connection_schema_takes_blocks_and_the_fields_of_each_stream() {
             .map(|e| e.to_string())
             .collect::<Vec<_>>()
     );
-    let mut overrides = connection.clone();
+    let mut overrides = pipeline.clone();
     overrides["output"]["stream_overrides"] = json!({});
     assert!(!validator.is_valid(&overrides));
-    for removed in ["connection_id", "manifest_policy"] {
-        let mut old = connection.clone();
+    for removed in ["pipeline_id", "manifest_policy"] {
+        let mut old = pipeline.clone();
         old[removed] = json!("strict");
         assert!(!validator.is_valid(&old), "{removed}");
     }
-    let mut window = connection.clone();
+    let mut window = pipeline.clone();
     window["commit_granularity"] = json!("window");
     assert!(validator.is_valid(&window));
     window["commit_granularity"] = json!("checkpoint");
     assert!(!validator.is_valid(&window));
 }
 
-fn connection_with_quality(quality: Value) -> Value {
-    let mut document = connection_document();
+fn pipeline_with_quality(quality: Value) -> Value {
+    let mut document = pipeline_document();
     document["streams"][0]["quality"] = quality;
     document
 }
@@ -800,7 +792,7 @@ fn connection_with_quality(quality: Value) -> Value {
 /// limits of the loader's constants.
 #[test]
 fn the_quality_schema_agrees_with_the_loader() {
-    let connection = validator("connection");
+    let pipeline = validator("pipeline");
     let accepted = [
         json!({"min_records": {"count": 1}}),
         json!({"min_records": {"count": 1000000000000_u64, "on_fail": "warn"}}),
@@ -813,8 +805,8 @@ fn the_quality_schema_agrees_with_the_loader() {
         }),
     ];
     for block in accepted {
-        let document = connection_with_quality(block.clone());
-        assert!(connection.is_valid(&document), "the schema refuses {block}");
+        let document = pipeline_with_quality(block.clone());
+        assert!(pipeline.is_valid(&document), "the schema refuses {block}");
         assert!(
             runnel_core::quality::QualityConfig::parse(&block, "/streams/0/quality").is_ok(),
             "the loader refuses {block}"
@@ -832,17 +824,14 @@ fn the_quality_schema_agrees_with_the_loader() {
         json!({"freshness": {"max_age": "PT1H"}}),
     ];
     for block in rejected {
-        let document = connection_with_quality(block.clone());
-        assert!(
-            !connection.is_valid(&document),
-            "the schema accepts {block}"
-        );
+        let document = pipeline_with_quality(block.clone());
+        assert!(!pipeline.is_valid(&document), "the schema accepts {block}");
         assert!(
             runnel_core::quality::QualityConfig::parse(&block, "/streams/0/quality").is_err(),
             "the loader accepts {block}"
         );
     }
-    let schema = schema_file("connection");
+    let schema = schema_file("pipeline");
     let quality = &schema["properties"]["streams"]["items"]["properties"]["quality"]["properties"];
     assert_eq!(
         names(quality),
@@ -862,7 +851,7 @@ fn the_quality_schema_agrees_with_the_loader() {
     );
 }
 
-/// The manifest schema takes the same block on a stream, as the default of every Connection.
+/// The manifest schema takes the same block on a stream, as the default of every Pipeline.
 #[test]
 fn the_manifest_schema_takes_quality_on_a_stream() {
     let text = std::fs::read_to_string(repo_root().join("schemas/runnel-manifest.schema.json"))

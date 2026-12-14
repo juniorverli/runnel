@@ -165,7 +165,7 @@ impl RepairClaimTarget<'_> {
 /// Everything a repair claim needs besides the target.
 #[derive(Clone, Debug)]
 pub struct RepairClaimRequest<'a> {
-    pub connection_id: &'a str,
+    pub pipeline_id: &'a str,
     pub attempt_id: &'a str,
     pub owner: &'a str,
     pub now: DateTime<Utc>,
@@ -198,10 +198,10 @@ pub enum RepairClaim {
     },
 }
 
-/// Claim the connection for the next run of a repair, creating the entry when no entry has the
+/// Claim the pipeline for the next run of a repair, creating the entry when no entry has the
 /// key. The run ID is derived from the pointer (`repair-<id>-<n>`), so the caller learns it from
 /// the answer. Refused with `RepairOverlap` when the range overlaps an open repair of the stream
-/// and `RepairLimit` when the connection holds 64 entries; with `LeaseAlreadyHeld` or
+/// and `RepairLimit` when the pipeline holds 64 entries; with `LeaseAlreadyHeld` or
 /// `LeaseExpired` when a run holds the lease, as any claim.
 ///
 /// # Errors
@@ -220,10 +220,10 @@ fn claim_repair_run_with_history(
     request: &RepairClaimRequest<'_>,
     history: &mut super::HistoryReadContext<'_>,
 ) -> Result<RepairClaim, CommitError> {
-    if !valid_segment(request.connection_id) {
-        return Err(CommitError::InvalidConnectionId);
+    if !valid_segment(request.pipeline_id) {
+        return Err(CommitError::InvalidPipelineId);
     }
-    let path = pointer_path(request.connection_id);
+    let path = pointer_path(request.pipeline_id);
     let versions = BTreeMap::new();
     for attempt in 0..3 {
         let observed = history
@@ -255,7 +255,7 @@ fn claim_repair_run_with_history(
             return Err(CommitError::ConcurrentModification);
         }
         let claim = ClaimRequest {
-            connection_id: request.connection_id,
+            pipeline_id: request.pipeline_id,
             run_id: &run_id,
             attempt_id: request.attempt_id,
             owner: request.owner,
@@ -529,21 +529,21 @@ pub fn external_repair_window_pointer(
     Ok(Some((pointer, bytes)))
 }
 
-/// The commit pointer of `connection_id` as it is now, for a command that starts no run, or `None`
-/// when the connection has none. The pointer is read as a run reads it, checked and decoded; nothing
+/// The commit pointer of `pipeline_id` as it is now, for a command that starts no run, or `None`
+/// when the pipeline has none. The pointer is read as a run reads it, checked and decoded; nothing
 /// is written.
 ///
 /// # Errors
 /// `InvalidPointer` for a pointer this build cannot read, and the store's error for a read that failed.
 pub fn read_pointer_snapshot(
     store: &mut (impl CommitControlPort + ?Sized),
-    connection_id: &str,
+    pipeline_id: &str,
     timeout: std::time::Duration,
 ) -> Result<Option<CommitPointer>, CommitError> {
-    if !valid_segment(connection_id) {
-        return Err(CommitError::InvalidConnectionId);
+    if !valid_segment(pipeline_id) {
+        return Err(CommitError::InvalidPipelineId);
     }
-    let Some(observed) = store.read(&pointer_path(connection_id), timeout)? else {
+    let Some(observed) = store.read(&pointer_path(pipeline_id), timeout)? else {
         return Ok(None);
     };
     check_pointer_object(&observed)?;
@@ -555,18 +555,18 @@ pub fn read_pointer_snapshot(
 /// An abandoned range may be repaired again, as a new repair with a new ID.
 ///
 /// # Errors
-/// `RepairNotFound` when no repair of the connection has the ID; `RepairRunning` when the repair's
+/// `RepairNotFound` when no repair of the pipeline has the ID; `RepairRunning` when the repair's
 /// run holds the lease; `LeaseAlreadyHeld` when another run does.
 pub fn abandon_repair(
     store: &mut impl CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     id: &str,
     timeout: std::time::Duration,
 ) -> Result<u64, CommitError> {
-    if !valid_segment(connection_id) {
-        return Err(CommitError::InvalidConnectionId);
+    if !valid_segment(pipeline_id) {
+        return Err(CommitError::InvalidPipelineId);
     }
-    let path = pointer_path(connection_id);
+    let path = pointer_path(pipeline_id);
     for attempt in 0..2 {
         let observed = store
             .read(&path, timeout)?

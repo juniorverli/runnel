@@ -8,7 +8,7 @@ use base64::Engine;
 use runnel_core::commit::WriteMode;
 use serde_json::{Value, json};
 
-/// The table property that names the connection and stream a target belongs to.
+/// The table property that names the pipeline and stream a target belongs to.
 pub(crate) const OWNER_PROPERTY: &str = "runnel.owner";
 /// The staged column that orders the rows of one attempt, so that the last row of a key wins.
 pub(crate) const ORDINAL: &str = "_runnel_stage_ordinal";
@@ -380,8 +380,8 @@ pub(crate) fn target_ddl(
     ))
 }
 
-/// The control table of one connection: one row, created with the run key empty and `committed`
-/// true. Its owner property names the connection.
+/// The control table of one pipeline: one row, created with the run key empty and `committed`
+/// true. Its owner property names the pipeline.
 pub(crate) fn control_ddl(
     control: &str,
     owner: &str,

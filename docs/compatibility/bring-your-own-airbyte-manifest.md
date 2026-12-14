@@ -9,7 +9,7 @@ The importer commands are optional. Build `runnel` with the `airbyte-import` fea
 which the default build leaves out; without it, `runnel manifest import --from airbyte`
 and `runnel state import --from airbyte` are refused with `RNL-TYPE-NOT-COMPILED`.
 The native `kind: manifest` document is the contract, and a default build reads
-Runnel manifests only: a Connection whose source manifest file is written in the
+Runnel manifests only: a Pipeline whose source manifest file is written in the
 declarative format (`type: DeclarativeSource`) is refused before any network call with
 the same code, and the message names the import command. A build with the
 `airbyte-import` feature adds the two import commands and nothing else: it runs
@@ -28,13 +28,13 @@ mkdir -p manifests/example-api
 runnel manifest import --from airbyte ./upstream.yaml --out manifests/example-api/manifest.yaml
 ```
 
-In the `source` block of your Connection, set `manifest: example-api` (the folder
-name under `manifests/`, beside `connections/`) and supply the source `config`
+In the `source` block of your Pipeline, set `manifest: example-api` (the folder
+name under `manifests/`, beside `pipelines/`) and supply the source `config`
 and `secrets`. Name the destination in its `destination` block and select the
-streams to read. Then validate the connection offline:
+streams to read. Then validate the pipeline offline:
 
 ```sh
-runnel validate --connection connections/example-connection/connection.yaml
+runnel validate --pipeline pipelines/example-pipeline/pipeline.yaml
 ```
 
 See the [CLI reference](../reference/cli.md#manifest-helpers) for import options.

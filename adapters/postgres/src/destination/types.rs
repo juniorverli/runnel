@@ -1,4 +1,4 @@
-//! The record schema a connection declares, projected to PostgreSQL columns, and the `COPY` text
+//! The record schema a pipeline declares, projected to PostgreSQL columns, and the `COPY` text
 //! encoding of one record.
 //!
 //! Nothing here touches a database. The projection decides which column type holds which schema

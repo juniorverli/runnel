@@ -91,8 +91,8 @@ fn d02_one_request_retries_at_most_five_times_whatever_the_manifest_declares() {
 
 /// A stream of one-record pages: each page is one more request.
 fn paged_manifest() -> (Value, Value) {
-    let (source, connection) = manifest(Some(flat(5)), false);
-    (paged(source), connection)
+    let (source, pipeline) = manifest(Some(flat(5)), false);
+    (paged(source), pipeline)
 }
 
 #[test]

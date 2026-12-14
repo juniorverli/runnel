@@ -367,9 +367,9 @@ fn execute_async_fixture(
 
 #[test]
 fn async_retriever_does_not_evaluate_templates_in_a_provider_supplied_download_target() {
-    let (source, mut connection) = async_documents();
-    connection["config"] = json!({"marker": "CONFIG-VALUE-MUST-NOT-LEAK"});
-    let plan = compile(&source, &connection).unwrap();
+    let (source, mut pipeline) = async_documents();
+    pipeline["config"] = json!({"marker": "CONFIG-VALUE-MUST-NOT-LEAK"});
+    let plan = compile(&source, &pipeline).unwrap();
     let mut control = AsyncControl {
         run_id: "run-1".into(),
         ..Default::default()
@@ -403,12 +403,12 @@ fn async_retriever_does_not_evaluate_templates_in_a_provider_supplied_download_t
 #[test]
 fn an_async_job_whose_request_the_manifest_ignores_yields_no_data() {
     // app-store-connect ignores a 404 on every request of a job: no report, no records.
-    let (mut source, connection) = async_documents();
+    let (mut source, pipeline) = async_documents();
     let ignore = json!({"type":"DefaultErrorHandler","response_filters":[
         {"type":"HttpResponseFilter","action":"IGNORE","http_codes":[404]}]});
     let retriever = &mut source["streams"][0]["retriever"];
     retriever["creation_requester"]["error_handler"] = ignore;
-    let plan = compile(&source, &connection).expect("an ignored status on a job compiles");
+    let plan = compile(&source, &pipeline).expect("an ignored status on a job compiles");
     let mut control = AsyncControl {
         run_id: "run-1".into(),
         ..Default::default()
@@ -454,7 +454,7 @@ fn ignored_async_poll_and_download_are_terminal_across_resume() {
         "download_target_requester",
         "download_requester",
     ] {
-        let (mut source, connection) = async_documents();
+        let (mut source, pipeline) = async_documents();
         if requester == "download_target_requester" {
             source["streams"][0]["retriever"][requester] = json!({
                 "type":"HttpRequester", "url":"https://api.example.invalid/exports/target"
@@ -465,7 +465,7 @@ fn ignored_async_poll_and_download_are_terminal_across_resume() {
                 {"type":"HttpResponseFilter","action":"IGNORE","http_codes":[404]}
             ]
         });
-        let plan = compile(&source, &connection).unwrap();
+        let plan = compile(&source, &pipeline).unwrap();
         let mut control = AsyncControl {
             run_id: "run-1".into(),
             ..Default::default()
@@ -531,8 +531,8 @@ fn ambiguous_async_creation_sends_once_and_resume_never_recreates() {
         }
     }
     for lose_first_response in [false, true] {
-        let (source, connection) = async_documents();
-        let plan = compile(&source, &connection).unwrap();
+        let (source, pipeline) = async_documents();
+        let plan = compile(&source, &pipeline).unwrap();
         let mut control = AsyncControl {
             run_id: "run-ambiguous-create".into(),
             ..Default::default()
@@ -617,7 +617,7 @@ fn ambiguous_async_creation_sends_once_and_resume_never_recreates() {
 
 #[test]
 fn an_ignored_async_job_ends_only_its_own_window() {
-    let (mut source, connection) = async_documents();
+    let (mut source, pipeline) = async_documents();
     source["streams"][0]["incremental_sync"] = json!({
         "type":"DatetimeBasedCursor",
         "cursor_field":"date",
@@ -634,7 +634,7 @@ fn an_ignored_async_job_ends_only_its_own_window() {
         "type":"DefaultErrorHandler",
         "response_filters":[{"type":"HttpResponseFilter","action":"IGNORE","http_codes":[404]}]
     });
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut control = AsyncControl {
         run_id: "run-1".into(),
         ..Default::default()
@@ -673,10 +673,10 @@ fn an_ignored_async_job_ends_only_its_own_window() {
 
 #[test]
 fn an_async_job_needs_no_creation_response_when_its_polling_reads_the_partition() {
-    let (mut source, connection) = async_documents();
+    let (mut source, pipeline) = async_documents();
     let retriever = &mut source["streams"][0]["retriever"];
     retriever["polling_requester"]["url"] = json!("https://api.example.invalid/exports/fixed");
-    let plan = compile(&source, &connection).expect("a job with no creation id compiles");
+    let plan = compile(&source, &pipeline).expect("a job with no creation id compiles");
     let mut control = AsyncControl {
         run_id: "run-1".into(),
         ..Default::default()
@@ -706,7 +706,7 @@ fn an_async_job_needs_no_creation_response_when_its_polling_reads_the_partition(
 fn an_async_job_may_authenticate_its_requesters_with_oauth() {
     // amazon-ads and app-store-connect: the creation and polling requesters carry an OAuth
     // authenticator. The tokens are fetched before the job starts and set on each request.
-    let (mut source, mut connection) = async_documents();
+    let (mut source, mut pipeline) = async_documents();
     let oauth = json!({
         "type":"OAuthAuthenticator",
         "client_id":"{{ config['client_id'] }}",
@@ -718,12 +718,12 @@ fn an_async_job_may_authenticate_its_requesters_with_oauth() {
     let retriever = &mut source["streams"][0]["retriever"];
     retriever["creation_requester"]["authenticator"] = oauth.clone();
     retriever["polling_requester"]["authenticator"] = oauth;
-    connection["secrets"] = json!({
+    pipeline["secrets"] = json!({
         "client_id":"projects/test/secrets/key/versions/7",
         "client_secret":"projects/test/secrets/key/versions/7",
         "refresh_token":"projects/test/secrets/key/versions/7"
     });
-    let plan = compile(&source, &connection).expect("an OAuth authenticator on the job compiles");
+    let plan = compile(&source, &pipeline).expect("an OAuth authenticator on the job compiles");
     let mut control = AsyncControl {
         run_id: "run-1".into(),
         ..Default::default()
@@ -772,7 +772,7 @@ fn an_async_job_may_authenticate_its_requesters_with_oauth() {
 
 #[test]
 fn async_retriever_creates_polls_downloads_decodes_and_resumes_by_logical_run() {
-    let (source, connection) = async_documents();
+    let (source, pipeline) = async_documents();
     #[cfg(feature = "airbyte-import")]
     {
         let (_, schema) = crate::components::schema_validator().unwrap();
@@ -792,13 +792,13 @@ fn async_retriever_creates_polls_downloads_decodes_and_resumes_by_logical_run() 
         &source,
         "",
         &BTreeSet::new(),
-        connection["config"]
+        pipeline["config"]
             .as_object()
             .unwrap_or(&serde_json::Map::new()),
         &mut diagnostics,
     );
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    let plan = compile(&source, &connection).expect("supported AsyncRetriever compiles");
+    let plan = compile(&source, &pipeline).expect("supported AsyncRetriever compiles");
     let mut control = AsyncControl {
         run_id: "run-1".into(),
         ..Default::default()
@@ -944,11 +944,11 @@ fn async_retriever_creates_polls_downloads_decodes_and_resumes_by_logical_run() 
 
 #[test]
 fn async_retriever_retries_reported_failed_jobs_after_the_configured_cooldown() {
-    let (mut source, mut connection) = async_documents();
+    let (mut source, mut pipeline) = async_documents();
     source["streams"][0]["retriever"]["failed_retry_wait_time_in_seconds"] =
         json!("{{ config['retry_wait_seconds'] }}");
-    connection["config"] = json!({"retry_wait_seconds":2});
-    let plan = compile(&source, &connection).expect("failed-job retry compiles");
+    pipeline["config"] = json!({"retry_wait_seconds":2});
+    let plan = compile(&source, &pipeline).expect("failed-job retry compiles");
     for invalid_wait in [
         json!(0),
         json!(86_401),
@@ -959,7 +959,7 @@ fn async_retriever_retries_reported_failed_jobs_after_the_configured_cooldown() 
         invalid_source["streams"][0]["retriever"]["failed_retry_wait_time_in_seconds"] =
             invalid_wait;
         assert!(
-            compile(&invalid_source, &connection).is_err(),
+            compile(&invalid_source, &pipeline).is_err(),
             "invalid retry cooldown must fail offline"
         );
     }
@@ -1018,7 +1018,7 @@ fn async_retriever_retries_reported_failed_jobs_after_the_configured_cooldown() 
 
 #[test]
 fn async_retriever_applies_requester_retries_to_polling_and_download() {
-    let (mut source, connection) = async_documents();
+    let (mut source, pipeline) = async_documents();
     let handler = json!({
         "type":"DefaultErrorHandler",
         "max_retries":1,
@@ -1029,7 +1029,7 @@ fn async_retriever_applies_requester_retries_to_polling_and_download() {
     retriever["creation_requester"]["error_handler"] = handler.clone();
     retriever["polling_requester"]["error_handler"] = handler.clone();
     retriever["download_requester"]["error_handler"] = handler;
-    let plan = compile(&source, &connection).expect("bounded requester error handlers compile");
+    let plan = compile(&source, &pipeline).expect("bounded requester error handlers compile");
     let mut control = AsyncControl {
         run_id: "run-async-request-retries".into(),
         ..Default::default()
@@ -1061,14 +1061,14 @@ fn async_retriever_applies_requester_retries_to_polling_and_download() {
     assert_eq!(outcome.report.records, 1);
     assert_eq!(sink.pages, vec![(0, vec![json!({"id":8})])]);
 
-    let (mut unsupported_source, unsupported_connection) = async_documents();
+    let (mut unsupported_source, unsupported_pipeline) = async_documents();
     unsupported_source["streams"][0]["retriever"]["delete_requester"] = json!({
         "type":"HttpRequester",
         "url":"https://api.example.invalid/delete",
         "http_method":"POST",
         "error_handler":handler_for_cleanup_retry()
     });
-    assert!(compile(&unsupported_source, &unsupported_connection).is_ok());
+    assert!(compile(&unsupported_source, &unsupported_pipeline).is_ok());
 }
 
 fn handler_for_cleanup_retry() -> Value {
@@ -1081,14 +1081,14 @@ fn handler_for_cleanup_retry() -> Value {
 
 #[test]
 fn async_retriever_defers_delete_request_until_after_successful_publication_hook() {
-    let (mut source, connection) = async_documents();
+    let (mut source, pipeline) = async_documents();
     source["streams"][0]["retriever"]["delete_requester"] = json!({
         "type":"HttpRequester",
         "url":"https://api.example.invalid/exports/{{ creation_response.id }}/delete",
         "http_method":"POST",
         "error_handler":handler_for_cleanup_retry()
     });
-    let plan = compile(&source, &connection).expect("delete requester compiles");
+    let plan = compile(&source, &pipeline).expect("delete requester compiles");
     let mut control = AsyncControl {
         run_id: "run-delete".into(),
         ..Default::default()
@@ -1147,14 +1147,14 @@ fn async_retriever_defers_delete_request_until_after_successful_publication_hook
 
 #[test]
 fn source_adapter_read_deletes_async_job_after_successful_extraction() {
-    let (mut source, connection) = async_documents();
+    let (mut source, pipeline) = async_documents();
     source["streams"][0]["retriever"]["delete_requester"] = json!({
         "type":"HttpRequester",
         "url":"https://api.example.invalid/exports/{{ creation_response.id }}/delete",
         "http_method":"POST",
         "error_handler":handler_for_cleanup_retry()
     });
-    let plan = compile(&source, &connection).expect("delete requester compiles");
+    let plan = compile(&source, &pipeline).expect("delete requester compiles");
     let selected_streams = plan.selected_stream_descriptors();
     let mut control = AsyncControl {
         run_id: "run-delete".into(),
@@ -1234,13 +1234,13 @@ fn source_adapter_read_deletes_async_job_after_successful_extraction() {
 
 #[test]
 fn source_adapter_read_failure_keeps_async_job_available_for_recovery() {
-    let (mut source, connection) = async_documents();
+    let (mut source, pipeline) = async_documents();
     source["streams"][0]["retriever"]["delete_requester"] = json!({
         "type":"HttpRequester",
         "url":"https://api.example.invalid/exports/{{ creation_response.id }}/delete",
         "http_method":"POST"
     });
-    let plan = compile(&source, &connection).expect("delete requester compiles");
+    let plan = compile(&source, &pipeline).expect("delete requester compiles");
     let mut control = AsyncControl {
         run_id: "run-source-read-failure".into(),
         ..Default::default()
@@ -1296,13 +1296,13 @@ fn source_adapter_read_failure_keeps_async_job_available_for_recovery() {
 
 #[test]
 fn async_retriever_delete_failure_is_best_effort_after_data_is_ready() {
-    let (mut source, connection) = async_documents();
+    let (mut source, pipeline) = async_documents();
     source["streams"][0]["retriever"]["delete_requester"] = json!({
         "type":"HttpRequester",
         "url":"https://api.example.invalid/exports/{{ creation_response.id }}/delete",
         "http_method":"POST"
     });
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut control = AsyncControl {
         run_id: "run-delete-failure".into(),
         ..Default::default()
@@ -1349,14 +1349,14 @@ fn async_retriever_delete_failure_is_best_effort_after_data_is_ready() {
 
 #[test]
 fn async_retriever_uses_xml_decoder_for_creation_and_poll_responses() {
-    let (mut source, connection) = async_documents();
+    let (mut source, pipeline) = async_documents();
     let retriever = &mut source["streams"][0]["retriever"];
     retriever["decoder"] = json!({"type":"XmlDecoder"});
     retriever["polling_requester"]["url"] =
         json!("https://api.example.invalid/exports/{{ creation_response.job.id }}");
     retriever["status_extractor"]["field_path"] = json!(["response", "status"]);
     retriever["download_target_extractor"]["field_path"] = json!(["response", "download_url"]);
-    let plan = compile(&source, &connection).expect("XML management decoder compiles");
+    let plan = compile(&source, &pipeline).expect("XML management decoder compiles");
     let mut control = AsyncControl {
         run_id: "run-xml".into(),
         ..Default::default()
@@ -1399,12 +1399,12 @@ fn async_retriever_uses_gzip_json_decoder_for_management_responses() {
         encoder.finish().unwrap()
     }
 
-    let (mut source, connection) = async_documents();
+    let (mut source, pipeline) = async_documents();
     source["streams"][0]["retriever"]["decoder"] = json!({
         "type":"GzipDecoder",
         "decoder":{"type":"JsonDecoder"}
     });
-    let plan = compile(&source, &connection).expect("gzip JSON management decoder compiles");
+    let plan = compile(&source, &pipeline).expect("gzip JSON management decoder compiles");
     let mut control = AsyncControl {
         run_id: "run-gzip-json".into(),
         ..Default::default()
@@ -1441,11 +1441,11 @@ fn async_retriever_uses_gzip_json_decoder_for_management_responses() {
 #[test]
 fn a_download_requester_may_take_its_whole_url_from_the_download_target() {
     for spelling in ["{{download_target}}", "{{ download_target }}"] {
-        let (mut source, connection) = async_documents();
+        let (mut source, pipeline) = async_documents();
         let download = &mut source["streams"][0]["retriever"]["download_requester"];
         download.as_object_mut().unwrap().remove("url");
         download["url_base"] = json!(spelling);
-        let plan = compile(&source, &connection).unwrap_or_else(|e| panic!("{spelling}: {e:?}"));
+        let plan = compile(&source, &pipeline).unwrap_or_else(|e| panic!("{spelling}: {e:?}"));
         let mut http = AsyncHttp::new(vec![
             (200, br#"{"id":"job-1"}"#.to_vec()),
             (
@@ -1476,19 +1476,19 @@ fn a_download_requester_may_take_its_whole_url_from_the_download_target() {
         );
     }
     // Only the download requester may read it.
-    let (mut source, connection) = async_documents();
+    let (mut source, pipeline) = async_documents();
     source["streams"][0]["retriever"]["creation_requester"]["url"] = json!("{{ download_target }}");
-    assert!(compile(&source, &connection).is_err());
+    assert!(compile(&source, &pipeline).is_err());
 }
 
 #[test]
 fn async_retriever_download_requester_supports_post_json_bodies() {
-    let (mut source, mut connection) = async_documents();
+    let (mut source, mut pipeline) = async_documents();
     source["streams"][0]["retriever"]["download_requester"]["http_method"] = json!("POST");
     source["streams"][0]["retriever"]["download_requester"]["request_body_json"] =
         json!({"export_id":"{{ config['export_id'] }}","format":"csv"});
-    connection["config"] = json!({"export_id":"job-post"});
-    let plan = compile(&source, &connection).expect("POST download requester compiles");
+    pipeline["config"] = json!({"export_id":"job-post"});
+    let plan = compile(&source, &pipeline).expect("POST download requester compiles");
     let mut http = AsyncHttp::new(vec![
         (200, br#"{"id":"job-post"}"#.to_vec()),
         (
@@ -1524,7 +1524,7 @@ fn async_retriever_download_requester_supports_post_json_bodies() {
 
 #[test]
 fn async_retriever_uses_download_extractor_before_record_selector_transforms() {
-    let (mut source, connection) = async_documents();
+    let (mut source, pipeline) = async_documents();
     source["streams"][0]["schema_loader"] = json!({
         "type": "InlineSchemaLoader",
         "schema": {"type": "object", "required": ["id"], "properties": {"id": {"type": "integer"}}}
@@ -1539,7 +1539,7 @@ fn async_retriever_uses_download_extractor_before_record_selector_transforms() {
             {"type":"DpathExtractor","field_path":["extra"]}
         ]
     });
-    let plan = compile(&source, &connection).expect("download extractor compiles");
+    let plan = compile(&source, &pipeline).expect("download extractor compiles");
     let mut http = AsyncHttp::new(vec![
         (200, br#"{"id":"job-extractor"}"#.to_vec()),
         (
@@ -1585,7 +1585,7 @@ fn async_retriever_uses_download_extractor_before_record_selector_transforms() {
 
 #[test]
 fn async_retriever_obeys_api_budget_across_create_poll_target_and_download() {
-    let (mut source, connection) = async_documents();
+    let (mut source, pipeline) = async_documents();
     source["streams"][0]["retriever"]["download_target_requester"] = json!({
         "type":"HttpRequester",
         "url":"https://api.example.invalid/target",
@@ -1609,7 +1609,7 @@ fn async_retriever_obeys_api_budget_across_create_poll_target_and_download() {
             "matchers":[]
         }]
     });
-    let plan = compile(&source, &connection).expect("async API budget compiles");
+    let plan = compile(&source, &pipeline).expect("async API budget compiles");
     let mut control = AsyncControl {
         run_id: "run-budgeted-async".into(),
         ..Default::default()
@@ -1661,8 +1661,8 @@ fn async_retriever_obeys_api_budget_across_create_poll_target_and_download() {
 
 #[test]
 fn async_retriever_terminal_skip_and_invalid_results_never_emit_records() {
-    let (source, connection) = async_documents();
-    let plan = compile(&source, &connection).unwrap();
+    let (source, pipeline) = async_documents();
+    let plan = compile(&source, &pipeline).unwrap();
     for (status, target, expected) in [
         ("ERROR", None, Some(ExecutionError::Response)),
         ("EXPIRED", None, Some(ExecutionError::Response)),
@@ -1722,13 +1722,13 @@ fn async_retriever_terminal_skip_and_invalid_results_never_emit_records() {
 
 #[test]
 fn async_retriever_aborts_a_provider_timed_out_job_before_failing() {
-    let (mut source, connection) = async_documents();
+    let (mut source, pipeline) = async_documents();
     source["streams"][0]["retriever"]["abort_requester"] = json!({
         "type":"HttpRequester",
         "url":"https://api.example.invalid/exports/{{ creation_response.id }}/abort",
         "http_method":"POST"
     });
-    let plan = compile(&source, &connection).expect("abort requester compiles");
+    let plan = compile(&source, &pipeline).expect("abort requester compiles");
     let mut control = AsyncControl {
         run_id: "run-abort".into(),
         ..Default::default()
@@ -1762,14 +1762,14 @@ fn async_retriever_aborts_a_provider_timed_out_job_before_failing() {
 
 #[test]
 fn async_retriever_aborts_after_configured_job_timeout_when_run_time_remains() {
-    let (mut source, connection) = async_documents();
+    let (mut source, pipeline) = async_documents();
     source["streams"][0]["retriever"]["polling_job_timeout"] = json!(1);
     source["streams"][0]["retriever"]["abort_requester"] = json!({
         "type":"HttpRequester",
         "url":"https://api.example.invalid/exports/{{ creation_response.id }}/abort",
         "http_method":"POST"
     });
-    let plan = compile(&source, &connection).expect("bounded timeout and abort requester compile");
+    let plan = compile(&source, &pipeline).expect("bounded timeout and abort requester compile");
     let mut control = AsyncControl {
         run_id: "run-local-timeout".into(),
         ..Default::default()
@@ -1810,7 +1810,7 @@ fn async_retriever_aborts_after_configured_job_timeout_when_run_time_remains() {
 
 #[test]
 fn async_retriever_decodes_csv_downloads_with_the_declared_download_decoder() {
-    let (mut source, connection) = async_documents();
+    let (mut source, pipeline) = async_documents();
     source["streams"][0]["retriever"]["download_decoder"] = json!({
         "type":"CsvDecoder",
         "delimiter":",",
@@ -1818,7 +1818,7 @@ fn async_retriever_decodes_csv_downloads_with_the_declared_download_decoder() {
     });
     source["streams"][0]["retriever"]["download_extractor"] =
         json!({"type":"DpathExtractor","field_path":[]});
-    let plan = compile(&source, &connection).expect("CSV async download compiles");
+    let plan = compile(&source, &pipeline).expect("CSV async download compiles");
     let mut control = AsyncControl {
         run_id: "run-csv".into(),
         ..Default::default()
@@ -1859,12 +1859,12 @@ fn async_retriever_response_to_file_extractor_parses_csv_and_obeys_na_policy() {
             vec![Value::Null, Value::String("NULL".into())],
         ),
     ] {
-        let (mut source, connection) = async_documents();
+        let (mut source, pipeline) = async_documents();
         source["streams"][0]["retriever"]["download_extractor"] = json!({
             "type":"ResponseToFileExtractor",
             "preserve_na_values":preserve_na_values
         });
-        let plan = compile(&source, &connection).expect("bounded response-to-file CSV compiles");
+        let plan = compile(&source, &pipeline).expect("bounded response-to-file CSV compiles");
         let mut http = AsyncHttp::new(vec![
             (200, br#"{"id":"job-response-to-file"}"#.to_vec()),
             (
@@ -1916,7 +1916,7 @@ fn native_csv_job_download_obeys_its_missing_value_policy() {
             vec![Value::Null, Value::String("NULL".into())],
         ),
     ] {
-        let (_, connection) = async_documents();
+        let (_, pipeline) = async_documents();
         let native = json!({
             "api_version": "runnel/v1", "kind": "manifest", "id": "test", "version": "0.1.0",
             "streams": [{"name": "exports", "job": {
@@ -1934,7 +1934,7 @@ fn native_csv_job_download_obeys_its_missing_value_policy() {
             }}]
         });
         let source = crate::native_manifest::lower(&native).unwrap();
-        let plan = compile(&source, &connection).expect("native CSV job compiles");
+        let plan = compile(&source, &pipeline).expect("native CSV job compiles");
         let mut http = AsyncHttp::new(vec![
             (200, br#"{"id":"job-response-to-file"}"#.to_vec()),
             (
@@ -1974,11 +1974,11 @@ fn native_csv_job_download_obeys_its_missing_value_policy() {
 
 #[test]
 fn async_retriever_decodes_xml_downloads_with_the_declared_download_decoder() {
-    let (mut source, connection) = async_documents();
+    let (mut source, pipeline) = async_documents();
     source["streams"][0]["retriever"]["download_decoder"] = json!({"type":"XmlDecoder"});
     source["streams"][0]["retriever"]["download_extractor"] =
         json!({"type":"DpathExtractor","field_path":["exports", "records", "item"]});
-    let plan = compile(&source, &connection).expect("XML async download compiles");
+    let plan = compile(&source, &pipeline).expect("XML async download compiles");
     let mut control = AsyncControl {
         run_id: "run-xml".into(),
         ..Default::default()
@@ -2011,7 +2011,7 @@ fn async_retriever_decodes_xml_downloads_with_the_declared_download_decoder() {
 
 #[test]
 fn async_retriever_uses_download_target_requester_and_rejects_unsafe_contexts() {
-    let (mut source, connection) = async_documents();
+    let (mut source, pipeline) = async_documents();
     source["streams"][0]["retriever"]["download_target_requester"] = json!({
         "type":"HttpRequester",
         "url":"https://api.example.invalid/exports/target",
@@ -2021,7 +2021,7 @@ fn async_retriever_uses_download_target_requester_and_rejects_unsafe_contexts() 
     source["streams"][0]["retriever"]["download_target_extractor"] = json!({
         "type":"DpathExtractor","field_path":["url"]
     });
-    let plan = compile(&source, &connection).expect("target requester subset compiles");
+    let plan = compile(&source, &pipeline).expect("target requester subset compiles");
     let mut control = AsyncControl {
         run_id: "run-target-requester".into(),
         ..Default::default()
@@ -2071,7 +2071,7 @@ fn async_retriever_uses_download_target_requester_and_rejects_unsafe_contexts() 
         .unwrap()
         .remove("download_target_extractor");
     assert!(matches!(
-        compile(&source, &connection),
+        compile(&source, &pipeline),
         Err(ExecutionError::Configuration)
     ));
 
@@ -2082,14 +2082,14 @@ fn async_retriever_uses_download_target_requester_and_rejects_unsafe_contexts() 
         "polling_requester",
         "download_requester",
     ] {
-        let (mut source, connection) = async_documents();
+        let (mut source, pipeline) = async_documents();
         source["streams"][0]["retriever"][requester]["error_handler"] = json!({
             "type":"DefaultErrorHandler",
             "response_filters":[{"type":"HttpResponseFilter","http_codes":[429],"action":"RETRY"}],
             "backoff_strategies":[{"type":"ConstantBackoffStrategy","backoff_time_in_seconds":1}]
         });
         assert!(
-            compile(&source, &connection).is_ok(),
+            compile(&source, &pipeline).is_ok(),
             "async requester {requester}"
         );
     }
@@ -2098,7 +2098,7 @@ fn async_retriever_uses_download_target_requester_and_rejects_unsafe_contexts() 
     source["streams"][0]["retriever"]["polling_requester"]["url"] =
         "https://api.example.invalid/exports/{{ polling_response.next }}".into();
     assert!(matches!(
-        compile(&source, &connection),
+        compile(&source, &pipeline),
         Err(ExecutionError::Unsupported)
     ));
 }
@@ -2114,9 +2114,9 @@ pub(super) fn documents() -> (Value, Value) {
 
 #[test]
 fn concurrency_level_reads_the_workers_option_with_its_manifest_default() {
-    let (mut source, mut connection) = documents();
+    let (mut source, mut pipeline) = documents();
     source["streams"] = json!([stream("items"), stream("other")]);
-    connection["streams"] = json!([
+    pipeline["streams"] = json!([
         {"name":"items","sync_mode":"full_refresh"},
         {"name":"other","sync_mode":"full_refresh"}
     ]);
@@ -2126,38 +2126,38 @@ fn concurrency_level_reads_the_workers_option_with_its_manifest_default() {
         "max_concurrency":16
     });
     // The manifest default applies when the option is absent...
-    assert_eq!(compile(&source, &connection).unwrap().concurrency_level, 5);
+    assert_eq!(compile(&source, &pipeline).unwrap().concurrency_level, 5);
     // ...and the user's value wins when present, within the declared maximum.
-    connection["config"] = json!({"num_workers": 3});
-    assert_eq!(compile(&source, &connection).unwrap().concurrency_level, 3);
-    connection["config"] = json!({"num_workers": 17});
+    pipeline["config"] = json!({"num_workers": 3});
+    assert_eq!(compile(&source, &pipeline).unwrap().concurrency_level, 3);
+    pipeline["config"] = json!({"num_workers": 17});
     assert!(
-        compile(&source, &connection).is_err(),
+        compile(&source, &pipeline).is_err(),
         "above max_concurrency"
     );
 }
 
 #[test]
 fn max_concurrent_async_job_count_caps_stream_concurrency_and_rejects_bad_values() {
-    let (mut source, mut connection) = documents();
+    let (mut source, mut pipeline) = documents();
     source["streams"] = json!([stream("items"), stream("other")]);
     source["concurrency_level"] = json!({"type":"ConcurrencyLevel","default_concurrency":4});
-    connection["streams"] = json!([
+    pipeline["streams"] = json!([
         {"name":"items","sync_mode":"full_refresh"},
         {"name":"other","sync_mode":"full_refresh"}
     ]);
-    connection["config"] = json!({"jobs": 2});
-    assert_eq!(compile(&source, &connection).unwrap().concurrency_level, 4);
+    pipeline["config"] = json!({"jobs": 2});
+    assert_eq!(compile(&source, &pipeline).unwrap().concurrency_level, 4);
 
     source["max_concurrent_async_job_count"] = json!(1);
-    assert_eq!(compile(&source, &connection).unwrap().concurrency_level, 1);
+    assert_eq!(compile(&source, &pipeline).unwrap().concurrency_level, 1);
 
     source["max_concurrent_async_job_count"] = json!("{{ config['jobs'] }}");
-    assert_eq!(compile(&source, &connection).unwrap().concurrency_level, 2);
+    assert_eq!(compile(&source, &pipeline).unwrap().concurrency_level, 2);
 
     // Without a declared concurrency the cap never raises it above one.
     source.as_object_mut().unwrap().remove("concurrency_level");
-    assert_eq!(compile(&source, &connection).unwrap().concurrency_level, 1);
+    assert_eq!(compile(&source, &pipeline).unwrap().concurrency_level, 1);
 
     for bad in [
         json!(0),
@@ -2167,34 +2167,34 @@ fn max_concurrent_async_job_count_caps_stream_concurrency_and_rejects_bad_values
         json!("{{ config['missing'] }}"),
     ] {
         source["max_concurrent_async_job_count"] = bad.clone();
-        assert!(compile(&source, &connection).is_err(), "{bad}");
+        assert!(compile(&source, &pipeline).is_err(), "{bad}");
     }
-    connection["secrets"] = json!({"jobs_secret":"projects/p/secrets/s/versions/1"});
+    pipeline["secrets"] = json!({"jobs_secret":"projects/p/secrets/s/versions/1"});
     source["max_concurrent_async_job_count"] = json!("{{ config['jobs_secret'] }}");
     assert!(
-        compile(&source, &connection).is_err(),
+        compile(&source, &pipeline).is_err(),
         "a secret must not set the cap"
     );
 }
 
 #[test]
 fn concurrency_level_resolves_static_and_configured_defaults() {
-    let (mut source, mut connection) = documents();
+    let (mut source, mut pipeline) = documents();
     source["concurrency_level"] = json!({
         "type": "ConcurrencyLevel",
         "default_concurrency": "{{ config['workers'] or 2 }}",
         "max_concurrency": 4
     });
-    connection["config"] = json!({"workers": 3});
-    assert_eq!(compile(&source, &connection).unwrap().concurrency_level, 3);
+    pipeline["config"] = json!({"workers": 3});
+    assert_eq!(compile(&source, &pipeline).unwrap().concurrency_level, 3);
 
     source["concurrency_level"]["default_concurrency"] = json!(1);
-    assert_eq!(compile(&source, &connection).unwrap().concurrency_level, 1);
+    assert_eq!(compile(&source, &pipeline).unwrap().concurrency_level, 1);
 }
 
 #[test]
 fn top_level_schemas_resolve_for_discovery_and_do_not_gate_extracted_records() {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     source["schemas"]["items"] = json!({
         "type": "object",
         "required": ["id"],
@@ -2206,7 +2206,7 @@ fn top_level_schemas_resolve_for_discovery_and_do_not_gate_extracted_records() {
     });
 
     let resolved = crate::manifest::resolve(&source).unwrap();
-    let plan = compile(&resolved, &connection).unwrap();
+    let plan = compile(&resolved, &pipeline).unwrap();
     assert_eq!(
         plan.discover_streams()[0].json_schema.as_ref(),
         Some(&source["schemas"]["items"])
@@ -2220,17 +2220,17 @@ fn top_level_schemas_resolve_for_discovery_and_do_not_gate_extracted_records() {
 
 #[test]
 fn concurrency_runs_independent_streams_concurrently_and_flushes_pages_in_manifest_order() {
-    let (mut source, mut connection) = documents();
+    let (mut source, mut pipeline) = documents();
     source["streams"] = json!([stream("items"), stream("other")]);
     source["concurrency_level"] = json!({
         "type": "ConcurrencyLevel",
         "default_concurrency": 2
     });
-    connection["streams"] = json!([
+    pipeline["streams"] = json!([
         {"name":"items","sync_mode":"full_refresh"},
         {"name":"other","sync_mode":"full_refresh"}
     ]);
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let http = ParallelHttp {
         rendezvous: Arc::new(Barrier::new(2)),
         active: Arc::new(AtomicUsize::new(0)),
@@ -2268,7 +2268,7 @@ fn concurrency_runs_independent_streams_concurrently_and_flushes_pages_in_manife
 
 #[test]
 fn stream_groups_assign_shared_exclusion_to_declared_stream_members() {
-    let (mut source, mut connection) = documents();
+    let (mut source, mut pipeline) = documents();
     source["streams"] = json!([stream("items"), stream("other")]);
     source["concurrency_level"] = json!({"type":"ConcurrencyLevel","default_concurrency":2});
     source["stream_groups"] = json!({
@@ -2277,19 +2277,19 @@ fn stream_groups_assign_shared_exclusion_to_declared_stream_members() {
             "action": {"type":"BlockSimultaneousSyncsAction"}
         }
     });
-    connection["streams"] = json!([
+    pipeline["streams"] = json!([
         {"name":"items","sync_mode":"full_refresh"},
         {"name":"other","sync_mode":"full_refresh"}
     ]);
 
     let resolved = crate::manifest::resolve(&source).unwrap();
-    let plan = compile(&resolved, &connection).unwrap();
+    let plan = compile(&resolved, &pipeline).unwrap();
     assert_eq!(plan.stream_group_indices, vec![Some(0), Some(0)]);
 }
 
 #[test]
 fn stream_groups_reject_unknown_and_duplicate_memberships_during_compile() {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     source["streams"] = json!([stream("items"), stream("other")]);
     source["stream_groups"] = json!({
         "shared_api": {
@@ -2298,7 +2298,7 @@ fn stream_groups_reject_unknown_and_duplicate_memberships_during_compile() {
         }
     });
     assert!(matches!(
-        compile(&source, &connection),
+        compile(&source, &pipeline),
         Err(ExecutionError::Configuration)
     ));
 
@@ -2311,7 +2311,7 @@ fn stream_groups_reject_unknown_and_duplicate_memberships_during_compile() {
         "action":{"type":"BlockSimultaneousSyncsAction"}
     });
     assert!(matches!(
-        compile(&source, &connection),
+        compile(&source, &pipeline),
         Err(ExecutionError::Configuration)
     ));
 
@@ -2322,14 +2322,14 @@ fn stream_groups_reject_unknown_and_duplicate_memberships_during_compile() {
         }
     });
     assert!(matches!(
-        compile(&source, &connection),
+        compile(&source, &pipeline),
         Err(ExecutionError::Unsupported)
     ));
 }
 
 #[test]
 fn stream_group_rejects_a_stream_and_its_parent_in_the_same_group() {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     let parent = stream("items");
     let mut child = stream("child");
     child["retriever"]["partition_router"] = json!({
@@ -2349,24 +2349,24 @@ fn stream_group_rejects_a_stream_and_its_parent_in_the_same_group() {
         }
     });
     assert!(matches!(
-        compile(&source, &connection),
+        compile(&source, &pipeline),
         Err(ExecutionError::Configuration)
     ));
 }
 
 #[test]
 fn failed_concurrent_stream_only_stages_an_ordered_prefix_before_failure() {
-    let (mut source, mut connection) = documents();
+    let (mut source, mut pipeline) = documents();
     source["streams"] = json!([stream("items"), stream("other")]);
     source["concurrency_level"] = json!({
         "type": "ConcurrencyLevel",
         "default_concurrency": 2
     });
-    connection["streams"] = json!([
+    pipeline["streams"] = json!([
         {"name":"items","sync_mode":"full_refresh"},
         {"name":"other","sync_mode":"full_refresh"}
     ]);
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = ParallelHttp {
         rendezvous: Arc::new(Barrier::new(2)),
         active: Arc::new(AtomicUsize::new(0)),
@@ -2429,14 +2429,14 @@ impl HttpPort for CountingHttp {
 }
 
 fn two_concurrent_streams() -> ExecutionPlan {
-    let (mut source, mut connection) = documents();
+    let (mut source, mut pipeline) = documents();
     source["streams"] = json!([stream("items"), stream("other")]);
     source["concurrency_level"] = json!({"type":"ConcurrencyLevel","default_concurrency":2});
-    connection["streams"] = json!([
+    pipeline["streams"] = json!([
         {"name":"items","sync_mode":"full_refresh"},
         {"name":"other","sync_mode":"full_refresh"}
     ]);
-    compile(&source, &connection).unwrap()
+    compile(&source, &pipeline).unwrap()
 }
 
 fn run_two_concurrent_streams(
@@ -2518,7 +2518,7 @@ fn the_request_budget_is_shared_by_concurrent_streams() {
 }
 
 fn two_parent_source(parents: Value) -> (Value, Value) {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     source["streams"][0]["retriever"]["partition_router"] = json!({
         "type":"SubstreamPartitionRouter",
         "parent_stream_configs": parents
@@ -2527,7 +2527,7 @@ fn two_parent_source(parents: Value) -> (Value, Value) {
         .as_array_mut()
         .unwrap()
         .extend([stream("parent_a"), stream("parent_b")]);
-    (source, connection)
+    (source, pipeline)
 }
 
 fn parent_config(name: &str, key: &str, field: &str) -> Value {
@@ -2544,8 +2544,8 @@ fn a_child_stream_reads_every_parent_in_order_and_may_declare_an_incremental_dep
     first["incremental_dependency"] = json!(true);
     let mut second = parent_config("parent_b", "id", "parent_id");
     second["incremental_dependency"] = json!(true);
-    let (source, connection) = two_parent_source(json!([first, second]));
-    let plan = compile(&source, &connection).unwrap();
+    let (source, pipeline) = two_parent_source(json!([first, second]));
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![
         (200, json!({"items":[{"id":1},{"id":2}]})),
         (200, json!({"items":[{"id":7}]})),
@@ -2570,7 +2570,7 @@ fn a_child_stream_reads_every_parent_in_order_and_may_declare_an_incremental_dep
 
 #[test]
 fn a_whole_url_may_read_the_partition_after_a_literal_origin_only() {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     source["streams"][0]["retriever"]["partition_router"] = json!({
         "type":"ListPartitionRouter","values":["inbox","drafts"],"cursor_field":"folder"
     });
@@ -2578,7 +2578,7 @@ fn a_whole_url_may_read_the_partition_after_a_literal_origin_only() {
     requester.as_object_mut().unwrap().remove("url_base");
     requester.as_object_mut().unwrap().remove("path");
     requester["url"] = json!("https://example.invalid/folders/{{ stream_partition['folder'] }}");
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![
         (200, json!({"items":[{"id":1}]})),
         (200, json!({"items":[{"id":2}]})),
@@ -2597,17 +2597,17 @@ fn a_whole_url_may_read_the_partition_after_a_literal_origin_only() {
     // The partition may not choose the host.
     source["streams"][0]["retriever"]["requester"]["url"] =
         json!("https://{{ stream_partition['folder'] }}.example.invalid/x");
-    assert!(compile(&source, &connection).is_err());
+    assert!(compile(&source, &pipeline).is_err());
 }
 
 #[test]
 fn a_list_router_may_write_its_values_in_the_manifest() {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     source["streams"][0]["retriever"]["partition_router"] = json!({
         "type":"ListPartitionRouter","values":["inbox","drafts",3],"cursor_field":"folder",
         "request_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"folder"}
     });
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![
         (200, json!({"items":[{"id":1}]})),
         (200, json!({"items":[{"id":2}]})),
@@ -2623,9 +2623,9 @@ fn a_list_router_may_write_its_values_in_the_manifest() {
     }
     // A value that is a list or an object is not a partition.
     source["streams"][0]["retriever"]["partition_router"]["values"] = json!([["a"]]);
-    assert!(compile(&source, &connection).is_err());
+    assert!(compile(&source, &pipeline).is_err());
     source["streams"][0]["retriever"]["partition_router"]["values"] = json!([{"a":1}]);
-    assert!(compile(&source, &connection).is_err());
+    assert!(compile(&source, &pipeline).is_err());
 }
 
 #[test]
@@ -2677,8 +2677,8 @@ fn a_record_filter_may_be_a_template_of_statements_ending_in_one_expression() {
 
 #[test]
 fn an_absent_or_falsy_dpath_value_is_an_empty_page_as_in_the_cdk() {
-    let (source, connection) = documents();
-    let plan = compile(&source, &connection).unwrap();
+    let (source, pipeline) = documents();
+    let plan = compile(&source, &pipeline).unwrap();
     for body in [
         json!({}),
         json!({"items": null}),
@@ -2699,10 +2699,10 @@ fn an_absent_or_falsy_dpath_value_is_an_empty_page_as_in_the_cdk() {
 
 #[test]
 fn a_dpath_wildcard_walks_every_item_and_a_missing_branch_matches_nothing() {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     source["streams"][0]["retriever"]["record_selector"]["extractor"]["field_path"] =
         json!(["data", "*", "data"]);
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(
         200,
         json!({"data":[{"data":{"id":1}},{"other":true},{"data":{"id":2}}]}),
@@ -2729,18 +2729,18 @@ fn a_dpath_wildcard_walks_every_item_and_a_missing_branch_matches_nothing() {
         json!(["data", "[0]"]),
     ] {
         source["streams"][0]["retriever"]["record_selector"]["extractor"]["field_path"] = path;
-        assert!(compile(&source, &connection).is_err());
+        assert!(compile(&source, &pipeline).is_err());
     }
 }
 
 #[test]
 fn a_base_url_may_come_whole_from_a_nested_config_value_when_it_is_https() {
-    let (mut source, mut connection) = documents();
+    let (mut source, mut pipeline) = documents();
     source["streams"][0]["retriever"]["requester"]["url_base"] =
         json!("{{ config['region']['url_base'] }}");
     source["streams"][0]["retriever"]["requester"]["path"] = json!("items");
-    connection["config"]["region"] = json!({"url_base":"https://eu.example.invalid/v3/"});
-    let plan = compile(&source, &connection).unwrap();
+    pipeline["config"]["region"] = json!({"url_base":"https://eu.example.invalid/v3/"});
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(200, json!({"items":[{"id":1}]}))]);
     run(&plan, &mut http, Mode::Extract, &Limits::default())
         .0
@@ -2759,21 +2759,18 @@ fn a_base_url_may_come_whole_from_a_nested_config_value_when_it_is_https() {
         json!("not a url"),
         json!(null),
     ] {
-        connection["config"]["region"]["url_base"] = value;
-        assert!(compile(&source, &connection).is_err());
+        pipeline["config"]["region"]["url_base"] = value;
+        assert!(compile(&source, &pipeline).is_err());
     }
-    connection["config"]
-        .as_object_mut()
-        .unwrap()
-        .remove("region");
-    assert!(compile(&source, &connection).is_err());
+    pipeline["config"].as_object_mut().unwrap().remove("region");
+    assert!(compile(&source, &pipeline).is_err());
 }
 
 #[test]
 fn an_empty_json_body_sends_no_body_on_any_method() {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     source["streams"][0]["retriever"]["requester"]["request_body_json"] = json!({});
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(200, json!({"items":[{"id":1}]}))]);
     run(&plan, &mut http, Mode::Extract, &Limits::default())
         .0
@@ -2781,7 +2778,7 @@ fn an_empty_json_body_sends_no_body_on_any_method() {
     assert!(http.requests[0].body.is_none());
     // A non-empty body on a GET is sent, as the CDK sends it (calendly, close-com, dremio).
     source["streams"][0]["retriever"]["requester"]["request_body_json"] = json!({"a":1});
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(200, json!({"items":[{"id":1}]}))]);
     run(&plan, &mut http, Mode::Extract, &Limits::default())
         .0
@@ -2794,7 +2791,7 @@ fn an_empty_json_body_sends_no_body_on_any_method() {
 
 #[test]
 fn a_cursor_paginator_without_a_token_option_reads_one_page_and_never_repeats_a_request() {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     source["streams"][0]["retriever"]["paginator"] = json!({
         "type":"DefaultPaginator",
         "pagination_strategy":{
@@ -2803,7 +2800,7 @@ fn a_cursor_paginator_without_a_token_option_reads_one_page_and_never_repeats_a_
             "stop_condition":"{{ response.get('hasNext', {}) == False }}"
         }
     });
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     // The stop condition ends it after the page: one request.
     let mut http = Http::new(vec![(
         200,
@@ -2833,19 +2830,19 @@ fn a_cursor_paginator_without_a_token_option_reads_one_page_and_never_repeats_a_
         "type":"DefaultPaginator",
         "pagination_strategy":{"type":"PageIncrement","page_size":10}
     });
-    assert!(compile(&source, &connection).is_ok());
+    assert!(compile(&source, &pipeline).is_ok());
 }
 
 #[test]
 fn a_filter_can_shape_a_header_a_query_value_a_url_or_a_path_but_never_with_a_secret() {
-    let (mut source, mut connection) = documents();
-    connection["config"] = json!({"token":"abc","sub":"acme"});
+    let (mut source, mut pipeline) = documents();
+    pipeline["config"] = json!({"token":"abc","sub":"acme"});
     fn requester(source: &mut Value) -> &mut Value {
         &mut source["streams"][0]["retriever"]["requester"]
     }
     requester(&mut source)["request_headers"] = json!({"X-Id":"{{ config['sub'] | upper }}"});
     requester(&mut source)["request_parameters"] = json!({"q":"{{ 'v-' ~ config['sub'] }}"});
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(200, json!({"items":[{"id":1}]}))]);
     run(&plan, &mut http, Mode::Extract, &Limits::default())
         .0
@@ -2873,9 +2870,9 @@ fn a_filter_can_shape_a_header_a_query_value_a_url_or_a_path_but_never_with_a_se
         ("path", "/{{ config['sub'] | upper }}"),
         ("path", "/{{ 'a' ~ config['sub'] }}"),
     ] {
-        let (mut source, connection) = (source.clone(), connection.clone());
+        let (mut source, pipeline) = (source.clone(), pipeline.clone());
         requester(&mut source)[field] = json!(value);
-        compile(&source, &connection).unwrap_or_else(|e| panic!("{field}: {value}: {e:?}"));
+        compile(&source, &pipeline).unwrap_or_else(|e| panic!("{field}: {value}: {e:?}"));
     }
     for (field, value) in [
         (
@@ -2884,28 +2881,28 @@ fn a_filter_can_shape_a_header_a_query_value_a_url_or_a_path_but_never_with_a_se
         ),
         ("path", "/{{ config['token'] | upper }}"),
     ] {
-        let (mut source, mut connection) = (source.clone(), connection.clone());
-        connection["secrets"] = json!({"token":"projects/p/secrets/t/versions/1"});
-        connection["config"] = json!({"sub":"acme"});
+        let (mut source, mut pipeline) = (source.clone(), pipeline.clone());
+        pipeline["secrets"] = json!({"token":"projects/p/secrets/t/versions/1"});
+        pipeline["config"] = json!({"sub":"acme"});
         requester(&mut source)[field] = json!(value);
-        assert!(compile(&source, &connection).is_err(), "{field}: {value}");
+        assert!(compile(&source, &pipeline).is_err(), "{field}: {value}");
     }
 }
 
 #[test]
 fn use_cache_is_a_boolean_that_changes_nothing() {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     for flag in [json!(true), json!(false)] {
         source["streams"][0]["retriever"]["requester"]["use_cache"] = flag;
-        compile(&source, &connection).unwrap();
+        compile(&source, &pipeline).unwrap();
     }
     source["streams"][0]["retriever"]["requester"]["use_cache"] = json!("yes");
-    assert!(compile(&source, &connection).is_err());
+    assert!(compile(&source, &pipeline).is_err());
 }
 
 #[test]
 fn grouped_partitions_collect_the_keys_of_every_parent_before_grouping() {
-    let (mut source, connection) = two_parent_source(json!([]));
+    let (mut source, pipeline) = two_parent_source(json!([]));
     let mut first = parent_config("parent_a", "id", "parent_id");
     let mut second = parent_config("parent_b", "id", "parent_id");
     for parent in [&mut first, &mut second] {
@@ -2920,7 +2917,7 @@ fn grouped_partitions_collect_the_keys_of_every_parent_before_grouping() {
     });
     source["streams"][0]["retriever"]["requester"]["request_parameters"] =
         json!({"ids": "{{ stream_slice['parent_id'] | join(',') }}"});
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![
         (200, json!({"items":[{"id":1},{"id":2}]})),
         (200, json!({"items":[{"id":7}]})),
@@ -2943,7 +2940,7 @@ fn grouped_partitions_collect_the_keys_of_every_parent_before_grouping() {
 
 #[test]
 fn a_parent_extra_field_is_readable_in_the_child_slice_but_is_not_its_identity() {
-    let (mut source, mut connection) = documents();
+    let (mut source, mut pipeline) = documents();
     let parent = stream("parent_a");
     let mut config = parent_config("parent_a", "id", "parent_id");
     config["extra_fields"] = json!([["name"], ["owner", "id"], ["missing"]]);
@@ -2956,8 +2953,8 @@ fn a_parent_extra_field_is_readable_in_the_child_slice_but_is_not_its_identity()
         "parent_stream_configs":[config]
     });
     source["streams"].as_array_mut().unwrap().push(parent);
-    connection["streams"] = json!([{"name":"items","sync_mode":"full_refresh"}]);
-    let plan = compile(&source, &connection).unwrap();
+    pipeline["streams"] = json!([{"name":"items","sync_mode":"full_refresh"}]);
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![
         (
             200,
@@ -2990,7 +2987,7 @@ fn a_parent_is_read_in_full_even_when_it_has_a_committed_cursor() {
     // `incremental_dependency` is not stored, so a parent is read from its start date each run
     // (the CDK without the flag does the same); a committed cursor of the parent's own,
     // from when it was selected itself, must not narrow what the child's partitions are.
-    let (mut source, mut connection) = documents();
+    let (mut source, mut pipeline) = documents();
     source["streams"][0]["retriever"]["partition_router"] = json!({
         "type":"SubstreamPartitionRouter",
         "parent_stream_configs":[parent_config("parent_a", "id", "parent_id")]
@@ -3007,8 +3004,8 @@ fn a_parent_is_read_in_full_even_when_it_has_a_committed_cursor() {
         .push(parent.clone());
     source["streams"][0]["retriever"]["partition_router"]["parent_stream_configs"][0]["stream"] =
         parent;
-    connection["streams"] = json!([{"name":"items","sync_mode":"full_refresh"}]);
-    let plan = compile(&source, &connection).unwrap();
+    pipeline["streams"] = json!([{"name":"items","sync_mode":"full_refresh"}]);
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![
         (200, json!({"items":[{"id":1,"date":"2026-09-02"}]})),
         (200, json!({"items":[{"id":101}]})),
@@ -3038,16 +3035,16 @@ fn a_parent_is_read_in_full_even_when_it_has_a_committed_cursor() {
 
 #[test]
 fn an_incremental_child_reads_a_partition_once_even_when_two_parents_list_it() {
-    let (mut source, mut connection) = two_parent_source(json!([
+    let (mut source, mut pipeline) = two_parent_source(json!([
         parent_config("parent_a", "id", "parent_id"),
         parent_config("parent_b", "id", "parent_id")
     ]));
-    connection["streams"][0]["sync_mode"] = json!("incremental");
+    pipeline["streams"][0]["sync_mode"] = json!("incremental");
     source["streams"][0]["incremental_sync"] = json!({
         "type":"DatetimeBasedCursor","cursor_field":"date","datetime_format":"%Y-%m-%d",
         "start_datetime":"2026-09-01"
     });
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![
         (200, json!({"items":[{"id":1},{"id":2}]})),
         (200, json!({"items":[{"id":2},{"id":3}]})),
@@ -3079,18 +3076,18 @@ fn an_incremental_child_reads_a_partition_once_even_when_two_parents_list_it() {
 
 #[test]
 fn a_legacy_state_migration_needs_exactly_one_parent() {
-    let (mut source, mut connection) = two_parent_source(json!([
+    let (mut source, mut pipeline) = two_parent_source(json!([
         parent_config("parent_a", "id", "parent_id"),
         parent_config("parent_b", "id", "parent_id")
     ]));
-    connection["streams"][0]["sync_mode"] = json!("incremental");
+    pipeline["streams"][0]["sync_mode"] = json!("incremental");
     source["streams"][0]["incremental_sync"] = json!({
         "type":"DatetimeBasedCursor","cursor_field":"date","datetime_format":"%Y-%m-%d",
         "start_datetime":"2026-09-01"
     });
     source["streams"][0]["state_migrations"] =
         json!([{"type":"LegacyToPerPartitionStateMigration"}]);
-    assert!(compile(&source, &connection).is_err());
+    assert!(compile(&source, &pipeline).is_err());
 }
 
 fn list_router(field: &str, values: Value) -> Value {
@@ -3102,7 +3099,7 @@ fn list_router(field: &str, values: Value) -> Value {
 
 #[test]
 fn a_list_of_partition_routers_is_their_cross_product_in_declaration_order() {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     source["streams"][0]["retriever"]["partition_router"] = json!([
         list_router("action", json!(["sent", "opened"])),
         {
@@ -3114,7 +3111,7 @@ fn a_list_of_partition_routers_is_their_cross_product_in_declaration_order() {
         .as_array_mut()
         .unwrap()
         .push(stream("parent_a"));
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![
         (200, json!({"items":[{"id":1},{"id":2}]})),
         (200, json!({"items":[{"id":201}]})),
@@ -3146,14 +3143,14 @@ fn a_list_of_partition_routers_is_their_cross_product_in_declaration_order() {
 
 #[test]
 fn a_cross_product_refuses_what_would_collide_or_run_away() {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     let same_field = json!([
         list_router("action", json!(["a"])),
         list_router("action", json!(["b"]))
     ]);
     source["streams"][0]["retriever"]["partition_router"] = same_field;
     assert!(
-        compile(&source, &connection).is_err(),
+        compile(&source, &pipeline).is_err(),
         "two routers on one field"
     );
     let many: Vec<Value> = (0..5)
@@ -3161,7 +3158,7 @@ fn a_cross_product_refuses_what_would_collide_or_run_away() {
         .collect();
     source["streams"][0]["retriever"]["partition_router"] = Value::Array(many);
     assert!(
-        compile(&source, &connection).is_err(),
+        compile(&source, &pipeline).is_err(),
         "more routers than the bound"
     );
     source["streams"][0]["retriever"]["partition_router"] = json!([
@@ -3169,7 +3166,7 @@ fn a_cross_product_refuses_what_would_collide_or_run_away() {
         {"type":"GroupingPartitionRouter","group_size":2,"underlying_partition_router":list_router("b", json!(["x"]))}
     ]);
     assert!(
-        compile(&source, &connection).is_err(),
+        compile(&source, &pipeline).is_err(),
         "a grouping router inside a product"
     );
     // The product of two long lists is bounded by the partition limit at run time.
@@ -3178,7 +3175,7 @@ fn a_cross_product_refuses_what_would_collide_or_run_away() {
         list_router("a", Value::Array(big.clone())),
         list_router("b", Value::Array(big))
     ]);
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![]);
     let limits = Limits {
         partitions: 1000,
@@ -3196,30 +3193,30 @@ fn several_parents_must_agree_on_where_the_partition_goes() {
     let a = parent_config("parent_a", "id", "parent_id");
     // A different partition field, or a different request option, is refused.
     let b = parent_config("parent_b", "id", "other_field");
-    let (source, connection) = two_parent_source(json!([a.clone(), b]));
-    assert!(compile(&source, &connection).is_err());
+    let (source, pipeline) = two_parent_source(json!([a.clone(), b]));
+    assert!(compile(&source, &pipeline).is_err());
     let mut c = parent_config("parent_b", "id", "parent_id");
     c["request_option"]["field_name"] = json!("different");
-    let (source, connection) = two_parent_source(json!([a.clone(), c]));
-    assert!(compile(&source, &connection).is_err());
+    let (source, pipeline) = two_parent_source(json!([a.clone(), c]));
+    assert!(compile(&source, &pipeline).is_err());
     // A non-boolean dependency flag is refused; more parents than the bound too.
     let mut d = parent_config("parent_b", "id", "parent_id");
     d["incremental_dependency"] = json!("yes");
-    let (source, connection) = two_parent_source(json!([a.clone(), d]));
-    assert!(compile(&source, &connection).is_err());
+    let (source, pipeline) = two_parent_source(json!([a.clone(), d]));
+    assert!(compile(&source, &pipeline).is_err());
     let many: Vec<Value> = (0..9).map(|_| a.clone()).collect();
-    let (source, connection) = two_parent_source(Value::Array(many));
-    assert!(compile(&source, &connection).is_err());
+    let (source, pipeline) = two_parent_source(Value::Array(many));
+    assert!(compile(&source, &pipeline).is_err());
     // The same parent twice, or none, is not a substream.
-    let (source, connection) = two_parent_source(json!([]));
-    assert!(compile(&source, &connection).is_err());
+    let (source, pipeline) = two_parent_source(json!([]));
+    assert!(compile(&source, &pipeline).is_err());
 }
 
 #[test]
 fn a_parent_cycle_through_several_parents_is_refused() {
     // `items` has parent_a; make parent_a a child of `items`: items -> parent_a -> items.
     let a = parent_config("parent_a", "id", "parent_id");
-    let (mut source, connection) = two_parent_source(json!([a]));
+    let (mut source, pipeline) = two_parent_source(json!([a]));
     let items = source["streams"][0].clone();
     source["streams"][1]["retriever"]["partition_router"] = json!({
         "type":"SubstreamPartitionRouter",
@@ -3228,14 +3225,14 @@ fn a_parent_cycle_through_several_parents_is_refused() {
             parent_config("parent_b", "id", "p")
         ]
     });
-    assert!(compile(&source, &connection).is_err());
+    assert!(compile(&source, &pipeline).is_err());
 }
 
 #[test]
 fn a_stream_that_cannot_run_as_a_worker_makes_the_run_read_one_stream_at_a_time() {
     // `items` reads its parent first, so with a pool the selected streams run in order instead
     // of the run being refused.
-    let (mut source, mut connection) = documents();
+    let (mut source, mut pipeline) = documents();
     source["streams"][0]["retriever"]["partition_router"] = json!({
         "type":"SubstreamPartitionRouter",
         "parent_stream_configs":[{
@@ -3249,11 +3246,11 @@ fn a_stream_that_cannot_run_as_a_worker_makes_the_run_read_one_stream_at_a_time(
         .unwrap()
         .extend([stream("parent"), stream("other")]);
     source["concurrency_level"] = json!({"type":"ConcurrencyLevel","default_concurrency":2});
-    connection["streams"] = json!([
+    pipeline["streams"] = json!([
         {"name":"items","sync_mode":"full_refresh"},
         {"name":"other","sync_mode":"full_refresh"}
     ]);
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![
         (200, json!({"items":[{"id":7}]})),
         (200, json!({"items":[{"id":1}]})),
@@ -3282,9 +3279,9 @@ fn a_stream_that_cannot_run_as_a_worker_makes_the_run_read_one_stream_at_a_time(
 
 #[test]
 fn execution_plan_retains_airbyte_primary_key_paths_and_ignores_unsupported_forms() {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     source["streams"][0]["primary_key"] = json!([["tenant", "id"], ["record_id"]]);
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     assert_eq!(
         plan.primary_key_paths(0),
         Some(
@@ -3312,19 +3309,19 @@ fn execution_plan_retains_airbyte_primary_key_paths_and_ignores_unsupported_form
     // in validation and in the deduplicator instead of breaking every plan.
     for unsupported in [json!(["id", ["tenant"]]), json!([""]), json!([])] {
         source["streams"][0]["primary_key"] = unsupported;
-        let plan = compile(&source, &connection).unwrap();
+        let plan = compile(&source, &pipeline).unwrap();
         assert_eq!(plan.primary_key_paths(0), Some(&[][..]));
     }
 }
 
 #[test]
 fn unselected_stream_with_unsupported_primary_key_does_not_fail_compilation() {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     let mut odd = stream("odd");
     odd["primary_key"] = json!([""]);
     source["streams"].as_array_mut().unwrap().push(odd);
     source["streams"][0]["primary_key"] = json!("id");
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     assert_eq!(
         plan.primary_key_paths(0),
         Some(&[vec!["id".to_owned()]][..])
@@ -3334,12 +3331,12 @@ fn unselected_stream_with_unsupported_primary_key_does_not_fail_compilation() {
 
 #[test]
 fn generated_mapping_metadata_uses_stream_scoped_record_ordinals() {
-    let (mut source, mut connection) = documents();
+    let (mut source, mut pipeline) = documents();
     source["streams"]
         .as_array_mut()
         .unwrap()
         .push(stream("other"));
-    connection["streams"] = json!([
+    pipeline["streams"] = json!([
         {"name":"items","sync_mode":"full_refresh"},
         {"name":"other","sync_mode":"full_refresh"}
     ]);
@@ -3349,8 +3346,8 @@ fn generated_mapping_metadata_uses_stream_scoped_record_ordinals() {
         "properties":{"id":{"type":"integer"}}
     });
     let make_mapper = || crate::mapping::Mapper::compile_with_metadata(&schema, "avro").unwrap();
-    let plan = super::compile::compile_with_mapper(&source, &connection, Some(make_mapper()), None)
-        .unwrap();
+    let plan =
+        super::compile::compile_with_mapper(&source, &pipeline, Some(make_mapper()), None).unwrap();
     let mut http = Http::new(vec![
         (200, json!({"items":[{"id":1}]})),
         (200, json!({"items":[{"id":2}]})),
@@ -3397,15 +3394,15 @@ fn system_clock_worker_forks_share_the_run_deadline_origin() {
 fn selected_cursor_checkpoints_use_plan_identity_and_reject_wrong_streams() {
     use crate::commit::{CursorIdentity, SourceSyncMode};
 
-    let (mut source, mut connection) = documents();
+    let (mut source, mut pipeline) = documents();
     source["streams"][0]["incremental_sync"] = json!({
         "type":"DatetimeBasedCursor",
         "cursor_field":"date",
         "datetime_format":"%Y-%m-%d",
         "start_datetime":"2026-09-01"
     });
-    connection["streams"][0]["sync_mode"] = json!("incremental");
-    let mut plan = compile(&source, &connection).unwrap();
+    pipeline["streams"][0]["sync_mode"] = json!("incremental");
+    let mut plan = compile(&source, &pipeline).unwrap();
     plan.set_cursor_identity(CursorIdentity {
         manifest_version: "0.1.0".into(),
         manifest_sha256: "a".repeat(64),
@@ -3449,11 +3446,11 @@ fn paginator(kind: &str) -> Value {
 }
 #[test]
 fn a_page_size_option_named_by_an_absent_config_key_sends_no_page_size() {
-    let (mut source, mut connection) = documents();
+    let (mut source, mut pipeline) = documents();
     source["streams"][0]["retriever"]["paginator"] = paginator("PageIncrement");
     source["streams"][0]["retriever"]["paginator"]["page_size_option"]["field_name"] =
         json!("{{ config['nothing'] }}");
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(200, json!({"items":[]}))]);
     let (outcome, _) = run(&plan, &mut http, Mode::Extract, &Limits::default());
     outcome.unwrap();
@@ -3463,9 +3460,9 @@ fn a_page_size_option_named_by_an_absent_config_key_sends_no_page_size() {
         "{}",
         http.requests[0].url
     );
-    // A key the connection does set names a real parameter, which a template cannot do.
-    connection["config"] = json!({"nothing": "size"});
-    assert!(compile(&source, &connection).is_err());
+    // A key the pipeline does set names a real parameter, which a template cannot do.
+    pipeline["config"] = json!({"nothing": "size"});
+    assert!(compile(&source, &pipeline).is_err());
 }
 fn run(
     plan: &ExecutionPlan,
@@ -3497,9 +3494,9 @@ fn native_nested_object_promotion_renames_the_emitted_fields() {
             }}
         }]
     });
-    let (_, connection) = documents();
+    let (_, pipeline) = documents();
     let source = crate::native_manifest::lower(&native).unwrap();
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(
         200,
         json!({"items": [{"id": 7, "details": {"name": "A"}}]}),
@@ -3576,13 +3573,13 @@ fn record_transformations_emit_the_declared_results() {
     ];
 
     for (transformation, record, expected) in cases {
-        let (mut source, connection) = documents();
+        let (mut source, pipeline) = documents();
         source["streams"][0]
             .as_object_mut()
             .unwrap()
             .remove("schema_loader");
         source["streams"][0]["transformations"] = json!([transformation]);
-        let plan = compile(&source, &connection).unwrap();
+        let plan = compile(&source, &pipeline).unwrap();
         let mut http = Http::new(vec![(200, json!({"items":[record]}))]);
         let (result, sink) = run(&plan, &mut http, Mode::Extract, &Limits::default());
         result.unwrap();
@@ -3592,8 +3589,8 @@ fn record_transformations_emit_the_declared_results() {
 
 #[test]
 fn the_cursor_is_observed_after_filtering_and_transforming() {
-    let (mut source, mut connection) = documents();
-    connection["streams"][0]["sync_mode"] = json!("incremental");
+    let (mut source, mut pipeline) = documents();
+    pipeline["streams"][0]["sync_mode"] = json!("incremental");
     source["streams"][0]["incremental_sync"] = json!({
         "type":"DatetimeBasedCursor", "cursor_field":"date",
         "datetime_format":"%Y-%m-%d", "start_datetime":"2026-09-01"
@@ -3608,7 +3605,7 @@ fn the_cursor_is_observed_after_filtering_and_transforming() {
     });
     // `Date` becomes the cursor field `date` only after the transformation.
     source["streams"][0]["transformations"] = json!([{"type":"KeysToLower"}]);
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(
         200,
         json!({"items":[
@@ -3642,7 +3639,7 @@ fn the_cursor_is_observed_after_filtering_and_transforming() {
 
 #[test]
 fn record_expander_emits_bounded_nested_items_with_parent_context() {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     source["streams"][0]["retriever"]["record_selector"]["extractor"] = json!({
         "type":"DpathExtractor",
         "field_path":["items"],
@@ -3653,7 +3650,7 @@ fn record_expander_emits_bounded_nested_items_with_parent_context() {
             "remain_original_record":true
         }
     });
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let parent = json!({"id":7,"keep":true,"batch":{"entries":[{"line":1},{"id":8,"line":2}]}});
     let mut http = Http::new(vec![(200, json!({"items":[parent.clone()]}))]);
     let (result, sink) = run(&plan, &mut http, Mode::Extract, &Limits::default());
@@ -3681,7 +3678,7 @@ fn record_expander_emits_bounded_nested_items_with_parent_context() {
 
 #[test]
 fn record_expander_handles_empty_values_and_rejects_unimplemented_forms_offline() {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     source["streams"][0]["retriever"]["record_selector"]["extractor"] = json!({
         "type":"DpathExtractor",
         "field_path":["items"],
@@ -3691,7 +3688,7 @@ fn record_expander_handles_empty_values_and_rejects_unimplemented_forms_offline(
             "on_no_records":"emit_parent"
         }
     });
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let parent = json!({"id":7,"lines":[]});
     let mut http = Http::new(vec![(200, json!({"items":[parent.clone()]}))]);
     let (result, sink) = run(&plan, &mut http, Mode::Extract, &Limits::default());
@@ -3702,12 +3699,12 @@ fn record_expander_handles_empty_values_and_rejects_unimplemented_forms_offline(
         .as_object_mut()
         .unwrap()
         .remove("type");
-    assert!(compile(&source, &connection).is_ok());
+    assert!(compile(&source, &pipeline).is_ok());
 
     source["streams"][0]["retriever"]["record_selector"]["extractor"]["record_expander"]["expand_records_from_field"] =
         json!(["lines", "*"]);
     assert_eq!(
-        compile(&source, &connection).err().unwrap(),
+        compile(&source, &pipeline).err().unwrap(),
         ExecutionError::Unsupported
     );
     source["streams"][0]["retriever"]["record_selector"]["extractor"]["record_expander"]["expand_records_from_field"] =
@@ -3715,15 +3712,15 @@ fn record_expander_handles_empty_values_and_rejects_unimplemented_forms_offline(
     source["streams"][0]["retriever"]["record_selector"]["extractor"]["record_expander"]["parent_fields"] =
         json!([]);
     assert_eq!(
-        compile(&source, &connection).err().unwrap(),
+        compile(&source, &pipeline).err().unwrap(),
         ExecutionError::Unsupported
     );
     source["streams"][0]["retriever"]["record_selector"]["extractor"]["record_expander"]["parent_fields"] =
         json!([{"type":"ParentFieldPath","parent_path":["url"],"record_path":["pull_request_url"]}]);
-    assert!(compile(&source, &connection).is_ok());
+    assert!(compile(&source, &pipeline).is_ok());
     source["streams"][0]["retriever"]["record_selector"]["extractor"]["record_expander"]["parent_fields"] = json!([{"type":"ParentFieldPath","parent_path":["url"],"record_path":["x"],"$parameters":{}}]);
     assert_eq!(
-        compile(&source, &connection).err().unwrap(),
+        compile(&source, &pipeline).err().unwrap(),
         ExecutionError::Unsupported
     );
 }
@@ -3747,13 +3744,13 @@ fn key_transformations_reject_data_dependent_collisions_before_emitting_records(
     ];
 
     for (transformation, record) in cases {
-        let (mut source, connection) = documents();
+        let (mut source, pipeline) = documents();
         source["streams"][0]
             .as_object_mut()
             .unwrap()
             .remove("schema_loader");
         source["streams"][0]["transformations"] = json!([transformation]);
-        let plan = compile(&source, &connection).unwrap();
+        let plan = compile(&source, &pipeline).unwrap();
         let mut http = Http::new(vec![(200, json!({"items":[record]}))]);
         let (result, sink) = run(&plan, &mut http, Mode::Extract, &Limits::default());
         assert!(
@@ -3769,11 +3766,11 @@ fn key_transformations_reject_data_dependent_collisions_before_emitting_records(
 
 #[test]
 fn a_record_filter_that_is_not_a_boolean_keeps_the_record_unless_it_is_empty_or_null() {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     source["streams"][0]["retriever"]["record_selector"]["record_filter"] = json!({
         "type":"RecordFilter","condition":"{{ record.get('level') }}"
     });
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(
         200,
         json!({"items":[
@@ -3798,7 +3795,7 @@ fn a_record_filter_that_is_not_a_boolean_keeps_the_record_unless_it_is_empty_or_
 
 #[test]
 fn record_filter_runs_before_transformations_and_unsupported_templates_fail_offline() {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     source["streams"][0]
         .as_object_mut()
         .unwrap()
@@ -3816,7 +3813,7 @@ fn record_filter_runs_before_transformations_and_unsupported_templates_fail_offl
             "value_type":"integer"
         }]
     }]);
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(
         200,
         json!({"items":[
@@ -3835,7 +3832,7 @@ fn record_filter_runs_before_transformations_and_unsupported_templates_fail_offl
         json!(true);
     source["streams"][0]["retriever"]["record_selector"]["record_filter"]["condition"] =
         "{{ record['copied_id'] == 2 }}".into();
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(
         200,
         json!({"items":[
@@ -3852,18 +3849,18 @@ fn record_filter_runs_before_transformations_and_unsupported_templates_fail_offl
 
     source["streams"][0]["retriever"]["record_selector"]["record_filter"]["condition"] =
         "{{ response.items[0].keep }}".into();
-    assert!(compile(&source, &connection).is_err());
+    assert!(compile(&source, &pipeline).is_err());
     source["streams"][0]["retriever"]["record_selector"]["record_filter"]["condition"] =
         "{{ record['keep'] | nosuchfilter }}".into();
-    assert!(compile(&source, &connection).is_err());
+    assert!(compile(&source, &pipeline).is_err());
     source["streams"][0]["retriever"]["record_selector"]["record_filter"]["condition"] =
         "{{ record['keep'] | upper }}".into();
-    assert!(compile(&source, &connection).is_ok());
+    assert!(compile(&source, &pipeline).is_ok());
 }
 
 #[test]
 fn schema_normalization_recurses_before_validation_and_keeps_failed_or_ambiguous_values() {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     source["streams"][0]["schema_loader"]["schema"] = json!({
         "type":"object",
         "definitions":{"amount":{"type":"number"}},
@@ -3875,7 +3872,7 @@ fn schema_normalization_recurses_before_validation_and_keeps_failed_or_ambiguous
         }
     });
     source["streams"][0]["retriever"]["record_selector"]["schema_normalization"] = "Default".into();
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(
         200,
         json!({"items":[{
@@ -3894,7 +3891,7 @@ fn schema_normalization_recurses_before_validation_and_keeps_failed_or_ambiguous
     );
 
     source["streams"][0]["retriever"]["record_selector"]["schema_normalization"] = "Nope".into();
-    assert!(compile(&source, &connection).is_err());
+    assert!(compile(&source, &pipeline).is_err());
 
     let mut values = json!({"failed":"not-an-int", "ambiguous":"leave-as-string"});
     let schema = json!({"type":"object","properties":{
@@ -3911,8 +3908,8 @@ fn schema_normalization_recurses_before_validation_and_keeps_failed_or_ambiguous
 #[test]
 fn schema_normalization_is_disabled_when_omitted_and_filtering_precedes_transformation_by_default()
 {
-    let (mut source, mut connection) = documents();
-    let plan = compile(&source, &connection).unwrap();
+    let (mut source, mut pipeline) = documents();
+    let plan = compile(&source, &pipeline).unwrap();
     assert_eq!(
         plan.streams[0].schema_normalization,
         super::plan::SchemaNormalization::None
@@ -3921,25 +3918,25 @@ fn schema_normalization_is_disabled_when_omitted_and_filtering_precedes_transfor
     source["streams"][0]["incremental_sync"] = json!({
         "type":"DatetimeBasedCursor", "cursor_field":"date", "datetime_format":"%Y-%m-%d", "start_datetime":"2026-09-01"
     });
-    connection["streams"][0]["sync_mode"] = "incremental".into();
-    let plan = compile(&source, &connection).unwrap();
+    pipeline["streams"][0]["sync_mode"] = "incremental".into();
+    let plan = compile(&source, &pipeline).unwrap();
     // A server-side incremental stream filters before transforming, as in the
     // pinned CDK; only an explicit `true` reorders.
     assert!(!plan.streams[0].transform_before_filtering);
     source["streams"][0]["retriever"]["record_selector"]["transform_before_filtering"] =
         true.into();
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     assert!(plan.streams[0].transform_before_filtering);
     source["streams"][0]["retriever"]["record_selector"]["transform_before_filtering"] =
         false.into();
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     assert!(!plan.streams[0].transform_before_filtering);
     source["streams"][0]["retriever"]["record_selector"]["schema_normalization"] = "None".into();
     source["streams"][0]["schema_loader"]["schema"] = json!({
         "type":"object",
         "properties":{"id":{"type":"integer"}}
     });
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(200, json!({"items":[{"id":"42"}]}))]);
     let (result, _) = run(
         &plan,
@@ -3955,7 +3952,7 @@ fn schema_normalization_is_disabled_when_omitted_and_filtering_precedes_transfor
 
 #[test]
 fn mapping_is_page_atomic_before_the_sink_receives_records() {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     source["streams"][0]
         .as_object_mut()
         .unwrap()
@@ -3969,7 +3966,7 @@ fn mapping_is_page_atomic_before_the_sink_receives_records() {
         "avro",
     )
     .unwrap();
-    let plan = compile_with_mapper(&source, &connection, Some(mapper), None).unwrap();
+    let plan = compile_with_mapper(&source, &pipeline, Some(mapper), None).unwrap();
     let mut http = Http::new(vec![(
         200,
         json!({"items":[{"id":1},{"id":"secret-canary"}]}),
@@ -3988,7 +3985,7 @@ fn mapping_is_page_atomic_before_the_sink_receives_records() {
 
 #[test]
 fn json_rpc_posts_a_typed_envelope_and_selects_result_records() {
-    let (mut source, mut connection) = documents();
+    let (mut source, mut pipeline) = documents();
     let requester = &mut source["streams"][0]["retriever"]["requester"];
     requester["http_method"] = json!("POST");
     requester["request_body"] = json!({
@@ -4002,8 +3999,8 @@ fn json_rpc_posts_a_typed_envelope_and_selects_result_records() {
     });
     source["streams"][0]["retriever"]["record_selector"]["extractor"]["field_path"] =
         json!(["result", "items"]);
-    connection["config"] = json!({"limit": 25});
-    let plan = compile(&source, &connection).unwrap();
+    pipeline["config"] = json!({"limit": 25});
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(
         200,
         json!({"jsonrpc":"2.0","result":{"items":[{"id":3}]},"id":7}),
@@ -4044,12 +4041,12 @@ fn typed_graphql_form_and_plain_text_bodies_match_the_offline_conformance_cases(
     ];
 
     for (body, expected_body, expected_content_type) in cases {
-        let (mut source, mut connection) = documents();
+        let (mut source, mut pipeline) = documents();
         let requester = &mut source["streams"][0]["retriever"]["requester"];
         requester["http_method"] = json!("POST");
         requester["request_body"] = body;
-        connection["config"] = json!({"name":"world"});
-        let plan = compile(&source, &connection).unwrap();
+        pipeline["config"] = json!({"name":"world"});
+        let plan = compile(&source, &pipeline).unwrap();
         let mut http = Http::new(vec![(200, json!({"items":[]}))]);
 
         let (result, _) = run(&plan, &mut http, Mode::Extract, &Limits::default());
@@ -4073,12 +4070,12 @@ fn a_compact_graphql_query_with_closing_braces_is_sent_as_written() {
             "query { items(first: 5) {id}}",
         ),
     ] {
-        let (mut source, mut connection) = documents();
+        let (mut source, mut pipeline) = documents();
         let requester = &mut source["streams"][0]["retriever"]["requester"];
         requester["http_method"] = json!("POST");
         requester["request_body"] = json!({"type":"RequestBodyGraphQL","value":{"query":query}});
-        connection["config"] = json!({"page": 5});
-        let plan = compile(&source, &connection).unwrap_or_else(|error| {
+        pipeline["config"] = json!({"page": 5});
+        let plan = compile(&source, &pipeline).unwrap_or_else(|error| {
             panic!("the query {query:?} must compile: {error:?}");
         });
         let mut http = Http::new(vec![(200, json!({"items":[]}))]);
@@ -4091,7 +4088,7 @@ fn a_compact_graphql_query_with_closing_braces_is_sent_as_written() {
 
 #[test]
 fn typed_request_body_conflicts_fail_before_http_effects() {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     {
         let requester = &mut source["streams"][0]["retriever"]["requester"];
         requester["http_method"] = json!("POST");
@@ -4099,7 +4096,7 @@ fn typed_request_body_conflicts_fail_before_http_effects() {
         requester["request_body_json"] = json!({"value":"json"});
     }
     assert_eq!(
-        compile(&source, &connection).err(),
+        compile(&source, &pipeline).err(),
         Some(ExecutionError::Configuration)
     );
 
@@ -4110,21 +4107,21 @@ fn typed_request_body_conflicts_fail_before_http_effects() {
     source["streams"][0]["retriever"]["requester"]["request_headers"] =
         json!({"Content-Type":"application/json"});
     assert_eq!(
-        compile(&source, &connection).err(),
+        compile(&source, &pipeline).err(),
         Some(ExecutionError::Configuration)
     );
 }
 
 #[test]
 fn body_content_type_header_is_case_insensitive_and_not_duplicated() {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     let requester = &mut source["streams"][0]["retriever"]["requester"];
     requester["http_method"] = json!("POST");
     requester["request_body"] = json!({
         "type":"RequestBodyPlainText", "value":"plain body"
     });
     requester["request_headers"] = json!({"Content-Type":"text/plain; charset=utf-8"});
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(200, json!({"items":[]}))]);
     let (result, _) = run(&plan, &mut http, Mode::Extract, &Limits::default());
     assert!(result.is_ok());
@@ -4137,7 +4134,7 @@ fn body_content_type_header_is_case_insensitive_and_not_duplicated() {
 
 #[test]
 fn form_request_bodies_accept_cursor_tokens_before_url_encoding() {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     let retriever = &mut source["streams"][0]["retriever"];
     retriever["requester"]["http_method"] = json!("POST");
     retriever["requester"]["request_body"] = json!({
@@ -4149,7 +4146,7 @@ fn form_request_bodies_accept_cursor_tokens_before_url_encoding() {
         "pagination_strategy":{"type":"CursorPagination","cursor_value":"{{ response.meta.next }}"},
         "page_token_option":{"type":"RequestOption","inject_into":"body_json","field_name":"after"}
     });
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![
         (200, json!({"items":[{"id":1}],"meta":{"next":"page 2"}})),
         (200, json!({"items":[{"id":2}],"meta":{"next":null}})),
@@ -4175,15 +4172,15 @@ fn json_rpc_errors_and_mismatched_response_ids_never_emit_records() {
         json!({"jsonrpc":"2.0","error":{"code":-1,"message":"private detail"},"id":7}),
         json!({"jsonrpc":"2.0","result":{"items":[{"id":3}]},"id":8}),
     ] {
-        let (mut source, mut connection) = documents();
+        let (mut source, mut pipeline) = documents();
         let requester = &mut source["streams"][0]["retriever"]["requester"];
         requester["http_method"] = json!("POST");
         requester["request_body_json"] =
             json!({"jsonrpc":"2.0","method":"listItems","params":{},"id":7});
         source["streams"][0]["retriever"]["record_selector"]["extractor"]["field_path"] =
             json!(["result", "items"]);
-        connection["config"] = json!({});
-        let plan = compile(&source, &connection).unwrap();
+        pipeline["config"] = json!({});
+        let plan = compile(&source, &pipeline).unwrap();
         let mut http = Http::new(vec![(200, response)]);
 
         let (result, sink) = run(&plan, &mut http, Mode::Extract, &Limits::default());
@@ -4195,7 +4192,7 @@ fn json_rpc_errors_and_mismatched_response_ids_never_emit_records() {
 
 #[test]
 fn json_rpc_retry_reuses_request_id_and_secret_bodies_fail_preflight() {
-    let (mut source, mut connection) = documents();
+    let (mut source, mut pipeline) = documents();
     let requester = &mut source["streams"][0]["retriever"]["requester"];
     requester["http_method"] = json!("POST");
     requester["request_body"] = json!({
@@ -4210,7 +4207,7 @@ fn json_rpc_retry_reuses_request_id_and_secret_bodies_fail_preflight() {
     });
     source["streams"][0]["retriever"]["record_selector"]["extractor"]["field_path"] =
         json!(["result", "items"]);
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![
         (503, json!({"error":"transient"})),
         (
@@ -4227,27 +4224,27 @@ fn json_rpc_retry_reuses_request_id_and_secret_bodies_fail_preflight() {
 
     let body = &mut source["streams"][0]["retriever"]["requester"]["request_body"]["value"];
     body["params"] = json!({"token":"{{ config['private_token'] }}"});
-    connection["secrets"] = json!({"private_token":"projects/p/secrets/t/versions/1"});
+    pipeline["secrets"] = json!({"private_token":"projects/p/secrets/t/versions/1"});
     // A secret read into the body goes only to a host the manifest fixes (owner decision
     // 2026-10-13); where the host comes from the config, it is refused.
-    assert!(compile(&source, &connection).is_ok());
-    connection["config"] = json!({"host":"api"});
+    assert!(compile(&source, &pipeline).is_ok());
+    pipeline["config"] = json!({"host":"api"});
     source["streams"][0]["retriever"]["requester"]["url_base"] =
         json!("https://{{ config['host'] }}.example.invalid/");
     assert_eq!(
-        compile(&source, &connection).err(),
+        compile(&source, &pipeline).err(),
         Some(ExecutionError::UnsafeRequest)
     );
 }
 
 #[test]
 fn extract_requires_one_full_refresh_stream_before_any_effect() {
-    let (source, mut connection) = documents();
-    let plan = compile_with_mapper(&source, &connection, None, None).unwrap();
+    let (source, mut pipeline) = documents();
+    let plan = compile_with_mapper(&source, &pipeline, None, None).unwrap();
     assert_eq!(plan.validate_single_full_refresh_commit(), Ok(0));
 
-    connection["streams"][0]["sync_mode"] = json!("incremental");
-    let incremental = compile_with_mapper(&source, &connection, None, None).unwrap();
+    pipeline["streams"][0]["sync_mode"] = json!("incremental");
+    let incremental = compile_with_mapper(&source, &pipeline, None, None).unwrap();
     let mut http = Http::new(vec![]);
     let (result, sink) = run(&incremental, &mut http, Mode::Extract, &Limits::default());
     assert_eq!(result.err(), Some(ExecutionError::FullRefreshRequired));
@@ -4259,14 +4256,14 @@ fn extract_requires_one_full_refresh_stream_before_any_effect() {
         .as_array_mut()
         .unwrap()
         .push(stream("other"));
-    let multi_connection = json!({
+    let multi_pipeline = json!({
         "id":"test",
         "streams":[
             {"name":"items","sync_mode":"full_refresh"},
             {"name":"other","sync_mode":"full_refresh"}
         ]
     });
-    let multi = compile_with_mapper(&multi_source, &multi_connection, None, None).unwrap();
+    let multi = compile_with_mapper(&multi_source, &multi_pipeline, None, None).unwrap();
     let mut http = Http::new(vec![]);
     let (result, sink) = run(&multi, &mut http, Mode::Extract, &Limits::default());
     assert_eq!(
@@ -4311,7 +4308,7 @@ fn commit_identity_preflight_reads_pointer_before_source_execution() {
         }
     }
 
-    let (source, connection) = documents();
+    let (source, pipeline) = documents();
     let mapper = crate::mapping::Mapper::compile(
         &json!({"type":"object","properties":{"id":{"type":"integer"}}}),
         "avro",
@@ -4320,7 +4317,7 @@ fn commit_identity_preflight_reads_pointer_before_source_execution() {
     let identity = mapper.identity();
     let plan = compile_with_mapper(
         &source,
-        &connection,
+        &pipeline,
         Some(mapper),
         Some(DestinationConfig {
             date_partitioning: None,
@@ -4366,7 +4363,7 @@ fn commit_identity_preflight_reads_pointer_before_source_execution() {
 
 #[test]
 fn source_check_does_not_apply_destination_mapping() {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     source["streams"][0]
         .as_object_mut()
         .unwrap()
@@ -4380,7 +4377,7 @@ fn source_check_does_not_apply_destination_mapping() {
         "avro",
     )
     .unwrap();
-    let plan = compile_with_mapper(&source, &connection, Some(mapper), None).unwrap();
+    let plan = compile_with_mapper(&source, &pipeline, Some(mapper), None).unwrap();
     let mut http = Http::new(vec![(200, json!({"items":[{"id":1}]}))]);
     let (result, sink) = run(&plan, &mut http, Mode::Check, &Limits::default());
     assert_eq!(result.unwrap().report.checked_streams, 1);
@@ -4389,14 +4386,14 @@ fn source_check_does_not_apply_destination_mapping() {
 
 #[test]
 fn check_dynamic_stream_uses_bounded_stream_count() {
-    let (mut source, mut connection) = documents();
+    let (mut source, mut pipeline) = documents();
     source["streams"] = json!([stream("items"), stream("other")]);
     source["check"] = json!({"type":"CheckDynamicStream","stream_count":1});
-    connection["streams"] = json!([
+    pipeline["streams"] = json!([
         {"name":"items","sync_mode":"full_refresh"},
         {"name":"other","sync_mode":"full_refresh"}
     ]);
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(200, json!({"items":[{"id":1}]}))]);
     let (result, sink) = run(&plan, &mut http, Mode::Check, &Limits::default());
     let report = result.unwrap().report;
@@ -4408,13 +4405,13 @@ fn check_dynamic_stream_uses_bounded_stream_count() {
 
 #[test]
 fn check_dynamic_stream_can_skip_availability_requests() {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     source["check"] = json!({
         "type":"CheckDynamicStream",
         "stream_count":1,
         "use_check_availability":false
     });
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![]);
     let (result, sink) = run(&plan, &mut http, Mode::Check, &Limits::default());
     assert_eq!(result.unwrap().report.checked_streams, 0);
@@ -4424,7 +4421,7 @@ fn check_dynamic_stream_can_skip_availability_requests() {
 
 #[test]
 fn source_check_overrides_apply_only_to_check_and_require_declared_fields() {
-    let (mut source, mut connection) = documents();
+    let (mut source, mut pipeline) = documents();
     source["spec"] = json!({
         "connection_specification": {
             "type":"object",
@@ -4436,8 +4433,8 @@ fn source_check_overrides_apply_only_to_check_and_require_declared_fields() {
     source["check"]["config_overrides"] = json!({"host":"check.example.invalid"});
     source["streams"][0]["retriever"]["requester"]["url_base"] =
         "https://{{ config['host'] }}/".into();
-    connection["config"] = json!({"host":"sync.example.invalid"});
-    let plan = compile(&source, &connection).unwrap();
+    pipeline["config"] = json!({"host":"sync.example.invalid"});
+    let plan = compile(&source, &pipeline).unwrap();
     let mut check_http = Http::new(vec![(200, json!({"items":[]}))]);
     run(&plan, &mut check_http, Mode::Check, &Limits::default())
         .0
@@ -4450,22 +4447,22 @@ fn source_check_overrides_apply_only_to_check_and_require_declared_fields() {
     assert!(read_http.requests[0].url.contains("sync.example.invalid"));
 
     source["check"]["config_overrides"] = json!({"__airbyte_secret":"blocked"});
-    assert!(compile(&source, &connection).is_err());
+    assert!(compile(&source, &pipeline).is_err());
     source["check"]["config_overrides"] = json!({"undeclared":"blocked"});
-    assert!(compile(&source, &connection).is_err());
+    assert!(compile(&source, &pipeline).is_err());
 }
 
 #[test]
 fn check_dynamic_stream_empty_slice_succeeds_but_empty_catalog_fails_offline() {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     source["check"] = json!({"type":"CheckDynamicStream","stream_count":0});
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![]);
     let (result, _) = run(&plan, &mut http, Mode::Check, &Limits::default());
     assert!(result.is_ok());
     assert!(http.requests.is_empty());
     source["streams"] = json!([]);
-    assert!(compile(&source, &connection).is_err());
+    assert!(compile(&source, &pipeline).is_err());
 }
 
 #[test]
@@ -4491,7 +4488,7 @@ fn abm_page_and_offset_sequences_emit_complete_pages() {
 
 #[test]
 fn pagination_reset_restarts_from_the_last_datetime_cursor_without_duplicates() {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     source["streams"][0]["incremental_sync"] = json!({
         "type":"DatetimeBasedCursor",
         "cursor_field":"date",
@@ -4512,7 +4509,7 @@ fn pagination_reset_restarts_from_the_last_datetime_cursor_without_duplicates() 
         "type":"PaginationReset",
         "action":"SPLIT_USING_CURSOR"
     });
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![
         (200, json!({"items":[{"id":1,"date":"2026-09-26"}]})),
         (400, json!({"error":"pagination window rejected"})),
@@ -4546,7 +4543,7 @@ fn pagination_reset_restarts_from_the_last_datetime_cursor_without_duplicates() 
 
 #[test]
 fn pagination_reset_keeps_a_record_at_the_floor_that_was_not_read_before_the_reset() {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     source["streams"][0]["incremental_sync"] = json!({
         "type":"DatetimeBasedCursor",
         "cursor_field":"date",
@@ -4566,7 +4563,7 @@ fn pagination_reset_keeps_a_record_at_the_floor_that_was_not_read_before_the_res
         "type":"PaginationReset",
         "action":"SPLIT_USING_CURSOR"
     });
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![
         (
             200,
@@ -4593,7 +4590,7 @@ fn pagination_reset_keeps_a_record_at_the_floor_that_was_not_read_before_the_res
 }
 
 fn split_reset_source(reset: Value) -> (Value, Value) {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     source["streams"][0]["incremental_sync"] = json!({
         "type":"DatetimeBasedCursor",
         "cursor_field":"date",
@@ -4610,16 +4607,16 @@ fn split_reset_source(reset: Value) -> (Value, Value) {
         "response_filters":[{"type":"HttpResponseFilter","http_codes":[400],"action":"RESET_PAGINATION"}]
     });
     source["streams"][0]["retriever"]["pagination_reset"] = reset;
-    (source, connection)
+    (source, pipeline)
 }
 
 #[test]
 fn pagination_reset_drops_only_as_many_identical_records_as_it_emitted() {
     // Report rows with no id can repeat. One copy was read before the reset; the second
     // copy, re-sent beside it, is still emitted.
-    let (source, connection) =
+    let (source, pipeline) =
         split_reset_source(json!({"type":"PaginationReset","action":"SPLIT_USING_CURSOR"}));
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let row = json!({"value":9,"date":"2026-09-26"});
     let mut http = Http::new(vec![
         (
@@ -4644,12 +4641,12 @@ fn pagination_reset_drops_only_as_many_identical_records_as_it_emitted() {
 fn a_reset_limit_smaller_than_the_records_at_one_cursor_value_fails_as_the_cdk_does() {
     // The CDK's tracker counts the re-sent records too; a restart that cannot move past
     // the floor raises, and so does Runnel.
-    let (source, connection) = split_reset_source(json!({
+    let (source, pipeline) = split_reset_source(json!({
         "type":"PaginationReset",
         "action":"SPLIT_USING_CURSOR",
         "limits":{"type":"PaginationResetLimits","number_of_records":2}
     }));
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let page = json!({"items":[{"id":1,"date":"2026-09-26"},{"id":2,"date":"2026-09-26"}]});
     let mut http = Http::new(vec![(200, page.clone()), (200, page)]);
     let (result, _) = run(&plan, &mut http, Mode::Extract, &Limits::default());
@@ -4662,7 +4659,7 @@ fn a_reset_limit_smaller_than_the_records_at_one_cursor_value_fails_as_the_cdk_d
 
 #[test]
 fn pagination_reset_restarts_from_the_last_cursor_of_an_epoch_millisecond_cursor() {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     source["streams"][0]["incremental_sync"] = json!({
         "type":"DatetimeBasedCursor","cursor_field":"sent","datetime_format":"%ms",
         "cursor_datetime_formats":["%ms"],
@@ -4678,7 +4675,7 @@ fn pagination_reset_restarts_from_the_last_cursor_of_an_epoch_millisecond_cursor
     });
     source["streams"][0]["retriever"]["pagination_reset"] =
         json!({"type":"PaginationReset","action":"SPLIT_USING_CURSOR"});
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let first = 1_790_380_800_000_u64; // 2026-09-26T00:00:00Z
     let second = 1_790_467_200_000_u64; // 2026-09-27T00:00:00Z
     let mut http = Http::new(vec![
@@ -4709,30 +4706,30 @@ fn pagination_reset_restarts_from_the_last_cursor_of_an_epoch_millisecond_cursor
 fn a_min_max_datetime_may_not_use_the_epoch_millisecond_format() {
     // Start and end dates are read as dates or epoch seconds; `%ms` there would be read as
     // seconds and push the window thousands of years out, so it is refused.
-    let (mut source, mut connection) = documents();
-    connection["streams"][0]["sync_mode"] = json!("incremental");
+    let (mut source, mut pipeline) = documents();
+    pipeline["streams"][0]["sync_mode"] = json!("incremental");
     source["streams"][0]["incremental_sync"] = json!({
         "type":"DatetimeBasedCursor","cursor_field":"sent","datetime_format":"%ms",
         "start_datetime":{"type":"MinMaxDatetime","datetime":"1788220800000","datetime_format":"%ms"}
     });
-    assert!(compile(&source, &connection).is_err());
+    assert!(compile(&source, &pipeline).is_err());
     source["streams"][0]["incremental_sync"]["start_datetime"]["datetime_format"] =
         json!("%Y-%m-%dT%H:%M:%SZ");
     source["streams"][0]["incremental_sync"]["start_datetime"]["datetime"] =
         json!("2026-09-01T00:00:00Z");
-    assert!(compile(&source, &connection).is_ok());
+    assert!(compile(&source, &pipeline).is_ok());
 }
 
 #[test]
 fn pagination_reset_without_a_paginator_fails_compilation_and_a_reset_rule_defaults_to_the_cdks_tracker()
  {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     source["streams"][0]["retriever"]["pagination_reset"] = json!({
         "type":"PaginationReset",
         "action":"RESET"
     });
     assert_eq!(
-        compile(&source, &connection).err(),
+        compile(&source, &pipeline).err(),
         Some(ExecutionError::Unsupported)
     );
 
@@ -4747,20 +4744,20 @@ fn pagination_reset_without_a_paginator_fails_compilation_and_a_reset_rule_defau
         .remove("pagination_reset");
     // The CDK's default `PaginationTracker` resets to the first page, so a `RESET_PAGINATION` rule
     // needs no `pagination_reset` beside it; without a paginator there is nothing to reset.
-    assert!(compile(&source, &connection).is_ok());
+    assert!(compile(&source, &pipeline).is_ok());
     source["streams"][0]["retriever"]
         .as_object_mut()
         .unwrap()
         .remove("paginator");
     assert_eq!(
-        compile(&source, &connection).err(),
+        compile(&source, &pipeline).err(),
         Some(ExecutionError::Unsupported)
     );
 }
 
 #[test]
 fn pagination_reset_limit_splits_datetime_windows_and_plain_reset_is_bounded() {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     source["streams"][0]["incremental_sync"] = json!({
         "type":"DatetimeBasedCursor",
         "cursor_field":"date",
@@ -4776,7 +4773,7 @@ fn pagination_reset_limit_splits_datetime_windows_and_plain_reset_is_bounded() {
         "action":"SPLIT_USING_CURSOR",
         "limits":{"type":"PaginationResetLimits","number_of_records":1}
     });
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![
         (200, json!({"items":[{"id":1,"date":"2026-09-26"}]})),
         (
@@ -4804,7 +4801,7 @@ fn pagination_reset_limit_splits_datetime_windows_and_plain_reset_is_bounded() {
         ]
     );
 
-    let (mut reset_source, reset_connection) = documents();
+    let (mut reset_source, reset_pipeline) = documents();
     reset_source["streams"][0]["retriever"]["paginator"] = paginator("PageIncrement");
     reset_source["streams"][0]["retriever"]["requester"]["error_handler"] = json!({
         "type":"DefaultErrorHandler",
@@ -4814,7 +4811,7 @@ fn pagination_reset_limit_splits_datetime_windows_and_plain_reset_is_bounded() {
     reset_source["streams"][0]["retriever"]["pagination_reset"] = json!({
         "type":"PaginationReset","action":"RESET"
     });
-    let reset_plan = compile(&reset_source, &reset_connection).unwrap();
+    let reset_plan = compile(&reset_source, &reset_pipeline).unwrap();
     let mut reset_http = Http::new(vec![
         (400, json!({"error":"restart"})),
         (200, json!({"items":[{"id":1}]})),
@@ -4833,7 +4830,7 @@ fn pagination_reset_limit_splits_datetime_windows_and_plain_reset_is_bounded() {
 
 #[test]
 fn request_window_splitting_retries_disjoint_datetime_windows_in_order() {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     source["streams"][0]["incremental_sync"] = json!({
         "type":"DatetimeBasedCursor",
         "cursor_field":"date",
@@ -4853,7 +4850,7 @@ fn request_window_splitting_retries_disjoint_datetime_windows_in_order() {
         "max_retries":0,
         "response_filters":[{"type":"HttpResponseFilter","http_codes":[400],"action":"SPLIT_REQUEST_WINDOW"}]
     });
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![
         (400, json!({"error":"window too large"})),
         (200, json!({"items":[{"id":1,"date":"2026-09-01"}]})),
@@ -4881,7 +4878,7 @@ fn request_window_splitting_retries_disjoint_datetime_windows_in_order() {
 }
 
 fn splitting_source(start: &str, end: &str, step: &str) -> (Value, Value) {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     source["streams"][0]["incremental_sync"] = json!({
         "type":"DatetimeBasedCursor",
         "cursor_field":"date",
@@ -4900,13 +4897,13 @@ fn splitting_source(start: &str, end: &str, step: &str) -> (Value, Value) {
         "max_retries":0,
         "response_filters":[{"type":"HttpResponseFilter","http_codes":[400],"action":"SPLIT_REQUEST_WINDOW"}]
     });
-    (source, connection)
+    (source, pipeline)
 }
 
 #[test]
 fn a_window_of_one_cursor_unit_cannot_be_split_and_fails_without_a_message() {
-    let (source, connection) = splitting_source("2026-09-01", "2026-09-01", "P1D");
-    let plan = compile(&source, &connection).unwrap();
+    let (source, pipeline) = splitting_source("2026-09-01", "2026-09-01", "P1D");
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(400, json!({"error":"rejected"}))]);
     let (result, _) = run(&plan, &mut http, Mode::Extract, &Limits::default());
     assert_eq!(
@@ -4918,8 +4915,8 @@ fn a_window_of_one_cursor_unit_cannot_be_split_and_fails_without_a_message() {
 
 #[test]
 fn request_budget_bounds_window_splitting() {
-    let (source, connection) = splitting_source("2010-01-01", "2013-12-31", "P1500D");
-    let plan = compile(&source, &connection).unwrap();
+    let (source, pipeline) = splitting_source("2010-01-01", "2013-12-31", "P1500D");
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(
         (0..40)
             .map(|_| (400, json!({"error":"rejected"})))
@@ -4938,8 +4935,8 @@ fn request_budget_bounds_window_splitting() {
 fn request_window_splitting_stops_at_depth_ten() {
     // About 1,460 days halve ten times and still have days left, so only the
     // depth bound stops the splitting.
-    let (source, connection) = splitting_source("2010-01-01", "2013-12-31", "P1500D");
-    let plan = compile(&source, &connection).unwrap();
+    let (source, pipeline) = splitting_source("2010-01-01", "2013-12-31", "P1500D");
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(
         (0..40)
             .map(|_| (400, json!({"error":"rejected"})))
@@ -4956,8 +4953,8 @@ fn request_window_splitting_stops_at_depth_ten() {
 
 #[test]
 fn a_partition_value_can_build_the_request_path_and_now_utc_can_end_a_window() {
-    let (mut source, mut connection) = documents();
-    connection["config"] = json!({"locations":["a","b"]});
+    let (mut source, mut pipeline) = documents();
+    pipeline["config"] = json!({"locations":["a","b"]});
     source["streams"][0]["retriever"]["partition_router"] = json!({
         "type":"ListPartitionRouter",
         "values":"{{ config['locations'] }}",
@@ -4965,7 +4962,7 @@ fn a_partition_value_can_build_the_request_path_and_now_utc_can_end_a_window() {
     });
     source["streams"][0]["retriever"]["requester"]["path"] =
         json!("/places/{{ stream_partition['location'] }}/items");
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![
         (200, json!({"items":[{"id":1}]})),
         (200, json!({"items":[{"id":2}]})),
@@ -4986,15 +4983,15 @@ fn a_partition_value_can_build_the_request_path_and_now_utc_can_end_a_window() {
     // The `stream_slice` spelling builds the same path.
     source["streams"][0]["retriever"]["requester"]["path"] =
         json!("/places/{{ stream_slice.location }}/items");
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(200, json!({"items":[]})), (200, json!({"items":[]}))]);
     let (result, _) = run(&plan, &mut http, Mode::Extract, &Limits::default());
     result.unwrap();
     assert!(http.requests[0].url.ends_with("/places/a/items"));
 
     // `now_utc().strftime(...)` ends a datetime window at the run's clock.
-    let (mut source, mut connection) = documents();
-    connection["streams"][0]["sync_mode"] = json!("incremental");
+    let (mut source, mut pipeline) = documents();
+    pipeline["streams"][0]["sync_mode"] = json!("incremental");
     source["streams"][0]["incremental_sync"] = json!({
         "type":"DatetimeBasedCursor", "cursor_field":"date",
         "datetime_format":"%Y-%m-%dT%H:%M:%SZ",
@@ -5003,7 +5000,7 @@ fn a_partition_value_can_build_the_request_path_and_now_utc_can_end_a_window() {
         "start_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"start"},
         "end_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"end"}
     });
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(200, json!({"items":[]}))]);
     plan.execute_with_cursor_state(
         &mut http,
@@ -5031,10 +5028,10 @@ fn a_partition_value_can_build_the_request_path_and_now_utc_can_end_a_window() {
 #[test]
 fn a_path_may_read_a_config_key_nobody_set_and_the_cdk_renders_it_empty() {
     // The fixture omits the configured variety, so the query value renders as empty.
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     source["streams"][0]["retriever"]["requester"]["path"] =
         json!("/seedlings?variety={{config['unknown_variety']}}");
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(200, json!({"items":[{"id":1}]}))]);
     let (result, _) = run(&plan, &mut http, Mode::Extract, &Limits::default());
     result.unwrap();
@@ -5053,11 +5050,11 @@ fn a_list_of_one_partition_router_is_that_router_and_a_longer_list_is_their_prod
             "request_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":field}
         })
     };
-    let (mut source, mut connection) = documents();
-    connection["config"] = json!({"letters":["a","b"],"digits":["x"]});
+    let (mut source, mut pipeline) = documents();
+    pipeline["config"] = json!({"letters":["a","b"],"digits":["x"]});
     source["streams"][0]["retriever"]["partition_router"] = router("letters", "letter");
     let urls = |source: &Value| {
-        let plan = compile(source, &connection).unwrap();
+        let plan = compile(source, &pipeline).unwrap();
         let mut http = Http::new(vec![(200, json!({"items":[]})), (200, json!({"items":[]}))]);
         let (result, _) = run(&plan, &mut http, Mode::Extract, &Limits::default());
         result.unwrap();
@@ -5099,15 +5096,15 @@ fn a_datetime_cursor_reads_and_writes_the_formats_real_manifests_use() {
             "start=2026-09-26T18%3A15%3A30.250000Z",
         ),
     ] {
-        let (mut source, mut connection) = documents();
-        connection["streams"][0]["sync_mode"] = json!("incremental");
+        let (mut source, mut pipeline) = documents();
+        pipeline["streams"][0]["sync_mode"] = json!("incremental");
         source["streams"][0]["incremental_sync"] = json!({
             "type":"DatetimeBasedCursor","cursor_field":"date",
             "datetime_format":format,"cursor_datetime_formats":[format],
             "start_datetime":start,
             "start_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"start"}
         });
-        let plan = compile(&source, &connection).unwrap_or_else(|e| panic!("{format}: {e:?}"));
+        let plan = compile(&source, &pipeline).unwrap_or_else(|e| panic!("{format}: {e:?}"));
         let run_once = |states: BTreeMap<usize, Value>, body: Value| {
             let mut http = Http::new(vec![(200, body)]);
             let outcome = plan
@@ -5176,15 +5173,15 @@ fn zoned_and_suffixed_cursor_formats_are_read_as_utc_and_written_back() {
             "2026-09-26T18%3A15%3A30%2B0000",
         ),
     ] {
-        let (mut source, mut connection) = documents();
-        connection["streams"][0]["sync_mode"] = json!("incremental");
+        let (mut source, mut pipeline) = documents();
+        pipeline["streams"][0]["sync_mode"] = json!("incremental");
         source["streams"][0]["incremental_sync"] = json!({
             "type":"DatetimeBasedCursor","cursor_field":"date",
             "datetime_format":format,"cursor_datetime_formats":[format],
             "start_datetime":start,
             "start_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"start"}
         });
-        let plan = compile(&source, &connection).unwrap_or_else(|e| panic!("{format}: {e:?}"));
+        let plan = compile(&source, &pipeline).unwrap_or_else(|e| panic!("{format}: {e:?}"));
         let run_once = |states: BTreeMap<usize, Value>, body: Value| {
             let mut http = Http::new(vec![(200, body)]);
             let outcome = plan
@@ -5219,8 +5216,8 @@ fn zoned_and_suffixed_cursor_formats_are_read_as_utc_and_written_back() {
 
 #[test]
 fn a_record_cursor_may_carry_a_literal_utc_offset_suffix() {
-    let (mut source, mut connection) = documents();
-    connection["streams"][0]["sync_mode"] = json!("incremental");
+    let (mut source, mut pipeline) = documents();
+    pipeline["streams"][0]["sync_mode"] = json!("incremental");
     let record_date = "2026-09-26 18:15:30.250000+00:00";
     source["streams"][0]["incremental_sync"] = json!({
         "type":"DatetimeBasedCursor","cursor_field":"date",
@@ -5229,7 +5226,7 @@ fn a_record_cursor_may_carry_a_literal_utc_offset_suffix() {
         "start_datetime":"2026-09-26",
         "start_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"start"}
     });
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(200, json!({"items":[{"id":1,"date":record_date}]}))]);
     let outcome = plan
         .execute_with_cursor_state(
@@ -5250,19 +5247,19 @@ fn a_record_cursor_may_carry_a_literal_utc_offset_suffix() {
     // The suffix is a reading format only: a request never writes it.
     source["streams"][0]["incremental_sync"]["datetime_format"] =
         json!("%Y-%m-%d %H:%M:%S.%f+00:00");
-    assert!(compile(&source, &connection).is_err());
+    assert!(compile(&source, &pipeline).is_err());
 }
 
 /// A stream whose API cannot filter by the cursor: the client keeps the records that fall
 /// in the window from the previous cursor (or the start date) to the end date (or now).
 fn client_side_source() -> (Value, Value) {
-    let (mut source, mut connection) = documents();
-    connection["streams"][0]["sync_mode"] = json!("incremental");
+    let (mut source, mut pipeline) = documents();
+    pipeline["streams"][0]["sync_mode"] = json!("incremental");
     source["streams"][0]["incremental_sync"] = json!({
         "type":"DatetimeBasedCursor","cursor_field":"date","datetime_format":"%Y-%m-%d",
         "start_datetime":"2026-09-20","is_client_side_incremental":true
     });
-    (source, connection)
+    (source, pipeline)
 }
 
 fn read_with_state(
@@ -5297,8 +5294,8 @@ fn read_with_state(
 
 #[test]
 fn a_data_feed_drops_records_before_its_cursor_and_stops_paging_at_them() {
-    let (mut source, mut connection) = documents();
-    connection["streams"][0]["sync_mode"] = json!("incremental");
+    let (mut source, mut pipeline) = documents();
+    pipeline["streams"][0]["sync_mode"] = json!("incremental");
     source["streams"][0]["incremental_sync"] = json!({
         "type":"DatetimeBasedCursor","cursor_field":"date","datetime_format":"%Y-%m-%d",
         "start_datetime":"2026-09-03","is_data_feed":true
@@ -5310,7 +5307,7 @@ fn a_data_feed_drops_records_before_its_cursor_and_stops_paging_at_them() {
             "stop_condition":"{{ not response.get('next') }}"},
         "page_token_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"page"}
     });
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     // Newest first: the second page ends before the start date, so there is no third request.
     let mut http = Http::new(vec![
         (
@@ -5413,11 +5410,11 @@ fn day_first_and_month_first_cursor_formats_read_and_write() {
             "2026-09-19T23:59:59.999999",
         ),
     ] {
-        let (mut source, connection) = client_side_source();
+        let (mut source, pipeline) = client_side_source();
         source["streams"][0]["incremental_sync"]["datetime_format"] = json!(format);
         source["streams"][0]["incremental_sync"]["start_datetime"] =
             json!({"type":"MinMaxDatetime","datetime":start,"datetime_format":format});
-        let plan = compile(&source, &connection).unwrap_or_else(|e| panic!("{format}: {e:?}"));
+        let plan = compile(&source, &pipeline).unwrap_or_else(|e| panic!("{format}: {e:?}"));
         let mut http = Http::new(vec![(
             200,
             json!({"items":[
@@ -5439,8 +5436,8 @@ fn day_first_and_month_first_cursor_formats_read_and_write() {
 }
 #[test]
 fn client_side_incremental_keeps_only_records_inside_the_window() {
-    let (source, connection) = client_side_source();
-    let plan = compile(&source, &connection).unwrap();
+    let (source, pipeline) = client_side_source();
+    let plan = compile(&source, &pipeline).unwrap();
     let page = json!({"items":[
         {"id":1,"date":"2026-09-24"},
         {"id":2,"date":"2026-09-25"},
@@ -5524,8 +5521,8 @@ fn a_start_date_is_held_between_its_minimum_and_maximum() {
             "2026-02-01T00:00:00Z",
         ),
     ] {
-        let (mut source, mut connection) = documents();
-        connection["streams"][0]["sync_mode"] = json!("incremental");
+        let (mut source, mut pipeline) = documents();
+        pipeline["streams"][0]["sync_mode"] = json!("incremental");
         let mut start = json!({"type":"MinMaxDatetime","datetime":datetime,"datetime_format":"%Y-%m-%d","min_datetime_format":"%Y-%m-%d"});
         if let Some(min) = min {
             start["min_datetime"] = json!(min);
@@ -5538,7 +5535,7 @@ fn a_start_date_is_held_between_its_minimum_and_maximum() {
             "start_datetime":start,
             "start_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"since"}
         });
-        let plan = compile(&source, &connection).unwrap();
+        let plan = compile(&source, &pipeline).unwrap();
         let mut http = Http::new(vec![(200, json!({"items":[]}))]);
         plan.execute_with_cursor_state(
             &mut http,
@@ -5568,15 +5565,15 @@ fn a_start_date_is_held_between_its_minimum_and_maximum() {
 
 #[test]
 fn an_epoch_millisecond_cursor_reads_writes_and_filters_in_milliseconds() {
-    let (mut source, mut connection) = documents();
-    connection["streams"][0]["sync_mode"] = json!("incremental");
+    let (mut source, mut pipeline) = documents();
+    pipeline["streams"][0]["sync_mode"] = json!("incremental");
     source["streams"][0]["incremental_sync"] = json!({
         "type":"DatetimeBasedCursor","cursor_field":"sent","datetime_format":"%ms",
         "cursor_datetime_formats":["%ms"],
         "start_datetime":{"type":"MinMaxDatetime","datetime":"2026-09-01T00:00:00Z","datetime_format":"%Y-%m-%dT%H:%M:%SZ"},
         "start_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"sent"}
     });
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     // 2026-09-01T00:00:00Z is 1788220800000 ms; a record's value is read in milliseconds.
     let mut http = Http::new(vec![(
         200,
@@ -5641,10 +5638,10 @@ fn an_epoch_millisecond_cursor_reads_writes_and_filters_in_milliseconds() {
 fn the_cursor_format_is_always_a_format_the_cursor_reads() {
     // The CDK appends `datetime_format` to `cursor_datetime_formats`: a state it wrote itself
     // reads back even when the records come in another format.
-    let (mut source, connection) = client_side_source();
+    let (mut source, pipeline) = client_side_source();
     source["streams"][0]["incremental_sync"]["datetime_format"] = json!("%Y-%m-%dT%H:%M:%SZ");
     source["streams"][0]["incremental_sync"]["cursor_datetime_formats"] = json!(["%Y-%m-%d"]);
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let page = json!({"items":[
         {"id":1,"date":"2026-09-24"},
         {"id":2,"date":"2026-09-26"},
@@ -5663,10 +5660,10 @@ fn the_cursor_format_is_always_a_format_the_cursor_reads() {
 
 #[test]
 fn an_epoch_cursor_reads_a_float_the_way_python_truncates_it() {
-    let (mut source, connection) = client_side_source();
+    let (mut source, pipeline) = client_side_source();
     source["streams"][0]["incremental_sync"]["datetime_format"] = json!("%s");
     source["streams"][0]["incremental_sync"]["start_datetime"] = json!("1700000000");
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(
         200,
         json!({"items":[{"id":1,"date":1700000000.5},{"id":2,"date":1699999999.9}]}),
@@ -5684,13 +5681,13 @@ fn an_epoch_cursor_reads_a_float_the_way_python_truncates_it() {
 
 #[test]
 fn client_side_incremental_filters_after_the_transformations_by_default() {
-    let (mut source, connection) = client_side_source();
+    let (mut source, pipeline) = client_side_source();
     source["streams"][0]["transformations"] = json!([{
         "type":"AddFields",
         "fields":[{"type":"AddedFieldDefinition","path":["date"],"value":"{{ record['raw'] }}"}]
     }]);
     let page = json!({"items":[{"id":1,"raw":"2026-09-21"},{"id":2,"raw":"2026-09-26"}]});
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(200, page.clone())]);
     let (records, _) = read_with_state(&plan, &mut http, Some(json!("2026-09-25")));
     assert_eq!(
@@ -5703,7 +5700,7 @@ fn client_side_incremental_filters_after_the_transformations_by_default() {
     // Asked to filter first, the cursor field does not exist yet: the record is kept.
     source["streams"][0]["retriever"]["record_selector"]["transform_before_filtering"] =
         json!(false);
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(200, page)]);
     let (records, _) = read_with_state(&plan, &mut http, Some(json!("2026-09-25")));
     assert_eq!(records.len(), 2);
@@ -5711,12 +5708,12 @@ fn client_side_incremental_filters_after_the_transformations_by_default() {
 
 #[test]
 fn client_side_incremental_refuses_what_it_cannot_do_faithfully() {
-    let (mut source, connection) = client_side_source();
+    let (mut source, pipeline) = client_side_source();
     // A step with no request option would request the same data once per window and filter against
     // one window: one window is fine (app-store-connect's `P100Y`), several are refused.
     source["streams"][0]["incremental_sync"]["step"] = json!("P1D");
     source["streams"][0]["incremental_sync"]["cursor_granularity"] = json!("P1D");
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(200, json!({"items":[]})); 64]);
     let mut sink = Sink::default();
     let refused = plan.execute_with_cursor_state(
@@ -5735,21 +5732,21 @@ fn client_side_incremental_refuses_what_it_cannot_do_faithfully() {
     assert_eq!(refused.err(), Some(ExecutionError::Unsupported));
     source["streams"][0]["incremental_sync"]["step"] = json!("P100Y");
     source["streams"][0]["incremental_sync"]["cursor_granularity"] = json!("P1D");
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(200, json!({"items":[]}))]);
     read_with_state(&plan, &mut http, Some(json!("2026-09-20")));
-    let (mut source, connection) = client_side_source();
+    let (mut source, pipeline) = client_side_source();
     source["streams"][0]["incremental_sync"]["is_client_side_incremental"] = json!("yes");
-    assert!(compile(&source, &connection).is_err());
+    assert!(compile(&source, &pipeline).is_err());
     // False is the default.
-    let (mut source, connection) = client_side_source();
+    let (mut source, pipeline) = client_side_source();
     source["streams"][0]["incremental_sync"]["is_client_side_incremental"] = json!(false);
-    assert!(compile(&source, &connection).is_ok());
+    assert!(compile(&source, &pipeline).is_ok());
 }
 
 #[test]
 fn an_added_field_can_hold_the_run_clock() {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     source["streams"][0]
         .as_object_mut()
         .unwrap()
@@ -5761,7 +5758,7 @@ fn an_added_field_can_hold_the_run_clock() {
             {"type":"AddedFieldDefinition","path":["day"],"value":"{{ now_utc().strftime('%Y-%m-%d') }}"}
         ]
     }]);
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(200, json!({"items":[{"id":1},{"id":2}]}))]);
     let (result, sink) = run(&plan, &mut http, Mode::Extract, &Limits::default());
     result.unwrap();
@@ -5785,7 +5782,7 @@ fn an_added_field_can_hold_the_run_clock() {
 
 #[test]
 fn a_rate_limited_response_is_retried_and_the_retry_budget_bounds_it() {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     source["streams"][0]["retriever"]["requester"]["error_handler"] = json!({
         "type":"DefaultErrorHandler",
         "max_retries":2,
@@ -5793,7 +5790,7 @@ fn a_rate_limited_response_is_retried_and_the_retry_budget_bounds_it() {
             "type":"HttpResponseFilter","http_codes":[429],"action":"RATE_LIMITED"
         }]
     });
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     // One 429, then the data: the request is sent again and its records arrive.
     let mut http = Http::new(vec![
         (429, json!({"error":"slow down"})),
@@ -5823,16 +5820,13 @@ fn a_rate_limited_response_is_retried_and_the_retry_budget_bounds_it() {
 
 #[test]
 fn ignore_is_refused_where_dropping_a_response_would_lose_columns() {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     let ignore_404 = json!({
         "type":"DefaultErrorHandler",
         "response_filters":[{"type":"HttpResponseFilter","http_codes":[404],"action":"IGNORE"}]
     });
     source["streams"][0]["retriever"]["requester"]["error_handler"] = ignore_404.clone();
-    assert!(
-        compile(&source, &connection).is_ok(),
-        "plain IGNORE compiles"
-    );
+    assert!(compile(&source, &pipeline).is_ok(), "plain IGNORE compiles");
 
     // With the properties split into chunks, ignoring one chunk's response would
     // leave records without that chunk's columns.
@@ -5850,14 +5844,14 @@ fn ignore_is_refused_where_dropping_a_response_would_lose_columns() {
         }
     });
     assert_eq!(
-        compile(&source, &connection).err(),
+        compile(&source, &pipeline).err(),
         Some(ExecutionError::Unsupported)
     );
 }
 
 #[test]
 fn a_record_filter_tests_membership_in_a_parameter_list() {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     source["streams"][0]
         .as_object_mut()
         .unwrap()
@@ -5867,7 +5861,7 @@ fn a_record_filter_tests_membership_in_a_parameter_list() {
         "condition":"{{ record['kind'] in ['a', 'c'] and record['kind'] in parameters.kinds }}",
         "$parameters":{"kinds":["a","b"]}
     });
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(
         200,
         json!({"items":[{"id":1,"kind":"a"},{"id":2,"kind":"c"},{"id":3,"kind":"b"}]}),
@@ -5885,7 +5879,7 @@ fn a_record_filter_tests_membership_in_a_parameter_list() {
 #[test]
 fn a_response_filter_message_is_inert_for_every_action() {
     for action in ["FAIL", "RETRY", "RATE_LIMITED"] {
-        let (mut source, connection) = documents();
+        let (mut source, pipeline) = documents();
         source["streams"][0]["retriever"]["requester"]["error_handler"] = json!({
             "type":"DefaultErrorHandler",
             "max_retries":1,
@@ -5894,7 +5888,7 @@ fn a_response_filter_message_is_inert_for_every_action() {
                 "error_message":"Rate limits has been hit"
             }]
         });
-        compile(&source, &connection).unwrap_or_else(|e| panic!("{action}: {e:?}"));
+        compile(&source, &pipeline).unwrap_or_else(|e| panic!("{action}: {e:?}"));
         // A template is plain text here: it is never rendered, matched or emitted.
         let set = |source: &mut Value, key: &str, value: Value| {
             source["streams"][0]["retriever"]["requester"]["error_handler"]["response_filters"]
@@ -5906,33 +5900,33 @@ fn a_response_filter_message_is_inert_for_every_action() {
             json!("{{ response.get('error', 'x') }}\nsecond line"),
         );
         set(&mut source, "failure_type", json!("config_error"));
-        compile(&source, &connection).unwrap_or_else(|e| panic!("{action}: {e:?}"));
+        compile(&source, &pipeline).unwrap_or_else(|e| panic!("{action}: {e:?}"));
         for rejected in [json!("x".repeat(4097)), json!("bell\u{7}"), json!(1)] {
             set(&mut source, "error_message", rejected);
-            assert!(compile(&source, &connection).is_err(), "{action}");
+            assert!(compile(&source, &pipeline).is_err(), "{action}");
         }
         set(&mut source, "error_message", json!("ok"));
         set(&mut source, "failure_type", json!("other_error"));
-        assert!(compile(&source, &connection).is_err(), "{action}");
+        assert!(compile(&source, &pipeline).is_err(), "{action}");
     }
 }
 
 fn predicate_source(filters: Value) -> (Value, Value) {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     source["streams"][0]["retriever"]["requester"]["error_handler"] = json!({
         "type":"DefaultErrorHandler","max_retries":0,"response_filters":filters
     });
-    (source, connection)
+    (source, pipeline)
 }
 
 #[test]
 fn a_response_filter_may_match_by_a_predicate_over_the_body_and_headers() {
-    let (source, connection) = predicate_source(json!([
+    let (source, pipeline) = predicate_source(json!([
         {"type":"HttpResponseFilter","predicate":"{{ 'message' in response }}","action":"IGNORE"},
         {"type":"HttpResponseFilter","http_codes":[404],
             "predicate":"{{ 'gone' in response.detail }}","action":"IGNORE"}
     ]));
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     for (status, body, ignored) in [
         // The predicate alone matches, whatever the status.
         (400, json!({"message":"x"}), true),
@@ -5953,20 +5947,20 @@ fn a_response_filter_may_match_by_a_predicate_over_the_body_and_headers() {
         assert!(sink.pages.iter().all(|(_, records)| records.is_empty()));
     }
     // A header is readable too.
-    let (source, connection) = predicate_source(json!([
+    let (source, pipeline) = predicate_source(json!([
         {"type":"HttpResponseFilter","predicate":"{{ headers['x-reason'] == 'quota' }}","action":"IGNORE"}
     ]));
-    compile(&source, &connection).unwrap();
+    compile(&source, &pipeline).unwrap();
 }
 
 #[test]
 fn an_ignore_rule_never_drops_a_successful_response() {
     // The CDK parses a response whose status is 2xx whatever the filter says: IGNORE only
     // applies to a failure, so a predicate cannot make a good page disappear.
-    let (source, connection) = predicate_source(json!([
+    let (source, pipeline) = predicate_source(json!([
         {"type":"HttpResponseFilter","predicate":"{{ response['note'] == 'partial' }}","action":"IGNORE"}
     ]));
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(200, json!({"items":[{"id":1}],"note":"partial"}))]);
     let (result, sink) = run(&plan, &mut http, Mode::Extract, &Limits::default());
     result.unwrap();
@@ -5980,10 +5974,10 @@ fn an_ignore_rule_never_drops_a_successful_response() {
 
 #[test]
 fn a_predicate_reads_a_false_looking_string_as_false_like_the_cdk() {
-    let (source, connection) = predicate_source(json!([
+    let (source, pipeline) = predicate_source(json!([
         {"type":"HttpResponseFilter","predicate":"{{ response['flag'] }}","action":"IGNORE"}
     ]));
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     for (flag, ignored) in [
         (json!("false"), false),
         (json!("False"), false),
@@ -6005,17 +5999,17 @@ fn a_predicate_reads_a_false_looking_string_as_false_like_the_cdk() {
 
 #[test]
 fn an_unknown_action_is_refused_even_on_a_filter_with_no_condition() {
-    let (source, connection) = predicate_source(json!([
+    let (source, pipeline) = predicate_source(json!([
         {"type":"HttpResponseFilter","action":"EXPLODE"}
     ]));
-    assert!(compile(&source, &connection).is_err());
+    assert!(compile(&source, &pipeline).is_err());
 }
 
 #[test]
 fn an_empty_partition_router_list_is_no_router() {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     source["streams"][0]["retriever"]["partition_router"] = json!([]);
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(200, json!({"items":[{"id":1}]}))]);
     run(&plan, &mut http, Mode::Extract, &Limits::default())
         .0
@@ -6025,15 +6019,15 @@ fn an_empty_partition_router_list_is_no_router() {
 
 #[test]
 fn an_incremental_child_reads_a_repeated_list_value_once() {
-    let (mut source, mut connection) = documents();
-    connection["streams"][0]["sync_mode"] = json!("incremental");
+    let (mut source, mut pipeline) = documents();
+    pipeline["streams"][0]["sync_mode"] = json!("incremental");
     source["streams"][0]["incremental_sync"] = json!({
         "type":"DatetimeBasedCursor","cursor_field":"date","datetime_format":"%Y-%m-%d",
         "start_datetime":"2026-09-01"
     });
     source["streams"][0]["retriever"]["partition_router"] =
         list_router("folder", json!(["x", "y", "x"]));
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![
         (200, json!({"items":[{"id":1,"date":"2026-09-02"}]})),
         (200, json!({"items":[{"id":2,"date":"2026-09-02"}]})),
@@ -6058,10 +6052,10 @@ fn an_incremental_child_reads_a_repeated_list_value_once() {
 #[test]
 fn a_response_filter_with_no_condition_never_matches_and_a_bad_predicate_is_refused() {
     // The CDK builds such a filter and it matches nothing.
-    let (source, connection) = predicate_source(json!([
+    let (source, pipeline) = predicate_source(json!([
         {"type":"HttpResponseFilter","action":"IGNORE","error_message":"{{ response.code == 2401 }}"}
     ]));
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(400, json!({"code":2401}))]);
     assert!(
         run(&plan, &mut http, Mode::Extract, &Limits::default())
@@ -6077,16 +6071,16 @@ fn a_response_filter_with_no_condition_never_matches_and_a_bad_predicate_is_refu
         json!(1),
         json!("x".repeat(1100)),
     ] {
-        let (source, connection) = predicate_source(json!([
+        let (source, pipeline) = predicate_source(json!([
             {"type":"HttpResponseFilter","predicate":predicate,"action":"IGNORE"}
         ]));
-        assert!(compile(&source, &connection).is_err(), "{predicate}");
+        assert!(compile(&source, &pipeline).is_err(), "{predicate}");
     }
 }
 
 #[test]
 fn an_ignored_response_yields_no_records_and_the_next_window_still_runs() {
-    let (mut source, connection) = splitting_source("2026-09-01", "2026-09-04", "P2D");
+    let (mut source, pipeline) = splitting_source("2026-09-01", "2026-09-04", "P2D");
     source["streams"][0]["retriever"]
         .as_object_mut()
         .unwrap()
@@ -6101,7 +6095,7 @@ fn an_ignored_response_yields_no_records_and_the_next_window_still_runs() {
             "error_message":"No data for the window."
         }]
     });
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![
         (404, json!({"error":"no data"})),
         (200, json!({"items":[{"id":7,"date":"2026-09-03"}]})),
@@ -6128,13 +6122,13 @@ fn an_ignored_response_yields_no_records_and_the_next_window_still_runs() {
 
 #[test]
 fn request_window_splitting_rejects_unsupported_cursors_and_orphan_actions() {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     source["streams"][0]["retriever"]["requester"]["error_handler"] = json!({
         "type":"DefaultErrorHandler",
         "response_filters":[{"type":"HttpResponseFilter","http_codes":[400],"action":"SPLIT_REQUEST_WINDOW"}]
     });
     assert_eq!(
-        compile(&source, &connection).err(),
+        compile(&source, &pipeline).err(),
         Some(ExecutionError::Unsupported)
     );
 
@@ -6150,14 +6144,14 @@ fn request_window_splitting_rejects_unsupported_cursors_and_orphan_actions() {
         "type":"RequestWindowSplitting"
     });
     assert_eq!(
-        compile(&source, &connection).err(),
+        compile(&source, &pipeline).err(),
         Some(ExecutionError::Unsupported)
     );
 }
 
 #[test]
 fn request_window_splitting_stops_at_minimum_window_with_declared_message() {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     source["streams"][0]["incremental_sync"] = json!({
         "type":"DatetimeBasedCursor",
         "cursor_field":"date",
@@ -6179,7 +6173,7 @@ fn request_window_splitting_stops_at_minimum_window_with_declared_message() {
         "max_retries":0,
         "response_filters":[{"type":"HttpResponseFilter","http_codes":[400],"action":"SPLIT_REQUEST_WINDOW"}]
     });
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![
         (400, json!({"error":"window too large"})),
         (400, json!({"error":"minimum window rejected"})),
@@ -6335,7 +6329,7 @@ fn request_options_may_inject_into_a_form_body() {
     json_body["streams"][0]["retriever"]["requester"]["request_body_json"] = json!({"q":"x"});
     json_body["streams"][0]["retriever"]["paginator"] =
         s["streams"][0]["retriever"]["paginator"].clone();
-    let refused = |source: &Value, connection: &Value| match compile(source, connection) {
+    let refused = |source: &Value, pipeline: &Value| match compile(source, pipeline) {
         Err(_) => true,
         Ok(plan) => {
             let mut http = Http::new(vec![(200, json!({"items":[]}))]);
@@ -6413,8 +6407,8 @@ fn an_increment_paginator_may_name_no_page_token_option() {
 
 #[test]
 fn a_record_filter_may_read_the_interval_start_through_stream_slice() {
-    let (mut source, mut connection) = documents();
-    connection["streams"][0]["sync_mode"] = json!("incremental");
+    let (mut source, mut pipeline) = documents();
+    pipeline["streams"][0]["sync_mode"] = json!("incremental");
     source["streams"][0]["incremental_sync"] = json!({
         "type":"DatetimeBasedCursor","cursor_field":"updated","cursor_granularity":"P1D",
         "cursor_datetime_formats":["%Y-%m-%d"],"datetime_format":"%Y-%m-%d","step":"P30D",
@@ -6426,7 +6420,7 @@ fn a_record_filter_may_read_the_interval_start_through_stream_slice() {
         "type":"RecordFilter",
         "condition":"{{ record['updated'] >= stream_slice['start_time'] }}"
     });
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(
         200,
         json!({"items":[{"id":1,"updated":"2026-08-30"},{"id":2,"updated":"2026-09-02"}]}),
@@ -6456,8 +6450,8 @@ fn a_record_filter_may_read_the_interval_start_through_stream_slice() {
 
 #[test]
 fn a_transformation_may_add_the_interval_start_of_its_slice() {
-    let (mut source, mut connection) = documents();
-    connection["streams"][0]["sync_mode"] = json!("incremental");
+    let (mut source, mut pipeline) = documents();
+    pipeline["streams"][0]["sync_mode"] = json!("incremental");
     source["streams"][0]["incremental_sync"] = json!({
         "type":"DatetimeBasedCursor","cursor_field":"updated","cursor_granularity":"P1D",
         "cursor_datetime_formats":["%Y-%m-%d"],"datetime_format":"%Y-%m-%d","step":"P30D",
@@ -6469,7 +6463,7 @@ fn a_transformation_may_add_the_interval_start_of_its_slice() {
         "type":"AddFields",
         "fields":[{"type":"AddedFieldDefinition","path":["insert_date"],"value":"{{ stream_slice.start_time }}"}]
     }]);
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(
         200,
         json!({"items":[{"id":1,"updated":"2026-09-02"}]}),
@@ -6501,15 +6495,15 @@ fn a_transformation_may_add_the_interval_start_of_its_slice() {
 #[test]
 fn a_cursor_may_name_its_slice_bounds_by_their_default_or_leave_them_empty() {
     let compiled = |start: Value, end: Value| {
-        let (mut source, mut connection) = documents();
-        connection["streams"][0]["sync_mode"] = json!("incremental");
+        let (mut source, mut pipeline) = documents();
+        pipeline["streams"][0]["sync_mode"] = json!("incremental");
         source["streams"][0]["incremental_sync"] = json!({
             "type":"DatetimeBasedCursor","cursor_field":"updated","cursor_granularity":"P1D",
             "cursor_datetime_formats":["%Y-%m-%d"],"datetime_format":"%Y-%m-%d","step":"P1D",
             "start_datetime":"2026-09-01","end_datetime":"2026-09-03",
             "partition_field_start":start,"partition_field_end":end
         });
-        compile(&source, &connection).is_ok()
+        compile(&source, &pipeline).is_ok()
     };
     // claude, dust and mntn write an empty text: the CDK reads `"" or "start_time"`.
     assert!(compiled(json!(""), json!("")));
@@ -6523,12 +6517,12 @@ fn a_cursor_may_name_its_slice_bounds_by_their_default_or_leave_them_empty() {
 #[test]
 fn a_header_or_request_parameters_pasted_into_an_authenticator_are_ignored_as_the_cdk_ignores_them()
 {
-    let (mut source, mut connection) = documents();
-    connection["secrets"] = json!({"api_key":"projects/test/secrets/key/versions/latest"});
-    connection["config"] = json!({"workspace_id":"w1"});
+    let (mut source, mut pipeline) = documents();
+    pipeline["secrets"] = json!({"api_key":"projects/test/secrets/key/versions/latest"});
+    pipeline["config"] = json!({"workspace_id":"w1"});
     let build = |source: &mut Value, authenticator: Value| {
         source["streams"][0]["retriever"]["requester"]["authenticator"] = authenticator;
-        compile(source, &connection)
+        compile(source, &pipeline)
     };
     // twitter: `header: apikey` beside a bearer token; the request still carries `Authorization`.
     let plan = build(
@@ -6606,11 +6600,11 @@ fn a_header_or_request_parameters_pasted_into_an_authenticator_are_ignored_as_th
 fn a_request_parameter_that_reads_a_list_repeats_its_key_as_requests_does() {
     // google-pagespeed: `category: "{{ config['categories'] }}"` over an array option.
     let url_with = |config: Value| {
-        let (mut source, mut connection) = documents();
-        connection["config"] = config;
+        let (mut source, mut pipeline) = documents();
+        pipeline["config"] = config;
         source["streams"][0]["retriever"]["requester"]["request_parameters"] =
             json!({"category":"{{ config['c'] }}"});
-        let plan = compile(&source, &connection).ok()?;
+        let plan = compile(&source, &pipeline).ok()?;
         let mut http = Http::new(vec![(200, json!({"items":[]}))]);
         run(&plan, &mut http, Mode::Extract, &Limits::default())
             .0
@@ -6647,10 +6641,10 @@ fn a_request_parameter_that_reads_a_list_repeats_its_key_as_requests_does() {
 fn a_spec_may_carry_a_changelog_url_and_the_legacy_auth_specification() {
     // lever-hiring: neither is in the pinned `Spec`, the CDK drops both; the compiler must too.
     let compiled = |extra: (&str, Value)| {
-        let (mut source, connection) = documents();
+        let (mut source, pipeline) = documents();
         source["spec"] = json!({"type":"Spec","connection_specification":{"type":"object"}});
         source["spec"][extra.0] = extra.1;
-        compile(&source, &connection).is_ok()
+        compile(&source, &pipeline).is_ok()
     };
     assert!(compiled((
         "changelog_url",
@@ -6687,12 +6681,12 @@ fn a_schema_that_is_not_valid_json_schema_does_not_stop_the_stream() {
             json!(["timestamp_without_timezone", "null"]),
         ),
     ] {
-        let (mut source, connection) = documents();
+        let (mut source, pipeline) = documents();
         source["streams"][0]["schema_loader"] = json!({
             "type":"InlineSchemaLoader",
             "schema":{"type":"object","properties":{"id":{"type":id_type}}}
         });
-        let plan = compile(&source, &connection).unwrap_or_else(|e| panic!("{label}: {e:?}"));
+        let plan = compile(&source, &pipeline).unwrap_or_else(|e| panic!("{label}: {e:?}"));
         let mut http = Http::new(vec![(200, json!({"items":[{"id":1}]}))]);
         let (result, sink) = run(&plan, &mut http, Mode::Extract, &Limits::default());
         assert_eq!(result.unwrap().report.records, 1, "{label}");
@@ -6716,10 +6710,10 @@ fn a_secret_may_sit_in_the_path_when_its_value_is_one_url_component() {
     // A query parameter may carry a secret read (for example `/webfonts?key={{ config['api_key'] }}`),
     // the key the spec marks `secret`; the owner chose to allow it in the path and the query.
     let build = |path: &str, references: Value| {
-        let (mut source, mut connection) = documents();
-        connection["secrets"] = references;
+        let (mut source, mut pipeline) = documents();
+        pipeline["secrets"] = references;
         source["streams"][0]["retriever"]["requester"]["path"] = json!(path);
-        compile(&source, &connection)
+        compile(&source, &pipeline)
     };
     let run_with = |plan: &ExecutionPlan, value: &'static str| {
         let mut http = Http::new(vec![(200, json!({"items":[{"id":1}]}))]);
@@ -6765,8 +6759,8 @@ fn a_secret_may_sit_in_the_path_when_its_value_is_one_url_component() {
     // The URL itself: a secret after a literal `https://host/` is
     // a path; in the host, or with no literal host in front, it is refused.
     let url_with = |field: &str, url: &str| {
-        let (mut source, mut connection) = documents();
-        connection["secrets"] = key.clone();
+        let (mut source, mut pipeline) = documents();
+        pipeline["secrets"] = key.clone();
         let requester = &mut source["streams"][0]["retriever"]["requester"];
         if field == "url" {
             // The whole URL replaces the base and the path.
@@ -6775,7 +6769,7 @@ fn a_secret_may_sit_in_the_path_when_its_value_is_one_url_component() {
             object.remove("path");
         }
         requester[field] = json!(url);
-        compile(&source, &connection)
+        compile(&source, &pipeline)
     };
     for (field, expected) in [
         ("url_base", "https://x.example.invalid/api/tok-9/items"),
@@ -6790,18 +6784,18 @@ fn a_secret_may_sit_in_the_path_when_its_value_is_one_url_component() {
         result.unwrap();
         assert_eq!(url.as_deref(), Some(expected), "{field}");
         // A host that comes from the config fixes the origin too, when the secret follows.
-        let (mut source, mut connection) = documents();
-        connection["secrets"] = key.clone();
-        connection["config"] = json!({"host":"https://x.example.invalid"});
+        let (mut source, mut pipeline) = documents();
+        pipeline["secrets"] = key.clone();
+        pipeline["config"] = json!({"host":"https://x.example.invalid"});
         let requester = &mut source["streams"][0]["retriever"]["requester"];
         let object = requester.as_object_mut().unwrap();
         object.remove("url_base");
         object.remove("path");
         requester["url"] = json!("{{ config['host'] }}/api/{{ config['api_key'] }}/rows");
-        assert!(compile(&source, &connection).is_ok(), "{field}");
+        assert!(compile(&source, &pipeline).is_ok(), "{field}");
         let requester = &mut source["streams"][0]["retriever"]["requester"];
         requester["url"] = json!("{{ config['api_key'] }}/api/");
-        assert!(compile(&source, &connection).is_err(), "{field}");
+        assert!(compile(&source, &pipeline).is_err(), "{field}");
         for refused in [
             "https://{{ config['api_key'] }}.example.invalid/",
             "{{ config['api_key'] }}/api/",
@@ -6817,12 +6811,12 @@ fn a_secret_may_sit_in_the_path_when_its_value_is_one_url_component() {
 #[test]
 fn a_block_over_plain_config_may_sit_beside_a_plain_secret_read_in_a_path() {
     // A path may combine a `{% if 'share_type' in config %}` block with a plain secret read.
-    let (mut source, mut connection) = documents();
-    connection["secrets"] = json!({"api_key":"projects/test/secrets/key/versions/latest"});
-    connection["config"] = json!({"share_type":"email"});
+    let (mut source, mut pipeline) = documents();
+    pipeline["secrets"] = json!({"api_key":"projects/test/secrets/key/versions/latest"});
+    pipeline["config"] = json!({"share_type":"email"});
     let build = |source: &mut Value, path: &str| {
         source["streams"][0]["retriever"]["requester"]["path"] = json!(path);
-        compile(source, &connection)
+        compile(source, &pipeline)
     };
     assert!(
         build(
@@ -6844,15 +6838,15 @@ fn a_block_over_plain_config_may_sit_beside_a_plain_secret_read_in_a_path() {
 #[test]
 fn request_body_data_is_the_older_form_body() {
     // bing-ads, ebay, keka, pardot, senseforce write the CDK's older `request_body_data`.
-    let (mut source, mut connection) = documents();
-    connection["config"] = json!({"region":"eu"});
+    let (mut source, mut pipeline) = documents();
+    pipeline["config"] = json!({"region":"eu"});
     fn requester(source: &mut Value) -> &mut Value {
         &mut source["streams"][0]["retriever"]["requester"]
     }
     requester(&mut source)["http_method"] = json!("POST");
     requester(&mut source)["request_body_data"] =
         json!({"grant":"read","region":"{{ config['region'] }}","limit":50,"all":true});
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(200, json!({"items":[{"id":1}]}))]);
     run(&plan, &mut http, Mode::Extract, &Limits::default())
         .0
@@ -6869,7 +6863,7 @@ fn request_body_data_is_the_older_form_body() {
     // An empty map sends no body; a nested value, a second body and a secret are refused (a
     // string is sent as written: see `a_string_request_body_data_is_sent_as_written_once_rendered`).
     requester(&mut source)["request_body_data"] = json!({});
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(200, json!({"items":[]}))]);
     run(&plan, &mut http, Mode::Extract, &Limits::default())
         .0
@@ -6877,26 +6871,26 @@ fn request_body_data_is_the_older_form_body() {
     assert!(http.requests[0].body.is_none());
     for refused in [json!({"a":{"b":1}}), json!({"a":["x"]})] {
         requester(&mut source)["request_body_data"] = refused.clone();
-        assert!(compile(&source, &connection).is_err(), "{refused}");
+        assert!(compile(&source, &pipeline).is_err(), "{refused}");
     }
     requester(&mut source)["request_body_data"] = json!({"a":"b"});
     requester(&mut source)["request_body_json"] = json!({"c":"d"});
-    assert!(compile(&source, &connection).is_err());
+    assert!(compile(&source, &pipeline).is_err());
     requester(&mut source)
         .as_object_mut()
         .unwrap()
         .remove("request_body_json");
-    connection["secrets"] = json!({"api_key":"projects/test/secrets/key/versions/latest"});
+    pipeline["secrets"] = json!({"api_key":"projects/test/secrets/key/versions/latest"});
     // A secret in a form field goes to the fixed host, as a header's would.
     requester(&mut source)["request_body_data"] = json!({"k":"{{ config['api_key'] }}"});
-    assert!(compile(&source, &connection).is_ok());
+    assert!(compile(&source, &pipeline).is_ok());
 }
 
 #[test]
 fn no_auth_sends_no_credentials_and_never_resolves_secrets() {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     source["streams"][0]["retriever"]["requester"]["authenticator"] = json!({"type":"NoAuth"});
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(200, json!({"items":[]}))]);
     let mut secrets = Secrets::default();
     let mut sink = Sink::default();
@@ -6918,8 +6912,8 @@ fn no_auth_sends_no_credentials_and_never_resolves_secrets() {
 
 #[test]
 fn basic_auth_uses_only_secret_references_and_emits_standard_authorization() {
-    let (mut source, mut connection) = documents();
-    connection["secrets"] = json!({
+    let (mut source, mut pipeline) = documents();
+    pipeline["secrets"] = json!({
         "username":"projects/test/secrets/key/versions/latest",
         "password":"projects/test/secrets/key/versions/latest"
     });
@@ -6928,7 +6922,7 @@ fn basic_auth_uses_only_secret_references_and_emits_standard_authorization() {
         "username":"{{ config['username'] }}",
         "password":"{{ config['password'] }}"
     });
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(200, json!({"items":[]}))]);
     let (result, _) = run(&plan, &mut http, Mode::Extract, &Limits::default());
     result.unwrap();
@@ -6943,9 +6937,9 @@ fn basic_auth_uses_only_secret_references_and_emits_standard_authorization() {
 
 #[test]
 fn basic_auth_takes_a_plain_user_name_and_a_one_character_placeholder_password() {
-    let (mut source, mut connection) = documents();
-    connection["config"] = json!({"user":"alice"});
-    connection["secrets"] = json!({"api_key":"projects/test/secrets/key/versions/latest"});
+    let (mut source, mut pipeline) = documents();
+    pipeline["config"] = json!({"user":"alice"});
+    pipeline["secrets"] = json!({"api_key":"projects/test/secrets/key/versions/latest"});
     let authenticator = |username: &str, password: &str| json!({"type":"BasicHttpAuthenticator","username":username,"password":password});
     // A plain config value names the user; `x` is the placeholder beside an API key as the user.
     for (username, password, expected) in [
@@ -6959,7 +6953,7 @@ fn basic_auth_takes_a_plain_user_name_and_a_one_character_placeholder_password()
     ] {
         source["streams"][0]["retriever"]["requester"]["authenticator"] =
             authenticator(username, password);
-        let plan = compile(&source, &connection).unwrap();
+        let plan = compile(&source, &pipeline).unwrap();
         let mut http = Http::new(vec![(200, json!({"items":[]}))]);
         run(&plan, &mut http, Mode::Extract, &Limits::default())
             .0
@@ -6984,7 +6978,7 @@ fn basic_auth_takes_a_plain_user_name_and_a_one_character_placeholder_password()
         source["streams"][0]["retriever"]["requester"]["authenticator"] =
             authenticator(username, password);
         assert!(
-            compile(&source, &connection).is_err(),
+            compile(&source, &pipeline).is_err(),
             "{username} {password}"
         );
     }
@@ -6993,9 +6987,9 @@ fn basic_auth_takes_a_plain_user_name_and_a_one_character_placeholder_password()
 #[test]
 fn basic_auth_reads_a_password_from_an_undefined_key_as_empty() {
     use base64::Engine as _;
-    let (mut source, mut connection) = documents();
-    connection["config"] = json!({"user":"alice"});
-    connection["secrets"] = json!({"api_key":"projects/test/secrets/key/versions/latest"});
+    let (mut source, mut pipeline) = documents();
+    pipeline["config"] = json!({"user":"alice"});
+    pipeline["secrets"] = json!({"api_key":"projects/test/secrets/key/versions/latest"});
     // A Basic password reading an undeclared key (such as `password: "{{ config['nothing'] }}"`)
     // renders in the CDK as empty text, so only the API key is sent.
     source["streams"][0]["retriever"]["requester"]["authenticator"] = json!({
@@ -7003,7 +6997,7 @@ fn basic_auth_reads_a_password_from_an_undefined_key_as_empty() {
         "username":"{{ config['api_key'] }}",
         "password":"{{ config['nothing'] }}"
     });
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(200, json!({"items":[]}))]);
     run(&plan, &mut http, Mode::Extract, &Limits::default())
         .0
@@ -7015,22 +7009,22 @@ fn basic_auth_reads_a_password_from_an_undefined_key_as_empty() {
             base64::engine::general_purpose::STANDARD.encode("SECRET-canary:")
         )
     );
-    // A key the connection sets is a credential: it needs its mapping, as before.
+    // A key the pipeline sets is a credential: it needs its mapping, as before.
     source["streams"][0]["retriever"]["requester"]["authenticator"]["password"] =
         json!("{{ config['user'] }}");
-    assert!(compile(&source, &connection).is_err());
+    assert!(compile(&source, &pipeline).is_err());
 }
 
 #[test]
 fn basic_auth_may_name_the_user_in_the_manifest_beside_a_secret_password() {
     use base64::Engine as _;
-    let (mut source, mut connection) = documents();
-    connection["secrets"] = json!({"private_key":"projects/test/secrets/key/versions/latest"});
+    let (mut source, mut pipeline) = documents();
+    pipeline["secrets"] = json!({"private_key":"projects/test/secrets/key/versions/latest"});
     let authenticator = |username: &str, password: &str| json!({"type":"BasicHttpAuthenticator","username":username,"password":password});
     // A literal username such as `api` may sit beside a secret password.
     source["streams"][0]["retriever"]["requester"]["authenticator"] =
         authenticator("api", "{{ config['private_key'] }}");
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(200, json!({"items":[]}))]);
     run(&plan, &mut http, Mode::Extract, &Limits::default())
         .0
@@ -7054,7 +7048,7 @@ fn basic_auth_may_name_the_user_in_the_manifest_beside_a_secret_password() {
         source["streams"][0]["retriever"]["requester"]["authenticator"] =
             authenticator(username, password);
         assert!(
-            compile(&source, &connection).is_err(),
+            compile(&source, &pipeline).is_err(),
             "{username:?} {password}"
         );
     }
@@ -7062,8 +7056,8 @@ fn basic_auth_may_name_the_user_in_the_manifest_beside_a_secret_password() {
 
 #[test]
 fn stream_fields_pasted_into_a_component_are_inert_literals_and_nothing_else_is() {
-    let (mut source, mut connection) = documents();
-    connection["secrets"] = json!({"access_token":"projects/test/secrets/key/versions/latest"});
+    let (mut source, mut pipeline) = documents();
+    pipeline["secrets"] = json!({"access_token":"projects/test/secrets/key/versions/latest"});
     let mut bearer =
         json!({"type":"BearerAuthenticator","api_token":"{{ config['access_token'] }}"});
     source["streams"][0]["retriever"]["requester"]["authenticator"] = bearer.clone();
@@ -7077,7 +7071,7 @@ fn stream_fields_pasted_into_a_component_are_inert_literals_and_nothing_else_is(
         bearer[field] = value;
     }
     source["streams"][0]["retriever"]["requester"]["authenticator"] = bearer.clone();
-    assert!(compile(&source, &connection).is_ok());
+    assert!(compile(&source, &pipeline).is_ok());
     // A template, a credential-shaped value, a wrong shape or another name is not inert.
     for (field, value) in [
         ("path", json!("{{ config['access_token'] }}")),
@@ -7090,21 +7084,21 @@ fn stream_fields_pasted_into_a_component_are_inert_literals_and_nothing_else_is(
         let mut changed = bearer.clone();
         changed[field] = value;
         source["streams"][0]["retriever"]["requester"]["authenticator"] = changed;
-        assert!(compile(&source, &connection).is_err(), "{field}");
+        assert!(compile(&source, &pipeline).is_err(), "{field}");
     }
 }
 
 #[test]
 fn bearer_auth_emits_the_standard_authorization_header() {
-    let (mut source, mut connection) = documents();
-    connection["secrets"] = json!({
+    let (mut source, mut pipeline) = documents();
+    pipeline["secrets"] = json!({
         "access_token":"projects/test/secrets/key/versions/latest"
     });
     source["streams"][0]["retriever"]["requester"]["authenticator"] = json!({
         "type":"BearerAuthenticator",
         "api_token":"{{ config['access_token'] }}"
     });
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(200, json!({"items":[]}))]);
     let (result, _) = run(&plan, &mut http, Mode::Extract, &Limits::default());
     result.unwrap();
@@ -7131,14 +7125,14 @@ fn explicit_no_pagination_makes_one_request() {
 
 #[test]
 fn static_request_options_and_dpath_list_indexes_are_applied() {
-    let (mut source, mut connection) = documents();
-    connection["config"] = json!({"region":"eu"});
+    let (mut source, mut pipeline) = documents();
+    pipeline["config"] = json!({"region":"eu"});
     let requester = &mut source["streams"][0]["retriever"]["requester"];
     requester["request_parameters"] = json!({"region":"{{ config['region'] }}"});
     requester["request_headers"] = json!({"X-Mode":"fixture"});
     source["streams"][0]["retriever"]["record_selector"]["extractor"]["field_path"] =
         json!(["items", "1"]);
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(200, json!({"items":[{"id":1},{"id":2}]}))]);
     let (result, sink) = run(&plan, &mut http, Mode::Extract, &Limits::default());
     assert_eq!(result.unwrap().report.records, 1);
@@ -7149,12 +7143,12 @@ fn static_request_options_and_dpath_list_indexes_are_applied() {
 
 #[test]
 fn explicit_success_filters_admit_the_matching_response() {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     source["streams"][0]["retriever"]["requester"]["error_handler"] = json!({
         "type":"DefaultErrorHandler",
         "response_filters":[{"type":"HttpResponseFilter","http_codes":[202],"action":"SUCCESS"}]
     });
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(202, json!({"items":[{"id":1}]}))]);
     let (result, sink) = run(&plan, &mut http, Mode::Extract, &Limits::default());
     assert_eq!(result.unwrap().report.records, 1);
@@ -7186,26 +7180,26 @@ fn malformed_max_retries_never_falls_back_to_a_more_permissive_default() {
         json!("{{ config['retry_count'] }}"),
         serde_json::from_str::<Value>("18446744073709551616").unwrap(),
     ] {
-        let (mut source, connection) = documents();
+        let (mut source, pipeline) = documents();
         source["streams"][0]["retriever"]["requester"]["error_handler"] = json!({
             "type":"DefaultErrorHandler",
             "max_retries":invalid,
             "response_filters":[{"type":"HttpResponseFilter","http_codes":[503],"action":"RETRY"}],
             "backoff_strategies":[{"type":"ConstantBackoffStrategy","backoff_time_in_seconds":0}]
         });
-        assert!(compile(&source, &connection).is_err());
+        assert!(compile(&source, &pipeline).is_err());
     }
 }
 
 #[test]
 fn retry_attempt_and_total_delay_budgets_are_enforced() {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     source["streams"][0]["retriever"]["requester"]["error_handler"] = json!({
         "type":"DefaultErrorHandler", "max_retries":1,
         "response_filters":[{"type":"HttpResponseFilter","http_codes":[503],"action":"RETRY"}],
         "backoff_strategies":[{"type":"ConstantBackoffStrategy","backoff_time_in_seconds":1}]
     });
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut exhausted = Http::new(vec![(503, json!({})), (503, json!({}))]);
     assert!(
         run(&plan, &mut exhausted, Mode::Extract, &Limits::default())
@@ -7516,8 +7510,8 @@ fn family_neutral_source_plan_uses_the_shared_fenced_commit_and_cursor_path() {
         schema_version: crate::commit::MANIFEST_INPUTS_SCHEMA_VERSION,
         source_sha256: "a".repeat(64),
         source_semantic_sha256: "b".repeat(64),
-        connection_sha256: "c".repeat(64),
-        connection_semantic_sha256: "d".repeat(64),
+        pipeline_sha256: "c".repeat(64),
+        pipeline_semantic_sha256: "d".repeat(64),
         destination_sha256: "e".repeat(64),
         destination_semantic_sha256: "f".repeat(64),
         source_type: Some("test-family-commit".into()),
@@ -7566,7 +7560,7 @@ fn family_neutral_source_plan_uses_the_shared_fenced_commit_and_cursor_path() {
         Some(json!("2026-10-04T00:00:00Z"))
     );
     let pointer: crate::commit::CommitPointer =
-        serde_json::from_slice(&control.objects["connections/test/commit-pointer.json"].bytes)
+        serde_json::from_slice(&control.objects["pipelines/test/commit-pointer.json"].bytes)
             .unwrap();
     assert_eq!(pointer.cursor_states.len(), 1);
     assert_eq!(
@@ -7585,7 +7579,7 @@ fn family_neutral_source_plan_uses_the_shared_fenced_commit_and_cursor_path() {
     );
 
     // Adapter failures and cancellation after a successful run must leave the
-    // prior published view and cursor as the authoritative connection state.
+    // prior published view and cursor as the authoritative pipeline state.
     let previous_streams = pointer.streams.clone();
     let previous_cursors = pointer.cursor_states.clone();
     plan.config.insert("test_fail_source".into(), json!(true));
@@ -7623,7 +7617,7 @@ fn family_neutral_source_plan_uses_the_shared_fenced_commit_and_cursor_path() {
         ))
     ));
     let after_failure: crate::commit::CommitPointer =
-        serde_json::from_slice(&control.objects["connections/test/commit-pointer.json"].bytes)
+        serde_json::from_slice(&control.objects["pipelines/test/commit-pointer.json"].bytes)
             .unwrap();
     assert_eq!(after_failure.streams, previous_streams);
     assert_eq!(after_failure.cursor_states, previous_cursors);
@@ -7663,7 +7657,7 @@ fn family_neutral_source_plan_uses_the_shared_fenced_commit_and_cursor_path() {
         if error.primary_error() == &ExecutionError::Cancelled)
     );
     let pointer: crate::commit::CommitPointer =
-        serde_json::from_slice(&control.objects["connections/test/commit-pointer.json"].bytes)
+        serde_json::from_slice(&control.objects["pipelines/test/commit-pointer.json"].bytes)
             .unwrap();
     let outcome: crate::commit::TerminalOutcome = serde_json::from_slice(
         &control.objects[&pointer.terminal_outcomes.last().unwrap().path].bytes,
@@ -7715,7 +7709,7 @@ fn family_neutral_source_plan_uses_the_shared_fenced_commit_and_cursor_path() {
     ));
     assert!(staged.get());
     let after_cancellation: crate::commit::CommitPointer =
-        serde_json::from_slice(&control.objects["connections/test/commit-pointer.json"].bytes)
+        serde_json::from_slice(&control.objects["pipelines/test/commit-pointer.json"].bytes)
             .unwrap();
     assert_eq!(after_cancellation.streams, previous_streams);
     assert_eq!(after_cancellation.cursor_states, previous_cursors);
@@ -7763,7 +7757,7 @@ fn family_neutral_source_plan_uses_the_shared_fenced_commit_and_cursor_path() {
         ))
     ));
     let after_destination_failure: crate::commit::CommitPointer =
-        serde_json::from_slice(&control.objects["connections/test/commit-pointer.json"].bytes)
+        serde_json::from_slice(&control.objects["pipelines/test/commit-pointer.json"].bytes)
             .unwrap();
     assert_eq!(after_destination_failure.streams, previous_streams);
     assert_eq!(after_destination_failure.cursor_states, previous_cursors);
@@ -7773,7 +7767,7 @@ fn family_neutral_source_plan_uses_the_shared_fenced_commit_and_cursor_path() {
 fn incremental_commit_uses_generation_after_secret_version_pin() {
     use crate::commit::{CursorIdentity, SourceSyncMode};
 
-    let (mut source, mut full_refresh_connection) = documents();
+    let (mut source, mut full_refresh_pipeline) = documents();
     source["streams"][0]["incremental_sync"] = json!({
         "type":"DatetimeBasedCursor",
         "cursor_field":"date",
@@ -7785,7 +7779,7 @@ fn incremental_commit_uses_generation_after_secret_version_pin() {
         "api_token":"{{ config['api_key'] }}",
         "inject_into":{"type":"RequestOption","inject_into":"header","field_name":"X-API-Key"}
     });
-    full_refresh_connection["secrets"] = json!({"api_key":"projects/test/secrets/key/versions/7"});
+    full_refresh_pipeline["secrets"] = json!({"api_key":"projects/test/secrets/key/versions/7"});
 
     let schema = json!({
         "type":"object",
@@ -7810,17 +7804,17 @@ fn incremental_commit_uses_generation_after_secret_version_pin() {
     let mapper = || crate::mapping::Mapper::compile(&schema, "avro").unwrap();
     let full_refresh = compile_with_mapper(
         &source,
-        &full_refresh_connection,
+        &full_refresh_pipeline,
         Some(mapper()),
         Some(destination()),
     )
     .unwrap();
 
-    let mut incremental_connection = full_refresh_connection.clone();
-    incremental_connection["streams"][0]["sync_mode"] = json!("incremental");
+    let mut incremental_pipeline = full_refresh_pipeline.clone();
+    incremental_pipeline["streams"][0]["sync_mode"] = json!("incremental");
     let mut incremental = compile_with_mapper(
         &source,
-        &incremental_connection,
+        &incremental_pipeline,
         Some(mapper()),
         Some(destination()),
     )
@@ -7882,7 +7876,7 @@ fn incremental_commit_uses_generation_after_secret_version_pin() {
     }
 
     let pointer: crate::commit::CommitPointer =
-        serde_json::from_slice(&control.objects["connections/test/commit-pointer.json"].bytes)
+        serde_json::from_slice(&control.objects["pipelines/test/commit-pointer.json"].bytes)
             .unwrap();
     assert_eq!(pointer.history.len(), 2);
     assert_eq!(pointer.cursor_states.len(), 1);
@@ -7899,7 +7893,7 @@ fn two_stream_plan() -> ExecutionPlan {
         .unwrap()
         .push(stream("other"));
     source["check"]["stream_names"] = json!(["items", "other"]);
-    let connection = json!({
+    let pipeline = json!({
         "id":"test",
         "streams":[
             {"name":"items","sync_mode":"full_refresh"},
@@ -7910,7 +7904,7 @@ fn two_stream_plan() -> ExecutionPlan {
     let mapper = crate::mapping::Mapper::compile(&schema, "avro").unwrap();
     compile_with_mapper(
         &source,
-        &connection,
+        &pipeline,
         Some(mapper),
         Some(DestinationConfig {
             date_partitioning: None,
@@ -7995,7 +7989,7 @@ fn selected_stream_execution_publishes_both_views_with_one_cas() {
     assert!(finished.get());
     assert_eq!(control.cas_calls, 2); // one lease claim and one publication CAS
     let pointer: crate::commit::CommitPointer =
-        serde_json::from_slice(&control.objects["connections/test/commit-pointer.json"].bytes)
+        serde_json::from_slice(&control.objects["pipelines/test/commit-pointer.json"].bytes)
             .unwrap();
     assert_eq!(pointer.streams.len(), 2);
     assert_eq!(
@@ -8046,7 +8040,7 @@ fn run_deadline_includes_claim_and_preflight_time() {
     assert!(http.requests.is_empty());
     assert!(!finished.get());
     let pointer: crate::commit::CommitPointer =
-        serde_json::from_slice(&control.objects["connections/test/commit-pointer.json"].bytes)
+        serde_json::from_slice(&control.objects["pipelines/test/commit-pointer.json"].bytes)
             .unwrap();
     assert!(pointer.active_run.is_none());
     let outcome: crate::commit::TerminalOutcome =
@@ -8072,12 +8066,12 @@ fn strategy_commit_plan(strategy: Value) -> ExecutionPlan {
         "response_filters":[{"type":"HttpResponseFilter","http_codes":[503],"action":"RETRY"}],
         "backoff_strategies":[strategy]
     });
-    let connection = json!({"id":"test","streams":[
+    let pipeline = json!({"id":"test","streams":[
         {"name":"items","sync_mode":"full_refresh"},{"name":"other","sync_mode":"full_refresh"}]});
     let schema = json!({"type":"object","required":["id"],"properties":{"id":{"type":"integer"}}});
     compile_with_mapper(
         &source,
-        &connection,
+        &pipeline,
         Some(crate::mapping::Mapper::compile(&schema, "avro").unwrap()),
         Some(DestinationConfig {
             date_partitioning: None,
@@ -8281,7 +8275,7 @@ fn later_selected_stream_failure_keeps_every_old_view_and_skips_sink_finish() {
         &BTreeMap::new(),
     )
     .unwrap();
-    let pointer_path = "connections/test/commit-pointer.json";
+    let pointer_path = "pipelines/test/commit-pointer.json";
     let before: crate::commit::CommitPointer =
         serde_json::from_slice(&control.objects[pointer_path].bytes).unwrap();
     let mut http = Http::new(vec![(200, json!({"items":[{"id":9}]})), (400, json!({}))]);
@@ -8395,7 +8389,7 @@ fn cancellation_after_sink_finalization_still_prevents_pointer_publication() {
     ));
     assert!(finished.get());
     let pointer: crate::commit::CommitPointer =
-        serde_json::from_slice(&control.objects["connections/test/commit-pointer.json"].bytes)
+        serde_json::from_slice(&control.objects["pipelines/test/commit-pointer.json"].bytes)
             .unwrap();
     assert!(pointer.streams.is_empty());
     assert!(pointer.cursor_states.is_empty());
@@ -8480,7 +8474,7 @@ fn cancellation_publishes_a_fenced_cancelled_outcome_without_visible_outputs() {
     assert!(staged.get());
     assert!(!finished.get());
     let pointer: crate::commit::CommitPointer =
-        serde_json::from_slice(&control.objects["connections/test/commit-pointer.json"].bytes)
+        serde_json::from_slice(&control.objects["pipelines/test/commit-pointer.json"].bytes)
             .unwrap();
     assert!(pointer.streams.is_empty());
     assert!(pointer.cursor_states.is_empty());
@@ -8498,8 +8492,8 @@ fn later_page_retry_exhaustion_never_publishes_prior_pages_or_cursor() {
         POINTER_SCHEMA_VERSION, PreparedStream, SourceSyncMode,
     };
 
-    let (mut source, mut connection) = documents();
-    connection["streams"][0]["sync_mode"] = json!("incremental");
+    let (mut source, mut pipeline) = documents();
+    pipeline["streams"][0]["sync_mode"] = json!("incremental");
     source["streams"][0]["incremental_sync"] = json!({
         "type":"DatetimeBasedCursor", "cursor_field":"date",
         "datetime_format":"%Y-%m-%d", "start_datetime":"2026-09-01"
@@ -8518,7 +8512,7 @@ fn later_page_retry_exhaustion_never_publishes_prior_pages_or_cursor() {
     .unwrap();
     let output_identity = mapper.identity();
     let mut plan = compile_with_mapper(
-        &source, &connection, Some(mapper),
+        &source, &pipeline, Some(mapper),
         Some(DestinationConfig {
             date_partitioning: None,
             bucket: "test-bucket".into(), prefix: "data".into(),
@@ -8554,7 +8548,7 @@ fn later_page_retry_exhaustion_never_publishes_prior_pages_or_cursor() {
     }
     .prepare_incremental(PreparedStream {
         source_schema_observation: None,
-        connection_id: "test".into(),
+        pipeline_id: "test".into(),
         run_id: "seed".into(),
         attempt_id: "attempt".into(),
         stream: stream_key.clone(),
@@ -8577,7 +8571,7 @@ fn later_page_retry_exhaustion_never_publishes_prior_pages_or_cursor() {
         kept_objects: Vec::new(),
     })
     .unwrap();
-    let pointer_path = "connections/test/commit-pointer.json";
+    let pointer_path = "pipelines/test/commit-pointer.json";
     let mut store = CommitStore {
         generation: 7,
         ..CommitStore::default()
@@ -8665,7 +8659,7 @@ fn later_page_retry_exhaustion_never_publishes_prior_pages_or_cursor() {
 
 #[test]
 fn response_directed_retry_delay_is_rejected_during_compilation() {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     source["streams"][0]["retriever"]["requester"]["error_handler"] = json!({
         "type":"DefaultErrorHandler",
         "response_filters":[{"type":"HttpResponseFilter","http_codes":[503],"action":"RETRY"}],
@@ -8674,7 +8668,7 @@ fn response_directed_retry_delay_is_rejected_during_compilation() {
         "backoff_strategies":[{"type":"WaitTimeFromHeader","header":"Retry-After","jitter_range_in_seconds":1}]
     });
     assert!(matches!(
-        compile(&source, &connection),
+        compile(&source, &pipeline),
         Err(ExecutionError::Unsupported)
     ));
 }
@@ -8755,8 +8749,8 @@ fn abm_list_partitions_and_parent_dependency_order() {
 
 #[test]
 fn grouping_partition_router_batches_and_deduplicates_within_each_group() {
-    let (mut source, mut connection) = documents();
-    connection["config"] = json!({"country_ids":["a","a","b","c"]});
+    let (mut source, mut pipeline) = documents();
+    pipeline["config"] = json!({"country_ids":["a","a","b","c"]});
     source["streams"][0]["retriever"]["partition_router"] = json!({
         "type":"GroupingPartitionRouter",
         "group_size":2,
@@ -8767,7 +8761,7 @@ fn grouping_partition_router_batches_and_deduplicates_within_each_group() {
             "request_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"country"}
         }
     });
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(200, json!({"items":[]})), (200, json!({"items":[]}))]);
     let outcome = run(&plan, &mut http, Mode::Extract, &Limits::default())
         .0
@@ -8782,7 +8776,7 @@ fn grouping_partition_router_batches_and_deduplicates_within_each_group() {
 #[test]
 fn a_grouped_slice_carries_each_extra_field_as_the_list_of_its_values() {
     // gong: a parent's `extra_fields` under a grouping router read as lists over the group.
-    let (mut source, mut connection) = documents();
+    let (mut source, mut pipeline) = documents();
     let parent = stream("parent");
     source["streams"][0]["retriever"]["partition_router"] = json!({
         "type":"GroupingPartitionRouter",
@@ -8802,8 +8796,8 @@ fn a_grouped_slice_carries_each_extra_field_as_the_list_of_its_values() {
     source["streams"][0]["retriever"]["requester"]["request_parameters"] =
         json!({"started":"{{ stream_slice.extra_fields['started'] | join(',') }}"});
     source["streams"].as_array_mut().unwrap().push(parent);
-    connection["streams"] = json!([{"name":"items","sync_mode":"full_refresh"}]);
-    let plan = compile(&source, &connection).expect("grouped extra fields compile");
+    pipeline["streams"] = json!([{"name":"items","sync_mode":"full_refresh"}]);
+    let plan = compile(&source, &pipeline).expect("grouped extra fields compile");
     let mut http = Http::new(vec![
         (
             200,
@@ -8829,7 +8823,7 @@ fn a_grouped_slice_carries_each_extra_field_as_the_list_of_its_values() {
 
 #[test]
 fn grouping_partition_router_batches_substream_values() {
-    let (mut source, mut connection) = documents();
+    let (mut source, mut pipeline) = documents();
     let parent = stream("parent");
     source["streams"][0]["retriever"]["partition_router"] = json!({
         "type":"GroupingPartitionRouter",
@@ -8850,8 +8844,8 @@ fn grouping_partition_router_batches_substream_values() {
         }
     });
     source["streams"].as_array_mut().unwrap().push(parent);
-    connection["streams"] = json!([{"name":"items","sync_mode":"full_refresh"}]);
-    let plan = compile(&source, &connection).unwrap();
+    pipeline["streams"] = json!([{"name":"items","sync_mode":"full_refresh"}]);
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![
         (200, json!({"items":[{"id":1},{"id":1},{"id":2},{"id":3}]})),
         (200, json!({"items":[]})),
@@ -8867,7 +8861,7 @@ fn grouping_partition_router_batches_substream_values() {
 
 #[test]
 fn combined_extractor_unions_in_order_and_first_match_skips_empty_records() {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     source["streams"][0]["retriever"]["record_selector"]["extractor"] = json!({
         "type":"CombinedExtractor",
         "mode":"union",
@@ -8876,7 +8870,7 @@ fn combined_extractor_unions_in_order_and_first_match_skips_empty_records() {
             {"type":"DpathExtractor","field_path":["second"]}
         ]
     });
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(
         200,
         json!({
@@ -8897,7 +8891,7 @@ fn combined_extractor_unions_in_order_and_first_match_skips_empty_records() {
             {"type":"DpathExtractor","field_path":["second"]}
         ]
     });
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(
         200,
         json!({
@@ -8912,7 +8906,7 @@ fn combined_extractor_unions_in_order_and_first_match_skips_empty_records() {
 
 #[test]
 fn static_query_properties_become_repeated_bounded_query_parameters() {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     source["streams"][0]["retriever"]["requester"]["request_parameters"] = json!({
         "fields":{
             "type":"QueryProperties",
@@ -8920,7 +8914,7 @@ fn static_query_properties_become_repeated_bounded_query_parameters() {
             "always_include_properties":["updated_at","name"]
         }
     });
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(200, json!({"items":[{"id":1}]}))]);
     let (outcome, _) = run(&plan, &mut http, Mode::Extract, &Limits::default());
     outcome.unwrap();
@@ -8935,12 +8929,12 @@ fn static_query_properties_become_repeated_bounded_query_parameters() {
         "property_limit_type":"property_count",
         "property_limit":2
     });
-    assert!(compile(&source, &connection).is_ok());
+    assert!(compile(&source, &pipeline).is_ok());
 }
 
 #[test]
 fn query_property_selector_filters_catalog_fields_after_transformations() {
-    let (mut source, mut connection) = documents();
+    let (mut source, mut pipeline) = documents();
     source["streams"][0]["retriever"]["requester"]["request_parameters"] = json!({
         "fields": {
             "type": "QueryProperties",
@@ -8954,7 +8948,7 @@ fn query_property_selector_filters_catalog_fields_after_transformations() {
             }
         }
     });
-    connection["streams"][0]["configured_schema_properties"] = json!({
+    pipeline["streams"][0]["configured_schema_properties"] = json!({
         "ID": {"type": "integer"},
         "Email": {"type": "string"},
         "unused": {"type": "boolean"}
@@ -8962,13 +8956,13 @@ fn query_property_selector_filters_catalog_fields_after_transformations() {
     crate::manifest::audit(
         &source,
         "",
-        connection["config"]
+        pipeline["config"]
             .as_object()
             .unwrap_or(&serde_json::Map::new()),
         &BTreeSet::new(),
     )
     .expect("the selector and its transformations pass offline manifest audit");
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(200, json!({"items": [{"id": 1}]}))]);
     let (outcome, _) = run(&plan, &mut http, Mode::Extract, &Limits::default());
     outcome.unwrap();
@@ -8977,7 +8971,7 @@ fn query_property_selector_filters_catalog_fields_after_transformations() {
 
 #[test]
 fn endpoint_query_properties_are_fetched_once_and_chunked_before_data_reads() {
-    let (mut source, mut connection) = documents();
+    let (mut source, mut pipeline) = documents();
     source["streams"][0]["retriever"]["requester"]["request_parameters"] = json!({
         "fields": {
             "type": "QueryProperties",
@@ -9009,8 +9003,8 @@ fn endpoint_query_properties_are_fetched_once_and_chunked_before_data_reads() {
             }
         }
     });
-    connection["streams"][0]["configured_schema_properties"] = json!({"name": {"type": "string"}});
-    let plan = compile(&source, &connection).unwrap();
+    pipeline["streams"][0]["configured_schema_properties"] = json!({"name": {"type": "string"}});
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![
         (
             200,
@@ -9030,7 +9024,7 @@ fn endpoint_query_properties_are_fetched_once_and_chunked_before_data_reads() {
 
 #[test]
 fn dynamic_schema_loader_uses_one_bounded_sample_before_data_and_validates_rows() {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     source["streams"][0]["schema_loader"] = json!({
         "type":"DynamicSchemaLoader",
         "retriever":{
@@ -9045,7 +9039,7 @@ fn dynamic_schema_loader_uses_one_bounded_sample_before_data_and_validates_rows(
             "types_mapping":[{"current_type":"whole","target_type":"integer"}]
         }
     });
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![
         (
             200,
@@ -9084,14 +9078,14 @@ fn dynamic_schema_loader_uses_one_bounded_sample_before_data_and_validates_rows(
 
 #[test]
 fn source_schema_observations_precede_destination_field_layout() {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     source["streams"][0]["schema_loader"]["schema"] = json!({
         "type":"object", "required":["id"], "properties":{"id":{"type":"integer"}}
     });
     let destination_schema = json!({"type":"object","additionalProperties":true});
     let plan = compile_with_mapper(
         &source,
-        &connection,
+        &pipeline,
         Some(crate::mapping::Mapper::compile(&destination_schema, "avro").unwrap()),
         None,
     )
@@ -9129,7 +9123,7 @@ fn source_schema_observations_precede_destination_field_layout() {
 
 #[test]
 fn discover_resolves_a_dynamic_schema_with_one_request_and_emits_no_records() {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     source["streams"][0]["schema_loader"] = json!({
         "type":"DynamicSchemaLoader",
         "retriever":{
@@ -9144,7 +9138,7 @@ fn discover_resolves_a_dynamic_schema_with_one_request_and_emits_no_records() {
             "types_mapping":[{"current_type":"whole","target_type":"integer"}]
         }
     });
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(
         200,
         json!({"items":[{"fields":[{"name":"id","kind":"whole"},{"name":"label","kind":"string"}]}]}),
@@ -9167,7 +9161,7 @@ fn discover_resolves_a_dynamic_schema_with_one_request_and_emits_no_records() {
 
 #[test]
 fn discover_fails_when_the_schema_request_fails_or_returns_no_fields() {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     source["streams"][0]["schema_loader"] = json!({
         "type":"DynamicSchemaLoader",
         "retriever":{
@@ -9179,7 +9173,7 @@ fn discover_fails_when_the_schema_request_fails_or_returns_no_fields() {
             "schema_pointer":["fields"], "key_pointer":["name"], "type_pointer":["kind"]
         }
     });
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut failing = Http::new(vec![(500, json!({"error":"down"}))]);
     let (outcome, _) = run(&plan, &mut failing, Mode::Discover, &Limits::default());
     assert!(
@@ -9203,7 +9197,7 @@ fn discover_fails_when_the_schema_request_fails_or_returns_no_fields() {
 
 #[test]
 fn dynamic_schema_loader_rejects_unsupported_transformations_and_duplicate_keys() {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     source["streams"][0]["schema_loader"] = json!({
         "type":"DynamicSchemaLoader",
         "retriever":{"type":"SimpleRetriever","requester":{"type":"HttpRequester","url":"https://example.invalid/schema"},"record_selector":{"type":"RecordSelector","extractor":{"type":"DpathExtractor","field_path":["items"]}}},
@@ -9211,7 +9205,7 @@ fn dynamic_schema_loader_rejects_unsupported_transformations_and_duplicate_keys(
         "schema_filter":{"type":"RecordFilter","condition":"{{ record.keep }}"}
     });
     assert!(matches!(
-        compile(&source, &connection),
+        compile(&source, &pipeline),
         Err(ExecutionError::Unsupported)
     ));
 
@@ -9222,7 +9216,7 @@ fn dynamic_schema_loader_rejects_unsupported_transformations_and_duplicate_keys(
             "schema_type_identifier":{"schema_pointer":["fields"],"key_pointer":["name"]}
         }),
         &source,
-        &connection,
+        &pipeline,
         0,
     )
     .unwrap();
@@ -9248,7 +9242,7 @@ fn build_schema(record: &Value, plan: &super::plan::DynamicSchemaPlan) -> super:
 
 #[test]
 fn dynamic_schema_loader_builds_bounded_nested_complex_types() {
-    let (source, connection) = documents();
+    let (source, pipeline) = documents();
     let plan = super::compile_properties::dynamic_schema_loader(
         &json!({
             "type":"DynamicSchemaLoader",
@@ -9256,7 +9250,7 @@ fn dynamic_schema_loader_builds_bounded_nested_complex_types() {
             "schema_type_identifier":{"schema_pointer":["fields"],"key_pointer":["name"],"type_pointer":["kind"],"types_mapping":[{"current_type":["tags","labels"],"target_type":{"field_type":"array","items":{"field_type":"array","items":"string"}}}]}
         }),
         &source,
-        &connection,
+        &pipeline,
         0,
     )
     .unwrap();
@@ -9269,7 +9263,7 @@ fn dynamic_schema_loader_builds_bounded_nested_complex_types() {
         }))
     );
 
-    let (source, connection) = documents();
+    let (source, pipeline) = documents();
     let mut nested = json!("string");
     for _ in 0..33 {
         nested = json!({"field_type":"array","items":nested});
@@ -9279,13 +9273,13 @@ fn dynamic_schema_loader_builds_bounded_nested_complex_types() {
         "retriever":{"type":"SimpleRetriever","requester":{"type":"HttpRequester","url":"https://example.invalid/schema"},"record_selector":{"type":"RecordSelector","extractor":{"type":"DpathExtractor","field_path":["items"]}}},
         "schema_type_identifier":{"schema_pointer":["fields"],"key_pointer":["name"],"type_pointer":["kind"],"types_mapping":[{"current_type":"tags","target_type":nested}]}
     });
-    let plan = super::compile_properties::dynamic_schema_loader(&too_deep, &source, &connection, 0);
+    let plan = super::compile_properties::dynamic_schema_loader(&too_deep, &source, &pipeline, 0);
     assert!(matches!(plan, Err(ExecutionError::Configuration)));
 }
 
 #[test]
 fn dynamic_schema_loader_picks_the_first_conditional_type_and_transforms_the_properties() {
-    let (source, connection) = documents();
+    let (source, pipeline) = documents();
     let loader = json!({
         "type":"DynamicSchemaLoader",
         "retriever":{"type":"SimpleRetriever","requester":{"type":"HttpRequester","url":"https://example.invalid/schema"},"record_selector":{"type":"RecordSelector","extractor":{"type":"DpathExtractor","field_path":["items"]}}},
@@ -9308,7 +9302,7 @@ fn dynamic_schema_loader_picks_the_first_conditional_type_and_transforms_the_pro
         ]
     });
     let plan =
-        super::compile_properties::dynamic_schema_loader(&loader, &source, &connection, 0).unwrap();
+        super::compile_properties::dynamic_schema_loader(&loader, &source, &pipeline, 0).unwrap();
     let schema = build_schema(
         &json!({"fields":[
             {"name":"Created At","type":"createdTime","options":{"result":{"type":"dateTime"}}},
@@ -9350,14 +9344,14 @@ fn dynamic_schema_loader_picks_the_first_conditional_type_and_transforms_the_pro
             ]}
     });
     assert!(matches!(
-        super::compile_properties::dynamic_schema_loader(&shadowed, &source, &connection, 0),
+        super::compile_properties::dynamic_schema_loader(&shadowed, &source, &pipeline, 0),
         Err(ExecutionError::Configuration)
     ));
 }
 
 #[test]
 fn static_query_property_chunks_merge_records_before_emission() {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     source["streams"][0]["retriever"]["requester"]["request_parameters"] = json!({
         "fields":{
             "type":"QueryProperties",
@@ -9374,7 +9368,7 @@ fn static_query_property_chunks_merge_records_before_emission() {
             }
         }
     });
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![
         (200, json!({"items":[{"id":1,"first":"a"}]})),
         (200, json!({"items":[{"id":1,"second":"b"}]})),
@@ -9394,7 +9388,7 @@ fn static_query_property_chunks_merge_records_before_emission() {
 
 #[test]
 fn endpoint_discovered_properties_are_chunked_and_merged_by_key() {
-    let (mut source, mut connection) = documents();
+    let (mut source, mut pipeline) = documents();
     source["streams"][0]["retriever"]["requester"]["request_parameters"] = json!({
         "fields": {
             "type": "QueryProperties",
@@ -9417,9 +9411,9 @@ fn endpoint_discovered_properties_are_chunked_and_merged_by_key() {
             }
         }
     });
-    connection["streams"][0]["configured_schema_properties"] =
+    pipeline["streams"][0]["configured_schema_properties"] =
         json!({"first": {"type": "string"}, "second": {"type": "string"}});
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![
         (200, json!({"items":[{"name":"first"},{"name":"second"}]})),
         (200, json!({"items":[{"id":1,"first":"a"}]})),
@@ -9439,7 +9433,7 @@ fn endpoint_discovered_properties_are_chunked_and_merged_by_key() {
 
 #[test]
 fn a_chunk_record_without_the_merge_key_is_not_silently_dropped() {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     source["streams"][0]["retriever"]["requester"]["request_parameters"] = json!({
         "fields":{
             "type":"QueryProperties",
@@ -9453,7 +9447,7 @@ fn a_chunk_record_without_the_merge_key_is_not_silently_dropped() {
             }
         }
     });
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![
         (
             200,
@@ -9482,8 +9476,8 @@ fn grouping_partition_router_handles_group_size_boundaries_and_empty_lists() {
         (json!(["a", "b"]), 5, vec!["country=a&country=b"]),
         (json!([]), 2, vec![]),
     ] {
-        let (mut source, mut connection) = documents();
-        connection["config"] = json!({"country_ids": values});
+        let (mut source, mut pipeline) = documents();
+        pipeline["config"] = json!({"country_ids": values});
         source["streams"][0]["retriever"]["partition_router"] = json!({
             "type":"GroupingPartitionRouter",
             "group_size":group_size,
@@ -9494,7 +9488,7 @@ fn grouping_partition_router_handles_group_size_boundaries_and_empty_lists() {
                 "request_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"country"}
             }
         });
-        let plan = compile(&source, &connection).unwrap();
+        let plan = compile(&source, &pipeline).unwrap();
         let mut http = Http::new(
             (0..expected.len())
                 .map(|_| (200, json!({"items":[]})))
@@ -9513,7 +9507,7 @@ fn grouping_partition_router_handles_group_size_boundaries_and_empty_lists() {
 
 #[test]
 fn character_limited_property_chunks_repeat_always_fields() {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     source["streams"][0]["retriever"]["requester"]["request_parameters"] = json!({
         "fields":{
             "type":"QueryProperties",
@@ -9530,7 +9524,7 @@ fn character_limited_property_chunks_repeat_always_fields() {
             }
         }
     });
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![
         (200, json!({"items":[{"id":1,"x":"a"}]})),
         (200, json!({"items":[{"id":1,"y":"b"}]})),
@@ -9545,8 +9539,8 @@ fn character_limited_property_chunks_repeat_always_fields() {
 
 #[test]
 fn query_properties_resolve_config_templates_before_building_requests() {
-    let (mut source, mut connection) = documents();
-    connection["config"] = json!({"field_name":"display_name"});
+    let (mut source, mut pipeline) = documents();
+    pipeline["config"] = json!({"field_name":"display_name"});
     source["streams"][0]["retriever"]["requester"]["request_parameters"] = json!({
         "fields":{
             "type":"QueryProperties",
@@ -9554,7 +9548,7 @@ fn query_properties_resolve_config_templates_before_building_requests() {
             "always_include_properties":["updated_at"]
         }
     });
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(200, json!({"items":[{"id":1}]}))]);
     let (outcome, _) = run(&plan, &mut http, Mode::Extract, &Limits::default());
     outcome.unwrap();
@@ -9589,9 +9583,9 @@ fn abm_date_intervals_are_driven_by_injected_clock() {
 
 #[test]
 fn calendar_month_cursor_steps_follow_calendar_boundaries() {
-    let (mut source, mut connection) = documents();
-    connection["streams"][0]["sync_mode"] = json!("incremental");
-    connection["config"] = json!({"start":"2026-07-01"});
+    let (mut source, mut pipeline) = documents();
+    pipeline["streams"][0]["sync_mode"] = json!("incremental");
+    pipeline["config"] = json!({"start":"2026-07-01"});
     source["streams"][0]["incremental_sync"] = json!({
         "type":"DatetimeBasedCursor", "cursor_field":"date",
         "datetime_format":"%Y-%m-%d",
@@ -9603,7 +9597,7 @@ fn calendar_month_cursor_steps_follow_calendar_boundaries() {
     });
     source["streams"][0]["retriever"]["requester"]["path"] =
         "{{ stream_interval.start_time }}".into();
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![
         (200, json!({"items":[]})),
         (200, json!({"items":[]})),
@@ -9747,8 +9741,8 @@ fn parse_family_inputs(
 fn import_state_error_matrix() {
     // `single`: one incremental `items` stream on a datetime cursor (the first import test's plan).
     let single = {
-        let (mut source, mut connection) = documents();
-        connection["streams"][0]["sync_mode"] = json!("incremental");
+        let (mut source, mut pipeline) = documents();
+        pipeline["streams"][0]["sync_mode"] = json!("incremental");
         source["streams"][0]["incremental_sync"] = json!({
             "type":"DatetimeBasedCursor",
             "cursor_field":"updated_at",
@@ -9759,11 +9753,11 @@ fn import_state_error_matrix() {
             "start_time_option":{"type":"RequestOption", "inject_into":"request_parameter", "field_name":"start"},
             "end_time_option":{"type":"RequestOption", "inject_into":"request_parameter", "field_name":"end"}
         });
-        compile(&source, &connection).unwrap()
+        compile(&source, &pipeline).unwrap()
     };
     // `mixed`: incremental `items` plus full-refresh `other` (the protocol-read test's plan).
     let mixed = {
-        let (mut source, mut connection) = documents();
+        let (mut source, mut pipeline) = documents();
         source["streams"] = json!([stream("items"), stream("other")]);
         source["streams"][0]["incremental_sync"] = json!({
             "type":"DatetimeBasedCursor",
@@ -9772,11 +9766,11 @@ fn import_state_error_matrix() {
             "cursor_datetime_formats":["%Y-%m-%d"],
             "start_datetime":"2020-01-01"
         });
-        connection["streams"] = json!([
+        pipeline["streams"] = json!([
             {"name":"items","sync_mode":"incremental"},
             {"name":"other","sync_mode":"full_refresh"}
         ]);
-        compile(&source, &connection).unwrap()
+        compile(&source, &pipeline).unwrap()
     };
     let valid = json!({"updated_at":"2026-09-27T12:30:00Z"});
     let imported = BTreeMap::from([(0, json!("2026-09-27T12:30:00Z"))]);
@@ -9912,8 +9906,8 @@ fn import_state_error_matrix() {
 
 #[test]
 fn imports_airbyte_per_stream_state_only_when_cursor_identity_and_value_match() {
-    let (mut source, mut connection) = documents();
-    connection["streams"][0]["sync_mode"] = json!("incremental");
+    let (mut source, mut pipeline) = documents();
+    pipeline["streams"][0]["sync_mode"] = json!("incremental");
     source["streams"][0]["incremental_sync"] = json!({
         "type":"DatetimeBasedCursor",
         "cursor_field":"updated_at",
@@ -9924,7 +9918,7 @@ fn imports_airbyte_per_stream_state_only_when_cursor_identity_and_value_match() 
         "start_time_option":{"type":"RequestOption", "inject_into":"request_parameter", "field_name":"start"},
         "end_time_option":{"type":"RequestOption", "inject_into":"request_parameter", "field_name":"end"}
     });
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let airbyte_state = json!({
         "type":"STREAM",
         "stream":{
@@ -9958,7 +9952,7 @@ fn imports_airbyte_per_stream_state_only_when_cursor_identity_and_value_match() 
 
 #[test]
 fn protocol_read_state_accepts_partial_stream_checkpoints_for_mixed_sync_modes() {
-    let (mut source, mut connection) = documents();
+    let (mut source, mut pipeline) = documents();
     source["streams"] = json!([stream("items"), stream("other")]);
     source["streams"][0]["incremental_sync"] = json!({
         "type":"DatetimeBasedCursor",
@@ -9967,11 +9961,11 @@ fn protocol_read_state_accepts_partial_stream_checkpoints_for_mixed_sync_modes()
         "cursor_datetime_formats":["%Y-%m-%d"],
         "start_datetime":"2020-01-01"
     });
-    connection["streams"] = json!([
+    pipeline["streams"] = json!([
         {"name":"items","sync_mode":"incremental"},
         {"name":"other","sync_mode":"full_refresh"}
     ]);
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let stream_state = json!({
         "state_type":"STREAM",
         "stream":{
@@ -10008,9 +10002,9 @@ fn protocol_read_state_accepts_partial_stream_checkpoints_for_mixed_sync_modes()
 
 #[test]
 fn imports_airbyte_per_partition_state_and_rejects_unknown_or_duplicate_partitions() {
-    let (mut source, mut connection) = documents();
-    connection["streams"][0]["sync_mode"] = json!("incremental");
-    connection["config"] = json!({"country_ids":["a","b"]});
+    let (mut source, mut pipeline) = documents();
+    pipeline["streams"][0]["sync_mode"] = json!("incremental");
+    pipeline["config"] = json!({"country_ids":["a","b"]});
     source["streams"][0]["incremental_sync"] = json!({
         "type":"DatetimeBasedCursor",
         "cursor_field":"updated_at",
@@ -10025,7 +10019,7 @@ fn imports_airbyte_per_partition_state_and_rejects_unknown_or_duplicate_partitio
         "cursor_field":"country",
         "request_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"country"}
     });
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let state = |countries: &[(&str, &str)]| {
         json!({
             "type":"STREAM",
@@ -10068,9 +10062,9 @@ fn imports_airbyte_per_partition_state_and_rejects_unknown_or_duplicate_partitio
 
 #[test]
 fn imports_declared_legacy_per_partition_state_atomically() {
-    let (mut source, mut connection) = documents();
-    connection["streams"][0]["sync_mode"] = json!("incremental");
-    connection["config"] = json!({"country_ids":["a","b"]});
+    let (mut source, mut pipeline) = documents();
+    pipeline["streams"][0]["sync_mode"] = json!("incremental");
+    pipeline["config"] = json!({"country_ids":["a","b"]});
     source["streams"][0]["incremental_sync"] = json!({
         "type":"DatetimeBasedCursor",
         "cursor_field":"updated_at",
@@ -10088,7 +10082,7 @@ fn imports_declared_legacy_per_partition_state_atomically() {
     source["streams"][0]["state_migrations"] = json!([
         {"type":"LegacyToPerPartitionStateMigration"}
     ]);
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let stream_message = |stream_state| {
         json!({
             "type":"STREAM",
@@ -10132,7 +10126,7 @@ fn imports_declared_legacy_per_partition_state_atomically() {
         .as_object_mut()
         .unwrap()
         .remove("state_migrations");
-    let undeclared = compile(&source, &connection).unwrap();
+    let undeclared = compile(&source, &pipeline).unwrap();
     assert_eq!(
         undeclared.import_airbyte_stream_state(&stream_message(json!({
             "a":{"updated_at":"2026-09-20"}
@@ -10140,8 +10134,8 @@ fn imports_declared_legacy_per_partition_state_atomically() {
         Err(ExecutionError::Configuration)
     );
 
-    let (mut parent_source, mut parent_connection) = documents();
-    parent_connection["streams"][0]["sync_mode"] = json!("incremental");
+    let (mut parent_source, mut parent_pipeline) = documents();
+    parent_pipeline["streams"][0]["sync_mode"] = json!("incremental");
     parent_source["streams"][0]["incremental_sync"] =
         source["streams"][0]["incremental_sync"].clone();
     parent_source["streams"][0]["retriever"]["partition_router"] = json!({
@@ -10161,8 +10155,8 @@ fn imports_declared_legacy_per_partition_state_atomically() {
     parent_source["streams"][0]["state_migrations"] = json!([
         {"type":"LegacyToPerPartitionStateMigration"}
     ]);
-    parent_connection["streams"] = json!([{"name":"items","sync_mode":"incremental"}]);
-    let parent_plan = compile(&parent_source, &parent_connection).unwrap();
+    parent_pipeline["streams"] = json!([{"name":"items","sync_mode":"incremental"}]);
+    let parent_plan = compile(&parent_source, &parent_pipeline).unwrap();
     let parent_state = stream_message(json!({"9":{"updated_at":"2026-09-20"}}));
     let parent_imported = parent_plan
         .import_airbyte_stream_state(&parent_state)
@@ -10184,12 +10178,12 @@ fn imports_declared_legacy_per_partition_state_atomically() {
 
 #[test]
 fn legacy_partition_state_migration_rejects_unsupported_declarations() {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     source["streams"][0]["state_migrations"] = json!([
         {"type":"CustomStateMigration","class_name":"example.Migration"}
     ]);
     assert_eq!(
-        compile(&source, &connection).err(),
+        compile(&source, &pipeline).err(),
         Some(ExecutionError::Unsupported)
     );
 
@@ -10197,16 +10191,16 @@ fn legacy_partition_state_migration_rejects_unsupported_declarations() {
         {"type":"LegacyToPerPartitionStateMigration"}
     ]);
     assert_eq!(
-        compile(&source, &connection).err(),
+        compile(&source, &pipeline).err(),
         Some(ExecutionError::Unsupported)
     );
 }
 
 #[test]
 fn imported_partition_cursors_resume_and_advance_independently() {
-    let (mut source, mut connection) = documents();
-    connection["streams"][0]["sync_mode"] = json!("incremental");
-    connection["config"] = json!({"country_ids":["a","b"]});
+    let (mut source, mut pipeline) = documents();
+    pipeline["streams"][0]["sync_mode"] = json!("incremental");
+    pipeline["config"] = json!({"country_ids":["a","b"]});
     source["streams"][0]["incremental_sync"] = json!({
         "type":"DatetimeBasedCursor",
         "cursor_field":"updated_at",
@@ -10223,7 +10217,7 @@ fn imported_partition_cursors_resume_and_advance_independently() {
         "cursor_field":"country",
         "request_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"country"}
     });
-    let mut plan = compile(&source, &connection).unwrap();
+    let mut plan = compile(&source, &pipeline).unwrap();
     plan.set_cursor_identity(crate::commit::CursorIdentity {
         manifest_version: "0.1.0".into(),
         manifest_sha256: "a".repeat(64),
@@ -10290,9 +10284,9 @@ fn imported_partition_cursors_resume_and_advance_independently() {
 }
 
 fn imported_state_documents(partitioned: bool) -> (Value, Value) {
-    let (mut source, mut connection) = documents();
-    connection["streams"][0]["sync_mode"] = json!("incremental");
-    connection["config"] = json!({"country_ids":["a","b"]});
+    let (mut source, mut pipeline) = documents();
+    pipeline["streams"][0]["sync_mode"] = json!("incremental");
+    pipeline["config"] = json!({"country_ids":["a","b"]});
     source["streams"][0]["incremental_sync"] = json!({
         "type":"DatetimeBasedCursor",
         "cursor_field":"updated_at",
@@ -10311,7 +10305,7 @@ fn imported_state_documents(partitioned: bool) -> (Value, Value) {
             "request_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"country"}
         });
     }
-    (source, connection)
+    (source, pipeline)
 }
 
 fn run_with_imported_state(
@@ -10337,8 +10331,8 @@ fn run_with_imported_state(
 
 #[test]
 fn an_imported_scalar_cursor_resumes_the_next_run_and_unparseable_values_are_rejected() {
-    let (source, connection) = imported_state_documents(false);
-    let mut plan = compile(&source, &connection).unwrap();
+    let (source, pipeline) = imported_state_documents(false);
+    let mut plan = compile(&source, &pipeline).unwrap();
     plan.set_cursor_identity(crate::commit::CursorIdentity {
         manifest_version: "0.1.0".into(),
         manifest_sha256: "a".repeat(64),
@@ -10374,8 +10368,8 @@ fn an_imported_scalar_cursor_resumes_the_next_run_and_unparseable_values_are_rej
 
 #[test]
 fn a_partition_missing_from_imported_state_starts_at_the_configured_start() {
-    let (source, connection) = imported_state_documents(true);
-    let mut plan = compile(&source, &connection).unwrap();
+    let (source, pipeline) = imported_state_documents(true);
+    let mut plan = compile(&source, &pipeline).unwrap();
     plan.set_cursor_identity(crate::commit::CursorIdentity {
         manifest_version: "0.1.0".into(),
         manifest_sha256: "a".repeat(64),
@@ -10408,8 +10402,8 @@ fn a_partition_missing_from_imported_state_starts_at_the_configured_start() {
 
 #[test]
 fn global_or_malformed_partition_state_is_rejected() {
-    let (source, connection) = imported_state_documents(true);
-    let mut plan = compile(&source, &connection).unwrap();
+    let (source, pipeline) = imported_state_documents(true);
+    let mut plan = compile(&source, &pipeline).unwrap();
     plan.set_cursor_identity(crate::commit::CursorIdentity {
         manifest_version: "0.1.0".into(),
         manifest_sha256: "a".repeat(64),
@@ -10433,7 +10427,7 @@ fn global_or_malformed_partition_state_is_rejected() {
 
 #[test]
 fn substream_state_import_checks_resolved_parent_partition_membership() {
-    let (mut source, mut connection) = documents();
+    let (mut source, mut pipeline) = documents();
     let parent = stream("parent");
     source["streams"][0]["incremental_sync"] = json!({
         "type":"DatetimeBasedCursor",
@@ -10454,8 +10448,8 @@ fn substream_state_import_checks_resolved_parent_partition_membership() {
         }]
     });
     source["streams"].as_array_mut().unwrap().push(parent);
-    connection["streams"] = json!([{"name":"items","sync_mode":"incremental"}]);
-    let plan = compile(&source, &connection).unwrap();
+    pipeline["streams"] = json!([{"name":"items","sync_mode":"incremental"}]);
+    let plan = compile(&source, &pipeline).unwrap();
     let airbyte_state = |parent_ids: &[i64]| {
         json!({
             "type":"STREAM",
@@ -10517,14 +10511,14 @@ fn substream_state_import_checks_resolved_parent_partition_membership() {
 
 #[test]
 fn datetime_cursor_aliases_must_match_the_selected_stream_and_requester() {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     let cursor = json!({
         "type":"DatetimeBasedCursor", "cursor_field":"date",
         "datetime_format":"%Y-%m-%d", "start_datetime":"2026-09-01",
         "incremental_cursor":"date", "name":"items", "path":"items"
     });
     source["streams"][0]["incremental_sync"] = cursor.clone();
-    compile(&source, &connection).unwrap();
+    compile(&source, &pipeline).unwrap();
 
     for (alias, contradictory_value) in [
         ("incremental_cursor", "timestamp"),
@@ -10535,7 +10529,7 @@ fn datetime_cursor_aliases_must_match_the_selected_stream_and_requester() {
         source["streams"][0]["incremental_sync"] = cursor.clone();
         source["streams"][0]["incremental_sync"][alias] = contradictory_value.into();
         assert!(
-            compile(&source, &connection).is_err(),
+            compile(&source, &pipeline).is_err(),
             "accepted mismatched alias {alias}"
         );
     }
@@ -10543,14 +10537,14 @@ fn datetime_cursor_aliases_must_match_the_selected_stream_and_requester() {
 
 #[test]
 fn incrementing_count_cursor_compares_large_integer_values_exactly() {
-    let (mut source, mut connection) = documents();
-    connection["streams"][0]["sync_mode"] = json!("incremental");
+    let (mut source, mut pipeline) = documents();
+    pipeline["streams"][0]["sync_mode"] = json!("incremental");
     source["streams"][0]["incremental_sync"] = json!({
         "type":"IncrementingCountCursor",
         "cursor_field":"sequence",
         "start_value":0
     });
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(
         200,
         json!({"items":[
@@ -10584,8 +10578,8 @@ fn incrementing_count_cursor_compares_large_integer_values_exactly() {
 
 #[test]
 fn state_delegating_stream_selects_full_or_incremental_branch_from_committed_state() {
-    let (mut source, mut connection) = documents();
-    connection["streams"][0]["sync_mode"] = json!("incremental");
+    let (mut source, mut pipeline) = documents();
+    pipeline["streams"][0]["sync_mode"] = json!("incremental");
     let cursor = json!({
         "type":"DatetimeBasedCursor", "cursor_field":"date",
         "datetime_format":"%Y-%m-%d", "start_datetime":"2026-09-01"
@@ -10600,7 +10594,7 @@ fn state_delegating_stream_selects_full_or_incremental_branch_from_committed_sta
         "full_refresh_stream":full,
         "incremental_stream":incremental
     });
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(200, json!({"items":[{"id":1,"date":"2026-09-27"}]}))]);
     let mut full_sink = Sink::default();
     let full_result = plan
@@ -10644,8 +10638,8 @@ fn state_delegating_stream_selects_full_or_incremental_branch_from_committed_sta
 
 #[test]
 fn state_delegating_api_retention_period_falls_back_to_full_refresh_for_old_or_unparseable_state() {
-    let (mut source, mut connection) = documents();
-    connection["streams"][0]["sync_mode"] = json!("incremental");
+    let (mut source, mut pipeline) = documents();
+    pipeline["streams"][0]["sync_mode"] = json!("incremental");
     let mut full = stream("items");
     full["incremental_sync"] = json!({
         "type":"DatetimeBasedCursor", "cursor_field":"date",
@@ -10661,7 +10655,7 @@ fn state_delegating_api_retention_period_falls_back_to_full_refresh_for_old_or_u
         "incremental_stream":incremental,
         "api_retention_period":"P7D"
     });
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     // The test clock reads 2026-09-27: a week of retention keeps 2026-09-26 and
     // drops 2026-09-10; a value that is not a date cannot be trusted either.
     for (state, branch, start) in [
@@ -10700,8 +10694,8 @@ fn state_delegating_api_retention_period_falls_back_to_full_refresh_for_old_or_u
 
 #[test]
 fn no_state_lookback_stays_at_configured_start_and_future_end_is_capped() {
-    let (mut source, mut connection) = documents();
-    connection["config"] = json!({"days":2});
+    let (mut source, mut pipeline) = documents();
+    pipeline["config"] = json!({"days":2});
     source["streams"][0]["incremental_sync"] = json!({
         "type":"DatetimeBasedCursor", "cursor_field":"date",
         "datetime_format":"%Y-%m-%d", "start_datetime":"2026-09-26",
@@ -10709,7 +10703,7 @@ fn no_state_lookback_stays_at_configured_start_and_future_end_is_capped() {
         "cursor_granularity":"P1D", "lookback_window":"P{{ config['days'] }}D",
         "start_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"start"}
     });
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(200, json!({"items":[]})), (200, json!({"items":[]}))]);
     let report = run(&plan, &mut http, Mode::Extract, &Limits::default())
         .0
@@ -10720,7 +10714,7 @@ fn no_state_lookback_stays_at_configured_start_and_future_end_is_capped() {
     assert!(http.requests[1].url.ends_with("start=2026-09-27"));
 
     source["streams"][0]["incremental_sync"]["start_datetime"] = "2026-10-01".into();
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![]);
     let report = run(&plan, &mut http, Mode::Extract, &Limits::default())
         .0
@@ -10729,10 +10723,10 @@ fn no_state_lookback_stays_at_configured_start_and_future_end_is_capped() {
     assert_eq!((report.requests, report.partitions), (0, 0));
 
     // A saved cursor already past `end_datetime` also describes an empty range (0 requests).
-    connection["streams"][0]["sync_mode"] = json!("incremental");
+    pipeline["streams"][0]["sync_mode"] = json!("incremental");
     source["streams"][0]["incremental_sync"]["start_datetime"] = "2026-09-01".into();
     source["streams"][0]["incremental_sync"]["end_datetime"] = "2026-09-20".into();
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![]);
     let mut sink = Sink::default();
     let outcome = plan
@@ -10755,15 +10749,15 @@ fn no_state_lookback_stays_at_configured_start_and_future_end_is_capped() {
 
 #[test]
 fn incremental_execution_resumes_with_lookback_and_returns_typed_maximum() {
-    let (mut source, mut connection) = documents();
-    connection["streams"][0]["sync_mode"] = json!("incremental");
+    let (mut source, mut pipeline) = documents();
+    pipeline["streams"][0]["sync_mode"] = json!("incremental");
     source["streams"][0]["incremental_sync"] = json!({
         "type":"DatetimeBasedCursor", "cursor_field":"date",
         "datetime_format":"%Y-%m-%d", "start_datetime":"2026-09-01",
         "end_datetime":"2026-09-28", "lookback_window":"P2D",
         "start_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"start"}
     });
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(
         200,
         json!({"items":[{"id":1,"date":"2026-09-25"},{"id":2,"date":"2026-09-27"},{"id":3,"date":"2026-09-27"}]}),
@@ -10791,8 +10785,8 @@ fn incremental_execution_resumes_with_lookback_and_returns_typed_maximum() {
 
 #[test]
 fn a_global_substream_cursor_keeps_one_value_for_every_partition() {
-    let (mut source, mut connection) = documents();
-    connection["streams"][0]["sync_mode"] = json!("incremental");
+    let (mut source, mut pipeline) = documents();
+    pipeline["streams"][0]["sync_mode"] = json!("incremental");
     source["streams"][0]["retriever"]["partition_router"] = json!({
         "type":"ListPartitionRouter","values":["a","b"],"cursor_field":"folder"
     });
@@ -10802,7 +10796,7 @@ fn a_global_substream_cursor_keeps_one_value_for_every_partition() {
         "global_substream_cursor":true,
         "start_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"start"}
     });
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![
         (200, json!({"items":[{"id":1,"date":"2026-09-22"}]})),
         (200, json!({"items":[{"id":2,"date":"2026-09-25"}]})),
@@ -10917,7 +10911,7 @@ fn an_api_key_token_may_read_two_secrets_with_short_text_between() {
 #[test]
 fn an_api_key_may_travel_in_a_form_body() {
     // canny: `inject_into: body_data` puts the key in a form field of a POST, to the API's own
-    // fixed host. The key is still the secret the connection references.
+    // fixed host. The key is still the secret the pipeline references.
     let (mut s, mut c) = documents();
     let requester = &mut s["streams"][0]["retriever"]["requester"];
     requester["http_method"] = json!("POST");
@@ -11014,15 +11008,15 @@ fn a_cursor_granularity_may_be_zero_or_whole_months() {
             vec!["2024-01-01", "2024-02-01", "2024-03-01"],
         ),
     ] {
-        let (mut source, mut connection) = documents();
-        connection["streams"][0]["sync_mode"] = json!("incremental");
+        let (mut source, mut pipeline) = documents();
+        pipeline["streams"][0]["sync_mode"] = json!("incremental");
         source["streams"][0]["incremental_sync"] = json!({
             "type":"DatetimeBasedCursor", "cursor_field":"date",
             "datetime_format":"%Y-%m-%d", "start_datetime":"2024-01-01",
             "end_datetime":end, "step":step, "cursor_granularity":granularity,
             "start_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"start"}
         });
-        let plan = compile(&source, &connection).unwrap();
+        let plan = compile(&source, &pipeline).unwrap();
         let mut http = Http::new(vec![(200, json!({"items":[]})); windows.len()]);
         let mut sink = Sink::default();
         plan.execute_with_cursor_state(
@@ -11058,15 +11052,15 @@ fn a_step_of_whole_months_or_years_slices_by_the_calendar() {
             vec!["2024-01-01", "2024-07-01", "2025-01-01", "2025-07-01"],
         ),
     ] {
-        let (mut source, mut connection) = documents();
-        connection["streams"][0]["sync_mode"] = json!("incremental");
+        let (mut source, mut pipeline) = documents();
+        pipeline["streams"][0]["sync_mode"] = json!("incremental");
         source["streams"][0]["incremental_sync"] = json!({
             "type":"DatetimeBasedCursor", "cursor_field":"date",
             "datetime_format":"%Y-%m-%d", "start_datetime":"2024-01-01",
             "end_datetime":"2025-12-31", "step":step, "cursor_granularity":"P1D",
             "start_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"start"}
         });
-        let plan = compile(&source, &connection).unwrap();
+        let plan = compile(&source, &pipeline).unwrap();
         let mut http = Http::new(vec![(200, json!({"items":[]})); windows.len()]);
         let mut sink = Sink::default();
         plan.execute_with_cursor_state(
@@ -11103,15 +11097,15 @@ fn a_lookback_window_may_be_calendar_months_as_isodate_keeps_them() {
         ("P1Y", "2026-09-27", "2025-09-27"),
         ("P2D", "2026-09-27", "2026-09-25"),
     ] {
-        let (mut source, mut connection) = documents();
-        connection["streams"][0]["sync_mode"] = json!("incremental");
+        let (mut source, mut pipeline) = documents();
+        pipeline["streams"][0]["sync_mode"] = json!("incremental");
         source["streams"][0]["incremental_sync"] = json!({
             "type":"DatetimeBasedCursor", "cursor_field":"date",
             "datetime_format":"%Y-%m-%d", "start_datetime":"2020-01-01",
             "end_datetime":"2026-09-28", "lookback_window":lookback,
             "start_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"start"}
         });
-        let plan = compile(&source, &connection).unwrap();
+        let plan = compile(&source, &pipeline).unwrap();
         let mut http = Http::new(vec![(200, json!({"items":[{"id":1,"date":"2026-09-27"}]}))]);
         let mut sink = Sink::default();
         plan.execute_with_cursor_state(
@@ -11138,14 +11132,14 @@ fn a_lookback_window_may_be_calendar_months_as_isodate_keeps_them() {
     }
     // A negative or absurd span is refused.
     for refused in ["P1.5M", "P101Y", "-P1M"] {
-        let (mut source, mut connection) = documents();
-        connection["streams"][0]["sync_mode"] = json!("incremental");
+        let (mut source, mut pipeline) = documents();
+        pipeline["streams"][0]["sync_mode"] = json!("incremental");
         source["streams"][0]["incremental_sync"] = json!({
             "type":"DatetimeBasedCursor", "cursor_field":"date",
             "datetime_format":"%Y-%m-%d", "start_datetime":"2020-01-01",
             "lookback_window":refused
         });
-        assert!(compile(&source, &connection).is_err(), "{refused}");
+        assert!(compile(&source, &pipeline).is_err(), "{refused}");
     }
 }
 
@@ -11169,8 +11163,8 @@ fn a_cursor_format_may_carry_plain_text_around_a_known_format() {
             "2026-09-27T10:11:12.1234560",
         ),
     ] {
-        let (mut source, mut connection) = documents();
-        connection["streams"][0]["sync_mode"] = json!("incremental");
+        let (mut source, mut pipeline) = documents();
+        pipeline["streams"][0]["sync_mode"] = json!("incremental");
         source["streams"][0]["incremental_sync"] = json!({
             "type":"DatetimeBasedCursor", "cursor_field":"date",
             "cursor_datetime_formats":[format], "datetime_format":format,
@@ -11178,7 +11172,7 @@ fn a_cursor_format_may_carry_plain_text_around_a_known_format() {
             "end_datetime":{"type":"MinMaxDatetime","datetime":"2026-09-28T00:00:00+0000","datetime_format":"%Y-%m-%dT%H:%M:%S%z"},
             "start_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"since"}
         });
-        let plan = compile(&source, &connection).unwrap();
+        let plan = compile(&source, &pipeline).unwrap();
         let mut http = Http::new(vec![(200, json!({"items":[{"id":1,"date":record}]}))]);
         let mut sink = Sink::default();
         let outcome = plan
@@ -11203,25 +11197,25 @@ fn a_cursor_format_may_carry_plain_text_around_a_known_format() {
     }
     // Text with a `%` of its own, a template, or a format that is not around a known one stays out.
     for refused in ["created_on:%Q", "{{ x }}%Y-%m-%d", "%Y-%m-%d%", "only text"] {
-        let (mut source, mut connection) = documents();
-        connection["streams"][0]["sync_mode"] = json!("incremental");
+        let (mut source, mut pipeline) = documents();
+        pipeline["streams"][0]["sync_mode"] = json!("incremental");
         source["streams"][0]["incremental_sync"] = json!({
             "type":"DatetimeBasedCursor", "cursor_field":"date",
             "datetime_format":refused, "start_datetime":"2026-09-01"
         });
-        assert!(compile(&source, &connection).is_err(), "{refused}");
+        assert!(compile(&source, &pipeline).is_err(), "{refused}");
     }
 }
 
 #[test]
 fn a_record_without_a_cursor_value_is_emitted_and_does_not_move_the_state() {
-    let (mut source, mut connection) = documents();
-    connection["streams"][0]["sync_mode"] = json!("incremental");
+    let (mut source, mut pipeline) = documents();
+    pipeline["streams"][0]["sync_mode"] = json!("incremental");
     source["streams"][0]["incremental_sync"] = json!({
         "type":"DatetimeBasedCursor", "cursor_field":"date",
         "datetime_format":"%Y-%m-%d", "start_datetime":"2026-09-01"
     });
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     // As the CDK's cursor: the record is synced, and the state comes from the records that
     // carry a cursor value (here, none).
     let mut http = Http::new(vec![(
@@ -11255,14 +11249,14 @@ fn a_record_without_a_cursor_value_is_emitted_and_does_not_move_the_state() {
 
 #[test]
 fn unsupported_min_max_datetime_formats_reject_during_compilation() {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     source["streams"][0]["incremental_sync"] = json!({
         "type":"DatetimeBasedCursor", "cursor_field":"date",
         "datetime_format":"%Y-%m-%d",
         "start_datetime":{"type":"MinMaxDatetime","datetime":"2026-09-26","datetime_format":"%c"}
     });
     assert!(matches!(
-        compile(&source, &connection),
+        compile(&source, &pipeline),
         Err(ExecutionError::Unsupported)
     ));
 }
@@ -11512,26 +11506,26 @@ fn unselected_bad_templates_options_and_config_collisions_fail_compilation() {
 
 #[test]
 fn a_spec_may_carry_the_inert_advanced_auth_metadata() {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     source["spec"] = json!({"type":"Spec","connection_specification":{"type":"object"},
         "advanced_auth":{"auth_flow_type":"oauth2.0","predicate_key":["credentials","auth_type"],
             "predicate_value":"Client","oauth_config_specification":{}}});
-    assert!(compile(&source, &connection).is_ok());
+    assert!(compile(&source, &pipeline).is_ok());
     source["spec"]["unknown_field"] = json!(1);
-    assert!(compile(&source, &connection).is_err());
+    assert!(compile(&source, &pipeline).is_err());
 }
 
 #[test]
 fn resolved_secret_obeys_original_config_schema_before_http() {
-    let (mut source, mut connection) = documents();
-    connection["secrets"] = json!({"api_key":"projects/test/secrets/key/versions/latest"});
+    let (mut source, mut pipeline) = documents();
+    pipeline["secrets"] = json!({"api_key":"projects/test/secrets/key/versions/latest"});
     source["spec"] = json!({"type":"Spec","connection_specification":{
         "type":"object","required":["api_key"],
         "properties":{"api_key":{"type":"string","const":"different-secret-canary"}}
     }});
     // A real credential cannot be validated offline; resolve it once, then
     // reject its value without issuing any API request or admitting records.
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![]);
     let mut secrets = Secrets::default();
     let mut sink = Sink::default();
@@ -11553,7 +11547,7 @@ fn resolved_secret_obeys_original_config_schema_before_http() {
 
     source["spec"]["connection_specification"]["properties"]["api_key"]["const"] =
         "SECRET-canary".into();
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(200, json!({"items":[]}))]);
     run(&plan, &mut http, Mode::Extract, &Limits::default())
         .0
@@ -11563,34 +11557,34 @@ fn resolved_secret_obeys_original_config_schema_before_http() {
 
 #[test]
 fn malformed_secret_schema_is_rejected_while_offline() {
-    let (mut source, mut connection) = documents();
-    connection["secrets"] = json!({"api_key":"projects/test/secrets/key/versions/latest"});
+    let (mut source, mut pipeline) = documents();
+    pipeline["secrets"] = json!({"api_key":"projects/test/secrets/key/versions/latest"});
     source["spec"] = json!({"connection_specification":{
         "type":"object","properties":{"api_key":{"type":"invalid-type"}}
     }});
     assert!(matches!(
-        compile(&source, &connection),
+        compile(&source, &pipeline),
         Err(ExecutionError::Configuration)
     ));
 }
 
 #[test]
 fn explicit_json_decoder_executes_and_unknown_options_fail_offline() {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     source["streams"][0]["retriever"]["decoder"] = json!({"type":"JsonDecoder"});
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(200, json!({"items":[{"id":1}]}))]);
     let (result, sink) = run(&plan, &mut http, Mode::Extract, &Limits::default());
     assert_eq!(result.unwrap().report.records, 1);
     assert_eq!(sink.pages, vec![(0, vec![json!({"id":1})])]);
     source["streams"][0]["retriever"]["decoder"] = json!({"type":"JsonDecoder","extra":true});
     assert!(matches!(
-        compile(&source, &connection),
+        compile(&source, &pipeline),
         Err(ExecutionError::Unsupported)
     ));
 
     source["streams"][0]["retriever"]["decoder"] = json!({"type":"JsonlDecoder"});
-    let plan = compile(&source, &connection).expect("supported JSON Lines decoder compiles");
+    let plan = compile(&source, &pipeline).expect("supported JSON Lines decoder compiles");
     assert!(matches!(
         plan.streams[0].decoder,
         super::decode::Decoder::JsonLines
@@ -11599,9 +11593,9 @@ fn explicit_json_decoder_executes_and_unknown_options_fail_offline() {
 
 #[test]
 fn malformed_non_json_page_is_rejected_before_any_records_reach_the_sink() {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     source["streams"][0]["retriever"]["decoder"] = json!({"type":"JsonlDecoder"});
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http {
         replies: VecDeque::from([HttpResponse {
             status: 200,
@@ -11640,10 +11634,10 @@ fn submicrosecond_cursor_durations_cannot_silently_round_to_zero() {
 #[test]
 fn invalid_header_controls_are_rejected_before_transport() {
     for value in ["bad\0value", "bad\rvalue", "bad\nvalue", "bad\u{7f}value"] {
-        let (mut source, connection) = documents();
+        let (mut source, pipeline) = documents();
         source["streams"][0]["retriever"]["requester"]["request_headers"] = json!({"X-Test":value});
         assert!(matches!(
-            compile(&source, &connection),
+            compile(&source, &pipeline),
             Err(ExecutionError::UnsafeRequest)
         ));
     }
@@ -11651,8 +11645,8 @@ fn invalid_header_controls_are_rejected_before_transport() {
 
 #[test]
 fn oversized_operator_limits_fail_before_network_and_sink_effects() {
-    let (source, connection) = documents();
-    let plan = compile(&source, &connection).unwrap();
+    let (source, pipeline) = documents();
+    let plan = compile(&source, &pipeline).unwrap();
     for limits in [
         Limits {
             response_bytes: usize::MAX,
@@ -11761,13 +11755,13 @@ fn a_cursor_value_may_be_an_expression_followed_by_text() {
 
 #[test]
 fn a_cursor_value_accepts_a_double_quoted_key_before_text() {
-    let (mut source, connection) = cursor_documents(
+    let (mut source, pipeline) = cursor_documents(
         r#"{{ response["tray"] + 1 }}/cuttings"#,
         json!({"type":"RequestPath"}),
     );
     source["streams"][0]["retriever"]["paginator"]["pagination_strategy"]["stop_condition"] =
         json!(r#"{{ not response.get("tray", {}) }}"#);
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![
         (200, json!({"items":[{"id":1}],"tray":1})),
         (200, json!({"items":[{"id":2}]})),
@@ -12485,8 +12479,8 @@ fn response_header_names_match_case_insensitively_including_link() {
 
 #[test]
 fn oauth_failures_commit_nothing_and_persist_no_token() {
-    let (mut source, mut connection) = documents();
-    connection["secrets"] = json!({
+    let (mut source, mut pipeline) = documents();
+    pipeline["secrets"] = json!({
         "client_id":"projects/test/secrets/key/versions/latest",
         "client_secret":"projects/test/secrets/key/versions/latest",
         "refresh_token":"projects/test/secrets/key/versions/latest"
@@ -12501,7 +12495,7 @@ fn oauth_failures_commit_nothing_and_persist_no_token() {
     let schema = json!({"type":"object","required":["id"],"properties":{"id":{"type":"integer"}}});
     let plan = compile_with_mapper(
         &source,
-        &connection,
+        &pipeline,
         Some(crate::mapping::Mapper::compile(&schema, "avro").unwrap()),
         Some(DestinationConfig {
             date_partitioning: None,
@@ -12536,7 +12530,7 @@ fn oauth_failures_commit_nothing_and_persist_no_token() {
             !text.contains("TOKEN-canary") && !text.contains("SECRET-canary")
         })
     };
-    let pointer_path = "connections/test/commit-pointer.json";
+    let pointer_path = "pipelines/test/commit-pointer.json";
     for (reply, expected) in [
         (
             (
@@ -12696,10 +12690,10 @@ fn oauth_failures_commit_nothing_and_persist_no_token() {
 #[test]
 fn a_predicate_may_read_the_first_item_of_a_nested_list_the_way_gmail_does() {
     let predicate = "{{ ((response.get('error', {}).get('errors', [{}]) | first).get('reason', '')) in ['rateLimitExceeded', 'userRateLimitExceeded'] }}";
-    let (source, connection) = predicate_source(json!([
+    let (source, pipeline) = predicate_source(json!([
         {"type":"HttpResponseFilter","predicate":predicate,"action":"IGNORE"}
     ]));
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     for (body, ignored) in [
         (
             json!({"error":{"errors":[{"reason":"rateLimitExceeded"}]}}),
@@ -12723,7 +12717,7 @@ fn a_predicate_may_read_the_first_item_of_a_nested_list_the_way_gmail_does() {
 
 #[test]
 fn a_grandchild_path_reads_the_partition_of_its_parent_as_parent_slice() {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     let mut pages = stream("pages");
     pages["retriever"]["requester"]["path"] = json!("docs/{{ stream_partition.doc_id }}/pages");
     pages["retriever"]["partition_router"] = json!({
@@ -12743,7 +12737,7 @@ fn a_grandchild_path_reads_the_partition_of_its_parent_as_parent_slice() {
         .as_array_mut()
         .unwrap()
         .extend([pages.clone(), stream("docs")]);
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![
         (200, json!({"items":[{"id":1}]})),
         (200, json!({"items":[{"id":10},{"id":11}]})),
@@ -12771,7 +12765,7 @@ fn a_grandchild_path_reads_the_partition_of_its_parent_as_parent_slice() {
 
 #[test]
 fn a_path_reads_a_field_of_an_object_partition_value() {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     source["streams"][0]["retriever"]["requester"]["path"] =
         json!("projects/{{ stream_partition.parent.project_id }}/entries");
     source["streams"][0]["retriever"]["partition_router"] = json!({
@@ -12783,7 +12777,7 @@ fn a_path_reads_a_field_of_an_object_partition_value() {
         .as_array_mut()
         .unwrap()
         .push(stream("parent_a"));
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![
         (200, json!({"items":[{"id":1,"data":{"project_id":7}}]})),
         (200, json!({"items":[{"id":100}]})),
@@ -12798,12 +12792,12 @@ fn a_path_reads_a_field_of_an_object_partition_value() {
 
 #[test]
 fn a_response_filter_may_match_by_text_in_the_body_with_no_status_listed() {
-    let (source, connection) = predicate_source(json!([
+    let (source, pipeline) = predicate_source(json!([
         {"type":"HttpResponseFilter","http_codes":[],"action":"IGNORE",
             "error_message_contains":"no_active_subscription"},
         {"type":"HttpResponseFilter","action":"IGNORE","http_codes":[404]}
     ]));
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     for (status, body, ignored) in [
         (405, json!({"code":"no_active_subscription"}), true),
         (400, json!({"error":"x no_active_subscription y"}), true),
@@ -12815,42 +12809,42 @@ fn a_response_filter_may_match_by_text_in_the_body_with_no_status_listed() {
         assert_eq!(result.is_ok(), ignored, "{status} {body}");
     }
     for bad in [json!(3), json!("a\u{7}b")] {
-        let (source, connection) = predicate_source(json!([
+        let (source, pipeline) = predicate_source(json!([
             {"type":"HttpResponseFilter","action":"IGNORE","error_message_contains":bad}
         ]));
-        assert!(compile(&source, &connection).is_err());
+        assert!(compile(&source, &pipeline).is_err());
     }
 }
 
 #[test]
 fn an_empty_error_message_text_never_matches_and_a_pasted_backoff_is_ignored() {
     // The CDK tests `if not self.error_message_contains`; a filter with a status still applies.
-    let (source, connection) = predicate_source(json!([
+    let (source, pipeline) = predicate_source(json!([
         {"type":"HttpResponseFilter","action":"IGNORE","http_codes":[404],"error_message_contains":""},
         {"type":"HttpResponseFilter","action":"IGNORE","error_message_contains":""},
         {"type":"HttpResponseFilter","action":"IGNORE","http_codes":[405],
             "backoff_strategies":[{"type":"ExponentialBackoffStrategy","factor":2}],
             "backoff_strategy":{"type":"ConstantBackoffStrategy","backoff_time_in_seconds":60}}
     ]));
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     for (status, ignored) in [(404, true), (405, true), (400, false)] {
         let mut http = Http::new(vec![(status, json!({"error":"x"}))]);
         let (result, _) = run(&plan, &mut http, Mode::Extract, &Limits::default());
         assert_eq!(result.is_ok(), ignored, "{status}");
     }
     // A pasted backoff is read as nothing, so it may not carry a template.
-    let (source, connection) = predicate_source(json!([
+    let (source, pipeline) = predicate_source(json!([
         {"type":"HttpResponseFilter","action":"IGNORE","http_codes":[404],
             "backoff_strategy":{"type":"ConstantBackoffStrategy","backoff_time_in_seconds":"{{ config['x'] }}"}}
     ]));
-    assert!(compile(&source, &connection).is_err());
+    assert!(compile(&source, &pipeline).is_err());
 }
 
 #[test]
 fn a_cursor_bound_may_choose_between_a_config_key_and_the_clock_with_an_if_block() {
-    let (mut source, mut connection) = documents();
-    connection["streams"][0]["sync_mode"] = json!("incremental");
-    connection["config"] = json!({"sales_start":"2026-09-01"});
+    let (mut source, mut pipeline) = documents();
+    pipeline["streams"][0]["sync_mode"] = json!("incremental");
+    pipeline["config"] = json!({"sales_start":"2026-09-01"});
     let bound = "{%- if 'sales_start' in config and config['sales_start'] and config['sales_start'] != 'None' -%} {{- config['sales_start'] -}} {%- else -%} {{- (today_utc() - duration('P365D')).strftime('%Y-%m-%d') -}} {%- endif -%}";
     source["streams"][0]["incremental_sync"] = json!({
         "type":"DatetimeBasedCursor","cursor_field":"date","cursor_granularity":"P1D",
@@ -12863,7 +12857,7 @@ fn a_cursor_bound_may_choose_between_a_config_key_and_the_clock_with_an_if_block
             "datetime":"{{ (today_utc() - duration('P1D')).strftime('%Y-%m-%d') }}",
             "datetime_format":"%Y-%m-%d"}
     });
-    compile(&source, &connection).unwrap();
+    compile(&source, &pipeline).unwrap();
 }
 
 #[test]
@@ -12886,26 +12880,26 @@ fn a_cursor_step_may_be_weeks_or_a_mix_of_days_and_hours() {
         assert!(duration(refused, false).is_err(), "{refused}");
     }
     assert!(duration("PT0S", true).is_ok());
-    let (mut source, mut connection) = documents();
-    connection["streams"][0]["sync_mode"] = json!("incremental");
+    let (mut source, mut pipeline) = documents();
+    pipeline["streams"][0]["sync_mode"] = json!("incremental");
     source["streams"][0]["incremental_sync"] = json!({
         "type":"DatetimeBasedCursor","cursor_field":"date","datetime_format":"%Y-%m-%d",
         "cursor_granularity":"P1D","step":"P1W",
         "start_datetime":"2026-09-01","end_datetime":"2026-09-30"
     });
-    compile(&source, &connection).unwrap();
+    compile(&source, &pipeline).unwrap();
 }
 
 #[test]
 fn a_page_size_may_travel_in_a_header() {
-    let (mut source, connection) = cursor_documents(
+    let (mut source, pipeline) = cursor_documents(
         "{{ response.next }}",
         json!({"type":"RequestOption","inject_into":"request_parameter","field_name":"page"}),
     );
     let paginator = &mut source["streams"][0]["retriever"]["paginator"];
     paginator["pagination_strategy"]["page_size"] = json!(10);
     paginator["page_size_option"] = json!({"type":"RequestOption","inject_into":"header","field_name":"X-Pagination-Page-Size"});
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![
         (200, json!({"items":[{"id":1}],"next":"p2"})),
         (200, json!({"items":[{"id":2}]})),
@@ -12927,7 +12921,7 @@ fn a_page_size_may_travel_in_a_header() {
 #[test]
 fn a_parent_written_inline_needs_no_entry_in_streams() {
     for same_name_declared_differently in [false, true] {
-        let (mut source, connection) = documents();
+        let (mut source, pipeline) = documents();
         let mut parent = stream("parent_a");
         parent["retriever"]["requester"]["path"] = json!("parents");
         source["streams"][0]["retriever"]["partition_router"] = json!({
@@ -12943,7 +12937,7 @@ fn a_parent_written_inline_needs_no_entry_in_streams() {
                 .unwrap()
                 .push(stream("parent_a"));
         }
-        let plan = compile(&source, &connection).unwrap();
+        let plan = compile(&source, &pipeline).unwrap();
         let mut http = Http::new(vec![
             (200, json!({"items":[{"id":1},{"id":2}]})),
             (200, json!({"items":[{"id":10}]})),
@@ -12965,8 +12959,8 @@ fn an_absent_or_empty_request_option_is_left_out_as_the_cdk_does() {
         (json!({"q":"x y"}), "q=x+y", false),
         (json!({}), "q=", true),
     ] {
-        let (mut source, mut connection) = documents();
-        connection["config"] = config;
+        let (mut source, mut pipeline) = documents();
+        pipeline["config"] = config;
         let requester = &mut source["streams"][0]["retriever"]["requester"];
         requester["request_parameters"] = json!({
             "q":"{{ config['q'] }}",
@@ -12974,7 +12968,7 @@ fn an_absent_or_empty_request_option_is_left_out_as_the_cdk_does() {
             "kept":"1"
         });
         requester["request_headers"] = json!({"X-Q":"{{ config['q'] }}"});
-        let plan = compile(&source, &connection).unwrap();
+        let plan = compile(&source, &pipeline).unwrap();
         let mut http = Http::new(vec![(200, json!({"items":[{"id":1}]}))]);
         run(&plan, &mut http, Mode::Extract, &Limits::default())
             .0
@@ -13051,7 +13045,7 @@ fn daily_windows_in(
     mode: Mode,
     mapped: bool,
 ) -> (Result<ExecutionOutcome>, Sink, DailyWindows) {
-    let (mut source, mut connection) = documents();
+    let (mut source, mut pipeline) = documents();
     source["streams"][0]["retriever"]["requester"]["path"] = json!("items");
     source["streams"][0]["schema_loader"]["schema"]["properties"]["date"] =
         json!({"type":"string"});
@@ -13063,7 +13057,7 @@ fn daily_windows_in(
         "end_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"end"}
     });
     source["concurrency_level"] = json!({"type":"ConcurrencyLevel","default_concurrency":workers});
-    connection["streams"][0]["sync_mode"] = json!("incremental");
+    pipeline["streams"][0]["sync_mode"] = json!("incremental");
     let mapper = mapped.then(|| {
         crate::mapping::Mapper::compile_with_metadata(
             &json!({"type":"object","required":["id"],"properties":{"id":{"type":"integer"},"date":{"type":"string"}}}),
@@ -13071,7 +13065,7 @@ fn daily_windows_in(
         )
         .unwrap()
     });
-    let plan = super::compile::compile_with_mapper(&source, &connection, mapper, None).unwrap();
+    let plan = super::compile::compile_with_mapper(&source, &pipeline, mapper, None).unwrap();
     let mut http = DailyWindows {
         days: Arc::new(Mutex::new(Vec::new())),
         active: Arc::new(AtomicUsize::new(0)),
@@ -13259,7 +13253,7 @@ impl HttpPort for ByPath {
 
 #[test]
 fn a_parent_shared_by_two_children_is_read_once_per_run() {
-    let (mut source, mut connection) = documents();
+    let (mut source, mut pipeline) = documents();
     let child = |name: &str| {
         let mut child = stream(name);
         child["retriever"]["requester"]["path"] =
@@ -13274,11 +13268,11 @@ fn a_parent_shared_by_two_children_is_read_once_per_run() {
         child
     };
     source["streams"] = json!([stream("items"), child("first"), child("second")]);
-    connection["streams"] = json!([
+    pipeline["streams"] = json!([
         {"name":"first","sync_mode":"full_refresh"},
         {"name":"second","sync_mode":"full_refresh"}
     ]);
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = ByPath(Vec::new());
     let mut sink = Sink::default();
     plan.execute_with_cursor_state(
@@ -13311,8 +13305,8 @@ fn a_parent_shared_by_two_children_is_read_once_per_run() {
 #[test]
 fn an_async_report_may_be_larger_than_one_page() {
     // A 2 MiB report with a 1 MiB page limit: the report has its own (larger) bound.
-    let (source, connection) = async_documents();
-    let plan = compile(&source, &connection).unwrap();
+    let (source, pipeline) = async_documents();
+    let plan = compile(&source, &pipeline).unwrap();
     let filler = "x".repeat(1000);
     let records = (0..2000)
         .map(|id| format!(r#"{{"id":{id},"pad":"{filler}"}}"#))
@@ -13357,7 +13351,7 @@ fn an_async_report_may_be_larger_than_one_page() {
 
 #[test]
 fn an_incremental_dependency_reads_the_parent_from_the_cursor_the_child_committed() {
-    let (mut source, mut connection) = documents();
+    let (mut source, mut pipeline) = documents();
     let cursor = |field: &str, option: &str| {
         json!({
             "type":"DatetimeBasedCursor","cursor_field":field,"datetime_format":"%Y-%m-%d",
@@ -13380,8 +13374,8 @@ fn an_incremental_dependency_reads_the_parent_from_the_cursor_the_child_committe
         }]
     });
     source["streams"] = json!([parent, child]);
-    connection["streams"] = json!([{"name":"child","sync_mode":"incremental"}]);
-    let plan = compile(&source, &connection).unwrap();
+    pipeline["streams"] = json!([{"name":"child","sync_mode":"incremental"}]);
+    let plan = compile(&source, &pipeline).unwrap();
     let mut first = Http::new(vec![
         (
             200,
@@ -13437,7 +13431,7 @@ fn an_incremental_dependency_reads_the_parent_from_the_cursor_the_child_committe
 }
 
 fn incremental_dependency_plan(child_mode: &str) -> ExecutionPlan {
-    let (mut source, mut connection) = documents();
+    let (mut source, mut pipeline) = documents();
     let cursor = |field: &str, option: &str| {
         json!({
             "type":"DatetimeBasedCursor","cursor_field":field,"datetime_format":"%Y-%m-%d",
@@ -13460,8 +13454,8 @@ fn incremental_dependency_plan(child_mode: &str) -> ExecutionPlan {
         }]
     });
     source["streams"] = json!([parent, child]);
-    connection["streams"] = json!([{"name":"child","sync_mode":child_mode}]);
-    compile(&source, &connection).unwrap()
+    pipeline["streams"] = json!([{"name":"child","sync_mode":child_mode}]);
+    compile(&source, &pipeline).unwrap()
 }
 
 #[test]
@@ -13521,7 +13515,7 @@ fn a_views_runs_are_counted_from_the_end_of_each_object_path() {
         object("staging/conn/x/staging/conn/run-1/attempt/stream=items/part-00000.avro"),
         object("staging/conn/x/staging/conn/run-1/attempt/stream=items/part-00001.avro"),
         object("staging/conn/x/staging/conn/run-2/attempt/stream=items/part-00000.avro"),
-        // Another connection's object, and a path that is not a staged part.
+        // Another pipeline's object, and a path that is not a staged part.
         object("staging/other/run-3/attempt/stream=items/part-00000.avro"),
         object("data/conn/run-4.avro"),
     ];
@@ -13553,7 +13547,7 @@ fn every_async_http_phase_preserves_safe_source_failure_evidence() {
                 SourceHttpAction::Retry,
             ),
         ] {
-            let (mut source, connection) = async_documents();
+            let (mut source, pipeline) = async_documents();
             for requester in [
                 "creation_requester",
                 "polling_requester",
@@ -13569,7 +13563,7 @@ fn every_async_http_phase_preserves_safe_source_failure_evidence() {
                     source["streams"][0]["retriever"]["polling_requester"]["error_handler"].clone();
                 async_http_phase_requester(&mut source, phase)["error_handler"] = handler;
             }
-            let plan = compile(&source, &connection).unwrap();
+            let plan = compile(&source, &pipeline).unwrap();
             let mut replies = async_http_phase_prefix(phase);
             replies.push((
                 status,
@@ -13709,7 +13703,7 @@ fn async_http_pagination_actions_are_rejected_by_auxiliary_compiler_guards() {
         "download_requester",
     ] {
         for action in ["RESET_PAGINATION", "SPLIT_REQUEST_WINDOW"] {
-            let (mut source, connection) = async_documents();
+            let (mut source, pipeline) = async_documents();
             source["streams"][0]["retriever"][phase]["error_handler"] = json!({
                 "type":"DefaultErrorHandler","response_filters":[
                     {"type":"HttpResponseFilter","http_codes":[400],"action":action}
@@ -13718,7 +13712,7 @@ fn async_http_pagination_actions_are_rejected_by_auxiliary_compiler_guards() {
             // compile_aux_requester supplies neither a paginator nor a splitting policy.
             // The ordinary request compiler rejects these actions before any source effects.
             assert_eq!(
-                compile(&source, &connection).err(),
+                compile(&source, &pipeline).err(),
                 Some(ExecutionError::Unsupported),
                 "{phase} {action}"
             );
@@ -13770,13 +13764,13 @@ fn async_http_ignore_on_success_preserves_each_phase_response() {
         "polling_requester",
         "download_requester",
     ] {
-        let (mut source, connection) = async_documents();
+        let (mut source, pipeline) = async_documents();
         source["streams"][0]["retriever"][phase]["error_handler"] = json!({
             "type":"DefaultErrorHandler","response_filters":[
                 {"type":"HttpResponseFilter","http_codes":[200],"action":"IGNORE"}
             ]
         });
-        let plan = compile(&source, &connection).unwrap();
+        let plan = compile(&source, &pipeline).unwrap();
         let mut replies = async_http_phase_prefix("download_requester");
         replies.push((200, br#"{"records":[{"id":9}]}"#.to_vec()));
         let mut http = AsyncHttp::new(replies);
@@ -13808,12 +13802,12 @@ fn async_http_no_response_exhaustion_preserves_valid_transport_evidence() {
         "download_target_requester",
         "download_requester",
     ] {
-        let (mut source, connection) = async_documents();
+        let (mut source, pipeline) = async_documents();
         async_http_phase_requester(&mut source, phase)["error_handler"] = json!({
             "type":"DefaultErrorHandler","max_retries":1,
             "backoff_strategies":[{"type":"ConstantBackoffStrategy","backoff_time_in_seconds":0}]
         });
-        let plan = compile(&source, &connection).unwrap();
+        let plan = compile(&source, &pipeline).unwrap();
         let prefix = async_http_phase_prefix(phase);
         let attempts = if phase == "creation_requester" { 1 } else { 2 };
         let expected_requests = prefix.len() + attempts;
@@ -13859,7 +13853,7 @@ fn async_http_no_response_exhaustion_preserves_valid_transport_evidence() {
 
 #[test]
 fn async_http_refresh_action_keeps_valid_failure_evidence() {
-    let (mut source, mut connection) = async_documents();
+    let (mut source, mut pipeline) = async_documents();
     let creation = &mut source["streams"][0]["retriever"]["creation_requester"];
     creation["authenticator"] = json!({
         "type":"OAuthAuthenticator","client_id":"{{ config['client_id'] }}",
@@ -13869,12 +13863,12 @@ fn async_http_refresh_action_keeps_valid_failure_evidence() {
     creation["error_handler"] = json!({"type":"DefaultErrorHandler","response_filters":[
         {"type":"HttpResponseFilter","http_codes":[401],"action":"REFRESH_TOKEN_THEN_RETRY"}
     ]});
-    connection["secrets"] = json!({
+    pipeline["secrets"] = json!({
         "client_id":"projects/test/secrets/key/versions/7",
         "client_secret":"projects/test/secrets/key/versions/7",
         "refresh_token":"projects/test/secrets/key/versions/7"
     });
-    let plan = compile(&source, &connection)
+    let plan = compile(&source, &pipeline)
         .expect("dynamic auth permits this action to reach an async requester");
     let mut http = AsyncHttp::new(vec![
         (
@@ -13969,11 +13963,11 @@ fn async_http_retry_stops_keep_phase_context_without_extra_effects() {
                 SourceHttpStopReason::Budget,
             ),
         ] {
-            let (mut source, connection) = async_documents();
+            let (mut source, pipeline) = async_documents();
             async_http_phase_requester(&mut source, phase)["error_handler"] = json!({
                 "type":"DefaultErrorHandler", "backoff_strategies":[strategy]
             });
-            let plan = compile(&source, &connection).unwrap();
+            let plan = compile(&source, &pipeline).unwrap();
             let mut replies = async_http_phase_prefix(phase);
             let prefix_len = replies.len();
             let waited = limits.requests == 1;
@@ -14045,13 +14039,13 @@ fn async_http_byte_bound_after_retry_wait_keeps_the_failed_attempt() {
         "download_target_requester",
         "download_requester",
     ] {
-        let (mut source, connection) = async_documents();
+        let (mut source, pipeline) = async_documents();
         async_http_phase_requester(&mut source, phase)["error_handler"] = json!({
             "type":"DefaultErrorHandler", "backoff_strategies":[
                 {"type":"ConstantBackoffStrategy", "backoff_time_in_seconds":1}
             ]
         });
-        let plan = compile(&source, &connection).unwrap();
+        let plan = compile(&source, &pipeline).unwrap();
         let mut replies = async_http_phase_prefix(phase);
         let total_bytes = replies.iter().map(|(_, body)| body.len()).sum::<usize>() + 2;
         replies.push((503, b"{}".to_vec()));
@@ -14108,13 +14102,13 @@ fn async_http_success_clears_context_before_the_next_phase_budget_stop() {
         "download_target_requester",
         "download_requester",
     ] {
-        let (mut source, connection) = async_documents();
+        let (mut source, pipeline) = async_documents();
         async_http_phase_requester(&mut source, phase)["error_handler"] = json!({
             "type":"DefaultErrorHandler", "backoff_strategies":[
                 {"type":"ConstantBackoffStrategy", "backoff_time_in_seconds":1}
             ]
         });
-        let plan = compile(&source, &connection).unwrap();
+        let plan = compile(&source, &pipeline).unwrap();
         let mut replies = async_http_phase_prefix(phase);
         let request_limit = replies.len() + 2;
         replies.push((503, b"{}".to_vec()));
@@ -14177,7 +14171,7 @@ fn async_http_success_clears_context_before_the_next_phase_budget_stop() {
 
 #[test]
 fn async_http_retry_deadline_keeps_context_and_preserves_job_abort() {
-    let (mut source, connection) = async_documents();
+    let (mut source, pipeline) = async_documents();
     let retriever = &mut source["streams"][0]["retriever"];
     retriever["polling_job_timeout"] = json!(1);
     retriever["polling_requester"]["error_handler"] = json!({
@@ -14189,7 +14183,7 @@ fn async_http_retry_deadline_keeps_context_and_preserves_job_abort() {
         "type":"HttpRequester", "http_method":"POST",
         "url":"https://api.example.invalid/exports/{{ creation_response.id }}/abort"
     });
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = AsyncHttp::new(vec![
         (200, br#"{"id":"job-retry-deadline"}"#.to_vec()),
         (503, b"{}".to_vec()),
@@ -14251,13 +14245,13 @@ fn async_http_completed_wait_keeps_context_when_the_clock_reaches_the_deadline()
         "download_target_requester",
         "download_requester",
     ] {
-        let (mut source, connection) = async_documents();
+        let (mut source, pipeline) = async_documents();
         async_http_phase_requester(&mut source, phase)["error_handler"] = json!({
             "type":"DefaultErrorHandler", "backoff_strategies":[
                 {"type":"ConstantBackoffStrategy", "backoff_time_in_seconds":1}
             ]
         });
-        let plan = compile(&source, &connection).unwrap();
+        let plan = compile(&source, &pipeline).unwrap();
         let mut replies = async_http_phase_prefix(phase);
         replies.push((503, b"{}".to_vec()));
         let expected_requests = replies.len();
@@ -14352,11 +14346,11 @@ fn async_http_transport_stops_keep_absent_status_across_all_phases() {
                 1,
             ),
         ] {
-            let (mut source, connection) = async_documents();
+            let (mut source, pipeline) = async_documents();
             async_http_phase_requester(&mut source, phase)["error_handler"] = json!({
                 "type":"DefaultErrorHandler", "backoff_strategies":[strategy]
             });
-            let plan = compile(&source, &connection).unwrap();
+            let plan = compile(&source, &pipeline).unwrap();
             let prefix = async_http_phase_prefix(phase);
             let expected_requests = prefix.len() + 1;
             if waited == 1 {
@@ -14442,13 +14436,13 @@ fn async_http_response_budget_metadata_replaces_previous_failure_in_each_phase()
     ] {
         for current_status in [200, 503] {
             for previous_failure in [false, true] {
-                let (mut source, connection) = async_documents();
+                let (mut source, pipeline) = async_documents();
                 async_http_phase_requester(&mut source, phase)["error_handler"] = json!({
                     "type":"DefaultErrorHandler", "backoff_strategies":[
                         {"type":"ConstantBackoffStrategy","backoff_time_in_seconds":0}
                     ]
                 });
-                let plan = compile(&source, &connection).unwrap();
+                let plan = compile(&source, &pipeline).unwrap();
                 let mut replies = async_http_phase_prefix(phase);
                 let creation_stops = phase == "creation_requester" && previous_failure;
                 let attempts = 1 + usize::from(previous_failure && !creation_stops);
@@ -14525,7 +14519,7 @@ fn async_http_oversized_success_uses_status_before_predicates_in_each_phase() {
         "download_requester",
     ] {
         for previous_failure in [false, true] {
-            let (mut source, connection) = async_documents();
+            let (mut source, pipeline) = async_documents();
             async_http_phase_requester(&mut source, phase)["error_handler"] = json!({
                 "type":"DefaultErrorHandler", "backoff_strategies":[
                     {"type":"ConstantBackoffStrategy","backoff_time_in_seconds":0}
@@ -14534,7 +14528,7 @@ fn async_http_oversized_success_uses_status_before_predicates_in_each_phase() {
                     {"type":"HttpResponseFilter","predicate":"{{ response.get('marker') }}","action":"FAIL"}
                 ]
             });
-            let plan = compile(&source, &connection).unwrap();
+            let plan = compile(&source, &pipeline).unwrap();
             let mut replies = async_http_phase_prefix(phase);
             let creation_stops = phase == "creation_requester" && previous_failure;
             let attempts = 1 + usize::from(previous_failure && !creation_stops);
@@ -14617,7 +14611,7 @@ fn async_http_oversized_success_uses_status_before_predicates_in_each_phase() {
 #[test]
 fn async_http_header_wait_aborts_only_for_a_job_time_stop() {
     for time_bound in [false, true] {
-        let (mut source, connection) = async_documents();
+        let (mut source, pipeline) = async_documents();
         let retriever = &mut source["streams"][0]["retriever"];
         retriever["polling_job_timeout"] = json!(1);
         retriever["polling_requester"]["error_handler"] = json!({
@@ -14629,7 +14623,7 @@ fn async_http_header_wait_aborts_only_for_a_job_time_stop() {
             "type":"HttpRequester", "http_method":"POST",
             "url":"https://api.example.invalid/exports/{{ creation_response.id }}/abort"
         });
-        let plan = compile(&source, &connection).unwrap();
+        let plan = compile(&source, &pipeline).unwrap();
         let mut http = AsyncHttp::new(vec![
             (200, br#"{"id":"job-header-wait"}"#.to_vec()),
             (429, b"{}".to_vec()),
@@ -14690,7 +14684,7 @@ fn async_http_header_wait_aborts_only_for_a_job_time_stop() {
 #[test]
 fn async_http_lease_bound_retry_wait_does_not_expire_or_abort_the_job() {
     for constant in [false, true] {
-        let (mut source, connection) = async_documents();
+        let (mut source, pipeline) = async_documents();
         let retriever = &mut source["streams"][0]["retriever"];
         retriever["polling_job_timeout"] = json!(1);
         let strategy = if constant {
@@ -14705,7 +14699,7 @@ fn async_http_lease_bound_retry_wait_does_not_expire_or_abort_the_job() {
             "type":"HttpRequester", "http_method":"POST",
             "url":"https://api.example.invalid/exports/{{ creation_response.id }}/abort"
         });
-        let plan = compile(&source, &connection).unwrap();
+        let plan = compile(&source, &pipeline).unwrap();
         let mut http = AsyncHttp::new(vec![
             (200, br#"{"id":"job-lease-bound"}"#.to_vec()),
             (429, b"{}".to_vec()),
@@ -14790,13 +14784,13 @@ mod secret_reference_aliases;
 
 #[test]
 fn data_integrity_ignored_later_page_fails_the_read() {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     source["streams"][0]["retriever"]["paginator"] = paginator("PageIncrement");
     source["streams"][0]["retriever"]["requester"]["error_handler"] = json!({
         "type":"DefaultErrorHandler",
         "response_filters":[{"type":"HttpResponseFilter","http_codes":[404],"action":"IGNORE"}]
     });
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![
         (200, json!({"items":[{"id":1},{"id":2}]})),
         (404, json!({})),
@@ -14811,13 +14805,13 @@ fn data_integrity_ignored_later_page_fails_the_read() {
 
 #[test]
 fn data_integrity_unsafe_reset_fails_instead_of_appending_a_page_twice() {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     source["streams"][0]["retriever"]["paginator"] = paginator("PageIncrement");
     source["streams"][0]["retriever"]["requester"]["error_handler"] = json!({
         "type":"DefaultErrorHandler",
         "response_filters":[{"type":"HttpResponseFilter","http_codes":[404],"action":"RESET_PAGINATION"}]
     });
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let full_page = json!({"items":[{"id":1},{"id":2}]});
     let mut http = Http::new(vec![
         (200, full_page.clone()),
@@ -14836,7 +14830,7 @@ fn data_integrity_unsafe_reset_fails_instead_of_appending_a_page_twice() {
 
 #[test]
 fn r6_7_record_limit_reset_at_exact_eof_succeeds_without_restarting() {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     let retriever = &mut source["streams"][0]["retriever"];
     retriever["paginator"] = json!({
         "type": "DefaultPaginator",
@@ -14858,7 +14852,7 @@ fn r6_7_record_limit_reset_at_exact_eof_succeeds_without_restarting() {
             "number_of_records": 2
         }
     });
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     // Exact EOF: the single page delivers 2 records (equal to the reset limit) and no next token.
     let mut http = Http::new(vec![(
         200,
@@ -14872,7 +14866,7 @@ fn r6_7_record_limit_reset_at_exact_eof_succeeds_without_restarting() {
 
 /// A cursor-paginated stream whose plain reset is bounded to two records.
 fn record_limit_reset_source() -> (Value, Value) {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     let retriever = &mut source["streams"][0]["retriever"];
     retriever["paginator"] = json!({
         "type": "DefaultPaginator",
@@ -14894,13 +14888,13 @@ fn record_limit_reset_source() -> (Value, Value) {
             "number_of_records": 2
         }
     });
-    (source, connection)
+    (source, pipeline)
 }
 
 #[test]
 fn r6_7_record_limit_reset_one_record_under_the_limit_at_eof_succeeds() {
-    let (source, connection) = record_limit_reset_source();
-    let plan = compile(&source, &connection).unwrap();
+    let (source, pipeline) = record_limit_reset_source();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(200, json!({"items": [{"id": 1}], "next": null}))]);
     let (result, _) = run(&plan, &mut http, Mode::Extract, &Limits::default());
     let outcome = result.expect("one record under the reset limit at EOF should not fail");
@@ -14910,8 +14904,8 @@ fn r6_7_record_limit_reset_one_record_under_the_limit_at_eof_succeeds() {
 
 #[test]
 fn r6_7_record_limit_reset_one_record_over_the_limit_at_eof_succeeds() {
-    let (source, connection) = record_limit_reset_source();
-    let plan = compile(&source, &connection).unwrap();
+    let (source, pipeline) = record_limit_reset_source();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(
         200,
         json!({"items": [{"id": 1}, {"id": 2}, {"id": 3}], "next": null}),
@@ -14924,8 +14918,8 @@ fn r6_7_record_limit_reset_one_record_over_the_limit_at_eof_succeeds() {
 
 #[test]
 fn r6_7_record_limit_reset_with_a_further_page_still_fails() {
-    let (source, connection) = record_limit_reset_source();
-    let plan = compile(&source, &connection).unwrap();
+    let (source, pipeline) = record_limit_reset_source();
+    let plan = compile(&source, &pipeline).unwrap();
     // The limit is reached and a page follows: a plain reset would read the same records again.
     let mut http = Http::new(vec![(
         200,
@@ -14941,7 +14935,7 @@ fn r6_7_record_limit_reset_with_a_further_page_still_fails() {
 
 #[test]
 fn r10_record_limit_splits_without_using_the_repeated_token() {
-    let (mut source, connection) = record_limit_reset_source();
+    let (mut source, pipeline) = record_limit_reset_source();
     source["streams"][0]["incremental_sync"] = json!({
         "type":"DatetimeBasedCursor",
         "cursor_field":"date",
@@ -14951,7 +14945,7 @@ fn r10_record_limit_splits_without_using_the_repeated_token() {
         "start_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"start"}
     });
     source["streams"][0]["retriever"]["pagination_reset"]["action"] = json!("SPLIT_USING_CURSOR");
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![
         (
             200,

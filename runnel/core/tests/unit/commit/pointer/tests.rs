@@ -7,7 +7,7 @@ use crate::commit::{CommitError, VersionedObject};
 fn pointer_path_is_pinned() {
     assert_eq!(
         pointer_path("conn-1"),
-        concat!("connections", "/conn-1/commit-pointer.json")
+        concat!("pipelines", "/conn-1/commit-pointer.json")
     );
 }
 
@@ -23,11 +23,11 @@ fn pointer_bytes_ok_bounds() {
 fn is_pointer_path_matches_only_the_pointer() {
     assert!(is_pointer_path(&pointer_path("conn-1")));
     assert!(!is_pointer_path(concat!(
-        "connections",
+        "pipelines",
         "/c/commit-pointer.json.bak"
     )));
     assert!(!is_pointer_path(concat!(
-        "connections",
+        "pipelines",
         "/c/pointer-archive/1-x.json"
     )));
 }

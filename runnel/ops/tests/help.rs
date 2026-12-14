@@ -121,7 +121,7 @@ fn u14_t26_attachments_sync_without_feature_refuses_naming_the_feature() {
     let out = ops(&[
         "attachments",
         "sync",
-        "--connection",
+        "--pipeline",
         "c.yaml",
         "--stream",
         "s",

@@ -41,7 +41,7 @@ fn request() -> ModelRequest {
         seed: 7,
         max_output_tokens: 8192,
         thinking_budget: 0,
-        connection: "example-connection".into(),
+        pipeline: "example-pipeline".into(),
         operation: "transcript".into(),
     }
 }
@@ -66,7 +66,7 @@ fn golden(part: Value) -> Value {
         "generationConfig":{"responseMimeType":"application/json",
             "responseSchema":{"type":"OBJECT","properties":{"transcript":{"type":"STRING"}},"required":["transcript"]},
             "temperature":0,"seed":7,"maxOutputTokens":8192,"thinkingConfig":{"thinkingBudget":0}},
-        "labels":{"enrich_connection":"example-connection","enrich_op":"transcript"}
+        "labels":{"enrich_pipeline":"example-pipeline","enrich_op":"transcript"}
     })
 }
 

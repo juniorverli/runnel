@@ -1,15 +1,15 @@
-//! `runnel-transform validate`: check a transform connection offline, before anything is deployed.
+//! `runnel-transform validate`: check a transform pipeline offline, before anything is deployed.
 //!
 //! The command takes the same documents as `runnel-transform run` and does what `runnel-transform run` does at its
 //! start, then more, and stops before any effect: it opens no store, sends no request and takes no
 //! lease. In order:
 //!
-//! 1. The source, connection and destination documents load as `runnel-transform run` loads them
+//! 1. The source, pipeline and destination documents load as `runnel-transform run` loads them
 //!    ([`crate::command::load_documents_offline`]), so the same registrations and the same
 //!    diagnostics apply, Iceberg table rules and `events` declarations included.
-//! 2. The connection passes [`crate::command::check_connection`]: it has a `transform` block, its
+//! 2. The pipeline passes [`crate::command::check_pipeline`]: it has a `transform` block, its
 //!    destination is one the tool runs, and its SQL files, table schemas and `order_by` columns read.
-//! 3. Every output's SQL is checked by the Runnel Transform library over what the connection declares of the
+//! 3. Every output's SQL is checked by the Runnel Transform library over what the pipeline declares of the
 //!    input (see [`input_schemas`]): the `columns` of a `files` stream, or a complete schema in the
 //!    destination. With a complete declaration, the SQL is *planned* over empty
 //!    tables of that schema: an unknown column, an unknown function or a type error fails here, with
@@ -32,7 +32,7 @@ use runnel_runtime::result::{Console, Process};
 use runnel_transform::PlanError;
 use serde_json::{Map, Value, json};
 
-use crate::command::{block_required, check_connection, load_documents_offline};
+use crate::command::{block_required, check_pipeline, load_documents_offline};
 use crate::transform::run::{OutputSpec, destination_value, plan_of, stream_names};
 
 /// The diagnostic of an output SQL that does not parse as one `SELECT`.
@@ -61,12 +61,12 @@ const MAX_LISTED_COLUMNS: usize = 24;
 /// The flags of `runnel-transform validate`: the document flags of `runnel-transform run`, and `--json`.
 #[derive(clap::Args, Clone, Default)]
 pub struct ValidateArgs {
-    /// Connection document that holds the `transform` block. It names its source and
+    /// Pipeline document that holds the `transform` block. It names its source and
     /// destination documents itself.
     #[arg(long)]
-    pub connection: Option<PathBuf>,
-    /// The stage of the Connection to check: its key under `transform`. Needed only when the
-    /// Connection holds more than one.
+    pub pipeline: Option<PathBuf>,
+    /// The stage of the Pipeline to check: its key under `transform`. Needed only when the
+    /// Pipeline holds more than one.
     #[arg(long)]
     pub stage: Option<String>,
     /// Print the report, or the diagnostics, as JSON.
@@ -92,7 +92,7 @@ impl Finding {
         Self {
             diagnostic: Diagnostic {
                 code,
-                document: "connection",
+                document: "pipeline",
                 path: runnel_core::transform::retarget(&path),
                 message,
                 http_error: None,
@@ -160,7 +160,7 @@ pub struct Valid {
     pub warnings: Vec<Finding>,
 }
 
-/// The input of the SQL, as far as the connection declares it.
+/// The input of the SQL, as far as the pipeline declares it.
 enum Inputs {
     /// Every input stream's columns, as Arrow fields.
     Declared(BTreeMap<String, SchemaRef>),
@@ -173,11 +173,11 @@ enum Inputs {
 
 /// Runs every check and returns the first stage's failure, or every failure of the outputs.
 pub fn check(args: &ValidateArgs) -> Result<Valid, Failure> {
-    let loaded = load_documents_offline(args.connection.as_deref(), args.stage.as_deref())
+    let loaded = load_documents_offline(args.pipeline.as_deref(), args.stage.as_deref())
         .map_err(|failure| Failure(Finding::of(failure)))?;
-    check_connection(&loaded).map_err(|failure| Failure(Finding::of(failure)))?;
+    check_pipeline(&loaded).map_err(|failure| Failure(Finding::of(failure)))?;
     let Some(plan) = plan_of(&loaded).map_err(|failure| Failure(Finding::of(failure)))? else {
-        // `check_connection` has refused a connection without a block already.
+        // `check_pipeline` has refused a pipeline without a block already.
         return Err(Failure(Finding::of(block_required())));
     };
     let outputs: BTreeSet<&str> = plan.outputs.iter().map(|o| o.table.as_str()).collect();
@@ -205,15 +205,15 @@ pub fn check(args: &ValidateArgs) -> Result<Valid, Failure> {
     }
 }
 
-/// Whether the input of the Connection is another connection's committed output, read through a
+/// Whether the input of the Pipeline is another pipeline's committed output, read through a
 /// view. `validate` and `describe` ask it here, so one place names the source type.
-pub(crate) fn reads_another_connection(loaded: &ValidatedConfiguration) -> bool {
+pub(crate) fn reads_another_pipeline(loaded: &ValidatedConfiguration) -> bool {
     loaded.source_type == runnel_view::SOURCE_TYPE
 }
 
-/// The input columns the connection declares, or why it declares none.
+/// The input columns the pipeline declares, or why it declares none.
 ///
-/// A `runnel-view` source reads the origin connection's committed schema, control columns included,
+/// A `runnel-view` source reads the origin pipeline's committed schema, control columns included,
 /// which a run learns when it reads. A `files` stream reads the Parquet objects' own columns, unless
 /// its source document declares `columns`: then the relation is exactly those columns, and they take
 /// precedence over anything the destination says. Otherwise the only typed declaration offline is the
@@ -232,9 +232,9 @@ fn input_schemas(loaded: &ValidatedConfiguration, outputs: &BTreeSet<&str>) -> I
         names: names.clone(),
         reason,
     };
-    if reads_another_connection(loaded) {
+    if reads_another_pipeline(loaded) {
         return names_only(
-            "the columns of a runnel-view input are the origin connection's committed schema, \
+            "the columns of a runnel-view input are the origin pipeline's committed schema, \
              which only a run can read"
                 .to_owned(),
         );
@@ -515,11 +515,11 @@ pub fn execute(args: &ValidateArgs, console: &mut dyn Console) -> u8 {
         Ok(valid) => {
             let report = &valid.loaded.report;
             console.out(&format!(
-                "Connection is valid ({} selected stream(s)).",
+                "Pipeline is valid ({} selected stream(s)).",
                 report.selected_streams
             ));
             console.out(&format!("Source type: {}", report.source_type));
-            console.out(&format!("Connection SHA-256: {}", report.connection_sha256));
+            console.out(&format!("Pipeline SHA-256: {}", report.pipeline_sha256));
             for output in &valid.outputs {
                 if output.planned {
                     console.out(&format!(

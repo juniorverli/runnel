@@ -11,7 +11,7 @@ capability in one place: the command group `runnel repair`, the pointer field `r
 replacement of that word.
 
 Control paths on this page are logical, as on [Commit pointer archive](../operations/commit-pointer-archive.md):
-in a bucket, `connections/<connection_id>/…` is the object `[<prefix>/]_runnel/connections/<connection_id>/…`.
+in a bucket, `pipelines/<pipeline_id>/…` is the object `[<prefix>/]_runnel/pipelines/<pipeline_id>/…`.
 
 ## Where the state lives
 
@@ -19,16 +19,16 @@ A repair keeps its state in two places and nowhere else.
 
 | Place | What it holds | Who writes it |
 | --- | --- | --- |
-| The commit pointer, `connections/<connection_id>/commit-pointer.json`, field `repairs` | Every repair of the connection that is open or complete: its range, its identity and its progress. | Only the holder of the connection's lease, in the same compare-and-swap that commits a repair window. |
+| The commit pointer, `pipelines/<pipeline_id>/commit-pointer.json`, field `repairs` | Every repair of the pipeline that is open or complete: its range, its identity and its progress. | Only the holder of the pipeline's lease, in the same compare-and-swap that commits a repair window. |
 | The commit pointer, field `active_run.repair_id` | The repair whose run holds the lease now, if any. | The claim of a repair run. |
 | The commit pointer, field `repair_id` of each `history` entry | The repair that committed that entry, if any. Archived entries keep it. | The commit of a repair window. |
-| `connections/<connection_id>/repair-yield.json` | A request from a live run that found a repair holding the lease. | A live run (`runnel run`, a `runnel serve` tick). Read by repair runs. |
+| `pipelines/<pipeline_id>/repair-yield.json` | A request from a live run that found a repair holding the lease. | A live run (`runnel run`, a `runnel serve` tick). Read by repair runs. |
 
 On a table destination (`duckdb`, `postgres`, `mysql`, `mssql`; experimental) the commit pointer is a row of the
 control table the destination already keeps for its cursor and its lease (`runnel_control_objects`, in the database
 file, the target schema or the database), and a window's rows are committed in the same transaction as the compare-and-swap of that row. Nothing
 else changes in this contract: the fields, the rules and the pointer version are the ones above. A table destination
-does not use `repair-yield.json`; a live run that finds a repair holding the lease fails with `connection_active`
+does not use `repair-yield.json`; a live run that finds a repair holding the lease fails with `pipeline_active`
 and leaves no request.
 
 There is no other repair object. A repair has no record file, no segment and no staged object that outlives
@@ -44,8 +44,8 @@ The field `repairs`, the field `active_run.repair_id` and the field `repair_id` 
 only at pointer version 11 (`POINTER_SCHEMA_VERSION_REPAIRS`). The first repair claim raises the pointer to
 version 11, and the version is never lowered. A binary that predates version 11 refuses the pointer instead of
 dropping the fields on its next write, as for every earlier version
-(`runnel/core/src/commit/archive.rs`, `schema_version_valid_through`). After the first repair of a connection,
-every binary that runs, inspects or collects that connection must know version 11.
+(`runnel/core/src/commit/archive.rs`, `schema_version_valid_through`). After the first repair of a pipeline,
+every binary that runs, inspects or collects that pipeline must know version 11.
 
 ## The `repairs` field
 
@@ -61,7 +61,7 @@ every binary that runs, inspects or collects that connection must know version 1
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `next_sequence` | integer, at least 1 | The number the next new repair takes. It only grows, so a repair ID and the run IDs made from it are never reused, even after an entry leaves the pointer. |
-| `entries` | object | The open and complete repairs of the connection, by ID. At most 64. An abandoned repair leaves this map. |
+| `entries` | object | The open and complete repairs of the pipeline, by ID. At most 64. An abandoned repair leaves this map. |
 
 ### A repair entry
 
@@ -97,7 +97,7 @@ The key is the SHA-256 of the canonical JSON (RFC 8785, as `canonical_sha256_hex
 
 ```json
 {
-  "connection_id": "example-items",
+  "pipeline_id": "example-items",
   "stream": "[null,\"items\"]",
   "from": "2026-03-01T00:00:00Z",
   "to": "2026-03-08T00:00:00Z",
@@ -120,7 +120,7 @@ The key is the SHA-256 of the canonical JSON (RFC 8785, as `canonical_sha256_hex
 
 ### Example
 
-The pointer of connection `example-items` while repair `r7` is open, abbreviated to the fields this page
+The pointer of pipeline `example-items` while repair `r7` is open, abbreviated to the fields this page
 defines:
 
 ```json
@@ -250,12 +250,12 @@ three fields exist only at version 11. A pointer that breaks one of these is ref
 
 ## The yield request
 
-`connections/<connection_id>/repair-yield.json`:
+`pipelines/<pipeline_id>/repair-yield.json`:
 
 ```json
 {
   "schema_version": 1,
-  "connection_id": "example-items",
+  "pipeline_id": "example-items",
   "repair_id": "r7",
   "requested_at": "2026-11-28T06:30:00Z"
 }
@@ -270,7 +270,7 @@ A live run writes the object with a compare-and-swap on the generation it read, 
 claim finds `active_run.repair_id` set. A repair run reads it before each window. A request is satisfied when
 the pointer shows a run that is not a repair, created after `requested_at`, in `active_run`, `history` or
 `terminal_outcomes`. A request older than the repair run's own deadline counts as satisfied, so a live
-connection that stopped running does not hold a repair back. The object is never deleted; the next request
+pipeline that stopped running does not hold a repair back. The object is never deleted; the next request
 replaces it. It lies outside the pointer on purpose: a write to the pointer by a run that does not hold the
 lease would fail the holder's next compare-and-swap.
 
@@ -279,7 +279,7 @@ lease would fail the holder's next compare-and-swap.
 A repair run's ID is `repair-<id>-<n>`, where `n` is the entry's `runs` after the claim: `repair-r7-1`,
 `repair-r7-2`. The claim increments `runs` in the same compare-and-swap that sets `active_run`. The ID is derived from the pointer the resolution read, so the caller can name the run's staging area before the claim, and the claim derives it again from the pointer it reads and refuses (`ConcurrentModification`, so the caller resolves again) when that pointer derives another ID. Two
 invocations of one repair at the same time compute the same run ID; one claim wins and the other finds the
-run active (`connection_active`). A run ID is never reused, because `next_sequence` never goes back.
+run active (`pipeline_active`). A run ID is never reused, because `next_sequence` never goes back.
 
 ## Rules
 
@@ -304,7 +304,7 @@ No code path may break these rules. Each has a test in the design note's plan.
 - **R6. No overlap.** Two `open` entries of one stream never have overlapping ranges.
 - **R7. Monotonic progress.** `done_through` never goes back, and `complete` is final until the entry is
   abandoned.
-- **R8. No configuration is changed.** No repair writes a Connection, and
+- **R8. No configuration is changed.** No repair writes a Pipeline, and
   the window bounds never pass through `config`: they are given to the runner directly, so the stream's output
   identity is the live one.
 
@@ -315,7 +315,7 @@ No code path may break these rules. Each has a test in the design note's plan.
 | `runnel repair plan` | The pointer (`repairs`, `cursor_states`, the stream's view and its segments). With `--count data`, the cursor column of the view's objects. | Nothing. |
 | `runnel repair run` | The pointer, `repair-yield.json`. | The claim (`active_run`, the entry, `runs`), one compare-and-swap per committed window, the terminal record. |
 | `runnel repair list` | The pointer. | Nothing. |
-| `runnel repair abandon` | The pointer. | One compare-and-swap that removes the entry, on a pointer no run holds. It takes no lease: while any run holds the connection it is refused (`RNL-REPAIR-RUNNING` for the repair's own run, `connection_active` for another). |
+| `runnel repair abandon` | The pointer. | One compare-and-swap that removes the entry, on a pointer no run holds. It takes no lease: while any run holds the pipeline it is refused (`RNL-REPAIR-RUNNING` for the repair's own run, `pipeline_active` for another). |
 | `runnel status --run-id repair-r7-2` | The run as for any run, with `repair_id`. | Nothing. |
 | `runnel state reset` | Unchanged. It clears the live cursor and may release the view identity; it leaves `repairs` as they are. The next repair run then refuses with `RNL-REPAIR-NO-LIVE-CURSOR` or `RNL-REPAIR-IDENTITY-MISMATCH`, and the operator abandons the repair. | Unchanged. |
 | `runnel state import` | Unchanged. It writes `cursor_states` only. | Unchanged. |

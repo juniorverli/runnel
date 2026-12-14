@@ -1,4 +1,4 @@
-//! How the cost of claiming a run grows with a connection's terminal history (P5).
+//! How the cost of claiming a run grows with a pipeline's terminal history (P5).
 //!
 //! A claim must prove the run ID is not already terminal. A new ID is absent from the inline
 //! window and from every archive segment. Without a run index, proving it reads the pointer and
@@ -97,7 +97,7 @@ impl CommitControlPort for Counting {
 }
 
 fn pointer_of(store: &Counting) -> CommitPointer {
-    decode_pointer(&store.inner.objects["connections/conn/commit-pointer.json"].bytes).unwrap()
+    decode_pointer(&store.inner.objects["pipelines/conn/commit-pointer.json"].bytes).unwrap()
 }
 
 /// A second store holding the same objects.
@@ -111,7 +111,7 @@ fn copy_of(store: &MemoryStore) -> MemoryStore {
 
 /// The same history as a writer before the run index left it: no index, so lookups walk.
 fn walk_only(mut store: MemoryStore) -> MemoryStore {
-    let path = "connections/conn/commit-pointer.json";
+    let path = "pipelines/conn/commit-pointer.json";
     let mut pointer = decode_pointer(&store.objects[path].bytes).unwrap();
     // The writer indexes every chain from its first segment.
     assert_eq!(pointer.run_index.is_some(), pointer.archive_head.is_some());
@@ -172,7 +172,7 @@ fn lookup_reads(store: &mut Counting, run: &str) -> (usize, bool) {
     store.reset();
     let pointer = decode_pointer(
         &store
-            .read("connections/conn/commit-pointer.json", T)
+            .read("pipelines/conn/commit-pointer.json", T)
             .unwrap()
             .unwrap()
             .bytes,
@@ -279,7 +279,7 @@ fn a_chain_too_long_for_the_claim_budget_fails_closed_without_claiming() {
     let mut store = Counting::new(walk_only(synthetic_history_store(1_500)));
     assert!(chain_length(&store) >= 10);
     store.pause = Duration::from_millis(20);
-    let before = store.inner.objects["connections/conn/commit-pointer.json"].generation;
+    let before = store.inner.objects["pipelines/conn/commit-pointer.json"].generation;
     // Reads are quick one by one; the walk is not. The budget covers the whole claim.
     let result = claim_within(&mut store, "fresh-run", Duration::from_millis(100));
     assert!(matches!(
@@ -290,7 +290,7 @@ fn a_chain_too_long_for_the_claim_budget_fails_closed_without_claiming() {
         }))
     ));
     assert_eq!(
-        store.inner.objects["connections/conn/commit-pointer.json"].generation, before,
+        store.inner.objects["pipelines/conn/commit-pointer.json"].generation, before,
         "no claim was written"
     );
 }
@@ -408,7 +408,7 @@ fn measure_claim_growth() {
             .map(|(_, object)| object.bytes.len())
             .sum();
         let reachable_bytes =
-            decode_pointer(&history.objects["connections/conn/commit-pointer.json"].bytes)
+            decode_pointer(&history.objects["pipelines/conn/commit-pointer.json"].bytes)
                 .unwrap()
                 .run_index
                 .map_or(0, |index| {
@@ -436,7 +436,7 @@ fn measure_claim_growth() {
             (reads, started.elapsed(), oldest)
         };
         let chain = chain_length(&store);
-        let pointer_kib = store.inner.objects["connections/conn/commit-pointer.json"]
+        let pointer_kib = store.inner.objects["pipelines/conn/commit-pointer.json"]
             .bytes
             .len()
             / 1024;
@@ -585,7 +585,7 @@ fn measure_index_collection() {
     store.collects = true;
     let (objects_before, bytes_before) = index_objects(&store);
     let pointer =
-        decode_pointer(&store.objects["connections/conn/commit-pointer.json"].bytes).unwrap();
+        decode_pointer(&store.objects["pipelines/conn/commit-pointer.json"].bytes).unwrap();
     let current = pointer.run_index.clone().unwrap();
     let held = {
         let mut history = HistoryReadContext::new(T, None);

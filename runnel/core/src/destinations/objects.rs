@@ -180,7 +180,7 @@ impl DestinationContract for ObjectDestinationContract {
             })
         {
             errors.push(diagnostic(
-                "RNL-CONNECTION-STREAM-POLICY-INVALID",
+                "RNL-PIPELINE-STREAM-POLICY-INVALID",
                 "destination",
                 "/stream_overrides",
                 "A stream's own write_mode and date_partitioning must be valid settings.",
@@ -283,7 +283,7 @@ impl DestinationContract for ObjectDestinationContract {
             "RNL-DESTINATION-SCHEMA-REQUIRED",
             "destination",
             "/schema",
-            "A selected stream has no schema: neither the source nor the connection declares one.",
+            "A selected stream has no schema: neither the source nor the pipeline declares one.",
         )),
     }
         if destination
@@ -379,7 +379,7 @@ impl DestinationContract for ObjectDestinationContract {
             })
         }) {
             errors.push(diagnostic(
-                "RNL-CONNECTION-STREAM-SCHEMA-INVALID",
+                "RNL-PIPELINE-STREAM-SCHEMA-INVALID",
                 "destination",
                 "/stream_schemas",
                 "A stream's schema must be a valid self-contained JSON Schema object.",
@@ -413,7 +413,7 @@ impl DestinationContract for ObjectDestinationContract {
                     .is_some_and(|source| !declared.supports_pair(source, mode))
             {
                 errors.push(diagnostic("RNL-SYNC-DESTINATION-INCOMPATIBLE", "destination",
-                    format!("/write_mode (connection /streams/{})", stream.index),
+                    format!("/write_mode (pipeline /streams/{})", stream.index),
                     "The selected source sync mode is incompatible with this object destination operation."));
             }
             if effective.get("date_partitioning").is_some()
@@ -777,7 +777,7 @@ pub fn object_specification(destination_type: &str) -> Value {
                     "description":"Exact decimal for every JSON Schema number property: stored as a fixed-point decimal of this precision and scale, never rounded (a value needing rounding fails the run). Integers are unchanged. Not combined with stream_schemas or stream_overrides.",
                     "properties":{"precision":{"type":"integer", "minimum":1, "maximum":38}, "scale":{"type":"integer", "minimum":0, "maximum":38}}},
                 "date_partitioning": {"type":"object", "additionalProperties":false,
-                    "required":["source_path","source_type"], "description":"Opt-in native daily partitions using the original emitted source field, with durable UTC extraction-day fallback when absent and optionally when null or invalid. Run-level publication, no connection field mappings, continuation or deferred compaction. Reader pruning is not implied.",
+                    "required":["source_path","source_type"], "description":"Opt-in native daily partitions using the original emitted source field, with durable UTC extraction-day fallback when absent and optionally when null or invalid. Run-level publication, no pipeline field mappings, continuation or deferred compaction. Reader pruning is not implied.",
                     "properties":{"source_path":{"type":"array","minItems":1,"items":{"type":"string","minLength":1}},"source_type":{"type":"string","enum":["date","date-time"]},"fallback_invalid":{"type":"boolean","default":false}}},
                 "compact_every_runs": {"type":"integer", "minimum":1, "maximum":1000, "default":1, "description":"append_deduped: merge the view every this many runs; the runs between append their own deduplicated rows, so a key may appear once per such run until the next merge. Not accepted for sources compiled by a registered source family."},
                 "incremental_merge": {"type":"boolean", "default":false, "description":"append_deduped: merge by key while keeping committed objects whose keys did not change by reference instead of rewriting the whole view. Applies to unpartitioned incremental streams with compact_every_runs 1."},
@@ -787,7 +787,7 @@ pub fn object_specification(destination_type: &str) -> Value {
                 "resume_full_refresh": {"type":"boolean", "default":false, "description":"Keep each complete page of a full-refresh stream so an interrupted run (a crash, an expired lease, a transient source failure) continues after its last page instead of starting over; the pages of every attempt publish in one commit. One selected unpartitioned stream paginated by a cursor token, with write_mode append or overwrite."},
                 "resume_max_age_seconds": {"type":"integer", "minimum":60, "maximum":604800, "default":3600, "description":"With resume_full_refresh: a saved position older than this restarts the stream from its first page."},
                 "stream_schemas": {"type":"object", "additionalProperties": {"type":"object"}, "description":"A stream's own JSON Schema, by stream name; the other streams use schema."},
-                "raw_path": {"type":"string", "minLength":1, "maxLength":128, "pattern":"^[A-Za-z0-9][A-Za-z0-9._-]*$", "description":"The folder below raw/ this connection publishes under (layout: flat_parts) and lands raw files under (raw/<raw_path>/_files/). Default: the connection ID."}
+                "raw_path": {"type":"string", "minLength":1, "maxLength":128, "pattern":"^[A-Za-z0-9][A-Za-z0-9._-]*$", "description":"The folder below raw/ this pipeline publishes under (layout: flat_parts) and lands raw files under (raw/<raw_path>/_files/). Default: the pipeline ID."}
             }
         }
     });

@@ -249,7 +249,7 @@ pub fn run_staging_parts_prepared_with_checkpoint_publication(
             let sink = runnel_formats::ConfiguredRecordSink::new_for_selection(
                 objects,
                 destination,
-                loaded.connection_id.clone(),
+                loaded.pipeline_id.clone(),
                 run_id.to_owned(),
                 attempt_id.to_owned(),
                 parts,
@@ -304,7 +304,7 @@ pub fn run_staging_parts_prepared_with_checkpoint_publication(
             Ok(progress::ProgressSink::new(
                 sink,
                 run_id,
-                &loaded.connection_id,
+                &loaded.pipeline_id,
                 streams
                     .iter()
                     .map(|stream| (stream.source_index, stream.stream_key.as_str())),
@@ -326,7 +326,7 @@ pub fn run_staging_parts_prepared_with_checkpoint_publication(
 
 /// Claim the raw folders the run publishes to (`raw/<raw_path>/<raw_name>/`, with its files under
 /// `raw/<raw_path>/_files/<raw_name>/`) before any effect, when it publishes there: a destination
-/// with `layout: flat_parts`, or a connection that lands files. A folder another connection or
+/// with `layout: flat_parts`, or a pipeline that lands files. A folder another pipeline or
 /// stream owns refuses the run.
 fn claim_raw_folders(
     loaded: &runnel_core::ValidatedConfiguration,
@@ -342,7 +342,7 @@ fn claim_raw_folders(
     }
     runnel_core::raw_names::claim_raw_folders(
         control,
-        &loaded.connection_id,
+        &loaded.pipeline_id,
         &loaded.raw_path(),
         &loaded.raw_names(),
         std::time::Duration::from_secs(30),
@@ -351,7 +351,7 @@ fn claim_raw_folders(
         log::emit(&serde_json::json!({
             "severity": "ERROR",
             "message": "runnel_raw_folder_refused",
-            "connection_id": loaded.connection_id,
+            "pipeline_id": loaded.pipeline_id,
             "run_id": run_id,
             "raw_path": loaded.raw_path(),
             "reason": refusal.to_string(),
@@ -512,16 +512,16 @@ pub type EventsBefore = ();
 /// before any commit if invalid or unreadable.
 pub fn events_prepare_run<C: CommitControlPort>(
     control: &mut C,
-    connection_id: &str,
+    pipeline_id: &str,
     destination_bytes: &[u8],
 ) -> Result<EventsBefore, &'static str> {
     #[cfg(feature = "events")]
     {
-        crate::events::prepare_run(control, connection_id, destination_bytes)
+        crate::events::prepare_run(control, pipeline_id, destination_bytes)
     }
     #[cfg(not(feature = "events"))]
     {
-        let _ = (control, connection_id, destination_bytes);
+        let _ = (control, pipeline_id, destination_bytes);
         Ok(())
     }
 }

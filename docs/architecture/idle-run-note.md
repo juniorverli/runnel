@@ -9,7 +9,7 @@ what a run with no new data costs, what the idle path changes and why it is safe
 
 ## 1. Why
 
-At a 30-second cadence a connection runs 2,880 times a day. Most of those runs find nothing new.
+At a 30-second cadence a pipeline runs 2,880 times a day. Most of those runs find nothing new.
 Today every one of them still writes a commit record, a run manifest, a pointer history entry and a
 terminal outcome. The pointer grows by about 1.4 KB a run (measured: 41 runs left a 58,433-byte
 pointer), and the archive chain grows by one segment about every 128 runs. Each claim walks the whole
@@ -27,12 +27,12 @@ of archive segments in the pointer's chain. Reads and writes are control-store o
 | Step | Reads | Writes | Code |
 | --- | --- | --- | --- |
 | A. Look up the run ID | 1 pointer + S segments | 0 | `commit/run.rs:291` calls `prior_terminal_guarded_with_history` (`run.rs:563`); the pointer read is `run.rs:625`; the lookup walks the inline window, then the chain (`commit/archive.rs:520`, `archive.rs:524`) |
-| B. Recover before the run (no active run): rebuild the last run's manifest | 4: pointer (`recovery.rs:472`), pointer again (`run_manifest.rs:149`), the last run's `commits/` record (`run_manifest.rs:165`), the existing manifest (`run_manifest.rs:631`) | 1: create-if-absent of `manifests/<connection>/<run>.json` (`run_manifest.rs:625`), which fails because it exists | `commit/run.rs:307`, `commit/recovery.rs:498-512`, `commit/run_manifest.rs:609` |
+| B. Recover before the run (no active run): rebuild the last run's manifest | 4: pointer (`recovery.rs:472`), pointer again (`run_manifest.rs:149`), the last run's `commits/` record (`run_manifest.rs:165`), the existing manifest (`run_manifest.rs:631`) | 1: create-if-absent of `manifests/<pipeline>/<run>.json` (`run_manifest.rs:625`), which fails because it exists | `commit/run.rs:307`, `commit/recovery.rs:498-512`, `commit/run_manifest.rs:609` |
 | C. Claim the lease | 1 pointer (`lease.rs:194`) + S segments (`lease.rs:201`) | 1 pointer CAS (`lease.rs:271`) | `commit/lease.rs:166` |
 | D. Preflight: the stream's schema document and the cursor | 2: schema document (`schema_docs.rs:43`), pointer (`view.rs:175`) | 0 | `execution/execute_commit.rs:138`, `execute_commit.rs:178` |
 | E. Record secret versions | 0 | 0 (no pins: `execution/lease.rs:406`) | `execute_commit.rs:440` |
 | F. The source requests | 0 | 0 | |
-| G. Commit | 1 pointer (`publish.rs:242`) | 2: the `commits/<connection>/<run>/<attempt>.json` record (`publish.rs:369`), the pointer CAS (`publish.rs:406`) | `commit/publish.rs:195` |
+| G. Commit | 1 pointer (`publish.rs:242`) | 2: the `commits/<pipeline>/<run>/<attempt>.json` record (`publish.rs:369`), the pointer CAS (`publish.rs:406`) | `commit/publish.rs:195` |
 | H. Materialize this run's manifest | 2: pointer (`run_manifest.rs:149`), the record just written (`run_manifest.rs:165`) | 1: the manifest (`run_manifest.rs:625`) | `commit/run.rs:337` |
 | Total | 11 + 2S | 5 | |
 
@@ -99,7 +99,7 @@ before the commit and keep writing their terminal outcome.
 | Recovery is idempotent across crashes | A crash between the claim and the release leaves an active run, exactly as a crash before a commit does today. Recovery records it `failed` with `ended_by_expiry` (`recovery.rs:632-652`), and the same run ID may run again. A release whose answer was lost is recognized by re-reading the pointer: the same bytes mean it landed. |
 | An invocation key's outcome | A stored outcome is still returned (`reused`). An idle run stores none, so a repeat of its key finds nothing and runs again as a new attempt: it is idle again, or it commits what arrived since. At most one durable effect exists per run ID, and an idle attempt has none. `release_run_for_retry` (`recovery.rs:101-147`) already releases an attempt without an outcome, so a released run ID with no outcome is a state the protocol knows. |
 | Fencing epochs only grow | The claim advances `fencing_epoch`, and the release keeps it. See section 7. |
-| One active run per connection | Unchanged: the claim is the same claim. A concurrent run is refused with `connection_active` while the idle run holds the lease. |
+| One active run per pipeline | Unchanged: the claim is the same claim. A concurrent run is refused with `pipeline_active` while the idle run holds the lease. |
 
 ## 5. What an idle run durably changes
 
@@ -111,7 +111,7 @@ digits of the epoch), and the archive chain does not grow at all. A lease renewa
 run adds one pointer write, as it does today.
 
 The source may still have had effects of its own that are not control records: async job records
-(`connections/<id>/source-jobs/`), which are keyed by run and handled by their own lifecycle, and
+(`pipelines/<id>/source-jobs/`), which are keyed by run and handled by their own lifecycle, and
 rotated OAuth refresh tokens. Neither is referenced by a terminal record today.
 
 ## 6. What each surface reports
@@ -170,8 +170,8 @@ The run stays idle. Its answer and its terminal lifecycle event add `published`
 ## 9. Design
 
 **(a) Do not rebuild a manifest that exists.** In recovery's no-active-run branch
-(`recovery.rs:498-512`), read `manifests/<connection>/<run>.json` first. When it exists, parses as a
-Run Manifest, and names the same connection, run and attempt as the pointer's newest terminal record,
+(`recovery.rs:498-512`), read `manifests/<pipeline>/<run>.json` first. When it exists, parses as a
+Run Manifest, and names the same pipeline, run and attempt as the pointer's newest terminal record,
 return it. Otherwise materialize as today: that is the crash repair for a run whose manifest was never
 written, and the replacement of a manifest whose attempt ended by expiry. This removes 2 reads and the
 failing create from step B, and the re-reads of the previous run's outputs. It does not change what
@@ -240,7 +240,7 @@ Failing first, with a counting control store:
 - a failed run and a cancelled run still write their outcomes;
 - a crash between claim and release is recovered as `ended_by_expiry`, and the run ID runs again;
 - an idle run after a failed run;
-- two concurrent runs: the second is refused `connection_active`, the first is idle;
+- two concurrent runs: the second is refused `pipeline_active`, the first is idle;
 - the recovery step does not rebuild an existing manifest, and still repairs a missing one.
 
 ## 12. Not covered by this note
@@ -250,9 +250,9 @@ Failing first, with a counting control store:
 - A run that reserved record metadata never takes the idle path (condition 4). Section 13 defers
   the reservation to the first record for the declarative source; the cases it leaves are listed
   there.
-- The two archive walks per run, and the history ceiling for connections that receive data often.
+- The two archive walks per run, and the history ceiling for pipelines that receive data often.
 
-## 13. The idle run of a connection's own `append` stream
+## 13. The idle run of a pipeline's own `append` stream
 
 Added on 2026-11-30 (a repeated-row defect). Two causes kept every `runnel run` of an object
 destination from being idle. Both are removed.
@@ -287,7 +287,7 @@ lookback reads again are still written again.
 With the records skipped, a run with nothing new stages no object and its checkpoint equals the
 committed one, counts included, so conditions 1 to 3 hold.
 
-**The reservation.** Every connection writes the control columns, so every run reserved record
+**The reservation.** Every pipeline writes the control columns, so every run reserved record
 metadata before it read its source, and condition 4 then made it commit. For the declarative
 source (`api`), the commit coordinator (`execute_commit.rs`) no longer reserves in its preparation:
 it hands the streams to the run's control (`DestinationRunControl::deferred_metadata`), which

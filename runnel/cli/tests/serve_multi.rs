@@ -1,9 +1,9 @@
 #![cfg_attr(not(feature = "airbyte-import"), allow(dead_code, unused_imports))]
 #![cfg(all(unix, feature = "http", feature = "localfs"))]
 //! `runnel serve --serve-project` and `runnel validate --serve-project` as a user runs them: two
-//! connections whose sources share one `budget_group`, a fake API on loopback and local
+//! pipelines whose sources share one `budget_group`, a fake API on loopback and local
 //! destinations, no cloud. The runs execute inside the serve process, so the group's window holds
-//! across both connections.
+//! across both pipelines.
 
 #[path = "support/native.rs"]
 mod native;
@@ -25,8 +25,8 @@ impl Workspace {
         let dir =
             std::env::temp_dir().join(format!("runnel-serve-multi-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        // The workspace is the `connections` folder of a bundle, beside its `manifests`.
-        let dir = dir.join("connections");
+        // The workspace is the `pipelines` folder of a bundle, beside its `manifests`.
+        let dir = dir.join("pipelines");
         std::fs::create_dir_all(&dir).unwrap();
         Self(dir.canonicalize().unwrap())
     }
@@ -147,9 +147,9 @@ streams:
     )
 }
 
-/// One connection in its own directory: a source in `group` with `per_minute` requests a minute, a
-/// local destination, and a connection on `schedule` (with `interval` when given).
-fn connection(
+/// One pipeline in its own directory: a source in `group` with `per_minute` requests a minute, a
+/// local destination, and a pipeline on `schedule` (with `interval` when given).
+fn pipeline(
     workspace: &Workspace,
     name: &str,
     port: u16,
@@ -165,10 +165,10 @@ fn connection(
     std::fs::create_dir_all(&output).unwrap();
     let output = output.display();
     workspace.write(
-        &format!("{name}/connection.yaml"),
+        &format!("{name}/pipeline.yaml"),
         &format!(
             "api_version: runnel/v1
-kind: connection
+kind: pipeline
 id: {name}
 source:
   manifest: items-{per_minute}
@@ -201,10 +201,10 @@ const EVERY_MINUTE: &str = "schedule: \"* * * * *\"\ninterval_seconds: 60";
 
 fn project(workspace: &Workspace, names: &[&str], extra: &str) -> PathBuf {
     let mut text = format!(
-        "api_version: runnel/v1\nkind: serve\nlimits: {{max_concurrent_runs: 2, shutdown_seconds: 5}}\n{extra}connections:\n"
+        "api_version: runnel/v1\nkind: serve\nlimits: {{max_concurrent_runs: 2, shutdown_seconds: 5}}\n{extra}pipelines:\n"
     );
     for name in names {
-        text.push_str(&format!("  - connection: {name}/connection.yaml\n"));
+        text.push_str(&format!("  - pipeline: {name}/pipeline.yaml\n"));
     }
     workspace.write("serve.yaml", &text)
 }
@@ -213,7 +213,7 @@ fn runnel() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_runnel"));
     command
         .env_remove("RUNNEL_CONTROL_BUCKET")
-        .env_remove("RUNNEL_CONNECTION_CONFIG_SHA256")
+        .env_remove("RUNNEL_PIPELINE_CONFIG_SHA256")
         .env_remove("RUNNEL_TEST_EGRESS_STRICT");
     command
 }
@@ -311,10 +311,10 @@ impl Drop for Service {
 
 #[cfg(feature = "airbyte-import")]
 #[test]
-fn a_serve_project_validates_offline_and_names_each_connection() {
+fn a_serve_project_validates_offline_and_names_each_pipeline() {
     let workspace = Workspace::new("validate");
-    connection(&workspace, "frequent", 9, "shared", 30, EVERY_MINUTE);
-    connection(
+    pipeline(&workspace, "frequent", 9, "shared", 30, EVERY_MINUTE);
+    pipeline(
         &workspace,
         "dimensions",
         9,
@@ -331,19 +331,19 @@ fn a_serve_project_validates_offline_and_names_each_connection() {
         String::from_utf8_lossy(&output.stderr)
     );
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(report["connections"][0]["connection_id"], "frequent");
-    assert_eq!(report["connections"][0]["cadence_seconds"], 60);
-    assert_eq!(report["connections"][1]["cadence_seconds"], 900);
-    assert_eq!(report["connections"][1]["budget_group"], "shared");
+    assert_eq!(report["pipelines"][0]["pipeline_id"], "frequent");
+    assert_eq!(report["pipelines"][0]["cadence_seconds"], 60);
+    assert_eq!(report["pipelines"][1]["cadence_seconds"], 900);
+    assert_eq!(report["pipelines"][1]["budget_group"], "shared");
 }
 
 #[cfg(feature = "airbyte-import")]
 #[test]
 fn validate_refuses_what_would_fail_only_once_runs_start() {
     let workspace = Workspace::new("refuse");
-    connection(&workspace, "first", 9, "shared", 30, EVERY_MINUTE);
-    connection(&workspace, "other-limit", 9, "shared", 60, EVERY_MINUTE);
-    connection(
+    pipeline(&workspace, "first", 9, "shared", 30, EVERY_MINUTE);
+    pipeline(&workspace, "other-limit", 9, "shared", 60, EVERY_MINUTE);
+    pipeline(
         &workspace,
         "weekdays",
         9,
@@ -359,7 +359,7 @@ fn validate_refuses_what_would_fail_only_once_runs_start() {
     let duplicate = project(&workspace, &["first", "first"], "");
     assert_eq!(
         first_code(&validate(&duplicate)),
-        "RNL-SERVE-CONNECTION-DUPLICATE"
+        "RNL-SERVE-PIPELINE-DUPLICATE"
     );
     let cron = project(&workspace, &["weekdays"], "");
     assert_eq!(
@@ -368,8 +368,8 @@ fn validate_refuses_what_would_fail_only_once_runs_start() {
     );
     // A listed document's own diagnostic keeps its code and gains the entry's place.
     workspace.write(
-        "broken/connection.yaml",
-        "api_version: runnel/v1\nkind: connection\n",
+        "broken/pipeline.yaml",
+        "api_version: runnel/v1\nkind: pipeline\n",
     );
     let broken = project(&workspace, &["first", "broken"], "");
     let output = validate(&broken);
@@ -379,19 +379,19 @@ fn validate_refuses_what_would_fail_only_once_runs_start() {
         diagnostics[0]["path"]
             .as_str()
             .unwrap()
-            .starts_with("/connections/1"),
+            .starts_with("/pipelines/1"),
         "{diagnostics}"
     );
 }
 
 #[cfg(feature = "airbyte-import")]
 #[test]
-fn two_connections_in_one_process_share_their_budget_group_and_stop_cleanly() {
+fn two_pipelines_in_one_process_share_their_budget_group_and_stop_cleanly() {
     let workspace = Workspace::new("serve");
     let api = Api::start();
     // Two requests a minute for the whole group; each run sends one.
-    connection(&workspace, "frequent", api.port, "shared", 2, EVERY_MINUTE);
-    connection(
+    pipeline(&workspace, "frequent", api.port, "shared", 2, EVERY_MINUTE);
+    pipeline(
         &workspace,
         "dimensions",
         api.port,
@@ -404,15 +404,15 @@ fn two_connections_in_one_process_share_their_budget_group_and_stop_cleanly() {
 
     let (status, ready) = service.request("GET", "/readyz");
     assert_eq!(status, 200, "{ready}");
-    assert_eq!(ready["connections"]["frequent"]["ready"], true);
-    assert_eq!(ready["connections"]["dimensions"]["ready"], true);
+    assert_eq!(ready["pipelines"]["frequent"]["ready"], true);
+    assert_eq!(ready["pipelines"]["dimensions"]["ready"], true);
     assert_eq!(
         service.request("POST", "/run"),
-        (400, serde_json::json!({"code": "connection_required"}))
+        (400, serde_json::json!({"code": "pipeline_required"}))
     );
     assert_eq!(
-        service.request("POST", "/run?connection=elsewhere"),
-        (404, serde_json::json!({"code": "connection_unknown"}))
+        service.request("POST", "/run?pipeline=elsewhere"),
+        (404, serde_json::json!({"code": "pipeline_unknown"}))
     );
 
     // Three runs, one request each, against a group window of two a minute: the third would wait
@@ -420,11 +420,7 @@ fn two_connections_in_one_process_share_their_budget_group_and_stop_cleanly() {
     // two calls first; the group's total stays two either way.
     let statuses: Vec<u16> = ["frequent", "frequent", "dimensions"]
         .iter()
-        .map(|name| {
-            service
-                .request("POST", &format!("/run?connection={name}"))
-                .0
-        })
+        .map(|name| service.request("POST", &format!("/run?pipeline={name}")).0)
         .collect();
     assert!(statuses.contains(&200), "{statuses:?}");
     assert!(statuses.contains(&502), "{statuses:?}");
@@ -439,7 +435,7 @@ fn two_connections_in_one_process_share_their_budget_group_and_stop_cleanly() {
     assert_eq!(summary["budget_groups"]["shared"]["requests"], 2);
     let started = ["frequent", "dimensions"]
         .iter()
-        .map(|name| summary["connections"][name]["started"].as_u64().unwrap())
+        .map(|name| summary["pipelines"][name]["started"].as_u64().unwrap())
         .sum::<u64>();
     assert!(started >= 3, "{summary}");
     assert!(

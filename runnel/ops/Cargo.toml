@@ -23,7 +23,7 @@ secrets = ["runnel-runtime/secrets", "runnel-destinations/secrets"]
 gcs = ["secrets", "dep:runnel-gcs", "dep:runnel-gcs-client", "dep:runnel-secret-manager", "dep:runnel-formats", "runnel-runtime/gcs", "runnel-destinations/gcs"]
 # The local-directory destination: `gc --files` collects its orphan raw files and `history` reads its control store.
 local = ["dep:runnel-local", "dep:runnel-formats", "runnel-destinations/localfs"]
-# The local DuckDB control store that `history` reads through `--connection`.
+# The local DuckDB control store that `history` reads through `--pipeline`.
 duckdb = ["dep:runnel-duckdb", "runnel-destinations/duckdb"]
 # The Amazon S3 and S3-compatible destination control store for `history`.
 s3 = ["dep:runnel-s3", "runnel-destinations/s3"]

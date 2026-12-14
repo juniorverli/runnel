@@ -86,7 +86,7 @@ pub(crate) type SharedRepairFault = Arc<Mutex<Option<(usize, RepairCommitFault)>
 /// What a repair run's sink needs to commit a window.
 struct RepairCommit {
     config: DestinationConfig,
-    connection_id: String,
+    pipeline_id: String,
 }
 
 impl DuckDbRecordSink {
@@ -236,12 +236,8 @@ impl DuckDbRecordSink {
 
     /// Commit a checkpoint at the end of each completed interval: the rows, the
     /// cursor and the commit pointer move in one DuckDB transaction.
-    pub fn with_checkpoint_commits(
-        mut self,
-        config: DestinationConfig,
-        connection_id: &str,
-    ) -> Self {
-        self.checkpoint_commit = Some((config, connection_id.to_owned()));
+    pub fn with_checkpoint_commits(mut self, config: DestinationConfig, pipeline_id: &str) -> Self {
+        self.checkpoint_commit = Some((config, pipeline_id.to_owned()));
         self
     }
 
@@ -272,10 +268,10 @@ impl DuckDbRecordSink {
         }
     }
 
-    pub fn with_repair_commits(mut self, config: DestinationConfig, connection_id: &str) -> Self {
+    pub fn with_repair_commits(mut self, config: DestinationConfig, pipeline_id: &str) -> Self {
         self.repair_commit = Some(RepairCommit {
             config,
-            connection_id: connection_id.to_owned(),
+            pipeline_id: pipeline_id.to_owned(),
         });
         self
     }
@@ -289,7 +285,7 @@ impl DuckDbRecordSink {
     ) -> Result<Option<u64>, String> {
         // Without the generation the lease holder last saw there is no fence.
         let expected_generation = expected_generation.ok_or("checkpoint_unsupported")?;
-        let (config, connection_id) = self
+        let (config, pipeline_id) = self
             .checkpoint_commit
             .clone()
             .ok_or("checkpoint_unsupported")?;
@@ -364,7 +360,7 @@ impl DuckDbRecordSink {
         write_cursor_state(
             &transaction,
             &state_table,
-            &connection_id,
+            &pipeline_id,
             &stream,
             checkpoint,
         )?;
@@ -373,7 +369,7 @@ impl DuckDbRecordSink {
         // transaction: a crash leaves the rows, the cursor and the pointer all
         // before or all after this checkpoint.
         let objects = format!("{durable}.runnel_control_objects");
-        let pointer_path = runnel_core::commit::pointer_path(&connection_id);
+        let pointer_path = runnel_core::commit::pointer_path(&pipeline_id);
         let (generation, bytes): (i64, Vec<u8>) = transaction
             .query_row(
                 &format!("SELECT generation, bytes FROM {objects} WHERE path = ?"),
@@ -454,7 +450,7 @@ impl DuckDbRecordSink {
         // The next unit begins where this one ended: its context is the pointer's, as written.
         let next_context = runnel_core::commit::record_context_in(
             &pointer,
-            &connection_id,
+            &pipeline_id,
             &active_run_id,
             &active_attempt_id,
             &stream,
@@ -831,7 +827,7 @@ impl StagedRun {
     pub fn publish(
         self,
         config: &DestinationConfig,
-        connection_id: &str,
+        pipeline_id: &str,
         active: &ActiveRun,
         cursor_checkpoints: &BTreeMap<usize, runnel_core::commit::CursorCheckpoint>,
         limits: &runnel_core::execution::Limits,
@@ -842,7 +838,7 @@ impl StagedRun {
     ) -> Result<DuckDbPublishReceipt, String> {
         if !valid_segment(&active.run_id)
             || !valid_segment(&active.attempt_id)
-            || !valid_segment(connection_id)
+            || !valid_segment(pipeline_id)
             || clock.now() < active.created_at.ok_or("run_identity_invalid")?
             || active.manifest_inputs.destination_type != DESTINATION_TYPE
             || !manifest_inputs_complete(&active.manifest_inputs)
@@ -890,7 +886,7 @@ impl StagedRun {
         let destination_identity = config.commit_identity()?;
         let terminal_path = format!(
             "{DUCKDB_COMMIT_PREFIX}/{}/{}/{}.json",
-            connection_id, active.run_id, active.attempt_id
+            pipeline_id, active.run_id, active.attempt_id
         );
         transaction
             .execute_batch(&create_control_objects_sql(&durable))
@@ -907,7 +903,7 @@ impl StagedRun {
                     .map_err(|_| "run_receipt_invalid".to_owned())?;
                 let record: DuckDbCommitRecord =
                     serde_json::from_slice(&bytes).map_err(|_| "run_receipt_invalid".to_owned())?;
-                validate_commit_record(&record, &reference, connection_id, &active.run_id)
+                validate_commit_record(&record, &reference, pipeline_id, &active.run_id)
                     .map_err(|_| "run_receipt_invalid".to_owned())?;
                 if record.destination_identity != destination_identity
                     || record.attempt_id != active.attempt_id
@@ -1048,13 +1044,7 @@ impl StagedRun {
             outputs.push(published);
 
             if let Some(checkpoint) = cursor_checkpoints.get(index) {
-                write_cursor_state(
-                    &transaction,
-                    &state_table,
-                    connection_id,
-                    stream,
-                    checkpoint,
-                )?;
+                write_cursor_state(&transaction, &state_table, pipeline_id, stream, checkpoint)?;
             } else if source_mode == SourceSyncMode::FullRefresh
                 && matches!(
                     write_mode,
@@ -1064,9 +1054,9 @@ impl StagedRun {
                 transaction
                     .execute(
                         &format!(
-                            "DELETE FROM {state_table} WHERE connection_id = ? AND stream_name = ?"
+                            "DELETE FROM {state_table} WHERE pipeline_id = ? AND stream_name = ?"
                         ),
-                        duckdb::params![connection_id, stream],
+                        duckdb::params![pipeline_id, stream],
                     )
                     .map_err(|_| "cursor_state_clear_failed".to_owned())?;
             }
@@ -1101,7 +1091,7 @@ impl StagedRun {
                 })
                 .collect(),
             schema_version: POINTER_SCHEMA_VERSION,
-            connection_id: connection_id.to_owned(),
+            pipeline_id: pipeline_id.to_owned(),
             run_id: active.run_id.clone(),
             attempt_id: active.attempt_id.clone(),
             destination_identity,
@@ -1120,7 +1110,7 @@ impl StagedRun {
             serde_json::to_vec(&record).map_err(|_| "run_receipt_invalid".to_owned())?;
         let terminal_record = object_ref(&terminal_path, 1, &record_bytes)
             .map_err(|_| "run_receipt_invalid".to_owned())?;
-        validate_commit_record(&record, &terminal_record, connection_id, &active.run_id)
+        validate_commit_record(&record, &terminal_record, pipeline_id, &active.run_id)
             .map_err(|_| "run_receipt_invalid".to_owned())?;
         // The run is committing, so its durable staging is no longer needed.
         crate::staging::ensure_in(&transaction, &durable)?;

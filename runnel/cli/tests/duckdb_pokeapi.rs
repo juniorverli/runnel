@@ -1,7 +1,7 @@
 #![cfg(all(feature = "http", feature = "duckdb"))]
 
-#[path = "../../../dev/test-fixtures/src/connection.rs"]
-mod fixture_connection;
+#[path = "../../../dev/test-fixtures/src/pipeline.rs"]
+mod fixture_pipeline;
 
 use runnel_core::execution::{
     CancellationPort, ExecutionError, HttpMethod, HttpPort, HttpRequest, HttpResponse, Limits,
@@ -100,19 +100,18 @@ fn publish_catalog(http: &mut impl HttpPort, page_size: usize) -> (Catalog, u64)
     let database = std::env::temp_dir().join(format!("runnel-pokeapi-{nonce}.duckdb"));
     let destination_path =
         std::env::temp_dir().join(format!("runnel-pokeapi-destination-{nonce}.yaml"));
-    let connection_path =
-        std::env::temp_dir().join(format!("runnel-pokeapi-connection-{nonce}.json"));
+    let pipeline_path = std::env::temp_dir().join(format!("runnel-pokeapi-pipeline-{nonce}.json"));
     let _temp_artifacts = TempArtifacts(vec![
         database.clone(),
         PathBuf::from(format!("{}.wal", database.display())),
         destination_path.clone(),
-        connection_path.clone(),
+        pipeline_path.clone(),
     ]);
     std::fs::write(&destination_path, format!(
         "type: duckdb\npath: {:?}\ntable_prefix: runnel\nwrite_mode: overwrite\nschema:\n  type: object\n  properties:\n    name: {{type: string}}\n    url: {{type: string, format: uri}}\n  required: [name, url]\n", database.to_string_lossy()
     )).unwrap();
     std::fs::write(
-        &connection_path,
+        &pipeline_path,
         serde_json::to_vec(&json!({
             "id":"pokeapi", "streams":[{"name":"pokemon","sync_mode":"full_refresh"}],
             "config":{"page_size":page_size}
@@ -120,9 +119,9 @@ fn publish_catalog(http: &mut impl HttpPort, page_size: usize) -> (Catalog, u64)
         .unwrap(),
     )
     .unwrap();
-    let loaded = fixture_connection::load(
+    let loaded = fixture_pipeline::load(
         &root.join("sources/pokeapi/manifest.yaml"),
-        &connection_path,
+        &pipeline_path,
         &destination_path,
     )
     .unwrap();
@@ -158,8 +157,8 @@ fn publish_catalog(http: &mut impl HttpPort, page_size: usize) -> (Catalog, u64)
         runnel_core::commit::TerminalStatus::Succeeded
     );
     assert_eq!(manifest.external_outputs.len(), 1);
-    let connection = runnel_duckdb::open(&database).unwrap();
-    let mut statement = connection.prepare("SELECT json_extract_string(_runnel_data_json, '$.name'), json_extract_string(_runnel_data_json, '$.url') FROM runnel_pokemon").unwrap();
+    let pipeline = runnel_duckdb::open(&database).unwrap();
+    let mut statement = pipeline.prepare("SELECT json_extract_string(_runnel_data_json, '$.name'), json_extract_string(_runnel_data_json, '$.url') FROM runnel_pokemon").unwrap();
     let rows: Vec<(String, String)> = statement
         .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
         .unwrap()

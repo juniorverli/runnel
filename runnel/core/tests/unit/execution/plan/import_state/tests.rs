@@ -3,7 +3,7 @@ use serde_json::json;
 
 /// An incremental `items` stream on a day cursor, and a full-refresh `other` stream.
 fn plan() -> ExecutionPlan {
-    let (mut source, mut connection) = crate::execution::tests::documents();
+    let (mut source, mut pipeline) = crate::execution::tests::documents();
     let items = source["streams"][0].clone();
     let mut other = items.clone();
     other["name"] = json!("other");
@@ -16,11 +16,11 @@ fn plan() -> ExecutionPlan {
         "cursor_datetime_formats":["%Y-%m-%d"],
         "start_datetime":"2020-01-01"
     });
-    connection["streams"] = json!([
+    pipeline["streams"] = json!([
         {"name":"items","sync_mode":"incremental"},
         {"name":"other","sync_mode":"full_refresh"}
     ]);
-    crate::execution::compile::compile(&source, &connection).unwrap()
+    crate::execution::compile::compile(&source, &pipeline).unwrap()
 }
 
 fn input(name: &str, day: &str) -> StreamStateInput {

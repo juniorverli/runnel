@@ -1,7 +1,7 @@
 //! Runs `runnel-transform validate` over the bundle that `docs/operations/transform.md` shows for Runnel Transform alone:
-//! the `files` manifest, the Connection that holds the destination and the `transform` block, and the
+//! the `files` manifest, the Pipeline that holds the destination and the `transform` block, and the
 //! SQL file. Each block names its own path in its first line, and the test writes the blocks to
-//! those paths and checks the Connection offline, as the page says to.
+//! those paths and checks the Pipeline offline, as the page says to.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -14,7 +14,7 @@ fn page() -> String {
 }
 
 /// The fenced blocks of `language`, as `(path named by the first line, text)`. The first line is a
-/// comment (`# path` or `-- path`) that starts with a path under `manifests/` or `connections/`.
+/// comment (`# path` or `-- path`) that starts with a path under `manifests/` or `pipelines/`.
 fn blocks_with_paths(page: &str, language: &str) -> Vec<(String, String)> {
     let mut found = Vec::new();
     let mut open: Option<String> = None;
@@ -29,7 +29,7 @@ fn blocks_with_paths(page: &str, language: &str) -> Vec<(String, String)> {
                     .split(|c: char| c == ':' || c == ',' || c.is_whitespace())
                     .next()
                     .unwrap_or_default();
-                if path.starts_with("manifests/") || path.starts_with("connections/") {
+                if path.starts_with("manifests/") || path.starts_with("pipelines/") {
                     found.push((path.to_owned(), body));
                 }
             }
@@ -71,16 +71,16 @@ fn the_bundle_of_transform_alone_validates_offline() {
     let root = bundle("alone");
     for file in [
         "manifests/raw-orders/manifest.yaml",
-        "connections/orders-derived/connection.yaml",
-        "connections/orders-derived/sql/orders_clean.sql",
+        "pipelines/orders-derived/pipeline.yaml",
+        "pipelines/orders-derived/sql/orders_clean.sql",
     ] {
         assert!(root.join(file).is_file(), "the page does not show {file}");
     }
     let output = transform(
         &[
             "validate",
-            "--connection",
-            "connections/orders-derived/connection.yaml",
+            "--pipeline",
+            "pipelines/orders-derived/pipeline.yaml",
         ],
         &root,
     );

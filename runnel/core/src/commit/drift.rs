@@ -2,7 +2,7 @@
 //! and the record that carries an approved change to the checks that continue a view.
 //!
 //! The committed schema of a stream is the document its committed view's output identity names,
-//! recorded under `connections/<connection>/schemas/<hash>.json`; the committed cursor is the
+//! recorded under `pipelines/<pipeline>/schemas/<hash>.json`; the committed cursor is the
 //! pointer's cursor state. Nothing new is stored for them. A change the policy applies beyond
 //! the additive rule is carried by one immutable record beside the schema document, created
 //! after the policy approved it, so that [`super::evolution_allowed`] and the destinations that
@@ -29,17 +29,17 @@ pub struct CommittedOutput {
     pub cursor_kind: Option<super::CursorStateKind>,
 }
 
-/// The committed output of `stream`, or `None` when the connection committed none.
+/// The committed output of `stream`, or `None` when the pipeline committed none.
 pub fn committed_output(
     store: &mut impl CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     stream: &str,
     timeout: std::time::Duration,
 ) -> Result<Option<CommittedOutput>, CommitError> {
-    if !valid_segment(connection_id) {
-        return Err(CommitError::InvalidConnectionId);
+    if !valid_segment(pipeline_id) {
+        return Err(CommitError::InvalidPipelineId);
     }
-    let Some(object) = store.read(&pointer_path(connection_id), timeout)? else {
+    let Some(object) = store.read(&pointer_path(pipeline_id), timeout)? else {
         return Ok(None);
     };
     check_pointer_object(&object)?;
@@ -66,13 +66,13 @@ pub fn committed_output(
 const MARKER: &[u8] = b"schema-drift-v1";
 
 fn transition_path(
-    connection_id: &str,
+    pipeline_id: &str,
     previous: &OutputIdentity,
     current: &OutputIdentity,
     classes: &[DriftClass],
 ) -> Option<String> {
     let hex = |text: &str| text.len() == 64 && text.bytes().all(|byte| byte.is_ascii_hexdigit());
-    if !valid_segment(connection_id) || !hex(&previous.schema) || !hex(&current.schema) {
+    if !valid_segment(pipeline_id) || !hex(&previous.schema) || !hex(&current.schema) {
         return None;
     }
     let names = classes
@@ -81,7 +81,7 @@ fn transition_path(
         .collect::<Vec<_>>()
         .join("-");
     Some(format!(
-        "connections/{connection_id}/schemas/{}.json.drift-from-{}.{names}",
+        "pipelines/{pipeline_id}/schemas/{}.json.drift-from-{}.{names}",
         current.schema, previous.schema
     ))
 }
@@ -102,21 +102,21 @@ fn approvable(old: &Value, new: &Value) -> Option<Vec<DriftClass>> {
 /// recorded documents differ in. Returns whether a record now exists.
 pub fn record_drift_transition(
     store: &mut impl CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     previous: &OutputIdentity,
     current: &OutputIdentity,
     timeout: std::time::Duration,
 ) -> Result<bool, CommitError> {
-    let Some(old) = read_schema_document(store, connection_id, &previous.schema, timeout)? else {
+    let Some(old) = read_schema_document(store, pipeline_id, &previous.schema, timeout)? else {
         return Ok(false);
     };
-    let Some(new) = read_schema_document(store, connection_id, &current.schema, timeout)? else {
+    let Some(new) = read_schema_document(store, pipeline_id, &current.schema, timeout)? else {
         return Ok(false);
     };
     let Some(classes) = approvable(&old, &new) else {
         return Ok(false);
     };
-    let Some(path) = transition_path(connection_id, previous, current, &classes) else {
+    let Some(path) = transition_path(pipeline_id, previous, current, &classes) else {
         return Ok(false);
     };
     match store.create_immutable(&path, MARKER.to_vec(), timeout) {
@@ -131,7 +131,7 @@ pub fn record_drift_transition(
 /// `current`): the change is of columns alone, none of it breaking, and its record exists.
 pub(super) fn drift_transition_approved<S: CommitControlPort + ?Sized>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     previous: &OutputIdentity,
     current: &OutputIdentity,
     old: &Value,
@@ -141,7 +141,7 @@ pub(super) fn drift_transition_approved<S: CommitControlPort + ?Sized>(
     let Some(classes) = approvable(old, new) else {
         return Ok(false);
     };
-    let Some(path) = transition_path(connection_id, previous, current, &classes) else {
+    let Some(path) = transition_path(pipeline_id, previous, current, &classes) else {
         return Ok(false);
     };
     Ok(store
@@ -150,10 +150,10 @@ pub(super) fn drift_transition_approved<S: CommitControlPort + ?Sized>(
 }
 
 /// Where the definition of `stream` (its key and cursor) as of the last run is recorded.
-fn definition_path(connection_id: &str, stream: &str) -> Option<String> {
-    valid_segment(connection_id).then(|| {
+fn definition_path(pipeline_id: &str, stream: &str) -> Option<String> {
+    valid_segment(pipeline_id).then(|| {
         format!(
-            "connections/{connection_id}/definitions/{}.json",
+            "pipelines/{pipeline_id}/definitions/{}.json",
             crate::digest::sha256_hex(stream)
         )
     })
@@ -163,12 +163,12 @@ fn definition_path(connection_id: &str, stream: &str) -> Option<String> {
 /// read as a definition is no record.
 pub fn read_stream_definition(
     store: &mut impl CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     stream: &str,
     timeout: std::time::Duration,
 ) -> Result<Option<(u64, StreamDefinition)>, CommitError> {
-    let Some(path) = definition_path(connection_id, stream) else {
-        return Err(CommitError::InvalidConnectionId);
+    let Some(path) = definition_path(pipeline_id, stream) else {
+        return Err(CommitError::InvalidPipelineId);
     };
     let Some(object) = store.read(&path, timeout)? else {
         return Ok(None);
@@ -184,13 +184,13 @@ pub fn read_stream_definition(
 /// existed is treated, and a lost race is left to the run that won it.
 pub fn record_stream_definition(
     store: &mut impl CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     stream: &str,
     replaces: Option<u64>,
     definition: &StreamDefinition,
     timeout: std::time::Duration,
 ) {
-    let Some(path) = definition_path(connection_id, stream) else {
+    let Some(path) = definition_path(pipeline_id, stream) else {
         return;
     };
     let Ok(bytes) = serde_json::to_vec(definition) else {

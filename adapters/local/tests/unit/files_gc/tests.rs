@@ -159,7 +159,7 @@ impl Fixture {
         }];
         let selected = [KEY.to_owned()];
         let target = LocalFilesTarget {
-            connection_id: CONN,
+            pipeline_id: CONN,
             raw_path: CONN,
             file_streams: &streams,
             selected_keys: &selected,

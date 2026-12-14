@@ -1,14 +1,14 @@
-//! The run limits `runnel-transform run` takes: the connection's `limits` block, then Runnel Transform's own defaults
+//! The run limits `runnel-transform run` takes: the pipeline's `limits` block, then Runnel Transform's own defaults
 //! for the two limits that size a table.
 
-use runnel_core::execution::{ConnectionLimits, Limits};
+use runnel_core::execution::{Limits, PipelineLimits};
 use runnel_runtime::limits::run_limits;
 
 use super::{DEFAULT_MAX_RECORDS, DEFAULT_MAX_TOTAL_BYTES, table_limits};
 
 #[test]
 fn a_run_without_a_limits_block_takes_the_table_defaults() {
-    let limits = run_limits(&table_limits(ConnectionLimits::default()));
+    let limits = run_limits(&table_limits(PipelineLimits::default()));
     assert_eq!(limits.records, 1_000_000);
     assert_eq!(limits.records, DEFAULT_MAX_RECORDS);
     assert_eq!(limits.total_bytes, 256 * 1024 * 1024);
@@ -20,13 +20,13 @@ fn a_run_without_a_limits_block_takes_the_table_defaults() {
 }
 
 #[test]
-fn the_connection_limits_block_wins_over_the_table_defaults() {
-    let connection = ConnectionLimits {
+fn the_pipeline_limits_block_wins_over_the_table_defaults() {
+    let pipeline = PipelineLimits {
         records: Some(5_000),
         total_bytes: Some(1 << 20),
-        ..ConnectionLimits::default()
+        ..PipelineLimits::default()
     };
-    let limits = run_limits(&table_limits(connection));
+    let limits = run_limits(&table_limits(pipeline));
     assert_eq!(limits.records, 5_000);
     assert_eq!(limits.total_bytes, 1 << 20);
 }

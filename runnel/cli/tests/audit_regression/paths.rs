@@ -10,7 +10,7 @@ use serde_json::Value;
 /// The declared columns of the rows of the view of `scenario`, sorted by id.
 fn view_rows(scenario: &Scenario) -> Vec<Value> {
     let store = scenario.store();
-    let (_, pointer) = store.pointer(&scenario.connection).expect("a pointer");
+    let (_, pointer) = store.pointer(&scenario.pipeline).expect("a pointer");
     let mut rows = Vec::new();
     for object in pointer["streams"]["[null,\"items\"]"]["objects"]
         .as_array()
@@ -44,7 +44,7 @@ fn the_imported_airbyte_source_sends_the_same_requests_and_commits_the_same_stat
             run.assert_succeeded(&scenario.name);
             assert_eq!(run.records(), 25, "{backend:?} {name}");
             // The state without `identity`, which holds the hash of each manifest.
-            let (_, pointer) = scenario.store().pointer(&scenario.connection).unwrap();
+            let (_, pointer) = scenario.store().pointer(&scenario.pipeline).unwrap();
             let mut state = pointer["cursor_states"].clone();
             let stream = state["[null,\"items\"]"].as_object_mut().expect("a cursor");
             assert!(stream.remove("identity").is_some(), "{state}");
@@ -70,7 +70,7 @@ fn the_native_path_sends_the_expected_requests_and_commits_the_expected_state() 
         recon.assert_no_loss(&scenario.name);
         assert_eq!((recon.rows, recon.excess_rows), (25, 0));
         // The state without `identity`, which holds the hash of the manifest.
-        let (_, pointer) = scenario.store().pointer(&scenario.connection).unwrap();
+        let (_, pointer) = scenario.store().pointer(&scenario.pipeline).unwrap();
         let mut state = pointer["cursor_states"].clone();
         let stream = state["[null,\"items\"]"].as_object_mut().expect("a cursor");
         assert!(stream.remove("identity").is_some(), "{state}");
@@ -121,7 +121,7 @@ fn a_native_validate_and_run_and_what_they_write_name_no_adapter() {
         let context = format!("{backend:?}");
         let mut evidence = Evidence::default();
 
-        let validate = scenario.exec(&[], &["validate", "--connection", "connection.yaml"]);
+        let validate = scenario.exec(&[], &["validate", "--pipeline", "pipeline.yaml"]);
         assert_eq!(validate.exit, Some(0), "{context}: {validate:?}");
         assert!(
             validate.stdout.contains("Source type: api"),
@@ -129,10 +129,7 @@ fn a_native_validate_and_run_and_what_they_write_name_no_adapter() {
             validate.stdout
         );
         evidence.add_outcome("validate", &validate);
-        let report = scenario.exec(
-            &[],
-            &["validate", "--connection", "connection.yaml", "--json"],
-        );
+        let report = scenario.exec(&[], &["validate", "--pipeline", "pipeline.yaml", "--json"]);
         assert_eq!(report.exit, Some(0), "{context}: {report:?}");
         assert_eq!(report.json()["source_type"], "api", "{context}");
         evidence.add_outcome("validate --json", &report);
@@ -145,8 +142,8 @@ fn a_native_validate_and_run_and_what_they_write_name_no_adapter() {
             &[],
             &[
                 "run",
-                "--connection",
-                "connection.yaml",
+                "--pipeline",
+                "pipeline.yaml",
                 "--idempotency-key",
                 "lote-1b",
             ],

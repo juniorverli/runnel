@@ -353,7 +353,7 @@ fn one_unusable_secret_reference_fails_the_secrets_check() {
 }
 
 #[test]
-fn a_connection_without_secret_references_passes_the_secrets_check() {
+fn a_pipeline_without_secret_references_passes_the_secrets_check() {
     let (probes, asked, _) = live_probes(&[], &[], Ok(()), true);
     assert!(probes.secrets(READINESS_BACKEND_TIMEOUT));
     assert!(asked.lock().unwrap().is_empty());
@@ -366,7 +366,7 @@ fn the_control_store_is_read_at_the_commit_pointer_path_with_the_bound() {
     assert_eq!(
         *read.lock().unwrap(),
         vec![(
-            "connections/orders/commit-pointer.json".to_owned(),
+            "pipelines/orders/commit-pointer.json".to_owned(),
             Duration::from_secs(2)
         )]
     );
@@ -512,7 +512,7 @@ fn a_configuration_that_names_no_control_store_is_never_ready() {
 fn the_configuration_check_fails_for_files_that_are_not_there() {
     let args = Arc::new(ServeArgs {
         serve_project: None,
-        connection: Some("/nonexistent/connection.yaml".into()),
+        pipeline: Some("/nonexistent/pipeline.yaml".into()),
         ..test_serve_args()
     });
     assert!(!configuration_check(args)());

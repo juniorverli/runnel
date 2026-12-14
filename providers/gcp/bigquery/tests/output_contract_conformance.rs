@@ -52,7 +52,7 @@ fn normalized(row: &Value) -> NormalizedRow {
 fn facts(context: &RecordContext) -> RunFacts {
     let micros = context.extracted_at.timestamp_micros();
     RunFacts {
-        connection_id: context.connection_id.clone(),
+        pipeline_id: context.pipeline_id.clone(),
         run_id: context.run_id.clone(),
         stream_key: context.stream_key.clone(),
         records: conformance::records(),

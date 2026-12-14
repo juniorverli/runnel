@@ -1,4 +1,4 @@
-//! HTTP delivery of commit notifications to one configured Runnel Transform connection.
+//! HTTP delivery of commit notifications to one configured Runnel Transform pipeline.
 
 use std::io::Read;
 use std::net::SocketAddr;
@@ -166,14 +166,14 @@ fn respond(request: Request, code: u16, body: String) {
 
 #[derive(clap::Args)]
 pub struct ServeArgs {
-    /// Transform connection document.
+    /// Transform pipeline document.
     #[arg(long)]
-    pub connection: PathBuf,
-    /// The stage of the Connection to serve: its key under `transform`. Needed only when the
-    /// Connection holds more than one.
+    pub pipeline: PathBuf,
+    /// The stage of the Pipeline to serve: its key under `transform`. Needed only when the
+    /// Pipeline holds more than one.
     #[arg(long)]
     pub stage: Option<String>,
-    /// JSON array of downstream rules targeting this connection.
+    /// JSON array of downstream rules targeting this pipeline.
     #[arg(long)]
     pub rules: PathBuf,
     /// HTTP socket. Non-loopback addresses require RUNNEL_TRANSFORM_SERVE_TOKEN (at least 32 bytes), sent
@@ -198,9 +198,9 @@ pub fn serve(args: &ServeArgs) -> ExitCode {
 }
 
 fn serve_inner(args: &ServeArgs) -> Result<(), String> {
-    let loaded = command::load_documents_offline(Some(&args.connection), args.stage.as_deref())
-        .map_err(|_| "serve_connection_invalid".to_owned())?;
-    command::check_connection(&loaded).map_err(|_| "serve_connection_invalid".to_owned())?;
+    let loaded = command::load_documents_offline(Some(&args.pipeline), args.stage.as_deref())
+        .map_err(|_| "serve_pipeline_invalid".to_owned())?;
+    command::check_pipeline(&loaded).map_err(|_| "serve_pipeline_invalid".to_owned())?;
     let rules: Vec<DownstreamRule> = std::fs::File::open(&args.rules)
         .ok()
         .and_then(|file| read_body(file).ok())
@@ -208,9 +208,9 @@ fn serve_inner(args: &ServeArgs) -> Result<(), String> {
         .ok_or_else(|| "serve_rules_invalid".to_owned())?;
     if rules.is_empty()
         || rules.iter().any(|rule| {
-            rule.target_connection != loaded.connection_id
-                || rule.source_connection.trim().is_empty()
-                || rule.source_connection == loaded.connection_id
+            rule.target_pipeline != loaded.pipeline_id
+                || rule.source_pipeline.trim().is_empty()
+                || rule.source_pipeline == loaded.pipeline_id
                 || rule
                     .required_streams
                     .iter()
@@ -227,7 +227,7 @@ fn serve_inner(args: &ServeArgs) -> Result<(), String> {
     cancellation::install_signal_handler().map_err(|_| "signal_handler_unavailable".to_owned())?;
     let server = Server::http(args.listen).map_err(|_| "serve_bind_failed".to_owned())?;
     let mut run = RunArgs {
-        connection: Some(args.connection.clone()),
+        pipeline: Some(args.pipeline.clone()),
         stage: args.stage.clone(),
         json: true,
         ..RunArgs::default()
@@ -373,27 +373,26 @@ fn trigger_for(
     event: &CommitNotification,
     rules: &[DownstreamRule],
 ) -> Result<Option<ServeTriggerRequest>, Rejection> {
-    if event.connection_id.trim().is_empty()
+    if event.pipeline_id.trim().is_empty()
         || event.run_id.trim().is_empty()
         || event.streams.iter().any(|stream| stream.trim().is_empty())
     {
         return Err((400, "invalid_commit_event"));
     }
-    // All configured matches target the same connection. Overlapping rules still run it once.
+    // All configured matches target the same pipeline. Overlapping rules still run it once.
     let Some(run) = evaluate_downstream_triggers(event, rules)
         .into_iter()
         .next()
     else {
         return Ok(None);
     };
-    // Include the upstream connection: run IDs are scoped to their connection.
+    // Include the upstream pipeline: run IDs are scoped to their pipeline.
     // JSON framing also makes the tuple unambiguous when identifiers contain separators.
-    let identity =
-        serde_json::to_vec(&(&event.connection_id, &event.run_id, &run.target_connection))
-            .expect("trigger identity is serializable");
+    let identity = serde_json::to_vec(&(&event.pipeline_id, &event.run_id, &run.target_pipeline))
+        .expect("trigger identity is serializable");
     let idempotency_key = runnel_core::digest::sha256_hex(&identity);
     let request = ServeTriggerRequest {
-        connection_id: run.target_connection,
+        pipeline_id: run.target_pipeline,
         idempotency_key: Some(idempotency_key),
         maintenance: None,
     };
@@ -408,7 +407,7 @@ mod tests {
 
     #[test]
     fn pubsub_commit_produces_a_replayable_serve_trigger() {
-        let data = json!({"connection_id":"raw","run_id":"run-1","streams":["surveys"]});
+        let data = json!({"pipeline_id":"raw","run_id":"run-1","streams":["surveys"]});
         let envelope = json!({"message":{
             "attributes":{"ce-type":"run.committed","ce-specversion":"1.0"},
             "data":base64::engine::general_purpose::STANDARD.encode(data.to_string()),
@@ -426,13 +425,13 @@ mod tests {
             Some(event.clone())
         );
         let rule = DownstreamRule {
-            source_connection: "raw".into(),
+            source_pipeline: "raw".into(),
             required_streams: vec!["surveys".into()],
-            target_connection: "derived".into(),
+            target_pipeline: "derived".into(),
         };
         let rules = [rule.clone(), rule];
         let trigger = trigger_for(&event, &rules).unwrap().unwrap();
-        assert_eq!(trigger.connection_id, "derived");
+        assert_eq!(trigger.pipeline_id, "derived");
         assert!(
             trigger
                 .idempotency_key
@@ -440,11 +439,11 @@ mod tests {
                 .is_some_and(runnel_runtime::invocation::valid_idempotency_key)
         );
         let other_source = CommitNotification {
-            connection_id: "other".into(),
+            pipeline_id: "other".into(),
             ..event.clone()
         };
         let other_rule = DownstreamRule {
-            source_connection: "other".into(),
+            source_pipeline: "other".into(),
             ..rules[0].clone()
         };
         assert_ne!(
@@ -505,9 +504,9 @@ mod tests {
         let handle = std::thread::spawn(move || {
             let mut request = server.recv().unwrap();
             let rules = [DownstreamRule {
-                source_connection: "raw".into(),
+                source_pipeline: "raw".into(),
                 required_streams: vec![],
-                target_connection: "derived".into(),
+                target_pipeline: "derived".into(),
             }];
             let (code, body) = match route(&mut request, Some(&auth()), &rules) {
                 Err((code, reason)) => (code, reason.to_owned()),

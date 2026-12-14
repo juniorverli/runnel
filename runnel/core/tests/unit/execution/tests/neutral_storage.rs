@@ -3,7 +3,7 @@
 #![cfg_attr(not(feature = "airbyte-import"), allow(dead_code, unused_imports))]
 use super::*;
 use crate::destinations::{DestinationFlags, DestinationRegistration, ObjectDestinationContract};
-use crate::fixture_connection;
+use crate::fixture_pipeline;
 
 #[cfg(feature = "airbyte-import")]
 #[test]
@@ -21,7 +21,7 @@ fn registered_neutral_objects_load_commit_and_reuse_without_provider_names() {
     let directory =
         std::env::temp_dir().join(format!("runnel-neutral-objects-{}", std::process::id()));
     std::fs::create_dir_all(&directory).unwrap();
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     source["version"] = json!("7.28.0");
     let destination = json!({
         "type":"memory-objects", "bucket":"memory://fixture/data", "format":"avro",
@@ -29,14 +29,14 @@ fn registered_neutral_objects_load_commit_and_reuse_without_provider_names() {
     });
     for (name, value) in [
         ("source.json", source),
-        ("connection.json", connection),
+        ("pipeline.json", pipeline),
         ("destination.json", destination),
     ] {
         std::fs::write(directory.join(name), serde_json::to_vec(&value).unwrap()).unwrap();
     }
-    let loaded = fixture_connection::load(
+    let loaded = fixture_pipeline::load(
         &directory.join("source.json"),
-        &directory.join("connection.json"),
+        &directory.join("pipeline.json"),
         &directory.join("destination.json"),
     )
     .unwrap();
@@ -109,7 +109,7 @@ fn registered_neutral_objects_load_commit_and_reuse_without_provider_names() {
 #[test]
 fn low_level_object_compiler_retains_the_historical_serialized_destination_default() {
     use crate::destinations::DestinationContract;
-    let (source, connection) = documents();
+    let (source, pipeline) = documents();
     let configuration = json!({"type":"fixture", "bucket":"test-bucket", "format":"avro", "write_mode":"overwrite",
         "schema":{"type":"object","properties":{"id":{"type":"integer"}}}});
     let object = ObjectDestinationContract::new("fixture")
@@ -119,7 +119,7 @@ fn low_level_object_compiler_retains_the_historical_serialized_destination_defau
         .unwrap();
     let plan = crate::execution::compile::compile_with_mapper(
         &source,
-        &connection,
+        &pipeline,
         Some(object.mapper),
         Some(object.config),
     )

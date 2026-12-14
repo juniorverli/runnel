@@ -141,7 +141,7 @@ impl BudgetIssue {
                 "An API budget url_path_pattern must compile with the Rust regex engine (no look-around or backreferences) within 512 bytes of pattern and Runnel's compiled size limit."
             }
             Self::Template => {
-                "An API budget rate limit or matcher weight template may read only non-secret connection config (no clock, stream, or secret values) and must render to a positive integer."
+                "An API budget rate limit or matcher weight template may read only non-secret pipeline config (no clock, stream, or secret values) and must render to a positive integer."
             }
         }
     }
@@ -157,7 +157,7 @@ impl From<BudgetIssue> for ExecutionError {
     }
 }
 
-/// Compile an `HTTPAPIBudget` against the connection's non-secret config.
+/// Compile an `HTTPAPIBudget` against the pipeline's non-secret config.
 pub(super) fn api_budget(
     v: &Value,
     config: &Map<String, Value>,

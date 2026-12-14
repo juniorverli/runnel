@@ -24,7 +24,7 @@ fn names_are_one_safe_segment_that_never_reads_as_runnels_own() {
 }
 
 #[test]
-fn a_raw_folder_belongs_to_the_first_connection_and_stream_that_claim_it() {
+fn a_raw_folder_belongs_to_the_first_pipeline_and_stream_that_claim_it() {
     let mut store = crate::commit::store_contract::MemoryObjectStore::default();
     let t = std::time::Duration::from_secs(1);
     let names = |pairs: &[(&str, &str)]| {
@@ -35,15 +35,15 @@ fn a_raw_folder_belongs_to_the_first_connection_and_stream_that_claim_it() {
     };
     let first = names(&[("[null,\"survey_details_query\"]", "surveys")]);
     claim_raw_folders(&mut store, "herbarium-surveys", "herbarium", &first, t).unwrap();
-    // The same connection and stream claim it again on every run.
+    // The same pipeline and stream claim it again on every run.
     claim_raw_folders(&mut store, "herbarium-surveys", "herbarium", &first, t).unwrap();
-    // Another connection, or another stream of the same connection, is refused.
+    // Another pipeline, or another stream of the same pipeline, is refused.
     let refused = claim_raw_folders(&mut store, "herbarium-dimensions", "herbarium", &first, t);
     assert_eq!(
         refused,
         Err(RawFolderClaim::Owned {
             folder: "herbarium/surveys".into(),
-            owner_connection: "herbarium-surveys".into(),
+            owner_pipeline: "herbarium-surveys".into(),
             owner_stream: "[null,\"survey_details_query\"]".into(),
         })
     );
@@ -70,26 +70,26 @@ fn a_raw_folder_belongs_to_the_first_connection_and_stream_that_claim_it() {
 }
 
 #[test]
-fn defaults_keep_the_connection_and_the_stream_names() {
+fn defaults_keep_the_pipeline_and_the_stream_names() {
     assert_eq!(raw_path_of(&json!({}), "conn"), "conn");
     assert_eq!(
         raw_path_of(&json!({"raw_path": "herbarium"}), "conn"),
         "herbarium"
     );
-    let connection = json!({"streams": [
+    let pipeline = json!({"streams": [
         {"name": "survey_details_query", "raw_name": "surveys"},
         {"name": "users"}
     ]});
     assert_eq!(
         raw_name_of(
-            stream_entry(&connection, None, "survey_details_query"),
+            stream_entry(&pipeline, None, "survey_details_query"),
             None,
             "survey_details_query"
         ),
         "surveys"
     );
     assert_eq!(
-        raw_name_of(stream_entry(&connection, None, "users"), None, "users"),
+        raw_name_of(stream_entry(&pipeline, None, "users"), None, "users"),
         "users"
     );
     assert_eq!(

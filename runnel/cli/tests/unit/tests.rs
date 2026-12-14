@@ -15,18 +15,18 @@ use std::{fs, time::Duration};
 
 // Declared once here: the command modules' tests and the integration tests that include this
 // file all reach the fixture through this module.
-#[path = "../../../../dev/test-fixtures/src/connection.rs"]
-pub(crate) mod fixture_connection;
+#[path = "../../../../dev/test-fixtures/src/pipeline.rs"]
+pub(crate) mod fixture_pipeline;
 
 /// Load configuration with this binary's destination adapters registered.
 #[cfg(all(test, feature = "http", any(feature = "gcs", feature = "bigquery")))]
 pub(crate) fn load_files(
     source: &Path,
-    connection: &Path,
+    pipeline: &Path,
     destination: &Path,
 ) -> Result<runnel_core::ValidatedConfiguration, runnel_core::ValidationFailure> {
     let _ = crate::register_destinations();
-    fixture_connection::load(source, connection, destination)
+    fixture_pipeline::load(source, pipeline, destination)
 }
 
 static NEXT_FIXTURE_ID: AtomicU64 = AtomicU64::new(0);

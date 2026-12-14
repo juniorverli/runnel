@@ -12,7 +12,7 @@ name = "runnel-mcp"
 path = "src/main.rs"
 
 # The server runs the `runnel` executable for its commands. `runnel-core` gives it the document parser (to follow the
-# links of a connection) and the diagnostic registry (the `explain` tool); `runnel-runtime` the
+# links of a pipeline) and the diagnostic registry (the `explain` tool); `runnel-runtime` the
 # shared exit codes, argument parsing and panic line. It is in `deploy/release-binaries.txt`,
 # so the release archives and the image ship it beside `runnel`: see docs/operations/mcp.md.
 [features]

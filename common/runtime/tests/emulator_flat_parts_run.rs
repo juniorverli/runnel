@@ -5,7 +5,7 @@
 //! server Runnel did not write.
 //!
 //! What a pass shows: a complete run commits, its parts read back as the source served them, a
-//! repeated run changes nothing, a second run that starts while the first holds the connection is
+//! repeated run changes nothing, a second run that starts while the first holds the pipeline is
 //! refused, and of two runs that claim the same pointer generation exactly one commits. It says
 //! nothing about Google's service.
 //!
@@ -22,8 +22,8 @@
 //! ```
 #[path = "../../../providers/gcp/gcs-client/tests/support/emulator.rs"]
 mod emulator;
-#[path = "../../../dev/test-fixtures/src/connection.rs"]
-mod fixture_connection;
+#[path = "../../../dev/test-fixtures/src/pipeline.rs"]
+mod fixture_pipeline;
 #[path = "../../../providers/gcp/gcs/tests/support/shared_gcs.rs"]
 mod shared_gcs;
 
@@ -125,10 +125,10 @@ impl HttpPort for Records {
 
 static LOADS: AtomicUsize = AtomicUsize::new(0);
 
-/// The connection `connection`: incremental windows of an hour over `updated_at`, one checkpoint
-/// per window, Parquet parts published under `base/raw/<connection>/published-items/`, into
+/// The pipeline `pipeline`: incremental windows of an hour over `updated_at`, one checkpoint
+/// per window, Parquet parts published under `base/raw/<pipeline>/published-items/`, into
 /// `bucket`.
-fn loaded(bucket: &str, connection: &str) -> runnel_core::ValidatedConfiguration {
+fn loaded(bucket: &str, pipeline: &str) -> runnel_core::ValidatedConfiguration {
     runnel_gcs::register_gcs().unwrap();
     let schema = json!({
         "type": "object", "required": ["id"],
@@ -161,8 +161,8 @@ fn loaded(bucket: &str, connection: &str) -> runnel_core::ValidatedConfiguration
             }
         }]
     });
-    let connection_document = json!({
-        "id": connection,
+    let pipeline_document = json!({
+        "id": pipeline,
         "commit_granularity": "window",
         "streams": [{"name": "items", "sync_mode": "incremental", "raw_name": "published-items"}]
     });
@@ -180,14 +180,14 @@ fn loaded(bucket: &str, connection: &str) -> runnel_core::ValidatedConfiguration
     std::fs::create_dir_all(&dir).unwrap();
     for (name, value) in [
         ("source.json", source),
-        ("connection.json", connection_document),
+        ("pipeline.json", pipeline_document),
         ("destination.json", destination),
     ] {
         std::fs::write(dir.join(name), serde_json::to_vec(&value).unwrap()).unwrap();
     }
-    let loaded = fixture_connection::load(
+    let loaded = fixture_pipeline::load(
         &dir.join("source.json"),
-        &dir.join("connection.json"),
+        &dir.join("pipeline.json"),
         &dir.join("destination.json"),
     )
     .unwrap();
@@ -265,11 +265,11 @@ fn publish(
     )
 }
 
-/// Every published part of `connection`, in name order, with its generation and its records'
+/// Every published part of `pipeline`, in name order, with its generation and its records'
 /// ids, read back through the client.
-fn published(emulator: &Emulator, bucket: &str, connection: &str) -> Vec<(String, u64, Vec<i64>)> {
+fn published(emulator: &Emulator, bucket: &str, pipeline: &str) -> Vec<(String, u64, Vec<i64>)> {
     let mut reader = store(emulator, bucket);
-    let prefix = format!("{PREFIX}/raw/{connection}/");
+    let prefix = format!("{PREFIX}/raw/{pipeline}/");
     let mut listed = reader.list_published(&prefix, 1_000, TIMEOUT).unwrap();
     listed.sort_by(|a, b| a.path.cmp(&b.path));
     listed
@@ -289,10 +289,10 @@ fn published(emulator: &Emulator, bucket: &str, connection: &str) -> Vec<(String
         .collect()
 }
 
-fn pointer(emulator: &Emulator, bucket: &str, connection: &str) -> (u64, commit::CommitPointer) {
+fn pointer(emulator: &Emulator, bucket: &str, pipeline: &str) -> (u64, commit::CommitPointer) {
     let object = store(emulator, bucket)
         .read(
-            &format!("connections/{connection}/commit-pointer.json"),
+            &format!("pipelines/{pipeline}/commit-pointer.json"),
             TIMEOUT,
         )
         .unwrap()
@@ -320,8 +320,8 @@ fn a_complete_run_commits_its_parts_and_a_repeat_changes_nothing() {
         return;
     };
     let bucket = Bucket::create(&emulator, "run");
-    let connection = "complete-run";
-    let loaded = loaded(&bucket.name, connection);
+    let pipeline = "complete-run";
+    let loaded = loaded(&bucket.name, pipeline);
 
     let (manifest, reused) = run(
         &emulator,
@@ -351,7 +351,7 @@ fn a_complete_run_commits_its_parts_and_a_repeat_changes_nothing() {
     publish(&emulator, &bucket.name, &loaded, &manifest);
 
     // The published parts read back as the source served them, one per window and in order.
-    let parts = published(&emulator, &bucket.name, connection);
+    let parts = published(&emulator, &bucket.name, pipeline);
     assert_eq!(
         parts.iter().map(|part| part.2.clone()).collect::<Vec<_>>(),
         vec![vec![1], vec![2], vec![3]],
@@ -361,7 +361,7 @@ fn a_complete_run_commits_its_parts_and_a_repeat_changes_nothing() {
         assert_eq!(
             part.0,
             format!(
-                "{PREFIX}/raw/{connection}/published-items/dt=2026-11-20/part-{number:08}.parquet"
+                "{PREFIX}/raw/{pipeline}/published-items/dt=2026-11-20/part-{number:08}.parquet"
             )
         );
     }
@@ -378,7 +378,7 @@ fn a_complete_run_commits_its_parts_and_a_repeat_changes_nothing() {
             output.uri
         );
     }
-    let (generation, committed) = pointer(&emulator, &bucket.name, connection);
+    let (generation, committed) = pointer(&emulator, &bucket.name, pipeline);
     assert!(committed.active_run.is_none(), "the lease is released");
     assert_eq!(committed.fencing_epoch, 1);
     assert_eq!(committed.cursor_states.len(), 1);
@@ -398,8 +398,8 @@ fn a_complete_run_commits_its_parts_and_a_repeat_changes_nothing() {
     assert!(reused, "the same run id is answered from its record");
     assert_eq!(again, manifest);
     publish(&emulator, &bucket.name, &loaded, &again);
-    assert_eq!(published(&emulator, &bucket.name, connection), parts);
-    let (after_generation, after) = pointer(&emulator, &bucket.name, connection);
+    assert_eq!(published(&emulator, &bucket.name, pipeline), parts);
+    let (after_generation, after) = pointer(&emulator, &bucket.name, pipeline);
     assert_eq!(after_generation, generation, "the pointer was not written");
     assert_eq!(after, committed);
     assert_eq!(emulator.names(&bucket.name, ""), objects_before);
@@ -420,8 +420,8 @@ fn a_complete_run_commits_its_parts_and_a_repeat_changes_nothing() {
     assert_eq!(idle.status, TerminalStatus::Succeeded);
     assert_eq!(idle.counts.records, 0);
     publish(&emulator, &bucket.name, &loaded, &idle);
-    assert_eq!(published(&emulator, &bucket.name, connection), parts);
-    let (_, idle_pointer) = pointer(&emulator, &bucket.name, connection);
+    assert_eq!(published(&emulator, &bucket.name, pipeline), parts);
+    let (_, idle_pointer) = pointer(&emulator, &bucket.name, pipeline);
     assert!(idle_pointer.active_run.is_none());
     // A window cursor moves to the end of the empty window it has read; it never goes back.
     let cursor = |pointer: &commit::CommitPointer| {
@@ -440,8 +440,8 @@ fn of_two_runs_claiming_one_pointer_generation_exactly_one_commits() {
     };
     let bucket = Bucket::create(&emulator, "race");
     for round in 0..RACES {
-        let connection = format!("race-{round}");
-        let seed_loaded = loaded(&bucket.name, &connection);
+        let pipeline = format!("race-{round}");
+        let seed_loaded = loaded(&bucket.name, &pipeline);
         let (seed, _) = run(
             &emulator,
             &bucket.name,
@@ -453,10 +453,10 @@ fn of_two_runs_claiming_one_pointer_generation_exactly_one_commits() {
         )
         .unwrap_or_else(|failure| panic!("round {round}: the seed run fails with {failure:?}"));
         publish(&emulator, &bucket.name, &seed_loaded, &seed);
-        let (seed_generation, seed_pointer) = pointer(&emulator, &bucket.name, &connection);
+        let (seed_generation, seed_pointer) = pointer(&emulator, &bucket.name, &pipeline);
 
         // Both runs find the pointer at `seed_generation` and try to claim it at the same moment;
-        // the winner's source is slow, so that it still holds the connection when the other asks.
+        // the winner's source is slow, so that it still holds the pipeline when the other asks.
         let barrier = std::sync::Barrier::new(2);
         let outcomes: Vec<(&str, i64, RunResult)> = std::thread::scope(|scope| {
             let handles: Vec<_> = [
@@ -465,10 +465,10 @@ fn of_two_runs_claiming_one_pointer_generation_exactly_one_commits() {
             ]
             .into_iter()
             .map(|(name, id, at)| {
-                let (emulator, bucket, connection, barrier) =
-                    (&emulator, &bucket.name, &connection, &barrier);
+                let (emulator, bucket, pipeline, barrier) =
+                    (&emulator, &bucket.name, &pipeline, &barrier);
                 scope.spawn(move || {
-                    let loaded = loaded(bucket, connection);
+                    let loaded = loaded(bucket, pipeline);
                     let mut source = Records::new(&[(id, at)]);
                     source.first_delay = Some(Duration::from_millis(400));
                     barrier.wait();
@@ -502,19 +502,19 @@ fn of_two_runs_claiming_one_pointer_generation_exactly_one_commits() {
         for (name, id, result) in &outcomes {
             if id != winning_id {
                 assert!(
-                    matches!(result, Err(RunFailure::Execution("connection_active"))),
+                    matches!(result, Err(RunFailure::Execution("pipeline_active"))),
                     "round {round}: the loser {name} must be refused as a lost race, got {result:?}"
                 );
             }
         }
 
         // The committed view is the seed's parts and the winner's, each once.
-        let ids: Vec<i64> = published(&emulator, &bucket.name, &connection)
+        let ids: Vec<i64> = published(&emulator, &bucket.name, &pipeline)
             .into_iter()
             .flat_map(|part| part.2)
             .collect();
         assert_eq!(ids, vec![1, 2, 3, *winning_id], "round {round}");
-        let (generation, committed) = pointer(&emulator, &bucket.name, &connection);
+        let (generation, committed) = pointer(&emulator, &bucket.name, &pipeline);
         assert!(generation > seed_generation, "round {round}");
         assert_eq!(
             committed.fencing_epoch,
@@ -532,8 +532,8 @@ fn a_second_holder_is_refused_while_a_lease_is_valid_and_takes_over_after_it_exp
         return;
     };
     let bucket = Bucket::create(&emulator, "lease");
-    let connection = "lease";
-    let loaded = loaded(&bucket.name, connection);
+    let pipeline = "lease";
+    let loaded = loaded(&bucket.name, pipeline);
     // A three-second lease, with the instants of the claims given to the protocol, so that the
     // test never waits. `LeasePolicy::new` takes the lease timing explicitly.
     let short = LeasePolicy::new(
@@ -552,7 +552,7 @@ fn a_second_holder_is_refused_while_a_lease_is_valid_and_takes_over_after_it_exp
     let claim = |store: &mut Store, run: &str, owner: &str, at: &str| {
         commit::claim_run_with_manifest_inputs(
             store,
-            connection,
+            pipeline,
             run,
             &format!("{run}-attempt"),
             owner,
@@ -565,7 +565,7 @@ fn a_second_holder_is_refused_while_a_lease_is_valid_and_takes_over_after_it_exp
 
     let (claimed_generation, fence) =
         claim(&mut holder, "run-a", "holder-a", "2026-11-20T10:00:00Z")
-            .expect("the first claim on an idle connection succeeds");
+            .expect("the first claim on an idle pipeline succeeds");
     assert_eq!(fence, 1);
     assert_eq!(
         claim(&mut other, "run-b", "holder-b", "2026-11-20T10:00:01Z"),
@@ -575,7 +575,7 @@ fn a_second_holder_is_refused_while_a_lease_is_valid_and_takes_over_after_it_exp
     // The holder renews inside the last third of its lease, and the other is still refused.
     let renewed = commit::renew_run(
         &mut holder,
-        connection,
+        pipeline,
         claimed_generation,
         "holder-a",
         fence,
@@ -590,14 +590,14 @@ fn a_second_holder_is_refused_while_a_lease_is_valid_and_takes_over_after_it_exp
         Err(commit::CommitError::LeaseAlreadyHeld),
         "the renewed lease holds until 10:00:05"
     );
-    // Past the renewed deadline the claim reports the expiry instead of taking the connection:
+    // Past the renewed deadline the claim reports the expiry instead of taking the pipeline:
     // an expired attempt is reconciled by the next run, not claimed over.
     assert_eq!(
         claim(&mut other, "run-b", "holder-b", "2026-11-20T10:00:06Z"),
         Err(commit::CommitError::LeaseExpired)
     );
 
-    // A run that starts after the expiry reconciles the dead attempt, takes the connection and
+    // A run that starts after the expiry reconciles the dead attempt, takes the pipeline and
     // commits.
     let (manifest, reused) = run(
         &emulator,
@@ -612,7 +612,7 @@ fn a_second_holder_is_refused_while_a_lease_is_valid_and_takes_over_after_it_exp
     assert!(!reused);
     assert_eq!(manifest.status, TerminalStatus::Succeeded);
     assert_eq!(manifest.checkpoint_outputs.len(), 3);
-    let (_, committed) = pointer(&emulator, &bucket.name, connection);
+    let (_, committed) = pointer(&emulator, &bucket.name, pipeline);
     assert!(committed.active_run.is_none());
     assert_eq!(
         committed.fencing_epoch, 2,
@@ -622,7 +622,7 @@ fn a_second_holder_is_refused_while_a_lease_is_valid_and_takes_over_after_it_exp
     // The old holder, back from a long pause, can neither renew nor commit under its old fence.
     let stale = commit::renew_run(
         &mut holder,
-        connection,
+        pipeline,
         renewed,
         "holder-a",
         fence,
@@ -746,8 +746,8 @@ fn a_publication_that_runs_out_of_budget_is_pending_and_the_next_run_finishes_it
         return;
     };
     let bucket = Bucket::create(&emulator, "budget");
-    let connection = "publication-budget";
-    let loaded = loaded(&bucket.name, connection);
+    let pipeline = "publication-budget";
+    let loaded = loaded(&bucket.name, pipeline);
     // The run commits its three windows and its process dies before any publication.
     let (manifest, _) = run_publishing(
         &emulator,
@@ -761,7 +761,7 @@ fn a_publication_that_runs_out_of_budget_is_pending_and_the_next_run_finishes_it
     )
     .unwrap_or_else(|failure| panic!("the run fails with {failure:?}"));
     assert_eq!(manifest.status, TerminalStatus::Succeeded);
-    assert!(published(&emulator, &bucket.name, connection).is_empty());
+    assert!(published(&emulator, &bucket.name, pipeline).is_empty());
     let committed = emulator.names(&bucket.name, "");
     let within = |budget: AfterRunBudget, delay: Duration| {
         let mut control = Paced {
@@ -790,7 +790,7 @@ fn a_publication_that_runs_out_of_budget_is_pending_and_the_next_run_finishes_it
     assert_eq!(none.pending_events.len(), 1, "{:?}", none.pending_events);
     assert_eq!(none.pending_events[0]["reason"], "deadline_exceeded");
     assert_eq!(emulator.names(&bucket.name, ""), committed);
-    assert!(published(&emulator, &bucket.name, connection).is_empty());
+    assert!(published(&emulator, &bucket.name, pipeline).is_empty());
 
     // Some budget over a slow store: the publication stops by it, pending, with the view not whole.
     let budget = Duration::from_millis(700);
@@ -803,12 +803,12 @@ fn a_publication_that_runs_out_of_budget_is_pending_and_the_next_run_finishes_it
         !partial.pending_events.is_empty(),
         "three parts cannot be published in {budget:?} at 300 ms a call"
     );
-    assert!(published(&emulator, &bucket.name, connection).len() < 3);
+    assert!(published(&emulator, &bucket.name, pipeline).len() < 3);
 
     // The next run, with the time it needs, finishes the view under the names it always had.
     let next = publish(&emulator, &bucket.name, &loaded, &manifest);
     assert!(next.pending_events.is_empty(), "{:?}", next.pending_events);
-    let parts = published(&emulator, &bucket.name, connection);
+    let parts = published(&emulator, &bucket.name, pipeline);
     assert_eq!(
         parts.iter().map(|part| part.2.clone()).collect::<Vec<_>>(),
         vec![vec![1], vec![2], vec![3]],
@@ -817,5 +817,5 @@ fn a_publication_that_runs_out_of_budget_is_pending_and_the_next_run_finishes_it
     // A third publication changes nothing.
     let again = publish(&emulator, &bucket.name, &loaded, &manifest);
     assert_eq!(again.published, 0);
-    assert_eq!(published(&emulator, &bucket.name, connection), parts);
+    assert_eq!(published(&emulator, &bucket.name, pipeline), parts);
 }

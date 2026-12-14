@@ -204,7 +204,7 @@ pub(crate) fn render_operation(
 pub(crate) fn request(
     plan: &PlannedOperation,
     rendered: Rendered,
-    connection: &str,
+    pipeline: &str,
     model: &crate::block::ModelConfig,
     max_output_tokens: u32,
 ) -> Result<ModelRequest, ItemError> {
@@ -216,7 +216,7 @@ pub(crate) fn request(
         seed: GENERATION_SEED,
         max_output_tokens,
         thinking_budget: model.thinking_budget.unwrap_or(0),
-        connection: connection.to_owned(),
+        pipeline: pipeline.to_owned(),
         operation: plan.operation.name.clone(),
     })
 }

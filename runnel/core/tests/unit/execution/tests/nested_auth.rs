@@ -3,9 +3,9 @@ use super::*;
 fn oauth() -> Value {
     json!({"type":"OAuthAuthenticator","client_id":"{{ config['client_id'] }}","client_secret":"{{ config['client_secret'] }}","refresh_token":"{{ config['refresh_token'] }}","token_refresh_endpoint":"https://auth.example.invalid/token"})
 }
-fn credentials(connection: &mut Value, keys: &[&str]) {
+fn credentials(pipeline: &mut Value, keys: &[&str]) {
     for key in keys {
-        connection["secrets"][key] = json!("projects/test/secrets/key/versions/7");
+        pipeline["secrets"][key] = json!("projects/test/secrets/key/versions/7");
     }
 }
 fn reply(value: Value) -> (u16, Vec<u8>) {
@@ -14,8 +14,8 @@ fn reply(value: Value) -> (u16, Vec<u8>) {
 fn page_reply() -> (u16, Vec<u8>) {
     reply(json!({"items":[{"id":1}]}))
 }
-fn select_other(connection: &mut Value) {
-    connection["streams"]
+fn select_other(pipeline: &mut Value) {
+    pipeline["streams"]
         .as_array_mut()
         .unwrap()
         .push(json!({"name":"other","sync_mode":"full_refresh"}));
@@ -24,9 +24,9 @@ fn select_other(connection: &mut Value) {
 #[test]
 fn auxiliary_and_outer_oauth_share_only_matching_provider_declarations() {
     for difference in ["same", "origin", "scope"] {
-        let (mut source, mut connection) = async_documents();
+        let (mut source, mut pipeline) = async_documents();
         credentials(
-            &mut connection,
+            &mut pipeline,
             &["client_id", "client_secret", "refresh_token"],
         );
         let shared = oauth();
@@ -43,8 +43,8 @@ fn auxiliary_and_outer_oauth_share_only_matching_provider_declarations() {
         }
         outer["retriever"]["requester"]["authenticator"] = outer_auth;
         source["streams"].as_array_mut().unwrap().push(outer);
-        select_other(&mut connection);
-        let plan = compile(&source, &connection).unwrap();
+        select_other(&mut pipeline);
+        let plan = compile(&source, &pipeline).unwrap();
         let mut replies = vec![
             reply(json!({"access_token":"AUX-TOKEN","expires_in":3600})),
             reply(json!({"id":"job-1"})),
@@ -137,15 +137,15 @@ fn legacy_stream(name: &str, base: &str) -> Value {
 #[test]
 fn legacy_relative_endpoints_are_isolated_across_outer_and_delegate_bases() {
     for delegated in [false, true] {
-        let (mut source, mut connection) = documents();
-        credentials(&mut connection, &["username", "password"]);
+        let (mut source, mut pipeline) = documents();
+        credentials(&mut pipeline, &["username", "password"]);
         let mut first = legacy_stream("items", "https://first.example.invalid/v1/");
         if delegated {
             first["incremental_sync"] = json!({"type":"DatetimeBasedCursor","cursor_field":"date","datetime_format":"%Y-%m-%d","start_datetime":"2026-09-01"});
             let mut full = first.clone();
             full["retriever"]["requester"]["authenticator"] = json!({"type":"NoAuth"});
             source["streams"][0] = json!({"type":"StateDelegatingStream","name":"items","full_refresh_stream":full,"incremental_stream":first});
-            connection["streams"][0]["sync_mode"] = json!("incremental");
+            pipeline["streams"][0]["sync_mode"] = json!("incremental");
         } else {
             source["streams"][0] = first;
         }
@@ -153,8 +153,8 @@ fn legacy_relative_endpoints_are_isolated_across_outer_and_delegate_bases() {
             .as_array_mut()
             .unwrap()
             .push(legacy_stream("other", "https://second.example.invalid/v2/"));
-        select_other(&mut connection);
-        let plan = compile(&source, &connection).unwrap();
+        select_other(&mut pipeline);
+        let plan = compile(&source, &pipeline).unwrap();
         let mut http = Http::new(vec![
             (200, json!({"id":"FIRST-SESSION"})),
             (200, json!({"items":[{"id":1}]})),
@@ -207,16 +207,16 @@ fn legacy_relative_endpoints_are_isolated_across_outer_and_delegate_bases() {
 
 #[test]
 fn legacy_auxiliary_and_outer_bases_each_acquire_their_own_session() {
-    let (mut source, mut connection) = async_documents();
-    credentials(&mut connection, &["username", "password"]);
+    let (mut source, mut pipeline) = async_documents();
+    credentials(&mut pipeline, &["username", "password"]);
     source["streams"][0]["retriever"]["creation_requester"] = json!({"type":"HttpRequester","url_base":"https://create.example.invalid/v1/","path":"exports","http_method":"POST","authenticator":legacy()});
     source["streams"][0]["retriever"]["polling_requester"] = json!({"type":"HttpRequester","url_base":"https://poll.example.invalid/v2/","path":"exports/{{ creation_response.id }}","authenticator":legacy()});
     source["streams"]
         .as_array_mut()
         .unwrap()
         .push(legacy_stream("other", "https://outer.example.invalid/v3/"));
-    select_other(&mut connection);
-    let plan = compile(&source, &connection).unwrap();
+    select_other(&mut pipeline);
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = AsyncHttp::new(vec![
         reply(json!({"id":"CREATE-SESSION"})),
         reply(json!({"id":"POLL-SESSION"})),
@@ -294,13 +294,13 @@ fn a_legacy_session_address_from_config_must_hold_a_bare_host() {
         .map(|value| (*value, true))
         .chain(refused.iter().map(|value| (*value, false)))
     {
-        let (mut source, mut connection) = documents();
-        credentials(&mut connection, &["username", "password"]);
-        connection["config"] = json!({"instance_api_url": value});
+        let (mut source, mut pipeline) = documents();
+        credentials(&mut pipeline, &["username", "password"]);
+        pipeline["config"] = json!({"instance_api_url": value});
         source["streams"][0] = legacy_stream("items", "{{ config['instance_api_url'] }}");
         let secrets: std::collections::BTreeSet<String> =
             ["username", "password"].map(str::to_owned).into();
-        let config = connection["config"].as_object().unwrap().clone();
+        let config = pipeline["config"].as_object().unwrap().clone();
         let mut errors = Vec::new();
         crate::components::validate_component_semantics(
             &source,
@@ -309,7 +309,7 @@ fn a_legacy_session_address_from_config_must_hold_a_bare_host() {
             &config,
             &mut errors,
         );
-        let compiled = compile(&source, &connection);
+        let compiled = compile(&source, &pipeline);
         if expected {
             assert!(errors.is_empty(), "{value}: {errors:?}");
             compiled.unwrap_or_else(|error| panic!("{value}: {error:?}"));
@@ -326,8 +326,8 @@ fn a_legacy_session_address_from_config_must_hold_a_bare_host() {
 
 #[test]
 fn legacy_predefined_sessions_validate_each_resolved_provider_endpoint() {
-    let (mut source, mut connection) = documents();
-    credentials(&mut connection, &["session_token"]);
+    let (mut source, mut pipeline) = documents();
+    credentials(&mut pipeline, &["session_token"]);
     let auth = json!({"type":"LegacySessionTokenAuthenticator","header":"X-Session","login_url":"session","validate_session_url":"user/current","session_token_response_key":"id","session_token":"{{ config['session_token'] }}"});
     source["streams"] = json!([
         legacy_stream("items", "https://same.example.invalid/first/"),
@@ -336,8 +336,8 @@ fn legacy_predefined_sessions_validate_each_resolved_provider_endpoint() {
     for stream in source["streams"].as_array_mut().unwrap() {
         stream["retriever"]["requester"]["authenticator"] = auth.clone();
     }
-    select_other(&mut connection);
-    let plan = compile(&source, &connection).unwrap();
+    select_other(&mut pipeline);
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![
         (200, json!({})),
         (200, json!({"items":[{"id":1}]})),

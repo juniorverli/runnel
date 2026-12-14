@@ -1,8 +1,8 @@
 //! The maintenance tick of `runnel serve`: every `maintenance.interval_seconds` the service runs one
-//! maintenance pass over its connection's storage (see `runnel_core::maintenance` for the block and
+//! maintenance pass over its pipeline's storage (see `runnel_core::maintenance` for the block and
 //! `runnel_gcs::maintenance` for what a pass does).
 //!
-//! The tick starts one interval plus the per-connection jitter after the service starts, never at
+//! The tick starts one interval plus the per-pipeline jitter after the service starts, never at
 //! once, so a fleet that restarts together does not list its buckets together. It is skipped while
 //! a run of this service holds a run slot, and the collectors protect the runs of other instances
 //! by age and by the pointer's active attempt. The pass has its own time budget and stops at the
@@ -13,7 +13,7 @@ use std::time::Duration;
 use runnel_core::maintenance::MaintenanceConfig;
 use serde_json::{Value, json};
 
-use super::interval::{ServeClock, connection_jitter};
+use super::interval::{ServeClock, pipeline_jitter};
 use super::{RunSlots, log};
 use crate::commands::telemetry;
 
@@ -34,7 +34,7 @@ pub(super) struct PassSummary {
 }
 
 /// Whether the runs a maintenance tick must not overlap are all finished: the service's run slots,
-/// or one hosted connection.
+/// or one hosted pipeline.
 pub(super) trait RunActivity: Send + Sync {
     fn is_idle(&self) -> bool;
 }
@@ -45,7 +45,7 @@ impl RunActivity for RunSlots {
     }
 }
 
-/// One maintenance pass over the connection's storage.
+/// One maintenance pass over the pipeline's storage.
 pub(super) trait MaintenancePass: Send + Sync {
     /// Run every collector once within `config.time_budget`, ending early when `stopping` is set.
     fn run(&self, config: &MaintenanceConfig, stopping: &AtomicBool) -> PassSummary;
@@ -59,15 +59,15 @@ pub(super) enum TickOutcome {
     SkippedRunActive,
 }
 
-/// The connection's maintenance settings.
+/// The pipeline's maintenance settings.
 #[derive(Clone, Debug)]
 pub(super) struct MaintenancePolicy {
-    pub connection_id: String,
+    pub pipeline_id: String,
     pub config: MaintenanceConfig,
 }
 
 /// The event of a pass that ended. A pass with errors or one that stopped early is a `WARNING`.
-pub(super) fn pass_event(connection_id: &str, summary: &PassSummary) -> Value {
+pub(super) fn pass_event(pipeline_id: &str, summary: &PassSummary) -> Value {
     let severity = if summary.errors > 0 || summary.stopped {
         "WARNING"
     } else {
@@ -76,7 +76,7 @@ pub(super) fn pass_event(connection_id: &str, summary: &PassSummary) -> Value {
     json!({
         "severity": severity,
         "message": "runnel_maintenance_pass",
-        "connection_id": connection_id,
+        "pipeline_id": pipeline_id,
         "objects_listed": summary.listed,
         "objects_deleted": summary.deleted,
         "bytes_deleted": summary.deleted_bytes,
@@ -87,11 +87,11 @@ pub(super) fn pass_event(connection_id: &str, summary: &PassSummary) -> Value {
 }
 
 /// The event of a tick skipped because a run was active.
-pub(super) fn skipped_event(connection_id: &str) -> Value {
+pub(super) fn skipped_event(pipeline_id: &str) -> Value {
     json!({
         "severity": "INFO",
         "message": "runnel_maintenance_skipped",
-        "connection_id": connection_id,
+        "pipeline_id": pipeline_id,
         "reason": "run_active",
     })
 }
@@ -111,15 +111,15 @@ pub(super) fn run_tick(
 
 /// Log one tick and record it in the instruments.
 pub(super) fn report_tick(
-    connection_id: &str,
+    pipeline_id: &str,
     outcome: &TickOutcome,
     metrics: &telemetry::Telemetry,
 ) {
     match outcome {
         TickOutcome::SkippedRunActive => {
-            log::emit(&skipped_event(connection_id));
+            log::emit(&skipped_event(pipeline_id));
             metrics.record_maintenance(&telemetry::MaintenanceSummary {
-                connection_id,
+                pipeline_id,
                 outcome: "skipped",
                 listed: 0,
                 deleted: 0,
@@ -129,9 +129,9 @@ pub(super) fn report_tick(
             });
         }
         TickOutcome::Ran(summary) => {
-            log::emit(&pass_event(connection_id, summary));
+            log::emit(&pass_event(pipeline_id, summary));
             metrics.record_maintenance(&telemetry::MaintenanceSummary {
-                connection_id,
+                pipeline_id,
                 outcome: if summary.stopped {
                     "stopped"
                 } else {
@@ -147,7 +147,7 @@ pub(super) fn report_tick(
     }
 }
 
-/// Tick until `stopping` is set. The first tick is one interval plus the connection's jitter after
+/// Tick until `stopping` is set. The first tick is one interval plus the pipeline's jitter after
 /// the clock's epoch; the next ones follow at the interval, counted from the start of the previous
 /// due time, and a pass that outlasts its interval makes the next tick due one interval after the
 /// pass ended. `on_tick` sees every outcome.
@@ -160,7 +160,7 @@ pub(super) fn run_loop(
     on_tick: &mut dyn FnMut(&TickOutcome),
 ) {
     let interval = policy.config.interval;
-    let jitter = connection_jitter(&policy.connection_id, interval.as_secs());
+    let jitter = pipeline_jitter(&policy.pipeline_id, interval.as_secs());
     let mut due = clock.elapsed() + interval + jitter;
     loop {
         if stopping.load(Ordering::SeqCst) || !clock.sleep_until(due, stopping) {

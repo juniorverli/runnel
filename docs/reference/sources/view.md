@@ -8,42 +8,42 @@
 | Cargo feature | `view` |
 | Sync modes | `incremental` only. |
 | Change capture | No. |
-| What a stream is | One stream of the committed view of another connection in the same deployment (Avro or Parquet objects). |
-| Required settings | `origin` with `connection_id` and `format`, plus the bucket and prefix of a Cloud Storage origin, or a local directory. Read by `runnel-transform run` only. |
+| What a stream is | One stream of the committed view of another pipeline in the same deployment (Avro or Parquet objects). |
+| Required settings | `origin` with `pipeline_id` and `format`, plus the bucket and prefix of a Cloud Storage origin, or a local directory. Read by `runnel-transform run` only. |
 | Against a real server | Tested in the tests of this repository; no live cloud store is involved. |
 
 
-The `view` source family reads the committed output of another connection in the same
+The `view` source family reads the committed output of another pipeline in the same
 deployment. A run using it does not call an API or a database. It reads the origin's
 `commit-pointer.json`, finds the stream view, and decodes only the objects its cursor has not
 consumed yet. It is compiled in by the `view` feature, see [build features](../../operations/build-features.md).
 
 ## The view document
 
-The document is saved as `manifests/<id>/manifest.yaml`, and the `source.manifest` of a Connection names `<id>`:
+The document is saved as `manifests/<id>/manifest.yaml`, and the `source.manifest` of a Pipeline names `<id>`:
 
 ```yaml
 api_version: runnel/v1
 kind: runnel-view
 origin:
-  connection_id: herbarium-memos
+  pipeline_id: herbarium-memos
   bucket: raw-bucket    # or: path: /var/lib/runnel/raw
   format: parquet
 streams:
   - name: surveys
 ```
 
-- `origin.connection_id` names the origin connection whose pointer is read. It must be a valid
-  connection identifier.
+- `origin.pipeline_id` names the origin pipeline whose pointer is read. It must be a valid
+  pipeline identifier.
 - `origin.bucket` is the bucket of the origin's control store. The composition root opens the
   store for it; this family names no storage provider.
-- `origin.prefix` is the origin connection's `output.prefix`, when it has one: its commit pointer lies under
-  `<prefix>/_runnel/`, not under the bucket's `_runnel/`. Copy the value from the origin Connection's `output.prefix`.
+- `origin.prefix` is the origin pipeline's `output.prefix`, when it has one: its commit pointer lies under
+  `<prefix>/_runnel/`, not under the bucket's `_runnel/`. Copy the value from the origin Pipeline's `output.prefix`.
   Without it, a prefixed origin has no pointer where the run looks, and the run is idle with no row (it does not
   fail). It goes with `bucket` only; a local origin's `path` is its whole store. The origin's `layout`,
   `raw_path` and the streams' `raw_name` do not matter here: the view reads the committed objects the pointer
   names, by the origin's own stream names (the manifest's, not the `raw_name` folders). See
-  [pointing an origin at a deployed connection](../../operations/transform.md#pointing-runnel-transform-at-a-deployed-runnel-connection).
+  [pointing an origin at a deployed pipeline](../../operations/transform.md#pointing-runnel-transform-at-a-deployed-runnel-pipeline).
 - `origin.path` is the other way to name the origin: the absolute directory of an origin that wrote to a `type: local`
   destination (see [Run locally](../../operations/run-locally.md)). Name exactly one of `bucket` and `path`; both, or
   neither, is `RNL-VIEW-ORIGIN-INVALID` at `/origin`. A path must be absolute, with no empty, `.` or `..` segment
@@ -62,10 +62,10 @@ in the [diagnostic reference](../diagnostics.md).
 Records are the origin's rows, decoded with `runnel_formats::decode_committed_records`. They keep
 the origin's control columns, including the raw-id column `_runnel_raw_id`.
 
-The stream's key column is `_runnel_raw_id`, which every connection's object output carries. The origin's
+The stream's key column is `_runnel_raw_id`, which every pipeline's object output carries. The origin's
 committed schema is the authority: before the first row of a stream, the run checks that the committed schema
 document describes an output with the `_runnel_*` control columns (inside the wrappers a destination adds around
-it: the date-partitioned output's, and outside it the stream write mode that a connection whose stream
+it: the date-partitioned output's, and outside it the stream write mode that a pipeline whose stream
 sets its own `write_mode` binds to every stream). An origin without them stops the run with
 `RNL-EXECUTION-SOURCE-ORIGIN-MISMATCH`, nothing is emitted, and the cursor does not advance. Each object's row count must match the
 count its pointer declares, or the run fails before the rows reach the sink.
@@ -75,14 +75,14 @@ count its pointer declares, or the run fails before the rows reach the sink.
 Each origin object is decoded under its own budget, so the run never holds more than one object's
 rows at a time. The budget comes from the run:
 
-- the bytes of one object are at most the connection's `limits.max_total_bytes`, and at most 64 MiB;
-- the rows of one object are at most the connection's `limits.max_records`, and at most 1 000 000;
+- the bytes of one object are at most the pipeline's `limits.max_total_bytes`, and at most 64 MiB;
+- the rows of one object are at most the pipeline's `limits.max_records`, and at most 1 000 000;
 - the decoded memory is the run's memory share, and at most 512 MiB.
 
 An object over its byte or row limit fails with `RNL-RUN-BUDGET` before it is read. The limits
 are per object, not per run: a view cannot resume mid-run, so a total over the run would fail every
 later run of a large increment the same way. Raise `max_records` or `max_total_bytes` in the
-connection's limits when an origin object is larger than the default allows.
+pipeline's limits when an origin object is larger than the default allows.
 
 ## Cursor
 
@@ -109,7 +109,7 @@ cursor, so the next run reads the same objects again and nothing it did not comm
 ## Destination requirement
 
 A rewrite repeats rows, so the destination must deduplicate on the origin's raw-id column. The family
-declares that column (`_runnel_raw_id`) as the primary key of each stream, and validation refuses a connection
+declares that column (`_runnel_raw_id`) as the primary key of each stream, and validation refuses a pipeline
 whose stream does not write a deduplicating mode with that key, with
 `RNL-SOURCE-DEDUPLICATION-REQUIRED` at `/write_mode`. Write each stream with `write_mode: append_deduped`,
 the only mode an incremental stream takes here. An `append` destination is refused: it would
@@ -122,13 +122,13 @@ fails with one of these codes, and the cursor does not advance.
 
 - **`RNL-EXECUTION-SOURCE-OBJECT-INTEGRITY`**: an origin object does not match the reference its
   committed pointer records, or its bytes do not decode. Check the origin's committed objects
-  against its pointer. If the origin republished the view, run the origin connection again, then
+  against its pointer. If the origin republished the view, run the origin pipeline again, then
   run this stream. Nothing is lost: the cursor did not advance.
 - **`RNL-EXECUTION-SOURCE-CURSOR-INVALID`**: the committed cursor of this stream is corrupt or names
   another schema version, so the run does not start from it and reads nothing. Reset the stream:
 
   ```sh
-  runnel state reset --connection <connection-file> \
+  runnel state reset --pipeline <pipeline-file> \
     --stream-key <stream-key> --confirm <stream-key>
   ```
 
@@ -145,15 +145,15 @@ did not commit. The staleness is the time to the next raw commit, and in a quiet
 unbounded. A tick message on a fixed schedule sets the bound; see
 [Cloud Run scheduling](../../operations/cloud-run-scheduling.md). The push subscription needs
 a dead-letter topic, as the same document describes.
-- **`RNL-RUN-BUDGET`**: an origin object is over the connection's `limits.max_records` or
+- **`RNL-RUN-BUDGET`**: an origin object is over the pipeline's `limits.max_records` or
   `limits.max_total_bytes`. Raise `limits.max_records` or `limits.max_total_bytes` so the object
   fits, then run again.
 
 ## Pub/Sub push trigger
 
-`POST /pubsub` on `runnel serve` runs the one connection the service was configured with. The push
-message body does not name a connection: `data`, `attributes` and `subscription` are checked for shape
-and never read for behaviour, so an "unknown connection" in a body still runs the configured one.
+`POST /pubsub` on `runnel serve` runs the one pipeline the service was configured with. The push
+message body does not name a pipeline: `data`, `attributes` and `subscription` are checked for shape
+and never read for behaviour, so an "unknown pipeline" in a body still runs the configured one.
 The idempotency key is `pubsub-<messageId>`; see [Cloud Run scheduling](../../operations/cloud-run-scheduling.md).
 
 A malformed envelope is answered `400` and is not acknowledged, on purpose, so a dead-letter policy
@@ -164,14 +164,14 @@ not change its answer to avoid redelivery.
 
 ## Transforming the view
 
-A connection with this source may carry a `transform` block: one SQL file per output table, run over the
+A pipeline with this source may carry a `transform` block: one SQL file per output table, run over the
 origin rows the cursor has not consumed, each output written to its own table. The input stream is then not
 written, and the origin cursor advances after every output has committed. A stream with no new row in a run that has rows in another is an
 empty relation, and a join sees only the unconsumed increment of each side, by design.
 
-To transform Parquet that no Runnel connection committed, use a [files source](files.md) instead; it
+To transform Parquet that no Runnel pipeline committed, use a [files source](files.md) instead; it
 has no origin commit to rely on, and [Runnel Transform](../../operations/transform.md#which-source-to-use) compares the two.
 
-`runnel` does not run such a connection: it refuses the block with `RNL-TRANSFORM-NOT-IN-RUNNEL`. The Runnel Transform tool
-runs it, with `runnel-transform run`, after `runnel run` has committed the origin connection this source reads. See
+`runnel` does not run such a pipeline: it refuses the block with `RNL-TRANSFORM-NOT-IN-RUNNEL`. The Runnel Transform tool
+runs it, with `runnel-transform run`, after `runnel run` has committed the origin pipeline this source reads. See
 [Runnel Transform](../../operations/transform.md) and [the transform block](../../operations/transform.md#the-transform-block).

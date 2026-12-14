@@ -493,22 +493,22 @@ fn matrix_source(cell: &Cell, origin: &str) -> Value {
     })
 }
 
-/// The product's own ceilings (`Limits::validate`), as the Connection's `limits` block: a run reads at
+/// The product's own ceilings (`Limits::validate`), as the Pipeline's `limits` block: a run reads at
 /// most 10^6 records and 10,000 pages and requests, whatever the stream holds. The command line has
-/// no limit flags; a Connection document carries them.
+/// no limit flags; a Pipeline document carries them.
 const MATRIX_LIMITS: &str = "limits:\n  max_records: 1000000\n  max_pages: 10000\n  max_requests: 10000\n  max_partitions: 10000\n  max_response_bytes: 33554432\n  max_total_bytes: 17179869184\n  deadline_seconds: 86400\n";
 
-/// The one Connection document the command takes, linked to the cell's source and destination.
-fn linked(documents: &[PathBuf; 3]) -> fixture_connection::ConnectionFixture {
-    fixture_connection::ConnectionFixture::new(&documents[0], &documents[1], &documents[2])
-        .unwrap_or_else(|_| panic!("the cell's documents must link into one Connection"))
+/// The one Pipeline document the command takes, linked to the cell's source and destination.
+fn linked(documents: &[PathBuf; 3]) -> fixture_pipeline::PipelineFixture {
+    fixture_pipeline::PipelineFixture::new(&documents[0], &documents[1], &documents[2])
+        .unwrap_or_else(|_| panic!("the cell's documents must link into one Pipeline"))
 }
 
 fn write_documents(cell: &Cell, name: &str, source: &Value) -> [PathBuf; 3] {
     let dir = scenario_dir(name);
     let paths = [
         dir.join("manifest.json"),
-        dir.join("connection.yaml"),
+        dir.join("pipeline.yaml"),
         dir.join("destination.yaml"),
     ];
     std::fs::write(&paths[0], serde_json::to_vec(source).unwrap()).unwrap();
@@ -520,8 +520,8 @@ fn write_documents(cell: &Cell, name: &str, source: &Value) -> [PathBuf; 3] {
     std::fs::write(
         &paths[1],
         format!(
-            "id: {CONNECTION_ID}\nnetwork:\n  allow_hosts: [localhost]\n  extra_ca_file: {}\nstreams:\n  - name: items\n    sync_mode: {sync_mode}\n{MATRIX_LIMITS}",
-            // The scripted provider's certificate (`run_child` writes it here): the connection's
+            "id: {PIPELINE_ID}\nnetwork:\n  allow_hosts: [localhost]\n  extra_ca_file: {}\nstreams:\n  - name: items\n    sync_mode: {sync_mode}\n{MATRIX_LIMITS}",
+            // The scripted provider's certificate (`run_child` writes it here): the pipeline's
             // own trust setting, so a release binary reaches the provider on macOS too.
             dir.join("provider.pem").display()
         ),
@@ -666,10 +666,10 @@ fn run_child(
     } else {
         Command::new(binary)
     };
-    let connection = linked(documents);
+    let pipeline = linked(documents);
     command
-        .args(["run", "--json", "--connection"])
-        .arg(&connection.connection)
+        .args(["run", "--json", "--pipeline"])
+        .arg(&pipeline.pipeline)
         .arg("--idempotency-key")
         .arg(key)
         .current_dir(&dir)
@@ -962,10 +962,10 @@ fn matrix_cell() {
             println!("matrix-object {name} {text}");
         }
         // A dry run of the same documents says more about a failure than the run's outcome code.
-        let connection = linked(&documents);
+        let pipeline = linked(&documents);
         let dry = Command::new(&binary)
-            .args(["dry-run", "--json", "--log-level", "debug", "--connection"])
-            .arg(&connection.connection)
+            .args(["dry-run", "--json", "--log-level", "debug", "--pipeline"])
+            .arg(&pipeline.pipeline)
             .arg("--sample-pages=3")
             .env("SSL_CERT_FILE", scenario_dir(name).join("provider.pem"))
             .output()

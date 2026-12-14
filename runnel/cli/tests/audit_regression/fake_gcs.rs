@@ -63,11 +63,11 @@ impl Rule {
         }
     }
 
-    /// Writes of the commit pointer of any connection under destination prefix `prefix`.
+    /// Writes of the commit pointer of any pipeline under destination prefix `prefix`.
     pub fn pointer_write(prefix: &str, action: Action) -> Self {
         Self::new(
             "POST",
-            format!("{prefix}/_runnel/control/connections/"),
+            format!("{prefix}/_runnel/control/pipelines/"),
             action,
         )
         .suffix("/commit-pointer.json")

@@ -110,7 +110,7 @@ fn detail(incremental: bool, shape: Shape) -> Value {
 
 /// The `order_details` stream is incremental only when the flag is on and `start_date` is set.
 /// A native manifest cannot declare one stream name twice under exclusive `when` conditions, so
-/// each variant is its own manifest and `incremental_selected` picks the one a connection with
+/// each variant is its own manifest and `incremental_selected` picks the one a pipeline with
 /// that config reads.
 fn source_manifest(shape: Shape, incremental: bool) -> Value {
     json!({
@@ -137,13 +137,13 @@ fn source_manifest(shape: Shape, incremental: bool) -> Value {
     })
 }
 
-/// True when the connection's config turns the incremental detail stream on.
-fn incremental_selected(connection: &Value) -> bool {
-    let config = &connection["config"];
+/// True when the pipeline's config turns the incremental detail stream on.
+fn incremental_selected(pipeline: &Value) -> bool {
+    let config = &pipeline["config"];
     config["order_details_incremental"] == json!(true) && config.get("start_date").is_some()
 }
 
-fn connection() -> Value {
+fn pipeline() -> Value {
     json!({
         "id": "order-details-example",
         "streams": [{"name": "order_details", "sync_mode": "incremental"}],
@@ -162,13 +162,13 @@ struct Loaded {
     child: usize,
 }
 
-fn try_load(shape: Shape, connection: Value) -> Result<Loaded, runnel_core::ValidationFailure> {
+fn try_load(shape: Shape, pipeline: Value) -> Result<Loaded, runnel_core::ValidationFailure> {
     let documents = Documents::new();
     let source = documents.write(
         "source",
-        &source_manifest(shape, incremental_selected(&connection)),
+        &source_manifest(shape, incremental_selected(&pipeline)),
     );
-    let configuration = load_source_execution(&source, connection)?;
+    let configuration = load_source_execution(&source, pipeline)?;
     let child = configuration
         .plan
         .discover_streams()
@@ -182,8 +182,8 @@ fn try_load(shape: Shape, connection: Value) -> Result<Loaded, runnel_core::Vali
     })
 }
 
-fn load(shape: Shape, connection: Value) -> Loaded {
-    try_load(shape, connection).unwrap_or_else(|failure| panic!("load failed: {failure:?}"))
+fn load(shape: Shape, pipeline: Value) -> Loaded {
+    try_load(shape, pipeline).unwrap_or_else(|failure| panic!("load failed: {failure:?}"))
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -412,7 +412,7 @@ fn cursor_values(state: &BTreeMap<usize, Value>, child: usize) -> Vec<String> {
 
 #[test]
 fn detail_resume_uses_paged_parent_overlap_and_only_fetches_listed_ids() {
-    let loaded = load(Shape::Guarded, connection());
+    let loaded = load(Shape::Guarded, pipeline());
     let child = loaded.child;
     let discovered = loaded.configuration.plan.discover_streams();
     assert_eq!(discovered[child].primary_key, vec![vec!["id".to_owned()]]);
@@ -499,7 +499,7 @@ fn detail_resume_uses_paged_parent_overlap_and_only_fetches_listed_ids() {
 
 #[test]
 fn failed_detail_aborts_the_run_and_replay_reads_the_same_changed_ids() {
-    let loaded = load(Shape::Guarded, connection());
+    let loaded = load(Shape::Guarded, pipeline());
     let child = loaded.child;
     let (state, _) = read(&loaded, &mut Orders::new(Phase::First), BTreeMap::new());
 
@@ -544,7 +544,7 @@ fn failed_detail_aborts_the_run_and_replay_reads_the_same_changed_ids() {
 
     // The replay equals an uninterrupted run from the same state on a fresh plan: the failed
     // run left nothing behind.
-    let fresh = load(Shape::Guarded, connection());
+    let fresh = load(Shape::Guarded, pipeline());
     let (control, control_rows) = read(&fresh, &mut Orders::new(Phase::Second), state);
     assert_eq!(next[&child], control[&child]);
     assert_eq!(rows.0[&child], control_rows.0[&fresh.child]);
@@ -566,7 +566,7 @@ fn incremental_requires_both_the_flag_and_start_date_and_full_refresh_fallback_s
         json!({"order_details_incremental":false,"start_date":"2026-10-01T00:00:00Z"}),
         json!({"order_details_incremental":true}),
     ] {
-        let mut selected = connection();
+        let mut selected = pipeline();
         selected["config"] = config.clone();
         let failure = try_load(Shape::Guarded, selected)
             .err()
@@ -586,7 +586,7 @@ fn incremental_requires_both_the_flag_and_start_date_and_full_refresh_fallback_s
         );
     }
 
-    let mut config = connection();
+    let mut config = pipeline();
     config["config"]["order_details_incremental"] = json!(false);
     config["streams"][0]["sync_mode"] = json!("full_refresh");
     let loaded = load(Shape::Guarded, config);
@@ -612,7 +612,7 @@ fn incremental_requires_both_the_flag_and_start_date_and_full_refresh_fallback_s
 
 #[test]
 fn full_refresh_with_the_flag_still_bounds_the_parent_listing() {
-    let mut config = connection();
+    let mut config = pipeline();
     config["streams"][0]["sync_mode"] = json!("full_refresh");
     let loaded = load(Shape::Guarded, config);
     let child = loaded.child;
@@ -626,7 +626,7 @@ fn full_refresh_with_the_flag_still_bounds_the_parent_listing() {
 
 #[test]
 fn malformed_detail_timestamp_strings_are_delivered_without_a_cursor() {
-    let loaded = load(Shape::Guarded, connection());
+    let loaded = load(Shape::Guarded, pipeline());
     let child = loaded.child;
     let bad_row = json!({"id":101,"updated_at":"not-a-timestamp"});
     let mut http = Orders::new(Phase::First);
@@ -645,7 +645,7 @@ fn malformed_detail_timestamp_strings_are_delivered_without_a_cursor() {
 
 #[test]
 fn guarded_detail_responses_that_are_not_one_matching_object_fail_before_a_cursor_outcome() {
-    let loaded = load(Shape::Guarded, connection());
+    let loaded = load(Shape::Guarded, pipeline());
     let invalid = [
         json!({}),
         Value::Null,
@@ -675,7 +675,7 @@ fn guarded_detail_responses_that_are_not_one_matching_object_fail_before_a_curso
 }
 
 fn unguarded_read(shape: Shape, bad_detail: Option<Value>, wrap: bool) -> Rows {
-    let mut config = connection();
+    let mut config = pipeline();
     config["streams"][0]["sync_mode"] = json!("full_refresh");
     config["config"] = json!({});
     let loaded = load(shape, config);
@@ -734,7 +734,7 @@ fn unguarded_detail_extraction_of_an_empty_list_yields_no_record_for_that_id() {
 
 #[test]
 fn malformed_parent_envelopes_fail_before_any_detail_request() {
-    let loaded = load(Shape::Guarded, connection());
+    let loaded = load(Shape::Guarded, pipeline());
     for body in [
         Value::Null,
         json!([]),
@@ -755,7 +755,7 @@ fn malformed_parent_envelopes_fail_before_any_detail_request() {
 
 #[test]
 fn incremental_parent_rejects_missing_null_and_invalid_cursor_before_details() {
-    let loaded = load(Shape::Guarded, connection());
+    let loaded = load(Shape::Guarded, pipeline());
     for value in [None, Some(Value::Null), Some(json!("not-a-timestamp"))] {
         let mut bad_row = json!({"id":101});
         if let Some(value) = value {

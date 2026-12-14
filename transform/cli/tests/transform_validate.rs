@@ -1,4 +1,4 @@
-//! `runnel-transform validate`: the offline check of a transform connection and its SQL.
+//! `runnel-transform validate`: the offline check of a transform pipeline and its SQL.
 //!
 //! The binary tests run the real `runnel-transform` over a project on disk and read its exit code, its
 //! standard output and its standard error. The in-process tests register counting store openers
@@ -39,8 +39,8 @@ impl Project {
         let bundle =
             Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("transform-validate-{name}"));
         let _ = std::fs::remove_dir_all(&bundle);
-        // The project directory is the `connections` folder of a bundle.
-        let dir = bundle.join("connections");
+        // The project directory is the `pipelines` folder of a bundle.
+        let dir = bundle.join("pipelines");
         std::fs::create_dir_all(dir.join("transform")).expect("create the project directory");
         let project = Self { dir };
         let source = match kind {
@@ -49,11 +49,11 @@ impl Project {
             }
             Kind::Columns => COLUMNS_SOURCE,
             Kind::View => {
-                "api_version: runnel/v1\nkind: runnel-view\norigin:\n  connection_id: shop-orders\n  bucket: example-bucket\n  format: parquet\nstreams:\n  - name: orders\n"
+                "api_version: runnel/v1\nkind: runnel-view\norigin:\n  pipeline_id: shop-orders\n  bucket: example-bucket\n  format: parquet\nstreams:\n  - name: orders\n"
             }
         };
         project.write("source.yaml", source);
-        project.write("connection.yaml", &Self::connection("order_id"));
+        project.write("pipeline.yaml", &Self::pipeline("order_id"));
         project.write("transform/orders_clean.sql", ORDERS_SQL);
         let input = match kind {
             Kind::Columns => OPEN_INPUT,
@@ -63,7 +63,7 @@ impl Project {
         project
     }
 
-    fn connection(extra_output: &str) -> String {
+    fn pipeline(extra_output: &str) -> String {
         format!(
             "id: orders-derived\nstreams:\n  - name: orders\n    sync_mode: incremental\ntransform:\n  outputs:\n    orders_clean:\n      sql: transform/orders_clean.sql\n      primary_key: [{extra_output}]\n"
         )
@@ -83,26 +83,25 @@ impl Project {
         self.write("transform/orders_clean.sql", sql);
     }
 
-    /// Composes the Connection of the bundle from the fixture's `connection.yaml`, the values of
+    /// Composes the Pipeline of the bundle from the fixture's `pipeline.yaml`, the values of
     /// `destination.yaml` and the manifest in `source.yaml`, so tests can overwrite any of the
     /// three files freely.
-    fn connection_file(&self) -> PathBuf {
-        use runnel_core::documents::{CONNECTION_OWNED_DESTINATION_FIELDS, read_document_value};
+    fn pipeline_file(&self) -> PathBuf {
+        use runnel_core::documents::{PIPELINE_OWNED_DESTINATION_FIELDS, read_document_value};
         use serde_json::json;
         let manifest = self.dir.join("../manifests/shop-orders");
         std::fs::create_dir_all(&manifest).unwrap();
         std::fs::copy(self.dir.join("source.yaml"), manifest.join("manifest.yaml")).unwrap();
-        let mut connection =
-            read_document_value(&self.dir.join("connection.yaml"), "connection").unwrap();
+        let mut pipeline =
+            read_document_value(&self.dir.join("pipeline.yaml"), "pipeline").unwrap();
         let mut settings =
             read_document_value(&self.dir.join("destination.yaml"), "destination").unwrap();
-        if let (Some(fields), Some(settings)) =
-            (connection.as_object_mut(), settings.as_object_mut())
+        if let (Some(fields), Some(settings)) = (pipeline.as_object_mut(), settings.as_object_mut())
         {
             fields.insert("api_version".into(), json!("runnel/v1"));
-            fields.insert("kind".into(), json!("connection"));
+            fields.insert("kind".into(), json!("pipeline"));
             fields.insert("source".into(), json!({"manifest": "shop-orders"}));
-            for field in CONNECTION_OWNED_DESTINATION_FIELDS {
+            for field in PIPELINE_OWNED_DESTINATION_FIELDS {
                 if let Some(value) = settings.remove(*field) {
                     fields.entry("output").or_insert_with(|| json!({}))[field] = value;
                 }
@@ -113,23 +112,23 @@ impl Project {
                 json!({"manifest": manifest, "config": settings}),
             );
         }
-        let path = self.dir.join("composed-connection.json");
-        std::fs::write(&path, serde_json::to_vec(&connection).unwrap()).unwrap();
+        let path = self.dir.join("composed-pipeline.json");
+        std::fs::write(&path, serde_json::to_vec(&pipeline).unwrap()).unwrap();
         path
     }
 
     fn args(&self, json: bool) -> ValidateArgs {
         ValidateArgs {
-            connection: Some(self.connection_file()),
+            pipeline: Some(self.pipeline_file()),
             stage: None,
             json,
         }
     }
 
-    /// `runnel-transform validate --connection composed-connection.json [--json]`.
+    /// `runnel-transform validate --pipeline composed-pipeline.json [--json]`.
     fn validate(&self, json: bool) -> Output {
-        let _ = self.connection_file();
-        let mut args = vec!["validate", "--connection", "composed-connection.json"];
+        let _ = self.pipeline_file();
+        let mut args = vec!["validate", "--pipeline", "composed-pipeline.json"];
         if json {
             args.push("--json");
         }
@@ -149,7 +148,7 @@ const OPEN_INPUT: &str = "schema:\n  type: object\n  properties:\n    order_id: 
 fn transform(args: &[&str], dir: &Path) -> Output {
     Command::new(env!("CARGO_BIN_EXE_runnel-transform"))
         .args(args)
-        .env_remove("RUNNEL_CONNECTION_CONFIG_SHA256")
+        .env_remove("RUNNEL_PIPELINE_CONFIG_SHA256")
         .env_remove("RUNNEL_TRANSFORM_LOG_LEVEL")
         .current_dir(dir)
         .stdin(Stdio::null())
@@ -191,7 +190,7 @@ fn succeeded(output: &Output) -> Value {
 }
 
 #[test]
-fn a_valid_connection_passes_and_its_sql_is_planned_over_the_declared_input() {
+fn a_valid_pipeline_passes_and_its_sql_is_planned_over_the_declared_input() {
     let project = Project::new("valid", Kind::Files);
     let report = succeeded(&project.validate(true));
     assert_eq!(report["selected_streams"], 1);
@@ -208,9 +207,9 @@ fn a_valid_connection_passes_and_its_sql_is_planned_over_the_declared_input() {
 }
 
 #[test]
-fn a_drift_policy_is_accepted_in_the_connection_output() {
+fn a_drift_policy_is_accepted_in_the_pipeline_output() {
     let project = Project::new("drift-policy", Kind::Files);
-    // `schema_drift` is a destination file field of the fixture; the composed Connection holds it
+    // `schema_drift` is a destination file field of the fixture; the composed Pipeline holds it
     // under `output`.
     project.write(
         "destination.yaml",
@@ -224,7 +223,7 @@ fn a_drift_policy_is_accepted_in_the_connection_output() {
 }
 
 #[test]
-fn a_drift_policy_value_that_is_not_one_is_refused_in_the_connection_output() {
+fn a_drift_policy_value_that_is_not_one_is_refused_in_the_pipeline_output() {
     let project = Project::new("drift-policy-invalid", Kind::Files);
     project.write(
         "destination.yaml",
@@ -243,12 +242,12 @@ fn a_drift_policy_value_that_is_not_one_is_refused_in_the_connection_output() {
 }
 
 #[test]
-fn a_valid_connection_prints_a_summary_without_json() {
+fn a_valid_pipeline_prints_a_summary_without_json() {
     let project = Project::new("valid-text", Kind::Files);
     let output = project.validate(false);
     let stdout = text(&output.stdout);
     assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
-    assert!(stdout.starts_with("Connection is valid (1 selected stream(s)).\n"));
+    assert!(stdout.starts_with("Pipeline is valid (1 selected stream(s)).\n"));
     assert!(
         stdout.contains("Output orders_clean: SQL planned over the declared input, 3 column(s)."),
         "{stdout}"
@@ -259,11 +258,8 @@ fn a_valid_connection_prints_a_summary_without_json() {
 fn the_document_flags_of_transform_run_load_the_documents_with_the_same_diagnostics() {
     let project = Project::new("flags", Kind::Files);
     assert_eq!(project.validate(false).status.code(), Some(0));
-    let alone = transform(
-        &["validate", "--connection", "connection.yaml"],
-        &project.dir,
-    );
-    let run_alone = transform(&["run", "--connection", "connection.yaml"], &project.dir);
+    let alone = transform(&["validate", "--pipeline", "pipeline.yaml"], &project.dir);
+    let run_alone = transform(&["run", "--pipeline", "pipeline.yaml"], &project.dir);
     assert_eq!(alone.status.code(), Some(2));
     assert_eq!(
         text(&run_alone.stderr),
@@ -278,7 +274,7 @@ fn bad_sql_syntax_fails_with_its_code_the_output_name_and_exit_code_2() {
     let findings = failure(&project.validate(true));
     assert_eq!(codes(&findings), ["RNL-TRANSFORM-SQL-SYNTAX"]);
     let finding = &findings[0];
-    assert_eq!(finding["document"], "connection");
+    assert_eq!(finding["document"], "pipeline");
     assert_eq!(finding["path"], "/transform/outputs/orders_clean/sql");
     let detail = finding["detail"].as_str().unwrap();
     assert!(detail.starts_with("output `orders_clean`: "), "{detail}");
@@ -341,10 +337,7 @@ fn an_unknown_table_fails_with_the_input_code_in_both_modes() {
 #[test]
 fn a_primary_key_column_the_sql_does_not_produce_fails_and_lists_the_columns() {
     let project = Project::new("primary-key", Kind::Files);
-    project.write(
-        "connection.yaml",
-        &Project::connection("order_id, customer_id"),
-    );
+    project.write("pipeline.yaml", &Project::pipeline("order_id, customer_id"));
     let findings = failure(&project.validate(true));
     assert_eq!(
         codes(&findings),
@@ -362,7 +355,7 @@ fn a_primary_key_column_the_sql_does_not_produce_fails_and_lists_the_columns() {
     );
 }
 
-/// A connection whose output orders by `column`.
+/// A pipeline whose output orders by `column`.
 fn ordered_by(column: &str) -> String {
     format!(
         "id: orders-derived\nstreams:\n  - name: orders\n    sync_mode: incremental\ntransform:\n  outputs:\n    orders_clean:\n      sql: transform/orders_clean.sql\n      primary_key: [order_id]\n      order_by: {column}\n"
@@ -372,7 +365,7 @@ fn ordered_by(column: &str) -> String {
 #[test]
 fn an_order_by_column_the_sql_does_not_produce_fails() {
     let project = Project::new("order-missing", Kind::Files);
-    project.write("connection.yaml", &ordered_by("updated_at"));
+    project.write("pipeline.yaml", &ordered_by("updated_at"));
     project.sql("SELECT order_id, customer FROM orders");
     let findings = failure(&project.validate(true));
     assert_eq!(codes(&findings), ["RNL-TRANSFORM-ORDER-NOT-IN-OUTPUT"]);
@@ -385,7 +378,7 @@ fn an_order_by_column_the_sql_does_not_produce_fails() {
 #[test]
 fn an_order_by_column_that_is_not_an_integer_or_a_timestamp_in_the_sql_fails() {
     let project = Project::new("order-type", Kind::Files);
-    project.write("connection.yaml", &ordered_by("updated_at"));
+    project.write("pipeline.yaml", &ordered_by("updated_at"));
     project.sql("SELECT order_id, customer, CAST(updated_at AS VARCHAR) AS updated_at FROM orders");
     let findings = failure(&project.validate(true));
     assert_eq!(codes(&findings), ["RNL-TRANSFORM-ORDER-TYPE-INVALID"]);
@@ -399,7 +392,7 @@ fn an_order_by_column_that_is_not_an_integer_or_a_timestamp_in_the_sql_fails() {
 #[test]
 fn an_order_by_column_typed_in_the_sql_passes() {
     let project = Project::new("order-ok", Kind::Files);
-    project.write("connection.yaml", &ordered_by("updated_at"));
+    project.write("pipeline.yaml", &ordered_by("updated_at"));
     let report = succeeded(&project.validate(true));
     assert_eq!(report["transform"]["outputs"][0]["sql_check"], "plan");
 }
@@ -407,7 +400,7 @@ fn an_order_by_column_typed_in_the_sql_passes() {
 #[test]
 fn an_order_by_the_stream_schema_does_not_type_is_refused_as_transform_run_refuses_it() {
     let project = Project::new("order-declared", Kind::Files);
-    project.write("connection.yaml", &ordered_by("customer"));
+    project.write("pipeline.yaml", &ordered_by("customer"));
     assert_eq!(
         codes(&failure(&project.validate(true))),
         ["RNL-TRANSFORM-ORDER-INVALID"]
@@ -415,10 +408,10 @@ fn an_order_by_the_stream_schema_does_not_type_is_refused_as_transform_run_refus
 }
 
 #[test]
-fn a_connection_without_a_transform_block_fails_and_names_runnel_run() {
+fn a_pipeline_without_a_transform_block_fails_and_names_runnel_run() {
     let project = Project::new("no-block", Kind::Files);
     project.write(
-        "connection.yaml",
+        "pipeline.yaml",
         "id: orders-derived\nstreams:\n  - name: orders\n    sync_mode: incremental\n",
     );
     project.write(
@@ -436,26 +429,26 @@ fn a_connection_without_a_transform_block_fails_and_names_runnel_run() {
     );
     // The same diagnostic `runnel-transform run` gives.
     let run = transform(
-        &["run", "--connection", "composed-connection.json"],
+        &["run", "--pipeline", "composed-pipeline.json"],
         &project.dir,
     );
     assert!(text(&run.stderr).contains("RNL-TRANSFORM-BLOCK-REQUIRED"));
 }
 
 #[test]
-fn a_connection_with_an_enrich_block_is_refused_by_validate_and_run() {
+fn a_pipeline_with_an_enrich_block_is_refused_by_validate_and_run() {
     let project = Project::new("enrich", Kind::View);
     project.write(
-        "connection.yaml",
+        "pipeline.yaml",
         "id: orders-enriched\nstreams:\n  - name: orders\n    sync_mode: incremental\nenrich:\n  stream: orders\n  model: {provider: vertex, project: p, location: us-central1, name: gemini-2.5-flash}\n  outputs:\n    out:\n      primary_key: [order_id]\n      operations:\n        transcript: {kind: transcription}\n",
     );
     let output = project.validate(true);
     let findings = failure(&output);
     assert_eq!(codes(&findings), ["RNL-ENRICH-NOT-IN-RUNNEL"]);
     assert_eq!(findings[0]["path"], "/enrich");
-    assert_eq!(findings[0]["document"], "connection");
+    assert_eq!(findings[0]["document"], "pipeline");
     let run = transform(
-        &["run", "--connection", "composed-connection.json"],
+        &["run", "--pipeline", "composed-pipeline.json"],
         &project.dir,
     );
     assert_eq!(run.status.code(), Some(2));
@@ -478,13 +471,10 @@ fn a_bad_document_fails_with_the_loader_code_and_exit_code_2() {
 fn a_missing_document_fails_like_runnel_validate() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("transform-validate-empty");
     std::fs::create_dir_all(&dir).unwrap();
-    let output = transform(
-        &["validate", "--connection", "missing.yaml", "--json"],
-        &dir,
-    );
+    let output = transform(&["validate", "--pipeline", "missing.yaml", "--json"], &dir);
     assert_eq!(output.status.code(), Some(2));
     assert_eq!(text(&output.stdout), "");
-    let output = transform(&["validate", "--connection", "missing.yaml"], &dir);
+    let output = transform(&["validate", "--pipeline", "missing.yaml"], &dir);
     assert_eq!(output.status.code(), Some(2));
     assert!(
         text(&output.stderr).starts_with("RNL-"),
@@ -493,14 +483,14 @@ fn a_missing_document_fails_like_runnel_validate() {
     );
     let output = transform(&["validate"], &dir);
     assert_eq!(output.status.code(), Some(2));
-    assert!(text(&output.stderr).contains("RNL-CLI-CONNECTION-REQUIRED"));
+    assert!(text(&output.stderr).contains("RNL-CLI-PIPELINE-REQUIRED"));
 }
 
 #[test]
 fn every_failing_output_is_reported_together() {
     let project = Project::new("several", Kind::Files);
     project.write(
-        "connection.yaml",
+        "pipeline.yaml",
         "id: orders-derived\nstreams:\n  - name: orders\n    sync_mode: incremental\ntransform:\n  outputs:\n    orders_clean:\n      sql: transform/orders_clean.sql\n      primary_key: [order_id]\n    orders_copy:\n      sql: transform/orders_copy.sql\n      primary_key: [order_id]\n",
     );
     project.write(
@@ -530,7 +520,7 @@ fn a_failure_prints_its_detail_line_without_json() {
     assert_eq!(output.status.code(), Some(2), "{stderr}");
     assert_eq!(text(&output.stdout), "");
     assert!(
-        stderr.starts_with("RNL-TRANSFORM-SQL-PLAN [connection] "),
+        stderr.starts_with("RNL-TRANSFORM-SQL-PLAN [pipeline] "),
         "{stderr}"
     );
     assert!(stderr.contains(" at /transform/outputs/orders_clean/sql\n  output `orders_clean`: "));
@@ -616,7 +606,7 @@ fn an_input_with_a_column_that_is_not_a_scalar_is_not_planned() {
 fn an_output_named_like_the_input_stream_does_not_take_its_table_schema_as_the_input() {
     let project = Project::new("same-name", Kind::Files);
     project.write(
-        "connection.yaml",
+        "pipeline.yaml",
         "id: orders-derived\nstreams:\n  - name: orders\n    sync_mode: incremental\ntransform:\n  outputs:\n    orders:\n      sql: transform/orders_clean.sql\n      primary_key: [order_id]\n",
     );
     project.write(
@@ -636,7 +626,7 @@ fn an_events_block_fails_closed_without_the_events_feature() {
     project.write(
         "destination.yaml",
         &Project::destination(&format!(
-            "{CLOSED_INPUT}events:\n  topic: projects/example-project/topics/order-events\n  source: urn:runnel:example-org:connections:example-connection\n  key: \"{{{{ record['order_id'] }}}}\"\n"
+            "{CLOSED_INPUT}events:\n  topic: projects/example-project/topics/order-events\n  source: urn:runnel:example-org:pipelines:example-pipeline\n  key: \"{{{{ record['order_id'] }}}}\"\n"
         )),
     );
     let findings = failure(&project.validate(true));
@@ -650,7 +640,7 @@ fn an_events_block_that_does_not_validate_fails() {
     project.write(
         "destination.yaml",
         &Project::destination(&format!(
-            "{CLOSED_INPUT}events:\n  topic: not-a-topic\n  source: urn:runnel:example-org:connections:example-connection\n  key: \"{{{{ record['order_id'] }}}}\"\n"
+            "{CLOSED_INPUT}events:\n  topic: not-a-topic\n  source: urn:runnel:example-org:pipelines:example-pipeline\n  key: \"{{{{ record['order_id'] }}}}\"\n"
         )),
     );
     let findings = failure(&project.validate(true));
@@ -872,7 +862,7 @@ fn a_type_error_over_declared_columns_fails_with_the_plan_code() {
 #[test]
 fn a_primary_key_the_sql_does_not_produce_fails_over_declared_columns() {
     let project = Project::new("columns-primary-key", Kind::Columns);
-    project.write("connection.yaml", &Project::connection("order_id, amount"));
+    project.write("pipeline.yaml", &Project::pipeline("order_id, amount"));
     let findings = failure(&project.validate(true));
     assert_eq!(
         codes(&findings),
@@ -889,7 +879,7 @@ fn a_primary_key_the_sql_does_not_produce_fails_over_declared_columns() {
 #[test]
 fn an_order_by_over_declared_columns_is_checked_for_presence_and_type() {
     let project = Project::new("columns-order", Kind::Columns);
-    project.write("connection.yaml", &ordered_by("updated_at"));
+    project.write("pipeline.yaml", &ordered_by("updated_at"));
     // A declared timestamp in the output is a valid order column.
     let report = succeeded(&project.validate(true));
     assert_eq!(report["transform"]["outputs"][0]["sql_check"], "plan");

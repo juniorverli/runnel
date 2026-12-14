@@ -1,7 +1,7 @@
-// Its helper serves the tests that write a Connection to the local destination.
+// Its helper serves the tests that write a Pipeline to the local destination.
 #![cfg_attr(not(all(feature = "http", feature = "localfs")), allow(dead_code))]
-//! `runnel manifest import --from openapi` derives a draft manifest offline, and `runnel connection
-//! create` then writes a Connection over it that validates.
+//! `runnel manifest import --from openapi` derives a draft manifest offline, and `runnel pipeline
+//! create` then writes a Pipeline over it that validates.
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -9,7 +9,7 @@ fn runnel() -> Command {
     Command::new(env!("CARGO_BIN_EXE_runnel"))
 }
 
-/// Import `spec` into `repo` as manifest `id`, then create a Connection named `id` over it.
+/// Import `spec` into `repo` as manifest `id`, then create a Pipeline named `id` over it.
 fn import_and_create(
     spec: &std::path::Path,
     repo: &std::path::Path,
@@ -36,7 +36,7 @@ fn import_and_create(
     let described: serde_json::Value = serde_json::from_slice(&described.stdout).unwrap();
     let mut command = runnel();
     command
-        .args(["connection", "create", "--connection", id, "--source", id])
+        .args(["pipeline", "create", "--pipeline", id, "--source", id])
         .args([
             "--destination",
             "local",
@@ -163,9 +163,9 @@ fn openapi_json_with_bearer_auth_and_wrapper_array_validates_and_is_deterministi
         "manifest output must be deterministic"
     );
 
-    let conn_a = std::fs::read(out_a.join("connections/acme-billing/connection.yaml")).unwrap();
-    let conn_b = std::fs::read(out_b.join("connections/acme-billing/connection.yaml")).unwrap();
-    assert_eq!(conn_a, conn_b, "connection output must be deterministic");
+    let conn_a = std::fs::read(out_a.join("pipelines/acme-billing/pipeline.yaml")).unwrap();
+    let conn_b = std::fs::read(out_b.join("pipelines/acme-billing/pipeline.yaml")).unwrap();
+    assert_eq!(conn_a, conn_b, "pipeline output must be deterministic");
 
     let manifest_text = String::from_utf8(manifest_a).unwrap();
     assert!(manifest_text.contains("# GAP: skipped GET /invoices/{id}: path parameter"));
@@ -181,9 +181,9 @@ fn openapi_json_with_bearer_auth_and_wrapper_array_validates_and_is_deterministi
     let validate = runnel()
         .args([
             "validate",
-            "--connection",
+            "--pipeline",
             out_a
-                .join("connections/acme-billing/connection.yaml")
+                .join("pipelines/acme-billing/pipeline.yaml")
                 .to_str()
                 .unwrap(),
         ])
@@ -256,8 +256,8 @@ paths:
     let validate = runnel()
         .args([
             "validate",
-            "--connection",
-            out.join("connections/catalog/connection.yaml")
+            "--pipeline",
+            out.join("pipelines/catalog/pipeline.yaml")
                 .to_str()
                 .unwrap(),
         ])

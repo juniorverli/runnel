@@ -9,16 +9,16 @@ use runnel_runtime::exit::{EXIT_FAILURE, EXIT_RUN_FAILED, EXIT_SUCCESS};
 use runnel_runtime::result::{Console, Process};
 use serde_json::json;
 
-use super::ConnectionArgs;
+use super::PipelineArgs;
 use super::shared::{
-    READ_TIMEOUT, open_refusal_detail, open_store, refuse, rfc, snapshot_connection,
+    READ_TIMEOUT, open_refusal_detail, open_store, refuse, rfc, snapshot_pipeline,
 };
 use runnel_core::destinations::ControlAccess;
 
 #[derive(clap::Args)]
 pub(crate) struct AbandonArgs {
     #[command(flatten)]
-    target: ConnectionArgs,
+    target: PipelineArgs,
     /// The repair's ID, as `repair list` prints it.
     id: String,
     #[arg(long)]
@@ -31,15 +31,14 @@ pub(crate) fn run(args: AbandonArgs) -> ExitCode {
 
 fn execute(mut args: AbandonArgs, console: &mut dyn Console) -> u8 {
     let json = args.json;
-    let _snapshot = match snapshot_connection(&mut args.target.connection) {
+    let _snapshot = match snapshot_pipeline(&mut args.target.pipeline) {
         Ok(snapshot) => snapshot,
         Err(error) => {
             console.err(&format!("runnel repair abandon configuration: {error}"));
             return runnel_runtime::exit::EXIT_NOT_STARTED;
         }
     };
-    let loaded = match crate::commands::load_selected_connection(args.target.connection.as_deref())
-    {
+    let loaded = match crate::commands::load_selected_pipeline(args.target.pipeline.as_deref()) {
         Ok(loaded) => loaded,
         Err(failure) => {
             return runnel_runtime::result::start_failed(
@@ -62,12 +61,12 @@ fn execute(mut args: AbandonArgs, console: &mut dyn Console) -> u8 {
         }
     };
     // What the entry held when it was ended, for the report.
-    let entry = read_pointer_snapshot(&mut store, &loaded.connection_id, READ_TIMEOUT)
+    let entry = read_pointer_snapshot(&mut store, &loaded.pipeline_id, READ_TIMEOUT)
         .ok()
         .flatten()
         .and_then(|pointer| pointer.repairs)
         .and_then(|repairs| repairs.entries.get(&args.id).cloned());
-    match abandon_repair(&mut store, &loaded.connection_id, &args.id, READ_TIMEOUT) {
+    match abandon_repair(&mut store, &loaded.pipeline_id, &args.id, READ_TIMEOUT) {
         Ok(_) => {
             let Some(entry) = entry else {
                 // The swap landed, so the entry existed; the report has only the ID.

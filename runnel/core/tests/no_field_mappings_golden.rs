@@ -1,7 +1,7 @@
-//! The checked-in PokeAPI project pins its output identities, and a Connection that declares
+//! The checked-in PokeAPI project pins its output identities, and a Pipeline that declares
 //! `field_mappings` is refused as an unknown field.
-#[path = "../../../dev/test-fixtures/src/connection.rs"]
-mod fixture_connection;
+#[path = "../../../dev/test-fixtures/src/pipeline.rs"]
+mod fixture_pipeline;
 
 mod common;
 
@@ -30,7 +30,7 @@ fn fixture_dir() -> PathBuf {
 struct Documents {
     directory: PathBuf,
     source: Value,
-    connection: Value,
+    pipeline: Value,
     destination: Value,
 }
 
@@ -41,7 +41,7 @@ impl Documents {
             directory: std::env::temp_dir()
                 .join(format!("runnel-no-mappings-{}-{tag}", std::process::id())),
             source: yaml(&dir.join("manifest.yaml")),
-            connection: yaml(&dir.join("connection.yaml")),
+            pipeline: yaml(&dir.join("pipeline.yaml")),
             destination: yaml(&dir.join("destination.yaml")),
         }
     }
@@ -50,7 +50,7 @@ impl Documents {
         std::fs::create_dir_all(&self.directory).unwrap();
         for (name, document) in [
             ("source.json", &self.source),
-            ("connection.json", &self.connection),
+            ("pipeline.json", &self.pipeline),
             ("destination.json", &self.destination),
         ] {
             std::fs::write(
@@ -59,9 +59,9 @@ impl Documents {
             )
             .unwrap();
         }
-        fixture_connection::load(
+        fixture_pipeline::load(
             &self.directory.join("source.json"),
-            &self.directory.join("connection.json"),
+            &self.directory.join("pipeline.json"),
             &self.directory.join("destination.json"),
         )
     }
@@ -74,10 +74,10 @@ impl Drop for Documents {
 }
 
 fn load_pokeapi() -> ValidatedConfiguration {
-    let connection = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/pokeapi/connections/pokeapi-example/connection.yaml");
-    runnel_core::load_connection(&connection, runnel_core::LoadScope::All, None)
-        .expect("the checked-in connection validates")
+    let pipeline = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/pokeapi/pipelines/pokeapi-example/pipeline.yaml");
+    runnel_core::load_pipeline(&pipeline, runnel_core::LoadScope::All, None)
+        .expect("the checked-in pipeline validates")
 }
 
 #[test]
@@ -110,16 +110,16 @@ fn pokeapi_project_identity_is_pinned() {
 }
 
 #[test]
-fn connection_declaring_field_mappings_is_rejected_as_unknown_field() {
+fn pipeline_declaring_field_mappings_is_rejected_as_unknown_field() {
     common::register_objects();
     let mut docs = Documents::maintained("rejection");
     for field_mappings in [
         json!([]),
         json!([{"stream": {"name": "orders"}, "operations": [{"type": "drop", "path": ["email"]}]}]),
     ] {
-        docs.connection["field_mappings"] = field_mappings;
+        docs.pipeline["field_mappings"] = field_mappings;
         let failure = match docs.load() {
-            Ok(_) => panic!("a connection declaring field_mappings was admitted"),
+            Ok(_) => panic!("a pipeline declaring field_mappings was admitted"),
             Err(failure) => failure,
         };
         assert!(

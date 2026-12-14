@@ -18,17 +18,17 @@ use serde_json::{Value, json};
 fn world(name: &str) -> PathBuf {
     let bundle = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("transform-tables-{name}"));
     let _ = std::fs::remove_dir_all(&bundle);
-    // The `connections` folder of a bundle, so that a connection finds its manifests beside it.
-    let dir = bundle.join("connections");
+    // The `pipelines` folder of a bundle, so that a pipeline finds its manifests beside it.
+    let dir = bundle.join("pipelines");
     std::fs::create_dir_all(&dir).expect("create the test directory");
     dir
 }
 
-fn transform_run(dir: &Path, connection: &Path, key: &str) -> Output {
+fn transform_run(dir: &Path, pipeline: &Path, key: &str) -> Output {
     Command::new(env!("CARGO_BIN_EXE_runnel-transform"))
-        .args(["run", "--json", "--idempotency-key", key, "--connection"])
-        .arg(connection)
-        .env_remove("RUNNEL_CONNECTION_CONFIG_SHA256")
+        .args(["run", "--json", "--idempotency-key", key, "--pipeline"])
+        .arg(pipeline)
+        .env_remove("RUNNEL_PIPELINE_CONFIG_SHA256")
         .env_remove("RUNNEL_TRANSFORM_LOG_LEVEL")
         .env(
             "RUNNEL_TEST_PG_PASSWORD",
@@ -74,9 +74,9 @@ fn the_stage_writes_its_own_table(
             json!({"reading_id": "b", "value": 2}),
         ],
     );
-    let connection = local_origin::write_stage(&dir, &origin, "reading-stage", &destination(&dir));
+    let pipeline = local_origin::write_stage(&dir, &origin, "reading-stage", &destination(&dir));
 
-    let output = transform_run(&dir, &connection, "tables-1");
+    let output = transform_run(&dir, &pipeline, "tables-1");
     let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
     let first = result(&output);
     assert_eq!(output.status.code(), Some(0), "{first} {stderr}");
@@ -84,14 +84,14 @@ fn the_stage_writes_its_own_table(
     assert_eq!(first[key], tables(2), "{first} {stderr}");
 
     // The same key again is the same run: nothing is written.
-    let output = transform_run(&dir, &connection, "tables-1");
+    let output = transform_run(&dir, &pipeline, "tables-1");
     let replay = result(&output);
     assert_eq!(output.status.code(), Some(0), "{replay}");
     assert_eq!(replay["reused"], true, "{replay}");
     assert!(no_table(&replay[key]), "{replay}");
 
     // A new key over an origin with nothing new derives nothing.
-    let output = transform_run(&dir, &connection, "tables-2");
+    let output = transform_run(&dir, &pipeline, "tables-2");
     let idle = result(&output);
     assert_eq!(output.status.code(), Some(0), "{idle}");
     assert!(no_table(&idle[key]), "{idle}");
@@ -107,7 +107,7 @@ fn the_stage_writes_its_own_table(
             json!({"reading_id": "c", "value": 3}),
         ],
     );
-    let output = transform_run(&dir, &connection, "tables-3");
+    let output = transform_run(&dir, &pipeline, "tables-3");
     let second = result(&output);
     let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
     assert_eq!(output.status.code(), Some(0), "{second} {stderr}");

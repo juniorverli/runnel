@@ -62,12 +62,7 @@ Raise a new advisory with the maintainers before changing a dependency to satisf
 
 ## Dependency updates
 
-Dependabot opens pull requests against `main` ([configuration](../../.github/dependabot.yml)):
-
-- Security updates, when an advisory names a fixed version.
-- Each week, one grouped update of `Cargo.lock` inside the version requirements the manifests already state (`versioning-strategy: lockfile-only`), one of the pinned GitHub Actions, and the digests and patch tags of the base images of `deploy/Dockerfile`.
-
-A change of a version requirement in a `Cargo.toml` (a new minor of a `0.x` crate, a new major), a new Rust toolchain and a new Debian release are done by hand, in batches. Every change reaches `main` through a pull request that passes the required checks. A change to `Cargo.lock` is committed with the dependency change that causes it.
+Dependabot is off for now. Dependency upgrades are done in batches directly on `main`, with the full gates. A change to `Cargo.lock` is committed with the dependency change that causes it.
 
 
 ## Audit record of 2026-11-26

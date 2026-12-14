@@ -56,7 +56,7 @@ pub enum ExternalRecovery {
 }
 
 /// Terminal records a registered destination publishes at
-/// `<record_prefix>/<connection_id>/<run_id>/<attempt_id>.json`, and its hook
+/// `<record_prefix>/<pipeline_id>/<run_id>/<attempt_id>.json`, and its hook
 /// into expired-run recovery. Registered through
 /// [`crate::destinations::register`].
 pub trait TerminalRecordReader: Send + Sync {
@@ -70,7 +70,7 @@ pub trait TerminalRecordReader: Send + Sync {
         &self,
         reference: &ObjectRef,
         bytes: &[u8],
-        connection_id: &str,
+        pipeline_id: &str,
         run_id: &str,
     ) -> Result<RunManifest, CommitError>;
     /// Summarize a pointer-reachable, digest-verified terminal record.
@@ -81,7 +81,7 @@ pub trait TerminalRecordReader: Send + Sync {
         &self,
         reference: &ObjectRef,
         bytes: &[u8],
-        connection_id: &str,
+        pipeline_id: &str,
         run_id: &str,
     ) -> Result<TerminalRunStatus, CommitError>;
     /// Called for an expired active run of this destination type before
@@ -95,7 +95,7 @@ pub trait TerminalRecordReader: Send + Sync {
     fn recover_expired(
         &self,
         store: &mut dyn CommitControlPort,
-        connection_id: &str,
+        pipeline_id: &str,
         expired: &ExpiredRun<'_>,
         now: DateTime<Utc>,
         timeout: std::time::Duration,
@@ -108,19 +108,14 @@ pub trait TerminalRecordReader: Send + Sync {
     fn recover_expired_with_history(
         &self,
         store: &mut dyn CommitControlPort,
-        connection_id: &str,
+        pipeline_id: &str,
         expired: &ExpiredRun<'_>,
         now: DateTime<Utc>,
         timeout: std::time::Duration,
         history: &mut super::HistoryReadContext<'_>,
     ) -> Result<ExternalRecovery, CommitError> {
-        let result = self.recover_expired(
-            store,
-            connection_id,
-            expired,
-            now,
-            history.timeout(timeout)?,
-        );
+        let result =
+            self.recover_expired(store, pipeline_id, expired, now, history.timeout(timeout)?);
         history.complete(result)
     }
 }

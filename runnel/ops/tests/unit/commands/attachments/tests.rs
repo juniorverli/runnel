@@ -26,10 +26,10 @@ impl CommitControlPort for Store {
 }
 fn args() -> InventoryArgs {
     InventoryArgs {
-        connection: PathBuf::from("unused.yaml"),
+        pipeline: PathBuf::from("unused.yaml"),
         bucket: "bucket".into(),
         prefix: String::new(),
-        connection_id: "connection".into(),
+        pipeline_id: "pipeline".into(),
         stream: "[null,\"contacts\"]".into(),
         pointer_generation: 5,
         descriptor: PathBuf::from("unused"),
@@ -186,7 +186,7 @@ fn fixture(
         let mut sink = runnel_formats::ParquetRecordSink::new(
             output.clone(),
             "base".into(),
-            "connection".into(),
+            "pipeline".into(),
             "run".into(),
             "attempt".into(),
             mapper.format_schema(),
@@ -199,7 +199,7 @@ fn fixture(
         let mut sink = runnel_formats::AvroRecordSink::new(
             output.clone(),
             "base".into(),
-            "connection".into(),
+            "pipeline".into(),
             "run".into(),
             "attempt".into(),
             mapper.format_schema(),

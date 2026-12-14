@@ -51,7 +51,7 @@ pub enum BigQueryApiError {
     RowRejected,
     ControlStore,
     TableSchemaMismatch,
-    /// An existing table lacks this connection's ownership label.
+    /// An existing table lacks this pipeline's ownership label.
     TableNotOwned,
     /// BigQuery denied the read-only ownership-metadata preflight.
     TableMetadataPermissionDenied,
@@ -369,7 +369,7 @@ impl<H, A> BigQueryRestClient<H, A> {
     /// existing tables are never reused with a different schema. With
     /// `allow_additive`, an existing table may take the optional columns the
     /// core proved additive (see `reconcile_existing_table`). With
-    /// `owner_label`, a new table is created with that connection label and an
+    /// `owner_label`, a new table is created with that pipeline label and an
     /// existing table without it is refused before any data is written.
     #[allow(clippy::too_many_arguments)]
     pub fn ensure_table(
@@ -405,7 +405,7 @@ impl<H, A> BigQueryRestClient<H, A> {
                 return Err(BigQueryApiError::InvalidRequest);
             }
             definition["labels"] =
-                serde_json::json!({ crate::bigquery_planner::CONNECTION_LABEL_KEY: label });
+                serde_json::json!({ crate::bigquery_planner::PIPELINE_LABEL_KEY: label });
         }
         let started = std::time::Instant::now();
         if let Some(existing) = self.get_table(project, dataset, table, timeout)? {

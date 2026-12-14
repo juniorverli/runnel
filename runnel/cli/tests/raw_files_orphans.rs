@@ -37,7 +37,7 @@ use serde_json::{Value, json};
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 const TIMEOUT: Duration = Duration::from_secs(30);
 const WAIT: Duration = Duration::from_secs(30);
-const CONNECTION: &str = "survey-memos-example";
+const PIPELINE: &str = "survey-memos-example";
 const STREAM: &str = "memo_files";
 /// The floor of the collector in days (`FILES_MIN_AGE_FLOOR_SECONDS` is seven days).
 const FLOOR_DAYS: i64 = 7;
@@ -65,8 +65,7 @@ impl Workspace {
     }
 
     fn files(&self) -> PathBuf {
-        self.store()
-            .join(format!("raw/{CONNECTION}/_files/{STREAM}"))
+        self.store().join(format!("raw/{PIPELINE}/_files/{STREAM}"))
     }
 }
 
@@ -268,9 +267,9 @@ streams:
     );
     // One download at a time, so the file before the stalled one is complete when the host hangs.
     workspace.write(
-        "connection.yaml",
+        "pipeline.yaml",
         &format!(
-            "id: {CONNECTION}
+            "id: {PIPELINE}
 config: {{tenant: example}}
 network:
   insecure_http_hosts: [\"127.0.0.1:{port}\"]
@@ -307,8 +306,8 @@ fn runnel_command(workspace: &Workspace, key: &str) -> Command {
             key.to_owned(),
             "--source".to_owned(),
             "source.yaml".to_owned(),
-            "--connection".to_owned(),
-            "connection.yaml".to_owned(),
+            "--pipeline".to_owned(),
+            "pipeline.yaml".to_owned(),
             "--destination".to_owned(),
             "destination.yaml".to_owned(),
         ],
@@ -318,7 +317,7 @@ fn runnel_command(workspace: &Workspace, key: &str) -> Command {
     command
         .args(args)
         .env_remove("RUNNEL_CONTROL_BUCKET")
-        .env_remove("RUNNEL_CONNECTION_CONFIG_SHA256")
+        .env_remove("RUNNEL_PIPELINE_CONFIG_SHA256")
         .env_remove("RUNNEL_TEST_EGRESS_STRICT")
         .current_dir(&workspace.0);
     command
@@ -344,14 +343,14 @@ fn view_rows(root: &Path, format: DestinationFormat) -> Vec<Value> {
     let mut rows = Vec::new();
     let _: Option<_> = read_view_increment(
         &mut store,
-        CONNECTION,
+        PIPELINE,
         &key,
         TIMEOUT,
         None::<&ViewCursor>,
         |store, identity, batch: &[ObjectRef]| {
             let schema = runnel_core::commit::read_schema_document(
                 store,
-                CONNECTION,
+                PIPELINE,
                 &identity.schema,
                 TIMEOUT,
             )
@@ -436,8 +435,8 @@ fn collect(workspace: &Workspace, now_days: i64, delete: bool) -> LocalFilesGarb
     store
         .collect_file_garbage(
             LocalFilesTarget {
-                connection_id: CONNECTION,
-                raw_path: CONNECTION,
+                pipeline_id: PIPELINE,
+                raw_path: PIPELINE,
                 file_streams: &streams,
                 selected_keys: &selected,
             },

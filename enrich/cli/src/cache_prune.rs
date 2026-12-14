@@ -1,7 +1,7 @@
-//! `runnel-enrich cache prune`: the field entries of the analysis kind that no connection references any more.
+//! `runnel-enrich cache prune`: the field entries of the analysis kind that no pipeline references any more.
 //!
 //! A field's entry is the archive of a paid answer, so a removed field keeps its entries: nothing is
-//! deleted by a run. The prune is plan-first. It reads the connections given, computes the digest of
+//! deleted by a run. The prune is plan-first. It reads the pipelines given, computes the digest of
 //! every analysis field they name, lists the entries of the destination's result cache and reports
 //! the entries whose digest none of them names. Only with `--delete` does it remove the unreferenced
 //! entries stored before the retention (`--retention-days`, 30 by default).
@@ -26,16 +26,16 @@ const DEFAULT_RETENTION_DAYS: u32 = 30;
 
 #[derive(clap::Subcommand)]
 pub enum CacheCommand {
-    /// List the analysis field entries that no connection references, and with `--delete`, remove the
+    /// List the analysis field entries that no pipeline references, and with `--delete`, remove the
     /// unreferenced ones stored before the retention. Nothing is deleted without the flag.
     Prune(PruneArgs),
 }
 
 #[derive(clap::Args, Clone, Default)]
 pub struct PruneArgs {
-    /// A connection whose analysis fields keep their entries. Repeat it for each connection.
-    #[arg(long = "connection", value_name = "PATH", required = true)]
-    pub connections: Vec<PathBuf>,
+    /// A pipeline whose analysis fields keep their entries. Repeat it for each pipeline.
+    #[arg(long = "pipeline", value_name = "PATH", required = true)]
+    pub pipelines: Vec<PathBuf>,
     /// Remove the unreferenced entries stored before the retention.
     #[arg(long)]
     pub delete: bool,
@@ -54,17 +54,17 @@ pub fn cache(command: &CacheCommand) -> ExitCode {
     }
 }
 
-/// The digests of every analysis field the connections name, and the destination of the first.
+/// The digests of every analysis field the pipelines name, and the destination of the first.
 fn live_digests(args: &PruneArgs) -> Result<(BTreeSet<String>, validate::Valid), String> {
     let mut live = BTreeSet::new();
     let mut first = None;
-    for connection in &args.connections {
+    for pipeline in &args.pipelines {
         let valid = validate::check(&ValidateArgs {
-            connection: Some(connection.clone()),
+            pipeline: Some(pipeline.clone()),
             stage: None,
             json: false,
         })
-        .map_err(|_| format!("the connection {} is not valid", connection.display()))?;
+        .map_err(|_| format!("the pipeline {} is not valid", pipeline.display()))?;
         for output in &valid.block.outputs {
             for operation in &output.operations {
                 if matches!(operation.kind, OperationKind::Analysis(_)) {
@@ -78,7 +78,7 @@ fn live_digests(args: &PruneArgs) -> Result<(BTreeSet<String>, validate::Valid),
     }
     first
         .map(|valid| (live, valid))
-        .ok_or_else(|| "no connection given".to_owned())
+        .ok_or_else(|| "no pipeline given".to_owned())
 }
 
 /// Runs the prune and returns its exit code: 0 with a plan (or a deletion), 2 when it cannot run.
@@ -151,7 +151,7 @@ pub fn prune(args: &PruneArgs, console: &mut dyn Console) -> u8 {
         }
     }
     let summary = json!({
-        "connection": loaded.connection_id,
+        "pipeline": loaded.pipeline_id,
         "entries": entries.len(),
         "live_digests": live.len(),
         "unreferenced": plan.unreferenced,
@@ -166,7 +166,7 @@ pub fn prune(args: &PruneArgs, console: &mut dyn Console) -> u8 {
     } else {
         console.out(&format!(
             "Cache of {}: {} field entries, {} unreferenced ({} bytes), {} older than {} days{}.",
-            loaded.connection_id,
+            loaded.pipeline_id,
             entries.len(),
             plan.unreferenced,
             plan.unreferenced_bytes,

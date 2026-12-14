@@ -1,4 +1,4 @@
-//! What the four repair commands share: refusals, the connection a command was given, the control
+//! What the four repair commands share: refusals, the pipeline a command was given, the control
 //! store behind the destination's port, and the arguments of `repair run` that `plan` prints.
 use std::path::PathBuf;
 use std::time::Duration;
@@ -70,24 +70,24 @@ pub(super) fn open_failed(console: &mut dyn Console, json: bool, failure: OpenFa
     }
 }
 
-/// The connection file a command works from: a selector is resolved and a remote document is
+/// The pipeline file a command works from: a selector is resolved and a remote document is
 /// snapshotted, as `runnel run` does. The returned snapshot keeps the local copy alive.
-pub(super) fn snapshot_connection(
-    connection: &mut Option<PathBuf>,
+pub(super) fn snapshot_pipeline(
+    pipeline: &mut Option<PathBuf>,
 ) -> Result<
     Option<crate::commands::config_snapshot::Snapshot>,
     crate::commands::config_snapshot::Refusal,
 > {
-    if let Some(path) = connection.as_deref() {
-        *connection = Some(crate::commands::config_dir::resolve_connection(path));
+    if let Some(path) = pipeline.as_deref() {
+        *pipeline = Some(crate::commands::config_dir::resolve_pipeline(path));
     }
-    let snapshot = connection
+    let snapshot = pipeline
         .as_deref()
         .map(crate::commands::config_snapshot::load)
         .transpose()?
         .flatten();
     if let Some(snapshot) = &snapshot {
-        *connection = Some(snapshot.connection.clone());
+        *pipeline = Some(snapshot.pipeline.clone());
     }
     Ok(snapshot)
 }
@@ -113,7 +113,7 @@ pub(super) fn open_store(
         access,
     }) {
         Ok(Some(store)) => Ok(store),
-        Ok(None) => Err("connection_not_found"),
+        Ok(None) => Err("pipeline_not_found"),
         Err(ControlOpenError::Unsupported) => Err(REPAIR_DESTINATION_UNSUPPORTED),
         Err(ControlOpenError::Invalid(code)) => Err(code),
         Err(ControlOpenError::Unavailable) => Err("storage_failed"),
@@ -132,7 +132,7 @@ pub(super) fn open_refusal_detail(code: &str, loaded: &ValidatedConfiguration) -
 
 /// The arguments of `repair run` that name one repair, as `plan` resolves them.
 pub(super) struct RunArguments {
-    pub connection: String,
+    pub pipeline: String,
     pub stream: String,
     pub from: DateTime<Utc>,
     pub to: DateTime<Utc>,
@@ -145,7 +145,7 @@ impl RunArguments {
     /// The `run_arguments` object of the JSON output.
     pub(super) fn value(&self) -> Value {
         json!({
-            "connection": self.connection,
+            "pipeline": self.pipeline,
             "stream": self.stream,
             "from": rfc(self.from),
             "to": rfc(self.to),
@@ -158,8 +158,8 @@ impl RunArguments {
     /// The command that runs this repair, ready to copy.
     pub(super) fn command(&self) -> String {
         let mut line = format!(
-            "runnel repair run --connection {} --stream {} \\\n    --from {} --to {} --dedup {} --step {}",
-            quote(&self.connection),
+            "runnel repair run --pipeline {} --stream {} \\\n    --from {} --to {} --dedup {} --step {}",
+            quote(&self.pipeline),
             quote(&self.stream),
             rfc(self.from),
             rfc(self.to),

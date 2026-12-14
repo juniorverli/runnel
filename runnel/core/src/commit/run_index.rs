@@ -2,7 +2,7 @@
 //! outcomes, so a claim proves a fresh run ID with the pointer, the index root and one page instead
 //! of walking the whole archive chain (`docs/architecture/run-index-note.md`).
 //!
-//! Every index object is immutable and content-addressed under `connections/<id>/run-index/`:
+//! Every index object is immutable and content-addressed under `pipelines/<id>/run-index/`:
 //!
 //! - the root, `root-<covers>-<sha256>.json`, which the pointer's `run_index` references by path,
 //!   generation, size, SHA-256 and `covers_through_sequence` (the newest archive segment covered).
@@ -99,7 +99,7 @@ pub struct RunIndexDirectoryRef {
 #[serde(deny_unknown_fields)]
 pub struct RunIndexRoot {
     pub schema_version: u32,
-    pub connection_id: String,
+    pub pipeline_id: String,
     pub covers_through_sequence: u64,
     /// The newest covered segment: the pointer's `archive_head` while the index is current.
     pub head: ArchiveRef,
@@ -118,7 +118,7 @@ pub struct RunIndexRoot {
 #[serde(deny_unknown_fields)]
 pub struct RunIndexPage {
     pub schema_version: u32,
-    pub connection_id: String,
+    pub pipeline_id: String,
     pub page_count: u64,
     pub page: u64,
     /// Strictly ascending by digest.
@@ -138,40 +138,35 @@ pub struct RunIndexEntry {
 #[serde(deny_unknown_fields)]
 pub struct RunIndexDirectory {
     pub schema_version: u32,
-    pub connection_id: String,
+    pub pipeline_id: String,
     pub chunk: u64,
     /// The exact references of consecutive segments, oldest first.
     pub segments: Vec<ArchiveRef>,
 }
 
-/// The prefix every index object of a connection has.
-pub(crate) fn run_index_prefix(connection_id: &str) -> String {
-    format!("connections/{connection_id}/run-index/")
+/// The prefix every index object of a pipeline has.
+pub(crate) fn run_index_prefix(pipeline_id: &str) -> String {
+    format!("pipelines/{pipeline_id}/run-index/")
 }
 
-pub fn run_index_root_path(connection_id: &str, covers_through: u64, sha256: &str) -> String {
+pub fn run_index_root_path(pipeline_id: &str, covers_through: u64, sha256: &str) -> String {
     format!(
         "{}root-{covers_through}-{sha256}.json",
-        run_index_prefix(connection_id)
+        run_index_prefix(pipeline_id)
     )
 }
 
-pub fn run_index_page_path(
-    connection_id: &str,
-    page_count: u64,
-    page: u64,
-    sha256: &str,
-) -> String {
+pub fn run_index_page_path(pipeline_id: &str, page_count: u64, page: u64, sha256: &str) -> String {
     format!(
         "{}page-{page_count}-{page}-{sha256}.json",
-        run_index_prefix(connection_id)
+        run_index_prefix(pipeline_id)
     )
 }
 
-pub fn run_index_directory_path(connection_id: &str, chunk: u64, sha256: &str) -> String {
+pub fn run_index_directory_path(pipeline_id: &str, chunk: u64, sha256: &str) -> String {
     format!(
         "{}segments-{chunk}-{sha256}.json",
-        run_index_prefix(connection_id)
+        run_index_prefix(pipeline_id)
     )
 }
 
@@ -202,10 +197,10 @@ fn digest_bytes() -> usize {
     }
 }
 
-/// Lowercase hex of the first [`RUN_INDEX_DIGEST_BYTES`] of the SHA-256 of `<connection>/<run>`.
+/// Lowercase hex of the first [`RUN_INDEX_DIGEST_BYTES`] of the SHA-256 of `<pipeline>/<run>`.
 /// Neither ID may contain `/`, so the input names one pair only.
-pub fn run_index_digest(connection_id: &str, run_id: &str) -> String {
-    let mut digest = crate::digest::sha256_hex(format!("{connection_id}/{run_id}"));
+pub fn run_index_digest(pipeline_id: &str, run_id: &str) -> String {
+    let mut digest = crate::digest::sha256_hex(format!("{pipeline_id}/{run_id}"));
     digest.truncate(2 * digest_bytes());
     digest
 }
@@ -235,12 +230,12 @@ pub(super) fn page_of(digest: &str, page_count: usize) -> usize {
     }
 }
 
-/// The run ID a terminal reference of this connection names, when it has the shape of one
-/// (`<prefix>/<connection>/<run>/<attempt>.json`). An index lists every such reference, whatever
+/// The run ID a terminal reference of this pipeline names, when it has the shape of one
+/// (`<prefix>/<pipeline>/<run>/<attempt>.json`). An index lists every such reference, whatever
 /// its prefix, so it is a superset of what any run lookup can match.
-pub(super) fn indexed_run_id<'a>(reference: &'a ObjectRef, connection_id: &str) -> Option<&'a str> {
+pub(super) fn indexed_run_id<'a>(reference: &'a ObjectRef, pipeline_id: &str) -> Option<&'a str> {
     let parts: Vec<_> = reference.path.split('/').collect();
-    (parts.len() == 4 && parts[1] == connection_id).then_some(parts[2])
+    (parts.len() == 4 && parts[1] == pipeline_id).then_some(parts[2])
 }
 
 fn valid_page_count(count: usize) -> bool {
@@ -251,13 +246,13 @@ pub(super) fn directory_chunks(covers_through: u64) -> u64 {
     covers_through.div_ceil(RUN_INDEX_DIRECTORY_SEGMENTS)
 }
 
-fn valid_archive_ref(connection_id: &str, reference: &ArchiveRef) -> bool {
+fn valid_archive_ref(pipeline_id: &str, reference: &ArchiveRef) -> bool {
     reference.sequence > 0
         && reference.generation > 0
         && valid_digest(&reference.sha256)
         && reference.bytes <= MAX_ARCHIVE_SEGMENT_BYTES as u64
         && reference.path
-            == archive_segment_path(connection_id, reference.sequence, &reference.sha256)
+            == archive_segment_path(pipeline_id, reference.sequence, &reference.sha256)
 }
 
 fn object_ref(path: &str, generation: u64, sha256: &str, bytes: u64) -> Option<ObjectRef> {
@@ -290,15 +285,15 @@ fn read_object<S: CommitControlPort + ?Sized, T: serde::de::DeserializeOwned>(
 /// Read the root the pointer references and check it against that reference and itself.
 pub(super) fn read_root<S: CommitControlPort + ?Sized>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     reference: &RunIndexRef,
     timeout: std::time::Duration,
     history: &mut super::HistoryReadContext<'_>,
 ) -> Result<RunIndexRoot, CommitError> {
     let covers = reference.covers_through_sequence;
-    if !valid_segment(connection_id)
+    if !valid_segment(pipeline_id)
         || covers == 0
-        || reference.path != run_index_root_path(connection_id, covers, &reference.sha256)
+        || reference.path != run_index_root_path(pipeline_id, covers, &reference.sha256)
     {
         return Err(CommitError::InvalidPointer);
     }
@@ -315,10 +310,10 @@ pub(super) fn read_root<S: CommitControlPort + ?Sized>(
     )?;
     let page_count = root.pages.len() as u64;
     let consistent = root.schema_version == RUN_INDEX_SCHEMA_VERSION
-        && root.connection_id == connection_id
+        && root.pipeline_id == pipeline_id
         && root.covers_through_sequence == covers
         && root.head.sequence == covers
-        && valid_archive_ref(connection_id, &root.head)
+        && valid_archive_ref(pipeline_id, &root.head)
         && valid_page_count(root.pages.len())
         && root.previous.as_ref().is_none_or(|previous| {
             previous.covers_through_sequence > 0
@@ -327,13 +322,13 @@ pub(super) fn read_root<S: CommitControlPort + ?Sized>(
                 && previous.covers_through_sequence < covers
                 && previous.path
                     == run_index_root_path(
-                        connection_id,
+                        pipeline_id,
                         previous.covers_through_sequence,
                         &previous.sha256,
                     )
         })
         && root.pages.iter().enumerate().all(|(page, item)| {
-            item.path == run_index_page_path(connection_id, page_count, page as u64, &item.sha256)
+            item.path == run_index_page_path(pipeline_id, page_count, page as u64, &item.sha256)
         })
         && root.segment_directory.len() as u64 == directory_chunks(covers)
         && root
@@ -341,7 +336,7 @@ pub(super) fn read_root<S: CommitControlPort + ?Sized>(
             .iter()
             .enumerate()
             .all(|(chunk, item)| {
-                item.path == run_index_directory_path(connection_id, chunk as u64, &item.sha256)
+                item.path == run_index_directory_path(pipeline_id, chunk as u64, &item.sha256)
             });
     if !consistent {
         return Err(CommitError::InvalidPointer);
@@ -352,7 +347,7 @@ pub(super) fn read_root<S: CommitControlPort + ?Sized>(
 /// Read page `page` of `root` and check every entry: sorted, on this page, sequences covered.
 pub(super) fn read_page<S: CommitControlPort + ?Sized>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     root: &RunIndexRoot,
     page: usize,
     timeout: std::time::Duration,
@@ -367,7 +362,7 @@ pub(super) fn read_page<S: CommitControlPort + ?Sized>(
     )?;
     let page_count = root.pages.len();
     let consistent = content.schema_version == RUN_INDEX_SCHEMA_VERSION
-        && content.connection_id == connection_id
+        && content.pipeline_id == pipeline_id
         && content.page_count == page_count as u64
         && content.page == page as u64
         && content.entries.len() as u64 == item.entries
@@ -393,7 +388,7 @@ pub(super) fn read_page<S: CommitControlPort + ?Sized>(
 /// ending at the root's head.
 pub(super) fn read_directory<S: CommitControlPort + ?Sized>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     root: &RunIndexRoot,
     chunk: u64,
     timeout: std::time::Duration,
@@ -413,7 +408,7 @@ pub(super) fn read_directory<S: CommitControlPort + ?Sized>(
     let expected = (root.covers_through_sequence + 1 - first).min(RUN_INDEX_DIRECTORY_SEGMENTS);
     let last_chunk = chunk + 1 == directory_chunks(root.covers_through_sequence);
     let consistent = content.schema_version == RUN_INDEX_SCHEMA_VERSION
-        && content.connection_id == connection_id
+        && content.pipeline_id == pipeline_id
         && content.chunk == chunk
         && content.segments.len() as u64 == expected
         && content
@@ -421,8 +416,7 @@ pub(super) fn read_directory<S: CommitControlPort + ?Sized>(
             .iter()
             .enumerate()
             .all(|(offset, segment)| {
-                segment.sequence == first + offset as u64
-                    && valid_archive_ref(connection_id, segment)
+                segment.sequence == first + offset as u64 && valid_archive_ref(pipeline_id, segment)
             })
         && (!last_chunk || content.segments.last() == Some(&root.head));
     if !consistent {
@@ -458,7 +452,7 @@ pub(super) fn stops(error: &CommitError) -> bool {
 /// that failed. Only a passed deadline or a cancellation is an error.
 pub(super) fn listed_segments<S: CommitControlPort + ?Sized>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     pointer: &CommitPointer,
     run_id: &str,
     timeout: std::time::Duration,
@@ -470,7 +464,7 @@ pub(super) fn listed_segments<S: CommitControlPort + ?Sized>(
     if index.covers_through_sequence != head.sequence {
         return Ok(None);
     }
-    let listed = lookup(store, connection_id, index, head, run_id, timeout, history);
+    let listed = lookup(store, pipeline_id, index, head, run_id, timeout, history);
     history.check()?;
     match listed {
         Ok(listed) => Ok(Some(listed)),
@@ -482,21 +476,21 @@ pub(super) fn listed_segments<S: CommitControlPort + ?Sized>(
 #[allow(clippy::too_many_arguments)]
 fn lookup<S: CommitControlPort + ?Sized>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     index: &RunIndexRef,
     head: &ArchiveRef,
     run_id: &str,
     timeout: std::time::Duration,
     history: &mut super::HistoryReadContext<'_>,
 ) -> Result<Listed, CommitError> {
-    let root = read_root(store, connection_id, index, timeout, history)?;
+    let root = read_root(store, pipeline_id, index, timeout, history)?;
     if root.head != *head {
         return Err(CommitError::InvalidPointer);
     }
-    let digest = run_index_digest(connection_id, run_id);
+    let digest = run_index_digest(pipeline_id, run_id);
     let page = read_page(
         store,
-        connection_id,
+        pipeline_id,
         &root,
         page_of(&digest, root.pages.len()),
         timeout,
@@ -519,7 +513,7 @@ fn lookup<S: CommitControlPort + ?Sized>(
         if directory.as_ref().is_none_or(|read| read.chunk != chunk) {
             directory = Some(read_directory(
                 store,
-                connection_id,
+                pipeline_id,
                 &root,
                 chunk,
                 timeout,

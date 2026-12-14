@@ -192,7 +192,7 @@ pub enum PendingReason {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ItemInventory {
-    /// Domain-separated hash of connection, resource, parent and attachment ID.
+    /// Domain-separated hash of pipeline, resource, parent and attachment ID.
     pub identity: String,
     pub expected_bytes: Option<u64>,
     pub observed_version_hash: Option<String>,
@@ -277,16 +277,16 @@ impl ParentInventory {
     }
 }
 
-/// Inspect one verified source payload. `connection` scopes identity to the
-/// account/connection selected by the operator, not to a mutable URL.
+/// Inspect one verified source payload. `pipeline` scopes identity to the
+/// account/pipeline selected by the operator, not to a mutable URL.
 pub fn inventory_record(
-    connection: &str,
+    pipeline: &str,
     descriptor: &AttachmentDescriptor,
     provenance: RecordProvenance,
     payload: &Value,
 ) -> Result<ParentInventory, InventoryError> {
     descriptor.validate()?;
-    if !valid_text(connection) || !provenance.valid() {
+    if !valid_text(pipeline) || !provenance.valid() {
         return Err(InventoryError::InvalidProvenance);
     }
     let parent = at(payload, &descriptor.parent_id)
@@ -294,7 +294,7 @@ pub fn inventory_record(
         .ok_or(InventoryError::InvalidParent)?;
     let parent_identity = hash_parts(
         b"runnel-attachment-parent-v1\0",
-        &[connection, &descriptor.resource, &parent],
+        &[pipeline, &descriptor.resource, &parent],
     );
     let declared_count = descriptor
         .declared_count
@@ -344,7 +344,7 @@ pub fn inventory_record(
         };
         let identity = hash_parts(
             b"runnel-attachment-item-v1\0",
-            &[connection, &descriptor.resource, &parent, &id],
+            &[pipeline, &descriptor.resource, &parent, &id],
         );
         if !seen.insert(identity.clone()) {
             out.pending.push(PendingReason::DuplicateIdentity);

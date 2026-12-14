@@ -31,8 +31,8 @@ impl Clock for SeededClock {
 /// Run a handler-less manifest against `statuses` with the draws scripted; the wait times and the
 /// number of draws.
 fn jittered(draws: &[f64], handler: Option<Value>, steps: Vec<Step>) -> (Vec<f64>, usize) {
-    let (source, connection) = manifest(handler, false);
-    let plan = compile(&source, &connection).unwrap();
+    let (source, pipeline) = manifest(handler, false);
+    let plan = compile(&source, &pipeline).unwrap();
     let clock = SeededClock {
         clock: TestClock::default(),
         draws: std::rc::Rc::new(RefCell::new(draws.iter().copied().collect())),

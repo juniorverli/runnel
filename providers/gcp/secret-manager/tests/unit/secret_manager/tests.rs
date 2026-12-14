@@ -513,7 +513,7 @@ fn rotating_adapter(allowed: bool, stalled: bool) -> (SecretManager, RotationEve
 fn permission_is_checked_then_claimed_latest_is_read_without_the_old_cache() {
     register_rules();
     let (mut adapter, events) = rotating_adapter(true, false);
-    // A numbered alias still claims the same credential, independent of connection/run IDs.
+    // A numbered alias still claims the same credential, independent of pipeline/run IDs.
     let value = adapter
         .begin_rotation(
             "projects/test/secrets/key/versions/1",

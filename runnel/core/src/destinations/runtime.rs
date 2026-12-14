@@ -34,7 +34,7 @@ pub enum LocalControl {
 
 /// Everything a destination needs to open its control store.
 pub struct ControlRequest<'a> {
-    /// The loaded Connection: the destination document, its type and the connection id.
+    /// The loaded Pipeline: the destination document, its type and the pipeline id.
     pub loaded: &'a ValidatedConfiguration,
     /// Resolves the secrets the destination document names. A destination that needs none never
     /// calls it.
@@ -205,14 +205,14 @@ pub trait DestinationRuntime: Send + Sync {
         Err(super::StoreRefusal::Unsupported)
     }
 
-    /// Notes the destination prefix of a connection, so the URIs this destination reports for its
+    /// Notes the destination prefix of a pipeline, so the URIs this destination reports for its
     /// runs name it. A tool that runs beside a run calls it before it reports a run's URIs. The
     /// default notes nothing.
-    fn remember_prefix(&self, _connection_id: &str, _prefix: &str) {}
+    fn remember_prefix(&self, _pipeline_id: &str, _prefix: &str) {}
 
     fn describe_outputs(&self, manifest: &RunManifest) -> RunOutputs;
 
-    /// Whether this destination takes part in a repair of the connection's one stream: `Ok` when its
+    /// Whether this destination takes part in a repair of the pipeline's one stream: `Ok` when its
     /// `run` can carry a plan that has a repair (see `ExecutionPlan::set_repair`) and
     /// the destination contract's `open_control` opens the commit pointer a repair reads. A
     /// destination that does not implement the repair port keeps this default, and `repair plan`
@@ -263,7 +263,7 @@ pub trait DestinationRuntime: Send + Sync {
     fn manifest_uri(
         &self,
         _destination_bucket: &str,
-        _connection_id: &str,
+        _pipeline_id: &str,
         _run_id: &str,
     ) -> Option<String> {
         None

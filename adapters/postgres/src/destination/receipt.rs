@@ -23,7 +23,7 @@ pub struct PublishedStream {
 }
 
 /// Immutable proof that one PostgreSQL transaction published a complete source run. The
-/// transaction also advanced the connection pointer to reference it, so the record is reachable
+/// transaction also advanced the pipeline pointer to reference it, so the record is reachable
 /// from the moment it exists.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PostgresCommitRecord {
@@ -34,7 +34,7 @@ pub struct PostgresCommitRecord {
     pub source_schema_observations:
         BTreeMap<String, runnel_core::execution::SourceSchemaObservation>,
     pub schema_version: u32,
-    pub connection_id: String,
+    pub pipeline_id: String,
     pub run_id: String,
     pub attempt_id: String,
     pub destination_identity: String,
@@ -71,12 +71,12 @@ impl TerminalRecordReader for PostgresTerminalRecords {
         &self,
         reference: &ObjectRef,
         bytes: &[u8],
-        connection_id: &str,
+        pipeline_id: &str,
         run_id: &str,
     ) -> Result<RunManifest, CommitError> {
         let record: PostgresCommitRecord =
             serde_json::from_slice(bytes).map_err(|_| CommitError::InvalidManifest)?;
-        validate_commit_record(&record, reference, connection_id, run_id)?;
+        validate_commit_record(&record, reference, pipeline_id, run_id)?;
         Ok(external_run_manifest(
             &record_facts(&record),
             record_extras(&record),
@@ -87,12 +87,12 @@ impl TerminalRecordReader for PostgresTerminalRecords {
         &self,
         reference: &ObjectRef,
         bytes: &[u8],
-        connection_id: &str,
+        pipeline_id: &str,
         run_id: &str,
     ) -> Result<TerminalRunStatus, CommitError> {
         let record: PostgresCommitRecord =
             serde_json::from_slice(bytes).map_err(|_| CommitError::InvalidManifest)?;
-        validate_commit_record(&record, reference, connection_id, run_id)?;
+        validate_commit_record(&record, reference, pipeline_id, run_id)?;
         Ok(
             external_run_manifest(&record_facts(&record), record_extras(&record))
                 .external_terminal_status(DESTINATION_TYPE),
@@ -102,33 +102,26 @@ impl TerminalRecordReader for PostgresTerminalRecords {
     fn recover_expired(
         &self,
         store: &mut dyn CommitControlPort,
-        connection_id: &str,
+        pipeline_id: &str,
         expired: &ExpiredRun<'_>,
         _now: DateTime<Utc>,
         timeout: std::time::Duration,
     ) -> Result<ExternalRecovery, CommitError> {
         let mut history = runnel_core::commit::HistoryReadContext::new(timeout, None);
-        self.recover_expired_with_history(
-            store,
-            connection_id,
-            expired,
-            _now,
-            timeout,
-            &mut history,
-        )
-        .map_err(runnel_core::commit::history_compatibility_error)
+        self.recover_expired_with_history(store, pipeline_id, expired, _now, timeout, &mut history)
+            .map_err(runnel_core::commit::history_compatibility_error)
     }
 
     fn recover_expired_with_history(
         &self,
         store: &mut dyn CommitControlPort,
-        connection_id: &str,
+        pipeline_id: &str,
         expired: &ExpiredRun<'_>,
         _now: DateTime<Utc>,
         timeout: std::time::Duration,
         history: &mut runnel_core::commit::HistoryReadContext<'_>,
     ) -> Result<ExternalRecovery, CommitError> {
-        let pointer_path = runnel_core::commit::pointer_path(connection_id);
+        let pointer_path = runnel_core::commit::pointer_path(pipeline_id);
         let current = history
             .complete(store.read(&pointer_path, history.timeout(timeout)?))?
             .ok_or(CommitError::ConcurrentModification)?;
@@ -142,7 +135,7 @@ impl TerminalRecordReader for PostgresTerminalRecords {
         }
 
         let record_path = format!(
-            "{COMMIT_PREFIX}/{connection_id}/{}/{}.json",
+            "{COMMIT_PREFIX}/{pipeline_id}/{}/{}.json",
             expired.active.run_id, expired.active.attempt_id
         );
         let Some(object) = history.complete(store.read(&record_path, history.timeout(timeout)?))?
@@ -155,7 +148,7 @@ impl TerminalRecordReader for PostgresTerminalRecords {
         let reference = object_ref(&record_path, object.generation, &object.bytes)?;
         let record: PostgresCommitRecord =
             serde_json::from_slice(&object.bytes).map_err(|_| CommitError::InvalidManifest)?;
-        validate_commit_record(&record, &reference, connection_id, &expired.active.run_id)?;
+        validate_commit_record(&record, &reference, pipeline_id, &expired.active.run_id)?;
         if record.attempt_id != expired.active.attempt_id
             || record.manifest_inputs != expired.active.manifest_inputs
             || record.cursor_boundaries != expired.active.cursor_boundaries
@@ -190,13 +183,13 @@ impl TerminalRecordReader for PostgresTerminalRecords {
 pub(crate) fn validate_commit_record(
     record: &PostgresCommitRecord,
     reference: &ObjectRef,
-    connection_id: &str,
+    pipeline_id: &str,
     run_id: &str,
 ) -> Result<(), CommitError> {
     validate_external_record(
         &record_facts(record),
         reference,
-        connection_id,
+        pipeline_id,
         run_id,
         &POSTGRES_RECORD_RULES,
     )?;
@@ -234,7 +227,7 @@ fn table_target(target: &ExternalTableRef) -> bool {
 fn record_facts(record: &PostgresCommitRecord) -> ExternalRecordFacts<'_> {
     ExternalRecordFacts {
         schema_version: record.schema_version,
-        connection_id: &record.connection_id,
+        pipeline_id: &record.pipeline_id,
         run_id: &record.run_id,
         attempt_id: &record.attempt_id,
         created_at: record.created_at,

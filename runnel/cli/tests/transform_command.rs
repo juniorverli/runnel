@@ -51,7 +51,7 @@ fn text(bytes: &[u8]) -> String {
 fn u13_t22_runnel_transform_stub_refuses_with_exit_2_and_names_transform() {
     let scratch = Scratch::new("refusal");
     let output: Output = scratch
-        .command(&["transform", "run", "--connection", "c.yaml"])
+        .command(&["transform", "run", "--pipeline", "c.yaml"])
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(2), "{}", text(&output.stderr));
@@ -62,21 +62,21 @@ fn u13_t22_runnel_transform_stub_refuses_with_exit_2_and_names_transform() {
         "{stderr}"
     );
     assert!(
-        stderr.contains("runnel-transform run --connection c.yaml"),
+        stderr.contains("runnel-transform run --pipeline c.yaml"),
         "{stderr}"
     );
     assert!(output.stdout.is_empty(), "{}", text(&output.stdout));
 
     // Flags without an explicit subcommand still suggest `runnel-transform run ...`.
     let implicit = scratch
-        .command(&["transform", "--connection", "c.yaml"])
+        .command(&["transform", "--pipeline", "c.yaml"])
         .output()
         .unwrap();
     assert_eq!(implicit.status.code(), Some(2));
     let stderr = text(&implicit.stderr);
     assert!(stderr.contains("RNL-COMMAND-MOVED"), "{stderr}");
     assert!(
-        stderr.contains("runnel-transform run --connection c.yaml"),
+        stderr.contains("runnel-transform run --pipeline c.yaml"),
         "{stderr}"
     );
 
@@ -93,7 +93,7 @@ fn u13_t22_runnel_transform_stub_reports_location_or_install_hint_and_stays_hidd
 
     // When RUNNEL_TRANSFORM_BIN points to an executable, the refusal notes it was found.
     let found = scratch
-        .command(&["transform", "validate", "--connection", "c.yaml"])
+        .command(&["transform", "validate", "--pipeline", "c.yaml"])
         .env("RUNNEL_TRANSFORM_BIN", &fake)
         .output()
         .unwrap();
@@ -101,7 +101,7 @@ fn u13_t22_runnel_transform_stub_reports_location_or_install_hint_and_stays_hidd
     let stderr = text(&found.stderr);
     assert!(stderr.contains("RNL-COMMAND-MOVED"), "{stderr}");
     assert!(
-        stderr.contains("runnel-transform validate --connection c.yaml"),
+        stderr.contains("runnel-transform validate --pipeline c.yaml"),
         "{stderr}"
     );
     assert!(stderr.contains("RUNNEL_TRANSFORM_BIN"), "{stderr}");
@@ -110,7 +110,7 @@ fn u13_t22_runnel_transform_stub_reports_location_or_install_hint_and_stays_hidd
     // RUNNEL_TRANSFORM_BIN without mentioning PATH.
     let missing_bin = scratch.0.join("absent/runnel-transform");
     let missing = scratch
-        .command(&["transform", "run", "--connection", "c.yaml"])
+        .command(&["transform", "run", "--pipeline", "c.yaml"])
         .env("RUNNEL_TRANSFORM_BIN", &missing_bin)
         .output()
         .unwrap();

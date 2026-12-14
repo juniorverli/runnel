@@ -1,4 +1,4 @@
-//! Builds a connection and a destination document from a manifest's own spec, with dummy values,
+//! Builds a pipeline and a destination document from a manifest's own spec, with dummy values,
 //! so `runnel validate` can run on a real Airbyte manifest without hand edits. Required,
 //! non-secret options get a plausible value; secret-looking options become secret references.
 //! The first stream with a cursor (or else the first named stream) is selected.
@@ -223,16 +223,16 @@ fn authority(url: &str) -> String {
     rest.split('/').next().unwrap_or("").to_owned()
 }
 
-/// The value each secret reference of the connection resolves to in a smoke run: one the option's
+/// The value each secret reference of the pipeline resolves to in a smoke run: one the option's
 /// own constraints accept (a pattern, a length, a format), so the run's second validation of the
 /// resolved configuration against the spec has nothing to refuse. Keyed by the reference.
-pub fn secret_values(manifest: &Value, connection: &Value) -> BTreeMap<String, String> {
+pub fn secret_values(manifest: &Value, pipeline: &Value) -> BTreeMap<String, String> {
     let spec = manifest
         .pointer("/spec/connection_specification")
         .cloned()
         .unwrap_or_else(|| json!({}));
     let mut values = BTreeMap::new();
-    let references = connection.get("secrets").and_then(Value::as_object);
+    let references = pipeline.get("secrets").and_then(Value::as_object);
     for (path, resource) in references.into_iter().flatten() {
         let Some(resource) = resource.as_str() else {
             continue;
@@ -416,33 +416,33 @@ fn numeric_date(property: &Value, key: &str, text: &str) -> Option<Value> {
 }
 
 pub struct Documents {
-    pub connection: Value,
+    pub pipeline: Value,
     pub destination: Value,
 }
 
-/// Build the block-form Connection document that `runnel validate --connection` reads.
+/// Build the block-form Pipeline document that `runnel validate --pipeline` reads.
 ///
 /// The `source` block names the manifest id (resolved to `<bundle>/manifests/<id>/manifest.yaml`)
 /// and holds `config` and `secrets`. The `destination` block names the compiled destination
-/// manifest id and holds its adapter settings under `config`. Connection-owned output fields live
+/// manifest id and holds its adapter settings under `config`. Pipeline-owned output fields live
 /// in `output`. Runnel composes the blocks back into the values of `documents`, so the smoke run,
 /// which loads those values in process, reads the same configuration the CLI validated.
-pub fn connection_document(name: &str, documents: &Documents) -> Value {
+pub fn pipeline_document(name: &str, documents: &Documents) -> Value {
     const SOURCE_FIELDS: &[&str] = &["config", "secrets"];
     const OUTPUT_FIELDS: &[&str] = &["write_mode", "schema", "prefix"];
-    let mut connection = Map::new();
-    connection.insert("api_version".into(), json!("runnel/v1"));
-    connection.insert("kind".into(), json!("connection"));
+    let mut pipeline = Map::new();
+    pipeline.insert("api_version".into(), json!("runnel/v1"));
+    pipeline.insert("kind".into(), json!("pipeline"));
     let mut source = Map::new();
     source.insert("manifest".into(), json!(name));
     let mut destination = Map::new();
     let mut destination_config = Map::new();
     let mut output = Map::new();
-    for (key, value) in documents.connection.as_object().into_iter().flatten() {
+    for (key, value) in documents.pipeline.as_object().into_iter().flatten() {
         if SOURCE_FIELDS.contains(&key.as_str()) {
             source.insert(key.clone(), value.clone());
         } else {
-            connection.insert(key.clone(), value.clone());
+            pipeline.insert(key.clone(), value.clone());
         }
     }
     for (key, value) in documents.destination.as_object().into_iter().flatten() {
@@ -457,13 +457,13 @@ pub fn connection_document(name: &str, documents: &Documents) -> Value {
     if !destination_config.is_empty() {
         destination.insert("config".into(), Value::Object(destination_config));
     }
-    connection.insert("source".into(), Value::Object(source));
-    connection.insert("destination".into(), Value::Object(destination));
-    connection.insert("output".into(), Value::Object(output));
-    Value::Object(connection)
+    pipeline.insert("source".into(), Value::Object(source));
+    pipeline.insert("destination".into(), Value::Object(destination));
+    pipeline.insert("output".into(), Value::Object(output));
+    Value::Object(pipeline)
 }
 
-/// The connection and destination documents for one manifest; `text` is the manifest's source
+/// The pipeline and destination documents for one manifest; `text` is the manifest's source
 /// text with its backslashes removed, which the by-key reads are matched against.
 #[cfg(test)]
 pub fn documents(name: &str, manifest: &Value, text: &str) -> Documents {
@@ -796,7 +796,7 @@ pub fn documents_for(
             };
         }
     }
-    let mut connection = json!({
+    let mut pipeline = json!({
         "id": name,
         "streams": [{
             "name": chosen.and_then(stream_name).unwrap_or_else(|| "UNKNOWN".into()),
@@ -805,10 +805,10 @@ pub fn documents_for(
         "config": config,
     });
     if !secrets.is_empty() {
-        connection["secrets"] = Value::Object(secrets);
+        pipeline["secrets"] = Value::Object(secrets);
     }
     Documents {
-        connection,
+        pipeline,
         destination: json!({
             "type": "gcs", "bucket": "runnel-fixture", "prefix": format!("c/{name}"),
             "format": "avro", "write_mode": "append",
@@ -821,15 +821,15 @@ pub fn documents_for(
 /// wrong type, a value outside an enum or a range, a pattern that does not match), or `None`. A
 /// missing required option is not reported: a secret option is supplied as a reference, not as a
 /// value, so the schema cannot see it. The value itself is never returned.
-pub fn config_problem(manifest: &Value, connection: &Value) -> Option<String> {
+pub fn config_problem(manifest: &Value, pipeline: &Value) -> Option<String> {
     let schema = manifest.get("spec")?.get("connection_specification")?;
     // As the CDK does: no format checker, `format` is a hint.
     let validator = jsonschema::options()
         .should_validate_formats(false)
         .build(schema)
         .ok()?;
-    let config = connection.get("config")?;
-    let secret_keys: Vec<&str> = connection
+    let config = pipeline.get("config")?;
+    let secret_keys: Vec<&str> = pipeline
         .get("secrets")
         .and_then(Value::as_object)
         .map(|refs| refs.keys().filter_map(|k| k.split('.').next()).collect())

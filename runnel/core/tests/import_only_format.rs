@@ -80,9 +80,9 @@ fn the_loader_refuses_a_file_in_the_declarative_format() {
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("source.json");
     std::fs::write(&path, serde_json::to_vec(&declarative()).unwrap()).unwrap();
-    let connection =
+    let pipeline =
         json!({"id": "items", "streams": [{"name": "items", "sync_mode": "full_refresh"}]});
-    let failure = load_source_execution(&path, connection).err().unwrap();
+    let failure = load_source_execution(&path, pipeline).err().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(failure.0.len(), 1, "{failure:?}");
     assert_eq!(failure.0[0].code, refusal_code());

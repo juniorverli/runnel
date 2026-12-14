@@ -1,4 +1,4 @@
-//! `runnel-enrich validate`: the offline check of an enrich connection. The tests run the real `runnel-enrich`
+//! `runnel-enrich validate`: the offline check of an enrich pipeline. The tests run the real `runnel-enrich`
 //! binary over a copy of the example project (`enrich/examples/herbarium-memos`) and read its exit
 //! code, its standard output and its standard error.
 
@@ -7,7 +7,7 @@ use std::process::{Command, Output, Stdio};
 
 use serde_json::Value;
 
-const CONNECTION: &str = "connections/herbarium-memos-enriched.yaml";
+const PIPELINE: &str = "pipelines/herbarium-memos-enriched.yaml";
 
 /// A copy of the example project that a test may edit.
 struct Project {
@@ -44,19 +44,19 @@ impl Project {
         std::fs::write(self.dir.join(file), text).expect("write the fixture");
     }
 
-    /// Replaces `from` with `to` in the connection document; `from` must be there.
+    /// Replaces `from` with `to` in the pipeline document; `from` must be there.
     fn edit(&self, from: &str, to: &str) {
-        let text = self.read(CONNECTION);
-        assert!(text.contains(from), "the connection has no `{from}`");
-        self.write(CONNECTION, &text.replacen(from, to, 1));
+        let text = self.read(PIPELINE);
+        assert!(text.contains(from), "the pipeline has no `{from}`");
+        self.write(PIPELINE, &text.replacen(from, to, 1));
     }
 
     fn enrich(&self, args: &[&str]) -> Output {
         Command::new(env!("CARGO_BIN_EXE_runnel-enrich"))
             .args(args)
-            .arg("--connection")
-            .arg(self.dir.join(CONNECTION))
-            .env_remove("RUNNEL_CONNECTION_CONFIG_SHA256")
+            .arg("--pipeline")
+            .arg(self.dir.join(PIPELINE))
+            .env_remove("RUNNEL_PIPELINE_CONFIG_SHA256")
             .env_remove("RUNNEL_ENRICH_LOG_LEVEL")
             .current_dir(&self.dir)
             .stdin(Stdio::null())
@@ -103,7 +103,7 @@ fn codes(findings: &[Value]) -> Vec<&str> {
 }
 
 #[test]
-fn a_drift_policy_is_accepted_in_the_connection_output() {
+fn a_drift_policy_is_accepted_in_the_pipeline_output() {
     let project = Project::new("drift-policy");
     project.edit(
         "output:\n  prefix: enrich/\n",
@@ -114,7 +114,7 @@ fn a_drift_policy_is_accepted_in_the_connection_output() {
 }
 
 #[test]
-fn a_drift_policy_value_that_is_not_one_is_refused_in_the_connection_output() {
+fn a_drift_policy_value_that_is_not_one_is_refused_in_the_pipeline_output() {
     let project = Project::new("drift-policy-invalid");
     project.edit(
         "output:\n  prefix: enrich/\n",
@@ -189,12 +189,12 @@ fn the_example_validates_and_reports_each_operation_digest() {
 }
 
 #[test]
-fn a_valid_connection_prints_a_summary_without_json() {
+fn a_valid_pipeline_prints_a_summary_without_json() {
     let project = Project::new("summary");
     let output = project.enrich(&["validate"]);
     let stdout = text(&output.stdout);
     assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
-    assert!(stdout.contains("Connection is valid"), "{stdout}");
+    assert!(stdout.contains("Pipeline is valid"), "{stdout}");
     assert!(
         stdout.contains("Output memo_enrichment: 5 operation(s)"),
         "{stdout}"
@@ -208,7 +208,7 @@ fn a_valid_connection_prints_a_summary_without_json() {
 #[test]
 fn describe_prints_the_complete_table_schema_and_skips_the_schema_check() {
     let project = Project::new("describe-schema");
-    // A connection whose stream_schemas would fail the check still describes the schema to copy.
+    // A pipeline whose stream_schemas would fail the check still describes the schema to copy.
     project.edit("      required: [survey_id, memo_id, _runnel_enrich_status, visit_reason_taxonomy_version, growth_topic_taxonomy_version]\n", "      required: [survey_id]\n");
     assert_eq!(project.validate_json().status.code(), Some(2));
     let output = project.enrich(&["describe", "--json", "--table", "memo_enrichment"]);
@@ -235,7 +235,7 @@ fn an_unknown_key_fails_with_its_code_pointer_and_exit_code_2() {
     let findings = failure(&project.validate_json());
     assert_eq!(codes(&findings), ["ENR-UNKNOWN-KEY"]);
     assert_eq!(findings[0]["path"], "/enrich/surprise");
-    assert_eq!(findings[0]["document"], "connection");
+    assert_eq!(findings[0]["document"], "pipeline");
 }
 
 #[test]
@@ -246,7 +246,7 @@ fn a_failure_prints_the_diagnostics_as_text_without_json() {
     assert_eq!(output.status.code(), Some(2));
     assert_eq!(text(&output.stdout), "");
     let stderr = text(&output.stderr);
-    assert!(stderr.contains("ENR-UNKNOWN-KEY [connection]"), "{stderr}");
+    assert!(stderr.contains("ENR-UNKNOWN-KEY [pipeline]"), "{stderr}");
     assert!(stderr.contains("at /enrich/surprise"), "{stderr}");
 }
 
@@ -272,16 +272,16 @@ fn a_classification_that_lacks_its_taxonomy_version_column_fails() {
 }
 
 #[test]
-fn a_connection_without_an_enrich_block_fails_and_names_the_other_tools() {
+fn a_pipeline_without_an_enrich_block_fails_and_names_the_other_tools() {
     let project = Project::new("no-block");
-    let before = project.read(CONNECTION);
+    let before = project.read(PIPELINE);
     let cut = before.find("enrich:\n").unwrap();
     // Without the block, `output.stream_schemas` has no table to describe either.
     let without = format!(
         "{}output:\n  write_mode: append_deduped\n  schema: {{type: object}}\n",
         &before[..cut]
     );
-    project.write(CONNECTION, &without);
+    project.write(PIPELINE, &without);
     let findings = failure(&project.validate_json());
     assert_eq!(codes(&findings), ["ENR-BLOCK-REQUIRED"]);
     assert!(
@@ -293,7 +293,7 @@ fn a_connection_without_an_enrich_block_fails_and_names_the_other_tools() {
 }
 
 #[test]
-fn a_connection_with_both_blocks_is_refused_by_the_loader() {
+fn a_pipeline_with_both_blocks_is_refused_by_the_loader() {
     let project = Project::new("both");
     project.edit(
         "output:\n",
@@ -384,11 +384,11 @@ fn validation_takes_no_network_and_no_store() {
     // The example's bucket does not exist and no credentials are set: validate never reaches them.
     let project = Project::new("offline");
     let output = Command::new(env!("CARGO_BIN_EXE_runnel-enrich"))
-        .args(["validate", "--json", "--connection"])
-        .arg(project.dir.join(CONNECTION))
+        .args(["validate", "--json", "--pipeline"])
+        .arg(project.dir.join(PIPELINE))
         .env("GOOGLE_APPLICATION_CREDENTIALS", "/nonexistent")
         .env("HTTPS_PROXY", "http://127.0.0.1:9")
-        .env_remove("RUNNEL_CONNECTION_CONFIG_SHA256")
+        .env_remove("RUNNEL_PIPELINE_CONFIG_SHA256")
         .stdin(Stdio::null())
         .output()
         .expect("run runnel-enrich");
@@ -406,13 +406,9 @@ fn an_invalid_log_level_is_refused_with_exit_code_2() {
 fn memo_skip_example_with_files_source_validates() {
     let project = Project::new("memo-skip-files");
     let output = Command::new(env!("CARGO_BIN_EXE_runnel-enrich"))
-        .args(["validate", "--json", "--connection"])
-        .arg(
-            project
-                .dir
-                .join("connections/herbarium-memos-memo-skip.yaml"),
-        )
-        .env_remove("RUNNEL_CONNECTION_CONFIG_SHA256")
+        .args(["validate", "--json", "--pipeline"])
+        .arg(project.dir.join("pipelines/herbarium-memos-memo-skip.yaml"))
+        .env_remove("RUNNEL_PIPELINE_CONFIG_SHA256")
         .env_remove("RUNNEL_ENRICH_LOG_LEVEL")
         .current_dir(&project.dir)
         .stdin(Stdio::null())
@@ -426,18 +422,14 @@ fn memo_skip_example_with_files_source_validates() {
 #[test]
 fn the_population_examples_validate_with_their_lists_recency_media_floor_and_run_cap() {
     for (file, adapter, has_list) in [
-        ("connections/growth-cause-analysis.yaml", "files", true),
-        (
-            "connections/pollination-check-analysis.yaml",
-            "files",
-            false,
-        ),
+        ("pipelines/growth-cause-analysis.yaml", "files", true),
+        ("pipelines/pollination-check-analysis.yaml", "files", false),
     ] {
         let project = Project::new(&format!("population-{}", file.len()));
         let output = Command::new(env!("CARGO_BIN_EXE_runnel-enrich"))
-            .args(["validate", "--json", "--connection"])
+            .args(["validate", "--json", "--pipeline"])
             .arg(project.dir.join(file))
-            .env_remove("RUNNEL_CONNECTION_CONFIG_SHA256")
+            .env_remove("RUNNEL_PIPELINE_CONFIG_SHA256")
             .env_remove("RUNNEL_ENRICH_LOG_LEVEL")
             .current_dir(&project.dir)
             .stdin(Stdio::null())

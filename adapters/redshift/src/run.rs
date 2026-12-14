@@ -2,7 +2,7 @@
 //! 1. Execute pre-batch DDL (`CREATE SCHEMA/TABLE IF NOT EXISTS`, `ALTER TABLE ADD COLUMN`).
 //! 2. Execute `BatchExecuteStatement` with a deterministic `ClientToken` derived from `run_key`.
 //! 3. On unknown-outcome failure, resubmit with the same `ClientToken`, then query
-//!    `_runnel_commits` by `connection_id` and apply `decide_recovery`.
+//!    `_runnel_commits` by `pipeline_id` and apply `decide_recovery`.
 
 use runnel_s3_client::credentials::CredentialsProvider;
 
@@ -70,7 +70,7 @@ pub fn commit_staged_run(
     cfg: &DataApiConfig,
     creds_provider: &dyn CredentialsProvider,
     schema: &str,
-    connection_id: &str,
+    pipeline_id: &str,
     run_key: &str,
     prior_committed_run_key: Option<&str>,
     streams: &[StreamLoadPlan],
@@ -79,7 +79,7 @@ pub fn commit_staged_run(
     let plan = plan_commit_batch(
         schema,
         DEFAULT_CONTROL_TABLE,
-        connection_id,
+        pipeline_id,
         run_key,
         prior_committed_run_key,
         streams,
@@ -116,7 +116,7 @@ pub fn commit_staged_run(
             }
 
             let observed =
-                query_control_run_key(http, cfg, creds_provider, schema, connection_id, now_secs)?;
+                query_control_run_key(http, cfg, creds_provider, schema, pipeline_id, now_secs)?;
             match decide_recovery(observed.as_deref(), run_key, prior_committed_run_key) {
                 RecoveryDecision::AlreadyCommitted => {
                     Ok(CommitOutcome::RecoveredAlreadyCommitted { client_token })
@@ -146,17 +146,16 @@ fn query_control_run_key(
     cfg: &DataApiConfig,
     creds_provider: &dyn CredentialsProvider,
     schema: &str,
-    connection_id: &str,
+    pipeline_id: &str,
     now_secs: i64,
 ) -> Result<Option<String>, DataApiError> {
     let control_fq = qualified_table(schema, DEFAULT_CONTROL_TABLE);
-    let sql =
-        format!("SELECT \"run_key\" FROM {control_fq} WHERE \"connection_id\" = :connection_id");
+    let sql = format!("SELECT \"run_key\" FROM {control_fq} WHERE \"pipeline_id\" = :pipeline_id");
     let params = vec![SqlParameter {
-        name: "connection_id".to_owned(),
-        value: connection_id.to_owned(),
+        name: "pipeline_id".to_owned(),
+        value: pipeline_id.to_owned(),
     }];
-    let token = client_token_for_run(&format!("query:{connection_id}:{now_secs}"));
+    let token = client_token_for_run(&format!("query:{pipeline_id}:{now_secs}"));
     let stmt_id = execute_statement(http, cfg, creds_provider, &sql, &params, &token, now_secs)?;
     let result = get_statement_result(http, cfg, creds_provider, &stmt_id, now_secs)?;
     let run_key = result

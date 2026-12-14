@@ -4,7 +4,7 @@ use crate::diagnostics::{Diagnostic, diagnostic};
 
 /// The diagnostics of a load, where each `RNL-STREAM-UNDECLARED` of a source that declares
 /// dynamic streams is followed by one that names the likely cause: an instance that its list held
-/// when the stream was selected, and holds no more. The Connection is refused, as it is for a
+/// when the stream was selected, and holds no more. The Pipeline is refused, as it is for a
 /// static stream the manifest no longer declares, and the diagnostic names the selection it is at
 /// (`/streams/<n>`), never a value of the list.
 pub(super) fn explain_missing_instances(
@@ -36,8 +36,8 @@ mod tests {
 
     #[test]
     fn an_undeclared_stream_of_a_dynamic_source_gets_an_explanation() {
-        let undeclared = diagnostic("RNL-STREAM-UNDECLARED", "connection", "/streams/1", "x");
-        let other = diagnostic("RNL-STREAM-DUPLICATE", "connection", "/streams/2", "y");
+        let undeclared = diagnostic("RNL-STREAM-UNDECLARED", "pipeline", "/streams/1", "x");
+        let other = diagnostic("RNL-STREAM-DUPLICATE", "pipeline", "/streams/2", "y");
         let explained = explain_missing_instances(vec![undeclared.clone(), other.clone()], true);
         let codes: Vec<&str> = explained.iter().map(|error| error.code).collect();
         assert_eq!(

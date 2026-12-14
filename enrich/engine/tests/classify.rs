@@ -5,7 +5,7 @@ mod common;
 
 use std::collections::BTreeSet;
 
-use common::{connection, enrich_of, yaml_file};
+use common::{enrich_of, pipeline, yaml_file};
 use runnel_enrich::{
     Classifier, ClassifierPlan, EnrichBlock, Model, ModelError, ModelErrorKind, ModelPart,
     ModelRequest, ModelResponse, Operation, TaxonomyStatus, TokenCount, Usage, operation_columns,
@@ -14,8 +14,8 @@ use runnel_enrich::{
 use serde_json::{Value, json};
 
 fn block() -> EnrichBlock {
-    let connection = connection();
-    parse_enrich(enrich_of(&connection), &connection, None).expect("valid")
+    let pipeline = pipeline();
+    parse_enrich(enrich_of(&pipeline), &pipeline, None).expect("valid")
 }
 
 fn operation(block: &EnrichBlock, name: &str) -> Operation {
@@ -83,7 +83,7 @@ fn the_request_carries_input_schema_seed_and_billing_labels() {
     assert_eq!(request.system_instruction, classifier.system_instruction());
     assert_eq!(request.response_schema, classifier.response_schema());
     assert_eq!(request.seed, runnel_enrich::GENERATION_SEED);
-    assert_eq!(request.connection, "herbarium-memos-enriched");
+    assert_eq!(request.pipeline, "herbarium-memos-enriched");
     assert_eq!(request.operation, "visit_reason");
     assert_eq!(request.thinking_budget, 0);
 }

@@ -58,7 +58,7 @@ A credentialed download goes only to an origin Runnel trusts:
 
 - the origin of the manifest's own download URL, when its `url` or `url_base`
   opens with a literal `https://host[:port]/`;
-- the origins listed in the connection's `async_download_origins`.
+- the origins listed in the pipeline's `async_download_origins`.
 
 An origin is scheme, host and port. A different port, `http`, or a host that only
 starts with a trusted name is a different origin. Runnel checks the target before
@@ -88,13 +88,13 @@ port 443 is the same origin as no port. `runnel validate` reports a bad entry as
 A download with no credential (a pre-signed URL on another host, with
 `NoAuth` and no secret) is unchanged: it may go to any safe `https` target.
 
-The new field is absent from existing connections, so their document hashes and
+The new field is absent from existing pipelines, so their document hashes and
 job identities do not change. Runnel computes a job's identity from the request
 shape and configuration, not from this list. The origin list is read each time a
 plan is compiled, and a stored download target is checked against the current list
 before its request: a `Completed` job whose stored target is no longer trusted
 fails with `DownloadOriginRefused` and sends nothing, and the same job downloads
-once the origin is trusted again. Adding the field to a connection file still
+once the origin is trusted again. Adding the field to a pipeline file still
 changes that file's own hash, as any edit does. This behavior is covered by offline
 tests against fake HTTP; it has not been exercised against a live provider.
 

@@ -1,7 +1,7 @@
-//! Tests for Connection `source_identity`: validation, cursor definition binding,
+//! Tests for Pipeline `source_identity`: validation, cursor definition binding,
 //! preflight refusal on identity change, schema, and all configuration document forms.
-#[path = "../../../dev/test-fixtures/src/connection.rs"]
-mod fixture_connection;
+#[path = "../../../dev/test-fixtures/src/pipeline.rs"]
+mod fixture_pipeline;
 
 mod common;
 
@@ -77,7 +77,7 @@ fn fixture_dir(name: &str) -> PathBuf {
 fn write(path: &Path, text: &str) -> PathBuf {
     std::fs::write(path, text).expect("test file");
     // A manifest in the Airbyte declarative format is converted: Runnel runs manifests of its own.
-    fixture_connection::native::nativize(path);
+    fixture_pipeline::native::nativize(path);
     path.to_path_buf()
 }
 
@@ -135,7 +135,7 @@ fn destination_json() -> String {
     .to_string()
 }
 
-fn connection_value(source_identity: Option<Value>) -> Value {
+fn pipeline_value(source_identity: Option<Value>) -> Value {
     let mut conn = json!({
         "id": "source-identity-test",
         "streams": [{"name": "items", "sync_mode": "incremental"}]
@@ -154,18 +154,18 @@ fn cursor_digest_matches_golden_when_absent_and_changes_with_source_identity() {
     let destination = write(&dir.join("destination.json"), &destination_json());
     let unbound_conn = write(
         &dir.join("conn-unbound.json"),
-        &connection_value(None).to_string(),
+        &pipeline_value(None).to_string(),
     );
     let tenant_a_conn = write(
         &dir.join("conn-a.json"),
-        &connection_value(Some(json!("tenant-a/usw2"))).to_string(),
+        &pipeline_value(Some(json!("tenant-a/usw2"))).to_string(),
     );
     let tenant_b_conn = write(
         &dir.join("conn-b.json"),
-        &connection_value(Some(json!("tenant-b/usw2"))).to_string(),
+        &pipeline_value(Some(json!("tenant-b/usw2"))).to_string(),
     );
 
-    let unbound = fixture_connection::load(&source, &unbound_conn, &destination).unwrap();
+    let unbound = fixture_pipeline::load(&source, &unbound_conn, &destination).unwrap();
     assert_eq!(
         unbound.report.cursor_definition_sha256,
         GOLDEN_UNBOUND_DIGEST
@@ -179,8 +179,8 @@ fn cursor_digest_matches_golden_when_absent_and_changes_with_source_identity() {
         GOLDEN_UNBOUND_DIGEST
     );
 
-    let tenant_a = fixture_connection::load(&source, &tenant_a_conn, &destination).unwrap();
-    let tenant_b = fixture_connection::load(&source, &tenant_b_conn, &destination).unwrap();
+    let tenant_a = fixture_pipeline::load(&source, &tenant_a_conn, &destination).unwrap();
+    let tenant_b = fixture_pipeline::load(&source, &tenant_b_conn, &destination).unwrap();
     assert_ne!(
         tenant_a.report.cursor_definition_sha256,
         GOLDEN_UNBOUND_DIGEST
@@ -204,17 +204,17 @@ fn cursor_digest_matches_golden_when_absent_and_changes_with_source_identity() {
 
     // Source-only execution matches full load.
     let source_only =
-        load_source_execution(&source, connection_value(Some(json!("tenant-a/usw2")))).unwrap();
+        load_source_execution(&source, pipeline_value(Some(json!("tenant-a/usw2")))).unwrap();
     assert_eq!(
         source_only.plan.cursor_identity(),
         tenant_a.plan.cursor_identity()
     );
 
-    // Changing unrelated connection fields does not change the cursor identity.
-    let mut rotated = connection_value(Some(json!("tenant-a/usw2")));
+    // Changing unrelated pipeline fields does not change the cursor identity.
+    let mut rotated = pipeline_value(Some(json!("tenant-a/usw2")));
     rotated["schedule"] = json!("0 1 * * *");
     let rotated_conn = write(&dir.join("conn-a-rotated.json"), &rotated.to_string());
-    let rotated_loaded = fixture_connection::load(&source, &rotated_conn, &destination).unwrap();
+    let rotated_loaded = fixture_pipeline::load(&source, &rotated_conn, &destination).unwrap();
     assert_eq!(
         rotated_loaded.plan.cursor_identity(),
         tenant_a.plan.cursor_identity()
@@ -254,9 +254,9 @@ fn invalid_source_identity_is_rejected_without_echoing_value() {
     for (idx, value) in invalid_values.iter().enumerate() {
         let conn = write(
             &dir.join(format!("conn-{idx}.json")),
-            &connection_value(Some(value.clone())).to_string(),
+            &pipeline_value(Some(value.clone())).to_string(),
         );
-        let failure = fixture_connection::load(&source, &conn, &destination)
+        let failure = fixture_pipeline::load(&source, &conn, &destination)
             .err()
             .unwrap_or_else(|| panic!("invalid source_identity {value} must fail"));
         assert!(
@@ -264,7 +264,7 @@ fn invalid_source_identity_is_rejected_without_echoing_value() {
                 .0
                 .iter()
                 .any(|d| d.code == "RNL-SOURCE-IDENTITY-INVALID"
-                    && d.document == "connection"
+                    && d.document == "pipeline"
                     && d.path == "/source_identity"),
             "unexpected diagnostics for {value}: {failure}"
         );
@@ -279,7 +279,7 @@ fn invalid_source_identity_is_rejected_without_echoing_value() {
         }
 
         // Source-only load also rejects invalid source_identity.
-        let src_err = load_source_execution(&source, connection_value(Some(value.clone())))
+        let src_err = load_source_execution(&source, pipeline_value(Some(value.clone())))
             .err()
             .unwrap_or_else(|| panic!("source-only load must reject {value}"));
         assert!(
@@ -300,30 +300,30 @@ fn run_preflight_refuses_stored_cursor_when_source_identity_changes() {
     let destination = write(&dir.join("destination.json"), &destination_json());
     let unbound_conn = write(
         &dir.join("conn-unbound.json"),
-        &connection_value(None).to_string(),
+        &pipeline_value(None).to_string(),
     );
     let a_conn = write(
         &dir.join("conn-a.json"),
-        &connection_value(Some(json!("tenant-a/usw2"))).to_string(),
+        &pipeline_value(Some(json!("tenant-a/usw2"))).to_string(),
     );
     let b_conn = write(
         &dir.join("conn-b.json"),
-        &connection_value(Some(json!("tenant-b/usw2"))).to_string(),
+        &pipeline_value(Some(json!("tenant-b/usw2"))).to_string(),
     );
 
-    let unbound_id = fixture_connection::load(&source, &unbound_conn, &destination)
+    let unbound_id = fixture_pipeline::load(&source, &unbound_conn, &destination)
         .unwrap()
         .plan
         .cursor_identity()
         .unwrap()
         .clone();
-    let a_id = fixture_connection::load(&source, &a_conn, &destination)
+    let a_id = fixture_pipeline::load(&source, &a_conn, &destination)
         .unwrap()
         .plan
         .cursor_identity()
         .unwrap()
         .clone();
-    let b_id = fixture_connection::load(&source, &b_conn, &destination)
+    let b_id = fixture_pipeline::load(&source, &b_conn, &destination)
         .unwrap()
         .plan
         .cursor_identity()

@@ -31,7 +31,7 @@ pub(crate) struct Publisher<'a> {
     pub cancel: &'a dyn CancellationPort,
 }
 
-/// The control row of a connection: which run holds the destination, at which version, and
+/// The control row of a pipeline: which run holds the destination, at which version, and
 /// whether its publication committed.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub(crate) struct ControlRow {
@@ -106,14 +106,14 @@ fn first(row: &[Option<String>], index: usize) -> Result<&str, SqlError> {
         .ok_or(SqlError::InvalidResponse)
 }
 
-/// The control table name of a connection.
-fn control_name(connection: &str) -> String {
-    format!("_runnel_control_{}", &digest(connection)[..32])
+/// The control table name of a pipeline.
+fn control_name(pipeline: &str) -> String {
+    format!("_runnel_control_{}", &digest(pipeline)[..32])
 }
 
-/// The key of one run of one connection.
-fn run_key(connection: &str, run: &str) -> String {
-    digest(&format!("{connection}\0{run}"))
+/// The key of one run of one pipeline.
+fn run_key(pipeline: &str, run: &str) -> String {
+    digest(&format!("{pipeline}\0{run}"))
 }
 
 /// The holder of one attempt of a run.
@@ -138,15 +138,15 @@ impl Publisher<'_> {
     /// each table. The data is not written here.
     pub(crate) fn prepare(
         &mut self,
-        connection: &str,
+        pipeline: &str,
         outputs: &[ExternalCommittedOutput],
     ) -> Result<ControlRow, SqlError> {
-        let name = control_name(connection);
+        let name = control_name(pipeline);
         let control = self
             .config
             .table(&name)
             .map_err(|_| SqlError::InvalidPlan)?;
-        let owner = digest(connection);
+        let owner = digest(pipeline);
         let ddl = planner::control_ddl(&control, &owner, self.atomic_mode())
             .map_err(|_| SqlError::InvalidPlan)?;
         self.execute(&ddl, &[])?;
@@ -160,7 +160,7 @@ impl Publisher<'_> {
                 .config
                 .table(&output.target.table)
                 .map_err(|_| SqlError::InvalidPlan)?;
-            let owner = digest(&format!("{connection}\0{}", output.stream));
+            let owner = digest(&format!("{pipeline}\0{}", output.stream));
             let ddl = planner::target_ddl(
                 &table,
                 &planner::table_columns(&self.config.columns),
@@ -198,7 +198,7 @@ impl Publisher<'_> {
         Ok(columns)
     }
 
-    /// Check that a table is a Delta table this connection owns and, in atomic mode, that it is
+    /// Check that a table is a Delta table this pipeline owns and, in atomic mode, that it is
     /// a managed table with catalog-managed commits.
     fn verify_table(&mut self, table: &str, name: &str, owner: &str) -> Result<(), SqlError> {
         let properties = self.execute(&format!("SHOW TBLPROPERTIES {table}"), &[])?;
@@ -287,12 +287,12 @@ impl Publisher<'_> {
         path: &str,
         intent: &Intent,
     ) -> Result<(), SqlError> {
-        let connection = intent.receipt.connection_id.as_str();
+        let pipeline = intent.receipt.pipeline_id.as_str();
         let control = self
             .config
-            .table(&control_name(connection))
+            .table(&control_name(pipeline))
             .map_err(|_| SqlError::InvalidPlan)?;
-        let key = run_key(connection, &intent.receipt.run_id);
+        let key = run_key(pipeline, &intent.receipt.run_id);
         let holder = holder_of(&key, &intent.receipt.attempt_id);
         let current = self.read_control(&control)?;
         if current.committed && current.run_key == key && current.holder == holder {

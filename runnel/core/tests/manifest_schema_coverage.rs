@@ -2,7 +2,7 @@
 //!
 //! The test walks `schemas/runnel-manifest.schema.json` and collects every enum value and every
 //! optional property. Each one needs a case here: a small manifest that uses it and that
-//! `runnel validate` accepts (the offline load of a connection over every stream). A value the
+//! `runnel validate` accepts (the offline load of a pipeline over every stream). A value the
 //! schema gains without a case fails the test, and so does a case the schema no longer has.
 #![cfg_attr(not(feature = "airbyte-import"), allow(dead_code, unused_imports))]
 mod common;
@@ -135,7 +135,7 @@ const DYNAMIC_REQUEST: &str =
     "/properties/dynamic_streams/items/properties/instances/oneOf/2/properties/request/properties";
 
 /// A manifest with `rule` as its one config normalization; its config schema declares `region`
-/// (which the staged Connection sets) and an untyped `zone`.
+/// (which the staged Pipeline sets) and an untyped `zone`.
 fn normalizing(rule: Value) -> Value {
     top(json!({
         "config_schema": {"properties": {"region": {"type": "string"}, "zone": {}}},
@@ -912,7 +912,7 @@ fn cases() -> BTreeMap<String, Value> {
                     json!({"type": "object", "properties": {"seq": {"type": "integer"}}});
             }),
         ),
-        // Parent streams that no connection selects.
+        // Parent streams that no pipeline selects.
         ("/properties/parent_streams".to_owned(), hidden_parent()),
         (
             format!("{PARTITIONS}/0/properties/partition_field"),
@@ -1661,7 +1661,7 @@ fn cases() -> BTreeMap<String, Value> {
     cases
 }
 
-/// Stage `manifest` with a Source, a `gcs` Destination and a Connection over all its streams.
+/// Stage `manifest` with a Source, a `gcs` Destination and a Pipeline over all its streams.
 fn add_job_cases(cases: &mut Vec<(String, Value)>) {
     let job = json!({
         "create": {
@@ -2207,7 +2207,7 @@ fn stage(tag: usize, manifest: &Value) -> PathBuf {
         .join(tag.to_string());
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("manifests/coverage")).unwrap();
-    std::fs::create_dir_all(dir.join("connections")).unwrap();
+    std::fs::create_dir_all(dir.join("pipelines")).unwrap();
     let write = |name: &str, value: &Value| {
         std::fs::write(dir.join(name), serde_json::to_vec_pretty(value).unwrap()).unwrap();
     };
@@ -2300,9 +2300,9 @@ fn stage(tag: usize, manifest: &Value) -> PathBuf {
         source["secrets"] = Value::Object(secrets);
     }
     write(
-        "connections/connection.json",
+        "pipelines/pipeline.json",
         &json!({
-            "api_version": "runnel/v1", "kind": "connection", "id": "coverage",
+            "api_version": "runnel/v1", "kind": "pipeline", "id": "coverage",
             "source": source,
             "destination": {
                 "manifest": "gcs", "config": {"bucket": "example-bucket", "format": "parquet"}
@@ -2311,7 +2311,7 @@ fn stage(tag: usize, manifest: &Value) -> PathBuf {
             "output": {"write_mode": "append"}
         }),
     );
-    dir.join("connections/connection.json")
+    dir.join("pipelines/pipeline.json")
 }
 
 #[test]
@@ -2329,9 +2329,9 @@ fn every_enum_value_and_optional_field_of_the_manifest_schema_validates() {
     );
     let mut refused = Vec::new();
     for (index, (site, manifest)) in cases.iter().enumerate() {
-        let connection = stage(index, manifest);
+        let pipeline = stage(index, manifest);
         if let Err(failure) =
-            runnel_core::load_connection(&connection, runnel_core::LoadScope::All, None)
+            runnel_core::load_pipeline(&pipeline, runnel_core::LoadScope::All, None)
         {
             refused.push(format!("{site}: {failure}"));
         }
@@ -3306,9 +3306,8 @@ fn every_pinned_definition_has_a_native_disposition() {
 fn custom_auth_without_raw_is_refused_at_load_time() {
     common::register_objects();
     let manifest = auth(json!({"type": "custom"}));
-    let connection = stage(99_001, &manifest);
-    let failure = match runnel_core::load_connection(&connection, runnel_core::LoadScope::All, None)
-    {
+    let pipeline = stage(99_001, &manifest);
+    let failure = match runnel_core::load_pipeline(&pipeline, runnel_core::LoadScope::All, None) {
         Err(failure) => failure,
         Ok(_) => panic!("custom auth without raw must be refused at load time"),
     };

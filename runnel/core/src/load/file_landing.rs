@@ -7,15 +7,15 @@ use std::collections::BTreeMap;
 /// What a stream that lands files carries: its `files` block and the manifest's `file_uploader`.
 type Landing = (crate::files::FilesConfig, crate::files::FileUploader);
 
-/// The streams of the connection that land files, by full descriptor: two streams of one name in
+/// The streams of the pipeline that land files, by full descriptor: two streams of one name in
 /// different namespaces each have their own policy. A stream name that cannot be one layout segment
 /// is refused.
 pub(super) fn file_selections(
     source: &Value,
-    connection: &Value,
+    pipeline: &Value,
 ) -> Result<BTreeMap<crate::StreamDescriptor, Landing>, ValidationFailure> {
     let mut found = BTreeMap::new();
-    let selections = connection.get("streams").and_then(Value::as_array);
+    let selections = pipeline.get("streams").and_then(Value::as_array);
     for (index, selection) in selections.into_iter().flatten().enumerate() {
         let Some(files) = selection.get(crate::files::FILES_FIELD) else {
             continue;
@@ -27,7 +27,7 @@ pub(super) fn file_selections(
         let name_refused = || {
             refuse(
                 "RNL-FILES-CONFIG-INVALID",
-                "connection",
+                "pipeline",
                 format!("{at}/name"),
                 "A stream that lands files needs a name of letters, digits, dot, underscore and hyphen: it is a directory name.",
             )
@@ -43,7 +43,7 @@ pub(super) fn file_selections(
             .ok_or_else(|| {
                 refuse(
                     "RNL-FILES-UPLOADER-MISSING",
-                    "connection",
+                    "pipeline",
                     format!("{at}/files"),
                     "The stream declares files, but its manifest stream has no file_uploader.",
                 )
@@ -61,7 +61,7 @@ pub(super) fn file_selections(
 pub(super) fn attach_file_landing(
     plan: &mut execution::ExecutionPlan,
     raw_path: &str,
-    connection: &serde_json::Value,
+    pipeline: &serde_json::Value,
     selections: BTreeMap<crate::StreamDescriptor, Landing>,
 ) -> Result<(), ValidationFailure> {
     if selections.is_empty() {
@@ -76,20 +76,20 @@ pub(super) fn attach_file_landing(
     let invalid = || {
         ValidationFailure(vec![diagnostic(
             "RNL-FILES-CONFIG-INVALID",
-            "connection",
+            "pipeline",
             "/streams",
             "The files block or the file_uploader of a stream could not be compiled.",
         )])
     };
     let mut streams = BTreeMap::new();
     for (descriptor, (config, uploader)) in selections {
-        // A static credential is read from the connection's config and secrets, once per stream. A
-        // form that cannot authenticate a file, or a secret the connection does not name, refuses the
+        // A static credential is read from the pipeline's config and secrets, once per stream. A
+        // form that cannot authenticate a file, or a secret the pipeline does not name, refuses the
         // run. An inherited credential is the stream's own requester authenticator, per stream.
         let static_credential = uploader
             .authenticator
             .as_ref()
-            .map(|authenticator| execution::compile_file_credential(authenticator, connection))
+            .map(|authenticator| execution::compile_file_credential(authenticator, pipeline))
             .transpose()
             .map_err(|_| invalid())?;
         for (&index, stream) in &discovered {
@@ -109,7 +109,7 @@ pub(super) fn attach_file_landing(
                 };
                 let namespace = stream.namespace.as_deref();
                 let raw_name = crate::raw_names::raw_name_of(
-                    crate::raw_names::stream_entry(connection, namespace, &descriptor.name),
+                    crate::raw_names::stream_entry(pipeline, namespace, &descriptor.name),
                     namespace,
                     &descriptor.name,
                 );
@@ -141,7 +141,7 @@ mod tests;
 /// different namespaces share it: they either all land files in the same form, or none does.
 pub(super) fn file_output_forms(
     selections: &BTreeMap<crate::StreamDescriptor, Landing>,
-    connection: &Value,
+    pipeline: &Value,
 ) -> Result<BTreeMap<String, bool>, ValidationFailure> {
     let mut forms = BTreeMap::new();
     for (descriptor, (_, uploader)) in selections {
@@ -154,7 +154,7 @@ pub(super) fn file_output_forms(
         }
     }
     // A stream of the same name that lands no files would take the file columns as well.
-    for selection in connection
+    for selection in pipeline
         .get("streams")
         .and_then(Value::as_array)
         .into_iter()
@@ -173,7 +173,7 @@ pub(super) fn file_output_forms(
 fn shared_schema_refusal() -> ValidationFailure {
     ValidationFailure(vec![diagnostic(
         "RNL-FILES-CONFIG-INVALID",
-        "connection",
+        "pipeline",
         "/streams",
         "Streams of one name share an output schema: all of them land files in the same form, or none does.",
     )])

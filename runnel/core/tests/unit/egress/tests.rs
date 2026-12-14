@@ -73,17 +73,17 @@ fn egress_refuses_every_other_form() {
 }
 
 #[test]
-fn the_connection_list_is_normalized_and_bounded() {
-    assert_eq!(connection_egress_allow_hosts(&json!({})), Ok(vec![]));
+fn the_pipeline_list_is_normalized_and_bounded() {
+    assert_eq!(pipeline_egress_allow_hosts(&json!({})), Ok(vec![]));
     assert_eq!(
-        connection_egress_allow_hosts(
+        pipeline_egress_allow_hosts(
             &json!({"network": {"allow_hosts": ["B.example.com", "b.example.com"]}})
         ),
         Ok(vec!["b.example.com".to_owned()])
     );
     let sixteen: Vec<String> = (0..16).map(|n| format!("h{n}.example.com")).collect();
     assert_eq!(
-        connection_egress_allow_hosts(&json!({"network": {"allow_hosts": sixteen}}))
+        pipeline_egress_allow_hosts(&json!({"network": {"allow_hosts": sixteen}}))
             .map(|hosts| hosts.len()),
         Ok(16)
     );
@@ -95,7 +95,7 @@ fn the_connection_list_is_normalized_and_bounded() {
         json!(["https://x"]),
     ] {
         assert_eq!(
-            connection_egress_allow_hosts(&json!({"network": {"allow_hosts": refused.clone()}})),
+            pipeline_egress_allow_hosts(&json!({"network": {"allow_hosts": refused.clone()}})),
             Err(()),
             "{refused}"
         );
@@ -118,15 +118,15 @@ fn the_validator_reports_each_bad_shape_at_its_path() {
     assert!(report(json!(["intranet.example.com"])).is_empty());
     assert_eq!(
         report(json!(["intranet.example.com", "https://x"])),
-        [(INVALID, "connection", "/network/allow_hosts/1".to_owned())]
+        [(INVALID, "pipeline", "/network/allow_hosts/1".to_owned())]
     );
     assert_eq!(
         report(json!("example.com")),
-        [(INVALID, "connection", "/network/allow_hosts".to_owned())]
+        [(INVALID, "pipeline", "/network/allow_hosts".to_owned())]
     );
     let seventeen: Vec<String> = (0..17).map(|n| format!("h{n}.example.com")).collect();
     assert_eq!(
         report(json!(seventeen)),
-        [(INVALID, "connection", "/network/allow_hosts".to_owned())]
+        [(INVALID, "pipeline", "/network/allow_hosts".to_owned())]
     );
 }

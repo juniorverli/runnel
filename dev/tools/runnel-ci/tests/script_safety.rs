@@ -123,7 +123,7 @@ impl Fixture {
 fn table(name: &str, label: Option<&str>) -> Value {
     let mut v = json!({"tableReference":{"projectId":"disposable-proj-1","datasetId":"runnel_smoke_t","tableId":name}});
     if let Some(label) = label {
-        v["labels"] = json!({"runnel-connection":label});
+        v["labels"] = json!({"runnel-pipeline":label});
     }
     v
 }

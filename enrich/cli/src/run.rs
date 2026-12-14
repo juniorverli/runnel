@@ -1,14 +1,14 @@
-//! `runnel-enrich run`: enrich what Runnel committed, and write each output table to the connection's GCS or
+//! `runnel-enrich run`: enrich what Runnel committed, and write each output table to the pipeline's GCS or
 //! local destination.
 //!
-//! The command does what `runnel-transform run` does for a transform connection, step for step: read the limits
+//! The command does what `runnel-transform run` does for a transform pipeline, step for step: read the limits
 //! and the transport pin, load the documents offline and check the `enrich` block ([`crate::validate`]),
 //! load them again with the run's ports, then run the logical run the idempotency key names. The run is
 //! the input run of the shared derived-output runner (`runnel_runtime::derived`). It reads its source
-//! (the committed view of another connection through a `runnel-view` source, or Parquet under a
+//! (the committed view of another pipeline through a `runnel-view` source, or Parquet under a
 //! prefix through a `files` source) and writes nothing. When the source has read everything, the
 //! runner's finish calls [`EnrichProducer`] for each output table and writes each result through a
-//! nested run of the output connection `<connection>--<table>`, then commits the source cursor.
+//! nested run of the output pipeline `<pipeline>--<table>`, then commits the source cursor.
 //! Commit protocol, lease, run record and idempotency-key reuse are the core's.
 //!
 //! The JSON result and the exit codes are `runnel-transform run`'s: `2` for a run that could not start, `3` for
@@ -46,7 +46,7 @@ use runnel_runtime::derived::publication::{
 use runnel_runtime::derived::run::{NoHttp, OutputProducer, Stage, run_derived};
 use runnel_runtime::exit::{EXIT_RUN_FAILED, EXIT_SUCCESS, failed_exit_code};
 use runnel_runtime::invocation::{
-    chained_run_id, configured_connection_digest, connection_digest_matches, runs_again,
+    chained_run_id, configured_pipeline_digest, pipeline_digest_matches, runs_again,
     valid_idempotency_key,
 };
 use runnel_runtime::limits;
@@ -79,11 +79,11 @@ const MAX_RUNS: u32 = 1000;
 
 #[derive(clap::Args, Clone, Default)]
 pub struct RunArgs {
-    /// Connection document that holds the `enrich` block. It names its source and
+    /// Pipeline document that holds the `enrich` block. It names its source and
     /// destination documents itself.
     #[arg(long)]
-    pub connection: Option<PathBuf>,
-    /// The stage of the Connection to run: its key under `enrich`. Needed only when the Connection
+    pub pipeline: Option<PathBuf>,
+    /// The stage of the Pipeline to run: its key under `enrich`. Needed only when the Pipeline
     /// holds more than one.
     #[arg(long)]
     pub stage: Option<String>,
@@ -102,7 +102,7 @@ pub struct RunArgs {
     pub max_runs: u32,
     /// Backfill these analysis fields (comma-separated): the input is read from its start, and each
     /// row that lacks one of them asks the model once, for the missing fields only. The cursor of
-    /// the connection is not moved, and rows that need nothing make no call.
+    /// the pipeline is not moved, and rows that need nothing make no call.
     #[arg(long, value_delimiter = ',')]
     pub backfill: Vec<String>,
 }
@@ -111,7 +111,7 @@ impl RunArgs {
     /// The same documents, as the arguments of `runnel-enrich validate`.
     pub fn validate_args(&self) -> ValidateArgs {
         ValidateArgs {
-            connection: self.connection.clone(),
+            pipeline: self.pipeline.clone(),
             stage: self.stage.clone(),
             json: false,
         }
@@ -169,7 +169,7 @@ pub fn output_specs(
             .ok_or_else(|| {
                 failure_of(validate::Failure(vec![runnel_enrich::Diagnostic::new(
                     "ENR-STREAM-SCHEMA-MISSING",
-                    "connection",
+                    "pipeline",
                     format!("/output/stream_schemas/{}", output.table),
                     "An output table has no schema in output.stream_schemas.",
                 )]))
@@ -213,7 +213,7 @@ pub fn tables(valid: &Valid) -> BTreeMap<String, TablePlan> {
         .collect()
 }
 
-/// Everything the run of one enrich connection takes, besides its ports.
+/// Everything the run of one enrich pipeline takes, besides its ports.
 pub struct Invocation<'a> {
     pub loaded: &'a ValidatedConfiguration,
     pub valid: &'a Valid,
@@ -228,11 +228,11 @@ pub struct Invocation<'a> {
     pub producer: Box<dyn OutputProducer>,
 }
 
-/// Runs the connection: opens each output's catalog, executes the input run (whose finish enriches,
+/// Runs the pipeline: opens each output's catalog, executes the input run (whose finish enriches,
 /// writes and publishes each output), and retries pending output publications if the outer run
 /// ends idle.
 #[allow(clippy::too_many_arguments)]
-pub fn run_enrich_connection<C, O, F, D>(
+pub fn run_enrich_pipeline<C, O, F, D>(
     invocation: Invocation<'_>,
     control: C,
     objects: F,
@@ -367,13 +367,13 @@ fn refused_start(failure: ValidationFailure) -> RunFailure {
 /// version that has none. A version whose labels changed is refused before the run starts.
 fn lock_taxonomies(
     valid: &Valid,
-    connection_id: &str,
+    pipeline_id: &str,
     store: &ResultStore<DestinationStore>,
 ) -> Result<(), ValidationFailure> {
     let at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
     for output in &valid.block.outputs {
         for identity in plan_output(&valid.block, output, &valid.files).taxonomies {
-            match runnel_enrich::ensure_lock(store, connection_id, &identity, &at) {
+            match runnel_enrich::ensure_lock(store, pipeline_id, &identity, &at) {
                 Ok(_) => {}
                 Err(LockError::Edited(diagnostic)) => {
                     return Err(failure_of(validate::Failure(vec![diagnostic])));
@@ -383,7 +383,7 @@ fn lock_taxonomies(
                     return Err(failure_of(validate::Failure(vec![
                         runnel_enrich::Diagnostic::new(
                             "ENR-RESULT-CACHE-FAILED",
-                            "connection",
+                            "pipeline",
                             "/enrich",
                             "The result store failed, so the run stopped: it never pays for a result it cannot keep.",
                         ),
@@ -401,7 +401,7 @@ fn lock_taxonomies(
 /// next run or by `runnel-enrich taxonomy drift`.
 fn record_run(
     valid: &Valid,
-    connection_id: &str,
+    pipeline_id: &str,
     store: &ResultStore<DestinationStore>,
     run: &SharedStats,
 ) {
@@ -409,7 +409,7 @@ fn record_run(
     if collected.is_empty() {
         return;
     }
-    if let Err(detail) = stats::write_run(store, connection_id, &collected) {
+    if let Err(detail) = stats::write_run(store, pipeline_id, &collected) {
         eprintln!("enrich: the run committed but its stats were not recorded: {detail}");
         return;
     }
@@ -421,11 +421,11 @@ fn record_run(
     );
 }
 
-/// Loads the stage the run executes. Its source is the Connection's own committed view or a
+/// Loads the stage the run executes. Its source is the Pipeline's own committed view or a
 /// `runnel-view` or `files` source, which sends no request, so no port is needed to load it.
 fn load_for_run(args: &RunArgs) -> Result<ValidatedConfiguration, ValidationFailure> {
     load::load_executable_stage(
-        args.connection.as_deref(),
+        args.pipeline.as_deref(),
         runnel_core::transform::Tool::Enrich,
         args.stage.as_deref(),
         documents::register,
@@ -439,24 +439,24 @@ pub fn execute<K: CancellationPort>(
     console: &mut dyn Console,
 ) -> u8 {
     let json = args.json;
-    // The connection's limits are read first: loading may already read the origin, within them.
+    // The pipeline's limits are read first: loading may already read the origin, within them.
     let limits = limits::run_limits(&runnel_core::read_stage_limits(
-        args.connection.as_deref(),
+        args.pipeline.as_deref(),
         runnel_core::transform::Tool::Enrich,
         args.stage.as_deref(),
     ));
     // When a pin is set, the bytes the transport settings came from are checked against it, so a
     // file that is not the pinned one never configures the run.
-    let transport = runnel_core::read_connection_transport(args.connection.as_deref());
-    if let Some(digest) = &transport.connection_sha256
-        && !connection_digest_matches(digest, configured_connection_digest().as_deref())
+    let transport = runnel_core::read_pipeline_transport(args.pipeline.as_deref());
+    if let Some(digest) = &transport.pipeline_sha256
+        && !pipeline_digest_matches(digest, configured_pipeline_digest().as_deref())
     {
         return start_failed(
             console,
             json,
             None,
             None,
-            "RNL-RUN-CONNECTION-CONFIG-MISMATCH",
+            "RNL-RUN-PIPELINE-CONFIG-MISMATCH",
             None,
         );
     }
@@ -484,16 +484,16 @@ pub fn execute<K: CancellationPort>(
         }
     };
     validate::warn_if_unpriced(&valid, console);
-    if !connection_digest_matches(
-        &valid.loaded.report.connection_sha256,
-        configured_connection_digest().as_deref(),
+    if !pipeline_digest_matches(
+        &valid.loaded.report.pipeline_sha256,
+        configured_pipeline_digest().as_deref(),
     ) {
         return start_failed(
             console,
             json,
             None,
             None,
-            "RNL-RUN-CONNECTION-CONFIG-MISMATCH",
+            "RNL-RUN-PIPELINE-CONFIG-MISMATCH",
             None,
         );
     }
@@ -521,9 +521,9 @@ pub fn execute<K: CancellationPort>(
     if let Err(code) = secrets.preflight(&loaded.plan) {
         return start_failed(console, json, None, None, code, None);
     }
-    let connection = runnel_core::transform::connection_document(&valid.loaded.connection_bytes)
-        .unwrap_or_default();
-    let resources = args.resources.clone().with_connection_defaults(&connection);
+    let pipeline =
+        runnel_core::transform::pipeline_document(&valid.loaded.pipeline_bytes).unwrap_or_default();
+    let resources = args.resources.clone().with_pipeline_defaults(&pipeline);
     if resources.apply(&mut loaded.plan, 1).is_err() {
         return resources_invalid(console, json, &resources);
     }
@@ -588,7 +588,7 @@ pub fn execute<K: CancellationPort>(
                 Some(failure_of(validate::Failure(vec![
                     runnel_enrich::Diagnostic::new(
                         "ENR-FIELD-INVALID",
-                        "connection",
+                        "pipeline",
                         "/enrich/model",
                         "The model settings do not give a Vertex endpoint: check the project, the location, the name and the endpoint.",
                     ),
@@ -601,7 +601,7 @@ pub fn execute<K: CancellationPort>(
         Ok(store) => Arc::new(ResultStore::for_process(store, &prefix)),
         Err(code) => return start_failed(console, json, None, display_idempotency_key, code, None),
     };
-    if let Err(failure) = lock_taxonomies(&valid, &loaded.connection_id, &results) {
+    if let Err(failure) = lock_taxonomies(&valid, &loaded.pipeline_id, &results) {
         return start_failed(
             console,
             json,
@@ -624,7 +624,7 @@ pub fn execute<K: CancellationPort>(
                 Some(failure_of(validate::Failure(vec![
                     runnel_enrich::Diagnostic::new(
                         refusal.code,
-                        "connection",
+                        "pipeline",
                         "",
                         "The installation's token limit cannot be applied.",
                     )
@@ -636,7 +636,7 @@ pub fn execute<K: CancellationPort>(
     let batch = if valid.block.mode == runnel_enrich::Mode::Batch {
         match batch_stage(
             &valid,
-            &loaded.connection_id,
+            &loaded.pipeline_id,
             &loaded.destination_type,
             &bucket,
             &prefix,
@@ -652,11 +652,11 @@ pub fn execute<K: CancellationPort>(
     };
     let execution_reference = cloud_run_execution_reference();
     attach_cloud_run_execution(&mut loaded, execution_reference.clone());
-    panic_hook::set_connection(&loaded.connection_id);
+    panic_hook::set_pipeline(&loaded.pipeline_id);
     let mut runs = 0;
     loop {
         runs += 1;
-        let run_id = chained_run_id(&loaded.connection_id, &idempotency_key, runs);
+        let run_id = chained_run_id(&loaded.pipeline_id, &idempotency_key, runs);
         panic_hook::set_run(&run_id);
         let attempt_id = Uuid::new_v4().to_string();
         let day = chrono::Utc::now().date_naive();
@@ -667,7 +667,7 @@ pub fn execute<K: CancellationPort>(
                 resources::instance_limits(),
                 loaded.plan.resources(),
             );
-            event["connection_id"] = serde_json::json!(loaded.connection_id);
+            event["pipeline_id"] = serde_json::json!(loaded.pipeline_id);
             log::emit(&event);
         }
         emit_run_log_events(
@@ -702,7 +702,7 @@ pub fn execute<K: CancellationPort>(
             let producer = || -> Box<dyn OutputProducer> {
                 let mut producer = EnrichProducer::new(
                     valid.block.clone(),
-                    loaded.connection_id.clone(),
+                    loaded.pipeline_id.clone(),
                     tables(&valid),
                     results.clone(),
                     Arc::clone(&models),
@@ -715,16 +715,16 @@ pub fn execute<K: CancellationPort>(
                 } else {
                     producer = producer.with_spend(crate::spend::Journal::new(
                         results.clone(),
-                        &loaded.connection_id,
+                        &loaded.pipeline_id,
                         day,
                         &attempt_id,
                         valid.block.rate.max_concurrency > 1,
                     ));
                 }
                 producer.skip_base = loaded
-                    .connection_dir
+                    .pipeline_dir
                     .as_deref()
-                    .or_else(|| args.connection.as_deref().and_then(std::path::Path::parent))
+                    .or_else(|| args.pipeline.as_deref().and_then(std::path::Path::parent))
                     .unwrap_or(std::path::Path::new("."))
                     .to_path_buf();
                 producer.backfill = (!backfill.is_empty()).then(|| backfill.clone());
@@ -742,12 +742,12 @@ pub fn execute<K: CancellationPort>(
                 producer,
             };
             // A backfill reads the input from its start over an isolated input control so the
-            // connection's cursor is neither read nor moved, while routing output-table commits,
+            // pipeline's cursor is neither read nor moved, while routing output-table commits,
             // verification and view reads to the real destination store.
             let real =
                 ProcessStores::open(&loaded, &bucket, &prefix).map_err(RunFailure::Execution)?;
             if args.backfill.is_empty() {
-                run_enrich_connection(
+                run_enrich_pipeline(
                     invocation(producer()),
                     real,
                     objects,
@@ -759,11 +759,11 @@ pub fn execute<K: CancellationPort>(
                 )
             } else {
                 let control = BackfillControl {
-                    input_connection: loaded.connection_id.clone(),
+                    input_pipeline: loaded.pipeline_id.clone(),
                     memory: crate::plan::Overlay::fresh(),
                     real,
                 };
-                run_enrich_connection(
+                run_enrich_pipeline(
                     invocation(producer()),
                     control,
                     objects,
@@ -815,7 +815,7 @@ pub fn execute<K: CancellationPort>(
         // A window that stopped at a token total published nothing, and that is no failure: the
         // paid results are in the cache, and a scheduler must not retry in a loop.
         if let Some(found) = limit_stop.get() {
-            emit_limit_event(&loaded.connection_id, &run_id, &found);
+            emit_limit_event(&loaded.pipeline_id, &run_id, &found);
             print_limit(
                 console,
                 json,
@@ -865,7 +865,7 @@ pub fn execute<K: CancellationPort>(
                     && !reused
                     && manifest.idle.is_none()
                 {
-                    record_run(&valid, &loaded.connection_id, &results, &run_stats);
+                    record_run(&valid, &loaded.pipeline_id, &results, &run_stats);
                 }
                 let totals = totals.get();
                 if runs_again(&manifest, runs, args.max_runs, cancellation.is_cancelled()) {
@@ -931,11 +931,11 @@ pub fn execute<K: CancellationPort>(
     EXIT_SUCCESS
 }
 
-/// The batch step of the connection: the provider's job API, the large objects beside the control
+/// The batch step of the pipeline: the provider's job API, the large objects beside the control
 /// records, and the records. A refusal is the safe code of a run that cannot start.
 fn batch_stage(
     valid: &Valid,
-    connection: &str,
+    pipeline: &str,
     destination_type: &str,
     bucket: &str,
     prefix: &str,
@@ -953,7 +953,7 @@ fn batch_stage(
     let store = Arc::new(BatchStore::new(
         Arc::clone(results),
         blobs,
-        connection,
+        pipeline,
         &hidden_root(prefix),
     ));
     Ok(BatchStage::new(config, store, port, results.clone()))
@@ -1003,7 +1003,7 @@ fn object_manifest_uri(manifest: &RunManifest) -> Option<String> {
         .and_then(|runtime| {
             runtime.manifest_uri(
                 &configuration.destination_bucket,
-                &manifest.connection_id,
+                &manifest.pipeline_id,
                 &manifest.run_id,
             )
         })
@@ -1011,7 +1011,7 @@ fn object_manifest_uri(manifest: &RunManifest) -> Option<String> {
             runnel_core::destinations::object_uri(
                 &configuration.destination_type,
                 &configuration.destination_bucket,
-                &runnel_core::commit::run_manifest_path(&manifest.connection_id, &manifest.run_id),
+                &runnel_core::commit::run_manifest_path(&manifest.pipeline_id, &manifest.run_id),
             )
         })
 }

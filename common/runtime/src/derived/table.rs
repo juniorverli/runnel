@@ -2,7 +2,7 @@
 //!
 //! An object store stages and publishes the parts of an output itself ([`super::publication`]). A
 //! table destination has a writer of its own, so its output run is a run like any other: the
-//! runtime of the output's destination type runs the output connection, whose one stream is the
+//! runtime of the output's destination type runs the output pipeline, whose one stream is the
 //! output table and whose source is the in-memory family that holds the stage's rows. The stage's
 //! own records and the output run's share the destination's control store, so the stage finds an
 //! output it already committed. This module names no destination.

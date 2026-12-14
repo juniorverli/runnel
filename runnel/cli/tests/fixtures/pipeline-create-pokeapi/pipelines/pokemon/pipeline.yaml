@@ -1,0 +1,8 @@
+# yaml-language-server: $schema=../../schemas/runnel-pipeline.schema.json
+api_version: runnel/v1
+kind: pipeline
+destination: {"config":{"bucket":"example-bucket","format":"parquet"},"manifest":"gcs"}
+id: "pokemon"
+output: {"write_mode":"append"}
+source: {"manifest":"pokeapi"}
+streams: [{"name":"pokemon","sync_mode":"full_refresh"}]

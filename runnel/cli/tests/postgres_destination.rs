@@ -154,10 +154,10 @@ streams:
 
 fn run(workspace: &Workspace, source_port: u16, pg_port: u16, schema: &str) -> Output {
     let source = workspace.write("source.yaml", &source(source_port));
-    let connection = workspace.write(
-        "connection.yaml",
+    let pipeline = workspace.write(
+        "pipeline.yaml",
         &format!(
-            "id: people-connection\nlimits:\n  max_retries: 0\nnetwork:\n  insecure_http_hosts: [\"127.0.0.1:{source_port}\"]\nstreams:\n  - name: people\n    sync_mode: full_refresh\n"
+            "id: people-pipeline\nlimits:\n  max_retries: 0\nnetwork:\n  insecure_http_hosts: [\"127.0.0.1:{source_port}\"]\nstreams:\n  - name: people\n    sync_mode: full_refresh\n"
         ),
     );
     let destination = workspace.write(
@@ -171,8 +171,8 @@ fn run(workspace: &Workspace, source_port: u16, pg_port: u16, schema: &str) -> O
         "--json".to_owned(),
         "--source".to_owned(),
         source.to_string_lossy().into_owned(),
-        "--connection".to_owned(),
-        connection.to_string_lossy().into_owned(),
+        "--pipeline".to_owned(),
+        pipeline.to_string_lossy().into_owned(),
         "--destination".to_owned(),
         destination.to_string_lossy().into_owned(),
     ]);

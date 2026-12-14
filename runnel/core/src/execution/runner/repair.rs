@@ -110,7 +110,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                 stopped = Some(RepairStop::Deadline);
                 break;
             }
-            // A live run that asked for the connection is served at the next boundary. The first
+            // A live run that asked for the pipeline is served at the next boundary. The first
             // window of a run is always read, so a repair that is asked again and again still
             // advances.
             let yield_now = windows_read > 0 && {

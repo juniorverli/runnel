@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 
 fn read_success(
     store: &mut impl runnel_core::commit::CommitControlPort,
-    connection: &str,
+    pipeline: &str,
     run: &str,
     attempt: &str,
     timeout: std::time::Duration,
@@ -14,7 +14,7 @@ fn read_success(
     let mut history = runnel_core::commit::HistoryReadContext::new(timeout, None);
     crate::bigquery_control::read_bigquery_query_success_with_history(
         store,
-        connection,
+        pipeline,
         run,
         attempt,
         timeout,
@@ -124,7 +124,7 @@ fn execute_staged_query_retries_cas_conflict_then_recovers_lost_response_and_cle
         .execute_staged_query_and_commit(
             &mut store,
             BigQueryQueryExecution {
-                connection_id: "conn",
+                pipeline_id: "conn",
                 run_id: "run-1",
                 attempt_id: "attempt-1",
                 owner: "worker-1",
@@ -153,7 +153,7 @@ fn execute_staged_query_retries_cas_conflict_then_recovers_lost_response_and_cle
         receipt.commit.record_path,
         "bigquery-commits/conn/run-1/attempt-1.json"
     );
-    let pointer_path = "example-bucket/_runnel/control/connections/conn/commit-pointer.json";
+    let pointer_path = "example-bucket/_runnel/control/pipelines/conn/commit-pointer.json";
     let pointer = &store.client().control[pointer_path];
     let pointer: runnel_core::commit::CommitPointer =
         serde_json::from_slice(&pointer.bytes).unwrap();
@@ -331,7 +331,7 @@ fn configured_bigquery_publication_stages_and_commits_multiple_streams_together(
             &config,
             BigQueryRunIdentity {
                 control_scope: "legacy",
-                connection_id: "conn",
+                pipeline_id: "conn",
                 run_id: "run-1",
                 attempt_id: "attempt-1",
                 owner: "worker-1",
@@ -573,7 +573,7 @@ fn configured_bigquery_adapter_publishes_all_five_mode_pairs_offline() {
                 &config,
                 BigQueryRunIdentity {
                     control_scope: "legacy",
-                    connection_id: "conn",
+                    pipeline_id: "conn",
                     run_id: &run_id,
                     attempt_id: &attempt_id,
                     owner: "worker-1",
@@ -642,7 +642,7 @@ fn configured_bigquery_adapter_publishes_all_five_mode_pairs_offline() {
         )));
         assert!(query.contains(&format!("`{}`.`analytics`.`{stage}`", target.project)));
         let pointer: runnel_core::commit::CommitPointer = serde_json::from_slice(
-            &store.client().control["example-bucket/_runnel/control/connections/conn/commit-pointer.json"]
+            &store.client().control["example-bucket/_runnel/control/pipelines/conn/commit-pointer.json"]
                 .bytes,
         )
         .unwrap();
@@ -695,7 +695,7 @@ fn configured_bigquery_preflight_rejects_invalid_pair_and_byte_budget_before_eff
     };
     let identity = BigQueryRunIdentity {
         control_scope: "legacy",
-        connection_id: "conn",
+        pipeline_id: "conn",
         run_id: "run-1",
         attempt_id: "attempt-1",
         owner: "worker-1",
@@ -842,7 +842,7 @@ fn configured_bigquery_target_creation_failure_keeps_cursor_and_table_pointer_un
             &config,
             BigQueryRunIdentity {
                 control_scope: "legacy",
-                connection_id: "conn",
+                pipeline_id: "conn",
                 run_id: "run-create-failure",
                 attempt_id: "attempt-create-failure",
                 owner: "worker-1",
@@ -892,7 +892,7 @@ fn configured_bigquery_target_creation_failure_keeps_cursor_and_table_pointer_un
     assert_eq!(client.http.requests[2].0, BigQueryHttpMethod::Get);
     assert_eq!(client.http.requests[3].0, BigQueryHttpMethod::Delete);
     let pointer: runnel_core::commit::CommitPointer = serde_json::from_slice(
-        &store.client().control["example-bucket/_runnel/control/connections/conn/commit-pointer.json"]
+        &store.client().control["example-bucket/_runnel/control/pipelines/conn/commit-pointer.json"]
             .bytes,
     )
     .unwrap();
@@ -1034,7 +1034,7 @@ fn configured_bigquery_query_submission_and_completion_failures_keep_authority_u
             &config,
             BigQueryRunIdentity {
                 control_scope: "legacy",
-                connection_id: "conn",
+                pipeline_id: "conn",
                 run_id: &run_id,
                 attempt_id: &attempt_id,
                 owner: "worker-1",
@@ -1083,7 +1083,7 @@ fn configured_bigquery_query_submission_and_completion_failures_keep_authority_u
         };
         assert_eq!(result, Err(expected_error), "{failure_phase}");
         let pointer: runnel_core::commit::CommitPointer = serde_json::from_slice(
-            &store.client().control["example-bucket/_runnel/control/connections/conn/commit-pointer.json"]
+            &store.client().control["example-bucket/_runnel/control/pipelines/conn/commit-pointer.json"]
                 .bytes,
         )
         .unwrap();
@@ -1172,7 +1172,7 @@ fn configured_bigquery_query_submission_and_completion_failures_keep_authority_u
                     &config,
                     BigQueryRunIdentity {
                         control_scope: "legacy",
-                        connection_id: "conn",
+                        pipeline_id: "conn",
                         run_id: &run_id,
                         attempt_id: &attempt_id,
                         owner: "worker-1",
@@ -1346,7 +1346,7 @@ fn configured_bigquery_stage_failure_never_publishes_cursor_or_table_reference()
             &config,
             BigQueryRunIdentity {
                 control_scope: "legacy",
-                connection_id: "conn",
+                pipeline_id: "conn",
                 run_id: "run-1",
                 attempt_id: "attempt-1",
                 owner: "worker-1",
@@ -1394,7 +1394,7 @@ fn configured_bigquery_stage_failure_never_publishes_cursor_or_table_reference()
     assert_eq!(client.http.requests[2].0, BigQueryHttpMethod::Post);
     assert_eq!(client.http.requests[3].0, BigQueryHttpMethod::Delete);
     let pointer: runnel_core::commit::CommitPointer = serde_json::from_slice(
-        &store.client().control["example-bucket/_runnel/control/connections/conn/commit-pointer.json"]
+        &store.client().control["example-bucket/_runnel/control/pipelines/conn/commit-pointer.json"]
             .bytes,
     )
     .unwrap();
@@ -1494,7 +1494,7 @@ fn configured_bigquery_refuses_unowned_target_before_any_dml() {
     let config = ownership_test_config();
     let stream_key = "[null,\"items\"]";
     let unlabeled = config.table_definition(&["id".into()]).unwrap();
-    let foreign = owned_by_scoped(unlabeled.clone(), "legacy", "other-connection");
+    let foreign = owned_by_scoped(unlabeled.clone(), "legacy", "other-pipeline");
     for existing in [unlabeled, foreign] {
         let mut store = GcsObjectStore::new("example-bucket".into(), FakeStorage::default());
         let (pointer_generation, fence) = claim_bigquery_test_run(&mut store, "run-unowned", now);
@@ -1511,7 +1511,7 @@ fn configured_bigquery_refuses_unowned_target_before_any_dml() {
                 &config,
                 BigQueryRunIdentity {
                     control_scope: "legacy",
-                    connection_id: "conn",
+                    pipeline_id: "conn",
                     run_id: "run-unowned",
                     attempt_id: "run-unowned-attempt",
                     owner: "worker-1",
@@ -1547,7 +1547,7 @@ fn configured_bigquery_refuses_unowned_target_before_any_dml() {
                 .any(|request| request.0 == BigQueryHttpMethod::Post)
         );
         let pointer: runnel_core::commit::CommitPointer = serde_json::from_slice(
-            &store.client().control["example-bucket/_runnel/control/connections/conn/commit-pointer.json"]
+            &store.client().control["example-bucket/_runnel/control/pipelines/conn/commit-pointer.json"]
                 .bytes,
         )
         .unwrap();
@@ -1617,7 +1617,7 @@ fn configured_bigquery_ownership_assert_failure_publishes_nothing() {
             &config,
             BigQueryRunIdentity {
                 control_scope: "legacy",
-                connection_id: "conn",
+                pipeline_id: "conn",
                 run_id: "run-assert",
                 attempt_id: "run-assert-attempt",
                 owner: "worker-1",
@@ -1652,7 +1652,7 @@ fn configured_bigquery_ownership_assert_failure_publishes_nothing() {
     assert!(assert_at < query.find("INSERT INTO").unwrap());
     assert_eq!(client.http.requests[5].0, BigQueryHttpMethod::Delete);
     let pointer: runnel_core::commit::CommitPointer = serde_json::from_slice(
-        &store.client().control["example-bucket/_runnel/control/connections/conn/commit-pointer.json"]
+        &store.client().control["example-bucket/_runnel/control/pipelines/conn/commit-pointer.json"]
             .bytes,
     )
     .unwrap();
@@ -1707,7 +1707,7 @@ fn configured_bigquery_requires_explicit_adoption_when_committed_target_differs(
         .execute_staged_query_and_commit(
             &mut store,
             BigQueryQueryExecution {
-                connection_id: "conn",
+                pipeline_id: "conn",
                 run_id: "run-legacy",
                 attempt_id: "run-legacy-attempt",
                 owner: "worker-1",
@@ -1751,7 +1751,7 @@ fn configured_bigquery_requires_explicit_adoption_when_committed_target_differs(
             &config,
             BigQueryRunIdentity {
                 control_scope: "legacy",
-                connection_id: "conn",
+                pipeline_id: "conn",
                 run_id: "run-next",
                 attempt_id: "run-next-attempt",
                 owner: "worker-1",
@@ -1776,7 +1776,7 @@ fn configured_bigquery_requires_explicit_adoption_when_committed_target_differs(
     );
     assert!(client.http.requests.is_empty(), "no provider effect");
     let pointer: runnel_core::commit::CommitPointer = serde_json::from_slice(
-        &store.client().control["example-bucket/_runnel/control/connections/conn/commit-pointer.json"]
+        &store.client().control["example-bucket/_runnel/control/pipelines/conn/commit-pointer.json"]
             .bytes,
     )
     .unwrap();
@@ -2030,7 +2030,7 @@ fn additive_run(
             config,
             BigQueryRunIdentity {
                 control_scope: "legacy",
-                connection_id: "conn",
+                pipeline_id: "conn",
                 run_id,
                 attempt_id: &attempt_id,
                 owner: "worker-1",
@@ -2103,7 +2103,7 @@ fn additive_responses(
 
 fn additive_pointer(store: &GcsObjectStore<FakeStorage>) -> runnel_core::commit::CommitPointer {
     serde_json::from_slice(
-        &store.client().control["example-bucket/_runnel/control/connections/conn/commit-pointer.json"]
+        &store.client().control["example-bucket/_runnel/control/pipelines/conn/commit-pointer.json"]
             .bytes,
     )
     .unwrap()

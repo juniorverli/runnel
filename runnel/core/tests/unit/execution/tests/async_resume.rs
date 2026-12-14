@@ -1,7 +1,7 @@
 use super::*;
 
 fn authenticated_async_documents(session: bool) -> (Value, Value) {
-    let (mut source, mut connection) = async_documents();
+    let (mut source, mut pipeline) = async_documents();
     source["streams"][0]["retriever"]["creation_requester"]["authenticator"] = if session {
         json!({
             "type":"SessionTokenAuthenticator",
@@ -10,7 +10,7 @@ fn authenticated_async_documents(session: bool) -> (Value, Value) {
             "request_authentication":{"type":"Bearer"}
         })
     } else {
-        connection["secrets"] = json!({
+        pipeline["secrets"] = json!({
             "client_id":"projects/test/secrets/key/versions/7",
             "client_secret":"projects/test/secrets/key/versions/7",
             "refresh_token":"projects/test/secrets/key/versions/7"
@@ -21,7 +21,7 @@ fn authenticated_async_documents(session: bool) -> (Value, Value) {
             "grant_type":"refresh_token","token_refresh_endpoint":"https://auth.example.invalid/token"
         })
     };
-    (source, connection)
+    (source, pipeline)
 }
 
 #[test]
@@ -34,7 +34,7 @@ fn async_durable_outcomes_precede_oauth_and_session_network_effects() {
             "download_requester",
             "ambiguous",
         ] {
-            let (mut source, connection) = authenticated_async_documents(session);
+            let (mut source, pipeline) = authenticated_async_documents(session);
             if phase == "download_target_requester" {
                 source["streams"][0]["retriever"][phase] = json!({
                     "type":"HttpRequester","url":"https://api.example.invalid/exports/target"
@@ -47,7 +47,7 @@ fn async_durable_outcomes_precede_oauth_and_session_network_effects() {
                     }]
                 });
             }
-            let plan = compile(&source, &connection).unwrap();
+            let plan = compile(&source, &pipeline).unwrap();
             let mut replies = vec![(
                 200,
                 br#"{"access_token":"TOKEN","expires_in":3600,"token":"TOKEN"}"#.to_vec(),
@@ -112,11 +112,11 @@ fn async_durable_outcomes_precede_oauth_and_session_network_effects() {
 #[test]
 fn unsafe_async_numeric_identity_precedes_oauth_or_session_token_effects() {
     for session in [false, true] {
-        let (mut source, connection) = authenticated_async_documents(session);
+        let (mut source, pipeline) = authenticated_async_documents(session);
         source["streams"][0]["retriever"]["creation_requester"]["request_body_json"] = json!({
             "jsonrpc":"2.0","method":"startExport","id":9_007_199_254_740_995_u64
         });
-        let plan = compile(&source, &connection).unwrap();
+        let plan = compile(&source, &pipeline).unwrap();
         let mut http = AsyncHttp::new(Vec::new());
         let mut control = AsyncControl {
             run_id: "unsafe-id".into(),
@@ -268,7 +268,7 @@ impl LeaseSupervisor for PinnedAsyncControl {
 }
 
 fn rotating_creation_documents() -> (Value, Value) {
-    let (mut source, mut connection) = async_documents();
+    let (mut source, mut pipeline) = async_documents();
     let retriever = &mut source["streams"][0]["retriever"];
     retriever["creation_requester"]["authenticator"] = json!({
         "type":"BearerAuthenticator","api_token":"{{ config['refresh_token'] }}"
@@ -284,12 +284,12 @@ fn rotating_creation_documents() -> (Value, Value) {
             "type":"HttpResponseFilter","http_codes":[404],"action":"IGNORE"
         }]
     });
-    connection["secrets"] = json!({
+    pipeline["secrets"] = json!({
         "client_id":"projects/test/secrets/client/versions/1",
         "client_secret":"projects/test/secrets/client-secret/versions/1",
         "refresh_token":format!("{ROTATING_SECRET}/versions/1")
     });
-    (source, connection)
+    (source, pipeline)
 }
 
 fn execute_rotating_async(
@@ -334,8 +334,8 @@ fn rotating_auxiliary_auth_hashes_fresh_creation_and_keeps_existing_pinned_job_i
             SourceJobStatus::Creating,
             SourceJobStatus::Running,
         ] {
-            let (source, connection) = rotating_creation_documents();
-            let plan = compile(&source, &connection).unwrap();
+            let (source, pipeline) = rotating_creation_documents();
+            let plan = compile(&source, &pipeline).unwrap();
             let mut vault = RotatingSecrets::new();
             let mut control = PinnedAsyncControl {
                 jobs: AsyncControl {
@@ -477,8 +477,8 @@ fn rotating_auxiliary_auth_hashes_fresh_creation_and_keeps_existing_pinned_job_i
 
 #[test]
 fn rotating_locator_write_refusal_or_crash_never_creates_a_source_job() {
-    let (source, connection) = rotating_creation_documents();
-    let plan = compile(&source, &connection).unwrap();
+    let (source, pipeline) = rotating_creation_documents();
+    let plan = compile(&source, &pipeline).unwrap();
     for mode in ["refused", "ambiguous", "after-locator"] {
         let mut vault = RotatingSecrets::new();
         let mut control = PinnedAsyncControl {
@@ -533,8 +533,8 @@ fn rotating_locator_write_refusal_or_crash_never_creates_a_source_job() {
 #[test]
 fn a_failed_rotating_job_keeps_its_original_retry_chain_through_further_rotation() {
     use sha2::Digest;
-    let (source, connection) = rotating_creation_documents();
-    let plan = compile(&source, &connection).unwrap();
+    let (source, pipeline) = rotating_creation_documents();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut vault = RotatingSecrets::new();
     let mut control = PinnedAsyncControl {
         jobs: AsyncControl {
@@ -609,8 +609,8 @@ fn a_failed_rotating_job_keeps_its_original_retry_chain_through_further_rotation
 
 #[test]
 fn corrupted_or_cross_namespace_rotating_locators_fail_before_grants() {
-    let (source, connection) = rotating_creation_documents();
-    let plan = compile(&source, &connection).unwrap();
+    let (source, pipeline) = rotating_creation_documents();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut vault = RotatingSecrets::new();
     let mut control = PinnedAsyncControl {
         jobs: AsyncControl {
@@ -685,11 +685,11 @@ fn corrupted_or_cross_namespace_rotating_locators_fail_before_grants() {
 
 #[test]
 fn an_ordinary_numbered_static_auth_alias_does_not_need_a_rotation_locator() {
-    let (mut source, mut connection) = rotating_creation_documents();
+    let (mut source, mut pipeline) = rotating_creation_documents();
     source["streams"][0]["retriever"]["creation_requester"]["authenticator"]["api_token"] =
         json!("{{ config['ordinary_alias'] }}");
-    connection["secrets"]["ordinary_alias"] = json!(format!("{ROTATING_SECRET}/versions/1"));
-    let plan = compile(&source, &connection).unwrap();
+    pipeline["secrets"]["ordinary_alias"] = json!(format!("{ROTATING_SECRET}/versions/1"));
+    let plan = compile(&source, &pipeline).unwrap();
     let mut vault = RotatingSecrets::new();
     let mut control = PinnedAsyncControl {
         jobs: AsyncControl {

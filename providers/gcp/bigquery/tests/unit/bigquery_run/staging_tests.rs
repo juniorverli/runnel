@@ -1,5 +1,5 @@
 //! A BigQuery run stages its rows while the source is still being read.
-use crate::fixture_connection;
+use crate::fixture_pipeline;
 use crate::tests::{FakeBigQueryAuth, FakeStorage};
 use crate::*;
 use runnel_core::commit::TerminalStatus;
@@ -228,7 +228,7 @@ fn load(extra_destination: &str) -> runnel_core::ValidatedConfiguration {
     )
     .unwrap();
     std::fs::write(
-        root.join("connection.yaml"),
+        root.join("pipeline.yaml"),
         "id: test\nstreams:\n  - name: items\n    sync_mode: full_refresh\n",
     )
     .unwrap();
@@ -237,9 +237,9 @@ fn load(extra_destination: &str) -> runnel_core::ValidatedConfiguration {
         format!("type: bigquery\nproject_id: demo-project\ndataset_id: analytics\nlocation: US\ntable_prefix: runnel\nwrite_mode: {extra_destination}\nschema:\n  type: object\n  required: [id]\n  properties:\n    id: {{type: integer}}\n    name: {{type: string}}\n"),
     )
     .unwrap();
-    let loaded = fixture_connection::load(
+    let loaded = fixture_pipeline::load(
         &root.join("manifest.json"),
-        &root.join("connection.yaml"),
+        &root.join("pipeline.yaml"),
         &root.join("destination.yaml"),
     )
     .unwrap();
@@ -500,7 +500,7 @@ fn a_committed_table_other_than_the_derived_target_is_refused_at_the_first_stage
     .execute_staged_query_and_commit(
         &mut store,
         BigQueryQueryExecution {
-            connection_id: "test",
+            pipeline_id: "test",
             run_id: "run-legacy",
             attempt_id: "attempt-legacy",
             owner: "worker-1",

@@ -1,6 +1,6 @@
 //! Exercise real partition eviction through local publication and CLI projection.
 use crate::tests::FixtureDir;
-use crate::tests::fixture_connection;
+use crate::tests::fixture_pipeline;
 use runnel_core::execution::{
     ExecutionError, HttpPort, HttpRequest, HttpResponse, SecretPort, SecretValue,
 };
@@ -73,8 +73,8 @@ fn real_partition_evictions_survive_duckdb_publication_reload_and_cli_projection
         })
         .to_string(),
     );
-    let connection = fixture.write(
-        "connection.yaml",
+    let pipeline = fixture.write(
+        "pipeline.yaml",
         "id: partition-proof\nstreams:\n  - name: child\n    sync_mode: incremental\n",
     );
     let database = source.parent().unwrap().join("out.duckdb");
@@ -82,7 +82,7 @@ fn real_partition_evictions_survive_duckdb_publication_reload_and_cli_projection
         "type":"duckdb","path":database,"write_mode":"append","schema":{"type":"object","properties":{"id":{"type":"integer"},"date":{"type":"string"}}}
     }).to_string());
     crate::register_destinations().unwrap();
-    let loaded = fixture_connection::load(&source, &connection, &destination).unwrap();
+    let loaded = fixture_pipeline::load(&source, &pipeline, &destination).unwrap();
     let limits = runnel_core::execution::Limits {
         requests: 2000,
         pages: 2000,
@@ -121,7 +121,7 @@ fn real_partition_evictions_survive_duckdb_publication_reload_and_cli_projection
     assert_eq!(manifest.counts.records, 1000);
     let pointer = runnel_core::commit::CommitControlPort::read(
         &mut control,
-        "connections/partition-proof/commit-pointer.json",
+        "pipelines/partition-proof/commit-pointer.json",
         Duration::from_secs(5),
     )
     .unwrap()

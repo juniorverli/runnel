@@ -8,7 +8,7 @@ use std::{collections::BTreeMap, time::Duration};
 /// adapters can use one object for both lease renewal and commit-protocol I/O.
 pub struct DestinationRunControl<'a, S> {
     pub(super) store: &'a mut S,
-    pub(super) connection_id: &'a str,
+    pub(super) pipeline_id: &'a str,
     pub(super) run_id: &'a str,
     pub(super) attempt_id: &'a str,
     pub(super) owner: &'a str,
@@ -139,7 +139,7 @@ impl<S: crate::commit::CommitControlPort> DestinationRunControl<'_, S> {
     #[allow(clippy::too_many_arguments)]
     pub fn for_claim<'a>(
         store: &'a mut S,
-        connection_id: &'a str,
+        pipeline_id: &'a str,
         run_id: &'a str,
         attempt_id: &'a str,
         owner: &'a str,
@@ -152,7 +152,7 @@ impl<S: crate::commit::CommitControlPort> DestinationRunControl<'_, S> {
         let lease_deadline = policy.lease_deadline(started_at)?;
         Ok(DestinationRunControl {
             store,
-            connection_id,
+            pipeline_id,
             run_id,
             attempt_id,
             owner,
@@ -192,7 +192,7 @@ impl<S: crate::commit::CommitControlPort> DestinationRunControl<'_, S> {
             .ok_or(CommitError::LeaseExpired)?;
         let current = self
             .store
-            .read(&pointer_path(self.connection_id), timeout.min(remaining))?
+            .read(&pointer_path(self.pipeline_id), timeout.min(remaining))?
             .ok_or(CommitError::FencedOwner)?;
         check_pointer_object(&current)?;
         let pointer = decode_pointer(&current.bytes)?;
@@ -263,7 +263,7 @@ impl<S: crate::commit::CommitControlPort> DestinationRunControl<'_, S> {
             crate::commit::UntilDeadline::within(&mut *self.store, remaining);
         self.generation = crate::commit::renew_run(
             &mut until_lease_ends,
-            self.connection_id,
+            self.pipeline_id,
             self.generation,
             self.owner,
             self.fence,
@@ -294,8 +294,8 @@ impl<S: crate::commit::CommitControlPort> LeaseSupervisor for DestinationRunCont
         self.generation = generation;
     }
 
-    fn connection_id(&self) -> Option<&str> {
-        Some(self.connection_id)
+    fn pipeline_id(&self) -> Option<&str> {
+        Some(self.pipeline_id)
     }
 
     fn continuation_begin(
@@ -335,7 +335,7 @@ impl<S: crate::commit::CommitControlPort> LeaseSupervisor for DestinationRunCont
         if !self.deferred_metadata.is_empty() {
             let (generation, mut contexts) = crate::commit::reserve_record_metadata(
                 self.store,
-                self.connection_id,
+                self.pipeline_id,
                 self.run_id,
                 self.attempt_id,
                 self.owner,
@@ -353,7 +353,7 @@ impl<S: crate::commit::CommitControlPort> LeaseSupervisor for DestinationRunCont
         }
         crate::commit::read_record_context(
             self.store,
-            self.connection_id,
+            self.pipeline_id,
             self.run_id,
             self.attempt_id,
             self.owner,
@@ -464,7 +464,7 @@ impl<S: crate::commit::CommitControlPort> LeaseSupervisor for DestinationRunCont
     ) -> Result<Option<u64>> {
         let prepared = crate::commit::PreparedStream {
             source_schema_observation: observation,
-            connection_id: self.connection_id.to_owned(),
+            pipeline_id: self.pipeline_id.to_owned(),
             run_id: self.run_id.to_owned(),
             attempt_id: self.attempt_id.to_owned(),
             stream: stream.to_owned(),
@@ -517,7 +517,7 @@ impl<S: crate::commit::CommitControlPort> LeaseSupervisor for DestinationRunCont
         let Ok(timeout) = self.bound_effect_timeout(now, self.policy.renewal_timeout) else {
             return false;
         };
-        crate::commit::read_yield_request(&mut *self.store, self.connection_id, timeout)
+        crate::commit::read_yield_request(&mut *self.store, self.pipeline_id, timeout)
             .ok()
             .flatten()
             .is_some_and(|request| request.requested_at > self.claimed_at)
@@ -536,7 +536,7 @@ impl<S: crate::commit::CommitControlPort> LeaseSupervisor for DestinationRunCont
     ) -> Result<Option<u64>> {
         let prepared = crate::commit::PreparedStream {
             source_schema_observation: observation,
-            connection_id: self.connection_id.to_owned(),
+            pipeline_id: self.pipeline_id.to_owned(),
             run_id: self.run_id.to_owned(),
             attempt_id: self.attempt_id.to_owned(),
             stream: stream.to_owned(),
@@ -603,7 +603,7 @@ impl<S: crate::commit::CommitControlPort> LeaseSupervisor for DestinationRunCont
         }
         self.generation = crate::commit::record_secret_versions(
             self.store,
-            self.connection_id,
+            self.pipeline_id,
             self.generation,
             self.owner,
             self.fence,
@@ -621,7 +621,7 @@ impl<S: crate::commit::CommitControlPort> LeaseSupervisor for DestinationRunCont
         now: DateTime<Utc>,
         timeout: Duration,
     ) -> Result<Option<(u64, Vec<u8>)>> {
-        let path = source_job_record_path(self.connection_id, key)?;
+        let path = source_job_record_path(self.pipeline_id, key)?;
         self.before_effect(now)?;
         let timeout = self.bound_effect_timeout(now, timeout)?;
         let record = self
@@ -651,7 +651,7 @@ impl<S: crate::commit::CommitControlPort> LeaseSupervisor for DestinationRunCont
         if bytes.len() > super::MAX_SOURCE_JOB_RECORD_BYTES || expected_generation == Some(0) {
             return Err(ExecutionError::SourceJobControl);
         }
-        let path = source_job_record_path(self.connection_id, key)?;
+        let path = source_job_record_path(self.pipeline_id, key)?;
         self.before_effect(now)?;
         let timeout = self.bound_effect_timeout(now, timeout)?;
         match self
@@ -678,8 +678,8 @@ fn continuation_error(error: crate::commit::CommitError) -> ExecutionError {
     }
 }
 
-fn source_job_record_path(connection_id: &str, key: &str) -> Result<String> {
-    if !crate::commit::valid_segment(connection_id)
+fn source_job_record_path(pipeline_id: &str, key: &str) -> Result<String> {
+    if !crate::commit::valid_segment(pipeline_id)
         || key.len() != 64
         || !key
             .bytes()
@@ -687,16 +687,14 @@ fn source_job_record_path(connection_id: &str, key: &str) -> Result<String> {
     {
         return Err(ExecutionError::SourceJobControl);
     }
-    Ok(format!(
-        "connections/{connection_id}/source-jobs/{key}.json"
-    ))
+    Ok(format!("pipelines/{pipeline_id}/source-jobs/{key}.json"))
 }
 
 impl<'a, S> DestinationRunControl<'a, S> {
     /// This lease's holder, for the commit protocol's fenced calls.
     fn holder(&self) -> crate::commit::Holder<'a> {
         crate::commit::Holder {
-            connection_id: self.connection_id,
+            pipeline_id: self.pipeline_id,
             run_id: self.run_id,
             attempt_id: self.attempt_id,
             owner: self.owner,
@@ -724,7 +722,7 @@ impl<'a, S> DestinationRunControl<'a, S> {
     {
         crate::commit::finish_failed_run_with_diagnostic(
             self.store,
-            self.connection_id,
+            self.pipeline_id,
             self.run_id,
             self.attempt_id,
             self.owner,
@@ -749,7 +747,7 @@ impl<'a, S> DestinationRunControl<'a, S> {
     {
         crate::commit::finish_failed_run(
             self.store,
-            self.connection_id,
+            self.pipeline_id,
             self.run_id,
             self.attempt_id,
             self.owner,

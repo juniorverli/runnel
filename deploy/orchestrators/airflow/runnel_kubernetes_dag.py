@@ -6,7 +6,7 @@
 #
 # Prerequisites in the target namespace:
 # - ServiceAccount `runnel-workload-identity` (see `deploy/gcp/gke-cronjob.yaml`).
-# - ConfigMap `runnel-connection-config` holding `connection.yaml` and `manifest.yaml` (see `docs/operations/kubernetes.md`).
+# - ConfigMap `runnel-pipeline-config` holding `pipeline.yaml` and `manifest.yaml` (see `docs/operations/kubernetes.md`).
 # - Pod label `app: runnel-sync` so `deploy/gcp/gke-networkpolicy.yaml` selects this Pod.
 #
 # Idempotency and retry contract:
@@ -50,8 +50,8 @@ with DAG(
         image=RUNNEL_IMAGE,
         arguments=[
             "run",
-            "--connection",
-            "/etc/runnel/config/connections/example-connection/connection.yaml",
+            "--pipeline",
+            "/etc/runnel/config/pipelines/example-pipeline/pipeline.yaml",
             "--idempotency-key",
             "airflow-{{ dag.dag_id }}-{{ ts_nodash }}-try-{{ ti.try_number }}",
             "--json",
@@ -61,8 +61,8 @@ with DAG(
                 name="RUNNEL_INSTANCE_MEMORY_BYTES",
                 value="536870912",
             ),
-            # Optional pin: sha256 of connection.yaml.
-            # k8s.V1EnvVar(name="RUNNEL_CONNECTION_CONFIG_SHA256", value="<sha256>"),
+            # Optional pin: sha256 of pipeline.yaml.
+            # k8s.V1EnvVar(name="RUNNEL_PIPELINE_CONFIG_SHA256", value="<sha256>"),
             # Required for BigQuery destinations; ignored by GCS destinations.
             # k8s.V1EnvVar(name="RUNNEL_CONTROL_BUCKET", value="example-control-bucket"),
         ],
@@ -86,11 +86,11 @@ with DAG(
             k8s.V1Volume(
                 name="runnel-config",
                 config_map=k8s.V1ConfigMapVolumeSource(
-                    name="runnel-connection-config",
+                    name="runnel-pipeline-config",
                     items=[
                         k8s.V1KeyToPath(
-                            key="connection.yaml",
-                            path="connections/example-connection/connection.yaml",
+                            key="pipeline.yaml",
+                            path="pipelines/example-pipeline/pipeline.yaml",
                         ),
                         k8s.V1KeyToPath(
                             key="manifest.yaml",

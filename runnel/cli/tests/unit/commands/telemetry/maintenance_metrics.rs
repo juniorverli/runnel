@@ -46,9 +46,9 @@ fn record(summary: &MaintenanceSummary<'_>) -> InMemoryMetricExporter {
 }
 
 #[test]
-fn a_pass_exports_its_counts_bytes_errors_and_duration_by_connection_only() {
+fn a_pass_exports_its_counts_bytes_errors_and_duration_by_pipeline_only() {
     let exporter = record(&MaintenanceSummary {
-        connection_id: "example-connection",
+        pipeline_id: "example-pipeline",
         outcome: "completed",
         listed: 40,
         deleted: 7,
@@ -69,13 +69,13 @@ fn a_pass_exports_its_counts_bytes_errors_and_duration_by_connection_only() {
         assert!(
             attributes
                 .iter()
-                .any(|(key, value)| key == "connection_id" && value == "example-connection"),
+                .any(|(key, value)| key == "pipeline_id" && value == "example-pipeline"),
             "{name}"
         );
         assert!(
             attributes
                 .iter()
-                .all(|(key, _)| key == "connection_id" || key == "outcome"),
+                .all(|(key, _)| key == "pipeline_id" || key == "outcome"),
             "{name}: {attributes:?}"
         );
     }
@@ -84,7 +84,7 @@ fn a_pass_exports_its_counts_bytes_errors_and_duration_by_connection_only() {
 #[test]
 fn a_skipped_tick_counts_as_a_pass_and_records_no_work() {
     let exporter = record(&MaintenanceSummary {
-        connection_id: "example-connection",
+        pipeline_id: "example-pipeline",
         outcome: "skipped",
         listed: 0,
         deleted: 0,

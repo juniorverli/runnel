@@ -28,7 +28,7 @@ pub(crate) struct Sink {
     /// Set for a repair run: each window commits its rows and the repair's progress in one
     /// transaction.
     repair: Option<RepairCommit>,
-    /// A record without a primary key is refused, whether or not the connection deduplicates.
+    /// A record without a primary key is refused, whether or not the pipeline deduplicates.
     require_keys: bool,
 }
 
@@ -36,7 +36,7 @@ pub(crate) struct Sink {
 struct RepairCommit {
     database: String,
     identity: runnel_core::mapping::OutputIdentity,
-    connection_id: String,
+    pipeline_id: String,
 }
 
 /// The longest one statement of a repair window may run.
@@ -46,7 +46,7 @@ pub(crate) struct Stream {
     pub descriptor: SelectedStreamDescriptor,
     pub target: String,
     pub stage: String,
-    /// What the table comment says about the connection and stream that own the table.
+    /// What the table comment says about the pipeline and stream that own the table.
     pub marker: String,
     pub rows: u64,
     encoded: BTreeSet<String>,
@@ -71,12 +71,7 @@ pub(crate) fn overwrites(mode: WriteMode) -> bool {
 }
 
 impl Sink {
-    pub fn new(
-        db: Shared,
-        config: &Config,
-        plan: &ExecutionPlan,
-        connection: &str,
-    ) -> Result<Self> {
+    pub fn new(db: Shared, config: &Config, plan: &ExecutionPlan, pipeline: &str) -> Result<Self> {
         let columns = sql::columns(&config.schema)?;
         let keyed = is_deduplicated(config.mode);
         let mut streams = BTreeMap::new();
@@ -114,7 +109,7 @@ impl Sink {
             } else {
                 "unkeyed".into()
             };
-            let owner = crate::digest(format!("{connection}:{}", descriptor.stream_key));
+            let owner = crate::digest(format!("{pipeline}:{}", descriptor.stream_key));
             let policy = crate::digest(key_policy);
             let marker = format!("runnel-mysql-v1-{owner}-{policy}");
             let cursor = descriptor.cursor_field.as_ref().and_then(|field| {
@@ -194,7 +189,7 @@ impl Sink {
                         schema: String::new(),
                         format: String::new(),
                     }),
-                connection_id: connection.to_owned(),
+                pipeline_id: pipeline.to_owned(),
             }),
             require_keys: plan
                 .repair()
@@ -241,10 +236,10 @@ impl Sink {
             .repair
             .as_ref()
             .ok_or(CommitError::InvalidPreparedOutput)?;
-        let (database, identity, connection_id) = (
+        let (database, identity, pipeline_id) = (
             repair.database.clone(),
             repair.identity.clone(),
-            repair.connection_id.clone(),
+            repair.pipeline_id.clone(),
         );
         let stream = self
             .streams
@@ -273,7 +268,7 @@ impl Sink {
             return Err(CommitError::InvalidPreparedOutput);
         }
         self.prepare_tables(REPAIR_STATEMENT)?;
-        let path = runnel_core::commit::pointer_path(&connection_id);
+        let path = runnel_core::commit::pointer_path(&pipeline_id);
         let mut db = self.db.lock().map_err(|_| STORAGE)?;
         db.text("START TRANSACTION", REPAIR_STATEMENT)?;
         let result = (|| -> Result<(runnel_core::commit::CommitPointer, Vec<u8>, runnel_core::execution::RepairWindowCommitted)> {
@@ -393,7 +388,7 @@ impl Sink {
         let next_context = match pointer.active_run.as_ref() {
             Some(active) if staged > 0 => runnel_core::commit::record_context_in(
                 &pointer,
-                &connection_id,
+                &pipeline_id,
                 &active.run_id,
                 &active.attempt_id,
                 &stream_key,
@@ -414,9 +409,9 @@ impl Sink {
     /// Make every stream table fit the record schema, or refuse. This is DDL, which MySQL commits
     /// at once, so it runs before the publication transaction and nothing here removes data.
     ///
-    /// * A table that is absent is created and marked, in its comment, with the connection and the
+    /// * A table that is absent is created and marked, in its comment, with the pipeline and the
     ///   stream that own it and the key policy it was built for.
-    /// * A table that exists must carry exactly that mark: another connection's table, one the
+    /// * A table that exists must carry exactly that mark: another pipeline's table, one the
     ///   destination did not make, or one built for another key policy is never written.
     /// * A column the schema declares and the table lacks is added, nullable. A column whose type
     ///   differs is refused; nothing is converted or dropped.
@@ -440,7 +435,7 @@ impl Sink {
                     self.evolve(&mut db, stream, timeout)?;
                 }
                 Some(marker) => {
-                    // The same connection and stream with another key policy is a conflict the
+                    // The same pipeline and stream with another key policy is a conflict the
                     // user can resolve; any other mark means the table is not ours.
                     let owner = &stream.marker[..stream.marker.len() - 65];
                     refusal::note(if marker.starts_with(owner) {

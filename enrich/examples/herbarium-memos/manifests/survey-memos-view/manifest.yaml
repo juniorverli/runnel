@@ -1,7 +1,7 @@
 api_version: runnel/v1
 kind: runnel-view
 origin:
-  connection_id: herbarium-survey_memos
+  pipeline_id: herbarium-survey_memos
   bucket: example-raw-bucket
   format: parquet
 streams:

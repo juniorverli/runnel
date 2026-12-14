@@ -1,7 +1,7 @@
 //! Safe source-schema diagnostics, independent of destination record validation.
 use serde::{Deserialize, Serialize};
 
-/// Observations after source normalization and before connection filtering or mapping.
+/// Observations after source normalization and before pipeline filtering or mapping.
 /// A stream without a usable source validator has no observation.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "Counts")]

@@ -378,14 +378,14 @@ impl DestinationContract for MssqlDestinationContract {
                     _ => {
                         return Some(diagnostic(
                             "RNL-SYNC-DESTINATION-INCOMPATIBLE",
-                            "connection",
+                            "pipeline",
                             format!("/streams/{}", stream.index),
                             "SQL Server does not support the selected source sync mode.",
                         ));
                     }
                 };
                 let mode_error = config.mode_for_source(source_mode).err().map(|mut error| {
-                    error.path = format!("{} (connection /streams/{})", error.path, stream.index);
+                    error.path = format!("{} (pipeline /streams/{})", error.path, stream.index);
                     error
                 });
                 if mode_error.is_some() {
@@ -455,7 +455,7 @@ pub struct LoadedMssql {
     identity: OutputIdentity,
 }
 
-/// The validated local SQL Server destination settings from a loaded connection.
+/// The validated local SQL Server destination settings from a loaded pipeline.
 pub fn destination_config(
     loaded: &runnel_core::ValidatedConfiguration,
 ) -> Option<&DestinationConfig> {
@@ -481,7 +481,7 @@ impl LoadedDestination for LoadedMssql {
             "RNL-MSSQL-DESTINATION-MISMATCH",
             "destination",
             "/schema",
-            "SQL Server destination output identity does not match the selected connection.",
+            "SQL Server destination output identity does not match the selected pipeline.",
         )
     }
 

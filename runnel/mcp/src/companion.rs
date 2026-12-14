@@ -1,7 +1,7 @@
 //! The server finds optional executables by their RUNNEL_*_BIN setting or beside itself.
 //! It verifies the product and release before any tool can run them.
 //!
-//! Runnel Enrich calls a paid model service. The server runs `runnel-enrich run` only for a connection that caps
+//! Runnel Enrich calls a paid model service. The server runs `runnel-enrich run` only for a pipeline that caps
 //! its spend, names no endpoint but Google's Vertex origin, and has no `audio` block: see
 //! [`check_enrich`].
 use std::path::{Path, PathBuf};
@@ -13,11 +13,11 @@ use crate::confine::Refusal;
 /// The executable of a companion is not beside the server, or the path given for it is not an
 /// absolute path to a file, or the file does not report this product and version.
 pub(crate) const UNAVAILABLE: &str = "RNL-MCP-COMPANION-UNAVAILABLE";
-/// A connection given to `enrich_run` names a model endpoint other than Google's Vertex origin, or
+/// A pipeline given to `enrich_run` names a model endpoint other than Google's Vertex origin, or
 /// allows a custom endpoint.
 pub(crate) const ENDPOINT_REFUSED: &str = "RNL-MCP-ENDPOINT-REFUSED";
-/// A connection given to `enrich_run` has an `audio` block. Runnel Enrich would then read the audio files
-/// that the rows name, from places the Connection document does not name.
+/// A pipeline given to `enrich_run` has an `audio` block. Runnel Enrich would then read the audio files
+/// that the rows name, from places the Pipeline document does not name.
 pub(crate) const AUDIO_REFUSED: &str = "RNL-MCP-AUDIO-REFUSED";
 
 /// An optional executable used by the server.
@@ -108,12 +108,12 @@ pub(crate) fn reports_this_release(companion: Companion, output: &[u8]) -> bool 
 /// `endpoint` the model is the Vertex origin of the block's `location`, whose host Runnel Enrich builds
 /// under `googleapis.com`.
 ///
-/// `connection` is the document read with the parser `runnel` uses, and `argument` is the JSON
-/// Pointer of the connection argument that the refusal names.
-pub(crate) fn check_enrich(connection: &Value, argument: &str) -> Result<(), Refusal> {
+/// `pipeline` is the document read with the parser `runnel` uses, and `argument` is the JSON
+/// Pointer of the pipeline argument that the refusal names.
+pub(crate) fn check_enrich(pipeline: &Value, argument: &str) -> Result<(), Refusal> {
     // Every Runnel Enrich stage of the document is checked, whichever one the call runs: a document that
     // holds one stage this server would not run is not run here at all.
-    for stage in runnel_core::transform::stages(connection, runnel_core::transform::Tool::Enrich) {
+    for stage in runnel_core::transform::stages(pipeline, runnel_core::transform::Tool::Enrich) {
         check_enrich_block(stage.value, argument)?;
     }
     Ok(())
@@ -125,7 +125,7 @@ fn check_enrich_block(block: &Value, argument: &str) -> Result<(), Refusal> {
         return Err(Refusal::new(
             AUDIO_REFUSED,
             argument,
-            "The `enrich` block has an `audio` block. This server runs no connection with one: Runnel Enrich would read the audio files that the rows name, from places the Connection document does not name.",
+            "The `enrich` block has an `audio` block. This server runs no pipeline with one: Runnel Enrich would read the audio files that the rows name, from places the Pipeline document does not name.",
         ));
     }
     let model = block.get("model");
@@ -200,7 +200,7 @@ mod tests {
         ));
     }
 
-    /// A connection with a token total and the given model.
+    /// A pipeline with a token total and the given model.
     fn capped(model: Value) -> Value {
         json!({
             "enrich": {"budget": {"max_tokens": 1_000_000}, "model": model}
@@ -210,12 +210,12 @@ mod tests {
     #[test]
     fn spending_is_left_to_enrich_whatever_the_block_sets() {
         // The token limits are Runnel Enrich's: a block with no total is refused by `runnel-enrich validate`, not here.
-        for connection in [
+        for pipeline in [
             json!({}),
             json!({"enrich": {"budget": {"max_calls_per_run": 5}}}),
             json!({"enrich": {"budget": {"max_tokens": 3, "period": "day"}}}),
         ] {
-            assert_eq!(check_enrich(&connection, "/a"), Ok(()), "{connection}");
+            assert_eq!(check_enrich(&pipeline, "/a"), Ok(()), "{pipeline}");
         }
     }
 
@@ -255,12 +255,12 @@ mod tests {
     }
 
     #[test]
-    fn a_connection_with_an_audio_block_is_refused_before_its_endpoint_is_judged() {
+    fn a_pipeline_with_an_audio_block_is_refused_before_its_endpoint_is_judged() {
         for audio in [json!({"path": "uri"}), json!({})] {
-            let connection = json!({
+            let pipeline = json!({
                 "enrich": {"budget": {"max_tokens": 1000000}, "audio": audio}
             });
-            let refusal = check_enrich(&connection, "/a").unwrap_err();
+            let refusal = check_enrich(&pipeline, "/a").unwrap_err();
             assert_eq!(refusal.code, AUDIO_REFUSED, "{audio}");
             assert_eq!(refusal.path, "/a");
         }

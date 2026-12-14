@@ -10,7 +10,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 const PAGES: usize = 6;
 const PER_PAGE: u64 = 10;
-const POINTER: &str = "connections/test/commit-pointer.json";
+const POINTER: &str = "pipelines/test/commit-pointer.json";
 
 /// The objects every attempt staged, by path: what a reader of the bucket would find.
 type Storage = Rc<RefCell<BTreeMap<String, Vec<u64>>>>;
@@ -277,7 +277,7 @@ fn policy() -> LeasePolicy {
 }
 
 fn cursor_plan(mode: WriteMode, resume: bool, mutate: impl FnOnce(&mut Value)) -> ExecutionPlan {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     source["streams"][0]["retriever"]["paginator"] = json!({
         "type":"DefaultPaginator",
         "pagination_strategy":{"type":"CursorPagination","cursor_value":"{{ response.next }}"},
@@ -288,7 +288,7 @@ fn cursor_plan(mode: WriteMode, resume: bool, mutate: impl FnOnce(&mut Value)) -
     let mapper = crate::mapping::Mapper::compile(&schema, "avro").unwrap();
     let mut plan = compile_with_mapper(
         &source,
-        &connection,
+        &pipeline,
         Some(mapper),
         Some(DestinationConfig {
             date_partitioning: None,
@@ -807,7 +807,7 @@ fn a_resumed_attempt_numbers_the_records_it_maps_after_the_ones_it_carried() {
     }
     let plan = metadata_plan();
     let context = crate::mapping::RecordContext {
-        connection_id: "test".into(),
+        pipeline_id: "test".into(),
         stream_key: plan.selected_stream_keys[0].clone(),
         record_offset: 0,
         run_id: "run-2".into(),
@@ -950,19 +950,19 @@ fn only_a_selection_a_continuation_supports_may_opt_in() {
         "a refused opt-in leaves the plan as it was"
     );
     // Two selected streams.
-    let (mut source, mut connection) = documents();
+    let (mut source, mut pipeline) = documents();
     source["streams"] = json!([stream("items"), stream("other")]);
-    connection["streams"] = json!([
+    pipeline["streams"] = json!([
         {"name":"items","sync_mode":"full_refresh"},
         {"name":"other","sync_mode":"full_refresh"}
     ]);
-    let mut two = compile(&source, &connection).unwrap();
+    let mut two = compile(&source, &pipeline).unwrap();
     two.destination = cursor_plan(WriteMode::Append, false, |_| {}).destination;
     assert!(
         two.set_continuation(ContinuationPolicy::from_seconds(3600))
             .is_err()
     );
-    // An age outside what a connection may ask for is no policy.
+    // An age outside what a pipeline may ask for is no policy.
     assert!(ContinuationPolicy::from_seconds(59).is_none());
     assert!(ContinuationPolicy::from_seconds(604_801).is_none());
 }

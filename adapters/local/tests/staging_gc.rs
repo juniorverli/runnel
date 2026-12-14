@@ -45,8 +45,8 @@ fn fixture() -> Fixture {
     Fixture { root, store }
 }
 
-fn part(connection: &str, run: &str, attempt: &str) -> String {
-    format!("_runnel/staging/{connection}/{run}/{attempt}/stream=items/part-00000.parquet")
+fn part(pipeline: &str, run: &str, attempt: &str) -> String {
+    format!("_runnel/staging/{pipeline}/{run}/{attempt}/stream=items/part-00000.parquet")
 }
 
 impl Fixture {
@@ -223,14 +223,14 @@ fn a_dry_run_lists_the_orphans_and_deletes_nothing() {
 }
 
 #[test]
-fn nothing_outside_the_staging_folder_of_the_connection_is_removed() {
+fn nothing_outside_the_staging_folder_of_the_pipeline_is_removed() {
     let mut fixture = fixture();
     let orphan = part(CONN, "dead-run", "a");
-    let other_connection = part("other", "dead-run", "a");
+    let other_pipeline = part("other", "dead-run", "a");
     let raw = format!("raw/{CONN}/stream=items/part-00000.parquet");
     let control = format!("_runnel/other/{CONN}/part-00000.parquet");
     let stray = format!("_runnel/staging/{CONN}/notes.txt");
-    for name in [&orphan, &other_connection, &raw, &control, &stray] {
+    for name in [&orphan, &other_pipeline, &raw, &control, &stray] {
         fixture.put_aged(name, 2 * DAY);
     }
     fixture.pointer(|_| {});
@@ -238,7 +238,7 @@ fn nothing_outside_the_staging_folder_of_the_connection_is_removed() {
     let report = fixture.collect(true);
 
     assert_eq!(paths(&report.deleted), [orphan.as_str()]);
-    for name in [&other_connection, &raw, &control, &stray] {
+    for name in [&other_pipeline, &raw, &control, &stray] {
         assert!(fixture.exists(name), "{name} must stay");
     }
     assert!(

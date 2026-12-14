@@ -32,23 +32,23 @@ under `raw/`.
 gs://<bucket>/[<prefix>/]
   raw/<raw_path>/<raw_name>/[dt=YYYY-MM-DD/]part-<number>.<avro|parquet>   committed data (layout: flat_parts)
   raw/<raw_path>/_files/<raw_name>/<name>                                     landed files (a stream's files block)
-  _runnel/staging/<connection>/<run>/<attempt>/stream=<stream>/...            staged parts
-  _runnel/{connections,manifests,commits,outcomes,maintenance}/...            control records
+  _runnel/staging/<pipeline>/<run>/<attempt>/stream=<stream>/...            staged parts
+  _runnel/{pipelines,manifests,commits,outcomes,maintenance}/...            control records
   _runnel/raw-owners/<raw_path>/<raw_name>.json                               owner of each raw folder
 ```
 
-- `raw_path` is an optional destination field (default: the connection ID); `raw_name` an optional
-  field of a connection stream entry (default: the stream's name, or `<namespace>.<name>`,
+- `raw_path` is an optional destination field (default: the pipeline ID); `raw_name` an optional
+  field of a pipeline stream entry (default: the stream's name, or `<namespace>.<name>`,
   percent-encoded outside `[A-Za-z0-9_-]`). The manifest's own stream names never change; the Herbarium
   example publishes its `survey_details_query` stream as `raw/herbarium/surveys/`. Both are
   1 to 128 letters, digits, `.`, `_` or `-`, starting with a letter or a digit
-  (`RNL-DESTINATION-RAW-PATH-INVALID`, `RNL-CONNECTION-RAW-NAME-INVALID`), so neither can be
-  `_runnel`, `_files` or a dot segment. Two selected streams of one connection with the same raw name
-  are refused at validation (`RNL-CONNECTION-RAW-NAME-DUPLICATE`).
+  (`RNL-DESTINATION-RAW-PATH-INVALID`, `RNL-PIPELINE-RAW-NAME-INVALID`), so neither can be
+  `_runnel`, `_files` or a dot segment. Two selected streams of one pipeline with the same raw name
+  are refused at validation (`RNL-PIPELINE-RAW-NAME-DUPLICATE`).
 - One raw folder has one owner. Before a run that publishes to `raw/` (flat parts or landed files)
   writes anything, it claims each folder with a create-only marker,
-  `_runnel/raw-owners/<raw_path>/<raw_name>.json`, naming its connection and stream. A folder whose
-  marker names another connection or stream refuses the run (`raw_folder_owned`); two connections
+  `_runnel/raw-owners/<raw_path>/<raw_name>.json`, naming its pipeline and stream. A folder whose
+  marker names another pipeline or stream refuses the run (`raw_folder_owned`); two pipelines
   may share a `raw_path` as long as their raw names differ (the Herbarium short-interval and dimension
   groups both publish under `raw/herbarium/`).
 - `dt=` appears only for a stream with `date_partitioning`: the day of the staged
@@ -59,15 +59,15 @@ gs://<bucket>/[<prefix>/]
   hold (see [Numbering within a folder](#numbering-within-a-folder)). A larger number is written in
   full, so names stay unique. A compacted file is `dt=D/compacted-<sha256 prefix>.parquet` (see
   [compaction](#compaction-of-closed-days)).
-- The core names control records with logical paths (`connections/...`, `manifests/...`,
+- The core names control records with logical paths (`pipelines/...`, `manifests/...`,
   `commits/...`, `outcomes/...`, `maintenance/...`, `raw-owners/...`); the GCS store maps each to
   `[<prefix>/]_runnel/<path>` (`runnel_core::commit::hidden_area`). The destination prefix is part of
-  where a connection lives, so every tool takes it from the connection documents (`run`, `serve`,
+  where a pipeline lives, so every tool takes it from the pipeline documents (`run`, `serve`,
   `state import`, `runnel-ops gc`, `repartition`, `flat-parts`) or from an explicit `--prefix`
   (`status`, `state reset`, `runnel-ops history`, `attachments`), and a derived origin names it as
-  `origin.prefix`. A tool that reads an existing connection refuses with `connection_not_found`,
+  `origin.prefix`. A tool that reads an existing pipeline refuses with `pipeline_not_found`,
   naming the location it looked at, when no commit pointer is under that prefix; it never treats the
-  connection as new. Only `run` (and `state import`) may start a connection, and they take the
+  pipeline as new. Only `run` (and `state import`) may start a pipeline, and they take the
   prefix from the documents.
 - A configured control bucket (the BigQuery destination's) has no prefix: its records are under
   `_runnel/` at that bucket's root.
@@ -78,9 +78,9 @@ gs://<bucket>/[<prefix>/]
   `raw/<raw_path>/_files/<raw_name>/*`. A raw-path-wide wildcard (`raw/<raw_path>/*`) would reach
   them; point tables at a stream.
 
-This is fix forward: there is no migration. A connection that committed before the change keeps
+This is fix forward: there is no migration. A pipeline that committed before the change keeps
 its pointer at the old names, which the new binary does not read; start it again under a new
-connection ID, or copy its control objects under `<prefix>/_runnel/` by hand.
+pipeline ID, or copy its control objects under `<prefix>/_runnel/` by hand.
 
 ## Mechanism: publish after the commit
 
@@ -94,7 +94,7 @@ every other change (an overwrite, an `append_deduped` merge, a repartition) repl
 new objects. Each new object takes the next number of its own folder (the stream's root, or one
 `dt=` day), so a new day starts at 0 and the second part of a day takes 1; see
 [Numbering within a folder](#numbering-within-a-folder). A control record per stream,
-`connections/<connection>/flat-parts/<raw_name>.json` (compare-and-swap), keeps each folder's next
+`pipelines/<pipeline>/flat-parts/<raw_name>.json` (compare-and-swap), keeps each folder's next
 number, the number each folder's part of the current list starts at, how many positions are named
 (`count`) and copied (`verified`), the identity of the object at position `count - 1`, and whether old
 names are still to be deleted. That identity is how a replaced list is told from a longer one, without
@@ -108,10 +108,10 @@ reading the older objects.
   new names reproducible. Old names (those below the list's first number in their folder) are deleted
   only after the new list is complete: a reader can briefly see both, never neither.
 - A crash between the commit and the publication, or a failed copy, leaves the stream pending. The
-  next run of the connection finishes it under the same names; an idle run checks one control
+  next run of the pipeline finishes it under the same names; an idle run checks one control
   record per stream and publishes only when one is pending. `runnel-ops flat-parts` does the same
   without a run, and `--prune` deletes names outside each stream's current list.
-- One writer per connection holds the run lease, but the publication runs after the lease is
+- One writer per pipeline holds the run lease, but the publication runs after the lease is
   released, so two publications can overlap. Within one list they copy the same names, and each
   accepts the other's copies. A publisher holding an older pointer than the record stops (`Stale`).
   A publisher that loses its final compare-and-swap to one that moved to a new list deletes the
@@ -231,7 +231,7 @@ a committed empty view (`pointer.streams` holds the stream with zero objects):
 
 Both Herbarium example destinations take `layout: flat_parts` and `raw_path: herbarium` in the same
 bucket, so the short-interval and the dimension groups publish side by side under `raw/herbarium/`, each
-stream under its own raw name. The short-interval connection publishes `survey_details_query` as
+stream under its own raw name. The short-interval pipeline publishes `survey_details_query` as
 `raw_name: surveys` and partitions all four of its streams through `stream_overrides`:
 `survey_details_query` by the original `surveyStart` (rows land at
 `raw/herbarium/surveys/dt=YYYY-MM-DD/`), and `survey_memos` by the child record's `startTime`.
@@ -288,7 +288,7 @@ is strictly before `--closed-before` (default: today in UTC), so the open day is
   are those files deleted, each at the generation that was listed. A file that fails the check keeps
   every source; the merged file is removed. Schemas must match (`schema_mismatch`).
 - Crash safety. Before the merged file is written, the compaction is named in a control record,
-  `connections/<connection>/flat-parts-compaction/<stream>.json`. A crash leaves that record. The next
+  `pipelines/<pipeline>/flat-parts-compaction/<stream>.json`. A crash leaves that record. The next
   `--compact` finishes it (deletes the sources the record still names, once the merged file is
   verified) or undoes it (removes the merged file when the view has moved on or the file is missing).
   Until then the merged file and the sources it holds can both be listed: a wildcard reader counts those
@@ -309,20 +309,20 @@ The exact invocation, with placeholders:
 
 ```text
 GOOGLE_APPLICATION_CREDENTIALS=<service-account-key.json> \
-runnel-ops flat-parts --connection <connection.yaml> --prune --compact --closed-before <YYYY-MM-DD> --json
+runnel-ops flat-parts --pipeline <pipeline.yaml> --prune --compact --closed-before <YYYY-MM-DD> --json
 ```
 
-- `--connection <connection.yaml>` names a Connection document alone. Its `source` and `destination`
+- `--pipeline <pipeline.yaml>` names a Pipeline document alone. Its `source` and `destination`
   resolve from its own folder, and this is the form that loads a registered source such as the Herbarium
-  group (`examples/herbarium-cloud/surveys-connection.yaml`). Give the three direct documents
-  (`--source`, `--connection`, `--destination`) only for an Airbyte declarative source: the Herbarium
+  group (`examples/herbarium-cloud/surveys-pipeline.yaml`). Give the three direct documents
+  (`--source`, `--pipeline`, `--destination`) only for an Airbyte declarative source: the Herbarium
   documents there are refused with `configuration_invalid` and their diagnostics (`RNL-MANIFEST-SCHEMA-INVALID`
-  and others). `--project` takes a project manifest; a connection document given to it is refused.
+  and others). `--project` takes a project manifest; a pipeline document given to it is refused.
 - Environment: Application Default Credentials for Cloud Storage. Either set
   `GOOGLE_APPLICATION_CREDENTIALS` to a key file of the operator's identity, or run
   `gcloud auth application-default login`. The bucket and the prefix come from the destination document,
   so no project variable is read. The identity needs read, create and delete on the objects under
-  `raw/<raw_path>/` and on the connection's control records under `_runnel/`.
+  `raw/<raw_path>/` and on the pipeline's control records under `_runnel/`.
 - `--prune` runs before `--compact` for each stream in the same run, so stray layout names go first.
   Pass the closed day explicitly. `--closed-before` defaults to today in UTC, which is also the open day
   of a run that starts after midnight.
@@ -335,21 +335,21 @@ runnel-ops flat-parts --connection <connection.yaml> --prune --compact --closed-
 
 ## The collector
 
-The staging collector (`runnel-ops gc`) lists only `_runnel/staging/<connection>/` and deletes
+The staging collector (`runnel-ops gc`) lists only `_runnel/staging/<pipeline>/` and deletes
 only staged objects no view or history references; it never lists `raw/`. Published objects are
 copies, not references, so the collector deleting a staged object never removes a published one.
 Published names are deleted by the publication (after the pointer replaced the list that named
 them) and by the compaction (after the compacted file exists). Plain `append` never compacts its
 view: every committed object stays a staged object, referenced by the view, for the life of the
-connection.
+pipeline.
 
 ## Direct writes instead of a copy: evaluated
 
 A reviewer asked why there is a staging area at all: for append modes, a run could write its parts
 straight to their final raw names and let the commit decide only what the pointer's view holds.
 
-What it would take. The core binds every output object to its connection, run and attempt by its
-path (`staging/<connection>/<run>/<attempt>/...`): the prepared-commit check
+What it would take. The core binds every output object to its pipeline, run and attempt by its
+path (`staging/<pipeline>/<run>/<attempt>/...`): the prepared-commit check
 (`validation.rs`), the view namespace check (`view.rs`), the stream ownership and run counting at
 commit (`execute_commit.rs`), the continuation scope (`continuation.rs`), the collector
 (`gc.rs`) and the repartition provenance. Direct names must keep that binding, so they cannot be a
@@ -493,11 +493,11 @@ ingestion day, `layout: flat_parts`, a debug build on a laptop:
 - Query time, `COUNT(*)` with no cache, start to end of the job: 198 to 321 ms across 1 to 4 files
   for every table; the scale is too small to show the file-count effect. Runs took 12 to 16 s each
   (debug build, about 7 API pages).
-- Everything created was deleted afterwards: the `raw-layout/` folder, the connection's control
+- Everything created was deleted afterwards: the `raw-layout/` folder, the pipeline's control
 
 Live, every write mode, 2026-11-20, the same bucket under `raw-layout/modes`, a local fixture source
 (run 1: ids 1 to 5 on 2026-11-18; run 2: ids 4 to 8 on 2026-11-19 plus a newer version of id 6),
-`date_partitioning` on `updated_at`, two runs per connection. "View" is the sum of the committed
+`date_partitioning` on `updated_at`, two runs per pipeline. "View" is the sum of the committed
 view's record counts read from the pointer; BigQuery read the prefix with a plain and a
 Hive-partitioned external table, DuckDB 1.5.6 read a local copy of the same prefix with
 `read_parquet('.../items/**/*.parquet', hive_partitioning=true)` (DuckDB reads `gs://` only with HMAC
@@ -520,11 +520,11 @@ Live, raw paths and the hidden area under the prefix, 2026-11-20, the same bucke
 `raw-layout`, the local fixture source, one destination with `layout: flat_parts` and
 `raw_path: herbarium`:
 
-- Connection `raw-layout-surveys` publishes its stream `items` as `raw_name: surveys`,
-  partitioned by `updated_at`; connection `raw-layout-dimensions` first asked for the same raw name
+- Pipeline `raw-layout-surveys` publishes its stream `items` as `raw_name: surveys`,
+  partitioned by `updated_at`; pipeline `raw-layout-dimensions` first asked for the same raw name
   and was refused before any effect (`raw_folder_owned: raw/herbarium/surveys/ belongs to
-  connection raw-layout-surveys, stream [null,"items"]`), then published as `raw_name: users`.
-- `runnel status` without `--prefix` refused (`connection_not_found ... under
+  pipeline raw-layout-surveys, stream [null,"items"]`), then published as `raw_name: users`.
+- `runnel status` without `--prefix` refused (`pipeline_not_found ... under
   gs://<bucket>/_runnel/`, exit 2), and so did `runnel-ops history audit`; with `--prefix
   raw-layout` it read the run and printed the manifest under `raw-layout/_runnel/manifests/`.
 - A BigQuery Hive external table over `raw/herbarium/surveys` (`dt DATE`, partition filter
@@ -538,14 +538,14 @@ Live, raw paths and the hidden area under the prefix, 2026-11-20, the same bucke
 ```text
 raw-layout/_runnel/commits/raw-layout-surveys/<run>/<attempt>.json            (3)
 raw-layout/_runnel/commits/raw-layout-dimensions/<run>/<attempt>.json               (2)
-raw-layout/_runnel/connections/raw-layout-surveys/commit-pointer.json
-raw-layout/_runnel/connections/raw-layout-surveys/flat-parts/surveys.json
-raw-layout/_runnel/connections/raw-layout-surveys/record-metadata/<run>.json  (3)
-raw-layout/_runnel/connections/raw-layout-surveys/schemas/<sha256>.json
-raw-layout/_runnel/connections/raw-layout-dimensions/commit-pointer.json
-raw-layout/_runnel/connections/raw-layout-dimensions/flat-parts/users.json
-raw-layout/_runnel/connections/raw-layout-dimensions/record-metadata/<run>.json     (2)
-raw-layout/_runnel/connections/raw-layout-dimensions/schemas/<sha256>.json
+raw-layout/_runnel/pipelines/raw-layout-surveys/commit-pointer.json
+raw-layout/_runnel/pipelines/raw-layout-surveys/flat-parts/surveys.json
+raw-layout/_runnel/pipelines/raw-layout-surveys/record-metadata/<run>.json  (3)
+raw-layout/_runnel/pipelines/raw-layout-surveys/schemas/<sha256>.json
+raw-layout/_runnel/pipelines/raw-layout-dimensions/commit-pointer.json
+raw-layout/_runnel/pipelines/raw-layout-dimensions/flat-parts/users.json
+raw-layout/_runnel/pipelines/raw-layout-dimensions/record-metadata/<run>.json     (2)
+raw-layout/_runnel/pipelines/raw-layout-dimensions/schemas/<sha256>.json
 raw-layout/_runnel/manifests/raw-layout-surveys/<run>.json                    (3)
 raw-layout/_runnel/manifests/raw-layout-dimensions/<run>.json                       (2)
 raw-layout/_runnel/raw-owners/herbarium/surveys.json

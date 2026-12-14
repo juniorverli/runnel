@@ -8,7 +8,7 @@ and talks to no catalog or message bus. It has no workspace dependency and no `c
 dependency: third-party crates only.
 
 `publish = false`. The `runnel-transform` binary, in `transform/cli`, is the one crate that calls the library:
-`runnel-transform run` applies a connection's `transform` block to what Runnel committed to GCS, and
+`runnel-transform run` applies a pipeline's `transform` block to what Runnel committed to GCS, and
 `runnel-transform develop` runs one SQL file over a local Parquet file. The `runnel` binary does not depend on
 this crate. See [Runnel Transform operations](../../docs/operations/transform.md).
 
@@ -136,7 +136,7 @@ kept with the Runnel planning artifacts.
 ## Development CLI
 
 `runnel-transform develop`, in the `runnel-transform-cli` crate, reads one local Parquet file (every common codec, brotli
-included) and writes one local Parquet file when asked. It reads no connection and touches no cloud
+included) and writes one local Parquet file when asked. It reads no pipeline and touches no cloud
 storage.
 
 ```sh

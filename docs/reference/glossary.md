@@ -5,24 +5,26 @@ One term for each concept. This page is a review rule: a change to a schema, a c
 | Term | Definition | Do not use |
 |---|---|---|
 | **manifest** | A `kind: manifest` document: the declarative description of one HTTP API. This is the only meaning of the word in the product. | native manifest, source manifest, declarative manifest, run manifest, project manifest, destination manifest |
-| **source** | The `source` block of a connection: the manifest it reads, with its `config`, its `secrets`, its `network` rules and its `budget_group`. | source document; adapter document |
-| **destination** | The `destination` block of a connection: the type of destination that records land in, with its `config` and its `secrets`. | destination document; destination configuration, destination manifest |
-| **connection** | A `kind: connection` document: it holds a source and a destination, selects streams, and sets how they are written, the schedule and the limits. It is identified by `id`. | project, configuration or pipeline as a name for it; `config_id` |
+| **source** | The `source` block of a pipeline: the manifest it reads, with its `config`, its `secrets`, its `network` rules and its `budget_group`. | source document; adapter document |
+| **destination** | The `destination` block of a pipeline: the type of destination that records land in, with its `config` and its `secrets`. | destination document; destination configuration, destination manifest |
+| **pipeline** | A `kind: pipeline` document: it holds a source and a destination, selects streams, and sets how they are written, the schedule and the limits. It is identified by `id`. | project, configuration or connection as a name for it; `config_id` |
 | **type** | The variety of a source (`api`, `postgres`, `mysql`, `files`, `view` and the others of the [source types](sources/README.md)) or of a destination (`gcs`, `local`, `bigquery`, `sheets` and the others of the [destination types](destinations/README.md)). | adapter, family, connector |
 | **stream** | A collection of records of one shape that a source offers. | stream descriptor |
 | **sync mode** | How a stream is read: `full_refresh` or `incremental`. | source mode |
 | **write mode** | How a stream is written: `append`, `overwrite`, `append_deduped` or `overwrite_deduped`. | destination sync mode |
 | **cursor field** | The record field that orders an incremental read. | |
-| **state** | The saved position of each stream of a connection. | cursor state, cursor checkpoint; checkpoint as a synonym of state |
+| **state** | The saved position of each stream of a pipeline. | cursor state, cursor checkpoint; checkpoint as a synonym of state |
 | **commit** | The atomic publication of what a run read, together with the state. The file that holds it is the commit pointer, a name used only where the storage layout is documented. | |
-| **run** | One execution of a connection. | invocation |
+| **run** | One execution of a pipeline. | invocation |
 | **attempt** | One try inside a run. | |
 | **run record** | The JSON record of a run, written in the destination. | run manifest |
-| **config** | The values a source gives to its manifest, validated by the manifest's `config_schema`. | spec, connection specification; `--config` as another name for `--connection` |
+| **config** | The values a source gives to its manifest, validated by the manifest's `config_schema`. | spec, connection specification; `--config` as another name for `--pipeline` |
 | **secret** | A sensitive value, always given by reference: `secrets` in the source, `secret: true` in the `config_schema`. | secret reference as the name of the field or of the concept, `secret_references` |
-| **transform block** | The `transform` key of a `kind: connection` document: the SQL files that Runnel Transform runs over the connection's committed rows, one output table each. | |
-| **enrich block** | The `enrich` key of a `kind: connection` document: the operations that Runnel Enrich runs over each input row and the output tables that hold the results. | |
+| **transform block** | The `transform` key of a `kind: pipeline` document: the SQL files that Runnel Transform runs over the pipeline's committed rows, one output table each. | |
+| **enrich block** | The `enrich` key of a `kind: pipeline` document: the operations that Runnel Enrich runs over each input row and the output tables that hold the results. | |
 | **import** | To convert an external format into a manifest (`runnel manifest import`, in a build with the import feature). | lower, overlay, adaptation, `manifest_policy`, legacy |
+
+"Connection" is not a name for this document. It means a network or database connection (a TCP, TLS or HTTP connection, a database session) and nothing else: a source can have a connection to its API, a destination one to its database, and neither is the pipeline. The review rule here is the reverse of the old one, so no test bans the word; a use of "connection" for the document is a defect.
 
 These words are not public terms. They remain, at most, as internal names in code: lower, graph, plan, overlay, family, port.
 

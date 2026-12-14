@@ -6,7 +6,7 @@ fn record_bytes(total: u64) -> Vec<u8> {
         memory_estimate: None,
         source_schema_observations: BTreeMap::new(),
         schema_version: runnel_core::commit::POINTER_SCHEMA_VERSION,
-        connection_id: "c1".to_owned(),
+        pipeline_id: "c1".to_owned(),
         run_id: "r1".to_owned(),
         attempt_id: "a1".to_owned(),
         destination_identity: "0".repeat(64),
@@ -50,7 +50,7 @@ fn a_record_with_no_outputs_is_not_valid() {
 }
 
 #[test]
-fn a_record_is_not_valid_for_another_connection_or_run() {
+fn a_record_is_not_valid_for_another_pipeline_or_run() {
     let bytes = record_bytes(0);
     let reference = object_ref("postgres-commits/c1/r1/a1.json", 1, &bytes).unwrap();
     let record: PostgresCommitRecord = serde_json::from_slice(&bytes).unwrap();

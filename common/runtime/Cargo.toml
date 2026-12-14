@@ -14,8 +14,8 @@ otel = ["dep:opentelemetry", "runnel-core/otel", "runnel-pubsub?/otel"]
 otel-otlp = ["otel", "dep:opentelemetry-otlp", "opentelemetry/logs", "dep:opentelemetry_sdk", "dep:tracing", "dep:reqwest", "dep:rustls"]
 # Cloud secret backend: Secret Manager.
 secrets = ["dep:runnel-secret-manager"]
-# The derived-output runner (`runnel_runtime::derived`): the input run, the output connections and the
-# commit protocol for tools that write tables derived from a connection's committed rows. Arrow and the
+# The derived-output runner (`runnel_runtime::derived`): the input run, the output pipelines and the
+# commit protocol for tools that write tables derived from a pipeline's committed rows. Arrow and the
 # format crate only; no SQL engine.
 derived = ["dep:arrow", "dep:runnel-formats"]
 # GCS client and dedup sink helpers.

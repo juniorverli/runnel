@@ -7,16 +7,16 @@
 #   project   $RUNNEL_PROOF_PROJECT, a placeholder when unset (never the gcloud default project)
 #   bucket    $RUNNEL_PROOF_BUCKET, a placeholder when unset
 #   data      e2e-view/                          (run output)
-#   control   connections/runnel-e2e-*/          (commit pointers of our connections only)
+#   control   pipelines/runnel-e2e-*/          (commit pointers of our pipelines only)
 
 CLOUD_PROOF_PROJECT="${RUNNEL_PROOF_PROJECT:-example-project}"
 CLOUD_PROOF_BUCKET="${RUNNEL_PROOF_BUCKET:-example-bucket}"
 CLOUD_PROOF_DATA_PREFIX="e2e-view/"
-CLOUD_PROOF_CONNECTION_PREFIX="runnel-e2e-"
-# The connections this proof creates. Other proofs use names with the same prefix (for example
+CLOUD_PROOF_PIPELINE_PREFIX="runnel-e2e-"
+# The pipelines this proof creates. Other proofs use names with the same prefix (for example
 # runnel-e2e-pokeapi, which belongs to the Iceberg proof), so cleanup works from this list and
 # never from a pattern. gen-configs.sh writes exactly these ids.
-CLOUD_PROOF_OWN_CONNECTIONS="runnel-e2e-pokemon runnel-e2e-pokemon-bulk runnel-e2e-cas runnel-e2e-failing runnel-e2e-derived runnel-e2e-derived-rss"
+CLOUD_PROOF_OWN_PIPELINES="runnel-e2e-pokemon runnel-e2e-pokemon-bulk runnel-e2e-cas runnel-e2e-failing runnel-e2e-derived runnel-e2e-derived-rss"
 # The key of the PokeAPI stream in a commit pointer: a JSON tuple of namespace and name.
 CLOUD_PROOF_STREAM_KEY='[null,"pokemon"]'
 export GOOGLE_CLOUD_PROJECT="$CLOUD_PROOF_PROJECT"
@@ -56,12 +56,12 @@ cloud_proof_require_binary() {
     echo "proof: $version tree-head=$head (the tree the copy was built from)" >&2
 }
 
-# Stops before any work unless both credentials work: gcloud can list the approved connections/
+# Stops before any work unless both credentials work: gcloud can list the approved pipelines/
 # root, and the application-default credential that the runnel binary uses can fetch a token.
 # A listing failure inside a command substitution cannot stop a script, so the preflight is here.
 cloud_proof_require_cloud() {
     local err="$CLOUD_PROOF_WORK/preflight.err"
-    if ! gcloud storage ls --project "$CLOUD_PROOF_PROJECT" "gs://$CLOUD_PROOF_BUCKET/connections/" >/dev/null 2>"$err"; then
+    if ! gcloud storage ls --project "$CLOUD_PROOF_PROJECT" "gs://$CLOUD_PROOF_BUCKET/pipelines/" >/dev/null 2>"$err"; then
         cat "$err" >&2
         cloud_proof_die "gcloud cannot list the bucket; check the operator login"
     fi
@@ -72,18 +72,18 @@ cloud_proof_require_cloud() {
     echo "proof: cloud preflight ok (gcloud listing and application-default token)" >&2
 }
 
-# A connection id this work may use: the approved prefix, then lowercase letters, digits, hyphens.
-cloud_proof_require_connection_id() {
+# A pipeline id this work may use: the approved prefix, then lowercase letters, digits, hyphens.
+cloud_proof_require_pipeline_id() {
     local id="$1"
     [[ "$id" =~ ^runnel-e2e-[a-z0-9-]{1,80}$ ]] ||
-        cloud_proof_die "connection id outside the approved names: $id"
+        cloud_proof_die "pipeline id outside the approved names: $id"
 }
 
 # True when a bucket object name is inside the approved data or control prefix.
 cloud_proof_in_scope() {
     case "$1" in
         "$CLOUD_PROOF_DATA_PREFIX"*) return 0 ;;
-        connections/runnel-e2e-*) return 0 ;;
+        pipelines/runnel-e2e-*) return 0 ;;
         *) return 1 ;;
     esac
 }
@@ -111,11 +111,11 @@ cloud_proof_list() {
     rm -f -- "$err"
 }
 
-# Stops unless the connection has no control state yet. A rerun needs CLOUD_PROOF_REUSE=1 or cleanup.
+# Stops unless the pipeline has no control state yet. A rerun needs CLOUD_PROOF_REUSE=1 or cleanup.
 cloud_proof_require_fresh() {
     local id="$1"
-    cloud_proof_require_connection_id "$id"
-    if [[ -n "$(cloud_proof_list "connections/$id/")" ]]; then
+    cloud_proof_require_pipeline_id "$id"
+    if [[ -n "$(cloud_proof_list "pipelines/$id/")" ]]; then
         if [[ "${CLOUD_PROOF_REUSE:-0}" == 1 ]]; then
             echo "proof: reusing existing control state of $id" >&2
         else
@@ -131,20 +131,20 @@ cloud_proof_download() {
     gcloud storage cp --project "$CLOUD_PROOF_PROJECT" "gs://$CLOUD_PROOF_BUCKET/$name" "$dest" >/dev/null
 }
 
-# Copies a connection's commit pointer to a local path. Returns 1 when the pointer is absent.
+# Copies a pipeline's commit pointer to a local path. Returns 1 when the pointer is absent.
 cloud_proof_fetch_pointer() {
     local id="$1" dest="$2"
-    cloud_proof_require_connection_id "$id"
-    if [[ -z "$(cloud_proof_list "connections/$id/commit-pointer.json")" ]]; then
+    cloud_proof_require_pipeline_id "$id"
+    if [[ -z "$(cloud_proof_list "pipelines/$id/commit-pointer.json")" ]]; then
         return 1
     fi
-    cloud_proof_download "connections/$id/commit-pointer.json" "$dest"
+    cloud_proof_download "pipelines/$id/commit-pointer.json" "$dest"
 }
 
-# The pointer generation of a connection, or 0 when the pointer is absent.
+# The pointer generation of a pipeline, or 0 when the pointer is absent.
 cloud_proof_pointer_generation() {
-    local id="$1" name="connections/$1/commit-pointer.json"
-    cloud_proof_require_connection_id "$id"
+    local id="$1" name="pipelines/$1/commit-pointer.json"
+    cloud_proof_require_pipeline_id "$id"
     if [[ -z "$(cloud_proof_list "$name")" ]]; then
         echo 0
         return 0
@@ -301,14 +301,14 @@ cloud_proof_names_429() {
     grep -i -E 'http|status|retry|throttl|too many' "$1" | grep -q '429'
 }
 
-# The control and data prefixes of the connections named in $@. A connection's data lives under
+# The control and data prefixes of the pipelines named in $@. A pipeline's data lives under
 # e2e-view/<its name without the approved prefix>/, the convention of gen-configs.sh.
 cloud_proof_prefixes_for() {
     local id short
     for id in "$@"; do
-        cloud_proof_require_connection_id "$id"
-        short="${id#"$CLOUD_PROOF_CONNECTION_PREFIX"}"
-        echo "connections/$id/"
+        cloud_proof_require_pipeline_id "$id"
+        short="${id#"$CLOUD_PROOF_PIPELINE_PREFIX"}"
+        echo "pipelines/$id/"
         echo "${CLOUD_PROOF_DATA_PREFIX}${short}/"
     done
 }

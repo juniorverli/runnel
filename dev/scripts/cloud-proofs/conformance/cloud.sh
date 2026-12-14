@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # Cloud steps of the conformance proof. Project example-project and one bucket only.
 #   cloud.sh preflight | run N | verify-pointer | cleanup | list
-# Names: connection ids and control entries start with runnel-e2e-conf-; data under e2e-conformance/.
+# Names: pipeline ids and control entries start with runnel-e2e-conf-; data under e2e-conformance/.
 set -euo pipefail
 
 # Set RUNNEL_PROOF_PROJECT and RUNNEL_PROOF_BUCKET to a disposable development project and bucket.
 # The defaults are placeholders that name nothing real.
 readonly PROJECT="${RUNNEL_PROOF_PROJECT:-example-project}"
 readonly BUCKET="${RUNNEL_PROOF_BUCKET:-example-bucket}"
-# PROOF_TAG names the connections (runnel-e2e-<tag>-) and PROOF_DATA the data directory under the bucket
+# PROOF_TAG names the pipelines (runnel-e2e-<tag>-) and PROOF_DATA the data directory under the bucket
 # (e2e-<data>/). A second proof uses conf2 and conformance2. PROOF_SETS lists the raw sets to run.
 readonly TAG="${PROOF_TAG:-conf}"
 readonly DATA_PREFIX="e2e-${PROOF_DATA:-conformance}/"
@@ -18,7 +18,7 @@ readonly SETS
 CLEAN_SETS=()
 for set in "${SETS[@]}"; do CLEAN_SETS+=("${set}" "derived-${set}"); done
 readonly CLEAN_SETS
-readonly ROOTS=(connections runs commits outcomes)
+readonly ROOTS=(pipelines runs commits outcomes)
 readonly WORK="${PROOF_WORK:?set PROOF_WORK}"
 readonly BIN="${PROOF_BIN:?set PROOF_BIN}"
 export GOOGLE_CLOUD_PROJECT="${PROJECT}"
@@ -59,7 +59,7 @@ run_n() {
         local out="${WORK}/run${n}/${set}"
         echo "== run ${n} ${set} $(date -u +%FT%TZ)"
         set +e
-        "${BIN}" run --connection "${WORK}/configs/${set}/connection.yaml" --json >"${out}.stdout" 2>"${out}.stderr"
+        "${BIN}" run --pipeline "${WORK}/configs/${set}/pipeline.yaml" --json >"${out}.stdout" 2>"${out}.stderr"
         local status=$?
         set -e
         echo "exit=${status}"

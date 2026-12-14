@@ -177,7 +177,7 @@ fn an_invalid_document_is_refused_with_a_stable_code() {
 
 // ---- the cursor -------------------------------------------------------------------------------
 
-/// The source-job records of one connection, and every compare-and-swap made on them.
+/// The source-job records of one pipeline, and every compare-and-swap made on them.
 #[derive(Default)]
 struct Lease {
     records: BTreeMap<String, (u64, Vec<u8>)>,

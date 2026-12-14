@@ -1,4 +1,4 @@
-//! `budget_group` across whole runs: two connections whose sources name one group run in one
+//! `budget_group` across whole runs: two pipelines whose sources name one group run in one
 //! process, each on a virtual clock of its own that starts at the same wall time. Every request a
 //! fake API receives is stamped with its run's clock, which is the group's time line here.
 use super::*;
@@ -24,13 +24,13 @@ fn source(interval: &str) -> Value {
 
 fn plan(
     interval: &str,
-    connection_id: &str,
+    pipeline_id: &str,
     group: Option<&str>,
     per_minute: u64,
     groups: &Arc<BudgetGroups>,
 ) -> ExecutionPlan {
-    let mut connection = json!({
-        "id": connection_id,
+    let mut pipeline = json!({
+        "id": pipeline_id,
         "config": {"requests_per_minute": per_minute},
         "streams": [
             {"name": "items", "sync_mode": "full_refresh"},
@@ -38,9 +38,9 @@ fn plan(
         ]
     });
     if let Some(group) = group {
-        connection["budget_group"] = json!(group);
+        pipeline["budget_group"] = json!(group);
     }
-    let mut plan = compile(&source(interval), &connection).unwrap();
+    let mut plan = compile(&source(interval), &pipeline).unwrap();
     plan.share_budget_groups(Arc::clone(groups));
     plan
 }
@@ -132,7 +132,7 @@ fn throttled(retry_after: &str) -> HttpResponse {
 }
 
 #[test]
-fn two_connections_in_one_group_never_pass_its_limit_in_a_minute() {
+fn two_pipelines_in_one_group_never_pass_its_limit_in_a_minute() {
     let groups = Arc::new(BudgetGroups::new());
     let frequent = plan("PT1M", "frequent", Some("example-group"), 3, &groups);
     let mut dimensions = plan("PT1M", "dimensions", Some("example-group"), 3, &groups);
@@ -171,7 +171,7 @@ fn two_connections_in_one_group_never_pass_its_limit_in_a_minute() {
 }
 
 #[test]
-fn a_429_on_one_connection_pauses_the_other() {
+fn a_429_on_one_pipeline_pauses_the_other() {
     let groups = Arc::new(BudgetGroups::new());
     let frequent = plan("PT1M", "frequent", Some("example-group"), 100, &groups);
     let dimensions = plan("PT1M", "dimensions", Some("example-group"), 100, &groups);
@@ -297,7 +297,7 @@ fn a_group_wait_past_its_maximum_or_the_deadline_fails_with_its_own_error() {
 
 #[test]
 fn a_budget_group_needs_a_valid_name_and_an_api_budget() {
-    let connection = |group: Value| {
+    let pipeline = |group: Value| {
         json!({
             "id": "frequent",
             "config": {"requests_per_minute": 1},
@@ -306,14 +306,14 @@ fn a_budget_group_needs_a_valid_name_and_an_api_budget() {
         })
     };
     assert!(matches!(
-        compile(&source("PT1M"), &connection(json!("Not Valid"))),
+        compile(&source("PT1M"), &pipeline(json!("Not Valid"))),
         Err(ExecutionError::Configuration)
     ));
     let (bare, _) = documents();
     assert!(matches!(
-        compile(&bare, &connection(json!("example-group"))),
+        compile(&bare, &pipeline(json!("example-group"))),
         Err(ExecutionError::Configuration)
     ));
-    let plan = compile(&source("PT1M"), &connection(json!("example-group"))).unwrap();
+    let plan = compile(&source("PT1M"), &pipeline(json!("example-group"))).unwrap();
     assert_eq!(plan.budget_group(), Some("example-group"));
 }

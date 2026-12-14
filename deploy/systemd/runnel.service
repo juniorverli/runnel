@@ -22,13 +22,13 @@ Restart=no
 # SIGTERM and write its `cancelled` outcome before SIGKILL.
 TimeoutStopSec=15s
 # /etc/runnel/runnel.env holds deployment-contract variables:
-#   RUNNEL_CONNECTION_CONFIG_SHA256=<64-hex-sha256-of-connection-document>
+#   RUNNEL_PIPELINE_CONFIG_SHA256=<64-hex-sha256-of-pipeline-document>
 #   RUNNEL_CONTROL_BUCKET=<control-bucket>            # required for BigQuery destinations
 #   RUNNEL_OAUTH_COORDINATION_BUCKET=<coord-bucket>   # required for rotating OAuth refresh tokens
 #   RUNNEL_INSTANCE_MEMORY_BYTES=536870912          # optional; mirrors MemoryMax (cgroup v2 is also read)
 EnvironmentFile=/etc/runnel/runnel.env
 MemoryMax=512M
-ExecStart=/usr/local/bin/runnel run --connection /etc/runnel/connection.yaml --json
+ExecStart=/usr/local/bin/runnel run --pipeline /etc/runnel/pipeline.yaml --json
 
 [Install]
 WantedBy=multi-user.target

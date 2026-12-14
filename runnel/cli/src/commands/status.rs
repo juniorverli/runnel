@@ -1,4 +1,4 @@
-//! `runnel status`: inspect one logical run through its connection-scoped
+//! `runnel status`: inspect one logical run through its pipeline-scoped
 //! commit pointer.
 use runnel_runtime::exit::{EXIT_FAILURE, EXIT_NOT_STARTED, EXIT_SUCCESS};
 use std::{path::PathBuf, process::ExitCode, time::Duration};
@@ -7,9 +7,9 @@ use uuid::Uuid;
 
 #[derive(clap::Args)]
 pub(crate) struct StatusArgs {
-    /// Connection document whose destination stores the commit pointer.
+    /// Pipeline document whose destination stores the commit pointer.
     #[arg(long)]
-    connection: PathBuf,
+    pipeline: PathBuf,
     #[arg(long)]
     run_id: String,
     #[arg(long)]
@@ -26,7 +26,7 @@ pub(crate) fn status(args: StatusArgs) -> ExitCode {
         return ExitCode::from(EXIT_NOT_STARTED);
     }
     let cancellation = super::cancellation::HistoryCancellation;
-    let (exit_code, value) = match super::load_connection(Some(&args.connection)) {
+    let (exit_code, value) = match super::load_pipeline(Some(&args.pipeline)) {
         Err(failure) => (
             EXIT_NOT_STARTED,
             runnel_runtime::load::operator_configuration_refusal(&failure),
@@ -45,7 +45,7 @@ pub(crate) fn status(args: StatusArgs) -> ExitCode {
                     let (code, mut value) = status_of_existing(
                         &mut control,
                         &location,
-                        &loaded.connection_id,
+                        &loaded.pipeline_id,
                         &run_id,
                         &cancellation,
                     );
@@ -57,10 +57,10 @@ pub(crate) fn status(args: StatusArgs) -> ExitCode {
                 Ok(None) => (
                     EXIT_NOT_STARTED,
                     serde_json::json!({
-                        "code": CONNECTION_NOT_FOUND,
+                        "code": PIPELINE_NOT_FOUND,
                         "message": format!(
-                            "no commit pointer for connection {}: the destination control store has not been initialized yet",
-                            loaded.connection_id
+                            "no commit pointer for pipeline {}: the destination control store has not been initialized yet",
+                            loaded.pipeline_id
                         ),
                     }),
                 ),
@@ -115,7 +115,7 @@ pub(crate) fn status(args: StatusArgs) -> ExitCode {
             }
             return ExitCode::from(exit_code);
         }
-        if value["code"] == CONNECTION_NOT_FOUND {
+        if value["code"] == PIPELINE_NOT_FOUND {
             if args.json {
                 println!("{}", runnel_core::diagnostic_registry::with_hint(value));
             } else {
@@ -130,7 +130,7 @@ pub(crate) fn status(args: StatusArgs) -> ExitCode {
             Some("RNL-STATUS-RUN-NOT-FOUND") => "RNL-STATUS-RUN-NOT-FOUND",
             Some("RNL-STATUS-RUN-ID-INVALID") => "RNL-STATUS-RUN-ID-INVALID",
             Some("RNL-CONFIGURATION-INVALID") => "RNL-CONFIGURATION-INVALID",
-            Some("RNL-CONNECTION-DESTINATION-REQUIRED") => "RNL-CONNECTION-DESTINATION-REQUIRED",
+            Some("RNL-PIPELINE-DESTINATION-REQUIRED") => "RNL-PIPELINE-DESTINATION-REQUIRED",
             _ => "RNL-STATUS-UNAVAILABLE",
         };
         print_status_error(args.json, code);
@@ -175,28 +175,28 @@ pub(crate) fn status(args: StatusArgs) -> ExitCode {
     ExitCode::from(EXIT_SUCCESS)
 }
 
-/// The code of a connection with no commit pointer under the given prefix.
-const CONNECTION_NOT_FOUND: &str = "connection_not_found";
+/// The code of a pipeline with no commit pointer under the given prefix.
+const PIPELINE_NOT_FOUND: &str = "pipeline_not_found";
 
-/// [`status_with`] for a connection that must already exist under `location`: no commit pointer
-/// there is a refusal naming the location, never "run not found" for a connection that may live
+/// [`status_with`] for a pipeline that must already exist under `location`: no commit pointer
+/// there is a refusal naming the location, never "run not found" for a pipeline that may live
 /// elsewhere or has never run.
 fn status_of_existing(
     control: &mut impl runnel_core::commit::CommitControlPort,
     location: &str,
-    connection_id: &str,
+    pipeline_id: &str,
     run_id: &str,
     cancellation: &impl runnel_core::execution::CancellationPort,
 ) -> (u8, serde_json::Value) {
-    let pointer = runnel_core::commit::pointer_path(connection_id);
+    let pointer = runnel_core::commit::pointer_path(pipeline_id);
     match control.read(&pointer, Duration::from_secs(10)) {
-        Ok(Some(_)) => status_with(control, connection_id, run_id, cancellation),
+        Ok(Some(_)) => status_with(control, pipeline_id, run_id, cancellation),
         Ok(None) => (
             EXIT_NOT_STARTED,
             serde_json::json!({
-                "code": CONNECTION_NOT_FOUND,
+                "code": PIPELINE_NOT_FOUND,
                 "message": format!(
-                    "no commit pointer for connection {connection_id} under {location}; check the destination in the Connection"
+                    "no commit pointer for pipeline {pipeline_id} under {location}; check the destination in the Pipeline"
                 ),
             }),
         ),
@@ -211,7 +211,7 @@ fn status_of_existing(
 /// registered, and project it to the status JSON and exit code.
 fn status_with(
     control: &mut impl runnel_core::commit::CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     run_id: &str,
     cancellation: &impl runnel_core::execution::CancellationPort,
 ) -> (u8, serde_json::Value) {
@@ -225,24 +225,21 @@ fn status_with(
         runnel_core::commit::HistoryReadContext::new(Duration::from_secs(10), Some(cancellation));
     let inspection = runnel_core::commit::inspect_run_status_with_history(
         control,
-        connection_id,
+        pipeline_id,
         run_id,
         Duration::from_secs(10),
         &mut history,
     );
-    project_status_result(connection_id, run_id, inspection)
+    project_status_result(pipeline_id, run_id, inspection)
 }
 
 fn project_status_result(
-    connection_id: &str,
+    pipeline_id: &str,
     run_id: &str,
     result: Result<Option<runnel_core::commit::RunInspection>, runnel_core::commit::CommitError>,
 ) -> (u8, serde_json::Value) {
     match result {
-        Ok(Some(inspection)) => (
-            EXIT_SUCCESS,
-            status_value(connection_id, run_id, inspection),
-        ),
+        Ok(Some(inspection)) => (EXIT_SUCCESS, status_value(pipeline_id, run_id, inspection)),
         Ok(None) => (
             EXIT_FAILURE,
             serde_json::json!({"code":"RNL-STATUS-RUN-NOT-FOUND"}),
@@ -268,7 +265,7 @@ fn project_status_result(
 }
 
 fn status_value(
-    connection_id: &str,
+    pipeline_id: &str,
     run_id: &str,
     inspection: runnel_core::commit::RunInspection,
 ) -> serde_json::Value {
@@ -278,7 +275,7 @@ fn status_value(
             lease_deadline,
             runtime_execution_id,
         } => serde_json::json!({
-            "connection_id": connection_id,
+            "pipeline_id": pipeline_id,
             "run_id": run_id,
             "state": "pending",
             "attempt_id": attempt_id,
@@ -288,14 +285,14 @@ fn status_value(
         }),
         runnel_core::commit::RunInspection::Terminal(status) => {
             let mut value = serde_json::json!({
-            "connection_id": connection_id,
+            "pipeline_id": pipeline_id,
             "run_id": run_id,
             "state": format!("{:?}", status.status).to_lowercase(),
             "attempt_id": status.attempt_id,
             "created_at": status.created_at,
             "finished_at": status.finished_at,
             "run_record": runnel_core::destinations::runtime(&status.destination_type)
-                .and_then(|runtime| runtime.manifest_uri(&status.destination_bucket, connection_id, run_id))
+                .and_then(|runtime| runtime.manifest_uri(&status.destination_bucket, pipeline_id, run_id))
                 .map_or(serde_json::Value::Null, serde_json::Value::String),
             "execution_reference": status.runtime_execution_id,
             "error_code": status.safe_error_code,

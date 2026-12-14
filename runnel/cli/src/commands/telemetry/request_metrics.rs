@@ -189,11 +189,11 @@ impl RequestObserver for RequestMetrics {
 mod tests;
 
 impl runnel_core::execution::FreshnessObserver for RequestMetrics {
-    fn freshness_lag(&self, connection_id: &str, stream: &str, lag: Duration) {
+    fn freshness_lag(&self, pipeline_id: &str, stream: &str, lag: Duration) {
         self.freshness.record(
             lag.as_secs_f64(),
             &[
-                KeyValue::new("connection_id", connection_id.to_owned()),
+                KeyValue::new("pipeline_id", pipeline_id.to_owned()),
                 self.stream(stream),
             ],
         );

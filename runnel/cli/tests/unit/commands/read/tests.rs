@@ -31,8 +31,8 @@ fn incremental_loaded() -> (FixtureDir, runnel_core::ValidatedConfiguration) {
         "manifest.json",
         r#"{"type":"DeclarativeSource","version":"7.28.0","check":{"type":"CheckStream","stream_names":["items"]},"streams":[{"type":"DeclarativeStream","name":"items","retriever":{"type":"SimpleRetriever","requester":{"type":"HttpRequester","url":"https://example.invalid/items"},"record_selector":{"type":"RecordSelector","extractor":{"type":"DpathExtractor","field_path":["items"]}}},"incremental_sync":{"type":"DatetimeBasedCursor","cursor_field":"date","datetime_format":"%Y-%m-%d","start_datetime":"2020-01-01"},"schema_loader":{"type":"InlineSchemaLoader","schema":{"type":"object","required":["id","date"],"properties":{"id":{"type":"integer"},"date":{"type":"string","format":"date"}}}}}]}"#,
     );
-    let connection = fixture.write(
-        "connection.json",
+    let pipeline = fixture.write(
+        "pipeline.json",
         r#"{"id":"read-identity-test","streams":[{"name":"items","sync_mode":"incremental"}]}"#,
     );
     let destination_document = if cfg!(feature = "gcs") {
@@ -41,7 +41,7 @@ fn incremental_loaded() -> (FixtureDir, runnel_core::ValidatedConfiguration) {
         r#"{"type":"bigquery","project_id":"demo-project","dataset_id":"analytics","location":"US","table_prefix":"runnel","write_mode":"append","schema":{"type":"object","properties":{"id":{"type":"integer"},"date":{"type":"string","format":"date"}}}}"#
     };
     let destination = fixture.write("destination.json", destination_document);
-    let loaded = load_files(&source, &connection, &destination).unwrap();
+    let loaded = load_files(&source, &pipeline, &destination).unwrap();
     (fixture, loaded)
 }
 
@@ -57,11 +57,11 @@ fn reads_refuse_configured_source_identity_without_sending_cursor_or_emitting_st
         "bound-destination.json",
         std::str::from_utf8(&legacy.destination_bytes).unwrap(),
     );
-    let mut connection: Value = serde_json::from_slice(&legacy.connection_bytes).unwrap();
-    connection["source_identity"] = "tenant-b/usw2".into();
-    let connection_path = fixture.write("bound-connection.json", &connection.to_string());
-    let full = load_files(&source, &connection_path, &destination).unwrap();
-    let source_only = runnel_core::load_source_execution(&source, connection).unwrap();
+    let mut pipeline: Value = serde_json::from_slice(&legacy.pipeline_bytes).unwrap();
+    pipeline["source_identity"] = "tenant-b/usw2".into();
+    let pipeline_path = fixture.write("bound-pipeline.json", &pipeline.to_string());
+    let full = load_files(&source, &pipeline_path, &destination).unwrap();
+    let source_only = runnel_core::load_source_execution(&source, pipeline).unwrap();
     assert!(full.plan.source_identity_bound());
     assert!(source_only.plan.source_identity_bound());
     assert!(!legacy.plan.source_identity_bound());
@@ -141,8 +141,8 @@ fn native_read_emits_records_and_candidate_state_without_destination_writes() {
         "manifest.json",
         r#"{"type":"DeclarativeSource","version":"7.28.0","check":{"type":"CheckStream","stream_names":["items"]},"streams":[{"type":"DeclarativeStream","name":"items","retriever":{"type":"SimpleRetriever","requester":{"type":"HttpRequester","url":"https://example.invalid/items"},"record_selector":{"type":"RecordSelector","extractor":{"type":"DpathExtractor","field_path":["items"]}}},"schema_loader":{"type":"InlineSchemaLoader","schema":{"type":"object","properties":{"id":{"type":"integer"}}}}}]}"#,
     );
-    let connection = fixture.write(
-        "connection.json",
+    let pipeline = fixture.write(
+        "pipeline.json",
         r#"{"id":"read-test","streams":[{"name":"items","sync_mode":"full_refresh"}]}"#,
     );
     let destination_document = if cfg!(feature = "gcs") {
@@ -152,7 +152,7 @@ fn native_read_emits_records_and_candidate_state_without_destination_writes() {
     };
     let destination = fixture.write("destination.json", destination_document);
     let before = fixture.count();
-    let loaded = load_files(&source, &connection, &destination).unwrap();
+    let loaded = load_files(&source, &pipeline, &destination).unwrap();
     let mut http = Replies { calls: 0 };
     let mut secrets = NoSecrets;
     let mut clock = FixedClock;
@@ -183,8 +183,8 @@ fn native_read_consumes_and_returns_incremental_cursor_state() {
         "manifest.json",
         r#"{"type":"DeclarativeSource","version":"7.28.0","check":{"type":"CheckStream","stream_names":["items"]},"streams":[{"type":"DeclarativeStream","name":"items","retriever":{"type":"SimpleRetriever","requester":{"type":"HttpRequester","url":"https://example.invalid/items"},"record_selector":{"type":"RecordSelector","extractor":{"type":"DpathExtractor","field_path":["items"]}}},"incremental_sync":{"type":"DatetimeBasedCursor","cursor_field":"date","datetime_format":"%Y-%m-%d","start_datetime":"2020-01-01"},"schema_loader":{"type":"InlineSchemaLoader","schema":{"type":"object","required":["id","date"],"properties":{"id":{"type":"integer"},"date":{"type":"string","format":"date"}}}}}]}"#,
     );
-    let connection = fixture.write(
-        "connection.json",
+    let pipeline = fixture.write(
+        "pipeline.json",
         r#"{"id":"read-cursor-test","streams":[{"name":"items","sync_mode":"incremental"}]}"#,
     );
     let destination_document = if cfg!(feature = "gcs") {
@@ -193,7 +193,7 @@ fn native_read_consumes_and_returns_incremental_cursor_state() {
         r#"{"type":"bigquery","project_id":"demo-project","dataset_id":"analytics","location":"US","table_prefix":"runnel","write_mode":"append","schema":{"type":"object","properties":{"id":{"type":"integer"},"date":{"type":"string","format":"date"}}}}"#
     };
     let destination = fixture.write("destination.json", destination_document);
-    let loaded = load_files(&source, &connection, &destination).unwrap();
+    let loaded = load_files(&source, &pipeline, &destination).unwrap();
     let key = r#"[null,"items"]"#.to_owned();
     let initial = BTreeMap::from([(key.clone(), Value::String("2026-01-01".into()))]);
     let mut http = CursorReply;

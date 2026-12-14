@@ -1,6 +1,6 @@
 //! Prove the source runner hands schema observations to the real DuckDB publisher.
 use crate::tests::FixtureDir;
-use crate::tests::fixture_connection;
+use crate::tests::fixture_pipeline;
 use runnel_core::execution::{
     ExecutionError, HttpPort, HttpRequest, HttpResponse, SecretPort, SecretValue,
     SourceSchemaObservation,
@@ -60,8 +60,8 @@ fn actual_source_schema_observations_survive_duckdb_publication_reload_reuse_and
         })
         .to_string(),
     );
-    let connection = fixture.write(
-        "connection.yaml",
+    let pipeline = fixture.write(
+        "pipeline.yaml",
         "id: schema-handoff\nstreams:\n  - name: items\n    sync_mode: full_refresh\n",
     );
     let database = source.parent().unwrap().join("out.duckdb");
@@ -76,7 +76,7 @@ fn actual_source_schema_observations_survive_duckdb_publication_reload_reuse_and
         .to_string(),
     );
     crate::register_destinations().unwrap();
-    let loaded = fixture_connection::load(&source, &connection, &destination).unwrap();
+    let loaded = fixture_pipeline::load(&source, &pipeline, &destination).unwrap();
     let stream_key = loaded.plan.selected_stream_descriptors()[0]
         .stream_key
         .clone();

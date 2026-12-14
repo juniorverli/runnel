@@ -6,7 +6,6 @@ pub(crate) mod companion;
 pub(crate) mod composition;
 mod config_dir;
 mod config_snapshot;
-pub(crate) mod connection;
 mod credential_log;
 pub(crate) mod destination;
 pub(crate) mod discover;
@@ -19,6 +18,7 @@ mod insecure_transport;
 pub(crate) mod inspect;
 pub(crate) mod manifest;
 pub(crate) mod open;
+pub(crate) mod pipeline;
 pub(crate) use runnel_runtime::{limits, log, panic_hook, resources};
 // These are exercised only by their own tests. The builder of a declaration in the Airbyte
 // format has no loader test left, since no loader reads that format: its items are unused.
@@ -60,61 +60,61 @@ pub(crate) fn moved(name: &str, replacement: &str) -> std::process::ExitCode {
 
 use runnel_core::execution::ExecutionError;
 pub(crate) use runnel_runtime::invocation::{
-    configured_connection_digest, connection_digest_matches, valid_idempotency_key,
+    configured_pipeline_digest, pipeline_digest_matches, valid_idempotency_key,
 };
 
-/// The Connection document a command was given, resolved: a bare selector names a document in
+/// The Pipeline document a command was given, resolved: a bare selector names a document in
 /// the configuration directory, so every command resolves it the same way before the core loads
 /// it. A command without one is refused before any effect.
-fn selected_connection(
-    connection: Option<&Path>,
+fn selected_pipeline(
+    pipeline: Option<&Path>,
 ) -> Result<std::path::PathBuf, runnel_core::ValidationFailure> {
-    runnel_runtime::load::required_connection(connection).map(config_dir::resolve_connection)
+    runnel_runtime::load::required_pipeline(pipeline).map(config_dir::resolve_pipeline)
 }
 
-/// Load the connection offline, every declared stream compiled.
-pub(crate) fn load_connection(
-    connection: Option<&Path>,
+/// Load the pipeline offline, every declared stream compiled.
+pub(crate) fn load_pipeline(
+    pipeline: Option<&Path>,
 ) -> Result<runnel_core::ValidatedConfiguration, runnel_core::ValidationFailure> {
-    let connection = selected_connection(connection)?;
+    let pipeline = selected_pipeline(pipeline)?;
     crate::register_for_validation()?;
-    runnel_runtime::load::load_connection(Some(&connection), || {})
+    runnel_runtime::load::load_pipeline(Some(&pipeline), || {})
 }
 
-/// [`load_connection`] for source-only commands (`validate`, `connection create`): a Connection
+/// [`load_pipeline`] for source-only commands (`validate`, `pipeline create`): a Pipeline
 /// without a `destination` block loads its source side alone.
-pub(crate) fn load_connection_for_source(
-    connection: Option<&Path>,
+pub(crate) fn load_pipeline_for_source(
+    pipeline: Option<&Path>,
 ) -> Result<runnel_core::ValidatedConfiguration, runnel_core::ValidationFailure> {
-    let connection = selected_connection(connection)?;
+    let pipeline = selected_pipeline(pipeline)?;
     crate::register_for_validation()?;
-    runnel_core::load_connection_for_source(&connection, runnel_core::LoadScope::All, None)
+    runnel_core::load_pipeline_for_source(&pipeline, runnel_core::LoadScope::All, None)
 }
 
-/// `validate`, `run` and `serve` refuse a connection with a `transform` block or an `enrich` block.
+/// `validate`, `run` and `serve` refuse a pipeline with a `transform` block or an `enrich` block.
 /// Runnel does not transform or enrich: the `transform` block belongs to Runnel Transform, and `runnel-transform run` runs
-/// the connection that carries it; the `enrich` block belongs to Runnel Enrich, and `runnel-enrich run` runs it.
+/// the pipeline that carries it; the `enrich` block belongs to Runnel Enrich, and `runnel-enrich run` runs it.
 /// The refusal comes before any source or commit effect, from the one reading of the block the
-/// core's `connection_document` gives, so the three commands refuse the same configurations. A
-/// command that never runs a connection (`state`, `read`, `discover`, ...) does not call this. A
-/// serve project reads a connection with a `transform` block before this check and runs it as a
+/// core's `pipeline_document` gives, so the three commands refuse the same configurations. A
+/// command that never runs a pipeline (`state`, `read`, `discover`, ...) does not call this. A
+/// serve project reads a pipeline with a `transform` block before this check and runs it as a
 /// `runnel-transform run` child instead (`serve::runnel-transform`); it still refuses an `enrich` block here. A
 /// block the core refuses for its own reason (an invalid block, a source other than `runnel-view`)
 /// surfaces from the load first.
 pub(crate) fn check_transform(
     loaded: &runnel_core::ValidatedConfiguration,
 ) -> Result<(), runnel_core::ValidationFailure> {
-    let connection = runnel_core::transform::connection_document(&loaded.connection_bytes);
+    let pipeline = runnel_core::transform::pipeline_document(&loaded.pipeline_bytes);
     let has = |key: &str| {
-        connection
+        pipeline
             .as_ref()
-            .is_some_and(|connection| connection.get(key).is_some())
+            .is_some_and(|pipeline| pipeline.get(key).is_some())
     };
     if has("enrich") {
         return Err(runnel_core::ValidationFailure(vec![
             runnel_core::Diagnostic {
                 code: "RNL-ENRICH-NOT-IN-RUNNEL",
-                document: "connection",
+                document: "pipeline",
                 path: "/enrich".to_owned(),
                 message: ENRICH_NOT_IN_RUNNEL_MESSAGE,
                 http_error: None,
@@ -125,7 +125,7 @@ pub(crate) fn check_transform(
         return Err(runnel_core::ValidationFailure(vec![
             runnel_core::Diagnostic {
                 code: "RNL-TRANSFORM-NOT-IN-RUNNEL",
-                document: "connection",
+                document: "pipeline",
                 path: "/transform".to_owned(),
                 message: NOT_IN_RUNNEL_MESSAGE,
                 http_error: None,
@@ -136,17 +136,17 @@ pub(crate) fn check_transform(
 }
 
 /// The message of `RNL-ENRICH-NOT-IN-RUNNEL`.
-const ENRICH_NOT_IN_RUNNEL_MESSAGE: &str = "Runnel does not enrich. A connection with an enrich block is run by `runnel-enrich run`, and the origin connection it reads is run by `runnel run`.";
+const ENRICH_NOT_IN_RUNNEL_MESSAGE: &str = "Runnel does not enrich. A pipeline with an enrich block is run by `runnel-enrich run`, and the origin pipeline it reads is run by `runnel run`.";
 
 /// The message of `RNL-TRANSFORM-NOT-IN-RUNNEL`.
-const NOT_IN_RUNNEL_MESSAGE: &str = "Runnel does not transform. A connection with a transform block is run by `runnel-transform run`, and the origin connection it reads is run by `runnel run`.";
+const NOT_IN_RUNNEL_MESSAGE: &str = "Runnel does not transform. A pipeline with a transform block is run by `runnel-transform run`, and the origin pipeline it reads is run by `runnel run`.";
 
 /// Load the full configuration and check linked adapters for maintenance.
 #[cfg(feature = "iceberg")]
-pub(crate) fn load_executable_connection(
-    connection: Option<&Path>,
+pub(crate) fn load_executable_pipeline(
+    pipeline: Option<&Path>,
 ) -> Result<runnel_core::ValidatedConfiguration, runnel_core::ValidationFailure> {
-    let loaded = load_connection(connection)?;
+    let loaded = load_pipeline(pipeline)?;
     runnel_runtime::load::require_compiled_adapters_for_source(
         loaded.plan.source_type(),
         &loaded.destination_type,
@@ -155,27 +155,27 @@ pub(crate) fn load_executable_connection(
 }
 
 /// Load the execution preflight: offline, the selected streams compiled.
-pub(crate) fn load_selected_connection(
-    connection: Option<&Path>,
+pub(crate) fn load_selected_pipeline(
+    pipeline: Option<&Path>,
 ) -> Result<runnel_core::ValidatedConfiguration, runnel_core::ValidationFailure> {
-    load_selected_connection_stream(connection, None)
+    load_selected_pipeline_stream(pipeline, None)
 }
 
-/// [`load_selected_connection`] with the selection narrowed to `stream` when one is named.
-pub(crate) fn load_selected_connection_stream(
-    connection: Option<&Path>,
+/// [`load_selected_pipeline`] with the selection narrowed to `stream` when one is named.
+pub(crate) fn load_selected_pipeline_stream(
+    pipeline: Option<&Path>,
     stream: Option<&str>,
 ) -> Result<runnel_core::ValidatedConfiguration, runnel_core::ValidationFailure> {
     crate::register_for_validation()?;
-    let connection = selected_connection(connection)?;
+    let pipeline = selected_pipeline(pipeline)?;
     let loaded = match stream {
-        Some(stream) => runnel_core::load_connection_stream(
-            &connection,
+        Some(stream) => runnel_core::load_pipeline_stream(
+            &pipeline,
             runnel_core::LoadScope::Selected,
             None,
             stream,
         )?,
-        None => runnel_core::load_connection(&connection, runnel_core::LoadScope::Selected, None)?,
+        None => runnel_core::load_pipeline(&pipeline, runnel_core::LoadScope::Selected, None)?,
     };
     runnel_runtime::load::require_compiled_adapters_for_source(
         loaded.plan.source_type(),
@@ -184,22 +184,22 @@ pub(crate) fn load_selected_connection_stream(
     Ok(loaded)
 }
 
-/// Load an executable connection with the caller's ports. Dynamic HTTP component
+/// Load an executable pipeline with the caller's ports. Dynamic HTTP component
 /// resolution runs only after the core's complete offline preflight.
-pub(crate) fn load_executable_connection_with_ports(
-    connection: Option<&Path>,
+pub(crate) fn load_executable_pipeline_with_ports(
+    pipeline: Option<&Path>,
     scope: runnel_core::LoadScope,
     http: &mut dyn runnel_core::execution::HttpPort,
     secrets: &mut dyn runnel_core::execution::SecretPort,
     clock: &mut dyn runnel_core::execution::Clock,
     limits: &runnel_core::execution::Limits,
 ) -> Result<runnel_core::ValidatedConfiguration, runnel_core::ValidationFailure> {
-    load_executable_stream_with_ports(connection, None, scope, http, secrets, clock, limits)
+    load_executable_stream_with_ports(pipeline, None, scope, http, secrets, clock, limits)
 }
 
-/// [`load_executable_connection_with_ports`] with the selection narrowed to `stream` when one is named.
+/// [`load_executable_pipeline_with_ports`] with the selection narrowed to `stream` when one is named.
 pub(crate) fn load_executable_stream_with_ports(
-    connection: Option<&Path>,
+    pipeline: Option<&Path>,
     stream: Option<&str>,
     scope: runnel_core::LoadScope,
     http: &mut dyn runnel_core::execution::HttpPort,
@@ -207,7 +207,7 @@ pub(crate) fn load_executable_stream_with_ports(
     clock: &mut dyn runnel_core::execution::Clock,
     limits: &runnel_core::execution::Limits,
 ) -> Result<runnel_core::ValidatedConfiguration, runnel_core::ValidationFailure> {
-    let connection = selected_connection(connection)?;
+    let pipeline = selected_pipeline(pipeline)?;
     crate::register_for_validation()?;
     let ports = Some(runnel_core::LoadPorts {
         http,
@@ -216,8 +216,8 @@ pub(crate) fn load_executable_stream_with_ports(
         limits,
     });
     let loaded = match stream {
-        Some(stream) => runnel_core::load_connection_stream(&connection, scope, ports, stream)?,
-        None => runnel_core::load_connection(&connection, scope, ports)?,
+        Some(stream) => runnel_core::load_pipeline_stream(&pipeline, scope, ports, stream)?,
+        None => runnel_core::load_pipeline(&pipeline, scope, ports)?,
     };
     runnel_runtime::load::require_compiled_adapters_for_source(
         loaded.plan.source_type(),
@@ -226,20 +226,20 @@ pub(crate) fn load_executable_stream_with_ports(
     Ok(loaded)
 }
 
-/// [`load_executable_connection_with_ports`] for source-only commands (`read`, `discover`,
-/// `check`, `dry-run`): a Connection without a `destination` block loads its source side alone.
-pub(crate) fn load_executable_source_connection_with_ports(
-    connection: Option<&Path>,
+/// [`load_executable_pipeline_with_ports`] for source-only commands (`read`, `discover`,
+/// `check`, `dry-run`): a Pipeline without a `destination` block loads its source side alone.
+pub(crate) fn load_executable_source_pipeline_with_ports(
+    pipeline: Option<&Path>,
     scope: runnel_core::LoadScope,
     http: &mut dyn runnel_core::execution::HttpPort,
     secrets: &mut dyn runnel_core::execution::SecretPort,
     clock: &mut dyn runnel_core::execution::Clock,
     limits: &runnel_core::execution::Limits,
 ) -> Result<runnel_core::ValidatedConfiguration, runnel_core::ValidationFailure> {
-    let connection = selected_connection(connection)?;
+    let pipeline = selected_pipeline(pipeline)?;
     crate::register_for_validation()?;
-    let loaded = runnel_core::load_connection_for_source(
-        &connection,
+    let loaded = runnel_core::load_pipeline_for_source(
+        &pipeline,
         scope,
         Some(runnel_core::LoadPorts {
             http,
@@ -303,13 +303,13 @@ pub(crate) fn destination_control_bucket(
 #[cfg(feature = "http")]
 const MAX_EXTRA_CA_FILE_BYTES: u64 = 1024 * 1024;
 
-/// The client declarative sources run on, built from the connection's transport settings: the
+/// The client declarative sources run on, built from the pipeline's transport settings: the
 /// destinations its `network.allow_hosts` names (see [`egress_policy`] for what a build checks),
 /// the hosts its `insecure_http_hosts` lists for plain HTTP, and the trust roots its
 /// `extra_ca_file` adds to the platform's. This is the only place a source client is given its
 /// settings. No setting turns certificate verification off.
 ///
-/// The settings are read before the connection loads, so the client exists before the first
+/// The settings are read before the pipeline loads, so the client exists before the first
 /// dynamic resolver request. An `extra_ca_file` that cannot be read, or holds no certificate,
 /// fails here as `Configuration`, before any request.
 #[cfg(feature = "http")]
@@ -320,7 +320,7 @@ pub(crate) fn source_client(
         egress_allow_hosts,
         insecure_http_hosts,
         extra_ca_file,
-        connection_sha256: _,
+        pipeline_sha256: _,
     } = settings;
     let mut client_settings = match std::env::var_os("RUNNEL_TEST_CA_CERT") {
         Some(path) => {
@@ -385,7 +385,7 @@ pub(super) use runnel_http::current_egress_policy;
 use runnel_http::egress_policy;
 
 /// An HTTP port that cannot exist: a build without the `http` feature has no
-/// source transport. Validation and [`load_executable_connection_with_ports`] reject
+/// source transport. Validation and [`load_executable_pipeline_with_ports`] reject
 /// such a build before any command reaches [`source_client`].
 #[cfg(not(feature = "http"))]
 pub(crate) struct NoHttpTransport;

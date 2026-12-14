@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Deletes what the DataFusion live proof wrote: the control entries of every connection in
-# DF_OWN_CONNECTIONS (input, output and origin connections) and the data prefix e2e-datafusion/.
+# Deletes what the DataFusion live proof wrote: the control entries of every pipeline in
+# DF_OWN_PIPELINES (input, output and origin pipelines) and the data prefix e2e-datafusion/.
 # Nothing else is deleted, and nothing by pattern. It lists first, saves the list, deletes, then lists
 # again and fails if anything of the proof remains.
 #
@@ -18,13 +18,13 @@ fi
 cloud_proof_require_cloud
 
 # One listing per control family finds the ids of this proof that exist. Each must be one of
-# DF_OWN_CONNECTIONS, so a name that only looks alike is reported and left alone.
+# DF_OWN_PIPELINES, so a name that only looks alike is reported and left alone.
 found=""
-for family in connections runs commits outcomes derived-outputs; do
+for family in pipelines runs commits outcomes derived-outputs; do
     names="$(gcloud storage ls --project "$CLOUD_PROOF_PROJECT" "gs://$CLOUD_PROOF_BUCKET/$family/" 2>/dev/null |
-        sed -e "s#gs://$CLOUD_PROOF_BUCKET/$family/##" -e 's#/$##' -e 's#\.json$##' | grep "^$CLOUD_PROOF_CONNECTION_PREFIX" || true)"
+        sed -e "s#gs://$CLOUD_PROOF_BUCKET/$family/##" -e 's#/$##' -e 's#\.json$##' | grep "^$CLOUD_PROOF_PIPELINE_PREFIX" || true)"
     for id in $names; do
-        case " $DF_OWN_CONNECTIONS " in
+        case " $DF_OWN_PIPELINES " in
             *" $id "*)
                 case " $found " in
                     *" $id "*) ;;
@@ -80,8 +80,8 @@ done <<EOF
 $prefixes
 EOF
 # A fresh listing of every family, by the proof's name prefix.
-for family in connections runs commits outcomes derived-outputs; do
-    left="$(gcloud storage ls --project "$CLOUD_PROOF_PROJECT" "gs://$CLOUD_PROOF_BUCKET/$family/" 2>/dev/null | grep "/$CLOUD_PROOF_CONNECTION_PREFIX" || true)"
+for family in pipelines runs commits outcomes derived-outputs; do
+    left="$(gcloud storage ls --project "$CLOUD_PROOF_PROJECT" "gs://$CLOUD_PROOF_BUCKET/$family/" 2>/dev/null | grep "/$CLOUD_PROOF_PIPELINE_PREFIX" || true)"
     if [[ -n "$left" ]]; then
         echo "remaining in $family: $left" >&2
         remaining=$((remaining + 1))

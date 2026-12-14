@@ -48,9 +48,9 @@ fn bq(project: &str, location: &str, args: &[&str]) -> Result<Value> {
     serde_json::from_slice(&output.stdout)
         .map_err(|_| "could not establish smoke-owned tables: invalid bq JSON".into())
 }
-pub fn ownership_label(bucket: &str, connection: &str) -> String {
+pub fn ownership_label(bucket: &str, pipeline: &str) -> String {
     hex::encode(Sha256::digest(
-        format!("runnel-bigquery-connection-v2\n{bucket}\n{connection}").as_bytes(),
+        format!("runnel-bigquery-pipeline-v2\n{bucket}\n{pipeline}").as_bytes(),
     ))[..32]
         .to_string()
 }
@@ -115,7 +115,7 @@ pub fn owned_tables(
             }
             let table_labels = match metadata.get("labels") { None => None, Some(value) => Some(value.as_object().ok_or("could not establish smoke-owned tables: invalid staging-table ownership labels")?) };
             if table_labels
-                .and_then(|l| l.get("runnel-connection"))
+                .and_then(|l| l.get("runnel-pipeline"))
                 .and_then(Value::as_str)
                 .is_some_and(|l| labels.iter().any(|want| l == want))
             {
@@ -144,7 +144,7 @@ pub fn documents(
     let schema = json!({"type":"object","properties":{"id":{"type":"integer"},"name":{"type":"string"}},"required":["id","name"]});
     for suffix in ["gcs", "bq", "iam"] {
         write_json(
-            &work.join(format!("connection-{suffix}.json")),
+            &work.join(format!("pipeline-{suffix}.json")),
             &json!({"id":format!("OWNER-{suffix}"),"streams":[{"name":"items","sync_mode":"full_refresh"}]}),
         )?;
     }

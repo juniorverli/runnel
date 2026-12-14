@@ -72,9 +72,7 @@ jobs:
             target/ci/date-partition-routing
   feature-matrix:
     runs-on: ubuntu-24.04
-    # The whole matrix takes about three hours on the hosted runner: it was cut at 90 minutes with
-    # every finished combination green. Splitting it into parallel jobs is the follow-up.
-    timeout-minutes: 240
+    timeout-minutes: 90
     env:
       DUCKDB_LIB_DIR: ${{ github.workspace }}/target/native-duckdb
       LD_LIBRARY_PATH: ${{ github.workspace }}/target/native-duckdb

@@ -1,8 +1,8 @@
 //! Raw-file landing configuration (slice 3 of the raw-files design): the manifest's `file_uploader`,
-//! the connection's `files` block, the destination refusal and the column profile. Nothing here
+//! the pipeline's `files` block, the destination refusal and the column profile. Nothing here
 //! downloads a file or touches a network.
-#[path = "../../../dev/test-fixtures/src/connection.rs"]
-mod fixture_connection;
+#[path = "../../../dev/test-fixtures/src/pipeline.rs"]
+mod fixture_pipeline;
 
 mod common;
 
@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// The Runnel manifest of the fixture bundle: one record per memo, with the raw file it points to.
-/// `files` says how to fetch it; the connection says how much to land.
+/// `files` says how to fetch it; the pipeline says how much to land.
 const MEMOS_MANIFEST: &str = r#"api_version: runnel/v1
 kind: manifest
 id: memos
@@ -55,19 +55,18 @@ fn fixture_dir() -> PathBuf {
 }
 
 /// Write the fixture bundle into its own directory, applying `(file, from, to)` text edits (`file`
-/// is `manifest.yaml` or `connection.yaml`), and return the Connection document's path. The
-/// manifest is [`MEMOS_MANIFEST`] and lands under `manifests/memos/`; the Connection document is
-/// the fixture's, written as `connections/connection.yaml`. Each edit must find its text, so a
+/// is `manifest.yaml` or `pipeline.yaml`), and return the Pipeline document's path. The
+/// manifest is [`MEMOS_MANIFEST`] and lands under `manifests/memos/`; the Pipeline document is
+/// the fixture's, written as `pipelines/pipeline.yaml`. Each edit must find its text, so a
 /// fixture change cannot hide one.
 fn variant(case: &str, edits: &[(&str, &str, &str)]) -> PathBuf {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("raw-files-{case}"));
-    let connection = std::fs::read_to_string(
-        fixture_dir().join("connections/survey-memos-example/connection.yaml"),
-    )
-    .unwrap();
+    let pipeline =
+        std::fs::read_to_string(fixture_dir().join("pipelines/survey-memos-example/pipeline.yaml"))
+            .unwrap();
     let files = [
         ("manifests/memos/manifest.yaml", MEMOS_MANIFEST.to_owned()),
-        ("connections/connection.yaml", connection),
+        ("pipelines/pipeline.yaml", pipeline),
     ];
     for (to_copy, mut text) in files {
         for (file, from, to) in edits.iter().filter(|(file, _, _)| to_copy.ends_with(file)) {
@@ -78,14 +77,14 @@ fn variant(case: &str, edits: &[(&str, &str, &str)]) -> PathBuf {
         std::fs::create_dir_all(target.parent().unwrap()).unwrap();
         std::fs::write(&target, text).unwrap();
     }
-    dir.join("connections/connection.yaml")
+    dir.join("pipelines/pipeline.yaml")
 }
 
 /// One line per diagnostic: `code [document] path`.
 fn refusal(path: &Path) -> Vec<String> {
     common::register_objects();
     register_refusing_destinations();
-    runnel_core::load_connection(path, runnel_core::LoadScope::All, None)
+    runnel_core::load_pipeline(path, runnel_core::LoadScope::All, None)
         .err()
         .unwrap_or_else(|| panic!("{} must be refused", path.display()))
         .0
@@ -135,16 +134,16 @@ fn register_refusing_destinations() {
 fn the_design_declaration_loads_on_a_gcs_destination() {
     common::register_objects();
     let loaded =
-        runnel_core::load_connection(&variant("design", &[]), runnel_core::LoadScope::All, None)
-            .expect("manifest files and connection files validate together");
-    assert_eq!(loaded.connection_id, "survey-memos-example");
+        runnel_core::load_pipeline(&variant("design", &[]), runnel_core::LoadScope::All, None)
+            .expect("manifest files and pipeline files validate together");
+    assert_eq!(loaded.pipeline_id, "survey-memos-example");
 }
 
 #[test]
 fn only_a_stream_with_a_files_block_has_a_file_folder() {
     common::register_objects();
     let loaded =
-        runnel_core::load_connection(&variant("folder", &[]), runnel_core::LoadScope::All, None)
+        runnel_core::load_pipeline(&variant("folder", &[]), runnel_core::LoadScope::All, None)
             .unwrap();
     let key = "[null,\"memo_files\"]".to_owned();
     assert_eq!(
@@ -158,9 +157,9 @@ fn only_a_stream_with_a_files_block_has_a_file_folder() {
 }
 
 #[test]
-fn the_files_block_changes_the_connection_identity_and_nothing_else_does() {
+fn the_files_block_changes_the_pipeline_identity_and_nothing_else_does() {
     common::register_objects();
-    let with_files = runnel_core::load_connection(
+    let with_files = runnel_core::load_pipeline(
         &variant("identity-base", &[]),
         runnel_core::LoadScope::All,
         None,
@@ -169,15 +168,15 @@ fn the_files_block_changes_the_connection_identity_and_nothing_else_does() {
     let without = variant(
         "identity",
         &[(
-            "connection.yaml",
+            "pipeline.yaml",
             "      concurrency: 2\n",
             "      concurrency: 1\n",
         )],
     );
-    let plain = runnel_core::load_connection(&without, runnel_core::LoadScope::All, None).unwrap();
+    let plain = runnel_core::load_pipeline(&without, runnel_core::LoadScope::All, None).unwrap();
     assert_ne!(
-        with_files.report.connection_semantic_sha256, plain.report.connection_semantic_sha256,
-        "a files limit is part of the connection identity"
+        with_files.report.pipeline_semantic_sha256, plain.report.pipeline_semantic_sha256,
+        "a files limit is part of the pipeline identity"
     );
     assert_eq!(
         with_files.report.source_semantic_sha256, plain.report.source_semantic_sha256,
@@ -189,7 +188,7 @@ fn the_files_block_changes_the_connection_identity_and_nothing_else_does() {
 #[test]
 fn refused_declarations_report_these_diagnostics() {
     let manifest = "manifest.yaml";
-    let connection = "connection.yaml";
+    let pipeline = "pipeline.yaml";
     let cases: Vec<Case> = vec![
         (
             "post-requester",
@@ -240,47 +239,47 @@ fn refused_declarations_report_these_diagnostics() {
         (
             "no-origins",
             vec![(
-                connection,
+                pipeline,
                 "      allowed_origins: [\"https://media.example.com\"]\n",
                 "",
             )],
-            vec!["RNL-FILES-CONFIG-INVALID [connection] /streams/0/files/allowed_origins"],
+            vec!["RNL-FILES-CONFIG-INVALID [pipeline] /streams/0/files/allowed_origins"],
         ),
         (
             "http-origin",
             vec![(
-                connection,
+                pipeline,
                 "https://media.example.com",
                 "http://media.example.com",
             )],
-            vec!["RNL-FILES-CONFIG-INVALID [connection] /streams/0/files/allowed_origins/0"],
+            vec!["RNL-FILES-CONFIG-INVALID [pipeline] /streams/0/files/allowed_origins/0"],
         ),
         (
             "chunk-not-a-quantum",
             vec![(
-                connection,
+                pipeline,
                 "upload_chunk_bytes: 4194304",
                 "upload_chunk_bytes: 4194305",
             )],
-            vec!["RNL-FILES-CONFIG-INVALID [connection] /streams/0/files/upload_chunk_bytes"],
+            vec!["RNL-FILES-CONFIG-INVALID [pipeline] /streams/0/files/upload_chunk_bytes"],
         ),
         (
             "file-larger-than-run",
             vec![(
-                connection,
+                pipeline,
                 "max_file_bytes: 268435456",
                 "max_file_bytes: 8589934592",
             )],
-            vec!["RNL-FILES-CONFIG-INVALID [connection] /streams/0/files/max_file_bytes"],
+            vec!["RNL-FILES-CONFIG-INVALID [pipeline] /streams/0/files/max_file_bytes"],
         ),
         (
             "unknown-files-field",
             vec![(
-                connection,
+                pipeline,
                 "      concurrency: 2\n",
                 "      concurrency: 2\n      follow_redirects: true\n",
             )],
-            vec!["RNL-FILES-CONFIG-INVALID [connection] /streams/0/files/follow_redirects"],
+            vec!["RNL-FILES-CONFIG-INVALID [pipeline] /streams/0/files/follow_redirects"],
         ),
     ];
     for (case, edits, expected) in cases {
@@ -300,7 +299,7 @@ fn files_without_a_manifest_file_uploader_are_refused() {
     );
     assert_eq!(
         refusal(&without),
-        ["RNL-FILES-UPLOADER-MISSING [connection] /streams/0/files"]
+        ["RNL-FILES-UPLOADER-MISSING [pipeline] /streams/0/files"]
     );
 }
 
@@ -308,17 +307,13 @@ fn files_without_a_manifest_file_uploader_are_refused() {
 fn a_destination_without_file_support_refuses_files() {
     let plain = variant(
         "plain",
-        &[(
-            "connection.yaml",
-            "manifest: gcs",
-            "manifest: plain-objects",
-        )],
+        &[("pipeline.yaml", "manifest: gcs", "manifest: plain-objects")],
     );
     assert_eq!(
         refusal(&plain),
-        ["RNL-FILES-UNSUPPORTED-DESTINATION [connection] /streams/0/files"]
+        ["RNL-FILES-UNSUPPORTED-DESTINATION [pipeline] /streams/0/files"]
     );
-    let diagnostics = runnel_core::load_connection(&plain, runnel_core::LoadScope::All, None)
+    let diagnostics = runnel_core::load_pipeline(&plain, runnel_core::LoadScope::All, None)
         .err()
         .unwrap()
         .0;
@@ -334,9 +329,9 @@ fn a_table_format_refuses_files_unless_it_says_otherwise() {
     let formatted = variant(
         "table-format",
         &[
-            ("connection.yaml", "manifest: gcs", "manifest: file-objects"),
+            ("pipeline.yaml", "manifest: gcs", "manifest: file-objects"),
             (
-                "connection.yaml",
+                "pipeline.yaml",
                 "    format: parquet\n",
                 "    format: parquet\n    table: files-refusing-format\n",
             ),
@@ -345,15 +340,15 @@ fn a_table_format_refuses_files_unless_it_says_otherwise() {
     // The same destination without the table format takes the files.
     let plain = variant(
         "table-format-none",
-        &[("connection.yaml", "manifest: gcs", "manifest: file-objects")],
+        &[("pipeline.yaml", "manifest: gcs", "manifest: file-objects")],
     );
     register_refusing_destinations();
     common::register_objects();
-    runnel_core::load_connection(&plain, runnel_core::LoadScope::All, None)
+    runnel_core::load_pipeline(&plain, runnel_core::LoadScope::All, None)
         .unwrap_or_else(|failure| panic!("{failure}"));
     assert_eq!(
         refusal(&formatted),
-        ["RNL-FILES-UNSUPPORTED-DESTINATION [connection] /streams/0/files"]
+        ["RNL-FILES-UNSUPPORTED-DESTINATION [pipeline] /streams/0/files"]
     );
     register_refusing_destinations();
     common::register_objects();
@@ -390,20 +385,20 @@ fn a_file_uploader_stream_without_a_files_block_is_refused() {
     std::fs::write(&bare, format!("{}{}", &text[..start], &text[end..])).unwrap();
     assert_eq!(
         refusal(&bare),
-        ["RNL-FILES-LIMITS-REQUIRED [connection] /streams/0/files"]
+        ["RNL-FILES-LIMITS-REQUIRED [pipeline] /streams/0/files"]
     );
 }
 
-/// The loader keeps the Connection document as read: YAML here. The raw folders must still find the
+/// The loader keeps the Pipeline document as read: YAML here. The raw folders must still find the
 /// stream's `files` block and its custom raw name in it.
 #[test]
-fn the_file_folders_are_found_in_a_yaml_connection() {
+fn the_file_folders_are_found_in_a_yaml_pipeline() {
     common::register_objects();
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("raw-files-yaml-connection");
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("raw-files-yaml-pipeline");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("source.yaml"), MEMOS_MANIFEST).unwrap();
     std::fs::write(
-        dir.join("connection.yaml"),
+        dir.join("pipeline.yaml"),
         "id: survey-memos-example
 config: {tenant: example}
 streams:
@@ -427,9 +422,9 @@ streams:
         "type: gcs\nbucket: example-bucket\nprefix: survey_memos/\nformat: parquet\nwrite_mode: append\nschema: {type: object, properties: {id: {type: string}}}\n",
     )
     .unwrap();
-    let loaded = fixture_connection::load(
+    let loaded = fixture_pipeline::load(
         &dir.join("source.yaml"),
-        &dir.join("connection.yaml"),
+        &dir.join("pipeline.yaml"),
         &dir.join("destination.yaml"),
     )
     .unwrap_or_else(|failure| panic!("{failure:?}"));

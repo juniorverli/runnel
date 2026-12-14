@@ -67,7 +67,7 @@ fn maintenance_plan_at(
         "conn",
         &stream.stream_key,
         &inputs.source_semantic_sha256,
-        &inputs.connection_semantic_sha256,
+        &inputs.pipeline_semantic_sha256,
         &inputs.destination_semantic_sha256,
         &target.destination_type,
         &target.plan.destination().unwrap().bucket,
@@ -180,7 +180,7 @@ fn date_scan_reads_actual_committed_stream_write_mode_output() {
     ] {
         let mut store = Store::new(&format!("mode-scan-{name}"));
         let mut project = Project::new("mode-scan", name, "append", false, true);
-        project.connection["streams"][0]["write_mode"] = json!("append");
+        project.pipeline["streams"][0]["write_mode"] = json!("append");
         let loaded = project.load().unwrap();
         let mapper = loaded.plan.mapper_of(0).unwrap();
         assert_eq!(
@@ -610,7 +610,7 @@ fn invalid_historical_date_fails_without_publishing_or_advancing_state() {
 }
 
 #[test]
-fn one_stream_maintenance_preserves_other_streams_in_the_original_connection_selection() {
+fn one_stream_maintenance_preserves_other_streams_in_the_original_pipeline_selection() {
     for name in ["avro", "parquet"] {
         let mut store = Store::new(name);
         let mut project = Project::new("multiple-streams", name, "append", true, true);
@@ -625,7 +625,7 @@ fn one_stream_maintenance_preserves_other_streams_in_the_original_connection_sel
             .as_array_mut()
             .unwrap()
             .push(other);
-        project.connection["streams"]
+        project.pipeline["streams"]
             .as_array_mut()
             .unwrap()
             .push(json!({"name":"other","sync_mode":"incremental"}));
@@ -651,8 +651,8 @@ fn one_stream_maintenance_preserves_other_streams_in_the_original_connection_sel
             json!({"source_path":["modified"],"source_type":"date-time"});
         let target = project.load().unwrap();
         assert_eq!(
-            initial.report.connection_semantic_sha256,
-            target.report.connection_semantic_sha256
+            initial.report.pipeline_semantic_sha256,
+            target.report.pipeline_semantic_sha256
         );
         let first = maintenance_plan_at(&mut store, &target, 0);
         rewrite(&mut store, &target, &first, "first-stream").unwrap();

@@ -80,9 +80,9 @@ impl SourceAdapter for BigQuerySource {
     fn compile_source_document(
         &self,
         source_document: &Value,
-        connection: &Value,
+        pipeline: &Value,
     ) -> Result<SourceDocumentPlan, runnel_core::Diagnostic> {
-        compile_document(source_document, connection)
+        compile_document(source_document, pipeline)
     }
 
     fn execute(&self, context: SourceRunContext<'_>) -> Result<ExecutionOutcome, ExecutionError> {
@@ -154,18 +154,18 @@ fn valid_api_root(raw: &str) -> bool {
 
 fn compile_document(
     document: &Value,
-    connection: &Value,
+    pipeline: &Value,
 ) -> Result<SourceDocumentPlan, runnel_core::Diagnostic> {
-    let config = connection
+    let config = pipeline
         .get("config")
         .and_then(Value::as_object)
         .cloned()
         .ok_or_else(|| {
             diag(
                 "RNL-BIGQUERY-CONFIG-INVALID",
-                "connection",
+                "pipeline",
                 "/config",
-                "Connection requires a BigQuery config object.",
+                "Pipeline requires a BigQuery config object.",
             )
         })?;
     if let Some(error) =
@@ -182,7 +182,7 @@ fn compile_document(
         .ok_or_else(|| {
             diag(
                 "RNL-BIGQUERY-IDENTIFIER-INVALID",
-                "connection",
+                "pipeline",
                 "/config/project",
                 "BigQuery project must be a valid GCP project identifier.",
             )
@@ -194,7 +194,7 @@ fn compile_document(
         .ok_or_else(|| {
             diag(
                 "RNL-BIGQUERY-IDENTIFIER-INVALID",
-                "connection",
+                "pipeline",
                 "/config/dataset",
                 "BigQuery dataset must be a valid identifier.",
             )
@@ -204,7 +204,7 @@ fn compile_document(
     {
         return Err(diag(
             "RNL-BIGQUERY-CONFIG-INVALID",
-            "connection",
+            "pipeline",
             "/config/api_root",
             "api_root must be an HTTPS URL (or loopback HTTP for local testing).",
         ));
@@ -238,7 +238,7 @@ fn compile_document(
     let cdc_enabled = config.get("replication_method").and_then(Value::as_str) == Some("cdc");
     if document.get("streams").is_none() {
         return crate::source_cdc::compile_dynamic_document(
-            connection,
+            pipeline,
             project,
             default_dataset,
             cdc_enabled,
@@ -390,7 +390,7 @@ fn compile_document(
         }));
     }
 
-    let selected_streams = parse_selection(connection, &streams)?;
+    let selected_streams = parse_selection(pipeline, &streams)?;
     let plan = SourceDocumentPlan {
         streams,
         selected_streams,
@@ -486,10 +486,10 @@ fn parse_cursor_kind(
 }
 
 fn parse_selection(
-    connection: &Value,
+    pipeline: &Value,
     streams: &[SourceStreamDefinition],
 ) -> Result<Vec<SelectedSourceStream>, runnel_core::Diagnostic> {
-    let Some(entries) = connection.get("streams").and_then(Value::as_array) else {
+    let Some(entries) = pipeline.get("streams").and_then(Value::as_array) else {
         return Ok((0..streams.len())
             .map(|source_index| SelectedSourceStream {
                 source_index,
@@ -500,9 +500,9 @@ fn parse_selection(
     if entries.is_empty() {
         return Err(diag(
             "RNL-BIGQUERY-SELECTION-INVALID",
-            "connection",
+            "pipeline",
             "/streams",
-            "Connection must select at least one stream.",
+            "Pipeline must select at least one stream.",
         ));
     }
     let mut seen = BTreeSet::new();
@@ -512,7 +512,7 @@ fn parse_selection(
         let name = entry.get("name").and_then(Value::as_str).ok_or_else(|| {
             diag(
                 "RNL-BIGQUERY-SELECTION-INVALID",
-                "connection",
+                "pipeline",
                 format!("{path}/name"),
                 "Selected stream must have a string name.",
             )
@@ -520,7 +520,7 @@ fn parse_selection(
         let source_index = streams.iter().position(|s| s.name == name).ok_or_else(|| {
             diag(
                 "RNL-BIGQUERY-SELECTION-INVALID",
-                "connection",
+                "pipeline",
                 format!("{path}/name"),
                 "Selected stream is not declared in the BigQuery source document.",
             )
@@ -528,9 +528,9 @@ fn parse_selection(
         if !seen.insert(source_index) {
             return Err(diag(
                 "RNL-BIGQUERY-SELECTION-INVALID",
-                "connection",
+                "pipeline",
                 format!("{path}/name"),
-                "Duplicate selected stream in connection.",
+                "Duplicate selected stream in pipeline.",
             ));
         }
         let sync_mode = match entry.get("sync_mode").and_then(Value::as_str) {
@@ -539,7 +539,7 @@ fn parse_selection(
                 if streams[source_index].cursor_field.is_none() {
                     return Err(diag(
                         "RNL-BIGQUERY-SELECTION-INVALID",
-                        "connection",
+                        "pipeline",
                         format!("{path}/sync_mode"),
                         "Incremental sync_mode requires cursor_field on the stream.",
                     ));
@@ -549,7 +549,7 @@ fn parse_selection(
             Some(_) => {
                 return Err(diag(
                     "RNL-BIGQUERY-SELECTION-INVALID",
-                    "connection",
+                    "pipeline",
                     format!("{path}/sync_mode"),
                     "sync_mode must be full_refresh or incremental.",
                 ));

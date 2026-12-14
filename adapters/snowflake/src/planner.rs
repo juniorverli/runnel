@@ -274,7 +274,7 @@ pub fn plan_commit_transaction(
     database: &str,
     schema: &str,
     control_table: &str,
-    connection_id: &str,
+    pipeline_id: &str,
     run_key: &str,
     streams: &[StreamLoadPlan],
 ) -> Result<PlannedTransaction, PlannerError> {
@@ -286,11 +286,11 @@ pub fn plan_commit_transaction(
         format!("CREATE SCHEMA IF NOT EXISTS {q_db}.{q_schema}"),
         format!(
             "CREATE TABLE IF NOT EXISTS {q_control} (\
-             \"connection_id\" VARCHAR NOT NULL, \
+             \"pipeline_id\" VARCHAR NOT NULL, \
              \"run_key\" VARCHAR, \
              \"status\" VARCHAR NOT NULL, \
              \"updated_at\" TIMESTAMP_TZ NOT NULL, \
-             PRIMARY KEY (\"connection_id\"))"
+             PRIMARY KEY (\"pipeline_id\"))"
         ),
     ];
 
@@ -402,18 +402,18 @@ pub fn plan_commit_transaction(
     // Control-row CAS update inside the same transaction.
     stmts.push(format!(
         "MERGE INTO {q_control} AS c \
-         USING (SELECT ? AS \"connection_id\", ? AS \"run_key\") AS r \
-         ON c.\"connection_id\" = r.\"connection_id\" \
+         USING (SELECT ? AS \"pipeline_id\", ? AS \"run_key\") AS r \
+         ON c.\"pipeline_id\" = r.\"pipeline_id\" \
          WHEN MATCHED AND (c.\"run_key\" IS NULL OR c.\"run_key\" <> r.\"run_key\") \
          THEN UPDATE SET c.\"run_key\" = r.\"run_key\", c.\"status\" = 'COMMITTED', c.\"updated_at\" = CURRENT_TIMESTAMP() \
          WHEN NOT MATCHED \
-         THEN INSERT (\"connection_id\", \"run_key\", \"status\", \"updated_at\") \
-         VALUES (r.\"connection_id\", r.\"run_key\", 'COMMITTED', CURRENT_TIMESTAMP())"
+         THEN INSERT (\"pipeline_id\", \"run_key\", \"status\", \"updated_at\") \
+         VALUES (r.\"pipeline_id\", r.\"run_key\", 'COMMITTED', CURRENT_TIMESTAMP())"
     ));
     stmts.push("COMMIT".to_owned());
 
     let mut bindings = BTreeMap::new();
-    bindings.insert("1".to_owned(), BindParam::text(connection_id));
+    bindings.insert("1".to_owned(), BindParam::text(pipeline_id));
     bindings.insert("2".to_owned(), BindParam::text(run_key));
 
     let statement_count = stmts.len();

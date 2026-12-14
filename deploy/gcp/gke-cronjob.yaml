@@ -40,8 +40,8 @@ spec:
               image: "ghcr.io/juniorverli/runnel:<version>@sha256:<image-digest>"
               args:
                 - "run"
-                - "--connection"
-                - "/etc/runnel/config/connections/example-connection/connection.yaml"
+                - "--pipeline"
+                - "/etc/runnel/config/pipelines/example-pipeline/pipeline.yaml"
                 - "--idempotency-key"
                 - "$(RUNNEL_JOB_NAME)"
                 - "--json"
@@ -60,9 +60,9 @@ spec:
                       containerName: runnel
                       resource: limits.memory
                       divisor: "1"
-                # Optional pin: sha256 of connection.yaml (`runnel validate` prints it).
-                # - name: RUNNEL_CONNECTION_CONFIG_SHA256
-                #   value: "<sha256-of-connection-document>"
+                # Optional pin: sha256 of pipeline.yaml (`runnel validate` prints it).
+                # - name: RUNNEL_PIPELINE_CONFIG_SHA256
+                #   value: "<sha256-of-pipeline-document>"
                 # Required for BigQuery destinations; ignored by GCS destinations.
                 # - name: RUNNEL_CONTROL_BUCKET
                 #   value: "example-control-bucket"
@@ -80,7 +80,7 @@ spec:
                   drop:
                     - ALL
               volumeMounts:
-                # Preserves the bundle layout (`connections/` beside `manifests/`) so `source.manifest`
+                # Preserves the bundle layout (`pipelines/` beside `manifests/`) so `source.manifest`
                 # (`example-source`, the folder `manifests/example-source/`) resolves inside `/etc/runnel/config`.
                 - name: runnel-config
                   mountPath: /etc/runnel/config
@@ -92,10 +92,10 @@ spec:
           volumes:
             - name: runnel-config
               configMap:
-                name: runnel-connection-config
+                name: runnel-pipeline-config
                 items:
-                  - key: connection.yaml
-                    path: connections/example-connection/connection.yaml
+                  - key: pipeline.yaml
+                    path: pipelines/example-pipeline/pipeline.yaml
                   - key: manifest.yaml
                     path: manifests/example-source/manifest.yaml
             - name: tmp

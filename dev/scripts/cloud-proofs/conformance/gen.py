@@ -2,7 +2,7 @@
 import os, sys
 
 root = sys.argv[1]
-# PROOF_TAG and PROOF_DATA name the connections and the data directory; PROOF_SETS picks the sets (see cloud.sh).
+# PROOF_TAG and PROOF_DATA name the pipelines and the data directory; PROOF_SETS picks the sets (see cloud.sh).
 TAG = os.environ.get("PROOF_TAG", "conf")
 DATA = os.environ.get("PROOF_DATA", "conformance")
 ALL = [("runnel", "runnel", "direct"), ("airbyte", "airbyte", "direct"), ("airbyte-raw", "airbyte", "legacy_raw")]
@@ -18,10 +18,10 @@ for name, profile, layout in SETS:
         "api_version: runnel/v1\nbucket: example-bucket\nformat: parquet\n"
         f"id: gcs-runnel-e2e-{TAG}-{name}\nkind: destination\nprefix: e2e-{DATA}/{name}/\ntype: gcs\n"
     )
-    open(os.path.join(d, "connection.yaml"), "w").write(
+    open(os.path.join(d, "pipeline.yaml"), "w").write(
         "api_version: runnel/v1\n"
         f"id: runnel-e2e-{TAG}-{name}\n"
-        "destination: destination.yaml\nkind: connection\noutput:\n"
+        "destination: destination.yaml\nkind: pipeline\noutput:\n"
         f"  column_profile: {profile}\n  record_layout: {layout}\n"
         "  schema:\n    properties:\n      id:\n        type: integer\n      name:\n        type: string\n"
         "      url:\n        format: uri\n        type: string\n    required:\n    - id\n    - name\n    - url\n"

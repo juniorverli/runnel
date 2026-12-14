@@ -1,0 +1,83 @@
+# Runnel loads the bundled PokeAPI source into PostgreSQL 17.
+#
+#   cp .env.example .env     # then replace the placeholder password in .env
+#   docker compose --file compose.yaml up --build --exit-code-from run
+#
+# This file was validated as a file. It has not been run: the image is built by deploy/Dockerfile in
+# the release profile, which was not built for this example. Read docs/operations/docker-compose.md.
+#
+# `runnel` shares the network of the `postgres` service, so it reaches the database on `localhost`.
+# The PostgreSQL destination accepts `ssl_mode: disable` only for a loopback host; to reach a
+# database at another host name, leave `ssl_mode` out and give the server a certificate (TLS with
+# host name verification is the default).
+
+name: runnel-pokeapi-postgres
+
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: runnel
+      POSTGRES_USER: runnel
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env, see .env.example}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready --username=runnel --dbname=runnel"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+
+  # Writes the Pipeline (pokeapi to postgres) into the `bundle` volume, then exits.
+  create:
+    image: runnel-example:postgres-destination
+    build:
+      context: ../..
+      dockerfile: deploy/Dockerfile
+      target: runtime
+      args:
+        # The two features this load needs: the HTTP source and the PostgreSQL destination.
+        # `env:` references resolve in every build.
+        RUNNEL_FEATURES: http,postgres-destination
+    network_mode: "service:postgres"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env, see .env.example}
+    command:
+      - pipeline
+      - create
+      - --pipeline=pokeapi-postgres
+      - --source=pokeapi
+      - --destination=postgres
+      - --destination-value=host=localhost
+      - --destination-value=database=runnel
+      - --destination-value=username=runnel
+      - --destination-value=ssl_mode=disable
+      - --destination-secret=password_secret=env:POSTGRES_PASSWORD
+      - --write-mode=overwrite
+      - --force
+      - --yes
+    volumes:
+      - bundle:/home/runnel
+
+  # One load. Each run replaces the table `runnel_pokemon` with the current list.
+  run:
+    image: runnel-example:postgres-destination
+    pull_policy: never
+    network_mode: "service:postgres"
+    depends_on:
+      create:
+        condition: service_completed_successfully
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env, see .env.example}
+    command:
+      - run
+      - --pipeline=pipelines/pokeapi-postgres/pipeline.yaml
+    volumes:
+      - bundle:/home/runnel
+
+volumes:
+  postgres-data:
+  bundle:

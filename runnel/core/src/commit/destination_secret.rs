@@ -11,14 +11,14 @@ use std::time::Duration;
 #[allow(clippy::too_many_arguments)]
 pub fn pending_destination_secret_version(
     store: &mut impl CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     destination_type: &str,
     key: &str,
     reference: &str,
     expected_namespace: Option<&str>,
     timeout: Duration,
 ) -> Result<Option<String>, CommitError> {
-    if !valid_segment(connection_id)
+    if !valid_segment(pipeline_id)
         || !valid_segment(destination_type)
         || !valid_segment(key)
         || reference.len() > 512
@@ -27,7 +27,7 @@ pub fn pending_destination_secret_version(
     {
         return Err(CommitError::InvalidPreparedOutput);
     }
-    let Some(object) = store.read(&pointer_path(connection_id), timeout)? else {
+    let Some(object) = store.read(&pointer_path(pipeline_id), timeout)? else {
         return Ok(None);
     };
     check_pointer_object(&object)?;

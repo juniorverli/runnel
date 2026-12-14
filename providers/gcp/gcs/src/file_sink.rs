@@ -1,7 +1,7 @@
 //! The Cloud Storage [`FileSink`]: raw files landed beside the data, on the streaming upload of
 //! `runnel-gcs-client`.
 //!
-//! Layout: `gs://<bucket>/<prefix>/raw/<connection>/_files/<stream>/<name>`. The stage passes the
+//! Layout: `gs://<bucket>/<prefix>/raw/<pipeline>/_files/<stream>/<name>`. The stage passes the
 //! part from `raw/` on; this sink adds the destination prefix.
 //!
 //! Commit semantics (the design's section 3):

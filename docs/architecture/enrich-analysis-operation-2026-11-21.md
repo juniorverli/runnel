@@ -35,7 +35,7 @@ field is cached on its own, so the call carries only what the row lacks.
 ### Fields
 
 - A **built-in field** is a preset: `summary` (one string) and `sentiment` (`sentiment` and `score`). It has a
-  built-in schema and a default instruction. The connection may override the instruction with `instructions:`.
+  built-in schema and a default instruction. The pipeline may override the instruction with `instructions:`.
 - A **manual field** is a JSON-schema property written under `fields:`. Its `instructions:` is inline text, or
   `{file: <relative path>}`, read into the block before any digest is taken.
 - A **group** lists fields that depend on each other (`groups: {name: [field, ...]}`). A group is requested and
@@ -69,7 +69,7 @@ SHA-256 of the field's digest and the input: the audio's SHA-256, or the input t
 field's name, its properties, which of them are required, its instruction text, the model, the thinking budget,
 the generation settings, the built-in version and the digest of its group. So:
 
-- a rerun, a relanded audio file and a new connection over the same input find the entries and pay nothing;
+- a rerun, a relanded audio file and a new pipeline over the same input find the entries and pay nothing;
 - adding a field asks only that field, for the rows the run visits;
 - changing one field's instructions or schema asks only that field; a group re-asks as a unit;
 - removing a field leaves its entries in the cache: they are the archive of paid answers.
@@ -83,10 +83,10 @@ its enum or range, a required value missing) is `invalid_output`: nothing of it 
 
 ### Forward and backfill
 
-A new field is asked for the rows the connection processes from then on, through the normal incremental window.
+A new field is asked for the rows the pipeline processes from then on, through the normal incremental window.
 Old rows keep their values and make no call; a row's missing field stays null.
 
-`runnel-enrich run --backfill <field>[,<field>]` reads the input from its start over a fresh control, so the connection's
+`runnel-enrich run --backfill <field>[,<field>]` reads the input from its start over a fresh control, so the pipeline's
 cursor is neither read nor moved. A row that lacks a named field asks one call, with only the named fields that are
 missing (and their groups). A row that has them all makes no call and produces no row. Its output row is a new
 version (the output is `append_deduped` by key, and the greatest `enriched_at` wins), with every other column taken
@@ -99,8 +99,8 @@ finished rows are in the cache, so the next run resumes and pays for the rest on
 
 ### Prune
 
-`runnel-enrich cache prune --connection <path>...` lists the field entries of the destination, finds the entries whose
-digest none of the connections names, and reports them. `--delete` removes the unreferenced entries stored more
+`runnel-enrich cache prune --pipeline <path>...` lists the field entries of the destination, finds the entries whose
+digest none of the pipelines names, and reports them. `--delete` removes the unreferenced entries stored more
 than `--retention-days` ago (30 by default). Without `--delete` nothing is removed.
 
 ### Output and plan
@@ -132,7 +132,7 @@ Registry codes in `engine/registry/diagnostics.tsv`: `ENR-ANALYSIS-AUTOMATIC-UNK
 | `structured` | none | unchanged | unchanged | unchanged |
 
 The old kinds keep their per-operation cache. They are not rewritten onto the field cache, so an upgrade re-asks
-nothing: no first-run re-ask, and no change in `runnel-enrich plan` for a connection that does not use `analysis`. The
+nothing: no first-run re-ask, and no change in `runnel-enrich plan` for a pipeline that does not use `analysis`. The
 tests `digest.rs`, `columns.rs` and `executor.rs` in `enrich/engine/tests` pin their digests, columns, provider
 requests (instruction, response schema and call key) and rows, and must stay green.
 

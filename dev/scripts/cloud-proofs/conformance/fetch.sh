@@ -15,7 +15,7 @@ for set in "${SETS[@]}"; do
     dir="${WORK}/dl/${set}"
     rm -rf "${dir}"
     mkdir -p "${dir}/segments" "${dir}/view"
-    gcloud storage cp --project "${PROJECT}" "gs://${BUCKET}/connections/${id}/commit-pointer.json" "${dir}/pointer.json" >/dev/null
+    gcloud storage cp --project "${PROJECT}" "gs://${BUCKET}/pipelines/${id}/commit-pointer.json" "${dir}/pointer.json" >/dev/null
     python3 -I "${POINTER_PY}" shape "${dir}/pointer.json" >"${dir}/shape.json"
     python3 -I "${POINTER_PY}" segment-paths "${dir}/pointer.json" pokemon >"${dir}/segments.paths"
     while IFS= read -r path; do

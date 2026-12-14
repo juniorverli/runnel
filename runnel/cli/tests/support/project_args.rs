@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 mod legacy_args;
 
 /// The three paths a project manifest names, read without the adapter registry (the test process
-/// has not registered the build's adapters): the source manifest, the legacy connection and the
+/// has not registered the build's adapters): the source manifest, the legacy pipeline and the
 /// legacy destination, all relative to the project's directory.
 fn paths(project: &Path) -> (PathBuf, PathBuf, PathBuf) {
     let text = std::fs::read_to_string(project)
@@ -20,28 +20,28 @@ fn paths(project: &Path) -> (PathBuf, PathBuf, PathBuf) {
     let manifest = value["source"]["manifest"]
         .as_str()
         .unwrap_or("manifest.yaml");
-    let connection = value["connection"]
+    let pipeline = value["pipeline"]
         .as_str()
-        .unwrap_or_else(|| panic!("{}: connection is not a path", project.display()));
+        .unwrap_or_else(|| panic!("{}: pipeline is not a path", project.display()));
     let destination = value["destination"]["config"]
         .as_str()
         .unwrap_or_else(|| panic!("{}: destination.config is not a path", project.display()));
     (
         directory.join(manifest),
-        directory.join(connection),
+        directory.join(pipeline),
         directory.join(destination),
     )
 }
 
-/// The three direct paths a project names: `--source <manifest> --connection <file>
+/// The three direct paths a project names: `--source <manifest> --pipeline <file>
 /// --destination <file>`.
 pub(crate) fn triple(project: &Path) -> Vec<String> {
-    let (source, connection, destination) = paths(project);
+    let (source, pipeline, destination) = paths(project);
     legacy_args::expand(&[
         "--source".to_owned(),
         source.to_string_lossy().into_owned(),
-        "--connection".to_owned(),
-        connection.to_string_lossy().into_owned(),
+        "--pipeline".to_owned(),
+        pipeline.to_string_lossy().into_owned(),
         "--destination".to_owned(),
         destination.to_string_lossy().into_owned(),
     ])

@@ -1,7 +1,7 @@
 //! What the person sees of the three token limits: the per-call limits, the stage total with the
 //! tokens used in the current period, and the installation total with the ledger's use.
 //!
-//! [`View`] is plain data: [`View::to_json`] gives the `limits` object (`call`, `connection`,
+//! [`View`] is plain data: [`View::to_json`] gives the `limits` object (`call`, `pipeline`,
 //! `global`) that `runnel-enrich describe --json` and `status` carry, and [`View::lines`] the text. Reading
 //! the use is separate ([`stage_usage`], [`crate::ledger::usage`]), so a command that stays offline
 //! builds the view without it and prints the limits only.
@@ -29,11 +29,11 @@ pub struct StageUsage {
 /// The store's failure, or a spend record that does not read.
 pub fn stage_usage<C: runnel_core::commit::CommitControlPort>(
     results: &ResultStore<C>,
-    connection: &str,
+    pipeline: &str,
     period: Option<Period>,
     at: DateTime<Utc>,
 ) -> Result<StageUsage, String> {
-    let (usd, tokens) = spend::spent_in(results, connection, period, at.date_naive())?;
+    let (usd, tokens) = spend::spent_in(results, pipeline, period, at.date_naive())?;
     Ok(StageUsage { tokens, usd })
 }
 
@@ -75,7 +75,7 @@ impl View<'_> {
         })
     }
 
-    fn connection(&self) -> Value {
+    fn pipeline(&self) -> Value {
         let budget = self.block.budget.as_ref();
         let limit = budget.and_then(|b| b.max_tokens);
         let used = self.stage_usage.map(|usage| usage.tokens);
@@ -107,11 +107,11 @@ impl View<'_> {
         })
     }
 
-    /// The `limits` object: `{"call": {...}, "connection": {...}, "global": {...} or null}`.
+    /// The `limits` object: `{"call": {...}, "pipeline": {...}, "global": {...} or null}`.
     pub fn to_json(&self) -> Value {
         json!({
             "call": self.call(),
-            "connection": self.connection(),
+            "pipeline": self.pipeline(),
             "global": self.global_value(),
         })
     }

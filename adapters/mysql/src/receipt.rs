@@ -18,7 +18,7 @@ pub(crate) struct Receipt {
     pub source_schema_observations:
         BTreeMap<String, runnel_core::execution::SourceSchemaObservation>,
     pub schema_version: u32,
-    pub connection_id: String,
+    pub pipeline_id: String,
     pub run_id: String,
     pub attempt_id: String,
     pub created_at: DateTime<Utc>,
@@ -43,14 +43,14 @@ impl Receipt {
     pub fn path(&self) -> String {
         format!(
             "{COMMIT_PREFIX}/{}/{}/{}.json",
-            self.connection_id, self.run_id, self.attempt_id
+            self.pipeline_id, self.run_id, self.attempt_id
         )
     }
 
     fn facts(&self) -> ExternalRecordFacts<'_> {
         ExternalRecordFacts {
             schema_version: self.schema_version,
-            connection_id: &self.connection_id,
+            pipeline_id: &self.pipeline_id,
             run_id: &self.run_id,
             attempt_id: &self.attempt_id,
             created_at: self.created_at,
@@ -76,7 +76,7 @@ impl TerminalRecordReader for TerminalRecords {
         &self,
         reference: &ObjectRef,
         bytes: &[u8],
-        connection: &str,
+        pipeline: &str,
         run: &str,
     ) -> Result<RunManifest, CommitError> {
         let record: Receipt =
@@ -85,7 +85,7 @@ impl TerminalRecordReader for TerminalRecords {
         validate_external_record(
             &facts,
             reference,
-            connection,
+            pipeline,
             run,
             &ExternalRecordRules {
                 destination_type: DESTINATION_TYPE,
@@ -115,11 +115,11 @@ impl TerminalRecordReader for TerminalRecords {
         &self,
         reference: &ObjectRef,
         bytes: &[u8],
-        connection: &str,
+        pipeline: &str,
         run: &str,
     ) -> Result<TerminalRunStatus, CommitError> {
         Ok(self
-            .run_manifest(reference, bytes, connection, run)?
+            .run_manifest(reference, bytes, pipeline, run)?
             .external_terminal_status(DESTINATION_TYPE))
     }
 

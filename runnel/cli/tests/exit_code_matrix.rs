@@ -23,25 +23,25 @@ fn rows() -> Vec<Row> {
             args: &["validate"],
             code: 2,
             stdout: "",
-            stderr: "RNL-CLI-CONNECTION-REQUIRED [connection] Provide --connection.\n",
+            stderr: "RNL-CLI-PIPELINE-REQUIRED [pipeline] Provide --pipeline.\n",
         },
         Row {
             args: &["validate", "--json"],
             code: 2,
             stdout: "",
-            stderr: "[{\"code\":\"RNL-CLI-CONNECTION-REQUIRED\",\"document\":\"connection\",\"path\":\"\",\"message\":\"Provide --connection.\"}]\n",
+            stderr: "[{\"code\":\"RNL-CLI-PIPELINE-REQUIRED\",\"document\":\"pipeline\",\"path\":\"\",\"message\":\"Provide --pipeline.\"}]\n",
         },
         Row {
-            args: &["validate", "--connection", "missing.yaml"],
+            args: &["validate", "--pipeline", "missing.yaml"],
             code: 2,
             stdout: "",
-            stderr: "RNL-FILE-READ [connection] Document file could not be read.\n",
+            stderr: "RNL-FILE-READ [pipeline] Document file could not be read.\n",
         },
         Row {
-            args: &["validate", "--connection", "missing.yaml", "--json"],
+            args: &["validate", "--pipeline", "missing.yaml", "--json"],
             code: 2,
             stdout: "",
-            stderr: "[{\"code\":\"RNL-FILE-READ\",\"document\":\"connection\",\"path\":\"\",\"message\":\"Document file could not be read.\"}]\n",
+            stderr: "[{\"code\":\"RNL-FILE-READ\",\"document\":\"pipeline\",\"path\":\"\",\"message\":\"Document file could not be read.\"}]\n",
         },
         Row {
             args: &["manifest", "config-schema", "--source", "missing.yaml"],
@@ -50,33 +50,33 @@ fn rows() -> Vec<Row> {
             stderr: "RNL-COMMAND-MOVED: manifest config-schema moved to runnel source describe <id>\n",
         },
         Row {
-            args: &["discover", "--connection", "missing.yaml"],
+            args: &["discover", "--pipeline", "missing.yaml"],
             code: 2,
             stdout: "",
-            stderr: "RNL-FILE-READ [connection] Document file could not be read.\n\n",
+            stderr: "RNL-FILE-READ [pipeline] Document file could not be read.\n\n",
         },
         Row {
-            args: &["dry-run", "--connection", "missing.yaml", "--json"],
+            args: &["dry-run", "--pipeline", "missing.yaml", "--json"],
             code: 2,
             stdout: "",
-            stderr: "[{\"code\":\"RNL-FILE-READ\",\"document\":\"connection\",\"path\":\"\",\"message\":\"Document file could not be read.\"}]\n",
+            stderr: "[{\"code\":\"RNL-FILE-READ\",\"document\":\"pipeline\",\"path\":\"\",\"message\":\"Document file could not be read.\"}]\n",
         },
         Row {
-            args: &["check", "--connection", "missing.yaml", "--json"],
+            args: &["check", "--pipeline", "missing.yaml", "--json"],
             code: 2,
             stdout: "",
-            stderr: "[{\"code\":\"RNL-FILE-READ\",\"document\":\"connection\",\"path\":\"\",\"message\":\"Document file could not be read.\"}]\n",
+            stderr: "[{\"code\":\"RNL-FILE-READ\",\"document\":\"pipeline\",\"path\":\"\",\"message\":\"Document file could not be read.\"}]\n",
         },
         Row {
-            args: &["read", "--connection", "missing.yaml"],
+            args: &["read", "--pipeline", "missing.yaml"],
             code: 2,
             stdout: "",
-            stderr: "RNL-FILE-READ [connection] Document file could not be read.\n\n",
+            stderr: "RNL-FILE-READ [pipeline] Document file could not be read.\n\n",
         },
         Row {
             args: &[
                 "read",
-                "--connection",
+                "--pipeline",
                 "missing.yaml",
                 "--state",
                 "missing.json",
@@ -89,7 +89,7 @@ fn rows() -> Vec<Row> {
             args: &[
                 "state",
                 "reset",
-                "--connection",
+                "--pipeline",
                 "c.yaml",
                 "--stream-key",
                 "s",
@@ -113,20 +113,13 @@ fn rows() -> Vec<Row> {
             stderr: "State import failed: RNL-STATE-IMPORT-CONFIGURATION-INVALID\n",
         },
         Row {
-            args: &["status", "--connection", "c.yaml", "--run-id", "r"],
+            args: &["status", "--pipeline", "c.yaml", "--run-id", "r"],
             code: 2,
             stdout: "",
             stderr: "Status unavailable: RNL-STATUS-RUN-ID-INVALID\n",
         },
         Row {
-            args: &[
-                "status",
-                "--connection",
-                "c.yaml",
-                "--run-id",
-                "r",
-                "--json",
-            ],
+            args: &["status", "--pipeline", "c.yaml", "--run-id", "r", "--json"],
             code: 2,
             stdout: "{\"code\":\"RNL-STATUS-RUN-ID-INVALID\",\"hint\":\"Pass the run id as a UUID, as run prints it.\"}\n",
             stderr: "",
@@ -149,7 +142,7 @@ fn rows() -> Vec<Row> {
                 "inventory",
                 "--bucket",
                 "bkt",
-                "--connection-id",
+                "--pipeline-id",
                 "c",
                 "--stream",
                 "s",
@@ -168,7 +161,7 @@ fn rows() -> Vec<Row> {
             args: &[
                 "history",
                 "audit",
-                "--connection-id",
+                "--pipeline-id",
                 "c",
                 "--bucket",
                 "b",
@@ -182,19 +175,19 @@ fn rows() -> Vec<Row> {
             args: &["run"],
             code: 2,
             stdout: "",
-            stderr: "configuration_invalid\nRNL-CLI-CONNECTION-REQUIRED [connection] Provide --connection.\n",
+            stderr: "configuration_invalid\nRNL-CLI-PIPELINE-REQUIRED [pipeline] Provide --pipeline.\n",
         },
         Row {
             args: &["run", "--json"],
             code: 2,
             stdout: "",
-            stderr: "{\"code\":\"configuration_invalid\",\"diagnostics\":[{\"code\":\"RNL-CLI-CONNECTION-REQUIRED\",\"document\":\"connection\",\"message\":\"Provide --connection.\",\"path\":\"\"}],\"hint\":\"Run runnel validate against the same connection and fix the diagnostics.\"}\n",
+            stderr: "{\"code\":\"configuration_invalid\",\"diagnostics\":[{\"code\":\"RNL-CLI-PIPELINE-REQUIRED\",\"document\":\"pipeline\",\"message\":\"Provide --pipeline.\",\"path\":\"\"}],\"hint\":\"Run runnel validate against the same pipeline and fix the diagnostics.\"}\n",
         },
         Row {
             args: &["serve"],
             code: 2,
             stdout: "",
-            stderr: "runnel serve configuration is invalid\nRNL-CLI-CONNECTION-REQUIRED [connection] Provide --connection.\n",
+            stderr: "runnel serve configuration is invalid\nRNL-CLI-PIPELINE-REQUIRED [pipeline] Provide --pipeline.\n",
         },
         Row {
             args: &["destination", "spec", "--type", "nope"],
@@ -203,22 +196,22 @@ fn rows() -> Vec<Row> {
             stderr: "RNL-COMMAND-MOVED: destination spec moved to runnel destination describe <id>\n",
         },
         Row {
-            args: &["destination", "check", "--connection", "missing.yaml"],
+            args: &["destination", "check", "--pipeline", "missing.yaml"],
             code: 2,
             stdout: "",
-            stderr: "RNL-FILE-READ [connection] Document file could not be read.\n",
+            stderr: "RNL-FILE-READ [pipeline] Document file could not be read.\n",
         },
         Row {
             args: &["destination", "check", "--destination", "missing.yaml"],
             code: 2,
             stdout: "",
-            stderr: "RNL-COMMAND-MOVED: destination check --destination moved to runnel destination check --connection <file>\n",
+            stderr: "RNL-COMMAND-MOVED: destination check --destination moved to runnel destination check --pipeline <file>\n",
         },
         Row {
             args: &[
                 "destination",
                 "check",
-                "--connection",
+                "--pipeline",
                 "missing.yaml",
                 "--timeout-seconds",
                 "0",
@@ -231,7 +224,7 @@ fn rows() -> Vec<Row> {
             args: &[
                 "state",
                 "reset",
-                "--connection",
+                "--pipeline",
                 "c.yaml",
                 "--stream-key",
                 "",
@@ -246,13 +239,13 @@ fn rows() -> Vec<Row> {
             args: &["read"],
             code: 2,
             stdout: "",
-            stderr: "RNL-CLI-CONNECTION-REQUIRED [connection] Provide --connection.\n\n",
+            stderr: "RNL-CLI-PIPELINE-REQUIRED [pipeline] Provide --pipeline.\n\n",
         },
         Row {
-            args: &["discover", "--connection", "missing.yaml", "--json"],
+            args: &["discover", "--pipeline", "missing.yaml", "--json"],
             code: 2,
             stdout: "",
-            stderr: "{\"error\":\"RNL-FILE-READ [connection] Document file could not be read.\\n\"}\n",
+            stderr: "{\"error\":\"RNL-FILE-READ [pipeline] Document file could not be read.\\n\"}\n",
         },
     ];
     rows
@@ -290,8 +283,7 @@ streams:
       schema: {type: object, properties: {id: {type: integer}}}
 ";
 
-const CONNECTION: &str =
-    "id: exit-matrix\nstreams:\n  - name: items\n    sync_mode: full_refresh\n";
+const PIPELINE: &str = "id: exit-matrix\nstreams:\n  - name: items\n    sync_mode: full_refresh\n";
 
 /// A GCS destination, so the rows need no Cargo feature beyond the default ones.
 const DESTINATION: &str =
@@ -299,7 +291,7 @@ const DESTINATION: &str =
 
 const TRIO: [(&str, &str); 3] = [
     ("source.yaml", SOURCE),
-    ("connection.yaml", CONNECTION),
+    ("pipeline.yaml", PIPELINE),
     ("destination.yaml", DESTINATION),
 ];
 
@@ -310,8 +302,8 @@ fn input_rows() -> Vec<InputRow> {
                 "run",
                 "--source",
                 "source.yaml",
-                "--connection",
-                "connection.yaml",
+                "--pipeline",
+                "pipeline.yaml",
                 "--destination",
                 "destination.yaml",
                 "--idempotency-key",
@@ -327,8 +319,8 @@ fn input_rows() -> Vec<InputRow> {
                 "run",
                 "--source",
                 "source.yaml",
-                "--connection",
-                "connection.yaml",
+                "--pipeline",
+                "pipeline.yaml",
                 "--destination",
                 "destination.yaml",
                 "--idempotency-key",
@@ -347,29 +339,29 @@ fn input_rows() -> Vec<InputRow> {
                 "run",
                 "--source",
                 "source.yaml",
-                "--connection",
-                "connection.yaml",
+                "--pipeline",
+                "pipeline.yaml",
                 "--destination",
                 "destination.yaml",
                 "--idempotency-key",
                 "matrix-key",
             ],
-            // A pin that cannot match the Connection document's digest.
+            // A pin that cannot match the Pipeline document's digest.
             env: &[(
-                "RUNNEL_CONNECTION_CONFIG_SHA256",
+                "RUNNEL_PIPELINE_CONFIG_SHA256",
                 "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
             )],
             code: 2,
             stdout: "",
-            stderr: "RNL-RUN-CONNECTION-CONFIG-MISMATCH\n",
+            stderr: "RNL-RUN-PIPELINE-CONFIG-MISMATCH\n",
         },
         InputRow {
             args: &[
                 "serve",
                 "--source",
                 "source.yaml",
-                "--connection",
-                "connection.yaml",
+                "--pipeline",
+                "pipeline.yaml",
                 "--destination",
                 "destination.yaml",
                 "--bind",
@@ -389,7 +381,7 @@ fn run(index: usize, args: &[&str]) -> Output {
 }
 
 /// Runs one row in a fresh directory named `name` that holds `files`, with `env` set. The
-/// Connection pin and the source manifest variable are always unset first, so a row never
+/// Pipeline pin and the source manifest variable are always unset first, so a row never
 /// inherits either from the shell.
 fn run_in(name: &str, args: &[&str], files: &[(&str, &str)], env: &[(&str, &str)]) -> Output {
     let dir =
@@ -408,7 +400,7 @@ fn run_in(name: &str, args: &[&str], files: &[(&str, &str)], env: &[(&str, &str)
     );
     let output = Command::new(env!("CARGO_BIN_EXE_runnel"))
         .args(args)
-        .env_remove("RUNNEL_CONNECTION_CONFIG_SHA256")
+        .env_remove("RUNNEL_PIPELINE_CONFIG_SHA256")
         .envs(env.iter().copied())
         .current_dir(&dir)
         .stdin(Stdio::null())
@@ -478,7 +470,7 @@ struct FileRow {
 /// An incremental stream with a `datetime` cursor, so a state file can name a cursor.
 const INCREMENTAL_SOURCE: &str = r#"{"type":"DeclarativeSource","version":"7.28.0","check":{"type":"CheckStream","stream_names":["items"]},"streams":[{"type":"DeclarativeStream","name":"items","retriever":{"type":"SimpleRetriever","requester":{"type":"HttpRequester","url":"https://example.invalid/items"},"record_selector":{"type":"RecordSelector","extractor":{"type":"DpathExtractor","field_path":["items"]}}},"schema_loader":{"type":"InlineSchemaLoader","schema":{"type":"object","properties":{"updated_at":{"type":"string","format":"date-time"}}}},"incremental_sync":{"type":"DatetimeBasedCursor","cursor_field":"updated_at","datetime_format":"%Y-%m-%d","cursor_datetime_formats":["%Y-%m-%d","%Y-%m-%dT%H:%M:%SZ"],"start_datetime":{"type":"MinMaxDatetime","datetime":"2020-01-01"},"end_datetime":"{{ today_utc() }}","start_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"start"},"end_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"end"}}}]}"#;
 
-const INCREMENTAL_CONNECTION: &str =
+const INCREMENTAL_PIPELINE: &str =
     "id: import-test\nstreams:\n  - name: items\n    sync_mode: incremental\n";
 
 const INCREMENTAL_DESTINATION: &str = "type: gcs
@@ -503,8 +495,8 @@ fn file_rows() -> Vec<FileRow> {
                 "airbyte",
                 "--source",
                 "source.yaml",
-                "--connection",
-                "connection.yaml",
+                "--pipeline",
+                "pipeline.yaml",
                 "--destination",
                 "destination.yaml",
                 "--state-file",
@@ -523,8 +515,8 @@ fn file_rows() -> Vec<FileRow> {
                 "airbyte",
                 "--source",
                 "source.yaml",
-                "--connection",
-                "connection.yaml",
+                "--pipeline",
+                "pipeline.yaml",
                 "--destination",
                 "destination.yaml",
                 "--state-file",
@@ -533,7 +525,7 @@ fn file_rows() -> Vec<FileRow> {
             ],
             files: &[
                 ("source.yaml", SOURCE),
-                ("connection.yaml", CONNECTION),
+                ("pipeline.yaml", PIPELINE),
                 ("destination.yaml", DESTINATION),
                 ("state.json", "{"),
             ],
@@ -549,8 +541,8 @@ fn file_rows() -> Vec<FileRow> {
                 "airbyte",
                 "--source",
                 "source.yaml",
-                "--connection",
-                "connection.yaml",
+                "--pipeline",
+                "pipeline.yaml",
                 "--destination",
                 "destination.yaml",
                 "--state-file",
@@ -559,7 +551,7 @@ fn file_rows() -> Vec<FileRow> {
             ],
             files: &[
                 ("source.yaml", SOURCE),
-                ("connection.yaml", CONNECTION),
+                ("pipeline.yaml", PIPELINE),
                 ("destination.yaml", DESTINATION),
                 ("state.json", "[]"),
             ],
@@ -575,8 +567,8 @@ fn file_rows() -> Vec<FileRow> {
                 "airbyte",
                 "--source",
                 "source.yaml",
-                "--connection",
-                "connection.yaml",
+                "--pipeline",
+                "pipeline.yaml",
                 "--destination",
                 "destination.yaml",
                 "--state-file",
@@ -585,7 +577,7 @@ fn file_rows() -> Vec<FileRow> {
             ],
             files: &[
                 ("source.yaml", SOURCE),
-                ("connection.yaml", CONNECTION),
+                ("pipeline.yaml", PIPELINE),
                 ("destination.yaml", DESTINATION),
                 ("state.json", "{}"),
             ],
@@ -601,8 +593,8 @@ fn file_rows() -> Vec<FileRow> {
                 "airbyte",
                 "--source",
                 "source.yaml",
-                "--connection",
-                "connection.yaml",
+                "--pipeline",
+                "pipeline.yaml",
                 "--destination",
                 "destination.yaml",
                 "--state-file",
@@ -611,7 +603,7 @@ fn file_rows() -> Vec<FileRow> {
             ],
             files: &[
                 ("source.yaml", INCREMENTAL_SOURCE),
-                ("connection.yaml", INCREMENTAL_CONNECTION),
+                ("pipeline.yaml", INCREMENTAL_PIPELINE),
                 ("destination.yaml", INCREMENTAL_DESTINATION),
                 ("state.json", BAD_CURSOR_STATE),
             ],
@@ -624,8 +616,8 @@ fn file_rows() -> Vec<FileRow> {
                 "dry-run",
                 "--source",
                 "source.yaml",
-                "--connection",
-                "connection.yaml",
+                "--pipeline",
+                "pipeline.yaml",
                 "--destination",
                 "destination.yaml",
                 "--sample-pages",
@@ -641,8 +633,8 @@ fn file_rows() -> Vec<FileRow> {
                 "dry-run",
                 "--source",
                 "source.yaml",
-                "--connection",
-                "connection.yaml",
+                "--pipeline",
+                "pipeline.yaml",
                 "--destination",
                 "destination.yaml",
                 "--sample-pages",

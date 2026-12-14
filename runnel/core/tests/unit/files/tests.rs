@@ -326,14 +326,14 @@ fn a_filename_reads_only_record_and_config() {
 fn a_file_timeout_that_cannot_fit_in_the_run_deadline_is_refused() {
     // A download starts only while at least file_seconds of the run remain, so a file timeout as
     // long as the deadline would defer every file of every run.
-    let connection = |limits: Value, timeouts: Value| {
+    let pipeline = |limits: Value, timeouts: Value| {
         let mut block = files();
         block["timeouts"] = timeouts;
         json!({"limits": limits, "streams": [{"name": "plain"}, {"name": "survey_memos", "files": block}]})
     };
-    let check = |connection: &Value| {
+    let check = |pipeline: &Value| {
         let mut errors = Vec::new();
-        check_file_timeouts_fit_deadline(connection, &mut errors);
+        check_file_timeouts_fit_deadline(pipeline, &mut errors);
         errors
             .into_iter()
             .map(|d| (d.code, d.path))
@@ -342,20 +342,20 @@ fn a_file_timeout_that_cannot_fit_in_the_run_deadline_is_refused() {
     let at = "/streams/1/files/timeouts/file_seconds".to_owned();
     let short = json!({"first_byte_seconds": 10, "idle_seconds": 10, "file_seconds": 30});
     assert_eq!(
-        check(&connection(json!({"deadline_seconds": 55}), json!({}))),
+        check(&pipeline(json!({"deadline_seconds": 55}), json!({}))),
         [(CODE_CONFIG, at.clone())],
         "the default 300 s does not fit a 55 s run"
     );
     assert_eq!(
-        check(&connection(
+        check(&pipeline(
             json!({"deadline_seconds": 55}),
             json!({"first_byte_seconds": 10, "idle_seconds": 10, "file_seconds": 55})
         )),
         [(CODE_CONFIG, at)]
     );
-    assert!(check(&connection(json!({"deadline_seconds": 55}), short)).is_empty());
+    assert!(check(&pipeline(json!({"deadline_seconds": 55}), short)).is_empty());
     assert!(
-        check(&connection(json!({}), json!({}))).is_empty(),
+        check(&pipeline(json!({}), json!({}))).is_empty(),
         "the default 300 s fits the default run deadline"
     );
 }

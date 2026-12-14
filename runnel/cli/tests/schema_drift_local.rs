@@ -29,7 +29,7 @@ use serde_json::{Value, json};
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 const TIMEOUT: Duration = Duration::from_secs(30);
-const CONNECTION: &str = "drift-items";
+const PIPELINE: &str = "drift-items";
 
 struct Workspace(PathBuf);
 
@@ -41,7 +41,7 @@ impl Workspace {
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
         let _ = std::fs::remove_dir_all(&dir);
-        let dir = dir.join("connections");
+        let dir = dir.join("pipelines");
         std::fs::create_dir_all(&dir).unwrap();
         Self(dir.canonicalize().unwrap())
     }
@@ -249,7 +249,7 @@ impl Flow {
         );
     }
 
-    /// Run the connection with `schema` and the destination-wide `drift` policy (a YAML mapping, or
+    /// Run the pipeline with `schema` and the destination-wide `drift` policy (a YAML mapping, or
     /// empty), and the stream's own `stream_drift` (the same).
     fn run(&mut self, schema: &str, drift: &str, stream_drift: &str) -> Output {
         self.runs += 1;
@@ -272,9 +272,9 @@ impl Flow {
             format!("    schema_drift: {stream_drift}\n")
         };
         self.workspace.write(
-            "connection.yaml",
+            "pipeline.yaml",
             &format!(
-                "id: {CONNECTION}\nnetwork:\n  insecure_http_hosts: [\"127.0.0.1:{}\"]\nstreams:\n  - name: items\n    sync_mode: incremental\n{stream_line}",
+                "id: {PIPELINE}\nnetwork:\n  insecure_http_hosts: [\"127.0.0.1:{}\"]\nstreams:\n  - name: items\n    sync_mode: incremental\n{stream_line}",
                 self.api.port
             ),
         );
@@ -286,8 +286,8 @@ impl Flow {
                 format!("drift-{}", self.runs),
                 "--source".to_owned(),
                 "source.yaml".to_owned(),
-                "--connection".to_owned(),
-                "connection.yaml".to_owned(),
+                "--pipeline".to_owned(),
+                "pipeline.yaml".to_owned(),
                 "--destination".to_owned(),
                 "destination.yaml".to_owned(),
             ],
@@ -296,7 +296,7 @@ impl Flow {
         Command::new(env!("CARGO_BIN_EXE_runnel"))
             .args(args)
             .env_remove("RUNNEL_CONTROL_BUCKET")
-            .env_remove("RUNNEL_CONNECTION_CONFIG_SHA256")
+            .env_remove("RUNNEL_PIPELINE_CONFIG_SHA256")
             .env_remove("RUNNEL_TEST_EGRESS_STRICT")
             .current_dir(&self.workspace.0)
             .output()
@@ -315,7 +315,7 @@ impl Flow {
     fn pointer(&self) -> Value {
         let mut store = LocalObjectStore::open_existing(self.workspace.store()).unwrap();
         let object = store
-            .read(&runnel_core::commit::pointer_path(CONNECTION), TIMEOUT)
+            .read(&runnel_core::commit::pointer_path(PIPELINE), TIMEOUT)
             .unwrap()
             .expect("the pointer exists");
         serde_json::from_slice(&object.bytes).unwrap()
@@ -419,7 +419,7 @@ fn an_additive_change_is_refused_before_anything_is_written_when_the_policy_says
 }
 
 #[test]
-fn a_stream_policy_overrides_the_connection_policy() {
+fn a_stream_policy_overrides_the_pipeline_policy() {
     let mut flow = Flow::new("additive-stream-override");
     first_run(&mut flow);
     let refused = flow.run(ADDED, "{additive: apply}", "{additive: refuse}");
@@ -598,9 +598,9 @@ fn validate(flow: &mut Flow, destination: &str, stream_drift: &str) -> (Option<i
     };
     flow.workspace.write("destination.yaml", destination);
     flow.workspace.write(
-        "connection.yaml",
+        "pipeline.yaml",
         &format!(
-            "id: {CONNECTION}\nnetwork:\n  insecure_http_hosts: [\"127.0.0.1:{}\"]\nstreams:\n  - name: items\n    sync_mode: {}\n{stream_line}",
+            "id: {PIPELINE}\nnetwork:\n  insecure_http_hosts: [\"127.0.0.1:{}\"]\nstreams:\n  - name: items\n    sync_mode: {}\n{stream_line}",
             flow.api.port,
             // devnull keeps no cursor, so it takes only a full refresh.
             if destination.starts_with("type: devnull") {
@@ -616,8 +616,8 @@ fn validate(flow: &mut Flow, destination: &str, stream_drift: &str) -> (Option<i
             "--json".to_owned(),
             "--source".to_owned(),
             "source.yaml".to_owned(),
-            "--connection".to_owned(),
-            "connection.yaml".to_owned(),
+            "--pipeline".to_owned(),
+            "pipeline.yaml".to_owned(),
             "--destination".to_owned(),
             "destination.yaml".to_owned(),
         ],

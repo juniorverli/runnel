@@ -4,14 +4,14 @@ mod common;
 
 use std::collections::BTreeSet;
 
-use common::{connection, edited, enrich_of};
+use common::{edited, enrich_of, pipeline};
 use runnel_enrich::{
     check_stream_schemas, operation_columns, output_schema, parse_enrich, row_columns,
 };
 use serde_json::{Value, json};
 
-fn block_of(connection: &Value) -> runnel_enrich::EnrichBlock {
-    parse_enrich(enrich_of(connection), connection, None).expect("valid")
+fn block_of(pipeline: &Value) -> runnel_enrich::EnrichBlock {
+    parse_enrich(enrich_of(pipeline), pipeline, None).expect("valid")
 }
 
 fn names(columns: Vec<runnel_enrich::Column>) -> Vec<String> {
@@ -20,7 +20,7 @@ fn names(columns: Vec<runnel_enrich::Column>) -> Vec<String> {
 
 #[test]
 fn each_kind_names_its_columns() {
-    let block = block_of(&connection());
+    let block = block_of(&pipeline());
     let ops = &block.outputs[0].operations;
     let op = |name: &str| ops.iter().find(|o| o.name == name).unwrap();
     assert_eq!(
@@ -51,11 +51,11 @@ fn each_kind_names_its_columns() {
 
 #[test]
 fn a_multi_label_classification_adds_the_labels_column() {
-    let connection = edited(|c| {
+    let pipeline = edited(|c| {
         c["enrich"]["outputs"]["memo_enrichment"]["operations"]["visit_reason"]["multi_label"] =
             json!(true);
     });
-    let block = block_of(&connection);
+    let block = block_of(&pipeline);
     let op = block.outputs[0]
         .operations
         .iter()
@@ -85,8 +85,8 @@ fn the_row_columns_are_fixed() {
 
 #[test]
 fn the_printed_schema_is_a_complete_declaration_that_the_check_accepts() {
-    let connection = connection();
-    let block = block_of(&connection);
+    let pipeline = pipeline();
+    let block = block_of(&pipeline);
     let schema = output_schema(&block, "memo_enrichment").expect("the table exists");
     assert_eq!(schema["type"], "object");
     assert_eq!(schema["additionalProperties"], false);
@@ -152,6 +152,6 @@ fn the_printed_schema_is_a_complete_declaration_that_the_check_accepts() {
 
 #[test]
 fn an_unknown_table_has_no_schema() {
-    let block = block_of(&connection());
+    let block = block_of(&pipeline());
     assert!(output_schema(&block, "missing").is_none());
 }

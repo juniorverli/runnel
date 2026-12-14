@@ -20,11 +20,11 @@ enum DestinationCommand {
         #[arg(value_name = "ID")]
         id: String,
     },
-    /// Check access to the destination a Connection names, without publishing records.
+    /// Check access to the destination a Pipeline names, without publishing records.
     Check {
-        /// The Connection document; the destination block it carries is the one checked.
+        /// The Pipeline document; the destination block it carries is the one checked.
         #[arg(long, required_unless_present = "destination")]
-        connection: Option<PathBuf>,
+        pipeline: Option<PathBuf>,
         #[arg(long, default_value_t = 30)]
         timeout_seconds: u64,
         // Removed: a Destination document of its own. The hidden flag takes what an old invocation
@@ -52,14 +52,14 @@ pub(crate) fn run(args: DestinationArgs, json: bool) -> ExitCode {
             ..
         } => super::moved(
             "destination check --destination",
-            "runnel destination check --connection <file>",
+            "runnel destination check --pipeline <file>",
         ),
         DestinationCommand::Check {
-            connection,
+            pipeline,
             timeout_seconds,
             ..
         } => match check_destination(
-            connection.as_deref(),
+            pipeline.as_deref(),
             std::time::Duration::from_secs(timeout_seconds),
         ) {
             Ok(()) => {
@@ -233,17 +233,17 @@ fn describe(id: &str, json: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// Check access to the destination of a Connection. The Connection is loaded as `validate` loads
+/// Check access to the destination of a Pipeline. The Pipeline is loaded as `validate` loads
 /// it, so its values are checked against both manifests before the adapter is asked; the adapter
 /// then checks the merged destination and publishes nothing.
 pub(crate) fn check_destination(
-    connection: Option<&std::path::Path>,
+    pipeline: Option<&std::path::Path>,
     timeout: std::time::Duration,
 ) -> Result<(), String> {
     if timeout.is_zero() {
         return Err("RNL-DESTINATION-CHECK-DEADLINE".to_owned());
     }
-    let loaded = super::load_connection(connection)
+    let loaded = super::load_pipeline(pipeline)
         .map_err(|failure| failure.to_string().trim_end().to_owned())?;
     let destination: serde_json::Value = serde_json::from_slice(&loaded.destination_bytes)
         .map_err(|_| "RNL-DESTINATION-CONFIG-INVALID".to_owned())?;

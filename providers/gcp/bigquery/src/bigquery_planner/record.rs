@@ -47,7 +47,7 @@ impl OutputMetadata {
         let invalid = || RecordError {
             path: "/metadata/identity".into(),
         };
-        if context.connection_id.len() > 128 || context.stream_key != stream_key {
+        if context.pipeline_id.len() > 128 || context.stream_key != stream_key {
             return Err(invalid());
         }
         let record_index = usize::try_from(context.record_offset)

@@ -20,8 +20,8 @@ fn airbyte_import_dry_run_report_is_a_local_redacted_validation_result() {
           }]
         }"#,
     );
-    let connection = fixture.write(
-        "connection.yaml",
+    let pipeline = fixture.write(
+        "pipeline.yaml",
         "id: import-test\nstreams:\n  - name: items\n    sync_mode: incremental\n",
     );
     let destination_document = if cfg!(feature = "gcs") {
@@ -30,7 +30,7 @@ fn airbyte_import_dry_run_report_is_a_local_redacted_validation_result() {
         "type: bigquery\nproject_id: demo-project\ndataset_id: analytics\nlocation: US\ntable_prefix: runnel\nwrite_mode: append\nschema:\n  type: object\n  properties:\n    updated_at: {type: string, format: date-time}\n"
     };
     let destination = fixture.write("destination.yaml", destination_document);
-    let loaded = crate::tests::load_files(&source, &connection, &destination).unwrap();
+    let loaded = crate::tests::load_files(&source, &pipeline, &destination).unwrap();
     let state = serde_json::json!({
         "type":"STREAM",
         "stream":{"stream_descriptor":{"name":"items"},"stream_state":{"updated_at":"2026-09-27T12:30:00Z"}}
@@ -62,7 +62,7 @@ fn airbyte_import_dry_run_report_is_a_local_redacted_validation_result() {
 fn state_reset_handler_rejects_missing_or_mismatched_confirmation_before_operation() {
     for confirmation in [None, Some("wrong")] {
         let args = ResetStateArgs {
-            connection: "approved.yaml".into(),
+            pipeline: "approved.yaml".into(),
             stream_key: "items".into(),
             confirm: confirmation.map(str::to_owned),
         };
@@ -100,7 +100,7 @@ fn receipt_with(
         pointer_generation: 7,
         audit: runnel_core::commit::StateResetAudit {
             schema_version: 1,
-            connection_id: "orders-prod".into(),
+            pipeline_id: "orders-prod".into(),
             stream_key: r#"[null,"items"]"#.into(),
             reset_id: "reset-1".into(),
             reset_at: chrono::Utc::now(),

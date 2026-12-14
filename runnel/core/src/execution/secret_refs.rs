@@ -1,4 +1,4 @@
-//! The connection's secret references, keyed by the config path each one fills.
+//! The pipeline's secret references, keyed by the config path each one fills.
 use super::{ExecutionError, Result};
 use crate::secrets::SecretRef;
 use serde_json::{Map, Value};
@@ -14,8 +14,8 @@ use std::collections::BTreeMap;
 pub(crate) struct SecretRefs(BTreeMap<String, SecretRef>);
 
 impl SecretRefs {
-    pub(crate) fn from_connection(connection: &Value, config: &Map<String, Value>) -> Result<Self> {
-        let references: BTreeMap<String, SecretRef> = connection
+    pub(crate) fn from_pipeline(pipeline: &Value, config: &Map<String, Value>) -> Result<Self> {
+        let references: BTreeMap<String, SecretRef> = pipeline
             .get("secrets")
             .and_then(Value::as_object)
             .into_iter()

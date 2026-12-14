@@ -1,5 +1,5 @@
 //! Runnel Enrich's token limits. The executor checks them in a fixed order before each call, per call (the
-//! item's input, in the executor), then per Connection stage (`budget.max_tokens`), then global
+//! item's input, in the executor), then per Pipeline stage (`budget.max_tokens`), then global
 //! (`RUNNEL_TOKEN_LIMIT`, through [`GlobalTokens`]), and a refusal names the level that stopped it.
 //!
 //! The executor reserves what a call may cost before it makes the call, so a limit stops the run
@@ -29,7 +29,7 @@ pub trait SpendRecorder: Sync {
     }
 }
 
-/// The installation's total of tokens, shared by every Connection of one installation. The
+/// The installation's total of tokens, shared by every Pipeline of one installation. The
 /// implementation lives where the ledger does (`runnel-enrich-cli`); the executor only asks it.
 pub trait GlobalTokens: Send + Sync + std::fmt::Debug {
     /// Adds `tokens` to what this invocation has reserved in the ledger, then reads the
@@ -62,7 +62,7 @@ pub enum GlobalError {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Level {
     /// The stage's `budget.max_tokens`.
-    Connection,
+    Pipeline,
     /// The installation's `RUNNEL_TOKEN_LIMIT`.
     Global,
 }
@@ -70,7 +70,7 @@ pub enum Level {
 impl Level {
     pub fn name(self) -> &'static str {
         match self {
-            Self::Connection => "connection",
+            Self::Pipeline => "pipeline",
             Self::Global => "global",
         }
     }
@@ -83,7 +83,7 @@ pub struct LimitReached {
     /// The key to change: `enrich.budget.max_tokens` (with the stage id in it once stages exist) or
     /// `RUNNEL_TOKEN_LIMIT`.
     pub key: String,
-    /// The pointer into the Connection document of a stage's key; empty for the global limit.
+    /// The pointer into the Pipeline document of a stage's key; empty for the global limit.
     pub pointer: String,
     /// Tokens used in the period, or in all when there is none.
     pub used: u64,
@@ -150,7 +150,7 @@ pub(crate) struct Spend {
     max_tokens: Option<u64>,
     period: Option<Period>,
     max_calls: Option<u64>,
-    /// The pointer of the stage in the Connection document: `/enrich` today. A stage id goes in it
+    /// The pointer of the stage in the Pipeline document: `/enrich` today. A stage id goes in it
     /// when stages exist, and the key shown to the person follows.
     pointer: String,
     spent_tokens: u64,
@@ -205,7 +205,7 @@ impl Spend {
             && self.used().saturating_add(estimate.tokens) > limit
         {
             return Err(Refused::Limit(LimitReached {
-                level: Level::Connection,
+                level: Level::Pipeline,
                 key: dotted_key(&self.pointer, "budget.max_tokens"),
                 pointer: format!("{}/budget/max_tokens", self.pointer),
                 used: self.used(),

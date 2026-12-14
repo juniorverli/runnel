@@ -1,6 +1,6 @@
 //! T41 (runnel-transform half): `runnel-transform describe` over a bundle of one stage, golden text and `--json`.
 //!
-//! The bundle is a transform of the `pokemon` connection: a Connection whose source block names a
+//! The bundle is a transform of the `pokemon` pipeline: a Pipeline whose source block names a
 //! view manifest, beside the SQL file of its one output.
 //! Set `UPDATE_GOLDEN=1` to rewrite the golden files after an intended change.
 
@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-const CONNECTION: &str = r#"api_version: runnel/v1
-kind: connection
+const PIPELINE: &str = r#"api_version: runnel/v1
+kind: pipeline
 id: pokemon-transform
 source:
   manifest: pokemon-view
@@ -40,7 +40,7 @@ output:
 
 const VIEW: &str = r#"api_version: runnel/v1
 kind: runnel-view
-origin: {bucket: example-bucket, connection_id: pokemon, format: parquet}
+origin: {bucket: example-bucket, pipeline_id: pokemon, format: parquet}
 streams: [{name: pokemon}]
 "#;
 
@@ -48,7 +48,7 @@ const SQL: &str = "SELECT\n  \"name\",\n  \"url\"\nFROM pokemon\n";
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 
-/// A new bundle of the stage, and the directory of its Connection.
+/// A new bundle of the stage, and the directory of its Pipeline.
 fn example() -> PathBuf {
     let bundle = std::env::temp_dir().join(format!(
         "transform-describe-{}-{}",
@@ -56,24 +56,24 @@ fn example() -> PathBuf {
         NEXT.fetch_add(1, Ordering::Relaxed)
     ));
     let _ = std::fs::remove_dir_all(&bundle);
-    let connection = bundle.join("connections/pokemon-transform");
+    let pipeline = bundle.join("pipelines/pokemon-transform");
     for (path, text) in [
-        (connection.join("connection.yaml"), CONNECTION),
-        (connection.join("sql/pokemon.sql"), SQL),
+        (pipeline.join("pipeline.yaml"), PIPELINE),
+        (pipeline.join("sql/pokemon.sql"), SQL),
         (bundle.join("manifests/pokemon-view/manifest.yaml"), VIEW),
     ] {
         std::fs::create_dir_all(path.parent().expect("a file has a directory")).unwrap();
         std::fs::write(path, text).unwrap();
     }
-    connection
+    pipeline
 }
 
 fn describe(args: &[&str]) -> (Option<i32>, String, String) {
     let output = Command::new(env!("CARGO_BIN_EXE_runnel-transform"))
         .arg("describe")
         .args(args)
-        .arg("--connection")
-        .arg("connection.yaml")
+        .arg("--pipeline")
+        .arg("pipeline.yaml")
         .env_remove("RUNNEL_TRANSFORM_LOG_LEVEL")
         .current_dir(example())
         .output()
@@ -116,18 +116,18 @@ fn describe_json_matches_the_golden_file() {
 }
 
 #[test]
-fn a_stage_that_is_not_in_the_connection_is_refused() {
+fn a_stage_that_is_not_in_the_pipeline_is_refused() {
     let (code, stdout, stderr) = describe(&["--stage", "nope"]);
     assert_eq!(code, Some(2), "{stderr}");
     assert_eq!(stdout, "");
     assert_eq!(
         stderr,
-        "RNL-STAGE-NOT-FOUND [connection] --stage names a stage the connection does not hold. at /transform\n  stage `nope`; the connection's stage is `pokemon-transform`\n"
+        "RNL-STAGE-NOT-FOUND [pipeline] --stage names a stage the pipeline does not hold. at /transform\n  stage `nope`; the pipeline's stage is `pokemon-transform`\n"
     );
 }
 
 #[test]
-fn a_stage_that_is_not_in_the_connection_is_refused_as_json() {
+fn a_stage_that_is_not_in_the_pipeline_is_refused_as_json() {
     let (code, stdout, stderr) = describe(&["--stage", "nope", "--json"]);
     assert_eq!(code, Some(2), "{stderr}");
     assert_eq!(stdout, "");

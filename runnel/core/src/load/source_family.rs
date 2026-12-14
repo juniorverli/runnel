@@ -11,8 +11,8 @@ pub(super) fn load_registered_source(
     source_path: &Path,
     source_type: &str,
     source_bytes: Vec<u8>,
-    connection_path: &Path,
-    connection_bytes: Vec<u8>,
+    pipeline_path: &Path,
+    pipeline_bytes: Vec<u8>,
     destination_path: &Path,
     read_destination: impl FnOnce() -> Result<Vec<u8>, ValidationFailure>,
     selected_destination_type: &str,
@@ -20,21 +20,21 @@ pub(super) fn load_registered_source(
     let source_type = source_type.to_owned();
     let mut source = parse_document(&source_bytes, "source", source_path)
         .map_err(|error| ValidationFailure(vec![error]))?;
-    // The `config_schema` of a family document is read by the Connection value check and by
+    // The `config_schema` of a family document is read by the Pipeline value check and by
     // nothing below. Leaving it out of the document the family compiles and digests keeps the
     // family identity, and so every checkpoint, as it was before the key existed.
     if let Some(document) = source.as_object_mut() {
         document.remove("config_schema");
     }
-    let connection = parse_document(&connection_bytes, "connection", connection_path)
+    let pipeline = parse_document(&pipeline_bytes, "pipeline", pipeline_path)
         .map_err(|error| ValidationFailure(vec![error]))?;
     let manifest_policy = ManifestPolicy::active();
-    let config = connection
+    let config = pipeline
         .get("config")
         .and_then(Value::as_object)
         .cloned()
         .unwrap_or_default();
-    let secrets = connection
+    let secrets = pipeline
         .get("secrets")
         .and_then(Value::as_object)
         .map(|references| {
@@ -53,12 +53,12 @@ pub(super) fn load_registered_source(
     if secrets.keys().any(|key| key.contains('.')) {
         return Err(ValidationFailure(vec![diagnostic(
             "RNL-SECRET-REFERENCE-INVALID",
-            "connection",
+            "pipeline",
             "/secrets",
             "A source takes secret references by config field name, not by a dotted path.",
         )]));
     }
-    let connection_id = connection
+    let pipeline_id = pipeline
         .get("id")
         .and_then(Value::as_str)
         .filter(|id| {
@@ -70,17 +70,17 @@ pub(super) fn load_registered_source(
         })
         .ok_or_else(|| {
             ValidationFailure(vec![diagnostic(
-                "RNL-CONNECTION-ID-INVALID",
-                "connection",
+                "RNL-PIPELINE-ID-INVALID",
+                "pipeline",
                 "/id",
-                "Connection requires a valid id.",
+                "Pipeline requires a valid id.",
             )])
         })?
         .to_owned();
     let mut errors = Vec::new();
     reject_unknown_fields(
-        &connection,
-        "connection",
+        &pipeline,
+        "pipeline",
         "",
         &[
             "id",
@@ -98,22 +98,22 @@ pub(super) fn load_registered_source(
         ],
         &mut errors,
     );
-    crate::validation::validate_source_identity(&connection, &mut errors);
-    crate::execution::validate_connection_limits(&connection, &mut errors);
-    crate::execution::validate_connection_resources(&connection, &mut errors);
-    crate::interval::validate_interval_seconds(&connection, &mut errors);
-    crate::maintenance::validate_maintenance(&connection, &mut errors);
+    crate::validation::validate_source_identity(&pipeline, &mut errors);
+    crate::execution::validate_pipeline_limits(&pipeline, &mut errors);
+    crate::execution::validate_pipeline_resources(&pipeline, &mut errors);
+    crate::interval::validate_interval_seconds(&pipeline, &mut errors);
+    crate::maintenance::validate_maintenance(&pipeline, &mut errors);
     // A family source never reaches the Airbyte validation, so the block is checked here: only a
     // runnel-view and files sources may carry one. Whether the binary runs the block is its own decision.
-    crate::transform::check_block(Some(&source_type), &connection, &mut errors);
-    crate::quality::refuse_for_family(&connection, &mut errors);
+    crate::transform::check_block(Some(&source_type), &pipeline, &mut errors);
+    crate::quality::refuse_for_family(&pipeline, &mut errors);
     inspect_inline_secrets(&source, "source", "", &mut errors);
-    inspect_inline_secrets(&connection, "connection", "", &mut errors);
+    inspect_inline_secrets(&pipeline, "pipeline", "", &mut errors);
     if !errors.is_empty() {
         return Err(ValidationFailure(errors));
     }
 
-    let source_plan = sources::compile_source_document(&source_type, &source, &connection)
+    let source_plan = sources::compile_source_document(&source_type, &source, &pipeline)
         .map_err(|error| ValidationFailure(vec![error]))?;
     if selected_destination_type.is_empty() {
         let mut plan = execution::ExecutionPlan::from_source_document_plan(
@@ -135,8 +135,8 @@ pub(super) fn load_registered_source(
         })?;
         let source_semantic_sha256 =
             semantic_sha256(&source).map_err(|error| ValidationFailure(vec![error]))?;
-        let connection_semantic_sha256 =
-            semantic_sha256(&connection).map_err(|error| ValidationFailure(vec![error]))?;
+        let pipeline_semantic_sha256 =
+            semantic_sha256(&pipeline).map_err(|error| ValidationFailure(vec![error]))?;
         let cursor_definition_sha256 = semantic_sha256(
             &serde_json::to_value(
                 source_plan
@@ -155,12 +155,12 @@ pub(super) fn load_registered_source(
             )
             .expect("source metadata is serializable"),
         )
-        .and_then(|digest| crate::validation::bind_source_identity(&connection, digest))
+        .and_then(|digest| crate::validation::bind_source_identity(&pipeline, digest))
         .map_err(|error| ValidationFailure(vec![error]))?;
-        plan.set_interval_policy(&connection);
-        plan.set_source_identity_bound(connection.get("source_identity").is_some());
+        plan.set_interval_policy(&pipeline);
+        plan.set_source_identity_bound(pipeline.get("source_identity").is_some());
         let source_sha256 = sha256(&source_bytes);
-        let connection_sha256 = sha256(&connection_bytes);
+        let pipeline_sha256 = sha256(&pipeline_bytes);
         let report = ValidationReport {
             manifest_policy,
             applied_overlay: None,
@@ -168,8 +168,8 @@ pub(super) fn load_registered_source(
             dynamic_source_origin: false,
             source_sha256: source_sha256.clone(),
             source_semantic_sha256: source_semantic_sha256.clone(),
-            connection_sha256: connection_sha256.clone(),
-            connection_semantic_sha256: connection_semantic_sha256.clone(),
+            pipeline_sha256: pipeline_sha256.clone(),
+            pipeline_semantic_sha256: pipeline_semantic_sha256.clone(),
             destination_sha256: String::new(),
             destination_semantic_sha256: String::new(),
             cursor_definition_sha256,
@@ -180,8 +180,8 @@ pub(super) fn load_registered_source(
             schema_version: commit::MANIFEST_INPUTS_SCHEMA_VERSION,
             source_sha256,
             source_semantic_sha256,
-            connection_sha256,
-            connection_semantic_sha256,
+            pipeline_sha256,
+            pipeline_semantic_sha256,
             destination_sha256: String::new(),
             destination_semantic_sha256: String::new(),
             source_type: Some(source_type.clone()),
@@ -194,16 +194,16 @@ pub(super) fn load_registered_source(
         return Ok(ValidatedConfiguration {
             report,
             plan,
-            connection_id,
+            pipeline_id,
             source_bytes,
-            connection_bytes,
+            pipeline_bytes,
             destination_bytes: Vec::new(),
             output_identity: mapping::OutputIdentity {
                 schema: String::new(),
                 format: String::new(),
             },
             destination_type: String::new(),
-            commit_granularity: CommitGranularity::from_connection(&connection),
+            commit_granularity: CommitGranularity::from_pipeline(&pipeline),
             source_type,
             external_destination: None,
             object_destination: None,
@@ -211,8 +211,8 @@ pub(super) fn load_registered_source(
             resolver_report: execution::ExecutionReport::default(),
             resolver_elapsed: Duration::ZERO,
             normalized_config: Value::Null,
-            connection_dir: Some(
-                connection_path
+            pipeline_dir: Some(
+                pipeline_path
                     .parent()
                     .filter(|dir| !dir.as_os_str().is_empty())
                     .unwrap_or_else(|| Path::new("."))
@@ -223,17 +223,17 @@ pub(super) fn load_registered_source(
     let destination_bytes = read_destination()?;
     let mut destination =
         destination_settings::parse_destination(&destination_bytes, destination_path)?;
-    // The drift policy is the connection's, not the destination's: no adapter reads or hashes it.
+    // The drift policy is the pipeline's, not the destination's: no adapter reads or hashes it.
     let drift_settings = super::schema_drift::take(&mut destination);
     let destination_bytes = if drift_settings.is_empty() {
         destination_bytes
     } else {
         serde_json::to_vec(&destination).expect("a JSON value serializes")
     };
-    // A connection that declares no schema is written with the one the source declares, when its
-    // selected streams all declare the same one. An output connection of a `runnel-transform` or an
+    // A pipeline that declares no schema is written with the one the source declares, when its
+    // selected streams all declare the same one. An output pipeline of a `runnel-transform` or an
     // `enrich` block keeps its own rule, below.
-    let derived = connection.get("transform").is_some() || connection.get("enrich").is_some();
+    let derived = pipeline.get("transform").is_some() || pipeline.get("enrich").is_some();
     let declared: Vec<(&str, Option<Value>)> = source_plan
         .selected_streams
         .iter()
@@ -259,7 +259,7 @@ pub(super) fn load_registered_source(
         .to_owned();
     if destination_type != selected_destination_type {
         return Err(ValidationFailure(vec![diagnostic(
-            "RNL-CONNECTION-DESTINATION-MISMATCH",
+            "RNL-PIPELINE-DESTINATION-MISMATCH",
             "destination",
             "/type",
             "Selected destination type does not match the type of the destination document.",
@@ -287,11 +287,11 @@ pub(super) fn load_registered_source(
     let object_storage =
         registration.contract.storage_requirements().data == destinations::DataStorage::Objects;
     // Native source plans do not implement per-stream object schemas, periodic
-    // compaction or page continuations. Reject these options before effects. A connection with a
+    // compaction or page continuations. Reject these options before effects. A pipeline with a
     // `runnel-transform` or an `enrich` block is the exception for `stream_schemas`: there it holds the
     // destination table schema of each output table, which the composition root reads. The input
     // stream is never written.
-    let transform = connection.get("transform").is_some() || connection.get("enrich").is_some();
+    let transform = pipeline.get("transform").is_some() || pipeline.get("enrich").is_some();
     let fields = registration
         .contract
         .allowed_fields()
@@ -348,7 +348,7 @@ pub(super) fn load_registered_source(
     if let Some(column) = sources::committed_record_key_of(&source_type) {
         errors.extend(deduplication_refusals(&destination, &source_plan, column));
     }
-    // A transform or enrich connection never writes its input streams, so a destination with no
+    // A transform or enrich pipeline never writes its input streams, so a destination with no
     // top-level `schema` is complete: each output table has its own `stream_schemas` entry. The
     // adapters still need one, so they see an empty object schema; the user's document, and every
     // digest taken from it, stay as written.
@@ -370,7 +370,7 @@ pub(super) fn load_registered_source(
                     .entry("schema")
                     .or_insert_with(|| serde_json::json!({"type": "object"}));
                 // The input stream is read and never written, so no key of it is checked against
-                // a table: the write mode of the connection is the one of its output tables.
+                // a table: the write mode of the pipeline is the one of its output tables.
                 object.insert("write_mode".to_owned(), serde_json::json!("append"));
             }
             std::borrow::Cow::Owned(owned)
@@ -483,8 +483,8 @@ pub(super) fn load_registered_source(
     super::object_destination::validate_partition_plan(&plan)?;
     let source_semantic_sha256 =
         semantic_sha256(&source).map_err(|error| ValidationFailure(vec![error]))?;
-    let connection_semantic_sha256 =
-        semantic_sha256(&connection).map_err(|error| ValidationFailure(vec![error]))?;
+    let pipeline_semantic_sha256 =
+        semantic_sha256(&pipeline).map_err(|error| ValidationFailure(vec![error]))?;
     let destination_semantic_sha256 =
         semantic_sha256(&destination).map_err(|error| ValidationFailure(vec![error]))?;
     let cursor_definition_sha256 = semantic_sha256(
@@ -505,7 +505,7 @@ pub(super) fn load_registered_source(
         )
         .expect("source metadata is serializable"),
     )
-    .and_then(|digest| crate::validation::bind_source_identity(&connection, digest))
+    .and_then(|digest| crate::validation::bind_source_identity(&pipeline, digest))
     .map_err(|error| ValidationFailure(vec![error]))?;
     let mut stream_cursor_identities = BTreeMap::new();
     let family_version = format!("{source_type}:1");
@@ -519,7 +519,7 @@ pub(super) fn load_registered_source(
             "partitioned_cursor_state": stream.partitioned_cursor_state,
         });
         let stream_cursor = semantic_sha256(&serde_json::Value::Array(vec![entry]))
-            .and_then(|digest| crate::validation::bind_source_identity(&connection, digest))
+            .and_then(|digest| crate::validation::bind_source_identity(&pipeline, digest))
             .map_err(|error| ValidationFailure(vec![error]))?;
         stream_cursor_identities.insert(
             selected.source_index,
@@ -530,8 +530,8 @@ pub(super) fn load_registered_source(
             },
         );
     }
-    plan.set_interval_policy(&connection);
-    plan.set_source_identity_bound(connection.get("source_identity").is_some());
+    plan.set_interval_policy(&pipeline);
+    plan.set_source_identity_bound(pipeline.get("source_identity").is_some());
     plan.set_stream_cursor_identities(stream_cursor_identities);
     let stream_names: Vec<Option<String>> = source_plan
         .streams
@@ -541,12 +541,12 @@ pub(super) fn load_registered_source(
     super::schema_drift::bind(
         &mut plan,
         &stream_names,
-        &connection,
+        &pipeline,
         &destination_type,
         &drift_settings,
     )?;
     let source_sha256 = sha256(&source_bytes);
-    let connection_sha256 = sha256(&connection_bytes);
+    let pipeline_sha256 = sha256(&pipeline_bytes);
     let destination_sha256 = sha256(&destination_bytes);
     let report = ValidationReport {
         manifest_policy,
@@ -555,8 +555,8 @@ pub(super) fn load_registered_source(
         dynamic_source_origin: false,
         source_sha256: source_sha256.clone(),
         source_semantic_sha256: source_semantic_sha256.clone(),
-        connection_sha256: connection_sha256.clone(),
-        connection_semantic_sha256: connection_semantic_sha256.clone(),
+        pipeline_sha256: pipeline_sha256.clone(),
+        pipeline_semantic_sha256: pipeline_semantic_sha256.clone(),
         destination_sha256: destination_sha256.clone(),
         destination_semantic_sha256: destination_semantic_sha256.clone(),
         cursor_definition_sha256: cursor_definition_sha256.clone(),
@@ -567,8 +567,8 @@ pub(super) fn load_registered_source(
         schema_version: commit::MANIFEST_INPUTS_SCHEMA_VERSION,
         source_sha256,
         source_semantic_sha256,
-        connection_sha256,
-        connection_semantic_sha256,
+        pipeline_sha256,
+        pipeline_semantic_sha256,
         destination_sha256,
         destination_semantic_sha256,
         source_type: Some(source_type.clone()),
@@ -581,13 +581,13 @@ pub(super) fn load_registered_source(
     Ok(ValidatedConfiguration {
         report,
         plan,
-        connection_id,
+        pipeline_id,
         source_bytes,
-        connection_bytes,
+        pipeline_bytes,
         destination_bytes,
         output_identity,
         destination_type,
-        commit_granularity: CommitGranularity::from_connection(&connection),
+        commit_granularity: CommitGranularity::from_pipeline(&pipeline),
         source_type: source_type.clone(),
         external_destination,
         object_destination,
@@ -595,8 +595,8 @@ pub(super) fn load_registered_source(
         resolver_report: execution::ExecutionReport::default(),
         resolver_elapsed: Duration::ZERO,
         normalized_config: Value::Null,
-        connection_dir: Some(
-            connection_path
+        pipeline_dir: Some(
+            pipeline_path
                 .parent()
                 .filter(|dir| !dir.as_os_str().is_empty())
                 .unwrap_or_else(|| Path::new("."))

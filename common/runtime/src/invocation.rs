@@ -1,14 +1,14 @@
 //! Run identity derivation, `--max-runs` continuation policy, idempotency-key validation, and
-//! pinned connection digest checking shared by `runnel` and `runnel-transform`.
+//! pinned pipeline digest checking shared by `runnel` and `runnel-transform`.
 use runnel_core::commit::{RunManifest, TerminalStatus};
 use uuid::Uuid;
 
-/// The logical ID of a run: a UUID v5 over the connection ID and the idempotency key, so a retry
+/// The logical ID of a run: a UUID v5 over the pipeline ID and the idempotency key, so a retry
 /// under the same key finds the run it already made.
-pub fn logical_run_id(connection_id: &str, idempotency_key: &str) -> String {
+pub fn logical_run_id(pipeline_id: &str, idempotency_key: &str) -> String {
     Uuid::new_v5(
         &Uuid::NAMESPACE_URL,
-        format!("runnel:connection:{connection_id}:invocation:{idempotency_key}").as_bytes(),
+        format!("runnel:pipeline:{pipeline_id}:invocation:{idempotency_key}").as_bytes(),
     )
     .to_string()
 }
@@ -26,11 +26,8 @@ pub fn chained_idempotency_key(idempotency_key: &str, run: u32) -> String {
 /// The logical ID of the `run`th run (from 1) of a `--max-runs` chain: the idempotency key's ID
 /// for the first, and one derived from it for subsequent runs so the same key retried later finds
 /// every run of the chain it already made.
-pub fn chained_run_id(connection_id: &str, idempotency_key: &str, run: u32) -> String {
-    logical_run_id(
-        connection_id,
-        &chained_idempotency_key(idempotency_key, run),
-    )
+pub fn chained_run_id(pipeline_id: &str, idempotency_key: &str, run: u32) -> String {
+    logical_run_id(pipeline_id, &chained_idempotency_key(idempotency_key, run))
 }
 
 /// Whether a `--max-runs` chain starts another run after the `runs`th: the last one succeeded
@@ -50,13 +47,13 @@ pub fn valid_idempotency_key(key: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b':' | b'-'))
 }
 
-/// The configuration SHA-256 digest pin the operator set via `RUNNEL_CONNECTION_CONFIG_SHA256`, if any.
-pub fn configured_connection_digest() -> Option<String> {
-    std::env::var("RUNNEL_CONNECTION_CONFIG_SHA256").ok()
+/// The configuration SHA-256 digest pin the operator set via `RUNNEL_PIPELINE_CONFIG_SHA256`, if any.
+pub fn configured_pipeline_digest() -> Option<String> {
+    std::env::var("RUNNEL_PIPELINE_CONFIG_SHA256").ok()
 }
 
-/// Whether the Connection document's digest matches the pinned one, or no pin is set.
-pub fn connection_digest_matches(actual: &str, expected: Option<&str>) -> bool {
+/// Whether the Pipeline document's digest matches the pinned one, or no pin is set.
+pub fn pipeline_digest_matches(actual: &str, expected: Option<&str>) -> bool {
     expected.is_none_or(|expected| {
         expected.len() == 64
             && expected.bytes().all(|byte| byte.is_ascii_hexdigit())

@@ -1,5 +1,5 @@
 //! `dynamic_streams` of a native manifest: one template and a list of instances, each instance a
-//! stream of its own. The list is written in the manifest, read from the Connection's config or
+//! stream of its own. The list is written in the manifest, read from the Pipeline's config or
 //! read from a request. Discovery lists the streams, selection, cursors and state are per stream,
 //! the engine's limit on the number of streams holds, and a selected stream whose instance has
 //! disappeared is reported. The feature is experimental.
@@ -9,7 +9,7 @@ use common::scripted::{Documents, Rows, Secrets, Time, reply};
 use runnel_core::execution::{
     ExecutionError, HttpMethod, HttpPort, HttpRequest, HttpResponse, Limits,
 };
-use runnel_core::{LoadPorts, LoadScope, load_connection, load_source_execution};
+use runnel_core::{LoadPorts, LoadScope, load_pipeline, load_source_execution};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, time::Duration};
 
@@ -56,7 +56,7 @@ fn manifest(instances: Value) -> Value {
     })
 }
 
-fn connection(streams: &[&str], config: Value) -> Value {
+fn pipeline(streams: &[&str], config: Value) -> Value {
     json!({
         "id": "collections-example",
         "streams": streams.iter().map(|name| json!({
@@ -124,7 +124,7 @@ fn a_list_in_the_manifest_makes_one_stream_for_each_instance() {
     let source = documents.write("source", &manifest(json!({"values": instances()})));
     let loaded = load_source_execution(
         &source,
-        connection(&["items_alpha", "items_gamma", "status"], json!({})),
+        pipeline(&["items_alpha", "items_gamma", "status"], json!({})),
     )
     .unwrap();
     assert_eq!(
@@ -187,7 +187,7 @@ fn a_list_in_the_config_makes_the_streams() {
     let documents = Documents::new();
     let source = documents.write("source", &manifest(json!({"config_path": ["collections"]})));
     let config = json!({"collections": instances()});
-    let loaded = load_source_execution(&source, connection(&["items_beta"], config)).unwrap();
+    let loaded = load_source_execution(&source, pipeline(&["items_beta"], config)).unwrap();
     assert_eq!(
         names(&loaded.plan),
         ["status", "items_alpha", "items_beta", "items_gamma"]
@@ -206,7 +206,7 @@ fn the_records_of_a_request_make_the_streams_and_the_request_runs_at_load() {
     };
     let loaded = runnel_core::load_source_execution_with_ports(
         &source,
-        connection(&["items_beta"], json!({})),
+        pipeline(&["items_beta"], json!({})),
         &mut http,
         &mut Secrets,
         &mut Time::default(),
@@ -241,7 +241,7 @@ fn the_engine_limit_on_the_number_of_streams_holds() {
     };
     let failure = runnel_core::load_source_execution_with_ports(
         &source,
-        connection(&["status"], json!({})),
+        pipeline(&["status"], json!({})),
         &mut http,
         &mut Secrets,
         &mut Time::default(),
@@ -258,21 +258,21 @@ fn the_engine_limit_on_the_number_of_streams_holds() {
     );
 }
 
-/// A bundle on disk: the manifest, and a Connection that selects `streams`.
+/// A bundle on disk: the manifest, and a Pipeline that selects `streams`.
 fn bundle(documents: &Documents, manifest: &Value, streams: &[&str]) -> std::path::PathBuf {
     let root = documents.path();
     std::fs::create_dir_all(root.join("manifests/collections")).unwrap();
-    std::fs::create_dir_all(root.join("connections")).unwrap();
+    std::fs::create_dir_all(root.join("pipelines")).unwrap();
     std::fs::write(
         root.join("manifests/collections/manifest.yaml"),
         serde_json::to_vec(manifest).unwrap(),
     )
     .unwrap();
-    let path = root.join("connections/connection.json");
+    let path = root.join("pipelines/pipeline.json");
     std::fs::write(
         &path,
         serde_json::to_vec(&json!({
-            "api_version": "runnel/v1", "kind": "connection", "id": "collections-example",
+            "api_version": "runnel/v1", "kind": "pipeline", "id": "collections-example",
             "source": {"manifest": "collections"},
             "destination": {"manifest": "gcs", "config": {"bucket": "example-bucket", "format": "parquet"}},
             "streams": streams.iter().map(|name| json!({
@@ -292,7 +292,7 @@ fn load_with(
     http: &mut Api,
 ) -> Result<runnel_core::ValidatedConfiguration, runnel_core::ValidationFailure> {
     let limits = Limits::default();
-    load_connection(
+    load_pipeline(
         path,
         LoadScope::All,
         Some(LoadPorts {
@@ -314,7 +314,7 @@ fn an_instance_that_disappears_is_reported_and_not_silently_dropped() {
         &manifest(request),
         &["items_alpha", "items_beta"],
     );
-    // While the list holds both instances, the Connection loads.
+    // While the list holds both instances, the Pipeline loads.
     let mut http = Api {
         listing: instances(),
         ..Api::default()
@@ -340,11 +340,9 @@ fn an_instance_that_disappears_is_reported_and_not_silently_dropped() {
 fn cursors_and_state_belong_to_each_generated_stream() {
     let documents = Documents::new();
     let source = documents.write("source", &manifest(json!({"values": instances()})));
-    let loaded = load_source_execution(
-        &source,
-        connection(&["items_alpha", "items_beta"], json!({})),
-    )
-    .unwrap();
+    let loaded =
+        load_source_execution(&source, pipeline(&["items_alpha", "items_beta"], json!({})))
+            .unwrap();
     let mut http = Api::default();
     let first = loaded
         .plan
@@ -443,7 +441,7 @@ fn malformed_declarations_are_refused_with_registered_codes() {
     ];
     for (what, manifest, path) in cases {
         let source = documents.write("source", &manifest);
-        let failure = load_source_execution(&source, connection(&["status"], json!({})))
+        let failure = load_source_execution(&source, pipeline(&["status"], json!({})))
             .err()
             .unwrap_or_else(|| panic!("{what} must be refused"));
         assert!(
@@ -459,7 +457,7 @@ fn malformed_declarations_are_refused_with_registered_codes() {
     let again = twice["dynamic_streams"][0].clone();
     twice["dynamic_streams"].as_array_mut().unwrap().push(again);
     let source = documents.write("source", &twice);
-    let failure = load_source_execution(&source, connection(&["status"], json!({})))
+    let failure = load_source_execution(&source, pipeline(&["status"], json!({})))
         .err()
         .expect("duplicate group names are refused");
     assert!(
@@ -474,7 +472,7 @@ fn malformed_declarations_are_refused_with_registered_codes() {
     empty.as_object_mut().unwrap().remove("dynamic_streams");
     empty["streams"] = json!([]);
     let source = documents.write("source", &empty);
-    let failure = load_source_execution(&source, connection(&[], json!({})))
+    let failure = load_source_execution(&source, pipeline(&[], json!({})))
         .err()
         .expect("nothing to read is refused");
     assert!(
@@ -497,7 +495,7 @@ fn a_value_of_the_list_cannot_inject_a_template() {
         json!([{"id": "c1", "slug": "alpha", "kind": "{% if true %}x{% endif %}"}]),
     ] {
         let source = documents.write("source", &manifest(json!({"values": hostile})));
-        let failure = load_source_execution(&source, connection(&["status"], json!({})))
+        let failure = load_source_execution(&source, pipeline(&["status"], json!({})))
             .err()
             .expect("an instance that carries a template is refused");
         assert!(

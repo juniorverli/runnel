@@ -60,7 +60,7 @@ fn with_fields(names: &[&str]) -> Value {
 }
 
 fn try_block(operation: Value) -> Result<EnrichBlock, Vec<runnel_enrich::Diagnostic>> {
-    let mut document = common::connection();
+    let mut document = common::pipeline();
     *document.pointer_mut(OPS).unwrap() = json!({"analysis": operation});
     parse_enrich(&document["enrich"], &document, None)
 }
@@ -369,7 +369,7 @@ fn an_unreadable_instruction_file_is_reported_by_its_path() {
 }
 
 #[test]
-fn the_prune_plan_counts_entries_no_connection_references() {
+fn the_prune_plan_counts_entries_no_pipeline_references() {
     let live: BTreeSet<String> = ["d1".to_owned()].into_iter().collect();
     let entries = vec![
         runnel_enrich::PruneEntry {
@@ -509,9 +509,8 @@ fn the_estimate_counts_each_unit_cached_or_missing() {
 
 #[test]
 fn the_legacy_schema_example_is_an_analysis_of_31_fields_with_six_groups() {
-    let connection = common::yaml_file("connections/growth-cause-analysis.yaml");
-    let block =
-        parse_enrich(&connection["enrich"], &connection, None).expect("the example is valid");
+    let pipeline = common::yaml_file("pipelines/growth-cause-analysis.yaml");
+    let block = parse_enrich(&pipeline["enrich"], &pipeline, None).expect("the example is valid");
     let operation = &block.outputs[0].operations[0];
     let runnel_enrich::OperationKind::Analysis(analysis) = &operation.kind else {
         panic!("the example is not an analysis");
@@ -529,8 +528,8 @@ fn the_legacy_schema_example_is_an_analysis_of_31_fields_with_six_groups() {
     );
     for unit in &analysis.units {
         if let Some(runnel_enrich::Instructions::File(path)) = &unit.instructions {
-            // Paths are relative to the Connection document, which sits in `connections/`.
-            let file = common::example_dir().join("connections").join(path);
+            // Paths are relative to the Pipeline document, which sits in `pipelines/`.
+            let file = common::example_dir().join("pipelines").join(path);
             assert!(file.is_file(), "instruction file {path} is in the example");
         }
     }
@@ -542,7 +541,7 @@ fn the_legacy_schema_example_is_an_analysis_of_31_fields_with_six_groups() {
     // The CLI reads the files into the block before any digest is taken: do the same here.
     let mut read = block.clone();
     runnel_enrich::resolve_instructions(&mut read, &|path| {
-        std::fs::read_to_string(common::example_dir().join("connections").join(path)).ok()
+        std::fs::read_to_string(common::example_dir().join("pipelines").join(path)).ok()
     })
     .expect("every instruction file is read");
     let units = runnel_enrich::analysis_units(&read.model, &read.outputs[0].operations[0])

@@ -12,7 +12,7 @@ const RUN: &str = "guard-run";
 const ATTEMPT: &str = "guard-attempt";
 const FIRST: &str = "[null,\"populated\"]";
 const SECOND: &str = "[null,\"empty\"]";
-const POINTER: &str = "example-bucket/_runnel/control/connections/conn/commit-pointer.json";
+const POINTER: &str = "example-bucket/_runnel/control/pipelines/conn/commit-pointer.json";
 type Client = BigQueryRestClient<FakeBigQueryHttp, FakeBigQueryAuth>;
 
 fn now() -> DateTime<Utc> {
@@ -142,7 +142,7 @@ fn publish(
         config,
         BigQueryRunIdentity {
             control_scope: "legacy",
-            connection_id: "conn",
+            pipeline_id: "conn",
             run_id: RUN,
             attempt_id: ATTEMPT,
             owner: "worker",

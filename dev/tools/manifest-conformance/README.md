@@ -112,9 +112,9 @@ target/debug/manifest-conformance --execute \
 ```
 
 For each manifest the tool writes a bundle to a scratch directory: the manifest under
-`manifests/<id>/manifest.yaml`, and a Connection whose `source` block names it (with its `config` and
+`manifests/<id>/manifest.yaml`, and a Pipeline whose `source` block names it (with its `config` and
 `secrets`), whose `destination` block names the destination, and which holds the streams and the `output`
-block. It then calls `runnel validate --connection` on the Connection document. `--keep` leaves the
+block. It then calls `runnel validate --pipeline` on the Pipeline document. `--keep` leaves the
 bundle in place. `--runnel` defaults to
 `debug/runnel` under `CARGO_TARGET_DIR`, or under `target` when that variable is not set.
 
@@ -131,7 +131,7 @@ that produced it.
 
 A manifest with streams the loader leaves out is measured as a partial manifest. A stream is left out when it
 reaches a Custom component, fails a validation pass or does not compile (and a `SelectiveAuthenticator` branch the
-config does not select never counts). The tool asks `runnel-core` (`stream_support`, given the connection fixture it
+config does not select never counts). The tool asks `runnel-core` (`stream_support`, given the pipeline fixture it
 generated, so the selective authenticator is read with the config the smoke uses) which streams the loader keeps,
 selects its fixture stream among them, and with `--execute` runs each supported stream in its own smoke (an
 incremental one twice, as before). Its smoke is `ok` only when every supported stream is. Each connector row carries `streams` (`supported`, `ignored`) and, for a

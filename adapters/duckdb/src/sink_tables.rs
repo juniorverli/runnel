@@ -6,7 +6,7 @@ use crate::{DestinationConfig, quote_identifier};
 pub(super) fn write_cursor_state(
     transaction: &Connection,
     state_table: &str,
-    connection_id: &str,
+    pipeline_id: &str,
     stream: &str,
     checkpoint: &runnel_core::commit::CursorCheckpoint,
 ) -> Result<(), String> {
@@ -14,8 +14,8 @@ pub(super) fn write_cursor_state(
         serde_json::to_string(checkpoint).map_err(|_| "cursor_state_invalid".to_owned())?;
     transaction
         .execute(
-            &format!("INSERT INTO {state_table} VALUES (?, ?, CAST(? AS JSON)) ON CONFLICT (connection_id, stream_name) DO UPDATE SET cursor_state = excluded.cursor_state"),
-            duckdb::params![connection_id, stream, checkpoint],
+            &format!("INSERT INTO {state_table} VALUES (?, ?, CAST(? AS JSON)) ON CONFLICT (pipeline_id, stream_name) DO UPDATE SET cursor_state = excluded.cursor_state"),
+            duckdb::params![pipeline_id, stream, checkpoint],
         )
         .map_err(|_| "cursor_state_write_failed".to_owned())?;
     Ok(())
@@ -33,7 +33,7 @@ pub(super) fn ensure_state_table(
     );
     transaction
         .execute_batch(&format!(
-            "CREATE TABLE IF NOT EXISTS {state_table} (connection_id VARCHAR NOT NULL, stream_name VARCHAR NOT NULL, cursor_state JSON NOT NULL, PRIMARY KEY (connection_id, stream_name));"
+            "CREATE TABLE IF NOT EXISTS {state_table} (pipeline_id VARCHAR NOT NULL, stream_name VARCHAR NOT NULL, cursor_state JSON NOT NULL, PRIMARY KEY (pipeline_id, stream_name));"
         ))
         .map_err(|_| "database_schema_failed".to_owned())?;
     Ok(state_table)

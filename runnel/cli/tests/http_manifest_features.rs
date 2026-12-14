@@ -1,9 +1,9 @@
 #![cfg(all(feature = "http", feature = "localfs"))]
 //! The three experimental features of the native HTTP manifest, through the binary against a local
 //! test server: dynamic streams (one stream for each item a request lists), a pool of several
-//! credentials for one API, and normalization of the Connection's config. The example manifests
+//! credentials for one API, and normalization of the Pipeline's config. The example manifests
 //! are in `tests/fixtures/http-manifest-features/`; the server answers on `127.0.0.1` and the
-//! Connection lists that host in `network.insecure_http_hosts`, as a test of plain HTTP must.
+//! Pipeline lists that host in `network.insecure_http_hosts`, as a test of plain HTTP must.
 
 #[path = "support/legacy_args.rs"]
 mod legacy_args;
@@ -39,7 +39,7 @@ impl Workspace {
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
         let _ = std::fs::remove_dir_all(&dir);
-        let dir = dir.join("connections");
+        let dir = dir.join("pipelines");
         std::fs::create_dir_all(&dir).unwrap();
         Self(dir.canonicalize().unwrap())
     }
@@ -194,9 +194,9 @@ fn fixture(name: &str, port: u16) -> String {
     )
 }
 
-/// The settings of a Connection: the streams it selects, the source `extra` (YAML lines) and the
+/// The settings of a Pipeline: the streams it selects, the source `extra` (YAML lines) and the
 /// plain-HTTP host the server needs.
-fn connection(port: u16, streams: &[&str], extra: &str) -> String {
+fn pipeline(port: u16, streams: &[&str], extra: &str) -> String {
     let streams: String = streams
         .iter()
         .map(|name| format!("  - name: {name}\n    sync_mode: full_refresh\n"))
@@ -210,11 +210,11 @@ fn runnel(
     workspace: &Workspace,
     command: &[&str],
     manifest: &str,
-    connection: &str,
+    pipeline: &str,
     environment: &[(&str, &str)],
 ) -> Output {
     let source = workspace.write("source.yaml", manifest);
-    let connection = workspace.write("connection.yaml", connection);
+    let pipeline = workspace.write("pipeline.yaml", pipeline);
     let destination = workspace.write(
         "destination.yaml",
         &format!(
@@ -229,15 +229,15 @@ fn runnel(
     args.extend([
         "--source".to_owned(),
         source.to_string_lossy().into_owned(),
-        "--connection".to_owned(),
-        connection.to_string_lossy().into_owned(),
+        "--pipeline".to_owned(),
+        pipeline.to_string_lossy().into_owned(),
         "--destination".to_owned(),
         destination.to_string_lossy().into_owned(),
     ]);
     let mut run = Command::new(env!("CARGO_BIN_EXE_runnel"));
     run.args(legacy_args::expand_in(&args, &workspace.0))
         .env_remove("RUNNEL_CONTROL_BUCKET")
-        .env_remove("RUNNEL_CONNECTION_CONFIG_SHA256")
+        .env_remove("RUNNEL_PIPELINE_CONFIG_SHA256")
         .env_remove("RUNNEL_TEST_EGRESS_STRICT")
         .current_dir(&workspace.0);
     for (name, value) in environment {
@@ -303,7 +303,7 @@ fn a_request_lists_the_boards_and_each_board_is_a_stream() {
         &workspace,
         &["discover"],
         &manifest,
-        &connection(server.port, &["cards_design"], ""),
+        &pipeline(server.port, &["cards_design"], ""),
         &[],
     );
     let text = rendered(&output);
@@ -316,7 +316,7 @@ fn a_request_lists_the_boards_and_each_board_is_a_stream() {
         &workspace,
         &["run", "--json", "--idempotency-key", "dynamic-1"],
         &manifest,
-        &connection(server.port, &["cards_design", "cards_ops"], ""),
+        &pipeline(server.port, &["cards_design", "cards_ops"], ""),
         &[],
     );
     let result = succeeded(&output);
@@ -335,12 +335,12 @@ fn a_board_that_disappears_is_reported_and_not_silently_dropped() {
     let workspace = Workspace::new("dynamic-gone");
     let server = Server::start(boards(&[("b1", "design")]));
     let manifest = fixture("dynamic-streams.yaml", server.port);
-    // The Connection still selects the stream of the board the API no longer lists.
+    // The Pipeline still selects the stream of the board the API no longer lists.
     let output = runnel(
         &workspace,
         &["run", "--json", "--idempotency-key", "dynamic-gone-1"],
         &manifest,
-        &connection(server.port, &["cards_design", "cards_ops"], ""),
+        &pipeline(server.port, &["cards_design", "cards_ops"], ""),
         &[],
     );
     let text = rendered(&output);
@@ -416,7 +416,7 @@ fn requests_rotate_across_the_credentials() {
         &workspace,
         &["run", "--json", "--idempotency-key", "pool-1"],
         &manifest,
-        &connection(server.port, &["items"], POOL_SECRETS),
+        &pipeline(server.port, &["items"], POOL_SECRETS),
         &POOL_ENVIRONMENT,
     );
     let result = succeeded(&output);
@@ -448,7 +448,7 @@ fn a_rate_limited_credential_rests_and_a_refused_one_is_reported() {
         &workspace,
         &["run", "--json", "--idempotency-key", "pool-rest-1"],
         &manifest,
-        &connection(server.port, &["items"], POOL_SECRETS),
+        &pipeline(server.port, &["items"], POOL_SECRETS),
         &POOL_ENVIRONMENT,
     );
     let result = succeeded(&output);
@@ -468,7 +468,7 @@ fn a_rate_limited_credential_rests_and_a_refused_one_is_reported() {
         &workspace,
         &["run", "--json", "--idempotency-key", "pool-refused-1"],
         &manifest,
-        &connection(server.port, &["items"], POOL_SECRETS),
+        &pipeline(server.port, &["items"], POOL_SECRETS),
         &POOL_ENVIRONMENT,
     );
     let result = succeeded(&output);
@@ -500,9 +500,9 @@ fn an_old_config_is_normalized_once_and_inspect_shows_the_normalized_form() {
     let workspace = Workspace::new("normalize");
     let server = Server::start(|_, _| ok(json!({"data": [{"id": 1}, {"id": 2}]})));
     let manifest = fixture("config-normalization.yaml", server.port);
-    // The Connection written for the manifest's earlier version: `org`, `region_name: europe`, no
+    // The Pipeline written for the manifest's earlier version: `org`, `region_name: europe`, no
     // page size, and a secret by reference.
-    let old = connection(
+    let old = pipeline(
         server.port,
         &["items"],
         "config:\n  org: acme\n  region_name: europe\nsecrets:\n  token: env:EXAMPLE_NORMALIZED_TOKEN\n",
@@ -526,7 +526,7 @@ fn an_old_config_is_normalized_once_and_inspect_shows_the_normalized_form() {
     assert!(request.target.contains("region=eu"), "{}", request.target);
     assert!(request.target.contains("limit=50"), "{}", request.target);
 
-    // `inspect` reads the Connection the run was given, offline.
+    // `inspect` reads the Pipeline the run was given, offline.
     let (_, document) = legacy_args::last_documents().expect("the run composed its documents");
     let output = Command::new(env!("CARGO_BIN_EXE_runnel"))
         .args(["inspect", "--json", "--file"])

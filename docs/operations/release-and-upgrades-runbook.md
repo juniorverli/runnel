@@ -14,7 +14,7 @@ evidence exists and the checks below pass.
 2. Prepare the candidate following [Release](release.md). Match `X.Y.Z` in
    the workspace version, lockfile and candidate tag, and prepare the changelog
    entry. Check toolchain agreement, Dockerfile pins, workflow policy and the
-   release pipeline on the candidate revision.
+   release workflow on the candidate revision.
 3. Have a maintainer publish `vX.Y.Z-rc.1` in the fork. Record the tag and commit
    SHA. Inspect the verify, memory-gate, native build, publish and release jobs.
 4. Confirm the release is a prerelease and the runtime and ops image indexes

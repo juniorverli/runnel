@@ -1043,7 +1043,7 @@ fn oauth_validation_rejects_profile_assertion_and_unsupported_forms() {
         assert!(codes.contains(&code), "{auth}: {codes:?}");
     }
     assert!(oauth_codes(with("use_profile_assertion", json!(false)), OAUTH_SECRETS).is_empty());
-    // The scheme is the connection's decision (`insecure_http_hosts`, checked by
+    // The scheme is the pipeline's decision (`insecure_http_hosts`, checked by
     // `validate_configs` and again when the request is sent), not a structural rule.
     assert!(
         oauth_codes(
@@ -1181,7 +1181,7 @@ fn a_base_url_may_fall_back_with_or_when_its_config_key_is_absent() {
         json!({"api_url":"https://self.example.invalid"})
     ));
     // What the key or the fallback renders must still be a URL with a scheme. Plain `http` is
-    // structurally fine: the connection's `insecure_http_hosts` decides whether a host may use it.
+    // structurally fine: the pipeline's `insecure_http_hosts` decides whether a host may use it.
     assert!(!refused(
         url,
         json!({"api_url":"http://self.example.invalid"})

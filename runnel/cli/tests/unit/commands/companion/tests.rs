@@ -8,7 +8,7 @@ use super::*;
 fn moved_message_suggests_direct_invocation_and_notes_location_or_install() {
     let args = vec![
         "run".to_owned(),
-        "--connection".to_owned(),
+        "--pipeline".to_owned(),
         "c.yaml".to_owned(),
     ];
     let beside = moved_message(
@@ -21,10 +21,10 @@ fn moved_message_suggests_direct_invocation_and_notes_location_or_install() {
     );
     assert_eq!(
         beside,
-        "RNL-COMMAND-MOVED: runnel-transform is its own executable. Run 'runnel-transform run --connection c.yaml' (found beside runnel)."
+        "RNL-COMMAND-MOVED: runnel-transform is its own executable. Run 'runnel-transform run --pipeline c.yaml' (found beside runnel)."
     );
 
-    let implicit = vec!["--connection".to_owned(), "c.yaml".to_owned()];
+    let implicit = vec!["--pipeline".to_owned(), "c.yaml".to_owned()];
     let via_env = moved_message(
         &ENRICH,
         &implicit,
@@ -35,11 +35,11 @@ fn moved_message_suggests_direct_invocation_and_notes_location_or_install() {
     );
     assert_eq!(
         via_env,
-        "RNL-COMMAND-MOVED: runnel-enrich is its own executable. Run 'runnel-enrich run --connection c.yaml' (found via RUNNEL_ENRICH_BIN)."
+        "RNL-COMMAND-MOVED: runnel-enrich is its own executable. Run 'runnel-enrich run --pipeline c.yaml' (found via RUNNEL_ENRICH_BIN)."
     );
 
     let missing = moved_message(&TRANSFORM, &[], Err("not found".to_owned()));
     assert!(missing.contains("RNL-COMMAND-MOVED: runnel-transform is its own executable."));
-    assert!(missing.contains("runnel-transform run --connection ..."));
+    assert!(missing.contains("runnel-transform run --pipeline ..."));
     assert!(missing.contains("RUNNEL_TRANSFORM_BIN"));
 }

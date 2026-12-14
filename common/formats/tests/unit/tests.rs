@@ -139,7 +139,7 @@ fn date_time_values_are_typed_and_timezone_values_normalize_to_utc() {
     let mut writer = ParquetRecordSink::new(
         store,
         "base".into(),
-        "connection".into(),
+        "pipeline".into(),
         "run".into(),
         "attempt".into(),
         mapper.format_schema(),
@@ -231,7 +231,7 @@ fn date_time_values_are_typed_and_timezone_values_normalize_to_utc() {
     let mut writer = AvroRecordSink::new(
         store,
         "base".into(),
-        "connection".into(),
+        "pipeline".into(),
         "run".into(),
         "attempt".into(),
         mapper.format_schema(),
@@ -322,7 +322,7 @@ fn durable_control_columns_round_trip_actual_avro_and_parquet() {
             let mut writer = AvroRecordSink::new(
                 store,
                 "base".into(),
-                "connection".into(),
+                "pipeline".into(),
                 "run".into(),
                 "attempt".into(),
                 mapper.format_schema(),
@@ -335,7 +335,7 @@ fn durable_control_columns_round_trip_actual_avro_and_parquet() {
             let mut writer = ParquetRecordSink::new(
                 store,
                 "base".into(),
-                "connection".into(),
+                "pipeline".into(),
                 "run".into(),
                 "attempt".into(),
                 mapper.format_schema(),
@@ -508,9 +508,9 @@ fn optional_columns_written_as_null_unions_round_trip_typed_in_avro_and_parquet(
             .collect();
         let store = Store::default();
         let inspect = store.clone();
-        let (path, connection, run, attempt) = (
+        let (path, pipeline, run, attempt) = (
             "base".to_owned(),
-            "connection".to_owned(),
+            "pipeline".to_owned(),
             "run".to_owned(),
             "attempt".to_owned(),
         );
@@ -518,7 +518,7 @@ fn optional_columns_written_as_null_unions_round_trip_typed_in_avro_and_parquet(
             let mut writer = AvroRecordSink::new(
                 store,
                 path,
-                connection,
+                pipeline,
                 run,
                 attempt,
                 mapper.format_schema(),
@@ -533,7 +533,7 @@ fn optional_columns_written_as_null_unions_round_trip_typed_in_avro_and_parquet(
             let mut writer = ParquetRecordSink::new(
                 store,
                 path,
-                connection,
+                pipeline,
                 run,
                 attempt,
                 mapper.format_schema(),
@@ -585,7 +585,7 @@ fn sink(store: Store, max_records: usize, max_bytes: usize) -> AvroRecordSink<St
     AvroRecordSink::new(
         store,
         "base".into(),
-        "connection".into(),
+        "pipeline".into(),
         "run".into(),
         "attempt".into(),
         &schema(),
@@ -602,7 +602,7 @@ fn orc_sink(store: Store, max_records: usize, max_bytes: usize) -> OrcRecordSink
     OrcRecordSink::new(
         store,
         "base".into(),
-        "connection".into(),
+        "pipeline".into(),
         "run".into(),
         "attempt".into(),
         &schema(),
@@ -619,7 +619,7 @@ fn csv_sink(store: Store, max_records: usize, max_bytes: usize) -> CsvRecordSink
     CsvRecordSink::new(
         store,
         "base".into(),
-        "connection".into(),
+        "pipeline".into(),
         "run".into(),
         "attempt".into(),
         &schema(),
@@ -636,7 +636,7 @@ fn parquet_sink(store: Store, max_records: usize, max_bytes: usize) -> ParquetRe
     ParquetRecordSink::new(
         store,
         "base".into(),
-        "connection".into(),
+        "pipeline".into(),
         "run".into(),
         "attempt".into(),
         &schema(),
@@ -790,7 +790,7 @@ fn configured_dedup_sink_buffers_then_stages_only_compacted_rows() {
         let mut sink = ConfiguredRecordSink::new(
             store,
             &destination,
-            "connection".into(),
+            "pipeline".into(),
             "run".into(),
             "attempt".into(),
             BatchLimits {
@@ -868,7 +868,7 @@ fn configured_dedup_sink_shares_one_record_budget_across_streams() {
         let mut sink = ConfiguredRecordSink::new(
             store,
             &destination,
-            "connection".into(),
+            "pipeline".into(),
             "run".into(),
             "attempt".into(),
             BatchLimits {
@@ -1103,7 +1103,7 @@ fn compaction_preserves_each_winners_original_control_columns() {
     ] {
         let mapper = Mapper::compile_with_metadata(&source_schema, name).unwrap();
         let old_context = RecordContext {
-            connection_id: "connection".into(),
+            pipeline_id: "pipeline".into(),
             stream_key: "items".into(),
             record_offset: 0,
             generation_id: 1,
@@ -1175,7 +1175,7 @@ fn compact_through_sink(
     if !committed.is_empty() {
         let store = Store::default();
         let inspect = store.clone();
-        let ids = ("connection".to_owned(), "prior".to_owned(), "a".to_owned());
+        let ids = ("pipeline".to_owned(), "prior".to_owned(), "a".to_owned());
         match format {
             DestinationFormat::Csv => unreachable!("this test covers Avro and Parquet only"),
             DestinationFormat::Orc => unreachable!("this test covers Avro and Parquet only"),
@@ -1232,7 +1232,7 @@ fn compact_through_sink(
     let mut sink = ConfiguredRecordSink::new(
         store,
         &destination,
-        "connection".into(),
+        "pipeline".into(),
         "run".into(),
         "attempt".into(),
         limits,
@@ -1393,7 +1393,7 @@ fn writes_decodable_typed_parquet_with_payload_and_deterministic_path() {
     let output = writer.finish().unwrap();
     assert_eq!(
         output.objects[0].path,
-        "base/_runnel/staging/connection/run/attempt/stream-00002/part-00000.parquet"
+        "base/_runnel/staging/pipeline/run/attempt/stream-00002/part-00000.parquet"
     );
     let state = inspect.0.lock().unwrap();
     let builder =
@@ -1496,7 +1496,7 @@ fn parquet_rejects_unsupported_configuration_and_values_before_writing() {
         ParquetRecordSink::new(
             store.clone(),
             "base".into(),
-            "connection".into(),
+            "pipeline".into(),
             "run".into(),
             "attempt".into(),
             &json!({"type":"object","properties":{"nested":{"type":"object"}}}),
@@ -1531,7 +1531,7 @@ fn writers_accept_omitted_properties_and_reject_nested_projection() {
     let mut avro = AvroRecordSink::new(
         avro_store.clone(),
         "base".into(),
-        "connection".into(),
+        "pipeline".into(),
         "run".into(),
         "attempt".into(),
         &empty_schema,
@@ -1547,7 +1547,7 @@ fn writers_accept_omitted_properties_and_reject_nested_projection() {
     let mut parquet = ParquetRecordSink::new(
         parquet_store.clone(),
         "base".into(),
-        "connection".into(),
+        "pipeline".into(),
         "run".into(),
         "attempt".into(),
         &empty_schema,
@@ -1568,7 +1568,7 @@ fn writers_accept_omitted_properties_and_reject_nested_projection() {
         AvroRecordSink::new(
             Store::default(),
             "base".into(),
-            "connection".into(),
+            "pipeline".into(),
             "run".into(),
             "attempt".into(),
             &nested,
@@ -1580,7 +1580,7 @@ fn writers_accept_omitted_properties_and_reject_nested_projection() {
         ParquetRecordSink::new(
             Store::default(),
             "base".into(),
-            "connection".into(),
+            "pipeline".into(),
             "run".into(),
             "attempt".into(),
             &nested,
@@ -1612,7 +1612,7 @@ fn writers_reject_malformed_required_properties() {
             AvroRecordSink::new(
                 Store::default(),
                 "base".into(),
-                "connection".into(),
+                "pipeline".into(),
                 "run".into(),
                 "attempt".into(),
                 &schema,
@@ -1624,7 +1624,7 @@ fn writers_reject_malformed_required_properties() {
             ParquetRecordSink::new(
                 Store::default(),
                 "base".into(),
-                "connection".into(),
+                "pipeline".into(),
                 "run".into(),
                 "attempt".into(),
                 &schema,
@@ -1663,7 +1663,7 @@ fn number_encoding_rejects_integers_that_lose_precision() {
         let mut avro = AvroRecordSink::new(
             avro_store.clone(),
             "base".into(),
-            "connection".into(),
+            "pipeline".into(),
             "run".into(),
             "attempt".into(),
             &schema,
@@ -1680,7 +1680,7 @@ fn number_encoding_rejects_integers_that_lose_precision() {
         let mut parquet = ParquetRecordSink::new(
             parquet_store.clone(),
             "base".into(),
-            "connection".into(),
+            "pipeline".into(),
             "run".into(),
             "attempt".into(),
             &schema,
@@ -1731,7 +1731,7 @@ fn typed_number_round_trips_exact_large_integers_and_preserves_fractional_binary
                     let mut sink = AvroRecordSink::new(
                         store.clone(),
                         "base".into(),
-                        "connection".into(),
+                        "pipeline".into(),
                         "run".into(),
                         "attempt".into(),
                         &schema,
@@ -1745,7 +1745,7 @@ fn typed_number_round_trips_exact_large_integers_and_preserves_fractional_binary
                     let mut sink = ParquetRecordSink::new(
                         store.clone(),
                         "base".into(),
-                        "connection".into(),
+                        "pipeline".into(),
                         "run".into(),
                         "attempt".into(),
                         &schema,
@@ -1860,7 +1860,7 @@ fn writes_decodable_typed_avro_with_metadata_and_deterministic_path() {
     let output = writer.finish().unwrap();
     assert_eq!(
         output.objects[0].path,
-        "base/_runnel/staging/connection/run/attempt/stream-00002/part-00000.avro"
+        "base/_runnel/staging/pipeline/run/attempt/stream-00002/part-00000.avro"
     );
     let state = inspect.0.lock().unwrap();
     let reader = apache_avro::Reader::new(state.objects[0].1.as_slice()).unwrap();
@@ -1942,7 +1942,7 @@ fn unsupported_configuration_rejects_before_any_object_write() {
             AvroRecordSink::new(
                 store.clone(),
                 "base".into(),
-                "connection".into(),
+                "pipeline".into(),
                 "run".into(),
                 "attempt".into(),
                 &schema,
@@ -1972,7 +1972,7 @@ fn unsupported_configuration_rejects_before_any_object_write() {
             AvroRecordSink::new(
                 store.clone(),
                 "base".into(),
-                "connection".into(),
+                "pipeline".into(),
                 "run".into(),
                 "attempt".into(),
                 &schema(),
@@ -2032,7 +2032,7 @@ fn a_checkpointing_sink_hands_over_each_streams_objects_once_and_finishes_with_t
             ConfiguredRecordSink::new(
                 Store::default(),
                 &destination,
-                "connection".into(),
+                "pipeline".into(),
                 "run".into(),
                 "attempt".into(),
                 limits,
@@ -2094,7 +2094,7 @@ fn a_checkpointing_sink_hands_over_each_streams_objects_once_and_finishes_with_t
     let sink = ConfiguredRecordSink::new(
         Store::default(),
         &deduped,
-        "connection".into(),
+        "pipeline".into(),
         "run".into(),
         "attempt".into(),
         BatchLimits::run_default(),
@@ -2128,7 +2128,7 @@ fn pages_accumulate_into_one_part_written_as_they_arrive() {
         let mut sink = ConfiguredRecordSink::new(
             store,
             &destination,
-            "connection".into(),
+            "pipeline".into(),
             "run".into(),
             "attempt".into(),
             BatchLimits {
@@ -2196,7 +2196,7 @@ fn every_part_is_a_whole_file_with_its_own_header_and_metadata() {
         let mut sink = ConfiguredRecordSink::new(
             store,
             &destination,
-            "connection".into(),
+            "pipeline".into(),
             "run".into(),
             "attempt".into(),
             BatchLimits {
@@ -2344,7 +2344,7 @@ fn iceberg_single_stream_parquet_output_is_byte_identical() {
             )],
             runnel_core::execution::WriteMode::Overwrite,
         ),
-        "connection".into(),
+        "pipeline".into(),
         "run".into(),
         "attempt".into(),
         iceberg_test_limits(),
@@ -2392,7 +2392,7 @@ fn iceberg_single_stream_parquet_output_is_byte_identical() {
     let digest = Sha256::digest(&objects[0].1);
     assert_eq!(
         hex::encode(digest),
-        "2f14f1b32b0edd7b7b9354c83e49a824c0ddb2c0927fbd5f386808c05fe9f43d",
+        "ab8938cee7b5c0264d548f552c94ce7e0d0c2b28abb8e2a5ebbd8114707e5051",
         "the one-stream Iceberg Parquet bytes moved"
     );
 }
@@ -2431,7 +2431,7 @@ fn a_view_row_with_payload_json_writes_exactly_the_declared_table_columns() {
     let mut sink = ConfiguredRecordSink::new(
         store.clone(),
         &iceberg_test_destination(&[(0, stream)], runnel_core::execution::WriteMode::Append),
-        "connection".into(),
+        "pipeline".into(),
         "run".into(),
         "attempt".into(),
         iceberg_test_limits(),
@@ -2539,7 +2539,7 @@ fn a_runnel_view_of_a_runnel_origin_keeps_payload_json_in_the_declared_column() 
     let mut sink = ConfiguredRecordSink::new(
         store.clone(),
         &iceberg_test_destination(&[(0, profiled)], runnel_core::execution::WriteMode::Append),
-        "connection".into(),
+        "pipeline".into(),
         "run".into(),
         "attempt".into(),
         iceberg_test_limits(),
@@ -2600,7 +2600,7 @@ mod iceberg_per_stream {
                 ],
                 runnel_core::execution::WriteMode::Overwrite,
             ),
-            "connection".into(),
+            "pipeline".into(),
             "run".into(),
             "attempt".into(),
             iceberg_test_limits(),
@@ -2671,7 +2671,7 @@ mod iceberg_per_stream {
         let mut sink = ConfiguredRecordSink::new_for_selection(
             store.clone(),
             &iceberg_test_destination(&[], runnel_core::execution::WriteMode::Overwrite),
-            "connection".into(),
+            "pipeline".into(),
             "run".into(),
             "attempt".into(),
             iceberg_test_limits(),

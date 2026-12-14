@@ -6,7 +6,7 @@ Stage herbarium-memos-enriched
     Per call: input not limited, output at most 8,192 tokens a call.
     Stage (enrich.budget.max_tokens): 50,000,000 tokens, period day.
     Installation: no total set (RUNNEL_TOKEN_LIMIT is not set).
-  Output memo_enrichment -> connection herbarium-memos-enriched--memo_enrichment
+  Output memo_enrichment -> pipeline herbarium-memos-enriched--memo_enrichment
     Primary key: survey_id, memo_id
     Order by: _runnel_enrich_enriched_at
     Operation transcript (transcription) reads audio

@@ -129,7 +129,7 @@ impl Executor {
                         units,
                         &asked,
                         rendered.parts,
-                        &self.options.connection,
+                        &self.options.pipeline,
                         &plan.operation,
                         &self.block.model,
                         u32::try_from(max_output).unwrap_or(u32::MAX),
@@ -174,7 +174,7 @@ impl Executor {
                 let Ok(request) = prompt::request(
                     plan,
                     rendered,
-                    &self.options.connection,
+                    &self.options.pipeline,
                     &self.block.model,
                     u32::try_from(max_output).unwrap_or(u32::MAX),
                 ) else {

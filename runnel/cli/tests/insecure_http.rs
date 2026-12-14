@@ -1,7 +1,7 @@
 #![cfg_attr(not(feature = "airbyte-import"), allow(dead_code, unused_imports))]
 #![cfg(all(feature = "http", feature = "gcs"))]
 //! Plain HTTP for a listed host, seen from the CLI. `validate` refuses an `http://` URL whose host
-//! the connection does not list and names the setting; for a listed host it prints the warning
+//! the pipeline does not list and names the setting; for a listed host it prints the warning
 //! block, naming each host. `dry-run` reaches a listed host over plain HTTP and keeps the egress
 //! policy as it was. `network.extra_ca_file` adds a private CA to the trusted roots. Nothing here
 //! disables a certificate check, and no secret reaches any output.
@@ -80,8 +80,8 @@ streams:
     )
 }
 
-/// A connection, with `extra` appended as written (YAML lines).
-fn connection(extra: &str, with_secret: bool) -> String {
+/// A pipeline, with `extra` appended as written (YAML lines).
+fn pipeline(extra: &str, with_secret: bool) -> String {
     let secret = if with_secret {
         format!("secrets:\n  token: {SECRET_REFERENCE}\n")
     } else {
@@ -92,21 +92,21 @@ fn connection(extra: &str, with_secret: bool) -> String {
     )
 }
 
-fn runnel(workspace: &Workspace, args: &[&str], source: &str, connection: &str) -> Output {
+fn runnel(workspace: &Workspace, args: &[&str], source: &str, pipeline: &str) -> Output {
     let source = workspace.write("source.yaml", source);
-    let connection_text = if args[0] != "validate" && !connection.contains("limits:") {
-        format!("{connection}\nlimits:\n  max_retries: 0\n")
+    let pipeline_text = if args[0] != "validate" && !pipeline.contains("limits:") {
+        format!("{pipeline}\nlimits:\n  max_retries: 0\n")
     } else {
-        connection.to_owned()
+        pipeline.to_owned()
     };
-    let connection = workspace.write("connection.yaml", &connection_text);
+    let pipeline = workspace.write("pipeline.yaml", &pipeline_text);
     let destination = workspace.write("destination.yaml", DESTINATION);
     let mut expanded: Vec<String> = args.iter().map(|argument| (*argument).to_owned()).collect();
     expanded.extend([
         "--source".to_owned(),
         source.to_string_lossy().into_owned(),
-        "--connection".to_owned(),
-        connection.to_string_lossy().into_owned(),
+        "--pipeline".to_owned(),
+        pipeline.to_string_lossy().into_owned(),
     ]);
     expanded.push("--destination".to_owned());
     expanded.push(destination.to_string_lossy().into_owned());
@@ -134,7 +134,7 @@ fn validate_refuses_plain_http_without_the_list_and_names_the_setting() {
         &workspace,
         &["validate"],
         &source("http://assets.example.internal:8080/api/v1/", false),
-        &connection("", false),
+        &pipeline("", false),
     );
     let text = rendered(&output);
     assert_eq!(output.status.code(), Some(2), "{text}");
@@ -158,7 +158,7 @@ fn validate_prints_the_warning_block_naming_each_insecure_host() {
         &workspace,
         &["validate"],
         &source("http://assets.example.internal:8080/api/v1/", true),
-        &connection(listed, true),
+        &pipeline(listed, true),
     );
     let text = rendered(&output);
     assert!(output.status.success(), "{text}");
@@ -184,7 +184,7 @@ fn validate_prints_the_warning_block_naming_each_insecure_host() {
         &workspace,
         &["validate", "--json"],
         &source("http://assets.example.internal:8080/api/v1/", true),
-        &connection(listed, true),
+        &pipeline(listed, true),
     );
     assert!(json.status.success(), "{}", rendered(&json));
     let report: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
@@ -210,7 +210,7 @@ fn validate_prints_no_warning_when_nothing_is_listed() {
             &workspace,
             args,
             &source("https://assets.example.invalid/api/v1/", false),
-            &connection("", false),
+            &pipeline("", false),
         );
         let text = rendered(&output);
         assert!(output.status.success(), "{text}");
@@ -266,7 +266,7 @@ fn dry_run_reaches_a_listed_host_over_plain_http() {
         &workspace,
         &["dry-run", "--json"],
         &source(&url, false),
-        &connection(&listed, false),
+        &pipeline(&listed, false),
     );
     let text = rendered(&output);
     assert!(output.status.success(), "{text}");
@@ -288,7 +288,7 @@ fn every_command_that_sends_requests_prints_the_warning_to_stderr_only() {
             &workspace,
             &[command],
             &source(&url, false),
-            &connection(&listed, false),
+            &pipeline(&listed, false),
         );
         let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -324,7 +324,7 @@ fn the_request_commands_print_no_warning_when_nothing_is_listed() {
         &workspace,
         &["dry-run"],
         &source("https://assets.example.invalid/api/v1/", false),
-        &connection("", false),
+        &pipeline("", false),
     );
     assert!(!rendered(&output).contains("plain HTTP"));
 }
@@ -349,15 +349,15 @@ fn resolver_source(resolver_url: &str) -> String {
 }
 
 #[test]
-fn a_wrong_connection_pin_stops_a_run_before_the_load_sends_any_request() {
+fn a_wrong_pipeline_pin_stops_a_run_before_the_load_sends_any_request() {
     let workspace = Workspace::new("pin-first");
     let (port, server) = plain_server(1);
     let source = workspace.write(
         "source.yaml",
         &resolver_source(&format!("http://127.0.0.1:{port}/catalog")),
     );
-    let connection = workspace.write(
-        "connection.yaml",
+    let pipeline = workspace.write(
+        "pipeline.yaml",
         &format!(
             "id: insecure-http\nlimits:\n  max_retries: 0\nnetwork:\n  insecure_http_hosts: [\"127.0.0.1:{port}\"]\nstreams:\n  - name: \"1\"\n    sync_mode: full_refresh\n"
         ),
@@ -369,22 +369,19 @@ fn a_wrong_connection_pin_stops_a_run_before_the_load_sends_any_request() {
             "--json".to_owned(),
             "--source".to_owned(),
             source.to_string_lossy().into_owned(),
-            "--connection".to_owned(),
-            connection.to_string_lossy().into_owned(),
+            "--pipeline".to_owned(),
+            pipeline.to_string_lossy().into_owned(),
             "--destination".to_owned(),
             destination.to_string_lossy().into_owned(),
         ]))
-        .env("RUNNEL_CONNECTION_CONFIG_SHA256", "0".repeat(64))
+        .env("RUNNEL_PIPELINE_CONFIG_SHA256", "0".repeat(64))
         .env_remove("RUNNEL_TEST_CA_CERT")
         .env_remove("RUNNEL_TEST_EGRESS_STRICT")
         .output()
         .expect("run the Runnel CLI");
     let text = rendered(&output);
     assert_eq!(output.status.code(), Some(2), "{text}");
-    assert!(
-        text.contains("RNL-RUN-CONNECTION-CONFIG-MISMATCH"),
-        "{text}"
-    );
+    assert!(text.contains("RNL-RUN-PIPELINE-CONFIG-MISMATCH"), "{text}");
     assert!(
         !server.is_finished(),
         "the load sent a request before the pin was checked"
@@ -400,9 +397,9 @@ fn a_listed_private_host_still_needs_allow_hosts() {
     // Strict egress, the way a release build runs: loopback is refused although it is listed.
     let strict = |workspace: &Workspace, extra: &str| {
         let source = workspace.write("source.yaml", &source(&url, false));
-        let connection = workspace.write(
-            "connection.yaml",
-            &format!("{}limits:\n  max_retries: 0\n", connection(extra, false)),
+        let pipeline = workspace.write(
+            "pipeline.yaml",
+            &format!("{}limits:\n  max_retries: 0\n", pipeline(extra, false)),
         );
         Command::new(env!("CARGO_BIN_EXE_runnel"))
             .args(legacy_args::expand(&[
@@ -410,8 +407,8 @@ fn a_listed_private_host_still_needs_allow_hosts() {
                 "--json".to_owned(),
                 "--source".to_owned(),
                 source.to_string_lossy().into_owned(),
-                "--connection".to_owned(),
-                connection.to_string_lossy().into_owned(),
+                "--pipeline".to_owned(),
+                pipeline.to_string_lossy().into_owned(),
             ]))
             .env_remove("RUNNEL_TEST_CA_CERT")
             .env("RUNNEL_TEST_EGRESS_STRICT", "1")
@@ -509,7 +506,7 @@ fn extra_ca_file_trusts_a_private_ca_and_nothing_else_changes() {
         &workspace,
         &["dry-run", "--json"],
         &source(&url, false),
-        &connection("", false),
+        &pipeline("", false),
     );
     let without_text = rendered(&without);
     assert!(!without.status.success(), "{without_text}");
@@ -523,7 +520,7 @@ fn extra_ca_file_trusts_a_private_ca_and_nothing_else_changes() {
         &workspace,
         &["dry-run", "--json"],
         &source(&url, false),
-        &connection(&extra_ca(&ca_path), false),
+        &pipeline(&extra_ca(&ca_path), false),
     );
     assert!(with.status.success(), "{}", rendered(&with));
     server.join().unwrap();
@@ -548,7 +545,7 @@ fn an_extra_ca_file_that_is_missing_or_holds_no_certificate_stops_the_run_before
             &workspace,
             &["dry-run", "--json"],
             &source(&url, false),
-            &connection(&extra_ca(&path), false),
+            &pipeline(&extra_ca(&path), false),
         );
         let text = rendered(&output);
         assert!(!output.status.success(), "{text}");
@@ -561,6 +558,6 @@ fn an_extra_ca_file_that_is_missing_or_holds_no_certificate_stops_the_run_before
     assert_eq!(
         listener.accept().err().map(|error| error.kind()),
         Some(std::io::ErrorKind::WouldBlock),
-        "no connection was made"
+        "no pipeline was made"
     );
 }

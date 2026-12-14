@@ -22,8 +22,7 @@ fn plan(metadata: bool, native: bool) -> ExecutionPlan {
             "schema_loader":{"type":"InlineSchemaLoader","schema":{"type":"object","properties":{"id":{"type":"integer"},"amount":{"type":"number"}}}}
         }]
     });
-    let connection =
-        json!({"id":"native", "streams":[{"name":"items","sync_mode":"full_refresh"}]});
+    let pipeline = json!({"id":"native", "streams":[{"name":"items","sync_mode":"full_refresh"}]});
     let schema =
         json!({"type":"object","properties":{"id":{"type":"integer"},"amount":{"type":"number"}}});
     let mapper = if metadata {
@@ -33,7 +32,7 @@ fn plan(metadata: bool, native: bool) -> ExecutionPlan {
     }
     .unwrap();
     let mut plan =
-        super::super::compile_with_mapper(&source, &connection, Some(mapper), None).unwrap();
+        super::super::compile_with_mapper(&source, &pipeline, Some(mapper), None).unwrap();
     if native {
         plan.manifest_inputs.source_type = Some("native-test".into());
     }
@@ -45,7 +44,7 @@ fn context(plan: &ExecutionPlan) -> BTreeMap<String, RecordContext> {
     BTreeMap::from([(
         stream.clone(),
         RecordContext {
-            connection_id: "native".into(),
+            pipeline_id: "native".into(),
             stream_key: stream,
             record_offset: 4,
             generation_id: 2,

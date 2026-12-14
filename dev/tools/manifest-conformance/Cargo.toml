@@ -17,7 +17,7 @@ clap.workspace = true
 # These tools read Airbyte-format documents by design.
 runnel-core = { path = "../../../runnel/core", features = ["airbyte-import"] }
 runnel-airbyte = { path = "../../../runnel/airbyte" }
-# The smoke run reads secret references in the Secret Manager form the corpus connections use,
+# The smoke run reads secret references in the Secret Manager form the corpus pipelines use,
 # and a pin is fail-closed until that syntax is registered.
 runnel-secret-manager = { path = "../../../providers/gcp/secret-manager" }
 jsonschema.workspace = true

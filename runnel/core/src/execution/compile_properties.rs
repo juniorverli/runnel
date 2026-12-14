@@ -171,7 +171,7 @@ fn extension_fields(value: &Value, extension: Extension) -> Result<()> {
     fields(&Value::Object(carried), extension.fields())
 }
 
-/// One `field_path` part that reads the connection config. It is parsed and checked here, and
+/// One `field_path` part that reads the pipeline config. It is parsed and checked here, and
 /// rendered once: it must read the config only (no clock, partition, slice or state) and no
 /// secret, and render to a non-empty text with no brace, glob or bracket character.
 pub(crate) fn config_path_part(
@@ -215,11 +215,11 @@ pub(super) fn static_query_properties(
     value: &Value,
     context: &Context<'_>,
     source: &Value,
-    connection: &Value,
+    pipeline: &Value,
     stream_index: usize,
 ) -> Result<QueryParameter> {
     fields_of(value, "QueryProperties")?;
-    let selected = configured_schema_fields(value, context, source, connection, stream_index)?;
+    let selected = configured_schema_fields(value, context, source, pipeline, stream_index)?;
     let property_list = value
         .get("property_list")
         .ok_or(ExecutionError::Configuration)?;
@@ -245,7 +245,7 @@ pub(super) fn static_query_properties(
         if contains_dynamic_properties(retriever) {
             return Err(ExecutionError::Unsupported);
         }
-        let fetcher = compile_property_fetcher(source, connection, stream_index, retriever)?;
+        let fetcher = compile_property_fetcher(source, pipeline, stream_index, retriever)?;
         if fetcher.auth.is_some() {
             // The auxiliary reader runs inside the same bounded request budget;
             // token authenticators need a plan-level declaration and are not
@@ -434,7 +434,7 @@ fn configured_schema_fields(
     query: &Value,
     context: &Context<'_>,
     source: &Value,
-    connection: &Value,
+    pipeline: &Value,
     stream_index: usize,
 ) -> Result<Option<BTreeSet<String>>> {
     let Some(selector) = query.get("property_selector") else {
@@ -468,15 +468,16 @@ fn configured_schema_fields(
         .and_then(Value::as_str)
         .ok_or(ExecutionError::Configuration)?;
     let namespace = source_stream.get("namespace").and_then(Value::as_str);
-    let Some(selection) = connection
-        .get("streams")
-        .and_then(Value::as_array)
-        .and_then(|selections| {
-            selections.iter().find(|selection| {
-                selection.get("name").and_then(Value::as_str) == Some(name)
-                    && selection.get("namespace").and_then(Value::as_str) == namespace
+    let Some(selection) =
+        pipeline
+            .get("streams")
+            .and_then(Value::as_array)
+            .and_then(|selections| {
+                selections.iter().find(|selection| {
+                    selection.get("name").and_then(Value::as_str) == Some(name)
+                        && selection.get("namespace").and_then(Value::as_str) == namespace
+                })
             })
-        })
     else {
         return Err(ExecutionError::Configuration);
     };
@@ -516,7 +517,7 @@ fn contains_dynamic_properties(value: &Value) -> bool {
 
 fn compile_property_fetcher(
     source: &Value,
-    connection: &Value,
+    pipeline: &Value,
     stream_index: usize,
     retriever: &Value,
 ) -> Result<Stream> {
@@ -537,12 +538,12 @@ fn compile_property_fetcher(
         serde_json::json!([{"type":"DeclarativeStream","name":name,"retriever":retriever}]),
     );
 
-    let mut fetch_connection = connection.clone();
-    fetch_connection["streams"] = serde_json::json!([{
+    let mut fetch_pipeline = pipeline.clone();
+    fetch_pipeline["streams"] = serde_json::json!([{
         "name": name,
         "sync_mode": "full_refresh"
     }]);
-    let mut fetch_plan = compile_with_mapper(&fetch_source, &fetch_connection, None, None)?;
+    let mut fetch_plan = compile_with_mapper(&fetch_source, &fetch_pipeline, None, None)?;
     let fetcher = fetch_plan
         .streams
         .take(0)
@@ -558,7 +559,7 @@ fn compile_property_fetcher(
 pub(super) fn dynamic_schema_loader(
     value: &Value,
     source: &Value,
-    connection: &Value,
+    pipeline: &Value,
     stream_index: usize,
 ) -> Result<DynamicSchemaPlan> {
     // narrower than the registry list of DynamicSchemaLoader: the literal differs only by `$parameters`, which the registry omits.
@@ -595,7 +596,7 @@ pub(super) fn dynamic_schema_loader(
             retriever.get("type").and_then(Value::as_str) == Some("SimpleRetriever")
         })
         .ok_or(ExecutionError::Unsupported)?;
-    let fetcher = compile_property_fetcher(source, connection, stream_index, retriever)?;
+    let fetcher = compile_property_fetcher(source, pipeline, stream_index, retriever)?;
     if fetcher.async_retriever.is_some() || fetcher.property_chunks().is_some() {
         return Err(ExecutionError::Unsupported);
     }

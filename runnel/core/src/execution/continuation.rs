@@ -53,12 +53,12 @@ impl PageSnapshot {
     }
 }
 
-/// Shortest and longest saved-position age a connection may ask for, in seconds.
+/// Shortest and longest saved-position age a pipeline may ask for, in seconds.
 pub const MIN_RESUME_MAX_AGE_SECONDS: u64 = 60;
 pub const MAX_RESUME_MAX_AGE_SECONDS: u64 = 604_800;
 pub const DEFAULT_RESUME_MAX_AGE_SECONDS: u64 = 3_600;
 
-/// A connection's opt-in (`resume_full_refresh`): complete pages are kept so an interrupted full
+/// A pipeline's opt-in (`resume_full_refresh`): complete pages are kept so an interrupted full
 /// refresh continues, and a position older than `max_age` is discarded.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ContinuationPolicy {
@@ -205,7 +205,7 @@ fn stream_violation(stream: &Stream) -> Option<&'static str> {
 }
 
 impl ExecutionPlan {
-    /// The opt-in policy, when the connection asked for continuation.
+    /// The opt-in policy, when the pipeline asked for continuation.
     pub fn continuation_policy(&self) -> Option<ContinuationPolicy> {
         self.continuation
     }
@@ -283,15 +283,15 @@ impl ExecutionPlan {
     /// The identity of the generation a selected stream's continuation keeps.
     pub(super) fn continuation_identity(
         &self,
-        connection_id: &str,
+        pipeline_id: &str,
         index: usize,
     ) -> Option<crate::commit::ContinuationIdentity> {
         let position = self.selected.iter().position(|item| *item == index)?;
         Some(crate::commit::ContinuationIdentity {
-            connection_id: connection_id.to_owned(),
+            pipeline_id: pipeline_id.to_owned(),
             stream: self.selected_stream_keys.get(position)?.clone(),
             source_semantic_sha256: self.manifest_inputs.source_semantic_sha256.clone(),
-            connection_semantic_sha256: self.manifest_inputs.connection_semantic_sha256.clone(),
+            pipeline_semantic_sha256: self.manifest_inputs.pipeline_semantic_sha256.clone(),
             destination_semantic_sha256: self.manifest_inputs.destination_semantic_sha256.clone(),
             write_mode: self.destination_write_modes.get(position).copied()?,
             output: self.output_identity_of(index)?.clone(),
@@ -311,7 +311,7 @@ impl ExecutionPlan {
         for &index in &self.selected {
             if let Some(identity) = self
                 .continues_stream(index)
-                .then(|| self.continuation_identity(holder.connection_id, index))
+                .then(|| self.continuation_identity(holder.pipeline_id, index))
                 .flatten()
             {
                 let _ = crate::commit::close_continuation(store, holder, &identity, clock, timeout);

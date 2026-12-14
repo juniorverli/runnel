@@ -8,7 +8,7 @@ ENR-ANALYSIS-GROUP-INVALID	analysis	runnel-enrich-engine	A group is malformed: i
 ENR-BATCH-JOB-FAILED	batch	runnel-enrich-cli	A batch job failed or expired, was submitted once more and failed again, so the window failed and committed nothing.	Read the provider's job state, fix the cause (quota, model, input), then run again: the collected answers are cached.
 ENR-BATCH-REQUIRES-BATCH-MODE	batch	runnel-enrich-engine	A batch block is set but the mode is not batch.	Set enrich.mode to batch, or remove the batch block.
 ENR-BATCH-SUBMIT-FAILED	batch	runnel-enrich-cli	The provider refused a batch job call (create, search or status), so the run stopped and committed nothing.	Check the model settings, the quota and the access of the Vertex service agent to the destination bucket.
-ENR-BLOCK-REQUIRED	block	runnel-enrich-cli	The connection has no enrich block, so there is nothing for Runnel Enrich to run.	Add an enrich block, or run the connection with runnel or runnel-transform.
+ENR-BLOCK-REQUIRED	block	runnel-enrich-cli	The pipeline has no enrich block, so there is nothing for Runnel Enrich to run.	Add an enrich block, or run the pipeline with runnel or runnel-transform.
 ENR-BUDGET-EXHAUSTED	budget	runnel-enrich-engine	The next model call would pass limits.max_calls_per_run, so the run stopped and committed nothing.	Run again: the result cache keeps the paid work, and the next run makes only the calls that are missing.
 ENR-CIRCUIT-OPEN	circuit	runnel-enrich-cli	The model failed too many calls in a row, or every row of the window failed on a retryable error, so nothing was committed.	Wait for the provider, then run again: the paid results are cached and only the missing calls are made.
 ENR-CLASSIFICATION-MODE-INVALID	classification	runnel-enrich-engine	A classification is not exactly one of manual (labels and a taxonomy name and version) or smart (a taxonomy file).	Use taxonomy name and version with labels, or taxonomy file alone; propose and drift only with a file.
@@ -40,7 +40,7 @@ ENR-SPEND-STORE-FAILED	spend	runnel-enrich-cli	The store that records billed usa
 ENR-STREAM-SCHEMA-MISSING	stream	runnel-enrich-engine	An output table has no schema in output.stream_schemas.	Declare the table's schema; `runnel-enrich describe` prints one to copy.
 ENR-STREAM-SCHEMA-PROPERTY-UNKNOWN	stream	runnel-enrich-engine	A property of a table's schema is neither an input column nor a column an operation or the row produces.	Remove it, or fix the name; `runnel-enrich describe` lists the columns.
 ENR-STREAM-SCHEMA-UNKNOWN-TABLE	stream	runnel-enrich-engine	output.stream_schemas names a table that is not an output of the enrich block.	Remove the schema or add the output.
-ENR-STREAM-UNKNOWN	stream	runnel-enrich-engine	The enrich stream is not one of the connection's streams.	Name a stream of the connection.
+ENR-STREAM-UNKNOWN	stream	runnel-enrich-engine	The enrich stream is not one of the pipeline's streams.	Name a stream of the pipeline.
 ENR-TABLE-UNKNOWN	table	runnel-enrich-cli	describe names a table that is not an output of the enrich block.	Use the name of an output table.
 ENR-TAXONOMY-ALREADY-APPROVED	taxonomy	runnel-enrich-engine	A taxonomy that is already approved was given to approve: a version is approved once.	Edit a draft of the next version and approve that one.
 ENR-TAXONOMY-DRAFT	taxonomy	runnel-enrich-cli	A taxonomy file is a draft: Runnel Enrich classifies only with an approved taxonomy.	Approve the draft with runnel-enrich taxonomy approve.
@@ -48,9 +48,9 @@ ENR-TAXONOMY-EDITED-WITHOUT-VERSION	taxonomy	runnel-enrich-engine	The labels of 
 ENR-TAXONOMY-FILE-UNREADABLE	taxonomy	runnel-enrich-cli	A taxonomy file cannot be read.	Fix the path, or check that the file is in the configuration repository.
 ENR-TAXONOMY-NAME-MISMATCH	taxonomy	runnel-enrich-cli	The approved taxonomy file in the configuration repository has another name than the draft.	Approve into the file of the same taxonomy, or pass the right --out.
 ENR-TAXONOMY-NOT-APPROVED-YET	taxonomy	runnel-enrich-cli	A smart classification names a taxonomy file that does not exist yet, so its column stays null until one is approved.	Run runnel-enrich taxonomy propose, review the draft and approve it.
-ENR-TAXONOMY-OPERATION-UNKNOWN	taxonomy	runnel-enrich-cli	The connection has no single smart classification the command could act on.	Pass --operation with the name of a classification whose taxonomy is a file.
+ENR-TAXONOMY-OPERATION-UNKNOWN	taxonomy	runnel-enrich-cli	The pipeline has no single smart classification the command could act on.	Pass --operation with the name of a classification whose taxonomy is a file.
 ENR-TAXONOMY-PROPOSE-FAILED	taxonomy	runnel-enrich-engine	The model could not propose a taxonomy, or its answer held no usable label.	Read the detail, check the model settings and run propose again: nothing was written.
-ENR-TAXONOMY-SAMPLE-EMPTY	taxonomy	runnel-enrich-engine	There is no text to sample for a proposal.	Run the connection so its results are cached, or classify an input column.
+ENR-TAXONOMY-SAMPLE-EMPTY	taxonomy	runnel-enrich-engine	There is no text to sample for a proposal.	Run the pipeline so its results are cached, or classify an input column.
 ENR-TAXONOMY-VERSION-NOT-NEWER	taxonomy	runnel-enrich-cli	The approved taxonomy file already holds this version or a newer one.	Propose and approve the next version instead of overwriting one.
 ENR-TAXONOMY-WRITE-FAILED	taxonomy	runnel-enrich-cli	A taxonomy or backfill file could not be written.	Check the path and its permissions.
 ENR-TOKEN-LEDGER-INVALID	token	runnel-enrich-cli	A RUNNEL_TOKEN_* variable holds a value Runnel Enrich cannot read.	Set RUNNEL_TOKEN_LIMIT to a positive integer, RUNNEL_TOKEN_LIMIT_PERIOD to day or month, and RUNNEL_TOKEN_LEDGER to an absolute directory or a gs:// location.
@@ -58,5 +58,5 @@ ENR-TOKEN-LEDGER-REQUIRED	token	runnel-enrich-cli	RUNNEL_TOKEN_LIMIT is set but 
 ENR-TOKEN-LEDGER-UNREACHABLE	token	runnel-enrich-cli	RUNNEL_TOKEN_LIMIT is set and the token ledger cannot be read or written, so no model call was made.	Restore access to the ledger named by RUNNEL_TOKEN_LEDGER and run again.
 ENR-TOKEN-LIMIT-REACHED	token	runnel-enrich-cli	The next model call would pass the stage total (budget.max_tokens) or the installation total (RUNNEL_TOKEN_LIMIT), so no call was made.	Raise the named key or wait for the period to end; the window is published when it completes and paid results are reused from the cache.
 ENR-TOKEN-LIMIT-REQUIRED	token	runnel-enrich-cli	The stage sets no budget.max_tokens, so nothing bounds what it may spend.	Set enrich.budget.max_tokens, and an optional enrich.budget.period (day or month).
-ENR-TRANSFORM-BLOCK-PRESENT	transform	runnel-enrich-engine	A connection holds both a transform block and an enrich block.	Split them: enrich in one connection, transform in a connection that reads its output.
+ENR-TRANSFORM-BLOCK-PRESENT	transform	runnel-enrich-engine	A pipeline holds both a transform block and an enrich block.	Split them: enrich in one pipeline, transform in a pipeline that reads its output.
 ENR-UNKNOWN-KEY	unknown	runnel-enrich-engine	A document holds a key it does not define.	Remove the key or fix its spelling.

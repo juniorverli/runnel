@@ -1,4 +1,4 @@
-//! The installation's token ledger: one total of input plus output tokens for every Connection that
+//! The installation's token ledger: one total of input plus output tokens for every Pipeline that
 //! one person or machine hosts, set by environment variables of the deployment contract.
 //!
 //! - `RUNNEL_TOKEN_LIMIT`: the total. Without it there is no installation total.
@@ -142,7 +142,7 @@ impl GlobalConfig {
             return Err(Refusal {
                 code: "ENR-TOKEN-LEDGER-REQUIRED",
                 message: format!(
-                    "{ENV_LIMIT} is set but {ENV_LEDGER} is not: set it to an absolute directory or a gs:// location, the same one for every Connection that shares the limit."
+                    "{ENV_LIMIT} is set but {ENV_LEDGER} is not: set it to an absolute directory or a gs:// location, the same one for every Pipeline that shares the limit."
                 ),
             });
         };

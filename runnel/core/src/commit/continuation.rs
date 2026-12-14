@@ -8,11 +8,11 @@
 //! - the **registry entry** in the commit pointer (`CommitPointer::continuations`): written when a
 //!   generation starts, removed by the commit that publishes the stream. It is the authority on
 //!   whether a generation is live and on which attempts' staged objects a publication may carry.
-//! - the **record** (`connections/<c>/continuations/<key>.json`, at most [`MAX_RECORD_BYTES`]):
+//! - the **record** (`pipelines/<c>/continuations/<key>.json`, at most [`MAX_RECORD_BYTES`]):
 //!   identity, the paginator position, counters, the newest confirmed objects and the head of a
 //!   chain of older ones. Changed only by compare-and-swap, which fences a stale holder: starting
 //!   an attempt adopts the record, so a writer that read an older generation loses its next write.
-//! - immutable **segments** (`connections/<c>/continuation-segments/<sha256>.json`): the older
+//! - immutable **segments** (`pipelines/<c>/continuation-segments/<sha256>.json`): the older
 //!   confirmed objects, each linked to the one before it.
 //!
 //! Anything the protocol cannot trust (expired, closed, another identity, too many attempts, a
@@ -85,10 +85,10 @@ impl ContinuationRef {
 /// stream, and how it is written. Never a run, an attempt or a time.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ContinuationIdentity {
-    pub connection_id: String,
+    pub pipeline_id: String,
     pub stream: String,
     pub source_semantic_sha256: String,
-    pub connection_semantic_sha256: String,
+    pub pipeline_semantic_sha256: String,
     pub destination_semantic_sha256: String,
     pub write_mode: WriteMode,
     pub output: OutputIdentity,
@@ -105,11 +105,11 @@ impl ContinuationIdentity {
     }
 
     fn is_valid(&self) -> bool {
-        valid_segment(&self.connection_id)
+        valid_segment(&self.pipeline_id)
             && super::valid_stream_key(&self.stream)
             && [
                 &self.source_semantic_sha256,
-                &self.connection_semantic_sha256,
+                &self.pipeline_semantic_sha256,
                 &self.destination_semantic_sha256,
             ]
             .into_iter()
@@ -181,7 +181,7 @@ pub struct ContinuationRecord {
 #[serde(deny_unknown_fields)]
 pub struct ContinuationSegment {
     pub version: u32,
-    pub connection_id: String,
+    pub pipeline_id: String,
     pub key: String,
     pub objects: Vec<ObjectRef>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -247,19 +247,19 @@ impl ContinuationRecord {
 }
 
 /// The record's path.
-pub fn record_path(connection_id: &str, key: &str) -> String {
-    format!("connections/{connection_id}/continuations/{key}.json")
+pub fn record_path(pipeline_id: &str, key: &str) -> String {
+    format!("pipelines/{pipeline_id}/continuations/{key}.json")
 }
 
 /// A segment's content-addressed path.
-pub fn segment_path(connection_id: &str, sha256: &str) -> String {
-    format!("connections/{connection_id}/continuation-segments/{sha256}.json")
+pub fn segment_path(pipeline_id: &str, sha256: &str) -> String {
+    format!("pipelines/{pipeline_id}/continuation-segments/{sha256}.json")
 }
 
 /// The attempt a protocol call acts for: its lease and fence are checked on the pointer.
 #[derive(Clone, Copy, Debug)]
 pub struct Holder<'a> {
-    pub connection_id: &'a str,
+    pub pipeline_id: &'a str,
     pub run_id: &'a str,
     pub attempt_id: &'a str,
     pub owner: &'a str,
@@ -401,7 +401,7 @@ impl ContinuationHandle {
     ) -> Result<(), CommitError> {
         self.maintenance_input_ends = super::repartition::source_segment_ends(&plan)?;
         self.maintenance_output_capacity =
-            maintenance::maintenance_output_capacity(&plan.connection_id)?;
+            maintenance::maintenance_output_capacity(&plan.pipeline_id)?;
         self.maintenance_plan = Some(plan);
         Ok(())
     }
@@ -442,7 +442,7 @@ fn read_active_pointer<S: CommitControlPort + ?Sized>(
 ) -> Result<(CommitPointer, u64), CommitError> {
     let bounded = store.supervise_lease(clock(), timeout)?;
     let observed = store
-        .read(&pointer_path(holder.connection_id), bounded)?
+        .read(&pointer_path(holder.pipeline_id), bounded)?
         .ok_or(CommitError::FencedOwner)?;
     check_pointer_object(&observed)?;
     let pointer = decode_pointer_for_write(&observed.bytes, store)?;
@@ -522,7 +522,7 @@ fn walk_with_store<S: CommitControlPort + ?Sized>(
     if visit(store, &record.inline)? {
         return Ok(());
     }
-    let connection_id = &record.identity.connection_id;
+    let pipeline_id = &record.identity.pipeline_id;
     let mut counted = record.inline.len() as u64;
     let mut next = record.spilled.clone();
     while let Some(reference) = next {
@@ -532,7 +532,7 @@ fn walk_with_store<S: CommitControlPort + ?Sized>(
             || reference.bytes > MAX_SEGMENT_BYTES
             || reference.objects == 0
             || reference.objects > MAX_SEGMENT_OBJECTS as u64
-            || reference.path != segment_path(connection_id, &reference.sha256)
+            || reference.path != segment_path(pipeline_id, &reference.sha256)
             || counted
                 .checked_add(reference.objects)
                 .is_none_or(|n| n > record.object_count())
@@ -552,7 +552,7 @@ fn walk_with_store<S: CommitControlPort + ?Sized>(
         let segment: ContinuationSegment =
             serde_json::from_slice(&bytes).map_err(|_| CommitError::InvalidPointer)?;
         if segment.version != CONTINUATION_SCHEMA_VERSION
-            || segment.connection_id != *connection_id
+            || segment.pipeline_id != *pipeline_id
             || segment.key != key
             || segment.objects.len() as u64 != reference.objects
         {
@@ -692,7 +692,7 @@ pub fn begin<S: CommitControlPort + ?Sized>(
     timeout: Duration,
 ) -> Result<Begun, CommitError> {
     if !identity.is_valid()
-        || identity.connection_id != holder.connection_id
+        || identity.pipeline_id != holder.pipeline_id
         || identity.maintenance_sha256.is_some()
     {
         return Err(CommitError::InvalidPreparedOutput);
@@ -700,7 +700,7 @@ pub fn begin<S: CommitControlPort + ?Sized>(
     let key = identity.key()?;
     let (pointer, _) = read_active_pointer(store, holder, clock, timeout)?;
     let bounded = store.supervise_lease(clock(), timeout)?;
-    let path = record_path(holder.connection_id, &key);
+    let path = record_path(holder.pipeline_id, &key);
     let stored = store.read(&path, bounded)?;
     let entry = pointer.continuations.get(&identity.stream);
     let max_age_seconds = max_age.as_secs().max(1);
@@ -798,7 +798,7 @@ fn register<S: CommitControlPort + ?Sized>(
     let bounded = store.supervise_lease(clock(), timeout)?;
     swap(
         store,
-        &pointer_path(holder.connection_id),
+        &pointer_path(holder.pipeline_id),
         Some(generation),
         bytes,
         bounded,
@@ -842,14 +842,14 @@ pub fn confirm<S: CommitControlPort + ?Sized>(
         let moved = std::mem::take(&mut record.inline);
         let segment = ContinuationSegment {
             version: CONTINUATION_SCHEMA_VERSION,
-            connection_id: record.identity.connection_id.clone(),
+            pipeline_id: record.identity.pipeline_id.clone(),
             key: handle.key.clone(),
             objects: moved,
             previous: record.spilled.take(),
         };
         let bytes = serde_json::to_vec(&segment).map_err(|_| CommitError::InvalidPreparedOutput)?;
         let sha256 = hex::encode(sha2::Sha256::digest(&bytes));
-        let path = segment_path(&record.identity.connection_id, &sha256);
+        let path = segment_path(&record.identity.pipeline_id, &sha256);
         let bounded = store.supervise_lease(clock(), timeout)?;
         let generation = match store.create_immutable(&path, bytes.clone(), bounded) {
             Ok(generation) => generation,
@@ -872,7 +872,7 @@ pub fn confirm<S: CommitControlPort + ?Sized>(
     let bounded = store.supervise_lease(clock(), timeout)?;
     let generation = swap(
         store,
-        &record_path(&record.identity.connection_id, &handle.key),
+        &record_path(&record.identity.pipeline_id, &handle.key),
         Some(handle.record_generation),
         encode_record(&record)?,
         bounded,
@@ -893,7 +893,7 @@ pub fn close<S: CommitControlPort + ?Sized>(
     timeout: Duration,
 ) -> Result<(), CommitError> {
     let key = identity.key()?;
-    let path = record_path(holder.connection_id, &key);
+    let path = record_path(holder.pipeline_id, &key);
     let bounded = store.supervise_lease(clock(), timeout)?;
     let Some(stored) = store.read(&path, bounded)? else {
         return Ok(());
@@ -921,8 +921,8 @@ pub fn close<S: CommitControlPort + ?Sized>(
     }
 }
 
-/// The staged-object scope `path` lies in: `.../staging/<connection>/<run>/<attempt>/<more>`.
-pub(super) fn path_scope(path: &str, connection_id: &str) -> Option<AttemptScope> {
+/// The staged-object scope `path` lies in: `.../staging/<pipeline>/<run>/<attempt>/<more>`.
+pub(super) fn path_scope(path: &str, pipeline_id: &str) -> Option<AttemptScope> {
     let parts: Vec<_> = path.split('/').collect();
     if parts
         .iter()
@@ -932,7 +932,7 @@ pub(super) fn path_scope(path: &str, connection_id: &str) -> Option<AttemptScope
     }
     parts.windows(5).find_map(|window| {
         (window[0] == "staging"
-            && window[1] == connection_id
+            && window[1] == pipeline_id
             && valid_segment(window[2])
             && valid_segment(window[3]))
         .then(|| AttemptScope {
@@ -965,7 +965,7 @@ pub(super) fn verify_publication<S: CommitControlPort + ?Sized>(
     let own = |object: &ObjectRef| {
         super::validation::output_is_attempt_scoped(
             &object.path,
-            &prepared.connection_id,
+            &prepared.pipeline_id,
             &prepared.run_id,
             &prepared.attempt_id,
         )
@@ -985,14 +985,14 @@ pub(super) fn verify_publication<S: CommitControlPort + ?Sized>(
         .ok_or(CommitError::InvalidPreparedOutput)?;
     let bounded = store.supervise_lease(clock(), timeout)?;
     let stored = store
-        .read(&record_path(&prepared.connection_id, &entry.key), bounded)?
+        .read(&record_path(&prepared.pipeline_id, &entry.key), bounded)?
         .ok_or(CommitError::InvalidPreparedOutput)?;
     let record =
         decode_record(&stored.bytes, &entry.key).ok_or(CommitError::InvalidPreparedOutput)?;
     if record.generation_id != entry.generation_id
         || record.attempts != entry.attempts
         || record.status != ContinuationStatus::Active
-        || record.identity.connection_id != prepared.connection_id
+        || record.identity.pipeline_id != prepared.pipeline_id
         || record.identity.stream != prepared.stream
         || record.identity.write_mode != prepared.mode
         || record.identity.output != prepared.identity
@@ -1014,7 +1014,7 @@ pub(super) fn verify_publication<S: CommitControlPort + ?Sized>(
     }
     let mut scopes = std::collections::BTreeSet::new();
     for object in chain.iter().filter(|object| !own(object)) {
-        match path_scope(&object.path, &prepared.connection_id) {
+        match path_scope(&object.path, &prepared.pipeline_id) {
             Some(scope) if entry.attempts.contains(&scope) => {
                 scopes.insert(scope);
             }
@@ -1056,7 +1056,7 @@ impl CommitPointer {
 /// protects nothing; a control-store failure fails the traversal, because then nothing is known.
 pub(super) fn live_objects<S: CommitControlPort + ?Sized>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     pointer: &CommitPointer,
     timeout: Duration,
     history: &mut super::HistoryReadContext<'_>,
@@ -1070,7 +1070,7 @@ pub(super) fn live_objects<S: CommitControlPort + ?Sized>(
             continue;
         }
         let Some(stored) = history.complete(store.read(
-            &record_path(connection_id, &entry.key),
+            &record_path(pipeline_id, &entry.key),
             history.timeout(timeout)?,
         ))?
         else {
@@ -1087,7 +1087,7 @@ pub(super) fn live_objects<S: CommitControlPort + ?Sized>(
         };
         if pointer.schema_version >= super::POINTER_SCHEMA_VERSION_RESUMABLE_MAINTENANCE
             && (record.generation_id != entry.generation_id
-                || record.identity.connection_id != connection_id
+                || record.identity.pipeline_id != pipeline_id
                 || record.identity.stream != *stream
                 || record.attempts != entry.attempts)
         {

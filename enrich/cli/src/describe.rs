@@ -1,11 +1,11 @@
 //! `runnel-enrich describe`: print what an `enrich` stage reads, calls and writes, offline.
 //!
-//! The command loads the Connection as `runnel-enrich validate` does (the same documents, the same
+//! The command loads the Pipeline as `runnel-enrich validate` does (the same documents, the same
 //! diagnostics), skips the check of the output table schemas, and prints, per stage: the stage id,
 //! the input stream, what each operation reads (`input.<column>`, `audio`, or another operation of
 //! the same output), the model, the three token limits (with `--with-usage`, what each has spent), and per output table its primary key,
 //! its complete schema (the one to copy into `output.stream_schemas.<table>`) and the id of its
-//! output connection. It writes nothing, opens no store and exits `0`; a Connection that does not
+//! output pipeline. It writes nothing, opens no store and exits `0`; a Pipeline that does not
 //! load exits `2` with the diagnostics of `runnel-enrich validate`.
 //!
 
@@ -24,17 +24,17 @@ use crate::{ledger, limits};
 
 /// The version of the `--json` shape.
 const SCHEMA_VERSION: u64 = 1;
-/// The joiner of a stage id and an output table name in an output connection id.
+/// The joiner of a stage id and an output table name in an output pipeline id.
 const OUTPUT_ID_JOINER: &str = "--";
 
 /// The flags of `runnel-enrich describe`.
 #[derive(clap::Args, Clone, Default)]
 pub struct DescribeArgs {
-    /// Connection document that holds the `enrich` stage. It names its source and destination
+    /// Pipeline document that holds the `enrich` stage. It names its source and destination
     /// documents itself.
     #[arg(long)]
-    pub connection: Option<PathBuf>,
-    /// The stage to describe: its key under `enrich`. Without it, every Runnel Enrich stage of the Connection
+    pub pipeline: Option<PathBuf>,
+    /// The stage to describe: its key under `enrich`. Without it, every Runnel Enrich stage of the Pipeline
     /// is described.
     #[arg(long, value_name = "ID")]
     pub stage: Option<String>,
@@ -50,17 +50,17 @@ pub struct DescribeArgs {
     pub json: bool,
 }
 
-/// One stage of a Connection: its id, and the connection that holds the stage's block.
+/// One stage of a Pipeline: its id, and the pipeline that holds the stage's block.
 struct Stage<'a> {
     id: String,
     valid: &'a Valid,
 }
 
-/// The Connection read once for each stage to describe: the stage `--stage` names, else every stage
+/// The Pipeline read once for each stage to describe: the stage `--stage` names, else every stage
 /// of the map of stages, else the one stage of the old single block.
 fn read_stages(args: &DescribeArgs) -> Result<Vec<Valid>, crate::validate::Failure> {
     let ids = runnel_runtime::load::stage_ids(
-        args.connection.as_deref(),
+        args.pipeline.as_deref(),
         runnel_core::transform::Tool::Enrich,
     );
     let wanted: Vec<Option<&str>> = match &args.stage {
@@ -69,10 +69,10 @@ fn read_stages(args: &DescribeArgs) -> Result<Vec<Valid>, crate::validate::Failu
         None => vec![None],
     };
     if let Some(named) = &args.stage {
-        // The old single block is one stage, named by the id of its Connection.
+        // The old single block is one stage, named by the id of its Pipeline.
         let held = if ids.is_empty() {
-            let (valid, _) = check_block(args.connection.as_deref(), None)?;
-            vec![valid.loaded.connection_id]
+            let (valid, _) = check_block(args.pipeline.as_deref(), None)?;
+            vec![valid.loaded.pipeline_id]
         } else {
             ids.clone()
         };
@@ -80,12 +80,12 @@ fn read_stages(args: &DescribeArgs) -> Result<Vec<Valid>, crate::validate::Failu
             return Err(crate::validate::Failure(vec![
                 runnel_enrich::Diagnostic::new(
                     "RNL-STAGE-NOT-FOUND",
-                    "connection",
+                    "pipeline",
                     "/enrich",
-                    "--stage names a stage the connection does not hold.",
+                    "--stage names a stage the pipeline does not hold.",
                 )
                 .with_detail(format!(
-                    "stage `{named}`; the connection's stage is `{}`",
+                    "stage `{named}`; the pipeline's stage is `{}`",
                     held.join("`, `")
                 )),
             ]));
@@ -93,12 +93,12 @@ fn read_stages(args: &DescribeArgs) -> Result<Vec<Valid>, crate::validate::Failu
     }
     wanted
         .into_iter()
-        .map(|stage| check_block(args.connection.as_deref(), stage).map(|(valid, _)| valid))
+        .map(|stage| check_block(args.pipeline.as_deref(), stage).map(|(valid, _)| valid))
         .collect()
 }
 
-/// The id of the output connection of `table` of the stage `stage_id`: `<stage>--<table>`.
-fn output_connection_id(stage_id: &str, table: &str) -> String {
+/// The id of the output pipeline of `table` of the stage `stage_id`: `<stage>--<table>`.
+fn output_pipeline_id(stage_id: &str, table: &str) -> String {
     format!("{stage_id}{OUTPUT_ID_JOINER}{table}")
 }
 
@@ -151,7 +151,7 @@ fn read_limits(stage: &Stage<'_>, with_usage: bool) -> Result<Limits, runnel_enr
     let global = ledger::GlobalConfig::from_process_env().map_err(|refusal| {
         runnel_enrich::Diagnostic::new(
             refusal.code,
-            "connection",
+            "pipeline",
             "/environment/RUNNEL_TOKEN_LIMIT",
             "The installation's token limit cannot be read from the environment.",
         )
@@ -188,7 +188,7 @@ fn read_limits(stage: &Stage<'_>, with_usage: bool) -> Result<Limits, runnel_enr
         .map_err(|message| {
             runnel_enrich::Diagnostic::new(
                 "ENR-TOKEN-LEDGER-UNREACHABLE",
-                "connection",
+                "pipeline",
                 "/environment/RUNNEL_TOKEN_LEDGER",
                 "The installation's token ledger cannot be read, so its use is unknown.",
             )
@@ -229,7 +229,7 @@ fn stage_value(stage: &Stage<'_>, table: Option<&str>, limits: &Limits) -> Value
                 .collect();
             json!({
                 "table": output.table,
-                "connection_id": output_connection_id(&stage.id, &output.table),
+                "pipeline_id": output_pipeline_id(&stage.id, &output.table),
                 "primary_key": output.primary_key,
                 "order_by": output.order_by,
                 "operations": operations,
@@ -303,9 +303,9 @@ fn describe_text(
             .filter(|output| table.is_none_or(|t| t == output.table))
         {
             console.out(&format!(
-                "  Output {} -> connection {}",
+                "  Output {} -> pipeline {}",
                 output.table,
-                output_connection_id(&stage.id, &output.table)
+                output_pipeline_id(&stage.id, &output.table)
             ));
             console.out(&format!(
                 "    Primary key: {}",
@@ -333,7 +333,7 @@ fn describe_text(
     }
 }
 
-/// Runs the command on `console` and returns its exit code: `0`, or `2` when the Connection does not
+/// Runs the command on `console` and returns its exit code: `0`, or `2` when the Pipeline does not
 /// load or names no such stage or table.
 pub fn execute(args: &DescribeArgs, console: &mut dyn Console) -> u8 {
     let valids = match read_stages(args) {
@@ -347,11 +347,11 @@ pub fn execute(args: &DescribeArgs, console: &mut dyn Console) -> u8 {
             return EXIT_NOT_STARTED;
         }
     };
-    // A stage loads under its own id: the key of the map, or the Connection's id for the old block.
+    // A stage loads under its own id: the key of the map, or the Pipeline's id for the old block.
     let stages: Vec<Stage<'_>> = valids
         .iter()
         .map(|valid| Stage {
-            id: valid.loaded.connection_id.clone(),
+            id: valid.loaded.pipeline_id.clone(),
             valid,
         })
         .collect();
@@ -362,7 +362,7 @@ pub fn execute(args: &DescribeArgs, console: &mut dyn Console) -> u8 {
     {
         let diagnostic = runnel_enrich::Diagnostic::new(
             "ENR-TABLE-UNKNOWN",
-            "connection",
+            "pipeline",
             "/enrich/outputs",
             "describe names a table that is not an output of the enrich block.",
         )

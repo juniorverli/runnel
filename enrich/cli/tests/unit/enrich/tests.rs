@@ -118,13 +118,13 @@ fn fixture_dir(name: &str) -> std::path::PathBuf {
 fn analysis_documents(dir: &std::path::Path, mode: &str) -> std::path::PathBuf {
     let dest = dir.join("dest");
     std::fs::create_dir_all(&dest).unwrap();
-    // A bundle: the view manifest under `manifests/`, the Connection under `connections/`.
+    // A bundle: the view manifest under `manifests/`, the Pipeline under `pipelines/`.
     std::fs::create_dir_all(dir.join("manifests/view")).unwrap();
-    std::fs::create_dir_all(dir.join("connections")).unwrap();
+    std::fs::create_dir_all(dir.join("pipelines")).unwrap();
     std::fs::write(
         dir.join("manifests/view/manifest.yaml"),
         format!(
-            "api_version: runnel/v1\nkind: runnel-view\norigin:\n  connection_id: origin\n  path: {}\n  format: parquet\nstreams:\n  - name: survey_memos\n",
+            "api_version: runnel/v1\nkind: runnel-view\norigin:\n  pipeline_id: origin\n  path: {}\n  format: parquet\nstreams:\n  - name: survey_memos\n",
             dest.display()
         ),
     )
@@ -135,12 +135,12 @@ fn analysis_documents(dir: &std::path::Path, mode: &str) -> std::path::PathBuf {
     } else {
         ""
     };
-    let connection = dir.join("connections/connection.yaml");
+    let pipeline = dir.join("pipelines/pipeline.yaml");
     std::fs::write(
-        &connection,
+        &pipeline,
         format!(
             r#"api_version: runnel/v1
-kind: connection
+kind: pipeline
 id: surveys-test
 source:
   manifest: view
@@ -187,7 +187,7 @@ output:
         ),
     )
     .unwrap();
-    connection
+    pipeline
 }
 
 fn input_relations(count: usize) -> Relations {
@@ -235,9 +235,9 @@ fn output_spec(block: &EnrichBlock, table: &str, schema: Value) -> OutputSpec {
 #[test]
 fn batch_stage_renews_lease_during_slow_cache_lookup_and_submit() {
     let dir = fixture_dir("batch-lease");
-    let connection = analysis_documents(&dir, "batch");
+    let pipeline = analysis_documents(&dir, "batch");
     let valid = check(&ValidateArgs {
-        connection: Some(connection),
+        pipeline: Some(pipeline),
         ..ValidateArgs::default()
     })
     .unwrap();
@@ -324,9 +324,9 @@ fn batch_stage_renews_lease_during_slow_cache_lookup_and_submit() {
 #[test]
 fn backfill_renews_lease_during_slow_cache_lookup() {
     let dir = fixture_dir("backfill-lease");
-    let connection = analysis_documents(&dir, "online");
+    let pipeline = analysis_documents(&dir, "online");
     let valid = check(&ValidateArgs {
-        connection: Some(connection),
+        pipeline: Some(pipeline),
         ..ValidateArgs::default()
     })
     .unwrap();

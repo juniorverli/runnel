@@ -102,7 +102,7 @@ fn history_provider_recovery_checks_running_errors_claims_and_contradictory_resu
             let sql = "SELECT 1";
             let intent = crate::bigquery_control::BigQueryQueryIntent {
                 schema_version: crate::bigquery_control::BIGQUERY_QUERY_INTENT_SCHEMA_VERSION,
-                connection_id: "conn".into(),
+                pipeline_id: "conn".into(),
                 run_id: "run".into(),
                 attempt_id: "attempt".into(),
                 job_id: "job".into(),
@@ -134,7 +134,7 @@ fn history_provider_recovery_checks_running_errors_claims_and_contradictory_resu
             };
             store
                 .create_immutable(
-                    "connections/conn/bigquery/run/attempt/query-intent.json",
+                    "pipelines/conn/bigquery/run/attempt/query-intent.json",
                     serde_json::to_vec(&intent).unwrap(),
                     Duration::from_secs(1),
                 )
@@ -182,7 +182,7 @@ fn history_provider_recovery_checks_running_errors_claims_and_contradictory_resu
             let mut history =
                 HistoryReadContext::new(Duration::from_millis(100), Some(&cancellation));
             let mut clock = TestClock(created + chrono::Duration::seconds(121));
-            let error = recover_bigquery_connection_with_history(
+            let error = recover_bigquery_pipeline_with_history(
                 "conn",
                 "run",
                 &destination_sha256,
@@ -202,7 +202,7 @@ fn history_provider_recovery_checks_running_errors_claims_and_contradictory_resu
             assert!(
                 store
                     .read(
-                        "connections/conn/bigquery/run/attempt/query-succeeded.json",
+                        "pipelines/conn/bigquery/run/attempt/query-succeeded.json",
                         Duration::from_secs(1)
                     )
                     .unwrap()
@@ -211,7 +211,7 @@ fn history_provider_recovery_checks_running_errors_claims_and_contradictory_resu
             assert!(
                 store
                     .read(
-                        "connections/conn/bigquery/run/attempt/query-failed.json",
+                        "pipelines/conn/bigquery/run/attempt/query-failed.json",
                         Duration::from_secs(1)
                     )
                     .unwrap()

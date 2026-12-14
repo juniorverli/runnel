@@ -8,7 +8,7 @@ A repair extracts a named period of one stream again and adds what is missing to
 writes to. Readers then see one stream: the same folder, the same file names and numbering, the same schema and
 the same commit history. Other tools call this a window backfill.
 
-Use a repair when a period of a stream is missing or incomplete and the live connection has already moved past
+Use a repair when a period of a stream is missing or incomplete and the live pipeline has already moved past
 it:
 
 - the start date was moved earlier, and the period before the old start date was never extracted;
@@ -17,7 +17,7 @@ it:
 - a manifest error lost pages or rows, and the corrected manifest writes the same columns;
 - rows arrived late, after the live cursor had passed their period.
 
-A repair never resets the live cursor, never runs the connection from zero, and never changes a document.
+A repair never resets the live cursor, never runs the pipeline from zero, and never changes a document.
 
 ## Terms
 
@@ -34,14 +34,14 @@ A repair never resets the live cursor, never runs the connection from zero, and 
 
 The fictional API of this example lists items, each with an `id` and an `updated_at` timestamp. Its manifest
 declares `primary_key: [id]` and an incremental cursor on `updated_at` whose start is
-`{{ config.start_date }}`. The connection `example-items` has run since `2026-01-01`, and its output is
+`{{ config.start_date }}`. The pipeline `example-items` has run since `2026-01-01`, and its output is
 date-partitioned on `updated_at` in a GCS destination with `layout: flat_parts`.
 
 The owner of the data now wants everything since `2025-10-01`. Edit `start_date` in the Source configuration of
-the connection, then ask for a plan. A repair never edits the document; it reads the start date from it.
+the pipeline, then ask for a plan. A repair never edits the document; it reads the start date from it.
 
 ```sh
-runnel repair plan --connection connections/example-items/connection.yaml --stream items
+runnel repair plan --pipeline pipelines/example-items/pipeline.yaml --stream items
 ```
 
 ```text
@@ -60,7 +60,7 @@ Days with few rows (below half of the median, 1180): 2026-03-13 (212), 2026-03-1
 Gaps: 2025-10-01T00:00:00Z to 2026-01-01T00:00:00Z; 2026-03-13T00:00:00Z to 2026-03-16T00:00:00Z.
 
 Run this repair with:
-  runnel repair run --connection connections/example-items/connection.yaml --stream items \
+  runnel repair run --pipeline pipelines/example-items/pipeline.yaml --stream items \
     --from 2025-10-01T00:00:00Z --to 2026-11-28T06:14:09Z --dedup skip_existing --step P1D
 ```
 
@@ -69,14 +69,14 @@ date, so the repair asks the API again for 424 days. To spend fewer requests, pl
 those:
 
 ```sh
-runnel repair plan --connection connections/example-items/connection.yaml --stream items \
+runnel repair plan --pipeline pipelines/example-items/pipeline.yaml --stream items \
   --from 2025-10-01T00:00:00Z --to 2026-01-01T00:00:00Z
-runnel repair run --connection connections/example-items/connection.yaml --stream items \
+runnel repair run --pipeline pipelines/example-items/pipeline.yaml --stream items \
   --from 2025-10-01T00:00:00Z --to 2026-01-01T00:00:00Z --dedup skip_existing --step P1D
 ```
 
 The run commits one window per day. If it stops (deadline, limit, failure or a live run asking for the
-connection), run the same command again: it continues after the last committed window. When every window is
+pipeline), run the same command again: it continues after the last committed window. When every window is
 committed, the same command answers that the repair is complete and makes no request.
 
 If the start date moves later instead, nothing is deleted. The plan reports the rows earlier than the start
@@ -85,26 +85,26 @@ date (`rows_before_start_date`), and they stay where they are.
 ## How a repair works
 
 1. `repair plan` resolves the range and reads what the destination already holds. It writes nothing.
-2. `repair run` takes the connection's lease, the same lease every run takes. A live run and a repair of one
-   connection never write at the same time.
+2. `repair run` takes the pipeline's lease, the same lease every run takes. A live run and a repair of one
+   pipeline never write at the same time.
 3. Each window is read from the source with the window's own start and end, filtered to the range, compared
    with the rows already there (`--dedup`), staged, verified and committed. The commit appends the window's
    files to the stream's committed view and records the repair's progress, in one write of the commit pointer.
 4. After each commit, the files are copied to the stream's raw folder (`layout: flat_parts`) under the next
    numbers of their `dt=` folders, as a live run's files are.
-5. The run ends at the end of the range, at its deadline or limits, or when a live run asked for the connection.
+5. The run ends at the end of the range, at its deadline or limits, or when a live run asked for the pipeline.
    It then releases the lease.
 
 ## Commands
 
-All four commands take the connection as `runnel run` does (`--connection <file>`) and print text, or one JSON
+All four commands take the pipeline as `runnel run` does (`--pipeline <file>`) and print text, or one JSON
 document with `--json`. Text and arguments name a stream by its name, or `namespace/name`. Exit codes are those
 of [the CLI reference](cli.md#exit-codes).
 
 ### `runnel repair plan`
 
 ```text
-runnel repair plan --connection <file> --stream <name>
+runnel repair plan --pipeline <file> --stream <name>
     [--from <instant>] [--to <instant>] [--dedup none|skip_existing|when_changed]
     [--step <duration>] [--allow-before-start-date]
     [--count metadata|data|source] [--low-ratio <number>] [--json]
@@ -117,7 +117,7 @@ defaults:
 | Argument | Without it |
 | --- | --- |
 | `--from` | The stream's start date: the cursor's `start` bound as the manifest resolves it from the configuration, usually `config.start_date`. |
-| `--to` | The live cursor's committed value. A stream with no committed cursor is refused with `RNL-REPAIR-NO-LIVE-CURSOR`: run the connection first. |
+| `--to` | The live cursor's committed value. A stream with no committed cursor is refused with `RNL-REPAIR-NO-LIVE-CURSOR`: run the pipeline first. |
 | `--dedup` | `skip_existing` when the stream declares a primary key. `none` when it does not, and the plan then warns that every row of the range is written again, including rows already there. |
 | `--step` | The manifest's `incremental.step`, or `P1D` when the manifest has none. |
 | `--count` | `metadata`. |
@@ -145,7 +145,7 @@ Plan refuses, with the same diagnostics as `run`, everything `run` would refuse 
 It exits 0 when it printed a plan and 2 when it refused. A refusal prints `CODE: detail` on standard error, or
 `{"code", "message"}` with `--json`.
 
-`plan` prints the range, the step, the windows, the deduplication, the counts per day, the overlapping repairs, the warnings and `run_arguments`. With `--count metadata` (the default), it reads only the commit pointer and the stream's view segments, makes no source request and reads no data file. With `--count data`, it decodes the committed objects' cursor column to count rows per UTC day of the cursor even on unpartitioned streams, with no source request. With `--count source`, it reads the range from the source without claiming a lease or writing anything, and under `skip_existing` or `when_changed` reports `source_rows`, `would_write` and `would_skip` per day (stopping with `partial: true` and `counted_through` if a connection limit is reached).
+`plan` prints the range, the step, the windows, the deduplication, the counts per day, the overlapping repairs, the warnings and `run_arguments`. With `--count metadata` (the default), it reads only the commit pointer and the stream's view segments, makes no source request and reads no data file. With `--count data`, it decodes the committed objects' cursor column to count rows per UTC day of the cursor even on unpartitioned streams, with no source request. With `--count source`, it reads the range from the source without claiming a lease or writing anything, and under `skip_existing` or `when_changed` reports `source_rows`, `would_write` and `would_skip` per day (stopping with `partial: true` and `counted_through` if a pipeline limit is reached).
 
 How `--count metadata` reads the view:
 
@@ -165,21 +165,21 @@ How `--count metadata` reads the view:
 ### `runnel repair run`
 
 ```text
-runnel repair run --connection <file> --stream <name>
+runnel repair run --pipeline <file> --stream <name>
     --from <instant> --to <instant> --dedup none|skip_existing|when_changed --step <duration>
     [--allow-before-start-date] [--max-runs <n>] [--json]
     [limit flags] [resource flags]
 ```
 
 Run extracts and commits. `--from`, `--to`, `--dedup` and `--step` are required: copy them from the plan's
-`run_arguments`. The same `--connection`, `--stream`, `--from`, `--to` and `--dedup` name the same repair, so the
+`run_arguments`. The same `--pipeline`, `--stream`, `--from`, `--to` and `--dedup` name the same repair, so the
 same command continues it. A different range or deduplication is a different repair. `--step` may change
 between runs of one repair; the next window starts at the last committed boundary.
 
-- The Connection's `limits` (`limits.max_requests`, `limits.max_pages`, `limits.max_records`,
+- The Pipeline's `limits` (`limits.max_requests`, `limits.max_pages`, `limits.max_records`,
   `limits.max_partitions`, `limits.deadline_seconds` and the others), its `resources` block, and
   `--memory-limit-bytes` mean what they mean for `runnel run`. A run reads at most
-  `limits.max_partitions` windows. Its deadline bounds how long it holds the connection's lease.
+  `limits.max_partitions` windows. Its deadline bounds how long it holds the pipeline's lease.
 - `--max-runs <n>` (1 to 1000, default 1) runs again, each run with its own deadline, while each run succeeds
   and windows remain. After a run that stopped for a live run, the next waits until the live run has run, or one
   deadline at most (the wait looks every 2 seconds). A run that stops by `deadline` or `window_limit` ends cleanly between two windows; the next run
@@ -192,36 +192,36 @@ between runs of one repair; the next window starts at the last committed boundar
   repair, then run the command again.
 
 Exit codes: 0 when the run succeeded or the repair was already complete; 2 when it was refused before the
-claim; 3 when the run started and failed, or found the connection active; 4 when it was cancelled.
+claim; 3 when the run started and failed, or found the pipeline active; 4 when it was cancelled.
 
 ### `runnel repair list`
 
 ```text
-runnel repair list --connection <file> [--json]
+runnel repair list --pipeline <file> [--json]
 ```
 
-Lists the open and complete repairs of the connection, with their progress, and the repair that holds the lease
+Lists the open and complete repairs of the pipeline, with their progress, and the repair that holds the lease
 now, if any. Abandoned repairs are not listed; their runs stay in the history (`runnel status --run-id`).
-Exit 0, or 2 when the connection has no commit pointer (`connection_not_found`).
+Exit 0, or 2 when the pipeline has no commit pointer (`pipeline_not_found`).
 
 ### `runnel repair abandon`
 
 ```text
-runnel repair abandon --connection <file> <id> [--json]
+runnel repair abandon --pipeline <file> <id> [--json]
 ```
 
 Ends a repair. Its committed windows stay committed: abandon removes no row and no file. Its range no longer
 blocks an overlapping repair, and the same `run` command starts a new repair. Abandon is one conditional write of
-the commit pointer. It starts no run and writes no run record, and it needs an idle connection.
+the commit pointer. It starts no run and writes no run record, and it needs an idle pipeline.
 
 - An open repair: it will not be continued.
 - A complete repair: its range is released, so it can be repaired again.
 - A repair whose run holds the lease now is refused with `RNL-REPAIR-RUNNING`. Cancel that run or wait for it.
 
-Exit 0 when abandoned; 1 when no repair has that ID (`RNL-REPAIR-NOT-FOUND`); 3 when the connection was active.
+Exit 0 when abandoned; 1 when no repair has that ID (`RNL-REPAIR-NOT-FOUND`); 3 when the pipeline was active.
 
-After a killed repair (a `SIGKILL`, a lost machine), the dead run still holds the connection's lease. A new repair
-(`run`) and `abandon` are refused with `connection_active` (exit 3) until that lease expires. On a table
+After a killed repair (a `SIGKILL`, a lost machine), the dead run still holds the pipeline's lease. A new repair
+(`run`) and `abandon` are refused with `pipeline_active` (exit 3) until that lease expires. On a table
 destination the lease is the run's deadline (`limits.deadline_seconds`) plus 60 seconds, so with the default limits
 the wait is long. The windows that committed stay committed, and a window that did not commit left the table as it
 was. Run the command again after the lease has expired; `abandon` is for dropping the repair's range, not for
@@ -247,7 +247,7 @@ manifest declares it, in the same folder of the destination.
 - Content, for `when_changed`, is a SHA-256 over the stream's own columns. Runnel's columns (`_runnel_…`) are
   left out, because they differ between any two extractions. A changed row is written as a second version of its
   key. A reader that wants one row per key ranks the versions, for example by the cursor field, and by
-  `_runnel_extracted_at` when the connection writes record metadata.
+  `_runnel_extracted_at` when the pipeline writes record metadata.
 - A row of the window without a value for every key path fails the window with
   `RNL-DEDUP-PRIMARY-KEY-MISSING`, as a deduplicating write mode does. An existing row without a key cannot match
   and is counted as `existing_rows_without_key`.
@@ -282,10 +282,10 @@ nothing is read or written.
 | A child of a parent stream, a stream with partition routers, an asynchronous job stream, a stream with a `files` block, a stream that switches between a full and an incremental branch, or a stream of a source that is not an API | Refused in this release: `RNL-REPAIR-STREAM-UNSUPPORTED`. |
 | `write_mode: append` | Allowed, with every `--dedup` value. |
 | `write_mode: append_deduped` | Not in this release (`RNL-REPAIR-WRITE-MODE-UNSUPPORTED`). |
-| `write_mode: overwrite` or `overwrite_deduped` | Refused: `RNL-REPAIR-WRITE-MODE-UNSUPPORTED`. The folder holds one complete view, and a repair would add rows to a view that the next run replaces. Run the connection instead. |
+| `write_mode: overwrite` or `overwrite_deduped` | Refused: `RNL-REPAIR-WRITE-MODE-UNSUPPORTED`. The folder holds one complete view, and a repair would add rows to a view that the next run replaces. Run the pipeline instead. |
 | A destination that names no repair in its manifest | Refused at preflight: `RNL-REPAIR-DESTINATION-UNSUPPORTED`, naming the destination type and why. The object stores (`gcs` in both `staging` and `flat_parts` layouts, `local`, `s3`, `azure_blob`) repair through the commit pointer; `duckdb`, `postgres`, `mysql`, `mssql`, `snowflake` and `redshift` repair in their tables, see [Repair on table destinations](#repair-on-table-destinations-experimental). `bigquery`, `databricks`, `clickhouse`, `sheets`, `pubsub` and `devnull` are refused before any read or write. |
 | A table destination whose `write_mode` is not `append` | Refused at preflight: `RNL-REPAIR-WRITE-MODE-UNSUPPORTED`, naming the destination type. A repair changes rows of a table that a live run only appends to. |
-| The connection's documents give another output identity than the committed view (a manifest change that changed the columns or the transformations) | Refused: `RNL-REPAIR-IDENTITY-MISMATCH`. A repair writes into the same folder only under the same identity. |
+| The pipeline's documents give another output identity than the committed view (a manifest change that changed the columns or the transformations) | Refused: `RNL-REPAIR-IDENTITY-MISMATCH`. A repair writes into the same folder only under the same identity. |
 
 A window keeps the rows whose cursor value lies in the window. A row the source returns for it that lies in
 another window of the range is left to that window and is not counted: an API whose end bound is inclusive returns the
@@ -353,7 +353,7 @@ What a window does to the table, in the transaction that also records the window
   table changes. Use a range whose bounds fall on the column's unit, or `--dedup skip_existing` or `when_changed`,
   which compare keys and delete nothing by period. The check covers `duckdb`, `postgres`, `mysql` and `mssql`;
   `snowflake` and `redshift` do not run it.
-- The quality checks of the connection's stream run on a window's rows before its transaction begins, as they do
+- The quality checks of the pipeline's stream run on a window's rows before its transaction begins, as they do
   on the object stores. A window that fails a check ends the run with `RNL-QUALITY-CHECK-FAILED`, commits nothing
   and leaves the table and the repair's progress as they were.
 - A window for which the source returned no rows leaves the table as it is. A repair replaces a period with what
@@ -374,9 +374,9 @@ What a window does to the table, in the transaction that also records the window
   plan prints `rows in table`. `plan --count source` works with `--dedup none`; with `skip_existing` or
   `when_changed` it is refused with `RNL-REPAIR-COUNT-UNSUPPORTED`, because the plan cannot tell which source rows
   the table holds without reading them into the plan.
-- A live run that starts while a repair holds the connection fails with `connection_active`, as for the object
+- A live run that starts while a repair holds the pipeline fails with `pipeline_active`, as for the object
   stores, and changes nothing. A table destination has no yield request: the repair ends at its range, at its
-  limits, or when it fails. A repair that finds a live run holding the connection fails with `connection_active`.
+  limits, or when it fails. A repair that finds a live run holding the pipeline fails with `pipeline_active`.
 
 ### What a failure leaves behind
 
@@ -390,7 +390,7 @@ again reaches the same table.
 | Inside a window's transaction, at any statement, or when the answer to its `COMMIT` is lost and the transaction did not commit | The table as it was before the window: the transaction is rolled back, including the delete of `none`. | Unchanged. | Reads the window again and commits it. |
 | After a window's `COMMIT` and before the next window | The window's rows. | Advanced past the window. | Starts at the next window. |
 | The answer to a window's `COMMIT` is lost and the transaction committed | The window's rows. | Advanced past the window. | The pointer shows the window as done; the run reports a failure and the re-run starts at the next window. |
-| Another run changed the connection's pointer while the window was open | The table as it was before the window. | Unchanged. | The window's transaction finds the pointer moved, rolls back, and the run ends as fenced. |
+| Another run changed the pipeline's pointer while the window was open | The table as it was before the window. | Unchanged. | The window's transaction finds the pointer moved, rolls back, and the run ends as fenced. |
 
 `snowflake` and `redshift` follow the same table, with two differences that come from how the service answers:
 
@@ -412,14 +412,14 @@ table ends in the same state; with `skip_existing` or `when_changed` the second 
 
 ## A repair and the live run
 
-- One connection has one lease. A repair run and a live run never hold it together, and two repairs of one
-  connection run one after the other.
+- One pipeline has one lease. A repair run and a live run never hold it together, and two repairs of one
+  pipeline run one after the other.
 - A repair holds the lease at most its `limits.deadline_seconds`.
-- A live run that finds a repair holding the lease fails with `connection_active`, as it does for any holder,
-  and leaves a request for the connection. The repair finishes the window it is reading, commits it, and ends
+- A live run that finds a repair holding the lease fails with `pipeline_active`, as it does for any holder,
+  and leaves a request for the pipeline. The repair finishes the window it is reading, commits it, and ends
   its run. With `--max-runs`, it waits for the live run before it claims again. The live run gets the lease at
   its next start, after at most one window of the repair.
-- A repair that finds a live run holding the lease fails with `connection_active`. Run it again later.
+- A repair that finds a live run holding the lease fails with `pipeline_active`. Run it again later.
 - Two open repairs of one stream may not overlap (`RNL-REPAIR-OVERLAP`).
 - `runnel serve` does not start repairs. Start them from a shell or a job.
 
@@ -451,12 +451,12 @@ A file placed directly in the raw folder under a `part-…` name is deleted by `
 maintenance tick, because it is not in the stream's list.
 
 ```sh
-runnel-ops flat-parts --connection connections/example-items/connection.yaml --adopt
-runnel-ops flat-parts --connection connections/example-items/connection.yaml --adopt --apply
+runnel-ops flat-parts --pipeline pipelines/example-items/pipeline.yaml --adopt
+runnel-ops flat-parts --pipeline pipelines/example-items/pipeline.yaml --adopt --apply
 ```
 
 Without `--apply`, adoption checks each file and prints the result; it writes nothing. With `--apply`, it takes
-the connection's lease, copies the accepted files to the stream's staging area, commits them to the stream, and
+the pipeline's lease, copies the accepted files to the stream's staging area, commits them to the stream, and
 copies them to the raw folder under the next numbers of their days. Every file must pass every check, or nothing
 is adopted. `--adopt` cannot be combined with `--prune` or `--compact`.
 
@@ -466,8 +466,8 @@ Each file must:
   otherwise;
 - be Parquet, for a stream written as Parquet;
 - have the schema of the stream's live output: the same columns in the same order, with the same types,
-  nullability and field IDs, and the key-value metadata `runnel.connection_id` and `runnel.stream_index` of the
-  connection and the stream;
+  nullability and field IDs, and the key-value metadata `runnel.pipeline_id` and `runnel.stream_index` of the
+  pipeline and the stream;
 - hold, in every row, the `_runnel_partition_date` of its `dt=` folder;
 - hold a non-null `_runnel_raw_id` in every row, unique within the file;
 - keep the generation that was checked until it is copied.
@@ -509,7 +509,7 @@ inbox; remove them yourself after the adoption.
 - `skip_existing` and `when_changed` on Parquet output only (an object store); a table destination takes them whatever its columns, with a primary key of top-level columns.
 - Windows are read one after the other, never in parallel.
 - `run.committed` event `repair` metadata, `runnel-ops flat-parts --adopt`, and `runnel serve`-scheduled repairs are not in this release.
-- At most 64 open or complete repairs per connection.
+- At most 64 open or complete repairs per pipeline.
 
 ## JSON output
 
@@ -519,7 +519,7 @@ Field names are stable. A field that has no value is `null`, never left out.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `connection_id` | string | The connection. |
+| `pipeline_id` | string | The pipeline. |
 | `stream` | string | The stream label: its name, or `namespace/name`. |
 | `range` | object | `from` and `to` (RFC 3339, UTC), `from_basis` (`argument` or `start_date`) and `to_basis` (`argument` or `live_cursor`). |
 | `start_date` | string or null | The stream's start date as RFC 3339, or `null` when the cursor has no resolvable start. |
@@ -539,7 +539,7 @@ Field names are stable. A field that has no value is `null`, never left out.
 | `overlapping_repairs` | array | Each `{ "id", "status", "from", "to" }` of the stream's repairs whose range overlaps. |
 | `warnings` | array | Each `{ "code", "message" }`, for example `rows_written_again` when `dedup` is `none`. |
 | `repair_id` | string or null | The ID of the repair these arguments continue, or `null` when `run` would start a new one. |
-| `run_arguments` | object | The exact arguments of `repair run`: `connection`, `stream`, `from`, `to`, `dedup`, `step`, `allow_before_start_date`. |
+| `run_arguments` | object | The exact arguments of `repair run`: `pipeline`, `stream`, `from`, `to`, `dedup`, `step`, `allow_before_start_date`. |
 
 ### `repair run --json`
 
@@ -566,7 +566,7 @@ Field names are stable. A field that has no value is `null`, never left out.
 
 ### `repair list --json`
 
-`{ "connection_id": …, "active_repair_id": … or null, "repairs": [ … ] }`. Each item of `repairs` has the fields
+`{ "pipeline_id": …, "active_repair_id": … or null, "repairs": [ … ] }`. Each item of `repairs` has the fields
 of a repair entry in [the state contract](repair-state.md#a-repair-entry), except `key` and
 `live_cursor_at_creation`, plus `windows_total` (at the latest step) and `active` (whether its run holds the
 lease now). `stream` is the stream label.
@@ -587,7 +587,7 @@ always `null`: an abandon is not a run.
 | `repair_list` | `runnel repair list … --json` | Read-only | No |
 | `repair_abandon` | `runnel repair abandon … --json` | Write | Yes |
 
-For `dedup: none` and `dedup: when_changed`, `repair_run` also requires the MCP confirmation `<connection id>:repair_replace:<stream>` and uses one destructive call. See [the MCP guard](../operations/mcp.md#the-guard).
+For `dedup: none` and `dedup: when_changed`, `repair_run` also requires the MCP confirmation `<pipeline id>:repair_replace:<stream>` and uses one destructive call. See [the MCP guard](../operations/mcp.md#the-guard).
 
 `runnel-ops flat-parts --adopt` has no MCP tool, like every `runnel-ops` command.
 
@@ -598,19 +598,19 @@ For `dedup: none` and `dedup: when_changed`, `repair_run` also requires the MCP 
 | `RNL-REPAIR-WINDOW-INVALID` | `from` or `to` does not parse, or `from` is not before `to`. | Give two instants, `from` first. |
 | `RNL-REPAIR-WINDOW-UNALIGNED` | `from` or `to` cannot be written exactly in the cursor's format. | Use the instants the message names. |
 | `RNL-REPAIR-BEFORE-START-DATE` | `from` is before the stream's start date. | Move the start date earlier, or add `--allow-before-start-date`. |
-| `RNL-REPAIR-NO-LIVE-CURSOR` | The stream has no committed cursor. | Run the connection with `runnel run`; a repair only fills behind the live cursor. |
+| `RNL-REPAIR-NO-LIVE-CURSOR` | The stream has no committed cursor. | Run the pipeline with `runnel run`; a repair only fills behind the live cursor. |
 | `RNL-REPAIR-TO-AHEAD-OF-CURSOR` | `to` is after the live cursor, or the live cursor moved back (a state reset) below an open repair's `to`. | Use the live cursor as `to`, or abandon the repair. |
 | `RNL-REPAIR-STEP-INVALID` | `--step` does not parse, is not positive, is longer than the manifest's step, is not a whole number of the cursor's granularity, would begin a window at an instant the cursor's format cannot write, or cuts more than 100000 windows. | Use the manifest's step or a divisor of it, or a shorter range. |
 | `RNL-REPAIR-CURSOR-FORMAT-COARSER` | The cursor's request format is coarser than a format the stream can read, so the end the request sends leaves a tail no request asks for. | Write the cursor in the finest format the stream reads, or drop the finer one. |
 | `RNL-REPAIR-BOUND-UNREPRESENTABLE` | `--dedup none` on a table destination whose cursor column cannot hold a bound of the range or of a window (a `DATE` column and a bound that is not a midnight; a timestamp column narrower than the bound). The message names the column type and the bound. | Use bounds the column holds, or `--dedup skip_existing` or `when_changed`. |
-| `RNL-REPAIR-STREAM-NOT-SELECTED` | The connection does not select the stream. | Name a stream the connection selects. |
-| `RNL-REPAIR-CURSOR-UNSUPPORTED` | The stream has no datetime cursor. | Run the connection; this stream has no range to repair. |
+| `RNL-REPAIR-STREAM-NOT-SELECTED` | The pipeline does not select the stream. | Name a stream the pipeline selects. |
+| `RNL-REPAIR-CURSOR-UNSUPPORTED` | The stream has no datetime cursor. | Run the pipeline; this stream has no range to repair. |
 | `RNL-REPAIR-NO-END-BOUND` | The stream sends no window end to the API. | Declare `incremental.end_param` if the API takes one. |
 | `RNL-REPAIR-NO-START-BOUND` | The stream sends no window start to the API, so every window would read the same data. | Declare the start option (`incremental.start_param` or a request template reading `stream_interval.start_time`). |
 | `RNL-REPAIR-BOUND-FROM-CONFIG` | A request template reads a configuration key that the cursor's start or end reads. | Send the window through `incremental.start_param` and `end_param`, or `stream_interval`. |
 | `RNL-REPAIR-STREAM-UNSUPPORTED` | The stream has a parent, partition routers, an asynchronous job or a `files` block. | Not in this release. |
-| `RNL-REPAIR-WRITE-MODE-UNSUPPORTED` | The stream's write mode is not `append`. | Run the connection. |
-| `RNL-REPAIR-DESTINATION-UNSUPPORTED` | The destination cannot take part in a repair: this release repairs `gcs`, `local`, `s3`, `azure_blob` and, as an experiment, `duckdb`, `postgres`, `mysql`, `mssql`, `snowflake` and `redshift`. The message names the destination type. | Run the connection; this destination is not repaired in this release. |
+| `RNL-REPAIR-WRITE-MODE-UNSUPPORTED` | The stream's write mode is not `append`. | Run the pipeline. |
+| `RNL-REPAIR-DESTINATION-UNSUPPORTED` | The destination cannot take part in a repair: this release repairs `gcs`, `local`, `s3`, `azure_blob` and, as an experiment, `duckdb`, `postgres`, `mysql`, `mssql`, `snowflake` and `redshift`. The message names the destination type. | Run the pipeline; this destination is not repaired in this release. |
 | `RNL-REPAIR-CURSOR-COLUMN-TYPE` | `--dedup none` on a table destination whose cursor column is not a date or a timestamp. | Use `--dedup skip_existing` or `--dedup when_changed` on a stream with a primary key, or declare the cursor column as a date or a timestamp. |
 | `RNL-REPAIR-KEY-COLUMN` | `--dedup skip_existing` or `when_changed` on a table destination where a primary key path is not a top-level column of the destination's schema. | Use `--dedup none`, or declare each key path as a top-level column. |
 | `RNL-REPAIR-COUNT-UNSUPPORTED` | `plan --count source` with `skip_existing` or `when_changed` on a table destination. | Use `--count metadata` or `--count data`, or `--dedup none`. |
@@ -618,11 +618,11 @@ For `dedup: none` and `dedup: when_changed`, `repair_run` also requires the MCP 
 | `RNL-REPAIR-DEDUP-FORMAT-UNSUPPORTED` | `skip_existing` or `when_changed` on non-Parquet output. | Use `--dedup none`. |
 | `RNL-REPAIR-IDENTITY-MISMATCH` | The documents give another output identity than the committed view, or an open repair's. | Restore the documents the view was written with, or abandon the repair. |
 | `RNL-REPAIR-OVERLAP` | The range overlaps an open repair of the same stream. | Continue that repair, or abandon it. |
-| `RNL-REPAIR-LIMIT` | The connection has 64 open or complete repairs. | Abandon complete repairs. |
+| `RNL-REPAIR-LIMIT` | The pipeline has 64 open or complete repairs. | Abandon complete repairs. |
 | `RNL-REPAIR-DEDUP-MEMORY` | The keys of a folder do not fit in the memory budget. The message names the folder. | Raise `--memory-limit-bytes`, or repair that folder's range with `--dedup none`. |
 | `RNL-REPAIR-DEDUP-READ` | The committed rows of a folder could not be read for deduplication, so nothing of the window was committed. | Run the repair again once storage is readable. |
 | `RNL-REPAIR-CURSOR-MISSING` | A row of the window has no cursor value. | Fix the manifest's cursor field; nothing of the window was committed. |
-| `RNL-REPAIR-NOT-FOUND` | `abandon` names no repair of the connection. | Check the ID with `runnel repair list`. |
+| `RNL-REPAIR-NOT-FOUND` | `abandon` names no repair of the pipeline. | Check the ID with `runnel repair list`. |
 | `RNL-REPAIR-RUNNING` | `abandon` names a repair whose run holds the lease. | Cancel the run, or wait for it. |
 | `RNL-ADOPT-LOCATION-INVALID` | An inbox file is outside the expected folders. | Move it under `raw/<raw_path>/_adopt/<raw_name>/[dt=D/]`. |
 | `RNL-ADOPT-FORMAT-UNSUPPORTED` | A file is not Parquet, or the stream is not written as Parquet. | Adopt Parquet into Parquet streams. |
@@ -632,5 +632,5 @@ For `dedup: none` and `dedup: when_changed`, `repair_run` also requires the MCP 
 | `RNL-ADOPT-FILE-CHANGED` | A file changed between its check and its copy. | Run the adoption again. |
 | `RNL-ADOPT-IDENTITY-MISMATCH` | The stream's committed view has another identity than its documents. | Fix the documents first. |
 
-Run outcome codes (`connection_active`, `commit_outcome_unknown`, `lease_lost` and the others) keep their meaning.
+Run outcome codes (`pipeline_active`, `commit_outcome_unknown`, `lease_lost` and the others) keep their meaning.
 See [Delivery guarantees](delivery-guarantees.md).

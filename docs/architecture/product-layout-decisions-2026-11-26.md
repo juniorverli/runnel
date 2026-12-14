@@ -26,15 +26,15 @@ Published reader-facing data lives beside `_runnel/` under `[<prefix>/]raw/`.
 
 ## D5. Configuration lives outside the container image
 
-The container image ships no connections. Operators publish configuration bundles under `_runnel/config/` or resolve them locally from `$RUNNEL_CONFIG_DIR`, `$XDG_CONFIG_HOME/runnel`, or `~/.config/runnel` (`runnel/cli/src/commands/config_dir.rs`), mirroring the bucket layout (`config/{connections,sources,destinations,manifests}` and `control/`).
+The container image ships no pipelines. Operators publish configuration bundles under `_runnel/config/` or resolve them locally from `$RUNNEL_CONFIG_DIR`, `$XDG_CONFIG_HOME/runnel`, or `~/.config/runnel` (`runnel/cli/src/commands/config_dir.rs`), mirroring the bucket layout (`config/{pipelines,sources,destinations,manifests}` and `control/`).
 
-## D6. Connections reference manifests by ID
+## D6. Pipelines reference manifests by ID
 
-A Connection document (`api_version: runnel/v1`, `kind: connection`) carries inline `source:` and `destination:` blocks that name a source manifest ID (resolved under `<bundle>/manifests/<id>/manifest.yaml`) and a destination manifest ID (resolved from the catalog compiled into the binary), together with connection-specific values and secret references (`runnel/core/src/load/connection_document.rs`). Legacy linked three-document configurations (`source`, `destination`, `connection`) remain readable during migration and merge into the same internal shape before validation and digest computation.
+A Pipeline document (`api_version: runnel/v1`, `kind: pipeline`) carries inline `source:` and `destination:` blocks that name a source manifest ID (resolved under `<bundle>/manifests/<id>/manifest.yaml`) and a destination manifest ID (resolved from the catalog compiled into the binary), together with pipeline-specific values and secret references (`runnel/core/src/load/pipeline_document.rs`). Legacy linked three-document configurations (`source`, `destination`, `pipeline`) remain readable during migration and merge into the same internal shape before validation and digest computation.
 
-## D7. Connection-owned destination settings live in the Connection document
+## D7. Pipeline-owned destination settings live in the Pipeline document
 
-Fields that describe what one connection writes and where below a destination live on the Connection document's `output` block (and per-stream overrides in `streams`), never on a reusable Destination document. `CONNECTION_OWNED_DESTINATION_FIELDS` (`runnel/core/src/documents.rs`) lists: `write_mode`, `schema`, `stream_schemas`, `stream_overrides`, `date_partitioning`, `events`, `prefix`, `table_prefix`, and `raw_path`.
+Fields that describe what one pipeline writes and where below a destination live on the Pipeline document's `output` block (and per-stream overrides in `streams`), never on a reusable Destination document. `PIPELINE_OWNED_DESTINATION_FIELDS` (`runnel/core/src/documents.rs`) lists: `write_mode`, `schema`, `stream_schemas`, `stream_overrides`, `date_partitioning`, `events`, `prefix`, `table_prefix`, and `raw_path`.
 
 ## D8. Source network policy stays with source configuration
 
@@ -42,11 +42,11 @@ Transport allow-lists (`network` on a Source document or inline `source` block) 
 
 ## D9. Shipped manifests vs. operator bundles
 
-Built-in destination manifests ship compiled into the binary catalog; reusable source manifests live in `<bundle>/manifests/<id>/manifest.yaml` (or are shipped under `sources/`). The older `official:` URI prefix is retired (`runnel/core/src/load/connection_document.rs`).
+Built-in destination manifests ship compiled into the binary catalog; reusable source manifests live in `<bundle>/manifests/<id>/manifest.yaml` (or are shipped under `sources/`). The older `official:` URI prefix is retired (`runnel/core/src/load/pipeline_document.rs`).
 
-## D10. Single-connection CLI selection
+## D10. Single-pipeline CLI selection
 
-`runnel` operates on Connection documents via `--connection <selector>` (or a serve project via `--serve-project`). Combined legacy triple flags (`--source` + `--connection` + `--destination`) and `--project` are not part of the `runnel` CLI.
+`runnel` operates on Pipeline documents via `--pipeline <selector>` (or a serve project via `--serve-project`). Combined legacy triple flags (`--source` + `--pipeline` + `--destination`) and `--project` are not part of the `runnel` CLI.
 
 ## D11. Minimal default features; adapters are opt-in
 

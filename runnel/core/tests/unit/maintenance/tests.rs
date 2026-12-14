@@ -23,10 +23,8 @@ fn the_floor_follows_the_run_deadline_and_never_drops_below_thirty_minutes() {
     assert_eq!(min_age_floor(20), Duration::from_secs(1800));
     assert_eq!(min_age_floor(600), Duration::from_secs(1800));
     assert_eq!(min_age_floor(3600), Duration::from_secs(2 * (90 + 3600)));
-    let connection = json!({"maintenance": {}, "limits": {"deadline_seconds": 3600}});
-    let config = parse_maintenance_config(&connection, 3600)
-        .unwrap()
-        .unwrap();
+    let pipeline = json!({"maintenance": {}, "limits": {"deadline_seconds": 3600}});
+    let config = parse_maintenance_config(&pipeline, 3600).unwrap().unwrap();
     assert_eq!(config.min_age, Duration::from_secs(7380));
 }
 
@@ -71,7 +69,7 @@ fn values_outside_their_ranges_are_refused() {
 
 #[test]
 fn min_age_below_the_floor_of_a_long_deadline_is_refused() {
-    let connection = json!({"maintenance": {"min_age_seconds": 3600}});
-    assert!(parse_maintenance_config(&connection, 3600).is_err());
-    assert!(parse_maintenance_config(&connection, 600).is_ok());
+    let pipeline = json!({"maintenance": {"min_age_seconds": 3600}});
+    assert!(parse_maintenance_config(&pipeline, 3600).is_err());
+    assert!(parse_maintenance_config(&pipeline, 600).is_ok());
 }

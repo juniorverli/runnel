@@ -1,5 +1,5 @@
 //! Budget groups: one `api_budget` window shared by every run of a process that names the same
-//! `budget_group`, for connections that spend one provider allowance (one OAuth client, one API
+//! `budget_group`, for pipelines that spend one provider allowance (one OAuth client, one API
 //! key). A run without a group keeps windows of its own, as before.
 //!
 //! - **One window.** The members draw from the group's windows, so two runs in one process never
@@ -25,7 +25,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::Duration;
 
-/// The source document field (and legacy connection field) that names a run's group.
+/// The source document field (and legacy pipeline field) that names a run's group.
 pub const BUDGET_GROUP_FIELD: &str = "budget_group";
 /// The longest one request waits for its group, a pause included, before the run fails.
 pub const MAX_GROUP_WAIT: Duration = Duration::from_secs(300);
@@ -244,10 +244,10 @@ fn valid_name(name: &str) -> bool {
 
 /// The compiler's reading of `budget_group`: a valid name on a source with an `api_budget`.
 pub(in crate::execution) fn budget_group(
-    connection: &Value,
+    pipeline: &Value,
     budget: Option<&ApiBudget>,
 ) -> Result<Option<String>> {
-    match connection.get(BUDGET_GROUP_FIELD) {
+    match pipeline.get(BUDGET_GROUP_FIELD) {
         None => Ok(None),
         Some(Value::String(name)) if valid_name(name) && budget.is_some() => Ok(Some(name.clone())),
         Some(_) => Err(ExecutionError::Configuration),
@@ -257,10 +257,10 @@ pub(in crate::execution) fn budget_group(
 /// Validation's reading of `budget_group`, with a diagnostic for each way it is wrong.
 pub(crate) fn validate_budget_group(
     source: &Value,
-    connection: &Value,
+    pipeline: &Value,
     errors: &mut Vec<Diagnostic>,
 ) {
-    let Some(field) = connection.get(BUDGET_GROUP_FIELD) else {
+    let Some(field) = pipeline.get(BUDGET_GROUP_FIELD) else {
         return;
     };
     if !field.as_str().is_some_and(valid_name) {

@@ -1,6 +1,6 @@
 //! End-to-end Runnel Transform stage tests against the three real object-store emulators (`floci-gcp`,
 //! `floci` S3, and `floci-az`): each stage reads a local origin and writes its output table as
-//! Parquet objects under the stage's own connection in the emulator bucket or container.
+//! Parquet objects under the stage's own pipeline in the emulator bucket or container.
 
 #[path = "support/local_origin.rs"]
 mod local_origin;
@@ -62,7 +62,7 @@ fn run_stage(name: &str, destination: &str, environment: &[(&str, &str)]) -> Val
         NEXT.fetch_add(1, Ordering::Relaxed)
     ));
     let _ = std::fs::remove_dir_all(&bundle);
-    let dir: PathBuf = bundle.join("connections");
+    let dir: PathBuf = bundle.join("pipelines");
     std::fs::create_dir_all(&dir).expect("create the test directory");
     let origin = dir.join("origin");
     local_origin::publish(
@@ -74,7 +74,7 @@ fn run_stage(name: &str, destination: &str, environment: &[(&str, &str)]) -> Val
             json!({"reading_id": "b", "value": 2}),
         ],
     );
-    let connection = local_origin::write_stage(&dir, &origin, "reading-stage", destination);
+    let pipeline = local_origin::write_stage(&dir, &origin, "reading-stage", destination);
     let mut command = Command::new(env!("CARGO_BIN_EXE_runnel-transform"));
     command
         .args([
@@ -82,10 +82,10 @@ fn run_stage(name: &str, destination: &str, environment: &[(&str, &str)]) -> Val
             "--json",
             "--idempotency-key",
             "emu-objects-1",
-            "--connection",
+            "--pipeline",
         ])
-        .arg(&connection)
-        .env_remove("RUNNEL_CONNECTION_CONFIG_SHA256")
+        .arg(&pipeline)
+        .env_remove("RUNNEL_PIPELINE_CONFIG_SHA256")
         .env_remove("RUNNEL_GCS_LOOPBACK_ENDPOINT")
         .env_remove("RUNNEL_TRANSFORM_LOG_LEVEL")
         .envs(environment.iter().copied())

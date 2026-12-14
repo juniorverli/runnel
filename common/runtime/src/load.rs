@@ -1,37 +1,37 @@
-//! Shared connection loading (offline and with ports) plus compiled-adapter checks for the
+//! Shared pipeline loading (offline and with ports) plus compiled-adapter checks for the
 //! `runnel` and `runnel-transform` binaries.
 use std::path::Path;
 
 use runnel_core::execution::{Clock, HttpPort, Limits, SecretPort};
 use runnel_core::{LoadPorts, LoadScope, ValidatedConfiguration, ValidationFailure};
 
-/// The Connection document a command was given. A command without one is refused before any
-/// effect: `--connection` is the one way to name a connection.
-pub fn required_connection(connection: Option<&Path>) -> Result<&Path, ValidationFailure> {
-    connection.ok_or_else(|| {
+/// The Pipeline document a command was given. A command without one is refused before any
+/// effect: `--pipeline` is the one way to name a pipeline.
+pub fn required_pipeline(pipeline: Option<&Path>) -> Result<&Path, ValidationFailure> {
+    pipeline.ok_or_else(|| {
         ValidationFailure(vec![runnel_core::diagnostic(
-            "RNL-CLI-CONNECTION-REQUIRED",
-            "connection",
+            "RNL-CLI-PIPELINE-REQUIRED",
+            "pipeline",
             "",
-            "Provide --connection.",
+            "Provide --pipeline.",
         )])
     })
 }
 
-/// Registers via `register` and loads the Connection document, with the Source and Destination
+/// Registers via `register` and loads the Pipeline document, with the Source and Destination
 /// documents it links, offline (no network or secret fetches).
-pub fn load_connection(
-    connection: Option<&Path>,
+pub fn load_pipeline(
+    pipeline: Option<&Path>,
     register: impl FnOnce(),
 ) -> Result<ValidatedConfiguration, ValidationFailure> {
     register();
-    runnel_core::load_connection(required_connection(connection)?, LoadScope::All, None)
+    runnel_core::load_pipeline(required_pipeline(pipeline)?, LoadScope::All, None)
 }
 
-/// Registers via `register`, loads the connection with caller-supplied ports for dynamic HTTP
+/// Registers via `register`, loads the pipeline with caller-supplied ports for dynamic HTTP
 /// components, and ensures the destination (and source, if compiled) adapters are present.
-pub fn load_executable_connection(
-    connection: Option<&Path>,
+pub fn load_executable_pipeline(
+    pipeline: Option<&Path>,
     scope: LoadScope,
     http: &mut dyn HttpPort,
     secrets: &mut dyn SecretPort,
@@ -40,15 +40,15 @@ pub fn load_executable_connection(
     register: impl FnOnce(),
 ) -> Result<ValidatedConfiguration, ValidationFailure> {
     load_executable_stream(
-        connection, scope, None, http, secrets, clock, limits, register,
+        pipeline, scope, None, http, secrets, clock, limits, register,
     )
 }
 
-/// [`load_executable_connection`], with the connection's selection narrowed to `stream` when one is
-/// named (see `runnel_core::load_connection_stream`).
+/// [`load_executable_pipeline`], with the pipeline's selection narrowed to `stream` when one is
+/// named (see `runnel_core::load_pipeline_stream`).
 #[allow(clippy::too_many_arguments)]
 pub fn load_executable_stream(
-    connection: Option<&Path>,
+    pipeline: Option<&Path>,
     scope: LoadScope,
     stream: Option<&str>,
     http: &mut dyn HttpPort,
@@ -58,7 +58,7 @@ pub fn load_executable_stream(
     register: impl FnOnce(),
 ) -> Result<ValidatedConfiguration, ValidationFailure> {
     register();
-    let path = required_connection(connection)?;
+    let path = required_pipeline(pipeline)?;
     let ports = Some(LoadPorts {
         http,
         secrets,
@@ -66,37 +66,37 @@ pub fn load_executable_stream(
         limits,
     });
     let loaded = match stream {
-        Some(stream) => runnel_core::load_connection_stream(path, scope, ports, stream)?,
-        None => runnel_core::load_connection(path, scope, ports)?,
+        Some(stream) => runnel_core::load_pipeline_stream(path, scope, ports, stream)?,
+        None => runnel_core::load_pipeline(path, scope, ports)?,
     };
     require_compiled_adapters_for_source(loaded.plan.source_type(), &loaded.destination_type)?;
     Ok(loaded)
 }
 
 /// Registers via `register` and loads the stage `stage` of `tool` (the only one when none is named)
-/// of the Connection document, offline: the configuration the tool's companion reads. A Connection
+/// of the Pipeline document, offline: the configuration the tool's companion reads. A Pipeline
 /// that holds the old single block loads as it does, and `stage` may only name its id.
 pub fn load_stage(
-    connection: Option<&Path>,
+    pipeline: Option<&Path>,
     tool: runnel_core::transform::Tool,
     stage: Option<&str>,
     register: impl FnOnce(),
 ) -> Result<ValidatedConfiguration, ValidationFailure> {
     register();
-    runnel_core::load_stage(required_connection(connection)?, tool, stage)
+    runnel_core::load_stage(required_pipeline(pipeline)?, tool, stage)
 }
 
-/// The ids of the stages of `tool` that the Connection document holds in a map of stages, in the
+/// The ids of the stages of `tool` that the Pipeline document holds in a map of stages, in the
 /// order of the document. Empty when it holds the old single block or none, and when the document
 /// cannot be read: the load that follows reports that.
 #[must_use]
-pub fn stage_ids(connection: Option<&Path>, tool: runnel_core::transform::Tool) -> Vec<String> {
-    let Ok(path) = required_connection(connection) else {
+pub fn stage_ids(pipeline: Option<&Path>, tool: runnel_core::transform::Tool) -> Vec<String> {
+    let Ok(path) = required_pipeline(pipeline) else {
         return Vec::new();
     };
     let Some(document) = std::fs::read(path)
         .ok()
-        .and_then(|bytes| runnel_core::transform::connection_document(&bytes))
+        .and_then(|bytes| runnel_core::transform::pipeline_document(&bytes))
     else {
         return Vec::new();
     };
@@ -110,12 +110,12 @@ pub fn stage_ids(connection: Option<&Path>, tool: runnel_core::transform::Tool) 
 /// adapter. A stage's source is its own committed view or a `view` or `files` source, so no port
 /// resolves anything while it loads.
 pub fn load_executable_stage(
-    connection: Option<&Path>,
+    pipeline: Option<&Path>,
     tool: runnel_core::transform::Tool,
     stage: Option<&str>,
     register: impl FnOnce(),
 ) -> Result<ValidatedConfiguration, ValidationFailure> {
-    let loaded = load_stage(connection, tool, stage, register)?;
+    let loaded = load_stage(pipeline, tool, stage, register)?;
     require_compiled_adapters_for_source(loaded.plan.source_type(), &loaded.destination_type)?;
     Ok(loaded)
 }
@@ -168,9 +168,9 @@ pub fn operator_configuration_code(failure: &ValidationFailure) -> &'static str 
     } else if failure
         .0
         .iter()
-        .any(|diagnostic| diagnostic.code == "RNL-CONNECTION-DESTINATION-REQUIRED")
+        .any(|diagnostic| diagnostic.code == "RNL-PIPELINE-DESTINATION-REQUIRED")
     {
-        "RNL-CONNECTION-DESTINATION-REQUIRED"
+        "RNL-PIPELINE-DESTINATION-REQUIRED"
     } else {
         "RNL-CONFIGURATION-INVALID"
     }

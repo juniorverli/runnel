@@ -174,10 +174,10 @@ impl DestinationRuntime for ClickHouseRuntime {
             .ensure_tables(&client, http)
             .map_err(RunFailure::Execution)?;
 
-        // One run of a connection at a time, as far as the server allows; see
+        // One run of a pipeline at a time, as far as the server allows; see
         // `ClickHouseControlStore::acquire_lease`. The claim outlasts the run deadline.
         let lease = Lease {
-            connection_id: loaded.connection_id.clone(),
+            pipeline_id: loaded.pipeline_id.clone(),
             run_id: run_id.to_owned(),
             attempt_id: attempt_id.to_owned(),
             owner: owner.to_owned(),
@@ -193,13 +193,13 @@ impl DestinationRuntime for ClickHouseRuntime {
         .output_identity();
         let outcome = (|| -> Result<Vec<PublishedStream>, RunFailure> {
             let has_terminal = control
-                .has_terminal_record(&client, http, &loaded.connection_id, run_id)
+                .has_terminal_record(&client, http, &loaded.pipeline_id, run_id)
                 .map_err(RunFailure::Execution)?;
             if has_terminal {
                 // A run that already recorded its success published every stream: nothing is
                 // read again, and the streams it published are read from its markers.
                 let markers = control
-                    .publication_markers(&client, http, &loaded.connection_id, run_id)
+                    .publication_markers(&client, http, &loaded.pipeline_id, run_id)
                     .map_err(RunFailure::Execution)?;
                 return selected
                     .iter()
@@ -224,7 +224,7 @@ impl DestinationRuntime for ClickHouseRuntime {
                     .stream_generation(
                         &client,
                         http,
-                        &loaded.connection_id,
+                        &loaded.pipeline_id,
                         run_id,
                         &stream.stream_key,
                     )
@@ -244,7 +244,7 @@ impl DestinationRuntime for ClickHouseRuntime {
                     .committed_cursor(
                         &client,
                         http,
-                        &loaded.connection_id,
+                        &loaded.pipeline_id,
                         run_id,
                         &stream.stream_key,
                     )
@@ -263,7 +263,7 @@ impl DestinationRuntime for ClickHouseRuntime {
             let mut supervisor = CommittedBoundary(boundaries);
             let mut buffer = ClickHouseBufferSink {
                 load: RunLoad::new(
-                    &loaded.connection_id,
+                    &loaded.pipeline_id,
                     run_id,
                     attempt_id,
                     started_at,
@@ -349,7 +349,7 @@ impl DestinationRuntime for ClickHouseRuntime {
                 control: &control,
                 write_mode,
                 columns: &columns,
-                connection_id: &loaded.connection_id,
+                pipeline_id: &loaded.pipeline_id,
                 run_id,
                 attempt_id,
                 version: clock.now().timestamp_millis().max(0) as u64,
@@ -362,7 +362,7 @@ impl DestinationRuntime for ClickHouseRuntime {
                 .record_terminal(
                     &client,
                     http,
-                    &loaded.connection_id,
+                    &loaded.pipeline_id,
                     run_id,
                     STATUS_SUCCEEDED,
                     "{}",
@@ -401,7 +401,7 @@ impl DestinationRuntime for ClickHouseRuntime {
         let manifest = RunManifest {
             source_schema_observations: BTreeMap::new(),
             schema_version: 1,
-            connection_id: loaded.connection_id.clone(),
+            pipeline_id: loaded.pipeline_id.clone(),
             run_id: run_id.to_owned(),
             attempt_id: attempt_id.to_owned(),
             status: TerminalStatus::Succeeded,
@@ -410,7 +410,7 @@ impl DestinationRuntime for ClickHouseRuntime {
             configuration: ManifestInputs {
                 schema_version: 1,
                 source_sha256: loaded.report.source_sha256.clone(),
-                connection_sha256: loaded.report.connection_sha256.clone(),
+                pipeline_sha256: loaded.report.pipeline_sha256.clone(),
                 destination_sha256: loaded.report.destination_sha256.clone(),
                 source_type: Some(loaded.source_type.clone()),
                 destination_type: crate::DESTINATION_TYPE.to_owned(),

@@ -75,7 +75,7 @@ fn normalized(row: &Map<String, Value>) -> NormalizedRow {
 fn facts(context: &RecordContext, offset: u64) -> RunFacts {
     let micros = context.extracted_at.timestamp_micros();
     RunFacts {
-        connection_id: context.connection_id.clone(),
+        pipeline_id: context.pipeline_id.clone(),
         run_id: context.run_id.clone(),
         stream_key: context.stream_key.clone(),
         records: conformance::records(),
@@ -338,7 +338,7 @@ fn append_refuses_a_table_published_under_the_earlier_layout() {
         assert!(matches!(
             crate::receipt::additive(
                 &mut UntouchedControl,
-                "connection",
+                "pipeline",
                 &pointer,
                 std::slice::from_mut(&mut output)
             ),

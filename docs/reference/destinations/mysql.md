@@ -33,7 +33,7 @@ writer. See [Build features](../../operations/build-features.md).
 
 ## Settings
 
-The `destination` block of the Connection holds the server, the target and what is written:
+The `destination` block of the Pipeline holds the server, the target and what is written:
 `manifest: mysql` selects the type, `config` holds the values below, and a secret is a reference in `secrets`.
 
 | Field | Required | Meaning |
@@ -75,7 +75,7 @@ All tables live in `database`.
   adds two invisible columns, `_runnel_key` (the serialized key, the primary key) and
   `_runnel_cursor_rank`. The table is `utf8mb4` with the `utf8mb4_0900_bin` collation.
 
-A table the destination creates carries a comment that names the connection and stream that own
+A table the destination creates carries a comment that names the pipeline and stream that own
 it and the key policy it was built for. A table that exists with another comment is never written
 to and never changed: the run fails with `RNL-MYSQL-DESTINATION-TABLE-NOT-OWNED`, or with
 `RNL-MYSQL-DESTINATION-KEY-CONFLICT` when the owner is right and the key policy is not.
@@ -148,7 +148,7 @@ The lease is the pointer's `active_run` record: attempt, owner, fence and deadli
 renewing and releasing it are compare-and-swap updates (`UPDATE ... WHERE path = ? AND generation =
 ?`, or one `INSERT ... ON DUPLICATE KEY UPDATE` that changes nothing when the row exists) that
 InnoDB serializes with its row lock; at most one of any number of concurrent claims is applied. A
-second run of the same connection fails with `connection_active` while the first holds the lease,
+second run of the same pipeline fails with `pipeline_active` while the first holds the lease,
 and it fails before it changes any data. The publication transaction starts by locking the pointer
 row with `SELECT ... FOR UPDATE` at the generation the run was leased, so a holder whose lease was
 taken over fails with `lease_lost` and writes nothing. No named lock is held; two connections to one
@@ -204,7 +204,7 @@ recorded success and writes no row again; the changelog lists this under known l
 
 `runnel repair` works on the stream's table of this destination when its `write_mode` is `append`: a window is
 one InnoDB transaction that replaces or adds the window's rows and records the repair's progress in the
-`runnel_control_objects` row of the connection. See [Repair on table destinations](../repair.md#repair-on-table-destinations-experimental)
+`runnel_control_objects` row of the pipeline. See [Repair on table destinations](../repair.md#repair-on-table-destinations-experimental)
 for what each `--dedup` does and what a failure leaves behind. The account needs `DELETE` on the stream's table besides
 the privileges above. Repair ran end to end against a disposable local MySQL 8.4 server in this repository's tests (a window, repetition, each `--dedup`, a failure, `repair abandon`, a killed process and a lost connection); it was not run against a managed service.
 
@@ -252,7 +252,7 @@ server message is in it. Nothing of the run is published after any of these.
 
 | Diagnostic | Meaning |
 | --- | --- |
-| `RNL-MYSQL-DESTINATION-TABLE-NOT-OWNED` | A table of that name exists that this connection and stream did not create. |
+| `RNL-MYSQL-DESTINATION-TABLE-NOT-OWNED` | A table of that name exists that this pipeline and stream did not create. |
 | `RNL-MYSQL-DESTINATION-TYPE-CONFLICT` | A column has another type than the schema declares. |
 | `RNL-MYSQL-DESTINATION-KEY-CONFLICT` | The table was built for another key policy. |
 | `RNL-MYSQL-DESTINATION-TABLE-NAME-CONFLICT` | A stream table would take the control table's name or another stream's. |

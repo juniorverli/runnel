@@ -2,7 +2,7 @@
 use super::*;
 
 fn fixture() -> (Value, Value) {
-    let (mut source, mut connection) = documents();
+    let (mut source, mut pipeline) = documents();
     source["version"] = json!("7.45.0");
     source["streams"][0]["incremental_sync"] = json!({
         "type":"SyncTokenCursor", "token_path":["meta", "sync"], "initial_token":"*",
@@ -14,14 +14,14 @@ fn fixture() -> (Value, Value) {
             "stop_condition":"{{ not response.get('next') }}"},
         "page_token_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"page"}
     });
-    connection["streams"][0]["sync_mode"] = json!("incremental");
-    (source, connection)
+    pipeline["streams"][0]["sync_mode"] = json!("incremental");
+    (source, pipeline)
 }
 
-fn committed_plan(source: &Value, connection: &Value) -> ExecutionPlan {
+fn committed_plan(source: &Value, pipeline: &Value) -> ExecutionPlan {
     let template = two_stream_plan();
     let mut plan =
-        compile_with_mapper(source, connection, template.mapper, template.destination).unwrap();
+        compile_with_mapper(source, pipeline, template.mapper, template.destination).unwrap();
     plan.set_cursor_identity(crate::commit::CursorIdentity {
         manifest_version: "7.45.0".into(),
         manifest_sha256: "a".repeat(64),
@@ -68,7 +68,7 @@ fn execute(
 }
 
 fn pointer(control: &CommitStore) -> crate::commit::CommitPointer {
-    serde_json::from_slice(&control.objects["connections/test/commit-pointer.json"].bytes).unwrap()
+    serde_json::from_slice(&control.objects["pipelines/test/commit-pointer.json"].bytes).unwrap()
 }
 
 fn token(pointer: &crate::commit::CommitPointer) -> &Value {
@@ -85,9 +85,9 @@ fn query(request: &HttpRequest) -> BTreeMap<String, String> {
 
 #[test]
 fn two_committed_passes_freeze_the_saved_token_until_the_terminal_page() {
-    let (mut source, connection) = fixture();
+    let (mut source, pipeline) = fixture();
     source["streams"][0]["incremental_sync"]["cursor_field"] = json!("id");
-    let plan = committed_plan(&source, &connection);
+    let plan = committed_plan(&source, &pipeline);
     let mut control = CommitStore::default();
     let mut first = Http::new(vec![
         (
@@ -141,8 +141,8 @@ fn two_committed_passes_freeze_the_saved_token_until_the_terminal_page() {
 
 #[test]
 fn failed_passes_keep_the_published_token_and_retry_with_it() {
-    let (source, connection) = fixture();
-    let plan = committed_plan(&source, &connection);
+    let (source, pipeline) = fixture();
+    let plan = committed_plan(&source, &pipeline);
     let mut control = CommitStore::default();
     execute(
         &plan,
@@ -211,10 +211,10 @@ fn failed_passes_keep_the_published_token_and_retry_with_it() {
 
 #[test]
 fn completion_and_missing_tokens_retain_saved_state_or_create_an_empty_marker() {
-    let (mut source, connection) = fixture();
+    let (mut source, pipeline) = fixture();
     source["streams"][0]["incremental_sync"]["completion_condition"] =
         json!("{{ response.get('done', false) }}");
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let prior = json!({"state_type":"sync_token","token":"old"});
     for response in [
         json!({"items":[{"id":1}],"done":false,"meta":{"sync":{"invalid":true}}}),
@@ -238,7 +238,7 @@ fn completion_and_missing_tokens_retain_saved_state_or_create_an_empty_marker() 
 #[test]
 fn request_options_send_the_same_opaque_value_in_all_four_locations() {
     for location in ["request_parameter", "header", "body_json", "body_data"] {
-        let (mut source, connection) = fixture();
+        let (mut source, pipeline) = fixture();
         let requester = &mut source["streams"][0]["retriever"]["requester"];
         requester["http_method"] = json!("POST");
         if location == "body_json" {
@@ -249,7 +249,7 @@ fn request_options_send_the_same_opaque_value_in_all_four_locations() {
         } else {
             json!({"type":"RequestOption","inject_into":location,"field_name":"sync"})
         };
-        let plan = compile(&source, &connection).unwrap();
+        let plan = compile(&source, &pipeline).unwrap();
         let mut http = Http::new(vec![(200, json!({"items":[],"meta":{"sync":"next"}}))]);
         let (_, next) = read_with_state(
             &plan,
@@ -337,8 +337,8 @@ impl crate::commit::CommitControlPort for PublicationFault {
 
 #[test]
 fn failed_publication_never_exposes_a_new_token_or_output() {
-    let (source, connection) = fixture();
-    let plan = committed_plan(&source, &connection);
+    let (source, pipeline) = fixture();
+    let plan = committed_plan(&source, &pipeline);
     let mut store = PublicationFault::default();
     let page = |value| {
         Http::new(vec![(
@@ -412,8 +412,8 @@ fn try_read(
 
 #[test]
 fn token_values_are_opaque_exact_strings_or_integers_and_invalid_types_fail_safely() {
-    let (source, connection) = fixture();
-    let plan = compile(&source, &connection).unwrap();
+    let (source, pipeline) = fixture();
+    let plan = compile(&source, &pipeline).unwrap();
     for (value, expected) in [
         (json!("  z+/?  "), "  z+/?  "),
         (json!(0), "0"),
@@ -442,12 +442,12 @@ fn token_values_are_opaque_exact_strings_or_integers_and_invalid_types_fail_safe
 
 #[test]
 fn malformed_native_state_is_refused_before_http_or_secret_access() {
-    let (mut source, mut connection) = fixture();
-    connection["secrets"] = json!({"api_key":"projects/test/secrets/key/versions/latest"});
+    let (mut source, mut pipeline) = fixture();
+    pipeline["secrets"] = json!({"api_key":"projects/test/secrets/key/versions/latest"});
     source["streams"][0]["retriever"]["requester"]["authenticator"] = json!({
         "type":"ApiKeyAuthenticator", "api_token":"{{ config['api_key'] }}", "header":"Authorization"
     });
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     for state in [
         json!("bad"),
         json!({}),
@@ -466,8 +466,8 @@ fn malformed_native_state_is_refused_before_http_or_secret_access() {
 
 #[test]
 fn config_templates_and_completion_context_are_used_without_exposing_initial_state() {
-    let (mut source, mut connection) = fixture();
-    connection["config"] =
+    let (mut source, mut pipeline) = fixture();
+    pipeline["config"] =
         json!({"envelope":"meta", "initial":"start", "field":"id", "enabled":true});
     let cursor = &mut source["streams"][0]["incremental_sync"];
     cursor["token_path"] = json!(["{{ config.envelope }}", "sync"]);
@@ -477,7 +477,7 @@ fn config_templates_and_completion_context_are_used_without_exposing_initial_sta
     cursor["completion_condition"] = json!(
         "{{ config.enabled and response.done and headers['x-complete'] == parameters.expected and stream_slice == {} }}"
     );
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(
         200,
         json!({"items":[],"done":true,"meta":{"sync":"ok"}}),
@@ -497,7 +497,7 @@ fn config_templates_and_completion_context_are_used_without_exposing_initial_sta
         .as_object_mut()
         .unwrap()
         .remove("initial_token");
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(200, json!({"items":[],"done":false}))]);
     let (_, state) = read_with_state(&plan, &mut http, None);
     assert!(!query(&http.requests[0]).contains_key("sync"));
@@ -506,19 +506,19 @@ fn config_templates_and_completion_context_are_used_without_exposing_initial_sta
 
 #[test]
 fn sync_and_pagination_options_cannot_collide() {
-    let (mut source, connection) = fixture();
+    let (mut source, pipeline) = fixture();
     source["streams"][0]["incremental_sync"]["token_option"]["field_name"] = json!("page");
-    assert!(compile(&source, &connection).is_err());
+    assert!(compile(&source, &pipeline).is_err());
 }
 
 #[test]
 fn checkpoint_kind_mismatch_fails_before_http_and_secret_access() {
-    let (mut source, mut connection) = fixture();
-    connection["secrets"] = json!({"api_key":"projects/test/secrets/key/versions/latest"});
+    let (mut source, mut pipeline) = fixture();
+    pipeline["secrets"] = json!({"api_key":"projects/test/secrets/key/versions/latest"});
     source["streams"][0]["retriever"]["requester"]["authenticator"] = json!({
         "type":"ApiKeyAuthenticator", "api_token":"{{ config['api_key'] }}", "header":"Authorization"
     });
-    let plan = committed_plan(&source, &connection);
+    let plan = committed_plan(&source, &pipeline);
     let mut store = CommitStore::default();
     execute(
         &plan,
@@ -535,7 +535,7 @@ fn checkpoint_kind_mismatch_fails_before_http_and_secret_access() {
     checkpoint.value = json!("2026-09-27");
     store
         .objects
-        .get_mut("connections/test/commit-pointer.json")
+        .get_mut("pipelines/test/commit-pointer.json")
         .unwrap()
         .bytes = serde_json::to_vec(&corrupted).unwrap();
     let mut http = Http::new(vec![(200, json!({"items":[]}))]);
@@ -605,12 +605,12 @@ fn sync_token_uses_buffered_response_even_when_http_supports_streaming() {
             Err(ExecutionError::Http)
         }
     }
-    let (mut source, connection) = fixture();
+    let (mut source, pipeline) = fixture();
     source["streams"][0]["retriever"]
         .as_object_mut()
         .unwrap()
         .remove("paginator");
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = StreamingPort {
         inner: Http::new(vec![
             (200, json!({"items":[{"id":1}],"meta":{"sync":"saved"}})),
@@ -645,8 +645,8 @@ fn sync_token_uses_buffered_response_even_when_http_supports_streaming() {
 
 #[test]
 fn failed_final_pointer_publication_preserves_visible_outputs_and_token() {
-    let (source, connection) = fixture();
-    let plan = committed_plan(&source, &connection);
+    let (source, pipeline) = fixture();
+    let plan = committed_plan(&source, &pipeline);
     let mut store = PublicationFault::default();
     let page = |value| {
         Http::new(vec![(
@@ -701,8 +701,8 @@ fn failed_final_pointer_publication_preserves_visible_outputs_and_token() {
 
 #[test]
 fn records_and_an_empty_marker_commit_together_before_initial_token_is_reused() {
-    let (source, connection) = fixture();
-    let plan = committed_plan(&source, &connection);
+    let (source, pipeline) = fixture();
+    let plan = committed_plan(&source, &pipeline);
     let mut store = CommitStore::default();
     let mut first = Http::new(vec![(200, json!({"items":[{"id":1}]}))]);
     let result = execute(
@@ -735,7 +735,7 @@ fn records_and_an_empty_marker_commit_together_before_initial_token_is_reused() 
 #[test]
 fn request_options_separate_query_and_body_but_refuse_overlapping_body_paths() {
     for sync_in_body in [false, true] {
-        let (mut source, connection) = fixture();
+        let (mut source, pipeline) = fixture();
         source["streams"][0]["retriever"]["requester"]["http_method"] = json!("POST");
         source["streams"][0]["incremental_sync"]["token_option"] = json!({
             "type":"RequestOption", "inject_into":if sync_in_body {"body_json"} else {"request_parameter"}, "field_name":"cursor"
@@ -743,7 +743,7 @@ fn request_options_separate_query_and_body_but_refuse_overlapping_body_paths() {
         source["streams"][0]["retriever"]["paginator"]["page_token_option"] = json!({
             "type":"RequestOption", "inject_into":if sync_in_body {"request_parameter"} else {"body_json"}, "field_name":"cursor"
         });
-        let plan = compile(&source, &connection).unwrap();
+        let plan = compile(&source, &pipeline).unwrap();
         let mut http = Http::new(vec![
             (200, json!({"items":[{"id":1}],"next":"page-two"})),
             (200, json!({"items":[],"meta":{"sync":"new"}})),
@@ -772,7 +772,7 @@ fn request_options_separate_query_and_body_but_refuse_overlapping_body_paths() {
         ),
         (vec!["nested", "cursor"], vec!["nested"], "page_size_option"),
     ] {
-        let (mut source, connection) = fixture();
+        let (mut source, pipeline) = fixture();
         source["streams"][0]["retriever"]["requester"]["http_method"] = json!("POST");
         source["streams"][0]["incremental_sync"]["token_option"] =
             json!({"type":"RequestOption","inject_into":"body_json","field_path":sync_path});
@@ -780,34 +780,34 @@ fn request_options_separate_query_and_body_but_refuse_overlapping_body_paths() {
             json!({"type":"PageIncrement","page_size":2,"start_from_page":1});
         source["streams"][0]["retriever"]["paginator"][page_field] =
             json!({"type":"RequestOption","inject_into":"body_json","field_path":page_path});
-        assert!(compile(&source, &connection).is_err());
+        assert!(compile(&source, &pipeline).is_err());
     }
-    let (mut source, connection) = fixture();
+    let (mut source, pipeline) = fixture();
     source["streams"][0]["retriever"]["requester"]["http_method"] = json!("POST");
     source["streams"][0]["incremental_sync"]["token_option"] =
         json!({"type":"RequestOption","inject_into":"body_data","field_name":"sync"});
     source["streams"][0]["retriever"]["paginator"]["page_token_option"] =
         json!({"type":"RequestOption","inject_into":"body_json","field_name":"page"});
-    assert!(compile(&source, &connection).is_err());
+    assert!(compile(&source, &pipeline).is_err());
 }
 
 #[test]
 fn unsupported_sync_token_decoder_is_refused_offline() {
-    let (mut source, connection) = fixture();
+    let (mut source, pipeline) = fixture();
     source["streams"][0]["retriever"]["decoder"] = json!({"type":"JsonlDecoder"});
-    assert!(compile(&source, &connection).is_err());
+    assert!(compile(&source, &pipeline).is_err());
 }
 
 #[test]
 fn saved_header_token_with_newline_is_rejected_before_http_or_secret_access() {
-    let (mut source, mut connection) = fixture();
+    let (mut source, mut pipeline) = fixture();
     source["streams"][0]["incremental_sync"]["token_option"] =
         json!({"type":"RequestOption","inject_into":"header","field_name":"x-sync"});
-    connection["secrets"] = json!({"api_key":"projects/test/secrets/key/versions/latest"});
+    pipeline["secrets"] = json!({"api_key":"projects/test/secrets/key/versions/latest"});
     source["streams"][0]["retriever"]["requester"]["authenticator"] = json!({
         "type":"ApiKeyAuthenticator", "api_token":"{{ config['api_key'] }}", "header":"Authorization"
     });
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     for token in ["bad\rvalue", "bad\nvalue"] {
         let (result, http, secrets) = try_read(
             &plan,
@@ -848,8 +848,8 @@ fn token_capture_timestamp_uses_the_clock_after_the_terminal_response() {
             self.inner.send(request, max, timeout)
         }
     }
-    let (source, connection) = fixture();
-    let plan = committed_plan(&source, &connection);
+    let (source, pipeline) = fixture();
+    let plan = committed_plan(&source, &pipeline);
     let seconds = Rc::new(Cell::new(0));
     let mut clock = MovingClock(Rc::clone(&seconds));
     let mut http = AdvancingHttp {

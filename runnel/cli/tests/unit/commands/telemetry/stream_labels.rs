@@ -28,7 +28,7 @@ fn stream_cardinality_keeps_first_32_and_maps_the_33rd_to_other() {
     second.backoff_waited("cardinality-test-32", Duration::from_secs(1));
     runnel_core::execution::FreshnessObserver::freshness_lag(
         &second,
-        "example-connection",
+        "example-pipeline",
         "cardinality-test-32",
         Duration::from_secs(2),
     );
@@ -80,7 +80,7 @@ fn all_stream_instruments_share_the_overflow_registry() {
     let second = RequestMetrics::with_labels(&metrics.meter("runnel"), labels);
     for index in 0..32 {
         first.freshness_lag(
-            "example-connection",
+            "example-pipeline",
             &format!("stream-{index}"),
             Duration::ZERO,
         );
@@ -88,7 +88,7 @@ fn all_stream_instruments_share_the_overflow_registry() {
     second.attempt_finished("overflow", StatusClass::Success, Duration::ZERO);
     second.retry_scheduled("overflow", RetryReason::Status, RetryAttempt::new(1));
     second.backoff_waited("overflow", Duration::from_secs(1));
-    second.freshness_lag("example-connection", "overflow", Duration::from_secs(2));
+    second.freshness_lag("example-pipeline", "overflow", Duration::from_secs(2));
     metrics.force_flush().unwrap();
     let exported = exporter.get_finished_metrics().unwrap();
     for metric in exported
@@ -148,7 +148,7 @@ fn budget_group_metrics_count_requests_waits_and_wait_seconds_by_group_only() {
             .unwrap_or_else(|| panic!("{name} is exported"))
             .data()
     };
-    // Each point carries the group label and nothing else: no URL, stream or connection.
+    // Each point carries the group label and nothing else: no URL, stream or pipeline.
     let only_group = |attributes: Vec<KeyValue>| {
         assert_eq!(attributes.len(), 1, "{attributes:?}");
         assert_eq!(attributes[0].key.as_str(), "budget_group");

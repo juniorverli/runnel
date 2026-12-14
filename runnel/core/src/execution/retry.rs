@@ -527,7 +527,7 @@ impl BackoffIssue {
                 "Backoff uses a strategy, field, or value outside the supported subset: one to eight constant, exponential, header-based or response-based strategies; constant/exponential jitter_range_in_seconds must be a finite non-negative number within the declared wait bound. Header and response strategies do not accept jitter."
             }
             Self::Template => {
-                "A backoff template may read only non-secret connection config (no clock, stream, or secret values) and must render to a non-negative number or a usable value; WaitTimeFromHeader.regex is not interpolated."
+                "A backoff template may read only non-secret pipeline config (no clock, stream, or secret values) and must render to a non-negative number or a usable value; WaitTimeFromHeader.regex is not interpolated."
             }
             Self::Header => {
                 "A backoff response header name must be a non-empty RFC 9110 token of at most 128 bytes."
@@ -554,7 +554,7 @@ pub(crate) fn backoff_count_ok(count: usize) -> bool {
     (1..=MAX_STRATEGIES).contains(&count)
 }
 
-/// Compile each supported strategy against the connection's non-secret config.
+/// Compile each supported strategy against the pipeline's non-secret config.
 pub(super) fn backoff_strategy(
     v: &Value,
     config: &Map<String, Value>,

@@ -135,8 +135,8 @@ where
     let config = crate::bigquery_control::destination_config(loaded)
         .cloned()
         .ok_or(RunFailure::Execution("destination_invalid"))?;
-    if let Some(manifest) = recover_bigquery_connection(
-        &loaded.connection_id,
+    if let Some(manifest) = recover_bigquery_pipeline(
+        &loaded.pipeline_id,
         run_id,
         &loaded.report.destination_sha256,
         &config,
@@ -160,7 +160,7 @@ where
         .map_err(|_| RunFailure::Execution("destination_invalid"))?;
     runnel_core::commit::record_external_output_schema(
         control,
-        &loaded.connection_id,
+        &loaded.pipeline_id,
         &runnel_core::mapping::OutputIdentity { schema, format },
         &document,
         Duration::from_secs(10),
@@ -180,7 +180,7 @@ where
     // An attempt that already holds a durable intent stages nothing again.
     let intent_recorded = crate::bigquery_control::read_bigquery_query_intent(
         control,
-        &loaded.connection_id,
+        &loaded.pipeline_id,
         run_id,
         attempt_id,
         Duration::from_secs(10),
@@ -207,7 +207,7 @@ where
                 &config,
                 StageIds {
                     control_scope: control_scope.to_owned(),
-                    connection_id: loaded.connection_id.clone(),
+                    pipeline_id: loaded.pipeline_id.clone(),
                     run_id: run_id.to_owned(),
                     attempt_id: attempt_id.to_owned(),
                 },
@@ -238,7 +238,7 @@ where
     let mut memory_estimate = None;
     let execution = loaded.plan.execute_and_publish_selected_streams(
         &mut control,
-        &loaded.connection_id,
+        &loaded.pipeline_id,
         run_id.to_owned(),
         attempt_id.to_owned(),
         owner,
@@ -269,7 +269,7 @@ where
             }
             let now = context.source_completed_at;
             let publisher_budget = context.publisher_budget;
-            let connection_id = context.connection_id.clone();
+            let pipeline_id = context.pipeline_id.clone();
             let run_id = context.run_id.clone();
             let attempt_id = context.attempt_id.clone();
             let staged = context.destination_input;
@@ -279,7 +279,7 @@ where
                 &config,
                 crate::BigQueryRunIdentity {
                     control_scope,
-                    connection_id: &connection_id,
+                    pipeline_id: &pipeline_id,
                     run_id: &run_id,
                     attempt_id: &attempt_id,
                     owner: &context.owner,
@@ -327,7 +327,7 @@ where
         Ok(_) => {
             let manifest = runnel_core::commit::materialize_run_manifest(
                 &mut control,
-                &loaded.connection_id,
+                &loaded.pipeline_id,
                 run_id,
                 Duration::from_secs(10),
             )?;
@@ -346,7 +346,7 @@ where
             // the run is terminal; until then the generic outcome stands.
             if let Ok(manifest) = runnel_core::commit::materialize_run_manifest(
                 &mut control,
-                &loaded.connection_id,
+                &loaded.pipeline_id,
                 run_id,
                 Duration::from_secs(10),
             ) {
@@ -373,7 +373,7 @@ where
             }
             let intent = crate::bigquery_control::read_bigquery_query_intent(
                 &mut control,
-                &loaded.connection_id,
+                &loaded.pipeline_id,
                 run_id,
                 attempt_id,
                 intent_timeout,
@@ -393,7 +393,7 @@ where
                     );
                     let finished = runnel_core::commit::finish_failed_run(
                         &mut control,
-                        &loaded.connection_id,
+                        &loaded.pipeline_id,
                         run_id,
                         attempt_id,
                         owner,
@@ -422,7 +422,7 @@ where
                 }
                 if let Ok(manifest) = runnel_core::commit::materialize_run_manifest(
                     &mut control,
-                    &loaded.connection_id,
+                    &loaded.pipeline_id,
                     run_id,
                     Duration::from_secs(10),
                 ) {
@@ -435,8 +435,8 @@ where
 }
 
 #[allow(clippy::too_many_arguments)]
-fn recover_bigquery_connection<S, H, A>(
-    connection_id: &str,
+fn recover_bigquery_pipeline<S, H, A>(
+    pipeline_id: &str,
     run_id: &str,
     destination_sha256: &str,
     config: &crate::bigquery_planner::DestinationConfig,
@@ -453,8 +453,8 @@ where
 {
     let mut history =
         runnel_core::commit::HistoryReadContext::new(Duration::from_secs(10), Some(cancellation));
-    recover_bigquery_connection_with_history(
-        connection_id,
+    recover_bigquery_pipeline_with_history(
+        pipeline_id,
         run_id,
         destination_sha256,
         config,
@@ -467,8 +467,8 @@ where
 }
 
 #[allow(clippy::too_many_arguments)]
-fn recover_bigquery_connection_with_history<S, H, A>(
-    connection_id: &str,
+fn recover_bigquery_pipeline_with_history<S, H, A>(
+    pipeline_id: &str,
     run_id: &str,
     destination_sha256: &str,
     config: &crate::bigquery_planner::DestinationConfig,
@@ -487,7 +487,7 @@ where
     if let Some(PriorRun::Terminal(manifest)) =
         runnel_core::commit::prior_terminal_snapshot_with_history(
             control,
-            connection_id,
+            pipeline_id,
             run_id,
             history,
         )?
@@ -496,7 +496,7 @@ where
     }
     if let Some(pending) = crate::bigquery_control::pending_bigquery_recovery_with_history(
         control,
-        connection_id,
+        pipeline_id,
         clock.now(),
         Duration::from_secs(10),
         history,
@@ -515,7 +515,7 @@ where
                             .values()
                             .any(|stream| stream.target.project != config.project_id)
                     {
-                        return Err(RunFailure::Execution("connection_active"));
+                        return Err(RunFailure::Execution("pipeline_active"));
                     }
                     (config.project_id.clone(), config.location.clone())
                 }
@@ -554,7 +554,7 @@ where
                         // A duplicate claim followed by "not found" is
                         // contradictory; keep the run for later recovery.
                         Ok(crate::BigQueryJobRecoveryState::NotFound) => {
-                            return Err(RunFailure::Execution("connection_active"));
+                            return Err(RunFailure::Execution("pipeline_active"));
                         }
                         other => other,
                     }
@@ -566,7 +566,7 @@ where
             Ok(crate::BigQueryJobRecoveryState::Succeeded) => {
                 crate::bigquery_control::record_bigquery_query_success_with_history(
                     control,
-                    connection_id,
+                    pipeline_id,
                     &pending.active_run.run_id,
                     &pending.active_run.attempt_id,
                     &pending.intent.job_id,
@@ -580,7 +580,7 @@ where
                 | crate::BigQueryJobRecoveryState::NotFound,
             )
             | Err(_) => {
-                return Err(RunFailure::Execution("connection_active"));
+                return Err(RunFailure::Execution("pipeline_active"));
             }
             Ok(
                 state @ (crate::BigQueryJobRecoveryState::Claimed
@@ -599,7 +599,7 @@ where
                 };
                 crate::bigquery_control::record_bigquery_query_failure_with_history(
                     control,
-                    connection_id,
+                    pipeline_id,
                     &pending.active_run.run_id,
                     &pending.active_run.attempt_id,
                     &pending.intent.job_id,
@@ -613,19 +613,19 @@ where
     }
     runnel_core::commit::recover_before_run_with_history(
         control,
-        connection_id,
+        pipeline_id,
         lease_policy.expired_before(clock.now()),
         history,
     )?;
     match runnel_core::commit::prior_terminal_snapshot_with_history(
         control,
-        connection_id,
+        pipeline_id,
         run_id,
         history,
     )? {
         Some(PriorRun::Terminal(manifest)) => Ok(Some(*manifest)),
-        Some(PriorRun::Active) => Err(RunFailure::Execution("connection_active")),
-        Some(_) => Err(RunFailure::Execution("connection_active")),
+        Some(PriorRun::Active) => Err(RunFailure::Execution("pipeline_active")),
+        Some(_) => Err(RunFailure::Execution("pipeline_active")),
         None => Ok(None),
     }
 }

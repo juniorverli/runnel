@@ -29,10 +29,10 @@ pub struct RepartitionSnapshot {
 #[serde(deny_unknown_fields)]
 pub struct RepartitionPlan {
     pub version: u32,
-    pub connection_id: String,
+    pub pipeline_id: String,
     pub stream: String,
     pub source_semantic_sha256: String,
-    pub connection_semantic_sha256: String,
+    pub pipeline_semantic_sha256: String,
     pub target_destination_semantic_sha256: String,
     pub target_destination_type: String,
     pub target_bucket: String,
@@ -52,12 +52,12 @@ pub struct RepartitionPlan {
 #[serde(deny_unknown_fields)]
 pub struct RepartitionRecord {
     pub version: u32,
-    pub connection_id: String,
+    pub pipeline_id: String,
     pub run_id: String,
     pub attempt_id: String,
     pub plan_sha256: String,
     pub source_semantic_sha256: String,
-    pub connection_semantic_sha256: String,
+    pub pipeline_semantic_sha256: String,
     pub stream: String,
     pub target_identity: OutputIdentity,
     pub expected_mode: super::WriteMode,
@@ -110,11 +110,11 @@ pub fn repartition_plan_digest(plan: &RepartitionPlan) -> Result<String, CommitE
 impl RepartitionPlan {
     pub fn validate(&self) -> Result<(), CommitError> {
         if !matches!(self.version, 1 | 2)
-            || !super::valid_segment(&self.connection_id)
+            || !super::valid_segment(&self.pipeline_id)
             || !super::valid_stream_key(&self.stream)
             || ![
                 &self.source_semantic_sha256,
-                &self.connection_semantic_sha256,
+                &self.pipeline_semantic_sha256,
                 &self.target_destination_semantic_sha256,
                 &self.view_sha256,
                 &self.checkpoint_sha256,
@@ -203,18 +203,18 @@ impl RepartitionPlan {
 /// it runs, so the callers' clock and budget accounting does not change.
 pub(super) fn recover_if_active<S: CommitControlPort>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     policy: super::LeasePolicy,
     clock: &dyn Fn() -> DateTime<Utc>,
     next_timeout: &mut dyn FnMut() -> Result<Duration, CommitError>,
 ) -> Result<(), CommitError> {
     // Idle recovery materializes the previous run, including unrelated streams.
     // Only an active attempt needs recovery; the subsequent claim remains fenced.
-    let (_, pointer) = read_pointer(store, connection_id, next_timeout()?)?;
+    let (_, pointer) = read_pointer(store, pipeline_id, next_timeout()?)?;
     if pointer.active_run.is_some() {
         super::recover_expired_run(
             store,
-            connection_id,
+            pipeline_id,
             policy.expired_before(clock()),
             next_timeout()?,
         )?;
@@ -237,7 +237,7 @@ pub(super) fn claim_maintenance_run<'a, S: CommitControlPort>(
 ) -> Result<crate::execution::DestinationRunControl<'a, S>, CommitError> {
     let (generation, fence) = super::claim_run_with_manifest_inputs(
         store,
-        &plan.connection_id,
+        &plan.pipeline_id,
         run_id,
         attempt_id,
         owner,
@@ -248,7 +248,7 @@ pub(super) fn claim_maintenance_run<'a, S: CommitControlPort>(
     )?;
     crate::execution::DestinationRunControl::for_claim(
         store,
-        &plan.connection_id,
+        &plan.pipeline_id,
         run_id,
         attempt_id,
         owner,
@@ -261,11 +261,11 @@ pub(super) fn claim_maintenance_run<'a, S: CommitControlPort>(
 
 fn read_pointer(
     store: &mut impl CommitControlPort,
-    connection: &str,
+    pipeline: &str,
     timeout: Duration,
 ) -> Result<(u64, CommitPointer), CommitError> {
     let current = store
-        .read(&super::pointer_path(connection), timeout)?
+        .read(&super::pointer_path(pipeline), timeout)?
         .ok_or(CommitError::InvalidPointer)?;
     super::check_pointer_object(&current)?;
     let pointer = super::object_revision::decode_pointer_for_write(&current.bytes, store)?;
@@ -285,7 +285,7 @@ fn evidence(
 
 fn bounded_view(
     store: &mut impl CommitControlPort,
-    connection: &str,
+    pipeline: &str,
     stream: &str,
     view: &StreamView,
     timeout: Duration,
@@ -295,7 +295,7 @@ fn bounded_view(
     let mut exceeded = false;
     super::view_segments::visit_view_objects(
         store,
-        connection,
+        pipeline,
         stream,
         view,
         timeout,
@@ -319,10 +319,10 @@ fn bounded_view(
 #[allow(clippy::too_many_arguments)]
 pub fn plan_repartition(
     store: &mut impl CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     stream: &str,
     source_semantic_sha256: &str,
-    connection_semantic_sha256: &str,
+    pipeline_semantic_sha256: &str,
     target_destination_semantic_sha256: &str,
     target_destination_type: &str,
     target_bucket: &str,
@@ -331,16 +331,13 @@ pub fn plan_repartition(
     target_identity: OutputIdentity,
     timeout: Duration,
 ) -> Result<RepartitionPlan, CommitError> {
-    if !super::valid_segment(connection_id) || !super::valid_stream_key(stream) {
+    if !super::valid_segment(pipeline_id) || !super::valid_stream_key(stream) {
         return Err(CommitError::InvalidPreparedOutput);
     }
     super::external::known_destination(target_destination_type)?;
     let mut history = HistoryReadContext::new(timeout, None);
-    let (_, pointer) = history.complete(read_pointer(
-        store,
-        connection_id,
-        history.timeout(timeout)?,
-    ))?;
+    let (_, pointer) =
+        history.complete(read_pointer(store, pipeline_id, history.timeout(timeout)?))?;
     if pointer.active_run.is_some()
         || pointer.continuations.contains_key(stream)
         || !pointer.metadata_generations.contains_key(stream)
@@ -354,7 +351,7 @@ pub fn plan_repartition(
     if history
         .complete(super::read_schema_document(
             store,
-            connection_id,
+            pipeline_id,
             &view.identity.schema,
             history.timeout(timeout)?,
         ))?
@@ -362,17 +359,17 @@ pub fn plan_repartition(
     {
         return Err(CommitError::InvalidPreparedOutput);
     }
-    let objects = bounded_view(store, connection_id, stream, view, timeout, &mut history)?;
+    let objects = bounded_view(store, pipeline_id, stream, view, timeout, &mut history)?;
     if objects.is_empty() || objects.len() > MAX_REPARTITION_OBJECTS {
         return Err(CommitError::InvalidPreparedOutput);
     }
     let (view_sha256, checkpoint_sha256, metadata_sha256) = evidence(&pointer, stream)?;
     let plan = RepartitionPlan {
         version: 1,
-        connection_id: connection_id.into(),
+        pipeline_id: pipeline_id.into(),
         stream: stream.into(),
         source_semantic_sha256: source_semantic_sha256.into(),
-        connection_semantic_sha256: connection_semantic_sha256.into(),
+        pipeline_semantic_sha256: pipeline_semantic_sha256.into(),
         target_destination_semantic_sha256: target_destination_semantic_sha256.into(),
         target_destination_type: target_destination_type.into(),
         source_identity: view.identity.clone(),
@@ -439,8 +436,7 @@ pub fn validate_repartition_claim(
         let mut bytes = 0u64;
         let mut records = 0u64;
         let mut nonempty_inputs = 0u64;
-        let output_capacity =
-            super::continuation::maintenance_output_capacity(&plan.connection_id)?;
+        let output_capacity = super::continuation::maintenance_output_capacity(&plan.pipeline_id)?;
         let mut max_object_bytes = 0u64;
         while index < snapshot.objects {
             let batch = cursor.next_batch(store, history.timeout(timeout)?)?;
@@ -487,7 +483,7 @@ pub fn validate_repartition_claim(
         }
     } else if bounded_view(
         store,
-        &plan.connection_id,
+        &plan.pipeline_id,
         &plan.stream,
         view,
         timeout,
@@ -510,19 +506,19 @@ pub fn decode_repartition_record(
     let record: RepartitionRecord =
         serde_json::from_slice(bytes).map_err(|_| CommitError::InvalidManifest)?;
     if !matches!(record.version, 1 | 2)
-        || !super::valid_segment(&record.connection_id)
+        || !super::valid_segment(&record.pipeline_id)
         || !super::valid_segment(&record.run_id)
         || !super::valid_segment(&record.attempt_id)
         || !super::valid_stream_key(&record.stream)
         || reference.path
             != paths::maintenance_record_path(
-                &record.connection_id,
+                &record.pipeline_id,
                 &record.run_id,
                 &record.attempt_id,
             )
         || !super::valid_digest(&record.plan_sha256)
         || !super::valid_digest(&record.source_semantic_sha256)
-        || !super::valid_digest(&record.connection_semantic_sha256)
+        || !super::valid_digest(&record.pipeline_semantic_sha256)
         || !super::valid_identity(&record.target_identity)
         || !matches!(
             record.expected_mode,
@@ -568,14 +564,14 @@ pub fn decode_repartition_record(
                     .last()
                     .is_none_or(|a| a.attempt_id != record.attempt_id)))
         || record.manifest_inputs.source_semantic_sha256 != record.source_semantic_sha256
-        || record.manifest_inputs.connection_semantic_sha256 != record.connection_semantic_sha256
+        || record.manifest_inputs.pipeline_semantic_sha256 != record.pipeline_semantic_sha256
         || record.manifest_inputs.selected_stream_names != [record.stream.clone()]
         || record.outputs.iter().any(|o| {
             o.generation == 0
                 || !super::valid_digest(&o.sha256)
                 || !super::validation::output_is_attempt_scoped(
                     &o.path,
-                    &record.connection_id,
+                    &record.pipeline_id,
                     &record.run_id,
                     &record.attempt_id,
                 )
@@ -626,7 +622,7 @@ pub fn publish_repartition(
         .ok_or(CommitError::FencedOwner)?;
     if super::read_schema_document(
         store,
-        &plan.connection_id,
+        &plan.pipeline_id,
         &plan.target_identity.schema,
         remaining(started, timeout, timeout)?,
     )?
@@ -641,7 +637,7 @@ pub fn publish_repartition(
                 || !super::valid_digest(&o.sha256)
                 || !super::validation::output_is_attempt_scoped(
                     &o.path,
-                    &plan.connection_id,
+                    &plan.pipeline_id,
                     run_id,
                     attempt_id,
                 )
@@ -650,7 +646,7 @@ pub fn publish_repartition(
         return Err(CommitError::InvalidPreparedOutput);
     }
     let output_prefix =
-        paths::attempt_staging_prefix(&plan.target_prefix, &plan.connection_id, run_id, attempt_id);
+        paths::attempt_staging_prefix(&plan.target_prefix, &plan.pipeline_id, run_id, attempt_id);
     if objects.iter().any(|o| !o.path.starts_with(&output_prefix)) {
         return Err(CommitError::InvalidPreparedOutput);
     }
@@ -675,12 +671,12 @@ pub fn publish_repartition(
     }
     let record = RepartitionRecord {
         version: 1,
-        connection_id: plan.connection_id.clone(),
+        pipeline_id: plan.pipeline_id.clone(),
         run_id: run_id.into(),
         attempt_id: attempt_id.into(),
         plan_sha256: repartition_plan_digest(plan)?,
         source_semantic_sha256: plan.source_semantic_sha256.clone(),
-        connection_semantic_sha256: plan.connection_semantic_sha256.clone(),
+        pipeline_semantic_sha256: plan.pipeline_semantic_sha256.clone(),
         stream: plan.stream.clone(),
         target_identity: plan.target_identity.clone(),
         expected_mode: plan.expected_mode,
@@ -697,7 +693,7 @@ pub fn publish_repartition(
     if bytes.len() > MAX_POINTER_BYTES {
         return Err(CommitError::ArchiveEntryTooLarge);
     }
-    let path = paths::maintenance_record_path(&plan.connection_id, run_id, attempt_id);
+    let path = paths::maintenance_record_path(&plan.pipeline_id, run_id, attempt_id);
     let reference = ObjectRef {
         path: path.clone(),
         generation: u64::MAX,
@@ -724,7 +720,7 @@ pub fn publish_repartition(
         bytes: record_bytes.len() as u64,
         ..reference
     };
-    let pointer_path = super::pointer_path(&plan.connection_id);
+    let pointer_path = super::pointer_path(&plan.pipeline_id);
     for _ in 0..3 {
         check_cancel(cancel)?;
         let bounded = store.supervise_lease(clock(), remaining(started, timeout, timeout)?)?;
@@ -755,11 +751,11 @@ pub fn publish_repartition(
             .schema_version
             .max(POINTER_SCHEMA_VERSION_MAINTENANCE);
         let bounded = store.supervise_lease(clock(), remaining(started, timeout, timeout)?)?;
-        archive::archive_overflow(store, &plan.connection_id, &mut candidate, bounded)?;
+        archive::archive_overflow(store, &plan.pipeline_id, &mut candidate, bounded)?;
         check_cancel(cancel)?;
         super::view_segments::segment_stream_views(
             store,
-            &plan.connection_id,
+            &plan.pipeline_id,
             &mut candidate,
             bounded,
         )?;
@@ -868,12 +864,12 @@ fn repartition_completed_bound(
     let mut history = HistoryReadContext::new(timeout, None);
     let (_, pointer) = history.complete(read_pointer(
         store,
-        &plan.connection_id,
+        &plan.pipeline_id,
         history.timeout(timeout)?,
     ))?;
     let Some(reference) = super::find_run_terminal_outcome_with_history(
         store,
-        &plan.connection_id,
+        &plan.pipeline_id,
         &pointer,
         run_id,
         timeout,
@@ -885,7 +881,7 @@ fn repartition_completed_bound(
     if !paths::is_maintenance_path(&reference.path) {
         if super::recovery::retriable_after_expiry_with_history(
             store,
-            &plan.connection_id,
+            &plan.pipeline_id,
             &pointer,
             run_id,
             &reference,
@@ -931,7 +927,7 @@ pub(super) fn visit_repartition_outputs<S: CommitControlPort + ?Sized>(
     }
     super::view_segments::visit_scoped_segments(
         store,
-        &record.connection_id,
+        &record.pipeline_id,
         &record.stream,
         &record.output_segments,
         &record.attempts,
@@ -945,7 +941,7 @@ pub(super) fn visit_repartition_outputs<S: CommitControlPort + ?Sized>(
 /// Visit replacement objects reachable from inline and archived maintenance records.
 pub(super) fn visit_maintenance_refs<S: CommitControlPort + ?Sized>(
     store: &mut S,
-    connection: &str,
+    pipeline: &str,
     refs: &[ObjectRef],
     timeout: Duration,
     history: &mut HistoryReadContext<'_>,
@@ -958,7 +954,7 @@ pub(super) fn visit_maintenance_refs<S: CommitControlPort + ?Sized>(
             history.timeout(timeout)?,
         ))?;
         let record = decode_repartition_record(reference, &bytes)?;
-        if record.connection_id != connection {
+        if record.pipeline_id != pipeline {
             return Err(CommitError::InvalidManifest);
         }
         history.check()?;
@@ -973,7 +969,7 @@ pub(super) fn visit_maintenance_refs<S: CommitControlPort + ?Sized>(
 
 pub fn visit_maintenance_objects<S: CommitControlPort + ?Sized>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     pointer: &CommitPointer,
     timeout: Duration,
     history: &mut HistoryReadContext<'_>,
@@ -981,7 +977,7 @@ pub fn visit_maintenance_objects<S: CommitControlPort + ?Sized>(
 ) -> Result<(), CommitError> {
     if visit_maintenance_refs(
         store,
-        connection_id,
+        pipeline_id,
         &pointer.terminal_outcomes,
         timeout,
         history,
@@ -994,7 +990,7 @@ pub fn visit_maintenance_objects<S: CommitControlPort + ?Sized>(
         history.start_segment(reference.sequence)?;
         let segment = archive::read_archive_segment(
             store,
-            connection_id,
+            pipeline_id,
             &reference,
             history.timeout(timeout)?,
         );
@@ -1004,7 +1000,7 @@ pub fn visit_maintenance_objects<S: CommitControlPort + ?Sized>(
         next = segment.parent.clone();
         if visit_maintenance_refs(
             store,
-            connection_id,
+            pipeline_id,
             &segment.terminal_outcomes,
             timeout,
             history,
@@ -1063,7 +1059,7 @@ where
         });
     }
     check_cancel(cancel)?;
-    recover_if_active(store, &plan.connection_id, policy, clock, &mut || {
+    recover_if_active(store, &plan.pipeline_id, policy, clock, &mut || {
         remaining(wall_started, budget, timeout)
     })?;
     check_cancel(cancel)?;
@@ -1144,7 +1140,7 @@ where
             if let Ok(left) = remaining(wall_started, budget, timeout) {
                 let _ = super::finish_failed_run(
                     &mut control,
-                    &plan.connection_id,
+                    &plan.pipeline_id,
                     run_id,
                     attempt_id,
                     owner,

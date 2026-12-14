@@ -12,13 +12,13 @@ Uses the unchanged release profile (fat LTO), default CLI features, macOS BSD
 `/usr/bin/time -l`, and Python's standard library. Each row measures ten fresh
 `runnel validate` processes and ten fresh `measure_load` processes. Wall time
 includes process startup and, when available, BSD time overhead; RSS is the median and maximum
-of the ten CLI peak resident sizes. The example's `Instant` covers `load_connection`
+of the ten CLI peak resident sizes. The example's `Instant` covers `load_pipeline`
 (including file reads, schema initialization, validation and compilation) and
 excludes startup and final destruction. No warmup: every load has a cold schema
 cache, with normally warm filesystem pages. No instruction counter is available
 on this macOS host; the in-process timing is the substitute.
 
-Connections and destination use placeholders in a temporary directory. Validation
+Pipelines and destination use placeholders in a temporary directory. Validation
 and the example are offline: no credentials are resolved and no HTTP is sent.
 The current script measures the project-authored PokeAPI manifest with its
 `pokemon` stream. Historical measurements used earlier inputs and are kept
@@ -31,7 +31,7 @@ child. The fallback does not include a wrapper process in the measurement.
 
 For an alternating comparison against an earlier saved CLI, add
 `--compare-cli target/load-snapshots/before-runnel`. Use a binary that supports
-`validate --connection` with the current document layout. Each executable gets ten
+`validate --pipeline` with the current document layout. Each executable gets ten
 samples with alternating order. The saved executable's in-process column is
 blank because its timing example is not being measured. Keep the snapshots
 inside `target`; the final cleanup removes them with the build artifacts.

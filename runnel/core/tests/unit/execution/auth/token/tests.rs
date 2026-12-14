@@ -212,7 +212,7 @@ fn requester(auth: &Value) -> Value {
     json!({"type":"HttpRequester","url_base":"https://api.example.invalid/v1/","path":"items","authenticator":auth})
 }
 
-/// One `items` stream whose requester is `requester`, and a connection with
+/// One `items` stream whose requester is `requester`, and a pipeline with
 /// `config` and Secret Manager references for `secrets`.
 fn documents(requester: Value, secrets: &[&str], config: Value) -> (Value, Value) {
     let references: Map<String, Value> = secrets
@@ -268,8 +268,8 @@ fn assert_clean(text: &str) {
 }
 
 /// The validation codes for `requester`.
-fn validate(requester: &Value, connection: &Value) -> Vec<&'static str> {
-    let references = connection["secrets"]
+fn validate(requester: &Value, pipeline: &Value) -> Vec<&'static str> {
+    let references = pipeline["secrets"]
         .as_object()
         .unwrap()
         .keys()
@@ -280,7 +280,7 @@ fn validate(requester: &Value, connection: &Value) -> Vec<&'static str> {
         requester,
         "",
         &references,
-        connection["config"].as_object().unwrap(),
+        pipeline["config"].as_object().unwrap(),
         &mut errors,
     );
     errors.into_iter().map(|e| e.code).collect()
@@ -289,9 +289,9 @@ fn validate(requester: &Value, connection: &Value) -> Vec<&'static str> {
 /// Validation and compilation agree on every case; rejected ones name `code`.
 fn assert_agreement(cases: Vec<(Value, &[&str], Value, Option<&str>)>) {
     for (requester, secrets, config, code) in cases {
-        let (source, connection) = documents(requester.clone(), secrets, config);
-        let compiled = compile(&source, &connection);
-        let codes = validate(&requester, &connection);
+        let (source, pipeline) = documents(requester.clone(), secrets, config);
+        let compiled = compile(&source, &pipeline);
+        let codes = validate(&requester, &pipeline);
         assert_eq!(compiled.is_ok(), code.is_none(), "compile: {requester}");
         assert_eq!(
             codes.is_empty(),
@@ -379,8 +379,8 @@ fn jwt_signs_with_the_declared_algorithm_claims_and_expiry() {
     ];
     for (name, secret, key, algorithm) in cases {
         let key = key.unwrap_or_else(|| decoding_key(algorithm, &secret));
-        let (source, connection) = documents(requester(&jwt(name)), &["signing_key"], jwt_config());
-        let plan = compile(&source, &connection).unwrap();
+        let (source, pipeline) = documents(requester(&jwt(name)), &["signing_key"], jwt_config());
+        let plan = compile(&source, &pipeline).unwrap();
         let clock = TestClock::default();
         let mut http = Http::new(&clock, vec![page(1)]);
         let secrets = Secrets(BTreeMap::from([("signing_key".into(), secret)]));
@@ -410,8 +410,8 @@ fn jwt_base64_secret_and_request_parameter_follow_the_cdk() {
     let mut auth = json!({"type":"JwtAuthenticator","secret_key":"{{ config['signing_key'] }}","algorithm":"HS256",
         "base64_encode_secret_key":true,
         "request_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"jwt"}});
-    let (source, connection) = documents(requester(&auth), &["signing_key"], json!({}));
-    let plan = compile(&source, &connection).unwrap();
+    let (source, pipeline) = documents(requester(&auth), &["signing_key"], json!({}));
+    let plan = compile(&source, &pipeline).unwrap();
     let clock = TestClock::default();
     let mut http = Http::new(&clock, vec![page(1)]);
     run(&plan, &mut http, &clock, Secrets::default()).unwrap();
@@ -426,8 +426,8 @@ fn jwt_base64_secret_and_request_parameter_follow_the_cdk() {
     // An empty prefix sends the bare token.
     auth["header_prefix"] = json!("");
     auth.as_object_mut().unwrap().remove("request_option");
-    let (source, connection) = documents(requester(&auth), &["signing_key"], json!({}));
-    let plan = compile(&source, &connection).unwrap();
+    let (source, pipeline) = documents(requester(&auth), &["signing_key"], json!({}));
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(&clock, vec![page(1)]);
     run(&plan, &mut http, &clock, Secrets::default()).unwrap();
     assert_eq!(
@@ -439,8 +439,8 @@ fn jwt_base64_secret_and_request_parameter_follow_the_cdk() {
 #[test]
 fn jwt_is_signed_again_before_it_expires() {
     let auth = json!({"type":"JwtAuthenticator","secret_key":"{{ config['signing_key'] }}","algorithm":"HS256","token_duration":120});
-    let (source, connection) = documents(requester(&auth), &["signing_key"], json!({}));
-    let plan = compile(&paged(source), &connection).unwrap();
+    let (source, pipeline) = documents(requester(&auth), &["signing_key"], json!({}));
+    let plan = compile(&paged(source), &pipeline).unwrap();
     let clock = TestClock::default();
     let mut http = Http::new(
         &clock,
@@ -472,8 +472,8 @@ fn jwt_unusable_keys_fail_without_values() {
         ("HS256", String::new()),
     ] {
         let auth = json!({"type":"JwtAuthenticator","secret_key":"{{ config['signing_key'] }}","algorithm":algorithm});
-        let (source, connection) = documents(requester(&auth), &["signing_key"], json!({}));
-        let plan = compile(&source, &connection).unwrap();
+        let (source, pipeline) = documents(requester(&auth), &["signing_key"], json!({}));
+        let plan = compile(&source, &pipeline).unwrap();
         let clock = TestClock::default();
         let mut http = Http::new(&clock, vec![page(1)]);
         let secrets = Secrets(BTreeMap::from([("signing_key".into(), secret)]));
@@ -511,12 +511,12 @@ fn jwt_signs_with_an_encrypted_key() {
     ] {
         let auth = json!({"type":"JwtAuthenticator","secret_key":"{{ config['signing_key'] }}",
             "passphrase":"{{ config['passphrase_key'] }}","algorithm":name});
-        let (source, connection) = documents(
+        let (source, pipeline) = documents(
             requester(&auth),
             &["signing_key", "passphrase_key"],
             json!({}),
         );
-        let plan = compile(&source, &connection).unwrap();
+        let plan = compile(&source, &pipeline).unwrap();
         let clock = TestClock::default();
         let mut http = Http::new(&clock, vec![page(1)]);
         let secrets = Secrets(BTreeMap::from([
@@ -539,8 +539,8 @@ fn jwt_wrong_passphrase_fails_without_values() {
     // passphrase, no passphrase for an encrypted key, a passphrase for a plain key, and a
     // passphrase with an HMAC algorithm.
     let fail = |auth: Value, secrets: &[&str], values: &[(&str, &str)]| {
-        let (source, connection) = documents(requester(&auth), secrets, json!({}));
-        let plan = compile(&source, &connection).unwrap();
+        let (source, pipeline) = documents(requester(&auth), secrets, json!({}));
+        let plan = compile(&source, &pipeline).unwrap();
         let clock = TestClock::default();
         let mut http = Http::new(&clock, vec![page(1)]);
         let values = Secrets(
@@ -753,10 +753,9 @@ fn a_session_login_may_send_a_form_body() {
         ),
     ] {
         let auth = with_body(field, body);
-        let (source, connection) =
+        let (source, pipeline) =
             documents(requester(&auth), SESSION_SECRETS, json!({"tenant":"acme"}));
-        let plan =
-            compile(&paged(source), &connection).unwrap_or_else(|e| panic!("{field}: {e:?}"));
+        let plan = compile(&paged(source), &pipeline).unwrap_or_else(|e| panic!("{field}: {e:?}"));
         let clock = TestClock::default();
         let mut http = Http::new(
             &clock,
@@ -784,12 +783,12 @@ fn a_session_login_may_send_a_form_body() {
         "request_body",
         json!({"type":"RequestBodyJsonObject","value":{"user":"{{ config['username'] }}"}}),
     );
-    let (source, connection) = documents(
+    let (source, pipeline) = documents(
         requester(&typed_json),
         SESSION_SECRETS,
         json!({"tenant":"acme"}),
     );
-    assert!(compile(&paged(source), &connection).is_ok());
+    assert!(compile(&paged(source), &pipeline).is_ok());
     let mut two = with_body("request_body_data", form_fields.clone());
     two["login_requester"]["request_body_json"] = json!({"a":"b"});
     let mut nested = with_body("request_body_data", json!({"a":{"b":"c"}}));
@@ -810,12 +809,12 @@ fn a_session_login_may_send_a_form_body() {
             json!({"type":"RequestBodyUrlEncodedForm","value":"x"}),
         ),
     ] {
-        let (source, connection) = documents(
+        let (source, pipeline) = documents(
             requester(&refused),
             SESSION_SECRETS,
             json!({"tenant":"acme"}),
         );
-        assert!(compile(&paged(source), &connection).is_err(), "{refused}");
+        assert!(compile(&paged(source), &pipeline).is_err(), "{refused}");
     }
 }
 
@@ -826,9 +825,9 @@ fn session_logs_in_once_and_injects_an_api_key_template() {
             json!({"type":"ApiKey","api_token":"Token {{ session_token }}",
             "inject_into":{"type":"RequestOption","inject_into":option,"field_name":"X-Session"}}),
         );
-        let (source, connection) =
+        let (source, pipeline) =
             documents(requester(&auth), SESSION_SECRETS, json!({"tenant":"acme"}));
-        let plan = compile(&paged(source), &connection).unwrap();
+        let plan = compile(&paged(source), &pipeline).unwrap();
         let clock = TestClock::default();
         let mut http = Http::new(
             &clock,
@@ -870,9 +869,8 @@ fn session_logs_in_once_and_injects_an_api_key_template() {
 #[test]
 fn session_bearer_logs_in_again_only_after_expiry() {
     let auth = session(json!({"type":"Bearer"}));
-    let (source, connection) =
-        documents(requester(&auth), SESSION_SECRETS, json!({"tenant":"acme"}));
-    let plan = compile(&paged(source), &connection).unwrap();
+    let (source, pipeline) = documents(requester(&auth), SESSION_SECRETS, json!({"tenant":"acme"}));
+    let plan = compile(&paged(source), &pipeline).unwrap();
     let clock = TestClock::default();
     let mut http = Http::new(
         &clock,
@@ -938,9 +936,9 @@ fn session_login_failures_fail_safely_without_values() {
     for (reply, expected) in cases {
         let status = reply.0;
         let auth = session(json!({"type":"Bearer"}));
-        let (source, connection) =
+        let (source, pipeline) =
             documents(requester(&auth), SESSION_SECRETS, json!({"tenant":"acme"}));
-        let plan = compile(&source, &connection).unwrap();
+        let plan = compile(&source, &pipeline).unwrap();
         let clock = TestClock::default();
         let mut http = Http::new(&clock, vec![reply]);
         let error = run(&plan, &mut http, &clock, Secrets::default())
@@ -958,9 +956,8 @@ fn session_login_failures_fail_safely_without_values() {
     }
     // The login request is inside the run's request budget.
     let auth = session(json!({"type":"Bearer"}));
-    let (source, connection) =
-        documents(requester(&auth), SESSION_SECRETS, json!({"tenant":"acme"}));
-    let plan = compile(&source, &connection).unwrap();
+    let (source, pipeline) = documents(requester(&auth), SESSION_SECRETS, json!({"tenant":"acme"}));
+    let plan = compile(&source, &pipeline).unwrap();
     let clock = TestClock::default();
     let mut http = Http::new(&clock, vec![login("CANARY-T"), page(1)]);
     let limits = Limits {
@@ -1134,7 +1131,7 @@ fn session_validation_and_compilation_share_one_verdict() {
             json!({"tenant":"acme","token_url":"https://u:p@auth.example.invalid/token"}),
             Some("RNL-AUTH-SESSION-ENDPOINT-CONFIG-UNSAFE"),
         ),
-        // A user name that is a plain config value the connection sets names the account (ebay,
+        // A user name that is a plain config value the pipeline sets names the account (ebay,
         // greythr, jamf-pro); a key it neither sets nor maps is no credential at all.
         (
             with(&|a| {
@@ -1181,8 +1178,8 @@ fn legacy(fields: Value) -> Value {
 #[test]
 fn legacy_predefined_token_is_validated_once_and_sent() {
     let auth = legacy(json!({"session_token":"{{ config['session_token'] }}"}));
-    let (source, connection) = documents(requester(&auth), &["session_token"], json!({}));
-    let plan = compile(&paged(source), &connection).unwrap();
+    let (source, pipeline) = documents(requester(&auth), &["session_token"], json!({}));
+    let plan = compile(&paged(source), &pipeline).unwrap();
     let clock = TestClock::default();
     let mut http = Http::new(
         &clock,
@@ -1211,12 +1208,12 @@ fn legacy_login_posts_credentials_when_validation_is_refused() {
     {
         replies.extend([(200, json!({"id":"CANARY-LEGACY"})), page(1)]);
         let auth = legacy(fields);
-        let (source, connection) = documents(
+        let (source, pipeline) = documents(
             requester(&auth),
             &["session_token", "username", "password"],
             json!({}),
         );
-        let plan = compile(&source, &connection).unwrap();
+        let plan = compile(&source, &pipeline).unwrap();
         let clock = TestClock::default();
         let mut http = Http::new(&clock, replies);
         let outcome = run(&plan, &mut http, &clock, Secrets::default()).unwrap();
@@ -1246,8 +1243,8 @@ fn legacy_login_posts_credentials_when_validation_is_refused() {
         ),
     ] {
         let auth = legacy(fields);
-        let (source, connection) = documents(requester(&auth), &["session_token"], json!({}));
-        let plan = compile(&source, &connection).unwrap();
+        let (source, pipeline) = documents(requester(&auth), &["session_token"], json!({}));
+        let plan = compile(&source, &pipeline).unwrap();
         let clock = TestClock::default();
         let mut http = Http::new(
             &clock,
@@ -1353,9 +1350,9 @@ fn legacy_username_may_be_a_plain_config_value() {
     let auth = legacy(
         json!({"username":"{{ config['username'] }}","password":"{{ config['password'] }}"}),
     );
-    let (source, connection) =
+    let (source, pipeline) =
         documents(requester(&auth), &["password"], json!({"username":"alice"}));
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let clock = TestClock::default();
     let mut http = Http::new(&clock, vec![(200, json!({"id":"CANARY-LEGACY"})), page(1)]);
     run(&plan, &mut http, &clock, Secrets::default()).unwrap();
@@ -1425,9 +1422,9 @@ fn legacy_plain_username_login_never_leaks_the_password() {
     let auth = legacy(
         json!({"username":"{{ config['username'] }}","password":"{{ config['password'] }}"}),
     );
-    let (source, connection) =
+    let (source, pipeline) =
         documents(requester(&auth), &["password"], json!({"username":"alice"}));
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     // The login succeeds: the password travels in the body only.
     let clock = TestClock::default();
     let mut http = Http::new(&clock, vec![(200, json!({"id":"CANARY-LEGACY"})), page(1)]);
@@ -1491,8 +1488,8 @@ fn selective_runs_exactly_the_selected_child() {
             "Bearer CANARY-token",
         ),
     ] {
-        let (source, connection) = documents(requester(&without_custom(path)), &[secret], config);
-        let plan = compile(&source, &connection).unwrap();
+        let (source, pipeline) = documents(requester(&without_custom(path)), &[secret], config);
+        let plan = compile(&source, &pipeline).unwrap();
         let clock = TestClock::default();
         let mut http = Http::new(&clock, vec![page(1)]);
         let outcome = run(&plan, &mut http, &clock, Secrets::default()).unwrap();
@@ -1506,12 +1503,12 @@ fn selective_runs_exactly_the_selected_child() {
         assert!(codes.is_empty(), "{codes:?}");
     }
     // A token child selected through the selector runs as itself.
-    let (source, connection) = documents(
+    let (source, pipeline) = documents(
         requester(&without_custom(json!(["auth"]))),
         &["signing_key"],
         json!({"auth":"jwt"}),
     );
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let clock = TestClock::default();
     let mut http = Http::new(&clock, vec![page(1)]);
     run(&plan, &mut http, &clock, Secrets::default()).unwrap();
@@ -1570,13 +1567,13 @@ fn selective_selection_failures_are_named_before_effects() {
         ),
     ]);
     // A secret is never a selector: the path reads non-secret config only.
-    let (source, connection) = documents(
+    let (source, pipeline) = documents(
         requester(&without_custom(path())),
         &["auth", "token"],
         json!({}),
     );
     assert_eq!(
-        compile(&source, &connection).err(),
+        compile(&source, &pipeline).err(),
         Some(ExecutionError::Configuration)
     );
     // A custom child is rejected even when unselected, by the allowlist.
@@ -1610,8 +1607,8 @@ fn api_key_body_injection_sets_the_declared_field() {
         ),
         (None, json!({"api_key":"CANARY-api_key"})),
     ] {
-        let (source, connection) = documents(post(body), &["api_key"], json!({}));
-        let plan = compile(&source, &connection).unwrap();
+        let (source, pipeline) = documents(post(body), &["api_key"], json!({}));
+        let plan = compile(&source, &pipeline).unwrap();
         let clock = TestClock::default();
         let mut http = Http::new(&clock, vec![page(1)]);
         let outcome = run(&plan, &mut http, &clock, Secrets::default()).unwrap();
@@ -1667,13 +1664,13 @@ fn api_key_body_injection_conflicts_and_forms_are_rejected() {
         ),
     ]);
     // A cursor token in the same body field collides before any effect.
-    let (mut source, connection) = documents(post(None), &["api_key"], json!({}));
+    let (mut source, pipeline) = documents(post(None), &["api_key"], json!({}));
     let retriever = &mut source["streams"][0]["retriever"];
     retriever["paginator"] = json!({"type":"DefaultPaginator",
         "pagination_strategy":{"type":"CursorPagination","cursor_value":"{{ response.next }}"},
         "page_token_option":{"type":"RequestOption","inject_into":"body_json","field_name":"api_key"}});
     assert_eq!(
-        compile(&source, &connection).err(),
+        compile(&source, &pipeline).err(),
         Some(ExecutionError::Collision)
     );
     let mut errors = Vec::new();
@@ -1814,12 +1811,12 @@ fn legacy_urls_stay_on_the_requester_origin() {
     }
     assert_agreement(cases);
     // The accepted join sends the token to the requester's own origin.
-    let (source, connection) = documents(
+    let (source, pipeline) = documents(
         on("https://api.example.invalid", token("/session", "/me")),
         all,
         json!({}),
     );
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let clock = TestClock::default();
     let mut http = Http::new(&clock, vec![(200, json!({})), page(1)]);
     run(&plan, &mut http, &clock, Secrets::default()).unwrap();
@@ -1877,19 +1874,19 @@ fn selective_identical_siblings_keep_the_selected_child_checked() {
         "jwt_headers":{"kid":"{{ config['missing_kid'] }}"}});
     let twins = json!({"type":"SelectiveAuthenticator","authenticator_selection_path":["auth"],
         "authenticators":{"a":jwt.clone(),"b":jwt.clone()}});
-    let (source, connection) = documents(requester(&twins), &["signing_key"], json!({"auth":"a"}));
+    let (source, pipeline) = documents(requester(&twins), &["signing_key"], json!({"auth":"a"}));
     let secrets = BTreeSet::from(["signing_key".to_owned()]);
-    let config = connection["config"].as_object().unwrap();
+    let config = pipeline["config"].as_object().unwrap();
     assert!(crate::manifest::audit(&source, "", config, &secrets).is_err());
-    assert!(compile(&source, &connection).is_err());
+    assert!(compile(&source, &pipeline).is_err());
     // With a distinct unselected sibling, the same missing key only fails
     // when it is the selected child that reads it.
     let alone = json!({"type":"SelectiveAuthenticator","authenticator_selection_path":["auth"],
         "authenticators":{"a":{"type":"NoAuth"},"b":jwt}});
-    let (source, connection) = documents(requester(&alone), &["signing_key"], json!({"auth":"a"}));
-    let config = connection["config"].as_object().unwrap();
+    let (source, pipeline) = documents(requester(&alone), &["signing_key"], json!({"auth":"a"}));
+    let config = pipeline["config"].as_object().unwrap();
     assert!(crate::manifest::audit(&source, "", config, &secrets).is_ok());
-    assert!(compile(&source, &connection).is_ok());
+    assert!(compile(&source, &pipeline).is_ok());
 }
 
 #[test]
@@ -2069,8 +2066,8 @@ fn jwt_templates_may_not_read_secrets() {
 fn hmac_secrets_never_take_pem_key_material() {
     for secret in [RSA_PKCS8, RSA_PKCS1, EC_PKCS8, "prefix -----BEGIN anything"] {
         let auth = json!({"type":"JwtAuthenticator","secret_key":"{{ config['signing_key'] }}","algorithm":"HS256"});
-        let (source, connection) = documents(requester(&auth), &["signing_key"], json!({}));
-        let plan = compile(&source, &connection).unwrap();
+        let (source, pipeline) = documents(requester(&auth), &["signing_key"], json!({}));
+        let plan = compile(&source, &pipeline).unwrap();
         let clock = TestClock::default();
         let mut http = Http::new(&clock, vec![page(1)]);
         let secrets = Secrets(BTreeMap::from([("signing_key".into(), secret.to_owned())]));
@@ -2101,8 +2098,8 @@ fn session_durations_reject_fractions_and_overflow_and_cap_at_a_day() {
         (with("-PT1H"), s, config(), unsupported),
     ]);
     // A week is held for at most 24 hours: the session renews 60 s before.
-    let (source, connection) = documents(with("P1W"), s, config());
-    let plan = compile(&paged(source), &connection).unwrap();
+    let (source, pipeline) = documents(with("P1W"), s, config());
+    let plan = compile(&paged(source), &pipeline).unwrap();
     let clock = TestClock::default();
     let mut http = Http::new(
         &clock,
@@ -2149,8 +2146,8 @@ fn jwt_signs_with_a_key_that_is_a_leaf_of_an_object_field() {
     auth["secret_key"] = "{{ config['credentials']['signing_key'] }}".into();
     let mut config = jwt_config();
     config["credentials"] = json!({"kind":"service"});
-    let (source, connection) = documents(requester(&auth), &["credentials.signing_key"], config);
-    let plan = compile(&source, &connection).unwrap();
+    let (source, pipeline) = documents(requester(&auth), &["credentials.signing_key"], config);
+    let plan = compile(&source, &pipeline).unwrap();
     let clock = TestClock::default();
     let mut http = Http::new(&clock, vec![page(1)]);
     let secrets = Secrets(BTreeMap::from([(
@@ -2171,12 +2168,12 @@ fn jwt_signs_with_a_key_that_is_a_leaf_of_an_object_field() {
 #[test]
 fn legacy_session_token_reads_a_leaf_of_an_object_field() {
     let auth = legacy(json!({"session_token":"{{ config['credentials']['session_token'] }}"}));
-    let (source, connection) = documents(
+    let (source, pipeline) = documents(
         requester(&auth),
         &["credentials.session_token"],
         json!({"credentials":{"kind":"legacy"}}),
     );
-    let plan = compile(&paged(source), &connection).unwrap();
+    let plan = compile(&paged(source), &pipeline).unwrap();
     let clock = TestClock::default();
     let mut http = Http::new(
         &clock,
@@ -2197,9 +2194,9 @@ fn a_login_url_may_carry_a_literal_plain_query_and_nothing_else() {
         let mut auth = session(json!({"type":"Bearer"}));
         auth["login_requester"]["url_base"] = json!(base);
         auth["login_requester"]["path"] = json!("");
-        let (source, connection) =
+        let (source, pipeline) =
             documents(requester(&auth), SESSION_SECRETS, json!({"tenant":"acme"}));
-        compile(&source, &connection).map(|plan| (plan, ()))
+        compile(&source, &pipeline).map(|plan| (plan, ()))
     };
     // A literal query of plain parameters is sent as written.
     let (plan, ()) = with_base(
@@ -2236,8 +2233,8 @@ fn a_login_url_may_open_with_a_whole_https_origin_from_config_and_only_there() {
     let compile_with = |base: &str, config: Value| {
         let mut auth = session(json!({"type":"Bearer"}));
         auth["login_requester"]["url_base"] = json!(base);
-        let (source, connection) = documents(requester(&auth), SESSION_SECRETS, config);
-        compile(&source, &connection)
+        let (source, pipeline) = documents(requester(&auth), SESSION_SECRETS, config);
+        compile(&source, &pipeline)
     };
     let ok = json!({"tenant":"acme","host":"https://pim.example.invalid"});
     assert!(compile_with("{{ config['host'] }}/api/oauth/v1", ok.clone()).is_ok());
@@ -2286,12 +2283,12 @@ fn the_origin_exemption_needs_the_config_read_to_be_the_first_thing_in_the_templ
     let compile_with = |base: &str, host: &str| {
         let mut auth = session(json!({"type":"Bearer"}));
         auth["login_requester"]["url_base"] = json!(base);
-        let (source, connection) = documents(
+        let (source, pipeline) = documents(
             requester(&auth),
             SESSION_SECRETS,
             json!({"tenant":"a","host":host,"p":host}),
         );
-        compile(&source, &connection)
+        compile(&source, &pipeline)
     };
     assert!(compile_with("{{ config['host'] }}/x", "https://pim.example.invalid").is_ok());
     // Text or another expression ahead of the read: the origin is not the start of the URL.
@@ -2314,9 +2311,9 @@ fn a_literal_login_query_refuses_credential_looking_names_and_duplicates() {
         auth["login_requester"]["url_base"] = json!(base);
         auth["login_requester"]["path"] = json!("");
         auth["login_requester"]["request_parameters"] = parameters;
-        let (source, connection) =
+        let (source, pipeline) =
             documents(requester(&auth), SESSION_SECRETS, json!({"tenant":"acme"}));
-        compile(&source, &connection)
+        compile(&source, &pipeline)
     };
     assert!(compile_with("https://a.invalid/t?service=x", json!({})).is_ok());
     for name in [
@@ -2377,8 +2374,8 @@ fn sa_documents(auth: &Value) -> (Value, Value) {
 
 #[test]
 fn a_jwt_signs_with_the_private_key_of_a_secret_json_and_names_itself_from_its_plain_fields() {
-    let (source, connection) = sa_documents(&sa_jwt());
-    let plan = compile(&source, &connection).unwrap();
+    let (source, pipeline) = sa_documents(&sa_jwt());
+    let plan = compile(&source, &pipeline).unwrap();
     let clock = TestClock::default();
     let mut http = Http::new(&clock, vec![page(1)]);
     let secrets = Secrets(BTreeMap::from([(
@@ -2409,8 +2406,8 @@ fn a_secret_json_may_reach_a_claim_only_through_its_plain_fields() {
     let compile_with = |change: &dyn Fn(&mut Value)| {
         let mut auth = sa_jwt();
         change(&mut auth);
-        let (source, connection) = sa_documents(&auth);
-        compile(&source, &connection)
+        let (source, pipeline) = sa_documents(&auth);
+        compile(&source, &pipeline)
     };
     let read = |field: &str| {
         format!("{{{{ json_loads(config['credentials']['service_account_info'])['{field}'] }}}}")
@@ -2470,8 +2467,8 @@ fn a_secret_json_may_reach_a_claim_only_through_its_plain_fields() {
 
 #[test]
 fn a_secret_json_that_is_not_json_or_lacks_the_field_fails_without_a_value() {
-    let (source, connection) = sa_documents(&sa_jwt());
-    let plan = compile(&source, &connection).unwrap();
+    let (source, pipeline) = sa_documents(&sa_jwt());
+    let plan = compile(&source, &pipeline).unwrap();
     for bad in [
         "not json CANARY-SECRET",
         "[1,2]",
@@ -2502,8 +2499,8 @@ fn assertion_oauth() -> Value {
 
 #[test]
 fn an_oauth_profile_assertion_posts_a_signed_jwt_and_then_sends_the_access_token() {
-    let (source, connection) = sa_documents(&assertion_oauth());
-    let plan = compile(&source, &connection).unwrap();
+    let (source, pipeline) = sa_documents(&assertion_oauth());
+    let plan = compile(&source, &pipeline).unwrap();
     let clock = TestClock::default();
     let mut http = Http::new(
         &clock,
@@ -2551,8 +2548,8 @@ fn an_oauth_profile_assertion_needs_a_jwt_and_takes_no_client_credentials() {
     let compile_with = |change: &dyn Fn(&mut Value)| {
         let mut auth = assertion_oauth();
         change(&mut auth);
-        let (source, connection) = sa_documents(&auth);
-        compile(&source, &connection)
+        let (source, pipeline) = sa_documents(&auth);
+        compile(&source, &pipeline)
     };
     assert!(compile_with(&|_| {}).is_ok());
     assert!(
@@ -2591,9 +2588,8 @@ fn an_origin_read_may_carry_a_literal_default_and_a_trimmed_slash() {
 #[test]
 fn session_exhaustion_retains_endpoint_context() {
     let auth = session(json!({"type":"Bearer"}));
-    let (source, connection) =
-        documents(requester(&auth), SESSION_SECRETS, json!({"tenant":"acme"}));
-    let plan = compile(&source, &connection).unwrap();
+    let (source, pipeline) = documents(requester(&auth), SESSION_SECRETS, json!({"tenant":"acme"}));
+    let plan = compile(&source, &pipeline).unwrap();
     for status in [Some(429), Some(503), None] {
         let clock = TestClock::default();
         let replies = status
@@ -2638,12 +2634,12 @@ fn session_exhaustion_retains_endpoint_context() {
 fn legacy_fallback_uses_the_login_failure_context() {
     let auth = legacy(json!({"session_token":"{{ config['session_token'] }}",
         "username":"{{ config['username'] }}","password":"{{ config['password'] }}"}));
-    let (source, connection) = documents(
+    let (source, pipeline) = documents(
         requester(&auth),
         &["session_token", "username", "password"],
         json!({}),
     );
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let clock = TestClock::default();
     let mut http = Http::new(
         &clock,
@@ -2680,8 +2676,8 @@ fn every_auth_response_reservation_is_refunded_and_settled_once() {
             body: vec![b'x'; bytes],
         })
     };
-    let (source, connection) = documents(requester(&json!({"type":"NoAuth"})), &[], json!({}));
-    let plan = compile(&source, &connection).unwrap();
+    let (source, pipeline) = documents(requester(&json!({"type":"NoAuth"})), &[], json!({}));
+    let plan = compile(&source, &pipeline).unwrap();
     let request = HttpRequest {
         url: "https://auth.example.invalid/token".into(),
         method: HttpMethod::Post,
@@ -2822,10 +2818,9 @@ fn async_documents() -> (Value, Value) {
 fn sigv4_fail_closed_positions() {
     let config = json!({"aws_key_id":"AKIDEXAMPLE"});
     // Accepted on a stream's main requester.
-    let (source, connection) =
-        documents(requester(&sigv4(json!({}))), SIGV4_SECRETS, config.clone());
-    assert!(compile(&source, &connection).is_ok());
-    assert!(validate(&requester(&sigv4(json!({}))), &connection).is_empty());
+    let (source, pipeline) = documents(requester(&sigv4(json!({}))), SIGV4_SECRETS, config.clone());
+    assert!(compile(&source, &pipeline).is_ok());
+    assert!(validate(&requester(&sigv4(json!({}))), &pipeline).is_empty());
 
     // Refused declarations: each fails compilation, and validation names its code.
     let refused: [(Value, &str); 8] = [
@@ -2857,24 +2852,20 @@ fn sigv4_fail_closed_positions() {
         ),
     ];
     for (node, code) in refused {
-        let (source, connection) = documents(
+        let (source, pipeline) = documents(
             requester(&node),
             &["aws_secret_key", "aws_session_token"],
             config.clone(),
         );
-        assert!(compile(&source, &connection).is_err(), "{node}");
-        assert_eq!(
-            validate(&requester(&node), &connection),
-            vec![code],
-            "{node}"
-        );
+        assert!(compile(&source, &pipeline).is_err(), "{node}");
+        assert_eq!(validate(&requester(&node), &pipeline), vec![code], "{node}");
     }
 
     // A secret that is only a plain config value is not a credential reference.
     let plain = json!({"aws_key_id":"AKIDEXAMPLE","aws_secret_key":"plain"});
-    let (source, connection) = documents(requester(&sigv4(json!({}))), &[], plain);
+    let (source, pipeline) = documents(requester(&sigv4(json!({}))), &[], plain);
     assert!(matches!(
-        compile(&source, &connection),
+        compile(&source, &pipeline),
         Err(ExecutionError::Secret)
     ));
 
@@ -2883,10 +2874,10 @@ fn sigv4_fail_closed_positions() {
     selected_config["auth"] = json!("sig");
     let selective = json!({"type":"SelectiveAuthenticator","authenticator_selection_path":["auth"],
         "authenticators":{"sig": sigv4(json!({}))}});
-    let (source, connection) = documents(requester(&selective), SIGV4_SECRETS, selected_config);
-    assert!(compile(&source, &connection).is_err());
+    let (source, pipeline) = documents(requester(&selective), SIGV4_SECRETS, selected_config);
+    assert!(compile(&source, &pipeline).is_err());
     assert!(
-        validate(&requester(&selective), &connection)
+        validate(&requester(&selective), &pipeline)
             .contains(&"RNL-AUTH-SELECTIVE-CHILD-UNSUPPORTED"),
         "selective child"
     );
@@ -2899,31 +2890,28 @@ fn sigv4_fail_closed_positions() {
     login_signed["login_requester"]["authenticator"] = sigv4(json!({}));
     let login_config = json!({"tenant":"acme","aws_key_id":"AKIDEXAMPLE"});
     let secrets = ["username", "password", "aws_secret_key"];
-    let (source, connection) = documents(requester(&control), &secrets, login_config.clone());
-    assert!(compile(&source, &connection).is_ok(), "session control");
-    let (source, connection) = documents(requester(&login_signed), &secrets, login_config);
+    let (source, pipeline) = documents(requester(&control), &secrets, login_config.clone());
+    assert!(compile(&source, &pipeline).is_ok(), "session control");
+    let (source, pipeline) = documents(requester(&login_signed), &secrets, login_config);
     assert!(matches!(
-        compile(&source, &connection),
+        compile(&source, &pipeline),
         Err(ExecutionError::Unsupported)
     ));
 
     // An async job's requesters are sent with their token, never signed: refused at compile.
-    let (mut source, mut connection) = async_documents();
-    connection["config"] = config.clone();
-    connection["secrets"] =
+    let (mut source, mut pipeline) = async_documents();
+    pipeline["config"] = config.clone();
+    pipeline["secrets"] =
         json!({"aws_secret_key": "projects/test/secrets/aws_secret_key/versions/1"});
-    assert!(compile(&source, &connection).is_ok(), "async control");
+    assert!(compile(&source, &pipeline).is_ok(), "async control");
     // The same job with a supported authenticator on its creation requester compiles, so the
     // refusal below is the signer's alone.
     source["streams"][0]["retriever"]["creation_requester"]["authenticator"] =
         json!({"type":"BearerAuthenticator","api_token":"{{ config['aws_secret_key'] }}"});
-    assert!(
-        compile(&source, &connection).is_ok(),
-        "async bearer control"
-    );
+    assert!(compile(&source, &pipeline).is_ok(), "async bearer control");
     source["streams"][0]["retriever"]["creation_requester"]["authenticator"] = sigv4(json!({}));
     assert!(matches!(
-        compile(&source, &connection),
+        compile(&source, &pipeline),
         Err(ExecutionError::Unsupported)
     ));
 

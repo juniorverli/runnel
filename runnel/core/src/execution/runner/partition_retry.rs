@@ -60,10 +60,10 @@ impl ExecutionPlan {
     /// The block is malformed, or the stream is not one the retry covers.
     pub(crate) fn attach_partition_retry(
         &mut self,
-        connection: &Value,
+        pipeline: &Value,
     ) -> std::result::Result<(), ValidationFailure> {
         let discovered = self.discover_streams_by_index();
-        let selections = connection.get("streams").and_then(Value::as_array);
+        let selections = pipeline.get("streams").and_then(Value::as_array);
         for (position, selection) in selections.into_iter().flatten().enumerate() {
             let Some(block) = selection.get(PARTITION_RETRY_FIELD) else {
                 continue;
@@ -82,7 +82,7 @@ impl ExecutionPlan {
             let Some(index) = index.filter(|index| self.retries_partitions_of(*index)) else {
                 return Err(ValidationFailure(vec![diagnostic(
                     CODE_UNSUPPORTED,
-                    "connection",
+                    "pipeline",
                     at,
                     "partition_retry needs an incremental stream read once per record of one parent (a SubstreamPartitionRouter with incremental_dependency and no extra_fields) with a datetime cursor and no step.",
                 )]));
@@ -102,7 +102,7 @@ impl ExecutionPlan {
             {
                 return Err(ValidationFailure(vec![diagnostic(
                     CODE_UNSUPPORTED,
-                    "connection",
+                    "pipeline",
                     at,
                     "accepted_reprobe requires a single-page GET retriever.",
                 )]));

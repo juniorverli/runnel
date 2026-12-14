@@ -80,7 +80,7 @@ impl PerStream {
 fn parallel_streams_under_a_small_budget_finish_in_order_without_starving_the_head() {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let (mut source, mut connection) = documents();
+        let (mut source, mut pipeline) = documents();
         let names = ["items0", "items1", "items2", "items3"];
         source["streams"] = json!(names.map(stream));
         source["check"]["stream_names"] = json!(["items0"]);
@@ -90,10 +90,10 @@ fn parallel_streams_under_a_small_budget_finish_in_order_without_starving_the_he
             retriever["record_selector"]["extractor"]["field_path"] = json!([]);
             let _ = name;
         }
-        connection["streams"] =
+        pipeline["streams"] =
             json!(names.map(|name| json!({"name":name,"sync_mode":"full_refresh"})));
         source["concurrency_level"] = json!({"type":"ConcurrencyLevel","default_concurrency":4});
-        let mut plan = compile(&source, &connection).unwrap();
+        let mut plan = compile(&source, &pipeline).unwrap();
         // The run draws from a budget the sink can read, so the sink can tell when it is pressed.
         let budget = MemoryBudget::new(4 * 1024 * 1024);
         plan.share_memory_budget(Arc::clone(&budget));
@@ -194,7 +194,7 @@ fn two_stream_overwrite_jsonl_plan() -> ExecutionPlan {
         retriever["decoder"] = json!({"type":"JsonlDecoder"});
         retriever["record_selector"]["extractor"]["field_path"] = json!([]);
     }
-    let connection = json!({
+    let pipeline = json!({
         "id":"test",
         "streams":[
             {"name":"items","sync_mode":"full_refresh"},
@@ -205,7 +205,7 @@ fn two_stream_overwrite_jsonl_plan() -> ExecutionPlan {
     let mapper = crate::mapping::Mapper::compile(&schema, "avro").unwrap();
     let mut plan = compile_with_mapper(
         &source,
-        &connection,
+        &pipeline,
         Some(mapper),
         Some(DestinationConfig {
             date_partitioning: None,
@@ -261,7 +261,7 @@ fn a_replacement_that_fails_part_way_leaves_the_previous_generation_visible() {
         &BTreeMap::new(),
     )
     .unwrap();
-    let pointer_path = "connections/test/commit-pointer.json";
+    let pointer_path = "pipelines/test/commit-pointer.json";
     let before: crate::commit::CommitPointer =
         serde_json::from_slice(&control.objects[pointer_path].bytes).unwrap();
     assert_eq!(before.streams.len(), 2);

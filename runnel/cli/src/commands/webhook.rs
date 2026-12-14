@@ -1,6 +1,6 @@
 //! The listener of webhook streams (experimental).
 //!
-//! `runnel run` starts it, before its first run, for a connection whose manifest declares the
+//! `runnel run` starts it, before its first run, for a pipeline whose manifest declares the
 //! `webhook` streaming form, and keeps it until the run chain ends. `runnel serve` supervises that
 //! run and holds the listener's address and port as its own settings. The rules of a request
 //! (who may post, what a body must be, when an answer is sent) live in
@@ -59,13 +59,13 @@ const STOP_POLL: Duration = Duration::from_millis(100);
 
 #[derive(clap::Args, Clone, Debug, Default)]
 pub(crate) struct WebhookArgs {
-    /// Address the webhook listener binds, for a connection that declares a webhook stream.
+    /// Address the webhook listener binds, for a pipeline that declares a webhook stream.
     /// Defaults to 127.0.0.1. A non-loopback address (`0.0.0.0`, a public interface) exposes the
     /// listener to the network and is a deliberate choice; put a reverse proxy that terminates
     /// TLS in front of it.
     #[arg(long)]
     pub(crate) webhook_bind: Option<String>,
-    /// Port of the webhook listener. Required for a connection that declares a webhook stream;
+    /// Port of the webhook listener. Required for a pipeline that declares a webhook stream;
     /// 0 lets the system choose, and the chosen port is in the `runnel_webhook_listening` event.
     /// `runnel serve` refuses 0: it restarts the listener, and each restart would pick another port.
     #[arg(long)]
@@ -98,7 +98,7 @@ impl WebhookArgs {
 /// Why the listener did not start. Each maps to a registered diagnostic code.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum StartError {
-    /// The connection declares a webhook stream and no port was given.
+    /// The pipeline declares a webhook stream and no port was given.
     NotConfigured,
     /// A secret the endpoint needs was not declared or could not be read.
     Secret,

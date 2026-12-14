@@ -158,9 +158,9 @@ fn the_quickstart_has_the_commands_the_tests_run() {
     assert_eq!(
         commands,
         [
-            "./target/release/runnel validate --connection target/quickstart/connections/pokeapi-duckdb/connection.yaml",
-            "./target/release/runnel dry-run --connection target/quickstart/connections/pokeapi-duckdb/connection.yaml",
-            "./target/release/runnel run --connection target/quickstart/connections/pokeapi-duckdb/connection.yaml",
+            "./target/release/runnel validate --pipeline target/quickstart/pipelines/pokeapi-duckdb/pipeline.yaml",
+            "./target/release/runnel dry-run --pipeline target/quickstart/pipelines/pokeapi-duckdb/pipeline.yaml",
+            "./target/release/runnel run --pipeline target/quickstart/pipelines/pokeapi-duckdb/pipeline.yaml",
         ]
     );
     let network = script
@@ -196,13 +196,13 @@ fn the_quickstart_runs_as_written_up_to_the_first_request() {
     let stdout = succeeded(&scratch.run(offline));
     // The lines the guide says step 3 prints.
     assert!(
-        stdout.contains("Connection is valid (1 selected stream(s))."),
+        stdout.contains("Pipeline is valid (1 selected stream(s))."),
         "{stdout}"
     );
     assert!(stdout.contains("Source type: api"), "{stdout}");
     for document in [
         "manifests/pokeapi/manifest.yaml",
-        "connections/pokeapi-duckdb/connection.yaml",
+        "pipelines/pokeapi-duckdb/pipeline.yaml",
     ] {
         assert!(scratch.0.join("target/quickstart").join(document).is_file());
     }

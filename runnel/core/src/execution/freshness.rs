@@ -7,7 +7,7 @@ use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
 /// Only identifiers and a computed duration cross the freshness metrics port.
 pub trait FreshnessObserver: Send + Sync {
-    fn freshness_lag(&self, connection_id: &str, stream: &str, lag: Duration);
+    fn freshness_lag(&self, pipeline_id: &str, stream: &str, lag: Duration);
 }
 
 impl ExecutionPlan {
@@ -21,7 +21,7 @@ impl ExecutionPlan {
     /// the actual checkpoint values. Those values never leave core through the observer.
     pub(super) fn record_freshness(
         &self,
-        connection_id: &str,
+        pipeline_id: &str,
         checkpoints: &BTreeMap<usize, CursorCheckpoint>,
         clock: &(impl Clock + ?Sized),
     ) {
@@ -73,7 +73,7 @@ impl ExecutionPlan {
                             .map(|stream| stream.metric_stream.as_str())
                     });
                 if let Some(name) = name {
-                    observer.freshness_lag(connection_id, name, lag);
+                    observer.freshness_lag(pipeline_id, name, lag);
                 }
             }
         }

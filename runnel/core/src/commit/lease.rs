@@ -1,4 +1,4 @@
-//! Run leases: claiming a connection, renewing the lease under its fence,
+//! Run leases: claiming a pipeline, renewing the lease under its fence,
 //! and recording resolved secret versions on the active run.
 use super::external::{known_destination, known_terminal_refs};
 use super::object_revision::decode_pointer_for_write;
@@ -118,12 +118,12 @@ impl LeasePolicy {
     }
 }
 
-/// Claim an idle connection pointer. Expired attempts are deliberately left
+/// Claim an idle pipeline pointer. Expired attempts are deliberately left
 /// for terminal-outcome reconciliation before another logical run can claim it.
 #[allow(clippy::too_many_arguments)]
 pub fn claim_run_with_manifest_inputs(
     store: &mut impl CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     run_id: &str,
     attempt_id: &str,
     owner: &str,
@@ -135,7 +135,7 @@ pub fn claim_run_with_manifest_inputs(
     let mut history = super::HistoryReadContext::new(timeout, None);
     claim_run_with_manifest_inputs_with_history(
         store,
-        connection_id,
+        pipeline_id,
         run_id,
         attempt_id,
         owner,
@@ -152,7 +152,7 @@ pub fn claim_run_with_manifest_inputs(
 #[allow(clippy::too_many_arguments)]
 pub fn claim_run_with_manifest_inputs_with_history(
     store: &mut impl CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     run_id: &str,
     attempt_id: &str,
     owner: &str,
@@ -164,7 +164,7 @@ pub fn claim_run_with_manifest_inputs_with_history(
 ) -> Result<(u64, u64), CommitError> {
     claim_run_with_initial_secret_versions_with_history(
         store,
-        connection_id,
+        pipeline_id,
         run_id,
         attempt_id,
         owner,
@@ -181,7 +181,7 @@ pub fn claim_run_with_manifest_inputs_with_history(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn claim_run_with_initial_secret_versions_with_history(
     store: &mut impl CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     run_id: &str,
     attempt_id: &str,
     owner: &str,
@@ -194,7 +194,7 @@ pub(crate) fn claim_run_with_initial_secret_versions_with_history(
 ) -> Result<(u64, u64), CommitError> {
     claim_run_from_observed_with_history(
         store,
-        connection_id,
+        pipeline_id,
         run_id,
         attempt_id,
         owner,
@@ -216,7 +216,7 @@ pub(crate) fn claim_run_with_initial_secret_versions_with_history(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn claim_run_from_observed_with_history(
     store: &mut impl CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     run_id: &str,
     attempt_id: &str,
     owner: &str,
@@ -230,7 +230,7 @@ pub(crate) fn claim_run_from_observed_with_history(
 ) -> Result<(u64, u64), CommitError> {
     let from_observed = observed.is_some();
     let claim = ClaimRequest {
-        connection_id,
+        pipeline_id,
         run_id,
         attempt_id,
         owner,
@@ -252,7 +252,7 @@ pub(crate) fn claim_run_from_observed_with_history(
 
 /// What a claim needs besides its store, inputs and observed pointer.
 pub(super) struct ClaimRequest<'a> {
-    pub(super) connection_id: &'a str,
+    pub(super) pipeline_id: &'a str,
     pub(super) run_id: &'a str,
     pub(super) attempt_id: &'a str,
     pub(super) owner: &'a str,
@@ -275,7 +275,7 @@ pub(super) fn claim_once(
     history: &mut super::HistoryReadContext<'_>,
 ) -> Result<Result<(u64, u64), StaleObservation>, CommitError> {
     let ClaimRequest {
-        connection_id,
+        pipeline_id,
         run_id,
         attempt_id,
         owner,
@@ -289,7 +289,7 @@ pub(super) fn claim_once(
     history.check()?;
     policy.validate()?;
     validate_secret_versions(initial_versions)?;
-    if !valid_segment(connection_id)
+    if !valid_segment(pipeline_id)
         || !valid_segment(run_id)
         || !valid_segment(attempt_id)
         || !valid_segment(owner)
@@ -300,7 +300,7 @@ pub(super) fn claim_once(
     if !manifest_inputs_complete(&manifest_inputs) {
         return Err(CommitError::InvalidManifest);
     }
-    let path = pointer_path(connection_id);
+    let path = pointer_path(pipeline_id);
     // Layout-aware stores refuse retired pointers on a canonical miss, before any claim write.
     let observed = match observed {
         Some(object) => Some(object),
@@ -314,14 +314,14 @@ pub(super) fn claim_once(
             known_terminal_refs(&pointer.terminal_outcomes)?;
             if let Some(reference) = super::find_run_terminal_outcome_with_history(
                 store,
-                connection_id,
+                pipeline_id,
                 &pointer,
                 run_id,
                 timeout,
                 history,
             )? && !super::recovery::retriable_after_expiry_with_history(
                 store,
-                connection_id,
+                pipeline_id,
                 &pointer,
                 run_id,
                 &reference,
@@ -345,7 +345,7 @@ pub(super) fn claim_once(
                 {
                     let _ = super::write_yield_request(
                         store,
-                        connection_id,
+                        pipeline_id,
                         repair_id,
                         now,
                         history.timeout(timeout)?,
@@ -403,7 +403,7 @@ pub(super) fn claim_once(
     super::run_index::observe_lease_ttl(policy.ttl);
     pointer.active_run = Some(active);
     history.check()?;
-    archive::archive_overflow_with_history(store, connection_id, &mut pointer, timeout, history)?;
+    archive::archive_overflow_with_history(store, pipeline_id, &mut pointer, timeout, history)?;
     history.check()?;
     let bytes = serde_json::to_vec(&pointer).map_err(|_| CommitError::InvalidPointer)?;
     if bytes.len() > MAX_POINTER_BYTES {
@@ -456,7 +456,7 @@ pub(super) fn claim_once(
 }
 
 /// The answer to a claim whose pointer write lost to another writer, given the pointer that writer
-/// left. A run that holds the connection refuses this claim as a second run, as a claim that found
+/// left. A run that holds the pipeline refuses this claim as a second run, as a claim that found
 /// the lease taken does. Without one, the conflict is a retry for the caller.
 fn lost_claim_race(
     current: Option<&super::VersionedObject>,
@@ -478,14 +478,14 @@ fn lost_claim_race(
 /// The generation precondition prevents fencing a replacement or a changed attempt.
 pub fn fence_abandoned_run(
     store: &mut impl CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     expected_generation: u64,
     timeout: std::time::Duration,
 ) -> Result<u64, CommitError> {
-    if !valid_segment(connection_id) {
-        return Err(CommitError::InvalidConnectionId);
+    if !valid_segment(pipeline_id) {
+        return Err(CommitError::InvalidPipelineId);
     }
-    let path = pointer_path(connection_id);
+    let path = pointer_path(pipeline_id);
     let current = store
         .read(&path, timeout)?
         .ok_or(CommitError::FencedOwner)?;
@@ -521,7 +521,7 @@ pub fn fence_abandoned_run(
 #[allow(clippy::too_many_arguments)]
 pub fn renew_run(
     store: &mut impl CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     expected_generation: u64,
     owner: &str,
     fence: u64,
@@ -530,7 +530,7 @@ pub fn renew_run(
     timeout: std::time::Duration,
 ) -> Result<u64, CommitError> {
     policy.validate()?;
-    let path = pointer_path(connection_id);
+    let path = pointer_path(pipeline_id);
     let current = store
         .read(&path, timeout)?
         .ok_or(CommitError::FencedOwner)?;
@@ -606,7 +606,7 @@ pub fn renew_run(
 #[allow(clippy::too_many_arguments)]
 pub fn record_secret_versions(
     store: &mut impl CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     expected_generation: u64,
     owner: &str,
     fence: u64,
@@ -614,11 +614,11 @@ pub fn record_secret_versions(
     versions: &BTreeMap<String, String>,
     timeout: std::time::Duration,
 ) -> Result<u64, CommitError> {
-    if !valid_segment(connection_id) || !valid_segment(owner) {
+    if !valid_segment(pipeline_id) || !valid_segment(owner) {
         return Err(CommitError::InvalidPreparedOutput);
     }
     validate_secret_versions(versions)?;
-    let path = pointer_path(connection_id);
+    let path = pointer_path(pipeline_id);
     let current = store
         .read(&path, timeout)?
         .ok_or(CommitError::FencedOwner)?;

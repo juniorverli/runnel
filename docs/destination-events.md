@@ -11,19 +11,19 @@ be built is skipped and counted, not retried, and a publication never fails the 
 
 ## Configuration reference
 
-The block sits in the Connection document's `output` block, beside `write_mode` and `schema`:
-which events a committed run publishes belongs to the connection, not to the destination's
+The block sits in the Pipeline document's `output` block, beside `write_mode` and `schema`:
+which events a committed run publishes belongs to the pipeline, not to the destination's
 storage settings.
 
 ```yaml
-# connection.yaml
+# pipeline.yaml
 output:
   write_mode: append_deduped
   schema:
     type: object
   events:
     topic: projects/example-project/topics/call-events
-    source: urn:runnel:example-org:connections:example-connection
+    source: urn:runnel:example-org:pipelines:example-pipeline
     key: "{{ record['call_id'] }}"
     condition: "{{ record['direction'] == 'inbound' }}"
     ordering: false
@@ -38,17 +38,17 @@ The fields are:
   letters, digits and `-`, `.`, `_`, `~` or `+`. It must not start with `goog`. A percent sign is refused. The
   topic must exist, and the runtime's credential must hold permission to publish to it.
 - `commit_notifications`, optional boolean, defaults to `false`. When enabled,
-  the topic also receives a `run.committed` CloudEvent with `connection_id`,
+  the topic also receives a `run.committed` CloudEvent with `pipeline_id`,
   `run_id`, and the committed `streams`. The event has a stable ID and shares
   the row events' publication cursor, so a failed delivery stays pending.
   [Runnel Transform can use it to start a transform](operations/transform.md#runnel-transform-serve).
-- `source`, required. The CloudEvents `source` of every event: a URI-reference that names this connection. Choose it
-  once and keep it. It must be unique to the connection across deployments, because consumers tell events apart by
-  `(source, id)`. An absolute URI is recommended, such as `urn:runnel:example-org:connections:example-connection`. It
+- `source`, required. The CloudEvents `source` of every event: a URI-reference that names this pipeline. Choose it
+  once and keep it. It must be unique to the pipeline across deployments, because consumers tell events apart by
+  `(source, id)`. An absolute URI is recommended, such as `urn:runnel:example-org:pipelines:example-pipeline`. It
   must be non-empty, at most 1024 bytes, and a URI-reference under RFC 3986 with no credentials (no `user@` or
   `user:password@` in its authority). It must not be a secret reference, such as `projects/PROJECT/secrets/NAME`.
   A block without a source, or with one that fails these checks, is refused with `RNL-DESTINATION-EVENTS-SOURCE-REQUIRED`
-  or `RNL-DESTINATION-EVENTS-SOURCE-INVALID`. Changing the source of a running connection changes the identity every
+  or `RNL-DESTINATION-EVENTS-SOURCE-INVALID`. Changing the source of a running pipeline changes the identity every
   consumer sees, so events already published under the old source are not recognised as repeats.
 - `key`, required. A record template that names each row, such as `{{ record['id'] }}`. It must read at least
   one field of the row, so that rows do not share a key. It must give a non-empty scalar of at most 1024 bytes.
@@ -69,7 +69,7 @@ and nothing else: no clock, no `config`, no state and no partition. A template t
 before the run starts.
 
 The event identity reads the row version from the raw ID column `_runnel_raw_id`, one of the control columns
-every connection's output carries.
+every pipeline's output carries.
 
 Every refusal is reported together, with its JSON pointer and a registered code under `RNL-DESTINATION-EVENTS-*`,
 listed in the [diagnostic reference](reference/diagnostics.md). The block is checked when the destination is
@@ -112,7 +112,7 @@ the example above:
 {
   "ce-specversion": "1.0",
   "ce-id": "58720555b7514c73c63e37419b51508c944a27a86f3c7c58410b32cfe23d7aa6",
-  "ce-source": "urn:runnel:example-org:connections:example-connection",
+  "ce-source": "urn:runnel:example-org:pipelines:example-pipeline",
   "ce-type": "runnel.row_written",
   "content-type": "application/json",
   "direction": "inbound"
@@ -164,7 +164,7 @@ view before it, so it does not send those rows again.
 
 Events are published only after a run's commit, in this order:
 
-1. Before the run commits, the connection's event cursor is recorded if it does not exist yet, anchored at the
+1. Before the run commits, the pipeline's event cursor is recorded if it does not exist yet, anchored at the
    newest run already in the history. If the cursor cannot be read or created, the run does not start.
 2. The run commits its objects with the commit pointer.
 3. If the destination declares an Iceberg table, the run's snapshot is published to the catalog. Events wait for this
@@ -206,12 +206,12 @@ it.
 
 ## Delivery and skipped rows
 
-Delivery is at-least-once. The cursor is the object `connections/CONNECTION/event-cursor.json` in the control
+Delivery is at-least-once. The cursor is the object `pipelines/PIPELINE/event-cursor.json` in the control
 store. It names the newest committed run whose every event was accepted by the topic or skipped. The cursor moves
 only past runs that are covered in that way.
 
 A row whose event cannot be built is skipped, counted, and not retried. The cursor moves past it, so one bad row
-does not hold back the connection. A row is skipped for one of these reasons:
+does not hold back the pipeline. A row is skipped for one of these reasons:
 
 - `RNL-EVENTS-ROW-INVALID`: a template cannot be read from the row, or the row has no version.
 - `RNL-EVENTS-CONDITION-INVALID`: the condition cannot be evaluated on the row, for example an ordering comparison
@@ -229,13 +229,13 @@ Other failures stop the publication, and the cursor stays at the last run it ful
   pending. The log names the run by `error_run_id`. Restore the schema the run committed with, and the next publication
   sends its events; or move the cursor past the run to skip them (see [cursor and repair](#cursor-and-repair)).
 - `RNL-EVENTS-STREAM-REMOVED`: a pending run wrote a stream that the commit pointer no longer holds. The publication
-  stops at that run, which the log names by `error_run_id`. Restore the stream to the connection, or move the cursor past
+  stops at that run, which the log names by `error_run_id`. Restore the stream to the pipeline, or move the cursor past
   the run to skip its events.
 - `RNL-EVENTS-OBJECT-TOO-LARGE`: a committed object is larger than 64 MiB, or it decodes to more than the publication's
   memory budget of 128 MiB, or it holds more than 1,000,000 rows. The budget counts the decoded rows, so an object of a few
   megabytes can exceed it; a 4.5 MB Avro object of 11 columns is estimated to. The publication stops at that object, and
   the cursor does not move, so its events are not skipped. The log names the object by `error_object`, its SHA-256 digest.
-  A retry does not help, and this release has no setting that raises the limit. The events of the connection stay pending
+  A retry does not help, and this release has no setting that raises the limit. The events of the pipeline stay pending
   until the object is smaller. Resetting the cursor past its run skips the object's events (see
   [cursor and repair](#cursor-and-repair))
 - `RNL-EVENTS-PUBLISH-UNAVAILABLE`: the service stayed throttled or unavailable through the retries.
@@ -243,7 +243,7 @@ Other failures stop the publication, and the cursor stays at the last run it ful
   `RNL-EVENTS-PUBLISH-RESPONSE-INVALID`: the call was refused, could not be authorised, could not be sent or answered,
   or was answered without the acknowledgement the call asked for.
 - `RNL-EVENTS-CURSOR-UNAVAILABLE`: the control store failed to read or write the cursor. This is transient.
-- `RNL-EVENTS-CURSOR-INVALID`: the cursor is missing when it is needed, unreadable, belongs to another connection,
+- `RNL-EVENTS-CURSOR-INVALID`: the cursor is missing when it is needed, unreadable, belongs to another pipeline,
   or names a run that the history does not hold. Nothing is published, and an operator must repair it (see
   [cursor and repair](#cursor-and-repair)).
 - `RNL-EVENTS-CURSOR-POSITION-STALE`: the position in the cursor no longer matches the history. The run it names is
@@ -264,11 +264,11 @@ and `operator_action`, the next step for an operator, when the publication stopp
 published until then. Any other failure heals on the next successful run, which publishes the pending events. The pending count is an upper bound, counted from the history without reading the objects,
 because a row may not match the condition. The severity is `WARNING` when a row was skipped or the publication stopped,
 and `INFO` otherwise. `runnel serve` forwards the event to its own log, so an alert on `skipped` or `error_code` works
-for a served connection too.
+for a served pipeline too.
 
 While the run's Iceberg snapshot is not in the catalog, the events are not published, and the run logs the same event
 with `pending` set to `true` and `reason` (the reason class of the Iceberg publication). The Iceberg publication logs
-`runnel_iceberg_publication_pending` for the table, so a served connection shows both while its events wait.
+`runnel_iceberg_publication_pending` for the table, so a served pipeline shows both while its events wait.
 
 A publication does a bounded amount of work, so a long backlog does not hold the run for long. It reads at most 256
 committed objects, unless a single run has more, and it stops starting new runs after it has sent 50,000 events.
@@ -313,7 +313,7 @@ The position is part of cursor schema version 2:
 ```json
 {
   "schema_version": 2,
-  "connection_id": "herbarium-memos-derived",
+  "pipeline_id": "herbarium-memos-derived",
   "run_id": "run-41",
   "pointer_generation": 17,
   "position": {"run_id": "run-42", "object": 3, "object_sha256": "9f2c...", "records": 20000, "row": 14000}
@@ -334,18 +334,18 @@ sent again. The repeats have the same `ce-source` and `ce-id`.
 
 ## Cursor and repair
 
-The cursor is `connections/CONNECTION/event-cursor.json` in the control store. Its content is a JSON object with
+The cursor is `pipelines/PIPELINE/event-cursor.json` in the control store. Its content is a JSON object with
 `schema_version` (1, or 2 while a run is partly published; see [resuming inside a run](#resuming-inside-a-run)),
-`connection_id`, `run_id` (the newest run covered; absent means the beginning of the history), `pointer_generation`
+`pipeline_id`, `run_id` (the newest run covered; absent means the beginning of the history), `pointer_generation`
 and, in version 2, `position`. The publication never creates it after a commit. The preparation before a run creates it
 only when it is absent.
 
-Three operator actions repair a stuck connection. All are manual. None happens by itself.
+Three operator actions repair a stuck pipeline. All are manual. None happens by itself.
 
 - **Reset to a named run.** Write the cursor so that `run_id` names a run that the history holds. The next
   publication covers every committed run after that run, and nothing before it. Use this to skip a gap on purpose:
   name the newest run whose events should not be published. Leaving `run_id` out means the beginning of the history,
-  so the next publication sends every committed row the connection ever wrote. Do not do that by accident.
+  so the next publication sends every committed row the pipeline ever wrote. Do not do that by accident.
 - **Drop the position.** Write the cursor without `position` (and as version 1). The next publication sends the run
   that the position named again from its first row. Use this when `RNL-EVENTS-CURSOR-POSITION-STALE` is reported and the
   repeats are acceptable. Moving `run_id` to that run instead skips its events.
@@ -354,16 +354,16 @@ Three operator actions repair a stuck connection. All are manual. None happens b
   pending events. Prefer a reset to a named run.
 
 Store failures on the cursor are transient, `RNL-EVENTS-CURSOR-UNAVAILABLE`, and the next run retries them. A cursor
-that is corrupt, belongs to another connection, or names a run that the history does not hold, is
+that is corrupt, belongs to another pipeline, or names a run that the history does not hold, is
 `RNL-EVENTS-CURSOR-INVALID`. Nothing is published while it stays in that state, and the run's events stay
 pending until the cursor is repaired.
 
 ## Re-enabling after a gap
 
 While the block is absent, no publication runs, so the cursor stays where it was. When the block is added back, the
-next publication covers every committed run after the cursor at once. A connection that committed for a long time
+next publication covers every committed run after the cursor at once. A pipeline that committed for a long time
 without events sends its whole backlog in the first publications after the block returns. The first publication of
-a connection, with no earlier cursor, starts at the newest run instead, so history from before events were
+a pipeline, with no earlier cursor, starts at the newest run instead, so history from before events were
 configured is never sent. To skip a gap that you do not want sent, reset the cursor to the newest run of the gap, as
 described in [cursor and repair](#cursor-and-repair).
 

@@ -41,7 +41,7 @@ impl CommitControlPort for Observed {
         } else {
             std::thread::sleep(Duration::from_millis(2));
         }
-        Ok((path == "connections/conn/commit-pointer.json").then(|| self.pointer.clone()))
+        Ok((path == "pipelines/conn/commit-pointer.json").then(|| self.pointer.clone()))
     }
     fn create_immutable(&mut self, _: &str, _: Vec<u8>, _: Duration) -> Result<u64, CommitError> {
         panic!("stopped recovery must not write")
@@ -75,8 +75,8 @@ fn history_duckdb_recovery_callback_checks_late_absence_and_shrinking_budget() {
                 schema_version: runnel_core::commit::MANIFEST_INPUTS_SCHEMA_VERSION,
                 source_sha256: "a".repeat(64),
                 source_semantic_sha256: "b".repeat(64),
-                connection_sha256: "c".repeat(64),
-                connection_semantic_sha256: "d".repeat(64),
+                pipeline_sha256: "c".repeat(64),
+                pipeline_semantic_sha256: "d".repeat(64),
                 destination_sha256: "e".repeat(64),
                 destination_semantic_sha256: "f".repeat(64),
                 source_type: Some("api".into()),

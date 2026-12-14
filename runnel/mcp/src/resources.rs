@@ -24,12 +24,12 @@ pub(crate) const RESOURCES: &[Resource] = &[
         text: include_str!("../../../schemas/runnel-manifest.schema.json"),
     },
     Resource {
-        uri: "runnel://schemas/runnel-connection.schema.json",
-        name: "runnel-connection.schema.json",
-        title: "Connection schema",
-        description: "JSON Schema of a `kind: connection` document: it links a source to a destination and selects streams.",
+        uri: "runnel://schemas/runnel-pipeline.schema.json",
+        name: "runnel-pipeline.schema.json",
+        title: "Pipeline schema",
+        description: "JSON Schema of a `kind: pipeline` document: it links a source to a destination and selects streams.",
         mime_type: SCHEMA,
-        text: include_str!("../../../schemas/runnel-connection.schema.json"),
+        text: include_str!("../../../schemas/runnel-pipeline.schema.json"),
     },
     Resource {
         uri: "runnel://docs/reference/runnel-manifest.md",

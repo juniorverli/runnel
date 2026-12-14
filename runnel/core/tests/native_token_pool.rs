@@ -63,7 +63,7 @@ fn pool(names: &[&str]) -> Value {
     })
 }
 
-fn connection(names: &[&str]) -> Value {
+fn pipeline(names: &[&str]) -> Value {
     let secrets: serde_json::Map<String, Value> = names
         .iter()
         .map(|name| {
@@ -167,7 +167,7 @@ fn run(
 ) -> Result<Run, runnel_core::execution::ExecutionError> {
     let documents = Documents::new();
     let source = documents.write("source", manifest);
-    let loaded = load_source_execution(&source, connection(names)).unwrap();
+    let loaded = load_source_execution(&source, pipeline(names)).unwrap();
     let mut rows = Rows::default();
     let mut time = Time::default();
     let outcome = loaded.plan.execute_from_state(
@@ -334,7 +334,7 @@ fn each_credential_has_its_own_rate_budget() {
     assert_eq!(single.requests, 2);
 }
 
-/// Run a manifest whose connection names `token_a` alone; the time it took.
+/// Run a manifest whose pipeline names `token_a` alone; the time it took.
 fn run_single(manifest: &Value, http: &mut Api) -> Duration {
     run(manifest, &["token_a"], http).unwrap().elapsed
 }
@@ -369,7 +369,7 @@ fn no_credential_value_reaches_the_report_or_the_diagnostics() {
     bad["auth"]["credentials"][1] = json!("{{ config['plain'] }}");
     bad["config_schema"]["properties"]["plain"] = json!({"type": "string"});
     let source = documents.write("source", &bad);
-    let failure = load_source_execution(&source, connection(&ALL))
+    let failure = load_source_execution(&source, pipeline(&ALL))
         .err()
         .expect("a credential that is not a secret reference is refused");
     assert!(
@@ -439,7 +439,7 @@ fn malformed_declarations_are_refused_with_registered_codes() {
     ];
     for (what, auth, code) in cases {
         let source = documents.write("source", &manifest(auth, json!({})));
-        let failure = load_source_execution(&source, connection(&["token_a", "token_b"]))
+        let failure = load_source_execution(&source, pipeline(&["token_a", "token_b"]))
             .err()
             .unwrap_or_else(|| panic!("{what} must be refused"));
         assert!(

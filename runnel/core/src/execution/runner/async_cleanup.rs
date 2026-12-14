@@ -17,7 +17,7 @@ pub(in crate::execution) struct AsyncCleanupRequest {
 /// Run provider cleanup after its owning operation succeeds. Source-only reads
 /// have no publication step; committed runs call this only after publication.
 /// Cleanup failures remain best-effort and do not change the owning outcome. A cleanup request
-/// passes the connection's `insecure_http_hosts` like every other request of the run: one for an
+/// passes the pipeline's `insecure_http_hosts` like every other request of the run: one for an
 /// unlisted `http://` host is refused here, and counts as a failed cleanup.
 #[allow(clippy::too_many_arguments)]
 pub(in crate::execution) fn run_async_cleanups(

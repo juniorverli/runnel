@@ -50,7 +50,7 @@ pub(super) struct BatchSource {
     parent: Value,
     original_source_sha256: String,
     original_source_semantic_sha256: String,
-    original_connection_sha256: String,
+    original_pipeline_sha256: String,
     original_destination_sha256: String,
 }
 
@@ -98,7 +98,7 @@ impl BatchSource {
             parent,
             original_source_sha256: original.report.source_sha256.clone(),
             original_source_semantic_sha256: original.report.source_semantic_sha256.clone(),
-            original_connection_sha256: original.report.connection_sha256.clone(),
+            original_pipeline_sha256: original.report.pipeline_sha256.clone(),
             original_destination_sha256: original.report.destination_sha256.clone(),
         })
     }
@@ -130,12 +130,12 @@ impl BatchSource {
         use BatchSourceError::ContractChanged;
         if original.report.source_sha256 != self.original_source_sha256
             || original.report.source_semantic_sha256 != self.original_source_semantic_sha256
-            || original.report.connection_sha256 != self.original_connection_sha256
+            || original.report.pipeline_sha256 != self.original_pipeline_sha256
             || original.report.destination_sha256 != self.original_destination_sha256
             || generated.source_bytes != self.source
-            || original.connection_bytes != generated.connection_bytes
+            || original.pipeline_bytes != generated.pipeline_bytes
             || original.destination_bytes != generated.destination_bytes
-            || original.connection_id != generated.connection_id
+            || original.pipeline_id != generated.pipeline_id
             || original.destination_type != generated.destination_type
             || original.source_type != generated.source_type
             || generated.report.dynamic_source_origin

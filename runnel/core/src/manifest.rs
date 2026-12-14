@@ -306,7 +306,7 @@ fn audit_value(
                     let template = parse(text).map_err(|error| reject_for(&error))?;
                     // Config normalization runs on the literal config before any secret is
                     // resolved, so it reads no secret; a condition may name a key the
-                    // connection supplies as a reference (`config.get('api_token') is none`),
+                    // pipeline supplies as a reference (`config.get('api_token') is none`),
                     // and its values run only where the condition holds.
                     // A worker count reads optional config behind its own guards (`... if config.get(k) is
                     // integer else 3`), and the compiler resolves it against the real config.

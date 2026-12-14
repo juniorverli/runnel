@@ -16,12 +16,12 @@ set -euo pipefail
 readonly PROJECT="${RUNNEL_PROOF_PROJECT:-example-project}"
 readonly BUCKET="${RUNNEL_PROOF_BUCKET:-example-bucket}"
 readonly DATA_PREFIX="e2e-events/"
-# The connection ids of this proof. Narrower than the proof prefix on purpose: other proofs of the same
+# The pipeline ids of this proof. Narrower than the proof prefix on purpose: other proofs of the same
 # proof keep entries under runnel-e2e-<name>, and this script must never list or delete them.
 readonly RUN_PREFIX="runnel-e2e-events-"
-# The bucket-root trees that a full runnel run writes under its connection id. Each is named by the
-# connection id, so a proof run writes only under entries that start with RUN_PREFIX.
-readonly CONTROL_ROOTS=("connections" "runs" "outcomes" "commits")
+# The bucket-root trees that a full runnel run writes under its pipeline id. Each is named by the
+# pipeline id, so a proof run writes only under entries that start with RUN_PREFIX.
+readonly CONTROL_ROOTS=("pipelines" "runs" "outcomes" "commits")
 
 export GOOGLE_CLOUD_PROJECT="${PROJECT}"
 
@@ -153,7 +153,7 @@ cleanup() {
             echo "deleted: topic ${topic}"
         fi
     done
-    # Only entries whose names start with RUN_PREFIX. Each entry is one connection's tree.
+    # Only entries whose names start with RUN_PREFIX. Each entry is one pipeline's tree.
     for root in "${CONTROL_ROOTS[@]}"; do
         while IFS= read -r entry; do
             case "${entry}" in

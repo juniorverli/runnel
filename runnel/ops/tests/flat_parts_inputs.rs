@@ -1,4 +1,4 @@
-//! `runnel-ops flat-parts` input refusals, before any storage access. A connection that does not
+//! `runnel-ops flat-parts` input refusals, before any storage access. A pipeline that does not
 //! load is refused with the loader's diagnostics, so the operator sees why instead of a bare
 //! `RNL-CONFIGURATION-INVALID`.
 #![cfg(feature = "gcs")]
@@ -8,31 +8,31 @@ use std::{fs, path::PathBuf, process::Command};
 struct FixtureDir(PathBuf);
 
 impl FixtureDir {
-    /// An empty bundle: the directory `connections` of the Connection, beside `manifests`.
+    /// An empty bundle: the directory `pipelines` of the Pipeline, beside `manifests`.
     fn bundle() -> Self {
         let dir =
             Self(std::env::temp_dir().join(format!("runnel-flat-parts-{}", uuid::Uuid::new_v4())));
-        fs::create_dir_all(dir.0.join("connections")).unwrap();
+        fs::create_dir_all(dir.0.join("pipelines")).unwrap();
         dir
     }
 
-    fn connection(&self) -> PathBuf {
-        self.0.join("connections/connection.yaml")
+    fn pipeline(&self) -> PathBuf {
+        self.0.join("pipelines/pipeline.yaml")
     }
 
-    /// A Connection whose source block names a manifest the bundle does not hold.
+    /// A Pipeline whose source block names a manifest the bundle does not hold.
     fn new() -> Self {
         let dir = Self::bundle();
         fs::write(
-            dir.connection(),
-            "api_version: runnel/v1\nkind: connection\nid: pokeapi-example\nsource:\n  manifest: pokeapi\n  config:\n    page_size: 200\ndestination:\n  manifest: gcs\n  config:\n    bucket: fixture-bucket\n    format: parquet\nstreams:\n  - name: pokemon\n    sync_mode: full_refresh\noutput:\n  prefix: pokeapi/\n  write_mode: overwrite\n",
+            dir.pipeline(),
+            "api_version: runnel/v1\nkind: pipeline\nid: pokeapi-example\nsource:\n  manifest: pokeapi\n  config:\n    page_size: 200\ndestination:\n  manifest: gcs\n  config:\n    bucket: fixture-bucket\n    format: parquet\nstreams:\n  - name: pokemon\n    sync_mode: full_refresh\noutput:\n  prefix: pokeapi/\n  write_mode: overwrite\n",
         )
         .unwrap();
         dir
     }
 
-    /// A Connection whose GCS destination writes `format` with `layout: flat_parts`. Its source is the
-    /// PokeAPI manifest in this repository, so the Connection loads.
+    /// A Pipeline whose GCS destination writes `format` with `layout: flat_parts`. Its source is the
+    /// PokeAPI manifest in this repository, so the Pipeline loads.
     fn flat_parts(format: &str) -> Self {
         let dir = Self::bundle();
         let manifest = dir.0.join("manifests/pokeapi/manifest.yaml");
@@ -43,8 +43,8 @@ impl FixtureDir {
         )
         .unwrap();
         fs::write(
-            dir.connection(),
-            format!("api_version: runnel/v1\nkind: connection\nid: pokeapi-{format}\nsource:\n  manifest: pokeapi\n  config:\n    page_size: 200\ndestination:\n  manifest: gcs\n  config:\n    bucket: fixture-bucket\n    format: {format}\n    layout: flat_parts\nstreams:\n  - name: pokemon\n    sync_mode: full_refresh\noutput:\n  prefix: pokeapi/\n  write_mode: overwrite\n"),
+            dir.pipeline(),
+            format!("api_version: runnel/v1\nkind: pipeline\nid: pokeapi-{format}\nsource:\n  manifest: pokeapi\n  config:\n    page_size: 200\ndestination:\n  manifest: gcs\n  config:\n    bucket: fixture-bucket\n    format: {format}\n    layout: flat_parts\nstreams:\n  - name: pokemon\n    sync_mode: full_refresh\noutput:\n  prefix: pokeapi/\n  write_mode: overwrite\n"),
         )
         .unwrap();
         dir
@@ -57,14 +57,14 @@ impl Drop for FixtureDir {
     }
 }
 
-/// The fixture holds the Connection document alone, so the manifest its source block names is not
+/// The fixture holds the Pipeline document alone, so the manifest its source block names is not
 /// found.
 #[test]
-fn a_connection_that_does_not_load_is_refused_with_its_diagnostics() {
+fn a_pipeline_that_does_not_load_is_refused_with_its_diagnostics() {
     let dir = FixtureDir::new();
     let output = Command::new(env!("CARGO_BIN_EXE_runnel-ops"))
-        .args(["flat-parts", "--connection"])
-        .arg(dir.connection())
+        .args(["flat-parts", "--pipeline"])
+        .arg(dir.pipeline())
         .arg("--json")
         .output()
         .expect("run runnel-ops flat-parts");
@@ -90,8 +90,8 @@ fn a_connection_that_does_not_load_is_refused_with_its_diagnostics() {
 fn assert_compaction_refused(format: &str) {
     let dir = FixtureDir::flat_parts(format);
     let output = Command::new(env!("CARGO_BIN_EXE_runnel-ops"))
-        .args(["flat-parts", "--connection"])
-        .arg(dir.connection())
+        .args(["flat-parts", "--pipeline"])
+        .arg(dir.pipeline())
         .args(["--compact", "--json"])
         .output()
         .expect("run runnel-ops flat-parts");

@@ -1,4 +1,4 @@
-//! Loading the three documents of a connection, offline, with the registrations `runnel-enrich` needs.
+//! Loading the three documents of a pipeline, offline, with the registrations `runnel-enrich` needs.
 
 use std::path::Path;
 
@@ -20,13 +20,13 @@ pub fn register() {
     runnel_runtime::derived::family::register().expect("output source registration rejected");
 }
 
-/// Loads the connection document and the source and destination documents it links, offline.
+/// Loads the pipeline document and the source and destination documents it links, offline.
 pub fn load_documents_offline(
-    connection: Option<&Path>,
+    pipeline: Option<&Path>,
     stage: Option<&str>,
 ) -> Result<ValidatedConfiguration, ValidationFailure> {
     load::load_stage(
-        connection,
+        pipeline,
         runnel_core::transform::Tool::Enrich,
         stage,
         register,

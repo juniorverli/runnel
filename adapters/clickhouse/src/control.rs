@@ -9,12 +9,12 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
-/// One holder of the run lease of a connection. The lease is a claim in the insert-only log
+/// One holder of the run lease of a pipeline. The lease is a claim in the insert-only log
 /// `<table_prefix>_lease_log`; see [`ClickHouseControlStore::acquire_lease`] for what it does and
 /// does not guarantee.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Lease {
-    pub connection_id: String,
+    pub pipeline_id: String,
     pub run_id: String,
     pub attempt_id: String,
     pub owner: String,
@@ -25,7 +25,7 @@ pub struct Lease {
 impl Lease {
     fn params(&self) -> BTreeMap<String, String> {
         let mut params = BTreeMap::new();
-        params.insert("conn".to_owned(), self.connection_id.clone());
+        params.insert("conn".to_owned(), self.pipeline_id.clone());
         params.insert("run".to_owned(), self.run_id.clone());
         params.insert("att".to_owned(), self.attempt_id.clone());
         params.insert("owner".to_owned(), self.owner.clone());
@@ -122,17 +122,17 @@ pub fn digest_parts(parts: &[&str]) -> String {
     hex::encode(hasher.finalize())
 }
 
-/// Deterministic `insert_deduplication_token` derived from connection, run key, and stream key.
-pub fn deduplication_token(connection_id: &str, run_key: &str, stream_key: &str) -> String {
-    digest_parts(&[connection_id, run_key, stream_key])
+/// Deterministic `insert_deduplication_token` derived from pipeline, run key, and stream key.
+pub fn deduplication_token(pipeline_id: &str, run_key: &str, stream_key: &str) -> String {
+    digest_parts(&[pipeline_id, run_key, stream_key])
 }
 
 /// The `query_id` of the statement that appends the rows of one stream of one run. It does not
 /// contain the attempt, so a retry names the statement an earlier attempt sent.
-pub fn append_query_id(connection_id: &str, run_id: &str, stream_key: &str) -> String {
+pub fn append_query_id(pipeline_id: &str, run_id: &str, stream_key: &str) -> String {
     format!(
         "runnel-append-{}",
-        &digest_parts(&[connection_id, run_id, stream_key])[..32]
+        &digest_parts(&[pipeline_id, run_id, stream_key])[..32]
     )
 }
 
@@ -172,33 +172,33 @@ impl ClickHouseControlStore {
     ) -> Result<(), &'static str> {
         let control_sql = format!(
             "CREATE TABLE IF NOT EXISTS {} (\
-                connection_id String, \
+                pipeline_id String, \
                 run_id String, \
                 status String, \
                 recorded_at DateTime64(6, 'UTC'), \
                 payload String\
-            ) ENGINE = MergeTree() ORDER BY (connection_id, run_id)",
+            ) ENGINE = MergeTree() ORDER BY (pipeline_id, run_id)",
             self.control_table()
         );
         client.execute_sql(http, &control_sql, &BTreeMap::new(), None)?;
 
         let lease_sql = format!(
             "CREATE TABLE IF NOT EXISTS {} (\
-                connection_id String, \
+                pipeline_id String, \
                 run_id String, \
                 attempt_id String, \
                 owner String, \
                 acquired_at_ms Int64, \
                 expires_at_ms Int64, \
                 generation UInt64\
-            ) ENGINE = MergeTree() ORDER BY (connection_id, generation, acquired_at_ms)",
+            ) ENGINE = MergeTree() ORDER BY (pipeline_id, generation, acquired_at_ms)",
             self.lease_table()
         );
         client.execute_sql(http, &lease_sql, &BTreeMap::new(), None)?;
         Ok(())
     }
 
-    /// Take the run lease of the connection, or fail with `lease_held`.
+    /// Take the run lease of the pipeline, or fail with `lease_held`.
     ///
     /// ClickHouse has no conditional write, so the lease is built from an insert-only log and a
     /// read that follows the writer's own insert: the claim is inserted (the server's clock sets
@@ -251,7 +251,7 @@ impl ClickHouseControlStore {
         let mut params = lease.params();
         params.insert("ttl".to_owned(), lease.ttl_ms.to_string());
         let sql = format!(
-            "INSERT INTO {} (connection_id, run_id, attempt_id, owner, acquired_at_ms, expires_at_ms, generation) SELECT {{conn:String}}, {{run:String}}, {{att:String}}, {{owner:String}}, toUnixTimestamp64Milli(now64(3)), toUnixTimestamp64Milli(now64(3)) + {{ttl:UInt64}}, toUInt64(0)",
+            "INSERT INTO {} (pipeline_id, run_id, attempt_id, owner, acquired_at_ms, expires_at_ms, generation) SELECT {{conn:String}}, {{run:String}}, {{att:String}}, {{owner:String}}, toUnixTimestamp64Milli(now64(3)), toUnixTimestamp64Milli(now64(3)) + {{ttl:UInt64}}, toUInt64(0)",
             self.lease_table()
         );
         client.execute_sql(http, &sql, &params, None)?;
@@ -266,7 +266,7 @@ impl ClickHouseControlStore {
         lease: &Lease,
     ) -> Result<(), &'static str> {
         let sql = format!(
-            "INSERT INTO {} (connection_id, run_id, attempt_id, owner, acquired_at_ms, expires_at_ms, generation) SELECT {{conn:String}}, {{run:String}}, {{att:String}}, {{owner:String}}, toUnixTimestamp64Milli(now64(3)), toUInt64(0), toUInt64(1)",
+            "INSERT INTO {} (pipeline_id, run_id, attempt_id, owner, acquired_at_ms, expires_at_ms, generation) SELECT {{conn:String}}, {{run:String}}, {{att:String}}, {{owner:String}}, toUnixTimestamp64Milli(now64(3)), toUInt64(0), toUInt64(1)",
             self.lease_table()
         );
         client.execute_sql(http, &sql, &lease.params(), None)?;
@@ -282,7 +282,7 @@ impl ClickHouseControlStore {
         lease: &Lease,
     ) -> Result<u64, &'static str> {
         let sql = format!(
-            "SELECT count() FROM (SELECT run_id, attempt_id, owner FROM {} WHERE connection_id = {{conn:String}} GROUP BY run_id, attempt_id, owner HAVING max(generation) = 0 AND max(expires_at_ms) > toUnixTimestamp64Milli(now64(3)) AND NOT (run_id = {{run:String}} AND attempt_id = {{att:String}} AND owner = {{owner:String}})) FORMAT TabSeparated",
+            "SELECT count() FROM (SELECT run_id, attempt_id, owner FROM {} WHERE pipeline_id = {{conn:String}} GROUP BY run_id, attempt_id, owner HAVING max(generation) = 0 AND max(expires_at_ms) > toUnixTimestamp64Milli(now64(3)) AND NOT (run_id = {{run:String}} AND attempt_id = {{att:String}} AND owner = {{owner:String}})) FORMAT TabSeparated",
             self.lease_table()
         );
         client
@@ -320,14 +320,14 @@ impl ClickHouseControlStore {
         &self,
         client: &ClickHouseClient,
         http: &mut (impl HttpPort + ?Sized),
-        connection_id: &str,
+        pipeline_id: &str,
         run_id: &str,
     ) -> Result<bool, &'static str> {
         let mut params = BTreeMap::new();
-        params.insert("conn".to_owned(), connection_id.to_owned());
+        params.insert("conn".to_owned(), pipeline_id.to_owned());
         params.insert("run".to_owned(), run_id.to_owned());
         let sql = format!(
-            "SELECT count() FROM {} WHERE connection_id = {{conn:String}} AND run_id = {{run:String}} AND status = '{STATUS_SUCCEEDED}' FORMAT TabSeparated",
+            "SELECT count() FROM {} WHERE pipeline_id = {{conn:String}} AND run_id = {{run:String}} AND status = '{STATUS_SUCCEEDED}' FORMAT TabSeparated",
             self.control_table()
         );
         let resp = client.execute_sql(http, &sql, &params, None)?;
@@ -340,7 +340,7 @@ impl ClickHouseControlStore {
     }
 
     /// The generation a run gives a stream: one more than the number of other runs of the
-    /// connection that published the stream. The control table is the only state of the
+    /// pipeline that published the stream. The control table is the only state of the
     /// stream, and a publication marker with the status `published` is the record that a run
     /// replaced or extended it. A retry of the same run counts the same runs and takes the same
     /// generation, because its own markers are left out.
@@ -348,16 +348,16 @@ impl ClickHouseControlStore {
         &self,
         client: &ClickHouseClient,
         http: &mut (impl HttpPort + ?Sized),
-        connection_id: &str,
+        pipeline_id: &str,
         run_id: &str,
         stream_key: &str,
     ) -> Result<i64, &'static str> {
         let mut params = BTreeMap::new();
-        params.insert("conn".to_owned(), connection_id.to_owned());
+        params.insert("conn".to_owned(), pipeline_id.to_owned());
         params.insert("run".to_owned(), run_id.to_owned());
         params.insert("stream".to_owned(), stream_key.to_owned());
         let sql = format!(
-            "SELECT uniqExact(run_id) FROM {} WHERE connection_id = {{conn:String}} AND run_id != {{run:String}} AND status = '{STATUS_PUBLISHED}' AND JSONExtractString(payload, 'stream_key') = {{stream:String}} FORMAT TabSeparated",
+            "SELECT uniqExact(run_id) FROM {} WHERE pipeline_id = {{conn:String}} AND run_id != {{run:String}} AND status = '{STATUS_PUBLISHED}' AND JSONExtractString(payload, 'stream_key') = {{stream:String}} FORMAT TabSeparated",
             self.control_table()
         );
         let resp = client.execute_sql(http, &sql, &params, None)?;
@@ -373,23 +373,23 @@ impl ClickHouseControlStore {
     }
 
     /// The committed cursor of one stream: the cursor of the `published` marker with the highest
-    /// generation among the other runs of the connection. A marker of the run itself is left
+    /// generation among the other runs of the pipeline. A marker of the run itself is left
     /// out, so a retry reads the range its first attempt read, and a stream that run already
     /// published keeps the cursor of that publication.
     pub fn committed_cursor(
         &self,
         client: &ClickHouseClient,
         http: &mut (impl HttpPort + ?Sized),
-        connection_id: &str,
+        pipeline_id: &str,
         run_id: &str,
         stream_key: &str,
     ) -> Result<Option<CursorRecord>, &'static str> {
         let mut params = BTreeMap::new();
-        params.insert("conn".to_owned(), connection_id.to_owned());
+        params.insert("conn".to_owned(), pipeline_id.to_owned());
         params.insert("run".to_owned(), run_id.to_owned());
         params.insert("stream".to_owned(), stream_key.to_owned());
         let sql = format!(
-            "SELECT payload FROM {} WHERE connection_id = {{conn:String}} AND run_id != {{run:String}} AND status = '{STATUS_PUBLISHED}' AND JSONExtractString(payload, 'stream_key') = {{stream:String}} AND JSONHas(payload, 'cursor') ORDER BY JSONExtractInt(payload, 'cursor', 'generation') DESC, recorded_at DESC LIMIT 1 FORMAT JSONEachRow",
+            "SELECT payload FROM {} WHERE pipeline_id = {{conn:String}} AND run_id != {{run:String}} AND status = '{STATUS_PUBLISHED}' AND JSONExtractString(payload, 'stream_key') = {{stream:String}} AND JSONHas(payload, 'cursor') ORDER BY JSONExtractInt(payload, 'cursor', 'generation') DESC, recorded_at DESC LIMIT 1 FORMAT JSONEachRow",
             self.control_table()
         );
         let rows = client.query_json_rows(http, &sql, &params)?;
@@ -412,14 +412,14 @@ impl ClickHouseControlStore {
         &self,
         client: &ClickHouseClient,
         http: &mut (impl HttpPort + ?Sized),
-        connection_id: &str,
+        pipeline_id: &str,
         run_id: &str,
     ) -> Result<Vec<(String, PublicationMarker)>, &'static str> {
         let mut params = BTreeMap::new();
-        params.insert("conn".to_owned(), connection_id.to_owned());
+        params.insert("conn".to_owned(), pipeline_id.to_owned());
         params.insert("run".to_owned(), run_id.to_owned());
         let sql = format!(
-            "SELECT status, payload FROM {} WHERE connection_id = {{conn:String}} AND run_id = {{run:String}} AND status IN ('{STATUS_PUBLISHING}', '{STATUS_PUBLISHED}') ORDER BY recorded_at FORMAT JSONEachRow",
+            "SELECT status, payload FROM {} WHERE pipeline_id = {{conn:String}} AND run_id = {{run:String}} AND status IN ('{STATUS_PUBLISHING}', '{STATUS_PUBLISHED}') ORDER BY recorded_at FORMAT JSONEachRow",
             self.control_table()
         );
         let mut markers = Vec::new();
@@ -443,26 +443,26 @@ impl ClickHouseControlStore {
         &self,
         client: &ClickHouseClient,
         http: &mut (impl HttpPort + ?Sized),
-        connection_id: &str,
+        pipeline_id: &str,
         run_id: &str,
         status: &str,
         marker: &PublicationMarker,
     ) -> Result<(), &'static str> {
         let payload = serde_json::to_string(marker).map_err(|_| "json_serialize_failed")?;
-        self.record_terminal(client, http, connection_id, run_id, status, &payload)
+        self.record_terminal(client, http, pipeline_id, run_id, status, &payload)
     }
 
     pub fn record_terminal(
         &self,
         client: &ClickHouseClient,
         http: &mut (impl HttpPort + ?Sized),
-        connection_id: &str,
+        pipeline_id: &str,
         run_id: &str,
         status: &str,
         terminal_json: &str,
     ) -> Result<(), &'static str> {
         let row = serde_json::json!({
-            "connection_id": connection_id,
+            "pipeline_id": pipeline_id,
             "run_id": run_id,
             "status": status,
             "recorded_at": chrono::Utc::now().format("%Y-%m-%d %H:%M:%S%.6f").to_string(),

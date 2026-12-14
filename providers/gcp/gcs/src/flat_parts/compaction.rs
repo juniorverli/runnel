@@ -11,7 +11,7 @@
 //! Safety. The merged file is written create-only and read back: its bytes must hash as the merge
 //! produced them, and its rows must be the sum of the sources' rows, or the sources are kept and
 //! the output is removed. Only then are the sources deleted, each at the generation that was listed.
-//! A control record per stream (`connections/<connection>/flat-parts-compaction/<stream>.json`) names
+//! A control record per stream (`pipelines/<pipeline>/flat-parts-compaction/<stream>.json`) names
 //! the compaction before its output is written, and each output after it is verified. A crash in
 //! between leaves that record, and the next run finishes or undoes the compaction: a source the
 //! record names is never merged a second time, because its rows are already in the output. A
@@ -70,7 +70,7 @@ pub struct Pending {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CompactionRecord {
     pub schema_version: u32,
-    pub connection_id: String,
+    pub pipeline_id: String,
     pub stream: String,
     /// Compacted files holding rows of the stream's current list. A replaced list retires them.
     #[serde(default)]
@@ -81,10 +81,10 @@ pub struct CompactionRecord {
 }
 
 impl CompactionRecord {
-    fn empty(connection_id: &str, stream: &str) -> Self {
+    fn empty(pipeline_id: &str, stream: &str) -> Self {
         Self {
             schema_version: RECORD_SCHEMA_VERSION,
-            connection_id: connection_id.to_owned(),
+            pipeline_id: pipeline_id.to_owned(),
             stream: stream.to_owned(),
             outputs: Vec::new(),
             pending: None,
@@ -94,8 +94,8 @@ impl CompactionRecord {
 
 /// The control path of a stream's compaction record. Its own folder, so it never meets the
 /// publication record of another stream.
-pub fn record_path(connection_id: &str, dir: &str) -> String {
-    format!("connections/{connection_id}/flat-parts-compaction/{dir}.json")
+pub fn record_path(pipeline_id: &str, dir: &str) -> String {
+    format!("pipelines/{pipeline_id}/flat-parts-compaction/{dir}.json")
 }
 
 /// The name of a compacted file holding the rows of one closed day.
@@ -169,7 +169,7 @@ where
     C: CommitControlPort + ?Sized,
     D: PublishedObjectPort + ?Sized,
 {
-    let (state, _) = read_state(control, target.connection_id, stream, limits.timeout)?;
+    let (state, _) = read_state(control, target.pipeline_id, stream, limits.timeout)?;
     if !state.complete() {
         return Err(CompactionError::PublicationPending);
     }
@@ -311,7 +311,7 @@ where
     };
     update_record(
         control,
-        target.connection_id,
+        target.pipeline_id,
         stream,
         limits.timeout,
         |record| {
@@ -326,7 +326,7 @@ where
     let mut owned = false;
     update_record(
         control,
-        target.connection_id,
+        target.pipeline_id,
         stream,
         limits.timeout,
         |record| {
@@ -358,7 +358,7 @@ where
         abandon(
             control,
             data,
-            target.connection_id,
+            target.pipeline_id,
             stream,
             &pending,
             limits.timeout,
@@ -366,12 +366,12 @@ where
         return Err(CompactionError::Verification(code));
     }
     // The view must still be the list this compaction began on; a replacement retires the output.
-    let (state, _) = read_state(control, target.connection_id, stream, limits.timeout)?;
+    let (state, _) = read_state(control, target.pipeline_id, stream, limits.timeout)?;
     if state.base != base {
         abandon(
             control,
             data,
-            target.connection_id,
+            target.pipeline_id,
             stream,
             &pending,
             limits.timeout,
@@ -386,7 +386,7 @@ where
     }
     settle(
         control,
-        target.connection_id,
+        target.pipeline_id,
         stream,
         &pending,
         limits.timeout,
@@ -415,7 +415,7 @@ where
     C: CommitControlPort + ?Sized,
     D: PublishedObjectPort + ?Sized,
 {
-    let (record, _) = read_record(control, target.connection_id, stream, timeout)?;
+    let (record, _) = read_record(control, target.pipeline_id, stream, timeout)?;
     let Some(pending) = record.pending else {
         return Ok(());
     };
@@ -426,23 +426,16 @@ where
         for source in &pending.sources {
             data.delete_published(&source.name, source.generation, timeout)?;
         }
-        return settle(control, target.connection_id, stream, &pending, timeout);
+        return settle(control, target.pipeline_id, stream, &pending, timeout);
     }
-    abandon(
-        control,
-        data,
-        target.connection_id,
-        stream,
-        &pending,
-        timeout,
-    )
+    abandon(control, data, target.pipeline_id, stream, &pending, timeout)
 }
 
 /// Undo a compaction: its output is removed (its sources are untouched) and the record forgets it.
 fn abandon<C, D>(
     control: &mut C,
     data: &mut D,
-    connection_id: &str,
+    pipeline_id: &str,
     stream: &FlatStream,
     pending: &Pending,
     timeout: Duration,
@@ -454,7 +447,7 @@ where
     if let Some(generation) = output_generation(data, &pending.output, timeout)? {
         data.delete_published(&pending.output.name, generation, timeout)?;
     }
-    update_record(control, connection_id, stream, timeout, |record| {
+    update_record(control, pipeline_id, stream, timeout, |record| {
         if record
             .pending
             .as_ref()
@@ -471,7 +464,7 @@ where
 /// no longer named by any file. A record the replacement already cleared stays cleared.
 fn settle<C>(
     control: &mut C,
-    connection_id: &str,
+    pipeline_id: &str,
     stream: &FlatStream,
     pending: &Pending,
     timeout: Duration,
@@ -479,7 +472,7 @@ fn settle<C>(
 where
     C: CommitControlPort + ?Sized,
 {
-    update_record(control, connection_id, stream, timeout, |record| {
+    update_record(control, pipeline_id, stream, timeout, |record| {
         record.outputs.retain(|output| {
             !pending
                 .sources
@@ -505,7 +498,7 @@ where
 pub(crate) fn retire_outputs<C, D>(
     control: &mut C,
     data: &mut D,
-    connection_id: &str,
+    pipeline_id: &str,
     stream: &FlatStream,
     timeout: Duration,
 ) -> Result<u64, CommitError>
@@ -513,7 +506,7 @@ where
     C: CommitControlPort + ?Sized,
     D: PublishedObjectPort + ?Sized,
 {
-    let (record, _) = read_record(control, connection_id, stream, timeout)?;
+    let (record, _) = read_record(control, pipeline_id, stream, timeout)?;
     let mut doomed = record.outputs.clone();
     doomed.extend(
         record
@@ -532,7 +525,7 @@ where
             deleted += 1;
         }
     }
-    update_record(control, connection_id, stream, timeout, |record| {
+    update_record(control, pipeline_id, stream, timeout, |record| {
         record
             .outputs
             .retain(|output| !doomed.iter().any(|gone| gone.name == output.name));
@@ -567,17 +560,17 @@ fn output_generation<D: PublishedObjectPort + ?Sized>(
 
 fn read_record<C: CommitControlPort + ?Sized>(
     control: &mut C,
-    connection_id: &str,
+    pipeline_id: &str,
     stream: &FlatStream,
     timeout: Duration,
 ) -> Result<(CompactionRecord, Option<u64>), CommitError> {
-    let Some(stored) = control.read(&record_path(connection_id, &stream.dir), timeout)? else {
-        return Ok((CompactionRecord::empty(connection_id, &stream.key), None));
+    let Some(stored) = control.read(&record_path(pipeline_id, &stream.dir), timeout)? else {
+        return Ok((CompactionRecord::empty(pipeline_id, &stream.key), None));
     };
     let record: CompactionRecord =
         serde_json::from_slice(&stored.bytes).map_err(|_| CommitError::InvalidManifest)?;
     if record.schema_version != RECORD_SCHEMA_VERSION
-        || record.connection_id != connection_id
+        || record.pipeline_id != pipeline_id
         || record.stream != stream.key
     {
         return Err(CommitError::InvalidManifest);
@@ -589,7 +582,7 @@ fn read_record<C: CommitControlPort + ?Sized>(
 /// A `change` that leaves the record as it was writes nothing.
 fn update_record<C, E>(
     control: &mut C,
-    connection_id: &str,
+    pipeline_id: &str,
     stream: &FlatStream,
     timeout: Duration,
     mut change: impl FnMut(&mut CompactionRecord) -> Result<(), E>,
@@ -599,7 +592,7 @@ where
     E: From<CommitError>,
 {
     for _ in 0..RECORD_ATTEMPTS {
-        let (mut record, expected) = read_record(control, connection_id, stream, timeout)?;
+        let (mut record, expected) = read_record(control, pipeline_id, stream, timeout)?;
         let before = record.clone();
         change(&mut record)?;
         if record == before {
@@ -607,7 +600,7 @@ where
         }
         let bytes = serde_json::to_vec(&record).map_err(|_| CommitError::InvalidManifest)?;
         match control.compare_and_swap(
-            &record_path(connection_id, &stream.dir),
+            &record_path(pipeline_id, &stream.dir),
             expected,
             bytes,
             timeout,

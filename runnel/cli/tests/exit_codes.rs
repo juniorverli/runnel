@@ -57,7 +57,7 @@ fn run_with_options(
     let dir = &workspace.0;
     std::fs::write(dir.join("source.yaml"), SOURCE).unwrap();
     std::fs::write(
-        dir.join("connection.yaml"),
+        dir.join("pipeline.yaml"),
         "id: exit-codes\nlimits:\n  max_retries: 0\nstreams:\n  - name: items\n    sync_mode: full_refresh\n",
     )
     .unwrap();
@@ -73,8 +73,8 @@ fn run_with_options(
         "run".to_owned(),
         "--source".to_owned(),
         dir.join(source).to_string_lossy().into_owned(),
-        "--connection".to_owned(),
-        dir.join("connection.yaml").to_string_lossy().into_owned(),
+        "--pipeline".to_owned(),
+        dir.join("pipeline.yaml").to_string_lossy().into_owned(),
         "--destination".to_owned(),
         dir.join("destination.yaml").to_string_lossy().into_owned(),
         "--json".to_owned(),
@@ -110,7 +110,7 @@ fn input_the_run_cannot_start_from_exits_2() {
     let output = Command::new(env!("CARGO_BIN_EXE_runnel"))
         .args([
             "run",
-            "--connection",
+            "--pipeline",
             &workspace.0.join("missing.yaml").to_string_lossy(),
             "--json",
         ])

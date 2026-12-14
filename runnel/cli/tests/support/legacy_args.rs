@@ -1,7 +1,7 @@
-//! Test-only: compose the Connection bundle a test spells as three separate settings files.
+//! Test-only: compose the Pipeline bundle a test spells as three separate settings files.
 //!
-//! `--source <manifest> --connection <settings> --destination <settings>` becomes a private bundle:
-//! the manifest under `manifests/<id>/manifest.yaml` and one Connection document whose `source` and
+//! `--source <manifest> --pipeline <settings> --destination <settings>` becomes a private bundle:
+//! the manifest under `manifests/<id>/manifest.yaml` and one Pipeline document whose `source` and
 //! `destination` blocks hold the values of the two settings files. An invocation without a
 //! destination gets a stand-in one, for the commands that read a source and never write.
 
@@ -18,7 +18,7 @@ thread_local! {
     static LAST_DOCUMENTS: RefCell<Option<(PathBuf, PathBuf)>> = const { RefCell::new(None) };
 }
 
-/// The `(manifest, connection)` documents the last [`expand`] wrote, when it composed one.
+/// The `(manifest, pipeline)` documents the last [`expand`] wrote, when it composed one.
 pub(crate) fn last_documents() -> Option<(PathBuf, PathBuf)> {
     LAST_DOCUMENTS.with(|slot| slot.borrow().clone())
 }
@@ -32,7 +32,7 @@ const OUTPUT_FIELDS: [&str; 7] = [
     "raw_path",
     "schema_drift",
 ];
-/// The fields of the settings that belong to the `source` block; the rest stay on the Connection.
+/// The fields of the settings that belong to the `source` block; the rest stay on the Pipeline.
 const SOURCE_FIELDS: [&str; 4] = ["config", "secrets", "budget_group", "network"];
 
 pub(crate) fn command(args: &[&str]) -> std::process::Command {
@@ -57,39 +57,39 @@ pub(crate) fn expand(args: &[String]) -> Vec<String> {
 /// [`expand`] with the input paths resolved against `base`: a test that runs the binary from
 /// another directory still names readable files.
 ///
-/// Every command that loads a connection takes `--connection` alone, so a `--source` on such a
+/// Every command that loads a pipeline takes `--pipeline` alone, so a `--source` on such a
 /// command is always rewritten; `manifest infer-schema` and `manifest detect-pagination` are two of
-/// them, and annotate the manifest their Connection names. `connection` takes a source id under
-/// `--source` itself, and the other `manifest` commands take no Connection: both are left as written.
+/// them, and annotate the manifest their Pipeline names. `pipeline` takes a source id under
+/// `--source` itself, and the other `manifest` commands take no Pipeline: both are left as written.
 pub(crate) fn expand_in(args: &[String], base: &Path) -> Vec<String> {
     let first = args.first().map(String::as_str).unwrap_or("");
     let second = args.get(1).map(String::as_str).unwrap_or("");
-    if first == "connection"
+    if first == "pipeline"
         || (first == "manifest" && !matches!(second, "infer-schema" | "detect-pagination"))
     {
         return args.to_vec();
     }
-    let (source, connection, destination, mut rest) = split(args);
+    let (source, pipeline, destination, mut rest) = split(args);
     let resolve = |path: Option<String>| path.map(|path| resolve_path(base, &path));
-    let (source, connection, destination) =
-        (resolve(source), resolve(connection), resolve(destination));
-    // A Connection document alone is already the form the product keeps.
+    let (source, pipeline, destination) =
+        (resolve(source), resolve(pipeline), resolve(destination));
+    // A Pipeline document alone is already the form the product keeps.
     let Some(source) = source else {
         return args.to_vec();
     };
-    let Some(connection) = connection else {
-        panic!("legacy args: --source without --connection is not a form the product keeps");
+    let Some(pipeline) = pipeline else {
+        panic!("legacy args: --source without --pipeline is not a form the product keeps");
     };
-    // A connection that cannot be read or parsed reaches the product as it is, so the product
+    // A pipeline that cannot be read or parsed reaches the product as it is, so the product
     // reports the diagnostic.
-    if read(&connection).is_err() {
-        rest.push("--connection".into());
-        rest.push(connection);
+    if read(&pipeline).is_err() {
+        rest.push("--pipeline".into());
+        rest.push(pipeline);
         return rest;
     }
-    let document = connection_document(&source, &connection, destination.as_deref())
+    let document = pipeline_document(&source, &pipeline, destination.as_deref())
         .unwrap_or_else(|error| panic!("legacy args: {error}"));
-    rest.push("--connection".into());
+    rest.push("--pipeline".into());
     rest.push(document.to_string_lossy().into_owned());
     rest
 }
@@ -104,7 +104,7 @@ fn resolve_path(base: &Path, path: &str) -> String {
 
 fn split(args: &[String]) -> (Option<String>, Option<String>, Option<String>, Vec<String>) {
     let mut rest = Vec::new();
-    let (mut source, mut connection, mut destination) = (None, None, None);
+    let (mut source, mut pipeline, mut destination) = (None, None, None);
     let mut index = 0;
     while index < args.len() {
         let argument = &args[index];
@@ -116,8 +116,8 @@ fn split(args: &[String]) -> (Option<String>, Option<String>, Option<String>, Ve
             consume(&mut source);
             continue;
         }
-        if argument == "--connection" {
-            consume(&mut connection);
+        if argument == "--pipeline" {
+            consume(&mut pipeline);
             continue;
         }
         if argument == "--destination" {
@@ -126,8 +126,8 @@ fn split(args: &[String]) -> (Option<String>, Option<String>, Option<String>, Ve
         }
         if let Some(value) = argument.strip_prefix("--source=") {
             source = Some(value.to_owned());
-        } else if let Some(value) = argument.strip_prefix("--connection=") {
-            connection = Some(value.to_owned());
+        } else if let Some(value) = argument.strip_prefix("--pipeline=") {
+            pipeline = Some(value.to_owned());
         } else if let Some(value) = argument.strip_prefix("--destination=") {
             destination = Some(value.to_owned());
         } else {
@@ -135,7 +135,7 @@ fn split(args: &[String]) -> (Option<String>, Option<String>, Option<String>, Ve
         }
         index += 1;
     }
-    (source, connection, destination, rest)
+    (source, pipeline, destination, rest)
 }
 
 fn read(path: &str) -> Result<Value, String> {
@@ -155,7 +155,7 @@ fn write(path: &Path, value: &Value) -> Result<(), String> {
 
 fn bundle() -> PathBuf {
     let dir = std::env::temp_dir().join(format!("runnel-legacy-{}", uuid::Uuid::new_v4()));
-    let _ = std::fs::create_dir_all(dir.join("connections"));
+    let _ = std::fs::create_dir_all(dir.join("pipelines"));
     let _ = std::fs::create_dir_all(dir.join("control"));
     dir
 }
@@ -176,16 +176,16 @@ fn stand_in_destination(dir: &Path) -> Value {
     destination
 }
 
-fn connection_document(
+fn pipeline_document(
     source: &str,
-    connection: &str,
+    pipeline: &str,
     destination: Option<&str>,
 ) -> Result<PathBuf, String> {
     let dir = bundle();
     let source_value = read(source).ok();
-    let connection_value = read(connection)?;
-    if connection_value.get("kind").and_then(Value::as_str) == Some("connection") {
-        return Err("the connection already is a Connection document".into());
+    let pipeline_value = read(pipeline)?;
+    if pipeline_value.get("kind").and_then(Value::as_str) == Some("pipeline") {
+        return Err("the pipeline already is a Pipeline document".into());
     }
     let destination_value = match destination {
         Some(path) => read(path).unwrap_or_else(|_| json!({})),
@@ -207,16 +207,16 @@ fn connection_document(
     let mut source_block = Map::new();
     source_block.insert("manifest".into(), json!(source_id));
     for field in SOURCE_FIELDS {
-        if let Some(value) = connection_value.get(field) {
+        if let Some(value) = pipeline_value.get(field) {
             source_block.insert(field.to_owned(), value.clone());
         }
     }
     if source_value.is_some()
-        && connection_value.get("id").is_none()
-        && connection_value.get("config").is_none()
+        && pipeline_value.get("id").is_none()
+        && pipeline_value.get("config").is_none()
     {
         // A bare configuration object: the whole value is the source configuration.
-        source_block.insert("config".into(), connection_value.clone());
+        source_block.insert("config".into(), pipeline_value.clone());
     }
 
     let (mut config, mut secrets, mut output) = (Map::new(), Map::new(), Map::new());
@@ -245,7 +245,7 @@ fn connection_document(
         destination_block.insert("secrets".into(), Value::Object(secrets));
     }
 
-    let mut connection_doc: Map<String, Value> = connection_value
+    let mut pipeline_doc: Map<String, Value> = pipeline_value
         .as_object()
         .cloned()
         .unwrap_or_default()
@@ -253,29 +253,29 @@ fn connection_document(
         .filter(|(key, _)| !SOURCE_FIELDS.contains(&key.as_str()))
         .filter(|(key, _)| !matches!(key.as_str(), "source" | "destination" | "output"))
         .collect();
-    if connection_value.get("id").is_none() && connection_value.get("streams").is_none() {
-        // A bare configuration object holds no field of the Connection.
-        connection_doc.clear();
+    if pipeline_value.get("id").is_none() && pipeline_value.get("streams").is_none() {
+        // A bare configuration object holds no field of the Pipeline.
+        pipeline_doc.clear();
     }
-    connection_doc.insert("api_version".into(), json!("runnel/v1"));
-    connection_doc.insert("kind".into(), json!("connection"));
-    connection_doc.insert(
+    pipeline_doc.insert("api_version".into(), json!("runnel/v1"));
+    pipeline_doc.insert("kind".into(), json!("pipeline"));
+    pipeline_doc.insert(
         "id".into(),
         json!(
-            connection_value
+            pipeline_value
                 .get("id")
                 .and_then(Value::as_str)
                 .map(identifier)
-                .unwrap_or_else(|| identifier(&format!("{source_id}-connection")))
+                .unwrap_or_else(|| identifier(&format!("{source_id}-pipeline")))
         ),
     );
-    connection_doc.insert("source".into(), Value::Object(source_block));
-    connection_doc.insert("destination".into(), Value::Object(destination_block));
+    pipeline_doc.insert("source".into(), Value::Object(source_block));
+    pipeline_doc.insert("destination".into(), Value::Object(destination_block));
     if !output.is_empty() {
-        connection_doc.insert("output".into(), Value::Object(output));
+        pipeline_doc.insert("output".into(), Value::Object(output));
     }
-    let path = dir.join("connections").join("connection.yaml");
-    write(&path, &Value::Object(connection_doc))?;
+    let path = dir.join("pipelines").join("pipeline.yaml");
+    write(&path, &Value::Object(pipeline_doc))?;
     LAST_DOCUMENTS.with(|slot| {
         *slot.borrow_mut() = Some((manifest, path.clone()));
     });
@@ -297,7 +297,7 @@ fn identifier(text: &str) -> String {
     }
     let mut out = out.trim_matches('-').to_owned();
     if out.is_empty() {
-        out.push_str("connection");
+        out.push_str("pipeline");
     }
     if !out
         .chars()

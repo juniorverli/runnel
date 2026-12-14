@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Item 4 of the cloud proof: POST /pubsub against a local `runnel serve`, with Pub/Sub push
-# bodies built by hand. Two services run in turn, each on loopback with the connection document of
-# one connection, because a service runs one configured connection.
+# bodies built by hand. Two services run in turn, each on loopback with the pipeline document of
+# one pipeline, because a service runs one configured pipeline.
 #
 #   service A, the PokeAPI origin: happy path, the same messageId twice, a malformed body, a body
-#     over 64 KiB, and a body that names another connection (the body is ignored).
-#   service B, a connection whose PokeAPI path does not exist: the first delivery of a failing run,
+#     over 64 KiB, and a body that names another pipeline (the body is ignored).
+#   service B, a pipeline whose PokeAPI path does not exist: the first delivery of a failing run,
 #     then its redelivery.
 #
 # Each case is checked against the documented answer. A 2xx acknowledges the message; a non-2xx
@@ -29,13 +29,13 @@ HTTP_CODE=""
 HTTP_BODY=""
 SERVE_PID=""
 
-# Starts `runnel serve` on a free loopback port for one connection document and waits until it
+# Starts `runnel serve` on a free loopback port for one pipeline document and waits until it
 # answers. Sets SERVE_PID and SERVE_PORT.
 start_service() {
     local config="$1" label="$2" port
     cloud_proof_free_port 18431
     port="$CLOUD_PROOF_PORT_FREE"
-    "$CLOUD_PROOF_BIN" serve --connection "$config" --bind 127.0.0.1 --port "$port" \
+    "$CLOUD_PROOF_BIN" serve --pipeline "$config" --bind 127.0.0.1 --port "$port" \
         >"$OUT/$label.stdout" 2>"$OUT/$label.stderr" </dev/null &
     SERVE_PID=$!
     SERVE_PORT="$port"
@@ -84,8 +84,8 @@ envelope() {
 
 trap stop_service EXIT
 
-echo "proof: service A, PokeAPI origin connection" >&2
-start_service "$CLOUD_PROOF_WORK/configs/origin/connection.yaml" service-a
+echo "proof: service A, PokeAPI origin pipeline" >&2
+start_service "$CLOUD_PROOF_WORK/configs/origin/pipeline.yaml" service-a
 
 envelope e2e-happy-1 --data '{"name":"proof"}' >"$OUT/bodies/happy.json"
 post_push "$OUT/bodies/happy.json"
@@ -102,16 +102,16 @@ envelope --oversize 65537 >"$OUT/bodies/oversize.json"
 post_push "$OUT/bodies/oversize.json"
 expect_case "body over 64 KiB is refused" 400 'envelope_too_large'
 
-envelope e2e-unknown-1 --data '{"name":"x"}' --attribute connection_id=no-such-connection \
-    --subscription projects/example-project/subscriptions/no-such-connection >"$OUT/bodies/unknown.json"
+envelope e2e-unknown-1 --data '{"name":"x"}' --attribute pipeline_id=no-such-pipeline \
+    --subscription projects/example-project/subscriptions/no-such-pipeline >"$OUT/bodies/unknown.json"
 post_push "$OUT/bodies/unknown.json"
-expect_case "a body naming another connection runs the configured one" 200 '"status":"succeeded"'
+expect_case "a body naming another pipeline runs the configured one" 200 '"status":"succeeded"'
 
 stop_service
 
-echo "proof: service B, failing connection" >&2
+echo "proof: service B, failing pipeline" >&2
 cloud_proof_require_fresh runnel-e2e-failing
-start_service "$CLOUD_PROOF_WORK/configs/failing/connection.yaml" service-b
+start_service "$CLOUD_PROOF_WORK/configs/failing/pipeline.yaml" service-b
 
 envelope e2e-fail-1 --data '{"name":"x"}' >"$OUT/bodies/fail.json"
 post_push "$OUT/bodies/fail.json"

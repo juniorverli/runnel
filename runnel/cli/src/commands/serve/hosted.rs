@@ -1,7 +1,7 @@
-//! `runnel serve --serve-project`: the process side of hosting several connections. It reads the
-//! serve project, runs each run of a Runnel connection in this process (so runs that name one
-//! `budget_group` draw from one window) and each run of a Runnel Transform connection as a `runnel-transform run` child
-//! (`runnel-transform`), answers the routes with a connection selector, and stops within the project's
+//! `runnel serve --serve-project`: the process side of hosting several pipelines. It reads the
+//! serve project, runs each run of a Runnel pipeline in this process (so runs that name one
+//! `budget_group` draw from one window) and each run of a Runnel Transform pipeline as a `runnel-transform run` child
+//! (`runnel-transform`), answers the routes with a pipeline selector, and stops within the project's
 //! shutdown deadline. The loops, the admission and the `after` chains are in `multi`.
 use runnel_runtime::exit::{EXIT_NOT_STARTED, EXIT_SUCCESS};
 use std::collections::BTreeMap;
@@ -19,7 +19,7 @@ use runnel_core::execution::{
 use runnel_runtime::result::Collect;
 use serde_json::{Value, json};
 
-use super::multi::{Host, HostedConnection, HostedRunner, SystemWallClock};
+use super::multi::{Host, HostedPipeline, HostedRunner, SystemWallClock};
 use super::project::{self, ServeProject, Trigger};
 use super::readiness::{self, Readiness};
 use super::routes::{Reply, read_limited};
@@ -34,9 +34,9 @@ use crate::commands::telemetry::Telemetry;
 #[cfg(feature = "otel")]
 use crate::commands::telemetry::trace_context::request_context;
 
-impl maintenance::RunActivity for HostedConnection {
+impl maintenance::RunActivity for HostedPipeline {
     fn is_idle(&self) -> bool {
-        HostedConnection::is_idle(self)
+        HostedPipeline::is_idle(self)
     }
 }
 
@@ -157,21 +157,21 @@ impl RequestObserver for ServeObserver {
     }
 }
 
-/// One hosted connection as the runner and the status route see it.
+/// One hosted pipeline as the runner and the status route see it.
 struct Entry {
-    connection: PathBuf,
+    pipeline: PathBuf,
     pin: Option<String>,
-    /// A Runnel Transform connection: its runs are `runnel-transform run` children.
+    /// A Runnel Transform pipeline: its runs are `runnel-transform run` children.
     transform: bool,
     /// The stage a Runnel Transform run executes, passed as `--stage`.
     stage: Option<String>,
 }
 
-/// Runs each run of a Runnel connection in this process, with the body `runnel run` itself uses,
-/// and each run of a Runnel Transform connection as a `runnel-transform run` child.
+/// Runs each run of a Runnel pipeline in this process, with the body `runnel run` itself uses,
+/// and each run of a Runnel Transform pipeline as a `runnel-transform run` child.
 struct InProcessRunner {
     entries: BTreeMap<String, Entry>,
-    /// Present when the project lists a Runnel Transform connection.
+    /// Present when the project lists a Runnel Transform pipeline.
     transform: Option<TransformRunner>,
     resources: super::super::resources::ResourceArgs,
     runs_sharing: u32,
@@ -181,15 +181,15 @@ struct InProcessRunner {
 }
 
 impl HostedRunner for InProcessRunner {
-    fn run(&self, connection: &HostedConnection, idempotency_key: &str) -> (u16, Vec<u8>) {
-        let Some(entry) = self.entries.get(&connection.id) else {
+    fn run(&self, pipeline: &HostedPipeline, idempotency_key: &str) -> (u16, Vec<u8>) {
+        let Some(entry) = self.entries.get(&pipeline.id) else {
             return (500, br#"{"code":"configuration_invalid"}"#.to_vec());
         };
         if entry.transform {
             return match &self.transform {
                 Some(transform) => transform.run(
-                    &connection.id,
-                    &entry.connection,
+                    &pipeline.id,
+                    &entry.pipeline,
                     entry.stage.as_deref(),
                     entry.pin.as_deref(),
                     idempotency_key,
@@ -198,14 +198,14 @@ impl HostedRunner for InProcessRunner {
             };
         }
         let args = run::hosted_run_args(
-            entry.connection.clone(),
+            entry.pipeline.clone(),
             idempotency_key.to_owned(),
             self.resources.clone(),
         );
         let host = RunHost {
             cancellation: &self.cancellation,
             telemetry: &self.telemetry,
-            connection_pin: entry.pin.clone(),
+            pipeline_pin: entry.pin.clone(),
             runs_sharing: self.runs_sharing,
             request_observer: Some(Arc::clone(&self.observer) as Arc<dyn RequestObserver>),
             process_context: false,
@@ -220,7 +220,7 @@ impl HostedRunner for InProcessRunner {
     }
 }
 
-/// The readiness of every hosted connection: ready only when each is.
+/// The readiness of every hosted pipeline: ready only when each is.
 pub(super) struct HostReadiness {
     entries: Vec<(String, Readiness)>,
 }
@@ -230,8 +230,8 @@ impl HostReadiness {
         Self { entries }
     }
 
-    /// The status and body of `GET /readyz`. The connections are checked at once, each through its
-    /// own cache, so the answer takes as long as the slowest connection, not their sum.
+    /// The status and body of `GET /readyz`. The pipelines are checked at once, each through its
+    /// own cache, so the answer takes as long as the slowest pipeline, not their sum.
     pub(super) fn report(&self) -> (u16, Vec<u8>) {
         let reports: Vec<readiness::Report> = std::thread::scope(|scope| {
             let handles: Vec<_> = self
@@ -251,7 +251,7 @@ impl HostReadiness {
                 .collect()
         });
         let ready = reports.iter().all(|report| report.ready());
-        let connections: serde_json::Map<String, Value> = self
+        let pipelines: serde_json::Map<String, Value> = self
             .entries
             .iter()
             .zip(&reports)
@@ -260,7 +260,7 @@ impl HostReadiness {
                 (id.clone(), body)
             })
             .collect();
-        let body = json!({"ready": ready, "connections": connections});
+        let body = json!({"ready": ready, "pipelines": pipelines});
         (
             if ready { 200 } else { 503 },
             serde_json::to_vec(&body).unwrap_or_default(),
@@ -272,7 +272,7 @@ impl HostReadiness {
 pub(super) struct Hosted {
     pub(super) host: Arc<Host>,
     pub(super) readiness: HostReadiness,
-    /// Each connection's arguments, as `GET /status` reads them.
+    /// Each pipeline's arguments, as `GET /status` reads them.
     statuses: BTreeMap<String, Arc<ServeArgs>>,
 }
 
@@ -304,29 +304,29 @@ fn split_target(target: &str) -> Option<(&str, BTreeMap<&str, &str>)> {
     Some((path, parameters))
 }
 
-/// The hosted connection a request names with `connection=`, or the answer that refuses it.
+/// The hosted pipeline a request names with `pipeline=`, or the answer that refuses it.
 /// Only the parameters in `allowed` may appear.
 fn selected<'a>(
     hosted: &'a Hosted,
     parameters: &BTreeMap<&str, &str>,
     allowed: &[&str],
-) -> Result<&'a Arc<HostedConnection>, Reply> {
+) -> Result<&'a Arc<HostedPipeline>, Reply> {
     if parameters.keys().any(|key| !allowed.contains(key)) {
         return Err(Reply::json(
             400,
             br#"{"code":"invalid_request"}"#.as_slice(),
         ));
     }
-    let Some(id) = parameters.get("connection") else {
+    let Some(id) = parameters.get("pipeline") else {
         return Err(Reply::json(
             400,
-            br#"{"code":"connection_required"}"#.as_slice(),
+            br#"{"code":"pipeline_required"}"#.as_slice(),
         ));
     };
     hosted
         .host
-        .connection(id)
-        .ok_or_else(|| Reply::json(404, br#"{"code":"connection_unknown"}"#.as_slice()))
+        .pipeline(id)
+        .ok_or_else(|| Reply::json(404, br#"{"code":"pipeline_unknown"}"#.as_slice()))
 }
 
 /// A run requested over HTTP: the admission of a tick, then the run on the blocking pool.
@@ -341,8 +341,8 @@ async fn run_now(
         #[cfg(feature = "otel")]
         let _trace_context = trace_context.attach();
         let host = &hosted.host;
-        let connection = host.connection(&id)?;
-        let ticket = host.try_start(connection).ok()?;
+        let pipeline = host.pipeline(&id)?;
+        let ticket = host.try_start(pipeline).ok()?;
         Some(host.run(ticket, &idempotency_key))
     })
     .await
@@ -365,8 +365,8 @@ pub(super) async fn dispatch(
     };
     match (method.as_str(), path) {
         ("GET", "/status") => {
-            let connection = match selected(hosted, &parameters, &["connection", "run_id"]) {
-                Ok(connection) => connection,
+            let pipeline = match selected(hosted, &parameters, &["pipeline", "run_id"]) {
+                Ok(pipeline) => pipeline,
                 Err(reply) => return reply,
             };
             let Some(run_id) = parameters
@@ -376,8 +376,8 @@ pub(super) async fn dispatch(
             else {
                 return Reply::json(400, br#"{"code":"run_id_invalid"}"#.as_slice());
             };
-            // A Runnel Transform connection has no status route: `runnel-transform` reads its own runs.
-            let Some(args) = hosted.statuses.get(&connection.id).cloned() else {
+            // A Runnel Transform pipeline has no status route: `runnel-transform` reads its own runs.
+            let Some(args) = hosted.statuses.get(&pipeline.id).cloned() else {
                 return Reply::json(501, br#"{"code":"status_unavailable"}"#.as_slice());
             };
             match tokio::task::spawn_blocking(move || super::execute_service_status(&run_id, &args))
@@ -388,8 +388,8 @@ pub(super) async fn dispatch(
             }
         }
         ("POST", "/run") => {
-            let connection = match selected(hosted, &parameters, &["connection"]) {
-                Ok(connection) => connection.id.clone(),
+            let pipeline = match selected(hosted, &parameters, &["pipeline"]) {
+                Ok(pipeline) => pipeline.id.clone(),
                 Err(reply) => return reply,
             };
             use hyper::body::Body;
@@ -404,7 +404,7 @@ pub(super) async fn dispatch(
             };
             match run_now(
                 hosted,
-                connection,
+                pipeline,
                 idempotency_key,
                 #[cfg(feature = "otel")]
                 request_context(headers, None),
@@ -416,8 +416,8 @@ pub(super) async fn dispatch(
             }
         }
         ("POST", "/pubsub") => {
-            let connection = match selected(hosted, &parameters, &["connection"]) {
-                Ok(connection) => connection.id.clone(),
+            let pipeline = match selected(hosted, &parameters, &["pipeline"]) {
+                Ok(pipeline) => pipeline.id.clone(),
                 Err(reply) => return reply,
             };
             let timeout = timers.body_budget().min(PUBSUB_BODY_TIMEOUT);
@@ -433,7 +433,7 @@ pub(super) async fn dispatch(
             };
             match run_now(
                 hosted,
-                connection,
+                pipeline,
                 idempotency_key,
                 #[cfg(feature = "otel")]
                 request_context(headers, Some(&body)),
@@ -451,17 +451,17 @@ pub(super) async fn dispatch(
     }
 }
 
-/// The arguments of one hosted connection, as `GET /status`, readiness and the maintenance tick
+/// The arguments of one hosted pipeline, as `GET /status`, readiness and the maintenance tick
 /// read them: its document in the one-document form, and the process's flags.
-fn connection_args(args: &ServeArgs, connection: &Path) -> ServeArgs {
+fn pipeline_args(args: &ServeArgs, pipeline: &Path) -> ServeArgs {
     ServeArgs {
         serve_project: None,
-        connection: Some(connection.to_path_buf()),
+        pipeline: Some(pipeline.to_path_buf()),
         bind: args.bind.clone(),
         port: args.port,
         max_active_runs: args.max_active_runs,
         resources: args.resources.clone(),
-        // A serve project hosts no listener: a connection with a webhook stream is refused
+        // A serve project hosts no listener: a pipeline with a webhook stream is refused
         // when its run starts, with the code that names the missing setting.
         webhook: Default::default(),
     }
@@ -472,19 +472,19 @@ fn refuse(message: &str) -> ExitCode {
     ExitCode::from(EXIT_NOT_STARTED)
 }
 
-/// Serve the connections of the serve project at `path` until SIGTERM.
+/// Serve the pipelines of the serve project at `path` until SIGTERM.
 pub(super) fn serve_project(args: ServeArgs, path: &Path) -> ExitCode {
-    if super::configured_connection_digest().is_some() {
+    if super::configured_pipeline_digest().is_some() {
         return refuse(
-            "runnel serve --serve-project refuses RUNNEL_CONNECTION_CONFIG_SHA256: pin each connection with the sha256 of its entry",
+            "runnel serve --serve-project refuses RUNNEL_PIPELINE_CONFIG_SHA256: pin each pipeline with the sha256 of its entry",
         );
     }
     if std::env::var_os("RUNNEL_MANIFEST_SHA256").is_some() {
         return refuse(
-            "runnel serve --serve-project refuses RUNNEL_MANIFEST_SHA256: a single manifest pin cannot select several connections",
+            "runnel serve --serve-project refuses RUNNEL_MANIFEST_SHA256: a single manifest pin cannot select several pipelines",
         );
     }
-    let load = |connection: &Path| super::load_selected_connection(Some(connection));
+    let load = |pipeline: &Path| super::load_selected_pipeline(Some(pipeline));
     let project = match project::read(path, &load, &args.resources) {
         Ok(project) => project,
         Err(failure) => {
@@ -549,15 +549,14 @@ pub(super) fn serve_project(args: ServeArgs, path: &Path) -> ExitCode {
     let loops = host.spawn_loops();
     let mut maintenance_workers = Vec::new();
     for (entry, pass) in project.entries.iter().zip(maintenance_passes) {
-        let (Some((policy, pass)), Some(connection)) =
-            (pass, host.connection(entry.connection_id()))
+        let (Some((policy, pass)), Some(pipeline)) = (pass, host.pipeline(entry.pipeline_id()))
         else {
             continue;
         };
         maintenance_workers.extend(super::spawn_maintenance(
             policy,
             pass,
-            Arc::clone(connection) as Arc<dyn maintenance::RunActivity>,
+            Arc::clone(pipeline) as Arc<dyn maintenance::RunActivity>,
             Arc::clone(&stopping),
             Arc::clone(&telemetry),
         ));
@@ -566,7 +565,7 @@ pub(super) fn serve_project(args: ServeArgs, path: &Path) -> ExitCode {
         "severity": "NOTICE",
         "message": "runnel_serve_started",
         "transform_version": transform_version,
-        "connections": project.entries.len(),
+        "pipelines": project.entries.len(),
         "max_concurrent_runs": project.limits.max_concurrent_runs,
     }));
     let service = super::routes::Service::hosted(Arc::new(args), hosted, Arc::clone(&stopping))
@@ -612,7 +611,7 @@ struct Parts<'a> {
     observer: &'a Arc<ServeObserver>,
     stopping: &'a Arc<AtomicBool>,
     children: &'a Arc<Children>,
-    /// The `runnel-transform` executable, when the project lists a Runnel Transform connection.
+    /// The `runnel-transform` executable, when the project lists a Runnel Transform pipeline.
     transform: Option<PathBuf>,
 }
 
@@ -633,9 +632,9 @@ fn build(args: &ServeArgs, project: &ServeProject, parts: Parts<'_>) -> (Arc<Hos
             .iter()
             .map(|entry| {
                 (
-                    entry.connection_id().to_owned(),
+                    entry.pipeline_id().to_owned(),
                     Entry {
-                        connection: entry.connection.clone(),
+                        pipeline: entry.pipeline.clone(),
                         pin: entry.sha256.clone(),
                         transform: entry.is_transform(),
                         stage: entry.stage().map(str::to_owned),
@@ -650,16 +649,16 @@ fn build(args: &ServeArgs, project: &ServeProject, parts: Parts<'_>) -> (Arc<Hos
         observer: Arc::clone(parts.observer),
         cancellation: StopCancellation(Arc::clone(parts.stopping)),
     };
-    let connections = project
+    let pipelines = project
         .entries
         .iter()
         .map(|entry| {
-            let (id, class) = (entry.connection_id().to_owned(), entry.class.clone());
+            let (id, class) = (entry.pipeline_id().to_owned(), entry.class.clone());
             match &entry.trigger {
-                Trigger::Every { cadence, phase } => HostedConnection::new(id, class, *cadence)
+                Trigger::Every { cadence, phase } => HostedPipeline::new(id, class, *cadence)
                     .with_phase(*phase)
                     .with_failure_backoff(super::interval::failure_backoff_from_env()),
-                Trigger::After(after) => HostedConnection::chained(id, class, after.clone()),
+                Trigger::After(after) => HostedPipeline::chained(id, class, after.clone()),
             }
             .with_transform(entry.is_transform())
         })
@@ -667,25 +666,25 @@ fn build(args: &ServeArgs, project: &ServeProject, parts: Parts<'_>) -> (Arc<Hos
     let metrics = Arc::clone(parts.telemetry);
     let host = Arc::new(
         Host::new(
-            connections,
+            pipelines,
             &project.classes,
             runs,
             Arc::new(runner),
             Arc::new(SystemWallClock),
             Arc::clone(parts.stopping),
         )
-        .with_events(Box::new(move |connection, event| {
-            metrics.record_serve(&connection.id, &connection.class, event);
+        .with_events(Box::new(move |pipeline, event| {
+            metrics.record_serve(&pipeline.id, &pipeline.class, event);
         })),
     );
     let mut statuses = BTreeMap::new();
     let mut readiness = Vec::new();
     for entry in &project.entries {
-        let id = entry.connection_id().to_owned();
+        let id = entry.pipeline_id().to_owned();
         let Some(loaded) = entry.loaded() else {
             let probes = transform::TransformProbes {
-                connection: entry.connection.clone(),
-                connection_id: id.clone(),
+                pipeline: entry.pipeline.clone(),
+                pipeline_id: id.clone(),
                 stage: entry.stage().map(str::to_owned),
             };
             readiness.push((
@@ -698,9 +697,9 @@ fn build(args: &ServeArgs, project: &ServeProject, parts: Parts<'_>) -> (Arc<Hos
             ));
             continue;
         };
-        let connection_args = Arc::new(connection_args(args, &entry.connection));
-        readiness.push((id.clone(), super::live_readiness(loaded, &connection_args)));
-        statuses.insert(id, connection_args);
+        let pipeline_args = Arc::new(pipeline_args(args, &entry.pipeline));
+        readiness.push((id.clone(), super::live_readiness(loaded, &pipeline_args)));
+        statuses.insert(id, pipeline_args);
     }
     let hosted = Arc::new(Hosted::new(
         Arc::clone(&host),
@@ -710,7 +709,7 @@ fn build(args: &ServeArgs, project: &ServeProject, parts: Parts<'_>) -> (Arc<Hos
     (host, hosted)
 }
 
-/// The event a stopping process logs: each connection's counts and each budget group's requests
+/// The event a stopping process logs: each pipeline's counts and each budget group's requests
 /// and waits. Group names are operator-chosen labels, never a URL or a credential.
 pub(super) fn summary_event(host: &Host, observer: &ServeObserver) -> Value {
     let groups: serde_json::Map<String, Value> = observer
@@ -730,7 +729,7 @@ pub(super) fn summary_event(host: &Host, observer: &ServeObserver) -> Value {
     json!({
         "severity": "NOTICE",
         "message": "runnel_serve_summary",
-        "connections": host.counts(),
+        "pipelines": host.counts(),
         "budget_groups": groups,
     })
 }

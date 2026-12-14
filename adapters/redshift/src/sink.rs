@@ -38,13 +38,13 @@ fn row_digest(payload: &str, raw_id: &str) -> u64 {
     u64::from_str_radix(&hex[..8], 16).unwrap_or_default()
 }
 
-/// What the comment of a stream table says: the connection and the stream that own it. A table
-/// without exactly this comment was not made by this connection for this stream, and is never
+/// What the comment of a stream table says: the pipeline and the stream that own it. A table
+/// without exactly this comment was not made by this pipeline for this stream, and is never
 /// written.
-pub(crate) fn marker(connection: &str, stream_key: &str) -> String {
+pub(crate) fn marker(pipeline: &str, stream_key: &str) -> String {
     format!(
         "runnel-redshift-v1-{}",
-        sha256_hex(format!("{connection}:{stream_key}"))
+        sha256_hex(format!("{pipeline}:{stream_key}"))
     )
 }
 
@@ -81,7 +81,7 @@ pub(crate) struct Sink {
 
 /// What a repair run's sink needs to commit a window.
 struct RepairCommit {
-    connection_id: String,
+    pipeline_id: String,
     identity: runnel_core::mapping::OutputIdentity,
     database: String,
     schema: String,
@@ -96,7 +96,7 @@ impl Sink {
         config: &RedshiftDestinationConfig,
         plan: &ExecutionPlan,
         tables: Vec<(String, String)>,
-        connection_id: &str,
+        pipeline_id: &str,
         repair: Option<runnel_core::mapping::OutputIdentity>,
     ) -> Result<Self> {
         let columns = crate::columns::project_columns(&config.record_schema)
@@ -119,7 +119,7 @@ impl Sink {
                     .map(|column| column.name.clone())
                     .collect();
                 let mode = config.mode;
-                let marker = marker(connection_id, &descriptor.stream_key);
+                let marker = marker(pipeline_id, &descriptor.stream_key);
                 (
                     index,
                     Stream {
@@ -174,7 +174,7 @@ impl Sink {
             partition_states_evicted: 0,
             source_schema_observations: BTreeMap::new(),
             repair: repair.map(|identity| RepairCommit {
-                connection_id: connection_id.to_owned(),
+                pipeline_id: pipeline_id.to_owned(),
                 identity,
                 database: config.database.clone(),
                 schema: config.target_schema.clone(),
@@ -198,8 +198,8 @@ impl Sink {
         use runnel_core::commit::{CommitControlPort, RepairDedup};
         let expected_generation = expected_generation.ok_or("checkpoint_unsupported")?;
         let repair = self.repair.as_ref().ok_or("checkpoint_unsupported")?;
-        let (connection_id, identity, database, schema) = (
-            repair.connection_id.clone(),
+        let (pipeline_id, identity, database, schema) = (
+            repair.pipeline_id.clone(),
             repair.identity.clone(),
             repair.database.clone(),
             repair.schema.clone(),
@@ -238,7 +238,7 @@ impl Sink {
         let mut control = Control::open_existing(self.db.clone())
             .map_err(|_| "pointer_read_failed")?
             .ok_or("pointer_missing")?;
-        let pointer_path = runnel_core::commit::pointer_path(&connection_id);
+        let pointer_path = runnel_core::commit::pointer_path(&pipeline_id);
         let object = control
             .read(&pointer_path, IO)
             .map_err(|_| "pointer_read_failed")?
@@ -400,7 +400,7 @@ impl Sink {
             && staged > 0
             && let Some(next) = runnel_core::commit::record_context_in(
                 &pointer,
-                &connection_id,
+                &pipeline_id,
                 &active.run_id,
                 &active.attempt_id,
                 &stream_key,
@@ -433,10 +433,10 @@ impl Sink {
     }
 
     /// Make every stream table exist with the columns this run writes, or refuse. A table that is
-    /// absent is created, and marked in its comment with the connection and the stream that own
+    /// absent is created, and marked in its comment with the pipeline and the stream that own
     /// it, in one transaction. A table that exists must have exactly these column names, in this
     /// order, under these types, and carry exactly that mark: a table of another layout, another
-    /// connection's table and a table this destination did not make are never written. Nothing is
+    /// pipeline's table and a table this destination did not make are never written. Nothing is
     /// converted, added or dropped, and no row is touched.
     pub fn prepare_tables(&self, timeout: Duration) -> Result<()> {
         let mut session = self.db.lock().map_err(|_| STORAGE)?;
@@ -517,7 +517,7 @@ impl Sink {
 }
 
 /// Whether a table that exists is one this stream may write: the columns of the run in their
-/// order and under their types, and the mark of this connection and stream.
+/// order and under their types, and the mark of this pipeline and stream.
 fn fits(found: &Inspected, columns: &[Column], marker: &str) -> bool {
     found.comment.as_deref() == Some(marker)
         && found.holds(

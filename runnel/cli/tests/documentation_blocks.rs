@@ -1,13 +1,13 @@
-//! Runs `runnel validate` over every complete Connection that a page under `docs/` shows, offline.
+//! Runs `runnel validate` over every complete Pipeline that a page under `docs/` shows, offline.
 //!
-//! The pages show the Connection and name its source manifest, which lives in another file. For
-//! each block this test writes a bundle: the Connection as the page shows it, and a stand-in
-//! manifest of the HTTP kind that declares the `config` and `secrets` keys the Connection gives
-//! and the streams it selects, so what is checked is the Connection: its blocks, its `network`, its
+//! The pages show the Pipeline and name its source manifest, which lives in another file. For
+//! each block this test writes a bundle: the Pipeline as the page shows it, and a stand-in
+//! manifest of the HTTP kind that declares the `config` and `secrets` keys the Pipeline gives
+//! and the streams it selects, so what is checked is the Pipeline: its blocks, its `network`, its
 //! `budget_group`, its `output` and the settings of its destination. A destination or a source type
 //! that this build does not compile in is refused with a `NOT-COMPILED` code, and the block then
 //! counts as checked against the JSON Schema only (`runnel/core/tests/documentation_blocks.rs`).
-//! A Connection with a `runnel-transform` or an `enrich` block belongs to the companion tests.
+//! A Pipeline with a `runnel-transform` or an `enrich` block belongs to the companion tests.
 #![cfg(all(unix, feature = "http", feature = "localfs"))]
 
 use serde_json::{Value, json};
@@ -42,8 +42,8 @@ fn pages() -> Vec<PathBuf> {
     found
 }
 
-/// The Connection documents of a page, each with the line of its fence.
-fn connections(text: &str) -> Vec<(usize, Value)> {
+/// The Pipeline documents of a page, each with the line of its fence.
+fn pipelines(text: &str) -> Vec<(usize, Value)> {
     let mut found = Vec::new();
     let mut open: Option<(usize, String)> = None;
     for (index, line) in text.lines().enumerate() {
@@ -51,10 +51,10 @@ fn connections(text: &str) -> Vec<(usize, Value)> {
             None if line.trim_end() == "```yaml" => open = Some((index + 1, String::new())),
             Some(_) if line.trim_end() == "```" => {
                 let (line, body) = open.take().unwrap();
-                if body.contains("kind: connection\n") {
+                if body.contains("kind: pipeline\n") {
                     let document: Value = serde_saphyr::from_str(&body)
                         .unwrap_or_else(|error| panic!("line {line} does not parse: {error}"));
-                    if document.get("kind") == Some(&json!("connection")) {
+                    if document.get("kind") == Some(&json!("pipeline")) {
                         found.push((line, document));
                     }
                 }
@@ -76,10 +76,10 @@ fn keys(block: Option<&Value>) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// A manifest of the HTTP kind that fits the Connection: the config and secret keys it gives, the
+/// A manifest of the HTTP kind that fits the Pipeline: the config and secret keys it gives, the
 /// streams it selects, and a base URL on the first host the `network` block allows.
-fn stand_in_manifest(connection: &Value) -> Value {
-    let source = &connection["source"];
+fn stand_in_manifest(pipeline: &Value) -> Value {
+    let source = &pipeline["source"];
     let mut properties = serde_json::Map::new();
     for key in keys(source.get("config")) {
         properties.insert(
@@ -97,7 +97,7 @@ fn stand_in_manifest(connection: &Value) -> Value {
     let insecure = network["insecure_http_hosts"]
         .as_array()
         .is_some_and(|hosts| hosts.iter().any(|candidate| candidate == host));
-    let streams: Vec<Value> = connection["streams"]
+    let streams: Vec<Value> = pipeline["streams"]
         .as_array()
         .into_iter()
         .flatten()
@@ -146,10 +146,10 @@ struct Outcome {
     schema_only: Vec<String>,
 }
 
-fn check(page: &str, line: usize, connection: &Value, outcome: &mut Outcome) {
-    let label = format!("{page}:{line} ({})", connection["id"]);
-    let source_manifest = connection["source"]["manifest"].as_str().unwrap();
-    if connection.get("transform").is_some() || connection.get("enrich").is_some() {
+fn check(page: &str, line: usize, pipeline: &Value, outcome: &mut Outcome) {
+    let label = format!("{page}:{line} ({})", pipeline["id"]);
+    let source_manifest = pipeline["source"]["manifest"].as_str().unwrap();
+    if pipeline.get("transform").is_some() || pipeline.get("enrich").is_some() {
         return;
     }
     if NOT_HTTP.contains(&source_manifest) {
@@ -157,13 +157,13 @@ fn check(page: &str, line: usize, connection: &Value, outcome: &mut Outcome) {
         return;
     }
     let bundle = std::env::temp_dir().join(format!("runnel-doc-block-{}", uuid::Uuid::new_v4()));
-    let id = connection["id"].as_str().unwrap();
-    let folder = bundle.join("connections").join(id);
+    let id = pipeline["id"].as_str().unwrap();
+    let folder = bundle.join("pipelines").join(id);
     fs::create_dir_all(&folder).unwrap();
     fs::create_dir_all(bundle.join("manifests").join(source_manifest)).unwrap();
     fs::write(
-        folder.join("connection.yaml"),
-        serde_json::to_vec(connection).unwrap(),
+        folder.join("pipeline.yaml"),
+        serde_json::to_vec(pipeline).unwrap(),
     )
     .unwrap();
     fs::write(
@@ -171,13 +171,13 @@ fn check(page: &str, line: usize, connection: &Value, outcome: &mut Outcome) {
             .join("manifests")
             .join(source_manifest)
             .join("manifest.yaml"),
-        serde_json::to_vec(&stand_in_manifest(connection)).unwrap(),
+        serde_json::to_vec(&stand_in_manifest(pipeline)).unwrap(),
     )
     .unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_runnel"))
         .current_dir(&bundle)
-        .args(["validate", "--connection"])
-        .arg(format!("connections/{id}/connection.yaml"))
+        .args(["validate", "--pipeline"])
+        .arg(format!("pipelines/{id}/pipeline.yaml"))
         .output()
         .unwrap();
     let text = format!(
@@ -196,14 +196,14 @@ fn check(page: &str, line: usize, connection: &Value, outcome: &mut Outcome) {
 }
 
 #[test]
-fn every_connection_the_pages_show_validates_offline() {
+fn every_pipeline_the_pages_show_validates_offline() {
     let root = repository_root();
     let mut outcome = Outcome::default();
     for page in pages() {
         let text = fs::read_to_string(&page).unwrap();
         let name = page.strip_prefix(&root).unwrap().display().to_string();
-        for (line, connection) in connections(&text) {
-            check(&name, line, &connection, &mut outcome);
+        for (line, pipeline) in pipelines(&text) {
+            check(&name, line, &pipeline, &mut outcome);
         }
     }
     eprintln!("validated offline: {:#?}", outcome.validated);
@@ -213,7 +213,7 @@ fn every_connection_the_pages_show_validates_offline() {
     );
     assert!(
         outcome.validated.len() >= 5,
-        "only {} Connection blocks validated offline",
+        "only {} Pipeline blocks validated offline",
         outcome.validated.len()
     );
 }

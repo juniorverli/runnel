@@ -1,8 +1,8 @@
 //! `resume_full_refresh` is opt-in, and a selection a continuation cannot serve is refused
 //! offline, before any source request or bucket write.
 #![cfg_attr(not(feature = "airbyte-import"), allow(dead_code, unused_imports))]
-#[path = "../../../dev/test-fixtures/src/connection.rs"]
-mod fixture_connection;
+#[path = "../../../dev/test-fixtures/src/pipeline.rs"]
+mod fixture_pipeline;
 
 mod common;
 
@@ -59,7 +59,7 @@ streams:
       schema: {type: object, properties: {id: {type: integer}}, required: [id]}
 "#;
 
-const CONNECTION: &str = "id: conn\nstreams:\n  - {name: items, sync_mode: full_refresh}\n";
+const PIPELINE: &str = "id: conn\nstreams:\n  - {name: items, sync_mode: full_refresh}\n";
 
 fn destination(extra: &str) -> String {
     format!(
@@ -70,15 +70,15 @@ fn destination(extra: &str) -> String {
 fn load(
     dir: &Path,
     source: &str,
-    connection: &str,
+    pipeline: &str,
     extra: &str,
 ) -> Result<runnel_core::ValidatedConfiguration, runnel_core::ValidationFailure> {
     std::fs::write(dir.join("source.yaml"), source).unwrap();
-    std::fs::write(dir.join("connection.yaml"), connection).unwrap();
+    std::fs::write(dir.join("pipeline.yaml"), pipeline).unwrap();
     std::fs::write(dir.join("destination.yaml"), destination(extra)).unwrap();
-    fixture_connection::load(
+    fixture_pipeline::load(
         &dir.join("source.yaml"),
-        &dir.join("connection.yaml"),
+        &dir.join("pipeline.yaml"),
         &dir.join("destination.yaml"),
     )
 }
@@ -103,24 +103,12 @@ fn refused(
 #[test]
 fn the_default_changes_nothing_and_the_opt_in_is_visible_on_the_plan() {
     let dir = project("default");
-    let plain = load(&dir, TOKEN_SOURCE, CONNECTION, "").unwrap();
+    let plain = load(&dir, TOKEN_SOURCE, PIPELINE, "").unwrap();
     assert!(!plain.plan.resumes_full_refresh());
-    let off = load(
-        &dir,
-        TOKEN_SOURCE,
-        CONNECTION,
-        "resume_full_refresh: false\n",
-    )
-    .unwrap();
+    let off = load(&dir, TOKEN_SOURCE, PIPELINE, "resume_full_refresh: false\n").unwrap();
     assert!(!off.plan.resumes_full_refresh());
 
-    let on = load(
-        &dir,
-        TOKEN_SOURCE,
-        CONNECTION,
-        "resume_full_refresh: true\n",
-    )
-    .unwrap();
+    let on = load(&dir, TOKEN_SOURCE, PIPELINE, "resume_full_refresh: true\n").unwrap();
     assert_eq!(
         on.plan.continuation_policy().unwrap().max_age,
         std::time::Duration::from_secs(3600)
@@ -128,7 +116,7 @@ fn the_default_changes_nothing_and_the_opt_in_is_visible_on_the_plan() {
     let aged = load(
         &dir,
         TOKEN_SOURCE,
-        CONNECTION,
+        PIPELINE,
         "resume_full_refresh: true\nresume_max_age_seconds: 900\n",
     )
     .unwrap();
@@ -153,7 +141,7 @@ fn unsupported_combinations_are_rejected_offline_with_their_reason() {
         // Wrong types and ranges.
         (
             "token",
-            CONNECTION,
+            PIPELINE,
             "resume_full_refresh: \"yes\"\n",
             String::new(),
             "/destination/config/resume_full_refresh",
@@ -161,7 +149,7 @@ fn unsupported_combinations_are_rejected_offline_with_their_reason() {
         ),
         (
             "token",
-            CONNECTION,
+            PIPELINE,
             "resume_max_age_seconds: 900\n",
             String::new(),
             "/destination/config/resume_max_age_seconds",
@@ -169,7 +157,7 @@ fn unsupported_combinations_are_rejected_offline_with_their_reason() {
         ),
         (
             "token",
-            CONNECTION,
+            PIPELINE,
             "resume_full_refresh: true\nresume_max_age_seconds: 59\n",
             String::new(),
             "/destination/config/resume_max_age_seconds",
@@ -177,7 +165,7 @@ fn unsupported_combinations_are_rejected_offline_with_their_reason() {
         ),
         (
             "token",
-            CONNECTION,
+            PIPELINE,
             "resume_full_refresh: true\nresume_max_age_seconds: 604801\n",
             String::new(),
             "/destination/config/resume_max_age_seconds",
@@ -185,7 +173,7 @@ fn unsupported_combinations_are_rejected_offline_with_their_reason() {
         ),
         (
             "token",
-            CONNECTION,
+            PIPELINE,
             "resume_full_refresh: true\nresume_max_age_seconds: \"1h\"\n",
             String::new(),
             "/destination/config/resume_max_age_seconds",
@@ -194,7 +182,7 @@ fn unsupported_combinations_are_rejected_offline_with_their_reason() {
         // A deduplicated write mode.
         (
             "token",
-            CONNECTION,
+            PIPELINE,
             "",
             append_deduped,
             "/destination/config/resume_full_refresh",
@@ -212,28 +200,28 @@ fn unsupported_combinations_are_rejected_offline_with_their_reason() {
         // Page and offset counts are not tokens a resume can ask for.
         (
             "offset",
-            CONNECTION,
+            PIPELINE,
             "resume_full_refresh: true\n",
             String::new(),
             "/destination/config/resume_full_refresh",
             "cursor-token pagination",
         ),
     ];
-    for (source, connection, extra, replaced, path, needle) in cases {
+    for (source, pipeline, extra, replaced, path, needle) in cases {
         let source = if source == "token" {
             TOKEN_SOURCE
         } else {
             OFFSET_SOURCE
         };
         let result = if replaced.is_empty() {
-            load(&dir, source, connection, extra)
+            load(&dir, source, pipeline, extra)
         } else {
             std::fs::write(dir.join("source.yaml"), source).unwrap();
-            std::fs::write(dir.join("connection.yaml"), connection).unwrap();
+            std::fs::write(dir.join("pipeline.yaml"), pipeline).unwrap();
             std::fs::write(dir.join("destination.yaml"), &replaced).unwrap();
-            fixture_connection::load(
+            fixture_pipeline::load(
                 &dir.join("source.yaml"),
-                &dir.join("connection.yaml"),
+                &dir.join("pipeline.yaml"),
                 &dir.join("destination.yaml"),
             )
         };
@@ -265,11 +253,11 @@ fn two_selected_streams_are_rejected_offline() {
             + paginator
             + "      record_selector:\n        type: RecordSelector\n        extractor: {type: DpathExtractor, field_path: [items]}\n    schema_loader:\n      type: InlineSchemaLoader\n      schema: {type: object, properties: {id: {type: integer}}, required: [id]}\n"
     );
-    let connection = "id: conn\nstreams:\n  - {name: items, sync_mode: full_refresh}\n  - {name: other, sync_mode: full_refresh}\n";
+    let pipeline = "id: conn\nstreams:\n  - {name: items, sync_mode: full_refresh}\n  - {name: other, sync_mode: full_refresh}\n";
     let (path, message) = refused(load(
         &dir,
         &doubled,
-        connection,
+        pipeline,
         "resume_full_refresh: true\n",
     ));
     assert_eq!(path, "/destination/config/resume_full_refresh");
@@ -282,11 +270,11 @@ fn a_registered_destination_does_not_accept_the_settings() {
     let dir = project("other");
     let destination = "type: duckdb\npath: out.duckdb\nresume_full_refresh: true\n";
     std::fs::write(dir.join("source.yaml"), TOKEN_SOURCE).unwrap();
-    std::fs::write(dir.join("connection.yaml"), CONNECTION).unwrap();
+    std::fs::write(dir.join("pipeline.yaml"), PIPELINE).unwrap();
     std::fs::write(dir.join("destination.yaml"), destination).unwrap();
-    let result = fixture_connection::load(
+    let result = fixture_pipeline::load(
         &dir.join("source.yaml"),
-        &dir.join("connection.yaml"),
+        &dir.join("pipeline.yaml"),
         &dir.join("destination.yaml"),
     );
     assert!(result.is_err());

@@ -79,7 +79,7 @@ pub(super) fn idle_manifest(
             })
             .collect(),
         schema_version: POINTER_SCHEMA_VERSION,
-        connection_id: first.connection_id.clone(),
+        pipeline_id: first.pipeline_id.clone(),
         run_id: first.run_id.clone(),
         attempt_id: first.attempt_id.clone(),
         status: super::TerminalStatus::Succeeded,

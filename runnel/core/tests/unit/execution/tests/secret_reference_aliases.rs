@@ -40,14 +40,14 @@ fn run_with_reference(
     secrets: &mut NumberFormSecrets,
     pins: &BTreeMap<String, String>,
 ) -> Result<()> {
-    let (mut source, mut connection) = documents();
+    let (mut source, mut pipeline) = documents();
     source["streams"][0]["retriever"]["requester"]["authenticator"] = json!({
         "type":"ApiKeyAuthenticator",
         "api_token":"{{ config['api_key'] }}",
         "inject_into":{"type":"RequestOption","inject_into":"header","field_name":"X-API-Key"}
     });
-    connection["secrets"] = json!({ "api_key": reference });
-    let plan = compile(&source, &connection).unwrap();
+    pipeline["secrets"] = json!({ "api_key": reference });
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(200, json!({"items":[{"id":1}]}))]);
     plan.execute(
         &mut http,

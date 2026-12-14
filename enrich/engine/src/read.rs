@@ -201,7 +201,7 @@ pub(crate) fn is_column_name(text: &str) -> bool {
 }
 
 /// A relative path, as a document names its other files: forward slashes, no empty segment, no
-/// control byte and a `suffix`. `..` segments are allowed, as in the `source` of a Connection
+/// control byte and a `suffix`. `..` segments are allowed, as in the `source` of a Pipeline
 /// document: the reader resolves the path against the document's directory.
 pub(crate) fn is_relative_path(text: &str, suffix: &str) -> bool {
     !text.starts_with('/')

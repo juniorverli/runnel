@@ -140,7 +140,7 @@ fn smoke_evidence_and_document_helpers_preserve_contract() {
     );
     let source = json(&t.0.join("source.json"));
     assert_eq!(source["streams"][0]["url"], "https://localhost:12345/items");
-    assert_eq!(json(&t.0.join("connection-bq.json"))["id"], "OWNER-bq");
+    assert_eq!(json(&t.0.join("pipeline-bq.json"))["id"], "OWNER-bq");
     let destination = json(&t.0.join("destination-bq.json"));
     assert_eq!(destination["write_mode"], "overwrite");
     assert_eq!(destination["schema"]["required"], json!(["id", "name"]));

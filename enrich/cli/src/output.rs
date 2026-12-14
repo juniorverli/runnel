@@ -23,7 +23,7 @@ where
         #[allow(clippy::let_unit_value)]
         let events_before = events_prepare_run(
             run.control,
-            &run.output.connection_id,
+            &run.output.pipeline_id,
             &loaded.destination_bytes,
         )
         .map_err(RunFailure::Execution)?;

@@ -27,7 +27,7 @@ fn segments(path: &[&str]) -> Vec<String> {
     path.iter().map(|segment| (*segment).to_owned()).collect()
 }
 
-/// What the buffered pipeline makes of `body` at `path`.
+/// What the buffered decoder makes of `body` at `path`.
 fn whole(body: &[u8], path: &[&str], limit: usize) -> Result<Vec<Value>> {
     let document = Decoder::Json.decode(body, limit, usize::MAX, &mut 0)?;
     RecordExtractor::Dpath {

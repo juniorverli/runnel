@@ -204,14 +204,14 @@ fn one_page(connector: &str, stream: &str, source: &[u8], url: &str, body: &Valu
     std::fs::create_dir_all(&root).unwrap();
     let path = root.join("source.json");
     std::fs::write(&path, source).unwrap();
-    let connection = json!({
+    let pipeline = json!({
         "id": connector,
         "streams": [{"name": stream, "sync_mode": "full_refresh"}]
     });
     // Strict policy leaves the fixture's custom class unsupported.
-    assert!(load_source_execution(&path, connection.clone()).is_err());
+    assert!(load_source_execution(&path, pipeline.clone()).is_err());
     let loaded = ManifestPolicy::AllowAdaptations
-        .scoped(|| load_source_execution(&path, connection))
+        .scoped(|| load_source_execution(&path, pipeline))
         .unwrap();
     assert_eq!(
         loaded

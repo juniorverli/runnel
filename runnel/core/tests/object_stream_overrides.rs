@@ -1,6 +1,6 @@
 //! Admission and output identity for mixed per-stream object policies.
-#[path = "../../../dev/test-fixtures/src/connection.rs"]
-mod fixture_connection;
+#[path = "../../../dev/test-fixtures/src/pipeline.rs"]
+mod fixture_pipeline;
 
 mod common;
 
@@ -33,16 +33,16 @@ fn documents() -> (Value, Value, Value) {
     let source = json!({"type":"DeclarativeSource","version":"0.1.0",
         "check":{"type":"CheckStream","stream_names":["delta"]},
         "streams":[delta,stream("snapshot")]});
-    // The connection settings carry what each stream is written with; the fixture moves the
-    // connection-wide output fields of the destination settings into the `output` block.
-    let connection = json!({"id":"fixture",
+    // The pipeline settings carry what each stream is written with; the fixture moves the
+    // pipeline-wide output fields of the destination settings into the `output` block.
+    let pipeline = json!({"id":"fixture",
         "streams":[{"name":"delta","sync_mode":"incremental","schema":schema,
                     "write_mode":"append_deduped",
                     "date_partitioning":{"source_path":["updated_at"],"source_type":"date-time"}},
                    {"name":"snapshot","sync_mode":"full_refresh"}]});
     let destination = json!({"type":"gcs","bucket":"fixture-bucket","prefix":"fixture/",
         "format":"parquet","write_mode":"overwrite","schema":{"type":"object","additionalProperties":true,"properties":{}}});
-    (source, connection, destination)
+    (source, pipeline, destination)
 }
 
 fn load(
@@ -55,14 +55,14 @@ fn load(
     std::fs::create_dir_all(&dir).unwrap();
     for (file, document) in [
         ("source.json", &documents.0),
-        ("connection.json", &documents.1),
+        ("pipeline.json", &documents.1),
         ("destination.json", &documents.2),
     ] {
         std::fs::write(dir.join(file), serde_json::to_vec(document).unwrap()).unwrap();
     }
-    fixture_connection::load(
+    fixture_pipeline::load(
         &dir.join("source.json"),
-        &dir.join("connection.json"),
+        &dir.join("pipeline.json"),
         &dir.join("destination.json"),
     )
 }
@@ -191,11 +191,11 @@ fn override_admission_fails_closed() {
         errors
             .0
             .iter()
-            .any(|item| item.code == "RNL-CONNECTION-STREAM-POLICY-AMBIGUOUS")
+            .any(|item| item.code == "RNL-PIPELINE-STREAM-POLICY-AMBIGUOUS")
     );
 
     let mut old = documents();
-    // A connection whose streams set nothing of their own binds no stream policy.
+    // A pipeline whose streams set nothing of their own binds no stream policy.
     old.1["streams"] = json!([{"name":"snapshot","sync_mode":"full_refresh"}]);
     let baseline = load("baseline", &old).unwrap();
     assert!(

@@ -20,12 +20,12 @@ impl std::ops::Deref for Original {
 
 pub(super) fn read_source_documents(
     source_path: &Path,
-    connection: &Value,
+    pipeline: &Value,
 ) -> Result<(Original, Value, ManifestPolicy, Option<OverlayMetadata>), ValidationFailure> {
     let manifest_policy = ManifestPolicy::active();
     let source_bytes = read_config_file(source_path, "source")?;
     let (original_source, source, applied_overlay) =
-        prepare_source_documents(&source_bytes, source_path, manifest_policy, connection)?;
+        prepare_source_documents(&source_bytes, source_path, manifest_policy, pipeline)?;
     Ok((original_source, source, manifest_policy, applied_overlay))
 }
 
@@ -33,7 +33,7 @@ pub(super) fn prepare_source_documents(
     source_bytes: &[u8],
     source_path: &Path,
     _policy: ManifestPolicy,
-    connection: &Value,
+    pipeline: &Value,
 ) -> Result<(Original, Value, Option<OverlayMetadata>), ValidationFailure> {
     let original_source = parse_document(source_bytes, "source", source_path)
         .map_err(|error| ValidationFailure(vec![error]))?;
@@ -48,9 +48,9 @@ pub(super) fn prepare_source_documents(
     let applied_overlay = None;
     let mut source = manifest::resolve(&graph).map_err(|error| ValidationFailure(vec![error]))?;
     // The config that picks a selective authenticator's branch, and that the passes read.
-    let config = crate::partial::effective_config(&source, connection);
+    let config = crate::partial::effective_config(&source, pipeline);
     if let Some(schema) = original_source.get("config_schema") {
-        validate_config_schema(schema, &config, connection)?;
+        validate_config_schema(schema, &config, pipeline)?;
     }
     // A stream that reaches a Custom component is left out before anything reads it.
     let partition = crate::partial::partition(&mut source, &config);
@@ -61,7 +61,7 @@ pub(super) fn prepare_source_documents(
     };
     hydrate_json_file_schemas(&mut source, source_path)?;
     // A stream that fails a validation pass is left out too, unless every stream does.
-    let secrets = crate::partial::secret_references_of(connection);
+    let secrets = crate::partial::secret_references_of(pipeline);
     if let Some(passes) = crate::stream_refusal::SourcePasses::new(&config, &secrets) {
         ignored.extend(crate::stream_refusal::refuse_failing_streams(
             &mut source,
@@ -80,12 +80,12 @@ pub(super) fn prepare_source_documents(
 pub(super) fn validate_config_schema(
     schema: &Value,
     config: &Map<String, Value>,
-    connection: &Value,
+    pipeline: &Value,
 ) -> Result<(), ValidationFailure> {
     let mut schema = schema.clone();
     execution::dedupe_required(&mut schema);
     let mut supplied = config.clone();
-    if let Some(references) = connection["secrets"].as_object() {
+    if let Some(references) = pipeline["secrets"].as_object() {
         crate::secret_paths::relax_secret_leaves(
             &mut schema,
             &references.keys().cloned().collect(),
@@ -146,10 +146,10 @@ pub(crate) fn expanded_for_support(
 }
 
 /// Stage B of the stream-level refusal: the streams that do not compile are left out, and a
-/// connection that selects one is refused with its cause.
+/// pipeline that selects one is refused with its cause.
 pub(super) fn refuse_uncompilable(
     source: &mut Value,
-    connection: &Value,
+    pipeline: &Value,
     ignored: crate::partial::IgnoredStreams,
 ) -> Result<
     (
@@ -158,13 +158,13 @@ pub(super) fn refuse_uncompilable(
     ),
     ValidationFailure,
 > {
-    let (refused, compiled) = crate::stream_refusal::audit_uncompilable_streams(source, connection);
+    let (refused, compiled) = crate::stream_refusal::audit_uncompilable_streams(source, pipeline);
     if refused.is_empty() {
         return Ok((ignored, compiled));
     }
     crate::partial::check_selection(
         &crate::partial::IgnoredStreams::new(refused.clone()),
-        connection,
+        pipeline,
     )?;
     let mut all = ignored.streams;
     all.extend(refused);
@@ -199,7 +199,7 @@ pub(super) fn compile_failure_message(error: &execution::ExecutionError) -> &'st
         }
         E::TemplateUnsupported => crate::runnel_template::template_unsupported_message(),
         E::Configuration => {
-            "A field of the source or connection has a value Runnel does not accept (type, range, or a missing required option)."
+            "A field of the source or pipeline has a value Runnel does not accept (type, range, or a missing required option)."
         }
         E::Secret => "A secret reference could not be used where the source reads it.",
         E::Budget => "A declared count or size exceeds Runnel's bounds.",
@@ -207,7 +207,7 @@ pub(super) fn compile_failure_message(error: &execution::ExecutionError) -> &'st
         E::UnsafeRequest => {
             "A request would carry a secret or an unsafe value where the source places it."
         }
-        _ => "Source graph or connection configuration is outside the implemented native contract.",
+        _ => "Source graph or pipeline configuration is outside the implemented native contract.",
     }
 }
 
@@ -226,9 +226,9 @@ pub(super) fn has_http_dynamic_streams(source: &Value) -> bool {
 
 pub(super) fn normalize_manifest_config(
     source: &Value,
-    connection: &mut Value,
+    pipeline: &mut Value,
 ) -> Result<(), ValidationFailure> {
-    execution::normalize_source_config(source, connection).map_err(|error| {
+    execution::normalize_source_config(source, pipeline).map_err(|error| {
         let (code, message) = match error {
             execution::ExecutionError::Unsupported => (
                 "RNL-MANIFEST-COMPONENT-UNSUPPORTED",
@@ -240,10 +240,10 @@ pub(super) fn normalize_manifest_config(
             ),
             _ => (
                 "RNL-SOURCE-CONFIG-INVALID",
-                "Source config normalization could not be applied to this connection.",
+                "Source config normalization could not be applied to this pipeline.",
             ),
         };
-        ValidationFailure(vec![diagnostic(code, "connection", "/config", message)])
+        ValidationFailure(vec![diagnostic(code, "pipeline", "/config", message)])
     })
 }
 

@@ -7,7 +7,7 @@
 # - Exit `0`: JSON result is on stdout (`run_id`, `status`, `reused`, `run_record`, `outputs`,
 #   `bigquery_outputs`, `duckdb_outputs`, `error_code`, optional `idle`, `windows_remaining`).
 # - Exit `3` or `4` when `reused: true`: the stored outcome JSON is printed on stdout.
-# - Exit `2` (refused before start), `3` (fresh run failure or `connection_active`), or `4`
+# - Exit `2` (refused before start), `3` (fresh run failure or `pipeline_active`), or `4`
 #   (cancelled): the JSON error object (`code`, optional `run_id`) is printed on stderr alongside
 #   one-line JSON lifecycle events (`runnel_run_lifecycle`, `runnel_run_terminal`, which carry
 #   `severity` and `message` rather than `code`).
@@ -34,8 +34,8 @@ from dagster import (
 )
 
 
-class RunnelConnectionConfig(Config):
-    connection_path: str = "/etc/runnel/config/connections/example-connection/connection.yaml"
+class RunnelPipelineConfig(Config):
+    pipeline_path: str = "/etc/runnel/config/pipelines/example-pipeline/pipeline.yaml"
     runnel_bin: str = "runnel"
 
 
@@ -78,9 +78,9 @@ def _stderr_error_object(text: str) -> dict[str, Any] | None:
     description="Example Dagster asset executing `runnel run --json` (not run in CI).",
     retry_policy=RetryPolicy(max_retries=2, delay=60),
 )
-def runnel_connection_extract(
+def runnel_pipeline_extract(
     context: AssetExecutionContext,
-    config: RunnelConnectionConfig,
+    config: RunnelPipelineConfig,
 ) -> MaterializeResult:
     # Dagster `RetryPolicy` reuses `context.run_id` across retries and increments
     # `context.retry_number`; including `retry_number` avoids `reused: true` on terminal failures.
@@ -88,8 +88,8 @@ def runnel_connection_extract(
     cmd = [
         config.runnel_bin,
         "run",
-        "--connection",
-        config.connection_path,
+        "--pipeline",
+        config.pipeline_path,
         "--idempotency-key",
         idempotency_key,
         "--json",
@@ -123,16 +123,16 @@ def runnel_connection_extract(
             raise Failure(
                 description=(
                     f"Runnel refused configuration before starting (exit 2, code={code}). "
-                    "Fix the connection or environment before retrying."
+                    "Fix the pipeline or environment before retrying."
                 ),
                 metadata={
                     "exit_code": completed.returncode,
                     "code": MetadataValue.text(str(code)),
                 },
             )
-        if completed.returncode == 3 and code == "connection_active":
+        if completed.returncode == 3 and code == "pipeline_active":
             raise Failure(
-                description="Another run is currently active on this connection (`connection_active`); retry later.",
+                description="Another run is currently active on this pipeline (`pipeline_active`); retry later.",
                 metadata={
                     "exit_code": completed.returncode,
                     "code": MetadataValue.text(str(code)),

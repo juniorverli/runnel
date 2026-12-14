@@ -7,7 +7,7 @@
 //!   it names one, is a static credential: an API key in a header, basic or bearer. The name comes
 //!   from `filename_extractor` (which reads only `record.*` and `config.*`), and `file_extractor` is
 //!   refused.
-//! * The connection says how much to land: the stream's `files` block ([`FilesConfig`]). The operator
+//! * The pipeline says how much to land: the stream's `files` block ([`FilesConfig`]). The operator
 //!   reviews every value, and none is read from a payload.
 //!
 //! A destination that cannot hold files refuses the block ([`refuse_unsupported_destination`]).
@@ -20,7 +20,7 @@ use crate::validation::secret_key;
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
-/// The stream field of a connection that turns file landing on.
+/// The stream field of a pipeline that turns file landing on.
 pub const FILES_FIELD: &str = "files";
 /// The manifest stream field that says how to fetch a file.
 pub const FILE_UPLOADER_FIELD: &str = "file_uploader";
@@ -104,7 +104,7 @@ pub struct FilesConfig {
 }
 
 fn config_error(path: &str, message: &'static str) -> Diagnostic {
-    diagnostic(CODE_CONFIG, "connection", path, message)
+    diagnostic(CODE_CONFIG, "pipeline", path, message)
 }
 
 fn unknown_fields(
@@ -960,7 +960,7 @@ pub(crate) fn check_file_uploader(value: &Value, path: &str, errors: &mut Vec<Di
     }
 }
 
-/// Validate the `files` block of one connection stream selection against its manifest stream.
+/// Validate the `files` block of one pipeline stream selection against its manifest stream.
 /// `stream` is the declared manifest stream, when the selection names one.
 pub(crate) fn check_selection_files(
     source: &Value,
@@ -978,7 +978,7 @@ pub(crate) fn check_selection_files(
         if has_uploader {
             errors.push(diagnostic(
                 CODE_LIMITS_REQUIRED,
-                "connection",
+                "pipeline",
                 format!("{path}/{FILES_FIELD}"),
                 "The manifest stream has a file_uploader, so the selection needs an explicit files block with allowed_origins and the size caps.",
             ));
@@ -991,7 +991,7 @@ pub(crate) fn check_selection_files(
     if stream.is_some() && !has_uploader {
         errors.push(diagnostic(
             CODE_MISSING_UPLOADER,
-            "connection",
+            "pipeline",
             format!("{path}/{FILES_FIELD}"),
             "The stream declares files, but its manifest stream has no file_uploader.",
         ));
@@ -1003,9 +1003,9 @@ pub(crate) fn check_selection_files(
 /// `timeouts.file_seconds` of the run remain, so such a block would defer every file of every run;
 /// a stream read once per parent record never asks for those files again. A block that does not
 /// parse is reported by [`check_selection_files`] instead.
-pub(crate) fn check_file_timeouts_fit_deadline(connection: &Value, errors: &mut Vec<Diagnostic>) {
-    let deadline = crate::interval::run_deadline_seconds(connection);
-    let selections = connection.get("streams").and_then(Value::as_array);
+pub(crate) fn check_file_timeouts_fit_deadline(pipeline: &Value, errors: &mut Vec<Diagnostic>) {
+    let deadline = crate::interval::run_deadline_seconds(pipeline);
+    let selections = pipeline.get("streams").and_then(Value::as_array);
     for (index, selection) in selections.into_iter().flatten().enumerate() {
         let path = format!("/streams/{index}/{FILES_FIELD}");
         let Some(config) = selection
@@ -1041,7 +1041,7 @@ pub(crate) fn refuse_unsupported_destination(
         if !destinations::accepts_files(kind, &effective) {
             errors.push(diagnostic(
                 CODE_UNSUPPORTED_DESTINATION,
-                "connection",
+                "pipeline",
                 format!("/streams/{index}/{FILES_FIELD}"),
                 "files_unsupported_destination: this destination cannot land raw files. Remove the files block, or use a destination that lands files.",
             ));

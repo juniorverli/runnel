@@ -33,7 +33,7 @@ struct StreamState {
     key: String,
     table: String,
     source_mode: SourceSyncMode,
-    /// The key columns, set when the connection deduplicates.
+    /// The key columns, set when the pipeline deduplicates.
     key_columns: Vec<String>,
     primary_key: Vec<Vec<String>>,
     cursor_field: Option<String>,
@@ -70,14 +70,14 @@ pub struct PostgresRecordSink {
     /// Set for a repair run: each window commits its rows and the repair's progress in one
     /// transaction.
     repair: Option<RepairCommit>,
-    /// A record without a primary key is refused, whether or not the connection deduplicates.
+    /// A record without a primary key is refused, whether or not the pipeline deduplicates.
     require_keys: bool,
 }
 
 /// What a repair run's sink needs to commit a window.
 struct RepairCommit {
     config: DestinationConfig,
-    connection_id: String,
+    pipeline_id: String,
 }
 
 /// A completed extraction, staged in the session and waiting to be published.
@@ -207,10 +207,10 @@ impl PostgresRecordSink {
 
     /// Commit each window of a repair in one PostgreSQL transaction: the rows, as the repair's
     /// deduplication says, and the repair's progress in the commit pointer.
-    pub fn with_repair_commits(mut self, config: DestinationConfig, connection_id: &str) -> Self {
+    pub fn with_repair_commits(mut self, config: DestinationConfig, pipeline_id: &str) -> Self {
         self.repair = Some(RepairCommit {
             config,
-            connection_id: connection_id.to_owned(),
+            pipeline_id: pipeline_id.to_owned(),
         });
         self
     }
@@ -231,7 +231,7 @@ impl PostgresRecordSink {
         use runnel_core::commit::{RepairDedup, WriteMode};
         let expected_generation = expected_generation.ok_or("checkpoint_unsupported")?;
         let repair = self.repair.as_ref().ok_or("checkpoint_unsupported")?;
-        let (config, connection_id) = (repair.config.clone(), repair.connection_id.clone());
+        let (config, pipeline_id) = (repair.config.clone(), repair.pipeline_id.clone());
         let state = self.streams.get(&index).ok_or("checkpoint_unsupported")?;
         let (stream, table, source_mode) =
             (state.key.clone(), state.table.clone(), state.source_mode);
@@ -259,10 +259,10 @@ impl PostgresRecordSink {
         }
         let target = qualified(&config.target_schema, &table);
         let objects = qualified(&config.target_schema, CONTROL_TABLE);
-        let pointer_path = runnel_core::commit::pointer_path(&connection_id);
+        let pointer_path = runnel_core::commit::pointer_path(&pipeline_id);
         let mut session = lock(&self.session).map_err(|_| "database_lock_failed")?;
         session.client().map_err(|_| "database_connection_failed")?;
-        // The staging tables belong to the connection that built them.
+        // The staging tables belong to the pipeline that built them.
         if session.epoch != self.epoch {
             return Err("staging_lost");
         }
@@ -290,7 +290,7 @@ impl PostgresRecordSink {
             &mut transaction,
             &config.target_schema,
             &table,
-            &connection_id,
+            &pipeline_id,
             &self.columns,
             &[],
             &[],
@@ -408,7 +408,7 @@ impl PostgresRecordSink {
         let next_context = match pointer.active_run.as_ref() {
             Some(active) if staged > 0 => runnel_core::commit::record_context_in(
                 &pointer,
-                &connection_id,
+                &pipeline_id,
                 &active.run_id,
                 &active.attempt_id,
                 &stream,
@@ -516,7 +516,7 @@ impl runnel_core::execution::RecordSink for PostgresRecordSink {
             .get(&stream_index)
             .ok_or(ExecutionError::Sink)?;
         let first = usize::try_from(state.next_ordinal).map_err(|_| ExecutionError::Sink)?;
-        // A deduplicating connection ranks rows by their key, so a record without one has no
+        // A deduplicating pipeline ranks rows by their key, so a record without one has no
         // place to compete: it is refused with its position, never merged with other keyless rows.
         if self.deduplicates || self.require_keys {
             for (offset, record) in records.iter().enumerate() {

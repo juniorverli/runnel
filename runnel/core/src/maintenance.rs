@@ -1,4 +1,4 @@
-//! Automatic maintenance of one connection's storage (`maintenance` block of the Connection
+//! Automatic maintenance of one pipeline's storage (`maintenance` block of the Pipeline
 //! document): the settings `runnel serve` runs its maintenance tick with.
 //!
 //! The block is absent by default and then nothing runs. When present it turns the tick on:
@@ -17,7 +17,7 @@ use crate::diagnostics::{Diagnostic, diagnostic};
 use serde_json::{Map, Value};
 use std::time::Duration;
 
-/// Top-level Connection field that configures the maintenance tick.
+/// Top-level Pipeline field that configures the maintenance tick.
 pub const MAINTENANCE_FIELD: &str = "maintenance";
 /// Diagnostic code emitted when the `maintenance` block violates its contract.
 pub const INVALID_MAINTENANCE_CODE: &str = "RNL-MAINTENANCE-INVALID";
@@ -50,10 +50,10 @@ const ALLOWED_FIELDS: &[&str] = &[
     "time_budget_seconds",
 ];
 
-/// Validated maintenance settings of a connection.
+/// Validated maintenance settings of a pipeline.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MaintenanceConfig {
-    /// Time between two ticks, before the per-connection jitter.
+    /// Time between two ticks, before the per-pipeline jitter.
     pub interval: Duration,
     /// Only objects last written at least this long ago are deleted.
     pub min_age: Duration,
@@ -61,7 +61,7 @@ pub struct MaintenanceConfig {
     pub time_budget: Duration,
 }
 
-/// The least `min_age` a deletion may use for a connection whose runs may last
+/// The least `min_age` a deletion may use for a pipeline whose runs may last
 /// `run_deadline_seconds`: twice (lease TTL + run time budget), and at least 30 minutes.
 pub fn min_age_floor(run_deadline_seconds: u64) -> Duration {
     let doubled = RUN_LEASE_TTL_SECONDS
@@ -73,7 +73,7 @@ pub fn min_age_floor(run_deadline_seconds: u64) -> Duration {
 fn invalid(message: &'static str) -> Diagnostic {
     diagnostic(
         INVALID_MAINTENANCE_CODE,
-        "connection",
+        "pipeline",
         "/maintenance",
         message,
     )
@@ -95,13 +95,13 @@ fn seconds_in(
     }
 }
 
-/// Parse and validate the `maintenance` block against the connection's run deadline. `Ok(None)`
+/// Parse and validate the `maintenance` block against the pipeline's run deadline. `Ok(None)`
 /// when the block is absent or has `enabled: false`.
 pub fn parse_maintenance_config(
-    connection: &Value,
+    pipeline: &Value,
     run_deadline_seconds: u64,
 ) -> Result<Option<MaintenanceConfig>, Diagnostic> {
-    let Some(raw) = connection.get(MAINTENANCE_FIELD) else {
+    let Some(raw) = pipeline.get(MAINTENANCE_FIELD) else {
         return Ok(None);
     };
     let block = raw
@@ -159,11 +159,10 @@ pub fn parse_maintenance_config(
     }))
 }
 
-pub(crate) fn validate_maintenance(connection: &Value, errors: &mut Vec<Diagnostic>) {
-    if let Err(error) = parse_maintenance_config(
-        connection,
-        crate::interval::run_deadline_seconds(connection),
-    ) {
+pub(crate) fn validate_maintenance(pipeline: &Value, errors: &mut Vec<Diagnostic>) {
+    if let Err(error) =
+        parse_maintenance_config(pipeline, crate::interval::run_deadline_seconds(pipeline))
+    {
         errors.push(error);
     }
 }

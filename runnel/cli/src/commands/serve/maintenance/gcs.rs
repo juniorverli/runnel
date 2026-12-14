@@ -15,7 +15,7 @@ use runnel_gcs_client::GoogleStorageClient;
 
 use super::{MaintenancePass, PassSummary};
 
-/// The most objects one listing of a pass may hold; a connection with more fails that collector
+/// The most objects one listing of a pass may hold; a pipeline with more fails that collector
 /// before any deletion, and the operator runs `runnel-ops gc --max-objects` instead.
 const MAX_LISTED_OBJECTS: usize = 200_000;
 
@@ -23,7 +23,7 @@ const MAX_LISTED_OBJECTS: usize = 200_000;
 pub(in crate::commands::serve) struct GcsMaintenance {
     bucket: String,
     prefix: String,
-    connection_id: String,
+    pipeline_id: String,
     raw_path: String,
     /// The published streams, when the destination declares `layout: flat_parts`.
     flat_streams: Option<Vec<FlatStream>>,
@@ -37,7 +37,7 @@ fn file_paths(name: &str, bytes: &[u8]) -> Result<Vec<String>, ()> {
 }
 
 impl GcsMaintenance {
-    /// The pass for the loaded connection, or `None` when its destination is not GCS.
+    /// The pass for the loaded pipeline, or `None` when its destination is not GCS.
     pub(in crate::commands::serve) fn for_loaded(
         loaded: &runnel_core::ValidatedConfiguration,
     ) -> Option<Self> {
@@ -60,7 +60,7 @@ impl GcsMaintenance {
         Some(Self {
             bucket: destination.bucket.clone(),
             prefix: destination.prefix.clone(),
-            connection_id: loaded.connection_id.clone(),
+            pipeline_id: loaded.pipeline_id.clone(),
             raw_path: loaded.raw_path(),
             flat_streams,
             file_streams: (!file_streams.is_empty()).then(|| {
@@ -99,10 +99,10 @@ impl MaintenancePass for GcsMaintenance {
         let mut data =
             runnel_gcs::GcsObjectStore::new(self.bucket.clone(), GoogleStorageClient::default());
         let target = MaintenanceTarget {
-            connection_id: &self.connection_id,
+            pipeline_id: &self.pipeline_id,
             prefix: &self.prefix,
             flat_parts: self.flat_streams.as_deref().map(|streams| FlatPartsTarget {
-                connection_id: &self.connection_id,
+                pipeline_id: &self.pipeline_id,
                 prefix: &self.prefix,
                 raw_path: &self.raw_path,
                 streams,
@@ -112,7 +112,7 @@ impl MaintenancePass for GcsMaintenance {
                 .as_ref()
                 .map(|(file_streams, selected_keys)| MaintenanceFiles {
                     target: FilesTarget {
-                        connection_id: &self.connection_id,
+                        pipeline_id: &self.pipeline_id,
                         prefix: &self.prefix,
                         raw_path: &self.raw_path,
                         file_streams,

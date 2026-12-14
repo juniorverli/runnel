@@ -207,7 +207,7 @@ fn publication<'a>(
         json_schema: schema,
         snapshot_id,
         run_id: RUN,
-        connection_id: CONNECTION,
+        pipeline_id: PIPELINE,
         timestamp_ms: 1_800_000_000_000,
         operation: "append",
         diff: false,
@@ -223,8 +223,8 @@ fn publication<'a>(
 const DESTINATION_BUCKET: &str = "warehouse-bucket";
 /// The run that committed the origin generation of every publication these tests make.
 const RUN: &str = "run-1";
-/// The connection whose pointer every publication of these tests reads.
-const CONNECTION: &str = "example-connection";
+/// The pipeline whose pointer every publication of these tests reads.
+const PIPELINE: &str = "example-pipeline";
 const TIMEOUT: Duration = Duration::from_secs(30);
 const PARTITION: &str = "_runnel_partition_date";
 
@@ -533,21 +533,21 @@ fn a_retry_of_a_published_snapshot_writes_and_commits_nothing() {
     assert_eq!(store.objects.len(), objects);
 }
 
-/// A connection ID the summary cannot hold as one printable token is refused before any effect.
+/// A pipeline ID the summary cannot hold as one printable token is refused before any effect.
 #[test]
-fn a_connection_id_that_is_not_printable_ascii_is_refused_before_any_effect() {
+fn a_pipeline_id_that_is_not_printable_ascii_is_refused_before_any_effect() {
     let (mut catalog, mut store) = (FakeCatalog::default(), FakeStore::default());
     let (files, schema) = (files(2), schema());
     let too_long = "c".repeat(257);
-    for connection_id in ["", "has space", too_long.as_str()] {
+    for pipeline_id in ["", "has space", too_long.as_str()] {
         let refused = Publication {
-            connection_id,
+            pipeline_id,
             ..publication(10, "a1", &files, &schema)
         };
         assert_eq!(
             publish_snapshot(&mut catalog, &mut store, &refused, TIMEOUT),
             Err(PublishError::Invalid),
-            "{connection_id:?}"
+            "{pipeline_id:?}"
         );
     }
     assert!(catalog.commits.is_empty());
@@ -947,7 +947,7 @@ fn a_snapshot_summary_records_the_origin_generation_the_run_and_the_view() {
     let snapshot = &catalog.table.as_ref().unwrap().metadata["snapshots"][0];
     assert_eq!(snapshot["summary"][ORIGIN_GENERATION_KEY], json!("10"));
     assert_eq!(snapshot["summary"][RUN_ID_KEY], json!(RUN));
-    assert_eq!(snapshot["summary"][CONNECTION_ID_KEY], json!(CONNECTION));
+    assert_eq!(snapshot["summary"][PIPELINE_ID_KEY], json!(PIPELINE));
     assert_eq!(snapshot["summary"][VIEW_FILES_KEY], json!("1"));
     assert_eq!(
         snapshot["summary"][VIEW_SHA256_KEY],

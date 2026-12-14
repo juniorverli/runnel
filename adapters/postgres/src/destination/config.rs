@@ -39,7 +39,7 @@ pub(crate) const SUPPORTED_FIELDS: &[&str] = &[
     "schema",
 ];
 
-/// The control table every connection of one target schema shares. A stream table cannot take
+/// The control table every pipeline of one target schema shares. A stream table cannot take
 /// its name.
 pub(crate) const CONTROL_TABLE: &str = "runnel_control_objects";
 
@@ -487,14 +487,14 @@ impl DestinationContract for PostgresDestinationContract {
                     _ => {
                         return Some(diagnostic(
                             "RNL-SYNC-DESTINATION-INCOMPATIBLE",
-                            "connection",
+                            "pipeline",
                             format!("/streams/{}", stream.index),
                             "PostgreSQL does not support the selected source sync mode.",
                         ));
                     }
                 };
                 let mode_error = config.mode_for_source(source_mode).err().map(|mut error| {
-                    error.path = format!("{} (connection /streams/{})", error.path, stream.index);
+                    error.path = format!("{} (pipeline /streams/{})", error.path, stream.index);
                     error
                 });
                 if mode_error.is_some() {
@@ -586,7 +586,7 @@ pub struct LoadedPostgresDestination {
     identity: OutputIdentity,
 }
 
-/// The validated PostgreSQL destination settings of a loaded connection.
+/// The validated PostgreSQL destination settings of a loaded pipeline.
 pub fn destination_config(loaded: &ValidatedConfiguration) -> Option<&DestinationConfig> {
     loaded
         .external_destination
@@ -616,7 +616,7 @@ impl LoadedDestination for LoadedPostgresDestination {
             "RNL-POSTGRES-DESTINATION-MISMATCH",
             "destination",
             "/schema",
-            "PostgreSQL destination output identity does not match the selected connection.",
+            "PostgreSQL destination output identity does not match the selected pipeline.",
         )
     }
 

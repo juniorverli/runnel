@@ -67,8 +67,8 @@ fn documents() -> (Value, Value) {
 
 #[test]
 fn compiles_full_and_incremental_table_contract() {
-    let (source, connection) = documents();
-    let plan = compile_document(&source, &connection).unwrap();
+    let (source, pipeline) = documents();
+    let plan = compile_document(&source, &pipeline).unwrap();
     assert_eq!(
         plan.streams[0].supported_sync_modes,
         [SyncMode::FullRefresh, SyncMode::Incremental]
@@ -79,14 +79,14 @@ fn compiles_full_and_incremental_table_contract() {
 
 #[test]
 fn a_datetime_cursor_is_declared_and_reaches_the_adapter_plan() {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     source["streams"][0]["cursor_field"] = json!("updated_at");
     source["streams"][0]["cursor_kind"] = json!("datetime");
     source["streams"][0]["json_schema"] = json!({
         "type": "object",
         "properties": {"updated_at": {"type": "string", "format": "date-time"}}
     });
-    let plan = compile_document(&source, &connection).unwrap();
+    let plan = compile_document(&source, &pipeline).unwrap();
     assert_eq!(
         plan.streams[0].cursor_kind,
         Some(SourceCursorKind::Datetime)
@@ -96,8 +96,8 @@ fn a_datetime_cursor_is_declared_and_reaches_the_adapter_plan() {
 
 #[test]
 fn an_absent_cursor_kind_stays_incrementing() {
-    let (source, connection) = documents();
-    let plan = compile_document(&source, &connection).unwrap();
+    let (source, pipeline) = documents();
+    let plan = compile_document(&source, &pipeline).unwrap();
     assert_eq!(
         plan.streams[0].cursor_kind,
         Some(SourceCursorKind::Incrementing)
@@ -110,50 +110,50 @@ fn an_absent_cursor_kind_stays_incrementing() {
 
 #[test]
 fn a_cursor_kind_that_is_unknown_or_has_no_cursor_is_refused() {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     source["streams"][0]["cursor_kind"] = json!("timestamp");
     assert_eq!(
-        compile_document(&source, &connection).unwrap_err().code,
+        compile_document(&source, &pipeline).unwrap_err().code,
         "RNL-POSTGRES-CURSOR-KIND-INVALID"
     );
 
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     source["streams"][0]["cursor_kind"] = json!("datetime");
     source["streams"][0]
         .as_object_mut()
         .unwrap()
         .remove("cursor_field");
     assert_eq!(
-        compile_document(&source, &connection).unwrap_err().code,
+        compile_document(&source, &pipeline).unwrap_err().code,
         "RNL-POSTGRES-CURSOR-KIND-INVALID"
     );
 }
 
 #[test]
 fn gcp_iam_does_not_require_a_password_reference() {
-    let (source, mut connection) = documents();
-    connection["secrets"]
+    let (source, mut pipeline) = documents();
+    pipeline["secrets"]
         .as_object_mut()
         .unwrap()
         .remove("password");
-    connection["config"]["auth"] = json!("gcp_iam");
+    pipeline["config"]["auth"] = json!("gcp_iam");
     #[cfg(not(feature = "gcp-iam"))]
     assert_eq!(
-        compile_document(&source, &connection).unwrap_err().code,
+        compile_document(&source, &pipeline).unwrap_err().code,
         "RNL-POSTGRES-IAM-NOT-COMPILED"
     );
     #[cfg(feature = "gcp-iam")]
-    compile_document(&source, &connection).expect("the IAM build accepts gcp_iam");
+    compile_document(&source, &pipeline).expect("the IAM build accepts gcp_iam");
 }
 
 #[test]
 fn gcp_iam_refuses_disabled_tls() {
-    let (source, mut connection) = documents();
-    connection["config"]["ssl_mode"] = json!("disable");
-    compile_document(&source, &connection).expect("password authentication allows TLS off");
+    let (source, mut pipeline) = documents();
+    pipeline["config"]["ssl_mode"] = json!("disable");
+    compile_document(&source, &pipeline).expect("password authentication allows TLS off");
 
-    connection["config"]["auth"] = json!("gcp_iam");
-    let error = compile_document(&source, &connection).unwrap_err();
+    pipeline["config"]["auth"] = json!("gcp_iam");
+    let error = compile_document(&source, &pipeline).unwrap_err();
     assert_eq!(error.code, "RNL-POSTGRES-IAM-NEEDS-TLS");
 }
 
@@ -168,36 +168,35 @@ fn gcp_iam_requests_the_cloud_sql_login_scope() {
 
 #[test]
 fn an_unknown_auth_mode_is_refused() {
-    let (source, mut connection) = documents();
-    connection["config"]["auth"] = json!("kerberos");
+    let (source, mut pipeline) = documents();
+    pipeline["config"]["auth"] = json!("kerberos");
     assert_eq!(
-        compile_document(&source, &connection).unwrap_err().code,
+        compile_document(&source, &pipeline).unwrap_err().code,
         "RNL-SOURCE-CONFIG-INVALID"
     );
 }
 
 #[test]
 fn client_certificate_references_come_in_pairs_and_need_tls() {
-    let (source, mut connection) = documents();
-    connection["secrets"]["client_certificate"] =
-        json!("projects/p/secrets/client-cert/versions/1");
+    let (source, mut pipeline) = documents();
+    pipeline["secrets"]["client_certificate"] = json!("projects/p/secrets/client-cert/versions/1");
     assert_eq!(
-        compile_document(&source, &connection).unwrap_err().code,
+        compile_document(&source, &pipeline).unwrap_err().code,
         "RNL-POSTGRES-CLIENT-CERTIFICATE-INCOMPLETE"
     );
 
-    connection["secrets"]["client_key"] = json!("projects/p/secrets/client-key/versions/1");
-    compile_document(&source, &connection).expect("a pair validates");
+    pipeline["secrets"]["client_key"] = json!("projects/p/secrets/client-key/versions/1");
+    compile_document(&source, &pipeline).expect("a pair validates");
 
-    connection["config"]["ssl_mode"] = json!("disable");
+    pipeline["config"]["ssl_mode"] = json!("disable");
     assert_eq!(
-        compile_document(&source, &connection).unwrap_err().code,
+        compile_document(&source, &pipeline).unwrap_err().code,
         "RNL-POSTGRES-CLIENT-CERTIFICATE-NEEDS-TLS"
     );
 }
 
 #[test]
-fn connection_preflight_accepts_secret_reference_without_inline_password() {
+fn pipeline_preflight_accepts_secret_reference_without_inline_password() {
     register().unwrap();
     let config = json!({"host":"db.internal","database":"runnel","username":"reader"});
     let references = BTreeSet::from(["password".to_owned()]);
@@ -207,33 +206,33 @@ fn connection_preflight_accepts_secret_reference_without_inline_password() {
 
 #[test]
 fn rejects_unsupported_tls_and_missing_password_reference_offline() {
-    let (source, mut connection) = documents();
-    connection["config"]["ssl_mode"] = json!("prefer");
+    let (source, mut pipeline) = documents();
+    pipeline["config"]["ssl_mode"] = json!("prefer");
     assert_eq!(
-        compile_document(&source, &connection).unwrap_err().code,
+        compile_document(&source, &pipeline).unwrap_err().code,
         "RNL-SOURCE-CONFIG-INVALID"
     );
 
-    let (source, mut connection) = documents();
-    connection.as_object_mut().unwrap().remove("secrets");
+    let (source, mut pipeline) = documents();
+    pipeline.as_object_mut().unwrap().remove("secrets");
     assert_eq!(
-        compile_document(&source, &connection).unwrap_err().code,
+        compile_document(&source, &pipeline).unwrap_err().code,
         "RNL-POSTGRES-PASSWORD-REFERENCE-MISSING"
     );
 }
 
 #[test]
 fn rejects_sql_in_identifiers_and_unknown_fields_before_connecting() {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     source["streams"][0]["table"] = json!("orders; DROP TABLE users");
     assert_eq!(
-        compile_document(&source, &connection).unwrap_err().code,
+        compile_document(&source, &pipeline).unwrap_err().code,
         "RNL-POSTGRES-IDENTIFIER-INVALID"
     );
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     source["surprise"] = json!(true);
     assert_eq!(
-        compile_document(&source, &connection).unwrap_err().code,
+        compile_document(&source, &pipeline).unwrap_err().code,
         "RNL-POSTGRES-SOURCE-INVALID"
     );
 }
@@ -279,9 +278,9 @@ fn check_of_a_table_without_key_or_cursor_probes_only_the_table() {
 
 #[test]
 fn check_of_a_change_capture_stream_does_not_query_the_synthetic_cursor() {
-    let connection = json!({"id":"orders_cdc","streams":[{"name":"orders","primary_key":["id"]}],"config":{"host":"localhost","database":"runnel","username":"reader","replication_method":"cdc"},"secrets":{"password":"projects/test/secrets/postgres/versions/latest"}});
+    let pipeline = json!({"id":"orders_cdc","streams":[{"name":"orders","primary_key":["id"]}],"config":{"host":"localhost","database":"runnel","username":"reader","replication_method":"cdc"},"secrets":{"password":"projects/test/secrets/postgres/versions/latest"}});
     register().unwrap();
-    let plan = compile_document(&json!({"kind":"postgres"}), &connection).unwrap();
+    let plan = compile_document(&json!({"kind":"postgres"}), &pipeline).unwrap();
     let query = &plan.adapter_plan["queries"][0];
     assert_eq!(query["cursor_field"], "_runnel_cdc_cursor");
     let statements = check_statements(query, true).unwrap();
@@ -290,10 +289,10 @@ fn check_of_a_change_capture_stream_does_not_query_the_synthetic_cursor() {
         Some(r#"SELECT "id" FROM "public"."orders" LIMIT 0"#)
     );
     assert_eq!(statements.cursor_field, None);
-    // The slot is fixed when the connection is compiled, and belongs to this connection.
+    // The slot is fixed when the pipeline is compiled, and belongs to this pipeline.
     let slot = plan.adapter_plan["cdc_slot"].as_str().unwrap();
     assert!(slot.starts_with("runnel_cdc_"));
-    let mut other = connection.clone();
+    let mut other = pipeline.clone();
     other["id"] = json!("orders_cdc_copy");
     let other = compile_document(&json!({"kind":"postgres"}), &other).unwrap();
     assert_ne!(other.adapter_plan["cdc_slot"], json!(slot));
@@ -301,13 +300,13 @@ fn check_of_a_change_capture_stream_does_not_query_the_synthetic_cursor() {
 
 #[test]
 fn rejects_incremental_selection_without_cursor() {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     source["streams"][0]
         .as_object_mut()
         .unwrap()
         .remove("cursor_field");
     assert_eq!(
-        compile_document(&source, &connection).unwrap_err().code,
+        compile_document(&source, &pipeline).unwrap_err().code,
         "RNL-POSTGRES-SELECTION-INVALID"
     );
 }
@@ -390,8 +389,8 @@ fn local_postgres_snapshot_and_incremental_resume() {
     client.batch_execute("DROP TABLE IF EXISTS public.runnel_orders; CREATE TABLE public.runnel_orders (id BIGINT PRIMARY KEY, updated_id BIGINT NOT NULL, total DOUBLE PRECISION NOT NULL, label TEXT NOT NULL, created DATE NOT NULL, external_id UUID NOT NULL); INSERT INTO public.runnel_orders SELECT i, i * 10, (i * 12.5)::double precision, 'record-' || i, DATE '2026-10-01' + (i % 30)::int, md5(i::text)::uuid FROM generate_series(1, 1200) AS i;").unwrap();
 
     let source = json!({"kind":"postgres","streams":[{"name":"orders","schema":"public","table":"runnel_orders","primary_key":["id"],"cursor_field":"updated_id","json_schema":{"type":"object"}}]});
-    let connection = json!({"streams":[{"name":"orders","sync_mode":"incremental"}],"config":{"host":"localhost","database":"runnel","username":"reader"},"secrets":{"password":"projects/test/secrets/postgres/versions/latest"}});
-    let document_plan = compile_document(&source, &connection).unwrap();
+    let pipeline = json!({"streams":[{"name":"orders","sync_mode":"incremental"}],"config":{"host":"localhost","database":"runnel","username":"reader"},"secrets":{"password":"projects/test/secrets/postgres/versions/latest"}});
+    let document_plan = compile_document(&source, &pipeline).unwrap();
     let descriptor = |source_mode| runnel_core::execution::SelectedStreamDescriptor {
         source_index: 0,
         stream_key: "public.orders".into(),

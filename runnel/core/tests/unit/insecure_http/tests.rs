@@ -120,22 +120,22 @@ fn only_an_empty_tail_or_a_port_may_follow_a_bracketed_address() {
 fn the_pre_load_read_reports_the_digest_of_the_bytes_the_settings_came_from() {
     let root = std::env::temp_dir().join(format!("runnel-transport-digest-{}", std::process::id()));
     std::fs::create_dir_all(&root).unwrap();
-    let path = root.join("connection.json");
+    let path = root.join("pipeline.json");
     let bytes =
         br#"{"source": {"manifest": "assets", "network": {"insecure_http_hosts": ["assets.example.internal"]}}}"#;
     std::fs::write(&path, bytes).unwrap();
-    let settings = read_connection_transport(Some(&path));
+    let settings = read_pipeline_transport(Some(&path));
     let _ = std::fs::remove_dir_all(&root);
     assert_eq!(
         settings.insecure_http_hosts.entries(),
         ["assets.example.internal"]
     );
     assert_eq!(
-        settings.connection_sha256,
+        settings.pipeline_sha256,
         Some(crate::digest::sha256_hex(bytes))
     );
     assert_eq!(
-        read_connection_transport(Some(&root.join("missing.json"))).connection_sha256,
+        read_pipeline_transport(Some(&root.join("missing.json"))).pipeline_sha256,
         None
     );
 }
@@ -169,13 +169,13 @@ fn a_cloud_metadata_name_or_address_is_not_a_valid_entry() {
 }
 
 #[test]
-fn the_connection_field_is_read_with_its_strict_default() {
+fn the_pipeline_field_is_read_with_its_strict_default() {
     assert_eq!(
-        InsecureHttpHosts::from_connection(&json!({})),
+        InsecureHttpHosts::from_pipeline(&json!({})),
         Ok(InsecureHttpHosts::none())
     );
     assert_eq!(
-        InsecureHttpHosts::from_connection(
+        InsecureHttpHosts::from_pipeline(
             &json!({"network": {"insecure_http_hosts": ["a.example"]}})
         )
         .map(|list| list.entries()),
@@ -183,12 +183,12 @@ fn the_connection_field_is_read_with_its_strict_default() {
     );
     for bad in [json!("a.example"), json!([7]), json!(["https://a.example"])] {
         assert_eq!(
-            InsecureHttpHosts::from_connection(&json!({"network": {"insecure_http_hosts": bad}})),
+            InsecureHttpHosts::from_pipeline(&json!({"network": {"insecure_http_hosts": bad}})),
             Err(())
         );
     }
     // A bad field gives the strict default, and the other fields still apply.
-    let settings = TransportSettings::from_connection(&json!({
+    let settings = TransportSettings::from_pipeline(&json!({
         "network": {
             "insecure_http_hosts": "a.example",
             "allow_hosts": ["10.0.0.5"],
@@ -202,7 +202,7 @@ fn the_connection_field_is_read_with_its_strict_default() {
         Some(PathBuf::from(ABSOLUTE_CA_FILE))
     );
     let relative =
-        TransportSettings::from_connection(&json!({"network": {"extra_ca_file": "ca.pem"}}));
+        TransportSettings::from_pipeline(&json!({"network": {"extra_ca_file": "ca.pem"}}));
     assert_eq!(relative.extra_ca_file, None);
 }
 
@@ -224,7 +224,7 @@ fn the_validators_report_each_bad_shape_at_its_path() {
         hosts_report(json!(["assets.example.internal", "http://x"])),
         [(
             HOSTS_INVALID,
-            "connection",
+            "pipeline",
             "/network/insecure_http_hosts/1".to_owned()
         )]
     );
@@ -232,7 +232,7 @@ fn the_validators_report_each_bad_shape_at_its_path() {
         hosts_report(json!("assets.example.internal")),
         [(
             HOSTS_INVALID,
-            "connection",
+            "pipeline",
             "/network/insecure_http_hosts".to_owned()
         )]
     );
@@ -273,9 +273,9 @@ fn manifest(url_base: &str) -> Value {
     })
 }
 
-fn refused(source: &Value, connection: &Value) -> Vec<String> {
+fn refused(source: &Value, pipeline: &Value) -> Vec<String> {
     let mut errors = Vec::new();
-    validate_insecure_http_urls(source, connection, &mut errors);
+    validate_insecure_http_urls(source, pipeline, &mut errors);
     assert!(errors.iter().all(|error| error.code == NOT_LISTED));
     errors.into_iter().map(|error| error.path).collect()
 }
@@ -307,27 +307,27 @@ fn a_field_named_url_in_a_body_or_a_parameter_is_data_not_a_request_url() {
 }
 
 #[test]
-fn a_templated_url_is_checked_through_the_connection_config() {
+fn a_templated_url_is_checked_through_the_pipeline_config() {
     let source = manifest("{{ config['base_url'] }}/api");
-    let connection = |base: &str, hosts: Value| json!({"config": {"base_url": base}, "network": {"insecure_http_hosts": hosts}});
+    let pipeline = |base: &str, hosts: Value| json!({"config": {"base_url": base}, "network": {"insecure_http_hosts": hosts}});
     assert!(
         refused(
             &source,
-            &connection("https://assets.example.internal", json!([]))
+            &pipeline("https://assets.example.internal", json!([]))
         )
         .is_empty()
     );
     assert_eq!(
         refused(
             &source,
-            &connection("http://assets.example.internal", json!([]))
+            &pipeline("http://assets.example.internal", json!([]))
         ),
         ["/streams/0/retriever/requester/url_base"]
     );
     assert!(
         refused(
             &source,
-            &connection(
+            &pipeline(
                 "http://assets.example.internal",
                 json!(["assets.example.internal"])
             )

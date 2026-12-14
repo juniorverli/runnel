@@ -1,6 +1,6 @@
 # Client certificate (mutual TLS)
 
-The `source` block of a Connection can say that a run presents a client certificate to the source API. The
+The `source` block of a Pipeline can say that a run presents a client certificate to the source API. The
 certificate and its private key are one secret. The block names that secret; it never
 holds the certificate itself.
 
@@ -10,9 +10,9 @@ holds the certificate itself.
 value is the name of one key of the same block's `secrets`:
 
 ```yaml
-# connections/partner/connection.yaml
+# pipelines/partner/pipeline.yaml
 api_version: runnel/v1
-kind: connection
+kind: pipeline
 id: partner
 source:
   manifest: partner-api
@@ -39,7 +39,7 @@ dotted path of up to four segments. It is at most 128 bytes.
 
 The validator refuses these values, each with a diagnostic that never echoes the value:
 
-- an empty string or a value that is not a string (`RNL-CONNECTION-CLIENT-CERTIFICATE-INVALID`);
+- an empty string or a value that is not a string (`RNL-PIPELINE-CLIENT-CERTIFICATE-INVALID`);
 - a name that is not a key of `secrets`, including inline PEM text
   (`RNL-SECRET-REFERENCE-REQUIRED`). A certificate can therefore never sit in a document.
 
@@ -86,7 +86,7 @@ not supported. The leaf certificate must match the private key.
 The HTTPS transport presents the certificate. A run installs the resolved bundle on its
 transport once, before the first request. If the transport cannot present a client
 certificate, the run fails with the `Unsupported` execution error before any request leaves.
-It never falls back to a connection that presents no certificate.
+It never falls back to a pipeline that presents no certificate.
 
 Destination and secret-backend transports do not present client certificates. This feature
 covers the source API only.

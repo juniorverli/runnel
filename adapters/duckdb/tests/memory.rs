@@ -10,8 +10,8 @@
 //!
 //! Both tests are `#[ignore]`d: they take a while and need no assertion beyond exactness.
 
-#[path = "../../../dev/test-fixtures/src/connection.rs"]
-mod fixture_connection;
+#[path = "../../../dev/test-fixtures/src/pipeline.rs"]
+mod fixture_pipeline;
 
 use runnel_core::commit::TerminalStatus;
 use runnel_core::execution::{
@@ -122,15 +122,15 @@ fn load(extra_destination: &str) {
     let dir: PathBuf = std::env::temp_dir().join(format!("runnel-duckdb-memory-{nonce}"));
     std::fs::create_dir_all(&dir).unwrap();
     let database = dir.join("memory.duckdb");
-    let (source, connection, destination) = (
+    let (source, pipeline, destination) = (
         dir.join("source.yaml"),
-        dir.join("connection.yaml"),
+        dir.join("pipeline.yaml"),
         dir.join("destination.yaml"),
     );
     std::fs::write(&source, SOURCE).unwrap();
     std::fs::write(
-        &connection,
-        "id: memory-connection\nstreams:\n  - name: items\n    sync_mode: full_refresh\nconfig: {}\n",
+        &pipeline,
+        "id: memory-pipeline\nstreams:\n  - name: items\n    sync_mode: full_refresh\nconfig: {}\n",
     )
     .unwrap();
     std::fs::write(
@@ -141,7 +141,7 @@ fn load(extra_destination: &str) {
         ),
     )
     .unwrap();
-    let loaded = fixture_connection::load(&source, &connection, &destination)
+    let loaded = fixture_pipeline::load(&source, &pipeline, &destination)
         .unwrap_or_else(|failure| panic!("configuration invalid: {failure:?}"));
     let mut control = runnel_duckdb::DuckDbControlStore::open_with_resources(
         &database,

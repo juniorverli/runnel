@@ -548,11 +548,11 @@ pub enum ExecutionError {
     /// outlasting its token is refused rather than sent unauthenticated.
     AsyncTokenExpired,
     /// An asynchronous job's download request carries a credential and the provider's download
-    /// target is not at the configured download origin or one the connection names
+    /// target is not at the configured download origin or one the pipeline names
     /// (`async_download_origins`): refused before the request is built, so no credential or
     /// request goes there.
     DownloadOriginRefused,
-    /// A request used plain `http://` for a host the connection's `insecure_http_hosts` does not
+    /// A request used plain `http://` for a host the pipeline's `insecure_http_hosts` does not
     /// list, or a scheme other than `http` and `https`: refused before it is sent, so no
     /// credential or data goes there. Waiting cannot fix it, so no retry path takes it.
     InsecureHttpRefused,
@@ -836,7 +836,7 @@ impl std::fmt::Display for ExecutionError {
             }
             Self::RequestWindowSplitAfterDelivery => write!(
                 f,
-                "{}: the source refused a request window after a page of it was delivered, and splitting it now would deliver that page twice. Narrow the request window in the manifest (`incremental.step`) or in the connection's start and end; the run fails again on every retry until the window is narrower.",
+                "{}: the source refused a request window after a page of it was delivered, and splitting it now would deliver that page twice. Narrow the request window in the manifest (`incremental.step`) or in the pipeline's start and end; the run fails again on every retry until the window is narrower.",
                 self.code()
             ),
             Self::RepairDedupMemory(folder) => write!(

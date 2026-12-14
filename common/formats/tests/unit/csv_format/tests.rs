@@ -33,7 +33,7 @@ fn csv_objects(schema: &Value, pages: &[Vec<Value>], records_per_part: usize) ->
     let mut sink = CsvRecordSink::new(
         store.clone(),
         "base".into(),
-        "connection".into(),
+        "pipeline".into(),
         "run".into(),
         "attempt".into(),
         schema,
@@ -59,7 +59,7 @@ fn parquet_round_trip(schema: &Value, rows: &[Value]) -> Vec<Value> {
     let mut sink = ParquetRecordSink::new(
         store.clone(),
         "base".into(),
-        "connection".into(),
+        "pipeline".into(),
         "run".into(),
         "attempt".into(),
         schema,

@@ -18,7 +18,7 @@ use std::{collections::HashSet, time::Duration};
 /// Callers that materialize a complete result must impose their own explicit output-size bound.
 pub(super) fn visit_history_entries<S, F>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     pointer: &CommitPointer,
     timeout: Duration,
     history: &mut HistoryReadContext<'_>,
@@ -34,8 +34,8 @@ where
     ) -> Result<(), CommitError>,
 {
     history.check()?;
-    if !valid_segment(connection_id) {
-        return Err(CommitError::InvalidConnectionId);
+    if !valid_segment(pipeline_id) {
+        return Err(CommitError::InvalidPipelineId);
     }
     let mut visit_entries = |store: &mut S,
                              entries: &[CommittedRun],
@@ -55,7 +55,7 @@ where
         history.start_segment(reference.sequence)?;
         let segment = archive::read_archive_segment(
             store,
-            connection_id,
+            pipeline_id,
             &reference,
             history.timeout(timeout)?,
         );
@@ -76,7 +76,7 @@ where
 /// entry's additional segmented inventory, if any, using the same `history` context and the
 /// callback. It must validate the entire inventory, even if every candidate was already struck.
 ///
-/// The caller must authenticate the inventory descriptor and derive its expected connection,
+/// The caller must authenticate the inventory descriptor and derive its expected pipeline,
 /// run, attempt, stream and carried scopes from trusted records. In particular, a checkpoint
 /// cannot authorize carried attempts merely because the descriptor names them. The adapter must
 /// reject a mixed representation when the format requires inline objects to be empty.
@@ -87,7 +87,7 @@ where
 /// path, conservatively retaining all listed generations when any generation is referenced.
 pub(super) fn unreferenced_history_candidates<'candidate, S, F>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     pointer: &CommitPointer,
     candidates: &HashSet<&'candidate str>,
     timeout: Duration,
@@ -107,7 +107,7 @@ where
     let mut remaining = candidates.clone();
     visit_history_entries(
         store,
-        connection_id,
+        pipeline_id,
         pointer,
         timeout,
         history,

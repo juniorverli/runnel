@@ -138,17 +138,17 @@ pub(super) fn manifest(handler: Option<Value>, authenticated: bool) -> (Value, V
         "streams":[{"type":"DeclarativeStream","name":"items","retriever":{"type":"SimpleRetriever",
             "requester":requester,
             "record_selector":{"type":"RecordSelector","extractor":{"type":"DpathExtractor","field_path":["items"]}}}}]});
-    let connection = json!({"id":"test","streams":[{"name":"items","sync_mode":"full_refresh"}],
+    let pipeline = json!({"id":"test","streams":[{"name":"items","sync_mode":"full_refresh"}],
         "config":{},"secrets":{"api_key":"projects/test/secrets/key/versions/1"}});
-    (source, connection)
+    (source, pipeline)
 }
 
 pub(super) fn drive_with(
-    (source, connection): (Value, Value),
+    (source, pipeline): (Value, Value),
     steps: Vec<Step>,
     limits: &Limits,
 ) -> Run {
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let clock = TestClock::default();
     let mut http = Scripted {
         steps: steps.into(),
@@ -643,12 +643,12 @@ fn h19_a_403_naming_a_secondary_rate_limit_waits_for_retry_after_and_any_other_4
 
 #[test]
 fn h57_a_post_request_is_retried_like_a_get_and_sends_its_body_again() {
-    let (mut source, connection) = manifest(Some(fast()), false);
+    let (mut source, pipeline) = manifest(Some(fast()), false);
     let requester = &mut source["streams"][0]["retriever"]["requester"];
     requester["http_method"] = json!("POST");
     requester["request_body_json"] = json!({"q": 1});
     let run = drive_with(
-        (source, connection),
+        (source, pipeline),
         vec![error_reply(503), ok_step()],
         &Limits::default(),
     );

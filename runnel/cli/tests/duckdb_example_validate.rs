@@ -4,18 +4,18 @@
 use std::{fs, process::Command};
 
 #[test]
-fn the_pokeapi_duckdb_connection_validates() {
+fn the_pokeapi_duckdb_pipeline_validates() {
     let dir = std::env::temp_dir().join(format!("runnel-duckdb-validate-{}", uuid::Uuid::new_v4()));
     fs::create_dir_all(dir.join("manifests/pokeapi")).unwrap();
-    fs::create_dir_all(dir.join("connections")).unwrap();
+    fs::create_dir_all(dir.join("pipelines")).unwrap();
     fs::write(
         dir.join("manifests/pokeapi/manifest.yaml"),
         include_str!("../../../sources/pokeapi/manifest.yaml"),
     )
     .unwrap();
-    let connection = dir.join("connections/connection.yaml");
+    let pipeline = dir.join("pipelines/pipeline.yaml");
     let document = include_str!(
-        "../../core/tests/fixtures/pokeapi/connections/pokeapi-example/connection.yaml"
+        "../../core/tests/fixtures/pokeapi/pipelines/pokeapi-example/pipeline.yaml"
     )
     .replace("id: pokeapi-example", "id: pokeapi-duckdb")
     .replace(
@@ -27,12 +27,12 @@ fn the_pokeapi_duckdb_connection_validates() {
     assert!(document.contains("  table_prefix: runnel"));
     assert!(
         !document.contains("schema:"),
-        "the quickstart connection declares no schema"
+        "the quickstart pipeline declares no schema"
     );
-    fs::write(&connection, document).unwrap();
+    fs::write(&pipeline, document).unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_runnel"))
-        .args(["validate", "--connection"])
-        .arg(connection)
+        .args(["validate", "--pipeline"])
+        .arg(pipeline)
         .output();
     fs::remove_dir_all(&dir).unwrap();
     let output = output.expect("run the Runnel CLI");

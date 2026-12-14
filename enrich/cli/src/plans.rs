@@ -570,15 +570,14 @@ mod tests {
         Utc.with_ymd_and_hms(2026, 11, 22, 12, 0, 0).unwrap()
     }
 
-    /// The example connection with `edit` applied, parsed into its enrich block.
+    /// The example pipeline with `edit` applied, parsed into its enrich block.
     fn block(edit: impl FnOnce(&mut Value)) -> (EnrichBlock, Value) {
-        let text = include_str!(
-            "../../examples/herbarium-memos/connections/herbarium-memos-enriched.yaml"
-        );
-        let mut connection: Value = serde_saphyr::from_str(text).unwrap();
-        edit(&mut connection);
-        let block = runnel_enrich::parse_enrich(&connection["enrich"], &connection, None).unwrap();
-        (block, connection)
+        let text =
+            include_str!("../../examples/herbarium-memos/pipelines/herbarium-memos-enriched.yaml");
+        let mut pipeline: Value = serde_saphyr::from_str(text).unwrap();
+        edit(&mut pipeline);
+        let block = runnel_enrich::parse_enrich(&pipeline["enrich"], &pipeline, None).unwrap();
+        (block, pipeline)
     }
 
     /// A landed memo row: its status, its start time and the size of its audio.
@@ -902,13 +901,12 @@ mod tests {
 
     #[test]
     fn legacy_filter_reloads_and_rejects_bad_lists() {
-        let text = include_str!(
-            "../../examples/herbarium-memos/connections/herbarium-memos-enriched.yaml"
-        );
-        let mut connection: Value = serde_saphyr::from_str(text).unwrap();
-        connection["enrich"]["skip"] =
+        let text =
+            include_str!("../../examples/herbarium-memos/pipelines/herbarium-memos-enriched.yaml");
+        let mut pipeline: Value = serde_saphyr::from_str(text).unwrap();
+        pipeline["enrich"]["skip"] =
             json!({"path":"legacy.csv", "input_key":"memo_id", "list_key":"id"});
-        let block = runnel_enrich::parse_enrich(&connection["enrich"], &connection, None).unwrap();
+        let block = runnel_enrich::parse_enrich(&pipeline["enrich"], &pipeline, None).unwrap();
         let dir = std::env::temp_dir().join(format!("enrich-skip-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir(&dir).unwrap();
         let path = dir.join("legacy.csv");
@@ -963,17 +961,16 @@ mod tests {
         use arrow::record_batch::RecordBatch;
         use std::sync::Arc;
 
-        let text = include_str!(
-            "../../examples/herbarium-memos/connections/herbarium-memos-enriched.yaml"
-        );
-        let mut connection: Value = serde_saphyr::from_str(text).unwrap();
-        connection["streams"] = json!([
+        let text =
+            include_str!("../../examples/herbarium-memos/pipelines/herbarium-memos-enriched.yaml");
+        let mut pipeline: Value = serde_saphyr::from_str(text).unwrap();
+        pipeline["streams"] = json!([
             {"name": "survey_memos", "sync_mode": "incremental"},
             {"name": "memo_skip", "sync_mode": "full_refresh"}
         ]);
-        connection["enrich"]["skip"] =
+        pipeline["enrich"]["skip"] =
             json!({"stream": "memo_skip", "input_key": "memo_id", "list_key": "memo_id"});
-        let block = runnel_enrich::parse_enrich(&connection["enrich"], &connection, None).unwrap();
+        let block = runnel_enrich::parse_enrich(&pipeline["enrich"], &pipeline, None).unwrap();
 
         let schema = Arc::new(Schema::new(vec![
             Field::new("pipeline", DataType::Utf8, false),
@@ -1046,11 +1043,10 @@ mod tests {
         // The example reads the raw survey_memos stream (raw/herbarium/survey_memos), which names the
         // memo `id` and the survey `surveyId`. The legacy list names the same
         // memo `memo_id`, so the skip input key is `id`.
-        let text = include_str!(
-            "../../examples/herbarium-memos/connections/herbarium-memos-memo-skip.yaml"
-        );
-        let connection: Value = serde_saphyr::from_str(text).unwrap();
-        let block = runnel_enrich::parse_enrich(&connection["enrich"], &connection, None).unwrap();
+        let text =
+            include_str!("../../examples/herbarium-memos/pipelines/herbarium-memos-memo-skip.yaml");
+        let pipeline: Value = serde_saphyr::from_str(text).unwrap();
+        let block = runnel_enrich::parse_enrich(&pipeline["enrich"], &pipeline, None).unwrap();
 
         let schema = Arc::new(Schema::new(vec![
             Field::new("pipeline", DataType::Utf8, false),

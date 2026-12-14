@@ -1,7 +1,7 @@
 //! The yield request: how a live run tells a repair that holds the lease to step aside
 //! (`docs/reference/repair-state.md`, "The yield request").
 //!
-//! A live claim that finds a repair run holding the lease leaves `connections/<id>/repair-yield.json`.
+//! A live claim that finds a repair run holding the lease leaves `pipelines/<id>/repair-yield.json`.
 //! The object lies outside the commit pointer on purpose: a run that does not hold the lease must
 //! not write the pointer, because the holder's next window commit swaps on the generation it read.
 //! A repair run reads the request before each window it starts after its first, and a chain of
@@ -23,48 +23,48 @@ pub const REPAIR_YIELD_SCHEMA_VERSION: u32 = 1;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct YieldRequest {
     pub schema_version: u32,
-    pub connection_id: String,
+    pub pipeline_id: String,
     /// The repair that held the lease when the live run asked.
     pub repair_id: String,
     /// When the live run found the lease held.
     pub requested_at: DateTime<Utc>,
 }
 
-/// `connections/<connection_id>/repair-yield.json`. No validation of the id.
-pub fn repair_yield_path(connection_id: &str) -> String {
-    format!("connections/{connection_id}/repair-yield.json")
+/// `pipelines/<pipeline_id>/repair-yield.json`. No validation of the id.
+pub fn repair_yield_path(pipeline_id: &str) -> String {
+    format!("pipelines/{pipeline_id}/repair-yield.json")
 }
 
-/// The request the connection holds now, or `None` when there is none or the object is not a
-/// request of this connection: a record that cannot be read never holds a repair back.
+/// The request the pipeline holds now, or `None` when there is none or the object is not a
+/// request of this pipeline: a record that cannot be read never holds a repair back.
 ///
 /// # Errors
 /// The store's error for a read that failed.
 pub fn read_yield_request(
     store: &mut impl CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     timeout: Duration,
 ) -> Result<Option<YieldRequest>, CommitError> {
-    if !valid_segment(connection_id) {
-        return Err(CommitError::InvalidConnectionId);
+    if !valid_segment(pipeline_id) {
+        return Err(CommitError::InvalidPipelineId);
     }
-    let Some(object) = store.read(&repair_yield_path(connection_id), timeout)? else {
+    let Some(object) = store.read(&repair_yield_path(pipeline_id), timeout)? else {
         return Ok(None);
     };
-    Ok(decode_request(&object.bytes, connection_id))
+    Ok(decode_request(&object.bytes, pipeline_id))
 }
 
-fn decode_request(bytes: &[u8], connection_id: &str) -> Option<YieldRequest> {
+fn decode_request(bytes: &[u8], pipeline_id: &str) -> Option<YieldRequest> {
     serde_json::from_slice::<YieldRequest>(bytes)
         .ok()
         .filter(|request| {
             request.schema_version == REPAIR_YIELD_SCHEMA_VERSION
-                && request.connection_id == connection_id
+                && request.pipeline_id == pipeline_id
                 && repair_sequence(&request.repair_id).is_some()
         })
 }
 
-/// Leave a request for `repair_id` at `now`, replacing the one the connection holds. One
+/// Leave a request for `repair_id` at `now`, replacing the one the pipeline holds. One
 /// compare-and-swap on the generation read, or a create. A concurrent writer that wins the swap
 /// has left a request of the same kind, so a lost swap is a success.
 ///
@@ -72,19 +72,19 @@ fn decode_request(bytes: &[u8], connection_id: &str) -> Option<YieldRequest> {
 /// The store's error for a read or write that failed.
 pub fn write_yield_request(
     store: &mut impl CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     repair_id: &str,
     now: DateTime<Utc>,
     timeout: Duration,
 ) -> Result<(), CommitError> {
-    if !valid_segment(connection_id) {
-        return Err(CommitError::InvalidConnectionId);
+    if !valid_segment(pipeline_id) {
+        return Err(CommitError::InvalidPipelineId);
     }
-    let path = repair_yield_path(connection_id);
+    let path = repair_yield_path(pipeline_id);
     let expected = store.read(&path, timeout)?.map(|object| object.generation);
     let request = YieldRequest {
         schema_version: REPAIR_YIELD_SCHEMA_VERSION,
-        connection_id: connection_id.to_owned(),
+        pipeline_id: pipeline_id.to_owned(),
         repair_id: repair_id.to_owned(),
         requested_at: now,
     };
@@ -101,7 +101,7 @@ pub fn write_yield_request(
 /// own deadline.
 pub fn yield_satisfied(
     store: &mut impl CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     pointer: &CommitPointer,
     request: &YieldRequest,
     timeout: Duration,
@@ -124,18 +124,18 @@ pub fn yield_satisfied(
             let parts: Vec<_> = reference.path.split('/').collect();
             (parts.len() == 4
                 && is_terminal_record_prefix(parts[0])
-                && parts[1] == connection_id
+                && parts[1] == pipeline_id
                 && repair_of_run_id(parts[2]).is_none())
             .then(|| parts[2].to_owned())
         });
     let Some(run_id) = newest else {
         return false;
     };
-    read_run_manifest(store, connection_id, &run_id, timeout)
+    read_run_manifest(store, pipeline_id, &run_id, timeout)
         .is_ok_and(|manifest| manifest.created_at > request.requested_at)
 }
 
-/// Wait until the request the connection holds is satisfied, or `deadline` has passed on `elapsed`,
+/// Wait until the request the pipeline holds is satisfied, or `deadline` has passed on `elapsed`,
 /// or `cancelled`. Returns whether the wait ended because the request was satisfied (or there was
 /// none). `sleep` waits one poll; the caller supplies it so a test needs no real time.
 ///
@@ -144,7 +144,7 @@ pub fn yield_satisfied(
 #[allow(clippy::too_many_arguments)]
 pub fn wait_for_yield_satisfied(
     store: &mut impl CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     timeout: Duration,
     deadline: Duration,
     poll: Duration,
@@ -154,13 +154,13 @@ pub fn wait_for_yield_satisfied(
 ) -> Result<bool, CommitError> {
     let started = elapsed();
     loop {
-        let Some(request) = read_yield_request(store, connection_id, timeout)? else {
+        let Some(request) = read_yield_request(store, pipeline_id, timeout)? else {
             return Ok(true);
         };
-        let Some(pointer) = super::read_pointer_snapshot(store, connection_id, timeout)? else {
+        let Some(pointer) = super::read_pointer_snapshot(store, pipeline_id, timeout)? else {
             return Ok(true);
         };
-        if yield_satisfied(store, connection_id, &pointer, &request, timeout) {
+        if yield_satisfied(store, pipeline_id, &pointer, &request, timeout) {
             return Ok(true);
         }
         if cancelled() || elapsed().saturating_sub(started) >= deadline {

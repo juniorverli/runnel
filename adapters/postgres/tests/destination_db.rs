@@ -11,8 +11,8 @@
 //! it and before the client can read the answer.
 #![cfg(feature = "destination")]
 
-#[path = "../../../dev/test-fixtures/src/connection.rs"]
-mod fixture_connection;
+#[path = "../../../dev/test-fixtures/src/pipeline.rs"]
+mod fixture_pipeline;
 
 use runnel_core::commit::{
     CommitControlPort, RunFailure, RunManifest, TerminalStatus, run_outcome_state,
@@ -271,7 +271,7 @@ impl World {
         .expect("destination document")
     }
 
-    /// Load a connection for the `items` stream under `dir`, which a concurrent test shares only
+    /// Load a pipeline for the `items` stream under `dir`, which a concurrent test shares only
     /// by schema.
     fn load_in(
         &self,
@@ -283,7 +283,7 @@ impl World {
     ) -> runnel_core::ValidatedConfiguration {
         std::fs::create_dir_all(dir).unwrap();
         let source = dir.join("source.yaml");
-        let connection = dir.join("connection.yaml");
+        let pipeline = dir.join("pipeline.yaml");
         let destination = dir.join("destination.yaml");
         std::fs::write(&source, source_yaml(properties, required, incremental)).unwrap();
         let sync_mode = if incremental {
@@ -292,9 +292,9 @@ impl World {
             "full_refresh"
         };
         std::fs::write(
-            &connection,
+            &pipeline,
             format!(
-                "id: items-connection\nstreams:\n  - name: items\n    sync_mode: {sync_mode}\nconfig: {{}}\n"
+                "id: items-pipeline\nstreams:\n  - name: items\n    sync_mode: {sync_mode}\nconfig: {{}}\n"
             ),
         )
         .unwrap();
@@ -307,7 +307,7 @@ impl World {
             ),
         )
         .unwrap();
-        fixture_connection::load(&source, &connection, &destination)
+        fixture_pipeline::load(&source, &pipeline, &destination)
             .unwrap_or_else(|failure| panic!("configuration invalid: {failure:?}"))
     }
 
@@ -614,7 +614,7 @@ fn thirty_concurrent_runs_produce_a_single_commit() {
                         assert_eq!(manifest.status, TerminalStatus::Succeeded);
                         committed.fetch_add(1, Ordering::SeqCst);
                     }
-                    Err(failure) if failure.safe_code() == "connection_active" => {
+                    Err(failure) if failure.safe_code() == "pipeline_active" => {
                         refused.fetch_add(1, Ordering::SeqCst);
                     }
                     Err(failure) => other.lock().unwrap().push(failure.safe_code().to_owned()),
@@ -676,11 +676,7 @@ fn two_racing_runs_have_exactly_one_committer_in_each_of_thirty_rounds() {
             .collect();
         let mut outcomes: Vec<String> = handles.into_iter().map(|h| h.join().unwrap()).collect();
         outcomes.sort();
-        assert_eq!(
-            outcomes,
-            ["committed", "connection_active"],
-            "round {round}"
-        );
+        assert_eq!(outcomes, ["committed", "pipeline_active"], "round {round}");
         // The one committer's rows, once.
         assert_eq!(
             id_name(&world, "id"),
@@ -1797,7 +1793,7 @@ fn conforms_to_output_contract() {
         .stream_key
         .clone();
     let facts = conformance::RunFacts {
-        connection_id: "items-connection".to_owned(),
+        pipeline_id: "items-pipeline".to_owned(),
         run_id: "contract-run".to_owned(),
         stream_key,
         records: input,
@@ -1820,7 +1816,7 @@ fn a_table_from_before_the_contract_gains_the_columns_and_keeps_its_rows() {
     let world = World::new("legacy");
     let loaded = world.load("append", &plain_properties(), &["id"], false);
     // A table made before the contract columns existed: declared columns and a payload only.
-    let marker = "runnel:v1:items-connection";
+    let marker = "runnel:v1:items-pipeline";
     let mut client = admin();
     client
         .batch_execute(&format!("CREATE SCHEMA \"{}\"; ", world.schema))
@@ -1902,7 +1898,7 @@ fn a_run_recovered_after_a_lost_commit_answer_has_the_raw_ids_of_a_clean_run() {
         "a recovered run must keep its raw ids"
     );
     let facts = conformance::RunFacts {
-        connection_id: "items-connection".to_owned(),
+        pipeline_id: "items-pipeline".to_owned(),
         run_id: "run-r".to_owned(),
         stream_key: loaded.plan.selected_stream_descriptors()[0]
             .stream_key

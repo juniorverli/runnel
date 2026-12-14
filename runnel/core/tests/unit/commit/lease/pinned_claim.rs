@@ -20,8 +20,7 @@ fn claim_writes_the_pinned_active_run() {
     )
     .unwrap();
     let pointer: serde_json::Value =
-        serde_json::from_slice(&store.objects["connections/conn/commit-pointer.json"].bytes)
-            .unwrap();
+        serde_json::from_slice(&store.objects["pipelines/conn/commit-pointer.json"].bytes).unwrap();
     assert_eq!(
         pointer["active_run"],
         serde_json::json!({
@@ -32,8 +31,8 @@ fn claim_writes_the_pinned_active_run() {
           "lease_deadline": "2026-01-02T03:05:07Z",
           "manifest_inputs": {
             "runtime_execution_id": null,
-            "connection_semantic_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
-            "connection_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "pipeline_semantic_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "pipeline_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
             "destination_bucket": "test-bucket",
             "destination_semantic_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
             "destination_sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",

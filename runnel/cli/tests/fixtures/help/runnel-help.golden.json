@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "binary": "runnel",
-  "version": "0.1.0-rc.1",
+  "version": "0.1.0-rc.2",
   "global_arguments": [
     {
       "long": "--log-level",
@@ -66,9 +66,9 @@
         "destination",
         "check"
       ],
-      "about": "Check access to the destination a Connection names, without publishing records",
+      "about": "Check access to the destination a Pipeline names, without publishing records",
       "takes_documents": [
-        "connection:reads",
+        "pipeline:reads",
         "destination_manifest:reads"
       ],
       "effect": "none",
@@ -77,12 +77,12 @@
       ],
       "arguments": [
         {
-          "long": "--connection",
-          "value_name": "CONNECTION",
+          "long": "--pipeline",
+          "value_name": "PIPELINE",
           "value_type": "path",
           "required": false,
           "repeatable": false,
-          "help": "The Connection document; the destination block it carries is the one checked"
+          "help": "The Pipeline document; the destination block it carries is the one checked"
         },
         {
           "long": "--timeout-seconds",
@@ -112,7 +112,7 @@
           "default": ".",
           "required": false,
           "repeatable": false,
-          "help": "The bundle: the directory that holds `manifests/` and `connections/`"
+          "help": "The bundle: the directory that holds `manifests/` and `pipelines/`"
         }
       ]
     },
@@ -142,18 +142,18 @@
           "default": ".",
           "required": false,
           "repeatable": false,
-          "help": "The bundle: the directory that holds `manifests/` and `connections/`"
+          "help": "The bundle: the directory that holds `manifests/` and `pipelines/`"
         }
       ]
     },
     {
       "path": [
-        "connection",
+        "pipeline",
         "list"
       ],
-      "about": "List the Connection files under the bundle's connections folder, without contacting anything",
+      "about": "List the Pipeline files under the bundle's pipelines folder, without contacting anything",
       "takes_documents": [
-        "connection:reads"
+        "pipeline:reads"
       ],
       "effect": "none",
       "arguments": [
@@ -164,30 +164,30 @@
           "default": ".",
           "required": false,
           "repeatable": false,
-          "help": "The bundle: the directory that holds `manifests/` and `connections/`"
+          "help": "The bundle: the directory that holds `manifests/` and `pipelines/`"
         }
       ]
     },
     {
       "path": [
-        "connection",
+        "pipeline",
         "create"
       ],
-      "about": "Write one Connection from flags and from what each manifest asks for; secrets only as references",
+      "about": "Write one Pipeline from flags and from what each manifest asks for; secrets only as references",
       "takes_documents": [
-        "connection:writes",
+        "pipeline:writes",
         "source_manifest:writes",
         "destination_manifest:reads"
       ],
       "effect": "writes_files",
       "arguments": [
         {
-          "long": "--connection",
-          "value_name": "CONNECTION",
+          "long": "--pipeline",
+          "value_name": "PIPELINE",
           "value_type": "string",
           "required": true,
           "repeatable": false,
-          "help": "The Connection's id and folder name. It names the state, so it is chosen, never derived"
+          "help": "The Pipeline's id and folder name. It names the state, so it is chosen, never derived"
         },
         {
           "long": "--source",
@@ -203,7 +203,7 @@
           "value_type": "string",
           "required": false,
           "repeatable": false,
-          "help": "A destination id `destination list` shows as available. Optional for a Connection used only with `validate`, `read`, `discover`, `check` and `dry-run`"
+          "help": "A destination id `destination list` shows as available. Optional for a Pipeline used only with `validate`, `read`, `discover`, `check` and `dry-run`"
         },
         {
           "long": "--source-value",
@@ -286,7 +286,7 @@
           "default": ".",
           "required": false,
           "repeatable": false,
-          "help": "The bundle: the directory that holds `manifests/` and `connections/`. No git command is run"
+          "help": "The bundle: the directory that holds `manifests/` and `pipelines/`. No git command is run"
         },
         {
           "long": "--force",
@@ -323,23 +323,23 @@
     },
     {
       "path": [
-        "connection",
+        "pipeline",
         "add"
       ],
-      "about": "Add one Runnel Transform or Runnel Enrich stage to a Connection file, inserting its lines without reformatting the rest",
+      "about": "Add one Runnel Transform or Runnel Enrich stage to a Pipeline file, inserting its lines without reformatting the rest",
       "takes_documents": [
-        "connection:writes",
+        "pipeline:writes",
         "source_manifest:reads"
       ],
       "effect": "writes_files",
       "arguments": [
         {
-          "long": "--connection",
-          "value_name": "CONNECTION",
+          "long": "--pipeline",
+          "value_name": "PIPELINE",
           "value_type": "path",
           "required": true,
           "repeatable": false,
-          "help": "The Connection file to add the stage to"
+          "help": "The Pipeline file to add the stage to"
         },
         {
           "long": "--with",
@@ -359,15 +359,15 @@
           "value_type": "string",
           "required": false,
           "repeatable": false,
-          "help": "The stage id. Default `<connection id>-transform`"
+          "help": "The stage id. Default `<pipeline id>-transform`"
         },
         {
           "long": "--transform-input",
-          "value_name": "[CONNECTION:]STREAM[=AS]",
+          "value_name": "[PIPELINE:]STREAM[=AS]",
           "value_type": "key_value",
           "required": false,
           "repeatable": true,
-          "help": "A stream the stage reads: STREAM, or CONNECTION:STREAM for another Connection of the bundle, with =AS to name the relation. Repeatable. Default every selected stream"
+          "help": "A stream the stage reads: STREAM, or PIPELINE:STREAM for another Pipeline of the bundle, with =AS to name the relation. Repeatable. Default every selected stream"
         },
         {
           "long": "--transform-table",
@@ -391,7 +391,7 @@
           "value_type": "string",
           "required": false,
           "repeatable": false,
-          "help": "The stage id. Default `<connection id>-enrich`"
+          "help": "The stage id. Default `<pipeline id>-enrich`"
         },
         {
           "long": "--enrich-stream",
@@ -399,7 +399,7 @@
           "value_type": "string",
           "required": false,
           "repeatable": false,
-          "help": "The stream the stage reads. Needed when the Connection selects several streams"
+          "help": "The stream the stage reads. Needed when the Pipeline selects several streams"
         },
         {
           "long": "--enrich-input",
@@ -499,10 +499,10 @@
       "path": [
         "inspect"
       ],
-      "about": "Inspect a manifest, connection, or run record file",
+      "about": "Inspect a manifest, pipeline, or run record file",
       "takes_documents": [
         "manifest:reads",
-        "connection:reads",
+        "pipeline:reads",
         "run_record:reads"
       ],
       "effect": "none",
@@ -513,7 +513,7 @@
           "value_type": "path",
           "required": true,
           "repeatable": false,
-          "help": "Path to a manifest, connection, or run record YAML/JSON file"
+          "help": "Path to a manifest, pipeline, or run record YAML/JSON file"
         }
       ]
     },
@@ -584,7 +584,7 @@
           "default": "none",
           "required": false,
           "repeatable": false,
-          "help": "How the API authenticates a request. Every credential becomes a `config_schema` entry marked secret; the value is given as a reference to `runnel connection create`"
+          "help": "How the API authenticates a request. Every credential becomes a `config_schema` entry marked secret; the value is given as a reference to `runnel pipeline create`"
         },
         {
           "long": "--auth-header",
@@ -710,7 +710,7 @@
       "takes_documents": [
         "source_manifest:reads",
         "source_manifest:writes",
-        "connection:reads"
+        "pipeline:reads"
       ],
       "effect": "none",
       "effect_flags": {
@@ -722,12 +722,12 @@
       ],
       "arguments": [
         {
-          "long": "--connection",
-          "value_name": "CONNECTION",
+          "long": "--pipeline",
+          "value_name": "PIPELINE",
           "value_type": "path",
           "required": true,
           "repeatable": false,
-          "help": "The Connection document: the manifest it names, under `manifests/<id>/manifest.yaml` of its bundle, is read and annotated"
+          "help": "The Pipeline document: the manifest it names, under `manifests/<id>/manifest.yaml` of its bundle, is read and annotated"
         },
         {
           "long": "--stream",
@@ -760,7 +760,7 @@
           "value_type": "boolean",
           "required": false,
           "repeatable": false,
-          "help": "Update the Connection's manifest in place"
+          "help": "Update the Pipeline's manifest in place"
         },
         {
           "long": "--output",
@@ -787,7 +787,7 @@
       "takes_documents": [
         "source_manifest:reads",
         "source_manifest:writes",
-        "connection:reads"
+        "pipeline:reads"
       ],
       "effect": "none",
       "effect_flags": {
@@ -799,12 +799,12 @@
       ],
       "arguments": [
         {
-          "long": "--connection",
-          "value_name": "CONNECTION",
+          "long": "--pipeline",
+          "value_name": "PIPELINE",
           "value_type": "path",
           "required": true,
           "repeatable": false,
-          "help": "The Connection document: the manifest it names, under `manifests/<id>/manifest.yaml` of its bundle, is read and annotated"
+          "help": "The Pipeline document: the manifest it names, under `manifests/<id>/manifest.yaml` of its bundle, is read and annotated"
         },
         {
           "long": "--stream",
@@ -828,7 +828,7 @@
           "value_type": "boolean",
           "required": false,
           "repeatable": false,
-          "help": "Update the Connection's manifest in place"
+          "help": "Update the Pipeline's manifest in place"
         },
         {
           "long": "--output",
@@ -850,9 +850,9 @@
       "path": [
         "discover"
       ],
-      "about": "List the streams the source of a connection offers, with their schemas",
+      "about": "List the streams the source of a pipeline offers, with their schemas",
       "takes_documents": [
-        "connection:reads"
+        "pipeline:reads"
       ],
       "effect": "none",
       "reaches": [
@@ -860,12 +860,12 @@
       ],
       "arguments": [
         {
-          "long": "--connection",
-          "value_name": "CONNECTION",
+          "long": "--pipeline",
+          "value_name": "PIPELINE",
           "value_type": "path",
           "required": false,
           "repeatable": false,
-          "help": "Connection document; it names its source and destination"
+          "help": "Pipeline document; it names its source and destination"
         },
         {
           "long": "--json",
@@ -881,7 +881,7 @@
       ],
       "about": "Exercise a bounded sample and discard records without destination or state writes",
       "takes_documents": [
-        "connection:reads"
+        "pipeline:reads"
       ],
       "effect": "none",
       "reaches": [
@@ -889,12 +889,12 @@
       ],
       "arguments": [
         {
-          "long": "--connection",
-          "value_name": "CONNECTION",
+          "long": "--pipeline",
+          "value_name": "PIPELINE",
           "value_type": "path",
           "required": false,
           "repeatable": false,
-          "help": "Connection document; it names its source and destination"
+          "help": "Pipeline document; it names its source and destination"
         },
         {
           "long": "--json",
@@ -918,7 +918,7 @@
       ],
       "about": "Run the check the manifest declares and discard the records it returns",
       "takes_documents": [
-        "connection:reads"
+        "pipeline:reads"
       ],
       "effect": "none",
       "reaches": [
@@ -926,12 +926,12 @@
       ],
       "arguments": [
         {
-          "long": "--connection",
-          "value_name": "CONNECTION",
+          "long": "--pipeline",
+          "value_name": "PIPELINE",
           "value_type": "path",
           "required": false,
           "repeatable": false,
-          "help": "Connection document; it names its source and destination"
+          "help": "Pipeline document; it names its source and destination"
         },
         {
           "long": "--json",
@@ -955,7 +955,7 @@
       ],
       "about": "Read the selected streams and print their records and the state the read reached",
       "takes_documents": [
-        "connection:reads",
+        "pipeline:reads",
         "source_manifest:reads"
       ],
       "effect": "none",
@@ -964,12 +964,12 @@
       ],
       "arguments": [
         {
-          "long": "--connection",
-          "value_name": "CONNECTION",
+          "long": "--pipeline",
+          "value_name": "PIPELINE",
           "value_type": "path",
           "required": false,
           "repeatable": false,
-          "help": "Connection document; it names its source and destination"
+          "help": "Pipeline document; it names its source and destination"
         },
         {
           "long": "--state",
@@ -977,7 +977,7 @@
           "value_type": "path",
           "required": false,
           "repeatable": false,
-          "help": "State JSON that an earlier `read` of this connection printed"
+          "help": "State JSON that an earlier `read` of this pipeline printed"
         }
       ]
     },
@@ -985,9 +985,9 @@
       "path": [
         "run"
       ],
-      "about": "Run a connection: read its selected streams and commit them to its destination",
+      "about": "Run a pipeline: read its selected streams and commit them to its destination",
       "takes_documents": [
-        "connection:reads"
+        "pipeline:reads"
       ],
       "effect": "writes_destination",
       "reaches": [
@@ -996,12 +996,12 @@
       ],
       "arguments": [
         {
-          "long": "--connection",
-          "value_name": "CONNECTION",
+          "long": "--pipeline",
+          "value_name": "PIPELINE",
           "value_type": "path",
           "required": false,
           "repeatable": false,
-          "help": "Connection document; it names its source and destination"
+          "help": "Pipeline document; it names its source and destination"
         },
         {
           "long": "--idempotency-key",
@@ -1040,7 +1040,7 @@
           "value_type": "string",
           "required": false,
           "repeatable": false,
-          "help": "Address the webhook listener binds, for a connection that declares a webhook stream. Defaults to 127.0.0.1. A non-loopback address (`0.0.0.0`, a public interface) exposes the listener to the network and is a deliberate choice; put a reverse proxy that terminates TLS in front of it"
+          "help": "Address the webhook listener binds, for a pipeline that declares a webhook stream. Defaults to 127.0.0.1. A non-loopback address (`0.0.0.0`, a public interface) exposes the listener to the network and is a deliberate choice; put a reverse proxy that terminates TLS in front of it"
         },
         {
           "long": "--webhook-port",
@@ -1048,7 +1048,7 @@
           "value_type": "integer",
           "required": false,
           "repeatable": false,
-          "help": "Port of the webhook listener. Required for a connection that declares a webhook stream; 0 lets the system choose, and the chosen port is in the `runnel_webhook_listening` event. `runnel serve` refuses 0: it restarts the listener, and each restart would pick another port"
+          "help": "Port of the webhook listener. Required for a pipeline that declares a webhook stream; 0 lets the system choose, and the chosen port is in the `runnel_webhook_listening` event. `runnel serve` refuses 0: it restarts the listener, and each restart would pick another port"
         }
       ]
     },
@@ -1059,7 +1059,7 @@
       ],
       "about": "Resolve a repair's range and arguments and print them, with the command that runs it. Writes nothing",
       "takes_documents": [
-        "connection:reads"
+        "pipeline:reads"
       ],
       "effect": "none",
       "reaches": [
@@ -1067,12 +1067,12 @@
       ],
       "arguments": [
         {
-          "long": "--connection",
-          "value_name": "CONNECTION",
+          "long": "--pipeline",
+          "value_name": "PIPELINE",
           "value_type": "path",
           "required": false,
           "repeatable": false,
-          "help": "Connection document; it names its source and destination"
+          "help": "Pipeline document; it names its source and destination"
         },
         {
           "long": "--stream",
@@ -1172,7 +1172,7 @@
       ],
       "about": "Extract the range of a repair and commit it window by window",
       "takes_documents": [
-        "connection:reads"
+        "pipeline:reads"
       ],
       "effect": "writes_destination",
       "reaches": [
@@ -1181,12 +1181,12 @@
       ],
       "arguments": [
         {
-          "long": "--connection",
-          "value_name": "CONNECTION",
+          "long": "--pipeline",
+          "value_name": "PIPELINE",
           "value_type": "path",
           "required": false,
           "repeatable": false,
-          "help": "Connection document; it names its source and destination"
+          "help": "Pipeline document; it names its source and destination"
         },
         {
           "long": "--stream",
@@ -1270,9 +1270,9 @@
         "repair",
         "list"
       ],
-      "about": "List the open and complete repairs of a connection",
+      "about": "List the open and complete repairs of a pipeline",
       "takes_documents": [
-        "connection:reads"
+        "pipeline:reads"
       ],
       "effect": "none",
       "reaches": [
@@ -1280,12 +1280,12 @@
       ],
       "arguments": [
         {
-          "long": "--connection",
-          "value_name": "CONNECTION",
+          "long": "--pipeline",
+          "value_name": "PIPELINE",
           "value_type": "path",
           "required": false,
           "repeatable": false,
-          "help": "Connection document; it names its source and destination"
+          "help": "Pipeline document; it names its source and destination"
         },
         {
           "long": "--json",
@@ -1302,7 +1302,7 @@
       ],
       "about": "End a repair: its committed windows stay, its range is released",
       "takes_documents": [
-        "connection:reads"
+        "pipeline:reads"
       ],
       "effect": "changes_state",
       "reaches": [
@@ -1310,12 +1310,12 @@
       ],
       "arguments": [
         {
-          "long": "--connection",
-          "value_name": "CONNECTION",
+          "long": "--pipeline",
+          "value_name": "PIPELINE",
           "value_type": "path",
           "required": false,
           "repeatable": false,
-          "help": "Connection document; it names its source and destination"
+          "help": "Pipeline document; it names its source and destination"
         },
         {
           "positional": "id",
@@ -1372,9 +1372,9 @@
       "path": [
         "status"
       ],
-      "about": "Inspect one logical run through its connection-scoped commit pointer",
+      "about": "Inspect one logical run through its pipeline-scoped commit pointer",
       "takes_documents": [
-        "connection:reads"
+        "pipeline:reads"
       ],
       "effect": "none",
       "reaches": [
@@ -1382,12 +1382,12 @@
       ],
       "arguments": [
         {
-          "long": "--connection",
-          "value_name": "CONNECTION",
+          "long": "--pipeline",
+          "value_name": "PIPELINE",
           "value_type": "path",
           "required": true,
           "repeatable": false,
-          "help": "Connection document whose destination stores the commit pointer"
+          "help": "Pipeline document whose destination stores the commit pointer"
         },
         {
           "long": "--run-id",
@@ -1411,7 +1411,7 @@
       ],
       "about": "Clear the state of exactly one stream and release its committed identity",
       "takes_documents": [
-        "connection:reads"
+        "pipeline:reads"
       ],
       "effect": "changes_state",
       "reaches": [
@@ -1419,12 +1419,12 @@
       ],
       "arguments": [
         {
-          "long": "--connection",
-          "value_name": "CONNECTION",
+          "long": "--pipeline",
+          "value_name": "PIPELINE",
           "value_type": "path",
           "required": true,
           "repeatable": false,
-          "help": "The Connection document whose destination holds the commit pointer"
+          "help": "The Pipeline document whose destination holds the commit pointer"
         },
         {
           "long": "--stream-key",
@@ -1449,9 +1449,9 @@
         "state",
         "import"
       ],
-      "about": "Validate a state exported from another format and import it into a connection",
+      "about": "Validate a state exported from another format and import it into a pipeline",
       "takes_documents": [
-        "connection:reads"
+        "pipeline:reads"
       ],
       "effect": "changes_state",
       "reaches": [
@@ -1478,12 +1478,12 @@
           "help": "The exported state, a JSON file"
         },
         {
-          "long": "--connection",
-          "value_name": "CONNECTION",
+          "long": "--pipeline",
+          "value_name": "PIPELINE",
           "value_type": "path",
           "required": false,
           "repeatable": false,
-          "help": "Connection document; it names its source and destination"
+          "help": "Pipeline document; it names its source and destination"
         },
         {
           "long": "--dry-run",
@@ -1514,7 +1514,7 @@
       ],
       "about": "Expire old snapshot references, keeping every ref's snapshot and the newest snapshots",
       "takes_documents": [
-        "connection:reads"
+        "pipeline:reads"
       ],
       "effect": "deletes",
       "reaches": [
@@ -1524,12 +1524,12 @@
       "feature": "iceberg",
       "arguments": [
         {
-          "long": "--connection",
-          "value_name": "CONNECTION",
+          "long": "--pipeline",
+          "value_name": "PIPELINE",
           "value_type": "path",
           "required": false,
           "repeatable": false,
-          "help": "Connection document; it names its source and destination"
+          "help": "Pipeline document; it names its source and destination"
         },
         {
           "long": "--retain-snapshots",
@@ -1550,7 +1550,7 @@
       ],
       "about": "Serve authenticated on-demand HTTP run requests for a Cloud Run Service",
       "takes_documents": [
-        "connection:reads",
+        "pipeline:reads",
         "serve_project:reads"
       ],
       "effect": "writes_destination",
@@ -1565,15 +1565,15 @@
           "value_type": "path",
           "required": false,
           "repeatable": false,
-          "help": "A serve project (`kind: serve`) that lists several Connection documents to host in this process, each on its own cadence. Its `limits` replace `--max-active-runs`"
+          "help": "A serve project (`kind: serve`) that lists several Pipeline documents to host in this process, each on its own cadence. Its `limits` replace `--max-active-runs`"
         },
         {
-          "long": "--connection",
-          "value_name": "CONNECTION",
+          "long": "--pipeline",
+          "value_name": "PIPELINE",
           "value_type": "path",
           "required": false,
           "repeatable": false,
-          "help": "Connection document; it names its source and destination"
+          "help": "Pipeline document; it names its source and destination"
         },
         {
           "long": "--bind",
@@ -1616,7 +1616,7 @@
           "value_type": "string",
           "required": false,
           "repeatable": false,
-          "help": "Address the webhook listener binds, for a connection that declares a webhook stream. Defaults to 127.0.0.1. A non-loopback address (`0.0.0.0`, a public interface) exposes the listener to the network and is a deliberate choice; put a reverse proxy that terminates TLS in front of it"
+          "help": "Address the webhook listener binds, for a pipeline that declares a webhook stream. Defaults to 127.0.0.1. A non-loopback address (`0.0.0.0`, a public interface) exposes the listener to the network and is a deliberate choice; put a reverse proxy that terminates TLS in front of it"
         },
         {
           "long": "--webhook-port",
@@ -1624,12 +1624,12 @@
           "value_type": "integer",
           "required": false,
           "repeatable": false,
-          "help": "Port of the webhook listener. Required for a connection that declares a webhook stream; 0 lets the system choose, and the chosen port is in the `runnel_webhook_listening` event. `runnel serve` refuses 0: it restarts the listener, and each restart would pick another port"
+          "help": "Port of the webhook listener. Required for a pipeline that declares a webhook stream; 0 lets the system choose, and the chosen port is in the `runnel_webhook_listening` event. `runnel serve` refuses 0: it restarts the listener, and each restart would pick another port"
         }
       ],
       "conflicts": [
         [
-          "--connection",
+          "--pipeline",
           "--serve-project"
         ]
       ]
@@ -1647,20 +1647,20 @@
       "path": [
         "validate"
       ],
-      "about": "Validate a Connection document, with the Source and Destination documents it links, without network or cloud access",
+      "about": "Validate a Pipeline document, with the Source and Destination documents it links, without network or cloud access",
       "takes_documents": [
-        "connection:reads",
+        "pipeline:reads",
         "serve_project:reads"
       ],
       "effect": "none",
       "arguments": [
         {
-          "long": "--connection",
-          "value_name": "CONNECTION",
+          "long": "--pipeline",
+          "value_name": "PIPELINE",
           "value_type": "path",
           "required": false,
           "repeatable": false,
-          "help": "Connection document; it names its source and destination"
+          "help": "Pipeline document; it names its source and destination"
         },
         {
           "long": "--serve-project",
@@ -1668,7 +1668,7 @@
           "value_type": "path",
           "required": false,
           "repeatable": false,
-          "help": "A serve project (`kind: serve`): check it and every Connection document it lists"
+          "help": "A serve project (`kind: serve`): check it and every Pipeline document it lists"
         },
         {
           "long": "--json",
@@ -1680,7 +1680,7 @@
       ],
       "conflicts": [
         [
-          "--connection",
+          "--pipeline",
           "--serve-project"
         ]
       ]

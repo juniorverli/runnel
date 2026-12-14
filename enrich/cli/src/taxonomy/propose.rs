@@ -1,11 +1,11 @@
 //! `runnel-enrich taxonomy propose`: a draft taxonomy from a sample of the texts a classification reads.
 //!
-//! In order: the connection is checked offline; the classification is selected; the name and the
+//! In order: the pipeline is checked offline; the classification is selected; the name and the
 //! version of the draft are settled (the next one after the approved file, or 1); the draft's object
 //! in the store is read, and when it is there the command stops without a call (create-only); the
 //! texts are read from the input and the result cache; a deterministic sample is taken; the engine
 //! maps it in chunks and merges the candidates with one reduce call; and the draft is written
-//! create-only to `enrich/<connection>/taxonomies/<name>/v<N>.draft.yaml` in the destination's
+//! create-only to `enrich/<pipeline>/taxonomies/<name>/v<N>.draft.yaml` in the destination's
 //! store, and optionally as a file in `--out-dir`.
 
 use runnel_runtime::exit::EXIT_SUCCESS;
@@ -36,7 +36,7 @@ const SAMPLE_EMPTY: &str = "ENR-TAXONOMY-SAMPLE-EMPTY";
 pub struct ProposeArgs {
     #[command(flatten)]
     pub documents: Documents,
-    /// The classification to propose for, when the connection has several with a taxonomy file.
+    /// The classification to propose for, when the pipeline has several with a taxonomy file.
     #[arg(long)]
     pub operation: Option<String>,
     /// The taxonomy's name. Default: the name in the approved file, else the file's name.
@@ -133,7 +133,7 @@ fn identity(
         return Err(Failure(vec![
             Diagnostic::new(
                 "ENR-FIELD-INVALID",
-                "connection",
+                "pipeline",
                 format!(
                     "/enrich/outputs/{}/operations/{}/taxonomy/file",
                     target.table, target.operation.name
@@ -190,8 +190,8 @@ pub fn execute(args: &ProposeArgs, console: &mut dyn Console) -> u8 {
         Err(failure) => return refuse(console, json, &failure),
     };
     let (sample_size, max_labels, seed) = settings(args, &target);
-    let limits = limits::run_limits(&runnel_core::read_connection_limits(
-        args.documents.connection.as_deref(),
+    let limits = limits::run_limits(&runnel_core::read_pipeline_limits(
+        args.documents.pipeline.as_deref(),
     ));
     let (bucket, prefix) = loaded
         .plan
@@ -203,9 +203,9 @@ pub fn execute(args: &ProposeArgs, console: &mut dyn Console) -> u8 {
         Ok(store) => Arc::new(ResultStore::for_process(store, &prefix)),
         Err(code) => return start_failed(console, json, None, None, code, None),
     };
-    let path = runnel_enrich::draft_path(&loaded.connection_id, &name, version);
+    let path = runnel_enrich::draft_path(&loaded.pipeline_id, &name, version);
     let mut result = json!({
-        "connection": loaded.connection_id,
+        "pipeline": loaded.pipeline_id,
         "operation": target.operation.name,
         "name": name,
         "version": version,
@@ -232,11 +232,11 @@ pub fn execute(args: &ProposeArgs, console: &mut dyn Console) -> u8 {
         results.clone(),
         &limits,
         loaded
-            .connection_dir
+            .pipeline_dir
             .as_deref()
             .or_else(|| {
                 args.documents
-                    .connection
+                    .pipeline
                     .as_deref()
                     .and_then(std::path::Path::parent)
             })
@@ -257,7 +257,7 @@ pub fn execute(args: &ProposeArgs, console: &mut dyn Console) -> u8 {
                 json,
                 &Failure(vec![Diagnostic::new(
                     "ENR-FIELD-INVALID",
-                    "connection",
+                    "pipeline",
                     "/enrich/model",
                     "The model settings do not give a Vertex endpoint: check the project, the location, the name and the endpoint.",
                 )]),
@@ -272,7 +272,7 @@ pub fn execute(args: &ProposeArgs, console: &mut dyn Console) -> u8 {
         reason: Reason::Initial,
         max_labels,
         chunk_tokens: args.chunk_tokens,
-        connection: &loaded.connection_id,
+        pipeline: &loaded.pipeline_id,
         model: target.operation.model_name(&block.model),
         thinking_budget: block.model.thinking_budget.unwrap_or(0),
         at: &at,
@@ -287,7 +287,7 @@ pub fn execute(args: &ProposeArgs, console: &mut dyn Console) -> u8 {
                 &Failure(vec![
                     Diagnostic::new(
                         refusal.code,
-                        "connection",
+                        "pipeline",
                         "",
                         "The installation's token limit cannot be applied.",
                     )
@@ -299,7 +299,7 @@ pub fn execute(args: &ProposeArgs, console: &mut dyn Console) -> u8 {
     let today = chrono::Utc::now().date_naive();
     let prior_tokens = match crate::spend::spent_in(
         &results,
-        &loaded.connection_id,
+        &loaded.pipeline_id,
         block.budget.as_ref().and_then(|budget| budget.period),
         today,
     ) {
@@ -315,7 +315,7 @@ pub fn execute(args: &ProposeArgs, console: &mut dyn Console) -> u8 {
     let stop = crate::metered::StopSlot::default();
     let journal = crate::spend::Journal::new(
         results.clone(),
-        &loaded.connection_id,
+        &loaded.pipeline_id,
         today,
         &uuid::Uuid::new_v4().to_string(),
         false,
@@ -380,7 +380,7 @@ fn stop_diagnostic(stop: &runnel_enrich::MeterStop) -> Diagnostic {
         .with_detail(message),
         runnel_enrich::MeterStop::Limit(reached) => Diagnostic::new(
             "ENR-TOKEN-LIMIT-REACHED",
-            "connection",
+            "pipeline",
             if reached.pointer.is_empty() {
                 "/environment/RUNNEL_TOKEN_LIMIT".to_owned()
             } else {
@@ -395,7 +395,7 @@ fn stop_diagnostic(stop: &runnel_enrich::MeterStop) -> Diagnostic {
         )),
         runnel_enrich::MeterStop::Call { key, used, limit } => Diagnostic::new(
             "ENR-TOKEN-LIMIT-REACHED",
-            "connection",
+            "pipeline",
             "/enrich/budget",
             "A model call would pass a per-call token limit, so no call was made.",
         )

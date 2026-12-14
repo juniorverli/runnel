@@ -6,10 +6,10 @@ const SECOND_ID: u64 = FIRST_ID + 1;
 
 #[test]
 fn a_reset_keeps_a_new_large_id_before_suppressing_its_adjacent_replayed_id() {
-    let (mut source, connection) =
+    let (mut source, pipeline) =
         split_reset_source(json!({"type":"PaginationReset","action":"SPLIT_USING_CURSOR"}));
     source["streams"][0]["retriever"]["paginator"]["pagination_strategy"]["page_size"] = json!(1);
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let first = json!({"id":FIRST_ID,"date":"2026-09-26"});
     let second = json!({"id":SECOND_ID,"date":"2026-09-26"});
     let mut http = Http::new(vec![
@@ -38,7 +38,7 @@ fn a_reset_keeps_a_new_large_id_before_suppressing_its_adjacent_replayed_id() {
 
 #[test]
 fn property_chunks_merge_matching_composite_keys_without_rounding_large_ids() {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     source["streams"][0]["retriever"]["requester"]["request_parameters"] = json!({
         "fields":{
             "type":"QueryProperties","property_list":["first","second"],
@@ -49,7 +49,7 @@ fn property_chunks_merge_matching_composite_keys_without_rounding_large_ids() {
             }
         }
     });
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![
         (
             200,
@@ -84,8 +84,8 @@ fn property_chunks_merge_matching_composite_keys_without_rounding_large_ids() {
 
 #[test]
 fn grouping_deduplicates_exact_repeats_without_dropping_an_adjacent_large_id() {
-    let (mut source, mut connection) = documents();
-    connection["config"] = json!({"ids":[FIRST_ID, FIRST_ID, SECOND_ID]});
+    let (mut source, mut pipeline) = documents();
+    pipeline["config"] = json!({"ids":[FIRST_ID, FIRST_ID, SECOND_ID]});
     source["streams"][0]["retriever"]["partition_router"] = json!({
         "type":"GroupingPartitionRouter","group_size":3,
         "underlying_partition_router":{
@@ -93,7 +93,7 @@ fn grouping_deduplicates_exact_repeats_without_dropping_an_adjacent_large_id() {
             "request_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"id"}
         }
     });
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(200, json!({"items":[]}))]);
     let (outcome, _) = run(&plan, &mut http, Mode::Extract, &Limits::default());
     assert_eq!(outcome.unwrap().report.partitions, 1);

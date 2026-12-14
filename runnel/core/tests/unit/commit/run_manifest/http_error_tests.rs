@@ -279,7 +279,7 @@ fn readers_reject_invalid_http_evidence_even_when_its_hash_is_valid() {
         let len = outcome.bytes.len() as u64;
         let pointer = store
             .objects
-            .get_mut("connections/conn/commit-pointer.json")
+            .get_mut("pipelines/conn/commit-pointer.json")
             .unwrap();
         let mut decoded: CommitPointer = serde_json::from_slice(&pointer.bytes).unwrap();
         decoded.terminal_outcomes.last_mut().unwrap().sha256 = digest;

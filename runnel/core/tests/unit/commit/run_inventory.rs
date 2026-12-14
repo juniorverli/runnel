@@ -34,7 +34,7 @@ const SEGMENT_HEADER_BUDGET: usize = 4096;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct RunInventoryIdentity {
-    pub connection_id: String,
+    pub pipeline_id: String,
     pub run_id: String,
     pub attempt_id: String,
     pub stream: String,
@@ -86,7 +86,7 @@ fn identity_digest(identity: &RunInventoryIdentity) -> Result<String, CommitErro
 }
 
 fn valid_inventory_identity(identity: &RunInventoryIdentity) -> bool {
-    if !valid_segment(&identity.connection_id)
+    if !valid_segment(&identity.pipeline_id)
         || !valid_segment(&identity.run_id)
         || !valid_segment(&identity.attempt_id)
         || !valid_stream_key(&identity.stream)
@@ -110,7 +110,7 @@ fn scoped_output(path: &str, identity: &RunInventoryIdentity) -> bool {
     if path.len() > MAX_OBJECT_PATH_BYTES
         || !super::validation::output_is_scoped_to(
             path,
-            &identity.connection_id,
+            &identity.pipeline_id,
             &identity.run_id,
             &identity.attempt_id,
             &identity.carried,
@@ -126,7 +126,7 @@ fn scoped_output(path: &str, identity: &RunInventoryIdentity) -> bool {
                 .iter()
                 .any(|scope| window[2] == scope.run_id && window[3] == scope.attempt_id);
         window[0] == "staging"
-            && window[1] == identity.connection_id
+            && window[1] == identity.pipeline_id
             && allowed_attempt
             // At least a physical stream directory and an output filename follow.
             && position + 6 <= parts.len()
@@ -179,7 +179,7 @@ fn validate_descriptor(
             || reference.data.generation == 0
             || !valid_digest(&reference.data.sha256)
             || reference.data.path
-                != view_segment_path(&expected.connection_id, &reference.data.sha256)
+                != view_segment_path(&expected.pipeline_id, &reference.data.sha256)
         {
             return Err(CommitError::InvalidManifest);
         }
@@ -267,7 +267,7 @@ pub(super) fn write_inventory<S: CommitControlPort + ?Sized>(
         history.check()?;
         let segment = ViewSegment {
             schema_version: super::VIEW_SEGMENT_SCHEMA_VERSION,
-            connection_id: identity.connection_id.clone(),
+            pipeline_id: identity.pipeline_id.clone(),
             stream: identity.stream.clone(),
             objects: objects[start..end].to_vec(),
         };
@@ -277,7 +277,7 @@ pub(super) fn write_inventory<S: CommitControlPort + ?Sized>(
             return Err(CommitError::ArchiveEntryTooLarge);
         }
         let sha256 = sha256_hex(&encoded);
-        let path = view_segment_path(&identity.connection_id, &sha256);
+        let path = view_segment_path(&identity.pipeline_id, &sha256);
         let bounded = store.supervise_lease(clock(), history.timeout(timeout)?)?;
         history.check()?;
         let written = store.create_immutable(&path, encoded.clone(), bounded);
@@ -306,7 +306,7 @@ pub(super) fn write_inventory<S: CommitControlPort + ?Sized>(
         let bounded = store.supervise_lease(clock(), history.timeout(timeout)?)?;
         history.complete(super::view_segments::read_segment(
             store,
-            &identity.connection_id,
+            &identity.pipeline_id,
             &identity.stream,
             &data,
             bounded,
@@ -356,7 +356,7 @@ pub(super) fn visit_inventory<S: CommitControlPort + ?Sized>(
     for reference in &inventory.segments {
         let objects = history.complete(super::view_segments::read_segment(
             store,
-            &expected.connection_id,
+            &expected.pipeline_id,
             &expected.stream,
             &reference.data,
             history.timeout(timeout)?,
@@ -457,7 +457,7 @@ mod tests {
 
     fn identity() -> RunInventoryIdentity {
         RunInventoryIdentity {
-            connection_id: "connection".into(),
+            pipeline_id: "pipeline".into(),
             run_id: "run".into(),
             attempt_id: "attempt".into(),
             stream: "logical-stream".into(),
@@ -478,7 +478,7 @@ mod tests {
                 };
                 ObjectRef {
                     path: format!(
-                        "prefix/staging/connection/{scope}/stream-00002/part-{index:05}.parquet"
+                        "prefix/staging/pipeline/{scope}/stream-00002/part-{index:05}.parquet"
                     ),
                     generation: 10_000 + index as u64,
                     sha256: sha256_hex(index.to_be_bytes()),
@@ -601,12 +601,12 @@ mod tests {
             Err(CommitError::InvalidPreparedOutput)
         );
         let mut objects = refs(1);
-        objects[0].path = "staging/connection/other/attempt/stream/part.parquet".into();
+        objects[0].path = "staging/pipeline/other/attempt/stream/part.parquet".into();
         assert_eq!(
             write(&mut store, &objects),
             Err(CommitError::InvalidPreparedOutput)
         );
-        objects[0].path = "prefix/staging/connection/run/attempt".into();
+        objects[0].path = "prefix/staging/pipeline/run/attempt".into();
         assert_eq!(
             write(&mut store, &objects),
             Err(CommitError::InvalidPreparedOutput)
@@ -677,7 +677,7 @@ mod golden_digests {
 
     fn golden_identity() -> RunInventoryIdentity {
         RunInventoryIdentity {
-            connection_id: "connection".into(),
+            pipeline_id: "pipeline".into(),
             run_id: "run".into(),
             attempt_id: "attempt".into(),
             stream: "logical-stream".into(),
@@ -704,7 +704,7 @@ mod golden_digests {
     fn identity_digest_matches_the_recorded_literal() {
         assert_eq!(
             identity_digest(&golden_identity()).unwrap(),
-            "fe699051d270e2e33680d968ea94b0d05f415257a45e1d07a812ac64b5462449"
+            "60d54293fd3bfec0f2ad128e04d535c43f56605774d0229122f3673203c348cf"
         );
     }
 
@@ -712,7 +712,7 @@ mod golden_digests {
     fn inventory_digest_without_segments_matches_the_recorded_literal() {
         assert_eq!(
             inventory_digest(&golden_inventory(Vec::new())).unwrap(),
-            "896c91eb16be1ea050ef59deb757270fbb77e32f92a01506cf1032f1870df5c7"
+            "f5e5a3c2c569f9f52ba5ae3c98c572de8372fe3f5a5f0666ba66b46a5aff1a24"
         );
     }
 
@@ -723,7 +723,7 @@ mod golden_digests {
             previous_sha256: None,
             identity_sha256: "c".repeat(64),
             data: ViewSegmentRef {
-                path: "connections/connection/run-inventory/segments/0.json".into(),
+                path: "pipelines/pipeline/run-inventory/segments/0.json".into(),
                 generation: 4,
                 sha256: "e".repeat(64),
                 bytes: 128,
@@ -732,7 +732,7 @@ mod golden_digests {
         };
         assert_eq!(
             inventory_digest(&golden_inventory(vec![segment])).unwrap(),
-            "dbe739f9ad8ead1e3b130f4d4790d59de9ac6311fb95e1685608d4178fb99a8e"
+            "adb61a36b990e5c89cf541b04f6cdff21ddcc83c5405f7a8034d3f81f98571ea"
         );
     }
 }

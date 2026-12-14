@@ -1,6 +1,6 @@
 use super::*;
 #[cfg(feature = "airbyte-import")]
-use crate::fixture_connection;
+use crate::fixture_pipeline;
 use chrono::Duration as ChronoDuration;
 use runnel_core::commit::{
     CasResult, CursorIdentity, LeasePolicy, MANIFEST_INPUTS_SCHEMA_VERSION, RunInspection,
@@ -12,7 +12,7 @@ use std::collections::HashMap;
 
 fn read_success(
     store: &mut impl runnel_core::commit::CommitControlPort,
-    connection: &str,
+    pipeline: &str,
     run: &str,
     attempt: &str,
     timeout: std::time::Duration,
@@ -21,7 +21,7 @@ fn read_success(
     let mut history = runnel_core::commit::HistoryReadContext::new(timeout, None);
     crate::bigquery_control::read_bigquery_query_success_with_history(
         store,
-        connection,
+        pipeline,
         run,
         attempt,
         timeout,
@@ -58,8 +58,8 @@ fn test_manifest_inputs(streams: Vec<String>) -> ManifestInputs {
         schema_version: MANIFEST_INPUTS_SCHEMA_VERSION,
         source_sha256: "a".repeat(64),
         source_semantic_sha256: "b".repeat(64),
-        connection_sha256: "c".repeat(64),
-        connection_semantic_sha256: "d".repeat(64),
+        pipeline_sha256: "c".repeat(64),
+        pipeline_semantic_sha256: "d".repeat(64),
         destination_sha256: "e".repeat(64),
         destination_semantic_sha256: "f".repeat(64),
         source_type: Some("api".into()),
@@ -81,7 +81,7 @@ fn test_bigquery_manifest_inputs(streams: Vec<String>) -> ManifestInputs {
 #[allow(clippy::too_many_arguments)]
 fn claim_run(
     store: &mut impl CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     run_id: &str,
     attempt_id: &str,
     owner: &str,
@@ -91,7 +91,7 @@ fn claim_run(
 ) -> Result<(u64, u64), CommitError> {
     claim_run_with_manifest_inputs(
         store,
-        connection_id,
+        pipeline_id,
         run_id,
         attempt_id,
         owner,
@@ -212,7 +212,7 @@ fn staging_precheck_rejects_unknown_pointer_version_and_zero_generation() {
     .unwrap();
     let run = ("run-1", "attempt-1", "worker-1");
     assert!(crate::bigquery_stage::read_active_pointer(&mut store, "conn", run, timeout).is_ok());
-    let path = "connections/conn/commit-pointer.json";
+    let path = "pipelines/conn/commit-pointer.json";
     let original = store.objects[path].clone();
     let mut pointer: serde_json::Value = serde_json::from_slice(&original.bytes).unwrap();
     pointer["schema_version"] = serde_json::json!(u32::MAX);
@@ -271,7 +271,7 @@ fn bigquery_query_intent_is_attempt_scoped_immutable_and_retryable() {
     .unwrap();
     assert_eq!(
         intent.path,
-        "connections/conn/bigquery/run-1/attempt-1/query-intent.json"
+        "pipelines/conn/bigquery/run-1/attempt-1/query-intent.json"
     );
     let retry = record_bigquery_query_intent_with_cursor_states(
         &mut store,
@@ -435,8 +435,7 @@ fn bigquery_success_publishes_tables_and_cursors_as_one_terminal_pointer_cas() {
         "bigquery-commits/conn/run-bq/attempt-bq.json"
     );
     let pointer: CommitPointer =
-        serde_json::from_slice(&store.objects["connections/conn/commit-pointer.json"].bytes)
-            .unwrap();
+        serde_json::from_slice(&store.objects["pipelines/conn/commit-pointer.json"].bytes).unwrap();
     assert!(pointer.active_run.is_none());
     assert!(pointer.streams.is_empty());
     assert_eq!(pointer.external_streams["items"].target, stream.target);
@@ -613,7 +612,7 @@ fn expired_bigquery_attempt_recovers_success_before_marking_the_run_failed() {
         timeout,
     )
     .unwrap();
-    let pointer_path = "connections/conn/commit-pointer.json";
+    let pointer_path = "pipelines/conn/commit-pointer.json";
     let mut pointer: CommitPointer =
         serde_json::from_slice(&store.objects[pointer_path].bytes).unwrap();
     pointer.active_run.as_mut().unwrap().lease_deadline = started + ChronoDuration::seconds(30);
@@ -727,7 +726,7 @@ fn expired_bigquery_intent_requires_terminal_provider_failure_evidence() {
         timeout,
     )
     .unwrap();
-    let pointer_path = "connections/conn/commit-pointer.json";
+    let pointer_path = "pipelines/conn/commit-pointer.json";
     let mut pointer: CommitPointer =
         serde_json::from_slice(&store.objects[pointer_path].bytes).unwrap();
     pointer.active_run.as_mut().unwrap().lease_deadline = started + ChronoDuration::seconds(30);
@@ -789,7 +788,7 @@ fn bigquery_table_references_are_first_class_and_never_decoded_as_gcs_objects() 
         .insert("items".into(), view.clone());
     store.next_generation = 1;
     store.objects.insert(
-        "connections/conn/commit-pointer.json".into(),
+        "pipelines/conn/commit-pointer.json".into(),
         VersionedObject {
             bytes: serde_json::to_vec(&pointer).unwrap(),
             generation: 1,
@@ -806,8 +805,7 @@ fn bigquery_table_references_are_first_class_and_never_decoded_as_gcs_objects() 
         Ok(Some(view))
     );
     let persisted: CommitPointer =
-        serde_json::from_slice(&store.objects["connections/conn/commit-pointer.json"].bytes)
-            .unwrap();
+        serde_json::from_slice(&store.objects["pipelines/conn/commit-pointer.json"].bytes).unwrap();
     assert!(persisted.streams.is_empty());
     assert!(persisted.external_streams.contains_key("items"));
     assert_eq!(
@@ -830,7 +828,7 @@ fn bigquery_table_references_are_first_class_and_never_decoded_as_gcs_objects() 
         .table = "items` DROP TABLE users --".into();
     store
         .objects
-        .get_mut("connections/conn/commit-pointer.json")
+        .get_mut("pipelines/conn/commit-pointer.json")
         .unwrap()
         .bytes = serde_json::to_vec(&pointer).unwrap();
     assert_eq!(
@@ -943,7 +941,7 @@ mod execution_boundary {
         )
         .unwrap();
         std::fs::write(
-            root.join("connection.yaml"),
+            root.join("pipeline.yaml"),
             "id: test\nstreams:\n  - name: items\n    sync_mode: incremental\n",
         )
         .unwrap();
@@ -952,9 +950,9 @@ mod execution_boundary {
             "type: bigquery\nproject_id: demo-project\ndataset_id: analytics\nlocation: US\ntable_prefix: runnel\nwrite_mode: append\nschema:\n  type: object\n  required: [id, date]\n  properties:\n    id: {type: integer}\n    date: {type: string}\n",
         )
         .unwrap();
-        let loaded = fixture_connection::load(
+        let loaded = fixture_pipeline::load(
             &root.join("manifest.json"),
-            &root.join("connection.yaml"),
+            &root.join("pipeline.yaml"),
             &root.join("destination.yaml"),
         )
         .unwrap();
@@ -1066,7 +1064,7 @@ mod execution_boundary {
         )
         .unwrap();
         std::fs::write(
-            root.join("connection.yaml"),
+            root.join("pipeline.yaml"),
             "id: test\nstreams:\n  - name: items\n    sync_mode: incremental\n",
         )
         .unwrap();
@@ -1075,9 +1073,9 @@ mod execution_boundary {
             "type: bigquery\nproject_id: demo-project\ndataset_id: analytics\nlocation: US\ntable_prefix: runnel\nwrite_mode: append\nschema:\n  type: object\n  required: [id, date]\n  properties:\n    id: {type: integer}\n    date: {type: string}\n",
         )
         .unwrap();
-        let loaded = fixture_connection::load(
+        let loaded = fixture_pipeline::load(
             &root.join("manifest.json"),
-            &root.join("connection.yaml"),
+            &root.join("pipeline.yaml"),
             &root.join("destination.yaml"),
         )
         .unwrap();
@@ -1139,7 +1137,7 @@ mod execution_boundary {
             let timeout = std::time::Duration::from_secs(1);
             store
                 .create_immutable(
-                    "connections/test/commit-pointer.json",
+                    "pipelines/test/commit-pointer.json",
                     serde_json::to_vec(&prior).unwrap(),
                     timeout,
                 )
@@ -1197,10 +1195,9 @@ mod execution_boundary {
             assert_eq!(http.requests, expected.attempts as usize);
             assert!(!publisher_invoked.get());
 
-            let pointer: CommitPointer = serde_json::from_slice(
-                &store.objects["connections/test/commit-pointer.json"].bytes,
-            )
-            .unwrap();
+            let pointer: CommitPointer =
+                serde_json::from_slice(&store.objects["pipelines/test/commit-pointer.json"].bytes)
+                    .unwrap();
             assert!(pointer.active_run.is_none());
             assert_eq!(pointer.streams, prior.streams);
             assert_eq!(pointer.external_streams, prior.external_streams);
@@ -1286,7 +1283,7 @@ mod execution_boundary {
         )
         .unwrap();
         std::fs::write(
-            root.join("connection.yaml"),
+            root.join("pipeline.yaml"),
             "id: test\nstreams:\n  - name: items\n    sync_mode: full_refresh\n",
         )
         .unwrap();
@@ -1295,9 +1292,9 @@ mod execution_boundary {
             "type: bigquery\nproject_id: demo-project\ndataset_id: analytics\nlocation: US\ntable_prefix: runnel\nwrite_mode: overwrite_deduped\nschema:\n  type: object\n  required: [id]\n  properties:\n    id: {type: integer}\n    date: {type: string, format: date}\n",
         )
         .unwrap();
-        let loaded = fixture_connection::load(
+        let loaded = fixture_pipeline::load(
             &root.join("manifest.json"),
-            &root.join("connection.yaml"),
+            &root.join("pipeline.yaml"),
             &root.join("destination.yaml"),
         )
         .unwrap();
@@ -1365,7 +1362,7 @@ mod execution_boundary {
         assert_eq!(http.requests, 1, "the page was extracted");
         assert!(!published.get(), "no staging table or query job may follow");
         let pointer: CommitPointer =
-            serde_json::from_slice(&store.objects["connections/test/commit-pointer.json"].bytes)
+            serde_json::from_slice(&store.objects["pipelines/test/commit-pointer.json"].bytes)
                 .unwrap();
         assert!(pointer.streams.is_empty() && pointer.cursor_states.is_empty());
         assert!(
@@ -1436,7 +1433,7 @@ fn recovery_hook_refuses_without_effect_when_the_pointer_moved_on() {
         timeout,
     )
     .unwrap();
-    let pointer_path = "connections/conn/commit-pointer.json";
+    let pointer_path = "pipelines/conn/commit-pointer.json";
     let pointer: CommitPointer =
         serde_json::from_slice(&store.objects[pointer_path].bytes).unwrap();
     let observed = pointer.active_run.clone().unwrap();
@@ -1635,8 +1632,7 @@ fn archived_bigquery_outcome_still_resolves_and_replays_idempotently() {
         .unwrap();
     }
     let pointer: CommitPointer =
-        serde_json::from_slice(&store.objects["connections/conn/commit-pointer.json"].bytes)
-            .unwrap();
+        serde_json::from_slice(&store.objects["pipelines/conn/commit-pointer.json"].bytes).unwrap();
     assert!(pointer.archive_head.is_some());
     assert!(
         !pointer
@@ -1656,7 +1652,7 @@ fn archived_bigquery_outcome_still_resolves_and_replays_idempotently() {
             if status.status == TerminalStatus::Succeeded
                 && status.destination_type == "bigquery"
     ));
-    let current = store.objects["connections/conn/commit-pointer.json"].generation;
+    let current = store.objects["pipelines/conn/commit-pointer.json"].generation;
     let replay = publish(&mut store).unwrap();
     assert_eq!(replay.record_path, receipt.record_path);
     assert_eq!(replay.pointer_generation, current);
@@ -1707,7 +1703,7 @@ fn bigquery_publication_archives_inside_its_cas_and_mismatches_fail_closed() {
         )
         .unwrap();
     }
-    let pointer_path = "connections/conn/commit-pointer.json";
+    let pointer_path = "pipelines/conn/commit-pointer.json";
     let (generation, fence) = claim_run_with_manifest_inputs(
         &mut store,
         "conn",
@@ -2450,7 +2446,7 @@ fn history_bigquery_recovery_callback_shares_budget_across_nested_control_reads(
             test_bigquery_manifest_inputs(vec!["items".into()]),
         )
         .unwrap();
-        let observed = inner.objects["connections/conn/commit-pointer.json"].clone();
+        let observed = inner.objects["pipelines/conn/commit-pointer.json"].clone();
         let pointer: CommitPointer = serde_json::from_slice(&observed.bytes).unwrap();
         let active = pointer.active_run.unwrap();
         let mut store = Observed {
@@ -2561,7 +2557,7 @@ fn history_evidence_record_reads_stop_before_the_next_write() {
             let mut inner = MemoryStore::default();
             let intent = BigQueryQueryIntent {
                 schema_version: BIGQUERY_QUERY_INTENT_SCHEMA_VERSION,
-                connection_id: "conn".into(),
+                pipeline_id: "conn".into(),
                 run_id: "run".into(),
                 attempt_id: "attempt".into(),
                 job_id: "job".into(),
@@ -2574,7 +2570,7 @@ fn history_evidence_record_reads_stop_before_the_next_write() {
             };
             inner
                 .create_immutable(
-                    "connections/conn/bigquery/run/attempt/query-intent.json",
+                    "pipelines/conn/bigquery/run/attempt/query-intent.json",
                     serde_json::to_vec(&intent).unwrap(),
                     Duration::from_secs(1),
                 )
@@ -2644,7 +2640,7 @@ impl CommitControlPort for RecoveryGenerationRace {
             let pointer = self
                 .store
                 .objects
-                .get_mut("connections/conn/commit-pointer.json")
+                .get_mut("pipelines/conn/commit-pointer.json")
                 .unwrap();
             pointer.generation = generation;
             if takeover {
@@ -2757,7 +2753,7 @@ fn bigquery_expired_recovery_matches_opaque_generation_after_observation() {
         .unwrap();
         let pointer = store
             .objects
-            .get_mut("connections/conn/commit-pointer.json")
+            .get_mut("pipelines/conn/commit-pointer.json")
             .unwrap();
         // For the success case the current incarnation is 3 after an earlier 10.
         if replacement.is_none() {

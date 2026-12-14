@@ -1,14 +1,14 @@
-//! `runnel-transform run`: apply one connection's `transform` block to Parquet under a storage prefix or to what
-//! Runnel committed, and write each output table to the connection's GCS or local destination.
+//! `runnel-transform run`: apply one pipeline's `transform` block to Parquet under a storage prefix or to what
+//! Runnel committed, and write each output table to the pipeline's GCS or local destination.
 //!
-//! The command does what `runnel run` did for a connection with a `transform` block while the
+//! The command does what `runnel run` did for a pipeline with a `transform` block while the
 //! `transform` feature existed, step for step: read the limits and the transport pin, load the
 //! documents offline and check the block, load them again with the run's ports, then run the
 //! logical run the idempotency key names. The run is the input run of `crate::transform::run`: it
 //! reads its source (Parquet under a prefix through a `files` source, or the committed view of
-//! another connection through a `runnel-view` source) and writes nothing, and its finish runs
-//! one SQL file per output table and writes each through a nested run of the output connection
-//! `<connection>--<table>`, then commits the source cursor. Commit protocol, lease, run record
+//! another pipeline through a `runnel-view` source) and writes nothing, and its finish runs
+//! one SQL file per output table and writes each through a nested run of the output pipeline
+//! `<pipeline>--<table>`, then commits the source cursor. Commit protocol, lease, run record
 //! and idempotency-key reuse are the core's, as for any run. The JSON result and the exit codes are
 //! `runnel run`'s: `2` for a run that could not start, `3` for a failed run, `4` for a cancelled one.
 //!
@@ -30,7 +30,7 @@ use runnel_runtime::composition;
 use runnel_runtime::exit::{EXIT_RUN_FAILED, EXIT_SUCCESS, failed_exit_code};
 pub use runnel_runtime::invocation::logical_run_id;
 use runnel_runtime::invocation::{
-    chained_run_id, configured_connection_digest, connection_digest_matches, runs_again,
+    chained_run_id, configured_pipeline_digest, pipeline_digest_matches, runs_again,
     valid_idempotency_key,
 };
 use runnel_runtime::limits;
@@ -43,52 +43,50 @@ pub use runnel_runtime::result::{Collect, Console, Process};
 use runnel_runtime::{load, log, panic_hook};
 
 use crate::runner::{
-    Invocation, ProductionPublication, PublicationDriver, run_transform_connection_with,
+    Invocation, ProductionPublication, PublicationDriver, run_transform_pipeline_with,
 };
 use crate::transform::run::{
     NoHttp, has_block, has_enrich, output_configurations, plan_of, refuse,
 };
 
 /// The rows of one output table, and of one origin object, when neither `--max-records` nor the
-/// connection's `limits.max_records` sets them: the most a run accepts. The extractor's default of
+/// pipeline's `limits.max_records` sets them: the most a run accepts. The extractor's default of
 /// 100000 bounds the records of an API read; a table of that size is a small one.
 pub const DEFAULT_MAX_RECORDS: usize = 1_000_000;
 /// The bytes of one origin object, and of the committed table an output merges into, when neither
-/// `--max-total-bytes` nor the connection's `limits.max_total_bytes` sets them: the most the
+/// `--max-total-bytes` nor the pipeline's `limits.max_total_bytes` sets them: the most the
 /// deduplicating merge reads. The extractor's default of 64 MiB bounds the response bytes of an
 /// API read, and refused the merge of a table of 100 thousand rows.
 pub const DEFAULT_MAX_TOTAL_BYTES: usize = runnel_core::dedup::MAX_DEDUP_BYTES;
 
 /// The help of `--max-records` in `runnel-transform run`, with the default above.
-pub const MAX_RECORDS_HELP: &str = "Rows of one output table, and of one origin object [connection `limits.max_records`, default 1000000, at most 1000000]";
+pub const MAX_RECORDS_HELP: &str = "Rows of one output table, and of one origin object [pipeline `limits.max_records`, default 1000000, at most 1000000]";
 /// The help of `--max-total-bytes` in `runnel-transform run`, with the default above.
-pub const MAX_TOTAL_BYTES_HELP: &str = "Bytes of one origin object, and of the committed table an output merges into [connection `limits.max_total_bytes`, default 256 MiB, at most 16 GiB]";
+pub const MAX_TOTAL_BYTES_HELP: &str = "Bytes of one origin object, and of the committed table an output merges into [pipeline `limits.max_total_bytes`, default 256 MiB, at most 16 GiB]";
 
-/// The connection's `limits` block with Runnel Transform's own defaults for the two limits that size a
-/// table, so a flag wins, then the connection, then these.
+/// The pipeline's `limits` block with Runnel Transform's own defaults for the two limits that size a
+/// table, so a flag wins, then the pipeline, then these.
 fn table_limits(
-    mut connection: runnel_core::execution::ConnectionLimits,
-) -> runnel_core::execution::ConnectionLimits {
-    connection.records.get_or_insert(DEFAULT_MAX_RECORDS);
-    connection
-        .total_bytes
-        .get_or_insert(DEFAULT_MAX_TOTAL_BYTES);
-    connection
+    mut pipeline: runnel_core::execution::PipelineLimits,
+) -> runnel_core::execution::PipelineLimits {
+    pipeline.records.get_or_insert(DEFAULT_MAX_RECORDS);
+    pipeline.total_bytes.get_or_insert(DEFAULT_MAX_TOTAL_BYTES);
+    pipeline
 }
 
-/// The diagnostic of a connection without a `transform` block.
+/// The diagnostic of a pipeline without a `transform` block.
 pub const BLOCK_REQUIRED: &str = "RNL-TRANSFORM-BLOCK-REQUIRED";
-/// The diagnostic of a connection with an `enrich` block, which `runnel-enrich run` runs and Runnel Transform refuses.
+/// The diagnostic of a pipeline with an `enrich` block, which `runnel-enrich run` runs and Runnel Transform refuses.
 /// The code is the one `runnel` gives: neither tool runs the block.
 pub const ENRICH_NOT_IN_RUNNEL: &str = "RNL-ENRICH-NOT-IN-RUNNEL";
 
 #[derive(clap::Args, Clone)]
 pub struct RunArgs {
-    /// Connection document that holds the `transform` block. It names its source and
+    /// Pipeline document that holds the `transform` block. It names its source and
     /// destination documents itself.
     #[arg(long)]
-    pub connection: Option<PathBuf>,
-    /// The stage of the Connection to run: its key under `transform`. Needed only when the Connection
+    pub pipeline: Option<PathBuf>,
+    /// The stage of the Pipeline to run: its key under `transform`. Needed only when the Pipeline
     /// holds more than one.
     #[arg(long)]
     pub stage: Option<String>,
@@ -111,7 +109,7 @@ pub struct RunArgs {
 impl Default for RunArgs {
     fn default() -> Self {
         Self {
-            connection: None,
+            pipeline: None,
             stage: None,
             idempotency_key: None,
             json: false,
@@ -236,7 +234,7 @@ impl Stores for ProcessStores {
     }
 }
 
-/// Registers what a transform connection loads with, in this process: the destinations and their
+/// Registers what a transform pipeline loads with, in this process: the destinations and their
 /// secret syntaxes, the Iceberg table rules (they validate offline), the `runnel-view` source over
 /// GCS and local directories, the `files` source over GCS, and the source of each output run.
 /// Idempotent: configuration loading relies on it, and a
@@ -245,7 +243,7 @@ pub fn register() {
     // Every destination of this build, the Iceberg table rules, the secret syntaxes, and the
     // `runnel-view` and `files` sources, which read through the stores of those destinations.
     runnel_destinations::register().expect("destination registration rejected");
-    // The source of each output run of a connection with a `transform` block.
+    // The source of each output run of a pipeline with a `transform` block.
     crate::transform::family::register().expect("transform output source registration rejected");
 }
 
@@ -274,28 +272,28 @@ pub fn run(args: &RunArgs) -> ExitCode {
 
 /// Loads the documents the arguments select, offline.
 fn load_offline(args: &RunArgs) -> Result<ValidatedConfiguration, ValidationFailure> {
-    load_documents_offline(args.connection.as_deref(), args.stage.as_deref())
+    load_documents_offline(args.pipeline.as_deref(), args.stage.as_deref())
 }
 
 /// Loads the documents the flags select, offline, as `runnel-transform run` does at its start and
 /// `runnel-transform validate` does in full: it opens no store and sends no request.
 pub(crate) fn load_documents_offline(
-    connection: Option<&std::path::Path>,
+    pipeline: Option<&std::path::Path>,
     stage: Option<&str>,
 ) -> Result<ValidatedConfiguration, ValidationFailure> {
     load::load_stage(
-        connection,
+        pipeline,
         runnel_core::transform::Tool::Transform,
         stage,
         register,
     )
 }
 
-/// Loads the stage the run executes. Its source is the Connection's own committed view or a
+/// Loads the stage the run executes. Its source is the Pipeline's own committed view or a
 /// `runnel-view` or `files` source, which sends no request, so no port is needed to load it.
 fn load_for_run(args: &RunArgs) -> Result<ValidatedConfiguration, ValidationFailure> {
     load::load_executable_stage(
-        args.connection.as_deref(),
+        args.pipeline.as_deref(),
         runnel_core::transform::Tool::Transform,
         args.stage.as_deref(),
         register,
@@ -329,25 +327,25 @@ pub fn refuse_unsupported(loaded: &ValidatedConfiguration) -> Result<(), Validat
     Ok(())
 }
 
-/// The refusal of a connection without a `transform` block.
+/// The refusal of a pipeline without a `transform` block.
 pub(crate) fn block_required() -> ValidationFailure {
     refuse(
         BLOCK_REQUIRED,
         "/transform",
-        "This connection has no transform block, so there is nothing for Runnel Transform to run. Run it with `runnel run`: `runnel-transform run` runs only a connection with a transform block.",
+        "This pipeline has no transform block, so there is nothing for Runnel Transform to run. Run it with `runnel run`: `runnel-transform run` runs only a pipeline with a transform block.",
     )
 }
 
-/// The check of a transform connection before anything runs: it has a block, its destination is
+/// The check of a transform pipeline before anything runs: it has a block, its destination is
 /// one the tool runs (see [`refuse_unsupported`]), and the block reads: its SQL files, its
-/// destination and the synthetic connection that writes each output table. The embedded runner
+/// destination and the synthetic pipeline that writes each output table. The embedded runner
 /// made this check in `runnel run`, `runnel validate` and `runnel serve`.
-pub fn check_connection(loaded: &ValidatedConfiguration) -> Result<(), ValidationFailure> {
+pub fn check_pipeline(loaded: &ValidatedConfiguration) -> Result<(), ValidationFailure> {
     if has_enrich(loaded) {
         return Err(refuse(
             ENRICH_NOT_IN_RUNNEL,
             "/enrich",
-            "Runnel Transform does not enrich. A connection with an enrich block is run by `runnel-enrich run`, and the origin connection it reads is run by `runnel run`.",
+            "Runnel Transform does not enrich. A pipeline with an enrich block is run by `runnel-enrich run`, and the origin pipeline it reads is run by `runnel run`.",
         ));
     }
     if !has_block(loaded) {
@@ -386,24 +384,24 @@ where
     D: PublicationDriver + Clone + 'static,
 {
     let json = args.json;
-    // The connection's limits are read first: loading may already read the origin, within them.
+    // The pipeline's limits are read first: loading may already read the origin, within them.
     let limits = limits::run_limits(&table_limits(runnel_core::read_stage_limits(
-        args.connection.as_deref(),
+        args.pipeline.as_deref(),
         runnel_core::transform::Tool::Transform,
         args.stage.as_deref(),
     )));
     // When a pin is set, the bytes the transport settings came from are checked against it, so a
     // file that is not the pinned one never configures the run.
-    let transport = runnel_core::read_connection_transport(args.connection.as_deref());
-    if let Some(digest) = &transport.connection_sha256
-        && !connection_digest_matches(digest, configured_connection_digest().as_deref())
+    let transport = runnel_core::read_pipeline_transport(args.pipeline.as_deref());
+    if let Some(digest) = &transport.pipeline_sha256
+        && !pipeline_digest_matches(digest, configured_pipeline_digest().as_deref())
     {
         return start_failed(
             console,
             json,
             None,
             None,
-            "RNL-RUN-CONNECTION-CONFIG-MISMATCH",
+            "RNL-RUN-PIPELINE-CONFIG-MISMATCH",
             None,
         );
     }
@@ -433,20 +431,20 @@ where
             );
         }
     };
-    if !connection_digest_matches(
-        &offline.report.connection_sha256,
-        configured_connection_digest().as_deref(),
+    if !pipeline_digest_matches(
+        &offline.report.pipeline_sha256,
+        configured_pipeline_digest().as_deref(),
     ) {
         return start_failed(
             console,
             json,
             None,
             None,
-            "RNL-RUN-CONNECTION-CONFIG-MISMATCH",
+            "RNL-RUN-PIPELINE-CONFIG-MISMATCH",
             None,
         );
     }
-    if let Err(failure) = check_connection(&offline) {
+    if let Err(failure) = check_pipeline(&offline) {
         return start_failed(
             console,
             json,
@@ -480,9 +478,9 @@ where
     if let Err(code) = secrets.preflight(&loaded.plan) {
         return start_failed(console, json, None, None, code, None);
     }
-    let connection =
-        runnel_core::transform::connection_document(&offline.connection_bytes).unwrap_or_default();
-    let resources = args.resources.clone().with_connection_defaults(&connection);
+    let pipeline =
+        runnel_core::transform::pipeline_document(&offline.pipeline_bytes).unwrap_or_default();
+    let resources = args.resources.clone().with_pipeline_defaults(&pipeline);
     if resources.apply(&mut loaded.plan, 1).is_err() {
         return resources_invalid(console, json, &resources);
     }
@@ -494,18 +492,18 @@ where
         .map(|destination| (destination.bucket.clone(), destination.prefix.clone()))
         .unwrap_or_default();
     if let Some(runtime) = runnel_core::destinations::runtime(&loaded.destination_type) {
-        runtime.remember_prefix(&loaded.connection_id, &prefix);
+        runtime.remember_prefix(&loaded.pipeline_id, &prefix);
     }
-    if !connection_digest_matches(
-        &loaded.report.connection_sha256,
-        configured_connection_digest().as_deref(),
+    if !pipeline_digest_matches(
+        &loaded.report.pipeline_sha256,
+        configured_pipeline_digest().as_deref(),
     ) {
         return start_failed(
             console,
             json,
             None,
             None,
-            "RNL-RUN-CONNECTION-CONFIG-MISMATCH",
+            "RNL-RUN-PIPELINE-CONFIG-MISMATCH",
             None,
         );
     }
@@ -551,11 +549,11 @@ where
     }
     let execution_reference = cloud_run_execution_reference();
     attach_cloud_run_execution(&mut loaded, execution_reference.clone());
-    panic_hook::set_connection(&loaded.connection_id);
+    panic_hook::set_pipeline(&loaded.pipeline_id);
     let mut runs = 0;
     loop {
         runs += 1;
-        let run_id = chained_run_id(&loaded.connection_id, &idempotency_key, runs);
+        let run_id = chained_run_id(&loaded.pipeline_id, &idempotency_key, runs);
         panic_hook::set_run(&run_id);
         let attempt_id = Uuid::new_v4().to_string();
         // The instance is read only when the event is printed.
@@ -565,7 +563,7 @@ where
                 resources::instance_limits(),
                 loaded.plan.resources(),
             );
-            event["connection_id"] = serde_json::json!(loaded.connection_id);
+            event["pipeline_id"] = serde_json::json!(loaded.pipeline_id);
             log::emit(&event);
         }
         emit_run_log_events(
@@ -607,7 +605,7 @@ where
             };
             // A destination that keeps its rows in tables writes each output through its runtime.
             if stores.writes_tables(&control) {
-                return crate::runner::run_transform_connection_tables(
+                return crate::runner::run_transform_pipeline_tables(
                     invocation,
                     control,
                     Box::new(secret_backend),
@@ -618,7 +616,7 @@ where
                 );
             }
             let objects = stores.objects(destination, &bucket);
-            run_transform_connection_with(
+            run_transform_pipeline_with(
                 invocation,
                 control,
                 objects,
@@ -767,7 +765,7 @@ fn object_manifest_uri(manifest: &RunManifest) -> Option<String> {
         .and_then(|runtime| {
             runtime.manifest_uri(
                 &configuration.destination_bucket,
-                &manifest.connection_id,
+                &manifest.pipeline_id,
                 &manifest.run_id,
             )
         })
@@ -775,7 +773,7 @@ fn object_manifest_uri(manifest: &RunManifest) -> Option<String> {
             runnel_core::destinations::object_uri(
                 &configuration.destination_type,
                 &configuration.destination_bucket,
-                &runnel_core::commit::run_manifest_path(&manifest.connection_id, &manifest.run_id),
+                &runnel_core::commit::run_manifest_path(&manifest.pipeline_id, &manifest.run_id),
             )
         })
 }

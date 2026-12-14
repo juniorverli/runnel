@@ -35,7 +35,7 @@ fn orc_objects(schema: &Value, pages: &[Vec<Value>], records_per_part: usize) ->
     let mut sink = OrcRecordSink::new(
         store.clone(),
         "base".into(),
-        "connection".into(),
+        "pipeline".into(),
         "run".into(),
         "attempt".into(),
         schema,
@@ -61,7 +61,7 @@ fn parquet_round_trip(schema: &Value, rows: &[Value]) -> Vec<Value> {
     let mut sink = ParquetRecordSink::new(
         store.clone(),
         "base".into(),
-        "connection".into(),
+        "pipeline".into(),
         "run".into(),
         "attempt".into(),
         schema,
@@ -225,7 +225,7 @@ fn an_instant_the_library_cannot_encode_fails_the_part_and_is_never_altered() {
     let mut sink = OrcRecordSink::new(
         Objects::default(),
         "base".into(),
-        "connection".into(),
+        "pipeline".into(),
         "run".into(),
         "attempt".into(),
         &schema,

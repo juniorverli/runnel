@@ -59,8 +59,8 @@ fn state_import_from_airbyte_is_refused_before_the_state_file_is_read() {
         "airbyte",
         "--state-file",
         "no-such-state.json",
-        "--connection",
-        "no-such-connection.yaml",
+        "--pipeline",
+        "no-such-pipeline.yaml",
     ]);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(!output.status.success(), "{stderr}");

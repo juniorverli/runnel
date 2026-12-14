@@ -18,21 +18,21 @@ fn rows() -> Vec<Row> {
             args: &[
                 "repartition",
                 "plan",
-                "--connection",
+                "--pipeline",
                 "missing.yaml",
                 "--plan",
                 "p.json",
                 "--json",
             ],
             code: 2,
-            stdout: "{\"code\":\"RNL-CONFIGURATION-INVALID\",\"hint\":\"Run runnel validate against the same connection and fix the diagnostics.\"}\n",
+            stdout: "{\"code\":\"RNL-CONFIGURATION-INVALID\",\"hint\":\"Run runnel validate against the same pipeline and fix the diagnostics.\"}\n",
             stderr: "",
         },
         Row {
             args: &[
                 "repartition",
                 "plan",
-                "--connection",
+                "--pipeline",
                 "missing.yaml",
                 "--plan",
                 "p.json",
@@ -45,7 +45,7 @@ fn rows() -> Vec<Row> {
             args: &[
                 "repartition",
                 "plan",
-                "--connection",
+                "--pipeline",
                 "missing.yaml",
                 "--plan",
                 "p.json",
@@ -61,7 +61,7 @@ fn rows() -> Vec<Row> {
             args: &[
                 "repartition",
                 "plan",
-                "--connection",
+                "--pipeline",
                 "missing.yaml",
                 "--plan",
                 "p.json",

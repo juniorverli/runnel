@@ -1,4 +1,4 @@
-//! The Runnel Transform connections of a serve project. A listed Connection document with a `transform` block
+//! The Runnel Transform pipelines of a serve project. A listed Pipeline document with a `transform` block
 //! runs as a `runnel-transform run` child of the serve process: the `runnel` binary holds none of
 //! Runnel Transform. The child is the executable the companion lookup finds (`RUNNEL_TRANSFORM_BIN`, or
 //! beside `runnel`; `PATH` is not searched), started with the document, the run's idempotency key and
@@ -35,22 +35,22 @@ use crate::commands::resources::{ResourceArgs, child_environment};
 /// The environment variable that names the instance memory a run sizes its buffers from.
 const INSTANCE_MEMORY_ENV: &str = "RUNNEL_INSTANCE_MEMORY_BYTES";
 /// The environment variable of a configuration pin.
-const CONNECTION_PIN_ENV: &str = "RUNNEL_CONNECTION_CONFIG_SHA256";
-/// The code of a serve project whose Runnel Transform connection needs a `runnel-transform` executable none was found.
+const PIPELINE_PIN_ENV: &str = "RUNNEL_PIPELINE_CONFIG_SHA256";
+/// The code of a serve project whose Runnel Transform pipeline needs a `runnel-transform` executable none was found.
 const RUNNEL_TRANSFORM_MISSING: &str = "RNL-SERVE-TRANSFORM-MISSING";
-const RUNNEL_TRANSFORM_MISSING_MESSAGE: &str = "A serve project that lists a connection with a transform block needs the runnel-transform executable: RUNNEL_TRANSFORM_BIN or a runnel-transform beside runnel.";
+const RUNNEL_TRANSFORM_MISSING_MESSAGE: &str = "A serve project that lists a pipeline with a transform block needs the runnel-transform executable: RUNNEL_TRANSFORM_BIN or a runnel-transform beside runnel.";
 
 /// The diagnostic object of a serve project entry, as `runnel validate --json` prints it.
 fn diagnostic(code: &str, index: usize, message: &str) -> Value {
     runnel_core::diagnostic_registry::with_hint(json!({
         "code": code,
         "document": "serve",
-        "path": format!("/connections/{index}"),
+        "path": format!("/pipelines/{index}"),
         "message": message,
     }))
 }
 
-/// What `runnel-transform validate` found for the Runnel Transform connections of a project.
+/// What `runnel-transform validate` found for the Runnel Transform pipelines of a project.
 #[derive(Debug, Default)]
 pub(crate) struct TransformChecks {
     /// The refusals, as diagnostic objects: `RNL-SERVE-TRANSFORM-INVALID` for each refused entry,
@@ -60,7 +60,7 @@ pub(crate) struct TransformChecks {
     pub(crate) skipped: Option<Value>,
 }
 
-/// Check every Runnel Transform connection of `project` with `runnel-transform validate`, offline.
+/// Check every Runnel Transform pipeline of `project` with `runnel-transform validate`, offline.
 pub(crate) fn check_transforms(project: &ServeProject) -> TransformChecks {
     checked_program(project).1
 }
@@ -98,8 +98,8 @@ fn checked_program(project: &ServeProject) -> (Option<PathBuf>, TransformChecks)
             continue;
         }
         let mut args = vec![
-            OsString::from("--connection"),
-            entry.connection.clone().into_os_string(),
+            OsString::from("--pipeline"),
+            entry.pipeline.clone().into_os_string(),
             OsString::from("--json"),
         ];
         if let Some(stage) = entry.stage() {
@@ -140,7 +140,7 @@ fn refusal(index: usize, output: &str) -> Vec<Value> {
             let mut all = vec![found];
             all.extend(diagnostics.into_iter().map(|mut diagnostic| {
                 let path = diagnostic["path"].as_str().unwrap_or_default().to_owned();
-                diagnostic["path"] = json!(format!("/connections/{index}{path}"));
+                diagnostic["path"] = json!(format!("/pipelines/{index}{path}"));
                 runnel_core::diagnostic_registry::with_hint(diagnostic)
             }));
             all
@@ -152,7 +152,7 @@ fn refusal(index: usize, output: &str) -> Vec<Value> {
     }
 }
 
-/// The start-up check of `runnel serve`: the `runnel-transform` executable, when a Runnel Transform connection is
+/// The start-up check of `runnel serve`: the `runnel-transform` executable, when a Runnel Transform pipeline is
 /// listed, and `runnel-transform validate` of each. The refusal is the diagnostics to print.
 pub(super) fn startup_check(project: &ServeProject) -> Result<Option<PathBuf>, Vec<Value>> {
     let (program, checks) = checked_program(project);
@@ -177,7 +177,7 @@ pub(super) fn memory_environment(memory_bytes: Option<usize>, runs: u32) -> Vec<
     }
 }
 
-/// Runs a Runnel Transform connection once as a `runnel-transform run` child.
+/// Runs a Runnel Transform pipeline once as a `runnel-transform run` child.
 pub(super) struct TransformRunner {
     pub(super) program: PathBuf,
     /// The runs the process holds at once, among which the memory is split.
@@ -190,27 +190,27 @@ pub(super) struct TransformRunner {
 }
 
 impl TransformRunner {
-    /// The `runnel-transform run` of one run of the connection at `connection`.
+    /// The `runnel-transform run` of one run of the pipeline at `pipeline`.
     #[cfg(test)]
     pub(super) fn command(
         &self,
-        connection: &Path,
+        pipeline: &Path,
         pin: Option<&str>,
         idempotency_key: &str,
     ) -> Command {
-        self.stage_command(connection, None, pin, idempotency_key)
+        self.stage_command(pipeline, None, pin, idempotency_key)
     }
 
-    /// The `runnel-transform run` of one run of the stage `stage` of the Connection at `connection`.
+    /// The `runnel-transform run` of one run of the stage `stage` of the Pipeline at `pipeline`.
     pub(super) fn stage_command(
         &self,
-        connection: &Path,
+        pipeline: &Path,
         stage: Option<&str>,
         pin: Option<&str>,
         idempotency_key: &str,
     ) -> Command {
         let mut command = Command::new(&self.program);
-        command.arg("run").arg("--connection").arg(connection);
+        command.arg("run").arg("--pipeline").arg(pipeline);
         if let Some(stage) = stage {
             command.arg("--stage").arg(stage);
         }
@@ -223,31 +223,31 @@ impl TransformRunner {
             .stdin(Stdio::null());
         runnel_core::serve_auth::remove_serve_variables(&mut command);
         match pin {
-            Some(pin) => command.env(CONNECTION_PIN_ENV, pin),
-            None => command.env_remove(CONNECTION_PIN_ENV),
+            Some(pin) => command.env(PIPELINE_PIN_ENV, pin),
+            None => command.env_remove(PIPELINE_PIN_ENV),
         };
         #[cfg(feature = "otel")]
         crate::commands::telemetry::trace_context::configure_child(&mut command);
         command
     }
 
-    /// Run the connection once and answer as `POST /run` does for a `runnel run` child.
+    /// Run the pipeline once and answer as `POST /run` does for a `runnel run` child.
     pub(super) fn run(
         &self,
-        connection_id: &str,
-        connection: &Path,
+        pipeline_id: &str,
+        pipeline: &Path,
         stage: Option<&str>,
         pin: Option<&str>,
         idempotency_key: &str,
     ) -> (u16, Vec<u8>) {
-        let mut command = self.stage_command(connection, stage, pin, idempotency_key);
+        let mut command = self.stage_command(pipeline, stage, pin, idempotency_key);
         let started = std::time::Instant::now();
         match super::service_child_output(&mut command, &self.children, |event| {
             log::emit_relayed(&event);
         }) {
             Ok(output) => {
                 log::emit(&exited_event(
-                    connection_id,
+                    pipeline_id,
                     output.status.code(),
                     started.elapsed(),
                 ));
@@ -264,22 +264,22 @@ impl TransformRunner {
 
 /// The event of a Runnel Transform child that ended: its exit code (`null` when a signal ended it) and how
 /// long it ran.
-fn exited_event(connection_id: &str, code: Option<i32>, elapsed: Duration) -> Value {
+fn exited_event(pipeline_id: &str, code: Option<i32>, elapsed: Duration) -> Value {
     json!({
         "severity": "INFO",
         "message": "runnel_serve_transform_exited",
-        "connection_id": connection_id,
+        "pipeline_id": pipeline_id,
         "exit_code": code,
         "elapsed_ms": u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX),
     })
 }
 
-/// The readiness of a Runnel Transform connection: its document still names it and holds its `runnel-transform`
+/// The readiness of a Runnel Transform pipeline: its document still names it and holds its `runnel-transform`
 /// block, and the `runnel-transform` executable is found. Its secrets and its control store are Runnel Transform's to
 /// reach when it runs, so those two checks pass.
 pub(super) struct TransformProbes {
-    pub(super) connection: PathBuf,
-    pub(super) connection_id: String,
+    pub(super) pipeline: PathBuf,
+    pub(super) pipeline_id: String,
     /// The stage the entry runs; its document must still hold it.
     pub(super) stage: Option<String>,
 }
@@ -287,10 +287,10 @@ pub(super) struct TransformProbes {
 impl ReadinessProbes for TransformProbes {
     fn configuration(&self) -> bool {
         let named = match &self.stage {
-            Some(stage) => project::transform_stage_id(&self.connection, stage),
-            None => project::transform_connection_id(&self.connection),
+            Some(stage) => project::transform_stage_id(&self.pipeline, stage),
+            None => project::transform_pipeline_id(&self.pipeline),
         };
-        named.as_deref() == Some(self.connection_id.as_str())
+        named.as_deref() == Some(self.pipeline_id.as_str())
             && companion::installed(&TRANSFORM).is_ok()
     }
 

@@ -90,7 +90,7 @@ fn append(pointer: &CommitPointer, run: usize, parts: usize) -> CommitPointer {
     pointer
         .prepare_full_refresh(PreparedStream {
             source_schema_observation: None,
-            connection_id: CONN.into(),
+            pipeline_id: CONN.into(),
             run_id: format!("run-{run:05}"),
             attempt_id: "attempt".into(),
             stream: "items".into(),
@@ -112,7 +112,7 @@ fn append(pointer: &CommitPointer, run: usize, parts: usize) -> CommitPointer {
 fn store_pointer(store: &mut Store, pointer: &CommitPointer) {
     store
         .compare_and_swap(
-            &format!("connections/{CONN}/commit-pointer.json"),
+            &format!("pipelines/{CONN}/commit-pointer.json"),
             None,
             serde_json::to_vec(pointer).unwrap(),
             T,
@@ -287,7 +287,7 @@ fn version_three_holds_view_segments_with_or_without_an_archive_head() {
     pointer.schema_version = POINTER_SCHEMA_VERSION_VIEW_SEGMENTS;
     assert!(pointer.has_valid_schema_version());
     pointer.archive_head = Some(crate::commit::ArchiveRef {
-        path: "connections/conn/pointer-archive/1-x.json".into(),
+        path: "pipelines/conn/pointer-archive/1-x.json".into(),
         generation: 1,
         sha256: "0".repeat(64),
         bytes: 1,
@@ -302,7 +302,7 @@ fn a_large_overwrite_view_is_segmented_and_readable() {
     let mut pointer = CommitPointer::empty()
         .prepare_full_refresh(PreparedStream {
             source_schema_observation: None,
-            connection_id: CONN.into(),
+            pipeline_id: CONN.into(),
             run_id: "run-00001".into(),
             attempt_id: "attempt".into(),
             stream: "items".into(),
@@ -354,7 +354,7 @@ fn an_incremental_append_carries_its_segments_and_a_dedup_run_drops_them() {
         pointer
             .prepare_incremental(PreparedStream {
                 source_schema_observation: None,
-                connection_id: CONN.into(),
+                pipeline_id: CONN.into(),
                 run_id: format!("run-{run:05}"),
                 attempt_id: "attempt".into(),
                 stream: "items".into(),
@@ -556,7 +556,7 @@ fn a_replacing_mode_drops_the_segments_with_the_view() {
     let pointer = pointer
         .prepare_full_refresh(PreparedStream {
             source_schema_observation: None,
-            connection_id: CONN.into(),
+            pipeline_id: CONN.into(),
             run_id: "run-00077".into(),
             attempt_id: "attempt".into(),
             stream: "items".into(),

@@ -26,7 +26,7 @@ fn request() -> ModelRequest {
         seed: 7,
         max_output_tokens: 8192,
         thinking_budget: 0,
-        connection: "example-connection".into(),
+        pipeline: "example-pipeline".into(),
         operation: "transcript".into(),
     }
 }
@@ -153,7 +153,7 @@ fn generation_body_and_schema_match_the_vertex_contract() {
             "systemInstruction":{"parts":[{"text":"Transcribe."}]},
             "generationConfig":{"responseMimeType":"application/json","responseSchema":request().response_schema,
                 "temperature":0,"seed":7,"maxOutputTokens":8192,"thinkingConfig":{"thinkingBudget":0}},
-            "labels":{"enrich_connection":"example-connection","enrich_op":"transcript"}
+            "labels":{"enrich_pipeline":"example-pipeline","enrich_op":"transcript"}
         })
     );
 }

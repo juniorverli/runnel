@@ -193,7 +193,7 @@ fn objects_are_written_create_only_listed_by_prefix_and_named_as_the_engine_name
 }
 
 #[test]
-fn a_taxonomy_lock_is_written_once_under_the_connection_in_the_hidden_area() {
+fn a_taxonomy_lock_is_written_once_under_the_pipeline_in_the_hidden_area() {
     let store = ResultStore::new(Memory::default(), "pre");
     let identity = runnel_enrich::TaxonomyIdentity {
         name: "survey-reason".to_owned(),

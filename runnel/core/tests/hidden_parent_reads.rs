@@ -35,7 +35,7 @@ const SHAPES: [(Shape, &str, &str); 3] = [
     (Shape::Object, "order_details_object", "object"),
 ];
 
-/// The listing as a hidden parent reads it: no cursor, no sort. A parent that no connection
+/// The listing as a hidden parent reads it: no cursor, no sort. A parent that no pipeline
 /// selects is declared under `parent_streams`, and its name differs from every stream name.
 fn hidden_listing(name: &str) -> Value {
     json!({

@@ -23,9 +23,9 @@ pub(crate) enum IcebergCommand {
 #[derive(clap::Args)]
 #[cfg_attr(not(feature = "iceberg"), allow(dead_code))]
 pub(crate) struct MaintainArgs {
-    /// Connection document; it names its source and destination.
+    /// Pipeline document; it names its source and destination.
     #[arg(long)]
-    connection: Option<PathBuf>,
+    pipeline: Option<PathBuf>,
     /// Newest snapshots kept, by sequence number. Every ref's snapshot (`main`, other branches,
     /// tags) is kept as well. `main` counts among the newest when it is one of them. At least 1.
     #[arg(long, default_value_t = 20, value_parser = clap::value_parser!(u32).range(1..))]
@@ -35,7 +35,7 @@ pub(crate) struct MaintainArgs {
 #[cfg(feature = "iceberg")]
 pub(crate) fn run(args: IcebergArgs) -> ExitCode {
     let IcebergCommand::Maintain(args) = args.command;
-    let loaded = match super::load_executable_connection(args.connection.as_deref()) {
+    let loaded = match super::load_executable_pipeline(args.pipeline.as_deref()) {
         Ok(loaded) => loaded,
         Err(failure) => {
             eprintln!("runnel iceberg maintain configuration is invalid");

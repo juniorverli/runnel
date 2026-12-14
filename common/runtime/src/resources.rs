@@ -216,8 +216,8 @@ fn dedup_spill_with(
     })
 }
 
-/// The four batching resource flags removed in favour of the Connection's `resources` block,
-/// paired with the Connection key that replaces each flag.
+/// The four batching resource flags removed in favour of the Pipeline's `resources` block,
+/// paired with the Pipeline key that replaces each flag.
 pub const REMOVED_RESOURCE_FLAGS: &[(&str, &str)] = &[
     ("--batch-records", "resources.batch_records"),
     ("--batch-bytes", "resources.batch_bytes"),
@@ -234,28 +234,28 @@ pub struct ResourceArgs {
     /// engines. When one process runs several runs at once, this budget is divided among them.
     #[arg(long)]
     memory_limit_bytes: Option<usize>,
-    /// Most records in a batch handed to the destination (from Connection `resources.batch_records`).
+    /// Most records in a batch handed to the destination (from Pipeline `resources.batch_records`).
     #[arg(skip)]
     batch_records: Option<usize>,
-    /// Estimated bytes at which a batch is handed on (from Connection `resources.batch_bytes`).
+    /// Estimated bytes at which a batch is handed on (from Pipeline `resources.batch_bytes`).
     #[arg(skip)]
     batch_bytes: Option<usize>,
-    /// Most estimated bytes one record may retain (from Connection `resources.record_bytes`).
+    /// Most estimated bytes one record may retain (from Pipeline `resources.record_bytes`).
     #[arg(skip)]
     record_bytes: Option<usize>,
     /// Most estimated heap bytes the parent-stream rows a run holds at once may take
-    /// (from Connection `resources.parent_cache_bytes`).
+    /// (from Pipeline `resources.parent_cache_bytes`).
     #[arg(skip)]
     parent_cache_bytes: Option<usize>,
 }
 
 impl ResourceArgs {
-    /// Read the Connection's validated batching `resources` (`batch_records`, `batch_bytes`,
+    /// Read the Pipeline's validated batching `resources` (`batch_records`, `batch_bytes`,
     /// `record_bytes`, `parent_cache_bytes`). `memory_limit_bytes` is a process flag only and is
-    /// never read from the Connection.
-    pub fn with_connection_defaults(mut self, connection: &serde_json::Value) -> Self {
+    /// never read from the Pipeline.
+    pub fn with_pipeline_defaults(mut self, pipeline: &serde_json::Value) -> Self {
         let read = |name: &str| {
-            connection
+            pipeline
                 .get("resources")?
                 .get(name)?
                 .as_u64()
@@ -338,7 +338,7 @@ impl ResourceArgs {
 
     /// The flags that give a `runnel run` or `runnel-transform run` child its share of a process running
     /// `runs` of them. Only `--memory-limit-bytes` is forwarded; batching resources come from the
-    /// Connection document.
+    /// Pipeline document.
     pub fn child_args(&self, runs: u32) -> Vec<String> {
         let mut args = Vec::new();
         if let Some(total) = self.memory_limit_bytes {

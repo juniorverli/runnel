@@ -10,7 +10,7 @@
 //! only after it succeeds; an unreferenced segment is an ignored orphan.
 //!
 //! A view's objects are its segments' objects in order, then its inline objects. Readers verify
-//! every segment's path, generation, size, digest, schema version, connection, stream and count,
+//! every segment's path, generation, size, digest, schema version, pipeline, stream and count,
 //! and fail closed on any mismatch. A pointer holding a segment carries schema version
 //! [`POINTER_SCHEMA_VERSION_VIEW_SEGMENTS`], which older binaries refuse rather than drop the
 //! segments on their next write.
@@ -51,15 +51,15 @@ pub struct ViewSegmentRef {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ViewSegment {
     pub schema_version: u32,
-    pub connection_id: String,
+    pub pipeline_id: String,
     pub stream: String,
     pub objects: Vec<ObjectRef>,
 }
 
 /// Content-addressed: identical content lands on the same path, so a retry after a crash reuses
 /// the orphan, and different content never collides with it.
-pub fn view_segment_path(connection_id: &str, sha256: &str) -> String {
-    format!("connections/{connection_id}/view-segments/{sha256}.json")
+pub fn view_segment_path(pipeline_id: &str, sha256: &str) -> String {
+    format!("pipelines/{pipeline_id}/view-segments/{sha256}.json")
 }
 
 fn json_len<T: Serialize + ?Sized>(value: &T) -> Result<usize, CommitError> {
@@ -145,12 +145,12 @@ pub(crate) fn project_view_segments(pointer: &mut CommitPointer) -> Result<(), C
 /// object too large for any segment.
 pub fn segment_stream_views<S: CommitControlPort + ?Sized>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     pointer: &mut CommitPointer,
     timeout: std::time::Duration,
 ) -> Result<(), CommitError> {
-    if !valid_segment(connection_id) {
-        return Err(CommitError::InvalidConnectionId);
+    if !valid_segment(pipeline_id) {
+        return Err(CommitError::InvalidPipelineId);
     }
     let moved = split_view_overflow(pointer)?;
     if moved.is_empty() {
@@ -167,13 +167,13 @@ pub fn segment_stream_views<S: CommitControlPort + ?Sized>(
         if let Some(last) = view.segments.last().cloned() {
             let moving = json_len(&chunks[0])?;
             if (last.bytes as usize).saturating_add(moving) <= SEGMENT_OBJECT_BUDGET_BYTES {
-                let mut merged = read_segment(store, connection_id, &stream, &last, timeout)?;
+                let mut merged = read_segment(store, pipeline_id, &stream, &last, timeout)?;
                 merged.append(&mut chunks[0]);
                 chunks[0] = merged;
                 view.segments.pop();
             }
         }
-        let references = write_segments(store, connection_id, &stream, chunks, timeout)?;
+        let references = write_segments(store, pipeline_id, &stream, chunks, timeout)?;
         pointer
             .streams
             .get_mut(&stream)
@@ -190,7 +190,7 @@ pub fn segment_stream_views<S: CommitControlPort + ?Sized>(
 /// Write content-addressed segments, reusing an identical immutable object on retry.
 fn write_segments<S: CommitControlPort + ?Sized>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     stream: &str,
     chunks: Vec<Vec<ObjectRef>>,
     timeout: std::time::Duration,
@@ -200,7 +200,7 @@ fn write_segments<S: CommitControlPort + ?Sized>(
         let count = objects.len() as u64;
         let segment = ViewSegment {
             schema_version: VIEW_SEGMENT_SCHEMA_VERSION,
-            connection_id: connection_id.to_owned(),
+            pipeline_id: pipeline_id.to_owned(),
             stream: stream.to_owned(),
             objects,
         };
@@ -209,7 +209,7 @@ fn write_segments<S: CommitControlPort + ?Sized>(
             return Err(CommitError::ArchiveEntryTooLarge);
         }
         let sha256 = hex::encode(sha2::Sha256::digest(&bytes));
-        let path = view_segment_path(connection_id, &sha256);
+        let path = view_segment_path(pipeline_id, &sha256);
         let generation = match store.create_immutable(&path, bytes.clone(), timeout) {
             Ok(generation) => generation,
             Err(_) => match store.read(&path, timeout)? {
@@ -241,7 +241,7 @@ fn write_segments<S: CommitControlPort + ?Sized>(
 /// `InvalidPointer` when a segment is missing, corrupt, or does not match its reference.
 pub fn view_objects<S: CommitControlPort + ?Sized>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     stream: &str,
     view: &StreamView,
     timeout: std::time::Duration,
@@ -283,7 +283,7 @@ pub fn view_objects<S: CommitControlPort + ?Sized>(
     for reference in &view.segments {
         objects.extend(read_segment(
             store,
-            connection_id,
+            pipeline_id,
             stream,
             reference,
             timeout,
@@ -301,7 +301,7 @@ pub fn view_objects<S: CommitControlPort + ?Sized>(
 /// As [`view_objects`], plus the deadline and cancellation of `history`.
 pub(super) fn visit_view_objects<S: CommitControlPort + ?Sized>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     stream: &str,
     view: &StreamView,
     timeout: std::time::Duration,
@@ -310,7 +310,7 @@ pub(super) fn visit_view_objects<S: CommitControlPort + ?Sized>(
 ) -> Result<(), CommitError> {
     visit_view_objects_with_store(
         store,
-        connection_id,
+        pipeline_id,
         stream,
         view,
         timeout,
@@ -323,7 +323,7 @@ pub(super) fn visit_view_objects<S: CommitControlPort + ?Sized>(
 /// same deadline. The callback sees at most one verified segment at a time.
 pub(super) fn visit_view_objects_with_store<S: CommitControlPort + ?Sized>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     stream: &str,
     view: &StreamView,
     timeout: std::time::Duration,
@@ -338,7 +338,7 @@ pub(super) fn visit_view_objects_with_store<S: CommitControlPort + ?Sized>(
         let read_timeout = history.timeout(timeout)?;
         let objects = history.complete(read_segment(
             store,
-            connection_id,
+            pipeline_id,
             stream,
             reference,
             read_timeout,
@@ -356,7 +356,7 @@ pub(super) fn visit_view_objects_with_store<S: CommitControlPort + ?Sized>(
 #[allow(clippy::too_many_arguments)]
 pub(super) fn visit_scoped_segments<S: CommitControlPort + ?Sized>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     stream: &str,
     segments: &[ViewSegmentRef],
     attempts: &[super::AttemptScope],
@@ -374,13 +374,13 @@ pub(super) fn visit_scoped_segments<S: CommitControlPort + ?Sized>(
     for reference in segments {
         let objects = history.complete(read_segment(
             store,
-            connection_id,
+            pipeline_id,
             stream,
             reference,
             history.timeout(timeout)?,
         ))?;
         for object in &objects {
-            let scope = super::continuation::path_scope(&object.path, connection_id)
+            let scope = super::continuation::path_scope(&object.path, pipeline_id)
                 .ok_or(CommitError::InvalidManifest)?;
             if object.generation == 0 || !valid_digest(&object.sha256) || !attempts.contains(&scope)
             {
@@ -421,7 +421,7 @@ pub fn view_len(view: &StreamView) -> Option<u64> {
 /// the range spans more than [`MAX_MATERIALIZED_VIEW_OBJECTS`].
 pub fn view_objects_range<S: CommitControlPort + ?Sized>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     stream: &str,
     view: &StreamView,
     from: u64,
@@ -450,7 +450,7 @@ pub fn view_objects_range<S: CommitControlPort + ?Sized>(
             .checked_add(reference.objects)
             .ok_or(CommitError::InvalidPointer)?;
         if end > from && start < to {
-            let read = read_segment(store, connection_id, stream, reference, timeout)?;
+            let read = read_segment(store, pipeline_id, stream, reference, timeout)?;
             objects.extend(wanted(start, &read));
         }
         start = end;
@@ -462,7 +462,7 @@ pub fn view_objects_range<S: CommitControlPort + ?Sized>(
 /// One segment's objects, verified against its exact reference.
 pub(super) fn read_segment<S: CommitControlPort + ?Sized>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     stream: &str,
     reference: &ViewSegmentRef,
     timeout: std::time::Duration,
@@ -470,7 +470,7 @@ pub(super) fn read_segment<S: CommitControlPort + ?Sized>(
     if reference.generation == 0
         || !valid_digest(&reference.sha256)
         || reference.bytes > MAX_POINTER_BYTES as u64
-        || reference.path != view_segment_path(connection_id, &reference.sha256)
+        || reference.path != view_segment_path(pipeline_id, &reference.sha256)
     {
         return Err(CommitError::InvalidPointer);
     }
@@ -488,7 +488,7 @@ pub(super) fn read_segment<S: CommitControlPort + ?Sized>(
     let segment: ViewSegment =
         serde_json::from_slice(&bytes).map_err(|_| CommitError::InvalidPointer)?;
     if segment.schema_version != VIEW_SEGMENT_SCHEMA_VERSION
-        || segment.connection_id != connection_id
+        || segment.pipeline_id != pipeline_id
         || segment.stream != stream
         || segment.objects.len() as u64 != reference.objects
     {

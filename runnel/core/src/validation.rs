@@ -1,4 +1,4 @@
-//! Configuration validation across the source, connection, and destination:
+//! Configuration validation across the source, pipeline, and destination:
 //! inline-secret scans, secret references, stream selection and descriptors,
 //! schedules, destination settings, and the selected cursor identity.
 use crate::diagnostics::{Diagnostic, diagnostic};
@@ -240,7 +240,7 @@ fn scan_inline_secrets(
             let oauth = component == Some("OAuthAuthenticator") && authenticator;
             for (key, child) in object {
                 let child_path = format!("{path}/{}", key.replace('~', "~0").replace('/', "~1"));
-                if (document == "connection" && key == "secrets")
+                if (document == "pipeline" && key == "secrets")
                     || (component.is_some()
                         && manifest::metadata_field(component, key)
                         && !(component == Some("OAuthAuthenticator")
@@ -277,7 +277,7 @@ fn scan_inline_secrets(
                     || position == Position::Authenticators
                     // A config option that is an address (`token_refresh_endpoint`, `base_url`) holds
                     // an `https` URL without userinfo or credential-like query parameters.
-                    || (document == "connection"
+                    || (document == "pipeline"
                         && child.as_str().is_some_and(plain_https_address)
                         && ["endpoint", "url", "uri"]
                             .iter()
@@ -324,10 +324,10 @@ fn scan_inline_secrets(
                     Value::String(text) => text.len() <= 256 && !text.contains(['{', '}']),
                     _ => false,
                 };
-                // A connection option that describes a token without being one: where to refresh it,
+                // A pipeline option that describes a token without being one: where to refresh it,
                 // when it expires, what kind it is (a provider's `token_refresh_endpoint`,
                 // a provider's `token_expiry_date`).
-                let token_metadata = document == "connection" && {
+                let token_metadata = document == "pipeline" && {
                     let name = key.to_ascii_lowercase().replace(['-', '_'], "");
                     [
                         "endpoint",
@@ -516,16 +516,16 @@ pub(crate) fn declared_stream<'a>(
         })
 }
 
-pub(crate) fn validate_secret_references(connection: &Value, errors: &mut Vec<Diagnostic>) {
-    if let Some(references) = connection.get("secrets") {
+pub(crate) fn validate_secret_references(pipeline: &Value, errors: &mut Vec<Diagnostic>) {
+    if let Some(references) = pipeline.get("secrets") {
         let Some(map) = references.as_object() else {
-            errors.push(diagnostic("RNL-SECRET-REFERENCE-INVALID", "connection", "/secrets", "Secret references must be a mapping from config field names (or dotted paths of up to four segments) to secret reference strings."));
+            errors.push(diagnostic("RNL-SECRET-REFERENCE-INVALID", "pipeline", "/secrets", "Secret references must be a mapping from config field names (or dotted paths of up to four segments) to secret reference strings."));
             return;
         };
         if map.len() > crate::secret_paths::MAX_REFERENCES
             || crate::secret_paths::has_prefix_conflict(map.keys())
         {
-            errors.push(diagnostic("RNL-SECRET-REFERENCE-INVALID", "connection", "/secrets", "Secret references must be at most 256, and none may name an object that another one names a leaf of."));
+            errors.push(diagnostic("RNL-SECRET-REFERENCE-INVALID", "pipeline", "/secrets", "Secret references must be at most 256, and none may name an object that another one names a leaf of."));
         }
         for (key, value) in map {
             if value
@@ -534,7 +534,7 @@ pub(crate) fn validate_secret_references(connection: &Value, errors: &mut Vec<Di
             {
                 errors.push(diagnostic(
                     "RNL-SECRET-ENV-RESERVED",
-                    "connection",
+                    "pipeline",
                     format!("/secrets/{}", key.replace('~', "~0").replace('/', "~1")),
                     "A secret given as env: may not name a serve token variable.",
                 ));
@@ -547,7 +547,7 @@ pub(crate) fn validate_secret_references(connection: &Value, errors: &mut Vec<Di
             if !valid_name || !valid_resource {
                 errors.push(diagnostic(
                     "RNL-SECRET-REFERENCE-INVALID",
-                    "connection",
+                    "pipeline",
                     "/secrets",
                     "Secret reference is not valid for any secret backend this build supports.",
                 ));
@@ -556,7 +556,7 @@ pub(crate) fn validate_secret_references(connection: &Value, errors: &mut Vec<Di
     }
 }
 
-/// A leaf the source spec marks `secret` that the connection holds literally.
+/// A leaf the source spec marks `secret` that the pipeline holds literally.
 pub(crate) fn spec_secret_diagnostics(
     source: &Value,
     config: &Map<String, Value>,
@@ -566,13 +566,13 @@ pub(crate) fn spec_secret_diagnostics(
     };
     crate::secret_paths::literal_secret_leaves(specification, config)
         .into_iter()
-        .map(|path| diagnostic("RNL-INLINE-SECRET", "connection", format!("/config/{}", path.replace('.', "/")), "The manifest's config_schema marks this field `secret: true`; supply it through a Runnel secret reference, not embedded in configuration."))
+        .map(|path| diagnostic("RNL-INLINE-SECRET", "pipeline", format!("/config/{}", path.replace('.', "/")), "The manifest's config_schema marks this field `secret: true`; supply it through a Runnel secret reference, not embedded in configuration."))
         .collect()
 }
 
 pub(crate) fn validate_configs(
     source: &Value,
-    connection: &Value,
+    pipeline: &Value,
     destination: &Value,
 ) -> Vec<Diagnostic> {
     let mut errors = Vec::new();
@@ -581,7 +581,7 @@ pub(crate) fn validate_configs(
     // feature that provides it, instead of through its field rules.
     let not_compiled = destination_kind.and_then(destinations::not_compiled);
     let dedup_requested = not_compiled.is_none()
-        && connection
+        && pipeline
             .get("streams")
             .and_then(Value::as_array)
             .is_some_and(|streams| {
@@ -597,13 +597,13 @@ pub(crate) fn validate_configs(
                 })
             });
     let cursors = if dedup_requested {
-        dedup::validate_dedup_streams(source, connection, destination, &mut errors)
+        dedup::validate_dedup_streams(source, pipeline, destination, &mut errors)
     } else {
         std::collections::BTreeMap::new()
     };
     reject_unknown_fields(
-        connection,
-        "connection",
+        pipeline,
+        "pipeline",
         "",
         &[
             "id",
@@ -625,7 +625,7 @@ pub(crate) fn validate_configs(
         ],
         &mut errors,
     );
-    crate::transform::check_connection(source, connection, &mut errors);
+    crate::transform::check_pipeline(source, pipeline, &mut errors);
     let registered_destination = destination_kind.and_then(destinations::registered);
     if let Some(registration) = &registered_destination {
         reject_unknown_fields(
@@ -636,58 +636,58 @@ pub(crate) fn validate_configs(
             &mut errors,
         );
     }
-    let connection_id = connection.get("id").and_then(Value::as_str).unwrap_or("");
-    if connection_id.trim().is_empty() {
+    let pipeline_id = pipeline.get("id").and_then(Value::as_str).unwrap_or("");
+    if pipeline_id.trim().is_empty() {
         errors.push(diagnostic(
-            "RNL-CONNECTION-ID-REQUIRED",
-            "connection",
+            "RNL-PIPELINE-ID-REQUIRED",
+            "pipeline",
             "/id",
-            "Connection requires a non-empty id.",
+            "Pipeline requires a non-empty id.",
         ));
     }
-    if connection_id.len() > 128
-        || !connection_id
+    if pipeline_id.len() > 128
+        || !pipeline_id
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
     {
         errors.push(diagnostic(
-            "RNL-CONNECTION-ID-INVALID",
-            "connection",
+            "RNL-PIPELINE-ID-INVALID",
+            "pipeline",
             "/id",
-            "Connection id may contain only ASCII letters, digits, hyphens, and underscores (maximum 128 bytes).",
+            "Pipeline id may contain only ASCII letters, digits, hyphens, and underscores (maximum 128 bytes).",
         ));
     }
-    if connection
+    if pipeline
         .get("schedule")
         .is_some_and(|schedule| schedule.as_str().is_none_or(|value| !valid_schedule(value)))
     {
         errors.push(diagnostic(
             "RNL-SCHEDULE-INVALID",
-            "connection",
+            "pipeline",
             "/schedule",
             "An optional schedule must be a five-field numeric Unix-cron expression (minute hour day-of-month month day-of-week).",
         ));
     }
-    crate::interval::validate_interval_seconds(connection, &mut errors);
-    crate::maintenance::validate_maintenance(connection, &mut errors);
-    validate_secret_references(connection, &mut errors);
-    validate_source_identity(connection, &mut errors);
-    if let Some(config) = connection.get("config").and_then(Value::as_object) {
+    crate::interval::validate_interval_seconds(pipeline, &mut errors);
+    crate::maintenance::validate_maintenance(pipeline, &mut errors);
+    validate_secret_references(pipeline, &mut errors);
+    validate_source_identity(pipeline, &mut errors);
+    if let Some(config) = pipeline.get("config").and_then(Value::as_object) {
         errors.extend(spec_secret_diagnostics(source, config));
     }
-    execution::validate_connection_limits(connection, &mut errors);
-    execution::validate_connection_resources(connection, &mut errors);
-    validate_async_download_origins(connection, &mut errors);
-    crate::egress::validate_network(connection, &mut errors);
-    crate::egress::validate_egress_allow_hosts(connection, &mut errors);
-    crate::insecure_http::validate_insecure_http_hosts(connection, &mut errors);
-    crate::insecure_http::validate_extra_ca_file(connection, &mut errors);
-    crate::insecure_http::validate_insecure_http_urls(source, connection, &mut errors);
-    validate_client_certificate(connection, &mut errors);
-    execution::validate_budget_group(source, connection, &mut errors);
-    let selections = connection.get("streams").and_then(Value::as_array);
+    execution::validate_pipeline_limits(pipeline, &mut errors);
+    execution::validate_pipeline_resources(pipeline, &mut errors);
+    validate_async_download_origins(pipeline, &mut errors);
+    crate::egress::validate_network(pipeline, &mut errors);
+    crate::egress::validate_egress_allow_hosts(pipeline, &mut errors);
+    crate::insecure_http::validate_insecure_http_hosts(pipeline, &mut errors);
+    crate::insecure_http::validate_extra_ca_file(pipeline, &mut errors);
+    crate::insecure_http::validate_insecure_http_urls(source, pipeline, &mut errors);
+    validate_client_certificate(pipeline, &mut errors);
+    execution::validate_budget_group(source, pipeline, &mut errors);
+    let selections = pipeline.get("streams").and_then(Value::as_array);
     validate_commit_granularity(
-        connection,
+        pipeline,
         selections,
         destination,
         destination_kind,
@@ -696,13 +696,13 @@ pub(crate) fn validate_configs(
     if selections.is_none_or(Vec::is_empty) {
         errors.push(diagnostic(
             "RNL-STREAM-SELECTION-REQUIRED",
-            "connection",
+            "pipeline",
             "/streams",
-            "Connection must select at least one declared stream.",
+            "Pipeline must select at least one declared stream.",
         ));
     }
     validate_stream_selections(source, selections, &mut errors);
-    crate::files::check_file_timeouts_fit_deadline(connection, &mut errors);
+    crate::files::check_file_timeouts_fit_deadline(pipeline, &mut errors);
     if let Some(message) = not_compiled {
         errors.push(crate::adapters::not_compiled_diagnostic(
             "destination",
@@ -845,13 +845,13 @@ pub(crate) fn cursor_identity(source: &Value, selected: &[Value]) -> Result<Stri
 pub(crate) fn stream_cursor_identity(
     source: &Value,
     descriptor: &StreamDescriptor,
-    connection: &Value,
+    pipeline: &Value,
     manifest_version: &str,
 ) -> Result<crate::commit::CursorIdentity, Diagnostic> {
     let declaration = declared_stream(source, descriptor).ok_or_else(|| {
         diagnostic(
             "RNL-STREAM-UNDECLARED",
-            "connection",
+            "pipeline",
             "/streams",
             "Selected stream is not declared in the source manifest.",
         )
@@ -861,22 +861,22 @@ pub(crate) fn stream_cursor_identity(
     Ok(crate::commit::CursorIdentity {
         manifest_version: manifest_version.to_owned(),
         manifest_sha256: semantic_sha256(&resolved)?,
-        cursor_definition_sha256: bind_source_identity(connection, cursor_digest)?,
+        cursor_definition_sha256: bind_source_identity(pipeline, cursor_digest)?,
     })
 }
 
 pub(crate) use crate::source_identity::{bind_source_identity, validate_source_identity};
 
-/// A connection's `async_download_origins`: up to 16 bare `https://host[:port]` origins that a
+/// A pipeline's `async_download_origins`: up to 16 bare `https://host[:port]` origins that a
 /// credentialed asynchronous download may reach besides the manifest's own download origin.
-fn validate_async_download_origins(connection: &Value, errors: &mut Vec<Diagnostic>) {
-    let Some(entries) = connection.get(execution::ASYNC_DOWNLOAD_ORIGINS_FIELD) else {
+fn validate_async_download_origins(pipeline: &Value, errors: &mut Vec<Diagnostic>) {
+    let Some(entries) = pipeline.get(execution::ASYNC_DOWNLOAD_ORIGINS_FIELD) else {
         return;
     };
     let invalid = |path: String| {
         diagnostic(
             "RNL-ASYNC-DOWNLOAD-ORIGINS-INVALID",
-            "connection",
+            "pipeline",
             path,
             "async_download_origins must be a list of at most 16 origins, each written https://host or https://host:port with no path, query, fragment or credentials.",
         )
@@ -904,17 +904,17 @@ fn validate_async_download_origins(connection: &Value, errors: &mut Vec<Diagnost
 /// A source's `network.client_certificate`: the name of one key of its `secrets`, which
 /// holds the certificate chain and its private key. The name is never the bundle itself, so a
 /// literal certificate cannot sit in a document.
-pub(crate) fn validate_client_certificate(connection: &Value, errors: &mut Vec<Diagnostic>) {
+pub(crate) fn validate_client_certificate(pipeline: &Value, errors: &mut Vec<Diagnostic>) {
     const MAX_BYTES: usize = 128;
     let Some(field) =
-        crate::egress::network_field(connection, crate::egress::CLIENT_CERTIFICATE_FIELD)
+        crate::egress::network_field(pipeline, crate::egress::CLIENT_CERTIFICATE_FIELD)
     else {
         return;
     };
     let invalid = || {
         diagnostic(
-            "RNL-CONNECTION-CLIENT-CERTIFICATE-INVALID",
-            "connection",
+            "RNL-PIPELINE-CLIENT-CERTIFICATE-INVALID",
+            "pipeline",
             "/network/client_certificate",
             "network.client_certificate must be the name of one secrets key, at most 128 bytes.",
         )
@@ -923,14 +923,14 @@ pub(crate) fn validate_client_certificate(connection: &Value, errors: &mut Vec<D
         errors.push(invalid());
         return;
     };
-    let names_a_secret = connection
+    let names_a_secret = pipeline
         .get("secrets")
         .and_then(Value::as_object)
         .is_some_and(|references| references.contains_key(name));
     if !names_a_secret {
         errors.push(diagnostic(
             "RNL-SECRET-REFERENCE-REQUIRED",
-            "connection",
+            "pipeline",
             "/network/client_certificate",
             "network.client_certificate must name a key of secrets; a certificate is never written into a document.",
         ));
@@ -943,19 +943,19 @@ pub(crate) fn validate_client_certificate(connection: &Value, errors: &mut Vec<D
 /// is only coherent for one incremental stream on a destination that can apply
 /// a checkpoint atomically. Anything else is rejected before any source request.
 fn validate_commit_granularity(
-    connection: &Value,
+    pipeline: &Value,
     selections: Option<&Vec<Value>>,
     destination: &Value,
     destination_kind: Option<&str>,
     errors: &mut Vec<Diagnostic>,
 ) {
-    let Some(value) = connection.get("commit_granularity") else {
+    let Some(value) = pipeline.get("commit_granularity") else {
         return;
     };
     let invalid = |message: &'static str| {
         diagnostic(
             "RNL-COMMIT-GRANULARITY-INVALID",
-            "connection",
+            "pipeline",
             "/commit_granularity",
             message,
         )
@@ -1006,7 +1006,7 @@ fn validate_commit_granularity(
     }
 }
 
-/// Validate a connection's stream selection against the declared streams:
+/// Validate a pipeline's stream selection against the declared streams:
 /// the selection limit, descriptors, duplicates, undeclared streams, and
 /// whether each sync mode fits its stream. Shared by `validate` and the
 /// source-only commands (`discover`, `dry-run`, `read`) so they agree.
@@ -1018,9 +1018,9 @@ pub(crate) fn validate_stream_selections(
     if selections.is_some_and(|streams| streams.len() > 256) {
         errors.push(diagnostic(
             "RNL-STREAM-LIMIT-EXCEEDED",
-            "connection",
+            "pipeline",
             "/streams",
-            "A connection may select at most 256 streams.",
+            "A pipeline may select at most 256 streams.",
         ));
     }
     let declarations = declared_streams(source);
@@ -1031,7 +1031,7 @@ pub(crate) fn validate_stream_selections(
             let path = format!("/streams/{index}");
             reject_unknown_fields(
                 selection,
-                "connection",
+                "pipeline",
                 &path,
                 &[
                     "name",
@@ -1051,8 +1051,8 @@ pub(crate) fn validate_stream_selections(
                     .is_some_and(crate::raw_names::valid_raw_segment)
             {
                 errors.push(diagnostic(
-                    "RNL-CONNECTION-RAW-NAME-INVALID",
-                    "connection",
+                    "RNL-PIPELINE-RAW-NAME-INVALID",
+                    "pipeline",
                     format!("{path}/{}", crate::raw_names::RAW_NAME_FIELD),
                     "raw_name must be 1 to 128 letters, digits, dots, underscores or hyphens, starting with a letter or a digit.",
                 ));
@@ -1068,8 +1068,8 @@ pub(crate) fn validate_stream_selections(
                 });
                 if !properties_valid {
                     errors.push(diagnostic(
-                        "RNL-CONNECTION-FIELD-INVALID",
-                        "connection",
+                        "RNL-PIPELINE-FIELD-INVALID",
+                        "pipeline",
                         format!("{path}/configured_schema_properties"),
                         "Configured schema properties must be an object within the property and byte limits.",
                     ));
@@ -1089,7 +1089,7 @@ pub(crate) fn validate_stream_selections(
             let Some(descriptor) = stream_descriptor(selection) else {
                 errors.push(diagnostic(
                     "RNL-STREAM-DESCRIPTOR-INVALID",
-                    "connection",
+                    "pipeline",
                     path,
                     "Each selected stream requires a non-empty name and optional string namespace.",
                 ));
@@ -1103,7 +1103,7 @@ pub(crate) fn validate_stream_selections(
             {
                 errors.push(diagnostic(
                     "RNL-STREAM-DESCRIPTOR-INVALID",
-                    "connection",
+                    "pipeline",
                     path.clone(),
                     "Stream name and any namespace must be non-empty.",
                 ));
@@ -1116,8 +1116,8 @@ pub(crate) fn validate_stream_selections(
             // A stream selected twice is refused on its own; its raw name is not a second error.
             if !selected.contains(&descriptor) && !raw_names.insert(raw_name) {
                 errors.push(diagnostic(
-                    "RNL-CONNECTION-RAW-NAME-DUPLICATE",
-                    "connection",
+                    "RNL-PIPELINE-RAW-NAME-DUPLICATE",
+                    "pipeline",
                     path.clone(),
                     "Two selected streams would publish to the same raw folder: give one of them its own raw_name.",
                 ));
@@ -1125,7 +1125,7 @@ pub(crate) fn validate_stream_selections(
             if !selected.insert(descriptor.clone()) {
                 errors.push(diagnostic(
                     "RNL-STREAM-DUPLICATE",
-                    "connection",
+                    "pipeline",
                     path.clone(),
                     "Stream is selected more than once.",
                 ));
@@ -1133,7 +1133,7 @@ pub(crate) fn validate_stream_selections(
             if !declarations.contains(&descriptor) {
                 errors.push(diagnostic(
                     "RNL-STREAM-UNDECLARED",
-                    "connection",
+                    "pipeline",
                     path.clone(),
                     "Selected stream is not declared in the source manifest.",
                 ));
@@ -1145,7 +1145,7 @@ pub(crate) fn validate_stream_selections(
                     {
                         errors.push(diagnostic(
                             "RNL-SYNC-MODE-INCOMPATIBLE",
-                            "connection",
+                            "pipeline",
                             format!("{path}/sync_mode"),
                             "A streaming stream requires incremental sync_mode.",
                         ));
@@ -1168,7 +1168,7 @@ pub(crate) fn validate_stream_selections(
                     }) {
                         errors.push(diagnostic(
                             "RNL-SYNC-MODE-INCOMPATIBLE",
-                            "connection",
+                            "pipeline",
                             format!("{path}/sync_mode"),
                             "Incremental mode requires a supported cursor in the source stream.",
                         ));
@@ -1176,7 +1176,7 @@ pub(crate) fn validate_stream_selections(
                 }
                 _ => errors.push(diagnostic(
                     "RNL-SYNC-MODE-INVALID",
-                    "connection",
+                    "pipeline",
                     format!("{path}/sync_mode"),
                     "sync_mode must be full_refresh or incremental.",
                 )),

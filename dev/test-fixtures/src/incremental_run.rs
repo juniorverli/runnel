@@ -4,7 +4,7 @@
 //! the first request of a run answers the records the test gives, every later one none. A test
 //! reads which `start` the run asked for first, and so which cursor the destination handed back.
 //!
-//! The including test declares `mod fixture_connection;` (the sibling file `connection.rs`), then
+//! The including test declares `mod fixture_pipeline;` (the sibling file `pipeline.rs`), then
 //! `mod buffered_run;` (the sibling file of that name), then `mod incremental_run;`.
 #![allow(dead_code)]
 
@@ -109,7 +109,7 @@ impl Documents {
         path
     }
 
-    /// Load the source, a connection of its one stream (`incremental` or `full_refresh`), and
+    /// Load the source, a pipeline of its one stream (`incremental` or `full_refresh`), and
     /// `destination` (the text of the destination document).
     pub(crate) fn try_load(
         &self,
@@ -117,7 +117,7 @@ impl Documents {
         incremental: bool,
     ) -> Result<runnel_core::ValidatedConfiguration, runnel_core::ValidationFailure> {
         let source = self.dir.join("source.yaml");
-        let connection = self.dir.join("connection.yaml");
+        let pipeline = self.dir.join("pipeline.yaml");
         let destination_path = self.dir.join("destination.yaml");
         std::fs::write(&source, source_yaml(incremental)).unwrap();
         let sync_mode = if incremental {
@@ -126,14 +126,14 @@ impl Documents {
             "full_refresh"
         };
         std::fs::write(
-            &connection,
+            &pipeline,
             format!(
-                "id: items-connection\nstreams:\n  - name: items\n    sync_mode: {sync_mode}\nconfig: {{}}\n"
+                "id: items-pipeline\nstreams:\n  - name: items\n    sync_mode: {sync_mode}\nconfig: {{}}\n"
             ),
         )
         .unwrap();
         std::fs::write(&destination_path, destination).unwrap();
-        super::fixture_connection::load(&source, &connection, &destination_path)
+        super::fixture_pipeline::load(&source, &pipeline, &destination_path)
     }
 
     pub(crate) fn load(

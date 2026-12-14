@@ -35,8 +35,8 @@ fn two_streams_of_one_name_in_different_namespaces_keep_their_own_file_policy() 
         declared("north", "north/{{ record.id }}.opus"),
         declared("south", "south/{{ record.id }}.opus")
     ]});
-    let connection = json!({"streams": [selection("north"), selection("south")]});
-    let found = file_selections(&source, &connection).unwrap();
+    let pipeline = json!({"streams": [selection("north"), selection("south")]});
+    let found = file_selections(&source, &pipeline).unwrap();
     let templates = found
         .values()
         .map(|(_, uploader)| uploader.filename_template.clone())
@@ -57,13 +57,13 @@ fn streams_of_one_name_share_the_output_schema_so_they_land_files_alike() {
         declared("south", "south/{{ record.id }}.opus")
     ]});
     // One of the two lands files, the other does not: both would take the file columns.
-    let connection = json!({"streams": [
+    let pipeline = json!({"streams": [
         selection("north"),
         {"name": "memo_files", "namespace": "south"}
     ]});
-    let found = file_selections(&source, &connection).unwrap();
+    let found = file_selections(&source, &pipeline).unwrap();
     assert_eq!(found.len(), 1);
-    let refused = file_output_forms(&found, &connection).unwrap_err();
+    let refused = file_output_forms(&found, &pipeline).unwrap_err();
     assert_eq!(refused.0[0].code, "RNL-FILES-CONFIG-INVALID");
 
     // Both land files in the same form: one output schema serves them.

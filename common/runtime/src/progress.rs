@@ -70,7 +70,7 @@ pub type CheckpointPublication = Box<dyn FnMut(&mut dyn CommitControlPort, Durat
 pub struct ProgressSink<S> {
     inner: S,
     run_id: String,
-    connection_id: String,
+    pipeline_id: String,
     /// Stream key digests by source stream index, as the lifecycle events name streams.
     stream_sha256: BTreeMap<usize, String>,
     stream_context: BTreeMap<usize, (String, String, String)>,
@@ -89,7 +89,7 @@ impl<S> ProgressSink<S> {
     pub fn new<'k>(
         inner: S,
         run_id: &str,
-        connection_id: &str,
+        pipeline_id: &str,
         streams: impl IntoIterator<Item = (usize, &'k str)>,
         emit: Box<dyn FnMut(Value)>,
     ) -> Self {
@@ -97,7 +97,7 @@ impl<S> ProgressSink<S> {
         Self {
             inner,
             run_id: run_id.to_owned(),
-            connection_id: connection_id.to_owned(),
+            pipeline_id: pipeline_id.to_owned(),
             stream_sha256: streams
                 .into_iter()
                 .map(|(index, key)| (index, hex::encode(sha2::Sha256::digest(key.as_bytes()))))
@@ -156,12 +156,12 @@ impl<S> ProgressSink<S> {
         if let Some(mut event) = dedup_refusal_event(
             error,
             &self.run_id,
-            &self.connection_id,
+            &self.pipeline_id,
             self.started,
             records,
             buffer_limit_bytes,
         ) {
-            event["connection_id"] = serde_json::json!(self.connection_id);
+            event["pipeline_id"] = serde_json::json!(self.pipeline_id);
             event["stream_index"] = serde_json::json!(stream_index);
             event["stream_sha256"] = serde_json::json!(self.stream_sha256.get(&stream_index));
             (self.emit)(event);
@@ -181,7 +181,7 @@ impl<S> ProgressSink<S> {
             "severity": "INFO",
             "message": "runnel_run_progress",
             "run_id": self.run_id,
-            "connection_id": self.connection_id,
+            "pipeline_id": self.pipeline_id,
             "stream_index": stream_index,
             "stream_sha256": self.stream_sha256.get(&stream_index),
             "records": progress.records,
@@ -243,7 +243,7 @@ impl<S> ProgressSink<S> {
 fn dedup_refusal_event(
     error: &ExecutionError,
     run_id: &str,
-    connection_id: &str,
+    pipeline_id: &str,
     started: Instant,
     records: u64,
     buffer_limit_bytes: usize,
@@ -269,7 +269,7 @@ fn dedup_refusal_event(
         "message": "runnel_run_dedup_refused",
         "code": error.to_string(),
         "run_id": run_id,
-        "connection_id": connection_id,
+        "pipeline_id": pipeline_id,
         "dedup_buffer_limit_bytes": buffer_limit_bytes,
         "spill_configured": spill,
         "remedy": remedy,
@@ -425,7 +425,7 @@ impl<S: RecordSink> RecordSink for ProgressSink<S> {
             "message": "runnel_run_budget_refused",
             "code": "RNL-RUN-BUDGET",
             "run_id": self.run_id,
-            "connection_id": self.connection_id,
+            "pipeline_id": self.pipeline_id,
             "limit": "destination_buffer",
             "remedy": refusal.remedy(),
         });
@@ -551,7 +551,7 @@ impl<S: CompletingRecordSink> CompletingRecordSink for ProgressSink<S> {
             && let Some(event) = dedup_refusal_event(
                 error,
                 &self.run_id,
-                &self.connection_id,
+                &self.pipeline_id,
                 self.started,
                 records,
                 limit,
@@ -580,7 +580,7 @@ impl<S: CompletingRecordSink> CompletingRecordSink for ProgressSink<S> {
             && let Some(event) = dedup_refusal_event(
                 error,
                 &self.run_id,
-                &self.connection_id,
+                &self.pipeline_id,
                 self.started,
                 records,
                 limit,
@@ -606,7 +606,7 @@ impl<S: CompletingRecordSink> CompletingRecordSink for ProgressSink<S> {
             && let Some(event) = dedup_refusal_event(
                 error,
                 &self.run_id,
-                &self.connection_id,
+                &self.pipeline_id,
                 self.started,
                 records,
                 limit,

@@ -210,7 +210,7 @@ fn response_wait_maximum_is_inclusive_and_checked_before_sleep_floor() {
 #[test]
 fn response_wait_execution_observes_retry_and_delay_budgets() {
     let strategies = json!([strategy("{{ response.wait }}")]);
-    let (source, connection) = documents(strategies);
+    let (source, pipeline) = documents(strategies);
     for (limits, replies, requests, slept) in [
         (
             Limits::default(),
@@ -242,7 +242,7 @@ fn response_wait_execution_observes_retry_and_delay_budgets() {
             0.0,
         ),
     ] {
-        let (outcome, http, clock) = run_with(&source, &connection, replies, &limits);
+        let (outcome, http, clock) = run_with(&source, &pipeline, replies, &limits);
         if requests == 3 {
             assert_eq!(outcome.unwrap().report.retries, 2);
         } else {
@@ -257,7 +257,7 @@ fn response_wait_execution_observes_retry_and_delay_budgets() {
     source["streams"][0]["retriever"]["requester"]["error_handler"]["max_retries"] = json!(1);
     let (outcome, http, clock) = run_with(
         &source,
-        &connection,
+        &pipeline,
         vec![
             (429, vec![], json!({"wait":2})),
             (429, vec![], json!({"wait":2})),
@@ -271,8 +271,8 @@ fn response_wait_execution_observes_retry_and_delay_budgets() {
 
 #[test]
 fn response_wait_compilation_and_semantics_agree() {
-    let (source, connection) = documents(json!([strategy("{{ response.wait or config.factor }}")]));
-    assert_agreement(&source, &connection, None);
+    let (source, pipeline) = documents(json!([strategy("{{ response.wait or config.factor }}")]));
+    assert_agreement(&source, &pipeline, None);
     for expression in [
         "{{ config.secret_wait }}",
         "{{ config.secret_wait.missing }}",
@@ -281,10 +281,10 @@ fn response_wait_compilation_and_semantics_agree() {
         "{{ attempt_count }}",
         "{{ stream_state.wait }}",
     ] {
-        let (source, connection) = documents(json!([strategy(expression)]));
+        let (source, pipeline) = documents(json!([strategy(expression)]));
         assert_agreement(
             &source,
-            &connection,
+            &pipeline,
             Some("RNL-RETRY-BACKOFF-TEMPLATE-UNSUPPORTED"),
         );
     }
@@ -343,8 +343,8 @@ fn response_wait_budget_exhaustion_is_not_an_invalid_json_fallback() {
 
 #[test]
 fn response_wait_run_stops_before_sleep_when_error_json_exceeds_memory() {
-    let (source, connection) = documents(json!([strategy("{{ response.wait }}")]));
-    let mut plan = compile(&source, &connection).unwrap();
+    let (source, pipeline) = documents(json!([strategy("{{ response.wait }}")]));
+    let mut plan = compile(&source, &pipeline).unwrap();
     let memory = MemoryBudget::new(4 * 1024 * 1024);
     plan.share_memory_budget(std::sync::Arc::clone(&memory));
     plan.set_resources(ResourceLimits {
@@ -490,8 +490,8 @@ fn response_wait_retains_error_bodies_without_disabling_header_only_streaming() 
         ("{{ response.wait }}", 2, 0),
         ("{{ headers['x-wait'] }}", 0, 2),
     ] {
-        let (source, connection) = documents(json!([strategy(expression)]));
-        let plan = compile(&source, &connection).unwrap();
+        let (source, pipeline) = documents(json!([strategy(expression)]));
+        let plan = compile(&source, &pipeline).unwrap();
         let clock = TestClock::default();
         let mut http = Streaming(
             Http::new(
@@ -533,10 +533,10 @@ fn response_wait_on_transport_failure_evaluates_empty_response_and_headers() {
             self.0.send(request, bytes, timeout)
         }
     }
-    let (source, connection) = documents(json!([strategy(
+    let (source, pipeline) = documents(json!([strategy(
         "{{ config.factor if response == {} and headers == {} else 9 }}"
     )]));
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let clock = TestClock::default();
     let mut http = BrokenOnce(Http::new(&clock, vec![ok()]), false);
     let outcome = plan

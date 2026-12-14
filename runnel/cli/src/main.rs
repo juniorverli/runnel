@@ -9,13 +9,13 @@ use runnel_runtime::exit::EXIT_NOT_STARTED;
 use std::{path::PathBuf, process::ExitCode};
 
 use clap::{CommandFactory, Parser, Subcommand};
-use commands::connection::ConnectionArgs;
 use commands::destination::DestinationArgs;
 use commands::discover::DiscoverArgs;
 use commands::execute::ExecutionArgs;
 use commands::help::HelpArgs;
 use commands::inspect::InspectArgs;
 use commands::manifest::ManifestArgs;
+use commands::pipeline::PipelineArgs;
 use commands::read::ReadArgs;
 use commands::repair::RepairArgs;
 use commands::run::RunArgs;
@@ -53,20 +53,20 @@ enum Command {
     Destination(DestinationArgs),
     /// List and describe the source manifests: the ones this binary ships and the ones of a bundle.
     Source(SourceArgs),
-    /// List the Connection files of a bundle, or write one Connection from flags and from what each manifest asks for.
-    Connection(ConnectionArgs),
-    // Removed: `runnel connection create` replaces it, `source list` its listing and `manifest import`
+    /// List the Pipeline files of a bundle, or write one Pipeline from flags and from what each manifest asks for.
+    Pipeline(PipelineArgs),
+    // Removed: `runnel pipeline create` replaces it, `source list` its listing and `manifest import`
     // its manifest flags. The hidden stub refuses with exit code 2 and names the new path.
     #[command(hide = true, disable_help_flag = true)]
     Init {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
-    /// Inspect a manifest, connection, or run record file.
+    /// Inspect a manifest, pipeline, or run record file.
     Inspect(InspectArgs),
     /// Import a manifest, print its config schema, and bootstrap its schemas and pagination.
     Manifest(ManifestArgs),
-    /// List the streams the source of a connection offers, with their schemas.
+    /// List the streams the source of a pipeline offers, with their schemas.
     Discover(DiscoverArgs),
     /// Exercise a bounded sample and discard records without destination or state writes.
     DryRun(ExecutionArgs),
@@ -74,7 +74,7 @@ enum Command {
     Check(ExecutionArgs),
     /// Read the selected streams and print their records and the state the read reached.
     Read(ReadArgs),
-    /// Run a connection: read its selected streams and commit them to its destination.
+    /// Run a pipeline: read its selected streams and commit them to its destination.
     Run(RunArgs),
     /// Extract a named period of one stream again, behind the live cursor, without moving it.
     Repair(RepairArgs),
@@ -89,7 +89,7 @@ enum Command {
         #[arg(value_name = "SHELL")]
         shell: String,
     },
-    /// Inspect one logical run through its connection-scoped commit pointer.
+    /// Inspect one logical run through its pipeline-scoped commit pointer.
     Status(StatusArgs),
     // Moved to `runnel-ops`. These hidden stubs refuse with exit code 2 and name the new binary.
     #[command(hide = true, disable_help_flag = true)]
@@ -131,14 +131,14 @@ enum Command {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
-    /// Validate a Connection document, with the Source and Destination documents it links,
+    /// Validate a Pipeline document, with the Source and Destination documents it links,
     /// without network or cloud access.
     Validate {
-        /// Connection document; it names its source and destination.
+        /// Pipeline document; it names its source and destination.
         #[arg(long)]
-        connection: Option<PathBuf>,
-        /// A serve project (`kind: serve`): check it and every Connection document it lists.
-        #[arg(long, conflicts_with = "connection")]
+        pipeline: Option<PathBuf>,
+        /// A serve project (`kind: serve`): check it and every Pipeline document it lists.
+        #[arg(long, conflicts_with = "pipeline")]
         serve_project: Option<PathBuf>,
         /// Emit the report/diagnostics as JSON.
         #[arg(long)]
@@ -189,32 +189,32 @@ pub(crate) const COMMAND_ANNOTATIONS: &[runnel_runtime::help::CommandAnnotation]
         },
         Ann {
             path: &["destination", "check"],
-            takes_documents: &["connection:reads", "destination_manifest:reads"],
+            takes_documents: &["pipeline:reads", "destination_manifest:reads"],
             effect: Effect::None,
             effect_flags: &[],
             reaches: &[Reach::Destination],
             unavailable_feature: None,
         },
         Ann {
-            path: &["connection", "add"],
-            takes_documents: &["connection:writes", "source_manifest:reads"],
+            path: &["pipeline", "add"],
+            takes_documents: &["pipeline:writes", "source_manifest:reads"],
             effect: Effect::WritesFiles,
             effect_flags: &[],
             reaches: &[],
             unavailable_feature: None,
         },
         Ann {
-            path: &["connection", "list"],
-            takes_documents: &["connection:reads"],
+            path: &["pipeline", "list"],
+            takes_documents: &["pipeline:reads"],
             effect: Effect::None,
             effect_flags: &[],
             reaches: &[],
             unavailable_feature: None,
         },
         Ann {
-            path: &["connection", "create"],
+            path: &["pipeline", "create"],
             takes_documents: &[
-                "connection:writes",
+                "pipeline:writes",
                 "source_manifest:writes",
                 "destination_manifest:reads",
             ],
@@ -225,7 +225,7 @@ pub(crate) const COMMAND_ANNOTATIONS: &[runnel_runtime::help::CommandAnnotation]
         },
         Ann {
             path: &["inspect"],
-            takes_documents: &["manifest:reads", "connection:reads", "run_record:reads"],
+            takes_documents: &["manifest:reads", "pipeline:reads", "run_record:reads"],
             effect: Effect::None,
             effect_flags: &[],
             reaches: &[],
@@ -252,7 +252,7 @@ pub(crate) const COMMAND_ANNOTATIONS: &[runnel_runtime::help::CommandAnnotation]
             takes_documents: &[
                 "source_manifest:reads",
                 "source_manifest:writes",
-                "connection:reads",
+                "pipeline:reads",
             ],
             effect: Effect::None,
             effect_flags: &[
@@ -267,7 +267,7 @@ pub(crate) const COMMAND_ANNOTATIONS: &[runnel_runtime::help::CommandAnnotation]
             takes_documents: &[
                 "source_manifest:reads",
                 "source_manifest:writes",
-                "connection:reads",
+                "pipeline:reads",
             ],
             effect: Effect::None,
             effect_flags: &[
@@ -279,7 +279,7 @@ pub(crate) const COMMAND_ANNOTATIONS: &[runnel_runtime::help::CommandAnnotation]
         },
         Ann {
             path: &["discover"],
-            takes_documents: &["connection:reads"],
+            takes_documents: &["pipeline:reads"],
             effect: Effect::None,
             effect_flags: &[],
             reaches: &[Reach::Source],
@@ -287,7 +287,7 @@ pub(crate) const COMMAND_ANNOTATIONS: &[runnel_runtime::help::CommandAnnotation]
         },
         Ann {
             path: &["dry-run"],
-            takes_documents: &["connection:reads"],
+            takes_documents: &["pipeline:reads"],
             effect: Effect::None,
             effect_flags: &[],
             reaches: &[Reach::Source],
@@ -295,7 +295,7 @@ pub(crate) const COMMAND_ANNOTATIONS: &[runnel_runtime::help::CommandAnnotation]
         },
         Ann {
             path: &["check"],
-            takes_documents: &["connection:reads"],
+            takes_documents: &["pipeline:reads"],
             effect: Effect::None,
             effect_flags: &[],
             reaches: &[Reach::Source],
@@ -303,7 +303,7 @@ pub(crate) const COMMAND_ANNOTATIONS: &[runnel_runtime::help::CommandAnnotation]
         },
         Ann {
             path: &["read"],
-            takes_documents: &["connection:reads", "source_manifest:reads"],
+            takes_documents: &["pipeline:reads", "source_manifest:reads"],
             effect: Effect::None,
             effect_flags: &[],
             reaches: &[Reach::Source],
@@ -311,7 +311,7 @@ pub(crate) const COMMAND_ANNOTATIONS: &[runnel_runtime::help::CommandAnnotation]
         },
         Ann {
             path: &["run"],
-            takes_documents: &["connection:reads"],
+            takes_documents: &["pipeline:reads"],
             effect: Effect::WritesDestination,
             effect_flags: &[],
             reaches: &[Reach::Source, Reach::Destination],
@@ -319,7 +319,7 @@ pub(crate) const COMMAND_ANNOTATIONS: &[runnel_runtime::help::CommandAnnotation]
         },
         Ann {
             path: &["repair", "plan"],
-            takes_documents: &["connection:reads"],
+            takes_documents: &["pipeline:reads"],
             effect: Effect::None,
             effect_flags: &[],
             reaches: &[Reach::Destination],
@@ -327,7 +327,7 @@ pub(crate) const COMMAND_ANNOTATIONS: &[runnel_runtime::help::CommandAnnotation]
         },
         Ann {
             path: &["repair", "run"],
-            takes_documents: &["connection:reads"],
+            takes_documents: &["pipeline:reads"],
             effect: Effect::WritesDestination,
             effect_flags: &[],
             reaches: &[Reach::Source, Reach::Destination],
@@ -335,7 +335,7 @@ pub(crate) const COMMAND_ANNOTATIONS: &[runnel_runtime::help::CommandAnnotation]
         },
         Ann {
             path: &["repair", "list"],
-            takes_documents: &["connection:reads"],
+            takes_documents: &["pipeline:reads"],
             effect: Effect::None,
             effect_flags: &[],
             reaches: &[Reach::Destination],
@@ -343,7 +343,7 @@ pub(crate) const COMMAND_ANNOTATIONS: &[runnel_runtime::help::CommandAnnotation]
         },
         Ann {
             path: &["repair", "abandon"],
-            takes_documents: &["connection:reads"],
+            takes_documents: &["pipeline:reads"],
             effect: Effect::ChangesState,
             effect_flags: &[],
             reaches: &[Reach::Destination],
@@ -367,7 +367,7 @@ pub(crate) const COMMAND_ANNOTATIONS: &[runnel_runtime::help::CommandAnnotation]
         },
         Ann {
             path: &["status"],
-            takes_documents: &["connection:reads"],
+            takes_documents: &["pipeline:reads"],
             effect: Effect::None,
             effect_flags: &[],
             reaches: &[Reach::Destination],
@@ -375,7 +375,7 @@ pub(crate) const COMMAND_ANNOTATIONS: &[runnel_runtime::help::CommandAnnotation]
         },
         Ann {
             path: &["state", "reset"],
-            takes_documents: &["connection:reads"],
+            takes_documents: &["pipeline:reads"],
             effect: Effect::ChangesState,
             effect_flags: &[],
             reaches: &[Reach::Destination],
@@ -383,7 +383,7 @@ pub(crate) const COMMAND_ANNOTATIONS: &[runnel_runtime::help::CommandAnnotation]
         },
         Ann {
             path: &["state", "import"],
-            takes_documents: &["connection:reads"],
+            takes_documents: &["pipeline:reads"],
             effect: Effect::ChangesState,
             effect_flags: &[],
             reaches: &[Reach::Destination],
@@ -391,7 +391,7 @@ pub(crate) const COMMAND_ANNOTATIONS: &[runnel_runtime::help::CommandAnnotation]
         },
         Ann {
             path: &["iceberg", "maintain"],
-            takes_documents: &["connection:reads"],
+            takes_documents: &["pipeline:reads"],
             effect: Effect::Deletes,
             effect_flags: &[],
             reaches: &[Reach::Destination],
@@ -403,7 +403,7 @@ pub(crate) const COMMAND_ANNOTATIONS: &[runnel_runtime::help::CommandAnnotation]
         },
         Ann {
             path: &["serve"],
-            takes_documents: &["connection:reads", "serve_project:reads"],
+            takes_documents: &["pipeline:reads", "serve_project:reads"],
             effect: Effect::WritesDestination,
             effect_flags: &[],
             reaches: &[Reach::Source, Reach::Destination],
@@ -419,7 +419,7 @@ pub(crate) const COMMAND_ANNOTATIONS: &[runnel_runtime::help::CommandAnnotation]
         },
         Ann {
             path: &["validate"],
-            takes_documents: &["connection:reads", "serve_project:reads"],
+            takes_documents: &["pipeline:reads", "serve_project:reads"],
             effect: Effect::None,
             effect_flags: &[],
             reaches: &[],
@@ -518,7 +518,7 @@ fn command_path_from_args(args: impl IntoIterator<Item = String>) -> Vec<String>
 }
 
 /// If `error` is a removed location flag, return a diagnostic that names the flag, its
-/// replacement (`--connection`), and the command's help path.
+/// replacement (`--pipeline`), and the command's help path.
 fn removed_flag_diagnostic(error: &clap::Error) -> Option<String> {
     if error.kind() != clap::error::ErrorKind::UnknownArgument {
         return None;
@@ -534,34 +534,34 @@ fn removed_flag_diagnostic(error: &clap::Error) -> Option<String> {
         path.get(1).map(String::as_str),
         flag,
     ) {
-        (Some("status"), _, "--connection-id") => (
+        (Some("status"), _, "--pipeline-id") => (
             "runnel status --help",
-            "the connection id is read from the Connection document",
+            "the pipeline id is read from the Pipeline document",
         ),
         (Some("status"), _, "--database") => (
             "runnel status --help",
-            "the DuckDB path is read from the Connection document",
+            "the DuckDB path is read from the Pipeline document",
         ),
-        (Some("state"), Some("reset"), "--connection-id") => (
+        (Some("state"), Some("reset"), "--pipeline-id") => (
             "runnel state reset --help",
-            "the connection id is read from the Connection document",
+            "the pipeline id is read from the Pipeline document",
         ),
         (Some("state"), Some("import"), "--bucket") => (
             "runnel state import --help",
-            "the control bucket is read from the Connection document",
+            "the control bucket is read from the Pipeline document",
         ),
         (Some("run"), _, "--control-database") => (
             "runnel run --help",
-            "the control store is determined by the Connection document",
+            "the control store is determined by the Pipeline document",
         ),
         (Some("serve"), _, "--control-database") => (
             "runnel serve --help",
-            "the control store is determined by the Connection document",
+            "the control store is determined by the Pipeline document",
         ),
         _ => return None,
     };
     Some(format!(
-        "error: `{flag}` was removed; pass `--connection` ({reason}). See `{help_path}`."
+        "error: `{flag}` was removed; pass `--pipeline` ({reason}). See `{help_path}`."
     ))
 }
 
@@ -639,10 +639,10 @@ fn main() -> ExitCode {
     match cli.command {
         Command::Destination(args) => commands::destination::run(args, cli.json),
         Command::Source(args) => commands::source::run(args, cli.json),
-        Command::Connection(args) => commands::connection::run(args, cli.json),
+        Command::Pipeline(args) => commands::pipeline::run(args, cli.json),
         Command::Init { .. } => commands::moved(
             "init",
-            "runnel connection create (runnel source list for --list-sources, runnel manifest import for --manifest and --openapi)",
+            "runnel pipeline create (runnel source list for --list-sources, runnel manifest import for --manifest and --openapi)",
         ),
         Command::Inspect(args) => commands::inspect::inspect(args, cli.json),
         Command::Manifest(args) => commands::manifest::run(args),
@@ -700,9 +700,9 @@ fn main() -> ExitCode {
             ..
         } => commands::validate::validate_serve_project(&serve_project, json),
         Command::Validate {
-            connection,
+            pipeline,
             serve_project: None,
             json,
-        } => commands::validate::validate(connection.as_deref(), json),
+        } => commands::validate::validate(pipeline.as_deref(), json),
     }
 }

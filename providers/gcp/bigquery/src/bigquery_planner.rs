@@ -9,7 +9,7 @@
 //!
 //! - `config`: the destination document, its offline validation, write-mode
 //!   resolution, and output identities.
-//! - `table`: safe identifiers, connection-scoped table and staging names, and
+//! - `table`: safe identifiers, pipeline-scoped table and staging names, and
 //!   ownership labels.
 //! - `schema`: JSON Schema to BigQuery type projection, metadata columns, and
 //!   the permanent and staging table definitions.
@@ -39,6 +39,6 @@ pub use schema::{
     staging_table_definition,
 };
 pub use table::{
-    CONNECTION_LABEL_KEY, TABLE_ADOPTION_REQUIRED_CODE, TABLE_NOT_OWNED_CODE, TableRef,
-    connection_label_value, quote_identifier, scoped_connection_label_value,
+    PIPELINE_LABEL_KEY, TABLE_ADOPTION_REQUIRED_CODE, TABLE_NOT_OWNED_CODE, TableRef,
+    pipeline_label_value, quote_identifier, scoped_pipeline_label_value,
 };

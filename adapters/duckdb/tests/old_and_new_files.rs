@@ -60,7 +60,7 @@ fn new_file() -> Vec<u8> {
     let mut sink = ParquetRecordSink::new(
         store,
         "base".to_owned(),
-        context.connection_id.clone(),
+        context.pipeline_id.clone(),
         context.run_id.clone(),
         context.attempt_id.clone(),
         mapper.format_schema(),

@@ -7,7 +7,7 @@
 //!   `Content-Length` against the size cap. The cap is enforced again while streaming.
 //! * Redirects are followed by hand, at most [`FileFetchPolicy::max_redirects`] hops. Every hop is
 //!   checked against the allowed origins again. Plain `http` reaches a loopback host, or a host the
-//!   connection's `insecure_http_hosts` lists when no credential goes there; a redirect from `https`
+//!   pipeline's `insecure_http_hosts` lists when no credential goes there; a redirect from `https`
 //!   to `http` is refused. A credential is dropped once the origin changes.
 //! * The result is one of the eight [`FileStatus`] values with a [`FileReason`]. A single file
 //!   never fails the run: only a sink failure or a cancellation is an `Err`.
@@ -143,7 +143,7 @@ pub enum ReuseExisting {
 }
 
 impl ReuseExisting {
-    /// The value the connection's `files.reuse_existing` names, or `None` for any other text.
+    /// The value the pipeline's `files.reuse_existing` names, or `None` for any other text.
     #[must_use]
     pub fn parse(text: &str) -> Option<Self> {
         match text {
@@ -153,7 +153,7 @@ impl ReuseExisting {
         }
     }
 
-    /// The connection's spelling of this value.
+    /// The pipeline's spelling of this value.
     #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
@@ -377,7 +377,7 @@ pub trait FileSink {
 
 /// Opens a [`FileSink`] for each worker of a run. A destination that can hold raw files gives its
 /// record sink one; the stage never names the destination. Every sink lands under the destination
-/// prefix, with the name the stage passes (`raw/<connection>/_files/<stream>/<name>`).
+/// prefix, with the name the stage passes (`raw/<pipeline>/_files/<stream>/<name>`).
 pub trait FileSinkProvider: Send + Sync {
     /// A sink for one worker. `upload_chunk_bytes` is the stream's `files.upload_chunk_bytes`: the
     /// most the sink holds of a file in flight.
@@ -875,7 +875,7 @@ fn transport_failure(
 }
 
 /// Whether a hop may use the scheme of `target`. `https` always may; the origin check still applies.
-/// Plain `http` may reach a loopback host, and any other host only when the connection lists it in
+/// Plain `http` may reach a loopback host, and any other host only when the pipeline lists it in
 /// `insecure_http_hosts` and no credential goes there.
 fn plain_http_permitted(policy: &FileFetchPolicy, target: &url::Url, credentialed: bool) -> bool {
     match target.scheme() {

@@ -48,8 +48,8 @@ fn transform_takes_relation(name: &str) -> bool {
 /// reads, so the core checks it as an identifier. Only the stream-name diagnostic refuses the name.
 fn core_takes_stream_name(name: &str) -> bool {
     let block = serde_json::json!({"outputs": {"out": {"sql": "out.sql", "primary_key": ["v"]}}});
-    let connection = serde_json::json!({"streams": [{"name": name}]});
-    match runnel_core::transform::parse(&block, &connection) {
+    let pipeline = serde_json::json!({"streams": [{"name": name}]});
+    match runnel_core::transform::parse(&block, &pipeline) {
         Ok(_) => true,
         Err(diagnostics) => !diagnostics
             .iter()

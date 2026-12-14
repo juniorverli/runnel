@@ -49,7 +49,7 @@ fn parallel_read(fixture: &Fixture, authenticator: Option<Value>, args: &[&str])
             }),
         ),
         (
-            "parallel-connection.json",
+            "parallel-pipeline.json",
             json!({"id":"postman-followup", "limits": Value::Object(limits), "streams":[
                 {"name":"first", "sync_mode":"full_refresh"},
                 {"name":"second", "sync_mode":"full_refresh"}
@@ -72,10 +72,10 @@ fn parallel_read(fixture: &Fixture, authenticator: Option<Value>, args: &[&str])
                     .join("parallel-source.json")
                     .to_string_lossy()
                     .into_owned(),
-                "--connection".to_owned(),
+                "--pipeline".to_owned(),
                 fixture
                     .dir
-                    .join("parallel-connection.json")
+                    .join("parallel-pipeline.json")
                     .to_string_lossy()
                     .into_owned(),
             ]))

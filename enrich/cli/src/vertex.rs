@@ -169,8 +169,7 @@ impl<A: GoogleTokenPort> VertexModel<A> {
         body["generationConfig"] = json!({"responseMimeType":"application/json","responseSchema":request.response_schema,
             "temperature":0,"seed":request.seed,"maxOutputTokens":request.max_output_tokens,
             "thinkingConfig":thinking_config(&request.model, request.thinking_budget)?});
-        body["labels"] =
-            json!({"enrich_connection":request.connection,"enrich_op":request.operation});
+        body["labels"] = json!({"enrich_pipeline":request.pipeline,"enrich_op":request.operation});
         Ok(body)
     }
 

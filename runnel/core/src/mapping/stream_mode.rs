@@ -10,7 +10,7 @@ impl Mapper {
             "stream_write_mode": {"policy":"runnel-stream-write-mode-v1", "mode":mode},
         });
         self.schema_identity = schema_document_identity(&document).ok_or(MappingConfigError {
-            code: "RNL-CONNECTION-STREAM-POLICY-INVALID",
+            code: "RNL-PIPELINE-STREAM-POLICY-INVALID",
             path: "/stream_overrides",
             message: "The stream write policy cannot be represented in the output identity.",
         })?;

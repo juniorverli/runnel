@@ -5,14 +5,14 @@
 //! The committed cursor of an incremental stream lives in the `published` marker of the control
 //! table, next to the rows it covers. These runs prove what that gives: a second run reads from the
 //! cursor the first committed, a visibility statement whose answer was lost is reconciled by the
-//! retry instead of being repeated, two runs of one connection cannot both load, and a `published`
+//! retry instead of being repeated, two runs of one pipeline cannot both load, and a `published`
 //! marker that fails to write leaves the cursor where it was while the retry confirms the rows
 //! that landed.
 
 #[path = "../../../dev/test-fixtures/src/buffered_run.rs"]
 mod buffered_run;
-#[path = "../../../dev/test-fixtures/src/connection.rs"]
-mod fixture_connection;
+#[path = "../../../dev/test-fixtures/src/pipeline.rs"]
+mod fixture_pipeline;
 #[path = "../../../dev/test-fixtures/src/incremental_run.rs"]
 mod incremental_run;
 
@@ -452,7 +452,7 @@ fn a_retry_after_a_lost_acknowledgement_confirms_the_rows_that_landed() {
     );
 }
 
-/// While one run loads, a second run of the same connection is refused: the claim in the lease log
+/// While one run loads, a second run of the same pipeline is refused: the claim in the lease log
 /// is live, so only one run at a time changes the target.
 #[test]
 fn two_competing_runs_do_not_both_load() {
@@ -752,7 +752,7 @@ fn a_changed_schema_is_refused_by_the_append_layout_check_and_writes_nothing() {
 }
 
 /// A destination type that no value of the source schema fits (an `integer` field declared
-/// `boolean`) is refused when the connection is loaded, under another code than a drift class.
+/// `boolean`) is refused when the pipeline is loaded, under another code than a drift class.
 /// A breaking change that comes from the source is not exercised here: the shared fixture has
 /// one source schema.
 #[test]

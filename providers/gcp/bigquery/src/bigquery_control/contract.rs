@@ -64,7 +64,7 @@ pub fn register() -> Result<(), RegistrationError> {
     })
 }
 
-/// The validated BigQuery configuration of a loaded connection, when its
+/// The validated BigQuery configuration of a loaded pipeline, when its
 /// destination is BigQuery.
 pub fn destination_config(
     loaded: &runnel_core::ValidatedConfiguration,
@@ -144,7 +144,7 @@ impl DestinationContract for BigQueryDestinationContract {
         .ok_or(ControlOpenError::Invalid("control_bucket_invalid"))?;
         let client = runnel_gcs_client::GoogleStorageClient::from_environment()
             .map_err(|_| ControlOpenError::Unavailable)?;
-        runnel_gcs::remember_destination_prefix(&request.loaded.connection_id, "");
+        runnel_gcs::remember_destination_prefix(&request.loaded.pipeline_id, "");
         let store = runnel_gcs::GcsObjectStore::new(bucket, client);
         let location = store.control_location();
         Ok(Some(ControlHandle::new(store, location)))
@@ -167,7 +167,7 @@ impl DestinationContract for BigQueryDestinationContract {
                     "project_id": {"type":"string", "pattern":"^[a-z][a-z0-9-]{4,28}[a-z0-9]$", "minLength":6, "maxLength":30},
                     "dataset_id": {"type":"string", "pattern":"^[A-Za-z_][A-Za-z0-9_]*$", "minLength":1, "maxLength":1024},
                     "location": {"type":"string", "minLength":1, "maxLength":128},
-                    "table_prefix": {"type":"string", "pattern":"^[A-Za-z0-9_-]{1,991}$", "minLength":1, "maxLength":991, "default":"runnel", "description":"Prefix of the table names; each name ends in a digest of the connection and the stream."},
+                    "table_prefix": {"type":"string", "pattern":"^[A-Za-z0-9_-]{1,991}$", "minLength":1, "maxLength":991, "default":"runnel", "description":"Prefix of the table names; each name ends in a digest of the pipeline and the stream."},
                     "write_mode": {"type":"string"},
                     "staging_method": {"type":"string", "enum":["insert_all", "load_job"], "default":"insert_all", "description":"load_job stages each stream with one BigQuery load job from an NDJSON object in the run's control bucket."},
                     "reject_empty_overwrite": {"type":"boolean", "default":true, "description":"Refuse overwrite or overwrite_deduped when any selected stream has zero output records; append modes are unchanged."},
@@ -214,7 +214,7 @@ impl DestinationContract for BigQueryDestinationContract {
                 errors.push(diagnostic(
                     "RNL-SYNC-DESTINATION-INCOMPATIBLE",
                     "destination",
-                    format!("/write_mode (connection /streams/{index})"),
+                    format!("/write_mode (pipeline /streams/{index})"),
                     "Supported BigQuery pairs are full_refresh with append, overwrite, or overwrite_deduped, and incremental with append or append_deduped.",
                 ));
             }
@@ -262,7 +262,7 @@ impl DestinationContract for BigQueryDestinationContract {
                         errors.push(diagnostic(
                             "RNL-BIGQUERY-PRIMARY-KEY-INVALID",
                             "destination",
-                            format!("/schema (connection /streams/{index}/primary_key)"),
+                            format!("/schema (pipeline /streams/{index}/primary_key)"),
                             "BigQuery table schema must contain the selected primary-key columns as non-JSON fields.",
                         ));
                     }

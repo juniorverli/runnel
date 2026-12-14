@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "binary": "runnel-ops",
-  "version": "0.1.0-rc.1",
+  "version": "0.1.0-rc.2",
   "global_arguments": [
     {
       "long": "--log-level",
@@ -35,7 +35,7 @@
       ],
       "about": "Inspect attachment metadata in one pinned committed stream; does not copy files",
       "takes_documents": [
-        "connection:reads"
+        "pipeline:reads"
       ],
       "effect": "none",
       "reaches": [
@@ -43,12 +43,12 @@
       ],
       "arguments": [
         {
-          "long": "--connection",
-          "value_name": "CONNECTION",
+          "long": "--pipeline",
+          "value_name": "PIPELINE",
           "value_type": "path",
           "required": true,
           "repeatable": false,
-          "help": "The Connection document. Its destination must be `gcs`: the bucket and the prefix are read from it, and any other type is refused before a client is built"
+          "help": "The Pipeline document. Its destination must be `gcs`: the bucket and the prefix are read from it, and any other type is refused before a client is built"
         },
         {
           "long": "--stream",
@@ -64,7 +64,7 @@
           "value_type": "integer",
           "required": true,
           "repeatable": false,
-          "help": "Exact generation captured from the connection's commit pointer"
+          "help": "Exact generation captured from the pipeline's commit pointer"
         },
         {
           "long": "--descriptor",
@@ -155,7 +155,7 @@
       ],
       "about": "Copy observed attachments from a pinned committed stream",
       "takes_documents": [
-        "connection:reads"
+        "pipeline:reads"
       ],
       "effect": "writes_destination",
       "reaches": [
@@ -166,12 +166,12 @@
       "feature": "http",
       "arguments": [
         {
-          "long": "--connection",
-          "value_name": "CONNECTION",
+          "long": "--pipeline",
+          "value_name": "PIPELINE",
           "value_type": "path",
           "required": true,
           "repeatable": false,
-          "help": "The Connection document. Its destination must be `gcs`: the bucket and the prefix are read from it, and any other type is refused before a client is built"
+          "help": "The Pipeline document. Its destination must be `gcs`: the bucket and the prefix are read from it, and any other type is refused before a client is built"
         },
         {
           "long": "--stream",
@@ -187,7 +187,7 @@
           "value_type": "integer",
           "required": true,
           "repeatable": false,
-          "help": "Exact generation captured from the connection's commit pointer"
+          "help": "Exact generation captured from the pipeline's commit pointer"
         },
         {
           "long": "--descriptor",
@@ -324,7 +324,7 @@
       ],
       "about": "Export committed parts to a directory, or decode committed rows as JSON Lines",
       "takes_documents": [
-        "connection:reads"
+        "pipeline:reads"
       ],
       "effect": "none",
       "effect_flags": {
@@ -335,12 +335,12 @@
       ],
       "arguments": [
         {
-          "long": "--connection",
+          "long": "--pipeline",
           "value_name": "PATH",
           "value_type": "path",
           "required": true,
           "repeatable": false,
-          "help": "The Connection document, as `run` takes it"
+          "help": "The Pipeline document, as `run` takes it"
         },
         {
           "long": "--stream",
@@ -389,9 +389,9 @@
       "path": [
         "flat-parts"
       ],
-      "about": "Finish the flat parts publication of a `layout: flat_parts` connection; --prune deletes stray names",
+      "about": "Finish the flat parts publication of a `layout: flat_parts` pipeline; --prune deletes stray names",
       "takes_documents": [
-        "connection:reads"
+        "pipeline:reads"
       ],
       "effect": "writes_destination",
       "effect_flags": {
@@ -402,12 +402,12 @@
       ],
       "arguments": [
         {
-          "long": "--connection",
-          "value_name": "CONNECTION",
+          "long": "--pipeline",
+          "value_name": "PIPELINE",
           "value_type": "path",
           "required": false,
           "repeatable": false,
-          "help": "The Connection document, as `run` takes it"
+          "help": "The Pipeline document, as `run` takes it"
         },
         {
           "long": "--prune",
@@ -454,7 +454,7 @@
       ],
       "about": "List, or delete with --delete, staged GCS objects no commit references",
       "takes_documents": [
-        "connection:reads"
+        "pipeline:reads"
       ],
       "effect": "none",
       "effect_flags": {
@@ -465,12 +465,12 @@
       ],
       "arguments": [
         {
-          "long": "--connection",
-          "value_name": "CONNECTION",
+          "long": "--pipeline",
+          "value_name": "PIPELINE",
           "value_type": "path",
           "required": false,
           "repeatable": false,
-          "help": "The Connection document, as `run` takes it: the connection ID, bucket and prefix collected come from it and the documents it links"
+          "help": "The Pipeline document, as `run` takes it: the pipeline ID, bucket and prefix collected come from it and the documents it links"
         },
         {
           "long": "--min-age-hours",
@@ -504,7 +504,7 @@
           "value_type": "boolean",
           "required": false,
           "repeatable": false,
-          "help": "Also collect landed raw files (`raw/<raw_path>/_files/`) that no committed row of the connection references. Only files last updated at least 7 days ago (or `--min-age-hours` when that is longer) are considered, and nothing is deleted unless every committed part was read to the end. Without `--delete` the files are only listed"
+          "help": "Also collect landed raw files (`raw/<raw_path>/_files/`) that no committed row of the pipeline references. Only files last updated at least 7 days ago (or `--min-age-hours` when that is longer) are considered, and nothing is deleted unless every committed part was read to the end. Without `--delete` the files are only listed"
         },
         {
           "long": "--delete",
@@ -528,7 +528,7 @@
       ],
       "about": "Verify the pointer and complete archive chain, without changing stored state",
       "takes_documents": [
-        "connection:reads"
+        "pipeline:reads"
       ],
       "effect": "none",
       "reaches": [
@@ -536,12 +536,12 @@
       ],
       "arguments": [
         {
-          "long": "--connection",
-          "value_name": "CONNECTION",
+          "long": "--pipeline",
+          "value_name": "PIPELINE",
           "value_type": "path",
           "required": true,
           "repeatable": false,
-          "help": "The Connection whose destination holds the run history"
+          "help": "The Pipeline whose destination holds the run history"
         },
         {
           "long": "--timeout-seconds",
@@ -565,9 +565,9 @@
         "history",
         "index"
       ],
-      "about": "Build the run index of the archive chain in one walk and swap the pointer to it; with --remove, write the pointer back without the index (both refused while a run holds the lease); with --collect, list the objects under the connection's run-index/ prefix that the pointer's index does not reach and, with --apply, delete those older than a safety age",
+      "about": "Build the run index of the archive chain in one walk and swap the pointer to it; with --remove, write the pointer back without the index (both refused while a run holds the lease); with --collect, list the objects under the pipeline's run-index/ prefix that the pointer's index does not reach and, with --apply, delete those older than a safety age",
       "takes_documents": [
-        "connection:reads"
+        "pipeline:reads"
       ],
       "effect": "none",
       "effect_flags": {
@@ -579,19 +579,19 @@
       ],
       "arguments": [
         {
-          "long": "--connection",
-          "value_name": "CONNECTION",
+          "long": "--pipeline",
+          "value_name": "PIPELINE",
           "value_type": "path",
           "required": true,
           "repeatable": false,
-          "help": "The Connection whose destination holds the run history"
+          "help": "The Pipeline whose destination holds the run history"
         },
         {
           "long": "--remove",
           "value_type": "boolean",
           "required": false,
           "repeatable": false,
-          "help": "Write the pointer back without its run index, at pointer version 8, so the release before the index can run the connection; lookups then walk the archive chain"
+          "help": "Write the pointer back without its run index, at pointer version 8, so the release before the index can run the pipeline; lookups then walk the archive chain"
         },
         {
           "long": "--collect",
@@ -623,7 +623,7 @@
           "default": "3600",
           "required": false,
           "repeatable": false,
-          "help": "With --collect, the longest lease any run of the connection can hold (1 to 604800 seconds): a DuckDB or BigQuery run holds its run deadline plus a minute, an object run 90 seconds. Set it to the longest in use"
+          "help": "With --collect, the longest lease any run of the pipeline can hold (1 to 604800 seconds): a DuckDB or BigQuery run holds its run deadline plus a minute, an object run 90 seconds. Set it to the longest in use"
         },
         {
           "long": "--max-deletes",
@@ -673,7 +673,7 @@
       ],
       "about": "Inspect the current committed view and write a create-only local plan",
       "takes_documents": [
-        "connection:reads"
+        "pipeline:reads"
       ],
       "effect": "writes_files",
       "reaches": [
@@ -681,12 +681,12 @@
       ],
       "arguments": [
         {
-          "long": "--connection",
-          "value_name": "CONNECTION",
+          "long": "--pipeline",
+          "value_name": "PIPELINE",
           "value_type": "path",
           "required": false,
           "repeatable": false,
-          "help": "The Connection document, as `run` takes it"
+          "help": "The Pipeline document, as `run` takes it"
         },
         {
           "long": "--plan",
@@ -782,7 +782,7 @@
       ],
       "about": "Revalidate and execute a previously saved maintenance plan",
       "takes_documents": [
-        "connection:reads"
+        "pipeline:reads"
       ],
       "effect": "changes_state",
       "reaches": [
@@ -790,12 +790,12 @@
       ],
       "arguments": [
         {
-          "long": "--connection",
-          "value_name": "CONNECTION",
+          "long": "--pipeline",
+          "value_name": "PIPELINE",
           "value_type": "path",
           "required": false,
           "repeatable": false,
-          "help": "The Connection document, as `run` takes it"
+          "help": "The Pipeline document, as `run` takes it"
         },
         {
           "long": "--plan",

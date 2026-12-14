@@ -7,7 +7,7 @@ use crate::commit::{CommitPointer, RepairDedup, RepairStatus};
 use crate::execution::{RepairRequest, RepairRunOutcome};
 use std::cell::RefCell;
 
-const POINTER_PATH: &str = "connections/test/commit-pointer.json";
+const POINTER_PATH: &str = "pipelines/test/commit-pointer.json";
 
 /// A clock that stands at one instant: the lease is never renewed, and only the tests move time.
 struct At(DateTime<Utc>);
@@ -41,7 +41,7 @@ fn plan() -> ExecutionPlan {
 }
 
 fn plan_with(mutate: impl FnOnce(&mut Value)) -> ExecutionPlan {
-    let (mut source, mut connection) = documents();
+    let (mut source, mut pipeline) = documents();
     source["streams"][0]["incremental_sync"] = json!({
         "type":"DatetimeBasedCursor","cursor_field":"date","datetime_format":"%Y-%m-%d",
         "cursor_granularity":"P1D","step":"P2D","start_datetime":"2026-09-01",
@@ -51,13 +51,13 @@ fn plan_with(mutate: impl FnOnce(&mut Value)) -> ExecutionPlan {
     });
     source["streams"][0]["primary_key"] = json!("id");
     mutate(&mut source);
-    connection["streams"][0]["sync_mode"] = json!("incremental");
+    pipeline["streams"][0]["sync_mode"] = json!("incremental");
     let schema =
         json!({"type":"object","properties":{"id":{"type":"integer"},"date":{"type":"string"}}});
     let mapper = crate::mapping::Mapper::compile(&schema, "avro").unwrap();
     let mut plan = compile_with_mapper(
         &source,
-        &connection,
+        &pipeline,
         Some(mapper.clone()),
         Some(DestinationConfig {
             date_partitioning: None,
@@ -305,7 +305,7 @@ fn resolve(
 ) -> crate::execution::RepairResolution {
     plan.resolve_repair(
         &RepairRequest {
-            connection_id: "test",
+            pipeline_id: "test",
             stream: "items",
             from,
             to,
@@ -653,7 +653,7 @@ fn a_process_lost_between_windows_resumes_at_the_first_window_it_did_not_commit(
 }
 
 #[test]
-fn a_live_run_that_asked_for_the_connection_is_served_at_the_next_window_boundary() {
+fn a_live_run_that_asked_for_the_pipeline_is_served_at_the_next_window_boundary() {
     let mut plan = plan();
     let staged = Staged::default();
     let mut store = seeded(&plan, &staged);
@@ -779,7 +779,7 @@ fn a_run_that_derives_another_run_id_than_the_resolution_refuses_the_claim() {
     let mut plan = plan();
     let staged = Staged::default();
     let mut store = seeded(&plan, &staged);
-    // The resolution is made, then another repair of the connection is created first.
+    // The resolution is made, then another repair of the pipeline is created first.
     let stale = resolve(&plan, &store, RANGE.0, RANGE.1);
     let mut other = RepairHttp::new(1);
     run_repair(
@@ -979,7 +979,7 @@ fn parquet_plan_with(mutate: impl FnOnce(&mut Value)) -> ExecutionPlan {
 }
 
 fn parquet_plan_over(mutate: impl FnOnce(&mut Value), schema: Value) -> ExecutionPlan {
-    let (mut source, mut connection) = documents();
+    let (mut source, mut pipeline) = documents();
     source["streams"][0]["incremental_sync"] = json!({
         "type":"DatetimeBasedCursor","cursor_field":"date","datetime_format":"%Y-%m-%d",
         "cursor_granularity":"P1D","step":"P2D","start_datetime":"2026-09-01",
@@ -989,11 +989,11 @@ fn parquet_plan_over(mutate: impl FnOnce(&mut Value), schema: Value) -> Executio
     });
     source["streams"][0]["primary_key"] = json!("id");
     mutate(&mut source);
-    connection["streams"][0]["sync_mode"] = json!("incremental");
+    pipeline["streams"][0]["sync_mode"] = json!("incremental");
     let mapper = crate::mapping::Mapper::compile(&schema, "parquet").unwrap();
     let mut plan = compile_with_mapper(
         &source,
-        &connection,
+        &pipeline,
         Some(mapper.clone()),
         Some(DestinationConfig {
             date_partitioning: None,
@@ -1075,7 +1075,7 @@ fn skip_existing_writes_only_new_keys_dedups_within_window_and_counts_existing_w
     let resolution = plan
         .resolve_repair(
             &RepairRequest {
-                connection_id: "test",
+                pipeline_id: "test",
                 stream: "items",
                 from: "2026-09-03",
                 to: "2026-09-05",
@@ -1155,7 +1155,7 @@ fn when_changed_skips_identical_content_and_writes_changed_rows() {
     let resolution = plan
         .resolve_repair(
             &RepairRequest {
-                connection_id: "test",
+                pipeline_id: "test",
                 stream: "items",
                 from: "2026-09-03",
                 to: "2026-09-05",
@@ -1233,7 +1233,7 @@ fn repair_over_storage_like_view(
     let resolution = plan
         .resolve_repair(
             &RepairRequest {
-                connection_id: "test",
+                pipeline_id: "test",
                 stream: "items",
                 from: "2026-09-03",
                 to: "2026-09-05",
@@ -1338,7 +1338,7 @@ fn repair_dedup_memory_budget_fails_naming_folder_and_commits_nothing() {
     let resolution = plan
         .resolve_repair(
             &RepairRequest {
-                connection_id: "test",
+                pipeline_id: "test",
                 stream: "items",
                 from: "2026-09-03",
                 to: "2026-09-05",
@@ -1407,7 +1407,7 @@ fn repair_dedup_missing_primary_key_in_new_row_fails_and_commits_nothing() {
     let resolution = plan
         .resolve_repair(
             &RepairRequest {
-                connection_id: "test",
+                pipeline_id: "test",
                 stream: "items",
                 from: "2026-09-03",
                 to: "2026-09-05",
@@ -1451,7 +1451,7 @@ fn repair_dedup_missing_primary_key_in_new_row_fails_and_commits_nothing() {
 }
 
 /// Shared handle to one `CommitStore` so two threads (repair and live run) can contend on the
-/// same connection lease and yield request.
+/// same pipeline lease and yield request.
 #[derive(Clone)]
 struct SharedCommitStore(std::sync::Arc<std::sync::Mutex<CommitStore>>);
 
@@ -1516,7 +1516,7 @@ fn a_live_run_and_a_repair_interleave_through_the_yield_request_without_losing_a
     let resolution = repair_plan
         .resolve_repair(
             &RepairRequest {
-                connection_id: "test",
+                pipeline_id: "test",
                 stream: "items",
                 from: RANGE.0,
                 to: RANGE.1,
@@ -1668,7 +1668,7 @@ fn a_live_run_and_a_repair_interleave_through_the_yield_request_without_losing_a
     let resolution_2 = repair_plan
         .resolve_repair(
             &RepairRequest {
-                connection_id: "test",
+                pipeline_id: "test",
                 stream: "items",
                 from: RANGE.0,
                 to: RANGE.1,

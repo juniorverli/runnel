@@ -1,11 +1,11 @@
-//! `runnel-enrich validate`: check an enrich connection offline, before anything is deployed.
+//! `runnel-enrich validate`: check an enrich pipeline offline, before anything is deployed.
 //!
 //! The command takes the same documents as `runnel-transform validate` and stops before any effect: it opens
 //! no store, sends no request and takes no lease. In order:
 //!
-//! 1. The source, connection and destination documents load as every Runnel tool loads them
+//! 1. The source, pipeline and destination documents load as every Runnel tool loads them
 //!    ([`crate::documents::load_documents_offline`]), so the same registrations and diagnostics apply.
-//! 2. The connection has an `enrich` block, and its destination is one the tool writes (GCS or local).
+//! 2. The pipeline has an `enrich` block, and its destination is one the tool writes (GCS or local).
 //! 3. `runnel-enrich-engine` parses the block: unknown keys, names, `from` references, classification modes,
 //!    labels, the budget and its prices.
 //! 4. The files the block names are read: a smart classification's taxonomy file (a draft is
@@ -36,12 +36,12 @@ const MAX_FILE_BYTES: u64 = 256 * 1024;
 /// The flags of `runnel-enrich validate`: the document flags of `runnel-transform validate` and `--json`.
 #[derive(clap::Args, Clone, Default)]
 pub struct ValidateArgs {
-    /// Connection document that holds the `enrich` block. It names its source and
+    /// Pipeline document that holds the `enrich` block. It names its source and
     /// destination documents itself.
     #[arg(long)]
-    pub connection: Option<PathBuf>,
-    /// The stage of the Connection to check: its key under `enrich`. Needed only when the
-    /// Connection holds more than one.
+    pub pipeline: Option<PathBuf>,
+    /// The stage of the Pipeline to check: its key under `enrich`. Needed only when the
+    /// Pipeline holds more than one.
     #[arg(long)]
     pub stage: Option<String>,
     /// Print the report, or the diagnostics, as JSON.
@@ -90,7 +90,7 @@ pub struct OutputReport {
     pub operations: Vec<OperationReport>,
 }
 
-/// A connection that passed every check.
+/// A pipeline that passed every check.
 pub struct Valid {
     pub loaded: ValidatedConfiguration,
     pub block: EnrichBlock,
@@ -128,9 +128,9 @@ pub fn check(args: &ValidateArgs) -> Result<Valid, Failure> {
 }
 
 fn check_stage(args: &ValidateArgs) -> Result<Valid, Failure> {
-    let (valid, input) = check_block(args.connection.as_deref(), args.stage.as_deref())?;
-    let connection = connection_value(&valid.loaded);
-    let found = runnel_enrich::check_stream_schemas(&valid.block, &connection, input.as_ref());
+    let (valid, input) = check_block(args.pipeline.as_deref(), args.stage.as_deref())?;
+    let pipeline = pipeline_value(&valid.loaded);
+    let found = runnel_enrich::check_stream_schemas(&valid.block, &pipeline, input.as_ref());
     if !found.is_empty() {
         return Err(Failure(found));
     }
@@ -140,20 +140,20 @@ fn check_stage(args: &ValidateArgs) -> Result<Valid, Failure> {
 
 /// Every check of `check` except the output table schemas: the documents, the block of the stage
 /// `stage`, the files it names. `runnel-enrich describe` reads a block through this, so it describes a
-/// block whose schemas are still to be written. Also returns the input columns the connection
+/// block whose schemas are still to be written. Also returns the input columns the pipeline
 /// declares, when it does.
 pub(crate) fn check_block(
-    connection: Option<&Path>,
+    pipeline: Option<&Path>,
     stage: Option<&str>,
 ) -> Result<(Valid, Option<BTreeSet<String>>), Failure> {
-    let loaded = load_documents_offline(connection, stage).map_err(Failure::of)?;
-    let connection = connection_value(&loaded);
-    let Some(block_value) = connection.get("enrich") else {
+    let loaded = load_documents_offline(pipeline, stage).map_err(Failure::of)?;
+    let pipeline = pipeline_value(&loaded);
+    let Some(block_value) = pipeline.get("enrich") else {
         return Err(Failure(vec![Diagnostic::new(
             "ENR-BLOCK-REQUIRED",
-            "connection",
+            "pipeline",
             "/enrich",
-            "This connection has no enrich block, so there is nothing for Runnel Enrich to run. Run it with `runnel run` or `runnel-transform run`.",
+            "This pipeline has no enrich block, so there is nothing for Runnel Enrich to run. Run it with `runnel run` or `runnel-transform run`.",
         )]));
     };
     if !runnel_core::destinations::runtime(&loaded.destination_type)
@@ -174,29 +174,29 @@ pub(crate) fn check_block(
             warnings.push(
                 Diagnostic::new(
                     "ENR-INPUT-SCHEMA-UNDECLARED",
-                    "connection",
+                    "pipeline",
                     "/enrich/stream",
                     "The input columns are not declared offline, so operation names and `from: input.` columns were not checked against them: a run finds the rest.",
                 )
                 .with_detail(
-                    "a runnel-view input has the origin connection's committed columns, which only a run can read",
+                    "a runnel-view input has the origin pipeline's committed columns, which only a run can read",
                 ),
             );
             None
         }
     };
     let mut block =
-        runnel_enrich::parse_enrich(block_value, &connection, input.as_ref()).map_err(Failure)?;
+        runnel_enrich::parse_enrich(block_value, &pipeline, input.as_ref()).map_err(Failure)?;
     if block.model.pricing.is_none() {
         warnings.push(Diagnostic::new(
             "ENR-PRICING-MISSING",
-            "connection",
+            "pipeline",
             "/enrich/model/pricing",
             "Model pricing is missing. USD estimates and reported costs are zero.",
         ));
     }
     let dir = loaded
-        .connection_dir
+        .pipeline_dir
         .clone()
         .unwrap_or_else(|| PathBuf::from("."));
     // The instruction files of analysis fields are read into the block, so digests and calls use
@@ -207,7 +207,7 @@ pub(crate) fn check_block(
         return Err(Failure(vec![
             Diagnostic::new(
                 "ENR-PROMPT-FILE-UNREADABLE",
-                "connection",
+                "pipeline",
                 "/enrich/outputs",
                 "An instruction file of an analysis field cannot be read.",
             )
@@ -241,7 +241,7 @@ fn require_token_limit(block: &EnrichBlock) -> Result<(), Failure> {
     Err(Failure(vec![
         Diagnostic::new(
             "ENR-TOKEN-LIMIT-REQUIRED",
-            "connection",
+            "pipeline",
             "/enrich/budget/max_tokens",
             "This stage sets no token total, so nothing bounds what it may spend. Set enrich.budget.max_tokens, with an optional enrich.budget.period (day or month).",
         )
@@ -249,21 +249,21 @@ fn require_token_limit(block: &EnrichBlock) -> Result<(), Failure> {
     ]))
 }
 
-/// The connection as the engine reads it: the Connection document, with the `output` block that the
+/// The pipeline as the engine reads it: the Pipeline document, with the `output` block that the
 /// loader folded into the destination put back, so the pointers of a finding (`/output/stream_schemas/
 /// ...`) are the ones of the document the person wrote.
-pub(crate) fn connection_value(loaded: &ValidatedConfiguration) -> Value {
-    let mut connection = runnel_core::transform::connection_document(&loaded.connection_bytes)
-        .unwrap_or(Value::Null);
+pub(crate) fn pipeline_value(loaded: &ValidatedConfiguration) -> Value {
+    let mut pipeline =
+        runnel_core::transform::pipeline_document(&loaded.pipeline_bytes).unwrap_or(Value::Null);
     let destination = runnel_core::destinations::destination_document(&loaded.destination_bytes)
         .unwrap_or(Value::Null);
     let mut output = Map::new();
-    for field in runnel_core::documents::CONNECTION_OWNED_DESTINATION_FIELDS {
+    for field in runnel_core::documents::PIPELINE_OWNED_DESTINATION_FIELDS {
         if let Some(value) = destination.get(*field) {
             output.insert((*field).to_owned(), value.clone());
         }
     }
-    if let Some(object) = connection.as_object_mut()
+    if let Some(object) = pipeline.as_object_mut()
         && !output.is_empty()
     {
         object
@@ -275,7 +275,7 @@ pub(crate) fn connection_value(loaded: &ValidatedConfiguration) -> Value {
             }
         }
     }
-    connection
+    pipeline
 }
 
 /// The columns the enrich stream is known to have: a `files` source that declares them. `None` for
@@ -313,7 +313,7 @@ fn read_files(
                     Err(reason) => failures.push(
                         Diagnostic::new(
                             "ENR-PROMPT-FILE-UNREADABLE",
-                            "connection",
+                            "pipeline",
                             format!("{at}/prompt"),
                             "A prompt file cannot be read.",
                         )
@@ -323,7 +323,7 @@ fn read_files(
                         Err(reason) => failures.push(
                             Diagnostic::new(
                                 "ENR-PROMPT-FILE-UNREADABLE",
-                                "connection",
+                                "pipeline",
                                 format!("{at}/prompt"),
                                 "A prompt file is not a valid MiniJinja template.",
                             )
@@ -343,7 +343,7 @@ fn read_files(
                     Err((file, reason)) => failures.push(
                         Diagnostic::new(
                             "ENR-PROMPT-FILE-UNREADABLE",
-                            "connection",
+                            "pipeline",
                             format!("{at}/instructions"),
                             "An instruction file cannot be read.",
                         )
@@ -361,7 +361,7 @@ fn read_files(
                     Ok(None) => warnings.push(
                         Diagnostic::new(
                             "ENR-TAXONOMY-NOT-APPROVED-YET",
-                            "connection",
+                            "pipeline",
                             format!("{at}/taxonomy/file"),
                             "The taxonomy file does not exist yet: the classification stays null until one is approved.",
                         )
@@ -389,7 +389,7 @@ fn read_taxonomy(dir: &Path, path: &str, at: &str) -> Result<Option<Taxonomy>, V
         vec![
             Diagnostic::new(
                 "ENR-TAXONOMY-FILE-UNREADABLE",
-                "connection",
+                "pipeline",
                 format!("{at}/taxonomy/file"),
                 "A taxonomy file cannot be read.",
             )
@@ -525,11 +525,11 @@ pub fn execute(args: &ValidateArgs, console: &mut dyn Console) -> u8 {
         Ok(valid) => {
             let report = &valid.loaded.report;
             console.out(&format!(
-                "Connection is valid ({} selected stream(s)).",
+                "Pipeline is valid ({} selected stream(s)).",
                 report.selected_streams
             ));
             console.out(&format!("Source type: {}", report.source_type));
-            console.out(&format!("Connection SHA-256: {}", report.connection_sha256));
+            console.out(&format!("Pipeline SHA-256: {}", report.pipeline_sha256));
             for output in &valid.outputs {
                 console.out(&format!(
                     "Output {}: {} operation(s), digest {}.",

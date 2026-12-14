@@ -212,7 +212,7 @@ Policy v7 changes output schema identities, including when the source schema is
 unchanged. Existing schema documents retain their original RFC 8785 bytes and
 hash verification. Append, append-deduped, and optional-column schema evolution
 cannot combine v7 rows with earlier mapping policies. Keep the old output for
-audit and explicitly replay into a new connection/destination, or use a full
+audit and explicitly replay into a new pipeline/destination, or use a full
 refresh with an overwrite destination mode to replace its visible view. An
 incremental continuation alone cannot repair already rounded numbers: replay
 from the source with the required historical range. Old objects are never
@@ -343,7 +343,7 @@ compared as a set, and annotations (`title`, `description`, `examples`,
 `$comment`, `deprecated`) are ignored, so reordering `required` or editing a
 description alone also continues the view. Each run records
 the document its schema identity hashes under
-`connections/<connection_id>/schemas/`, and a later run compares the two; the
+`pipelines/<pipeline_id>/schemas/`, and a later run compares the two; the
 view then takes the new identity. Any other change is refused, as before
 (`commit_failed`; rebuild through an overwrite mode or a new destination).
 
@@ -357,7 +357,7 @@ view then takes the new identity. Any other change is refused, as before
   position, can miss or misplace the new column.
 - A schema written before this change (until one run under the current schema
   records it) stays strict.
-- The change is classified, and the connection's `schema_drift` policy decides it
+- The change is classified, and the pipeline's `schema_drift` policy decides it
   before any write. A removed field, a widening and a breaking change are covered in
   [Schema drift](../reference/schema-drift.md).
 
@@ -380,7 +380,7 @@ destination's format. The named stream's
 objects are written with that schema, its `required` applies to it alone, and its
 view carries that schema's output identity; a dedup cursor column must be
 typed in it. A name no stream of the source declares is refused
-(`RNL-CONNECTION-STREAM-SCHEMA-UNKNOWN`). Moving a stream between `schema` and
+(`RNL-PIPELINE-STREAM-SCHEMA-UNKNOWN`). Moving a stream between `schema` and
 `stream_schemas` keeps its view only when its schema is the same or an allowed
 additive change; otherwise the run
 fails with `commit_failed`, as any other schema change. A stream's view is written
@@ -421,8 +421,8 @@ with a partitioned incremental stream.
 All selected streams still execute through one fenced run and the existing
 publication protocol. Equivalent parent dependencies can share the execution's
 bounded cache; differing filters require separate reads. This is not a persistent
-ID cache or cross-connection reuse. Old configurations without overrides retain
-their global behavior. Changing an existing connection's effective policies is
+ID cache or cross-pipeline reuse. Old configurations without overrides retain
+their global behavior. Changing an existing pipeline's effective policies is
 not an automatic state/output migration.
 
 Destination adapters and execution surfaces must explicitly support overrides;

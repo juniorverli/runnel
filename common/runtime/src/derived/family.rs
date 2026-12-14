@@ -1,6 +1,6 @@
 //! The source family that writes one output table.
 //!
-//! An output table is written by a nested run of its own, over a synthetic Connection document of
+//! An output table is written by a nested run of its own, over a synthetic Pipeline document of
 //! one stream. This family is that run's source: it opens no network connection, and hands the
 //! rows the transform stage produced to the run's sink, one page at a time. The pages wait in a
 //! process-wide slot named in the document's `config`, because a registered family is stateless
@@ -123,12 +123,12 @@ impl SourceAdapter for OutputFamily {
     fn compile_source_document(
         &self,
         _source_document: &Value,
-        connection: &Value,
+        pipeline: &Value,
     ) -> Result<SourceDocumentPlan, Diagnostic> {
         let invalid = |message: &'static str| {
             runnel_core::diagnostic("RNL-MANIFEST-PLAN-INVALID", "source", "/config", message)
         };
-        let config = connection
+        let config = pipeline
             .get("config")
             .ok_or_else(|| invalid("The derived output source has no config."))?;
         let table = config

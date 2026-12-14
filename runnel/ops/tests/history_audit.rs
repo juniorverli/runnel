@@ -15,7 +15,7 @@ use std::{
     time::Duration,
 };
 
-const POINTER_PATH: &str = "connections/audit-conn/commit-pointer.json";
+const POINTER_PATH: &str = "pipelines/audit-conn/commit-pointer.json";
 const TIMEOUT: Duration = Duration::from_secs(2);
 
 struct Workspace(PathBuf);
@@ -47,12 +47,12 @@ struct Snapshot {
 }
 
 /// Read every control byte/generation and destination row through a read-only
-/// connection, then close it before starting the CLI's independent process.
+/// pipeline, then close it before starting the CLI's independent process.
 fn snapshot(database: &Path) -> Snapshot {
     let store = DuckDbControlStore::open_read_only(database).unwrap();
-    let shared = store.connection();
-    let connection = shared.lock().unwrap();
-    let mut statement = connection
+    let shared = store.pipeline();
+    let pipeline = shared.lock().unwrap();
+    let mut statement = pipeline
         .prepare("SELECT path, generation, bytes FROM runnel_control_objects ORDER BY path")
         .unwrap();
     let control = statement
@@ -60,7 +60,7 @@ fn snapshot(database: &Path) -> Snapshot {
         .unwrap()
         .collect::<Result<Vec<_>, _>>()
         .unwrap();
-    let mut statement = connection
+    let mut statement = pipeline
         .prepare("SELECT id, payload FROM destination_rows ORDER BY id")
         .unwrap();
     let rows = statement
@@ -68,7 +68,7 @@ fn snapshot(database: &Path) -> Snapshot {
         .unwrap()
         .collect::<Result<Vec<_>, _>>()
         .unwrap();
-    let mut statement = connection.prepare("SELECT table_name FROM information_schema.tables WHERE table_schema = 'main' ORDER BY table_name").unwrap();
+    let mut statement = pipeline.prepare("SELECT table_name FROM information_schema.tables WHERE table_schema = 'main' ORDER BY table_name").unwrap();
     let tables = statement
         .query_map([], |row| row.get(0))
         .unwrap()
@@ -102,7 +102,7 @@ fn segment(
 ) -> ArchiveRef {
     let bytes = serde_json::to_vec(&ArchiveSegment {
         schema_version: ARCHIVE_SCHEMA_VERSION,
-        connection_id: "audit-conn".into(),
+        pipeline_id: "audit-conn".into(),
         sequence,
         parent,
         history: vec![run_entry(&format!("archived-{sequence}"))],
@@ -147,11 +147,11 @@ fn seed(database: &Path, corrupt_parent: bool) {
             .unwrap(),
         CasResult::Written { generation: 2 }
     );
-    let shared = store.connection();
-    let connection = shared.lock().unwrap();
-    connection.execute_batch("CREATE TABLE destination_rows (id BIGINT PRIMARY KEY, payload VARCHAR NOT NULL); INSERT INTO destination_rows VALUES (1, 'preserved first row'), (2, 'preserved second row');").unwrap();
+    let shared = store.pipeline();
+    let pipeline = shared.lock().unwrap();
+    pipeline.execute_batch("CREATE TABLE destination_rows (id BIGINT PRIMARY KEY, payload VARCHAR NOT NULL); INSERT INTO destination_rows VALUES (1, 'preserved first row'), (2, 'preserved second row');").unwrap();
     if corrupt_parent {
-        let mut bytes: Vec<u8> = connection
+        let mut bytes: Vec<u8> = pipeline
             .query_row(
                 "SELECT bytes FROM runnel_control_objects WHERE path = ?",
                 [oldest.path.as_str()],
@@ -162,7 +162,7 @@ fn seed(database: &Path, corrupt_parent: bool) {
         // Simulate damage to the immutable archive bytes without changing its
         // generation, size, or the parent's reference in the valid head.
         assert_eq!(
-            connection
+            pipeline
                 .execute(
                     "UPDATE runnel_control_objects SET bytes = ? WHERE path = ?",
                     (bytes.as_slice(), oldest.path.as_str())
@@ -173,33 +173,33 @@ fn seed(database: &Path, corrupt_parent: bool) {
     }
 }
 
-fn write_duckdb_connection(database: &Path, connection_id: &str) -> (PathBuf, PathBuf) {
+fn write_duckdb_pipeline(database: &Path, pipeline_id: &str) -> (PathBuf, PathBuf) {
     let dir = std::env::temp_dir().join(format!("runnel-history-conn-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir(&dir).unwrap();
     std::fs::create_dir_all(dir.join("manifests/pokeapi")).unwrap();
-    std::fs::create_dir(dir.join("connections")).unwrap();
+    std::fs::create_dir(dir.join("pipelines")).unwrap();
     std::fs::write(
         dir.join("manifests/pokeapi/manifest.yaml"),
         include_str!("../../../sources/pokeapi/manifest.yaml"),
     )
     .unwrap();
     let db_path = serde_json::to_string(&database.to_string_lossy()).unwrap();
-    let connection = dir.join("connections/connection.yaml");
+    let pipeline = dir.join("pipelines/pipeline.yaml");
     std::fs::write(
-        &connection,
+        &pipeline,
         format!(
-            "api_version: runnel/v1\nkind: connection\nid: {connection_id}\nsource:\n  manifest: pokeapi\ndestination:\n  manifest: duckdb\n  config:\n    path: {db_path}\nstreams:\n  - name: pokemon\n    sync_mode: full_refresh\noutput:\n  write_mode: append\n  table_prefix: runnel\n"
+            "api_version: runnel/v1\nkind: pipeline\nid: {pipeline_id}\nsource:\n  manifest: pokeapi\ndestination:\n  manifest: duckdb\n  config:\n    path: {db_path}\nstreams:\n  - name: pokemon\n    sync_mode: full_refresh\noutput:\n  write_mode: append\n  table_prefix: runnel\n"
         ),
     )
     .unwrap();
-    (dir, connection)
+    (dir, pipeline)
 }
 
-fn audit(database: &Path, connection_id: &str) -> Output {
-    let (dir, connection) = write_duckdb_connection(database, connection_id);
+fn audit(database: &Path, pipeline_id: &str) -> Output {
+    let (dir, pipeline) = write_duckdb_pipeline(database, pipeline_id);
     let output = Command::new(env!("CARGO_BIN_EXE_runnel-ops"))
-        .args(["history", "audit", "--connection"])
-        .arg(&connection)
+        .args(["history", "audit", "--pipeline"])
+        .arg(&pipeline)
         .args(["--timeout-seconds", "10", "--json"])
         .output()
         .unwrap();
@@ -219,7 +219,7 @@ fn json(output: &Output, exit_code: i32) -> Value {
 }
 
 #[test]
-fn history_audit_database_success_and_missing_connection_are_read_only() {
+fn history_audit_database_success_and_missing_pipeline_are_read_only() {
     let workspace = Workspace::new();
     let database = workspace.database();
     seed(&database, false);
@@ -242,7 +242,7 @@ fn history_audit_database_success_and_missing_connection_are_read_only() {
     let missing = json(&audit(&database, "missing-conn"), 1);
     assert_eq!(
         missing,
-        serde_json::json!({"code":"connection_not_found","hint":"Check the connection ID and control location and confirm the connection has run."})
+        serde_json::json!({"code":"pipeline_not_found","hint":"Check the pipeline ID and control location and confirm the pipeline has run."})
     );
     assert_eq!(snapshot(&database), before);
 }
@@ -300,10 +300,10 @@ fn inspection_database_selectors_are_local_and_refused_before_open() {
         "file:must-not-open.duckdb",
         endpoint.as_str(),
     ] {
-        let (dir, connection) = write_duckdb_connection(Path::new(selector), "audit-conn");
+        let (dir, pipeline) = write_duckdb_pipeline(Path::new(selector), "audit-conn");
         let output = Command::new(env!("CARGO_BIN_EXE_runnel-ops"))
-            .args(["history", "audit", "--connection"])
-            .arg(&connection)
+            .args(["history", "audit", "--pipeline"])
+            .arg(&pipeline)
             .arg("--json")
             .current_dir(&workspace.0)
             .output()
@@ -330,11 +330,11 @@ fn inspection_database_selectors_are_local_and_refused_before_open() {
 }
 
 fn index(database: &Path, remove: bool) -> Output {
-    let (dir, connection) = write_duckdb_connection(database, "audit-conn");
+    let (dir, pipeline) = write_duckdb_pipeline(database, "audit-conn");
     let mut command = Command::new(env!("CARGO_BIN_EXE_runnel-ops"));
     command
-        .args(["history", "index", "--connection"])
-        .arg(&connection)
+        .args(["history", "index", "--pipeline"])
+        .arg(&pipeline)
         .args(["--timeout-seconds", "10", "--json"]);
     if remove {
         command.arg("--remove");

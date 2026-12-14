@@ -19,7 +19,7 @@ pub const MAX_EXPIRED_ATTEMPTS: usize = 3;
 /// the run's attempts ended that way.
 pub(crate) fn retriable_after_expiry_with_history<S: CommitControlPort + ?Sized>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     pointer: &super::CommitPointer,
     run_id: &str,
     reference: &ObjectRef,
@@ -37,7 +37,7 @@ pub(crate) fn retriable_after_expiry_with_history<S: CommitControlPort + ?Sized>
         let mut count = 0;
         for reference in references
             .iter()
-            .filter(|reference| super::archive::run_terminal_ref(reference, connection_id, run_id))
+            .filter(|reference| super::archive::run_terminal_ref(reference, pipeline_id, run_id))
         {
             if expired(store, reference, timeout, history)? {
                 count += 1;
@@ -52,7 +52,7 @@ pub(crate) fn retriable_after_expiry_with_history<S: CommitControlPort + ?Sized>
     let mut archived = 0;
     let indexed = match super::run_index::listed_segments(
         store,
-        connection_id,
+        pipeline_id,
         pointer,
         run_id,
         timeout,
@@ -61,7 +61,7 @@ pub(crate) fn retriable_after_expiry_with_history<S: CommitControlPort + ?Sized>
         Some(super::run_index::Listed::Absent) => Ok(()),
         Some(super::run_index::Listed::Segments(segments)) => archive::visit_listed(
             store,
-            connection_id,
+            pipeline_id,
             &segments,
             timeout,
             history,
@@ -79,7 +79,7 @@ pub(crate) fn retriable_after_expiry_with_history<S: CommitControlPort + ?Sized>
         Err(_) => {
             archive::walk_with_history_store(
                 store,
-                connection_id,
+                pipeline_id,
                 pointer.archive_head.as_ref(),
                 timeout,
                 history,
@@ -94,7 +94,7 @@ pub(crate) fn retriable_after_expiry_with_history<S: CommitControlPort + ?Sized>
     let limit = if pointer.schema_version >= super::POINTER_SCHEMA_VERSION_RESUMABLE_MAINTENANCE
         && super::continuation::maintenance_for_run(
             store,
-            connection_id,
+            pipeline_id,
             pointer,
             run_id,
             timeout,
@@ -133,7 +133,7 @@ fn expired<S: CommitControlPort + ?Sized>(
 #[allow(clippy::too_many_arguments)]
 pub fn release_run_for_retry(
     store: &mut impl CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     run_id: &str,
     attempt_id: &str,
     owner: &str,
@@ -141,14 +141,14 @@ pub fn release_run_for_retry(
     now: DateTime<Utc>,
     timeout: std::time::Duration,
 ) -> Result<u64, CommitError> {
-    if !valid_segment(connection_id)
+    if !valid_segment(pipeline_id)
         || !valid_segment(run_id)
         || !valid_segment(attempt_id)
         || !valid_segment(owner)
     {
         return Err(CommitError::InvalidPreparedOutput);
     }
-    let pointer_path = pointer_path(connection_id);
+    let pointer_path = pointer_path(pipeline_id);
     for _ in 0..3 {
         let current = store
             .read(&pointer_path, timeout)?
@@ -184,7 +184,7 @@ pub fn release_run_for_retry(
 #[allow(clippy::too_many_arguments)]
 pub fn finish_failed_run(
     store: &mut impl CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     run_id: &str,
     attempt_id: &str,
     owner: &str,
@@ -196,7 +196,7 @@ pub fn finish_failed_run(
 ) -> Result<u64, CommitError> {
     finish_failed_run_with_diagnostic(
         store,
-        connection_id,
+        pipeline_id,
         run_id,
         attempt_id,
         owner,
@@ -215,7 +215,7 @@ pub fn finish_failed_run(
 #[allow(clippy::too_many_arguments)]
 pub fn finish_failed_run_with_diagnostic(
     store: &mut impl CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     run_id: &str,
     attempt_id: &str,
     owner: &str,
@@ -230,7 +230,7 @@ pub fn finish_failed_run_with_diagnostic(
     finish_failed_run_with_evidence(
         store,
         super::Holder {
-            connection_id,
+            pipeline_id,
             run_id,
             attempt_id,
             owner,
@@ -314,7 +314,7 @@ fn finish_failed_run_with_evidence(
         attempts += 1;
         match finish_failed_run_once(
             store,
-            holder.connection_id,
+            holder.pipeline_id,
             holder.run_id,
             holder.attempt_id,
             holder.owner,
@@ -357,7 +357,7 @@ pub(super) fn finish_failed_checkpoint(
 ) -> Result<u64, CommitError> {
     finish_failed_run_once(
         store,
-        holder.connection_id,
+        holder.pipeline_id,
         holder.run_id,
         holder.attempt_id,
         holder.owner,
@@ -376,7 +376,7 @@ pub(super) fn finish_failed_checkpoint(
 #[allow(clippy::too_many_arguments)]
 fn finish_failed_run_once(
     store: &mut impl CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     run_id: &str,
     attempt_id: &str,
     owner: &str,
@@ -390,7 +390,7 @@ fn finish_failed_run_once(
     evidence: FailureEvidence<'_>,
     history: &mut super::HistoryReadContext<'_>,
 ) -> Result<u64, CommitError> {
-    if !valid_segment(connection_id)
+    if !valid_segment(pipeline_id)
         || !valid_segment(run_id)
         || !valid_segment(attempt_id)
         || !valid_segment(owner)
@@ -402,7 +402,7 @@ fn finish_failed_run_once(
     {
         return Err(CommitError::InvalidPreparedOutput);
     }
-    let pointer_path = pointer_path(connection_id);
+    let pointer_path = pointer_path(pipeline_id);
     let current = store.read(&pointer_path, history.timeout(timeout)?);
     history.check()?;
     let current = current?.ok_or(CommitError::FencedOwner)?;
@@ -411,7 +411,7 @@ fn finish_failed_run_once(
     }
     check_pointer_object(&current)?;
     let mut pointer = decode_pointer_for_write(&current.bytes, store)?;
-    let path = format!("outcomes/{connection_id}/{run_id}/{attempt_id}.json");
+    let path = format!("outcomes/{pipeline_id}/{run_id}/{attempt_id}.json");
     // Retrying after a store failure: the failed attempt may have ended the run already.
     if retrying
         && pointer.active_run.is_none()
@@ -440,7 +440,7 @@ fn finish_failed_run_once(
     let outcome = TerminalOutcome {
         source_schema_observations: active.source_schema_observations.clone(),
         schema_version: POINTER_SCHEMA_VERSION,
-        connection_id: connection_id.to_owned(),
+        pipeline_id: pipeline_id.to_owned(),
         run_id: run_id.to_owned(),
         attempt_id: attempt_id.to_owned(),
         status,
@@ -477,7 +477,7 @@ fn finish_failed_run_once(
     };
     pointer.terminal_outcomes.push(reference.clone());
     pointer.active_run = None;
-    archive::archive_overflow_with_history(store, connection_id, &mut pointer, timeout, history)
+    archive::archive_overflow_with_history(store, pipeline_id, &mut pointer, timeout, history)
         .map_err(super::history_read::compatibility_error)?;
     let pointer_bytes = serde_json::to_vec(&pointer).map_err(|_| CommitError::InvalidPointer)?;
     if pointer_bytes.len() > MAX_POINTER_BYTES {
@@ -525,7 +525,7 @@ fn finish_failed_run_once(
             latest.active_run = None;
             archive::archive_overflow_with_history(
                 store,
-                connection_id,
+                pipeline_id,
                 &mut latest,
                 timeout,
                 history,
@@ -570,32 +570,24 @@ fn finish_failed_run_once(
 /// An unreferenced prepared success is inspected but never made reachable.
 pub fn recover_expired_run(
     store: &mut impl CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     now: DateTime<Utc>,
     timeout: std::time::Duration,
 ) -> Result<Option<RunManifest>, CommitError> {
     let mut history = super::HistoryReadContext::new(timeout, None);
-    recover_expired_run_with_history(store, connection_id, now, timeout, &mut history)
+    recover_expired_run_with_history(store, pipeline_id, now, timeout, &mut history)
         .map_err(super::history_read::compatibility_error)
 }
 
 /// Share one history deadline and cancellation signal with nested lookups.
 pub fn recover_expired_run_with_history(
     store: &mut impl CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     now: DateTime<Utc>,
     timeout: std::time::Duration,
     history: &mut super::HistoryReadContext<'_>,
 ) -> Result<Option<RunManifest>, CommitError> {
-    recover_expired_run_guarded_with_history(
-        store,
-        connection_id,
-        now,
-        timeout,
-        history,
-        None,
-        None,
-    )
+    recover_expired_run_guarded_with_history(store, pipeline_id, now, timeout, history, None, None)
 }
 
 /// `observed` is the pointer an earlier phase of the same run read: the first round uses it
@@ -604,7 +596,7 @@ pub fn recover_expired_run_with_history(
 /// the pointer afresh.
 pub(crate) fn recover_expired_run_guarded_with_history(
     store: &mut impl CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     now: DateTime<Utc>,
     timeout: std::time::Duration,
     history: &mut super::HistoryReadContext<'_>,
@@ -612,8 +604,8 @@ pub(crate) fn recover_expired_run_guarded_with_history(
     mut observed: Option<super::VersionedObject>,
 ) -> Result<Option<RunManifest>, CommitError> {
     history.check()?;
-    if !valid_segment(connection_id) {
-        return Err(CommitError::InvalidConnectionId);
+    if !valid_segment(pipeline_id) {
+        return Err(CommitError::InvalidPipelineId);
     }
     let mut target: Option<(String, String)> = None;
     for _ in 0..16 {
@@ -621,7 +613,7 @@ pub(crate) fn recover_expired_run_guarded_with_history(
         let object = match observed.take() {
             Some(object) => Some(object),
             None => history
-                .complete(store.read(&pointer_path(connection_id), history.timeout(timeout)?))?,
+                .complete(store.read(&pointer_path(pipeline_id), history.timeout(timeout)?))?,
         };
         let Some(object) = object else {
             return Ok(None);
@@ -631,7 +623,7 @@ pub(crate) fn recover_expired_run_guarded_with_history(
         let mut pointer = decode_pointer_for_write(&object.bytes, store)?;
         known_terminal_refs(&pointer.terminal_outcomes)?;
         if let Some((run_id, attempt_id)) = &target {
-            let outcome_path = format!("outcomes/{connection_id}/{run_id}/{attempt_id}.json");
+            let outcome_path = format!("outcomes/{pipeline_id}/{run_id}/{attempt_id}.json");
             if pointer
                 .terminal_outcomes
                 .iter()
@@ -639,7 +631,7 @@ pub(crate) fn recover_expired_run_guarded_with_history(
             {
                 return super::materialize_run_manifest_with_history(
                     store,
-                    connection_id,
+                    pipeline_id,
                     run_id,
                     timeout,
                     history,
@@ -658,20 +650,14 @@ pub(crate) fn recover_expired_run_guarded_with_history(
             // rebuilding it, which would re-read the run's record and outputs only to find the
             // same bytes. A missing one (a crash before it was written), or one of another
             // attempt, is materialized as before.
-            if let Some(manifest) = stored_manifest_of(
-                store,
-                connection_id,
-                &pointer,
-                last,
-                run_id,
-                timeout,
-                history,
-            )? {
+            if let Some(manifest) =
+                stored_manifest_of(store, pipeline_id, &pointer, last, run_id, timeout, history)?
+            {
                 return Ok(Some(manifest));
             }
             return super::materialize_run_manifest_with_history(
                 store,
-                connection_id,
+                pipeline_id,
                 run_id,
                 timeout,
                 history,
@@ -722,7 +708,7 @@ pub(crate) fn recover_expired_run_guarded_with_history(
             };
             let recovered = reader.recover_expired_with_history(
                 &mut *store,
-                connection_id,
+                pipeline_id,
                 &expired,
                 now,
                 timeout,
@@ -732,7 +718,7 @@ pub(crate) fn recover_expired_run_guarded_with_history(
                 ExternalRecovery::Committed => {
                     return super::materialize_run_manifest_with_history(
                         store,
-                        connection_id,
+                        pipeline_id,
                         &active.run_id,
                         timeout,
                         history,
@@ -746,14 +732,14 @@ pub(crate) fn recover_expired_run_guarded_with_history(
             }
         }
         let commit_path = format!(
-            "commits/{connection_id}/{}/{}.json",
+            "commits/{pipeline_id}/{}/{}.json",
             active.run_id, active.attempt_id
         );
         // This read is intentionally advisory: even a valid prepared success is never promoted.
         let _unreachable_success =
             history.complete(store.read(&commit_path, history.timeout(timeout)?))?;
         let outcome_path = format!(
-            "outcomes/{connection_id}/{}/{}.json",
+            "outcomes/{pipeline_id}/{}/{}.json",
             active.run_id, active.attempt_id
         );
         let (outcome, bytes, outcome_generation) =
@@ -764,7 +750,7 @@ pub(crate) fn recover_expired_run_guarded_with_history(
                     }
                     let outcome: TerminalOutcome = serde_json::from_slice(&existing.bytes)
                         .map_err(|_| CommitError::InvalidManifest)?;
-                    if outcome.connection_id != connection_id
+                    if outcome.pipeline_id != pipeline_id
                         || outcome.run_id != active.run_id
                         || outcome.attempt_id != active.attempt_id
                         || outcome.schema_version != POINTER_SCHEMA_VERSION
@@ -794,7 +780,7 @@ pub(crate) fn recover_expired_run_guarded_with_history(
                     let outcome = TerminalOutcome {
                         source_schema_observations: active.source_schema_observations.clone(),
                         schema_version: POINTER_SCHEMA_VERSION,
-                        connection_id: connection_id.into(),
+                        pipeline_id: pipeline_id.into(),
                         run_id: active.run_id.clone(),
                         attempt_id: active.attempt_id.clone(),
                         status: TerminalStatus::Failed,
@@ -857,20 +843,14 @@ pub(crate) fn recover_expired_run_guarded_with_history(
         }
         pointer.terminal_outcomes.push(reference);
         pointer.active_run = None;
-        archive::archive_overflow_with_history(
-            store,
-            connection_id,
-            &mut pointer,
-            timeout,
-            history,
-        )?;
+        archive::archive_overflow_with_history(store, pipeline_id, &mut pointer, timeout, history)?;
         history.check()?;
         let next = serde_json::to_vec(&pointer).map_err(|_| CommitError::InvalidPointer)?;
         if next.len() > MAX_POINTER_BYTES {
             return Err(CommitError::PointerTooLarge);
         }
         match history.complete(store.compare_and_swap(
-            &pointer_path(connection_id),
+            &pointer_path(pipeline_id),
             Some(object.generation),
             next.clone(),
             history.timeout(timeout)?,
@@ -878,7 +858,7 @@ pub(crate) fn recover_expired_run_guarded_with_history(
             Ok(CasResult::Written { .. }) => {
                 return super::materialize_run_manifest_with_history(
                     store,
-                    connection_id,
+                    pipeline_id,
                     &outcome.run_id,
                     timeout,
                     history,
@@ -888,12 +868,12 @@ pub(crate) fn recover_expired_run_guarded_with_history(
             Ok(CasResult::Conflict) => continue,
             Err(_) => {
                 let latest = history
-                    .complete(store.read(&pointer_path(connection_id), history.timeout(timeout)?))?
+                    .complete(store.read(&pointer_path(pipeline_id), history.timeout(timeout)?))?
                     .ok_or_else(|| history.storage_error(CommitError::StoreFailure))?;
                 if latest.bytes == next {
                     return super::materialize_run_manifest_with_history(
                         store,
-                        connection_id,
+                        pipeline_id,
                         &outcome.run_id,
                         timeout,
                         history,
@@ -904,7 +884,7 @@ pub(crate) fn recover_expired_run_guarded_with_history(
                     continue;
                 }
                 match history.complete(store.compare_and_swap(
-                    &pointer_path(connection_id),
+                    &pointer_path(pipeline_id),
                     Some(object.generation),
                     next.clone(),
                     history.timeout(timeout)?,
@@ -912,7 +892,7 @@ pub(crate) fn recover_expired_run_guarded_with_history(
                     Ok(CasResult::Written { .. }) => {
                         return super::materialize_run_manifest_with_history(
                             store,
-                            connection_id,
+                            pipeline_id,
                             &outcome.run_id,
                             timeout,
                             history,
@@ -923,13 +903,13 @@ pub(crate) fn recover_expired_run_guarded_with_history(
                     Err(_) => {
                         let latest = history
                             .complete(
-                                store.read(&pointer_path(connection_id), history.timeout(timeout)?),
+                                store.read(&pointer_path(pipeline_id), history.timeout(timeout)?),
                             )?
                             .ok_or_else(|| history.storage_error(CommitError::StoreFailure))?;
                         if latest.bytes == next {
                             return super::materialize_run_manifest_with_history(
                                 store,
-                                connection_id,
+                                pipeline_id,
                                 &outcome.run_id,
                                 timeout,
                                 history,
@@ -948,13 +928,13 @@ pub(crate) fn recover_expired_run_guarded_with_history(
     Err(CommitError::ConcurrentModification)
 }
 
-/// The stored manifest of the terminal record `last`, when it exists, names the same connection,
+/// The stored manifest of the terminal record `last`, when it exists, names the same pipeline,
 /// run and attempt, and agrees with what the pointer holds of that record (see
 /// [`agrees_with_pointer`]). `None` sends the caller to materialize it, which compares the stored
 /// bytes with the rebuilt manifest.
 fn stored_manifest_of<S: CommitControlPort + ?Sized>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     pointer: &super::CommitPointer,
     last: &ObjectRef,
     run_id: &str,
@@ -972,14 +952,14 @@ fn stored_manifest_of<S: CommitControlPort + ?Sized>(
     if !valid_segment(run_id) {
         return Ok(None);
     }
-    let path = super::run_manifest_path(connection_id, run_id);
+    let path = super::run_manifest_path(pipeline_id, run_id);
     let stored = history.complete(store.read(&path, history.timeout(timeout)?))?;
     history.check()?;
     Ok(stored
         .filter(|object| object.generation > 0 && object.bytes.len() <= MAX_POINTER_BYTES)
         .and_then(|object| serde_json::from_slice::<RunManifest>(&object.bytes).ok())
         .filter(|manifest| {
-            manifest.connection_id == connection_id
+            manifest.pipeline_id == pipeline_id
                 && manifest.run_id == run_id
                 && manifest.attempt_id == attempt_id
                 && agrees_with_pointer(manifest, pointer, last)

@@ -60,9 +60,9 @@ sheets = ["secrets", "dep:runnel-sheets", "runnel-destinations/sheets"]
 pubsub = ["secrets", "dep:runnel-pubsub", "runnel-destinations/pubsub"]
 # Iceberg tables on a BigLake or generic REST catalog: publishes a committed run's snapshot after the commit.
 iceberg = ["gcs", "dep:runnel-gcp-auth", "runnel-iceberg/biglake", "runnel-iceberg/publish", "runnel-iceberg/rest", "runnel-runtime/iceberg"]
-# View source: the `runnel-view` family reads another connection's committed view, in a GCS
+# View source: the `runnel-view` family reads another pipeline's committed view, in a GCS
 # bucket (`gcs`) or a local directory (`localfs`). The `runnel` binary never transforms: a
-# connection with a `transform` block is run by `runnel-transform run`.
+# pipeline with a `transform` block is run by `runnel-transform run`.
 view = ["dep:runnel-view", "runnel-destinations/view"]
 # Multi-format files source (`kind: files`): reads Parquet, CSV, JSON, JSONL, Avro, ORC and
 # Microsoft Excel (`.xlsx`) from local `file:///` directories (and `gs://` when `gcs` is on).

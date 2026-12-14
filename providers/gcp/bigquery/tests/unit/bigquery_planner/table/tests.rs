@@ -21,7 +21,7 @@ fn bigquery_stream_table_ids_are_stable_and_do_not_expose_stream_names() {
 }
 
 #[test]
-fn stream_tables_are_scoped_by_connection_within_a_shared_dataset_and_prefix() {
+fn stream_tables_are_scoped_by_pipeline_within_a_shared_dataset_and_prefix() {
     let config = DestinationConfig::parse(&destination_config("overwrite")).unwrap();
     let first = config.table_for_stream("a", "[null,\"items\"]").unwrap();
     let second = config.table_for_stream("b", "[null,\"items\"]").unwrap();
@@ -72,8 +72,8 @@ fn stream_tables_and_owner_labels_are_scoped_by_control_store_deployment() {
         .unwrap();
     assert_ne!(first.table, second.table);
     assert_ne!(
-        scoped_connection_label_value("control-bucket-one", "shared").unwrap(),
-        scoped_connection_label_value("control-bucket-two", "shared").unwrap()
+        scoped_pipeline_label_value("control-bucket-one", "shared").unwrap(),
+        scoped_pipeline_label_value("control-bucket-two", "shared").unwrap()
     );
     assert!(
         config
@@ -83,10 +83,10 @@ fn stream_tables_and_owner_labels_are_scoped_by_control_store_deployment() {
 }
 
 #[test]
-fn connection_label_values_are_bounded_lowercase_hex_digests() {
-    let label = connection_label_value("bq-cli-test").unwrap();
-    assert_eq!(label, connection_label_value("bq-cli-test").unwrap());
-    assert_ne!(label, connection_label_value("other").unwrap());
+fn pipeline_label_values_are_bounded_lowercase_hex_digests() {
+    let label = pipeline_label_value("bq-cli-test").unwrap();
+    assert_eq!(label, pipeline_label_value("bq-cli-test").unwrap());
+    assert_ne!(label, pipeline_label_value("other").unwrap());
     assert_eq!(label.len(), 32);
     assert!(label.len() <= 63);
     assert!(
@@ -95,8 +95,8 @@ fn connection_label_values_are_bounded_lowercase_hex_digests() {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
     );
     assert!(!label.contains("bq-cli-test"));
-    assert!(connection_label_value("").is_err());
-    assert!(connection_label_value("a\nb").is_err());
+    assert!(pipeline_label_value("").is_err());
+    assert!(pipeline_label_value("a\nb").is_err());
 }
 
 #[test]
@@ -123,25 +123,25 @@ fn identifier_components_are_quoted_without_accepting_sql_fragments() {
 #[test]
 fn ownership_label_rows_are_pinned_for_the_smoke_script_rule() {
     // dev/tools/runnel-ci/tests/ownership_label.rs pins the same rows: a change on either side fails.
-    for (bucket, connection, label) in [
+    for (bucket, pipeline, label) in [
         (
             "control-bucket-one",
             "shared",
-            "015b4325083d2385d1dd1ecb49e2c086",
+            "3094d9a113f04884c108274cc3937c8b",
         ),
         (
             "control-bucket-two",
             "shared",
-            "074b84b59c5dd042254b32ad0fd7c48a",
+            "d55a8124dd043f7a692eef2e138be3a8",
         ),
         (
             "control-bucket-one",
             "conn",
-            "59434b3ab36522c4a9220e3c3456d88e",
+            "6810d56cfab87656af0319b1a8655da2",
         ),
     ] {
         assert_eq!(
-            scoped_connection_label_value(bucket, connection).unwrap(),
+            scoped_pipeline_label_value(bucket, pipeline).unwrap(),
             label
         );
     }

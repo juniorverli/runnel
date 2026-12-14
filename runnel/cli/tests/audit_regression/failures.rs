@@ -211,8 +211,8 @@ fn cli_reports_unknown_publication_and_the_same_key_converges() {
                 &[],
                 &[
                     "run",
-                    "--connection",
-                    "connection.yaml",
+                    "--pipeline",
+                    "pipeline.yaml",
                     "--idempotency-key",
                     "lote-2",
                 ],
@@ -286,7 +286,7 @@ enum Durable {
 
 /// Kill the run with key `lote-2` at `point` and check what is durable at once: either the
 /// view and cursor of A under the dead run's lease, where a new attempt is refused with
-/// `connection_active`, or set B complete, where the same key is reused. Nothing in between.
+/// `pipeline_active`, or set B complete, where the same key is reused. Nothing in between.
 fn kill_at(name: &str, backend: Backend, point: KillPoint) -> (Scenario, Instant, Durable) {
     let scenario = Scenario::new(name, backend, Fixture::Native);
     scenario.commit_phase_a_then_b();
@@ -362,7 +362,7 @@ fn kill_at(name: &str, backend: Backend, point: KillPoint) -> (Scenario, Instant
     let again = scenario.run_key("lote-2");
     match durable {
         Durable::LeaseHeld if recon.active => {
-            again.assert_failed_with("connection_active", &context);
+            again.assert_failed_with("pipeline_active", &context);
             assert_still_phase_a(&scenario, &context);
         }
         // Killed before the claim: the new attempt runs.
@@ -651,7 +651,7 @@ fn a_new_destination_prefix_starts_from_zero_and_leaves_the_old_one_intact() {
     let mut scenario = Scenario::new("p-prefix", Backend::Gcs, Fixture::Native);
     scenario.run_key("p1").assert_succeeded("first prefix");
     scenario.set_prefix("p-prefix-new");
-    let validate = scenario.exec(&[], &["validate", "--connection", "connection.yaml"]);
+    let validate = scenario.exec(&[], &["validate", "--pipeline", "pipeline.yaml"]);
     assert_eq!(validate.exit, Some(0), "{validate:?}");
     let run = scenario.run_key("p2");
     run.assert_succeeded("new prefix");
@@ -683,14 +683,14 @@ fn a_run_reads_nothing_outside_the_destination_prefix() {
 }
 
 /// A deployment that grants access under the destination prefix
-/// only answers 403 at the bucket root. The first run of a connection still succeeds: before it
+/// only answers 403 at the bucket root. The first run of a pipeline still succeeds: before it
 /// takes the lease it reads its commit pointer at its one path, finds none, and probes no other
 /// object name.
 #[test]
 fn the_first_run_reads_only_its_own_pointer_before_it_takes_the_lease() {
     let scenario = Scenario::new("p-403", Backend::Gcs, Fixture::Native);
     scenario.fake().rules(vec![
-        Rule::new("GET", "connections/", Action::Status(403)).times(100_000),
+        Rule::new("GET", "pipelines/", Action::Status(403)).times(100_000),
     ]);
     scenario.run_key("p1").assert_succeeded("first run");
     let log = scenario.fake().log();
@@ -704,7 +704,7 @@ fn the_first_run_reads_only_its_own_pointer_before_it_takes_the_lease() {
         .filter(|entry| entry.method == "GET")
         .map(|entry| (entry.object.as_str(), entry.status))
         .collect();
-    let control = format!("{}/_runnel/control/connections/", scenario.prefix());
+    let control = format!("{}/_runnel/control/pipelines/", scenario.prefix());
     let reads: Vec<_> = reads.into_iter().collect();
     assert!(
         matches!(reads.as_slice(), [(object, 404)] if object.starts_with(&control) && object.ends_with("/commit-pointer.json")),

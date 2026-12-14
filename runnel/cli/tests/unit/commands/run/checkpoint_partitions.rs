@@ -38,8 +38,8 @@ fn backfill(
     } else {
         format!("commit_granularity: {granularity}\n")
     };
-    let connection = fixture.write(
-        &format!("{label}-connection.yaml"),
+    let pipeline = fixture.write(
+        &format!("{label}-pipeline.yaml"),
         &format!(
             "id: synthetic\n{granularity}streams:\n  - name: items\n    sync_mode: incremental\n"
         ),
@@ -55,7 +55,7 @@ fn backfill(
             "type: gcs\nbucket: example-bucket\nformat: {format}\nwrite_mode: append\n{partitioning}schema:\n  type: object\n  required: [id]\n  properties:\n    id: {{type: integer}}\n    date: {{type: string, format: date}}\n"
         ),
     );
-    load_files(&source, &connection, &destination).unwrap()
+    load_files(&source, &pipeline, &destination).unwrap()
 }
 
 /// The result of one run of `loaded` against the control store of `control`.
@@ -99,7 +99,7 @@ fn committed(control: &mut Store, store: &Store, format: &str) -> Committed {
     let pointer: CommitPointer = serde_json::from_slice(
         &control
             .read(
-                "connections/synthetic/commit-pointer.json",
+                "pipelines/synthetic/commit-pointer.json",
                 Duration::from_secs(5),
             )
             .unwrap()
@@ -465,15 +465,15 @@ fn default_checkpoints_publish_completed_windows_not_individual_pages() {
         "page_token_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"page"}
     });
     let source = fixture.write("paged-source.json", &source.to_string());
-    let connection = fixture.write(
-        "paged-connection.yaml",
+    let pipeline = fixture.write(
+        "paged-pipeline.yaml",
         "id: synthetic\nstreams: [{name: items, sync_mode: incremental}]\n",
     );
     let destination = fixture.write(
         "paged-destination.yaml",
         "type: gcs\nbucket: example-bucket\nformat: parquet\nwrite_mode: append\nschema: {type: object, properties: {id: {type: integer}, date: {type: string, format: date}}}\n",
     );
-    let loaded = load_files(&source, &connection, &destination).unwrap();
+    let loaded = load_files(&source, &pipeline, &destination).unwrap();
     assert_eq!(
         loaded.commit_granularity,
         runnel_core::CommitGranularity::Window
@@ -551,15 +551,15 @@ fn a_stream_partitioned_by_routers_still_refuses_checkpoints() {
       "partition_router":{"type":"ListPartitionRouter","values":["a","b"],"cursor_field":"partition"},"#,
         ),
     );
-    let connection = fixture.write(
-        "routed-connection.yaml",
+    let pipeline = fixture.write(
+        "routed-pipeline.yaml",
         "id: synthetic\ncommit_granularity: window\nstreams:\n  - name: items\n    sync_mode: incremental\n",
     );
     let destination = fixture.write(
         "routed-destination.yaml",
         "type: gcs\nbucket: example-bucket\nformat: avro\nwrite_mode: append\ndate_partitioning: {source_path: [date], source_type: date}\nschema:\n  type: object\n  required: [id]\n  properties:\n    id: {type: integer}\n    date: {type: string, format: date}\n",
     );
-    let failure = load_files(&source, &connection, &destination)
+    let failure = load_files(&source, &pipeline, &destination)
         .err()
         .expect("a router-partitioned stream must not checkpoint");
     assert!(

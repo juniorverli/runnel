@@ -21,7 +21,7 @@
 //!   `budget_group` windows runs of one process share.
 //! - `decode`: response decoders.
 //! - `cursor`: incremental cursors, partition routers, and cursor observation.
-//! - `runner`: secret resolution and the per-stream record pipeline.
+//! - `runner`: secret resolution and the per-stream record path.
 //! - `lease`: fenced control-store access and lease supervision during a run.
 //! - `execute_commit`: the built-in commit-protocol entry point.
 //! - `execute_publish`: the registered-destination entry point.
@@ -138,9 +138,9 @@ pub use execute_commit::{CommittedExecution, CommittedExecutionError};
 pub use execute_publish::DestinationRunContext;
 pub use lease::DestinationRunControl;
 pub use limits::{BufferedRows, retained_value_bytes};
-pub use limits::{CONNECTION_LIMIT_FIELDS, ConnectionLimits, Limits, Mode};
 pub(crate) use limits::{KEY_SET, OBJECT_MAP, VALUE_BYTES, allocated_bytes, number_text_bytes};
-pub(crate) use limits::{validate_connection_limits, validate_connection_resources};
+pub use limits::{Limits, Mode, PIPELINE_LIMIT_FIELDS, PipelineLimits};
+pub(crate) use limits::{validate_pipeline_limits, validate_pipeline_resources};
 pub use memory::{
     AdmissionRefusal, DEFAULT_BATCH_BYTES, DEFAULT_BATCH_RECORDS, DEFAULT_BODY_PREFETCH_BYTES,
     DEFAULT_MEMORY_BYTES, DEFAULT_PARENT_CACHE_BYTES, DEFAULT_RECORD_BYTES, InvalidResources,

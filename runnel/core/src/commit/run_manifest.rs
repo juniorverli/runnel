@@ -25,7 +25,7 @@ pub struct RunManifest {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub source_schema_observations: BTreeMap<String, crate::execution::SourceSchemaObservation>,
     pub schema_version: u32,
-    pub connection_id: String,
+    pub pipeline_id: String,
     pub run_id: String,
     pub attempt_id: String,
     pub status: TerminalStatus,
@@ -59,7 +59,7 @@ pub struct RunManifest {
     pub memory_estimate: Option<crate::execution::MemoryMetrics>,
     /// What each stream's full-refresh continuation did in this run (`resume_full_refresh`):
     /// whether it continued a saved generation, and the pages it carried. Absent when the
-    /// connection did not opt in and for failed runs.
+    /// pipeline did not opt in and for failed runs.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub continuation: BTreeMap<String, super::ContinuationSummary>,
     /// The run's attempt was ended by recovery when its lease expired, and the same run ID
@@ -171,37 +171,33 @@ pub struct TerminalRunStatus {
 /// This is read-only; the pointer is the only source of reachability.
 pub fn read_run_manifest(
     store: &mut impl CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     run_id: &str,
     timeout: std::time::Duration,
 ) -> Result<RunManifest, CommitError> {
     let mut history = super::HistoryReadContext::new(timeout, None);
-    read_run_manifest_with_history(store, connection_id, run_id, timeout, &mut history)
+    read_run_manifest_with_history(store, pipeline_id, run_id, timeout, &mut history)
         .map_err(super::history_read::compatibility_error)
 }
 
 /// Share one history deadline and cancellation signal with nested lookups.
 pub fn read_run_manifest_with_history(
     store: &mut impl CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     run_id: &str,
     timeout: std::time::Duration,
     history: &mut super::HistoryReadContext<'_>,
 ) -> Result<RunManifest, CommitError> {
     history.check()?;
-    if !valid_segment(connection_id) || !valid_segment(run_id) {
+    if !valid_segment(pipeline_id) || !valid_segment(run_id) {
         return Err(CommitError::InvalidManifest);
     }
-    let pointer = history.complete(read_pointer(
-        store,
-        connection_id,
-        history.timeout(timeout)?,
-    ))?;
+    let pointer = history.complete(read_pointer(store, pipeline_id, history.timeout(timeout)?))?;
     history.check()?;
     known_terminal_refs(&pointer.terminal_outcomes)?;
     let reference = &super::find_run_terminal_outcome_with_history(
         store,
-        connection_id,
+        pipeline_id,
         &pointer,
         run_id,
         timeout,
@@ -215,10 +211,10 @@ pub fn read_run_manifest_with_history(
     ))?;
     history.check()?;
     let mut manifest = if let Some(reader) = terminal_record_reader(&reference.path) {
-        history.complete(reader.run_manifest(reference, &bytes, connection_id, run_id))?
+        history.complete(reader.run_manifest(reference, &bytes, pipeline_id, run_id))?
     } else if paths::is_maintenance_path(&reference.path) {
         let record = super::decode_repartition_record(reference, &bytes)?;
-        if record.connection_id != connection_id || record.run_id != run_id {
+        if record.pipeline_id != pipeline_id || record.run_id != run_id {
             return Err(CommitError::InvalidManifest);
         }
         let mut outputs = Vec::new();
@@ -257,7 +253,7 @@ pub fn read_run_manifest_with_history(
         RunManifest {
             source_schema_observations: BTreeMap::new(),
             schema_version: POINTER_SCHEMA_VERSION,
-            connection_id: record.connection_id,
+            pipeline_id: record.pipeline_id,
             run_id: record.run_id,
             attempt_id: record.attempt_id,
             status: TerminalStatus::Succeeded,
@@ -294,13 +290,10 @@ pub fn read_run_manifest_with_history(
         let record: PreparedCommitRecord =
             serde_json::from_slice(&bytes).map_err(|_| CommitError::InvalidManifest)?;
         if record.schema_version != POINTER_SCHEMA_VERSION
-            || record.connection_id != connection_id
+            || record.pipeline_id != pipeline_id
             || record.run_id != run_id
             || reference.path
-                != format!(
-                    "commits/{connection_id}/{run_id}/{}.json",
-                    record.attempt_id
-                )
+                != format!("commits/{pipeline_id}/{run_id}/{}.json", record.attempt_id)
             || record.created_at.is_none()
             || record.finished_at.is_none()
             || !valid_buffer_peak(record.destination_buffer_peak_bytes)
@@ -338,7 +331,7 @@ pub fn read_run_manifest_with_history(
         let batch_size = store.output_verification_batch_size().clamp(1, 8);
         let mut verify_batch = Vec::with_capacity(batch_size);
         for stream in &record.streams {
-            if stream.connection_id != connection_id
+            if stream.pipeline_id != pipeline_id
                 || stream.run_id != run_id
                 || stream.attempt_id != record.attempt_id
                 || !valid_identity(&stream.identity)
@@ -352,7 +345,7 @@ pub fn read_run_manifest_with_history(
             for object in &stream.objects {
                 if !output_is_scoped_to(
                     &object.path,
-                    connection_id,
+                    pipeline_id,
                     run_id,
                     &record.attempt_id,
                     carried_scopes(&record, &stream.stream),
@@ -388,7 +381,7 @@ pub fn read_run_manifest_with_history(
                     return Err(CommitError::InvalidManifest);
                 }
                 for object in &stream.kept_objects {
-                    super::view::validate_visible_ref(object, connection_id)
+                    super::view::validate_visible_ref(object, pipeline_id)
                         .map_err(|_| CommitError::InvalidManifest)?;
                 }
             }
@@ -416,7 +409,7 @@ pub fn read_run_manifest_with_history(
                 })
                 .collect(),
             schema_version: POINTER_SCHEMA_VERSION,
-            connection_id: record.connection_id,
+            pipeline_id: record.pipeline_id,
             run_id: record.run_id,
             attempt_id: record.attempt_id,
             status: TerminalStatus::Succeeded,
@@ -453,13 +446,10 @@ pub fn read_run_manifest_with_history(
         let record: TerminalOutcome =
             serde_json::from_slice(&bytes).map_err(|_| CommitError::InvalidManifest)?;
         if record.schema_version != POINTER_SCHEMA_VERSION
-            || record.connection_id != connection_id
+            || record.pipeline_id != pipeline_id
             || record.run_id != run_id
             || reference.path
-                != format!(
-                    "outcomes/{connection_id}/{run_id}/{}.json",
-                    record.attempt_id
-                )
+                != format!("outcomes/{pipeline_id}/{run_id}/{}.json", record.attempt_id)
             || !matches!(
                 record.status,
                 TerminalStatus::Failed | TerminalStatus::Cancelled
@@ -489,7 +479,7 @@ pub fn read_run_manifest_with_history(
         RunManifest {
             source_schema_observations: record.source_schema_observations,
             schema_version: POINTER_SCHEMA_VERSION,
-            connection_id: record.connection_id,
+            pipeline_id: record.pipeline_id,
             run_id: record.run_id,
             attempt_id: record.attempt_id,
             status: record.status,
@@ -525,7 +515,7 @@ pub fn read_run_manifest_with_history(
         && !paths::is_maintenance_path(&reference.path)
     {
         let (outputs, observations) =
-            checkpoint_outputs(store, connection_id, &pointer, &manifest, timeout, history)?;
+            checkpoint_outputs(store, pipeline_id, &pointer, &manifest, timeout, history)?;
         manifest.checkpoint_outputs = outputs;
         // Successful final records carry the full extraction snapshot. A failed run
         // retains only the latest successfully published checkpoint for each stream.
@@ -587,7 +577,7 @@ type CheckpointProjection = (
 
 fn checkpoint_outputs(
     store: &mut impl CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     pointer: &CommitPointer,
     manifest: &RunManifest,
     timeout: std::time::Duration,
@@ -608,7 +598,7 @@ fn checkpoint_outputs(
     if !scan(&pointer.history, &mut found) {
         archive::walk_with_history(
             store,
-            connection_id,
+            pipeline_id,
             pointer.archive_head.as_ref(),
             timeout,
             history,
@@ -637,7 +627,7 @@ fn checkpoint_outputs(
         for object in &entry.objects {
             if !output_is_attempt_scoped(
                 &object.path,
-                connection_id,
+                pipeline_id,
                 &manifest.run_id,
                 &manifest.attempt_id,
             ) {
@@ -657,8 +647,8 @@ fn checkpoint_outputs(
 }
 
 /// Stable control-object path of a materialized run record.
-pub fn run_manifest_path(connection_id: &str, run_id: &str) -> String {
-    format!("runs/{connection_id}/{run_id}.json")
+pub fn run_manifest_path(pipeline_id: &str, run_id: &str) -> String {
+    format!("runs/{pipeline_id}/{run_id}.json")
 }
 
 fn object_uri(inputs: &ManifestInputs, path: &str) -> Result<String, CommitError> {
@@ -670,32 +660,32 @@ fn object_uri(inputs: &ManifestInputs, path: &str) -> Result<String, CommitError
 /// The pointer is the only source of reachability; no prefix listing is used.
 pub fn materialize_run_manifest(
     store: &mut impl CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     run_id: &str,
     timeout: std::time::Duration,
 ) -> Result<RunManifest, CommitError> {
     let mut history = super::HistoryReadContext::new(timeout, None);
-    materialize_run_manifest_with_history(store, connection_id, run_id, timeout, &mut history)
+    materialize_run_manifest_with_history(store, pipeline_id, run_id, timeout, &mut history)
         .map_err(super::history_read::compatibility_error)
 }
 
 /// Share one history deadline and cancellation signal with nested lookups.
 pub fn materialize_run_manifest_with_history(
     store: &mut impl CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     run_id: &str,
     timeout: std::time::Duration,
     history: &mut super::HistoryReadContext<'_>,
 ) -> Result<RunManifest, CommitError> {
     history.check()?;
-    let manifest = read_run_manifest_with_history(store, connection_id, run_id, timeout, history)?;
+    let manifest = read_run_manifest_with_history(store, pipeline_id, run_id, timeout, history)?;
     let manifest_bytes = serde_json::to_vec(&manifest).map_err(|_| CommitError::InvalidManifest)?;
     // Every control read, including lost-ack reconciliation, has this cap. Never
     // create a projection that the same protocol cannot read back on a retry.
     if manifest_bytes.len() > MAX_POINTER_BYTES {
         return Err(CommitError::InvalidManifest);
     }
-    let path = run_manifest_path(connection_id, run_id);
+    let path = run_manifest_path(pipeline_id, run_id);
     match history.complete(store.create_immutable(
         &path,
         manifest_bytes.clone(),
@@ -740,31 +730,31 @@ pub fn materialize_run_manifest_with_history(
     }
 }
 
-/// Inspect one logical run using its connection pointer without recovery or writes.
+/// Inspect one logical run using its pipeline pointer without recovery or writes.
 pub fn inspect_run_status(
     store: &mut impl CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     run_id: &str,
     timeout: std::time::Duration,
 ) -> Result<Option<RunInspection>, CommitError> {
     let mut history = super::HistoryReadContext::new(timeout, None);
-    inspect_run_status_with_history(store, connection_id, run_id, timeout, &mut history)
+    inspect_run_status_with_history(store, pipeline_id, run_id, timeout, &mut history)
         .map_err(super::history_read::compatibility_error)
 }
 
 /// Share one history deadline and cancellation signal with nested lookups.
 pub fn inspect_run_status_with_history(
     store: &mut impl CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     run_id: &str,
     timeout: std::time::Duration,
     history: &mut super::HistoryReadContext<'_>,
 ) -> Result<Option<RunInspection>, CommitError> {
     history.check()?;
-    if !valid_segment(connection_id) || !valid_segment(run_id) {
+    if !valid_segment(pipeline_id) || !valid_segment(run_id) {
         return Err(CommitError::InvalidManifest);
     }
-    let pointer_path = super::pointer_path(connection_id);
+    let pointer_path = super::pointer_path(pipeline_id);
     let Some(pointer_object) =
         history.complete(store.read(&pointer_path, history.timeout(timeout)?))?
     else {
@@ -807,7 +797,7 @@ pub fn inspect_run_status_with_history(
     }
     let terminal_reference = super::find_run_terminal_outcome_with_history(
         store,
-        connection_id,
+        pipeline_id,
         &pointer,
         run_id,
         timeout,
@@ -830,12 +820,7 @@ pub fn inspect_run_status_with_history(
     ))?;
     history.check()?;
     history
-        .complete(terminal_run_status(
-            &reference,
-            &bytes,
-            connection_id,
-            run_id,
-        ))
+        .complete(terminal_run_status(&reference, &bytes, pipeline_id, run_id))
         .map(Box::new)
         .map(RunInspection::Terminal)
         .map(Some)
@@ -844,14 +829,14 @@ pub fn inspect_run_status_with_history(
 pub(super) fn terminal_run_status(
     reference: &ObjectRef,
     bytes: &[u8],
-    connection_id: &str,
+    pipeline_id: &str,
     run_id: &str,
 ) -> Result<TerminalRunStatus, CommitError> {
     if let Some(reader) = terminal_record_reader(&reference.path) {
-        reader.run_status(reference, bytes, connection_id, run_id)
+        reader.run_status(reference, bytes, pipeline_id, run_id)
     } else if paths::is_maintenance_path(&reference.path) {
         let record = super::decode_repartition_record(reference, bytes)?;
-        if record.connection_id != connection_id || record.run_id != run_id {
+        if record.pipeline_id != pipeline_id || record.run_id != run_id {
             return Err(CommitError::InvalidManifest);
         }
         Ok(TerminalRunStatus {
@@ -870,13 +855,10 @@ pub(super) fn terminal_run_status(
         let record: PreparedCommitRecord =
             serde_json::from_slice(bytes).map_err(|_| CommitError::InvalidManifest)?;
         if record.schema_version != POINTER_SCHEMA_VERSION
-            || record.connection_id != connection_id
+            || record.pipeline_id != pipeline_id
             || record.run_id != run_id
             || reference.path
-                != format!(
-                    "commits/{connection_id}/{run_id}/{}.json",
-                    record.attempt_id
-                )
+                != format!("commits/{pipeline_id}/{run_id}/{}.json", record.attempt_id)
             || !valid_segment(&record.attempt_id)
             || record.created_at.is_none()
             || record.finished_at.is_none()
@@ -912,7 +894,7 @@ pub(super) fn terminal_run_status(
         }
         let mut records = 0_u64;
         for stream in &record.streams {
-            if stream.connection_id != connection_id
+            if stream.pipeline_id != pipeline_id
                 || stream.run_id != run_id
                 || stream.attempt_id != record.attempt_id
                 || !valid_identity(&stream.identity)
@@ -926,7 +908,7 @@ pub(super) fn terminal_run_status(
             for object in &stream.objects {
                 if !output_is_scoped_to(
                     &object.path,
-                    connection_id,
+                    pipeline_id,
                     run_id,
                     &record.attempt_id,
                     carried_scopes(&record, &stream.stream),
@@ -959,13 +941,10 @@ pub(super) fn terminal_run_status(
         let record: TerminalOutcome =
             serde_json::from_slice(bytes).map_err(|_| CommitError::InvalidManifest)?;
         if record.schema_version != POINTER_SCHEMA_VERSION
-            || record.connection_id != connection_id
+            || record.pipeline_id != pipeline_id
             || record.run_id != run_id
             || reference.path
-                != format!(
-                    "outcomes/{connection_id}/{run_id}/{}.json",
-                    record.attempt_id
-                )
+                != format!("outcomes/{pipeline_id}/{run_id}/{}.json", record.attempt_id)
             || !valid_segment(&record.attempt_id)
             || !matches!(
                 record.status,
@@ -1024,18 +1003,18 @@ mod clock_step_back_tests;
 #[path = "../../tests/unit/commit/run_manifest/maintenance_tests.rs"]
 mod maintenance_tests;
 
-/// Reads `connection_id`'s pointer and, if a prior run committed, returns an in-memory idle
+/// Reads `pipeline_id`'s pointer and, if a prior run committed, returns an in-memory idle
 /// manifest anchored at its newest inline committed run without modifying control state.
 pub fn read_idle_manifest(
     store: &mut impl CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     run_id: &str,
     attempt_id: &str,
     configuration: ManifestInputs,
     now: DateTime<Utc>,
     timeout: std::time::Duration,
 ) -> Result<Option<RunManifest>, CommitError> {
-    let Some(stored) = store.read(&super::pointer_path(connection_id), timeout)? else {
+    let Some(stored) = store.read(&super::pointer_path(pipeline_id), timeout)? else {
         return Ok(None);
     };
     check_pointer_object(&stored)?;
@@ -1044,7 +1023,7 @@ pub fn read_idle_manifest(
     Ok(Some(RunManifest {
         source_schema_observations: BTreeMap::new(),
         schema_version: POINTER_SCHEMA_VERSION,
-        connection_id: connection_id.to_owned(),
+        pipeline_id: pipeline_id.to_owned(),
         run_id: run_id.to_owned(),
         attempt_id: attempt_id.to_owned(),
         status: TerminalStatus::Succeeded,

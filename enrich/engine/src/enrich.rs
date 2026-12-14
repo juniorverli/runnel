@@ -1,4 +1,4 @@
-//! Parses and checks the `enrich` block of a Connection document. Every refusal is collected, so
+//! Parses and checks the `enrich` block of a Pipeline document. Every refusal is collected, so
 //! one run reports them all, each with its JSON pointer and a registered `ENR-*` code.
 
 use std::collections::BTreeSet;
@@ -21,7 +21,7 @@ pub(crate) const MAX_OPERATIONS: usize = 32;
 const MAX_KEY_COLUMNS: usize = 16;
 pub(crate) const MAX_NAME_BYTES: usize = 64;
 
-/// The default names of the columns Runnel puts on a record row of a raw-file connection.
+/// The default names of the columns Runnel puts on a record row of a raw-file pipeline.
 const DEFAULT_PATH: &str = "_runnel_file_path";
 const DEFAULT_SHA256: &str = "_runnel_file_sha256";
 const DEFAULT_CONTENT_TYPE: &str = "_runnel_file_content_type";
@@ -56,21 +56,21 @@ const ONLY_CODES: ListCodes = ListCodes {
     stream: "ENR-ONLY-LIST-INVALID",
 };
 
-/// Parses `block` (the value of `enrich`) against its Connection document. `input_columns` are the
+/// Parses `block` (the value of `enrich`) against its Pipeline document. `input_columns` are the
 /// columns the input rows are known to have, when the caller knows them (a `files` source that
 /// declares its columns). They are the names an operation may not take and the columns `from:
 /// input.<column>` may read. `None` means unknown: those two checks are skipped.
 pub fn parse(
     block: &Value,
-    connection: &Value,
+    pipeline: &Value,
     input_columns: Option<&BTreeSet<String>>,
 ) -> Result<EnrichBlock, Vec<Diagnostic>> {
-    let mut reader = Reader::new("connection");
-    if connection.get("transform").is_some() {
+    let mut reader = Reader::new("pipeline");
+    if pipeline.get("transform").is_some() {
         reader.push(
             "ENR-TRANSFORM-BLOCK-PRESENT",
             "/transform",
-            "A connection holds a transform block or an enrich block, not both: run the transform on the connection that reads this one's output.",
+            "A pipeline holds a transform block or an enrich block, not both: run the transform on the pipeline that reads this one's output.",
         );
     }
     let Some(map) = reader.object(block, "/enrich") else {
@@ -102,7 +102,7 @@ pub fn parse(
         "a stream name",
     );
     if let Some(stream) = &stream {
-        let streams: Vec<&str> = connection
+        let streams: Vec<&str> = pipeline
             .get("streams")
             .and_then(Value::as_array)
             .into_iter()
@@ -113,7 +113,7 @@ pub fn parse(
             reader.push(
                 "ENR-STREAM-UNKNOWN",
                 "/enrich/stream",
-                "The stream is not one of the connection's streams.",
+                "The stream is not one of the pipeline's streams.",
             );
         }
     }
@@ -122,7 +122,7 @@ pub fn parse(
         &mut reader,
         skip.as_ref(),
         stream.as_ref(),
-        connection,
+        pipeline,
         "/enrich/skip/stream",
         SKIP_CODES,
     );
@@ -131,7 +131,7 @@ pub fn parse(
         &mut reader,
         only.as_ref(),
         stream.as_ref(),
-        connection,
+        pipeline,
         "/enrich/only/stream",
         ONLY_CODES,
     );
@@ -181,7 +181,7 @@ pub(crate) struct Inputs<'a> {
     pub(crate) declared: Option<&'a BTreeSet<String>>,
 }
 
-/// A key list: a file or a stream of the connection that holds the keys, and the input column and the
+/// A key list: a file or a stream of the pipeline that holds the keys, and the input column and the
 /// list column they are matched on.
 fn read_list(
     reader: &mut Reader,
@@ -227,20 +227,20 @@ fn read_list(
     })
 }
 
-/// A list that reads a stream must read a stream of the connection that is not the input stream and
+/// A list that reads a stream must read a stream of the pipeline that is not the input stream and
 /// is selected with `full_refresh`, so that every run reads every key.
 fn check_list_stream(
     reader: &mut Reader,
     list: Option<&SkipConfig>,
     input: Option<&String>,
-    connection: &Value,
+    pipeline: &Value,
     at: &str,
     codes: ListCodes,
 ) {
     let Some(list_stream) = list.and_then(|list| list.stream.as_ref()) else {
         return;
     };
-    let selected = connection
+    let selected = pipeline
         .get("streams")
         .and_then(Value::as_array)
         .and_then(|streams| {

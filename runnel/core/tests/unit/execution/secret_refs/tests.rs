@@ -2,7 +2,7 @@ use super::*;
 use serde_json::json;
 
 fn refs(references: Value, config: Value) -> Result<SecretRefs> {
-    SecretRefs::from_connection(&json!({"secrets": references}), config.as_object().unwrap())
+    SecretRefs::from_pipeline(&json!({"secrets": references}), config.as_object().unwrap())
 }
 
 #[test]

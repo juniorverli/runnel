@@ -140,7 +140,7 @@ impl Described {
 pub(crate) struct Inspected {
     /// The columns in their order; empty when the table is absent.
     pub columns: Vec<Described>,
-    /// The comment of the table: the mark of the connection and stream that own it.
+    /// The comment of the table: the mark of the pipeline and stream that own it.
     pub comment: Option<String>,
 }
 

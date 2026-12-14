@@ -32,10 +32,10 @@ pub fn limit_value(found: &LimitStop) -> Value {
     value
 }
 
-pub(crate) fn emit_limit_event(connection: &str, run_id: &str, found: &LimitStop) {
+pub(crate) fn emit_limit_event(pipeline: &str, run_id: &str, found: &LimitStop) {
     log::emit(&json!({
         "event": "enrich.limit_reached",
-        "connection_id": connection,
+        "pipeline_id": pipeline,
         "run_id": run_id,
         "limit": limit_value(found),
     }));

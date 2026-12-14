@@ -21,7 +21,7 @@ pub(crate) struct SourceArgs {
 enum SourceCommand {
     /// List the manifests this binary ships and the ones under the bundle's manifests folder.
     List {
-        /// The bundle: the directory that holds `manifests/` and `connections/`.
+        /// The bundle: the directory that holds `manifests/` and `pipelines/`.
         #[arg(long, default_value = ".")]
         dir: PathBuf,
     },
@@ -30,7 +30,7 @@ enum SourceCommand {
         /// A manifest id `source list` shows.
         #[arg(value_name = "ID")]
         id: String,
-        /// The bundle: the directory that holds `manifests/` and `connections/`.
+        /// The bundle: the directory that holds `manifests/` and `pipelines/`.
         #[arg(long, default_value = ".")]
         dir: PathBuf,
     },

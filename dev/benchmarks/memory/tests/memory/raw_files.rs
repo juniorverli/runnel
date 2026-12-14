@@ -20,7 +20,7 @@ const FILE_BYTES: u64 = 200 * MIB as u64;
 /// body, the engine's read buffers, a page of one record and the writer's first part. The file itself
 /// is 200 MiB, so any buffering of it would show.
 const RAW_FILES_PEAK_CEILING_BYTES: usize = 40 * MIB;
-const FILES_CONNECTION: &str = "raw-files-memory";
+const FILES_PIPELINE: &str = "raw-files-memory";
 const FILE_ORIGIN: &str = "https://media.example.com";
 const BYTE_PATTERN_SALT: u8 = 0x5a;
 
@@ -116,7 +116,7 @@ fn load_raw_files(name: &str) -> runnel_core::ValidatedConfiguration {
     object_fixtures::register_objects();
     let dir = scenario_dir(name);
     let source = dir.join("manifest.json");
-    let connection = dir.join("connection.yaml");
+    let pipeline = dir.join("pipeline.yaml");
     let destination = dir.join("destination.yaml");
     std::fs::write(
         &source,
@@ -138,9 +138,9 @@ fn load_raw_files(name: &str) -> runnel_core::ValidatedConfiguration {
     )
     .unwrap();
     std::fs::write(
-        &connection,
+        &pipeline,
         format!(
-            "id: {FILES_CONNECTION}\nstreams:\n  - name: memo_files\n    sync_mode: full_refresh\n    files:\n      allowed_origins: [\"{FILE_ORIGIN}\"]\n      content_types: [audio/ogg]\n      max_file_bytes: 268435456\n      max_run_bytes: 1073741824\n      max_files_per_run: 10\n      concurrency: 2\n      upload_chunk_bytes: 4194304\n      timeouts: {{first_byte_seconds: 30, idle_seconds: 30, file_seconds: 300}}\n"
+            "id: {FILES_PIPELINE}\nstreams:\n  - name: memo_files\n    sync_mode: full_refresh\n    files:\n      allowed_origins: [\"{FILE_ORIGIN}\"]\n      content_types: [audio/ogg]\n      max_file_bytes: 268435456\n      max_run_bytes: 1073741824\n      max_files_per_run: 10\n      concurrency: 2\n      upload_chunk_bytes: 4194304\n      timeouts: {{first_byte_seconds: 30, idle_seconds: 30, file_seconds: 300}}\n"
         ),
     )
     .unwrap();
@@ -149,7 +149,7 @@ fn load_raw_files(name: &str) -> runnel_core::ValidatedConfiguration {
         "type: gcs\nbucket: example-bucket\nprefix: survey_memos\nformat: parquet\nwrite_mode: append\nschema: {\"type\":\"object\",\"required\":[\"id\"],\"properties\":{\"id\":{\"type\":\"string\"},\"surveyId\":{\"type\":\"string\"}}}\n",
     )
     .unwrap();
-    fixture_connection::load(&source, &connection, &destination)
+    fixture_pipeline::load(&source, &pipeline, &destination)
         .unwrap_or_else(|_| panic!("{name}: the raw-files configuration must validate"))
 }
 
@@ -222,7 +222,7 @@ fn a_256_mib_instance_lands_a_200_mib_file_within_its_run_budget() {
     let inner = runnel_formats::ConfiguredRecordSink::new(
         files_store,
         destination,
-        loaded.connection_id.clone(),
+        loaded.pipeline_id.clone(),
         run_id.clone(),
         attempt_id.clone(),
         runnel_formats::BatchLimits {
@@ -249,7 +249,7 @@ fn a_256_mib_instance_lands_a_200_mib_file_within_its_run_budget() {
         .plan
         .execute_and_commit_selected_streams(
             &mut control,
-            &loaded.connection_id,
+            &loaded.pipeline_id,
             run_id,
             attempt_id,
             "memory-proof-worker",
@@ -297,7 +297,7 @@ fn a_256_mib_instance_lands_a_200_mib_file_within_its_run_budget() {
     assert_eq!(object["metadata"]["runnel-sha256"], digest);
     assert_eq!(report["files"]["0"]["counts"]["stored"], 1);
     assert_eq!(report["files"]["0"]["stored_bytes"], FILE_BYTES);
-    assert_eq!(store.pointer(FILES_CONNECTION).streams.len(), 1);
+    assert_eq!(store.pointer(FILES_PIPELINE).streams.len(), 1);
     // The run's own estimate stays inside the 72 MiB budget, with the files reservation in it.
     assert!(report["memory_estimate"]["peak_bytes"].as_u64().unwrap() <= 72 * MIB as u64);
     assert!(

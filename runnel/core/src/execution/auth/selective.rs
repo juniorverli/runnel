@@ -1,4 +1,4 @@
-//! `SelectiveAuthenticator`: the connection's non-secret config chooses one
+//! `SelectiveAuthenticator`: the pipeline's non-secret config chooses one
 //! child by name at `authenticator_selection_path`, while compiling. Only
 //! the selected child runs, and only it must have its credentials; the
 //! others are still validated structurally (schema, component allowlist,

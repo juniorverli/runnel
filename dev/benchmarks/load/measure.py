@@ -34,9 +34,9 @@ with tempfile.TemporaryDirectory(prefix="runnel-load-") as directory:
         "type": "gcs", "bucket": "example-bucket",
         "format": "parquet",
     }))
-    connection = directory / "connection.yaml"
-    connection.write_text(json.dumps({
-        "api_version": "runnel/v1", "kind": "connection", "id": "load-example",
+    pipeline = directory / "pipeline.yaml"
+    pipeline.write_text(json.dumps({
+        "api_version": "runnel/v1", "kind": "pipeline", "id": "load-example",
         "source": source.name, "destination": destination.name,
         "output": {
             "write_mode": "append", "prefix": "load/",
@@ -61,7 +61,7 @@ with tempfile.TemporaryDirectory(prefix="runnel-load-") as directory:
         for label, binary in order:
             walls, rss = samples[label]
             report = directory / "time.txt"
-            command = [str(binary), "validate", "--connection", str(connection), "--json"]
+            command = [str(binary), "validate", "--pipeline", str(pipeline), "--json"]
             if bsd_time:
                 command = ["/usr/bin/time", "-l", "-o", str(report), *command]
             with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as error:
@@ -79,7 +79,7 @@ with tempfile.TemporaryDirectory(prefix="runnel-load-") as directory:
                                 if "maximum resident set size" in line))
             else:
                 rss.append(usage.ru_maxrss / rss_per_mib)
-        result = subprocess.run([str(args.bin_dir / "examples" / "measure_load"), str(connection)],
+        result = subprocess.run([str(args.bin_dir / "examples" / "measure_load"), str(pipeline)],
                                 capture_output=True, text=True, check=True)
         loads.append(float(result.stdout))
     for label, _ in variants:

@@ -18,10 +18,10 @@ use runnel_runtime::result::{Console, Process};
 use super::report::{CountReport, PlanDisposition, PlanReport};
 use super::shared::{
     READ_TIMEOUT, RunArguments, dedup_refusal_detail, open_failed, open_refusal_detail, open_store,
-    refuse, rfc, snapshot_connection,
+    refuse, rfc, snapshot_pipeline,
 };
-use super::{ConnectionArgs, DedupArg};
-use crate::commands::open::{Open, Opened, open_connection};
+use super::{DedupArg, PipelineArgs};
+use crate::commands::open::{Open, Opened, open_pipeline};
 use runnel_core::destinations::ControlAccess;
 
 /// Where the counts of the plan come from.
@@ -36,7 +36,7 @@ enum CountArg {
 #[derive(clap::Args)]
 pub(crate) struct PlanArgs {
     #[command(flatten)]
-    target: ConnectionArgs,
+    target: PipelineArgs,
     /// The stream: its name, or `namespace/name`.
     #[arg(long)]
     stream: String,
@@ -82,8 +82,8 @@ struct Basis {
 
 fn execute(mut args: PlanArgs, console: &mut dyn Console) -> u8 {
     let json = args.json;
-    let given = args.target.connection.clone();
-    let _snapshot = match snapshot_connection(&mut args.target.connection) {
+    let given = args.target.pipeline.clone();
+    let _snapshot = match snapshot_pipeline(&mut args.target.pipeline) {
         Ok(snapshot) => snapshot,
         Err(error) => {
             console.err(&format!("runnel repair plan configuration: {error}"));
@@ -98,13 +98,13 @@ fn execute(mut args: PlanArgs, console: &mut dyn Console) -> u8 {
         mut clock,
         limits,
         ..
-    } = match open_connection(&Open {
-        connection: args.target.connection.as_deref(),
+    } = match open_pipeline(&Open {
+        pipeline: args.target.pipeline.as_deref(),
         control_database: None,
         resources: &args.resources,
         stream: Some(&args.stream),
         repair: true,
-        connection_pin: None,
+        pipeline_pin: None,
         runs_sharing: 1,
     }) {
         Ok(opened) => opened,
@@ -124,7 +124,7 @@ fn execute(mut args: PlanArgs, console: &mut dyn Console) -> u8 {
         }
     };
     let pointer = match store.as_mut() {
-        Some(store) => match read_pointer_snapshot(store, &loaded.connection_id, READ_TIMEOUT) {
+        Some(store) => match read_pointer_snapshot(store, &loaded.pipeline_id, READ_TIMEOUT) {
             Ok(pointer) => pointer,
             Err(error) => {
                 return refuse(
@@ -154,7 +154,7 @@ fn execute(mut args: PlanArgs, console: &mut dyn Console) -> u8 {
         Err(refusal) => return refused(console, refusal),
     };
     let request = RepairRequest {
-        connection_id: &loaded.connection_id,
+        pipeline_id: &loaded.pipeline_id,
         stream: &args.stream,
         from: &from,
         to: &to,
@@ -245,7 +245,7 @@ fn execute(mut args: PlanArgs, console: &mut dyn Console) -> u8 {
                     (Some(store), Some(pointer)) => {
                         match count_view_by_day(
                             store,
-                            &loaded.connection_id,
+                            &loaded.pipeline_id,
                             &resolution.stream,
                             pointer,
                             READ_TIMEOUT,
@@ -274,7 +274,7 @@ fn execute(mut args: PlanArgs, console: &mut dyn Console) -> u8 {
                     (Some(store), Some(pointer)) => {
                         match count_view_by_data(
                             store,
-                            &loaded.connection_id,
+                            &loaded.pipeline_id,
                             &resolution,
                             pointer,
                             format,
@@ -315,7 +315,7 @@ fn execute(mut args: PlanArgs, console: &mut dyn Console) -> u8 {
                     (Some(store), Some(pointer)) => {
                         match count_view_by_day(
                             store,
-                            &loaded.connection_id,
+                            &loaded.pipeline_id,
                             &resolution.stream,
                             pointer,
                             READ_TIMEOUT,
@@ -338,7 +338,7 @@ fn execute(mut args: PlanArgs, console: &mut dyn Console) -> u8 {
                     .as_mut()
                     .map(|s| s as &mut dyn runnel_core::commit::CommitControlPort);
                 let source_count = match loaded.plan.count_repair_from_source(
-                    &loaded.connection_id,
+                    &loaded.pipeline_id,
                     store_port,
                     &mut decode_committed_rows,
                     &mut *http,
@@ -413,7 +413,7 @@ fn execute(mut args: PlanArgs, console: &mut dyn Console) -> u8 {
         })
         .unwrap_or_default();
     let run_arguments = RunArguments {
-        connection: given
+        pipeline: given
             .as_deref()
             .map(|path| path.to_string_lossy().into_owned())
             .unwrap_or_default(),
@@ -425,7 +425,7 @@ fn execute(mut args: PlanArgs, console: &mut dyn Console) -> u8 {
         allow_before_start_date: args.allow_before_start_date,
     };
     let plan = PlanReport {
-        connection_id: loaded.connection_id.clone(),
+        pipeline_id: loaded.pipeline_id.clone(),
         stream: stream_label(&resolution.stream),
         from: resolution.from,
         to: resolution.to,
@@ -518,7 +518,7 @@ fn resolve_arguments(
             .ok_or_else(|| {
                 RepairRefusal::new(
                     RepairRefusalCode::NoLiveCursor,
-                    "the stream has no committed cursor; run the connection first, a repair only fills behind the live cursor",
+                    "the stream has no committed cursor; run the pipeline first, a repair only fills behind the live cursor",
                 )
             })?),
     };

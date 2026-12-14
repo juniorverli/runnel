@@ -283,7 +283,7 @@ impl PgControlStore {
 
     /// Connect with `password` to a control table that a run already made. Nothing is created:
     /// without the schema or the table the result is `None`, so the operator commands report an
-    /// unknown connection and never make a store.
+    /// unknown pipeline and never make a store.
     pub fn open_existing(
         config: &DestinationConfig,
         password: &str,

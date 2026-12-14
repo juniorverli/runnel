@@ -1,4 +1,4 @@
-//! The stage of an enrich connection: from the captured input rows of the window to the rows of each
+//! The stage of an enrich pipeline: from the captured input rows of the window to the rows of each
 //! output table.
 //!
 //! [`EnrichProducer`] is the closure the shared derived-output runner calls for each output. It reads
@@ -166,7 +166,7 @@ pub fn refuse(code: &'static str, path: &str, message: &str) -> ExecutionError {
 pub struct EnrichProducer {
     pub block: EnrichBlock,
     pub skip_base: std::path::PathBuf,
-    pub connection: String,
+    pub pipeline: String,
     /// The planned operations of each table.
     pub tables: BTreeMap<String, TablePlan>,
     pub cache: Arc<dyn ResultCache>,
@@ -191,7 +191,7 @@ pub struct EnrichProducer {
 impl EnrichProducer {
     pub fn new(
         block: EnrichBlock,
-        connection: String,
+        pipeline: String,
         tables: BTreeMap<String, TablePlan>,
         cache: Arc<dyn ResultCache>,
         models: Arc<ModelFactory>,
@@ -200,7 +200,7 @@ impl EnrichProducer {
         Self {
             block,
             skip_base: std::path::PathBuf::from("."),
-            connection,
+            pipeline,
             tables,
             cache,
             models,
@@ -321,7 +321,7 @@ impl EnrichProducer {
                 })
         };
         let at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
-        let mut options = RunOptions::new(self.connection.clone(), at.clone());
+        let mut options = RunOptions::new(self.pipeline.clone(), at.clone());
         options.prior_run_calls = self.totals.get().provider_calls;
         if let Some(journal) = &self.journal
             && let Some(budget) = self.block.budget.as_ref()
@@ -773,7 +773,7 @@ pub fn limit_message(
         None => ("", None),
     };
     let raise = match reached.level {
-        Level::Connection => format!("Raise {}", reached.key),
+        Level::Pipeline => format!("Raise {}", reached.key),
         Level::Global => format!("Raise RUNNEL_TOKEN_LIMIT (ledger {})", reached.ledger),
     };
     let mut text = format!(

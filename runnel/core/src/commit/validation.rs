@@ -46,8 +46,8 @@ fn manifest_inputs_are_safe(inputs: &ManifestInputs) -> bool {
     [
         &inputs.source_sha256,
         &inputs.source_semantic_sha256,
-        &inputs.connection_sha256,
-        &inputs.connection_semantic_sha256,
+        &inputs.pipeline_sha256,
+        &inputs.pipeline_semantic_sha256,
         &inputs.destination_sha256,
         &inputs.destination_semantic_sha256,
     ]
@@ -149,7 +149,7 @@ pub fn valid_segment(value: &str) -> bool {
 
 pub(crate) fn output_is_attempt_scoped(
     path: &str,
-    connection: &str,
+    pipeline: &str,
     run: &str,
     attempt: &str,
 ) -> bool {
@@ -162,7 +162,7 @@ pub(crate) fn output_is_attempt_scoped(
     }
     parts
         .windows(4)
-        .any(|window| window == ["staging", connection, run, attempt])
+        .any(|window| window == ["staging", pipeline, run, attempt])
         && parts.len() > 4
 }
 
@@ -170,15 +170,15 @@ pub(crate) fn output_is_attempt_scoped(
 /// staged objects a full-refresh continuation was authorized to publish.
 pub(crate) fn output_is_scoped_to(
     path: &str,
-    connection: &str,
+    pipeline: &str,
     run: &str,
     attempt: &str,
     carried: &[super::AttemptScope],
 ) -> bool {
-    output_is_attempt_scoped(path, connection, run, attempt)
-        || carried.iter().any(|scope| {
-            output_is_attempt_scoped(path, connection, &scope.run_id, &scope.attempt_id)
-        })
+    output_is_attempt_scoped(path, pipeline, run, attempt)
+        || carried
+            .iter()
+            .any(|scope| output_is_attempt_scoped(path, pipeline, &scope.run_id, &scope.attempt_id))
 }
 
 #[cfg(test)]

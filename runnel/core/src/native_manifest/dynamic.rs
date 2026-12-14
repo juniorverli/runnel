@@ -2,10 +2,10 @@
 //! `DynamicDeclarativeStream` entries and back.
 //!
 //! A group is a stream template and a list of instances. The list is written in the manifest
-//! (`values`), read from the Connection's config (`config_path`) or read from a request
+//! (`values`), read from the Pipeline's config (`config_path`) or read from a request
 //! (`request`). Each instance becomes one stream: the template with every text that reads
 //! `{{ instance.<field> }}` rendered over the instance. The name of the template is such a text,
-//! so each instance has a stream of its own. The engine resolves the groups when the Connection
+//! so each instance has a stream of its own. The engine resolves the groups when the Pipeline
 //! loads, before streams are selected, and keeps its own bounds: 256 streams in all, 1 MiB of
 //! instances, 16 MiB of generated definitions, 256 mappings for a group.
 

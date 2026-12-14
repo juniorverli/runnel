@@ -18,7 +18,7 @@ fn repo_path(relative: &str) -> PathBuf {
         .join(relative)
 }
 
-fn connection(relative: &str) -> Value {
+fn pipeline(relative: &str) -> Value {
     let text = std::fs::read_to_string(repo_path(relative)).unwrap();
     serde_saphyr::from_str(&text).unwrap()
 }
@@ -41,7 +41,7 @@ fn repository_manifests_need_no_engine() {
     reset();
     crate::load_source_execution(
         &repo_path("sources/pokeapi/manifest.yaml"),
-        connection("runnel/core/tests/fixtures/legacy-project/pokeapi/connection.yaml"),
+        pipeline("runnel/core/tests/fixtures/legacy-project/pokeapi/pipeline.yaml"),
     )
     .unwrap_or_else(|error| panic!("the checked-in PokeAPI example must load: {error}"));
     assert_engine_sources("sources/pokeapi/manifest.yaml", POKEAPI_ENGINE_SOURCES);

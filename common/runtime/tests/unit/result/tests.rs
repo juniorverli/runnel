@@ -43,7 +43,7 @@ fn terminal_manifest(status: TerminalStatus) -> RunManifest {
         continuation: Default::default(),
         source_schema_observations: Default::default(),
         schema_version: runnel_core::commit::POINTER_SCHEMA_VERSION,
-        connection_id: "connection-a".into(),
+        pipeline_id: "pipeline-a".into(),
         run_id: "run-1".into(),
         attempt_id: "attempt-1".into(),
         status,

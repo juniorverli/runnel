@@ -160,7 +160,7 @@ pub(crate) fn streams() -> Vec<FlatStream> {
 
 pub(crate) fn target(streams: &[FlatStream]) -> FlatPartsTarget<'_> {
     FlatPartsTarget {
-        connection_id: CONN,
+        pipeline_id: CONN,
         prefix: PREFIX,
         raw_path: CONN,
         streams,
@@ -190,16 +190,16 @@ pub(crate) fn commit(store: &mut Store, run: &str, objects: Vec<ObjectRef>, repl
     commit_as(store, CONN, KEY, run, objects, replace);
 }
 
-/// As [`commit`], for the connection `connection` and the pointer key `key` of its stream.
+/// As [`commit`], for the pipeline `pipeline` and the pointer key `key` of its stream.
 pub(crate) fn commit_as(
     store: &mut Store,
-    connection: &str,
+    pipeline: &str,
     key: &str,
     run: &str,
     objects: Vec<ObjectRef>,
     replace: bool,
 ) {
-    let path = pointer_path(connection);
+    let path = pointer_path(pipeline);
     let current = CommitControlPort::read(store, &path, T).unwrap();
     let mut pointer = current
         .as_ref()
@@ -324,7 +324,7 @@ fn only_committed_objects_are_published_with_sequential_deterministic_names() {
     assert_eq!(raw(&store)[2].1, b"r3-0");
     // The record lives in the hidden area, never under the raw prefix.
     assert!(store.client().fake().control.contains_key(&format!(
-        "{BUCKET}/_runnel/control/connections/{CONN}/flat-parts/items.json"
+        "{BUCKET}/_runnel/control/pipelines/{CONN}/flat-parts/items.json"
     )));
 }
 
@@ -944,7 +944,7 @@ fn the_layout_is_off_by_default_validated_and_refused_with_iceberg() {
     }
     // The hidden area's directories are inside it; naming a prefix after one cannot collide.
     for prefix in [
-        "connections/x",
+        "pipelines/x",
         "commits",
         "control",
         "config",
@@ -1719,7 +1719,7 @@ mod compaction_tests {
         assert_eq!(names(&store).len(), 2);
         assert_eq!(
             record_path(CONN, "items"),
-            "connections/conn/flat-parts-compaction/items.json"
+            "pipelines/conn/flat-parts-compaction/items.json"
         );
     }
 }
@@ -1746,7 +1746,7 @@ fn legacy_list(store: &mut Store, days: &[&str]) -> Vec<ObjectRef> {
     let last = PublishedIdentity::from(objects.last().unwrap());
     let record = json!({
         "schema_version": 1,
-        "connection_id": CONN,
+        "pipeline_id": CONN,
         "stream": KEY,
         "pointer_generation": generation,
         "run_id": "r1",

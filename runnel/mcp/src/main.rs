@@ -1,6 +1,6 @@
 //! The `runnel-mcp` binary: a Model Context Protocol server over stdio that offers the read and
 //! validation commands of `runnel` as tools, so an AI agent can write, validate and test a
-//! connection. It runs the `runnel` executable for every command and holds no extraction or
+//! pipeline. It runs the `runnel` executable for every command and holds no extraction or
 //! validation logic. See docs/operations/mcp.md.
 mod audit;
 mod child;
@@ -75,11 +75,11 @@ struct Cli {
     /// Emit machine-readable JSON on stdout and errors on stderr.
     #[arg(long, global = true)]
     json: bool,
-    /// The working directory. Every path a tool receives, and every document a connection links,
+    /// The working directory. Every path a tool receives, and every document a pipeline links,
     /// must be inside it; a path that leaves it is refused.
     #[arg(long, value_name = "DIR", required = true)]
     workdir: Option<PathBuf>,
-    /// Offer tools with effects, such as creating Connections, running Connections and changing
+    /// Offer tools with effects, such as creating Pipelines, running Pipelines and changing
     /// state. Without this flag those calls are refused. Requires --audit-log.
     #[arg(long)]
     allow_effects: bool,
@@ -90,10 +90,10 @@ struct Cli {
     /// links followed, because a tool could read or change it there.
     #[arg(long, value_name = "FILE")]
     audit_log: Option<PathBuf>,
-    /// Let a tool load only this Connection document, a path from the working directory. Repeat
-    /// for several. Without one, a tool loads any Connection inside the working directory.
+    /// Let a tool load only this Pipeline document, a path from the working directory. Repeat
+    /// for several. Without one, a tool loads any Pipeline inside the working directory.
     #[arg(long, value_name = "PATH")]
-    allow_connection: Vec<PathBuf>,
+    allow_pipeline: Vec<PathBuf>,
     /// Let a tool read or write only a destination at this place: a bucket, a directory, or a
     /// database host and schema (`host/schema`). A place below the one named is allowed. Repeat
     /// for several. Without one, any destination.
@@ -241,7 +241,7 @@ fn open_audit_log(cli: &Cli, workdir: &Workdir, policy: &Policy) -> Result<Optio
     // not lead to it: the working directory and every path an allow-list names are out.
     // A location is a bucket or a path; a bucket name read as a path from the working directory
     // lies inside it, which is the first entry already, and an absolute path is taken as it is.
-    let places = policy.connections.iter().cloned().chain(
+    let places = policy.pipelines.iter().cloned().chain(
         cli.allow_destination_location
             .iter()
             .filter_map(|place| Workdir::resolve(&workdir.root().join(place))),
@@ -271,28 +271,24 @@ fn open_audit_log(cli: &Cli, workdir: &Workdir, policy: &Policy) -> Result<Optio
     })
 }
 
-/// The lists and the bound of the server. A Connection on the list is a path in the working
+/// The lists and the bound of the server. A Pipeline on the list is a path in the working
 /// directory, read from its root, as the path of a tool argument is.
 fn policy(cli: &Cli, workdir: &Workdir) -> Result<Policy, String> {
-    let mut connections = Vec::new();
-    for path in &cli.allow_connection {
+    let mut pipelines = Vec::new();
+    for path in &cli.allow_pipeline {
         let resolved = path
             .to_str()
-            .and_then(|text| {
-                workdir
-                    .inside(workdir.root(), text, "/allow-connection")
-                    .ok()
-            })
+            .and_then(|text| workdir.inside(workdir.root(), text, "/allow-pipeline").ok())
             .ok_or_else(|| {
                 refusal(
                     ALLOW_LIST_INVALID,
                     &format!(
-                        "--allow-connection {} is not a path inside the working directory.",
+                        "--allow-pipeline {} is not a path inside the working directory.",
                         path.display()
                     ),
                 )
             })?;
-        connections.push(resolved);
+        pipelines.push(resolved);
     }
     if cli.allow_destination_location.iter().any(String::is_empty) {
         return Err(refusal(
@@ -301,7 +297,7 @@ fn policy(cli: &Cli, workdir: &Workdir) -> Result<Policy, String> {
         ));
     }
     Ok(Policy::new(
-        connections,
+        pipelines,
         cli.allow_destination_location.clone(),
         cli.max_destructive_calls,
     ))

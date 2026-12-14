@@ -50,7 +50,7 @@ pub struct RedshiftDestinationConfig {
     pub target_schema: String,
     /// `overwrite` replaces a stream table with the rows of the run; `append` adds to it.
     pub mode: CoreWriteMode,
-    /// The record schema the connection declares (`schema`), projected to the typed columns.
+    /// The record schema the pipeline declares (`schema`), projected to the typed columns.
     pub record_schema: Value,
     pub cluster_identifier: Option<String>,
     pub workgroup_name: Option<String>,
@@ -177,7 +177,7 @@ impl LoadedDestination for RedshiftLoadedDestination {
             "RNL-REDSHIFT-DESTINATION-MISMATCH",
             "destination",
             "/schema",
-            "Redshift destination output identity does not match the selected connection.",
+            "Redshift destination output identity does not match the selected pipeline.",
         )
     }
 
@@ -316,7 +316,7 @@ impl DestinationContract for RedshiftContract {
     }
 }
 
-/// The record schema of the document: `schema`, or an open object when the connection declares
+/// The record schema of the document: `schema`, or an open object when the pipeline declares
 /// none, in which case a table holds the payload and the control columns only.
 fn record_schema(destination: &Value) -> Value {
     destination
@@ -334,7 +334,7 @@ fn valid_target_schema(name: &str) -> bool {
         && name.len() <= crate::columns::MAX_IDENTIFIER_BYTES
 }
 
-/// Validate a Redshift destination document. `schema` is the record schema the connection
+/// Validate a Redshift destination document. `schema` is the record schema the pipeline
 /// declares, as for every table destination; the database schema is `target_schema`.
 ///
 /// # Errors

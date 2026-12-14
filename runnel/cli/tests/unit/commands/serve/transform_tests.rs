@@ -36,7 +36,7 @@ fn environment(command: &Command, name: &str) -> Option<Option<String>> {
 fn a_transform_run_gets_the_document_the_key_json_and_one_run_share_of_the_memory() {
     let runner = runner(Some(1024 * MIB), 4);
     let command = runner.command(
-        Path::new("/srv/derived/connection.yaml"),
+        Path::new("/srv/derived/pipeline.yaml"),
         None,
         "after:00000000-0000-4000-8000-000000000001",
     );
@@ -45,8 +45,8 @@ fn a_transform_run_gets_the_document_the_key_json_and_one_run_share_of_the_memor
         arguments(&command),
         [
             "run",
-            "--connection",
-            "/srv/derived/connection.yaml",
+            "--pipeline",
+            "/srv/derived/pipeline.yaml",
             "--idempotency-key=after:00000000-0000-4000-8000-000000000001",
             "--json",
             "--memory-limit-bytes",
@@ -59,7 +59,7 @@ fn a_transform_run_gets_the_document_the_key_json_and_one_run_share_of_the_memor
         Some(Some((256 * MIB).to_string()))
     );
     // No pin is set, and none is inherited.
-    assert_eq!(environment(&command, CONNECTION_PIN_ENV), Some(None));
+    assert_eq!(environment(&command, PIPELINE_PIN_ENV), Some(None));
 }
 
 #[test]
@@ -79,7 +79,7 @@ fn a_transform_child_never_inherits_the_serve_token_variables() {
 fn a_pinned_entry_hands_its_pin_to_transform() {
     let pin = "ab".repeat(32);
     let command = runner(None, 2).command(Path::new("c.yaml"), Some(&pin), "key");
-    assert_eq!(environment(&command, CONNECTION_PIN_ENV), Some(Some(pin)));
+    assert_eq!(environment(&command, PIPELINE_PIN_ENV), Some(Some(pin)));
     assert!(!arguments(&command).contains(&"--memory-limit-bytes".to_owned()));
 }
 
@@ -95,16 +95,13 @@ fn the_memory_share_divides_the_project_memory_among_its_runs() {
 
 #[test]
 fn a_refusal_keeps_transform_diagnostics_at_the_entry_place() {
-    let output = r#"[{"code":"RNL-TRANSFORM-SQL-SYNTAX","document":"connection","path":"/transform/outputs/legs/sql","message":"m"}]"#;
+    let output = r#"[{"code":"RNL-TRANSFORM-SQL-SYNTAX","document":"pipeline","path":"/transform/outputs/legs/sql","message":"m"}]"#;
     let found = refusal(2, output);
     assert_eq!(found.len(), 2);
     assert_eq!(found[0]["code"], project::TRANSFORM_INVALID);
-    assert_eq!(found[0]["path"], "/connections/2");
+    assert_eq!(found[0]["path"], "/pipelines/2");
     assert_eq!(found[1]["code"], "RNL-TRANSFORM-SQL-SYNTAX");
-    assert_eq!(
-        found[1]["path"],
-        "/connections/2/transform/outputs/legs/sql"
-    );
+    assert_eq!(found[1]["path"], "/pipelines/2/transform/outputs/legs/sql");
     let plain = refusal(0, "transform: something else");
     assert_eq!(plain.len(), 1);
     assert_eq!(plain[0]["detail"], "transform: something else");

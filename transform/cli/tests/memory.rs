@@ -7,9 +7,9 @@
 //! counts requested bytes, not RSS.
 //!
 //! The workload is the one the audit measured: an origin view of rows of about 365 bytes, written
-//! by the real object writer to a local directory, and a connection with two outputs, one
+//! by the real object writer to a local directory, and a pipeline with two outputs, one
 //! projection that keeps every row and one aggregation into 50 groups, written with
-//! `append_deduped` to a second local directory. The measured call is `runnel-transform run --connection`
+//! `append_deduped` to a second local directory. The measured call is `runnel-transform run --pipeline`
 //! with no other flag and no environment variable: the command's own entry, its own stores, its
 //! default limits. Both directories are on disk, so the heap holds no object of either.
 //!
@@ -18,8 +18,8 @@
 //!
 //! Run `cargo test -p runnel-transform-cli --locked --test memory -- --nocapture` to print the numbers.
 
-#[path = "../../../dev/test-fixtures/src/connection.rs"]
-mod fixture_connection;
+#[path = "../../../dev/test-fixtures/src/pipeline.rs"]
+mod fixture_pipeline;
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::collections::BTreeMap;
@@ -299,7 +299,7 @@ impl World {
         });
         write(&dir.join("source.json"), &source.to_string());
         write(
-            &dir.join("connection.json"),
+            &dir.join("pipeline.json"),
             &json!({"id": ORIGIN_ID, "streams": [{"name": "items", "sync_mode": "full_refresh"}]})
                 .to_string(),
         );
@@ -311,9 +311,9 @@ impl World {
             })
             .to_string(),
         );
-        let origin = fixture_connection::load(
+        let origin = fixture_pipeline::load(
             &dir.join("source.json"),
-            &dir.join("connection.json"),
+            &dir.join("pipeline.json"),
             &dir.join("destination.json"),
         )
         .unwrap_or_else(|error| panic!("origin admission failed: {error:?}"));
@@ -384,20 +384,20 @@ impl World {
         }
     }
 
-    /// Writes the derived project: the view source, the connection with its two outputs, and the
+    /// Writes the derived project: the view source, the pipeline with its two outputs, and the
     /// local destination.
     fn write_derived(&self) -> PathBuf {
-        // The project directory is the `connections` folder of a bundle, beside its `manifests`.
-        let dir = self.dir.join("project/connections");
+        // The project directory is the `pipelines` folder of a bundle, beside its `manifests`.
+        let dir = self.dir.join("project/pipelines");
         write(
             &dir.join("../manifests/origin/manifest.yaml"),
             &format!(
-                "api_version: runnel/v1\nkind: runnel-view\norigin:\n  connection_id: {ORIGIN_ID}\n  path: {}\n  format: parquet\nstreams:\n  - name: items\n",
+                "api_version: runnel/v1\nkind: runnel-view\norigin:\n  pipeline_id: {ORIGIN_ID}\n  path: {}\n  format: parquet\nstreams:\n  - name: items\n",
                 self.raw().display()
             ),
         );
-        let connection = json!({
-            "api_version": "runnel/v1", "kind": "connection", "id": DERIVED_ID,
+        let pipeline = json!({
+            "api_version": "runnel/v1", "kind": "pipeline", "id": DERIVED_ID,
             "source": {"manifest": "origin"},
             "destination": {
                 "manifest": "local",
@@ -426,10 +426,10 @@ impl World {
                 }
             }
         });
-        write(&dir.join("connection.json"), &connection.to_string());
+        write(&dir.join("pipeline.json"), &pipeline.to_string());
         write(&dir.join("transform/items_clean.sql"), PROJECTION);
         write(&dir.join("transform/items_por_categoria.sql"), AGGREGATION);
-        dir.join("connection.json")
+        dir.join("pipeline.json")
     }
 
     /// The rows the committed view of an output table holds.
@@ -457,15 +457,11 @@ struct Cli {
     run: RunArgs,
 }
 
-/// `runnel-transform run --connection <file>`, with no other flag, through the command's own entry and
+/// `runnel-transform run --pipeline <file>`, with no other flag, through the command's own entry and
 /// stores. Returns the exit code, what the command printed, and the peak heap above the baseline.
-fn transform_run(connection: &Path) -> (u8, String, usize) {
+fn transform_run(pipeline: &Path) -> (u8, String, usize) {
     use clap::Parser;
-    let cli = Cli::parse_from([
-        "transform-run",
-        "--connection",
-        connection.to_str().unwrap(),
-    ]);
+    let cli = Cli::parse_from(["transform-run", "--pipeline", pipeline.to_str().unwrap()]);
     let mut console = command::Collect::default();
     let baseline = reset_peak();
     let code = command::execute(&cli.run, &ProcessStores, &NeverCancelled, &mut console);
@@ -478,8 +474,8 @@ fn transform_run(connection: &Path) -> (u8, String, usize) {
 fn measure(rows: usize) -> usize {
     let world = World::new(&rows.to_string());
     world.publish_origin(rows);
-    let connection = world.write_derived();
-    let (code, printed, peak) = transform_run(&connection);
+    let pipeline = world.write_derived();
+    let (code, printed, peak) = transform_run(&pipeline);
     assert_eq!(code, 0, "{rows} rows: the run failed: {printed}");
     assert_eq!(world.output_rows("items_clean"), rows as u64);
     assert_eq!(world.output_rows("items_por_categoria"), 50);
@@ -539,7 +535,7 @@ fn print_the_peak_at_several_sizes() {
 /// Not a test: writes the workload to a directory, for measuring the `runnel-transform` binary itself under
 /// `/usr/bin/time -l` or a cgroup. `RUNNEL_TRANSFORM_MEMORY_FIXTURE_DIR` names an absolute directory, which
 /// is replaced, and `RUNNEL_TRANSFORM_MEMORY_FIXTURE_ROWS` the rows of the origin. Then run
-/// `runnel-transform run --connection <dir>/project/connection.json`.
+/// `runnel-transform run --pipeline <dir>/project/pipeline.json`.
 #[test]
 #[ignore = "writes a fixture for measuring the binary; needs RUNNEL_TRANSFORM_MEMORY_FIXTURE_DIR and RUNNEL_TRANSFORM_MEMORY_FIXTURE_ROWS"]
 fn write_the_workload_for_measuring_the_binary() {
@@ -553,9 +549,9 @@ fn write_the_workload_for_measuring_the_binary() {
         .expect("a number of rows");
     let world = World::at(dir);
     world.publish_origin(rows);
-    let connection = world.write_derived();
+    let pipeline = world.write_derived();
     eprintln!(
-        "wrote {rows} origin rows; run: runnel-transform run --connection {}",
-        connection.display()
+        "wrote {rows} origin rows; run: runnel-transform run --pipeline {}",
+        pipeline.display()
     );
 }

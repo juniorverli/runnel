@@ -535,7 +535,7 @@ impl Bundle {
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
         let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(root.join("connections")).unwrap();
+        std::fs::create_dir_all(root.join("pipelines")).unwrap();
         std::fs::create_dir_all(root.join("manifests/grpc-feed")).unwrap();
         let mut manifest = EXAMPLE.replace(
             "https://feed.example.com:443",
@@ -548,10 +548,10 @@ impl Bundle {
         std::fs::write(root.join("manifests/grpc-feed/manifest.yaml"), manifest).unwrap();
         std::fs::write(root.join("manifests/grpc-feed/feed.pb"), variant.descriptor).unwrap();
         std::fs::write(
-            root.join("connections/connection.yaml"),
+            root.join("pipelines/pipeline.yaml"),
             format!(
                 "api_version: runnel/v1
-kind: connection
+kind: pipeline
 id: grpc-feed
 source:
   manifest: grpc-feed
@@ -648,10 +648,10 @@ streams:
     fn command(&self, args: &[&str]) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_runnel"));
         command
-            .current_dir(self.root.join("connections"))
+            .current_dir(self.root.join("pipelines"))
             .args(args)
             .env_remove("RUNNEL_CONTROL_BUCKET")
-            .env_remove("RUNNEL_CONNECTION_CONFIG_SHA256")
+            .env_remove("RUNNEL_PIPELINE_CONFIG_SHA256")
             .env_remove("RUNNEL_TEST_EGRESS_STRICT");
         for (key, value) in &self.env {
             command.env(key, value);
@@ -663,15 +663,15 @@ streams:
         output_within(self.command(&[
             "run",
             "--json",
-            "--connection",
-            "connection.yaml",
+            "--pipeline",
+            "pipeline.yaml",
             "--idempotency-key",
             key,
         ]))
     }
 
     fn validate(&self) -> Output {
-        output_within(self.command(&["validate", "--json", "--connection", "connection.yaml"]))
+        output_within(self.command(&["validate", "--json", "--pipeline", "pipeline.yaml"]))
     }
 }
 
@@ -803,7 +803,7 @@ fn local_values(store: &Path) -> Vec<u64> {
 
 #[cfg(feature = "localfs")]
 fn local_token(store: &Path) -> Option<String> {
-    let marker = b"connections/grpc-feed/commit-pointer.json";
+    let marker = b"pipelines/grpc-feed/commit-pointer.json";
     for entry in std::fs::read_dir(store.join("objects")).ok()? {
         let bytes = std::fs::read(entry.ok()?.path()).ok()?;
         if let Some(at) = bytes
@@ -1152,18 +1152,18 @@ fn a_descriptor_file_outside_the_manifest_folder_is_refused() {
 
 #[cfg(feature = "localfs")]
 #[test]
-fn plain_text_is_refused_for_a_host_the_connection_does_not_list() {
+fn plain_text_is_refused_for_a_host_the_pipeline_does_not_list() {
     let server = Server::start();
     server.push(1, "p", 1);
     let bundle = Bundle::local(server.port, Variant::default());
-    let connection = bundle.root.join("connections/connection.yaml");
-    let text = std::fs::read_to_string(&connection).unwrap();
+    let pipeline = bundle.root.join("pipelines/pipeline.yaml");
+    let text = std::fs::read_to_string(&pipeline).unwrap();
     let without = text
         .lines()
         .filter(|line| !line.contains("insecure_http_hosts"))
         .collect::<Vec<_>>()
         .join("\n");
-    std::fs::write(&connection, without).unwrap();
+    std::fs::write(&pipeline, without).unwrap();
     let output = bundle.run("grpc-plain-1");
     assert_failed_with(&output, "RNL-EGRESS-INSECURE-HTTP-HOST-NOT-LISTED");
     assert!(server.resumed_from().is_empty());

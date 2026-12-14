@@ -86,7 +86,7 @@ fn jitter_waits_obey_delay_and_deadline_bounds_before_an_extra_request() {
         json!({"type":"ConstantBackoffStrategy","backoff_time_in_seconds":3,"jitter_range_in_seconds":1}),
         json!({"type":"ExponentialBackoffStrategy","factor":2,"jitter_range_in_seconds":1}),
     ] {
-        let (source, connection) = documents(json!([strategy]));
+        let (source, pipeline) = documents(json!([strategy]));
         for limits in [
             Limits {
                 retry_delay: Duration::from_secs(2),
@@ -97,12 +97,8 @@ fn jitter_waits_obey_delay_and_deadline_bounds_before_an_extra_request() {
                 ..Limits::default()
             },
         ] {
-            let (outcome, http, clock) = run_with(
-                &source,
-                &connection,
-                vec![status(429, vec![]), ok()],
-                &limits,
-            );
+            let (outcome, http, clock) =
+                run_with(&source, &pipeline, vec![status(429, vec![]), ok()], &limits);
             let error = outcome.err().expect("wait cannot fit");
             assert!(matches!(
                 error.primary_error(),
@@ -117,7 +113,7 @@ fn jitter_waits_obey_delay_and_deadline_bounds_before_an_extra_request() {
         }
         let (outcome, http, clock) = run_with(
             &source,
-            &connection,
+            &pipeline,
             vec![status(429, vec![]), ok()],
             &Limits::default(),
         );

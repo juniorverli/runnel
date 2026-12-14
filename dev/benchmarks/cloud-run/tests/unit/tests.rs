@@ -6,9 +6,9 @@ fn profile(grouping: Grouping) -> WorkloadProfile {
         region: "europe-west2".into(),
         cadence_default_minutes: 15,
         grouping: grouping.clone(),
-        connections: (0..20)
-            .map(|i| ConnectionWorkload {
-                connection_id: format!("c{i}"),
+        pipelines: (0..20)
+            .map(|i| PipelineWorkload {
+                pipeline_id: format!("c{i}"),
                 cadence_minutes: (i == 0).then_some(10),
                 group: if grouping == Grouping::Grouped {
                     "shared".into()
@@ -26,18 +26,18 @@ fn samples(profile: &WorkloadProfile) -> MeasurementSet {
         region: profile.region.clone(),
         grouping: profile.grouping.clone(),
         samples: profile
-            .connections
+            .pipelines
             .iter()
-            .flat_map(|connection| {
+            .flat_map(|pipeline| {
                 ["job", "service"].map(|topology| Measurement {
-                    sample_id: format!("{topology}-{}", connection.connection_id),
+                    sample_id: format!("{topology}-{}", pipeline.pipeline_id),
                     topology: topology.into(),
-                    connection_id: connection.connection_id.clone(),
-                    group: connection.group.clone(),
+                    pipeline_id: pipeline.pipeline_id.clone(),
+                    group: pipeline.group.clone(),
                     concurrency: profile
-                        .connections
+                        .pipelines
                         .iter()
-                        .filter(|item| item.group == connection.group)
+                        .filter(|item| item.group == pipeline.group)
                         .count() as u32,
                     started_at_utc: "2026-09-28T10:00:00Z".into(),
                     startup_ms: 1000,
@@ -70,7 +70,7 @@ fn plan_has_both_topologies_default_cadence_and_override() {
 
 #[test]
 fn rejects_incomplete_measurements_and_profile() {
-    let p = profile(Grouping::PerConnection);
+    let p = profile(Grouping::PerPipeline);
     let mut set = samples(&p);
     set.samples.pop();
     assert!(validate_measurements(&p, &set).is_err());
@@ -96,7 +96,7 @@ fn rejects_incomplete_measurements_and_profile() {
     set.samples[0].started_at_utc = "2026-09-28T11:00:00+01:00".into();
     assert!(validate_measurements(&p, &set).is_err());
     let mut invalid = p;
-    invalid.connections.pop();
+    invalid.pipelines.pop();
     assert!(validate_profile(&invalid).is_err());
 }
 
@@ -105,7 +105,7 @@ fn concurrency_must_be_demonstrated_by_overlapping_measurement_windows() {
     let p = profile(Grouping::Grouped);
     let mut set = samples(&p);
     for sample in &mut set.samples {
-        if sample.connection_id == "c0" {
+        if sample.pipeline_id == "c0" {
             sample.started_at_utc = "2026-09-28T11:00:00Z".into();
         }
     }
@@ -265,12 +265,12 @@ fn terraform_candidate_has_separate_identities_scoped_data_and_scales_to_zero() 
     assert!(tf.contains("benchmark_service_account"));
     assert!(!tf.contains("scheduler_invokes_job"));
     assert!(!tf.contains("scheduler_invokes_job"));
-    assert!(tf.contains("resource \"google_cloud_scheduler_job\" \"connection_schedule\""));
+    assert!(tf.contains("resource \"google_cloud_scheduler_job\" \"pipeline_schedule\""));
     assert!(tf.contains("schedule         = local.schedule"));
     assert!(tf.contains("time_zone        = \"Etc/UTC\""));
     assert!(tf.contains("service_account_email = var.scheduler_service_account"));
     assert!(tf.contains("audience              = google_cloud_run_v2_service.candidate.uri"));
-    assert!(tf.contains("connection_config_file"));
+    assert!(tf.contains("pipeline_config_file"));
     assert!(tf.contains("attempt_deadline = \"1800s\""));
     assert!(tf.contains("roles/secretmanager.secretAccessor"));
     assert!(tf.contains("google_storage_managed_folder_iam_member"));
@@ -281,7 +281,7 @@ fn terraform_candidate_has_separate_identities_scoped_data_and_scales_to_zero() 
     assert!(only_exact_oauth_bucket_grant(tf));
 }
 
-/// Connection data remains folder-scoped. The sole bucket-level exception is an IAM
+/// Pipeline data remains folder-scoped. The sole bucket-level exception is an IAM
 /// condition matching one credential's guard object; it grants no bucket-wide listing.
 fn only_exact_oauth_bucket_grant(tf: &str) -> bool {
     if tf.contains("google_storage_bucket_iam_binding")
@@ -340,7 +340,7 @@ fn terraform_candidate_rejects_broad_or_additional_bucket_grants() {
 
 #[test]
 fn monthly_cost_uses_measured_billable_units_and_not_elapsed_allocation() {
-    let p = profile(Grouping::PerConnection);
+    let p = profile(Grouping::PerPipeline);
     let mut set = samples(&p);
     let rates = Rates {
         currency: "USD".into(),
@@ -365,7 +365,7 @@ fn monthly_cost_uses_measured_billable_units_and_not_elapsed_allocation() {
 
 #[test]
 fn rejects_measurement_cost_overflow() {
-    let p = profile(Grouping::PerConnection);
+    let p = profile(Grouping::PerPipeline);
     let mut set = samples(&p);
     set.samples[0].billable_vcpu_seconds = f64::MAX;
     let rates = Rates {

@@ -35,7 +35,7 @@ fn fails_the_write(error: &CommitError) -> bool {
 /// back, best effort (`auto.rs`).
 pub(in crate::commit) fn extend_for_archive<S: CommitControlPort + ?Sized>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     old_head: Option<&ArchiveRef>,
     index: Option<RunIndexRef>,
     additions: IndexAdditions,
@@ -45,7 +45,7 @@ pub(in crate::commit) fn extend_for_archive<S: CommitControlPort + ?Sized>(
     let (base, base_ref) = match (old_head, index) {
         (None, _) => (None, None),
         (Some(head), Some(index)) if index.covers_through_sequence == head.sequence => {
-            match read_root(store, connection_id, &index, timeout, history) {
+            match read_root(store, pipeline_id, &index, timeout, history) {
                 Ok(root) if root.head == *head => (Some(root), Some(index)),
                 Ok(_) => return Ok(None),
                 Err(error) if fails_the_write(&error) => return Err(error),
@@ -56,7 +56,7 @@ pub(in crate::commit) fn extend_for_archive<S: CommitControlPort + ?Sized>(
     };
     match encode_run_index(
         store,
-        connection_id,
+        pipeline_id,
         base.as_ref(),
         base_ref.clone(),
         additions,
@@ -67,7 +67,7 @@ pub(in crate::commit) fn extend_for_archive<S: CommitControlPort + ?Sized>(
             if let (Some(base_ref), Some(base)) = (&base_ref, &base) {
                 collect_superseded(
                     store,
-                    connection_id,
+                    pipeline_id,
                     &Generations {
                         replaced: (base_ref, base),
                         new: (&index, &root),
@@ -82,7 +82,7 @@ pub(in crate::commit) fn extend_for_archive<S: CommitControlPort + ?Sized>(
     }
 }
 
-/// The largest reference a pointer can hold: longest connection ID, widest numbers.
+/// The largest reference a pointer can hold: longest pipeline ID, widest numbers.
 pub(in crate::commit) fn placeholder_index() -> RunIndexRef {
     RunIndexRef {
         path: run_index_root_path(

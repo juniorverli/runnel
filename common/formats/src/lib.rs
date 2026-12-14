@@ -194,7 +194,7 @@ impl<O: ObjectPort> ConfiguredRecordSink<O> {
     pub fn new(
         object_store: O,
         destination: &DestinationConfig,
-        connection_id: String,
+        pipeline_id: String,
         run_id: String,
         attempt_id: String,
         limits: BatchLimits,
@@ -206,7 +206,7 @@ impl<O: ObjectPort> ConfiguredRecordSink<O> {
             return Ok(Self::Mixed(MixedRecordSink::new(
                 object_store,
                 destination,
-                connection_id,
+                pipeline_id,
                 run_id,
                 attempt_id,
                 limits,
@@ -216,7 +216,7 @@ impl<O: ObjectPort> ConfiguredRecordSink<O> {
             return Ok(Self::Deduplicating(DeduplicatingRecordSink::new(
                 object_store,
                 destination,
-                connection_id,
+                pipeline_id,
                 run_id,
                 attempt_id,
                 limits,
@@ -225,7 +225,7 @@ impl<O: ObjectPort> ConfiguredRecordSink<O> {
         Self::new_regular(
             object_store,
             destination,
-            connection_id,
+            pipeline_id,
             run_id,
             attempt_id,
             limits,
@@ -238,7 +238,7 @@ impl<O: ObjectPort> ConfiguredRecordSink<O> {
     pub fn new_for_selection(
         object_store: O,
         destination: &DestinationConfig,
-        connection_id: String,
+        pipeline_id: String,
         run_id: String,
         attempt_id: String,
         limits: BatchLimits,
@@ -258,7 +258,7 @@ impl<O: ObjectPort> ConfiguredRecordSink<O> {
             Self::Mixed(MixedRecordSink::new(
                 object_store,
                 destination,
-                connection_id,
+                pipeline_id,
                 run_id,
                 attempt_id,
                 limits,
@@ -267,7 +267,7 @@ impl<O: ObjectPort> ConfiguredRecordSink<O> {
             Self::Deduplicating(DeduplicatingRecordSink::new(
                 object_store,
                 destination,
-                connection_id,
+                pipeline_id,
                 run_id,
                 attempt_id,
                 limits,
@@ -276,7 +276,7 @@ impl<O: ObjectPort> ConfiguredRecordSink<O> {
             Self::new_regular(
                 object_store,
                 destination,
-                connection_id,
+                pipeline_id,
                 run_id,
                 attempt_id,
                 limits,
@@ -315,7 +315,7 @@ impl<O: ObjectPort> ConfiguredRecordSink<O> {
     fn new_regular(
         object_store: O,
         destination: &DestinationConfig,
-        connection_id: String,
+        pipeline_id: String,
         run_id: String,
         attempt_id: String,
         limits: BatchLimits,
@@ -325,7 +325,7 @@ impl<O: ObjectPort> ConfiguredRecordSink<O> {
                 AvroRecordSink::new(
                     object_store,
                     destination.prefix.clone(),
-                    connection_id,
+                    pipeline_id,
                     run_id,
                     attempt_id,
                     &destination.schema,
@@ -337,7 +337,7 @@ impl<O: ObjectPort> ConfiguredRecordSink<O> {
                 ParquetRecordSink::new(
                     object_store,
                     destination.prefix.clone(),
-                    connection_id,
+                    pipeline_id,
                     run_id,
                     attempt_id,
                     &destination.schema,
@@ -349,7 +349,7 @@ impl<O: ObjectPort> ConfiguredRecordSink<O> {
                 CsvRecordSink::new(
                     object_store,
                     destination.prefix.clone(),
-                    connection_id,
+                    pipeline_id,
                     run_id,
                     attempt_id,
                     &destination.schema,
@@ -361,7 +361,7 @@ impl<O: ObjectPort> ConfiguredRecordSink<O> {
                 OrcRecordSink::new(
                     object_store,
                     destination.prefix.clone(),
-                    connection_id,
+                    pipeline_id,
                     run_id,
                     attempt_id,
                     &destination.schema,

@@ -39,7 +39,7 @@ fn claim_persists_destination_pin_atomically_before_preparation() {
         Ok(Some(version.to_owned()))
     );
     let pointer =
-        decode_pointer(&store.objects["connections/conn/commit-pointer.json"].bytes).unwrap();
+        decode_pointer(&store.objects["pipelines/conn/commit-pointer.json"].bytes).unwrap();
     assert_eq!(pointer.active_run.unwrap().resolved_secret_versions, pins);
 }
 
@@ -155,7 +155,7 @@ fn recovery_refuses_a_replaced_or_unpinned_active_attempt_before_writes() {
             .unwrap(),
             Some(version.into())
         );
-        let path = "connections/conn/commit-pointer.json";
+        let path = "pipelines/conn/commit-pointer.json";
         let object = store.objects.get_mut(path).unwrap();
         let mut pointer = decode_pointer(&object.bytes).unwrap();
         let active = pointer.active_run.as_mut().unwrap();

@@ -54,7 +54,7 @@ fn threshold_in_range(text: &str) -> Result<f64, String> {
 pub struct DriftArgs {
     #[command(flatten)]
     pub documents: Documents,
-    /// The classification to check, when the connection has several with a taxonomy file.
+    /// The classification to check, when the pipeline has several with a taxonomy file.
     #[arg(long)]
     pub operation: Option<String>,
     /// The taxonomy's name. Default: the name in the approved file.
@@ -244,7 +244,7 @@ fn event_data(
 ) -> Value {
     json!({
         "event_type": EVENT_TYPE,
-        "connection": loaded.connection_id,
+        "pipeline": loaded.pipeline_id,
         "table": target.table,
         "operation": target.operation.name,
         "taxonomy": approved.name,
@@ -276,8 +276,7 @@ pub fn check<C: CommitControlPort + Send>(
     let today = now.format(DAY_FORMAT).to_string();
     let days = window_days(&today, settings.drift.window_days).unwrap_or_default();
     let next_version = approved.version.saturating_add(1);
-    let store_object =
-        runnel_enrich::draft_path(&loaded.connection_id, &approved.name, next_version);
+    let store_object = runnel_enrich::draft_path(&loaded.pipeline_id, &approved.name, next_version);
     let mut checked = Checked {
         status: Status::Exists,
         event: Event::NotDue,
@@ -297,7 +296,7 @@ pub fn check<C: CommitControlPort + Send>(
     {
         return Ok(checked);
     }
-    let stats = read_days(store, &loaded.connection_id, &days).map_err(store_failed)?;
+    let stats = read_days(store, &loaded.pipeline_id, &days).map_err(store_failed)?;
     let version = format!("{}@{}", approved.name, approved.version);
     checked.sums = sum(&stats, target.table, &target.operation.name, &version);
     let rate = match judge(&checked.sums, &settings.drift) {
@@ -322,7 +321,7 @@ pub fn check<C: CommitControlPort + Send>(
         CreateOutcome::Created => checked.status = Status::Proposed,
     }
     let data = event_data(loaded, target, approved, &checked, rate, &at);
-    let key = format!("{}/{}", loaded.connection_id, approved.name);
+    let key = format!("{}/{}", loaded.pipeline_id, approved.name);
     checked.event = match announce(loaded, &key, &format!("v{next_version}"), &data) {
         Ok(true) => Event::Sent,
         Ok(false) => Event::NotConfigured,
@@ -393,7 +392,7 @@ fn report(operation: &str, checked: &Checked) {
 /// The JSON of a check, as the command prints it.
 fn result_value(loaded: &ValidatedConfiguration, target: &Target<'_>, checked: &Checked) -> Value {
     let mut value = json!({
-        "connection": loaded.connection_id,
+        "pipeline": loaded.pipeline_id,
         "operation": target.operation.name,
         "version": checked.version,
         "next_version": checked.next_version,
@@ -489,7 +488,7 @@ pub fn execute_with(
             &Failure(vec![
                 Diagnostic::new(
                     "ENR-TAXONOMY-NOT-APPROVED-YET",
-                    "connection",
+                    "pipeline",
                     format!(
                         "/enrich/outputs/{}/operations/{}/taxonomy/file",
                         target.table, target.operation.name

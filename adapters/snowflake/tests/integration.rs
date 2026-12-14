@@ -6,8 +6,8 @@
 //! bound values. They do not prove how Snowflake answers them: the one test that does is ignored
 //! and needs an account.
 
-#[path = "../../../dev/test-fixtures/src/connection.rs"]
-mod fixture_connection;
+#[path = "../../../dev/test-fixtures/src/pipeline.rs"]
+mod fixture_pipeline;
 
 use runnel_core::commit::{RunFailure, RunManifest, run_outcome_state};
 use runnel_core::destinations::{DestinationRuntime, RunInvocation};
@@ -683,7 +683,7 @@ impl World {
         incremental: bool,
     ) -> Result<runnel_core::ValidatedConfiguration, runnel_core::ValidationFailure> {
         let source = self.dir.join("source.yaml");
-        let connection = self.dir.join("connection.yaml");
+        let pipeline = self.dir.join("pipeline.yaml");
         let destination = self.dir.join("destination.yaml");
         std::fs::write(
             &source,
@@ -699,9 +699,9 @@ impl World {
             "full_refresh"
         };
         std::fs::write(
-            &connection,
+            &pipeline,
             format!(
-                "id: items-connection\nstreams:\n  - name: items\n    sync_mode: {sync_mode}\nconfig: {{}}\n"
+                "id: items-pipeline\nstreams:\n  - name: items\n    sync_mode: {sync_mode}\nconfig: {{}}\n"
             ),
         )
         .unwrap();
@@ -716,7 +716,7 @@ impl World {
             ),
         )
         .unwrap();
-        fixture_connection::load(&source, &connection, &destination)
+        fixture_pipeline::load(&source, &pipeline, &destination)
     }
 
     fn load(&self, incremental: bool) -> runnel_core::ValidatedConfiguration {
@@ -949,7 +949,7 @@ fn conforms_to_output_contract() {
         })
         .collect();
     let facts = conformance::RunFacts {
-        connection_id: "items-connection".to_owned(),
+        pipeline_id: "items-pipeline".to_owned(),
         run_id: "run-1".to_owned(),
         stream_key: loaded.plan.selected_stream_descriptors()[0]
             .stream_key
@@ -1143,7 +1143,7 @@ fn two_runs_carry_their_own_generation_load_instant_and_offsets() {
     by_id.sort();
     for (offset, (_, raw_id)) in by_id.iter().enumerate() {
         let context = runnel_core::mapping::RecordContext {
-            connection_id: "items-connection".to_owned(),
+            pipeline_id: "items-pipeline".to_owned(),
             stream_key: "[null,\"items\"]".to_owned(),
             record_offset: 0,
             generation_id: 1,
@@ -1187,7 +1187,7 @@ fn an_empty_full_refresh_is_refused_and_the_table_keeps_its_rows() {
         "a refused run publishes nothing and removes nothing"
     );
 
-    // The connection is not left claimed: the next run with records replaces the table.
+    // The pipeline is not left claimed: the next run with records replaces the table.
     succeeded(world.run(&loaded, "run-3", vec![record(2, "two", "2024-01-02")]));
     assert_eq!(world.items(), vec![("2".to_owned(), "two".to_owned())]);
 }
@@ -1259,7 +1259,7 @@ fn an_append_onto_another_layout_is_refused_before_any_row_moves() {
     let loaded = world.load(true);
     succeeded(world.run(&loaded, "run-1", vec![record(1, "one", "2024-01-02")]));
 
-    // The table now holds `id` under another type than this connection writes.
+    // The table now holds `id` under another type than this pipeline writes.
     world
         .state
         .lock()
@@ -1740,14 +1740,14 @@ fn snowflake_live_account_round_trip() {
     let _ = runnel_snowflake::register();
     runnel_core::secrets::register_syntax(Arc::new(runnel_core::secrets::EnvSyntax));
     let prefix = format!("t{}", std::process::id());
-    let (source, connection, destination) = (
+    let (source, pipeline, destination) = (
         dir.join("source.yaml"),
-        dir.join("connection.yaml"),
+        dir.join("pipeline.yaml"),
         dir.join("destination.yaml"),
     );
     std::fs::write(&source, source_yaml(false, &properties())).unwrap();
     std::fs::write(
-        &connection,
+        &pipeline,
         format!(
             "id: live-{prefix}\nstreams:\n  - name: items\n    sync_mode: full_refresh\nconfig: {{}}\n"
         ),
@@ -1765,7 +1765,7 @@ fn snowflake_live_account_round_trip() {
         ),
     )
     .unwrap();
-    let loaded = fixture_connection::load(&source, &connection, &destination)
+    let loaded = fixture_pipeline::load(&source, &pipeline, &destination)
         .unwrap_or_else(|failure| panic!("configuration invalid: {failure:?}"));
     let run = |run_id: &str, records: Vec<Value>| {
         let mut http = FakeHttp {

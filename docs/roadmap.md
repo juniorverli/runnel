@@ -6,7 +6,7 @@ The names below were taken from the Airbyte connector catalog, which this reposi
 
 ## Sources
 
-Source adapters exist today for declarative HTTP API manifests, PostgreSQL, MySQL, SQL Server, BigQuery, DuckDB, Google Sheets, multi-format files and a connection's committed view.
+Source adapters exist today for declarative HTTP API manifests, PostgreSQL, MySQL, SQL Server, BigQuery, DuckDB, Google Sheets, multi-format files and a pipeline's committed view.
 
 | Family | Planned sources |
 |---|---|

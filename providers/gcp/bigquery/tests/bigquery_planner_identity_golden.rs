@@ -3,8 +3,8 @@
 //!. A changed literal means a digest preimage, a table or job name, or a write
 //! script changed, and existing datasets would no longer match it.
 use runnel_bigquery::bigquery_planner::{
-    DestinationConfig, TableRef, WriteMode, connection_label_value, plan_write, query_job_id,
-    scoped_connection_label_value,
+    DestinationConfig, TableRef, WriteMode, pipeline_label_value, plan_write, query_job_id,
+    scoped_pipeline_label_value,
 };
 use serde_json::{Value, json};
 
@@ -98,12 +98,12 @@ fn table_staging_job_and_label_names_pin_plain_and_namespaced_streams() {
         "stage_f50b524cd05cf2b69de98835ed9d3fbc"
     );
     assert_eq!(
-        connection_label_value("conn").unwrap(),
-        "4fc9364b4bee1084aacc35beb4b7caf7"
+        pipeline_label_value("conn").unwrap(),
+        "74a1bdf04cdf378555549b575b706067"
     );
     assert_eq!(
-        scoped_connection_label_value("control-bucket-one", "conn").unwrap(),
-        "59434b3ab36522c4a9220e3c3456d88e"
+        scoped_pipeline_label_value("control-bucket-one", "conn").unwrap(),
+        "6810d56cfab87656af0319b1a8655da2"
     );
     assert_eq!(
         query_job_id("run-1", "attempt-1", "load:x").unwrap(),
@@ -153,30 +153,30 @@ fn write_plans_pin_all_five_modes() {
 }
 
 const FULL_REFRESH_OVERWRITE: &str = r#"BEGIN TRANSACTION;
-ASSERT (SELECT COUNT(*) FROM `my-project`.`analytics`.INFORMATION_SCHEMA.TABLE_OPTIONS WHERE table_name = 'pokemon' AND option_name = 'labels' AND option_value LIKE '%STRUCT("runnel-connection", "0123456789abcdef0123456789abcdef")%') = 1 AS 'RNL-BIGQUERY-TABLE-NOT-OWNED';
+ASSERT (SELECT COUNT(*) FROM `my-project`.`analytics`.INFORMATION_SCHEMA.TABLE_OPTIONS WHERE table_name = 'pokemon' AND option_name = 'labels' AND option_value LIKE '%STRUCT("runnel-pipeline", "0123456789abcdef0123456789abcdef")%') = 1 AS 'RNL-BIGQUERY-TABLE-NOT-OWNED';
 DELETE FROM `my-project`.`analytics`.`pokemon` WHERE TRUE;
 INSERT INTO `my-project`.`analytics`.`pokemon` (`id`, `airbyte_extracted_at`) SELECT `id`, `airbyte_extracted_at` FROM (SELECT `id`, `airbyte_extracted_at`, `_runnel_stage_ordinal` FROM `my-project`.`analytics`.`stage_attempt_123` QUALIFY ROW_NUMBER() OVER (PARTITION BY `_runnel_stage_ordinal` ORDER BY TO_JSON_STRING(STRUCT(`id`, `airbyte_extracted_at`)) DESC) = 1);
 COMMIT TRANSACTION;"#;
 
 const FULL_REFRESH_APPEND: &str = r#"BEGIN TRANSACTION;
-ASSERT (SELECT COUNT(*) FROM `my-project`.`analytics`.INFORMATION_SCHEMA.TABLE_OPTIONS WHERE table_name = 'pokemon' AND option_name = 'labels' AND option_value LIKE '%STRUCT("runnel-connection", "0123456789abcdef0123456789abcdef")%') = 1 AS 'RNL-BIGQUERY-TABLE-NOT-OWNED';
+ASSERT (SELECT COUNT(*) FROM `my-project`.`analytics`.INFORMATION_SCHEMA.TABLE_OPTIONS WHERE table_name = 'pokemon' AND option_name = 'labels' AND option_value LIKE '%STRUCT("runnel-pipeline", "0123456789abcdef0123456789abcdef")%') = 1 AS 'RNL-BIGQUERY-TABLE-NOT-OWNED';
 INSERT INTO `my-project`.`analytics`.`pokemon` (`id`, `airbyte_extracted_at`) SELECT `id`, `airbyte_extracted_at` FROM (SELECT `id`, `airbyte_extracted_at`, `_runnel_stage_ordinal` FROM `my-project`.`analytics`.`stage_attempt_123` QUALIFY ROW_NUMBER() OVER (PARTITION BY `_runnel_stage_ordinal` ORDER BY TO_JSON_STRING(STRUCT(`id`, `airbyte_extracted_at`)) DESC) = 1);
 COMMIT TRANSACTION;"#;
 
 const FULL_REFRESH_OVERWRITE_DEDUPED: &str = r#"BEGIN TRANSACTION;
-ASSERT (SELECT COUNT(*) FROM `my-project`.`analytics`.INFORMATION_SCHEMA.TABLE_OPTIONS WHERE table_name = 'pokemon' AND option_name = 'labels' AND option_value LIKE '%STRUCT("runnel-connection", "0123456789abcdef0123456789abcdef")%') = 1 AS 'RNL-BIGQUERY-TABLE-NOT-OWNED';
+ASSERT (SELECT COUNT(*) FROM `my-project`.`analytics`.INFORMATION_SCHEMA.TABLE_OPTIONS WHERE table_name = 'pokemon' AND option_name = 'labels' AND option_value LIKE '%STRUCT("runnel-pipeline", "0123456789abcdef0123456789abcdef")%') = 1 AS 'RNL-BIGQUERY-TABLE-NOT-OWNED';
 CREATE TEMP TABLE `_runnel_replacement` AS SELECT `id`, `airbyte_extracted_at` FROM (SELECT `id`, `airbyte_extracted_at`, `_runnel_stage_ordinal` FROM `my-project`.`analytics`.`stage_attempt_123` QUALIFY ROW_NUMBER() OVER (PARTITION BY `_runnel_stage_ordinal` ORDER BY TO_JSON_STRING(STRUCT(`id`, `airbyte_extracted_at`)) DESC) = 1) QUALIFY ROW_NUMBER() OVER (PARTITION BY `id` ORDER BY `_runnel_stage_ordinal` DESC, TO_JSON_STRING(STRUCT(`id`, `airbyte_extracted_at`)) DESC) = 1;
 DELETE FROM `my-project`.`analytics`.`pokemon` WHERE TRUE;
 INSERT INTO `my-project`.`analytics`.`pokemon` (`id`, `airbyte_extracted_at`) SELECT `id`, `airbyte_extracted_at` FROM `_runnel_replacement`;
 COMMIT TRANSACTION;"#;
 
 const INCREMENTAL_APPEND: &str = r#"BEGIN TRANSACTION;
-ASSERT (SELECT COUNT(*) FROM `my-project`.`analytics`.INFORMATION_SCHEMA.TABLE_OPTIONS WHERE table_name = 'pokemon' AND option_name = 'labels' AND option_value LIKE '%STRUCT("runnel-connection", "0123456789abcdef0123456789abcdef")%') = 1 AS 'RNL-BIGQUERY-TABLE-NOT-OWNED';
+ASSERT (SELECT COUNT(*) FROM `my-project`.`analytics`.INFORMATION_SCHEMA.TABLE_OPTIONS WHERE table_name = 'pokemon' AND option_name = 'labels' AND option_value LIKE '%STRUCT("runnel-pipeline", "0123456789abcdef0123456789abcdef")%') = 1 AS 'RNL-BIGQUERY-TABLE-NOT-OWNED';
 INSERT INTO `my-project`.`analytics`.`pokemon` (`id`, `airbyte_extracted_at`) SELECT `id`, `airbyte_extracted_at` FROM (SELECT `id`, `airbyte_extracted_at`, `_runnel_stage_ordinal` FROM `my-project`.`analytics`.`stage_attempt_123` QUALIFY ROW_NUMBER() OVER (PARTITION BY `_runnel_stage_ordinal` ORDER BY TO_JSON_STRING(STRUCT(`id`, `airbyte_extracted_at`)) DESC) = 1);
 COMMIT TRANSACTION;"#;
 
 const INCREMENTAL_APPEND_DEDUPED: &str = r#"BEGIN TRANSACTION;
-ASSERT (SELECT COUNT(*) FROM `my-project`.`analytics`.INFORMATION_SCHEMA.TABLE_OPTIONS WHERE table_name = 'pokemon' AND option_name = 'labels' AND option_value LIKE '%STRUCT("runnel-connection", "0123456789abcdef0123456789abcdef")%') = 1 AS 'RNL-BIGQUERY-TABLE-NOT-OWNED';
+ASSERT (SELECT COUNT(*) FROM `my-project`.`analytics`.INFORMATION_SCHEMA.TABLE_OPTIONS WHERE table_name = 'pokemon' AND option_name = 'labels' AND option_value LIKE '%STRUCT("runnel-pipeline", "0123456789abcdef0123456789abcdef")%') = 1 AS 'RNL-BIGQUERY-TABLE-NOT-OWNED';
 CREATE TEMP TABLE `_runnel_delta_keys` AS SELECT DISTINCT TO_JSON_STRING(STRUCT(`id`)) AS `_runnel_key` FROM (SELECT `id`, `airbyte_extracted_at`, `_runnel_stage_ordinal` FROM `my-project`.`analytics`.`stage_attempt_123` QUALIFY ROW_NUMBER() OVER (PARTITION BY `_runnel_stage_ordinal` ORDER BY TO_JSON_STRING(STRUCT(`id`, `airbyte_extracted_at`)) DESC) = 1);
 CREATE TEMP TABLE `_runnel_replacement` AS SELECT `id`, `airbyte_extracted_at` FROM (SELECT `id`, `airbyte_extracted_at`, 0 AS `_runnel_source_priority`, 0 AS `_runnel_stage_ordinal` FROM `my-project`.`analytics`.`pokemon` WHERE TO_JSON_STRING(STRUCT(`id`)) IN (SELECT `_runnel_key` FROM `_runnel_delta_keys`) UNION ALL SELECT `id`, `airbyte_extracted_at`, 1 AS `_runnel_source_priority`, `_runnel_stage_ordinal` FROM (SELECT `id`, `airbyte_extracted_at`, `_runnel_stage_ordinal` FROM `my-project`.`analytics`.`stage_attempt_123` QUALIFY ROW_NUMBER() OVER (PARTITION BY `_runnel_stage_ordinal` ORDER BY TO_JSON_STRING(STRUCT(`id`, `airbyte_extracted_at`)) DESC) = 1)) QUALIFY ROW_NUMBER() OVER (PARTITION BY `id` ORDER BY `_runnel_source_priority` DESC, `_runnel_stage_ordinal` DESC, TO_JSON_STRING(STRUCT(`id`, `airbyte_extracted_at`)) DESC) = 1;
 DELETE FROM `my-project`.`analytics`.`pokemon` WHERE TO_JSON_STRING(STRUCT(`id`)) IN (SELECT `_runnel_key` FROM `_runnel_delta_keys`);

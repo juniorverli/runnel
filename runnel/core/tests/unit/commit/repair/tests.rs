@@ -30,7 +30,7 @@ fn output_identity() -> OutputIdentity {
 fn entry(sequence: u64, stream: &str, from: &str, to: &str) -> RepairEntry {
     let (from, to) = (at(from), at(to));
     let key = RepairKey {
-        connection_id: "conn",
+        pipeline_id: "conn",
         stream,
         from,
         to,
@@ -306,7 +306,7 @@ fn the_key_is_the_canonical_digest_of_the_documented_document() {
         format: "parquet".into(),
     };
     let key = RepairKey {
-        connection_id: "example-items",
+        pipeline_id: "example-items",
         stream: r#"[null,"items"]"#,
         from: at("2026-03-01T00:00:00Z"),
         to: at("2026-03-08T00:00:00Z"),
@@ -316,7 +316,7 @@ fn the_key_is_the_canonical_digest_of_the_documented_document() {
     };
     assert_eq!(
         key.digest().unwrap(),
-        "35693dea6203637b835f8d5f65e8d6ebd42a51cadb41eb297f9531ecd83a1f9d"
+        "bc1136782ae565480cb5ee663ab22bb8819dab05529927478c00e0895b35cab4"
     );
 }
 
@@ -325,7 +325,7 @@ fn every_part_of_the_key_changes_it() {
     let cursor = cursor_identity();
     let output = output_identity();
     let base = RepairKey {
-        connection_id: "conn",
+        pipeline_id: "conn",
         stream: "items",
         from: at("2026-03-01T00:00:00Z"),
         to: at("2026-03-08T00:00:00Z"),
@@ -357,7 +357,7 @@ fn every_part_of_the_key_changes_it() {
     };
     let variants = [
         RepairKey {
-            connection_id: "other",
+            pipeline_id: "other",
             ..base.clone()
         },
         RepairKey {
@@ -605,7 +605,7 @@ fn a_transition_that_clones_the_pointer_keeps_the_repairs() {
     // Every live transition starts from the pointer it read. The field is part of the struct, so
     // a commit, a reset or an import that changes other fields writes `repairs` back unchanged.
     let mut store = MemoryStore::default();
-    let path = "connections/conn/commit-pointer.json";
+    let path = "pipelines/conn/commit-pointer.json";
     let state = repairs(vec![valid_entry()]);
     let pointer = pointer_with(state.clone());
     store.objects.insert(
