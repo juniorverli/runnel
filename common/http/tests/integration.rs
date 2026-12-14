@@ -6,6 +6,8 @@
 //! `[[test]]` entry in `Cargo.toml` never runs. A test that measures time, reads the environment or
 //! binds a fixed port keeps its own `[[test]]` entry instead.
 
+#[path = "explicit_tls_provider.rs"]
+mod explicit_tls_provider;
 #[path = "hardened_client.rs"]
 mod hardened_client;
 #[path = "insecure_http.rs"]

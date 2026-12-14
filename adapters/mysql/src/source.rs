@@ -11,7 +11,7 @@ use std::time::Duration;
 use base64::Engine;
 use chrono::{NaiveDate, NaiveDateTime, NaiveTime};
 use mysql_async::prelude::Queryable;
-use mysql_async::{Conn, Opts, OptsBuilder, Row, SslOpts, Value as MysqlValue};
+use mysql_async::{Conn, Opts, OptsBuilder, Row, Value as MysqlValue};
 use runnel_core::commit::{CursorStateKind, SourceSyncMode};
 use runnel_core::execution::{ExecutionError, ExecutionOutcome, Mode, SyncMode};
 use runnel_core::postgres_contract::{CursorKind, CursorValue, parse_datetime, valid_identifier};
@@ -595,7 +595,7 @@ fn build_opts(config: &Map<String, Value>, password: String) -> Result<Opts, Exe
         .pass(Some(password))
         .prefer_socket(false)
         .stmt_cache_size(0)
-        .ssl_opts(use_tls.then(SslOpts::default))
+        .ssl_opts(use_tls.then(crate::config::tls_options))
         .into())
 }
 

@@ -84,21 +84,22 @@ fn serve(pki: &Pki, connections: usize) -> (String, thread::JoinHandle<Vec<Optio
     let server = pki.issue(vec!["localhost".into(), "127.0.0.1".into()]);
     let mut roots = RootCertStore::empty();
     roots.add(pki.ca.der().clone()).unwrap();
-    let verifier = WebPkiClientVerifier::builder(Arc::new(roots))
+    // Both builders take the provider: a build with a second rustls provider switched on by
+    // another crate has no implicit one.
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let verifier = WebPkiClientVerifier::builder_with_provider(Arc::new(roots), provider.clone())
         .build()
         .unwrap();
     let config = Arc::new(
-        ServerConfig::builder_with_provider(
-            Arc::new(rustls::crypto::aws_lc_rs::default_provider()),
-        )
-        .with_safe_default_protocol_versions()
-        .unwrap()
-        .with_client_cert_verifier(verifier)
-        .with_single_cert(
-            vec![server.cert.der().clone()],
-            PrivatePkcs8KeyDer::from(server.key.serialize_der()).into(),
-        )
-        .unwrap(),
+        ServerConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_client_cert_verifier(verifier)
+            .with_single_cert(
+                vec![server.cert.der().clone()],
+                PrivatePkcs8KeyDer::from(server.key.serialize_der()).into(),
+            )
+            .unwrap(),
     );
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!(
