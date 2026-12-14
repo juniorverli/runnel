@@ -16,6 +16,11 @@ mod fake_gcs;
 #[path = "support/object_doubles.rs"]
 mod object_doubles;
 
+#[cfg(feature = "gcs")]
+use std::{
+    io::{BufRead, BufReader},
+    sync::mpsc,
+};
 use std::{
     io::{Read, Write},
     net::{TcpListener, TcpStream},
@@ -127,11 +132,17 @@ fn reading_body(sequence: u64) -> Vec<u8> {
     .unwrap()
 }
 
-/// A correctly signed request carrying the one record numbered `sequence`.
-fn post_reading(port: u16, sequence: u64) -> Answer {
+/// A correctly signed request carrying the one record numbered `sequence`; the caller sees a
+/// failure to reach the listener.
+fn try_post_reading(port: u16, sequence: u64) -> std::io::Result<Answer> {
     let body = reading_body(sequence);
     let headers = signed_headers(&body, now(), SECRET);
-    send(port, "POST", "/hooks/readings", &headers, &body, None).expect("post a reading")
+    send(port, "POST", "/hooks/readings", &headers, &body, None)
+}
+
+/// A correctly signed request carrying the one record numbered `sequence`.
+fn post_reading(port: u16, sequence: u64) -> Answer {
+    try_post_reading(port, sequence).expect("post a reading")
 }
 
 /// A `runnel` child, killed when the test ends however it ends. Its output is read as it comes,
@@ -141,15 +152,51 @@ struct Running {
     output: Vec<thread::JoinHandle<Vec<u8>>>,
 }
 
+fn drain(mut pipe: impl Read + Send + 'static) -> thread::JoinHandle<Vec<u8>> {
+    thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let _ = pipe.read_to_end(&mut bytes);
+        bytes
+    })
+}
+
+/// Read a child's standard error to its end and keep it, and send `port` the port of its webhook
+/// listener when the `runnel_webhook_listening` event goes by.
+#[cfg(feature = "gcs")]
+fn drain_announcing_port(
+    pipe: impl Read + Send + 'static,
+    port: mpsc::Sender<u16>,
+) -> thread::JoinHandle<Vec<u8>> {
+    thread::spawn(move || {
+        let mut all = Vec::new();
+        let mut reader = BufReader::new(pipe);
+        let mut line = Vec::new();
+        loop {
+            line.clear();
+            if !matches!(reader.read_until(b'\n', &mut line), Ok(read) if read > 0) {
+                break;
+            }
+            if let Some(listening) = listening_port(&line) {
+                let _ = port.send(listening);
+            }
+            all.extend_from_slice(&line);
+        }
+        all
+    })
+}
+
+/// The port a `runnel_webhook_listening` event line says the listener is bound to.
+#[cfg(feature = "gcs")]
+fn listening_port(line: &[u8]) -> Option<u16> {
+    let event: Value = serde_json::from_slice(line).ok()?;
+    if event["event"] != "runnel_webhook_listening" {
+        return None;
+    }
+    u16::try_from(event["webhook"]["port"].as_u64()?).ok()
+}
+
 impl Running {
     fn new(mut child: Child) -> Self {
-        fn drain(mut pipe: impl Read + Send + 'static) -> thread::JoinHandle<Vec<u8>> {
-            thread::spawn(move || {
-                let mut bytes = Vec::new();
-                let _ = pipe.read_to_end(&mut bytes);
-                bytes
-            })
-        }
         let output = vec![
             drain(child.stdout.take().unwrap()),
             drain(child.stderr.take().unwrap()),
@@ -158,6 +205,31 @@ impl Running {
             child: Some(child),
             output,
         }
+    }
+
+    /// A child whose listener chose its own port: the receiver gets the port as soon as the child
+    /// logs it, and nothing if the child ends first.
+    #[cfg(feature = "gcs")]
+    fn announcing_port(mut child: Child) -> (Self, mpsc::Receiver<u16>) {
+        let (sender, receiver) = mpsc::channel();
+        let output = vec![
+            drain(child.stdout.take().unwrap()),
+            drain_announcing_port(child.stderr.take().unwrap(), sender),
+        ];
+        let running = Self {
+            child: Some(child),
+            output,
+        };
+        (running, receiver)
+    }
+
+    /// Kill the child, if it still runs, and collect what it wrote.
+    #[cfg(feature = "gcs")]
+    fn stop(mut self) -> Output {
+        if let Some(child) = self.child.as_mut() {
+            let _ = child.kill();
+        }
+        self.finish()
     }
 
     fn finish(mut self) -> Output {
@@ -188,6 +260,13 @@ fn wait_for_listener(port: u16) {
         assert!(Instant::now() < until, "the listener never started");
         thread::sleep(Duration::from_millis(50));
     }
+}
+
+/// Stop a child that did not do what the test waited for, and fail with everything it logged.
+#[cfg(feature = "gcs")]
+fn stopped(run: Running, why: &str) -> ! {
+    let output = run.stop();
+    panic!("{why}\n{}", rendered(&output));
 }
 
 /// A bundle in a temporary directory with the example manifest and a connection to a destination.
@@ -318,25 +397,45 @@ streams:
         command
     }
 
+    fn spawn(&self, key: &str, port: u16) -> Child {
+        let port = port.to_string();
+        self.command(&[
+            "run",
+            "--json",
+            "--connection",
+            "connection.yaml",
+            "--idempotency-key",
+            key,
+            "--webhook-port",
+            &port,
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn runnel")
+    }
+
     /// `runnel run`, listening on `port`.
     fn start(&self, key: &str, port: u16) -> Running {
-        let port = port.to_string();
-        let child = self
-            .command(&[
-                "run",
-                "--json",
-                "--connection",
-                "connection.yaml",
-                "--idempotency-key",
-                key,
-                "--webhook-port",
-                &port,
-            ])
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("spawn runnel");
-        Running::new(child)
+        Running::new(self.spawn(key, port))
+    }
+
+    /// `runnel run`, listening on a port the system chooses at the moment the listener binds,
+    /// which is read from the `runnel_webhook_listening` event the child logs. No other socket
+    /// of the test binary can have been given the port in between, and a connection to it is a
+    /// connection to this child.
+    #[cfg(feature = "gcs")]
+    fn start_listening(&self, key: &str) -> (Running, u16) {
+        let (running, port) = Running::announcing_port(self.spawn(key, 0));
+        match port.recv_timeout(Duration::from_secs(60)) {
+            Ok(port) => (running, port),
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                stopped(running, "runnel ended before its listener started")
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                stopped(running, "the listener never announced its port")
+            }
+        }
     }
 
     fn validate(&self) -> Output {
@@ -453,6 +552,31 @@ fn gcs_committed_token(fake: &fake_gcs::FakeGcs, bucket: &str) -> Option<String>
         .find(|(name, _)| name.ends_with("/commit-pointer.json"))
         .and_then(|(_, (_, body))| pointer_token(&body))
 }
+
+/// Whether the destination received a write of staged records within `timeout`: the batch that
+/// holds the first request has left the queue and its commit is in progress. The fake logs a
+/// request as it arrives, before any delay a rule puts on its answer.
+#[cfg(feature = "gcs")]
+fn staged_write_started(fake: &fake_gcs::FakeGcs, timeout: Duration) -> bool {
+    let until = Instant::now() + timeout;
+    loop {
+        if fake
+            .log()
+            .iter()
+            .any(|logged| logged.method == "POST" && logged.object.starts_with(STAGING_PREFIX))
+        {
+            return true;
+        }
+        if Instant::now() >= until {
+            return false;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// The objects under which a commit stages the records of a batch, in the `gcs` bundles.
+#[cfg(feature = "gcs")]
+const STAGING_PREFIX: &str = "stream/_runnel/staging/";
 
 #[cfg(feature = "s3")]
 fn s3_committed_token(fake: &object_doubles::FakeS3, bucket: &str) -> Option<String> {
@@ -695,26 +819,40 @@ fn a_full_queue_gets_the_retry_status_and_the_resend_loses_nothing() {
         ],
     );
     // The first write of staged records takes four seconds, so the batch of one record is still
-    // being committed while the next requests arrive.
+    // being committed while the next requests arrive. This test has its own destination, so no
+    // other request can use the rule up.
     fake.rules(vec![
         fake_gcs::Rule::new(
             "POST",
-            "stream/_runnel/staging/",
+            STAGING_PREFIX,
             fake_gcs::Action::Delay(Duration::from_secs(4)),
         )
         .times(1),
     ]);
-    let port = free_port();
-    let run = bundle.start("webhook-queue-1", port);
-    wait_for_listener(port);
-    let first = thread::spawn(move || post_reading(port, 1));
-    thread::sleep(Duration::from_millis(1500));
-    // The batch holds the first request and is being committed: the second waits in the queue.
-    let second = thread::spawn(move || post_reading(port, 2));
-    thread::sleep(Duration::from_millis(500));
-    // The queue holds one request, so the third is sent away at once, with nothing committed.
-    let started = Instant::now();
-    let refused = post_reading(port, 3);
+    // The listener takes a port from the system as it binds, and the test reads it from the
+    // listener's own event: no other test of this binary can be given the same port first.
+    let (run, port) = bundle.start_listening("webhook-queue-1");
+    let first = thread::spawn(move || try_post_reading(port, 1));
+    // The first request is a batch of its own (one record). Its commit has begun when the
+    // destination has the write: the queue is empty again and stays unread for four seconds.
+    if !staged_write_started(&fake, Duration::from_secs(30)) {
+        stopped(run, "the first batch never began its commit");
+    }
+    // Two requests arrive while the committer is busy. The queue holds one request, so it takes
+    // whichever came first and the other is sent away at once, with nothing committed. Which of
+    // the two that is does not matter, so neither is timed.
+    let (answers, arrived) = mpsc::channel();
+    for sequence in [2, 3] {
+        let answers = answers.clone();
+        thread::spawn(move || {
+            let _ = answers.send((sequence, try_post_reading(port, sequence)));
+        });
+    }
+    drop(answers);
+    let (refused_sequence, refused) = match arrived.recv_timeout(Duration::from_secs(2)) {
+        Ok((sequence, Ok(answer))) => (sequence, answer),
+        other => stopped(run, &format!("no request was sent away at once: {other:?}")),
+    };
     assert_eq!(refused.status, 503, "{refused:?}");
     assert!(
         refused
@@ -724,31 +862,41 @@ fn a_full_queue_gets_the_retry_status_and_the_resend_loses_nothing() {
         "{refused:?}"
     );
     assert!(refused.body.contains("queue_full"), "{refused:?}");
-    assert!(
-        started.elapsed() < Duration::from_secs(2),
-        "the refusal waited for the commit"
-    );
     assert_eq!(gcs_committed_token(&fake, "webhook-queue-bucket"), None);
 
-    let first = first.join().unwrap();
+    let first = first.join().unwrap().expect("post a reading");
     assert_eq!(first.status, 200, "{first:?}");
     assert_eq!(
         gcs_committed_token(&fake, "webhook-queue-bucket").as_deref(),
         Some("1")
     );
-    let second = second.join().unwrap();
-    assert_eq!(second.status, 200, "{second:?}");
+    // The request the queue took is committed by the next batch.
+    let (queued_sequence, queued) = arrived
+        .recv_timeout(Duration::from_secs(30))
+        .expect("the queued request is answered");
+    let queued = queued.expect("post a reading");
+    assert_eq!(queued.status, 200, "{queued:?}");
+    assert_ne!(queued_sequence, refused_sequence);
     assert_eq!(
         gcs_committed_token(&fake, "webhook-queue-bucket").as_deref(),
-        Some("2")
+        Some(queued_sequence.to_string().as_str())
     );
-    // The sender resends the third; nothing before it was lost or needed to be sent again.
-    let resent = post_reading(port, 3);
+    // The sender resends the request it was sent away with; nothing before it was lost or needed
+    // to be sent again.
+    let resent = post_reading(port, refused_sequence);
     assert_eq!(resent.status, 200, "{resent:?}");
     assert_eq!(
         gcs_committed_token(&fake, "webhook-queue-bucket").as_deref(),
-        Some("3")
+        Some(refused_sequence.to_string().as_str())
     );
+    let mut values = Vec::new();
+    for (name, (_, body)) in fake.objects("webhook-queue-bucket") {
+        if name.ends_with(".csv") {
+            values.extend(csv_reading_values(&String::from_utf8_lossy(&body)));
+        }
+    }
+    values.sort();
+    assert_eq!(values, [1, 2, 3]);
     drop(run);
 }
 
