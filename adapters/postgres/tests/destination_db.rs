@@ -1138,8 +1138,16 @@ fn a_second_run_with_a_changed_schema_is_judged_against_the_first_before_anythin
         "the refused run recorded no commit"
     );
 
-    // The same key with the schema as it was: the run goes through and appends its row once.
-    let (manifest, reused) = run(&first, "run-2", &records(vec![record(2, "two")])).unwrap();
+    // A terminal failure is final for its key: the same key returns the stored refusal and
+    // writes nothing (docs/operations/orchestrators.md, "Keys and retries").
+    let (stored, reused) = run(&first, "run-2", &records(vec![record(2, "two")])).unwrap();
+    assert!(reused);
+    assert_eq!(stored.status, TerminalStatus::Failed);
+    assert_eq!(id_name(&world, "id"), pairs(&[(1, "one")]));
+    assert_eq!(commit_records(&world), 1);
+
+    // A new key with the schema as it was: the run goes through and appends its row once.
+    let (manifest, reused) = run(&first, "run-3", &records(vec![record(2, "two")])).unwrap();
     assert!(!reused);
     assert_eq!(manifest.status, TerminalStatus::Succeeded);
     assert_eq!(id_name(&world, "id"), pairs(&[(1, "one"), (2, "two")]));
