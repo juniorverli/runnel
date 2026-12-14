@@ -13,12 +13,12 @@ const UNLABELLED: &str = r#"{"labels":{}}"#;
 const TARGET: &str = "smoke_0123456789ab_abc";
 const BQ_LABEL: &str = "f8613153db9e1636841cd5bd97a6694a";
 const IAM_LABEL: &str = "353811963e098976770c99793803880c";
-/// The cargo runs of the PostgreSQL script: the five source checks, the 25 destination checks of
+/// The cargo runs of the PostgreSQL script: the five source checks, the 32 destination checks of
 /// the adapter and the 2 end-to-end checks of the binary, each one exact ignored test.
-const POSTGRES_CARGO_RUNS: usize = 5 + 25 + 2;
-/// The cargo runs of the MySQL script: 3 adapter checks, 28 destination checks and the 2
+const POSTGRES_CARGO_RUNS: usize = 5 + 32 + 2;
+/// The cargo runs of the MySQL script: 3 adapter checks, 35 destination checks and the 2
 /// end-to-end checks of the binary, each one exact ignored test.
-const MYSQL_CARGO_RUNS: usize = 3 + 28 + 2;
+const MYSQL_CARGO_RUNS: usize = 3 + 35 + 2;
 struct Fixture {
     temp: Temp,
     kind: String,
