@@ -23,7 +23,7 @@ mkdir -p -- "$OUT"
 
 df_spend $((1 + 1 + $4 + 1 + $6)) "extract $LABEL"
 df_set_window "$@"
-status="$(df_run run --connection "$CLOUD_PROOF_WORK/configs/origin/connection.yaml")"
+status="$(df_run run --pipeline "$CLOUD_PROOF_WORK/configs/origin/pipeline.yaml")"
 df_stop_on_429 "$OUT/run.stderr"
 cloud_proof_check "extract $LABEL exits 0" "$([[ "$status" -eq 0 ]] && echo 0 || echo 1)" "exit=$status"
 if [[ "$status" -ne 0 ]]; then

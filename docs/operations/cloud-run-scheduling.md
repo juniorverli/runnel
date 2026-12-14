@@ -1,6 +1,6 @@
 # Cloud Run scheduling
 
-A Cloud Scheduler job calls `POST /run` on the connection's Cloud Run Service, which scales to zero.
+A Cloud Scheduler job calls `POST /run` on the pipeline's Cloud Run Service, which scales to zero.
 Two checks stand in front of the application, and a call must pass both:
 
 1. **Cloud Run IAM** (when the Service requires authentication). The job uses a dedicated scheduler
@@ -17,7 +17,7 @@ Because Cloud Run keeps the Google identity token in `Authorization`, the applic
 token from that header on a call that comes through IAM. The job therefore sends the token in
 `X-Runnel-Token`. See [Who sends what](#who-sends-what).
 
-This repository does not contain a Scheduler Terraform module (`deploy/terraform/multi-connection`
+This repository does not contain a Scheduler Terraform module (`deploy/terraform/multi-pipeline`
 creates Pub/Sub topics and push subscriptions, secrets and an Artifact Registry repository). The
 description of the Scheduler job below is what a job you create yourself must do, and the later sections
 that mention Terraform describe the external reference module that leaves this repository.
@@ -75,16 +75,16 @@ application still requires the token. Until then, use `POST /run` from a caller 
 or a Scheduler tick. The Pub/Sub paragraphs below describe the route's behaviour for the day that
 verification exists, and for a call from a caller that can send the token.
 
-The connection YAML or JSON is the schedule source of truth. Omit `schedule`
+The pipeline YAML or JSON is the schedule source of truth. Omit `schedule`
 for the default `*/15 * * * *` cadence, or provide a five-field numeric Unix
 cron expression. The supported fields are minute, hour, day of month, month,
 and day of week; supported syntax is numbers, `*`, comma lists, ranges, and
 steps. Day of week accepts 0 through 7, with 0 and 7 both Sunday. Names and cron
 extensions are rejected. Terraform reads the same local
-document through `connection_config_file`, and refuses a mismatched
-`connection_id`. Every job uses `Etc/UTC`.
-`connection_config_file` must be the exact file used to build the immutable
-connection document at `connection_path`. Terraform injects its SHA-256 digest
+document through `pipeline_config_file`, and refuses a mismatched
+`pipeline_id`. Every job uses `Etc/UTC`.
+`pipeline_config_file` must be the exact file used to build the immutable
+pipeline document at `pipeline_path`. Terraform injects its SHA-256 digest
 into both Cloud Run candidates, and Runnel checks the packaged file against that
 digest before serving or starting a run.
 
@@ -99,7 +99,7 @@ streams:
 Cloud Scheduler delivers at least once. It sends
 `X-CloudScheduler-ScheduleTime`; Runnel normalizes that timestamp to UTC and
 uses it as the idempotency key. Redelivery of the same occurrence therefore
-maps to the same connection-scoped UUIDv5 Run ID. A malformed scheduler marker
+maps to the same pipeline-scoped UUIDv5 Run ID. A malformed scheduler marker
 or missing timestamp receives HTTP 400 and does not start execution. Manual
 requests retain their existing explicit-key or fresh-key behavior.
 
@@ -109,9 +109,9 @@ inspect the Run outcome and committed pointer before treating the extraction
 as complete. A later scheduled occurrence reads the cursor from the last
 committed pointer. Runnel does not enqueue a run for each missed cadence.
 A run that finds nothing new is idle: it answers `200` with `idle: true` and writes only its lease
-claim and release, so a frequent schedule does not grow the connection's history
+claim and release, so a frequent schedule does not grow the pipeline's history
 ([runs with nothing new](run-status-and-logs.md#runs-with-nothing-new)). Runs that commit data still
-grow it; see the [run index note](../architecture/run-index-note.md) before scheduling a connection
+grow it; see the [run index note](../architecture/run-index-note.md) before scheduling a pipeline
 every minute. For cadences under one minute, see
 [Cadences under one minute](#cadences-under-one-minute-with-interval_seconds).
 
@@ -120,13 +120,13 @@ re-enabled. This remains the same occurrence key and is observable in the Run
 record; subsequent occurrences use their own scheduled timestamps. Pausing a
 job prevents new deliveries but does not cancel a request already in flight.
 
-A connection's `limits` block sets the limits of its scheduled runs, which pass
+A pipeline's `limits` block sets the limits of its scheduled runs, which pass
 no flags (for example `deadline_seconds: 1500` and `max_requests: 10000`). The
 deadline covers extraction; loading (dynamic-stream discovery, within the same
 limits) and the commit come on top. Cloud Scheduler waits at most 1800 seconds
 for an HTTP target: past that it records the attempt as failed and redelivers the
-same occurrence, which then gets `connection_active` while the first run is
-still going. Keep a scheduled connection's `deadline_seconds` at 1500 or less.
+same occurrence, which then gets `pipeline_active` while the first run is
+still going. Keep a scheduled pipeline's `deadline_seconds` at 1500 or less.
 A longer run belongs to the Cloud Run Job, whose timeout is `job_timeout_seconds`
 (3600 by default, up to 86400). Allow additional time for loading, commit and
 object-run history/manifest verification. The latter can use a fresh aggregate
@@ -143,7 +143,7 @@ Cloud Run throttles its CPU and may stop the idle instance, so a run left going
 in the background could be killed. The Job and Service run the image's
 entrypoint (`tini`, then `runnel`), which forwards SIGTERM and reaps orphaned
 processes.
-Editing `limits` changes the connection digest Terraform pins, so apply
+Editing `limits` changes the pipeline digest Terraform pins, so apply
 Terraform after the edit.
 
 `runnel serve` admits one extraction at a time per process. Each accepted
@@ -207,16 +207,16 @@ is unchanged and still refuses any request body.
 Run a derived Service (the one that takes pushes) with `max-instances 1` and `concurrency 1`. This is
 recommended and inferred, not measured on derived. One extraction writes the commit pointer three times, so
 the bucket notification sends three messages within about a second. With `max-instances 2` the
-Cloud Run proof saw two instances run the same connection at once: the loser
-answered `502 connection_active`, and once `502 commit_failed`; Pub/Sub redelivered every one and all were
+Cloud Run proof saw two instances run the same pipeline at once: the loser
+answered `502 pipeline_active`, and once `502 commit_failed`; Pub/Sub redelivered every one and all were
 acknowledged, at the cost of wasted invocations and a delay of 10 to 15 seconds for the last push. An
 extract service with `max-instances 1` and `concurrency 1` took two simultaneous requests by queueing the
 second one in Cloud Run, with no error, so one instance should turn the collisions into queueing.
 
 The notification filter decides which writes reach the topic. A bucket notification filters by prefix
-only, so the prefix must be the exact object name of the raw connection's pointer,
-`_runnel/control/connections/<raw connection id>/commit-pointer.json`. A prefix of `_runnel/control/connections/` loops: the derived
-connection keeps its own `_runnel/control/connections/<derived connection id>/commit-pointer.json` in the same bucket,
+only, so the prefix must be the exact object name of the raw pipeline's pointer,
+`_runnel/control/pipelines/<raw pipeline id>/commit-pointer.json`. A prefix of `_runnel/control/pipelines/` loops: the derived
+pipeline keeps its own `_runnel/control/pipelines/<derived pipeline id>/commit-pointer.json` in the same bucket,
 every derived run writes it, and each write would notify the topic and start another run. The exact name does
 not reduce the three notifications per extraction: the proof used the exact name and still saw three
 `OBJECT_FINALIZE` messages for the three pointer writes of each run. They differ in object generation only,
@@ -242,7 +242,7 @@ keeps its `502` for a stored failure.
 ## Cadences under one minute with interval_seconds
 
 Cloud Scheduler fires at most once a minute (`* * * * *`). To run more often than once a minute on
-a scale-to-zero Service, add `interval_seconds` next to `schedule` on the Connection document:
+a scale-to-zero Service, add `interval_seconds` next to `schedule` on the Pipeline document:
 
 ```yaml
 id: example
@@ -260,7 +260,7 @@ is omitted), and launch at most `60` runs per scheduled request. Other values fa
 `RNL-INTERVAL-SECONDS-INVALID`. An interval shorter than `limits.deadline_seconds` (or the default
 600-second deadline) is allowed; `runnel validate` prints a warning (and emits `interval_warning`
 with `--json`) to note that starts overlapping an active run will be skipped. Editing
-`interval_seconds` changes the connection SHA-256 digest (`RUNNEL_CONNECTION_CONFIG_SHA256`), so
+`interval_seconds` changes the pipeline SHA-256 digest (`RUNNEL_PIPELINE_CONFIG_SHA256`), so
 reapply Terraform after changing it.
 
 Billing stays request-based on Cloud Run (`min-instances` can stay zero or scale to zero when not
@@ -269,13 +269,13 @@ runs `period / interval_seconds` iterations inside that request before answering
 `serve --interval-timer` in-process timer variant is not built.
 
 Inside a scheduled `POST /run` request (`X-CloudScheduler: true`), `runnel serve` derives a
-deterministic per-connection jitter delay `hash(connection_id) mod min(5 s, interval / 4)` from
-the SHA-256 of `connection_id` and schedules start `k` at
+deterministic per-pipeline jitter delay `hash(pipeline_id) mod min(5 s, interval / 4)` from
+the SHA-256 of `pipeline_id` and schedules start `k` at
 `request_start + jitter + k * interval_seconds` until `period / interval_seconds` starts are
 checked, the next start falls past the request deadline (1800 seconds), or SIGTERM arrives. The
 first run uses `scheduler:<ScheduleTime>` and start `k + 1` (`k >= 1`) uses
 `scheduler:<ScheduleTime>:<k + 1>`. If a previous run of the loop still holds the run slot at a
-start time (or a run returns `connection_active`), that start is skipped rather than queued; a
+start time (or a run returns `pipeline_active`), that start is skipped rather than queued; a
 slot-overlap skip logs `runnel_serve_interval_skipped` at `INFO`. Once the request finishes (and
 every started run releases its slot), `runnel serve` answers `200` when every started run succeeded
 (idle counts as success) or `502` when any started run failed, listing all started runs (`runs`)
@@ -298,11 +298,11 @@ Some stops take longer than the grace: a provider request already in flight, a
 rotated refresh token's write (at least five seconds), or a BigQuery query
 waiting on its provider job. SIGHUP is handled like SIGTERM.
 
-## Several connections in one service
+## Several pipelines in one service
 
-`runnel serve --serve-project serve.yaml` hosts several connections in one process, for a VM or a
+`runnel serve --serve-project serve.yaml` hosts several pipelines in one process, for a VM or a
 Cloud Run service with always-on CPU and `min-instances: 1`. The serve project (`kind: serve`,
-`schemas/runnel-serve.schema.json`) lists Connection documents (each with its own source and destination blocks) and sets
+`schemas/runnel-serve.schema.json`) lists Pipeline documents (each with its own source and destination blocks) and sets
 the limits of the whole process:
 
 ```yaml
@@ -310,41 +310,41 @@ api_version: runnel/v1
 kind: serve
 limits: {max_concurrent_runs: 3, memory_bytes: 1073741824, shutdown_seconds: 9}
 classes: {backfill: {max_concurrent_runs: 1}}
-connections:
-  - connection: frequent/connection.yaml
-  - connection: dimensions/connection.yaml
+pipelines:
+  - pipeline: frequent/pipeline.yaml
+  - pipeline: dimensions/pipeline.yaml
     class: backfill
 ```
 
-- Each connection runs on its own timer, at `interval_seconds`, else at the uniform period and
+- Each pipeline runs on its own timer, at `interval_seconds`, else at the uniform period and
   offset of its `schedule` (a schedule that does not fire at a constant interval is refused with
-  `RNL-SERVE-CADENCE-UNSUPPORTED`). Ticks fall on wall-clock boundaries plus the per-connection
+  `RNL-SERVE-CADENCE-UNSUPPORTED`). Ticks fall on wall-clock boundaries plus the per-pipeline
   jitter, and a run's idempotency key is `interval:<tick>`, so two instances on one tick derive one
   run ID and the lease refuses the second. Cloud Scheduler is not needed.
-- A tick is skipped, never queued, while the connection's previous run goes (`skipped_running`), or
-  when every slot of the process (`max_concurrent_runs`) or of the connection's class is held
+- A tick is skipped, never queued, while the pipeline's previous run goes (`skipped_running`), or
+  when every slot of the process (`max_concurrent_runs`) or of the pipeline's class is held
   (`skipped_busy`), or while the timer waits after failed runs (`skipped_backoff`). Each skip logs `runnel_serve_interval_skipped` with a `reason`.
 - Every run of the process executes inside it, so sources that name one `budget_group` share the
   group's window and pause. `memory_bytes` (else `--memory-limit-bytes`, else the instance memory)
   is split evenly among `max_concurrent_runs`; `--max-active-runs` is not read.
-- `POST /run`, `POST /pubsub` and `GET /status` take `?connection=<id>`: without it they answer
-  `400 connection_required`, and with an unknown ID `404 connection_unknown`. `GET /readyz` is ready
-  only when every connection is, and names each connection's checks.
-- A failing or panicking run is counted for its connection only. SIGTERM stops the timers, the runs
+- `POST /run`, `POST /pubsub` and `GET /status` take `?pipeline=<id>`: without it they answer
+  `400 pipeline_required`, and with an unknown ID `404 pipeline_unknown`. `GET /readyz` is ready
+  only when every pipeline is, and names each pipeline's checks.
+- A failing or panicking run is counted for its pipeline only. SIGTERM stops the timers, the runs
   see the cancellation at their next page, and the process waits up to `shutdown_seconds` from the
-  signal, then logs `runnel_serve_summary` with each connection's counts and each budget group's
+  signal, then logs `runnel_serve_summary` with each pipeline's counts and each budget group's
   requests and waits. When telemetry is active, the service reserves up to one second of that
   budget to export the final metrics and traces.
 - A change to the serve project or to a listed document takes effect on restart. Pin a document with
-  the `sha256` of its entry; `RUNNEL_CONNECTION_CONFIG_SHA256` is refused with a serve project.
+  the `sha256` of its entry; `RUNNEL_PIPELINE_CONFIG_SHA256` is refused with a serve project.
 - A listed document with a `transform` block runs as a `runnel-transform run` child, holding a slot and one run's
-  share of the memory like any run; `after: <connection_id>` runs an entry once after each run of that
-  connection that committed new rows, instead of on a timer, one at a time with one follow-up held. See
+  share of the memory like any run; `after: <pipeline_id>` runs an entry once after each run of that
+  pipeline that committed new rows, instead of on a timer, one at a time with one follow-up held. See
   [Runnel Transform in a serve project](transform.md#runnel-transform-in-a-serve-project).
 
 Check a serve project offline with `runnel validate --serve-project serve.yaml`. Without
 `--serve-project`, `runnel serve` is unchanged. The design and a local load test are in
-[multi-connection serve](../architecture/multi-connection-serve-2026-11-21.md).
+[multi-pipeline serve](../architecture/multi-pipeline-serve-2026-11-21.md).
 
 ## Server timeouts and limits
 
@@ -386,9 +386,9 @@ are saturated. A saturated service still answers them, which is what the probes 
 
 The three readiness checks:
 
-- `configuration`: the connection's documents still load and validate. This is the offline path of
+- `configuration`: the pipeline's documents still load and validate. This is the offline path of
   `runnel validate` and touches no network.
-- `secrets`: the secret backend serves every secret reference the connection declares. Each reference must
+- `secrets`: the secret backend serves every secret reference the pipeline declares. Each reference must
   have a registered syntax. An `env:NAME` reference needs a variable that holds a value. A reference
   to a local secrets file (`RUNNEL_LOCAL_SECRETS_FILE`) must be in the file. A Secret Manager reference
   gets one metadata call (`GetSecretVersion`, never the payload) that must answer within 2 s and name an
@@ -396,8 +396,8 @@ The three readiness checks:
   `secretmanager.versions.access` only, and the answer shows that the service is up and accepts the
   credentials. A secret value is never read, kept, logged or put in the answer, and the answer never
   names a reference.
-- `control_store`: the control store answers a read of the connection's commit pointer path,
-  `connections/<connection_id>/commit-pointer.json`, within 2 s. A pointer that exists and one that is
+- `control_store`: the control store answers a read of the pipeline's commit pointer path,
+  `pipelines/<pipeline_id>/commit-pointer.json`, within 2 s. A pointer that exists and one that is
   absent are both fine; a store error or a timeout is not ready. The store is the control bucket, the
   local control database or the local destination's directory, as `GET /status` selects it.
 
@@ -448,17 +448,17 @@ These values were deployed on a first-generation Cloud Run revision with 256 MiB
 period_seconds`. Cloud Run's platform probes reached `/readyz` and `/healthz` on a service that allows
 only IAM-authenticated invocations, so the probes need no invoker grant.
 
-Before planning, validate the Connection document (which holds its source and destination blocks) and pass the same
-connection document to Terraform. Use [Run status and Cloud Run logs](run-status-and-logs.md)
+Before planning, validate the Pipeline document (which holds its source and destination blocks) and pass the same
+pipeline document to Terraform. Use [Run status and Cloud Run logs](run-status-and-logs.md)
 to inspect a Run after delivery:
 
 ```sh
 cargo run --locked -p runnel -- validate \
-  --connection ./connection.yaml
+  --pipeline ./pipeline.yaml
 
 terraform -chdir=<runnel-deploy>/gcp plan \
-  -var-file=connection.tfvars \
-  -var="connection_config_file=../../connection.yaml"
+  -var-file=pipeline.tfvars \
+  -var="pipeline_config_file=../../pipeline.yaml"
 ```
 
 Enable the Cloud Scheduler API and configure the documented dedicated
@@ -477,9 +477,9 @@ destination.
 The service ran on a first-generation Cloud Run revision. It had 256 MiB, 1 vCPU, concurrency 1, minimum
 instances 0, maximum instances 1, and CPU only during requests. It allowed IAM-authenticated invocations
 only, and used the probes in [Health probes](#health-probes). The image was the `runtime` stage of
-`deploy/Dockerfile` with the release profile (fat LTO). Both connection documents were baked into the one
-image. Switching between the two modes below changed only the `serve --connection` argument and the
-`RUNNEL_CONNECTION_CONFIG_SHA256` pin, with no rebuild. A deploy of a prebuilt image took 20 to 21 seconds.
+`deploy/Dockerfile` with the release profile (fat LTO). Both pipeline documents were baked into the one
+image. Switching between the two modes below changed only the `serve --pipeline` argument and the
+`RUNNEL_PIPELINE_CONFIG_SHA256` pin, with no rebuild. A deploy of a prebuilt image took 20 to 21 seconds.
 `RUNNEL_INSTANCE_MEMORY_BYTES` was set to the instance memory, which gave a 72 MiB run budget.
 
 Cloud Run needs a `linux/amd64` image. It accepted an arm64-only manifest at deploy time, but the
@@ -535,7 +535,7 @@ What blocked a 60-second cadence was the source, not the platform. Cold start ha
 throttling between requests did not matter, because a run spends its time waiting for the provider. Token
 refresh adds one request per run, and the rate limit was never reached. Two provider properties block it.
 A details job can take longer than the cadence, which skips scheduler ticks. And the jobs API lags by
-hours, so runs every minute re-read the same window and append duplicates. Schedule a connection that
+hours, so runs every minute re-read the same window and append duplicates. Schedule a pipeline that
 reads the Herbarium export jobs API hourly or daily. Fresher Herbarium data needs another endpoint.
 
 The loop costs more for the same cadence. Its request stays open between runs, about 253 of every 300
@@ -545,7 +545,7 @@ scheduler mode is billed only while a run is active.
 ## Measured: the synchronous survey stream at 60 and 30 seconds
 
 Measured on 2026-11-20 in a development project in `us-central1`, with the Orbital Herbarium source and
-the short-interval group of Orbital Herbarium connections (`survey_details_query`,
+the short-interval group of Orbital Herbarium pipelines (`survey_details_query`,
 `survey_memos`, `user_details`, `survey_aggregates`, `requests_per_minute: 60`,
 `query_lookback_window: PT10M`, GCS destination with `layout: flat_parts`). The service had 256 MiB,
 1 vCPU, concurrency 1 and maximum instances 1, on the no-LTO test image. The evening runs were in a
@@ -565,7 +565,7 @@ extractor, and no run saw a `429`.
 Measured details:
 
 - **A run is short.** A run of the four streams takes 3 to 7 seconds, and a first run on an empty
-  connection about 10 seconds. A 30-second start grid therefore leaves more than 20 seconds of slack
+  pipeline about 10 seconds. A 30-second start grid therefore leaves more than 20 seconds of slack
   and no start was skipped. A run holds one request for the details stream and one to three for each of
   the others, plus one per recorded survey that ended ten minutes ago.
 - **Every run writes.** The lookback reads the last ten minutes again, so each run lands a part file in
@@ -578,7 +578,7 @@ Measured details:
 - **Layout.** With `layout: flat_parts`, `prefix: herbarium` and `raw_path: herbarium`, data landed as
   `herbarium/raw/herbarium/surveys/dt=YYYY-MM-DD/part-NNNNNNNN.parquet` (the stream's `raw_name` is
   `surveys`; an unpartitioned stream has no `dt=` folder), one part file per run, and the control
-  records (staging, commits, connections, manifests, raw owners) under `herbarium/_runnel/`. This trial
+  records (staging, commits, pipelines, manifests, raw owners) under `herbarium/_runnel/`. This trial
   used a prefix; a persistent deployment uses none, see
   [Persistent layout: one bucket, no prefix](#persistent-layout-one-bucket-no-prefix). A BigQuery
   external table with hive partitioning over `raw/herbarium/surveys/` read the landed rows and
@@ -605,7 +605,7 @@ synchronous stream) do not limit it, and a cold start happens once, because the 
 ## Measured: an hourly group of 192 lists, scale to zero
 
 Measured on 2026-11-21 in a development project in `us-central1`, with the Orbital Herbarium source and the
-hourly group of Orbital Herbarium connections: 192 streams (every list the OAuth client may
+hourly group of Orbital Herbarium pipelines: 192 streams (every list the OAuth client may
 read, except the four short-interval streams, the 12 lists that answer `403` and the per-survey
 `surveys`), `requests_per_minute: 20`, reference lists replaced on each run (`write_mode:
 overwrite`), `survey_details` appended by `dt=`, `limits.deadline_seconds: 1700`, and the
@@ -618,7 +618,7 @@ instance exists only for that request. The request must end inside the Scheduler
 bounds the group: at 20 requests a minute that is about 600 requests, and the run deadline sits below it.
 The image was the no-LTO test image of [release-image.md](release-image.md), built in Cloud Build from the
 cache in 6 minutes 24 seconds (a rebuild with only the configuration changed took 2 minutes 3 seconds), and
-the connection documents were baked into it.
+the pipeline documents were baked into it.
 
 - **A full pass.** `POST /run` answered `200` after 1,324 seconds (22 minutes) on the first pass and 1,327
   seconds on the second, each with `status: succeeded` and 99 committed outputs: 85 streams with rows
@@ -636,10 +636,10 @@ the connection documents were baked into it.
 - **Where the time goes.** Nearly all of it is waiting for the request window, not the provider: the two
   per-queue streams alone are 198 of the requests, about ten minutes. A faster pass needs a larger share of
   the client's 300 a minute, or those two streams in a group of their own.
-- **Layout.** With no prefix, the control records (`_runnel/control/connections/herbarium-hourly/`, commits, manifests,
+- **Layout.** With no prefix, the control records (`_runnel/control/pipelines/herbarium-hourly/`, commits, manifests,
   staging, the raw owners) and `raw/herbarium/` sit at the bucket's root, and the short-interval service writes to
   the same root since it moved to the empty prefix (see "Persistent layout: one bucket, no prefix" below).
-  The two connections tell their folders apart by raw name: a raw owner marker names the connection that
+  The two pipelines tell their folders apart by raw name: a raw owner marker names the pipeline that
   claimed each `raw/herbarium/<raw_name>/`.
 - **BigQuery.** An external table over each of
   the 85 folders with rows was created; each read back its committed row count exactly. A table over a folder with no
@@ -650,19 +650,19 @@ the connection documents were baked into it.
 ## Persistent layout: one bucket, no prefix
 
 A persistent deployment, in development as in production, keeps every source in one bucket and sets no
-`output.prefix` on its connections. The data lands at `raw/<raw_path>/<raw_name>/` (with `dt=` folders
+`output.prefix` on its pipelines. The data lands at `raw/<raw_path>/<raw_name>/` (with `dt=` folders
 under a partitioned stream) and the control records at `_runnel/` in the bucket's root. Sources are told
-apart by `raw_path`, and connections by their ID: each connection keeps its commit pointer at
-`_runnel/control/connections/<connection id>/`, and each raw folder has one owner marker,
-`_runnel/control/owners/<raw_path>/<raw_name>.json`. Two connections can share `raw/herbarium/` without
-colliding as long as no two of them write the same `raw_name`; a run that finds another connection's
+apart by `raw_path`, and pipelines by their ID: each pipeline keeps its commit pointer at
+`_runnel/control/pipelines/<pipeline id>/`, and each raw folder has one owner marker,
+`_runnel/control/owners/<raw_path>/<raw_name>.json`. Two pipelines can share `raw/herbarium/` without
+colliding as long as no two of them write the same `raw_name`; a run that finds another pipeline's
 marker is refused (`raw_folder_owned`).
 
-The destination of the short-interval connections in the measurement above is such a destination. To move a running
-connection from a prefixed layout to this one:
+The destination of the short-interval pipelines in the measurement above is such a destination. To move a running
+pipeline from a prefixed layout to this one:
 
 1. Change the destination, validate it with `runnel validate`, and bake it into the image.
-2. Expect a clean start. The new location has no commit pointer, so the connection reads from its
+2. Expect a clean start. The new location has no commit pointer, so the pipeline reads from its
    `start_date`, not from the old cursor. Set `start_date` about three hours back for the Herbarium
    short-interval group, and `ended_surveys_start_date` only a few minutes before the first run:
    the survey_memos stream makes one request for every survey that ended in that window, at

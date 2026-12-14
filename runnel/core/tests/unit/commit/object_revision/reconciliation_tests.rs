@@ -6,7 +6,7 @@ use crate::commit::{
 };
 
 const NAMESPACE: &str = "https://fixture.invalid/bucket";
-const PATH: &str = "connections/reconcile/commit-pointer.json";
+const PATH: &str = "pipelines/reconcile/commit-pointer.json";
 const TIMEOUT: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Copy)]

@@ -89,7 +89,7 @@ fn metadata_shared_fixtures_match_both_consumers_without_inventing_clocks() {
     assert_eq!(row["_runnel_loaded_at"], "2026-10-01 10:00:07");
     assert_eq!(row["_runnel_generation_id"], "3");
     for field in [
-        "connection_id",
+        "pipeline_id",
         "stream_key",
         "run_id",
         "attempt_id",

@@ -1,6 +1,6 @@
 //! The commit protocol's lease, fencing and idle-run rules, run on the local store. The protocol
 //! is the core's and does not know the store; these tests show that what it relies on holds for a
-//! directory: two runs racing for one connection have one winner even through separate handles,
+//! directory: two runs racing for one pipeline have one winner even through separate handles,
 //! an expired lease is recovered and its owner fenced out, and an idle run changes only the epoch.
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -71,8 +71,8 @@ fn inputs(dir: &Dir) -> ManifestInputs {
         schema_version: MANIFEST_INPUTS_SCHEMA_VERSION,
         source_sha256: "a".repeat(64),
         source_semantic_sha256: "b".repeat(64),
-        connection_sha256: "c".repeat(64),
-        connection_semantic_sha256: "d".repeat(64),
+        pipeline_sha256: "c".repeat(64),
+        pipeline_semantic_sha256: "d".repeat(64),
         destination_sha256: "e".repeat(64),
         destination_semantic_sha256: "f".repeat(64),
         source_type: Some(runnel_core::sources::SourceType::API.as_str().into()),
@@ -87,14 +87,14 @@ fn inputs(dir: &Dir) -> ManifestInputs {
 fn claim(
     store: &mut LocalObjectStore,
     dir: &Dir,
-    connection: &str,
+    pipeline: &str,
     run: &str,
     owner: &str,
     now: DateTime<Utc>,
 ) -> Result<(u64, u64), CommitError> {
     claim_run_with_manifest_inputs(
         store,
-        connection,
+        pipeline,
         run,
         &format!("{run}-attempt"),
         owner,
@@ -105,30 +105,30 @@ fn claim(
     )
 }
 
-fn pointer(store: &mut LocalObjectStore, connection: &str) -> CommitPointer {
+fn pointer(store: &mut LocalObjectStore, pipeline: &str) -> CommitPointer {
     let object = store
-        .read(&pointer_path(connection), T)
+        .read(&pointer_path(pipeline), T)
         .unwrap()
         .expect("the pointer exists");
     serde_json::from_slice(&object.bytes).unwrap()
 }
 
 #[test]
-fn two_runs_racing_for_one_connection_have_one_winner_through_separate_handles() {
+fn two_runs_racing_for_one_pipeline_have_one_winner_through_separate_handles() {
     let dir = Dir::new("race");
     let root = dir.0.join("store");
     let inputs = inputs(&dir);
     for round in 0..30 {
-        let connection = format!("conn-{round}");
+        let pipeline = format!("conn-{round}");
         let barrier = Arc::new(Barrier::new(2));
         let racers: Vec<_> = ["a", "b"]
             .into_iter()
             .map(|name| {
-                let (root, barrier, inputs, connection) = (
+                let (root, barrier, inputs, pipeline) = (
                     root.clone(),
                     barrier.clone(),
                     inputs.clone(),
-                    connection.clone(),
+                    pipeline.clone(),
                 );
                 std::thread::spawn(move || {
                     // Each racer opens its own handle on the directory, as another process would.
@@ -136,7 +136,7 @@ fn two_runs_racing_for_one_connection_have_one_winner_through_separate_handles()
                     barrier.wait();
                     claim_run_with_manifest_inputs(
                         &mut store,
-                        &connection,
+                        &pipeline,
                         &format!("run-{name}"),
                         &format!("attempt-{name}"),
                         &format!("worker-{name}"),
@@ -161,7 +161,7 @@ fn two_runs_racing_for_one_connection_have_one_winner_through_separate_handles()
             );
         }
         let mut store = dir.store();
-        let held = pointer(&mut store, &connection)
+        let held = pointer(&mut store, &pipeline)
             .active_run
             .expect("one active run");
         assert!(held.run_id == "run-a" || held.run_id == "run-b");
@@ -288,7 +288,7 @@ fn checkpoint() -> CursorCheckpoint {
 fn stream(run: &str, objects: &[ObjectRef], generation: Option<u64>) -> PreparedStream {
     PreparedStream {
         source_schema_observation: None,
-        connection_id: "conn".into(),
+        pipeline_id: "conn".into(),
         run_id: run.into(),
         attempt_id: format!("{run}-attempt"),
         stream: "items".into(),

@@ -1,13 +1,13 @@
 //! A Source's `network.allow_hosts` names the private hosts that source may reach. It is a Source
 //! field: validated offline, carried through the three-document form, read before the
-//! connection loads, and declared by the source schema.
+//! pipeline loads, and declared by the source schema.
 #![cfg_attr(not(feature = "airbyte-import"), allow(dead_code, unused_imports))]
-#[path = "../../../dev/test-fixtures/src/connection.rs"]
-mod fixture_connection;
+#[path = "../../../dev/test-fixtures/src/pipeline.rs"]
+mod fixture_pipeline;
 
 mod common;
 
-use runnel_core::{ValidationFailure, read_connection_egress_allow_hosts};
+use runnel_core::{ValidationFailure, read_pipeline_egress_allow_hosts};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
@@ -64,7 +64,7 @@ fn destination() -> String {
     .to_string()
 }
 
-fn connection(hosts: Value) -> String {
+fn pipeline(hosts: Value) -> String {
     json!({
         "id": "egress-example",
         "streams": [{"name": "items", "sync_mode": "full_refresh"}],
@@ -73,21 +73,21 @@ fn connection(hosts: Value) -> String {
     .to_string()
 }
 
-/// Validates a connection whose settings name `hosts`, and returns the failure, if any.
+/// Validates a pipeline whose settings name `hosts`, and returns the failure, if any.
 fn validate_with(name: &str, hosts: Value) -> Result<(), ValidationFailure> {
     common::register_objects();
     let dir = fixture_dir(name);
     let source = write(&dir.join("manifest.json"), &manifest());
     let destination = write(&dir.join("destination.json"), &destination());
-    let connection = write(&dir.join("connection.json"), &connection(hosts));
-    fixture_connection::load(&source, &connection, &destination).map(|_| ())
+    let pipeline = write(&dir.join("pipeline.json"), &pipeline(hosts));
+    fixture_pipeline::load(&source, &pipeline, &destination).map(|_| ())
 }
 
 #[cfg(feature = "airbyte-import")]
 #[test]
-fn a_connection_that_names_its_hosts_validates() {
+fn a_pipeline_that_names_its_hosts_validates() {
     validate_with("validates", json!(["intranet.example.com", "10.1.2.3"]))
-        .unwrap_or_else(|failure| panic!("the connection must validate: {failure}"));
+        .unwrap_or_else(|failure| panic!("the pipeline must validate: {failure}"));
 }
 
 #[cfg(feature = "airbyte-import")]
@@ -102,27 +102,27 @@ fn a_malformed_host_is_reported_at_its_entry_and_nothing_else_is() {
         .collect();
     assert_eq!(
         found,
-        [(INVALID, "connection", "/source/network/allow_hosts/0")],
+        [(INVALID, "pipeline", "/source/network/allow_hosts/0")],
         "{failure}"
     );
     assert_eq!(
         failure.to_string(),
-        "RNL-EGRESS-ALLOW-HOSTS-INVALID [connection] network.allow_hosts must be a list of at most 16 entries, each a bare DNS name or IP address with no scheme, port, path, wildcard or whitespace. at /source/network/allow_hosts/0\n"
+        "RNL-EGRESS-ALLOW-HOSTS-INVALID [pipeline] network.allow_hosts must be a list of at most 16 entries, each a bare DNS name or IP address with no scheme, port, path, wildcard or whitespace. at /source/network/allow_hosts/0\n"
     );
 }
 
-/// A Connection document named `<name>.json` in the bundle `dir`, whose `source.network.allow_hosts`
+/// A Pipeline document named `<name>.json` in the bundle `dir`, whose `source.network.allow_hosts`
 /// is `hosts`.
 fn linked(dir: &Path, name: &str, hosts: Value) -> PathBuf {
     let manifests = dir.join("manifests/egress-source");
     std::fs::create_dir_all(&manifests).expect("a manifests folder");
-    std::fs::create_dir_all(dir.join("connections")).expect("a connections folder");
+    std::fs::create_dir_all(dir.join("pipelines")).expect("a pipelines folder");
     write(&manifests.join("manifest.yaml"), &manifest());
     write(
-        &dir.join(format!("connections/{name}.json")),
+        &dir.join(format!("pipelines/{name}.json")),
         &json!({
             "api_version": "runnel/v1",
-            "kind": "connection",
+            "kind": "pipeline",
             "id": "egress-example",
             "source": {"manifest": "egress-source", "network": {"allow_hosts": hosts}},
             "destination": {"manifest": "gcs", "config": {"bucket": "example-bucket", "format": "avro"}},
@@ -133,39 +133,39 @@ fn linked(dir: &Path, name: &str, hosts: Value) -> PathBuf {
 }
 
 #[test]
-fn the_pre_load_reader_follows_the_connection_and_gives_nothing_when_unreadable() {
+fn the_pre_load_reader_follows_the_pipeline_and_gives_nothing_when_unreadable() {
     let dir = fixture_dir("reader");
-    let connection_path = linked(
+    let pipeline_path = linked(
         &dir,
         "valid",
         json!(["B.example.com", "b.example.com", "10.1.2.3"]),
     );
     assert_eq!(
-        read_connection_egress_allow_hosts(Some(&connection_path)),
+        read_pipeline_egress_allow_hosts(Some(&pipeline_path)),
         ["10.1.2.3", "b.example.com"]
     );
 
     assert!(
-        read_connection_egress_allow_hosts(Some(&dir.join("missing.json"))).is_empty(),
+        read_pipeline_egress_allow_hosts(Some(&dir.join("missing.json"))).is_empty(),
         "a missing file gives no hosts"
     );
     assert!(
-        read_connection_egress_allow_hosts(None).is_empty(),
-        "an absent connection gives no hosts"
+        read_pipeline_egress_allow_hosts(None).is_empty(),
+        "an absent pipeline gives no hosts"
     );
     let invalid = linked(&dir, "invalid", json!(["https://x"]));
     assert!(
-        read_connection_egress_allow_hosts(Some(&invalid)).is_empty(),
+        read_pipeline_egress_allow_hosts(Some(&invalid)).is_empty(),
         "an invalid field gives no hosts"
     );
 }
 
 #[test]
-fn the_connection_schema_declares_the_host_list() {
+fn the_pipeline_schema_declares_the_host_list() {
     let path =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/runnel-connection.schema.json");
-    let text = std::fs::read_to_string(&path).expect("the connection schema");
-    let schema: Value = serde_json::from_str(&text).expect("the connection schema is JSON");
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/runnel-pipeline.schema.json");
+    let text = std::fs::read_to_string(&path).expect("the pipeline schema");
+    let schema: Value = serde_json::from_str(&text).expect("the pipeline schema is JSON");
     let field =
         &schema["properties"]["source"]["properties"]["network"]["properties"]["allow_hosts"];
     assert_eq!(field["type"], "array");
@@ -177,7 +177,7 @@ fn the_connection_schema_declares_the_host_list() {
     let document = |value: Value| {
         json!({
             "api_version": "runnel/v1",
-            "kind": "connection",
+            "kind": "pipeline",
             "id": "egress-example",
             "source": {"manifest": "egress-source", "network": {"allow_hosts": value}},
             "streams": [{"name": "items", "sync_mode": "full_refresh"}],

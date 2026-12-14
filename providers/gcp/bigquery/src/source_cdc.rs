@@ -19,12 +19,12 @@ use crate::source::{run_query_job, send_json, valid_bq_ident, valid_bq_project};
 
 /// Compile a BigQuery source when `streams` is omitted from the source manifest.
 pub(crate) fn compile_dynamic_document(
-    connection: &Value,
+    pipeline: &Value,
     project: &str,
     default_dataset: &str,
     cdc_enabled: bool,
 ) -> Result<SourceDocumentPlan, runnel_core::Diagnostic> {
-    let Some(entries) = connection.get("streams").and_then(Value::as_array) else {
+    let Some(entries) = pipeline.get("streams").and_then(Value::as_array) else {
         let plan = SourceDocumentPlan {
             streams: Vec::new(),
             selected_streams: Vec::new(),
@@ -51,7 +51,7 @@ pub(crate) fn compile_dynamic_document(
         let raw_name = entry.get("name").and_then(Value::as_str).ok_or_else(|| {
             runnel_core::diagnostic(
                 "RNL-BIGQUERY-SELECTION-INVALID",
-                "connection",
+                "pipeline",
                 format!("{path}/name"),
                 "Each selected stream must have a string name.",
             )
@@ -69,7 +69,7 @@ pub(crate) fn compile_dynamic_document(
         if !valid_bq_ident(dataset) || !valid_bq_ident(table) {
             return Err(runnel_core::diagnostic(
                 "RNL-BIGQUERY-IDENTIFIER-INVALID",
-                "connection",
+                "pipeline",
                 format!("{path}/name"),
                 "Dataset and table names must be valid BigQuery identifiers.",
             ));
@@ -77,9 +77,9 @@ pub(crate) fn compile_dynamic_document(
         if !seen.insert((dataset.to_owned(), table.to_owned())) {
             return Err(runnel_core::diagnostic(
                 "RNL-BIGQUERY-SELECTION-INVALID",
-                "connection",
+                "pipeline",
                 format!("{path}/name"),
-                "Duplicate selected stream in connection.",
+                "Duplicate selected stream in pipeline.",
             ));
         }
         let sync_mode = match entry.get("sync_mode").and_then(Value::as_str) {
@@ -88,7 +88,7 @@ pub(crate) fn compile_dynamic_document(
             Some(_) => {
                 return Err(runnel_core::diagnostic(
                     "RNL-BIGQUERY-SELECTION-INVALID",
-                    "connection",
+                    "pipeline",
                     format!("{path}/sync_mode"),
                     "sync_mode must be full_refresh or incremental.",
                 ));
@@ -104,7 +104,7 @@ pub(crate) fn compile_dynamic_document(
             if !valid_identifier(cf) {
                 return Err(runnel_core::diagnostic(
                     "RNL-BIGQUERY-CURSOR-INVALID",
-                    "connection",
+                    "pipeline",
                     format!("{path}/cursor_field"),
                     "cursor_field must be a safe SQL identifier.",
                 ));

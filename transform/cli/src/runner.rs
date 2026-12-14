@@ -1,6 +1,6 @@
-//! The entry that runs a whole transform connection.
+//! The entry that runs a whole transform pipeline.
 //!
-//! [`run_transform_connection`] opens each output's Iceberg catalog before the run, runs the input
+//! [`run_transform_pipeline`] opens each output's Iceberg catalog before the run, runs the input
 //! run whose finish writes every output table through [`output_runner`], and retries pending
 //! output publications when an outer run finishes idle. The output runner and the publication
 //! driver are the shared derived-output runner's (`runnel_runtime::derived::publication`). Both
@@ -23,7 +23,7 @@ use runnel_runtime::derived::publication::{
 use crate::transform::run::{Stage, output_configurations, plan_of, run_transform};
 use crate::transform::shared::SharedControl;
 
-/// Everything the run of one transform connection takes, besides its ports.
+/// Everything the run of one transform pipeline takes, besides its ports.
 pub struct Invocation<'a> {
     pub loaded: &'a ValidatedConfiguration,
     pub run_id: &'a str,
@@ -35,8 +35,8 @@ pub struct Invocation<'a> {
     pub memory_bytes: u64,
 }
 
-/// Runs the connection with a `transform` block using production Iceberg and event publication.
-pub fn run_transform_connection<C, O, F>(
+/// Runs the pipeline with a `transform` block using production Iceberg and event publication.
+pub fn run_transform_pipeline<C, O, F>(
     invocation: Invocation<'_>,
     control: C,
     objects: F,
@@ -50,7 +50,7 @@ where
     O: ObjectPort,
     F: Fn() -> Result<O, &'static str> + 'static,
 {
-    run_transform_connection_with(
+    run_transform_pipeline_with(
         invocation,
         control,
         objects,
@@ -62,11 +62,11 @@ where
     )
 }
 
-/// Runs the connection with a `transform` block: opens each output's Iceberg catalog, executes
+/// Runs the pipeline with a `transform` block: opens each output's Iceberg catalog, executes
 /// the input run (whose finish writes and publishes each output), and retries pending output
 /// publications if the outer run ends idle.
 #[allow(clippy::too_many_arguments)]
-pub fn run_transform_connection_with<C, O, F, D>(
+pub fn run_transform_pipeline_with<C, O, F, D>(
     invocation: Invocation<'_>,
     control: C,
     objects: F,
@@ -167,12 +167,12 @@ where
     Ok((manifest, reused))
 }
 
-/// Runs the connection with a `transform` block on a destination that keeps its rows in tables: the
+/// Runs the pipeline with a `transform` block on a destination that keeps its rows in tables: the
 /// input run keeps its records in the destination's control store, and each output table is
 /// written by a run of the destination's runtime, in a table of its own. `output_secrets` builds
 /// the secret backend an output run resolves the destination's credential with.
 #[allow(clippy::too_many_arguments)]
-pub fn run_transform_connection_tables<C>(
+pub fn run_transform_pipeline_tables<C>(
     invocation: Invocation<'_>,
     control: C,
     output_secrets: Box<

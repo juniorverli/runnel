@@ -56,7 +56,7 @@ pub fn commit_incremental(
     commit_selected_streams(store, vec![prepared], owner, fence, now, timeout)
 }
 
-/// Publish all selected stream transitions by changing the connection pointer
+/// Publish all selected stream transitions by changing the pipeline pointer
 /// once. Every stream is validated and applied to a private candidate first;
 /// a failure before the final CAS leaves the previous pointer authoritative.
 pub fn commit_selected_streams(
@@ -261,11 +261,11 @@ fn commit_prepared(
     if prepared.len() > MAX_SELECTED_STREAMS {
         return Err(CommitError::InvalidPreparedOutput);
     }
-    if !valid_segment(&first.connection_id) {
-        return Err(CommitError::InvalidConnectionId);
+    if !valid_segment(&first.pipeline_id) {
+        return Err(CommitError::InvalidPipelineId);
     }
     if prepared.iter().any(|stream| {
-        stream.connection_id != first.connection_id
+        stream.pipeline_id != first.pipeline_id
             || stream.run_id != first.run_id
             || stream.attempt_id != first.attempt_id
             || stream.expected_pointer_generation != first.expected_pointer_generation
@@ -279,10 +279,10 @@ fn commit_prepared(
     {
         return Err(CommitError::InvalidPreparedOutput);
     }
-    let pointer_path = pointer_path(&first.connection_id);
+    let pointer_path = pointer_path(&first.pipeline_id);
     let prepared_path = format!(
         "commits/{}/{}/{}.json",
-        first.connection_id, first.run_id, first.attempt_id
+        first.pipeline_id, first.run_id, first.attempt_id
     );
     let observed = store.read(&pointer_path, timeout)?;
     let (mut candidate, generation) = match observed {
@@ -396,7 +396,7 @@ fn commit_prepared(
     let created_at = candidate.active_run.as_ref().and_then(|run| run.created_at);
     let mut record = PreparedCommitRecord {
         schema_version: POINTER_SCHEMA_VERSION,
-        connection_id: first.connection_id.clone(),
+        pipeline_id: first.pipeline_id.clone(),
         run_id: first.run_id.clone(),
         attempt_id: first.attempt_id.clone(),
         streams: prepared.clone(),
@@ -472,13 +472,8 @@ fn commit_prepared(
         *outcome = reference.clone();
     }
     // Archive first: only what archiving leaves too large moves into view segments.
-    archive::archive_overflow(store, &first.connection_id, &mut candidate, timeout)?;
-    super::view_segments::segment_stream_views(
-        store,
-        &first.connection_id,
-        &mut candidate,
-        timeout,
-    )?;
+    archive::archive_overflow(store, &first.pipeline_id, &mut candidate, timeout)?;
+    super::view_segments::segment_stream_views(store, &first.pipeline_id, &mut candidate, timeout)?;
     let pointer_bytes = serde_json::to_vec(&candidate).map_err(|_| CommitError::InvalidPointer)?;
     if pointer_bytes.len() > MAX_POINTER_BYTES {
         return Err(CommitError::PointerTooLarge);
@@ -646,8 +641,8 @@ fn rebase_selected_pointer(
     }
     pointer.terminal_outcomes.push(reference.clone());
     pointer.active_run = None;
-    archive::archive_overflow(store, &first.connection_id, &mut pointer, timeout)?;
-    super::view_segments::segment_stream_views(store, &first.connection_id, &mut pointer, timeout)?;
+    archive::archive_overflow(store, &first.pipeline_id, &mut pointer, timeout)?;
+    super::view_segments::segment_stream_views(store, &first.pipeline_id, &mut pointer, timeout)?;
     let bytes = serde_json::to_vec(&pointer).map_err(|_| CommitError::InvalidPointer)?;
     if bytes.len() > MAX_POINTER_BYTES {
         return Err(CommitError::PointerTooLarge);
@@ -965,7 +960,7 @@ impl CommitPointer {
                 object.path.is_empty()
                     || !output_is_scoped_to(
                         &object.path,
-                        &prepared.connection_id,
+                        &prepared.pipeline_id,
                         &prepared.run_id,
                         &prepared.attempt_id,
                         // The attempts a live continuation of this stream registered; the commit
@@ -994,7 +989,7 @@ impl CommitPointer {
                 return Err(CommitError::InvalidPreparedOutput);
             }
             for object in &prepared.kept_objects {
-                super::view::validate_visible_ref(object, &prepared.connection_id)
+                super::view::validate_visible_ref(object, &prepared.pipeline_id)
                     .map_err(|_| CommitError::InvalidPreparedOutput)?;
             }
             prepared
@@ -1047,7 +1042,7 @@ fn resolve_kept_view(
     if view.segments.is_empty() {
         return Ok(Some(view.objects.clone()));
     }
-    super::view_objects(store, &stream.connection_id, &stream.stream, view, timeout).map(Some)
+    super::view_objects(store, &stream.pipeline_id, &stream.stream, view, timeout).map(Some)
 }
 
 /// The identities a stream's view keeps when `prepared` appends under its own identity: the

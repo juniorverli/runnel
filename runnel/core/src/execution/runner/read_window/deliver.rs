@@ -61,7 +61,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             }
         }
         // Observe source output after source transformations/normalization, before
-        // connection filtering and destination mapping can change its field layout.
+        // pipeline filtering and destination mapping can change its field layout.
         // Admit the observation only after the page has successfully reached its sink.
         let source_schema_observation = stream.schema.as_ref().map(|validator| {
             let matching = records

@@ -21,7 +21,7 @@ fn prepare_failure_keeps_previous_view_and_publishes_failed_outcome() {
         timeout,
     )
     .unwrap();
-    let pointer_path = "connections/conn/commit-pointer.json";
+    let pointer_path = "pipelines/conn/commit-pointer.json";
     let before: CommitPointer = serde_json::from_slice(&store.objects[pointer_path].bytes).unwrap();
     store.fail_create_on = Some(store.create_calls + 1);
     assert_eq!(
@@ -63,8 +63,7 @@ fn fenced_failure_publishes_terminal_status_without_advancing_views_or_state() {
     )
     .unwrap();
     let before: CommitPointer =
-        serde_json::from_slice(&store.objects["connections/conn/commit-pointer.json"].bytes)
-            .unwrap();
+        serde_json::from_slice(&store.objects["pipelines/conn/commit-pointer.json"].bytes).unwrap();
     let (generation, fence) = claim_run(
         &mut store,
         "conn",
@@ -77,8 +76,7 @@ fn fenced_failure_publishes_terminal_status_without_advancing_views_or_state() {
     )
     .unwrap();
     let pointer: CommitPointer =
-        serde_json::from_slice(&store.objects["connections/conn/commit-pointer.json"].bytes)
-            .unwrap();
+        serde_json::from_slice(&store.objects["pipelines/conn/commit-pointer.json"].bytes).unwrap();
     assert_eq!(pointer.streams, before.streams);
     assert_eq!(pointer.cursor_states, before.cursor_states);
     finish_failed_run(
@@ -95,8 +93,7 @@ fn fenced_failure_publishes_terminal_status_without_advancing_views_or_state() {
     )
     .unwrap();
     let pointer: CommitPointer =
-        serde_json::from_slice(&store.objects["connections/conn/commit-pointer.json"].bytes)
-            .unwrap();
+        serde_json::from_slice(&store.objects["pipelines/conn/commit-pointer.json"].bytes).unwrap();
     assert!(pointer.active_run.is_none());
     assert_eq!(pointer.streams, before.streams);
     assert_eq!(
@@ -153,7 +150,7 @@ fn recovery_rejects_an_unsupported_pointer_schema_without_mutating_it() {
     store.next_generation = 1;
     let bytes = serde_json::to_vec(&pointer).unwrap();
     store.objects.insert(
-        "connections/conn/commit-pointer.json".into(),
+        "pipelines/conn/commit-pointer.json".into(),
         VersionedObject {
             bytes: bytes.clone(),
             generation: 1,
@@ -169,7 +166,7 @@ fn recovery_rejects_an_unsupported_pointer_schema_without_mutating_it() {
         Err(CommitError::InvalidPointer)
     );
     assert_eq!(
-        store.objects["connections/conn/commit-pointer.json"].bytes,
+        store.objects["pipelines/conn/commit-pointer.json"].bytes,
         bytes
     );
     assert_eq!(store.cas_calls, 0);
@@ -193,11 +190,11 @@ fn recovery_rejects_a_preexisting_outcome_that_disagrees_with_active_run_metadat
     )
     .unwrap();
     let mut mismatched_inputs = inputs;
-    mismatched_inputs.connection_sha256 = "9".repeat(64);
+    mismatched_inputs.pipeline_sha256 = "9".repeat(64);
     let outcome = TerminalOutcome {
         source_schema_observations: Default::default(),
         schema_version: POINTER_SCHEMA_VERSION,
-        connection_id: "conn".into(),
+        pipeline_id: "conn".into(),
         run_id: "r2".into(),
         attempt_id: "att2".into(),
         status: TerminalStatus::Cancelled,
@@ -245,7 +242,7 @@ fn expired_recovery_creates_one_abandoned_outcome_and_never_promotes_prepared_su
         .insert("items".into(), lower_boundary.clone());
     store.next_generation = 1;
     store.objects.insert(
-        "connections/conn/commit-pointer.json".into(),
+        "pipelines/conn/commit-pointer.json".into(),
         VersionedObject {
             bytes: serde_json::to_vec(&pointer).unwrap(),
             generation: 1,
@@ -279,7 +276,7 @@ fn expired_recovery_creates_one_abandoned_outcome_and_never_promotes_prepared_su
         );
     store
         .objects
-        .get_mut("connections/conn/commit-pointer.json")
+        .get_mut("pipelines/conn/commit-pointer.json")
         .unwrap()
         .bytes = serde_json::to_vec(&pointer).unwrap();
     // An unreferenced prepared success is not a terminal decision.
@@ -383,8 +380,7 @@ fn released_run_keeps_no_terminal_outcome_and_can_be_claimed_again() {
     )
     .unwrap();
     let pointer: CommitPointer =
-        serde_json::from_slice(&store.objects["connections/conn/commit-pointer.json"].bytes)
-            .unwrap();
+        serde_json::from_slice(&store.objects["pipelines/conn/commit-pointer.json"].bytes).unwrap();
     assert!(pointer.active_run.is_none());
     assert!(pointer.terminal_outcomes.is_empty());
     // Releasing again is idempotent, and the same run_id claims a new attempt.
@@ -511,7 +507,7 @@ fn failed_finalization_shares_one_deadline_across_effects_and_retries() {
     );
     assert!(store.effects.windows(2).all(|pair| pair[1].1 < pair[0].1));
     let pointer =
-        decode_pointer(&store.inner.objects["connections/conn/commit-pointer.json"].bytes).unwrap();
+        decode_pointer(&store.inner.objects["pipelines/conn/commit-pointer.json"].bytes).unwrap();
     assert!(pointer.active_run.is_some());
 }
 
@@ -574,7 +570,7 @@ fn acknowledged_finalization_remains_successful_if_cas_finishes_after_deadline()
     );
     assert!(result.is_ok(), "{result:?}");
     let pointer =
-        decode_pointer(&store.0.objects["connections/conn/commit-pointer.json"].bytes).unwrap();
+        decode_pointer(&store.0.objects["pipelines/conn/commit-pointer.json"].bytes).unwrap();
     assert!(pointer.active_run.is_none());
 }
 
@@ -655,7 +651,7 @@ fn recovery_before_a_run_does_not_trust_a_manifest_whose_outputs_differ_from_the
     let mut store = committed_seed_with_manifest(timeout);
     let mut tampered: RunManifest =
         serde_json::from_slice(&store.objects["runs/conn/seed.json"].bytes).unwrap();
-    // Same connection, run and attempt, so it still names the newest outcome; another digest.
+    // Same pipeline, run and attempt, so it still names the newest outcome; another digest.
     tampered.outputs[0].sha256 = "b".repeat(64);
     store.objects.get_mut("runs/conn/seed.json").unwrap().bytes =
         serde_json::to_vec(&tampered).unwrap();

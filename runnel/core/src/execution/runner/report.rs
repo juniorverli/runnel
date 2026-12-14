@@ -30,7 +30,7 @@ pub enum RepairStop {
     WindowLimit,
     /// The run's deadline (`--deadline-seconds`) was reached between two windows.
     Deadline,
-    /// A live run asked for the connection.
+    /// A live run asked for the pipeline.
     Yield,
 }
 

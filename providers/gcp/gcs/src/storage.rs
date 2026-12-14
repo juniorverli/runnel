@@ -11,7 +11,7 @@ use runnel_gcs_client::GoogleStorageClient;
 use runnel_object_store::ObjectStore;
 
 pub use runnel_object_store::{
-    CONNECTION_NOT_FOUND, ConnectionLookup, StagingGarbage, StagingGcOptions, require_connection,
+    PIPELINE_NOT_FOUND, PipelineLookup, StagingGarbage, StagingGcOptions, require_pipeline,
 };
 
 /// The Cloud Storage object store: the shared store over the Google client.

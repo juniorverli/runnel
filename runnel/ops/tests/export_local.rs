@@ -27,7 +27,7 @@ use serde_json::{Value, json};
 
 const TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_BYTES: usize = 4 * 1024 * 1024;
-const CONNECTION_ID: &str = "sample-local";
+const PIPELINE_ID: &str = "sample-local";
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 
 const MANIFEST_YAML: &str = r#"api_version: runnel/v1
@@ -87,17 +87,17 @@ impl Fixture {
         };
         let fixture = Self { dir, format };
         fixture.write("manifests/sample-source/manifest.yaml", MANIFEST_YAML);
-        let mut connection = format!(
-            "api_version: runnel/v1\nkind: connection\nid: {CONNECTION_ID}\nsource:\n  manifest: sample-source\ndestination:\n  manifest: local\n  config:\n    path: {}\n    format: {format_name}\nstreams:\n",
+        let mut pipeline = format!(
+            "api_version: runnel/v1\nkind: pipeline\nid: {PIPELINE_ID}\nsource:\n  manifest: sample-source\ndestination:\n  manifest: local\n  config:\n    path: {}\n    format: {format_name}\nstreams:\n",
             fixture.store_dir().display()
         );
         for stream in streams {
-            connection.push_str(&format!(
+            pipeline.push_str(&format!(
                 "  - name: {stream}\n    sync_mode: full_refresh\n"
             ));
         }
-        connection.push_str("output:\n  write_mode: overwrite\n");
-        fixture.write("connections/connection.yaml", &connection);
+        pipeline.push_str("output:\n  write_mode: overwrite\n");
+        fixture.write("pipelines/pipeline.yaml", &pipeline);
         fixture
     }
 
@@ -107,8 +107,8 @@ impl Fixture {
         fs::write(path, contents).unwrap();
     }
 
-    fn connection_path(&self) -> PathBuf {
-        self.dir.join("connections/connection.yaml")
+    fn pipeline_path(&self) -> PathBuf {
+        self.dir.join("pipelines/pipeline.yaml")
     }
 
     fn store_dir(&self) -> PathBuf {
@@ -121,12 +121,9 @@ impl Fixture {
 
     fn commit(&self, run_id: &str, replies: Vec<Value>, part_records: usize) {
         runnel_local::register_local().unwrap();
-        let loaded = runnel_core::load_connection(
-            &self.connection_path(),
-            runnel_core::LoadScope::All,
-            None,
-        )
-        .unwrap_or_else(|failure| panic!("load connection: {failure:?}"));
+        let loaded =
+            runnel_core::load_pipeline(&self.pipeline_path(), runnel_core::LoadScope::All, None)
+                .unwrap_or_else(|failure| panic!("load pipeline: {failure:?}"));
         let mut store = LocalObjectStore::new(self.store_dir()).unwrap();
         let output = store.clone();
         let mut http = FakeHttp {
@@ -155,7 +152,7 @@ impl Fixture {
                 ConfiguredRecordSink::new(
                     output,
                     destination,
-                    loaded.connection_id.clone(),
+                    loaded.pipeline_id.clone(),
                     run_id.to_owned(),
                     "attempt-1".to_owned(),
                     BatchLimits {
@@ -187,8 +184,8 @@ impl Fixture {
     fn export(&self, args: &[&str]) -> Output {
         Command::new(env!("CARGO_BIN_EXE_runnel-ops"))
             .arg("export")
-            .arg("--connection")
-            .arg(self.connection_path())
+            .arg("--pipeline")
+            .arg(self.pipeline_path())
             .args(args)
             .output()
             .expect("run runnel-ops export")
@@ -361,7 +358,7 @@ fn exports_committed_records_for_every_format_without_mutating_store() {
         let mut store = LocalObjectStore::new(fixture.store_dir()).unwrap();
         store
             .put(
-                &format!("staging/{CONNECTION_ID}/uncommitted/a/part-00000000.{ext}"),
+                &format!("staging/{PIPELINE_ID}/uncommitted/a/part-00000000.{ext}"),
                 b"not-committed".to_vec(),
                 TIMEOUT,
             )
@@ -571,7 +568,7 @@ fn store_with_no_commit_reports_documented_condition() {
         assert_eq!(output.status.code(), Some(1), "missing dir: {args:?}");
         assert!(output.stdout.is_empty(), "missing dir: {args:?}");
         let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(stderr.contains("connection_not_found"), "{stderr}");
+        assert!(stderr.contains("pipeline_not_found"), "{stderr}");
     }
     assert!(!out_a.exists());
 
@@ -580,7 +577,7 @@ fn store_with_no_commit_reports_documented_condition() {
     let output = fixture.export(&["--out", out_a.to_str().unwrap(), "--json"]);
     assert_eq!(output.status.code(), Some(1));
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(report["code"], "connection_not_found");
+    assert_eq!(report["code"], "pipeline_not_found");
     assert!(!out_a.exists());
 }
 
@@ -641,7 +638,7 @@ fn corrupted_object_is_detected_and_nothing_is_reported_exported() {
     // Flip one byte in the committed object file on disk.
     let mut store = LocalObjectStore::open_existing(fixture.store_dir()).unwrap();
     let pointer_obj = store
-        .read(&pointer_path(CONNECTION_ID), TIMEOUT)
+        .read(&pointer_path(PIPELINE_ID), TIMEOUT)
         .unwrap()
         .unwrap();
     let pointer = parse_pointer_object(&pointer_obj).unwrap();
@@ -707,9 +704,9 @@ fn duckdb_compiled() -> bool {
 fn unsupported_destination_is_refused_with_supported_types() {
     let fixture = Fixture::new("unsupported-dest", DestinationFormat::Parquet, &["alpha"]);
     fixture.write(
-        "connections/connection.yaml",
+        "pipelines/pipeline.yaml",
         &format!(
-            "api_version: runnel/v1\nkind: connection\nid: {CONNECTION_ID}\nsource:\n  manifest: sample-source\ndestination:\n  manifest: duckdb\n  config:\n    path: sample.duckdb\nstreams:\n  - name: alpha\n    sync_mode: full_refresh\noutput:\n  write_mode: overwrite\n  table_prefix: runnel\n"
+            "api_version: runnel/v1\nkind: pipeline\nid: {PIPELINE_ID}\nsource:\n  manifest: sample-source\ndestination:\n  manifest: duckdb\n  config:\n    path: sample.duckdb\nstreams:\n  - name: alpha\n    sync_mode: full_refresh\noutput:\n  write_mode: overwrite\n  table_prefix: runnel\n"
         ),
     );
     let output = fixture.export(&["--jsonl"]);

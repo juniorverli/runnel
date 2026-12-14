@@ -1,4 +1,4 @@
-//! T27: removed location flags exit 64 (`EXIT_USAGE`), name `--connection` as the replacement,
+//! T27: removed location flags exit 64 (`EXIT_USAGE`), name `--pipeline` as the replacement,
 //! and name the command's help path.
 use std::process::Command;
 
@@ -12,14 +12,14 @@ fn removed_location_flags_exit_64_with_replacement_and_help_path() {
         (
             &[
                 "status",
-                "--connection-id",
+                "--pipeline-id",
                 "orders",
-                "--connection",
-                "connection.yaml",
+                "--pipeline",
+                "pipeline.yaml",
                 "--run-id",
                 "00000000-0000-0000-0000-000000000001",
             ],
-            "--connection-id",
+            "--pipeline-id",
             "runnel status --help",
         ),
         (
@@ -37,16 +37,16 @@ fn removed_location_flags_exit_64_with_replacement_and_help_path() {
             &[
                 "state",
                 "reset",
-                "--connection-id",
+                "--pipeline-id",
                 "orders",
-                "--connection",
-                "connection.yaml",
+                "--pipeline",
+                "pipeline.yaml",
                 "--stream-key",
                 "items",
                 "--confirm",
                 "items",
             ],
-            "--connection-id",
+            "--pipeline-id",
             "runnel state reset --help",
         ),
         (
@@ -57,8 +57,8 @@ fn removed_location_flags_exit_64_with_replacement_and_help_path() {
                 "airbyte",
                 "--state-file",
                 "state.json",
-                "--connection",
-                "connection.yaml",
+                "--pipeline",
+                "pipeline.yaml",
                 "--bucket",
                 "example-bucket",
             ],
@@ -68,8 +68,8 @@ fn removed_location_flags_exit_64_with_replacement_and_help_path() {
         (
             &[
                 "run",
-                "--connection",
-                "connection.yaml",
+                "--pipeline",
+                "pipeline.yaml",
                 "--control-database",
                 "control.duckdb",
             ],
@@ -79,8 +79,8 @@ fn removed_location_flags_exit_64_with_replacement_and_help_path() {
         (
             &[
                 "serve",
-                "--connection",
-                "connection.yaml",
+                "--pipeline",
+                "pipeline.yaml",
                 "--control-database",
                 "control.duckdb",
             ],
@@ -102,8 +102,8 @@ fn removed_location_flags_exit_64_with_replacement_and_help_path() {
             "expected stderr to name removed flag {flag} for {args:?}; stderr:\n{stderr}"
         );
         assert!(
-            stderr.contains("--connection"),
-            "expected stderr to name replacement --connection for {args:?}; stderr:\n{stderr}"
+            stderr.contains("--pipeline"),
+            "expected stderr to name replacement --pipeline for {args:?}; stderr:\n{stderr}"
         );
         assert!(
             stderr.contains(help_path),

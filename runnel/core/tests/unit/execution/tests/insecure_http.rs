@@ -5,12 +5,12 @@
 use super::*;
 
 fn http_documents(url_base: &str, hosts: Option<Value>) -> (Value, Value) {
-    let (mut source, mut connection) = documents();
+    let (mut source, mut pipeline) = documents();
     source["streams"][0]["retriever"]["requester"]["url_base"] = json!(url_base);
     if let Some(hosts) = hosts {
-        connection["network"]["insecure_http_hosts"] = hosts;
+        pipeline["network"]["insecure_http_hosts"] = hosts;
     }
-    (source, connection)
+    (source, pipeline)
 }
 
 fn page() -> Vec<(u16, Value)> {
@@ -19,9 +19,9 @@ fn page() -> Vec<(u16, Value)> {
 
 #[test]
 fn an_http_stream_url_is_refused_at_compile_without_the_list() {
-    let (source, connection) = http_documents("http://assets.example.internal/api/v1/", None);
+    let (source, pipeline) = http_documents("http://assets.example.internal/api/v1/", None);
     assert_eq!(
-        compile(&source, &connection).err(),
+        compile(&source, &pipeline).err(),
         Some(ExecutionError::InsecureHttpRefused)
     );
     // Another host in the list does not help, and neither does the port of a different entry.
@@ -29,10 +29,10 @@ fn an_http_stream_url_is_refused_at_compile_without_the_list() {
         json!(["other.internal"]),
         json!(["assets.example.internal:8080"]),
     ] {
-        let (source, connection) =
+        let (source, pipeline) =
             http_documents("http://assets.example.internal/api/v1/", Some(hosts));
         assert_eq!(
-            compile(&source, &connection).err(),
+            compile(&source, &pipeline).err(),
             Some(ExecutionError::InsecureHttpRefused)
         );
     }
@@ -40,11 +40,11 @@ fn an_http_stream_url_is_refused_at_compile_without_the_list() {
 
 #[test]
 fn an_http_stream_url_for_a_listed_host_runs_through_the_scripted_port() {
-    let (source, connection) = http_documents(
+    let (source, pipeline) = http_documents(
         "http://assets.example.internal:8080/api/v1/",
         Some(json!(["assets.example.internal:8080"])),
     );
-    let plan = compile(&source, &connection).expect("a listed host compiles");
+    let plan = compile(&source, &pipeline).expect("a listed host compiles");
     assert_eq!(
         plan.insecure_http_hosts().entries(),
         ["assets.example.internal:8080"]
@@ -63,15 +63,15 @@ fn an_http_stream_url_for_a_listed_host_runs_through_the_scripted_port() {
 #[test]
 fn the_credentials_of_the_authenticator_travel_to_a_listed_host_and_no_error_shows_them() {
     let authenticated = |hosts: Option<Value>| {
-        let (mut source, mut connection) =
+        let (mut source, mut pipeline) =
             http_documents("http://assets.example.internal/api/v1/", hosts);
         source["streams"][0]["retriever"]["requester"]["authenticator"] =
             json!({"type":"BearerAuthenticator","api_token":"{{ config['api_key'] }}"});
-        connection["secrets"] = json!({"api_key":"projects/test/secrets/key/versions/7"});
-        (source, connection)
+        pipeline["secrets"] = json!({"api_key":"projects/test/secrets/key/versions/7"});
+        (source, pipeline)
     };
-    let (source, connection) = authenticated(Some(json!(["assets.example.internal"])));
-    let plan = compile(&source, &connection).unwrap();
+    let (source, pipeline) = authenticated(Some(json!(["assets.example.internal"])));
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(page());
     let (result, _) = run(&plan, &mut http, Mode::Extract, &Limits::default());
     result.expect("the run succeeds");
@@ -83,8 +83,8 @@ fn the_credentials_of_the_authenticator_travel_to_a_listed_host_and_no_error_sho
     assert_eq!(bearer, Some("Bearer SECRET-canary"));
 
     // Without the list nothing is sent, and the refusal names neither the secret nor the host.
-    let (source, connection) = authenticated(None);
-    let error = compile(&source, &connection).err().expect("refused");
+    let (source, pipeline) = authenticated(None);
+    let error = compile(&source, &pipeline).err().expect("refused");
     let text = format!("{error:?} {error}");
     assert!(
         !text.contains("SECRET-canary") && !text.contains("assets.example.internal"),
@@ -105,11 +105,11 @@ fn a_download_target_that_changes_scheme_or_host_at_request_time_is_refused() {
         ]
     };
     let run_with = |hosts: Option<Value>, target: &str| {
-        let (source, mut connection) = async_documents();
+        let (source, mut pipeline) = async_documents();
         if let Some(hosts) = hosts {
-            connection["network"]["insecure_http_hosts"] = hosts;
+            pipeline["network"]["insecure_http_hosts"] = hosts;
         }
-        let plan = compile(&source, &connection).unwrap();
+        let plan = compile(&source, &pipeline).unwrap();
         let mut http = AsyncHttp::new(replies(target));
         let mut sink = Sink::default();
         let mut control = AsyncControl {
@@ -182,7 +182,7 @@ fn a_download_target_that_changes_scheme_or_host_at_request_time_is_refused() {
 #[test]
 fn an_oauth_token_request_over_http_is_sent_only_to_a_listed_host() {
     let documents = |hosts: Option<Value>| {
-        let (mut source, mut connection) = async_documents();
+        let (mut source, mut pipeline) = async_documents();
         let oauth = json!({
             "type":"OAuthAuthenticator",
             "client_id":"{{ config['client_id'] }}",
@@ -194,19 +194,19 @@ fn an_oauth_token_request_over_http_is_sent_only_to_a_listed_host() {
         let retriever = &mut source["streams"][0]["retriever"];
         retriever["creation_requester"]["authenticator"] = oauth.clone();
         retriever["polling_requester"]["authenticator"] = oauth;
-        connection["secrets"] = json!({
+        pipeline["secrets"] = json!({
             "client_id":"projects/test/secrets/key/versions/7",
             "client_secret":"projects/test/secrets/key/versions/7",
             "refresh_token":"projects/test/secrets/key/versions/7"
         });
         if let Some(hosts) = hosts {
-            connection["network"]["insecure_http_hosts"] = hosts;
+            pipeline["network"]["insecure_http_hosts"] = hosts;
         }
-        (source, connection)
+        (source, pipeline)
     };
     let execute = |hosts: Option<Value>| {
-        let (source, connection) = documents(hosts);
-        let plan = compile(&source, &connection).expect("compiles: the run checks the URL");
+        let (source, pipeline) = documents(hosts);
+        let plan = compile(&source, &pipeline).expect("compiles: the run checks the URL");
         let mut http = AsyncHttp::new(vec![
             (
                 200,
@@ -312,7 +312,7 @@ fn a_cleanup_request_to_an_unlisted_http_host_is_refused_by_the_core_guard() {
 
 #[test]
 fn an_http_next_page_from_a_body_or_a_link_header_is_refused_on_an_https_base() {
-    // The base is HTTPS and the connection lists some other host: a next-page URL may not
+    // The base is HTTPS and the pipeline lists some other host: a next-page URL may not
     // downgrade the scheme, whether the provider writes it in the body or in a `Link` header.
     let sources = [
         (
@@ -330,9 +330,9 @@ fn an_http_next_page_from_a_body_or_a_link_header_is_refused_on_an_https_base() 
         ),
     ];
     for (cursor, body, headers) in sources {
-        let (source, mut connection) = cursor_documents(cursor, json!({"type":"RequestPath"}));
-        connection["network"]["insecure_http_hosts"] = json!(["assets.example.internal"]);
-        let plan = compile(&source, &connection).unwrap();
+        let (source, mut pipeline) = cursor_documents(cursor, json!({"type":"RequestPath"}));
+        pipeline["network"]["insecure_http_hosts"] = json!(["assets.example.internal"]);
+        let plan = compile(&source, &pipeline).unwrap();
         let mut http = http_with_headers(vec![(body, &headers)]);
         let (result, _) = run(&plan, &mut http, Mode::Extract, &Limits::default());
         assert_eq!(
@@ -346,7 +346,7 @@ fn an_http_next_page_from_a_body_or_a_link_header_is_refused_on_an_https_base() 
 
 #[test]
 fn a_session_login_over_http_to_an_unlisted_host_is_refused_before_it_is_sent() {
-    let (mut source, mut connection) = http_documents("https://example.invalid/", None);
+    let (mut source, mut pipeline) = http_documents("https://example.invalid/", None);
     source["streams"][0]["retriever"]["requester"]["authenticator"] = json!({
         "type":"SessionTokenAuthenticator",
         "login_requester":{"type":"HttpRequester","url":"http://auth.internal/login",
@@ -354,9 +354,9 @@ fn a_session_login_over_http_to_an_unlisted_host_is_refused_before_it_is_sent() 
         "session_token_path":["token"],"expiration_duration":"PT2M",
         "request_authentication":{"type":"Bearer"}
     });
-    connection["secrets"] = json!({"username":"projects/test/secrets/key/versions/7"});
+    pipeline["secrets"] = json!({"username":"projects/test/secrets/key/versions/7"});
     // Unlisted: refused at compile, or at the latest when the login would be sent.
-    let sent = match compile(&source, &connection) {
+    let sent = match compile(&source, &pipeline) {
         Err(error) => {
             assert_eq!(error, ExecutionError::InsecureHttpRefused);
             0
@@ -373,8 +373,8 @@ fn a_session_login_over_http_to_an_unlisted_host_is_refused_before_it_is_sent() 
     };
     assert_eq!(sent, 0, "nothing is sent to an unlisted login host");
     // Listed: the login goes out over HTTP.
-    connection["network"]["insecure_http_hosts"] = json!(["auth.internal"]);
-    let plan = compile(&source, &connection).expect("a listed login host compiles");
+    pipeline["network"]["insecure_http_hosts"] = json!(["auth.internal"]);
+    let plan = compile(&source, &pipeline).expect("a listed login host compiles");
     let mut http = Http::new(vec![
         (200, json!({"token":"t"})),
         (200, page()[0].1.clone()),

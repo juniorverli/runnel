@@ -1,10 +1,10 @@
-//! Every Connection, `files` and `view` document that a page under `docs/` shows as a complete
+//! Every Pipeline, `files` and `view` document that a page under `docs/` shows as a complete
 //! document is accepted by the JSON Schema of its kind, and no page shows the retired separate
 //! Source and Destination documents.
 //!
-//! The schema checks the shape only; the `destination` block of each Connection is also checked
+//! The schema checks the shape only; the `destination` block of each Pipeline is also checked
 //! against the `config_schema` of its destination type, which every build can read.
-//! `runnel/cli/tests/documentation_blocks.rs` runs `runnel validate` over each Connection block, on
+//! `runnel/cli/tests/documentation_blocks.rs` runs `runnel validate` over each Pipeline block, on
 //! the features the build has, and `transform/cli/tests/documentation_blocks.rs` checks the bundle of
 //! the Runnel Transform page.
 mod common;
@@ -104,8 +104,8 @@ fn assert_valid(validator: &jsonschema::Validator, kind: &str, minimum: usize) {
 }
 
 #[test]
-fn the_connections_the_pages_show_are_valid() {
-    assert_valid(&schema("runnel-connection.schema.json"), "connection", 12);
+fn the_pipelines_the_pages_show_are_valid() {
+    assert_valid(&schema("runnel-pipeline.schema.json"), "pipeline", 12);
 }
 
 /// The `config` and `secrets` of each destination block are accepted by the `config_schema` of the
@@ -115,8 +115,8 @@ fn the_connections_the_pages_show_are_valid() {
 fn the_destination_blocks_the_pages_show_fit_the_destination_types() {
     let root = repo_root();
     let mut checked = 0;
-    for (page, line, connection) in documents_of_kind("connection") {
-        let destination = &connection["destination"];
+    for (page, line, pipeline) in documents_of_kind("pipeline") {
+        let destination = &pipeline["destination"];
         let id = destination["manifest"].as_str().unwrap();
         let path = root.join("destinations").join(id).join("manifest.yaml");
         let text = std::fs::read_to_string(&path).unwrap_or_else(|error| {
@@ -171,7 +171,7 @@ fn no_page_shows_the_retired_source_and_destination_documents() {
             );
             assert!(
                 !line.to_lowercase().contains("three documents"),
-                "{name}:{} says a connection has three documents",
+                "{name}:{} says a pipeline has three documents",
                 number + 1
             );
         }

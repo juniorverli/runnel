@@ -7,7 +7,7 @@ fn fixture(relative: &str) -> Value {
         .join("../../transform/cli/tests/fixtures/pokemon-transform")
         .join(relative);
     let bytes = std::fs::read(&path).expect("the fixture exists");
-    crate::document::parse_document(&bytes, "connection", &path).expect("the fixture parses")
+    crate::document::parse_document(&bytes, "pipeline", &path).expect("the fixture parses")
 }
 
 fn pokemon_schema() -> Value {
@@ -18,12 +18,12 @@ fn pokemon_schema() -> Value {
     })
 }
 
-/// The Connection `pokemon` with one Runnel Transform stage: what `init --with transform` wrote as a second
-/// Connection, `pokemon-transform`, written as a stage of the first.
+/// The Pipeline `pokemon` with one Runnel Transform stage: what `init --with transform` wrote as a second
+/// Pipeline, `pokemon-transform`, written as a stage of the first.
 fn pokemon_with_stage() -> Value {
     json!({
         "api_version": "runnel/v1",
-        "kind": "connection",
+        "kind": "pipeline",
         "id": "pokemon",
         "streams": [{"name": "pokemon", "sync_mode": "incremental"}],
         "transform": {"pokemon-transform": {
@@ -41,9 +41,9 @@ fn raw_destination() -> Value {
     json!({"type": "gcs", "bucket": "example-bucket", "format": "parquet", "write_mode": "append"})
 }
 
-fn codes(connection: &Value, source_type: Option<&str>) -> Vec<&'static str> {
+fn codes(pipeline: &Value, source_type: Option<&str>) -> Vec<&'static str> {
     let mut errors = Vec::new();
-    check(connection, source_type, &mut errors);
+    check(pipeline, source_type, &mut errors);
     errors.iter().map(|d| d.code).collect()
 }
 
@@ -77,10 +77,10 @@ fn a_stage_rebuilds_the_companion_documents_init_wrote() {
     .expect("the stage rebuilds");
     // The rebuild produces the internal linked shape alongside the block-form fixture's origin.
     assert_eq!(
-        companion.connection,
+        companion.pipeline,
         json!({
             "api_version": "runnel/v1",
-            "kind": "connection",
+            "kind": "pipeline",
             "id": "pokemon-transform",
             "source": "source.yaml",
             "destination": "destination.yaml",
@@ -122,12 +122,12 @@ fn a_stage_rebuilds_the_companion_documents_init_wrote() {
 
 #[test]
 fn the_rebuilt_origin_carries_the_prefix_and_format_of_the_raw_destination() {
-    let mut connection = pokemon_with_stage();
-    connection["output"] = json!({"prefix": "raw/"});
+    let mut pipeline = pokemon_with_stage();
+    pipeline["output"] = json!({"prefix": "raw/"});
     let mut destination = raw_destination();
     destination["format"] = json!("avro");
     let companion = companion(
-        &connection,
+        &pipeline,
         &destination,
         Tool::Transform,
         "pokemon-transform",
@@ -135,34 +135,28 @@ fn the_rebuilt_origin_carries_the_prefix_and_format_of_the_raw_destination() {
     .expect("the stage rebuilds");
     assert_eq!(
         companion.origin["origin"],
-        json!({"connection_id": "pokemon", "bucket": "example-bucket", "prefix": "raw/", "format": "avro"})
+        json!({"pipeline_id": "pokemon", "bucket": "example-bucket", "prefix": "raw/", "format": "avro"})
     );
     let local = json!({"type": "local", "path": "/data/lake"});
     let companion = companion_of(&pokemon_with_stage(), &local);
     assert_eq!(
         companion.origin["origin"],
-        json!({"connection_id": "pokemon", "path": "/data/lake", "format": "parquet"})
+        json!({"pipeline_id": "pokemon", "path": "/data/lake", "format": "parquet"})
     );
 }
 
-fn companion_of(connection: &Value, destination: &Value) -> Companion {
-    companion(
-        connection,
-        destination,
-        Tool::Transform,
-        "pokemon-transform",
-    )
-    .expect("rebuilds")
+fn companion_of(pipeline: &Value, destination: &Value) -> Companion {
+    companion(pipeline, destination, Tool::Transform, "pokemon-transform").expect("rebuilds")
 }
 
 #[test]
 fn a_stage_output_carries_its_own_placement_and_never_the_raw_prefix() {
-    let mut connection = pokemon_with_stage();
-    connection["output"] = json!({"prefix": "raw/", "write_mode": "append"});
-    connection["transform"]["pokemon-transform"]["output"] =
+    let mut pipeline = pokemon_with_stage();
+    pipeline["output"] = json!({"prefix": "raw/", "write_mode": "append"});
+    pipeline["transform"]["pokemon-transform"]["output"] =
         json!({"prefix": "derived/", "table_prefix": "t_"});
-    let companion = companion_of(&connection, &raw_destination());
-    let output = &companion.connection["output"];
+    let companion = companion_of(&pipeline, &raw_destination());
+    let output = &companion.pipeline["output"];
     assert_eq!(output["prefix"], "derived/");
     assert_eq!(output["table_prefix"], "t_");
     assert_eq!(output["write_mode"], "append_deduped");
@@ -171,16 +165,16 @@ fn a_stage_output_carries_its_own_placement_and_never_the_raw_prefix() {
 
 #[test]
 fn a_stage_limits_become_the_companion_limits() {
-    let mut connection = pokemon_with_stage();
-    connection["limits"] = json!({"max_requests": 1});
-    connection["transform"]["pokemon-transform"]["limits"] = json!({"max_rows": 10});
-    let companion = companion_of(&connection, &raw_destination());
-    assert_eq!(companion.connection["limits"], json!({"max_rows": 10}));
+    let mut pipeline = pokemon_with_stage();
+    pipeline["limits"] = json!({"max_requests": 1});
+    pipeline["transform"]["pokemon-transform"]["limits"] = json!({"max_rows": 10});
+    let companion = companion_of(&pipeline, &raw_destination());
+    assert_eq!(companion.pipeline["limits"], json!({"max_rows": 10}));
 }
 
 #[test]
 fn an_enrich_stage_names_its_stream_in_input() {
-    let connection = json!({
+    let pipeline = json!({
         "id": "tickets-raw",
         "streams": [{"name": "tickets", "sync_mode": "incremental"}],
         "enrich": {"tickets-raw-enrich": {
@@ -190,22 +184,22 @@ fn an_enrich_stage_names_its_stream_in_input() {
         }},
     });
     let companion = companion(
-        &connection,
+        &pipeline,
         &raw_destination(),
         Tool::Enrich,
         "tickets-raw-enrich",
     )
     .expect("the stage rebuilds");
-    let block = &companion.connection["enrich"];
+    let block = &companion.pipeline["enrich"];
     assert_eq!(block["stream"], "tickets");
     assert!(block.get("input").is_none());
     assert!(block["outputs"]["tickets_enriched"].get("schema").is_none());
     assert_eq!(block["model"], json!({"provider": "vertex"}));
     assert_eq!(
-        companion.connection["output"]["stream_schemas"]["tickets_enriched"],
+        companion.pipeline["output"]["stream_schemas"]["tickets_enriched"],
         json!({"type": "object"})
     );
-    assert_eq!(companion.connection["id"], "tickets-raw-enrich");
+    assert_eq!(companion.pipeline["id"], "tickets-raw-enrich");
 }
 
 #[test]
@@ -216,89 +210,86 @@ fn a_valid_stage_passes_and_the_legacy_form_is_left_to_its_own_check() {
 }
 
 #[test]
-fn a_stage_id_is_a_connection_id_and_does_not_collide() {
-    let mut connection = pokemon_with_stage();
-    connection["transform"]["Bad Id"] = connection["transform"]["pokemon-transform"].clone();
-    assert_eq!(codes(&connection, Some("api")), ["RNL-STAGE-ID-INVALID"]);
+fn a_stage_id_is_a_pipeline_id_and_does_not_collide() {
+    let mut pipeline = pokemon_with_stage();
+    pipeline["transform"]["Bad Id"] = pipeline["transform"]["pokemon-transform"].clone();
+    assert_eq!(codes(&pipeline, Some("api")), ["RNL-STAGE-ID-INVALID"]);
 
-    // The stage id of a Connection that extracts is not the Connection's own id.
-    let mut connection = pokemon_with_stage();
-    connection["id"] = json!("pokemon-transform");
-    assert_eq!(codes(&connection, Some("api")), ["RNL-STAGE-ID-TAKEN"]);
-    // A Connection over files or a view keeps the id it had as a companion.
-    assert!(codes(&connection, Some("files")).is_empty());
+    // The stage id of a Pipeline that extracts is not the Pipeline's own id.
+    let mut pipeline = pokemon_with_stage();
+    pipeline["id"] = json!("pokemon-transform");
+    assert_eq!(codes(&pipeline, Some("api")), ["RNL-STAGE-ID-TAKEN"]);
+    // A Pipeline over files or a view keeps the id it had as a companion.
+    assert!(codes(&pipeline, Some("files")).is_empty());
 
     // A Runnel Transform stage and a Runnel Enrich stage may not share an id.
-    let mut connection = pokemon_with_stage();
-    connection["enrich"] = json!({"pokemon-transform": {
+    let mut pipeline = pokemon_with_stage();
+    pipeline["enrich"] = json!({"pokemon-transform": {
         "input": {"stream": "pokemon"},
         "outputs": {"e": {"primary_key": ["name"], "schema": {"type": "object"}}},
     }});
-    assert_eq!(codes(&connection, Some("api")), ["RNL-STAGE-ID-TAKEN"]);
+    assert_eq!(codes(&pipeline, Some("api")), ["RNL-STAGE-ID-TAKEN"]);
 
     // A block with a key of the tool's own is the old form, whatever else it holds.
-    let mut connection = pokemon_with_stage();
-    connection["transform"]["outputs"] = json!({});
-    assert_eq!(stages(&connection, Tool::Transform)[0].form, Form::Legacy);
+    let mut pipeline = pokemon_with_stage();
+    pipeline["transform"]["outputs"] = json!({});
+    assert_eq!(stages(&pipeline, Tool::Transform)[0].form, Form::Legacy);
 
     // An output id `<stage>--<table>` is not another stage's id.
-    let mut connection = pokemon_with_stage();
-    connection["transform"]["pokemon-transform--pokemon"] =
-        connection["transform"]["pokemon-transform"].clone();
-    assert_eq!(codes(&connection, Some("api")), ["RNL-STAGE-ID-TAKEN"]);
+    let mut pipeline = pokemon_with_stage();
+    pipeline["transform"]["pokemon-transform--pokemon"] =
+        pipeline["transform"]["pokemon-transform"].clone();
+    assert_eq!(codes(&pipeline, Some("api")), ["RNL-STAGE-ID-TAKEN"]);
 }
 
 #[test]
 fn the_inputs_are_written_never_filled_from_streams() {
-    let mut connection = pokemon_with_stage();
-    connection["transform"]["pokemon-transform"]
+    let mut pipeline = pokemon_with_stage();
+    pipeline["transform"]["pokemon-transform"]
         .as_object_mut()
         .unwrap()
         .remove("inputs");
-    assert_eq!(
-        codes(&connection, Some("api")),
-        ["RNL-STAGE-INPUT-REQUIRED"]
-    );
+    assert_eq!(codes(&pipeline, Some("api")), ["RNL-STAGE-INPUT-REQUIRED"]);
 
-    let mut connection = pokemon_with_stage();
-    connection["transform"]["pokemon-transform"]["inputs"] = json!([{"stream": "other"}]);
-    assert_eq!(codes(&connection, Some("api")), ["RNL-STAGE-INPUT-INVALID"]);
+    let mut pipeline = pokemon_with_stage();
+    pipeline["transform"]["pokemon-transform"]["inputs"] = json!([{"stream": "other"}]);
+    assert_eq!(codes(&pipeline, Some("api")), ["RNL-STAGE-INPUT-INVALID"]);
 
-    let mut connection = pokemon_with_stage();
-    connection["transform"]["pokemon-transform"]["inputs"] = json!("pokemon");
-    assert_eq!(codes(&connection, Some("api")), ["RNL-STAGE-INPUT-INVALID"]);
+    let mut pipeline = pokemon_with_stage();
+    pipeline["transform"]["pokemon-transform"]["inputs"] = json!("pokemon");
+    assert_eq!(codes(&pipeline, Some("api")), ["RNL-STAGE-INPUT-INVALID"]);
 }
 
 #[test]
 fn two_inputs_may_not_give_one_relation_name() {
-    let mut connection = pokemon_with_stage();
-    connection["streams"] = json!([
+    let mut pipeline = pokemon_with_stage();
+    pipeline["streams"] = json!([
         {"name": "pokemon", "sync_mode": "incremental"},
         {"name": "moves", "sync_mode": "incremental"},
     ]);
-    connection["transform"]["pokemon-transform"]["inputs"] =
+    pipeline["transform"]["pokemon-transform"]["inputs"] =
         json!([{"stream": "pokemon"}, {"stream": "moves", "as": "pokemon"}]);
     assert_eq!(
-        codes(&connection, Some("api")),
+        codes(&pipeline, Some("api")),
         ["RNL-TRANSFORM-INPUT-NAME-TAKEN"]
     );
 }
 
 /// `pokemon` with a destination, and a stage that joins its own stream to `moves` of `battles`.
 fn joining() -> Value {
-    let mut connection = pokemon_with_stage();
-    connection["destination"] =
+    let mut pipeline = pokemon_with_stage();
+    pipeline["destination"] =
         json!({"manifest": "gcs", "config": {"bucket": "example-bucket", "format": "parquet"}});
-    connection["transform"]["pokemon-transform"]["inputs"] = json!([
+    pipeline["transform"]["pokemon-transform"]["inputs"] = json!([
         {"stream": "pokemon"},
-        {"connection": "battles", "stream": "moves", "as": "battle_moves"},
+        {"pipeline": "battles", "stream": "moves", "as": "battle_moves"},
     ]);
-    connection
+    pipeline
 }
 
 fn battles(bucket: &str) -> (String, Value) {
     (
-        "connections/battles/connection.yaml".to_owned(),
+        "pipelines/battles/pipeline.yaml".to_owned(),
         json!({
             "id": "battles",
             "destination": {"manifest": "gcs", "config": {"bucket": bucket}},
@@ -308,21 +299,21 @@ fn battles(bucket: &str) -> (String, Value) {
 }
 
 #[test]
-fn t45_an_input_of_another_connection_is_read_from_its_own_origin_under_its_relation() {
-    let connection = joining();
-    assert!(codes(&connection, Some("api")).is_empty());
-    assert!(bundle_codes(&connection, None, &[battles("example-bucket")]).is_empty());
-    let companion = companion_of(&connection, &raw_destination());
+fn t45_an_input_of_another_pipeline_is_read_from_its_own_origin_under_its_relation() {
+    let pipeline = joining();
+    assert!(codes(&pipeline, Some("api")).is_empty());
+    assert!(bundle_codes(&pipeline, None, &[battles("example-bucket")]).is_empty());
+    let companion = companion_of(&pipeline, &raw_destination());
     assert_eq!(
         companion.origin["streams"],
         json!([
             {"name": "pokemon"},
-            {"name": "battle_moves", "origin": {"connection_id": "battles", "stream": "moves"}},
+            {"name": "battle_moves", "origin": {"pipeline_id": "battles", "stream": "moves"}},
         ])
     );
     // The companion reads each input as the relation of its name.
     assert_eq!(
-        companion.connection["streams"],
+        companion.pipeline["streams"],
         json!([
             {"name": "pokemon", "sync_mode": "incremental"},
             {"name": "battle_moves", "sync_mode": "incremental"},
@@ -334,7 +325,7 @@ fn t45_an_input_of_another_connection_is_read_from_its_own_origin_under_its_rela
 fn t46_a_stage_over_its_own_streams_keeps_the_view_document_of_one_origin() {
     let companion = companion_of(&pokemon_with_stage(), &raw_destination());
     assert_eq!(companion.origin["streams"], json!([{"name": "pokemon"}]));
-    // A stream of the Connection read under another name names only the stream.
+    // A stream of the Pipeline read under another name names only the stream.
     let mut renamed = pokemon_with_stage();
     renamed["transform"]["pokemon-transform"]["inputs"] =
         json!([{"stream": "pokemon", "as": "raw"}]);
@@ -347,31 +338,31 @@ fn t46_a_stage_over_its_own_streams_keeps_the_view_document_of_one_origin() {
 
 #[test]
 fn t47_an_input_outside_the_bundle_or_in_another_store_is_refused() {
-    let connection = joining();
-    let at = "/transform/pokemon-transform/inputs/1/connection".to_owned();
+    let pipeline = joining();
+    let at = "/transform/pokemon-transform/inputs/1/pipeline".to_owned();
     let elsewhere = [("RNL-STAGE-INPUT-ELSEWHERE", at.clone())];
-    // No such Connection in the bundle.
-    assert_eq!(bundle_codes(&connection, None, &[]), elsewhere);
-    // The Connection writes to another store.
+    // No such Pipeline in the bundle.
+    assert_eq!(bundle_codes(&pipeline, None, &[]), elsewhere);
+    // The Pipeline writes to another store.
     assert_eq!(
-        bundle_codes(&connection, None, &[battles("another-bucket")]),
+        bundle_codes(&pipeline, None, &[battles("another-bucket")]),
         elsewhere
     );
-    // The Connection writes under another prefix, where this Connection's view is not read.
+    // The Pipeline writes under another prefix, where this Pipeline's view is not read.
     let mut prefixed = battles("example-bucket");
     prefixed.1["output"] = json!({"prefix": "battles/"});
-    assert_eq!(bundle_codes(&connection, None, &[prefixed]), elsewhere);
-    // The Connection does not select the stream.
+    assert_eq!(bundle_codes(&pipeline, None, &[prefixed]), elsewhere);
+    // The Pipeline does not select the stream.
     let mut other = battles("example-bucket");
     other.1["streams"] = json!([{"name": "items", "sync_mode": "incremental"}]);
-    assert_eq!(bundle_codes(&connection, None, &[other]), elsewhere);
+    assert_eq!(bundle_codes(&pipeline, None, &[other]), elsewhere);
     // A stage over a view or files source reads that source as it is.
     assert_eq!(
-        codes(&connection, Some("view")),
+        codes(&pipeline, Some("view")),
         ["RNL-STAGE-INPUT-ELSEWHERE"]
     );
     assert_eq!(
-        in_place(&connection, Tool::Transform, "pokemon-transform").unwrap_err()[0].code,
+        in_place(&pipeline, Tool::Transform, "pokemon-transform").unwrap_err()[0].code,
         "RNL-STAGE-INPUT-ELSEWHERE"
     );
 }
@@ -379,23 +370,23 @@ fn t47_an_input_outside_the_bundle_or_in_another_store_is_refused() {
 #[test]
 fn an_output_of_a_stage_is_an_input_by_its_output_id() {
     // The table `pokemon` of the stage `pokemon-transform` is committed as `pokemon-transform--pokemon`.
-    let mut connection = joining();
-    connection["enrich"] = json!({"pokemon-enrich": {
-        "input": {"connection": "pokemon-transform--pokemon", "stream": "pokemon"},
+    let mut pipeline = joining();
+    pipeline["enrich"] = json!({"pokemon-enrich": {
+        "input": {"pipeline": "pokemon-transform--pokemon", "stream": "pokemon"},
     }});
-    connection["transform"]["pokemon-transform"]["inputs"] = json!([{"stream": "pokemon"}]);
-    assert!(bundle_codes(&connection, None, &[]).is_empty());
+    pipeline["transform"]["pokemon-transform"]["inputs"] = json!([{"stream": "pokemon"}]);
+    assert!(bundle_codes(&pipeline, None, &[]).is_empty());
     // An output that no stage writes, or a stream that is not the output's table, is refused.
     for input in [
-        json!({"connection": "pokemon-transform--berries", "stream": "berries"}),
-        json!({"connection": "pokemon-transform--pokemon", "stream": "berries"}),
+        json!({"pipeline": "pokemon-transform--berries", "stream": "berries"}),
+        json!({"pipeline": "pokemon-transform--pokemon", "stream": "berries"}),
     ] {
-        connection["enrich"]["pokemon-enrich"]["input"] = input.clone();
+        pipeline["enrich"]["pokemon-enrich"]["input"] = input.clone();
         assert_eq!(
-            bundle_codes(&connection, None, &[]),
+            bundle_codes(&pipeline, None, &[]),
             [(
                 "RNL-STAGE-INPUT-ELSEWHERE",
-                "/enrich/pokemon-enrich/input/connection".to_owned()
+                "/enrich/pokemon-enrich/input/pipeline".to_owned()
             )],
             "{input}"
         );
@@ -404,11 +395,11 @@ fn an_output_of_a_stage_is_an_input_by_its_output_id() {
 
 #[test]
 fn a_relation_name_is_an_identifier_and_an_enrich_input_has_none() {
-    let mut connection = pokemon_with_stage();
-    connection["transform"]["pokemon-transform"]["inputs"] =
+    let mut pipeline = pokemon_with_stage();
+    pipeline["transform"]["pokemon-transform"]["inputs"] =
         json!([{"stream": "pokemon", "as": "Raw Rows"}]);
     assert_eq!(
-        codes(&connection, Some("api")),
+        codes(&pipeline, Some("api")),
         ["RNL-TRANSFORM-INPUT-NAME-INVALID"]
     );
     let mut enrich = pokemon_with_stage();
@@ -418,34 +409,28 @@ fn a_relation_name_is_an_identifier_and_an_enrich_input_has_none() {
 
 #[test]
 fn the_output_block_of_a_stage_holds_placement_only() {
-    let mut connection = pokemon_with_stage();
-    connection["transform"]["pokemon-transform"]["output"] = json!({"write_mode": "append"});
-    assert_eq!(
-        codes(&connection, Some("api")),
-        ["RNL-STAGE-OUTPUT-INVALID"]
-    );
+    let mut pipeline = pokemon_with_stage();
+    pipeline["transform"]["pokemon-transform"]["output"] = json!({"write_mode": "append"});
+    assert_eq!(codes(&pipeline, Some("api")), ["RNL-STAGE-OUTPUT-INVALID"]);
 }
 
 #[test]
 fn every_output_names_its_schema() {
-    let mut connection = pokemon_with_stage();
-    connection["transform"]["pokemon-transform"]["outputs"]["pokemon"]
+    let mut pipeline = pokemon_with_stage();
+    pipeline["transform"]["pokemon-transform"]["outputs"]["pokemon"]
         .as_object_mut()
         .unwrap()
         .remove("schema");
-    assert_eq!(
-        codes(&connection, Some("api")),
-        ["RNL-STAGE-OUTPUT-INVALID"]
-    );
+    assert_eq!(codes(&pipeline, Some("api")), ["RNL-STAGE-OUTPUT-INVALID"]);
 }
 
 #[test]
 fn a_transform_diagnostic_names_the_stage_pointer() {
-    let mut connection = pokemon_with_stage();
-    connection["transform"]["pokemon-transform"]["outputs"]["pokemon"]["primary_key"] =
+    let mut pipeline = pokemon_with_stage();
+    pipeline["transform"]["pokemon-transform"]["outputs"]["pokemon"]["primary_key"] =
         json!(["missing"]);
     let mut errors = Vec::new();
-    check(&connection, Some("api"), &mut errors);
+    check(&pipeline, Some("api"), &mut errors);
     assert_eq!(errors.len(), 1);
     assert_eq!(errors[0].code, "RNL-TRANSFORM-PRIMARY-KEY-INVALID");
     assert_eq!(
@@ -469,11 +454,11 @@ fn a_destination_that_companions_cannot_write_is_refused() {
 }
 
 #[test]
-fn the_raw_connection_keeps_no_stage_map() {
-    let mut connection = pokemon_with_stage();
-    connection["enrich"] = json!({"x": {}});
-    strip_mapped(&mut connection);
-    assert!(connection.get("transform").is_none() && connection.get("enrich").is_none());
+fn the_raw_pipeline_keeps_no_stage_map() {
+    let mut pipeline = pokemon_with_stage();
+    pipeline["enrich"] = json!({"x": {}});
+    strip_mapped(&mut pipeline);
+    assert!(pipeline.get("transform").is_none() && pipeline.get("enrich").is_none());
     let mut legacy = json!({"transform": {"outputs": {}}});
     strip_mapped(&mut legacy);
     assert!(legacy.get("transform").is_some());
@@ -481,16 +466,16 @@ fn the_raw_connection_keeps_no_stage_map() {
 
 #[test]
 fn a_missing_or_unknown_stage_is_named() {
-    let connection = pokemon_with_stage();
+    let pipeline = pokemon_with_stage();
     assert_eq!(
-        select(&connection, Tool::Transform, None).map(|stage| stage.id),
+        select(&pipeline, Tool::Transform, None).map(|stage| stage.id),
         Ok(Some("pokemon-transform"))
     );
     assert_eq!(
-        select(&connection, Tool::Transform, Some("nope")).map(|stage| stage.id),
+        select(&pipeline, Tool::Transform, Some("nope")).map(|stage| stage.id),
         Err("RNL-STAGE-NOT-FOUND")
     );
-    let mut two = connection;
+    let mut two = pipeline;
     two["transform"]["second"] = two["transform"]["pokemon-transform"].clone();
     assert_eq!(
         select(&two, Tool::Transform, None).map(|stage| stage.id),
@@ -503,12 +488,12 @@ fn a_missing_or_unknown_stage_is_named() {
 }
 
 fn bundle_codes(
-    connection: &Value,
+    pipeline: &Value,
     origin: Option<&Value>,
     siblings: &[(String, Value)],
 ) -> Vec<(&'static str, String)> {
     let mut errors = Vec::new();
-    check_bundle(connection, origin, siblings, &mut errors);
+    check_bundle(pipeline, origin, siblings, &mut errors);
     errors
         .into_iter()
         .map(|error| (error.code, error.path))
@@ -517,21 +502,21 @@ fn bundle_codes(
 
 #[test]
 fn t40_a_stage_id_another_file_of_the_bundle_takes_is_refused() {
-    let connection = pokemon_with_stage();
+    let pipeline = pokemon_with_stage();
     let stage = "/transform/pokemon-transform".to_owned();
     let free = [("other.yaml".to_owned(), json!({"id": "berries"}))];
-    assert!(bundle_codes(&connection, None, &free).is_empty());
+    assert!(bundle_codes(&pipeline, None, &free).is_empty());
     for sibling in [
-        // Another Connection has the stage's id.
+        // Another Pipeline has the stage's id.
         json!({"id": "pokemon-transform"}),
-        // Another Connection holds a stage of that id, under either tool.
+        // Another Pipeline holds a stage of that id, under either tool.
         json!({"id": "berries", "enrich": {"pokemon-transform": {"input": {"stream": "berry"}}}}),
-        // Another Connection has the id of one of the stage's outputs.
+        // Another Pipeline has the id of one of the stage's outputs.
         json!({"id": "pokemon-transform--pokemon"}),
     ] {
         assert_eq!(
             bundle_codes(
-                &connection,
+                &pipeline,
                 None,
                 &[("other.yaml".to_owned(), sibling.clone())]
             ),
@@ -539,8 +524,8 @@ fn t40_a_stage_id_another_file_of_the_bundle_takes_is_refused() {
             "{sibling}"
         );
     }
-    // A Connection without a map of stages has nothing to collide.
-    let mut plain = connection.clone();
+    // A Pipeline without a map of stages has nothing to collide.
+    let mut plain = pipeline.clone();
     plain.as_object_mut().unwrap().remove("transform");
     assert!(
         bundle_codes(
@@ -553,14 +538,14 @@ fn t40_a_stage_id_another_file_of_the_bundle_takes_is_refused() {
 }
 
 #[test]
-fn t40_a_view_connection_whose_origin_is_in_the_bundle_belongs_in_the_origin() {
+fn t40_a_view_pipeline_whose_origin_is_in_the_bundle_belongs_in_the_origin() {
     let mut view = pokemon_with_stage();
     view["id"] = json!("pokemon-clean");
     let origin =
-        json!({"connection_id": "pokemon", "bucket": "example-raw-bucket", "format": "parquet"});
+        json!({"pipeline_id": "pokemon", "bucket": "example-raw-bucket", "format": "parquet"});
     let raw = |bucket: &str| {
         (
-            "connections/pokemon/connection.yaml".to_owned(),
+            "pipelines/pokemon/pipeline.yaml".to_owned(),
             json!({"id": "pokemon", "destination": {"manifest": "gcs", "config": {"bucket": bucket}}}),
         )
     };
@@ -571,7 +556,7 @@ fn t40_a_view_connection_whose_origin_is_in_the_bundle_belongs_in_the_origin() {
             "/transform/pokemon-transform".to_owned()
         )]
     );
-    // The same id in another store is another bundle's data: the view Connection keeps its form.
+    // The same id in another store is another bundle's data: the view Pipeline keeps its form.
     assert!(bundle_codes(&view, Some(&origin), &[raw("another-bucket")]).is_empty());
     // An origin that no file of the bundle writes keeps its form too.
     assert!(bundle_codes(&view, Some(&origin), &[]).is_empty());

@@ -3,7 +3,7 @@ use crate::commit::{tests::*, *};
 use chrono::Duration as ChronoDuration;
 
 const TIMEOUT: Duration = Duration::from_secs(1);
-const POINTER: &str = "connections/conn/commit-pointer.json";
+const POINTER: &str = "pipelines/conn/commit-pointer.json";
 
 fn reserve(
     store: &mut MemoryStore,
@@ -286,9 +286,9 @@ fn reservation_and_reads_refuse_stale_owner_and_expired_lease() {
     .unwrap()
     .unwrap();
     assert_eq!(read.generation_id, context["items"].generation_id);
-    assert_eq!(read.connection_id, "conn");
+    assert_eq!(read.pipeline_id, "conn");
     assert_eq!(read.stream_key, "items");
-    assert_eq!(context["items"].connection_id, "conn");
+    assert_eq!(context["items"].pipeline_id, "conn");
     assert_eq!(context["items"].stream_key, "items");
     assert_eq!(read.record_offset, 0);
     assert_eq!(context["items"].record_offset, 0);
@@ -749,7 +749,7 @@ fn takeover_between_allocation_creation_and_reservation_cas_fences_the_old_holde
         store
             .inner
             .objects
-            .contains_key("connections/conn/record-metadata/stale-run.json")
+            .contains_key("pipelines/conn/record-metadata/stale-run.json")
     );
 
     let (generation, contexts) = reserve_record_metadata(

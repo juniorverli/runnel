@@ -19,7 +19,7 @@ pub struct Scope {
     pub bucket: String,
     pub location: String,
     pub account: String,
-    pub connection: String,
+    pub pipeline: String,
     pub prefix: String,
 }
 impl Scope {
@@ -36,16 +36,15 @@ impl Scope {
             bucket: required("RUNNEL_MAINTENANCE_BUCKET"),
             location: required("RUNNEL_MAINTENANCE_LOCATION"),
             account: required("RUNNEL_MAINTENANCE_ACCOUNT"),
-            connection: required("RUNNEL_MAINTENANCE_RUN_ID"),
+            pipeline: required("RUNNEL_MAINTENANCE_RUN_ID"),
             prefix: "runnel-maintenance-qualification".into(),
         };
         assert!(
-            scope.connection.starts_with("maintenance-qualification-")
-                && scope.connection.len() <= 100
+            scope.pipeline.starts_with("maintenance-qualification-") && scope.pipeline.len() <= 100
         );
         assert!(
             scope
-                .connection
+                .pipeline
                 .bytes()
                 .all(|c| c.is_ascii_alphanumeric() || c == b'-')
         );

@@ -17,7 +17,7 @@ Describe what you expected instead.
 
 ## Reproduction
 
-Include the command, diagnostic code (if any) and minimal manifest, source, destination or connection documents with real credentials, tokens and customer data removed.
+Include the command, diagnostic code (if any) and minimal manifest, source, destination or pipeline documents with real credentials, tokens and customer data removed.
 
 ## Environment
 

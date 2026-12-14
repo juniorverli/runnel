@@ -1,6 +1,6 @@
 # Experimental. Three credentials for one API: requests rotate across them, a credential the API
 # rate limits rests until its reset, and one the API refuses with 401 is out for the run and
-# reported. The credentials are secret references: the Connection supplies each by reference.
+# reported. The credentials are secret references: the Pipeline supplies each by reference.
 api_version: runnel/v1
 kind: manifest
 id: pooled-api

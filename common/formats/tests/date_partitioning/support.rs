@@ -22,7 +22,7 @@ pub const TIMEOUT: Duration = Duration::from_secs(1);
 pub const MAX_ROWS: usize = 32;
 pub const MAX_BYTES: usize = 2 << 20;
 pub const STREAM: &str = "[null,\"items\"]";
-const POINTER: &str = "connections/conn/commit-pointer.json";
+const POINTER: &str = "pipelines/conn/commit-pointer.json";
 
 #[derive(Clone)]
 pub struct Store(Arc<Mutex<State>>);
@@ -275,8 +275,8 @@ pub fn claim(store: &mut Store, run: &str, attempt: &str, now: DateTime<Utc>) ->
             schema_version: MANIFEST_INPUTS_SCHEMA_VERSION,
             source_sha256: "a".repeat(64),
             source_semantic_sha256: "b".repeat(64),
-            connection_sha256: "c".repeat(64),
-            connection_semantic_sha256: "d".repeat(64),
+            pipeline_sha256: "c".repeat(64),
+            pipeline_semantic_sha256: "d".repeat(64),
             destination_sha256: "e".repeat(64),
             destination_semantic_sha256: "f".repeat(64),
             source_type: None,
@@ -314,7 +314,7 @@ pub fn reserve(
 
 pub fn context() -> RecordContext {
     RecordContext {
-        connection_id: "conn".into(),
+        pipeline_id: "conn".into(),
         stream_key: STREAM.into(),
         record_offset: 0,
         generation_id: 1,
@@ -430,7 +430,7 @@ pub fn prepared(
 ) -> PreparedStream {
     PreparedStream {
         source_schema_observation: None,
-        connection_id: "conn".into(),
+        pipeline_id: "conn".into(),
         run_id: run.into(),
         attempt_id: "attempt".into(),
         stream: STREAM.into(),

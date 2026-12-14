@@ -4,8 +4,8 @@
 
 #[path = "../../../dev/test-fixtures/src/buffered_run.rs"]
 mod buffered_run;
-#[path = "../../../dev/test-fixtures/src/connection.rs"]
-mod fixture_connection;
+#[path = "../../../dev/test-fixtures/src/pipeline.rs"]
+mod fixture_pipeline;
 
 use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, Mutex};

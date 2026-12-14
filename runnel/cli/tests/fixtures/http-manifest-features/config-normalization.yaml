@@ -1,5 +1,5 @@
-# Experimental. Rules that run once over the Connection's config when it loads, before the config is
-# checked. Old Connections wrote `org` and `region_name`; the manifest now wants `organization` and
+# Experimental. Rules that run once over the Pipeline's config when it loads, before the config is
+# checked. Old Pipelines wrote `org` and `region_name`; the manifest now wants `organization` and
 # `region`. A rule never runs on a config that already has the new key.
 api_version: runnel/v1
 kind: manifest

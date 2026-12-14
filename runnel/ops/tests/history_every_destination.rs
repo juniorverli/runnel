@@ -21,7 +21,7 @@ use runnel_core::commit::{
 use serde_json::Value;
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
-const CONNECTION_ID: &str = "ops-history-conn";
+const PIPELINE_ID: &str = "ops-history-conn";
 #[cfg(feature = "azure")]
 const AZURE_KEY_ENV: &str = "RUNNEL_TEST_AZURE_OPS_HIST_KEY";
 #[cfg(feature = "azure")]
@@ -59,15 +59,15 @@ impl Drop for Workspace {
     }
 }
 
-fn write_connection(workspace: &Workspace, destination_yaml: &str, output_yaml: &str) -> PathBuf {
+fn write_pipeline(workspace: &Workspace, destination_yaml: &str, output_yaml: &str) -> PathBuf {
     workspace.write(
         "manifests/pokeapi/manifest.yaml",
         include_str!("../../../sources/pokeapi/manifest.yaml"),
     );
     workspace.write(
-        "connections/connection.yaml",
+        "pipelines/pipeline.yaml",
         &format!(
-            "api_version: runnel/v1\nkind: connection\nid: {CONNECTION_ID}\nsource:\n  manifest: pokeapi\n{destination_yaml}streams:\n  - name: pokemon\n    sync_mode: full_refresh\n{output_yaml}"
+            "api_version: runnel/v1\nkind: pipeline\nid: {PIPELINE_ID}\nsource:\n  manifest: pokeapi\n{destination_yaml}streams:\n  - name: pokemon\n    sync_mode: full_refresh\n{output_yaml}"
         ),
     )
 }
@@ -77,19 +77,19 @@ fn seed_archived_pointer(store: &mut impl CommitControlPort) {
     let mut pointer = CommitPointer::empty();
     for index in 0..=INLINE_TERMINAL_OUTCOMES_MAX {
         pointer.terminal_outcomes.push(ObjectRef {
-            path: format!("outcomes/{CONNECTION_ID}/run-{index}/attempt.json"),
+            path: format!("outcomes/{PIPELINE_ID}/run-{index}/attempt.json"),
             generation: 1,
             sha256: "a".repeat(64),
             bytes: 10,
             records: 0,
         });
     }
-    runnel_core::commit::archive_overflow(store, CONNECTION_ID, &mut pointer, timeout).unwrap();
+    runnel_core::commit::archive_overflow(store, PIPELINE_ID, &mut pointer, timeout).unwrap();
     pointer.run_index = None;
     pointer.schema_version = runnel_core::commit::POINTER_SCHEMA_VERSION_ARCHIVED;
     store
         .create_immutable(
-            &runnel_core::commit::pointer_path(CONNECTION_ID),
+            &runnel_core::commit::pointer_path(PIPELINE_ID),
             serde_json::to_vec(&pointer).unwrap(),
             timeout,
         )
@@ -113,15 +113,15 @@ fn run_ops(args: &[&str], envs: &[(&str, &str)]) -> (Output, Value) {
     (output, json)
 }
 
-fn assert_audit_and_index(connection: &Path, envs: &[(&str, &str)]) {
-    let conn = connection.to_str().unwrap();
+fn assert_audit_and_index(pipeline: &Path, envs: &[(&str, &str)]) {
+    let conn = pipeline.to_str().unwrap();
     let (audit_out, audit_json) =
-        run_ops(&["history", "audit", "--connection", conn, "--json"], envs);
+        run_ops(&["history", "audit", "--pipeline", conn, "--json"], envs);
     assert_eq!(audit_out.status.code(), Some(0), "audit: {audit_json}");
     assert_eq!(audit_json["segments_verified"], 1);
 
     let (index_out, index_json) =
-        run_ops(&["history", "index", "--connection", conn, "--json"], envs);
+        run_ops(&["history", "index", "--pipeline", conn, "--json"], envs);
     assert_eq!(index_out.status.code(), Some(0), "index: {index_json}");
     assert_eq!(index_json["status"], "indexed");
     assert_eq!(index_json["covers_through_sequence"], 1);
@@ -134,7 +134,7 @@ fn history_audit_and_index_work_on_local_directory() {
     let mut store = runnel_local::LocalObjectStore::new(dir.clone()).unwrap();
     seed_archived_pointer(&mut store);
 
-    let connection = write_connection(
+    let pipeline = write_pipeline(
         &workspace,
         &format!(
             "destination:\n  manifest: local\n  config:\n    path: {}\n    format: parquet\n",
@@ -142,19 +142,19 @@ fn history_audit_and_index_work_on_local_directory() {
         ),
         "output:\n  write_mode: overwrite\n",
     );
-    assert_audit_and_index(&connection, &[]);
+    assert_audit_and_index(&pipeline, &[]);
 }
 
 #[cfg(feature = "duckdb")]
 #[test]
-fn history_audit_and_index_work_on_duckdb_through_connection() {
+fn history_audit_and_index_work_on_duckdb_through_pipeline() {
     let workspace = Workspace::new("duckdb");
     let db = workspace.path().join("control.duckdb");
     {
         let mut store = runnel_duckdb::DuckDbControlStore::open(&db).unwrap();
         seed_archived_pointer(&mut store);
     }
-    let connection = write_connection(
+    let pipeline = write_pipeline(
         &workspace,
         &format!(
             "destination:\n  manifest: duckdb\n  config:\n    path: {}\n",
@@ -162,7 +162,7 @@ fn history_audit_and_index_work_on_duckdb_through_connection() {
         ),
         "output:\n  write_mode: overwrite\n",
     );
-    assert_audit_and_index(&connection, &[]);
+    assert_audit_and_index(&pipeline, &[]);
 }
 
 #[cfg(feature = "s3")]
@@ -178,7 +178,7 @@ fn history_audit_and_index_work_on_s3() {
     .in_prefix("pokeapi/");
     seed_archived_pointer(&mut store);
 
-    let connection = write_connection(
+    let pipeline = write_pipeline(
         &workspace,
         &format!(
             "destination:\n  manifest: s3\n  config:\n    bucket: {bucket}\n    region: us-east-1\n    endpoint: {}\n    allow_insecure_loopback: true\n    format: parquet\n",
@@ -187,7 +187,7 @@ fn history_audit_and_index_work_on_s3() {
         "output:\n  prefix: pokeapi/\n  write_mode: overwrite\n",
     );
     assert_audit_and_index(
-        &connection,
+        &pipeline,
         &[
             ("AWS_ACCESS_KEY_ID", "test"),
             ("AWS_SECRET_ACCESS_KEY", "test"),
@@ -202,7 +202,7 @@ fn history_audit_and_index_work_on_azure_blob() {
     let fake = object_doubles::FakeAzureBlob::start();
     let account = "devacct";
     let container = "az-history-container";
-    let connection = write_connection(
+    let pipeline = write_pipeline(
         &workspace,
         &format!(
             "destination:\n  manifest: azure_blob\n  config:\n    account: {account}\n    container: {container}\n    endpoint: {}\n    allow_insecure_loopback: true\n    auth: shared_key\n    format: parquet\n  secrets:\n    secret: env:{AZURE_KEY_ENV}\n",
@@ -213,7 +213,7 @@ fn history_audit_and_index_work_on_azure_blob() {
     runnel_azure_blob::register_azure_blob().unwrap();
     runnel_core::secrets::register_syntax(std::sync::Arc::new(runnel_core::secrets::EnvSyntax));
     let loaded =
-        runnel_core::load_connection(&connection, runnel_core::LoadScope::Selected, None).unwrap();
+        runnel_core::load_pipeline(&pipeline, runnel_core::LoadScope::Selected, None).unwrap();
     struct FixedSecret(&'static str);
     impl runnel_core::execution::SecretPort for FixedSecret {
         fn access(
@@ -239,7 +239,7 @@ fn history_audit_and_index_work_on_azure_blob() {
         .unwrap()
         .unwrap();
     seed_archived_pointer(&mut handle);
-    assert_audit_and_index(&connection, &[(AZURE_KEY_ENV, AZURE_KEY_VALUE)]);
+    assert_audit_and_index(&pipeline, &[(AZURE_KEY_ENV, AZURE_KEY_VALUE)]);
 }
 
 #[cfg(feature = "gcs")]
@@ -255,7 +255,7 @@ fn history_audit_and_index_work_on_gcs() {
     .in_prefix("pokeapi/");
     seed_archived_pointer(&mut store);
 
-    let connection = write_connection(
+    let pipeline = write_pipeline(
         &workspace,
         &format!(
             "destination:\n  manifest: gcs\n  config:\n    bucket: {bucket}\n    format: parquet\n"
@@ -263,7 +263,7 @@ fn history_audit_and_index_work_on_gcs() {
         "output:\n  prefix: pokeapi/\n  write_mode: overwrite\n",
     );
     assert_audit_and_index(
-        &connection,
+        &pipeline,
         &[("RUNNEL_GCS_LOOPBACK_ENDPOINT", &fake.endpoint())],
     );
 }
@@ -280,13 +280,13 @@ fn history_audit_and_index_work_on_bigquery() {
     );
     seed_archived_pointer(&mut store);
 
-    let connection = write_connection(
+    let pipeline = write_pipeline(
         &workspace,
         "destination:\n  manifest: bigquery\n  config:\n    project_id: demo-project\n    dataset_id: analytics\n    location: US\n",
         "output:\n  table_prefix: runnel\n  write_mode: overwrite\n",
     );
     assert_audit_and_index(
-        &connection,
+        &pipeline,
         &[
             ("RUNNEL_CONTROL_BUCKET", control_bucket),
             ("RUNNEL_GCS_LOOPBACK_ENDPOINT", &fake.endpoint()),
@@ -306,13 +306,13 @@ fn history_audit_and_index_work_on_databricks() {
     );
     seed_archived_pointer(&mut store);
 
-    let connection = write_connection(
+    let pipeline = write_pipeline(
         &workspace,
         "destination:\n  manifest: databricks\n  config:\n    host: https://dbc-1234.cloud.databricks.com\n    warehouse_id: abcdef0123456789\n    catalog: main\n    target_schema: analytics\n    staging_bucket: dbx-staging-bucket\n    staging_prefix: stage\n  secrets:\n    pat_secret: env:DBX_TOKEN\n",
         "output:\n  table_prefix: runnel\n  write_mode: overwrite\n",
     );
     assert_audit_and_index(
-        &connection,
+        &pipeline,
         &[
             ("RUNNEL_CONTROL_BUCKET", control_bucket),
             ("RUNNEL_GCS_LOOPBACK_ENDPOINT", &fake.endpoint()),
@@ -328,7 +328,7 @@ fn history_audit_and_index_work_on_postgres() {
     let password = std::env::var("RUNNEL_TEST_PG_PASSWORD").expect("RUNNEL_TEST_PG_PASSWORD");
     let workspace = Workspace::new("live-postgres");
     let schema = format!("ops_hist_pg_{}", std::process::id());
-    let connection = write_connection(
+    let pipeline = write_pipeline(
         &workspace,
         &format!(
             "destination:\n  manifest: postgres\n  config:\n    host: 127.0.0.1\n    port: {port}\n    database: postgres\n    username: postgres\n    ssl_mode: disable\n    target_schema: {schema}\n  secrets:\n    password_secret: env:RUNNEL_TEST_PG_PASSWORD\n"
@@ -338,7 +338,7 @@ fn history_audit_and_index_work_on_postgres() {
     let _ = runnel_postgres::destination::register_destination();
     runnel_core::secrets::register_syntax(std::sync::Arc::new(runnel_core::secrets::EnvSyntax));
     let loaded =
-        runnel_core::load_connection(&connection, runnel_core::LoadScope::Selected, None).unwrap();
+        runnel_core::load_pipeline(&pipeline, runnel_core::LoadScope::Selected, None).unwrap();
     let mut env_secrets = runnel_runtime::composition::LazySecrets::default();
     let mut store =
         runnel_core::destinations::open_control(runnel_core::destinations::ControlRequest {
@@ -350,10 +350,7 @@ fn history_audit_and_index_work_on_postgres() {
         .unwrap()
         .unwrap();
     seed_archived_pointer(&mut store);
-    assert_audit_and_index(
-        &connection,
-        &[("RUNNEL_TEST_PG_PASSWORD", password.as_str())],
-    );
+    assert_audit_and_index(&pipeline, &[("RUNNEL_TEST_PG_PASSWORD", password.as_str())]);
 }
 
 #[cfg(feature = "mysql")]
@@ -365,7 +362,7 @@ fn history_audit_and_index_work_on_mysql() {
     let database =
         std::env::var("RUNNEL_TEST_MYSQL_DATABASE").unwrap_or_else(|_| "runnel_test".into());
     let workspace = Workspace::new("live-mysql");
-    let connection = write_connection(
+    let pipeline = write_pipeline(
         &workspace,
         &format!(
             "destination:\n  manifest: mysql\n  config:\n    host: 127.0.0.1\n    port: {port}\n    database: {database}\n    user: root\n    allow_plain_loopback: true\n  secrets:\n    password_secret: env:RUNNEL_TEST_MYSQL_PASSWORD\n"
@@ -375,7 +372,7 @@ fn history_audit_and_index_work_on_mysql() {
     let _ = runnel_mysql::register();
     runnel_core::secrets::register_syntax(std::sync::Arc::new(runnel_core::secrets::EnvSyntax));
     let loaded =
-        runnel_core::load_connection(&connection, runnel_core::LoadScope::Selected, None).unwrap();
+        runnel_core::load_pipeline(&pipeline, runnel_core::LoadScope::Selected, None).unwrap();
     let mut env_secrets = runnel_runtime::composition::LazySecrets::default();
     let mut store =
         runnel_core::destinations::open_control(runnel_core::destinations::ControlRequest {
@@ -388,7 +385,7 @@ fn history_audit_and_index_work_on_mysql() {
         .unwrap();
     seed_archived_pointer(&mut store);
     assert_audit_and_index(
-        &connection,
+        &pipeline,
         &[("RUNNEL_TEST_MYSQL_PASSWORD", password.as_str())],
     );
 }
@@ -401,7 +398,7 @@ fn history_audit_and_index_work_on_mssql() {
     let password = std::env::var("RUNNEL_TEST_MSSQL_PASSWORD").expect("RUNNEL_TEST_MSSQL_PASSWORD");
     let workspace = Workspace::new("live-mssql");
     let schema = format!("ops_hist_mssql_{}", std::process::id());
-    let connection = write_connection(
+    let pipeline = write_pipeline(
         &workspace,
         &format!(
             "destination:\n  manifest: mssql\n  config:\n    host: 127.0.0.1\n    port: {port}\n    database: master\n    username: sa\n    ssl_mode: disable\n    target_schema: {schema}\n  secrets:\n    password_secret: env:RUNNEL_TEST_MSSQL_PASSWORD\n"
@@ -411,7 +408,7 @@ fn history_audit_and_index_work_on_mssql() {
     let _ = runnel_mssql::register();
     runnel_core::secrets::register_syntax(std::sync::Arc::new(runnel_core::secrets::EnvSyntax));
     let loaded =
-        runnel_core::load_connection(&connection, runnel_core::LoadScope::Selected, None).unwrap();
+        runnel_core::load_pipeline(&pipeline, runnel_core::LoadScope::Selected, None).unwrap();
     let mut env_secrets = runnel_runtime::composition::LazySecrets::default();
     let mut store =
         runnel_core::destinations::open_control(runnel_core::destinations::ControlRequest {
@@ -424,7 +421,7 @@ fn history_audit_and_index_work_on_mssql() {
         .unwrap();
     seed_archived_pointer(&mut store);
     assert_audit_and_index(
-        &connection,
+        &pipeline,
         &[("RUNNEL_TEST_MSSQL_PASSWORD", password.as_str())],
     );
 }

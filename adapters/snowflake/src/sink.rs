@@ -69,17 +69,17 @@ pub(crate) fn target_names(prefix: &str, stream_keys: &[&str]) -> Result<Vec<Str
         .collect()
 }
 
-/// What the comment of a stream table says: the connection and the stream that own it.
-pub(crate) fn marker(connection: &str, stream_key: &str) -> String {
+/// What the comment of a stream table says: the pipeline and the stream that own it.
+pub(crate) fn marker(pipeline: &str, stream_key: &str) -> String {
     format!(
         "runnel-snowflake-v1-{}",
-        sha256_hex(format!("{connection}:{stream_key}"))
+        sha256_hex(format!("{pipeline}:{stream_key}"))
     )
 }
 
 /// The staging table of a stream for one attempt.
-fn stage_name(connection: &str, stream_key: &str, attempt: &str) -> String {
-    let digest = sha256_hex(format!("{connection}:{stream_key}:{attempt}"));
+fn stage_name(pipeline: &str, stream_key: &str, attempt: &str) -> String {
+    let digest = sha256_hex(format!("{pipeline}:{stream_key}:{attempt}"));
     format!("runnel_stage_{}", &digest[..32])
 }
 
@@ -107,13 +107,13 @@ impl Stream {
         descriptor: SelectedStreamDescriptor,
         target: String,
         mode: WriteMode,
-        connection: &str,
+        pipeline: &str,
         attempt: &str,
         encoded: BTreeSet<String>,
     ) -> Self {
         Self {
-            stage: stage_name(connection, &descriptor.stream_key, attempt),
-            marker: marker(connection, &descriptor.stream_key),
+            stage: stage_name(pipeline, &descriptor.stream_key, attempt),
+            marker: marker(pipeline, &descriptor.stream_key),
             descriptor,
             target,
             mode,
@@ -143,7 +143,7 @@ pub(crate) struct Sink {
 
 /// What a repair run's sink needs to commit a window.
 struct RepairCommit {
-    connection_id: String,
+    pipeline_id: String,
     identity: runnel_core::mapping::OutputIdentity,
     dataset: String,
 }
@@ -170,7 +170,7 @@ impl Sink {
         db: Shared,
         config: &Config,
         plan: &ExecutionPlan,
-        connection: &str,
+        pipeline: &str,
         attempt: &str,
         repair: bool,
     ) -> Result<Self> {
@@ -198,14 +198,7 @@ impl Sink {
                     .collect();
                 (
                     index,
-                    Stream::new(
-                        descriptor,
-                        target,
-                        config.mode,
-                        connection,
-                        attempt,
-                        encoded,
-                    ),
+                    Stream::new(descriptor, target, config.mode, pipeline, attempt, encoded),
                 )
             })
             .collect();
@@ -220,7 +213,7 @@ impl Sink {
         )?;
         if repair {
             sink.repair = Some(RepairCommit {
-                connection_id: connection.to_owned(),
+                pipeline_id: pipeline.to_owned(),
                 identity: config.identity()?,
                 dataset: format!(
                     "{}.{}",
@@ -287,10 +280,10 @@ impl Sink {
     /// Snowflake commits at once, so it runs before the publication transaction and nothing here
     /// removes data.
     ///
-    /// * A table that is absent is created and marked, in its comment, with the connection and the
+    /// * A table that is absent is created and marked, in its comment, with the pipeline and the
     ///   stream that own it.
     /// * A table that exists must carry exactly that mark: another stream's table, another
-    ///   connection's table, or a table this destination did not make is never written.
+    ///   pipeline's table, or a table this destination did not make is never written.
     /// * A column the run writes and the table lacks is added. A column the table holds under
     ///   another type is refused; nothing is converted or dropped.
     pub fn prepare_tables(&self, timeout: Duration) -> Result<()> {
@@ -404,8 +397,8 @@ impl Sink {
         use runnel_core::commit::{CommitControlPort, RepairDedup, WriteMode as Mode};
         let expected_generation = expected_generation.ok_or("checkpoint_unsupported")?;
         let repair = self.repair.as_ref().ok_or("checkpoint_unsupported")?;
-        let (connection_id, identity, dataset) = (
-            repair.connection_id.clone(),
+        let (pipeline_id, identity, dataset) = (
+            repair.pipeline_id.clone(),
             repair.identity.clone(),
             repair.dataset.clone(),
         );
@@ -449,7 +442,7 @@ impl Sink {
         let mut control = Control::open_existing(self.db.clone())
             .map_err(|_| "pointer_read_failed")?
             .ok_or("pointer_missing")?;
-        let pointer_path = runnel_core::commit::pointer_path(&connection_id);
+        let pointer_path = runnel_core::commit::pointer_path(&pipeline_id);
         let object = control
             .read(&pointer_path, IO)
             .map_err(|_| "pointer_read_failed")?
@@ -610,7 +603,7 @@ impl Sink {
             && staged > 0
             && let Some(next) = runnel_core::commit::record_context_in(
                 &pointer,
-                &connection_id,
+                &pipeline_id,
                 &active.run_id,
                 &active.attempt_id,
                 &stream_key,

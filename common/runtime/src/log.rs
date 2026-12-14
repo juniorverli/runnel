@@ -204,7 +204,7 @@ fn summarize_event(
     let mut parts = vec![format!("[{level_tag}] {event_name}")];
 
     if let Some(conn) = fields
-        .get("connection_id")
+        .get("pipeline_id")
         .and_then(serde_json::Value::as_str)
         .filter(|value| !value.is_empty())
     {

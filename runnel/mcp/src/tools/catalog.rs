@@ -6,10 +6,10 @@ use std::path::Path;
 use super::*;
 use runnel_core::authoring::{MAX_DOCUMENTATION, MAX_STREAMS};
 
-const CONNECTION: &str = "Path of the Connection document (`kind: connection`), inside the working directory. The Source, Destination and manifest it links must be inside it too.";
-const RUNNEL_ENRICH_CONNECTION: &str = "Path of the Connection document (`kind: connection`) with an `enrich` block, inside the working directory. Its model endpoint must be Google's Vertex origin, and it has no `audio` block. An operator must approve its pricing and budget by passing its SHA-256 digest in RUNNEL_ENRICH_MCP_CONNECTION_SHA256. The Source, Destination and manifest it links must be inside it too.";
+const PIPELINE: &str = "Path of the Pipeline document (`kind: pipeline`), inside the working directory. The Source, Destination and manifest it links must be inside it too.";
+const RUNNEL_ENRICH_PIPELINE: &str = "Path of the Pipeline document (`kind: pipeline`) with an `enrich` block, inside the working directory. Its model endpoint must be Google's Vertex origin, and it has no `audio` block. An operator must approve its pricing and budget by passing its SHA-256 digest in RUNNEL_ENRICH_MCP_PIPELINE_SHA256. The Source, Destination and manifest it links must be inside it too.";
 /// What `confirm` is, for every tool that deletes or resets.
-const CONFIRM: &str = "Confirms the call: the id of the Connection, the effect and the stream, joined by `:`, such as `orders:state_reset:items`. A boolean, or any other text, is refused.";
+const CONFIRM: &str = "Confirms the call: the id of the Pipeline, the effect and the stream, joined by `:`, such as `orders:state_reset:items`. A boolean, or any other text, is refused.";
 
 // Small commands use the same path handling and argument encoding as the hand-written wrappers.
 macro_rules! command_tool {
@@ -34,7 +34,7 @@ macro_rules! command_tool {
                         continue;
                     }
                     let flag = format!("--{}", name.replace('_', "-"));
-                    if matches!(property.kind, Kind::Path | Kind::OutputPath | Kind::Bundle | Kind::ServeProject | Kind::Connection(_)) {
+                    if matches!(property.kind, Kind::Path | Kind::OutputPath | Kind::Bundle | Kind::ServeProject | Kind::Pipeline(_)) {
                         if !admitted.path(name).as_os_str().is_empty() {
                             argv.push(path_flag(&flag, admitted.path(name)));
                         }
@@ -49,7 +49,7 @@ macro_rules! command_tool {
                 let captured = match $companion {
                     Some(companion) => {
                         let pin = ($class == Class::Spends)
-                            .then(|| approved_enrich(server, admitted.connection()))
+                            .then(|| approved_enrich(server, admitted.pipeline()))
                             .transpose()?;
                         companion_run(server, id, admitted, companion, argv, pin.as_deref())?
                     },
@@ -66,10 +66,9 @@ const DIR: Property = optional(
     Kind::Bundle,
     "Bundle directory inside the working directory. Defaults to the working directory.",
 );
-const DESTINATION_CONNECTION: Property =
-    required("connection", Kind::Connection(Use::Destination), CONNECTION);
-const COMPANION_CONNECTION: Property =
-    required("connection", Kind::Connection(Use::Companion), CONNECTION);
+const DESTINATION_PIPELINE: Property =
+    required("pipeline", Kind::Pipeline(Use::Destination), PIPELINE);
+const COMPANION_PIPELINE: Property = required("pipeline", Kind::Pipeline(Use::Companion), PIPELINE);
 const STAGE: Property = optional("stage", Kind::Text, "Stage id.");
 const STREAM: Property = optional("stream", Kind::Text, "Stream name.");
 const TIMEOUT: Property = optional(
@@ -97,14 +96,14 @@ pub(super) fn path_flag(flag: &str, path: &Path) -> OsString {
 pub(crate) const TOOLS: &[Tool] = &[
     Tool {
         name: "validate",
-        title: "Validate a connection",
-        description: "Run `runnel validate --connection <path> --json`: check a Connection document with the Source, Destination and manifest it links, offline. A refusal lists diagnostics, each with a `code`, the `document` and the JSON Pointer `path` of the field at fault.",
+        title: "Validate a pipeline",
+        description: "Run `runnel validate --pipeline <path> --json`: check a Pipeline document with the Source, Destination and manifest it links, offline. A refusal lists diagnostics, each with a `code`, the `document` and the JSON Pointer `path` of the field at fault.",
         class: Class::Read,
         network: false,
         companion: None,
-        one_of: &["connection", "serve_project"],
+        one_of: &["pipeline", "serve_project"],
         properties: &[
-            optional("connection", Kind::Connection(Use::Validate), CONNECTION),
+            optional("pipeline", Kind::Pipeline(Use::Validate), PIPELINE),
             optional(
                 "serve_project",
                 Kind::ServeProject,
@@ -131,28 +130,24 @@ pub(crate) const TOOLS: &[Tool] = &[
     Tool {
         name: "discover",
         title: "List streams and schemas",
-        description: "Run `runnel discover --connection <path> --json`: the streams the source of a connection offers, each with its JSON Schema and sync modes. It may send requests to the source, under the network rules and the limits of the connection.",
+        description: "Run `runnel discover --pipeline <path> --json`: the streams the source of a pipeline offers, each with its JSON Schema and sync modes. It may send requests to the source, under the network rules and the limits of the pipeline.",
         class: Class::Read,
         network: true,
         companion: None,
         one_of: &[],
-        properties: &[required(
-            "connection",
-            Kind::Connection(Use::Read),
-            CONNECTION,
-        )],
+        properties: &[required("pipeline", Kind::Pipeline(Use::Read), PIPELINE)],
         call: discover,
     },
     Tool {
         name: "dry_run",
         title: "Read a bounded sample",
-        description: "Run `runnel dry-run --connection <path> --json`: read a bounded sample from the source and discard the records. Nothing is written to the destination and no state is saved. The result counts requests, pages and records, and how many records matched the declared schema.",
+        description: "Run `runnel dry-run --pipeline <path> --json`: read a bounded sample from the source and discard the records. Nothing is written to the destination and no state is saved. The result counts requests, pages and records, and how many records matched the declared schema.",
         class: Class::Read,
         network: true,
         companion: None,
         one_of: &[],
         properties: &[
-            required("connection", Kind::Connection(Use::Read), CONNECTION),
+            required("pipeline", Kind::Pipeline(Use::Read), PIPELINE),
             optional(
                 "sample_pages",
                 Kind::Integer { min: 1, max: 10 },
@@ -164,28 +159,24 @@ pub(crate) const TOOLS: &[Tool] = &[
     Tool {
         name: "check",
         title: "Run the check of a manifest",
-        description: "Run `runnel check --connection <path> --json`: the check the manifest declares, with its records discarded. Nothing is written.",
+        description: "Run `runnel check --pipeline <path> --json`: the check the manifest declares, with its records discarded. Nothing is written.",
         class: Class::Read,
         network: true,
         companion: None,
         one_of: &[],
-        properties: &[required(
-            "connection",
-            Kind::Connection(Use::Read),
-            CONNECTION,
-        )],
+        properties: &[required("pipeline", Kind::Pipeline(Use::Read), PIPELINE)],
         call: check,
     },
     Tool {
         name: "read",
         title: "Read records without writing",
-        description: "Run `runnel read --connection <path>`: read the selected streams and return their records and the state the read reached. Nothing is written to the destination and no state is saved. The read is whole: a stream larger than the limits of the connection is refused with RNL-RUN-BUDGET, and `dry_run` then gives a sample count.",
+        description: "Run `runnel read --pipeline <path>`: read the selected streams and return their records and the state the read reached. Nothing is written to the destination and no state is saved. The read is whole: a stream larger than the limits of the pipeline is refused with RNL-RUN-BUDGET, and `dry_run` then gives a sample count.",
         class: Class::Read,
         network: true,
         companion: None,
         one_of: &[],
         properties: &[
-            required("connection", Kind::Connection(Use::Read), CONNECTION),
+            required("pipeline", Kind::Pipeline(Use::Read), PIPELINE),
             optional(
                 "max_returned_records",
                 Kind::Integer { min: 1, max: 1000 },
@@ -224,7 +215,7 @@ pub(crate) const TOOLS: &[Tool] = &[
     Tool {
         name: "manifest_create",
         title: "Create a manifest",
-        description: "Run `runnel manifest create --report-json`: write a minimal manifest from the base URL, the streams and the authentication, offline, and return the manifest YAML with the report. No file is written: save the `manifest` text yourself, then call `connection_create`. A credential becomes a `config_schema` entry marked secret, which `connection_create` takes as a reference; no credential value is accepted here. Nothing named in `documentation` is opened or fetched: it is recorded in the manifest `description`.",
+        description: "Run `runnel manifest create --report-json`: write a minimal manifest from the base URL, the streams and the authentication, offline, and return the manifest YAML with the report. No file is written: save the `manifest` text yourself, then call `pipeline_create`. A credential becomes a `config_schema` entry marked secret, which `pipeline_create` takes as a reference; no credential value is accepted here. Nothing named in `documentation` is opened or fetched: it is recorded in the manifest `description`.",
         class: Class::Read,
         network: false,
         companion: None,
@@ -283,7 +274,7 @@ pub(crate) const TOOLS: &[Tool] = &[
     Tool {
         name: "source_describe",
         title: "Describe a manifest",
-        description: "Run `runnel source describe <id> --json`: the streams of one manifest and every value its `config_schema` asks for, each with the `connection create` flag that gives it. The id is one `runnel source list` shows: a manifest this binary ships, or one under `manifests/` of the working directory. It reads files and sends no request.",
+        description: "Run `runnel source describe <id> --json`: the streams of one manifest and every value its `config_schema` asks for, each with the `pipeline create` flag that gives it. The id is one `runnel source list` shows: a manifest this binary ships, or one under `manifests/` of the working directory. It reads files and sends no request.",
         class: Class::Read,
         network: false,
         companion: None,
@@ -294,13 +285,13 @@ pub(crate) const TOOLS: &[Tool] = &[
     Tool {
         name: "manifest_infer_schema",
         title: "Infer stream schemas",
-        description: "Run `runnel manifest infer-schema --connection <path>`: read a bounded sample of the source the Connection names and return its manifest YAML with the inferred JSON Schema of each stream. No file is written.",
+        description: "Run `runnel manifest infer-schema --pipeline <path>`: read a bounded sample of the source the Pipeline names and return its manifest YAML with the inferred JSON Schema of each stream. No file is written.",
         class: Class::Read,
         network: true,
         companion: None,
         one_of: &[],
         properties: &[
-            required("connection", Kind::Connection(Use::Read), CONNECTION),
+            required("pipeline", Kind::Pipeline(Use::Read), PIPELINE),
             optional(
                 "stream",
                 Kind::Text,
@@ -322,13 +313,13 @@ pub(crate) const TOOLS: &[Tool] = &[
     Tool {
         name: "manifest_detect_pagination",
         title: "Detect pagination",
-        description: "Run `runnel manifest detect-pagination --connection <path> --stream <name>`: probe one stream of the source the Connection names with at most three GET requests and return its manifest YAML with the pagination found. No file is written.",
+        description: "Run `runnel manifest detect-pagination --pipeline <path> --stream <name>`: probe one stream of the source the Pipeline names with at most three GET requests and return its manifest YAML with the pagination found. No file is written.",
         class: Class::Read,
         network: true,
         companion: None,
         one_of: &[],
         properties: &[
-            required("connection", Kind::Connection(Use::Read), CONNECTION),
+            required("pipeline", Kind::Pipeline(Use::Read), PIPELINE),
             required("stream", Kind::Text, "The stream to probe."),
             optional(
                 "max_requests",
@@ -341,27 +332,27 @@ pub(crate) const TOOLS: &[Tool] = &[
     Tool {
         name: "status",
         title: "Status of a run",
-        description: "Run `runnel status --connection <path> --run-id <id> --json`: the status of one run. It reads the commit pointer of the Connection's destination (`gcs`, `bigquery`, or `duckdb`) and writes nothing. Cloud credentials come from the environment the server was started with, never from an argument. This tool does not take a `local` directory destination; the result of `run` carries the status of that run.",
+        description: "Run `runnel status --pipeline <path> --run-id <id> --json`: the status of one run. It reads the commit pointer of the Pipeline's destination (`gcs`, `bigquery`, or `duckdb`) and writes nothing. Cloud credentials come from the environment the server was started with, never from an argument. This tool does not take a `local` directory destination; the result of `run` carries the status of that run.",
         class: Class::Read,
         network: true,
         companion: None,
         one_of: &[],
         properties: &[
-            required("connection", Kind::Connection(Use::Status), CONNECTION),
+            required("pipeline", Kind::Pipeline(Use::Status), PIPELINE),
             required("run_id", Kind::Text, "The id of the run, a UUID."),
         ],
         call: status,
     },
     Tool {
         name: "run",
-        title: "Run a connection",
-        description: "Run `runnel run --connection <path> --json`: read the selected streams and commit them to the destination, with the state. This writes. A destination `path` must be inside the working directory.",
+        title: "Run a pipeline",
+        description: "Run `runnel run --pipeline <path> --json`: read the selected streams and commit them to the destination, with the state. This writes. A destination `path` must be inside the working directory.",
         class: Class::Writes("writes_destination"),
         network: true,
         companion: None,
         one_of: &[],
         properties: &[
-            required("connection", Kind::Connection(Use::Write), CONNECTION),
+            required("pipeline", Kind::Pipeline(Use::Write), PIPELINE),
             optional(
                 "idempotency_key",
                 Kind::Text,
@@ -373,7 +364,7 @@ pub(crate) const TOOLS: &[Tool] = &[
     Tool {
         name: "state_reset",
         title: "Reset the state of one stream",
-        description: "Run `runnel state reset --connection <path> --stream-key <stream> --confirm <stream>`: clear the saved state of exactly one stream of a connection whose destination is `gcs` or `bigquery`. This deletes state, and the next incremental run of the stream reads from its start. `confirm` is required: the id of the Connection, `state_reset` and the stream, joined by `:`.",
+        description: "Run `runnel state reset --pipeline <path> --stream-key <stream> --confirm <stream>`: clear the saved state of exactly one stream of a pipeline whose destination is `gcs` or `bigquery`. This deletes state, and the next incremental run of the stream reads from its start. `confirm` is required: the id of the Pipeline, `state_reset` and the stream, joined by `:`.",
         class: Class::Deletes {
             effect: "state_reset",
             scope: Some("stream"),
@@ -382,7 +373,7 @@ pub(crate) const TOOLS: &[Tool] = &[
         companion: None,
         one_of: &[],
         properties: &[
-            required("connection", Kind::Connection(Use::Destination), CONNECTION),
+            required("pipeline", Kind::Pipeline(Use::Destination), PIPELINE),
             required(
                 "stream",
                 Kind::Text,
@@ -398,14 +389,14 @@ pub(crate) const TOOLS: &[Tool] = &[
     REPAIR_ABANDON,
     Tool {
         name: "transform_run",
-        title: "Run Runnel Transform on a connection",
-        description: "Run `runnel-transform run --json --quiet --connection <path>`: run the `transform` block of a Connection document. It reads the input, a `view` or `files` source, runs one SQL file per output and commits the outputs to a destination of type `gcs` or `local`. This writes. The limits of the Connection document apply: the command's limit and resource flags are not offered. `max_runs` defaults to 1. The `runnel-transform` executable must be beside runnel-mcp or given with `RUNNEL_TRANSFORM_BIN`; without it the tool is not offered.",
+        title: "Run Runnel Transform on a pipeline",
+        description: "Run `runnel-transform run --json --quiet --pipeline <path>`: run the `transform` block of a Pipeline document. It reads the input, a `view` or `files` source, runs one SQL file per output and commits the outputs to a destination of type `gcs` or `local`. This writes. The limits of the Pipeline document apply: the command's limit and resource flags are not offered. `max_runs` defaults to 1. The `runnel-transform` executable must be beside runnel-mcp or given with `RUNNEL_TRANSFORM_BIN`; without it the tool is not offered.",
         class: Class::Writes("writes_destination"),
         network: true,
         companion: Some(Companion::Transform),
         one_of: &[],
         properties: &[
-            required("connection", Kind::Connection(Use::Companion), CONNECTION),
+            required("pipeline", Kind::Pipeline(Use::Companion), PIPELINE),
             optional(
                 "max_runs",
                 Kind::Integer { min: 1, max: 1000 },
@@ -419,24 +410,24 @@ pub(crate) const TOOLS: &[Tool] = &[
             optional(
                 "stage",
                 Kind::Text,
-                "The stage to run: its key under the tool's key of the Connection (`--stage`). Needed only when the Connection holds more than one stage of the tool.",
+                "The stage to run: its key under the tool's key of the Pipeline (`--stage`). Needed only when the Pipeline holds more than one stage of the tool.",
             ),
         ],
         call: transform_run,
     },
     Tool {
         name: "enrich_run",
-        title: "Run Runnel Enrich on a connection",
-        description: "Run `runnel-enrich run --json --quiet --connection <path> --max-runs <n>`: run the `enrich` block of a Connection document. The rows of its input go to a model, and the model's answers are committed to a destination of type `gcs` or `local`. This calls a paid model service and writes. No argument has a default that spends: `max_runs` must be given, and the Connection document must set `enrich.budget.max_tokens` (`runnel-enrich` refuses the run without it) and the installation's `RUNNEL_TOKEN_LIMIT`, when set in the server's environment, is passed on. Calls go only to Google's Vertex origin, and a connection with an `audio` block is refused. The `runnel-enrich` executable must be beside runnel-mcp or given with `RUNNEL_ENRICH_BIN`; without it the tool is not offered.",
+        title: "Run Runnel Enrich on a pipeline",
+        description: "Run `runnel-enrich run --json --quiet --pipeline <path> --max-runs <n>`: run the `enrich` block of a Pipeline document. The rows of its input go to a model, and the model's answers are committed to a destination of type `gcs` or `local`. This calls a paid model service and writes. No argument has a default that spends: `max_runs` must be given, and the Pipeline document must set `enrich.budget.max_tokens` (`runnel-enrich` refuses the run without it) and the installation's `RUNNEL_TOKEN_LIMIT`, when set in the server's environment, is passed on. Calls go only to Google's Vertex origin, and a pipeline with an `audio` block is refused. The `runnel-enrich` executable must be beside runnel-mcp or given with `RUNNEL_ENRICH_BIN`; without it the tool is not offered.",
         class: Class::Spends,
         network: true,
         companion: Some(Companion::Enrich),
         one_of: &[],
         properties: &[
             required(
-                "connection",
-                Kind::Connection(Use::Companion),
-                RUNNEL_ENRICH_CONNECTION,
+                "pipeline",
+                Kind::Pipeline(Use::Companion),
+                RUNNEL_ENRICH_PIPELINE,
             ),
             required(
                 "max_runs",
@@ -456,7 +447,7 @@ pub(crate) const TOOLS: &[Tool] = &[
             optional(
                 "stage",
                 Kind::Text,
-                "The stage to run: its key under the tool's key of the Connection (`--stage`). Needed only when the Connection holds more than one stage of the tool.",
+                "The stage to run: its key under the tool's key of the Pipeline (`--stage`). Needed only when the Pipeline holds more than one stage of the tool.",
             ),
         ],
         call: enrich_run,
@@ -496,36 +487,36 @@ pub(crate) const TOOLS: &[Tool] = &[
     ),
     command_tool!(
         "destination_check",
-        "Check write access to the destination of a connection.",
+        "Check write access to the destination of a pipeline.",
         Class::Writes("writes_destination"),
         true,
         None,
         ["destination", "check"],
-        [DESTINATION_CONNECTION, TIMEOUT],
+        [DESTINATION_PIPELINE, TIMEOUT],
         [],
         ["--json"]
     ),
     command_tool!(
-        "connection_list",
-        "List the Connections of a bundle.",
+        "pipeline_list",
+        "List the Pipelines of a bundle.",
         Class::Read,
         false,
         None,
-        ["connection", "list"],
+        ["pipeline", "list"],
         [DIR],
         [],
         ["--json"]
     ),
     Tool {
-        name: "connection_create",
-        title: "Create a Connection",
-        description: "Generate a Connection and its bundle files. Existing files are replaced only with force. Secrets are references.",
+        name: "pipeline_create",
+        title: "Create a Pipeline",
+        description: "Generate a Pipeline and its bundle files. Existing files are replaced only with force. Secrets are references.",
         class: Class::Writes("writes_files"),
         network: false,
         companion: None,
         one_of: &[],
         properties: &[
-            required("connection", Kind::Text, "New Connection id."),
+            required("pipeline", Kind::Text, "New Pipeline id."),
             required("source", Kind::Text, "Manifest id."),
             optional("destination", Kind::Text, "Destination id."),
             DIR,
@@ -566,18 +557,18 @@ pub(crate) const TOOLS: &[Tool] = &[
             ),
             optional("force", Kind::Boolean, "Replace existing generated files."),
         ],
-        call: connection_create,
+        call: pipeline_create,
     },
     Tool {
-        name: "connection_add",
-        title: "Add a stage to a Connection",
-        description: "Run `runnel connection add --connection <path> --with <tool>`: add one Runnel Transform or Runnel Enrich stage to a Connection document that exists. This writes files in the working directory: the stage's lines are inserted into the Connection document, which is otherwise kept byte for byte, and a Runnel Transform stage also writes one starter SQL file for each table beside it. Nothing is written when a check fails. It contacts no source, destination or model. With `with: runnel-transform` give the `transform_*` arguments, with `with: runnel-enrich` the `enrich_*` ones; `enrich_input`, `enrich_model` and `enrich_max_tokens` are required for a Runnel Enrich stage.",
+        name: "pipeline_add",
+        title: "Add a stage to a Pipeline",
+        description: "Run `runnel pipeline add --pipeline <path> --with <tool>`: add one Runnel Transform or Runnel Enrich stage to a Pipeline document that exists. This writes files in the working directory: the stage's lines are inserted into the Pipeline document, which is otherwise kept byte for byte, and a Runnel Transform stage also writes one starter SQL file for each table beside it. Nothing is written when a check fails. It contacts no source, destination or model. With `with: runnel-transform` give the `transform_*` arguments, with `with: runnel-enrich` the `enrich_*` ones; `enrich_input`, `enrich_model` and `enrich_max_tokens` are required for a Runnel Enrich stage.",
         class: Class::Writes("writes_files"),
         network: false,
         companion: None,
         one_of: &[],
         properties: &[
-            required("connection", Kind::Connection(Use::Validate), CONNECTION),
+            required("pipeline", Kind::Pipeline(Use::Validate), PIPELINE),
             required(
                 "with",
                 Kind::Choice(&["transform", "enrich"]),
@@ -586,12 +577,12 @@ pub(crate) const TOOLS: &[Tool] = &[
             optional(
                 "transform_stage",
                 Kind::Text,
-                "The stage id. Default `<connection id>-transform`.",
+                "The stage id. Default `<pipeline id>-transform`.",
             ),
             optional(
                 "transform_input",
                 Kind::Texts { max: 16 },
-                "The streams the stage reads, each `STREAM`, or `CONNECTION:STREAM` for another Connection of the bundle, with `=AS` to name the relation. Default every selected stream.",
+                "The streams the stage reads, each `STREAM`, or `PIPELINE:STREAM` for another Pipeline of the bundle, with `=AS` to name the relation. Default every selected stream.",
             ),
             optional(
                 "transform_table",
@@ -606,12 +597,12 @@ pub(crate) const TOOLS: &[Tool] = &[
             optional(
                 "enrich_stage",
                 Kind::Text,
-                "The stage id. Default `<connection id>-enrich`.",
+                "The stage id. Default `<pipeline id>-enrich`.",
             ),
             optional(
                 "enrich_stream",
                 Kind::Text,
-                "The stream the stage reads. Needed when the Connection selects several streams.",
+                "The stream the stage reads. Needed when the Pipeline selects several streams.",
             ),
             optional(
                 "enrich_input",
@@ -621,7 +612,7 @@ pub(crate) const TOOLS: &[Tool] = &[
             optional(
                 "enrich_taxonomy",
                 Kind::Text,
-                "An approved taxonomy file, relative to the Connection document and inside the working directory. Default: a taxonomy to propose and approve.",
+                "An approved taxonomy file, relative to the Pipeline document and inside the working directory. Default: a taxonomy to propose and approve.",
             ),
             optional(
                 "enrich_operation",
@@ -678,7 +669,7 @@ pub(crate) const TOOLS: &[Tool] = &[
                 "Model prices for reporting, `INPUT_TEXT,INPUT_AUDIO,OUTPUT`, USD per million tokens.",
             ),
         ],
-        call: connection_add,
+        call: pipeline_add,
     },
     command_tool!(
         "inspect",
@@ -737,12 +728,12 @@ pub(crate) const TOOLS: &[Tool] = &[
     ),
     command_tool!(
         "transform_validate",
-        "Validate the Runnel Transform block of a Connection offline.",
+        "Validate the Runnel Transform block of a Pipeline offline.",
         Class::Read,
         false,
         Some(Companion::Transform),
         ["validate"],
-        [COMPANION_CONNECTION],
+        [COMPANION_PIPELINE],
         [],
         ["--json"]
     ),
@@ -753,18 +744,18 @@ pub(crate) const TOOLS: &[Tool] = &[
         false,
         Some(Companion::Transform),
         ["describe"],
-        [COMPANION_CONNECTION, STAGE],
+        [COMPANION_PIPELINE, STAGE],
         [],
         ["--json"]
     ),
     command_tool!(
         "enrich_validate",
-        "Validate the Runnel Enrich block of a Connection offline.",
+        "Validate the Runnel Enrich block of a Pipeline offline.",
         Class::Read,
         false,
         Some(Companion::Enrich),
         ["validate"],
-        [COMPANION_CONNECTION],
+        [COMPANION_PIPELINE],
         [],
         ["--json"]
     ),
@@ -776,7 +767,7 @@ pub(crate) const TOOLS: &[Tool] = &[
         Some(Companion::Enrich),
         ["describe"],
         [
-            COMPANION_CONNECTION,
+            COMPANION_PIPELINE,
             STAGE,
             optional("table", Kind::Text, "Table to describe.")
         ],
@@ -790,13 +781,13 @@ pub(crate) const TOOLS: &[Tool] = &[
         true,
         Some(Companion::Enrich),
         ["plan"],
-        [COMPANION_CONNECTION, BACKFILL],
+        [COMPANION_PIPELINE, BACKFILL],
         [],
         ["--json"]
     ),
     command_tool!(
         "state_import",
-        "Import exported state into a Connection.",
+        "Import exported state into a Pipeline.",
         Class::Deletes {
             effect: "state_import",
             scope: None
@@ -805,7 +796,7 @@ pub(crate) const TOOLS: &[Tool] = &[
         None,
         ["state", "import"],
         [
-            DESTINATION_CONNECTION,
+            DESTINATION_PIPELINE,
             required("from", Kind::Choice(&["airbyte"]), "Export format."),
             required("state_file", Kind::Path, "Exported state file."),
             optional("replace", Kind::Boolean, "Replace state already present."),
@@ -830,7 +821,7 @@ pub(crate) const TOOLS: &[Tool] = &[
         None,
         ["iceberg", "maintain"],
         [
-            DESTINATION_CONNECTION,
+            DESTINATION_PIPELINE,
             TYPED_CONFIRM,
             optional(
                 "retain_snapshots",
@@ -852,7 +843,7 @@ pub(crate) const TOOLS: &[Tool] = &[
         Some(Companion::Ops),
         ["attachments", "inventory"],
         [
-            DESTINATION_CONNECTION,
+            DESTINATION_PIPELINE,
             required("stream", Kind::Text, "Stream name."),
             required(
                 "pointer_generation",
@@ -880,7 +871,7 @@ pub(crate) const TOOLS: &[Tool] = &[
         Some(Companion::Ops),
         ["export"],
         [
-            DESTINATION_CONNECTION,
+            DESTINATION_PIPELINE,
             STREAM,
             optional(
                 "max_records",
@@ -899,7 +890,7 @@ pub(crate) const TOOLS: &[Tool] = &[
         Some(Companion::Ops),
         ["flat-parts"],
         [
-            DESTINATION_CONNECTION,
+            DESTINATION_PIPELINE,
             optional("prune", Kind::Boolean, "Delete stray flat part names."),
             OPTIONAL_CONFIRM,
         ],
@@ -914,7 +905,7 @@ pub(crate) const TOOLS: &[Tool] = &[
         Some(Companion::Ops),
         ["gc"],
         [
-            DESTINATION_CONNECTION,
+            DESTINATION_PIPELINE,
             optional("files", Kind::Boolean, "List file staging objects."),
             TIMEOUT,
             optional("delete", Kind::Boolean, "Delete eligible objects."),
@@ -930,7 +921,7 @@ pub(crate) const TOOLS: &[Tool] = &[
         true,
         Some(Companion::Ops),
         ["history", "audit"],
-        [DESTINATION_CONNECTION, TIMEOUT],
+        [DESTINATION_PIPELINE, TIMEOUT],
         [],
         ["--json"]
     ),
@@ -942,7 +933,7 @@ pub(crate) const TOOLS: &[Tool] = &[
         Some(Companion::Ops),
         ["history", "index"],
         [
-            DESTINATION_CONNECTION,
+            DESTINATION_PIPELINE,
             TIMEOUT,
             optional(
                 "collect",
@@ -972,7 +963,7 @@ pub(crate) const TOOLS: &[Tool] = &[
         Some(Companion::Ops),
         ["repartition", "plan"],
         [
-            DESTINATION_CONNECTION,
+            DESTINATION_PIPELINE,
             required("plan", Kind::OutputPath, "Plan file to create."),
             STREAM,
             TIMEOUT
@@ -991,7 +982,7 @@ pub(crate) const TOOLS: &[Tool] = &[
         Some(Companion::Ops),
         ["repartition", "apply"],
         [
-            DESTINATION_CONNECTION,
+            DESTINATION_PIPELINE,
             required("plan", Kind::Path, "Plan file to apply."),
             TYPED_CONFIRM
         ],
@@ -1006,7 +997,7 @@ pub(crate) const TOOLS: &[Tool] = &[
         Some(Companion::Enrich),
         ["cache", "prune"],
         [
-            COMPANION_CONNECTION,
+            COMPANION_PIPELINE,
             optional("delete", Kind::Boolean, "Delete expired entries."),
             OPTIONAL_CONFIRM,
             optional(
@@ -1047,13 +1038,13 @@ pub(crate) const TOOLS: &[Tool] = &[
     ),
     command_tool!(
         "enrich_taxonomy_propose",
-        "Draft a taxonomy with the approved Connection and token limits.",
+        "Draft a taxonomy with the approved Pipeline and token limits.",
         Class::Spends,
         true,
         Some(Companion::Enrich),
         ["taxonomy", "propose"],
         [
-            COMPANION_CONNECTION,
+            COMPANION_PIPELINE,
             OPERATION,
             optional("name", Kind::Text, "Taxonomy name."),
             optional(
@@ -1087,7 +1078,7 @@ pub(crate) const TOOLS: &[Tool] = &[
         Some(Companion::Enrich),
         ["taxonomy", "approve"],
         [
-            COMPANION_CONNECTION,
+            COMPANION_PIPELINE,
             OPERATION,
             required("draft", Kind::Path, "Edited taxonomy draft."),
             required("out", Kind::OutputPath, "Approved taxonomy output file."),
@@ -1105,7 +1096,7 @@ pub(crate) const TOOLS: &[Tool] = &[
         Some(Companion::Enrich),
         ["taxonomy", "drift"],
         [
-            COMPANION_CONNECTION,
+            COMPANION_PIPELINE,
             OPERATION,
             optional("name", Kind::Text, "Taxonomy name."),
             optional(
@@ -1125,7 +1116,7 @@ pub(crate) const TOOLS: &[Tool] = &[
         Some(Companion::Ops),
         ["attachments", "sync"],
         [
-            DESTINATION_CONNECTION,
+            DESTINATION_PIPELINE,
             required("stream", Kind::Text, "Stream name."),
             required(
                 "pointer_generation",

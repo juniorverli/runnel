@@ -61,9 +61,9 @@ fn written(format: &str, context: &RecordContext) -> Vec<u8> {
         .collect();
     let store = MemoryStore::default();
     let inspect = store.clone();
-    let (base, connection, run, attempt) = (
+    let (base, pipeline, run, attempt) = (
         "base".to_owned(),
-        context.connection_id.clone(),
+        context.pipeline_id.clone(),
         context.run_id.clone(),
         context.attempt_id.clone(),
     );
@@ -72,7 +72,7 @@ fn written(format: &str, context: &RecordContext) -> Vec<u8> {
             let mut sink = ParquetRecordSink::new(
                 store,
                 base,
-                connection,
+                pipeline,
                 run,
                 attempt,
                 mapper.format_schema(),
@@ -86,7 +86,7 @@ fn written(format: &str, context: &RecordContext) -> Vec<u8> {
             let mut sink = AvroRecordSink::new(
                 store,
                 base,
-                connection,
+                pipeline,
                 run,
                 attempt,
                 mapper.format_schema(),
@@ -100,7 +100,7 @@ fn written(format: &str, context: &RecordContext) -> Vec<u8> {
             let mut sink = CsvRecordSink::new(
                 store,
                 base,
-                connection,
+                pipeline,
                 run,
                 attempt,
                 mapper.format_schema(),
@@ -114,7 +114,7 @@ fn written(format: &str, context: &RecordContext) -> Vec<u8> {
             let mut sink = OrcRecordSink::new(
                 store,
                 base,
-                connection,
+                pipeline,
                 run,
                 attempt,
                 mapper.format_schema(),
@@ -373,7 +373,7 @@ fn avro_rows(bytes: Vec<u8>) -> (Vec<NormalizedRow>, Option<String>) {
 fn facts(context: &RecordContext) -> RunFacts {
     let micros = context.extracted_at.timestamp_micros();
     RunFacts {
-        connection_id: context.connection_id.clone(),
+        pipeline_id: context.pipeline_id.clone(),
         run_id: context.run_id.clone(),
         stream_key: context.stream_key.clone(),
         records: conformance::records(),

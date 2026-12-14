@@ -1,7 +1,7 @@
 //! The publication after a commit, and the preparation before it: the cursor that records how far
 //! events were published.
 //!
-//! The cursor is a compare-and-swap object in the connection's control state. It names the newest
+//! The cursor is a compare-and-swap object in the pipeline's control state. It names the newest
 //! committed run whose events are all published or skipped (`run_id` absent: the beginning of the
 //! history). It moves only past runs whose every event was accepted by the publisher, or whose row
 //! could not become an event and was counted as skipped.
@@ -9,7 +9,7 @@
 //! Before a run commits, [`prepare_run`] creates the cursor when it does not exist, anchored at the
 //! newest run already in the history. The anchor is recorded before the run's commit, so a run whose
 //! publication never happens (a crash, a table snapshot still pending) is covered by the next
-//! publication that succeeds. The first run of a connection anchors at the beginning, so no commit made
+//! publication that succeeds. The first run of a pipeline anchors at the beginning, so no commit made
 //! before events were configured is published.
 //!
 //! [`publish_after_commit`] never creates a cursor. A missing cursor after a commit means the
@@ -54,7 +54,7 @@ use run_blocks::{
 pub const CURSOR_SCHEMA_VERSION: u32 = 1;
 /// The cursor format that carries a [`ResumePosition`]. It is written only while a run is partly published.
 pub const CURSOR_SCHEMA_VERSION_POSITION: u32 = 2;
-/// The cursor object's file name, under the connection's control prefix.
+/// The cursor object's file name, under the pipeline's control prefix.
 pub const EVENT_CURSOR_FILE: &str = "event-cursor.json";
 /// The most committed objects one publication reads, unless a single run has more.
 pub const DEFAULT_MAX_OBJECTS: usize = 256;
@@ -82,9 +82,9 @@ impl Default for PublicationBudget {
     }
 }
 
-/// The control-store path of a connection's event cursor.
-pub fn event_cursor_path(connection_id: &str) -> String {
-    format!("connections/{connection_id}/{EVENT_CURSOR_FILE}")
+/// The control-store path of a pipeline's event cursor.
+pub fn event_cursor_path(pipeline_id: &str) -> String {
+    format!("pipelines/{pipeline_id}/{EVENT_CURSOR_FILE}")
 }
 
 /// Decodes one committed object of a stream into the rows it holds, with the `_runnel_*` columns.
@@ -177,7 +177,7 @@ pub struct ResumePosition {
 #[serde(deny_unknown_fields)]
 struct Cursor {
     schema_version: u32,
-    connection_id: String,
+    pipeline_id: String,
     /// The newest run whose events are all published or skipped. Absent: the beginning of the history.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     run_id: Option<String>,
@@ -210,7 +210,7 @@ impl CursorBefore {
     }
 }
 
-/// Before a run commits: makes sure the connection has an event cursor. When none exists, it is
+/// Before a run commits: makes sure the pipeline has an event cursor. When none exists, it is
 /// created at the newest run in the history, or at the beginning of an empty history. A cursor that
 /// exists, in any state, is left alone: a publication reports a bad one, and an operator repairs it.
 /// Returns where the cursor stood, so a run that commits nothing can tell, without another read,
@@ -219,11 +219,11 @@ impl CursorBefore {
 /// # Errors
 /// `CursorUnavailable` when the control store cannot read or create the cursor, and `ReadFailed` when
 /// the commit history cannot be read. The run must not start, because its events could not be covered.
-pub fn prepare_run<C>(control: &mut C, connection_id: &str) -> Result<CursorBefore, EventError>
+pub fn prepare_run<C>(control: &mut C, pipeline_id: &str) -> Result<CursorBefore, EventError>
 where
     C: CommitControlPort + ?Sized,
 {
-    match control.read(&event_cursor_path(connection_id), CONTROL_TIMEOUT) {
+    match control.read(&event_cursor_path(pipeline_id), CONTROL_TIMEOUT) {
         Err(_) => return Err(EventError::CursorUnavailable),
         Ok(Some(stored)) => {
             return Ok(serde_json::from_slice::<Cursor>(&stored.bytes)
@@ -233,7 +233,7 @@ where
                 .filter(|cursor| {
                     cursor.schema_version == CURSOR_SCHEMA_VERSION
                         && cursor.position.is_none()
-                        && cursor.connection_id == connection_id
+                        && cursor.pipeline_id == pipeline_id
                 })
                 .map_or(CursorBefore::Unknown, |cursor| {
                     CursorBefore::At(cursor.run_id)
@@ -241,24 +241,17 @@ where
         }
         Ok(None) => {}
     }
-    let (anchor, generation) = match control.read(&pointer_path(connection_id), CONTROL_TIMEOUT) {
+    let (anchor, generation) = match control.read(&pointer_path(pipeline_id), CONTROL_TIMEOUT) {
         Err(_) => return Err(EventError::ReadFailed),
         Ok(None) => (None, 0),
         Ok(Some(stored)) => {
             let pointer = parse_pointer_object(&stored).map_err(|_| EventError::ReadFailed)?;
-            let newest = newest_committed_run(control, connection_id, &pointer, CONTROL_TIMEOUT)
+            let newest = newest_committed_run(control, pipeline_id, &pointer, CONTROL_TIMEOUT)
                 .map_err(|_| EventError::ReadFailed)?;
             (newest, stored.generation)
         }
     };
-    match write_cursor(
-        control,
-        connection_id,
-        anchor.clone(),
-        generation,
-        None,
-        None,
-    ) {
+    match write_cursor(control, pipeline_id, anchor.clone(), generation, None, None) {
         Ok(_) => Ok(CursorBefore::At(anchor)),
         // Another run created it first: where it stands is not known without reading it again.
         Err(EventError::CursorConflict) => Ok(CursorBefore::Unknown),
@@ -283,7 +276,7 @@ pub fn publish_after_commit<C, P, D>(
     publisher: &mut P,
     decoder: &mut D,
     spec: &EventSpec,
-    connection_id: &str,
+    pipeline_id: &str,
     budget: PublicationBudget,
     durable_through: Option<&str>,
 ) -> EventReport
@@ -293,11 +286,11 @@ where
     D: RowDecoder<C>,
 {
     let mut report = EventReport::default();
-    let (pointer, generation) = match read_pointer(control, connection_id) {
+    let (pointer, generation) = match read_pointer(control, pipeline_id) {
         Ok(read) => read,
         Err(error) => return failed(report, error),
     };
-    let (runs, cursor, expected, has_older) = match read_cursor(control, connection_id) {
+    let (runs, cursor, expected, has_older) = match read_cursor(control, pipeline_id) {
         Err(error) => return failed(report, error),
         Ok(None) => return failed(report, EventError::CursorInvalid),
         Ok(Some((cursor, object_generation))) => {
@@ -307,7 +300,7 @@ where
                 .clone()
                 .map_or(HistoryAnchor::Beginning, HistoryAnchor::AfterRun);
             let has_older = matches!(anchor, HistoryAnchor::AfterRun(_));
-            match committed_runs_after(control, connection_id, &pointer, &anchor, CONTROL_TIMEOUT) {
+            match committed_runs_after(control, pipeline_id, &pointer, &anchor, CONTROL_TIMEOUT) {
                 Ok(Some(runs)) => (runs, cursor, object_generation, has_older),
                 Ok(None) => return failed(report, EventError::CursorInvalid),
                 Err(_) => return failed(report, EventError::ReadFailed),
@@ -340,7 +333,7 @@ where
         decoder,
         spec,
         pointer: &pointer,
-        connection_id,
+        pipeline_id,
         runs: &runs,
         blocks: &blocks[..this_time],
         has_older,
@@ -348,7 +341,7 @@ where
         batch: Batch::default(),
         scan: Scan::default(),
         saver: Saver {
-            connection_id,
+            pipeline_id,
             pointer_generation: generation,
             expected,
             base_run: cursor.run_id.clone(),
@@ -471,7 +464,7 @@ enum Previous {
 
 /// What one walk persists: the cursor, replaced after every accepted batch.
 struct Saver<'a> {
-    connection_id: &'a str,
+    pipeline_id: &'a str,
     pointer_generation: u64,
     /// The cursor object's generation, moved by each write this publication made.
     expected: u64,
@@ -487,7 +480,7 @@ struct Walker<'a, C, P, D> {
     decoder: &'a mut D,
     spec: &'a EventSpec,
     pointer: &'a CommitPointer,
-    connection_id: &'a str,
+    pipeline_id: &'a str,
     /// Every pending history entry, oldest first.
     runs: &'a [CommittedRun],
     /// The runs this publication takes.
@@ -576,12 +569,12 @@ where
             .map(|entry| entry.stream.clone())
             .collect();
         let notification = CommitNotification {
-            connection_id: self.connection_id.to_owned(),
+            pipeline_id: self.pipeline_id.to_owned(),
             run_id: block.run_id.clone(),
             streams: streams.into_iter().collect(),
         };
         let event_type = RUN_COMMITTED_EVENT_TYPE;
-        let id = super::message::event_id(event_type, self.connection_id, &block.run_id);
+        let id = super::message::event_id(event_type, self.pipeline_id, &block.run_id);
         let message = serde_json::to_value(notification)
             .map_err(|_| EventError::RowInvalid)
             .and_then(|data| self.spec.domain_message(event_type, &id, &data));
@@ -877,7 +870,7 @@ where
         if !replaced && self.has_older {
             view = stream_view_before_run(
                 self.control,
-                self.connection_id,
+                self.pipeline_id,
                 self.pointer,
                 &self.runs[0].run_id,
                 stream,
@@ -1011,7 +1004,7 @@ fn save_cursor<C: CommitControlPort>(
     if (run_id.clone(), position.clone()) != saver.last {
         let generation = write_cursor(
             control,
-            saver.connection_id,
+            saver.pipeline_id,
             run_id.clone(),
             saver.pointer_generation,
             position.clone(),
@@ -1065,10 +1058,10 @@ fn failed(mut report: EventReport, error: EventError) -> EventReport {
 
 fn read_pointer<C: CommitControlPort + ?Sized>(
     control: &mut C,
-    connection_id: &str,
+    pipeline_id: &str,
 ) -> Result<(CommitPointer, u64), EventError> {
     let stored = control
-        .read(&pointer_path(connection_id), CONTROL_TIMEOUT)
+        .read(&pointer_path(pipeline_id), CONTROL_TIMEOUT)
         .map_err(|_| EventError::ReadFailed)?
         .ok_or(EventError::ReadFailed)?;
     let pointer = parse_pointer_object(&stored).map_err(|_| EventError::ReadFailed)?;
@@ -1079,10 +1072,10 @@ fn read_pointer<C: CommitControlPort + ?Sized>(
 /// what an absent cursor means. A store failure is transient, a bad content is not.
 fn read_cursor<C: CommitControlPort + ?Sized>(
     control: &mut C,
-    connection_id: &str,
+    pipeline_id: &str,
 ) -> Result<Option<(Cursor, u64)>, EventError> {
     let Some(stored) = control
-        .read(&event_cursor_path(connection_id), CONTROL_TIMEOUT)
+        .read(&event_cursor_path(pipeline_id), CONTROL_TIMEOUT)
         .map_err(|_| EventError::CursorUnavailable)?
     else {
         return Ok(None);
@@ -1094,7 +1087,7 @@ fn read_cursor<C: CommitControlPort + ?Sized>(
         CURSOR_SCHEMA_VERSION_POSITION => true,
         _ => false,
     };
-    if !version_ok || cursor.connection_id != connection_id {
+    if !version_ok || cursor.pipeline_id != pipeline_id {
         return Err(EventError::CursorInvalid);
     }
     Ok(Some((cursor, stored.generation)))
@@ -1105,7 +1098,7 @@ fn read_cursor<C: CommitControlPort + ?Sized>(
 /// means another writer moved the cursor.
 fn write_cursor<C: CommitControlPort + ?Sized>(
     control: &mut C,
-    connection_id: &str,
+    pipeline_id: &str,
     run_id: Option<String>,
     pointer_generation: u64,
     position: Option<ResumePosition>,
@@ -1119,14 +1112,14 @@ fn write_cursor<C: CommitControlPort + ?Sized>(
     };
     let cursor = Cursor {
         schema_version,
-        connection_id: connection_id.to_owned(),
+        pipeline_id: pipeline_id.to_owned(),
         run_id,
         pointer_generation,
         position,
     };
     let bytes = serde_json::to_vec(&cursor).map_err(|_| EventError::CursorInvalid)?;
     match control.compare_and_swap(
-        &event_cursor_path(connection_id),
+        &event_cursor_path(pipeline_id),
         expected,
         bytes,
         CONTROL_TIMEOUT,

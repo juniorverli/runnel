@@ -27,7 +27,7 @@ Name items in kebab-case.
 | `providers/` | The cloud-account crates, `aws/`, `azure/` and `gcp/`: credentials, secret resolution and storage clients. They carry no records. Some destination crates still sit here; see [the pending move](#adapters-providers-and-references). |
 | `docs/examples/` | Examples under `docs/` (there is no top-level `examples/` directory): one manifest for each streaming form, `streaming-source/`, `streaming-webhook/` and `streaming-grpc/`. They carry placeholder values and are documentation, not runtime configuration. Crate examples live in `runnel/core/examples/` and `enrich/examples/`. |
 | `schemas/` | The JSON Schemas of the document kinds. |
-| `deploy/` | The `Dockerfile`, the release build script, the provenance records and deployment examples: Cloud Run and Kubernetes manifests, systemd units, orchestrator examples, templates for a separate connections repository and one Terraform example module (`deploy/terraform/multi-connection/`). The image carries no connection configuration; a deployment supplies it at runtime. The examples name no real project or account; the infrastructure of a real deployment lives outside this repository. |
+| `deploy/` | The `Dockerfile`, the release build script, the provenance records and deployment examples: Cloud Run and Kubernetes manifests, systemd units, orchestrator examples, templates for a separate pipelines repository and one Terraform example module (`deploy/terraform/multi-pipeline/`). The image carries no pipeline configuration; a deployment supplies it at runtime. The examples name no real project or account; the infrastructure of a real deployment lives outside this repository. |
 | `docs/` | Operations guides, architecture records, compatibility records and references. |
 | `dev/` | Development tooling: `benchmarks/`, `fuzz/`, `tools/` (Rust tooling such as `runnel-ci`) and `scripts/` (shell entry points for CI, image builds and measurements). |
 
@@ -50,7 +50,7 @@ The core, `runnel-core`, is provider-agnostic. It must not depend on an adapter 
 
 The transform crates hold the conversion from raw batches to derived batches. Today the only one is `runnel-transform` (`transform/engine`). A transform crate depends on third-party crates only, never on a workspace crate, so it has no route to the core or to an adapter. Core and adapters never depend on a transform crate. The one composition root that depends on one is `runnel-transform-cli`, the `runnel-transform` binary: `runnel-transform run` reads what Runnel committed, runs the SQL with Runnel Transform, writes the output tables through the core's commit protocol, and publishes any declared Iceberg snapshots (`iceberg` feature) and domain events (`events` feature); `runnel-transform develop` runs one SQL file over a local Parquet file. Neither `runnel-transform-cli` nor `runnel-runtime` ever depends on `runnel-airbyte` or the `runnel` package (and `runnel-runtime` never depends on `runnel-transform`, `runnel-transform-cli` or DataFusion), and both reach `runnel-http` only behind the opt-in `events` (Pub/Sub) or `iceberg` (Iceberg REST/BigLake) features. The `runnel` package and `runnel-ops` never depend on `runnel-transform`, `runnel-transform-cli` or DataFusion, under any feature set, and `runnel` has no `transform` feature. See [Runnel Transform](../operations/transform.md).
 
-Runnel Enrich follows the same pattern. `runnel-enrich-engine` (`enrich/engine`, the library `runnel-enrich`) is classified with the transform crates for every edge rule: it depends on third-party crates only, core, adapters and the shared runtime never depend on it, and only `runnel-enrich-cli` does. `runnel-enrich-cli` is a composition root. It never depends on the `runnel` package, `runnel-airbyte`, `runnel-ops`, `runnel-transform`, `runnel-transform-cli` or DataFusion, and none of those depends on a Runnel Enrich crate. Its workspace dependencies are a recorded list in `runnel/cli/tests/architecture.rs`; the edge to `runnel-core` is a recorded exception that the core split removes. The Connection document gains an `enrich` block that the core keeps opaque and gates like `transform` (a `files` or `runnel-view` source, and not together with `transform`); `runnel` and `runnel-transform` refuse it with `RNL-ENRICH-NOT-IN-RUNNEL`, and `runnel-enrich validate` checks it offline. The `ENR-*` diagnostic codes are registered in `enrich/engine/registry/diagnostics.tsv`.
+Runnel Enrich follows the same pattern. `runnel-enrich-engine` (`enrich/engine`, the library `runnel-enrich`) is classified with the transform crates for every edge rule: it depends on third-party crates only, core, adapters and the shared runtime never depend on it, and only `runnel-enrich-cli` does. `runnel-enrich-cli` is a composition root. It never depends on the `runnel` package, `runnel-airbyte`, `runnel-ops`, `runnel-transform`, `runnel-transform-cli` or DataFusion, and none of those depends on a Runnel Enrich crate. Its workspace dependencies are a recorded list in `runnel/cli/tests/architecture.rs`; the edge to `runnel-core` is a recorded exception that the core split removes. The Pipeline document gains an `enrich` block that the core keeps opaque and gates like `transform` (a `files` or `runnel-view` source, and not together with `transform`); `runnel` and `runnel-transform` refuse it with `RNL-ENRICH-NOT-IN-RUNNEL`, and `runnel-enrich validate` checks it offline. The `ENR-*` diagnostic codes are registered in `enrich/engine/registry/diagnostics.tsv`.
 
 ## Unit tests
 
@@ -113,24 +113,24 @@ These moves happened before the product layout.
 | Old | New |
 |---|---|
 | `Dockerfile` | `deploy/Dockerfile` (the build context stays the repository root: `docker build --file deploy/Dockerfile .`) |
-| `runnel.postgres.example.yaml` | `examples/postgres/{source,destination,connection}.yaml` |
-| `connections/postgres.example.yaml` | `examples/postgres/connection.yaml` |
+| `runnel.postgres.example.yaml` | `examples/postgres/{source,destination,pipeline}.yaml` |
+| `pipelines/postgres.example.yaml` | `examples/postgres/pipeline.yaml` |
 | `postman/simulations/` | Formerly moved to `sources/fleetio/simulations/`. The simulations have since been removed. |
 | `destinations/postgres/destination.yaml` | `examples/postgres/destination.yaml` |
-| `runnel.bigquery.example.yaml` | `examples/bigquery/{connection,destination}.yaml` |
+| `runnel.bigquery.example.yaml` | `examples/bigquery/{pipeline,destination}.yaml` |
 | `destinations/bigquery/destination.example.yaml` | `examples/bigquery/destination.yaml` |
-| (new) | `examples/pokeapi/{source,destination,connection}.yaml` |
+| (new) | `examples/pokeapi/{source,destination,pipeline}.yaml` |
 | (new) | `deploy/example/README.md` |
 | `infrastructure/terraform/**` | `runnel-deploy/gcp/**`, in the deployment repository that sits next to this one |
-| `connections/pokeapi.yaml` | `examples/pokeapi/connection.yaml` (single-file fixture under `runnel/core/tests/fixtures/legacy-project/`) |
+| `pipelines/pokeapi.yaml` | `examples/pokeapi/pipeline.yaml` (single-file fixture under `runnel/core/tests/fixtures/legacy-project/`) |
 | `destinations/gcs/destination.yaml` | `examples/pokeapi/destination.yaml` |
 | `destinations/duckdb/pokeapi.yaml` | `examples/pokeapi/destination-duckdb.yaml` |
-| The Fleetio example connections and destinations, in the two top-level folders | Deleted with their tests. Fleetio is a source, so its example documents are not kept. |
+| The Fleetio example pipelines and destinations, in the two top-level folders | Deleted with their tests. Fleetio is a source, so its example documents are not kept. |
 | `sources/fleetio/extraction-plan.json` | Deleted with the Fleetio example documents it described. |
 | `.postman/logs/postman-cli.log` | Deleted. `.postman/` is now ignored. |
 | Planning records and `reviews/**` | Moved out of the product repository. Reviews and dated audits are kept outside it. |
 | `crates/runnel-core/src/parent_batch.rs` and `parent_batch/inventory.rs` | Deleted. No `mod` declaration reached them, so they were never compiled. |
 
-The Fleetio example connections and destinations were removed with their tests.
+The Fleetio example pipelines and destinations were removed with their tests.
 The converted Fleetio source manifest was removed on 2026-12-05 with the rest of the
 [converted corpus](../compatibility/airbyte-corpus-provenance.md).

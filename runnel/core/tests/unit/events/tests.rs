@@ -6,8 +6,8 @@ use crate::Diagnostic;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
-/// The source the fixtures state: a URN that names the connection, as an operator would write it.
-const SOURCE: &str = "urn:runnel:example-org:connections:example-connection";
+/// The source the fixtures state: a URN that names the pipeline, as an operator would write it.
+const SOURCE: &str = "urn:runnel:example-org:pipelines:example-pipeline";
 
 fn destination(events: Value) -> Value {
     json!({
@@ -291,9 +291,9 @@ fn a_source_is_required_and_checked_offline() {
         }
     }
     for source in [
-        "urn:runnel:example-org:connections:example-connection",
-        "https://example.org/runnel/connections/example-connection",
-        "/runnel/connections/example-connection",
+        "urn:runnel:example-org:pipelines:example-pipeline",
+        "https://example.org/runnel/pipelines/example-pipeline",
+        "/runnel/pipelines/example-pipeline",
         "x".repeat(1024).as_str(),
     ] {
         let mut events = valid_events();
@@ -306,7 +306,7 @@ fn a_source_is_required_and_checked_offline() {
 }
 
 #[test]
-fn the_event_identity_reads_the_control_columns_every_connection_writes() {
+fn the_event_identity_reads_the_control_columns_every_pipeline_writes() {
     let spec = EventSpec::from_destination(&destination(valid_events()))
         .unwrap()
         .expect("declared");
@@ -657,13 +657,13 @@ fn every_error_has_a_distinct_registered_looking_code() {
 }
 
 #[test]
-fn the_connection_schema_reserves_trace_attributes_and_keeps_two_slots() {
-    // `events` is a connection-owned field under `output`; the destination block refuses it.
+fn the_pipeline_schema_reserves_trace_attributes_and_keeps_two_slots() {
+    // `events` is a pipeline-owned field under `output`; the destination block refuses it.
     let schemas = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas");
     let read = |name: &str| -> Value {
         serde_json::from_slice(&std::fs::read(schemas.join(name)).unwrap()).unwrap()
     };
-    let schema = read("runnel-connection.schema.json");
+    let schema = read("runnel-pipeline.schema.json");
     let destination = &schema["properties"]["destination"]["properties"]["config"];
     assert!(
         destination["propertyNames"]["not"]["enum"]

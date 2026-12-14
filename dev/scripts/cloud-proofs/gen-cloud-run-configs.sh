@@ -15,7 +15,7 @@
 # The configs name a bucket, so they are project-specific and are never committed (see
 # deploy/runtime-config/README.md). The PokeAPI manifest is copied byte for byte from
 # sources/pokeapi/manifest.yaml, the file sources/image-manifest-allowlist.sha256 lists.
-# Prints the SHA-256 of each connection document, the values of RUNNEL_CONNECTION_CONFIG_SHA256.
+# Prints the SHA-256 of each pipeline document, the values of RUNNEL_PIPELINE_CONFIG_SHA256.
 set -euo pipefail
 
 bucket="${1:?usage: gen-cloud-run-configs.sh BUCKET OUT_DIR}"
@@ -53,11 +53,11 @@ id: gcs-$raw_id
 kind: destination
 type: gcs
 EOF
-cat >"$out/extract/connection.yaml" <<EOF
+cat >"$out/extract/pipeline.yaml" <<EOF
 api_version: runnel/v1
 id: $raw_id
 destination: destination.yaml
-kind: connection
+kind: pipeline
 output:
   prefix: raw/
   column_profile: runnel
@@ -88,7 +88,7 @@ source:
   id: pokemon-view
   type: view
   manifest: source.yaml
-connection: connection.yaml
+pipeline: pipeline.yaml
 destination:
   type: gcs
   config: destination.yaml
@@ -97,13 +97,13 @@ cat >"$out/derived/source.yaml" <<EOF
 api_version: runnel/v1
 kind: runnel-view
 origin:
-  connection_id: $raw_id
+  pipeline_id: $raw_id
   bucket: $bucket
   format: parquet
 streams:
   - name: pokemon
 EOF
-cat >"$out/derived/connection.yaml" <<EOF
+cat >"$out/derived/pipeline.yaml" <<EOF
 id: $derived_id
 streams:
   - name: pokemon
@@ -125,14 +125,14 @@ schema:
   required: [name, url]
 events:
   topic: $events_topic
-  source: urn:runnel:example-org:connections:$derived_id
+  source: urn:runnel:example-org:pipelines:$derived_id
   key: "{{ record['name'] }}"
   attributes:
     pokemon_url: "{{ record['url'] }}"
 EOF
 
 # Cadence: the extract tree again with page_size 1000, so a run costs two PokeAPI requests, its own
-# connection id and its own prefix. It feeds no derived and no notification (the notification prefix is
+# pipeline id and its own prefix. It feeds no derived and no notification (the notification prefix is
 # the raw pointer only). Used by the 30-second cadence step of the Cloud Run proof.
 cadence_id="runnel-e2e-run-cadence"
 mkdir -p -- "$out/cadence"
@@ -140,11 +140,11 @@ cp -- "$root/sources/pokeapi/manifest.yaml" "$out/cadence/manifest.yaml"
 sed 's/page_size: 200/page_size: 1000/' "$out/extract/source.yaml" >"$out/cadence/source.yaml"
 sed -e "s/id: gcs-$raw_id/id: gcs-$cadence_id/" -e 's#prefix: raw/#prefix: cadence/#' \
     "$out/extract/destination.yaml" >"$out/cadence/destination.yaml"
-sed "s/^id: $raw_id/id: $cadence_id/" "$out/extract/connection.yaml" >"$out/cadence/connection.yaml"
+sed "s/^id: $raw_id/id: $cadence_id/" "$out/extract/pipeline.yaml" >"$out/cadence/pipeline.yaml"
 
-extract_pin="$(shasum -a 256 "$out/extract/connection.yaml" | cut -d' ' -f1)"
-derived_pin="$(shasum -a 256 "$out/derived/connection.yaml" | cut -d' ' -f1)"
-cadence_pin="$(shasum -a 256 "$out/cadence/connection.yaml" | cut -d' ' -f1)"
+extract_pin="$(shasum -a 256 "$out/extract/pipeline.yaml" | cut -d' ' -f1)"
+derived_pin="$(shasum -a 256 "$out/derived/pipeline.yaml" | cut -d' ' -f1)"
+cadence_pin="$(shasum -a 256 "$out/cadence/pipeline.yaml" | cut -d' ' -f1)"
 
 cat >"$commands" <<'TEMPLATE'
 #!/usr/bin/env bash
@@ -163,29 +163,29 @@ gcloud auth application-default print-access-token >/dev/null && echo "adc ok"
 gcloud builds submit ctx --config cloudbuild.yaml \
   --gcs-source-staging-dir="gs://$BUCKET/_cloudbuild-source" --project "$P" --region "$REGION"
 
-# 2. Notification. The prefix is the exact object name of the RAW pointer. A prefix of connections/
-#    loops through the derived pointer (derived writes connections/<derived id>/commit-pointer.json in the
+# 2. Notification. The prefix is the exact object name of the RAW pointer. A prefix of pipelines/
+#    loops through the derived pointer (derived writes pipelines/<derived id>/commit-pointer.json in the
 #    same bucket). The exact name does not reduce the three notifications per extraction (one per pointer
 #    write); it only prevents the loop.
 gcloud storage buckets notifications create "gs://$BUCKET" --topic=runnel-e2e-raw-commits \
   --event-types=OBJECT_FINALIZE --payload-format=json \
-  --object-prefix=connections/@RAW_ID@/commit-pointer.json --project "$P"
+  --object-prefix=pipelines/@RAW_ID@/commit-pointer.json --project "$P"
 
 # 3. Extract: the reference settings.
 gcloud run deploy runnel-e2e-extract --image "$IMAGE" --project "$P" --region "$REGION" \
   --service-account "$RUNSA" --no-allow-unauthenticated \
   --cpu 1 --memory 512Mi --concurrency 1 --min-instances 0 --max-instances 1 --timeout 900 \
-  --set-env-vars "RUNNEL_CONNECTION_CONFIG_SHA256=@EXTRACT_PIN@" \
-  --args=serve,--connection,/etc/runnel/extract/connection.yaml,--port,8080
+  --set-env-vars "RUNNEL_PIPELINE_CONFIG_SHA256=@EXTRACT_PIN@" \
+  --args=serve,--pipeline,/etc/runnel/extract/pipeline.yaml,--port,8080
 
 # 4. Derived: concurrency 1 and max-instances 1. The proof ran derived with max-instances 2 and saw
-#    502 connection_active (and once 502 commit_failed) between its own three pushes; every message was
+#    502 pipeline_active (and once 502 commit_failed) between its own three pushes; every message was
 #    redelivered and acknowledged. One instance is recommended and inferred from the cadence service,
 #    which queued two simultaneous requests without error; it is not measured on derived.
 gcloud run deploy runnel-e2e-derived --image "$IMAGE" --project "$P" --region "$REGION" \
   --service-account "$RUNSA" --no-allow-unauthenticated \
   --cpu 1 --memory 512Mi --concurrency 1 --min-instances 0 --max-instances 1 --timeout 900 \
-  --set-env-vars "RUNNEL_CONNECTION_CONFIG_SHA256=@DERIVED_PIN@" \
+  --set-env-vars "RUNNEL_PIPELINE_CONFIG_SHA256=@DERIVED_PIN@" \
   --args=serve,--project,/etc/runnel/derived/runnel.yaml,--port,8080
 
 # 5. Invoker binding and push subscription. A new run.invoker binding takes about 30 to 60 seconds to apply;
@@ -202,8 +202,8 @@ gcloud pubsub subscriptions create runnel-e2e-derived-push --topic runnel-e2e-ra
 gcloud run deploy runnel-e2e-extract-cadence --image "$IMAGE" --project "$P" --region "$REGION" \
   --service-account "$RUNSA" --no-allow-unauthenticated \
   --cpu 1 --memory 512Mi --concurrency 1 --min-instances 0 --max-instances 1 --timeout 900 \
-  --set-env-vars "RUNNEL_CONNECTION_CONFIG_SHA256=@CADENCE_PIN@" \
-  --args=serve,--connection,/etc/runnel/cadence/connection.yaml,--port,8080
+  --set-env-vars "RUNNEL_PIPELINE_CONFIG_SHA256=@CADENCE_PIN@" \
+  --args=serve,--pipeline,/etc/runnel/cadence/pipeline.yaml,--port,8080
 
 # 7. Scheduler tick. --topic takes the FULL path: a short name is resolved in the gcloud default project
 #    (production here) and the API refuses it. "jobs run" needs an ENABLED job, so a paused job is resumed

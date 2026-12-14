@@ -14,13 +14,13 @@
 
 
 The `files` source family reads Parquet objects that any writer put under an object-storage prefix: a
-Spark or DuckDB export, a vendor drop, another pipeline's output. No Runnel commit has to exist, and the
-rows need no Runnel control column. Only `runnel-transform run` reads it, for a connection with a `transform`
+Spark or DuckDB export, a vendor drop, another tool's output. No Runnel commit has to exist, and the
+rows need no Runnel control column. Only `runnel-transform run` reads it, for a pipeline with a `transform`
 block; see [Runnel Transform](../../operations/transform.md). The crate is `sources/files`.
 
 ## The files document
 
-The document is saved as `manifests/<id>/manifest.yaml`, and the `source.manifest` of a Connection names `<id>`:
+The document is saved as `manifests/<id>/manifest.yaml`, and the `source.manifest` of a Pipeline names `<id>`:
 
 ```yaml
 api_version: runnel/v1
@@ -54,7 +54,7 @@ streams:
     store's own credentials are used. Two streams whose prefixes in one bucket start one another would
     read the same objects, and are refused with `RNL-FILES-PATH-OVERLAP`.
   - `primary_key` (optional): 1 to 16 distinct columns that identify an input row. A destination
-    that deduplicates (`append_deduped`, the mode a transform connection uses so its stage runs under
+    that deduplicates (`append_deduped`, the mode a transform pipeline uses so its stage runs under
     the run's lease) requires it (`RNL-PRIMARY-KEY-REQUIRED`). The input stream is never written: the
     output tables are deduplicated on their own `primary_key`.
   - `columns` (optional): the columns the stream reads, 1 to 1,024 entries; see
@@ -150,7 +150,7 @@ white space are ignored. Add the missing header cell, or remove the stray values
 Each object is read and decoded under its own budget, so the run holds one object's bytes and batches at
 a time besides the rows the transform buffers:
 
-- its bytes are at most the connection's `limits.max_total_bytes`, and at most 64 MiB;
+- its bytes are at most the pipeline's `limits.max_total_bytes`, and at most 64 MiB;
 - its rows are at most `limits.max_records`, and at most 1 000 000;
 - its decoded batches are at most the run's memory share, and at most 512 MiB.
 
@@ -169,7 +169,7 @@ another generation, so another identity. A run reads every listed object whose i
 set, whatever its update time or name.
 
 The set does not fit the 16 KiB `sync_token` of a cursor. It is kept in source-job records: the bounded
-(64 KiB), connection-scoped control records the commit protocol gives a source, read and written by
+(64 KiB), pipeline-scoped control records the commit protocol gives a source, read and written by
 compare-and-swap under the run's lease. Each record access renews the lease first and is bounded by it,
 so an instance whose lease ran out cannot write after another took over. The set is split into shards by
 identity, one record each; the shard count is a power of two that keeps about 1,024 identities in a
@@ -222,7 +222,7 @@ object.
 
 Input rows carry no Runnel control column, and none is required. Output tables written by Runnel Transform carry
 Runnel's control columns as every output does. For a `files` source, an output row's `_runnel_raw_id`
-is a UUID derived from the output connection, the table and the row's content, not from the run and the
+is a UUID derived from the output pipeline, the table and the row's content, not from the run and the
 row's position, so the same row has the same raw ID in every run that writes it, whatever window it
 came in, and a changed row has another one. Domain events use the raw ID as their version, so an
 event's ID is stable across reruns and changes when the row changes.

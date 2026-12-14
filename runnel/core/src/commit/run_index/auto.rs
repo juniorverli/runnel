@@ -106,7 +106,7 @@ fn warn(event: &serde_json::Value) {
 /// Never fails, never panics on a store that cannot list or delete.
 pub(super) fn collect_superseded<S: CommitControlPort + ?Sized>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     generations: &Generations<'_>,
     write: &HistoryReadContext<'_>,
 ) {
@@ -129,7 +129,7 @@ pub(super) fn collect_superseded<S: CommitControlPort + ?Sized>(
     let mut failed = 0_u64;
     let result = collect(
         store,
-        connection_id,
+        pipeline_id,
         &Plan {
             previous,
             replaced_root: &generations.replaced.0.path,
@@ -145,10 +145,10 @@ pub(super) fn collect_superseded<S: CommitControlPort + ?Sized>(
         let mut event = serde_json::json!({
             "severity": "WARNING",
             "message": "runnel_run_index_collection",
-            "connection_id": connection_id,
+            "pipeline_id": pipeline_id,
             "deleted": deleted,
             "failed": failed,
-            "operator_action": "Run `runnel-ops history index --collect --apply` for this connection to remove the superseded run index objects.",
+            "operator_action": "Run `runnel-ops history index --collect --apply` for this pipeline to remove the superseded run index objects.",
         });
         if let Err(error) = result {
             event["error_code"] = safe_commit_error(&error).into();
@@ -168,7 +168,7 @@ struct Plan<'a> {
 
 fn collect<S: CommitControlPort + ?Sized>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     plan: &Plan<'_>,
     deleted: &mut u64,
     failed: &mut u64,
@@ -197,7 +197,7 @@ fn collect<S: CommitControlPort + ?Sized>(
     }
     let root = match read_root(
         store,
-        connection_id,
+        pipeline_id,
         plan.previous,
         RUN_INDEX_CLAIM_DEADLINE,
         &mut history,

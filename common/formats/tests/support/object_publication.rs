@@ -4,7 +4,7 @@
 //! Faults wrap the real port; they do not replace its successful storage calls.
 //!
 //! Each publication goes through the commit primitives a run uses: recover an expired lease, claim
-//! the connection, stage with the configured record sink, then publish every stream with one
+//! the pipeline, stage with the configured record sink, then publish every stream with one
 //! conditional write of the pointer.
 use chrono::{DateTime, Utc};
 use runnel_core::{
@@ -202,7 +202,7 @@ impl<S: CommitControlPort> CommitControlPort for Observed<S> {
 struct Case<'a> {
     kind: &'static str,
     namespace: &'a str,
-    connection: &'a str,
+    pipeline: &'a str,
     prefix: &'a str,
     format: DestinationFormat,
     source_mode: commit::SourceSyncMode,
@@ -244,8 +244,8 @@ impl Case<'_> {
             schema_version: commit::MANIFEST_INPUTS_SCHEMA_VERSION,
             source_sha256: "a".repeat(64),
             source_semantic_sha256: "b".repeat(64),
-            connection_sha256: "c".repeat(64),
-            connection_semantic_sha256: "d".repeat(64),
+            pipeline_sha256: "c".repeat(64),
+            pipeline_semantic_sha256: "d".repeat(64),
             destination_sha256: "e".repeat(64),
             destination_semantic_sha256: "f".repeat(64),
             source_type: None,
@@ -259,13 +259,13 @@ impl Case<'_> {
         let clock = FixedClock;
         commit::recover_expired_run(
             store,
-            self.connection,
+            self.pipeline,
             policy.expired_before(clock.now()),
             policy.renewal_timeout,
         )?;
         let (generation, fence) = commit::claim_run_with_manifest_inputs(
             store,
-            self.connection,
+            self.pipeline,
             run,
             "attempt",
             "contract-owner",
@@ -283,7 +283,7 @@ impl Case<'_> {
             };
             let _ = commit::finish_failed_run(
                 store,
-                self.connection,
+                self.pipeline,
                 run,
                 "attempt",
                 "contract-owner",
@@ -302,7 +302,7 @@ impl Case<'_> {
             let mut sink = runnel_formats::ConfiguredRecordSink::new(
                 store.clone(),
                 &destination,
-                self.connection.to_owned(),
+                self.pipeline.to_owned(),
                 run.to_owned(),
                 "attempt".to_owned(),
                 runnel_formats::BatchLimits::run_default(),
@@ -319,7 +319,7 @@ impl Case<'_> {
         }
         let prepared = commit::PreparedStream {
             source_schema_observation: None,
-            connection_id: self.connection.to_owned(),
+            pipeline_id: self.pipeline.to_owned(),
             run_id: run.to_owned(),
             attempt_id: "attempt".to_owned(),
             stream: STREAM.into(),
@@ -363,7 +363,7 @@ impl Case<'_> {
         if result.is_err() {
             let _ = commit::finish_failed_run(
                 store,
-                self.connection,
+                self.pipeline,
                 run,
                 "attempt",
                 "contract-owner",
@@ -379,7 +379,7 @@ impl Case<'_> {
     fn pointer(&self, store: &mut impl CommitControlPort) -> commit::CommitPointer {
         let object = store
             .read(
-                &format!("connections/{}/commit-pointer.json", self.connection),
+                &format!("pipelines/{}/commit-pointer.json", self.pipeline),
                 TIMEOUT,
             )
             .unwrap()
@@ -460,17 +460,17 @@ where
         .into_iter()
         .enumerate()
         {
-            let connection = format!("contract-{format_index}-{mode_index}");
+            let pipeline = format!("contract-{format_index}-{mode_index}");
             let case = Case {
                 kind,
                 namespace,
-                connection: &connection,
+                pipeline: &pipeline,
                 prefix: "",
                 format,
                 source_mode,
                 mode,
             };
-            let mut store = Observed::new(factory(&connection));
+            let mut store = Observed::new(factory(&pipeline));
             case.publish(&mut store, "first", 1, &NeverCancelled)
                 .unwrap();
             case.assert_visible(&mut store, &[1]);
@@ -512,7 +512,7 @@ pub fn assert_failed_verification_preserves_visible<S, F>(
     store: S,
     kind: &'static str,
     namespace: &str,
-    connection: &str,
+    pipeline: &str,
     prefix: &str,
     arm: F,
     expected_error: CommitError,
@@ -523,7 +523,7 @@ pub fn assert_failed_verification_preserves_visible<S, F>(
     let case = Case {
         kind,
         namespace,
-        connection,
+        pipeline,
         prefix,
         format: DestinationFormat::Avro,
         source_mode: commit::SourceSyncMode::Incremental,
@@ -556,17 +556,17 @@ where
         .into_iter()
         .enumerate()
     {
-        let connection = format!("failure-{index}");
+        let pipeline = format!("failure-{index}");
         let case = Case {
             kind,
             namespace,
-            connection: &connection,
+            pipeline: &pipeline,
             prefix: "",
             format: DestinationFormat::Parquet,
             source_mode: commit::SourceSyncMode::Incremental,
             mode: WriteMode::Append,
         };
-        let mut store = Observed::new(factory(&connection));
+        let mut store = Observed::new(factory(&pipeline));
         case.publish(&mut store, "first", 1, &NeverCancelled)
             .unwrap();
         let before = case.pointer(&mut store);
@@ -598,17 +598,17 @@ where
             true
         }
     }
-    let connection = "cancelled";
+    let pipeline = "cancelled";
     let case = Case {
         kind,
         namespace,
-        connection,
+        pipeline,
         prefix: "",
         format: DestinationFormat::Avro,
         source_mode: commit::SourceSyncMode::Incremental,
         mode: WriteMode::Append,
     };
-    let mut store = Observed::new(factory(connection));
+    let mut store = Observed::new(factory(pipeline));
     case.publish(&mut store, "first", 1, &NeverCancelled)
         .unwrap();
     let before = case.pointer(&mut store);
@@ -654,7 +654,7 @@ where
 /// Test the storage preconditions directly as well as through the coordinator.
 /// A clone models another handle; adapters still need restart/provider coverage.
 pub fn assert_control_preconditions<S: Clone + CommitControlPort>(mut store: S) {
-    let path = "connections/precondition/commit-pointer.json";
+    let path = "pipelines/precondition/commit-pointer.json";
     assert_eq!(store.read(path, TIMEOUT).unwrap(), None);
     let first = match store
         .compare_and_swap(path, None, b"first".to_vec(), TIMEOUT)

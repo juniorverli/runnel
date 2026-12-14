@@ -51,7 +51,7 @@ fn text(bytes: &[u8]) -> String {
 fn u13_t22_runnel_enrich_stub_refuses_with_exit_2_and_names_enrich() {
     let scratch = Scratch::new("refusal");
     let output: Output = scratch
-        .command(&["enrich", "run", "--connection", "c.yaml"])
+        .command(&["enrich", "run", "--pipeline", "c.yaml"])
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(2), "{}", text(&output.stderr));
@@ -62,20 +62,20 @@ fn u13_t22_runnel_enrich_stub_refuses_with_exit_2_and_names_enrich() {
         "{stderr}"
     );
     assert!(
-        stderr.contains("runnel-enrich run --connection c.yaml"),
+        stderr.contains("runnel-enrich run --pipeline c.yaml"),
         "{stderr}"
     );
     assert!(output.stdout.is_empty(), "{}", text(&output.stdout));
 
     let implicit = scratch
-        .command(&["enrich", "--connection", "c.yaml"])
+        .command(&["enrich", "--pipeline", "c.yaml"])
         .output()
         .unwrap();
     assert_eq!(implicit.status.code(), Some(2));
     let stderr = text(&implicit.stderr);
     assert!(stderr.contains("RNL-COMMAND-MOVED"), "{stderr}");
     assert!(
-        stderr.contains("runnel-enrich run --connection c.yaml"),
+        stderr.contains("runnel-enrich run --pipeline c.yaml"),
         "{stderr}"
     );
 
@@ -90,7 +90,7 @@ fn u13_t22_runnel_enrich_stub_reports_location_or_install_hint_and_stays_hidden(
     let fake = scratch.write_executable("fake/runnel-enrich", "#!/bin/sh\nexit 0\n");
 
     let found = scratch
-        .command(&["enrich", "plan", "--connection", "c.yaml"])
+        .command(&["enrich", "plan", "--pipeline", "c.yaml"])
         .env("RUNNEL_ENRICH_BIN", &fake)
         .output()
         .unwrap();
@@ -98,7 +98,7 @@ fn u13_t22_runnel_enrich_stub_reports_location_or_install_hint_and_stays_hidden(
     let stderr = text(&found.stderr);
     assert!(stderr.contains("RNL-COMMAND-MOVED"), "{stderr}");
     assert!(
-        stderr.contains("runnel-enrich plan --connection c.yaml"),
+        stderr.contains("runnel-enrich plan --pipeline c.yaml"),
         "{stderr}"
     );
     assert!(stderr.contains("RUNNEL_ENRICH_BIN"), "{stderr}");

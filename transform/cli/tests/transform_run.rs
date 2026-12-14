@@ -1,7 +1,7 @@
 //! The `transform` block through the run path.
 //!
-//! An origin connection publishes PokeAPI-shaped rows, nested `abilities` and `types` arrays
-//! included, with the real object writer. A derived connection with a `transform` block reads that
+//! An origin pipeline publishes PokeAPI-shaped rows, nested `abilities` and `types` arrays
+//! included, with the real object writer. A derived pipeline with a `transform` block reads that
 //! view through `runnel-view`: its input run captures the rows, Runnel Transform runs one SQL file per output
 //! table, and each output table is written by a nested run of its own. Origin, derived and every
 //! output share one in-memory control store, and every HTTP and object operation is in memory.
@@ -9,11 +9,11 @@
 //! The stage, the capture sink and the in-memory family are the `runnel-transform-cli` library's own source.
 //! The nested run's writer is the test's, built the way `runner.rs` builds it.
 
-#[path = "../../../dev/test-fixtures/src/connection.rs"]
-mod fixture_connection;
+#[path = "../../../dev/test-fixtures/src/pipeline.rs"]
+mod fixture_pipeline;
 
 mod run_path {
-    use super::fixture_connection;
+    use super::fixture_pipeline;
     use chrono::{DateTime, Utc};
     use runnel_core::{
         commit::{
@@ -53,7 +53,7 @@ mod run_path {
         generation: u64,
     }
 
-    /// One in-memory store: the control state and the objects of every connection.
+    /// One in-memory store: the control state and the objects of every pipeline.
     #[derive(Clone, Default)]
     struct Memory(Arc<Mutex<Objects>>);
 
@@ -392,7 +392,7 @@ mod run_path {
         json!({"outputs": {"pokemon_abilities": abilities, "pokemon_primary_type": primary_type}})
     }
 
-    /// One test's world: its own connection IDs, its own origin bucket, its own store.
+    /// One test's world: its own pipeline IDs, its own origin bucket, its own store.
     struct World {
         name: String,
         store: Memory,
@@ -459,14 +459,14 @@ mod run_path {
             .lock()
             .unwrap()
             .insert(format!("bucket-{name}"), store.clone());
-        // The project directory is the `connections` folder of a bundle, so that the Connection
+        // The project directory is the `pipelines` folder of a bundle, so that the Pipeline
         // finds `manifests/<id>/manifest.yaml` beside it.
         let dir = std::env::temp_dir()
             .join(format!(
                 "runnel-transform-run-{name}-{}",
                 uuid::Uuid::new_v4()
             ))
-            .join("connections");
+            .join("pipelines");
         std::fs::create_dir_all(&dir).unwrap();
         World {
             name: name.to_owned(),
@@ -475,17 +475,17 @@ mod run_path {
         }
     }
 
-    /// Writes the derived project: a `runnel-view` source, the connection with `block`, and the
+    /// Writes the derived project: a `runnel-view` source, the pipeline with `block`, and the
     /// destination that declares the two output tables.
     fn write_derived(world: &World, block: &Value, primary_type_schema: &Value) {
         let derived = json!({
             "api_version": "runnel/v1", "kind": "runnel-view",
-            "origin": {"connection_id": world.origin_id(), "bucket": format!("bucket-{}", world.name), "format": "parquet"},
+            "origin": {"pipeline_id": world.origin_id(), "bucket": format!("bucket-{}", world.name), "format": "parquet"},
             "streams": [{"name": "pokemon"}]
         });
-        let connection = json!({
+        let pipeline = json!({
             "api_version": "runnel/v1",
-            "kind": "connection",
+            "kind": "pipeline",
             "id": world.derived_id(),
             "source": {"manifest": "origin-view"},
             "destination": derived_destination(),
@@ -505,7 +505,7 @@ mod run_path {
             &world.dir,
             &[
                 (VIEW_MANIFEST, json_text(&derived)),
-                ("connection.json", json_text(&connection)),
+                ("pipeline.json", json_text(&pipeline)),
                 ("transform/pokemon_abilities.sql", ABILITIES_SQL.to_owned()),
                 (
                     "transform/pokemon_primary_type.sql",
@@ -515,7 +515,7 @@ mod run_path {
         );
     }
 
-    /// The `runnel-view` manifest of the derived project, from its `connections` folder. YAML reads
+    /// The `runnel-view` manifest of the derived project, from its `pipelines` folder. YAML reads
     /// the JSON text the tests write.
     const VIEW_MANIFEST: &str = "../manifests/origin-view/manifest.yaml";
 
@@ -524,19 +524,19 @@ mod run_path {
         json!({"manifest": DESTINATION_TYPE, "config": {"bucket": "memory", "format": "parquet"}})
     }
 
-    /// Rewrites the destination block of the derived Connection.
+    /// Rewrites the destination block of the derived Pipeline.
     fn edit_destination(world: &World, edit: impl FnOnce(&mut Value)) {
-        let path = world.dir.join("connection.json");
-        let mut connection: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-        edit(&mut connection["destination"]);
-        std::fs::write(&path, json_text(&connection)).unwrap();
+        let path = world.dir.join("pipeline.json");
+        let mut pipeline: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        edit(&mut pipeline["destination"]);
+        std::fs::write(&path, json_text(&pipeline)).unwrap();
     }
 
     fn load_derived(
         world: &World,
     ) -> Result<runnel_core::ValidatedConfiguration, Vec<&'static str>> {
-        runnel_core::load_connection(
-            &world.dir.join("connection.json"),
+        runnel_core::load_pipeline(
+            &world.dir.join("pipeline.json"),
             runnel_core::LoadScope::All,
             None,
         )
@@ -559,7 +559,7 @@ mod run_path {
             &[
                 ("source.json", json_text(&origin_source())),
                 (
-                    "connection.json",
+                    "pipeline.json",
                     json_text(
                         &json!({"id": world.origin_id(), "streams": [{"name": "pokemon", "sync_mode": "full_refresh"}]}),
                     ),
@@ -567,15 +567,15 @@ mod run_path {
                 ("destination.json", json_text(&origin_destination())),
             ],
         );
-        let origin = fixture_connection::load(
+        let origin = fixture_pipeline::load(
             &dir.join("source.json"),
-            &dir.join("connection.json"),
+            &dir.join("pipeline.json"),
             &dir.join("destination.json"),
         )
         .unwrap_or_else(|error| panic!("origin admission failed: {error:?}"));
         let mut store = world.store.clone();
         let output = world.store.clone();
-        let connection = origin.connection_id.clone();
+        let pipeline = origin.pipeline_id.clone();
         let (manifest, _) = commit::run_object_with_ports(
             &origin,
             run_id,
@@ -592,7 +592,7 @@ mod run_path {
                 ConfiguredRecordSink::new_for_selection(
                     output,
                     destination,
-                    connection.clone(),
+                    pipeline.clone(),
                     run_id.into(),
                     "attempt".into(),
                     batch_limits(),
@@ -640,7 +640,7 @@ mod run_path {
                 .iter()
                 .map(|stream| stream.source_index)
                 .collect::<Vec<_>>();
-            let connection = run.output.connection_id.clone();
+            let pipeline = run.output.pipeline_id.clone();
             let run_id = run.run_id.to_owned();
             let attempt = run.attempt_id.to_owned();
             let mut control = RefusesVerification {
@@ -657,7 +657,7 @@ mod run_path {
                     ConfiguredRecordSink::new_for_selection(
                         objects.clone(),
                         destination,
-                        connection.clone(),
+                        pipeline.clone(),
                         run_id.clone(),
                         attempt.clone(),
                         batch_limits(),
@@ -683,7 +683,7 @@ mod run_path {
     ) -> Stage<Memory> {
         let plan = plan_of(loaded)
             .unwrap_or_else(|failure| panic!("the block is refused: {failure:?}"))
-            .expect("the connection has a block");
+            .expect("the pipeline has a block");
         let outputs = output_configurations(loaded, &plan).expect("the outputs load");
         Stage {
             plan,
@@ -846,15 +846,15 @@ mod run_path {
         write_files(
             &world.dir,
             &[(
-                "connection.yaml",
+                "pipeline.yaml",
                 format!(
-                    "api_version: runnel/v1\nkind: connection\nid: {}\nsource:\n  manifest: origin-view\ndestination:\n  manifest: {DESTINATION_TYPE}\n  config:\n    bucket: memory\n    format: parquet\nstreams:\n  - name: pokemon\n    sync_mode: incremental\ntransform:\n  outputs:\n    pokemon_abilities:\n      sql: transform/pokemon_abilities.sql\n      primary_key: [pokemon_id, ability_name]\n    pokemon_primary_type:\n      sql: transform/pokemon_primary_type.sql\n      primary_key: [pokemon_id]\noutput:\n  prefix: derived\n  write_mode: append_deduped\n  schema: {{type: object, properties: {{id: {{type: integer}}, name: {{type: string}}}}, required: [id]}}\n  stream_schemas:\n    pokemon_abilities: {{type: object, properties: {{pokemon_id: {{type: integer}}, pokemon_name: {{type: string}}, ability_name: {{type: string}}, is_hidden: {{type: boolean}}, source_raw_id: {{type: string}}}}}}\n    pokemon_primary_type: {{type: object, properties: {{pokemon_id: {{type: integer}}, primary_type: {{type: string}}, source_raw_id: {{type: string}}}}}}\n",
+                    "api_version: runnel/v1\nkind: pipeline\nid: {}\nsource:\n  manifest: origin-view\ndestination:\n  manifest: {DESTINATION_TYPE}\n  config:\n    bucket: memory\n    format: parquet\nstreams:\n  - name: pokemon\n    sync_mode: incremental\ntransform:\n  outputs:\n    pokemon_abilities:\n      sql: transform/pokemon_abilities.sql\n      primary_key: [pokemon_id, ability_name]\n    pokemon_primary_type:\n      sql: transform/pokemon_primary_type.sql\n      primary_key: [pokemon_id]\noutput:\n  prefix: derived\n  write_mode: append_deduped\n  schema: {{type: object, properties: {{id: {{type: integer}}, name: {{type: string}}}}, required: [id]}}\n  stream_schemas:\n    pokemon_abilities: {{type: object, properties: {{pokemon_id: {{type: integer}}, pokemon_name: {{type: string}}, ability_name: {{type: string}}, is_hidden: {{type: boolean}}, source_raw_id: {{type: string}}}}}}\n    pokemon_primary_type: {{type: object, properties: {{pokemon_id: {{type: integer}}, primary_type: {{type: string}}, source_raw_id: {{type: string}}}}}}\n",
                     world.derived_id()
                 ),
             )],
         );
-        let loaded = runnel_core::load_connection(
-            &world.dir.join("connection.yaml"),
+        let loaded = runnel_core::load_pipeline(
+            &world.dir.join("pipeline.yaml"),
             runnel_core::LoadScope::All,
             None,
         )
@@ -914,7 +914,7 @@ mod run_path {
             &[
                 ("source.json", json_text(&source)),
                 (
-                    "connection.json",
+                    "pipeline.json",
                     json_text(&json!({
                         "id": world.origin_id(),
                         "streams": streams.iter().map(|(name, _)| json!({"name": name, "sync_mode": "full_refresh"})).collect::<Vec<_>>(),
@@ -923,15 +923,15 @@ mod run_path {
                 ("destination.json", json_text(&origin_destination())),
             ],
         );
-        let origin = fixture_connection::load(
+        let origin = fixture_pipeline::load(
             &dir.join("source.json"),
-            &dir.join("connection.json"),
+            &dir.join("pipeline.json"),
             &dir.join("destination.json"),
         )
         .unwrap_or_else(|error| panic!("origin admission failed: {error:?}"));
         let mut store = world.store.clone();
         let output = world.store.clone();
-        let connection = origin.connection_id.clone();
+        let pipeline = origin.pipeline_id.clone();
         let rows = streams
             .iter()
             .map(|(name, rows)| ((*name).to_owned(), rows.clone()))
@@ -952,7 +952,7 @@ mod run_path {
                 ConfiguredRecordSink::new_for_selection(
                     output,
                     destination,
-                    connection.clone(),
+                    pipeline.clone(),
                     run_id.into(),
                     "attempt".into(),
                     batch_limits(),
@@ -974,12 +974,12 @@ mod run_path {
     fn write_join_derived(world: &World) {
         let source = json!({
             "api_version": "runnel/v1", "kind": "runnel-view",
-            "origin": {"connection_id": world.origin_id(), "bucket": format!("bucket-{}", world.name), "format": "parquet"},
+            "origin": {"pipeline_id": world.origin_id(), "bucket": format!("bucket-{}", world.name), "format": "parquet"},
             "streams": [{"name": "pokemon"}, {"name": "kind"}]
         });
-        let connection = json!({
+        let pipeline = json!({
             "api_version": "runnel/v1",
-            "kind": "connection",
+            "kind": "pipeline",
             "id": world.derived_id(),
             "source": {"manifest": "origin-view"},
             "destination": derived_destination(),
@@ -1003,7 +1003,7 @@ mod run_path {
             &world.dir,
             &[
                 (VIEW_MANIFEST, json_text(&source)),
-                ("connection.json", json_text(&connection)),
+                ("pipeline.json", json_text(&pipeline)),
                 (
                     "transform/pokemon_kinds.sql",
                     "SELECT p.\"id\" AS pokemon_id, k.\"name\" AS kind_name \
@@ -1014,7 +1014,7 @@ mod run_path {
         );
     }
 
-    /// The origin cursor of the derived connection, as its commit pointer holds it.
+    /// The origin cursor of the derived pipeline, as its commit pointer holds it.
     fn origin_cursor(world: &World) -> Value {
         let mut store = world.store.clone();
         let pointer = store
@@ -1280,12 +1280,12 @@ mod run_path {
                     .find(|spec| spec.table == output.table)
                     .unwrap();
                 let destination: Value = serde_json::from_slice(&loaded.destination_bytes).unwrap();
-                let documents = output_documents(&output.connection_id, &destination, spec);
-                let mut connection: Value = serde_json::from_slice(&documents.connection).unwrap();
-                connection["output"]["write_mode"] = json!("append");
-                output.loaded = runnel_core::load_connection_with_family(
-                    &serde_json::to_vec(&connection).unwrap(),
-                    std::path::Path::new("connection.json"),
+                let documents = output_documents(&output.pipeline_id, &destination, spec);
+                let mut pipeline: Value = serde_json::from_slice(&documents.pipeline).unwrap();
+                pipeline["output"]["write_mode"] = json!("append");
+                output.loaded = runnel_core::load_pipeline_with_family(
+                    &serde_json::to_vec(&pipeline).unwrap(),
+                    std::path::Path::new("pipeline.json"),
                     &documents.family,
                     std::path::Path::new("source.json"),
                     runnel_runtime::derived::family::SOURCE_TYPE,
@@ -1343,7 +1343,7 @@ mod run_path {
         let many = world("iceberg-many");
         write_derived(&many, &block(true), &primary_type_schema());
         use_iceberg_destination(&many);
-        let loaded = load_derived(&many).expect("the connection loads");
+        let loaded = load_derived(&many).expect("the pipeline loads");
         let plan = plan_of(&loaded)
             .expect("two outputs pass")
             .expect("a block");
@@ -1365,7 +1365,7 @@ mod run_path {
        _runnel_raw_id AS source_raw_id
 FROM pokemon"#;
 
-    /// Whether any run of one output connection ever started: its pointer exists.
+    /// Whether any run of one output pipeline ever started: its pointer exists.
     fn output_has_a_pointer(world: &World, table: &str) -> bool {
         let mut store = world.store.clone();
         store
@@ -1545,7 +1545,7 @@ FROM pokemon"#;
                 budget: Duration::from_secs(290),
                 invocation_clock: Box::new(FixedTime),
                 cancellation: Box::new(NeverCancelled),
-                input_connection: world.derived_id(),
+                input_pipeline: world.derived_id(),
             },
         )
     }
@@ -1739,7 +1739,7 @@ FROM pokemon"#;
     ) -> Stage<Memory> {
         let plan = plan_of(loaded)
             .unwrap_or_else(|failure| panic!("the block is refused: {failure:?}"))
-            .expect("the connection has a block");
+            .expect("the pipeline has a block");
         let outputs = output_configurations(loaded, &plan).expect("the outputs load");
         let store = world.store.clone();
         Stage {
@@ -2086,7 +2086,7 @@ FROM pokemon"#;
     ) -> Stage<Memory> {
         let plan = plan_of(loaded)
             .unwrap_or_else(|failure| panic!("the block is refused: {failure:?}"))
-            .expect("the connection has a block");
+            .expect("the pipeline has a block");
         let outputs = output_configurations(loaded, &plan).expect("the outputs load");
         Stage {
             plan,
@@ -2279,14 +2279,14 @@ FROM pokemon"#;
         );
     }
 
-    // ---- the output connection id belongs to one transform ----------------------------------------
+    // ---- the output pipeline id belongs to one transform ----------------------------------------
 
     #[test]
-    fn an_output_connection_id_that_a_plain_connection_already_uses_is_refused() {
+    fn an_output_pipeline_id_that_a_plain_pipeline_already_uses_is_refused() {
         let world = world("id-in-use");
         publish_origin(&world, "origin-1", vec![bulbasaur(), ivysaur()]);
         write_derived(&world, &block(true), &primary_type_schema());
-        // A plain connection already named like the first output's, `<derived>--pokemon_abilities`.
+        // A plain pipeline already named like the first output's, `<derived>--pokemon_abilities`.
         let mut store = world.store.clone();
         store
             .create_immutable(
@@ -2306,7 +2306,7 @@ FROM pokemon"#;
     }
 
     #[test]
-    fn an_output_connection_id_another_transform_owns_is_refused() {
+    fn an_output_pipeline_id_another_transform_owns_is_refused() {
         let world = world("id-owned");
         publish_origin(&world, "origin-1", vec![bulbasaur(), ivysaur()]);
         write_derived(&world, &block(true), &primary_type_schema());
@@ -2314,7 +2314,7 @@ FROM pokemon"#;
         store
             .create_immutable(
                 &transform::run::owner_marker_path(&world.output_id("pokemon_primary_type")),
-                br#"{"input_connection":"another-transform"}"#.to_vec(),
+                br#"{"input_pipeline":"another-transform"}"#.to_vec(),
                 TIMEOUT,
             )
             .unwrap();
@@ -2329,7 +2329,7 @@ FROM pokemon"#;
     }
 
     #[test]
-    fn a_run_marks_its_output_connection_ids_and_runs_again_over_them() {
+    fn a_run_marks_its_output_pipeline_ids_and_runs_again_over_them() {
         let world = world("id-marked");
         publish_origin(&world, "origin-1", vec![bulbasaur(), ivysaur()]);
         write_derived(&world, &block(true), &primary_type_schema());
@@ -2347,7 +2347,7 @@ FROM pokemon"#;
             .unwrap()
             .expect("the output id is marked");
         let owner: Value = serde_json::from_slice(&marker.bytes).unwrap();
-        assert_eq!(owner["input_connection"], world.derived_id());
+        assert_eq!(owner["input_pipeline"], world.derived_id());
 
         // Its own marker does not refuse it: a later window runs.
         publish_origin(&world, "origin-2", vec![venusaur()]);
@@ -2438,11 +2438,11 @@ FROM pokemon"#;
         assert!(tables_written(&world).is_empty());
     }
 
-    // ---- the SQL files stay in the connection directory --------------------------------------------
+    // ---- the SQL files stay in the pipeline directory --------------------------------------------
 
     #[cfg(unix)]
     #[test]
-    fn a_sql_symlink_that_leaves_the_connection_directory_is_refused() {
+    fn a_sql_symlink_that_leaves_the_pipeline_directory_is_refused() {
         let world = world("symlink");
         write_derived(&world, &block(true), &primary_type_schema());
         // The SQL file is a link to a file outside the project; another is a link inside it.
@@ -2519,7 +2519,7 @@ FROM pokemon"#;
         self, Collect, RunArgs, StoreDestination, Stores, logical_run_id,
     };
 
-    /// The stores of `runnel-transform run` in memory: the control state and the objects of every connection
+    /// The stores of `runnel-transform run` in memory: the control state and the objects of every pipeline
     /// share the one store, as the tests above share it.
     struct MemoryStores(Memory);
 
@@ -2562,15 +2562,15 @@ FROM pokemon"#;
         });
     }
 
-    /// Adds `field` to the destination block of the derived Connection (or to `output` when the
-    /// Connection owns the field).
+    /// Adds `field` to the destination block of the derived Pipeline (or to `output` when the
+    /// Pipeline owns the field).
     fn add_to_destination(world: &World, field: &str, value: Value) {
-        if runnel_core::documents::CONNECTION_OWNED_DESTINATION_FIELDS.contains(&field) {
-            let path = world.dir.join("connection.json");
-            let mut connection: Value =
+        if runnel_core::documents::PIPELINE_OWNED_DESTINATION_FIELDS.contains(&field) {
+            let path = world.dir.join("pipeline.json");
+            let mut pipeline: Value =
                 serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-            connection["output"][field] = value;
-            std::fs::write(&path, json_text(&connection)).unwrap();
+            pipeline["output"][field] = value;
+            std::fs::write(&path, json_text(&pipeline)).unwrap();
         } else if field.ends_with("_secret") {
             edit_destination(world, |destination| destination["secrets"][field] = value);
         } else {
@@ -2580,7 +2580,7 @@ FROM pokemon"#;
 
     fn transform_args(world: &World, key: Option<&str>, json: bool) -> RunArgs {
         RunArgs {
-            connection: Some(world.dir.join("connection.json")),
+            pipeline: Some(world.dir.join("pipeline.json")),
             idempotency_key: key.map(str::to_owned),
             json,
             ..RunArgs::default()
@@ -2635,7 +2635,7 @@ FROM pokemon"#;
         assert_eq!(
             result["run_id"],
             logical_run_id(&world.derived_id(), "key-1"),
-            "the run ID is the UUID v5 of the connection and the key"
+            "the run ID is the UUID v5 of the pipeline and the key"
         );
         assert_eq!(
             result["run_record"],
@@ -2657,7 +2657,7 @@ FROM pokemon"#;
             result.get("idempotency_key").is_none(),
             "a given key is not echoed"
         );
-        // Both output tables are committed, deduplicated, under the output connections.
+        // Both output tables are committed, deduplicated, under the output pipelines.
         assert_eq!(
             tables_written(&world),
             ["pokemon_abilities", "pokemon_primary_type"]
@@ -2730,7 +2730,7 @@ FROM pokemon"#;
             guard
                 .objects
                 .get(&format!(
-                    "connections/{}/commit-pointer.json",
+                    "pipelines/{}/commit-pointer.json",
                     world.derived_id()
                 ))
                 .cloned()
@@ -2762,8 +2762,8 @@ FROM pokemon"#;
         let resources = Probe::try_parse_from(["probe", "--memory-limit-bytes", "75497472"])
             .unwrap()
             .resources;
-        let mut loaded = runnel_runtime::load::load_connection(
-            Some(&world.dir.join("connection.json")),
+        let mut loaded = runnel_runtime::load::load_pipeline(
+            Some(&world.dir.join("pipeline.json")),
             command::register,
         )
         .unwrap();
@@ -2792,8 +2792,8 @@ FROM pokemon"#;
     }
 
     #[test]
-    fn transform_run_refuses_a_connection_without_a_transform_block_and_points_to_runnel_run() {
-        // A plain Runnel connection, as `runnel run` would run it: a declarative source and a GCS
+    fn transform_run_refuses_a_pipeline_without_a_transform_block_and_points_to_runnel_run() {
+        // A plain Runnel pipeline, as `runnel run` would run it: a declarative source and a GCS
         // destination.
         let world = world("transform-no-block");
         write_files(
@@ -2804,10 +2804,10 @@ FROM pokemon"#;
                     json_text(&origin_source()),
                 ),
                 (
-                    "connection.json",
+                    "pipeline.json",
                     json_text(&json!({
                         "api_version": "runnel/v1",
-                        "kind": "connection",
+                        "kind": "pipeline",
                         "id": world.origin_id(),
                         "source": {"manifest": "origin-source"},
                         "destination": {
@@ -2824,7 +2824,7 @@ FROM pokemon"#;
             ],
         );
         let args = RunArgs {
-            connection: Some(world.dir.join("connection.json")),
+            pipeline: Some(world.dir.join("pipeline.json")),
             idempotency_key: Some("key".to_owned()),
             json: true,
             ..RunArgs::default()
@@ -2876,7 +2876,7 @@ FROM pokemon"#;
         add_to_destination(
             &world,
             "events",
-            json!({"topic": "projects/example-project/topics/survey-events", "source": "urn:runnel:example-org:connections:example-connection", "key": "{{ record['pokemon_id'] }}"}),
+            json!({"topic": "projects/example-project/topics/survey-events", "source": "urn:runnel:example-org:pipelines:example-pipeline", "key": "{{ record['pokemon_id'] }}"}),
         );
 
         let (code, console) = transform_run(&world, &transform_args(&world, Some("key"), true));
@@ -3340,7 +3340,7 @@ FROM pokemon"#;
                 "events",
                 json!({
                     "topic": "projects/example-project/topics/ability-events",
-                    "source": "urn:runnel:example-org:connections:example-connection",
+                    "source": "urn:runnel:example-org:pipelines:example-pipeline",
                     "key": "{{ record['pokemon_id'] }}-{{ record['ability_name'] }}",
                 }),
             );
@@ -3971,7 +3971,7 @@ FROM pokemon"#;
             control: HookControl {
                 inner: world.store.clone(),
                 watch_path: format!(
-                    "connections/{}/commit-pointer.json",
+                    "pipelines/{}/commit-pointer.json",
                     world.output_id("pokemon_abilities")
                 ),
                 armed: Arc::clone(&armed),
@@ -4156,7 +4156,7 @@ FROM pokemon"#;
             control: FailOuterCommitControl {
                 inner: world.store.clone(),
                 derived_pointer_path: format!(
-                    "connections/{}/commit-pointer.json",
+                    "pipelines/{}/commit-pointer.json",
                     world.derived_id()
                 ),
                 fail_next_commit_cas: Arc::clone(&fail_outer_cas),
@@ -4356,7 +4356,7 @@ FROM pokemon"#;
             "events",
             json!({
                 "topic": "projects/example-project/topics/derived-events",
-                "source": "urn:runnel:example-org:connections:example-connection",
+                "source": "urn:runnel:example-org:pipelines:example-pipeline",
                 "key": "{{ record['pokemon_id'] }}",
             }),
         );
@@ -4388,7 +4388,7 @@ FROM pokemon"#;
             control: FailOutputReadControl {
                 inner: world.store.clone(),
                 fail_path: format!(
-                    "connections/{}/commit-pointer.json",
+                    "pipelines/{}/commit-pointer.json",
                     world.output_id("pokemon_abilities")
                 ),
                 armed: Arc::clone(&armed),
@@ -4557,7 +4557,7 @@ FROM pokemon"#;
         let loaded = load_derived(&world).expect("valid transform config");
         let limits = Limits::default();
         let out_pointer = format!(
-            "connections/{}/commit-pointer.json",
+            "pipelines/{}/commit-pointer.json",
             world.output_id("pokemon_abilities")
         );
 
@@ -4569,7 +4569,7 @@ FROM pokemon"#;
             flag: Arc::clone(&cancelled),
         };
         let store_cancel = world.store.clone();
-        let (manifest_cancel, _) = runnel_transform_cli::runner::run_transform_connection_with(
+        let (manifest_cancel, _) = runnel_transform_cli::runner::run_transform_pipeline_with(
             runnel_transform_cli::runner::Invocation {
                 loaded: &loaded,
                 run_id: "idle-cancel",
@@ -4607,7 +4607,7 @@ FROM pokemon"#;
             flag: Arc::clone(&expired),
         };
         let store_deadline = world.store.clone();
-        let (manifest_deadline, _) = runnel_transform_cli::runner::run_transform_connection_with(
+        let (manifest_deadline, _) = runnel_transform_cli::runner::run_transform_pipeline_with(
             runnel_transform_cli::runner::Invocation {
                 loaded: &loaded,
                 run_id: "idle-deadline",

@@ -9,7 +9,7 @@ Date partitioning applies to immutable object outputs written through Runnel's o
 - **Eligible modes:** full-refresh and incremental `append`, full-refresh `overwrite` and `overwrite_deduped`, and incremental `append_deduped` with immediate compaction (`compact_every_runs: 1`).
 - **Checkpointing:** a date-partitioned `append` stream may checkpoint (`commit_granularity: window`) when it is not a child stream and has no partition routers; deduplicating outputs always commit once at the end of the run. See [checkpoint-partitioned-streams-2026-11-23.md](checkpoint-partitioned-streams-2026-11-23.md).
 - **Exclusions:** `resume_full_refresh: true`, `compact_every_runs > 1`, `incremental_merge: true`, `decimal` combined with `stream_overrides`, incremental overwrite, and unsupported expressions or source-family mappings are rejected during validation before any source or destination IO.
-- **Composition:** a bounded declarative composition slice is permitted — connection field rename/drop/hash, record-only boolean filters, source `RemoveFields`, record-derived and scope-bound `AddFields` (direct parent partition, slice, or window start/end), and structural inline schema normalization (`type`, `properties`, `required`, `items` with primitive JSON types). Dynamic-origin and delegated streams do not admit this composition slice. Scope-bound composition binds each stream's resolved definition and referenced `config` and `secret_references` keys into its schema identity.
+- **Composition:** a bounded declarative composition slice is permitted — pipeline field rename/drop/hash, record-only boolean filters, source `RemoveFields`, record-derived and scope-bound `AddFields` (direct parent partition, slice, or window start/end), and structural inline schema normalization (`type`, `properties`, `required`, `items` with primitive JSON types). Dynamic-origin and delegated streams do not admit this composition slice. Scope-bound composition binds each stream's resolved definition and referenced `config` and `secret_references` keys into its schema identity.
 - **Bounds:** at most `4,096` distinct dates per stream per run (`MAX_PARTITION_DAYS` in `runnel/core/src/date_partitioning.rs`). All open part writers share the existing aggregate memory budget.
 
 ## Date selection and errors
@@ -25,7 +25,7 @@ date_partitioning:
 
 `source_path` segments are literal object keys (not JSON pointers or array indices). Empty paths, empty segments, unknown keys, and explicit `null` at the destination level are rejected. A field named `modified`, `updated_at`, or `updated_date` has no special meaning unless named in `source_path`.
 
-Runnel evaluates `source_path` on the original record emitted by the source selector before source transformations, normalization, and connection mappings, and attaches `_runnel_partition_date` to surviving rows after filters run. Filtered-out rows do not trigger date validation. The only exceptions are the single-segment paths `_runnel_scope_interval_start` and `_runnel_scope_interval_end`, which read the window label attached by a stream transformation on the output row.
+Runnel evaluates `source_path` on the original record emitted by the source selector before source transformations, normalization, and pipeline mappings, and attaches `_runnel_partition_date` to surviving rows after filters run. Filtered-out rows do not trigger date validation. The only exceptions are the single-segment paths `_runnel_scope_interval_start` and `_runnel_scope_interval_end`, which read the window label attached by a stream transformation on the output row.
 
 Parsing reuses `runnel_core::dedup::cursor_value`:
 
@@ -47,7 +47,7 @@ Row errors surface as `RNL-PARTITION-DATE-INVALID` without leaking source values
 
 ## Ingestion clock and retry identity
 
-When a row falls back to the ingestion day, Runnel uses `RecordContext.extracted_at` from the connection's durable, fenced record-metadata allocation reserved before source IO — never the current wall clock or attempt start time.
+When a row falls back to the ingestion day, Runnel uses `RecordContext.extracted_at` from the pipeline's durable, fenced record-metadata allocation reserved before source IO — never the current wall clock or attempt start time.
 
 - Reclaiming an expired run reuses the allocated `extracted_at` and generation, so a retry across UTC midnight computes the same fallback day for unchanged source rows and extraction order. A new run key allocates a new clock.
 - Once a row is committed, later compaction preserves its stored `_runnel_partition_date` rather than recomputing it from a newer run's clock. Late updates to a key can move the winning row into a different date partition.
@@ -57,7 +57,7 @@ When a row falls back to the ingestion day, Runnel uses `RecordContext.extracted
 Open part writers key parts by stream and date:
 
 ```text
-<prefix>/_runnel/staging/<connection>/<run>/<attempt>/stream=<name>/partition_date=YYYY-MM-DD/part-00000.<format>
+<prefix>/_runnel/staging/<pipeline>/<run>/<attempt>/stream=<name>/partition_date=YYYY-MM-DD/part-00000.<format>
 ```
 
 Each object contains rows for a single partition date matching its required `_runnel_partition_date` column (`date` logical type in Avro, non-null Arrow `Date32` / logical `DATE` in Parquet). Switching dates flushes the current part for that stream so object order preserves extraction order for tie-breaking; when a date reappears later in the same run, its per-stream/date part counter continues monotonically so paths are never reused. Rapidly alternating dates therefore produce smaller files.
@@ -66,7 +66,7 @@ Each object contains rows for a single partition date matching its required `_ru
 
 Enabling, disabling, or changing `date_partitioning` changes the output identity. Ordinary `append` and `append_deduped` runs refuse mismatched identities before writing. Transition an existing stream using one of:
 
-- a new connection or destination prefix;
+- a new pipeline or destination prefix;
 - an explicit full-refresh `overwrite`; or
 - the [repartition maintenance command](../operations/repartition.md) for eligible committed GCS streams, subject to its provenance and memory limits.
 

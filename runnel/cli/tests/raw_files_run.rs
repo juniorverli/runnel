@@ -29,7 +29,7 @@ use serde_json::{Value, json};
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 const TIMEOUT: Duration = Duration::from_secs(30);
-const CONNECTION: &str = "survey-memos-example";
+const PIPELINE: &str = "survey-memos-example";
 
 struct Workspace(PathBuf);
 
@@ -247,9 +247,9 @@ streams:
         files = files.replacen(from, to, 1);
     }
     workspace.write(
-        "connection.yaml",
+        "pipeline.yaml",
         &format!(
-            "id: {CONNECTION}\nconfig: {{tenant: example}}\nnetwork:\n  insecure_http_hosts: [\"127.0.0.1:{port}\"]\nstreams:\n  - name: memo_files\n    sync_mode: full_refresh\n    files:\n{files}"
+            "id: {PIPELINE}\nconfig: {{tenant: example}}\nnetwork:\n  insecure_http_hosts: [\"127.0.0.1:{port}\"]\nstreams:\n  - name: memo_files\n    sync_mode: full_refresh\n    files:\n{files}"
         ),
     );
     workspace.write(
@@ -278,8 +278,8 @@ fn runnel_run(workspace: &Workspace, key: &str) -> Output {
             key.to_owned(),
             "--source".to_owned(),
             "source.yaml".to_owned(),
-            "--connection".to_owned(),
-            "connection.yaml".to_owned(),
+            "--pipeline".to_owned(),
+            "pipeline.yaml".to_owned(),
             "--destination".to_owned(),
             "destination.yaml".to_owned(),
         ],
@@ -288,7 +288,7 @@ fn runnel_run(workspace: &Workspace, key: &str) -> Output {
     Command::new(env!("CARGO_BIN_EXE_runnel"))
         .args(args)
         .env_remove("RUNNEL_CONTROL_BUCKET")
-        .env_remove("RUNNEL_CONNECTION_CONFIG_SHA256")
+        .env_remove("RUNNEL_PIPELINE_CONFIG_SHA256")
         .env_remove("RUNNEL_TEST_EGRESS_STRICT")
         .current_dir(&workspace.0)
         .output()
@@ -318,14 +318,14 @@ fn view_rows_for(root: &Path, stream: &str) -> Vec<Value> {
     let mut rows = Vec::new();
     let _: Option<_> = read_view_increment(
         &mut store,
-        CONNECTION,
+        PIPELINE,
         &key,
         TIMEOUT,
         None::<&ViewCursor>,
         |store, identity, batch: &[ObjectRef]| {
             let schema = runnel_core::commit::read_schema_document(
                 store,
-                CONNECTION,
+                PIPELINE,
                 &identity.schema,
                 TIMEOUT,
             )
@@ -374,7 +374,7 @@ fn a_run_lands_each_memo_as_a_plain_file_and_its_row_says_so() {
     assert_eq!(hits, ["/media/r1", "/media/r2", "/media/r3"]);
     for id in ["r1", "r2", "r3"] {
         let file = workspace.store().join(format!(
-            "raw/{CONNECTION}/_files/memo_files/example/conv-{id}/{id}.opus"
+            "raw/{PIPELINE}/_files/memo_files/example/conv-{id}/{id}.opus"
         ));
         assert_eq!(
             std::fs::read(&file).unwrap(),
@@ -410,7 +410,7 @@ fn a_run_lands_each_memo_as_a_plain_file_and_its_row_says_so() {
                 .as_str()
                 .unwrap()
                 .starts_with(&format!(
-                    "file://{}/raw/{CONNECTION}/_files/",
+                    "file://{}/raw/{PIPELINE}/_files/",
                     workspace.store().display()
                 )),
             "{row}"
@@ -459,9 +459,7 @@ fn a_file_the_host_lost_is_a_status_in_its_row_and_the_run_still_succeeds() {
     assert!(
         !workspace
             .store()
-            .join(format!(
-                "raw/{CONNECTION}/_files/memo_files/example/conv-r2"
-            ))
+            .join(format!("raw/{PIPELINE}/_files/memo_files/example/conv-r2"))
             .exists()
     );
 }
@@ -490,11 +488,11 @@ fn an_origin_that_is_not_allowed_is_skipped_and_never_requested() {
     let workspace = Workspace::new("origin");
     let host = Host::start(&["r1"]);
     write_documents(&workspace, host.port, &[]);
-    // The connection allows another origin than the one the records point to.
-    let connection = std::fs::read_to_string(workspace.0.join("connection.yaml")).unwrap();
+    // The pipeline allows another origin than the one the records point to.
+    let pipeline = std::fs::read_to_string(workspace.0.join("pipeline.yaml")).unwrap();
     workspace.write(
-        "connection.yaml",
-        &connection.replace(
+        "pipeline.yaml",
+        &pipeline.replace(
             &format!("https://127.0.0.1:{}", host.port),
             "https://media.example.com",
         ),
@@ -513,7 +511,7 @@ fn a_not_ready_memo_reports_owed_then_landed_late_without_an_otel_exporter() {
     let fixture =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/partition-retry");
     std::fs::create_dir_all(workspace.0.join("manifests/memos")).unwrap();
-    std::fs::create_dir_all(workspace.0.join("connections")).unwrap();
+    std::fs::create_dir_all(workspace.0.join("pipelines")).unwrap();
     workspace.write(
         "manifests/memos/manifest.yaml",
         &std::fs::read_to_string(fixture.join("manifests/memos/manifest.yaml"))
@@ -523,16 +521,15 @@ fn a_not_ready_memo_reports_owed_then_landed_late_without_an_otel_exporter() {
                 &format!("http://127.0.0.1:{}/", host.port),
             ),
     );
-    let document = std::fs::read_to_string(
-        fixture.join("connections/survey-memos-retry-example/connection.yaml"),
-    )
-    .unwrap();
+    let document =
+        std::fs::read_to_string(fixture.join("pipelines/survey-memos-retry-example/pipeline.yaml"))
+            .unwrap();
     let fixture_destination = "destination:\n  manifest: gcs\n  config:\n    bucket: example-bucket\n    format: parquet\n";
     assert!(document.contains(fixture_destination));
     workspace.write(
-        "connections/connection.yaml",
+        "pipelines/pipeline.yaml",
         &document
-            .replace("survey-memos-retry-example", CONNECTION)
+            .replace("survey-memos-retry-example", PIPELINE)
             .replace(
                 "https://media.example.com",
                 &format!("https://127.0.0.1:{}", host.port),
@@ -569,13 +566,13 @@ fn a_not_ready_memo_reports_owed_then_landed_late_without_an_otel_exporter() {
                 "--json",
                 "--idempotency-key",
                 key,
-                "--connection",
-                "connections/connection.yaml",
+                "--pipeline",
+                "pipelines/pipeline.yaml",
             ])
             .env("OTEL_SDK_DISABLED", "true")
             .env("RUNNEL_LOG_LEVEL", "info")
             .env_remove("RUNNEL_CONTROL_BUCKET")
-            .env_remove("RUNNEL_CONNECTION_CONFIG_SHA256")
+            .env_remove("RUNNEL_PIPELINE_CONFIG_SHA256")
             .env_remove("RUNNEL_TEST_EGRESS_STRICT")
             .current_dir(&workspace.0)
             .output()
@@ -595,7 +592,7 @@ fn a_not_ready_memo_reports_owed_then_landed_late_without_an_otel_exporter() {
     assert!(host.hits().is_empty(), "202 must not download a file");
     let event = retry_event(&first);
     assert_eq!(event["run_id"], first_result["run_id"]);
-    assert_eq!(event["connection_id"], CONNECTION);
+    assert_eq!(event["pipeline_id"], PIPELINE);
     assert_eq!(event["severity"], "INFO");
     assert_eq!(event["partition_retries"]["owed"], 1);
     assert_eq!(event["partition_retries"]["pending"], 1);

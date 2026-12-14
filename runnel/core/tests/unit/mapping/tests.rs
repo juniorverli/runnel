@@ -626,7 +626,7 @@ fn a_content_identity_mapper_gives_a_row_one_raw_id_in_every_run_and_position() 
     )
     .unwrap();
     let context = |run: &str| RecordContext {
-        connection_id: "connection".into(),
+        pipeline_id: "pipeline".into(),
         stream_key: "items".into(),
         record_offset: 0,
         generation_id: 1,

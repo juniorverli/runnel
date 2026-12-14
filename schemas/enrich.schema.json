@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Runnel Enrich stages",
-  "description": "The `enrich` key of a Runnel Connection document: a map from stage id to stage, each naming the stream it reads in input. The old single block (stream, model, outputs, ...) is read too, until the repository's documents are migrated. `runnel-enrich validate` is authoritative: this schema checks shape only. `runnel run` runs the Connection's extraction and ignores stages; `runnel-enrich run --stage` runs one.",
+  "description": "The `enrich` key of a Runnel Pipeline document: a map from stage id to stage, each naming the stream it reads in input. The old single block (stream, model, outputs, ...) is read too, until the repository's documents are migrated. `runnel-enrich validate` is authoritative: this schema checks shape only. `runnel run` runs the Pipeline's extraction and ignores stages; `runnel-enrich run --stage` runs one.",
   "anyOf": [
     {
       "$ref": "#/$defs/block"
@@ -65,7 +65,7 @@
       ],
       "properties": {
         "stream": {
-          "description": "The connection stream that holds the input rows.",
+          "description": "The pipeline stream that holds the input rows.",
           "type": "string",
           "minLength": 1,
           "maxLength": 64
@@ -115,7 +115,7 @@
           }
         },
         "audio": {
-          "description": "The input columns that hold the audio object. The defaults are the columns Runnel puts on a record row of a raw-file connection.",
+          "description": "The input columns that hold the audio object. The defaults are the columns Runnel puts on a record row of a raw-file pipeline.",
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -452,7 +452,7 @@
           }
         },
         "outputs": {
-          "description": "Output tables, keyed by table name: a lower-case identifier of at most 64 bytes. Between 1 and 16 entries. Each is committed as the output connection <connection>--<table>, with one row per input row.",
+          "description": "Output tables, keyed by table name: a lower-case identifier of at most 64 bytes. Between 1 and 16 entries. Each is committed as the output pipeline <pipeline>--<table>, with one row per input row.",
           "type": "object",
           "minProperties": 1,
           "maxProperties": 16,
@@ -531,7 +531,7 @@
                           "maxLength": 96
                         },
                         "prompt": {
-                          "description": "Optional. A MiniJinja template that replaces the built-in prompt, relative to the Connection document.",
+                          "description": "Optional. A MiniJinja template that replaces the built-in prompt, relative to the Pipeline document.",
                           "type": "string",
                           "minLength": 1,
                           "maxLength": 256,
@@ -580,7 +580,7 @@
                           "maxLength": 96
                         },
                         "prompt": {
-                          "description": "Optional. A MiniJinja template that replaces the built-in prompt, relative to the Connection document.",
+                          "description": "Optional. A MiniJinja template that replaces the built-in prompt, relative to the Pipeline document.",
                           "type": "string",
                           "minLength": 1,
                           "maxLength": 256,
@@ -618,7 +618,7 @@
                           "maxLength": 96
                         },
                         "prompt": {
-                          "description": "Optional. A MiniJinja template that replaces the built-in prompt, relative to the Connection document.",
+                          "description": "Optional. A MiniJinja template that replaces the built-in prompt, relative to the Pipeline document.",
                           "type": "string",
                           "minLength": 1,
                           "maxLength": 256,
@@ -656,7 +656,7 @@
                           "maxLength": 96
                         },
                         "prompt": {
-                          "description": "Optional. A MiniJinja template that replaces the built-in prompt, relative to the Connection document.",
+                          "description": "Optional. A MiniJinja template that replaces the built-in prompt, relative to the Pipeline document.",
                           "type": "string",
                           "minLength": 1,
                           "maxLength": 256,
@@ -907,7 +907,7 @@
                           "maxLength": 2048
                         },
                         "instructions": {
-                          "description": "Instruction files (.md or .txt), relative to the Connection document, joined in order into the system instruction.",
+                          "description": "Instruction files (.md or .txt), relative to the Pipeline document, joined in order into the system instruction.",
                           "type": "array",
                           "minItems": 1,
                           "maxItems": 16,
@@ -1005,7 +1005,7 @@
           }
         },
         "skip": {
-          "description": "A list of input rows to leave out: the keys of a CSV file next to the Connection, or of another stream of the Connection. A row left out is counted as skip_list.",
+          "description": "A list of input rows to leave out: the keys of a CSV file next to the Pipeline, or of another stream of the Pipeline. A row left out is counted as skip_list.",
           "$ref": "#/$defs/list"
         },
         "only": {
@@ -1106,7 +1106,7 @@
           }
         },
         "audio": {
-          "description": "The input columns that hold the audio object. The defaults are the columns Runnel puts on a record row of a raw-file connection.",
+          "description": "The input columns that hold the audio object. The defaults are the columns Runnel puts on a record row of a raw-file pipeline.",
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -1443,7 +1443,7 @@
           }
         },
         "outputs": {
-          "description": "Output tables, keyed by table name: a lower-case identifier of at most 64 bytes. Between 1 and 16 entries. Each is committed as the output connection <connection>--<table>, with one row per input row.",
+          "description": "Output tables, keyed by table name: a lower-case identifier of at most 64 bytes. Between 1 and 16 entries. Each is committed as the output pipeline <pipeline>--<table>, with one row per input row.",
           "type": "object",
           "minProperties": 1,
           "maxProperties": 16,
@@ -1523,7 +1523,7 @@
                           "maxLength": 96
                         },
                         "prompt": {
-                          "description": "Optional. A MiniJinja template that replaces the built-in prompt, relative to the Connection document.",
+                          "description": "Optional. A MiniJinja template that replaces the built-in prompt, relative to the Pipeline document.",
                           "type": "string",
                           "minLength": 1,
                           "maxLength": 256,
@@ -1572,7 +1572,7 @@
                           "maxLength": 96
                         },
                         "prompt": {
-                          "description": "Optional. A MiniJinja template that replaces the built-in prompt, relative to the Connection document.",
+                          "description": "Optional. A MiniJinja template that replaces the built-in prompt, relative to the Pipeline document.",
                           "type": "string",
                           "minLength": 1,
                           "maxLength": 256,
@@ -1610,7 +1610,7 @@
                           "maxLength": 96
                         },
                         "prompt": {
-                          "description": "Optional. A MiniJinja template that replaces the built-in prompt, relative to the Connection document.",
+                          "description": "Optional. A MiniJinja template that replaces the built-in prompt, relative to the Pipeline document.",
                           "type": "string",
                           "minLength": 1,
                           "maxLength": 256,
@@ -1648,7 +1648,7 @@
                           "maxLength": 96
                         },
                         "prompt": {
-                          "description": "Optional. A MiniJinja template that replaces the built-in prompt, relative to the Connection document.",
+                          "description": "Optional. A MiniJinja template that replaces the built-in prompt, relative to the Pipeline document.",
                           "type": "string",
                           "minLength": 1,
                           "maxLength": 256,
@@ -1899,7 +1899,7 @@
                           "maxLength": 2048
                         },
                         "instructions": {
-                          "description": "Instruction files (.md or .txt), relative to the Connection document, joined in order into the system instruction.",
+                          "description": "Instruction files (.md or .txt), relative to the Pipeline document, joined in order into the system instruction.",
                           "type": "array",
                           "minItems": 1,
                           "maxItems": 16,
@@ -2001,7 +2001,7 @@
           }
         },
         "skip": {
-          "description": "A list of input rows to leave out: the keys of a CSV file next to the Connection, or of another stream of the Connection. A row left out is counted as skip_list.",
+          "description": "A list of input rows to leave out: the keys of a CSV file next to the Pipeline, or of another stream of the Pipeline. A row left out is counted as skip_list.",
           "$ref": "#/$defs/list"
         },
         "only": {
@@ -2030,7 +2030,7 @@
           }
         },
         "input": {
-          "description": "The stream the stage reads: a stream of this Connection, or, with connection, a stream of another Connection of the bundle (or an output <stage>--<table>) written to the same destination store and prefix.",
+          "description": "The stream the stage reads: a stream of this Pipeline, or, with pipeline, a stream of another Pipeline of the bundle (or an output <stage>--<table>) written to the same destination store and prefix.",
           "type": "object",
           "additionalProperties": false,
           "required": [
@@ -2042,15 +2042,15 @@
               "minLength": 1,
               "maxLength": 64
             },
-            "connection": {
-              "description": "The id of the Connection, or of the output <stage>--<table>, that committed the stream.",
+            "pipeline": {
+              "description": "The id of the Pipeline, or of the output <stage>--<table>, that committed the stream.",
               "type": "string",
               "pattern": "^[a-z][a-z0-9_-]{0,63}$"
             }
           }
         },
         "output": {
-          "description": "The stage's connection-owned destination fields for its outputs. Its outputs are always written append_deduped, so write_mode is not accepted. schema_drift is the policy of the stage's tables. The Connection's own output block applies to the raw streams only.",
+          "description": "The stage's pipeline-owned destination fields for its outputs. Its outputs are always written append_deduped, so write_mode is not accepted. schema_drift is the policy of the stage's tables. The Pipeline's own output block applies to the raw streams only.",
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -2088,7 +2088,7 @@
       }
     },
     "stages": {
-      "description": "The Runnel Enrich stages of the Connection, keyed by stage id (the id has the rules of a connection id; the default is <connection>-enrich). Each stage names the stream it reads in input, and writes each output to its own table.",
+      "description": "The Runnel Enrich stages of the Pipeline, keyed by stage id (the id has the rules of a pipeline id; the default is <pipeline>-enrich). Each stage names the stream it reads in input, and writes each output to its own table.",
       "type": "object",
       "minProperties": 1,
       "propertyNames": {

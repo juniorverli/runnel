@@ -1,4 +1,4 @@
-//! Parses and checks the `transform` block of a Connection document. Every refusal is collected, so
+//! Parses and checks the `transform` block of a Pipeline document. Every refusal is collected, so
 //! one run reports them all, each with its JSON pointer and a registered transform code.
 
 use crate::diagnostics::{Diagnostic, diagnostic};
@@ -15,7 +15,7 @@ const MAX_NAME_BYTES: usize = 64;
 /// The longest SQL file path, in bytes.
 const MAX_SQL_PATH_BYTES: usize = 256;
 
-/// One output table: the SQL file that produces it, relative to the Connection document, and the
+/// One output table: the SQL file that produces it, relative to the Pipeline document, and the
 /// primary key a replayed output deduplicates on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TransformOutput {
@@ -34,13 +34,13 @@ pub struct TransformBlock {
     pub outputs: Vec<TransformOutput>,
 }
 
-/// Parses `block` (the value of `runnel-transform`) against its Connection document. Each stream name
+/// Parses `block` (the value of `runnel-transform`) against its Pipeline document. Each stream name
 /// becomes the name of the relation its SQL reads, so it must be a relation name too. A primary key
 /// column must be a property of the output's destination schema, `output.stream_schemas.<table>`,
 /// when that schema declares properties.
-pub fn parse(block: &Value, connection: &Value) -> Result<TransformBlock, Vec<Diagnostic>> {
+pub fn parse(block: &Value, pipeline: &Value) -> Result<TransformBlock, Vec<Diagnostic>> {
     let mut errors = Vec::new();
-    for (index, stream) in connection
+    for (index, stream) in pipeline
         .get("streams")
         .and_then(Value::as_array)
         .into_iter()
@@ -54,7 +54,7 @@ pub fn parse(block: &Value, connection: &Value) -> Result<TransformBlock, Vec<Di
         {
             errors.push(diagnostic(
                 "RNL-TRANSFORM-INPUT-NAME-INVALID",
-                "connection",
+                "pipeline",
                 format!("/streams/{index}/name"),
                 "A transform reads each stream by its name, so the name must be a lower-case identifier of letters, digits and underscores, at most 64 bytes.",
             ));
@@ -74,7 +74,7 @@ pub fn parse(block: &Value, connection: &Value) -> Result<TransformBlock, Vec<Di
             return Err(errors);
         }
     };
-    let schemas = connection
+    let schemas = pipeline
         .pointer("/output/stream_schemas")
         .and_then(Value::as_object);
     let mut parsed = Vec::new();
@@ -83,7 +83,7 @@ pub fn parse(block: &Value, connection: &Value) -> Result<TransformBlock, Vec<Di
         if !is_identifier(table) {
             errors.push(diagnostic(
                 "RNL-TRANSFORM-OUTPUT-NAME-INVALID",
-                "connection",
+                "pipeline",
                 base.clone(),
                 "An output table name must be a lower-case identifier of letters, digits and underscores, at most 64 bytes.",
             ));
@@ -103,7 +103,7 @@ pub fn parse(block: &Value, connection: &Value) -> Result<TransformBlock, Vec<Di
         if !sql_ok {
             errors.push(diagnostic(
                 "RNL-TRANSFORM-SQL-PATH-INVALID",
-                "connection",
+                "pipeline",
                 format!("{base}/sql"),
                 "Each output names one SQL file in sql: a relative path of at most 256 bytes that ends in .sql, with no backslash, no empty segment and no .. segment.",
             ));
@@ -194,7 +194,7 @@ fn order_by(
         None => {
             errors.push(diagnostic(
                 "RNL-TRANSFORM-ORDER-INVALID",
-                "connection",
+                "pipeline",
                 format!("{base}/order_by"),
                 "order_by names one column that the output's stream schema declares as an integer or a date-time string.",
             ));
@@ -215,7 +215,7 @@ pub fn order_column_is_typed(schema: &Value, column: &str) -> bool {
 fn required(path: &str) -> Diagnostic {
     diagnostic(
         "RNL-TRANSFORM-PRIMARY-KEY-REQUIRED",
-        "connection",
+        "pipeline",
         path.to_owned(),
         "Each output names its primary key in primary_key: a non-empty list of columns that a replayed output deduplicates on.",
     )
@@ -224,7 +224,7 @@ fn required(path: &str) -> Diagnostic {
 fn key_invalid(path: &str) -> Diagnostic {
     diagnostic(
         "RNL-TRANSFORM-PRIMARY-KEY-INVALID",
-        "connection",
+        "pipeline",
         path.to_owned(),
         "A primary key column is a distinct name of at most 64 bytes, and must be a property of the output's stream schema when that schema declares properties.",
     )
@@ -233,7 +233,7 @@ fn key_invalid(path: &str) -> Diagnostic {
 fn invalid(path: &str) -> Diagnostic {
     diagnostic(
         "RNL-TRANSFORM-INVALID",
-        "connection",
+        "pipeline",
         path.to_owned(),
         "The transform block holds only outputs, a mapping of 1 to 16 output tables, each with a sql, a primary_key and an optional order_by field.",
     )

@@ -11,7 +11,7 @@ An `append_deduped` commit writes the complete merged view as its committed obje
 Both behaviors work without adding fields to `CommittedRun` or the commit pointer:
 
 - The delta is derived by comparing the entry's committed view with the stream's previous committed view in history.
-- Mid-run progress is stored in the event cursor (`connections/<connection>/event-cursor.json`), which only event publication reads and writes.
+- Mid-run progress is stored in the event cursor (`pipelines/<pipeline>/event-cursor.json`), which only event publication reads and writes.
 
 ## Computing the `append_deduped` delta
 
@@ -37,7 +37,7 @@ The event cursor normally uses `schema_version: 1` with `run_id` naming the newe
 ```json
 {
   "schema_version": 2,
-  "connection_id": "example-derived",
+  "pipeline_id": "example-derived",
   "run_id": "run-41",
   "pointer_generation": 17,
   "position": {

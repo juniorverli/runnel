@@ -8,7 +8,7 @@ use std::io::{Cursor, Read};
 use std::sync::{Arc, Mutex};
 
 const ORIGIN: &str = "https://files.example.com";
-const CONNECTION: &str = "survey-memos-example";
+const PIPELINE: &str = "survey-memos-example";
 const MIB: u64 = 1024 * 1024;
 
 /// What the fake host answers for one path.
@@ -323,7 +323,7 @@ fn landing_named(edits: Value, name_template: &str) -> FileLanding {
         None,
     )
     .unwrap();
-    FileLanding::new(CONNECTION, BTreeMap::from([(0, stream)]))
+    FileLanding::new(PIPELINE, BTreeMap::from([(0, stream)]))
 }
 
 fn record(id: &str) -> Value {
@@ -335,7 +335,7 @@ fn record(id: &str) -> Value {
 }
 
 fn object_name(id: &str) -> String {
-    format!("raw/{CONNECTION}/_files/memo_files/example/c1/{id}.opus")
+    format!("raw/{PIPELINE}/_files/memo_files/example/c1/{id}.opus")
 }
 
 fn config() -> Map<String, Value> {
@@ -744,7 +744,7 @@ fn the_run_reserves_concurrency_times_chunk_plus_one_mib_and_refuses_what_does_n
 }
 
 /// A provider that counts the sinks it opens. Opening a sink can be costly (a storage client, its
-/// token and connections), so a run opens each worker's sink once.
+/// token and pipelines), so a run opens each worker's sink once.
 #[derive(Default)]
 struct Counting {
     memory: Memory,
@@ -995,8 +995,8 @@ fn the_extension_and_the_content_type_come_from_the_manifest_and_the_config_not_
     assert_eq!(
         memory.names(),
         [
-            format!("raw/{CONNECTION}/_files/memo_files/c1/r1.webm"),
-            format!("raw/{CONNECTION}/_files/memo_files/c1/r2.ogg"),
+            format!("raw/{PIPELINE}/_files/memo_files/c1/r1.webm"),
+            format!("raw/{PIPELINE}/_files/memo_files/c1/r2.ogg"),
         ]
     );
     assert_eq!(records[0]["_runnel_file_content_type"], "audio/webm");
@@ -1100,12 +1100,12 @@ const TEMPLATE_ID: &str = "https://files.example.com/files/{{ record.id }}";
 
 /// A landing whose requester is `url` (a template, or `{{ download_target }}` read from the record's
 /// `url` field), with the requester fields `extra`, and whose authenticator (when given) is
-/// compiled from `connection`.
+/// compiled from `pipeline`.
 fn landing_with(
     url: &str,
     extra: Value,
     authenticator: Option<Value>,
-    connection: Value,
+    pipeline: Value,
 ) -> FileLanding {
     let mut requester = json!({"type": "HttpRequester", "url_base": url, "http_method": "GET"});
     for (key, value) in extra.as_object().unwrap() {
@@ -1127,7 +1127,7 @@ fn landing_with(
     let credential = uploader
         .authenticator
         .as_ref()
-        .map(|auth| crate::execution::compile_file_credential(auth, &connection).unwrap());
+        .map(|auth| crate::execution::compile_file_credential(auth, &pipeline).unwrap());
     let config = FilesConfig::parse(&files_block(json!({})), "/streams/0/files").unwrap();
     let stream = StreamFiles::new(
         "memo_files",
@@ -1137,7 +1137,7 @@ fn landing_with(
         credential,
     )
     .unwrap();
-    FileLanding::new(CONNECTION, BTreeMap::from([(0, stream)]))
+    FileLanding::new(PIPELINE, BTreeMap::from([(0, stream)]))
 }
 
 #[test]
@@ -1188,8 +1188,8 @@ fn query_parameters_from_the_record_are_encoded_into_the_url() {
 
 #[test]
 fn a_static_credential_goes_only_to_the_allowed_origin_and_never_into_a_row() {
-    // The token is a secret of the connection; its value reaches the run through the run's config.
-    let connection = json!({"secrets": {"token": "projects/p/secrets/t/versions/1"}});
+    // The token is a secret of the pipeline; its value reaches the run through the run's config.
+    let pipeline = json!({"secrets": {"token": "projects/p/secrets/t/versions/1"}});
     let bearer = json!({"type": "BearerAuthenticator", "api_token": "{{ config['token'] }}"});
     let host = Host::new(false);
     let memory = Memory::default();
@@ -1197,7 +1197,7 @@ fn a_static_credential_goes_only_to_the_allowed_origin_and_never_into_a_row() {
         "{{ download_target }}",
         json!({}),
         Some(bearer),
-        connection,
+        pipeline,
     ));
     host.serve("/r1", 200, b"body", 0);
     let mut records = vec![
@@ -1247,7 +1247,7 @@ fn listed_landing(edits: Value) -> FileLanding {
         None,
     )
     .unwrap();
-    FileLanding::new(CONNECTION, BTreeMap::from([(0, stream)]))
+    FileLanding::new(PIPELINE, BTreeMap::from([(0, stream)]))
 }
 
 /// A listed element: its own id names its object, and its URL is a signed link on the origin.
@@ -1256,7 +1256,7 @@ fn element(id: &str) -> Value {
 }
 
 fn listed_object(id: &str) -> String {
-    format!("raw/{CONNECTION}/_files/memo_files/{id}.opus")
+    format!("raw/{PIPELINE}/_files/memo_files/{id}.opus")
 }
 
 fn list_of_row(record: &Value) -> Vec<Value> {
@@ -1439,7 +1439,7 @@ fn token_landing() -> FileLanding {
         Some(FileCredential::supplied_for_tests()),
     )
     .unwrap();
-    FileLanding::new(CONNECTION, BTreeMap::from([(0, stream)]))
+    FileLanding::new(PIPELINE, BTreeMap::from([(0, stream)]))
 }
 
 /// The page's files in passes, as the run lands them: the first pass with the first token, then one

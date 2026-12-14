@@ -3,7 +3,7 @@
 //! After a run commits, `runnel-enrich run` writes one small object for each operation of each output
 //! table: what the operation paid (calls, tokens, USD) and, for a classification, how its rows were
 //! labelled. The drift check reads these objects; they are written
-//! create-only under the connection's control area, so a repeat of the same run changes nothing.
+//! create-only under the pipeline's control area, so a repeat of the same run changes nothing.
 //!
 //! The date comes first in the name, `stats/dt=<day>/<table>/<operation>/<run_id>.json`, so one
 //! listing by prefix finds the objects of a day, and the drift check reads only the days in its window.
@@ -30,23 +30,17 @@ pub const MAX_KEPT_SUGGESTIONS: usize = 100;
 /// The longest kept suggestion, in bytes.
 const MAX_SUGGESTION_BYTES: usize = 200;
 
-/// The directory of the stats of one day, relative to the connection's area:
+/// The directory of the stats of one day, relative to the pipeline's area:
 /// `stats/dt=<day>/`. `day` is `YYYY-MM-DD`.
-pub fn day_prefix(connection: &str, day: &str) -> String {
-    crate::paths::stats_dir(connection, day)
+pub fn day_prefix(pipeline: &str, day: &str) -> String {
+    crate::paths::stats_dir(pipeline, day)
 }
 
 /// Where the stats of `operation` of `table` in `run_id` live.
-pub fn stats_path(
-    connection: &str,
-    day: &str,
-    table: &str,
-    operation: &str,
-    run_id: &str,
-) -> String {
+pub fn stats_path(pipeline: &str, day: &str, table: &str, operation: &str, run_id: &str) -> String {
     format!(
         "{}{table}/{operation}/{run_id}.json",
-        day_prefix(connection, day)
+        day_prefix(pipeline, day)
     )
 }
 

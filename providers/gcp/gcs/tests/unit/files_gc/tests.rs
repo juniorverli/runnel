@@ -79,7 +79,7 @@ fn folders() -> Vec<FlatStream> {
 
 fn target<'a>(file_streams: &'a [FlatStream], selected: &'a [String]) -> FilesTarget<'a> {
     FilesTarget {
-        connection_id: CONN,
+        pipeline_id: CONN,
         prefix: PREFIX,
         raw_path: CONN,
         file_streams,
@@ -369,7 +369,7 @@ fn too_many_listed_objects_fail_before_any_deletion() {
     assert!(exists(&store, "orphan.opus"));
 }
 
-// The fixture connection of these tests is written in the Airbyte format; the importer converts it.
+// The fixture pipeline of these tests is written in the Airbyte format; the importer converts it.
 #[cfg(feature = "airbyte-import")]
 #[path = "real_parts.rs"]
 mod real_parts;

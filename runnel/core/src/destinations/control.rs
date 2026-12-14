@@ -41,7 +41,7 @@ pub enum ControlOpenError {
 }
 
 /// An open control store and a description of where it is, for messages that must say where the
-/// connection was looked for.
+/// pipeline was looked for.
 pub struct ControlHandle {
     store: Box<dyn CommitControlPort>,
     location: String,
@@ -165,7 +165,7 @@ pub fn supports_control_store(destination_type: &str) -> bool {
 
 /// Open the control store the run of `request.loaded` writes, through the contract registered for
 /// its destination type. `Ok(None)` is a destination whose control store does not exist yet: no run
-/// has initialized it, so there is no connection to inspect.
+/// has initialized it, so there is no pipeline to inspect.
 ///
 /// # Errors
 /// [`ControlOpenError::Unsupported`] for a type that is unregistered or registered no opener.

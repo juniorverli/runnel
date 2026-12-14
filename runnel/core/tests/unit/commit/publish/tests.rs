@@ -100,7 +100,7 @@ fn incremental_commit_advances_cursor_atomically_and_empty_run_retains_it() {
         std::time::Duration::from_secs(1),
     )
     .unwrap();
-    let pointer_path = "connections/conn/commit-pointer.json";
+    let pointer_path = "pipelines/conn/commit-pointer.json";
     let generation = store.objects[pointer_path].generation;
     let first = incremental_prepared(
         "r1",
@@ -223,7 +223,7 @@ fn selected_streams_share_one_prepared_record_and_one_pointer_cas() {
         std::time::Duration::from_secs(1),
     )
     .unwrap();
-    let pointer_path = "connections/conn/commit-pointer.json";
+    let pointer_path = "pipelines/conn/commit-pointer.json";
     let (lease_generation, fence) = claim_run(
         &mut store,
         "conn",
@@ -238,7 +238,7 @@ fn selected_streams_share_one_prepared_record_and_one_pointer_cas() {
     let expected = Some(lease_generation);
     let make = |stream: &str| PreparedStream {
         source_schema_observation: None,
-        connection_id: "conn".into(),
+        pipeline_id: "conn".into(),
         run_id: "batch".into(),
         attempt_id: "attempt".into(),
         stream: stream.into(),
@@ -303,7 +303,7 @@ fn selected_streams_resolve_a_lost_cas_response_from_pointer_authority() {
     .unwrap();
     let prepared = PreparedStream {
         source_schema_observation: None,
-        connection_id: "conn".into(),
+        pipeline_id: "conn".into(),
         run_id: "r1".into(),
         attempt_id: "a1".into(),
         stream: "items".into(),
@@ -330,8 +330,7 @@ fn selected_streams_resolve_a_lost_cas_response_from_pointer_authority() {
     .unwrap();
     assert!(receipt.pointer_generation > 0);
     let pointer: CommitPointer =
-        serde_json::from_slice(&store.objects["connections/conn/commit-pointer.json"].bytes)
-            .unwrap();
+        serde_json::from_slice(&store.objects["pipelines/conn/commit-pointer.json"].bytes).unwrap();
     assert!(pointer.streams.contains_key("items"));
 }
 
@@ -355,7 +354,7 @@ fn data_integrity_applied_cas_with_failed_readback_has_unknown_outcome() {
     .unwrap();
     let prepared = PreparedStream {
         source_schema_observation: None,
-        connection_id: "conn".into(),
+        pipeline_id: "conn".into(),
         run_id: "r1".into(),
         attempt_id: "a1".into(),
         stream: "items".into(),
@@ -381,8 +380,7 @@ fn data_integrity_applied_cas_with_failed_readback_has_unknown_outcome() {
     )
     .unwrap_err();
     let pointer: CommitPointer =
-        serde_json::from_slice(&store.objects["connections/conn/commit-pointer.json"].bytes)
-            .unwrap();
+        serde_json::from_slice(&store.objects["pipelines/conn/commit-pointer.json"].bytes).unwrap();
     assert!(pointer.streams.contains_key("items"));
     assert_eq!(error.code(), "RNL-COMMIT-OUTCOME-UNKNOWN");
     let result = Err(crate::commit::RunFailure::from(error));
@@ -442,8 +440,7 @@ fn cancellation_after_prepare_leaves_the_prepared_record_unreferenced() {
     assert_eq!(store.cas_calls, cas_calls);
     assert!(store.objects.contains_key("commits/conn/r1/a1.json"));
     let pointer: CommitPointer =
-        serde_json::from_slice(&store.objects["connections/conn/commit-pointer.json"].bytes)
-            .unwrap();
+        serde_json::from_slice(&store.objects["pipelines/conn/commit-pointer.json"].bytes).unwrap();
     assert!(pointer.streams.is_empty());
     assert!(pointer.active_run.is_some());
 }
@@ -462,7 +459,7 @@ fn incremental_cas_conflict_retries_while_fence_is_current() {
         std::time::Duration::from_secs(1),
     )
     .unwrap();
-    let pointer_path = "connections/conn/commit-pointer.json";
+    let pointer_path = "pipelines/conn/commit-pointer.json";
     let generation = store.objects[pointer_path].generation;
     let initial = checkpoint("cursor-a");
     let first = incremental_prepared(
@@ -627,7 +624,7 @@ fn commit_publishes_only_after_prepared_record_and_pointer_cas() {
         std::time::Duration::from_secs(1),
     )
     .unwrap();
-    assert_eq!(receipt.pointer_path, "connections/conn/commit-pointer.json");
+    assert_eq!(receipt.pointer_path, "pipelines/conn/commit-pointer.json");
     assert_eq!(receipt.prepared_path, "commits/conn/r1/attempt.json");
     let pointer: CommitPointer =
         serde_json::from_slice(&store.objects[&receipt.pointer_path].bytes).unwrap();
@@ -661,8 +658,7 @@ fn failed_pointer_cas_leaves_prepared_record_unreachable() {
     );
     assert_eq!(result, Err(CommitError::FencedOwner));
     let pointer: CommitPointer =
-        serde_json::from_slice(&store.objects["connections/conn/commit-pointer.json"].bytes)
-            .unwrap();
+        serde_json::from_slice(&store.objects["pipelines/conn/commit-pointer.json"].bytes).unwrap();
     assert!(pointer.history.is_empty());
     assert!(store.objects.contains_key("commits/conn/r1/attempt.json"));
 }
@@ -677,7 +673,7 @@ fn generation_conflict_retries_while_owner_and_fence_match() {
         "staging/conn/r1/attempt/part.avro",
     );
     commit_for_test(&mut store, first, std::time::Duration::from_secs(1)).unwrap();
-    let pointer_path = "connections/conn/commit-pointer.json";
+    let pointer_path = "pipelines/conn/commit-pointer.json";
     let before: CommitPointer = serde_json::from_slice(&store.objects[pointer_path].bytes).unwrap();
     store.conflict_on_cas_twice = Some(store.cas_calls + 2);
 
@@ -1087,7 +1083,7 @@ fn batched_verification_covers_every_object_before_publication() {
         )
         .unwrap();
         stream.expected_pointer_generation = Some(generation);
-        let before = store.objects["connections/conn/commit-pointer.json"].clone();
+        let before = store.objects["pipelines/conn/commit-pointer.json"].clone();
         let mut control = Batched {
             inner: Supervised {
                 store: &mut store,
@@ -1109,16 +1105,12 @@ fn batched_verification_covers_every_object_before_publication() {
         assert_eq!(control.batches, vec![8, 2]);
         if fail_on.is_some() {
             assert_eq!(result.err(), Some(CommitError::InvalidPreparedOutput));
-            assert_eq!(
-                store.objects["connections/conn/commit-pointer.json"],
-                before
-            );
+            assert_eq!(store.objects["pipelines/conn/commit-pointer.json"], before);
         } else {
             result.unwrap();
-            let pointer: CommitPointer = serde_json::from_slice(
-                &store.objects["connections/conn/commit-pointer.json"].bytes,
-            )
-            .unwrap();
+            let pointer: CommitPointer =
+                serde_json::from_slice(&store.objects["pipelines/conn/commit-pointer.json"].bytes)
+                    .unwrap();
             assert_eq!(pointer.streams["items"].objects.len(), 10);
         }
     }
@@ -1151,7 +1143,7 @@ fn a_supervised_commit_checks_the_lease_before_each_verification_and_its_writes(
         )
         .unwrap();
         prepared.expected_pointer_generation = Some(generation);
-        let pointer_path = "connections/conn/commit-pointer.json";
+        let pointer_path = "pipelines/conn/commit-pointer.json";
         let before = store.objects[pointer_path].clone();
         let mut control = Supervised {
             store: &mut store,
@@ -1282,7 +1274,7 @@ fn the_writes_of_a_commit_end_together_by_the_lease_that_is_left() {
     )
     .unwrap();
     stream.expected_pointer_generation = Some(generation);
-    let pointer_path = "connections/conn/commit-pointer.json";
+    let pointer_path = "pipelines/conn/commit-pointer.json";
     let before = store.objects[pointer_path].clone();
     let remaining = std::time::Duration::from_millis(150);
     let mut control = SlowLeased {
@@ -1364,7 +1356,7 @@ mod idle_release {
     use std::time::Duration;
 
     const T: Duration = Duration::from_secs(1);
-    const POINTER: &str = "connections/conn/commit-pointer.json";
+    const POINTER: &str = "pipelines/conn/commit-pointer.json";
 
     /// A pointer with an incremental view of `items` at cursor `checkpoint("cursor-a")`.
     fn committed() -> MemoryStore {
@@ -1622,7 +1614,7 @@ mod incremental_merge {
     use std::time::Duration;
 
     const T: Duration = Duration::from_secs(1);
-    const POINTER: &str = "connections/conn/commit-pointer.json";
+    const POINTER: &str = "pipelines/conn/commit-pointer.json";
 
     fn claim(store: &mut MemoryStore, run: &str) -> (u64, u64) {
         claim_run(
@@ -1776,7 +1768,7 @@ mod incremental_merge {
         // Segmented view case: move o1 into a view segment, keep o2 inline.
         let seg_bytes = serde_json::to_vec(&ViewSegment {
             schema_version: VIEW_SEGMENT_SCHEMA_VERSION,
-            connection_id: "conn".into(),
+            pipeline_id: "conn".into(),
             stream: "items".into(),
             objects: vec![o1.clone()],
         })

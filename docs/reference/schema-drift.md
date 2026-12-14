@@ -7,7 +7,7 @@ A stream's schema can change between runs: the source adds a field, drops one or
 ## What is compared
 
 - The current schema is the declared schema of the stream, or the discovered schema for a database source.
-- The previous schema is the document recorded at `connections/<connection_id>/schemas/<hash>.json` by the last committed run. The commit pointer in the destination's control store names that hash. Runnel keeps no other store.
+- The previous schema is the document recorded at `pipelines/<pipeline_id>/schemas/<hash>.json` by the last committed run. The commit pointer in the destination's control store names that hash. Runnel keeps no other store.
 - Only top-level fields are columns. A nested object or array is one JSON column, and a change inside it is not drift.
 
 ## Classes
@@ -39,7 +39,7 @@ A change of the cursor (its field or its type) is breaking, and for a streaming 
 
 An append stream can start with a full-refresh baseline and switch to incremental when it has no committed cursor. After the first incremental checkpoint, an incremental run with another cursor than the recorded one is breaking. A full-refresh run on the same output, such as a re-baseline, has no cursor: it is not a cursor change, it commits as it does without drift checking, and it leaves the recorded cursor in place, so the next incremental run is held to it. Adding the first declared primary key is independent of the hand-off. A plain object-store append can adopt the key, while a table or deduplicating mode treats a change from a recorded empty key as breaking.
 
-Runnel records each stream's definition (key, cursor field and cursor type) beside its committed state, at `connections/<connection_id>/definitions/<hash>.json`, and compares against it before any source request. Limits:
+Runnel records each stream's definition (key, cursor field and cursor type) beside its committed state, at `pipelines/<pipeline_id>/definitions/<hash>.json`, and compares against it before any source request. Limits:
 
 - A stream committed by a build that did not record its definition has no key comparison. Its cursor is still compared by the digest the commit pointer holds, and the diagnostic then names the cursor kind it has but not the old field. The record is written by the first run that passes the check, so the next change is compared in full.
 - In a plain `append` or `overwrite` on an object store the key decides nothing that is stored, so a key change there is not drift. A changed source still ends in `RNL-STATE-IDENTITY-MISMATCH`.
@@ -47,7 +47,7 @@ Runnel records each stream's definition (key, cursor field and cursor type) besi
 
 ## Policy
 
-Set `schema_drift` in the connection's `output`, and override it for one stream under the stream's own `schema_drift`. A stream's key wins over the connection's. This is the only place the policy is written.
+Set `schema_drift` in the pipeline's `output`, and override it for one stream under the stream's own `schema_drift`. A stream's key wins over the pipeline's. This is the only place the policy is written.
 
 ```yaml
 output:
@@ -74,7 +74,7 @@ streams:
 
 A refused run writes nothing and does not move the cursor. The diagnostic names the stream, the field, the old type and the new type, and tells the operator what to do. For a breaking change the choices are:
 
-- Reset the stream's state with a refresh: `runnel state reset --connection <file> --stream-key <key> --confirm <key>`. The stream starts a new generation under the new schema.
+- Reset the stream's state with a refresh: `runnel state reset --pipeline <file> --stream-key <key> --confirm <key>`. The stream starts a new generation under the new schema.
 - Or give the stream a new name, which writes a new table or folder and leaves the old one as it was.
 
 For an additive, removal or widening refusal the operator can also change the policy to `apply` (or `keep`) and run again. After a refusal, a run under the old schema, or under an allowed policy, continues normally.

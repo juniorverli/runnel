@@ -87,9 +87,9 @@ impl SourceAdapter for MysqlSource {
     fn compile_source_document(
         &self,
         source_document: &Value,
-        connection: &Value,
+        pipeline: &Value,
     ) -> Result<SourceDocumentPlan, runnel_core::Diagnostic> {
-        compile_document(source_document, connection)
+        compile_document(source_document, pipeline)
     }
 
     fn execute(&self, context: SourceRunContext<'_>) -> Result<ExecutionOutcome, ExecutionError> {
@@ -131,18 +131,18 @@ fn reject_unknown(
 
 fn compile_document(
     document: &Value,
-    connection: &Value,
+    pipeline: &Value,
 ) -> Result<SourceDocumentPlan, runnel_core::Diagnostic> {
-    let config = connection
+    let config = pipeline
         .get("config")
         .and_then(Value::as_object)
         .cloned()
         .ok_or_else(|| {
             diag(
                 "RNL-MYSQL-CONFIG-INVALID",
-                "connection",
+                "pipeline",
                 "/config",
-                "Connection requires a MySQL config object.",
+                "Pipeline requires a MySQL config object.",
             )
         })?;
     if let Some(error) =
@@ -159,12 +159,12 @@ fn compile_document(
     if !matches!(ssl_mode, "verify-full" | "disable") {
         return Err(diag(
             "RNL-MYSQL-SSL-MODE-INVALID",
-            "connection",
+            "pipeline",
             "/config/ssl_mode",
             "ssl_mode must be verify-full or disable.",
         ));
     }
-    let has_password_ref = connection
+    let has_password_ref = pipeline
         .get("secrets")
         .and_then(Value::as_object)
         .and_then(|refs| refs.get("password"))
@@ -173,7 +173,7 @@ fn compile_document(
     if !has_password_ref {
         return Err(diag(
             "RNL-MYSQL-PASSWORD-REFERENCE-MISSING",
-            "connection",
+            "pipeline",
             "/secrets/password",
             "MySQL password must be supplied through source.secrets.password.",
         ));
@@ -185,7 +185,7 @@ fn compile_document(
         .ok_or_else(|| {
             diag(
                 "RNL-MYSQL-IDENTIFIER-INVALID",
-                "connection",
+                "pipeline",
                 "/config/database",
                 "MySQL database name must be a valid identifier.",
             )
@@ -218,7 +218,7 @@ fn compile_document(
     }
     let cdc_enabled = config.get("replication_method").and_then(Value::as_str) == Some("cdc");
     if document.get("streams").is_none() {
-        return crate::cdc::compile_dynamic_document(connection, database, cdc_enabled);
+        return crate::cdc::compile_dynamic_document(pipeline, database, cdc_enabled);
     }
     let definitions = document
         .get("streams")
@@ -345,7 +345,7 @@ fn compile_document(
         }));
     }
 
-    let selected_streams = parse_selection(connection, &streams)?;
+    let selected_streams = parse_selection(pipeline, &streams)?;
     let plan = SourceDocumentPlan {
         streams,
         selected_streams,
@@ -441,10 +441,10 @@ fn parse_cursor_kind(
 }
 
 fn parse_selection(
-    connection: &Value,
+    pipeline: &Value,
     streams: &[SourceStreamDefinition],
 ) -> Result<Vec<SelectedSourceStream>, runnel_core::Diagnostic> {
-    let Some(entries) = connection.get("streams").and_then(Value::as_array) else {
+    let Some(entries) = pipeline.get("streams").and_then(Value::as_array) else {
         return Ok((0..streams.len())
             .map(|source_index| SelectedSourceStream {
                 source_index,
@@ -455,9 +455,9 @@ fn parse_selection(
     if entries.is_empty() {
         return Err(diag(
             "RNL-MYSQL-SELECTION-INVALID",
-            "connection",
+            "pipeline",
             "/streams",
-            "Connection must select at least one stream.",
+            "Pipeline must select at least one stream.",
         ));
     }
     let mut seen = BTreeSet::new();
@@ -467,7 +467,7 @@ fn parse_selection(
         let name = entry.get("name").and_then(Value::as_str).ok_or_else(|| {
             diag(
                 "RNL-MYSQL-SELECTION-INVALID",
-                "connection",
+                "pipeline",
                 format!("{path}/name"),
                 "Selected stream must have a string name.",
             )
@@ -475,7 +475,7 @@ fn parse_selection(
         let source_index = streams.iter().position(|s| s.name == name).ok_or_else(|| {
             diag(
                 "RNL-MYSQL-SELECTION-INVALID",
-                "connection",
+                "pipeline",
                 format!("{path}/name"),
                 "Selected stream is not declared in the MySQL source document.",
             )
@@ -483,9 +483,9 @@ fn parse_selection(
         if !seen.insert(source_index) {
             return Err(diag(
                 "RNL-MYSQL-SELECTION-INVALID",
-                "connection",
+                "pipeline",
                 format!("{path}/name"),
-                "Duplicate selected stream in connection.",
+                "Duplicate selected stream in pipeline.",
             ));
         }
         let sync_mode = match entry.get("sync_mode").and_then(Value::as_str) {
@@ -494,7 +494,7 @@ fn parse_selection(
                 if streams[source_index].cursor_field.is_none() {
                     return Err(diag(
                         "RNL-MYSQL-SELECTION-INVALID",
-                        "connection",
+                        "pipeline",
                         format!("{path}/sync_mode"),
                         "Incremental sync_mode requires cursor_field on the stream.",
                     ));
@@ -504,7 +504,7 @@ fn parse_selection(
             Some(_) => {
                 return Err(diag(
                     "RNL-MYSQL-SELECTION-INVALID",
-                    "connection",
+                    "pipeline",
                     format!("{path}/sync_mode"),
                     "sync_mode must be full_refresh or incremental.",
                 ));

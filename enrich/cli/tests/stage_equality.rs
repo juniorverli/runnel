@@ -1,7 +1,7 @@
 //! Stage equality for Runnel Enrich: each
-//! Connection of `enrich/examples/herbarium-memos`, written with its block as a stage (the stage id is
-//! the id the Connection had, because it reads a `files` source as it is), loads as a stage to what
-//! the Connection loads to as the old single block. Every key Runnel Enrich derives its state from (the
+//! Pipeline of `enrich/examples/herbarium-memos`, written with its block as a stage (the stage id is
+//! the id the Pipeline had, because it reads a `files` source as it is), loads as a stage to what
+//! the Pipeline loads to as the old single block. Every key Runnel Enrich derives its state from (the
 //! pointer, the output ids, the spend, taxonomy and stats paths, the operation digests) is computed
 //! from the loaded configuration, so equal configurations keep it.
 
@@ -40,7 +40,7 @@ fn read(path: &Path) -> Value {
     serde_saphyr::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
 }
 
-/// The Connection with its block written as the stage of the same id.
+/// The Pipeline with its block written as the stage of the same id.
 fn as_stage(old: &Value) -> Value {
     let id = old["id"].as_str().unwrap().to_owned();
     let mut stage = old["enrich"].as_object().unwrap().clone();
@@ -78,35 +78,35 @@ fn load(path: &Path) -> ValidatedConfiguration {
 }
 
 fn identity(loaded: &ValidatedConfiguration) -> Value {
-    let connection = runnel_core::transform::connection_document(&loaded.connection_bytes).unwrap();
+    let pipeline = runnel_core::transform::pipeline_document(&loaded.pipeline_bytes).unwrap();
     json!({
-        "connection_id": loaded.connection_id,
-        "pointer": runnel_core::commit::pointer_path(&loaded.connection_id),
+        "pipeline_id": loaded.pipeline_id,
+        "pointer": runnel_core::commit::pointer_path(&loaded.pipeline_id),
         "source_type": loaded.source_type,
         "destination_type": loaded.destination_type,
         "destination": runnel_core::destinations::destination_document(&loaded.destination_bytes),
         "source_semantic": loaded.report.source_semantic_sha256,
         "destination_semantic": loaded.report.destination_semantic_sha256,
         "cursor_definition": loaded.report.cursor_definition_sha256,
-        "block": connection["enrich"],
-        "streams": connection["streams"],
-        "output": connection["output"],
-        "limits": connection.get("limits"),
+        "block": pipeline["enrich"],
+        "streams": pipeline["streams"],
+        "output": pipeline["output"],
+        "limits": pipeline.get("limits"),
     })
 }
 
 #[test]
-fn t39_each_herbarium_connection_loads_the_same_as_a_stage() {
+fn t39_each_herbarium_pipeline_loads_the_same_as_a_stage() {
     let scratch =
         Scratch(std::env::temp_dir().join(format!("enrich-stage-{}", std::process::id())));
     let _ = std::fs::remove_dir_all(&scratch.0);
     copy_dir(&example(), &scratch.0.join("old"));
     copy_dir(&example(), &scratch.0.join("new"));
     let mut checked = 0;
-    for entry in std::fs::read_dir(example().join("connections")).unwrap() {
+    for entry in std::fs::read_dir(example().join("pipelines")).unwrap() {
         let file = entry.unwrap().file_name();
-        let old_path = scratch.0.join("old/connections").join(&file);
-        let new_path = scratch.0.join("new/connections").join(&file);
+        let old_path = scratch.0.join("old/pipelines").join(&file);
+        let new_path = scratch.0.join("new/pipelines").join(&file);
         let old = read(&old_path);
         std::fs::write(&new_path, as_stage(&old).to_string()).unwrap();
         assert_eq!(
@@ -128,13 +128,13 @@ fn a_stage_output_carries_the_drift_policy_of_its_tables() {
         Scratch(std::env::temp_dir().join(format!("enrich-stage-drift-{}", std::process::id())));
     let _ = std::fs::remove_dir_all(&scratch.0);
     copy_dir(&example(), &scratch.0);
-    let file = std::fs::read_dir(example().join("connections"))
+    let file = std::fs::read_dir(example().join("pipelines"))
         .unwrap()
         .next()
         .unwrap()
         .unwrap()
         .file_name();
-    let path = scratch.0.join("connections").join(file);
+    let path = scratch.0.join("pipelines").join(file);
     let mut stage = as_stage(&read(&path));
     let id = stage["enrich"]
         .as_object()

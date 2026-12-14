@@ -1,5 +1,5 @@
 //! An in-memory `Model` that answers from the request's own schema, records every call and takes a
-//! script for the calls a test wants to fail. Also the helpers that turn the example connection into
+//! script for the calls a test wants to fail. Also the helpers that turn the example pipeline into
 //! a ready executor.
 #![allow(dead_code)]
 
@@ -15,7 +15,7 @@ use runnel_enrich::{
 };
 use serde_json::{Map, Value, json};
 
-use super::{connection, enrich_of, example_dir, yaml_file};
+use super::{enrich_of, example_dir, pipeline, yaml_file};
 
 pub const PRICING: Pricing = Pricing {
     input_text: 0.30,
@@ -228,11 +228,11 @@ pub fn items(count: usize) -> Vec<ExecItem> {
     (0..count).map(item).collect()
 }
 
-/// The example block after `edit` changed its Connection document.
+/// The example block after `edit` changed its Pipeline document.
 pub fn block_with(edit: impl FnOnce(&mut Value)) -> EnrichBlock {
-    let mut connection = connection();
-    edit(&mut connection);
-    parse_enrich(enrich_of(&connection), &connection, None).expect("valid")
+    let mut pipeline = pipeline();
+    edit(&mut pipeline);
+    parse_enrich(enrich_of(&pipeline), &pipeline, None).expect("valid")
 }
 
 pub fn example_block() -> EnrichBlock {

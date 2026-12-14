@@ -1,5 +1,5 @@
 # One record per memo, with the raw file it points to. The file_uploader says how to fetch it;
-# the connection says how much to land.
+# the pipeline says how much to land.
 type: DeclarativeSource
 version: 0.1.0
 spec:

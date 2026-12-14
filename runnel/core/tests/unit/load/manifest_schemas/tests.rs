@@ -48,7 +48,7 @@ fn different_declared_schemas_need_a_destination_with_a_schema_per_stream() {
 }
 
 #[test]
-fn what_the_connection_declares_is_kept() {
+fn what_the_pipeline_declares_is_kept() {
     let mut whole = destination();
     whole["schema"] = text();
     assert!(!fill(&mut whole, &["items"], &[Some(integer())], true));

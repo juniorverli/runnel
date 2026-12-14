@@ -327,21 +327,21 @@ fn compile_cause(error: &execution::ExecutionError) -> (IgnoredCause, &'static s
 #[cfg(feature = "airbyte-import")]
 pub(crate) fn refuse_uncompilable_streams(
     source: &mut Value,
-    connection: &Value,
+    pipeline: &Value,
 ) -> Vec<IgnoredStream> {
-    audit_uncompilable_streams(source, connection).0
+    audit_uncompilable_streams(source, pipeline).0
 }
 
 /// Retain the successful audit for the loader's final selected compilation.
 pub(crate) fn audit_uncompilable_streams(
     source: &mut Value,
-    connection: &Value,
+    pipeline: &Value,
 ) -> (Vec<IgnoredStream>, Option<execution::CompiledStreams>) {
     let original = source.clone();
     let mut ignored = Vec::new();
     loop {
         let mut failed = None;
-        let error = match execution::compile_for_audit(source, connection, &mut failed) {
+        let error = match execution::compile_for_audit(source, pipeline, &mut failed) {
             Ok(compiled) => return (ignored, Some(compiled)),
             Err(error) => error,
         };

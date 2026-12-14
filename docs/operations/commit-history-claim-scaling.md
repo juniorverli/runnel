@@ -30,7 +30,7 @@ kept), so the chain grows by one segment per about 128 runs. Pointer size stays 
 
 Every read shares the claim's one monotonic budget, the lease policy's renewal timeout
 (10 seconds in `gcs_run_lease_policy`). A chain that cannot be walked inside it fails closed
-with `history_deadline_exceeded` and writes no claim: the connection stops running until the
+with `history_deadline_exceeded` and writes no claim: the pipeline stops running until the
 walk fits again. The walk never skips old history, and a manifest's existence is not proof of
 publication (an orphan manifest does not make an ID terminal, and does not block a claim). Claim never reads
 manifests, so a test about orphans cannot prove publication; the orphan matters later: if that run
@@ -159,21 +159,21 @@ project, so no GCS latency was measured). The walk cannot overlap reads, so late
 
 The budget also has to cover the CPU above and the claim write, so treat these as ceilings.
 Segment size here is about 80 KiB; transfer time of larger real segments (up to 1 MiB) adds to
-each read. A connection that runs every 5 minutes (288 runs a day) would reach 12,800 runs in
+each read. A pipeline that runs every 5 minutes (288 runs a day) would reach 12,800 runs in
 about 44 days at the pessimistic round trip and 51,000 runs in about 177 days at the
-optimistic one; hourly connections take 24 times longer.
+optimistic one; hourly pipelines take 24 times longer.
 
 ## Operating envelope
 
 With a current run index the claim no longer depends on the chain's length, so the envelope below
-applies only to a connection that walks: a chain archived before the index, or one whose index was
-dropped or removed. For such a connection, until a real provider measurement says otherwise, plan
-for **about 6,000 runs of history per connection (about 50 segments)** as the point to act, half of
+applies only to a pipeline that walks: a chain archived before the index, or one whose index was
+dropped or removed. For such a pipeline, until a real provider measurement says otherwise, plan
+for **about 6,000 runs of history per pipeline (about 50 segments)** as the point to act, half of
 the pessimistic ceiling. Watch
 `segments_verified` from `runnel-ops history audit --json` (one fresh-claim walk equals that count
 plus the pointer read) and the elapsed time it reports. `runnel-ops` is the separate operator binary, and the `ops` image target ships it; `runnel` refuses `history` with `RNL-COMMAND-MOVED`. Over the envelope, do not raise the
 claim timeout; build the index with `runnel-ops history index` (it is not bounded by the claim
-budget: one walk under its own `--timeout-seconds`, 600 by default). Per-connection history that
+budget: one walk under its own `--timeout-seconds`, 600 by default). Per-pipeline history that
 has exceeded the ceiling without an index fails every claim closed, so it is an outage, not a
 slowdown.
 
@@ -209,7 +209,7 @@ Recommended index design then:
    walks the chain once, writes the index create-if-absent, and advances the pointer by CAS under
    the normal fence; extending it appends. New pointer field means a schema-version decision as
    with archive and view segments: every binary must be able to read it before any writer
-   emits it. Do not index `manifests/<connection>/<run>.json`: a manifest can exist for a run
+   emits it. Do not index `manifests/<pipeline>/<run>.json`: a manifest can exist for a run
    that never published.
 6. **Cheaper first option to evaluate:** pack archive segments fuller. The measured segments
    average 80 KiB against a 1 MiB cap, so merging the newest partial segment into the next
@@ -218,4 +218,4 @@ Recommended index design then:
    own compatibility and crash-safety review.
 
 Before building either: measure real GCS read latency and segment sizes for a production-like
-history with a release build, and set the connection run rate the envelope must cover.
+history with a release build, and set the pipeline run rate the envelope must cover.

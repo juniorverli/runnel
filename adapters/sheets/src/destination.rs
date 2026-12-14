@@ -928,7 +928,7 @@ fn run_without_control(invocation: RunInvocation<'_>, cfg: SheetsDestinationConf
         // The load begins here, after the configuration is read and before the first record.
         let mut sink = BufferSink {
             load: RunLoad::new(
-                &loaded.connection_id,
+                &loaded.pipeline_id,
                 run_id,
                 attempt_id,
                 started_at,
@@ -1035,7 +1035,7 @@ fn run_without_control(invocation: RunInvocation<'_>, cfg: SheetsDestinationConf
         let manifest = RunManifest {
             source_schema_observations: BTreeMap::new(),
             schema_version: 1,
-            connection_id: loaded.connection_id.clone(),
+            pipeline_id: loaded.pipeline_id.clone(),
             run_id: run_id.to_owned(),
             attempt_id: attempt_id.to_owned(),
             status: TerminalStatus::Succeeded,
@@ -1044,7 +1044,7 @@ fn run_without_control(invocation: RunInvocation<'_>, cfg: SheetsDestinationConf
             configuration: ManifestInputs {
                 schema_version: 1,
                 source_sha256: loaded.report.source_sha256.clone(),
-                connection_sha256: loaded.report.connection_sha256.clone(),
+                pipeline_sha256: loaded.report.pipeline_sha256.clone(),
                 destination_sha256: loaded.report.destination_sha256.clone(),
                 source_type: Some(loaded.source_type.clone()),
                 destination_type: DESTINATION_TYPE.to_owned(),

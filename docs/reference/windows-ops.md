@@ -2,7 +2,7 @@
 
 These examples use PowerShell and native Windows x86_64 executables for
 `runnel`, `runnel-transform`, `runnel-enrich`, and `runnel-ops`. Set the paths to your binaries
-and connection documents. The call operator `&` runs an executable stored in a
+and pipeline documents. The call operator `&` runs an executable stored in a
 variable, including when its path contains spaces. Native Windows builds and
 these commands have not yet been verified by the platform CI; use the supported
 WSL/Linux path for production until they have been validated.
@@ -15,9 +15,9 @@ $runnelEnrich = Join-Path $bin 'runnel-enrich.exe'
 $ops = Join-Path $bin 'runnel-ops.exe'
 
 $repo = 'C:\Runnel Projects'
-$raw = Join-Path $repo 'connections\pokemon\connection.yaml'
-$project = Join-Path $repo 'connections\pokemon-transform\connection.yaml'
-$enrich = Join-Path $repo 'connections\surveys-enriched\connection.yaml'
+$raw = Join-Path $repo 'pipelines\pokemon\pipeline.yaml'
+$project = Join-Path $repo 'pipelines\pokemon-transform\pipeline.yaml'
+$enrich = Join-Path $repo 'pipelines\surveys-enriched\pipeline.yaml'
 ```
 
 For fields that accept native file paths, use YAML single quotes around Windows
@@ -37,21 +37,21 @@ $env:RUNNEL_INSTANCE_MEMORY_BYTES = '536870912'
 
 Windows has no Linux cgroup or peak RSS probe. The explicit instance memory
 value is decimal bytes and is used for sizing estimates. For GCS or managed
-enrichment, configure the credentials and access required by the connection.
+enrichment, configure the credentials and access required by the pipeline.
 
 ## Validate and run
 
 ```powershell
-& $runnel validate --connection $raw
-& $runnel run --connection $raw --idempotency-key 'pokemon-2026-11-28' --json
+& $runnel validate --pipeline $raw
+& $runnel run --pipeline $raw --idempotency-key 'pokemon-2026-11-28' --json
 $runExit = $LASTEXITCODE
 
-& $runnelTransform validate --connection $project
-& $runnelTransform run --connection $project --idempotency-key 'pokemon-transform-2026-11-28' --json
+& $runnelTransform validate --pipeline $project
+& $runnelTransform run --pipeline $project --idempotency-key 'pokemon-transform-2026-11-28' --json
 
-& $runnelEnrich validate --connection $enrich
-& $runnelEnrich plan --connection $enrich --json
-& $runnelEnrich run --connection $enrich --idempotency-key 'calls-2026-11-28' --json
+& $runnelEnrich validate --pipeline $enrich
+& $runnelEnrich plan --pipeline $enrich --json
+& $runnelEnrich run --pipeline $enrich --idempotency-key 'calls-2026-11-28' --json
 ```
 
 Run validation successfully before starting the corresponding run. `runnel-enrich plan`
@@ -72,23 +72,23 @@ set the override variables if the executables live elsewhere.
 ```powershell
 $env:RUNNEL_TRANSFORM_BIN = $runnelTransform
 $env:RUNNEL_ENRICH_BIN = $runnelEnrich
-& $runnelTransform validate --connection $project
-& $runnelEnrich validate --connection $enrich
+& $runnelTransform validate --pipeline $project
+& $runnelEnrich validate --pipeline $enrich
 ```
 
 ## Inspect runs and preview cleanup
 
-For a GCS connection, set the bucket and connection ID from the configuration
+For a GCS pipeline, set the bucket and pipeline ID from the configuration
 and copy the run ID from the JSON run result. Include `--prefix` on both
 inspection commands if the destination sets a prefix.
 
 ```powershell
-$connection = 'CONNECTION_FILE'
+$pipeline = 'PIPELINE_FILE'
 $runId = '00000000-0000-0000-0000-000000000001'
 
-& $runnel status --connection $connection --run-id $runId --json
-& $ops history audit --connection $connection --json
-& $ops gc --connection $raw --json
+& $runnel status --pipeline $pipeline --run-id $runId --json
+& $ops history audit --pipeline $pipeline --json
+& $ops gc --pipeline $raw --json
 ```
 
 Garbage collection lists candidates by default; it deletes nothing without
@@ -97,11 +97,11 @@ Garbage collection lists candidates by default; it deletes nothing without
 If you use a DuckDB destination, use executables built with the `duckdb`
 feature. For dynamically linked executables, copy the matching Windows x86_64
 `duckdb.dll` into the executable directory before running them. Pass the DuckDB
-Connection document to `--connection`:
+Pipeline document to `--pipeline`:
 
 ```powershell
-& $runnel status --connection $connection --run-id $runId --json
-& $ops history audit --connection $connection --json
+& $runnel status --pipeline $pipeline --run-id $runId --json
+& $ops history audit --pipeline $pipeline --json
 ```
 
 See the [CLI reference](cli.md#exit-codes) for process exit codes.

@@ -12,35 +12,35 @@ use crate::{commit, destinations, execution, manifest, overlay, sources};
 
 use super::{CommitGranularity, ValidatedConfiguration, ValidationReport};
 
-/// The `limits` block of the connection a run will load: read before loading, because loading
+/// The `limits` block of the pipeline a run will load: read before loading, because loading
 /// may already read the source (dynamic streams). A document that cannot be read or parsed
 /// gives no limits here; loading then reports why.
-pub fn read_connection_limits(connection: Option<&Path>) -> execution::ConnectionLimits {
-    connection
+pub fn read_pipeline_limits(pipeline: Option<&Path>) -> execution::PipelineLimits {
+    pipeline
         .and_then(|path| {
-            let bytes = read_config_file(path, "connection").ok()?;
-            parse_document(&bytes, "connection", path).ok()
+            let bytes = read_config_file(path, "pipeline").ok()?;
+            parse_document(&bytes, "pipeline", path).ok()
         })
-        .map(|connection| execution::ConnectionLimits::from_connection(&connection))
+        .map(|pipeline| execution::PipelineLimits::from_pipeline(&pipeline))
         .unwrap_or_default()
 }
 
-/// The limits a stage of `tool` runs within, read before loading as [`read_connection_limits`] is.
+/// The limits a stage of `tool` runs within, read before loading as [`read_pipeline_limits`] is.
 ///
-/// A Connection that holds the old single block gives its own `limits`. A Connection that holds a
+/// A Pipeline that holds the old single block gives its own `limits`. A Pipeline that holds a
 /// map of stages gives a Runnel Transform stage its `limits` key and a Runnel Enrich stage none: the raw
-/// Connection's limits bound the extraction, never a stage (the run caps of a Runnel Enrich stage are in its
+/// Pipeline's limits bound the extraction, never a stage (the run caps of a Runnel Enrich stage are in its
 /// block).
 pub fn read_stage_limits(
-    connection: Option<&Path>,
+    pipeline: Option<&Path>,
     tool: crate::transform::Tool,
     stage: Option<&str>,
-) -> execution::ConnectionLimits {
-    let Some(document) = connection.and_then(|path| {
-        let bytes = read_config_file(path, "connection").ok()?;
-        parse_document(&bytes, "connection", path).ok()
+) -> execution::PipelineLimits {
+    let Some(document) = pipeline.and_then(|path| {
+        let bytes = read_config_file(path, "pipeline").ok()?;
+        parse_document(&bytes, "pipeline", path).ok()
     }) else {
-        return execution::ConnectionLimits::default();
+        return execution::PipelineLimits::default();
     };
     match crate::transform::select(&document, tool, stage) {
         Ok(entry) if entry.form == crate::transform::Form::Mapped => {
@@ -48,15 +48,15 @@ pub fn read_stage_limits(
                 .value
                 .get("limits")
                 .filter(|_| tool == crate::transform::Tool::Transform);
-            execution::ConnectionLimits::from_connection(&serde_json::json!({"limits": limits}))
+            execution::PipelineLimits::from_pipeline(&serde_json::json!({"limits": limits}))
         }
-        _ => execution::ConnectionLimits::from_connection(&document),
+        _ => execution::PipelineLimits::from_pipeline(&document),
     }
 }
 
 /// The `config_schema` a manifest declares: the JSON Schema of the values a Source supplies in
 /// `config`. A document that is not a Runnel manifest is refused, in the Airbyte declarative format
-/// included. This operation is local-only and does not require a connection, destination, secrets,
+/// included. This operation is local-only and does not require a pipeline, destination, secrets,
 /// or source execution.
 pub fn load_manifest_config_schema(path: &Path) -> Result<Value, ValidationFailure> {
     let bytes = read_config_file(path, "source")?;
@@ -103,10 +103,10 @@ pub fn load_manifest_config_schema(path: &Path) -> Result<Value, ValidationFailu
 
 pub(super) struct FinalizeInputs<'a> {
     pub(super) source: &'a Value,
-    pub(super) connection: &'a Value,
+    pub(super) pipeline: &'a Value,
     pub(super) destination: &'a Value,
     pub(super) source_bytes: Vec<u8>,
-    pub(super) connection_bytes: Vec<u8>,
+    pub(super) pipeline_bytes: Vec<u8>,
     pub(super) destination_bytes: Vec<u8>,
     pub(super) source_semantic_hash: String,
     pub(super) cursor_hash: String,
@@ -115,7 +115,7 @@ pub(super) struct FinalizeInputs<'a> {
     pub(super) dynamic_origin: bool,
     pub(super) destination_type: String,
     pub(super) manifest_bucket: String,
-    pub(super) connection_id: String,
+    pub(super) pipeline_id: String,
     pub(super) output_identity: crate::mapping::OutputIdentity,
     pub(super) external_destination: Option<Arc<dyn destinations::LoadedDestination>>,
     pub(super) object_destination: Option<Arc<dyn destinations::LoadedDestination>>,
@@ -129,10 +129,10 @@ pub(super) fn finalize_validated_configuration(
 ) -> Result<ValidatedConfiguration, ValidationFailure> {
     let FinalizeInputs {
         source,
-        connection,
+        pipeline,
         destination,
         source_bytes,
-        connection_bytes,
+        pipeline_bytes,
         destination_bytes,
         source_semantic_hash,
         cursor_hash,
@@ -141,7 +141,7 @@ pub(super) fn finalize_validated_configuration(
         dynamic_origin,
         destination_type,
         manifest_bucket,
-        connection_id,
+        pipeline_id,
         output_identity,
         external_destination,
         object_destination,
@@ -178,8 +178,8 @@ pub(super) fn finalize_validated_configuration(
             })?;
     }
     let selected_streams = plan.selected_stream_descriptors();
-    let mut commit_granularity = CommitGranularity::from_connection(connection);
-    if !connection
+    let mut commit_granularity = CommitGranularity::from_pipeline(pipeline);
+    if !pipeline
         .as_object()
         .is_some_and(|fields| fields.contains_key("commit_granularity"))
         && let [stream] = selected_streams.as_slice()
@@ -206,15 +206,15 @@ pub(super) fn finalize_validated_configuration(
     {
         return Err(ValidationFailure(vec![diagnostic(
             "RNL-COMMIT-GRANULARITY-INVALID",
-            "connection",
+            "pipeline",
             "/commit_granularity",
             "commit_granularity window needs an unpartitioned stream with a stepped datetime cursor, or a per-partition datetime child with one unpartitioned, stepped datetime parent and incremental_dependency.",
         )]));
     }
     let cursor_identities =
-        build_stream_cursor_identities(source, connection, &plan, &manifest_version)?;
-    plan.set_interval_policy(connection);
-    plan.set_source_identity_bound(connection.get("source_identity").is_some());
+        build_stream_cursor_identities(source, pipeline, &plan, &manifest_version)?;
+    plan.set_interval_policy(pipeline);
+    plan.set_source_identity_bound(pipeline.get("source_identity").is_some());
     plan.set_stream_cursor_identities(cursor_identities);
     let report = ValidationReport {
         manifest_policy,
@@ -225,8 +225,8 @@ pub(super) fn finalize_validated_configuration(
         dynamic_source_origin: dynamic_origin,
         source_sha256: sha256(&source_bytes),
         source_semantic_sha256: source_semantic_hash,
-        connection_sha256: sha256(&connection_bytes),
-        connection_semantic_sha256: semantic_sha256(connection)
+        pipeline_sha256: sha256(&pipeline_bytes),
+        pipeline_semantic_sha256: semantic_sha256(pipeline)
             .map_err(|error| ValidationFailure(vec![error]))?,
         destination_sha256: sha256(&destination_bytes),
         destination_semantic_sha256: semantic_sha256(destination)
@@ -239,8 +239,8 @@ pub(super) fn finalize_validated_configuration(
         schema_version: commit::MANIFEST_INPUTS_SCHEMA_VERSION,
         source_sha256: report.source_sha256.clone(),
         source_semantic_sha256: report.source_semantic_sha256.clone(),
-        connection_sha256: report.connection_sha256.clone(),
-        connection_semantic_sha256: report.connection_semantic_sha256.clone(),
+        pipeline_sha256: report.pipeline_sha256.clone(),
+        pipeline_semantic_sha256: report.pipeline_semantic_sha256.clone(),
         destination_sha256: report.destination_sha256.clone(),
         destination_semantic_sha256: report.destination_semantic_sha256.clone(),
         source_type: Some(sources::SourceType::API.as_str().to_owned()),
@@ -253,9 +253,9 @@ pub(super) fn finalize_validated_configuration(
     Ok(ValidatedConfiguration {
         report,
         plan,
-        connection_id,
+        pipeline_id,
         source_bytes,
-        connection_bytes,
+        pipeline_bytes,
         destination_bytes,
         output_identity,
         destination_type,
@@ -266,14 +266,14 @@ pub(super) fn finalize_validated_configuration(
         resolver_secret_pins: BTreeMap::new(),
         resolver_report: execution::ExecutionReport::default(),
         resolver_elapsed: Duration::ZERO,
-        connection_dir: None,
-        normalized_config: super::normalized::redacted_config(source, connection),
+        pipeline_dir: None,
+        normalized_config: super::normalized::redacted_config(source, pipeline),
     })
 }
 
 pub(super) fn build_stream_cursor_identities(
     source: &Value,
-    connection: &Value,
+    pipeline: &Value,
     plan: &execution::ExecutionPlan,
     manifest_version: &str,
 ) -> Result<BTreeMap<usize, commit::CursorIdentity>, ValidationFailure> {
@@ -282,7 +282,7 @@ pub(super) fn build_stream_cursor_identities(
         let (namespace, name) = serde_json::from_str(&selected.stream_key).map_err(|_| {
             ValidationFailure(vec![diagnostic(
                 "RNL-STREAM-UNDECLARED",
-                "connection",
+                "pipeline",
                 "/streams",
                 "Selected stream has an invalid descriptor.",
             )])
@@ -291,7 +291,7 @@ pub(super) fn build_stream_cursor_identities(
         let identity = crate::validation::stream_cursor_identity(
             source,
             &descriptor,
-            connection,
+            pipeline,
             manifest_version,
         )
         .map_err(|error| ValidationFailure(vec![error]))?;

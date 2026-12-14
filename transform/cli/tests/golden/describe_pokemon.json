@@ -5,15 +5,15 @@
       "id": "pokemon-transform",
       "inputs": [
         {
-          "origin_connection": "pokemon",
+          "origin_pipeline": "pokemon",
           "relation": "pokemon",
           "stream": "pokemon"
         }
       ],
       "outputs": [
         {
-          "connection_id": "pokemon-transform--pokemon",
           "order_by": null,
+          "pipeline_id": "pokemon-transform--pokemon",
           "primary_key": [
             "name",
             "url"

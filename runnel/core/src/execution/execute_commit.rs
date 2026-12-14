@@ -46,7 +46,7 @@ impl ExecutionPlan {
     pub fn execute_and_commit_selected_streams<S: CompletingRecordSink>(
         &self,
         store: &mut impl crate::commit::CommitControlPort,
-        connection_id: &str,
+        pipeline_id: &str,
         run_id: String,
         attempt_id: String,
         owner: &str,
@@ -61,7 +61,7 @@ impl ExecutionPlan {
     ) -> std::result::Result<CommittedExecution, CommittedExecutionError> {
         self.execute_and_commit_selected_streams_with_destination_pins(
             store,
-            connection_id,
+            pipeline_id,
             run_id,
             attempt_id,
             owner,
@@ -83,7 +83,7 @@ impl ExecutionPlan {
     pub(super) fn execute_and_commit<S: CompletingRecordSink>(
         &self,
         store: &mut impl crate::commit::CommitControlPort,
-        connection_id: &str,
+        pipeline_id: &str,
         run_id: String,
         attempt_id: String,
         owner: &str,
@@ -101,7 +101,7 @@ impl ExecutionPlan {
     ) -> std::result::Result<CommittedExecution, CommittedExecutionError> {
         let result = self.execute_and_commit_unsettled(
             store,
-            connection_id,
+            pipeline_id,
             run_id,
             attempt_id,
             owner,
@@ -130,7 +130,7 @@ impl ExecutionPlan {
     fn execute_and_commit_unsettled<S: CompletingRecordSink>(
         &self,
         store: &mut impl crate::commit::CommitControlPort,
-        connection_id: &str,
+        pipeline_id: &str,
         run_id: String,
         attempt_id: String,
         owner: &str,
@@ -201,7 +201,7 @@ impl ExecutionPlan {
                 let (claim, hold) = super::execute_repair::claim_repair(
                     resolution,
                     store,
-                    connection_id,
+                    pipeline_id,
                     &attempt_id,
                     owner,
                     lease_policy,
@@ -214,7 +214,7 @@ impl ExecutionPlan {
             None => (
                 claim_selected_run(
                     store,
-                    connection_id,
+                    pipeline_id,
                     &run_id,
                     &attempt_id,
                     owner,
@@ -254,7 +254,7 @@ impl ExecutionPlan {
             deferred_metadata,
         } = self.prepare_selected_streams(
             store,
-            connection_id,
+            pipeline_id,
             &run_id,
             &attempt_id,
             owner,
@@ -275,7 +275,7 @@ impl ExecutionPlan {
         let Some(remaining_work) = remaining_work else {
             crate::commit::finish_failed_run(
                 store,
-                connection_id,
+                pipeline_id,
                 &run_id,
                 &attempt_id,
                 owner,
@@ -306,7 +306,7 @@ impl ExecutionPlan {
         ) = {
             let mut supervisor = DestinationRunControl {
                 store,
-                connection_id,
+                pipeline_id,
                 run_id: &run_id,
                 attempt_id: &attempt_id,
                 owner,
@@ -375,7 +375,7 @@ impl ExecutionPlan {
                 .is_some_and(|error| !error.allows_continuation())
             {
                 let holder = crate::commit::Holder {
-                    connection_id,
+                    pipeline_id,
                     run_id: &run_id,
                     attempt_id: &attempt_id,
                     owner,
@@ -412,7 +412,7 @@ impl ExecutionPlan {
                     return Err(CommittedExecutionError::Commit(error));
                 }
                 if matches!(error.primary_error(), ExecutionError::QualityCheckFailed) {
-                    let holder = (connection_id, run_id.as_str(), attempt_id.as_str());
+                    let holder = (pipeline_id, run_id.as_str(), attempt_id.as_str());
                     self.record_quality(store, holder, "stopped", lease_policy.renewal_timeout);
                 }
                 let (status, safe_code) = match error.primary_error() {
@@ -430,7 +430,7 @@ impl ExecutionPlan {
                 };
                 crate::commit::finish_failed_run_with_diagnostic(
                     store,
-                    connection_id,
+                    pipeline_id,
                     &run_id,
                     &attempt_id,
                     owner,
@@ -490,7 +490,7 @@ impl ExecutionPlan {
             // generation the latest renewal produced.
             let mut supervisor = DestinationRunControl {
                 store: &mut *store,
-                connection_id,
+                pipeline_id,
                 run_id: &run_id,
                 attempt_id: &attempt_id,
                 owner,
@@ -658,7 +658,7 @@ impl ExecutionPlan {
             // is held), so the lease is supervised in every write mode.
             let mut supervisor = DestinationRunControl {
                 store: &mut *store,
-                connection_id,
+                pipeline_id,
                 run_id: &run_id,
                 attempt_id: &attempt_id,
                 owner,
@@ -724,7 +724,7 @@ impl ExecutionPlan {
                     });
                 if !error.allows_continuation() {
                     let holder = crate::commit::Holder {
-                        connection_id,
+                        pipeline_id,
                         run_id: &run_id,
                         attempt_id: &attempt_id,
                         owner,
@@ -739,7 +739,7 @@ impl ExecutionPlan {
                 }
                 crate::commit::finish_failed_run_with_diagnostic(
                     store,
-                    connection_id,
+                    pipeline_id,
                     &run_id,
                     &attempt_id,
                     owner,
@@ -758,7 +758,7 @@ impl ExecutionPlan {
         if cancellation.is_cancelled() {
             crate::commit::finish_failed_run(
                 store,
-                connection_id,
+                pipeline_id,
                 &run_id,
                 &attempt_id,
                 owner,
@@ -793,7 +793,7 @@ impl ExecutionPlan {
                 if replaced.iter().any(|&index| index >= previous_refs.len()) {
                     let _ = crate::commit::finish_failed_run(
                         store,
-                        connection_id,
+                        pipeline_id,
                         &run_id,
                         &attempt_id,
                         owner,
@@ -838,7 +838,7 @@ impl ExecutionPlan {
                     preflights.len() == 1
                         || Self::output_object_is_for_stream(
                             &object.path,
-                            connection_id,
+                            pipeline_id,
                             &run_id,
                             &attempt_id,
                             &super::stream_dir(&destination.stream_dirs, *stream_index),
@@ -852,7 +852,7 @@ impl ExecutionPlan {
                     .source_schema_observations
                     .get(stream_index)
                     .copied(),
-                connection_id: connection_id.to_owned(),
+                pipeline_id: pipeline_id.to_owned(),
                 run_id: run_id.clone(),
                 attempt_id: attempt_id.clone(),
                 stream: self.selected_stream_keys[position].clone(),
@@ -899,7 +899,7 @@ impl ExecutionPlan {
         {
             let _ = crate::commit::finish_failed_run(
                 store,
-                connection_id,
+                pipeline_id,
                 &run_id,
                 &attempt_id,
                 owner,
@@ -916,7 +916,7 @@ impl ExecutionPlan {
         if cancellation.is_cancelled() {
             crate::commit::finish_failed_run(
                 store,
-                connection_id,
+                pipeline_id,
                 &run_id,
                 &attempt_id,
                 owner,
@@ -941,7 +941,7 @@ impl ExecutionPlan {
             })
         {
             let holder = crate::commit::Holder {
-                connection_id,
+                pipeline_id,
                 run_id: &run_id,
                 attempt_id: &attempt_id,
                 owner,
@@ -955,7 +955,7 @@ impl ExecutionPlan {
             );
             crate::commit::finish_failed_run(
                 store,
-                connection_id,
+                pipeline_id,
                 &run_id,
                 &attempt_id,
                 owner,
@@ -990,7 +990,7 @@ impl ExecutionPlan {
             let _commit_span = crate::telemetry::Phase::start("runnel.commit");
             let mut control = DestinationRunControl {
                 store: &mut *store,
-                connection_id,
+                pipeline_id,
                 run_id: &run_id,
                 attempt_id: &attempt_id,
                 owner,
@@ -1042,7 +1042,7 @@ impl ExecutionPlan {
             Err(crate::commit::CommitError::Cancelled) => {
                 crate::commit::finish_failed_run(
                     store,
-                    connection_id,
+                    pipeline_id,
                     &run_id,
                     &attempt_id,
                     owner,
@@ -1071,7 +1071,7 @@ impl ExecutionPlan {
                         | crate::commit::CommitError::ConcurrentModification
                 ) {
                     let holder = crate::commit::Holder {
-                        connection_id,
+                        pipeline_id,
                         run_id: &run_id,
                         attempt_id: &attempt_id,
                         owner,
@@ -1086,7 +1086,7 @@ impl ExecutionPlan {
                 }
                 let finished = crate::commit::finish_failed_run(
                     store,
-                    connection_id,
+                    pipeline_id,
                     &run_id,
                     &attempt_id,
                     owner,
@@ -1108,10 +1108,10 @@ impl ExecutionPlan {
             }
         };
         if let Some(checkpoints) = freshness_checkpoints {
-            self.record_freshness(connection_id, &checkpoints, clock);
+            self.record_freshness(pipeline_id, &checkpoints, clock);
         }
         if commit.idle.is_none() {
-            let holder = (connection_id, run_id.as_str(), attempt_id.as_str());
+            let holder = (pipeline_id, run_id.as_str(), attempt_id.as_str());
             self.record_quality(store, holder, "committed", lease_policy.renewal_timeout);
         }
         let prior_requests = outcome.report.requests;
@@ -1135,14 +1135,14 @@ impl ExecutionPlan {
 
     pub(super) fn output_object_is_for_stream(
         path: &str,
-        connection_id: &str,
+        pipeline_id: &str,
         run_id: &str,
         attempt_id: &str,
         stream_dir: &str,
     ) -> bool {
         let parts = path.split('/').collect::<Vec<_>>();
         parts.windows(5).enumerate().any(|(index, window)| {
-            window == ["staging", connection_id, run_id, attempt_id, stream_dir]
+            window == ["staging", pipeline_id, run_id, attempt_id, stream_dir]
                 && parts.len() > index + 5
         })
     }

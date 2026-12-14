@@ -122,7 +122,7 @@ impl AlternatingValidation {
                 attempt
             );
             let context = runnel_core::mapping::RecordContext {
-                connection_id: CONNECTION_ID.into(),
+                pipeline_id: PIPELINE_ID.into(),
                 stream_key: self.stream_key.clone(),
                 record_offset: 0,
                 generation_id: generation,
@@ -169,9 +169,9 @@ fn run_alternating_dates(pages: usize, delay: Duration) {
         ),
     )
     .unwrap();
-    let loaded = fixture_connection::load(
+    let loaded = fixture_pipeline::load(
         &dir.join("manifest.json"),
-        &dir.join("connection.yaml"),
+        &dir.join("pipeline.yaml"),
         &destination,
     )
     .unwrap();
@@ -456,12 +456,12 @@ fn source_of(streams: Vec<Value>) -> Value {
     })
 }
 
-/// Write a shape's three documents and return their paths: source, connection, destination.
-/// The limits of a gate run of the shipped binary, as the Connection's `limits` block. The command
-/// line has no limit flags; a Connection document carries them.
+/// Write a shape's three documents and return their paths: source, pipeline, destination.
+/// The limits of a gate run of the shipped binary, as the Pipeline's `limits` block. The command
+/// line has no limit flags; a Pipeline document carries them.
 pub(super) const GATE_LIMITS: &str = "limits:\n  max_records: 1000000\n  max_pages: 10000\n  max_requests: 10000\n  max_response_bytes: 33554432\n  max_total_bytes: 4294967296\n  deadline_seconds: 900\n";
 
-/// The documents of [`write_shape`], with [`GATE_LIMITS`] in the Connection settings: what a child
+/// The documents of [`write_shape`], with [`GATE_LIMITS`] in the Pipeline settings: what a child
 /// `runnel` process reads. The in-process workloads pass their limits to the executor instead.
 pub(super) fn write_shape_for_binary(
     name: &str,
@@ -479,7 +479,7 @@ fn write_shape(name: &str, source: &Value, selected: &[&str]) -> [PathBuf; 3] {
     let dir = scenario_dir(name);
     let paths = [
         dir.join("manifest.json"),
-        dir.join("connection.yaml"),
+        dir.join("pipeline.yaml"),
         dir.join("destination.yaml"),
     ];
     std::fs::write(&paths[0], serde_json::to_vec(source).unwrap()).unwrap();
@@ -489,7 +489,7 @@ fn write_shape(name: &str, source: &Value, selected: &[&str]) -> [PathBuf; 3] {
         .collect();
     std::fs::write(
         &paths[1],
-        format!("id: {CONNECTION_ID}\nnetwork:\n  allow_hosts: [localhost]\nstreams:\n{streams}"),
+        format!("id: {PIPELINE_ID}\nnetwork:\n  allow_hosts: [localhost]\nstreams:\n{streams}"),
     )
     .unwrap();
     std::fs::write(
@@ -509,8 +509,8 @@ fn load_shape(
     resources: Option<ResourceLimits>,
 ) -> runnel_core::ValidatedConfiguration {
     object_fixtures::register_objects();
-    let [manifest, connection, destination] = write_shape(name, source, selected);
-    let mut loaded = fixture_connection::load(&manifest, &connection, &destination)
+    let [manifest, pipeline, destination] = write_shape(name, source, selected);
+    let mut loaded = fixture_pipeline::load(&manifest, &pipeline, &destination)
         .unwrap_or_else(|_| panic!("{name}: synthetic configuration must validate"));
     if let Some(resources) = resources {
         loaded.plan.set_resources(resources).unwrap();
@@ -824,7 +824,7 @@ fn gate_multi_worker_pressure_refused() {
         refused.error
     );
     assert!(
-        store.view_objects(CONNECTION_ID).is_empty(),
+        store.view_objects(PIPELINE_ID).is_empty(),
         "a refused run publishes nothing"
     );
     print_gate_result(
@@ -1056,16 +1056,15 @@ impl ChildPeak {
 fn run_dry_run(name: &str, source: &Value, provider: &TlsProvider) -> (Value, u64) {
     let binary =
         std::env::var("GATE_RUNNEL").expect("GATE_RUNNEL names the production runnel binary");
-    let [manifest, connection, destination] = write_shape_for_binary(name, source, &["items"]);
-    // The command takes the one connection document, which names its source and destination.
-    let documents =
-        fixture_connection::ConnectionFixture::new(&manifest, &connection, &destination)
-            .unwrap_or_else(|_| panic!("{name}: synthetic configuration must validate"));
+    let [manifest, pipeline, destination] = write_shape_for_binary(name, source, &["items"]);
+    // The command takes the one pipeline document, which names its source and destination.
+    let documents = fixture_pipeline::PipelineFixture::new(&manifest, &pipeline, &destination)
+        .unwrap_or_else(|_| panic!("{name}: synthetic configuration must validate"));
     let certificate = scenario_dir(name).join("provider.pem");
     std::fs::write(&certificate, &provider.certificate_pem).unwrap();
     let mut child = std::process::Command::new(binary)
-        .args(["dry-run", "--json", "--connection"])
-        .arg(&documents.connection)
+        .args(["dry-run", "--json", "--pipeline"])
+        .arg(&documents.pipeline)
         .arg("--sample-pages=10000")
         .env("SSL_CERT_FILE", &certificate)
         .stdout(std::process::Stdio::piped())

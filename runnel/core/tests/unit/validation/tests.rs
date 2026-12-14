@@ -2,10 +2,10 @@ use super::*;
 use serde_json::json;
 
 #[test]
-fn inline_secret_scan_covers_connection_and_destination_documents() {
+fn inline_secret_scan_covers_pipeline_and_destination_documents() {
     for (document, value) in [
         (
-            "connection",
+            "pipeline",
             json!({"credentials":{"password":"do-not-print"}}),
         ),
         ("destination", json!({"api_token":"do-not-print"})),
@@ -32,8 +32,8 @@ fn a_destination_setting_may_name_a_secret_but_never_hold_one() {
     crate::secrets::register_syntax(std::sync::Arc::new(crate::secrets::EnvSyntax));
     let reference = json!({"password_secret": "env:DB_PASSWORD"});
     assert!(scan(reference.clone(), "destination").is_empty());
-    // The same field in a connection document is still scanned, and so is a literal password.
-    assert!(!scan(reference, "connection").is_empty());
+    // The same field in a pipeline document is still scanned, and so is a literal password.
+    assert!(!scan(reference, "pipeline").is_empty());
     let literal = scan(json!({"password_secret": "do-not-print"}), "destination");
     assert_eq!(literal[0].code, "RNL-INLINE-SECRET");
     assert!(
@@ -46,9 +46,9 @@ fn a_destination_setting_may_name_a_secret_but_never_hold_one() {
 #[test]
 fn client_certificate_must_name_a_secret_reference() {
     let reference = "projects/p/secrets/client/versions/1";
-    let check = |connection: Value| {
+    let check = |pipeline: Value| {
         let mut errors = Vec::new();
-        validate_client_certificate(&connection, &mut errors);
+        validate_client_certificate(&pipeline, &mut errors);
         errors
     };
     let named = |field: Value| json!({"secrets": {"client_pem": reference}, "network": {"client_certificate": field}});
@@ -64,18 +64,18 @@ fn client_certificate_must_name_a_secret_reference() {
         assert_eq!(errors.len(), 1, "{field}");
         assert_eq!(errors[0].code, "RNL-SECRET-REFERENCE-REQUIRED", "{field}");
         assert_eq!(errors[0].path, "/network/client_certificate");
-        assert_eq!(errors[0].document, "connection");
+        assert_eq!(errors[0].document, "pipeline");
     }
     // Not a string, empty, or longer than 128 bytes: a valid dotted key of 129 bytes.
     let long = format!("{}.{}", "a".repeat(64), "b".repeat(64));
-    let long_connection = json!({
+    let long_pipeline = json!({
         "secrets": {long.clone(): reference},
         "network": {"client_certificate": long},
     });
-    for connection in [named(json!(7)), named(json!("")), long_connection] {
-        let errors = check(connection.clone());
-        assert_eq!(errors.len(), 1, "{connection}");
-        assert_eq!(errors[0].code, "RNL-CONNECTION-CLIENT-CERTIFICATE-INVALID");
+    for pipeline in [named(json!(7)), named(json!("")), long_pipeline] {
+        let errors = check(pipeline.clone());
+        assert_eq!(errors.len(), 1, "{pipeline}");
+        assert_eq!(errors[0].code, "RNL-PIPELINE-CLIENT-CERTIFICATE-INVALID");
         assert_eq!(errors[0].path, "/network/client_certificate");
     }
     // The message and path never echo the rejected value.
@@ -84,16 +84,16 @@ fn client_certificate_must_name_a_secret_reference() {
 }
 
 #[test]
-fn client_certificate_is_a_known_connection_field() {
+fn client_certificate_is_a_known_pipeline_field() {
     let source = json!({});
     let destination = json!({"type": "gcs", "bucket": "example"});
-    let connection = json!({
+    let pipeline = json!({
         "id": "mtls-example",
         "streams": [],
         "secrets": {"client_pem": "projects/p/secrets/client/versions/1"},
         "network": {"client_certificate": "client_pem"},
     });
-    let errors = crate::validate_configs(&source, &connection, &destination);
+    let errors = crate::validate_configs(&source, &pipeline, &destination);
     assert!(
         errors
             .iter()
@@ -184,7 +184,7 @@ fn chained_local_references_resolve_and_cycles_fail_closed() {
 
 #[test]
 fn the_token_limits_of_an_enrich_block_are_not_credentials() {
-    let connection = json!({"enrich": {
+    let pipeline = json!({"enrich": {
         "rate": {"tokens_per_minute": 2000000},
         "budget": {
             "max_input_tokens_per_item": 200000,
@@ -195,12 +195,12 @@ fn the_token_limits_of_an_enrich_block_are_not_credentials() {
         }
     }});
     let mut errors = Vec::new();
-    inspect_inline_secrets(&connection, "connection", "", &mut errors);
+    inspect_inline_secrets(&pipeline, "pipeline", "", &mut errors);
     assert!(errors.is_empty(), "{errors:?}");
     // A credential in the same block is still one.
-    let connection = json!({"enrich": {"rate": {"tokens_per_minute": 1}, "api_token": "abc"}});
+    let pipeline = json!({"enrich": {"rate": {"tokens_per_minute": 1}, "api_token": "abc"}});
     let mut errors = Vec::new();
-    inspect_inline_secrets(&connection, "connection", "", &mut errors);
+    inspect_inline_secrets(&pipeline, "pipeline", "", &mut errors);
     assert_eq!(errors.len(), 1, "{errors:?}");
     assert_eq!(errors[0].path, "/enrich/api_token");
 }
@@ -327,7 +327,7 @@ fn oauth_inline_secret_exemptions_hold_only_for_known_fields_in_authenticator_po
 fn a_whole_value_config_read_is_a_reference_whatever_its_spacing_and_a_default_is_not() {
     let flagged = |value: &str| {
         let mut errors = Vec::new();
-        inspect_inline_secrets(&json!({"password": value}), "connection", "", &mut errors);
+        inspect_inline_secrets(&json!({"password": value}), "pipeline", "", &mut errors);
         !errors.is_empty()
     };
     for reference in [
@@ -493,13 +493,13 @@ fn non_string_credential_values_are_rejected() {
         json!(["secret"]),
     ] {
         let mut errors = Vec::new();
-        inspect_inline_secrets(&json!({"api_key": secret}), "connection", "", &mut errors);
+        inspect_inline_secrets(&json!({"api_key": secret}), "pipeline", "", &mut errors);
         assert_eq!(errors[0].code, "RNL-INLINE-SECRET");
     }
 }
 
 #[test]
-fn connection_schedule_accepts_google_cron_subset_and_rejects_invalid_values() {
+fn pipeline_schedule_accepts_google_cron_subset_and_rejects_invalid_values() {
     assert!(valid_schedule("*/15 * * * *"));
     assert!(valid_schedule("0,30 8-18/2 * 1,6,12 1-5"));
     assert!(valid_schedule("0 0 * * 7"));
@@ -548,7 +548,7 @@ fn cursor_identity_tracks_selected_cursor_subtree_in_any_sync_mode() {
 fn a_destination_declared_not_compiled_reports_one_diagnostic_naming_its_feature() {
     destinations::register_not_compiled("absent-direct", "absent-direct-feature", None).unwrap();
     let source = json!({"streams":[{"name":"items"}]});
-    let connection = json!({"id":"sample","streams":[{"name":"items","sync_mode":"full_refresh"}]});
+    let pipeline = json!({"id":"sample","streams":[{"name":"items","sync_mode":"full_refresh"}]});
     // Fields only the missing adapter knows, and a dedup mode whose stream
     // rules (primary key, typed cursor) this source does not meet, are not
     // checked: the missing feature is the one diagnostic.
@@ -556,7 +556,7 @@ fn a_destination_declared_not_compiled_reports_one_diagnostic_naming_its_feature
         "type":"absent-direct", "project_id":"demo", "dataset_id":"analytics",
         "write_mode":"append_deduped", "schema":{"type":"object"}
     });
-    let errors = validate_configs(&source, &connection, &destination);
+    let errors = validate_configs(&source, &pipeline, &destination);
     assert_eq!(errors.len(), 1, "{errors:?}");
     assert_eq!(errors[0].code, crate::adapters::ADAPTER_NOT_COMPILED);
     assert_eq!(errors[0].document, "destination");
@@ -570,9 +570,9 @@ fn a_destination_declared_not_compiled_reports_one_diagnostic_naming_its_feature
 #[test]
 fn incremental_overwrite_pair_is_rejected() {
     let source = json!({"streams":[{"name":"items"}]});
-    let connection = json!({"id":"sample","streams":[{"name":"items","sync_mode":"incremental"}]});
+    let pipeline = json!({"id":"sample","streams":[{"name":"items","sync_mode":"incremental"}]});
     let destination = json!({"type":"gcs","bucket":"example","format":"avro","write_mode":"overwrite","schema":{"type":"object"}});
-    let errors = validate_configs(&source, &connection, &destination);
+    let errors = validate_configs(&source, &pipeline, &destination);
     assert!(
         errors
             .iter()
@@ -584,15 +584,14 @@ fn incremental_overwrite_pair_is_rejected() {
 fn the_removed_output_options_are_unknown_destination_fields() {
     let source = json!({"streams":[{"name":"items", "primary_key":"id",
         "schema_loader":{"schema":{"type":"object", "properties":{"id":{"type":"integer"}}}}}]});
-    let connection =
-        json!({"id":"layout", "streams":[{"name":"items", "sync_mode":"full_refresh"}]});
+    let pipeline = json!({"id":"layout", "streams":[{"name":"items", "sync_mode":"full_refresh"}]});
     let destination = json!({"type":"gcs", "bucket":"example-bucket", "format":"avro", "write_mode":"overwrite_deduped",
         "schema":{"type":"object", "properties":{"id":{"type":"integer"}}}});
-    assert!(validate_configs(&source, &connection, &destination).is_empty());
+    assert!(validate_configs(&source, &pipeline, &destination).is_empty());
     for (option, value) in [("column_profile", "runnel"), ("record_layout", "direct")] {
         let mut removed = destination.clone();
         removed[option] = json!(value);
-        let errors = validate_configs(&source, &connection, &removed);
+        let errors = validate_configs(&source, &pipeline, &removed);
         assert_eq!(errors.len(), 1, "{errors:?}");
         assert_eq!(errors[0].code, "RNL-DOCUMENT-UNKNOWN-FIELD");
         assert_eq!(errors[0].path, format!("/{option}"));
@@ -615,26 +614,26 @@ fn destination_sync_mode_matrix_accepts_only_the_five_airbyte_pairs() {
     };
 
     for write_mode in ["append", "overwrite", "overwrite_deduped"] {
-        let connection =
+        let pipeline =
             json!({"id":"sample","streams":[{"name":"items","sync_mode":"full_refresh"}]});
         assert!(
-            validate_configs(&source, &connection, &destination(write_mode)).is_empty(),
+            validate_configs(&source, &pipeline, &destination(write_mode)).is_empty(),
             "full_refresh + {write_mode} should validate"
         );
     }
     for write_mode in ["append", "append_deduped"] {
-        let connection =
+        let pipeline =
             json!({"id":"sample","streams":[{"name":"items","sync_mode":"incremental"}]});
         assert!(
-            validate_configs(&source, &connection, &destination(write_mode)).is_empty(),
+            validate_configs(&source, &pipeline, &destination(write_mode)).is_empty(),
             "incremental + {write_mode} should validate"
         );
     }
     for write_mode in ["overwrite", "overwrite_deduped"] {
-        let connection =
+        let pipeline =
             json!({"id":"sample","streams":[{"name":"items","sync_mode":"incremental"}]});
         assert!(
-            validate_configs(&source, &connection, &destination(write_mode))
+            validate_configs(&source, &pipeline, &destination(write_mode))
                 .iter()
                 .any(|error| error.code == "RNL-SYNC-DESTINATION-INCOMPATIBLE"),
             "incremental + {write_mode} should be rejected"
@@ -683,13 +682,13 @@ fn primary_key_paths_must_exist_in_the_source_schema() {
             }}
         }]
     });
-    let connection = json!({"id":"sample","streams":[{"name":"items","sync_mode":"full_refresh"}]});
+    let pipeline = json!({"id":"sample","streams":[{"name":"items","sync_mode":"full_refresh"}]});
     let destination = json!({"type":"gcs","bucket":"example","format":"avro","write_mode":"overwrite","schema":{"type":"object"}});
-    assert!(validate_configs(&source, &connection, &destination).is_empty());
+    assert!(validate_configs(&source, &pipeline, &destination).is_empty());
 
     let mut dedup_destination = destination.clone();
     dedup_destination["write_mode"] = json!("append_deduped");
-    let valid_dedup_errors = validate_configs(&source, &connection, &dedup_destination);
+    let valid_dedup_errors = validate_configs(&source, &pipeline, &dedup_destination);
     assert!(
         !valid_dedup_errors
             .iter()
@@ -698,7 +697,7 @@ fn primary_key_paths_must_exist_in_the_source_schema() {
 
     let mut invalid_source = source;
     invalid_source["streams"][0]["primary_key"] = json!([["tenant", "missing"]]);
-    let errors = validate_configs(&invalid_source, &connection, &dedup_destination);
+    let errors = validate_configs(&invalid_source, &pipeline, &dedup_destination);
     assert!(errors.iter().any(|error| {
         error.code == "RNL-PRIMARY-KEY-SCHEMA-MISMATCH" && error.path == "/streams/0/primary_key"
     }));
@@ -719,7 +718,7 @@ fn primary_keys_are_validated_only_for_selected_streams_in_dedup_modes() {
             {"$ref":"#/definitions/items"}
         ]
     });
-    let connection = json!({"id":"sample","streams":[{"name":"items","sync_mode":"full_refresh"}]});
+    let pipeline = json!({"id":"sample","streams":[{"name":"items","sync_mode":"full_refresh"}]});
     let destination = |write_mode| {
         json!({
             "type":"gcs", "bucket":"example", "format":"avro",
@@ -727,21 +726,20 @@ fn primary_keys_are_validated_only_for_selected_streams_in_dedup_modes() {
         })
     };
 
-    // Unselected streams with odd or missing keys never block a connection.
+    // Unselected streams with odd or missing keys never block a pipeline.
     for write_mode in ["append", "overwrite", "overwrite_deduped"] {
-        let errors = validate_configs(&source, &connection, &destination(write_mode));
+        let errors = validate_configs(&source, &pipeline, &destination(write_mode));
         assert!(errors.is_empty(), "{write_mode}: {errors:?}");
     }
 
     // A selected stream's odd key is irrelevant outside dedup modes.
-    let odd_connection =
-        json!({"id":"sample","streams":[{"name":"odd","sync_mode":"full_refresh"}]});
-    assert!(validate_configs(&source, &odd_connection, &destination("append")).is_empty());
-    let errors = validate_configs(&source, &odd_connection, &destination("overwrite_deduped"));
+    let odd_pipeline = json!({"id":"sample","streams":[{"name":"odd","sync_mode":"full_refresh"}]});
+    assert!(validate_configs(&source, &odd_pipeline, &destination("append")).is_empty());
+    let errors = validate_configs(&source, &odd_pipeline, &destination("overwrite_deduped"));
     assert!(errors.iter().any(|error| {
         error.code == "RNL-PRIMARY-KEY-INVALID" && error.path == "/streams/0/primary_key"
     }));
-    let errors = validate_configs(&source, &odd_connection, &destination("append_deduped"));
+    let errors = validate_configs(&source, &odd_pipeline, &destination("append_deduped"));
     assert!(errors.iter().any(|error| {
         error.code == "RNL-PRIMARY-KEY-INVALID" && error.path == "/streams/0/primary_key"
     }));
@@ -749,50 +747,50 @@ fn primary_keys_are_validated_only_for_selected_streams_in_dedup_modes() {
     // Airbyte's empty-list form means "no key": fine for append, rejected for dedup.
     let mut empty_list = source.clone();
     empty_list["definitions"]["items"]["primary_key"] = json!([]);
-    assert!(validate_configs(&empty_list, &connection, &destination("append")).is_empty());
-    let errors = validate_configs(&empty_list, &connection, &destination("overwrite_deduped"));
+    assert!(validate_configs(&empty_list, &pipeline, &destination("append")).is_empty());
+    let errors = validate_configs(&empty_list, &pipeline, &destination("overwrite_deduped"));
     assert!(errors.iter().any(|error| {
         error.code == "RNL-PRIMARY-KEY-REQUIRED" && error.path == "/streams/2/primary_key"
     }));
-    let errors = validate_configs(&empty_list, &connection, &destination("append_deduped"));
+    let errors = validate_configs(&empty_list, &pipeline, &destination("append_deduped"));
     assert!(errors.iter().any(|error| {
         error.code == "RNL-PRIMARY-KEY-REQUIRED" && error.path == "/streams/2/primary_key"
     }));
 
     // Selected keyless streams still fail closed in dedup modes, at the manifest index.
-    let keyless_connection =
+    let keyless_pipeline =
         json!({"id":"sample","streams":[{"name":"keyless","sync_mode":"full_refresh"}]});
     let errors = validate_configs(
         &source,
-        &keyless_connection,
+        &keyless_pipeline,
         &destination("overwrite_deduped"),
     );
     assert!(errors.iter().any(|error| {
         error.code == "RNL-PRIMARY-KEY-REQUIRED" && error.path == "/streams/1/primary_key"
     }));
-    let errors = validate_configs(&source, &keyless_connection, &destination("append_deduped"));
+    let errors = validate_configs(&source, &keyless_pipeline, &destination("append_deduped"));
     assert!(errors.iter().any(|error| {
         error.code == "RNL-PRIMARY-KEY-REQUIRED" && error.path == "/streams/1/primary_key"
     }));
     let mut mismatched = source;
     mismatched["definitions"]["items"]["primary_key"] = json!("missing");
-    let errors = validate_configs(&mismatched, &connection, &destination("overwrite_deduped"));
+    let errors = validate_configs(&mismatched, &pipeline, &destination("overwrite_deduped"));
     assert!(errors.iter().any(|error| {
         error.code == "RNL-PRIMARY-KEY-SCHEMA-MISMATCH" && error.path == "/streams/2/primary_key"
     }));
-    let errors = validate_configs(&mismatched, &connection, &destination("append_deduped"));
+    let errors = validate_configs(&mismatched, &pipeline, &destination("append_deduped"));
     assert!(errors.iter().any(|error| {
         error.code == "RNL-PRIMARY-KEY-SCHEMA-MISMATCH" && error.path == "/streams/2/primary_key"
     }));
 }
 
 #[test]
-fn schedule_validation_is_reported_through_connection_config_validation() {
+fn schedule_validation_is_reported_through_pipeline_config_validation() {
     let source = json!({"streams":[{"name":"items"}]});
     let destination = json!({"type":"gcs","bucket":"example","format":"avro","write_mode":"overwrite","schema":{"type":"object"}});
     for (schedule, expected_invalid) in [("0 */2 * * *", false), ("not cron", true)] {
-        let connection = json!({"id":"sample","schedule":schedule,"streams":[{"name":"items","sync_mode":"full_refresh"}]});
-        let errors = validate_configs(&source, &connection, &destination);
+        let pipeline = json!({"id":"sample","schedule":schedule,"streams":[{"name":"items","sync_mode":"full_refresh"}]});
+        let errors = validate_configs(&source, &pipeline, &destination);
         assert_eq!(
             errors
                 .iter()
@@ -828,13 +826,13 @@ fn secret_diagnostics_keep_codes_and_paths_with_neutral_messages() {
         json!({"api_key": "not-a-reference"}),
         Value::Object(too_many),
     ] {
-        let connection = json!({"secrets": references});
+        let pipeline = json!({"secrets": references});
         let mut errors = Vec::new();
-        validate_secret_references(&connection, &mut errors);
+        validate_secret_references(&pipeline, &mut errors);
         assert!(!errors.is_empty(), "{references}");
         for error in &errors {
             assert_eq!(error.code, "RNL-SECRET-REFERENCE-INVALID");
-            assert_eq!(error.document, "connection");
+            assert_eq!(error.document, "pipeline");
             assert_eq!(error.path, "/secrets");
             assert!(
                 !error.message.contains("Secret Manager"),
@@ -846,12 +844,12 @@ fn secret_diagnostics_keep_codes_and_paths_with_neutral_messages() {
 }
 
 #[test]
-fn a_connection_may_not_reference_a_serve_token_variable() {
+fn a_pipeline_may_not_reference_a_serve_token_variable() {
     crate::secrets::register_syntax(std::sync::Arc::new(crate::secrets::EnvSyntax));
     for name in crate::secrets::RESERVED_VARIABLES {
-        let connection = json!({"secrets": {"api_key": format!("env:{name}")}});
+        let pipeline = json!({"secrets": {"api_key": format!("env:{name}")}});
         let mut errors = Vec::new();
-        validate_secret_references(&connection, &mut errors);
+        validate_secret_references(&pipeline, &mut errors);
         assert_eq!(errors.len(), 1, "{name}: {errors:?}");
         assert_eq!(errors[0].code, "RNL-SECRET-ENV-RESERVED");
         assert_eq!(errors[0].path, "/secrets/api_key");
@@ -864,9 +862,9 @@ fn a_connection_may_not_reference_a_serve_token_variable() {
 }
 
 #[test]
-fn connection_resources_validate_names_and_ranges() {
+fn pipeline_resources_validate_names_and_ranges() {
     let mut diagnostics = Vec::new();
-    execution::validate_connection_resources(
+    execution::validate_pipeline_resources(
         &serde_json::json!({"resources": {
             "batch_records": 1000,
             "parent_cache_bytes": 33554432
@@ -874,7 +872,7 @@ fn connection_resources_validate_names_and_ranges() {
         &mut diagnostics,
     );
     assert!(diagnostics.is_empty());
-    execution::validate_connection_resources(
+    execution::validate_pipeline_resources(
         &serde_json::json!({"resources": {
             "memory_limit_bytes": 268435456,
             "batch_records": 0,
@@ -887,7 +885,7 @@ fn connection_resources_validate_names_and_ranges() {
     assert!(
         diagnostics
             .iter()
-            .all(|diagnostic| diagnostic.code == "RNL-CONNECTION-LIMITS-INVALID")
+            .all(|diagnostic| diagnostic.code == "RNL-PIPELINE-LIMITS-INVALID")
     );
     let mem_diag = diagnostics
         .iter()

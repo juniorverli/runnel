@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "binary": "runnel-enrich",
-  "version": "0.1.0-rc.1",
+  "version": "0.1.0-rc.2",
   "global_arguments": [
     {
       "long": "--log-level",
@@ -32,9 +32,9 @@
       "path": [
         "run"
       ],
-      "about": "Enrich what Runnel committed: call the model for each input row and write each output table to the connection's GCS or local destination. Exit codes: 0 succeeded, 2 could not start, 3 failed (budget, breaker, credentials), 4 cancelled",
+      "about": "Enrich what Runnel committed: call the model for each input row and write each output table to the pipeline's GCS or local destination. Exit codes: 0 succeeded, 2 could not start, 3 failed (budget, breaker, credentials), 4 cancelled",
       "takes_documents": [
-        "connection:reads"
+        "pipeline:reads"
       ],
       "effect": "spends",
       "reaches": [
@@ -43,12 +43,12 @@
       ],
       "arguments": [
         {
-          "long": "--connection",
-          "value_name": "CONNECTION",
+          "long": "--pipeline",
+          "value_name": "PIPELINE",
           "value_type": "path",
           "required": false,
           "repeatable": false,
-          "help": "Connection document that holds the `enrich` block. It names its source and destination documents itself"
+          "help": "Pipeline document that holds the `enrich` block. It names its source and destination documents itself"
         },
         {
           "long": "--stage",
@@ -56,7 +56,7 @@
           "value_type": "string",
           "required": false,
           "repeatable": false,
-          "help": "The stage of the Connection to run: its key under `enrich`. Needed only when the Connection holds more than one"
+          "help": "The stage of the Pipeline to run: its key under `enrich`. Needed only when the Pipeline holds more than one"
         },
         {
           "long": "--idempotency-key",
@@ -96,7 +96,7 @@
           "value_type": "string",
           "required": false,
           "repeatable": true,
-          "help": "Backfill these analysis fields (comma-separated): the input is read from its start, and each row that lacks one of them asks the model once, for the missing fields only. The cursor of the connection is not moved, and rows that need nothing make no call"
+          "help": "Backfill these analysis fields (comma-separated): the input is read from its start, and each row that lacks one of them asks the model once, for the missing fields only. The cursor of the pipeline is not moved, and rows that need nothing make no call"
         }
       ]
     },
@@ -106,7 +106,7 @@
       ],
       "about": "Print what a run would call and cost: items, model calls, cache hits, tokens and USD. Nothing is paid and nothing is written",
       "takes_documents": [
-        "connection:reads"
+        "pipeline:reads"
       ],
       "effect": "none",
       "reaches": [
@@ -114,12 +114,12 @@
       ],
       "arguments": [
         {
-          "long": "--connection",
-          "value_name": "CONNECTION",
+          "long": "--pipeline",
+          "value_name": "PIPELINE",
           "value_type": "path",
           "required": false,
           "repeatable": false,
-          "help": "Connection document that holds the `enrich` block. It names its source and destination documents itself"
+          "help": "Pipeline document that holds the `enrich` block. It names its source and destination documents itself"
         },
         {
           "long": "--stage",
@@ -127,7 +127,7 @@
           "value_type": "string",
           "required": false,
           "repeatable": false,
-          "help": "The stage of the Connection to plan: its key under `enrich`. Needed only when the Connection holds more than one"
+          "help": "The stage of the Pipeline to plan: its key under `enrich`. Needed only when the Pipeline holds more than one"
         },
         {
           "long": "--json",
@@ -157,19 +157,19 @@
       "path": [
         "validate"
       ],
-      "about": "Check a connection's enrich block, its taxonomy and prompt files and its output table schemas without network, store or lease: exit code 0 when valid, 2 when not",
+      "about": "Check a pipeline's enrich block, its taxonomy and prompt files and its output table schemas without network, store or lease: exit code 0 when valid, 2 when not",
       "takes_documents": [
-        "connection:reads"
+        "pipeline:reads"
       ],
       "effect": "none",
       "arguments": [
         {
-          "long": "--connection",
-          "value_name": "CONNECTION",
+          "long": "--pipeline",
+          "value_name": "PIPELINE",
           "value_type": "path",
           "required": false,
           "repeatable": false,
-          "help": "Connection document that holds the `enrich` block. It names its source and destination documents itself"
+          "help": "Pipeline document that holds the `enrich` block. It names its source and destination documents itself"
         },
         {
           "long": "--stage",
@@ -177,7 +177,7 @@
           "value_type": "string",
           "required": false,
           "repeatable": false,
-          "help": "The stage of the Connection to check: its key under `enrich`. Needed only when the Connection holds more than one"
+          "help": "The stage of the Pipeline to check: its key under `enrich`. Needed only when the Pipeline holds more than one"
         },
         {
           "long": "--json",
@@ -192,9 +192,9 @@
       "path": [
         "describe"
       ],
-      "about": "Print what a connection's enrich stage reads, calls and writes, offline: the input stream, what each operation reads, the model, the three token limits and, per output table, its complete schema and output connection id",
+      "about": "Print what a pipeline's enrich stage reads, calls and writes, offline: the input stream, what each operation reads, the model, the three token limits and, per output table, its complete schema and output pipeline id",
       "takes_documents": [
-        "connection:reads"
+        "pipeline:reads"
       ],
       "effect": "none",
       "reaches": [
@@ -202,12 +202,12 @@
       ],
       "arguments": [
         {
-          "long": "--connection",
-          "value_name": "CONNECTION",
+          "long": "--pipeline",
+          "value_name": "PIPELINE",
           "value_type": "path",
           "required": false,
           "repeatable": false,
-          "help": "Connection document that holds the `enrich` stage. It names its source and destination documents itself"
+          "help": "Pipeline document that holds the `enrich` stage. It names its source and destination documents itself"
         },
         {
           "long": "--stage",
@@ -215,7 +215,7 @@
           "value_type": "string",
           "required": false,
           "repeatable": false,
-          "help": "The stage to describe: its key under `enrich`. Without it, every Runnel Enrich stage of the Connection is described"
+          "help": "The stage to describe: its key under `enrich`. Without it, every Runnel Enrich stage of the Pipeline is described"
         },
         {
           "long": "--table",
@@ -246,9 +246,9 @@
         "cache",
         "prune"
       ],
-      "about": "List the analysis field entries that no connection references, and with `--delete`, remove the unreferenced ones stored before the retention. Nothing is deleted without the flag",
+      "about": "List the analysis field entries that no pipeline references, and with `--delete`, remove the unreferenced ones stored before the retention. Nothing is deleted without the flag",
       "takes_documents": [
-        "connection:reads"
+        "pipeline:reads"
       ],
       "effect": "none",
       "effect_flags": {
@@ -259,12 +259,12 @@
       ],
       "arguments": [
         {
-          "long": "--connection",
+          "long": "--pipeline",
           "value_name": "PATH",
           "value_type": "path",
           "required": true,
           "repeatable": true,
-          "help": "A connection whose analysis fields keep their entries. Repeat it for each connection"
+          "help": "A pipeline whose analysis fields keep their entries. Repeat it for each pipeline"
         },
         {
           "long": "--delete",
@@ -324,7 +324,7 @@
       ],
       "about": "Draft a taxonomy from a deterministic sample of the texts a smart classification reads. The draft `v<N>.draft.yaml` is written to the destination's store, create-only: a second propose for the same version changes nothing and pays nothing. Exit codes: 0 done, 2 refused before any call (invalid documents, no text to sample), 3 the model or the store failed",
       "takes_documents": [
-        "connection:reads"
+        "pipeline:reads"
       ],
       "effect": "spends",
       "reaches": [
@@ -333,12 +333,12 @@
       ],
       "arguments": [
         {
-          "long": "--connection",
-          "value_name": "CONNECTION",
+          "long": "--pipeline",
+          "value_name": "PIPELINE",
           "value_type": "path",
           "required": false,
           "repeatable": false,
-          "help": "Connection document that holds the `enrich` block. It names its source and destination documents itself"
+          "help": "Pipeline document that holds the `enrich` block. It names its source and destination documents itself"
         },
         {
           "long": "--stage",
@@ -346,7 +346,7 @@
           "value_type": "string",
           "required": false,
           "repeatable": false,
-          "help": "The stage of the Connection: its key under `enrich`. Needed only when the Connection holds more than one"
+          "help": "The stage of the Pipeline: its key under `enrich`. Needed only when the Pipeline holds more than one"
         },
         {
           "long": "--operation",
@@ -354,7 +354,7 @@
           "value_type": "string",
           "required": false,
           "repeatable": false,
-          "help": "The classification to propose for, when the connection has several with a taxonomy file"
+          "help": "The classification to propose for, when the pipeline has several with a taxonomy file"
         },
         {
           "long": "--name",
@@ -433,9 +433,9 @@
         "taxonomy",
         "approve"
       ],
-      "about": "Check an edited draft, stamp it approved and write the approved taxonomy file. With `on_version_change: reclassify` also write the backfill connection stub. Exit codes: 0 done, 2 refused (the draft is invalid, or the file in the repository is as new or newer), 3 a file could not be written",
+      "about": "Check an edited draft, stamp it approved and write the approved taxonomy file. With `on_version_change: reclassify` also write the backfill pipeline stub. Exit codes: 0 done, 2 refused (the draft is invalid, or the file in the repository is as new or newer), 3 a file could not be written",
       "takes_documents": [
-        "connection:reads"
+        "pipeline:reads"
       ],
       "effect": "writes_files",
       "reaches": [
@@ -443,12 +443,12 @@
       ],
       "arguments": [
         {
-          "long": "--connection",
-          "value_name": "CONNECTION",
+          "long": "--pipeline",
+          "value_name": "PIPELINE",
           "value_type": "path",
           "required": false,
           "repeatable": false,
-          "help": "Connection document that holds the `enrich` block. It names its source and destination documents itself"
+          "help": "Pipeline document that holds the `enrich` block. It names its source and destination documents itself"
         },
         {
           "long": "--stage",
@@ -456,7 +456,7 @@
           "value_type": "string",
           "required": false,
           "repeatable": false,
-          "help": "The stage of the Connection: its key under `enrich`. Needed only when the Connection holds more than one"
+          "help": "The stage of the Pipeline: its key under `enrich`. Needed only when the Pipeline holds more than one"
         },
         {
           "long": "--operation",
@@ -464,7 +464,7 @@
           "value_type": "string",
           "required": false,
           "repeatable": false,
-          "help": "The classification the taxonomy is for, when the connection has several with a taxonomy file"
+          "help": "The classification the taxonomy is for, when the pipeline has several with a taxonomy file"
         },
         {
           "long": "--draft",
@@ -488,7 +488,7 @@
           "value_type": "path",
           "required": false,
           "repeatable": false,
-          "help": "The approved file to write. Default: the taxonomy file the connection names"
+          "help": "The approved file to write. Default: the taxonomy file the pipeline names"
         },
         {
           "long": "--json",
@@ -506,7 +506,7 @@
       ],
       "about": "Check whether the active taxonomy still covers the items: sum the stats of the committed runs over the window and, with at least `min_items` items and an `other` share above the threshold, write the draft `v<N+1>.draft.yaml` (create-only, never active), seeded with the current labels and the model's suggestions, and announce it with a `taxonomy.proposed` event when the destination has `events`. A repeat changes nothing. Exit codes: 0 checked, 2 refused (invalid documents, no approved taxonomy yet), 3 the store failed or the event could not be sent after the draft was written",
       "takes_documents": [
-        "connection:reads"
+        "pipeline:reads"
       ],
       "effect": "spends",
       "reaches": [
@@ -515,12 +515,12 @@
       ],
       "arguments": [
         {
-          "long": "--connection",
-          "value_name": "CONNECTION",
+          "long": "--pipeline",
+          "value_name": "PIPELINE",
           "value_type": "path",
           "required": false,
           "repeatable": false,
-          "help": "Connection document that holds the `enrich` block. It names its source and destination documents itself"
+          "help": "Pipeline document that holds the `enrich` block. It names its source and destination documents itself"
         },
         {
           "long": "--stage",
@@ -528,7 +528,7 @@
           "value_type": "string",
           "required": false,
           "repeatable": false,
-          "help": "The stage of the Connection: its key under `enrich`. Needed only when the Connection holds more than one"
+          "help": "The stage of the Pipeline: its key under `enrich`. Needed only when the Pipeline holds more than one"
         },
         {
           "long": "--operation",
@@ -536,7 +536,7 @@
           "value_type": "string",
           "required": false,
           "repeatable": false,
-          "help": "The classification to check, when the connection has several with a taxonomy file"
+          "help": "The classification to check, when the pipeline has several with a taxonomy file"
         },
         {
           "long": "--name",

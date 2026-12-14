@@ -1,8 +1,8 @@
-//! The derived-output runner shared by the tools that write tables derived from a connection's
+//! The derived-output runner shared by the tools that write tables derived from a pipeline's
 //! committed rows: Runnel Transform (SQL over the rows) and Runnel Enrich (enrichment of the rows).
 //!
 //! The runner owns what is the same for every such tool: the input run that captures the origin
-//! view ([`sink`]), the output connection `<connection>--<table>` of each table ([`output`]), the
+//! view ([`sink`]), the output pipeline `<pipeline>--<table>` of each table ([`output`]), the
 //! source family that feeds its nested run ([`family`]), the spool files that keep the input and the
 //! outputs off the heap between the steps ([`spool`]), the one control store shared by
 //! the input run and the nested runs ([`shared`]), the checks that run before anything commits
@@ -27,7 +27,7 @@ pub mod spool;
 pub mod table;
 pub mod target;
 
-/// The block of the connection document that a derived stage runs for: `runnel-transform` or `runnel-enrich`. A
+/// The block of the pipeline document that a derived stage runs for: `runnel-transform` or `runnel-enrich`. A
 /// refusal of the stage points at the block's own keys, so each tool's diagnostics name its own
 /// block.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,11 +74,11 @@ impl Block {
     }
 }
 
-/// A refusal of the connection document with a registered code, at a JSON pointer.
+/// A refusal of the pipeline document with a registered code, at a JSON pointer.
 pub fn diagnostic(code: &'static str, path: String, message: &'static str) -> Diagnostic {
     Diagnostic {
         code,
-        document: "connection",
+        document: "pipeline",
         path: runnel_core::transform::retarget(&path),
         message,
         http_error: None,

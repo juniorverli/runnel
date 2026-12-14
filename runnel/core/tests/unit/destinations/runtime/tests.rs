@@ -1,4 +1,4 @@
-use crate::fixture_connection;
+use crate::fixture_pipeline;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 
@@ -372,10 +372,10 @@ impl DestinationRuntime for Recording {
     fn manifest_uri(
         &self,
         destination_bucket: &str,
-        connection_id: &str,
+        pipeline_id: &str,
         run_id: &str,
     ) -> Option<String> {
-        Some(format!("{destination_bucket}/{connection_id}/{run_id}"))
+        Some(format!("{destination_bucket}/{pipeline_id}/{run_id}"))
     }
 
     fn control_database_path(&self, _loaded: &ValidatedConfiguration) -> Option<PathBuf> {
@@ -465,18 +465,18 @@ fn loaded(tag: &str) -> ValidatedConfiguration {
         std::env::temp_dir().join(format!("runnel-runtime-{tag}-{}", std::process::id()));
     std::fs::create_dir_all(&directory).unwrap();
     let source = json!({"api_version":"runnel/v1","kind":"manifest","id":"runtime-test","version":"0.1.0","base_url":"https://example.invalid/","check":{"stream_names":["items"]},"streams":[stream("items")]});
-    let connection = json!({"id":"test","streams":[{"name":"items","sync_mode":"full_refresh"}]});
+    let pipeline = json!({"id":"test","streams":[{"name":"items","sync_mode":"full_refresh"}]});
     let destination = json!({"type":"gcs","bucket":"runnel-test-bucket","format":"avro","write_mode":"overwrite","schema":{"type":"object","properties":{"id":{"type":"integer"}}}});
     for (name, value) in [
         ("source.json", source),
-        ("connection.json", connection),
+        ("pipeline.json", pipeline),
         ("destination.json", destination),
     ] {
         std::fs::write(directory.join(name), serde_json::to_vec(&value).unwrap()).unwrap();
     }
-    fixture_connection::load(
+    fixture_pipeline::load(
         &directory.join("source.json"),
-        &directory.join("connection.json"),
+        &directory.join("pipeline.json"),
         &directory.join("destination.json"),
     )
     .unwrap()
@@ -564,8 +564,8 @@ fn an_overriding_runtime_answers_through_the_lookup() {
         Ok(Some("bucket-control".to_owned()))
     );
     assert_eq!(
-        rt.manifest_uri("bucket", "connection", "run"),
-        Some("bucket/connection/run".to_owned())
+        rt.manifest_uri("bucket", "pipeline", "run"),
+        Some("bucket/pipeline/run".to_owned())
     );
     assert_eq!(
         rt.control_database_path(&loaded),
@@ -602,7 +602,7 @@ fn defaults_answer_as_the_port_documents_them() {
     assert!(bare.allows_dynamic_resolution());
     assert_eq!(bare.verify_loaded(&loaded, None), Ok(()));
     assert_eq!(bare.control_bucket(Some("bucket".to_owned())), Ok(None));
-    assert_eq!(bare.manifest_uri("bucket", "connection", "run"), None);
+    assert_eq!(bare.manifest_uri("bucket", "pipeline", "run"), None);
     assert_eq!(bare.control_database_path(&loaded), None);
     assert_eq!(bare.validate_document(&json!({})), Ok(()));
     assert_eq!(

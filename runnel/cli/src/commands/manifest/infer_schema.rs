@@ -13,9 +13,9 @@ const MAX_SCHEMA_DEPTH: usize = 32;
 
 #[derive(clap::Args)]
 pub(crate) struct InferSchemaArgs {
-    /// The Connection document: the manifest it names, under `manifests/<id>/manifest.yaml` of its bundle, is read and annotated.
+    /// The Pipeline document: the manifest it names, under `manifests/<id>/manifest.yaml` of its bundle, is read and annotated.
     #[arg(long)]
-    connection: PathBuf,
+    pipeline: PathBuf,
     /// Infer schema only for this stream: its name, or NAMESPACE/NAME (defaults to all selected streams).
     #[arg(long)]
     stream: Option<String>,
@@ -25,7 +25,7 @@ pub(crate) struct InferSchemaArgs {
     /// Maximum total records to sample (default 500, max 5000).
     #[arg(long, default_value_t = 500)]
     max_records: usize,
-    /// Update the Connection's manifest in place.
+    /// Update the Pipeline's manifest in place.
     #[arg(long, conflicts_with = "output")]
     write: bool,
     /// Write the updated manifest to this path instead of stdout.
@@ -45,7 +45,7 @@ pub(super) fn run(args: InferSchemaArgs) -> Result<(), String> {
         ));
     }
 
-    let (source, connection) = super::connection_manifest(&args.connection)?;
+    let (source, pipeline) = super::pipeline_manifest(&args.pipeline)?;
     let mut manifest =
         read_document_value(&source, "source").map_err(|failure| failure.to_string())?;
     runnel_core::adapters::require_runnel_manifest(&manifest).map_err(|error| {
@@ -68,16 +68,15 @@ pub(super) fn run(args: InferSchemaArgs) -> Result<(), String> {
         ..Limits::default()
     };
 
-    let mut http = crate::commands::source_client(runnel_core::read_connection_transport(Some(
-        &args.connection,
-    )))
-    .map_err(|error| error.to_string())?;
+    let mut http =
+        crate::commands::source_client(runnel_core::read_pipeline_transport(Some(&args.pipeline)))
+            .map_err(|error| error.to_string())?;
     let mut secrets = crate::commands::composition::secrets().map_err(|error| error.to_string())?;
     let mut clock = runnel_core::execution::SystemClock::default();
 
     let loaded = runnel_core::load_source_read_with_ports(
         &source,
-        connection.clone(),
+        pipeline.clone(),
         &mut http,
         &mut secrets,
         &mut clock,
@@ -164,7 +163,7 @@ pub(super) fn run(args: InferSchemaArgs) -> Result<(), String> {
     }
 
     let yaml_text = super::serialize_yaml_clean(&manifest)?;
-    super::validate_manifest_offline(&yaml_text, &connection)?;
+    super::validate_manifest_offline(&yaml_text, &pipeline)?;
     super::write_or_print_manifest(&source, args.output.as_deref(), args.write, &yaml_text)?;
 
     for (name, record_count, prop_count) in summaries {

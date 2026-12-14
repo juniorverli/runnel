@@ -94,7 +94,7 @@ impl FolderKeys {
 /// State kept while running `repair plan --count source`: read-only access to the commit
 /// pointer for deduplication reads, plus per-day counts accumulated as windows are read.
 pub(in crate::execution) struct RepairSourceCountState<'store> {
-    pub(in crate::execution) connection_id: String,
+    pub(in crate::execution) pipeline_id: String,
     pub(in crate::execution) store: Option<&'store mut dyn crate::commit::CommitControlPort>,
     pub(in crate::execution) days:
         BTreeMap<chrono::NaiveDate, crate::execution::RepairSourceDayCount>,
@@ -429,7 +429,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                 read_folder(
                     store,
                     timeout,
-                    &count.connection_id,
+                    &count.pipeline_id,
                     key,
                     &label,
                     format,
@@ -448,8 +448,8 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                 .lease_supervisor
                 .as_deref_mut()
                 .ok_or(ExecutionError::Configuration)?;
-            let connection_id = supervisor
-                .connection_id()
+            let pipeline_id = supervisor
+                .pipeline_id()
                 .ok_or(ExecutionError::Configuration)?
                 .to_owned();
             let mut outcome: Option<Result<()>> = None;
@@ -457,7 +457,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                 outcome = Some(read_folder(
                     store,
                     timeout,
-                    &connection_id,
+                    &pipeline_id,
                     key,
                     &label,
                     format,
@@ -503,7 +503,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
 fn read_folder<S: RecordSink + ?Sized>(
     store: &mut dyn crate::commit::CommitControlPort,
     timeout: std::time::Duration,
-    connection_id: &str,
+    pipeline_id: &str,
     stream: &str,
     label: &str,
     format: crate::execution::DestinationFormat,
@@ -516,7 +516,7 @@ fn read_folder<S: RecordSink + ?Sized>(
     keys: &mut FolderKeys,
     without_key: &mut u64,
 ) -> Result<()> {
-    let pointer = crate::commit::read_pointer_snapshot(store, connection_id, timeout)
+    let pointer = crate::commit::read_pointer_snapshot(store, pipeline_id, timeout)
         .map_err(|_| ExecutionError::RepairDedupRead)?;
     let Some(view) = pointer
         .as_ref()
@@ -524,7 +524,7 @@ fn read_folder<S: RecordSink + ?Sized>(
     else {
         return Ok(());
     };
-    let objects = crate::commit::view_objects(store, connection_id, stream, view, timeout)
+    let objects = crate::commit::view_objects(store, pipeline_id, stream, view, timeout)
         .map_err(|_| ExecutionError::RepairDedupRead)?;
     let in_folder = objects
         .into_iter()
@@ -537,7 +537,7 @@ fn read_folder<S: RecordSink + ?Sized>(
         return Ok(());
     }
     let document =
-        crate::commit::read_schema_document(store, connection_id, &view.identity.schema, timeout)
+        crate::commit::read_schema_document(store, pipeline_id, &view.identity.schema, timeout)
             .map_err(|_| ExecutionError::RepairDedupRead)?
             .ok_or(ExecutionError::RepairDedupRead)?;
     for object in &in_folder {

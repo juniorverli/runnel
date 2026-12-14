@@ -95,7 +95,7 @@ pub(crate) fn password_placeholder(text: &str) -> bool {
             && !text.ends_with('_'))
 }
 
-/// Whether a password reads a config key the connection neither maps to a secret nor sets
+/// Whether a password reads a config key the pipeline neither maps to a secret nor sets
 /// (for example `{{ config['unused_password'] }}`): the CDK renders an undefined name as empty
 /// text, so the password is empty. A key that is set stays a credential and needs its mapping.
 pub(crate) fn undefined_password(
@@ -307,7 +307,7 @@ impl AuthIssue {
                 "SelectiveAuthenticator needs a non-empty authenticator_selection_path of strings and an authenticators map, and no other field."
             }
             Self::SelectionMissing => {
-                "authenticator_selection_path does not resolve to a value in the connection's non-secret config."
+                "authenticator_selection_path does not resolve to a value in the pipeline's non-secret config."
             }
             Self::SelectionUnknown => {
                 "The value at authenticator_selection_path does not name an entry of authenticators."
@@ -528,7 +528,7 @@ pub(crate) fn check(
 }
 
 /// The config key a credential field names: exactly one `config` reference
-/// that the connection maps to a secret reference.
+/// that the pipeline maps to a secret reference.
 /// An API key token: literal text, one plain `{{ config... }}` read, literal text. The secret is
 /// the only part that is read; the text around it is sent as written, and only to the credential
 /// header or parameter the authenticator names.
@@ -674,21 +674,21 @@ pub(super) fn compile(
 #[derive(Clone)]
 pub(crate) struct FileCredential(Authenticator);
 
-/// Compile a file requester's `authenticator` from the connection's config and secrets.
+/// Compile a file requester's `authenticator` from the pipeline's config and secrets.
 ///
 /// # Errors
 /// [`ExecutionError::Configuration`] for a form a file cannot use, and [`ExecutionError::Secret`]
-/// when the connection does not name a secret the form reads.
+/// when the pipeline does not name a secret the form reads.
 pub(crate) fn compile_file_credential(
     authenticator: &Value,
-    connection: &Value,
+    pipeline: &Value,
 ) -> Result<FileCredential> {
-    let config = connection
+    let config = pipeline
         .get("config")
         .and_then(Value::as_object)
         .cloned()
         .unwrap_or_default();
-    let secrets = SecretRefs::from_connection(connection, &config)?;
+    let secrets = SecretRefs::from_pipeline(pipeline, &config)?;
     let empty = Map::new();
     let context = Context {
         config: &config,

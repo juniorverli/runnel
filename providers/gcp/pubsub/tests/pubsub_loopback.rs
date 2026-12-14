@@ -15,7 +15,7 @@ use std::time::Duration;
 use tiny_http::{Response, Server, StatusCode};
 
 const TOPIC: &str = "projects/example-project/topics/call-events";
-const SOURCE: &str = "urn:runnel:example-org:connections:example-connection";
+const SOURCE: &str = "urn:runnel:example-org:pipelines:example-pipeline";
 
 struct Token;
 

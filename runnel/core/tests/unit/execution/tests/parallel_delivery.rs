@@ -116,7 +116,7 @@ impl RecordSink for CheckpointSink {
 }
 
 fn overlapping_window_plan(has_end_option: bool) -> ExecutionPlan {
-    let (mut source, mut connection) = documents();
+    let (mut source, mut pipeline) = documents();
     source["streams"][0]["schema_loader"]["schema"]["properties"]["date"] =
         json!({"type":"string"});
     source["streams"][0]["incremental_sync"] = json!({
@@ -141,8 +141,8 @@ fn overlapping_window_plan(has_end_option: bool) -> ExecutionPlan {
             .unwrap()
             .remove("end_time_option");
     }
-    connection["streams"][0]["sync_mode"] = json!("incremental");
-    let mut plan = compile(&source, &connection).unwrap();
+    pipeline["streams"][0]["sync_mode"] = json!("incremental");
+    let mut plan = compile(&source, &pipeline).unwrap();
     plan.set_cursor_identity(crate::commit::CursorIdentity {
         manifest_version: "test".into(),
         manifest_sha256: "a".repeat(64),
@@ -281,7 +281,7 @@ fn overlap_checkpoint_compares_datetime_instants_instead_of_offset_text() {
             vec!["2026-09-25T01:00:00+0000".to_owned()],
         ),
     ] {
-        let (mut source, mut connection) = documents();
+        let (mut source, mut pipeline) = documents();
         source["streams"][0]["incremental_sync"] = json!({
             "type":"DatetimeBasedCursor", "cursor_field":"date",
             "datetime_format":"%Y-%m-%dT%H:%M:%S%z",
@@ -291,8 +291,8 @@ fn overlap_checkpoint_compares_datetime_instants_instead_of_offset_text() {
             "start_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"start"},
             "end_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"end"}
         });
-        connection["streams"][0]["sync_mode"] = json!("incremental");
-        let mut plan = compile(&source, &connection).unwrap();
+        pipeline["streams"][0]["sync_mode"] = json!("incremental");
+        let mut plan = compile(&source, &pipeline).unwrap();
         plan.set_cursor_identity(crate::commit::CursorIdentity {
             manifest_version: "test".into(),
             manifest_sha256: "a".repeat(64),
@@ -357,7 +357,7 @@ fn checkpoint_plan_with_options(
     paginated: bool,
     lookback: Option<&str>,
 ) -> ExecutionPlan {
-    let (mut source, mut connection) = documents();
+    let (mut source, mut pipeline) = documents();
     source["streams"][0]["schema_loader"]["schema"]["properties"]["date"] =
         json!({"type":"string"});
     source["streams"][0]["incremental_sync"] = json!({
@@ -376,8 +376,8 @@ fn checkpoint_plan_with_options(
             "page_token_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"page"}
         });
     }
-    connection["streams"][0]["sync_mode"] = json!("incremental");
-    let mut plan = compile(&source, &connection).unwrap();
+    pipeline["streams"][0]["sync_mode"] = json!("incremental");
+    let mut plan = compile(&source, &pipeline).unwrap();
     plan.set_cursor_identity(crate::commit::CursorIdentity {
         manifest_version: "test".into(),
         manifest_sha256: "a".repeat(64),
@@ -442,7 +442,7 @@ fn checkpoint_resume_after_the_configured_end_does_not_reopen_an_old_window() {
 }
 
 fn coarse_window_plan(step: &str) -> ExecutionPlan {
-    let (mut source, mut connection) = documents();
+    let (mut source, mut pipeline) = documents();
     source["streams"][0]["incremental_sync"] = json!({
         "type":"DatetimeBasedCursor", "cursor_field":"date", "datetime_format":"%Y-%m-%d",
         "cursor_datetime_formats":["%Y-%m-%dT%H:%M:%SZ"],
@@ -451,8 +451,8 @@ fn coarse_window_plan(step: &str) -> ExecutionPlan {
         "start_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"start"},
         "end_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"end"}
     });
-    connection["streams"][0]["sync_mode"] = json!("incremental");
-    let mut plan = compile(&source, &connection).unwrap();
+    pipeline["streams"][0]["sync_mode"] = json!("incremental");
+    let mut plan = compile(&source, &pipeline).unwrap();
     plan.set_cursor_identity(crate::commit::CursorIdentity {
         manifest_version: "test".into(),
         manifest_sha256: "a".repeat(64),
@@ -811,7 +811,7 @@ fn parallel_delivery_stops_before_checkpoint_or_another_batch_on_run_control_fai
 
 #[test]
 fn stream_workers_do_not_nest_window_pools_or_exceed_shared_response_limits() {
-    let (mut source, mut connection) = documents();
+    let (mut source, mut pipeline) = documents();
     let mut first = stream("items");
     first["schema_loader"]["schema"]["properties"]["date"] = json!({"type":"string"});
     first["incremental_sync"] = json!({
@@ -825,11 +825,11 @@ fn stream_workers_do_not_nest_window_pools_or_exceed_shared_response_limits() {
     second["retriever"]["requester"]["path"] = json!("other");
     source["streams"] = json!([first, second]);
     source["concurrency_level"] = json!({"type":"ConcurrencyLevel","default_concurrency":2});
-    connection["streams"] = json!([
+    pipeline["streams"] = json!([
         {"name":"items","sync_mode":"incremental"},
         {"name":"other","sync_mode":"incremental"}
     ]);
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = DailyWindows {
         days: Arc::default(),
         active: Arc::default(),
@@ -866,11 +866,11 @@ fn stream_workers_do_not_nest_window_pools_or_exceed_shared_response_limits() {
 
 #[test]
 fn a_split_base_window_checkpoints_only_after_both_halves_are_complete() {
-    let (mut source, mut connection) = splitting_source("2026-09-01", "2026-09-04", "P4D");
+    let (mut source, mut pipeline) = splitting_source("2026-09-01", "2026-09-04", "P4D");
     source["streams"][0]["schema_loader"]["schema"]["properties"]["date"] =
         json!({"type":"string"});
-    connection["streams"][0]["sync_mode"] = json!("incremental");
-    let mut plan = compile(&source, &connection).unwrap();
+    pipeline["streams"][0]["sync_mode"] = json!("incremental");
+    let mut plan = compile(&source, &pipeline).unwrap();
     plan.set_cursor_identity(crate::commit::CursorIdentity {
         manifest_version: "test".into(),
         manifest_sha256: "a".repeat(64),
@@ -918,12 +918,12 @@ fn a_split_base_window_checkpoints_only_after_both_halves_are_complete() {
 
 #[test]
 fn checkpointed_append_refuses_a_split_that_would_replay_staged_pages() {
-    let (mut source, mut connection) = splitting_source("2026-09-01", "2026-09-04", "P4D");
+    let (mut source, mut pipeline) = splitting_source("2026-09-01", "2026-09-04", "P4D");
     source["streams"][0]["schema_loader"]["schema"]["properties"]["date"] =
         json!({"type":"string"});
     source["streams"][0]["retriever"]["paginator"] = paginator("PageIncrement");
-    connection["streams"][0]["sync_mode"] = json!("incremental");
-    let plan = compile(&source, &connection).unwrap();
+    pipeline["streams"][0]["sync_mode"] = json!("incremental");
+    let plan = compile(&source, &pipeline).unwrap();
     let progress = Arc::new((Mutex::new(Progress::default()), Condvar::new()));
     let mut sink = CheckpointSink {
         progress: Arc::clone(&progress),
@@ -966,12 +966,12 @@ fn checkpointed_append_refuses_a_split_that_would_replay_staged_pages() {
 /// publishes none and is read again from its start.
 #[test]
 fn a_refused_split_leaves_the_checkpoints_of_the_windows_read_before_it() {
-    let (mut source, mut connection) = splitting_source("2026-09-01", "2026-09-08", "P4D");
+    let (mut source, mut pipeline) = splitting_source("2026-09-01", "2026-09-08", "P4D");
     source["streams"][0]["schema_loader"]["schema"]["properties"]["date"] =
         json!({"type":"string"});
     source["streams"][0]["retriever"]["paginator"] = paginator("PageIncrement");
-    connection["streams"][0]["sync_mode"] = json!("incremental");
-    let mut plan = compile(&source, &connection).unwrap();
+    pipeline["streams"][0]["sync_mode"] = json!("incremental");
+    let mut plan = compile(&source, &pipeline).unwrap();
     plan.set_cursor_identity(crate::commit::CursorIdentity {
         manifest_version: "test".into(),
         manifest_sha256: "a".repeat(64),

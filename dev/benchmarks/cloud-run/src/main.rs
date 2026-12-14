@@ -31,7 +31,7 @@ enum Command {
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 enum Grouping {
-    PerConnection,
+    PerPipeline,
     Grouped,
 }
 
@@ -42,12 +42,12 @@ struct WorkloadProfile {
     #[serde(default = "default_cadence")]
     cadence_default_minutes: u32,
     grouping: Grouping,
-    connections: Vec<ConnectionWorkload>,
+    pipelines: Vec<PipelineWorkload>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
-struct ConnectionWorkload {
-    connection_id: String,
+struct PipelineWorkload {
+    pipeline_id: String,
     #[serde(default)]
     cadence_minutes: Option<u32>,
     group: String,
@@ -70,7 +70,7 @@ struct TrialPlan {
 #[derive(Clone, Debug, Serialize)]
 struct PlannedTrial {
     topology: String,
-    connection_id: String,
+    pipeline_id: String,
     cadence_minutes: u32,
     group: String,
     concurrent_configurations: u32,
@@ -88,7 +88,7 @@ struct MeasurementSet {
 struct Measurement {
     sample_id: String,
     topology: String,
-    connection_id: String,
+    pipeline_id: String,
     group: String,
     concurrency: u32,
     started_at_utc: String,
@@ -261,23 +261,23 @@ fn validate_profile(profile: &WorkloadProfile) -> Result<(), String> {
     if profile.cadence_default_minutes != 15 {
         return Err("normal default cadence must be 15 minutes".into());
     }
-    if profile.connections.len() != 20 {
-        return Err("workload must contain exactly 20 connection configurations".into());
+    if profile.pipelines.len() != 20 {
+        return Err("workload must contain exactly 20 pipeline configurations".into());
     }
     let mut ids = BTreeSet::new();
     let mut groups = BTreeSet::new();
-    for connection in &profile.connections {
-        if connection.connection_id.trim().is_empty()
-            || !ids.insert(&connection.connection_id)
-            || connection.group.trim().is_empty()
-            || connection.cadence_minutes == Some(0)
+    for pipeline in &profile.pipelines {
+        if pipeline.pipeline_id.trim().is_empty()
+            || !ids.insert(&pipeline.pipeline_id)
+            || pipeline.group.trim().is_empty()
+            || pipeline.cadence_minutes == Some(0)
         {
-            return Err("connection IDs must be unique; groups and cadence must be valid".into());
+            return Err("pipeline IDs must be unique; groups and cadence must be valid".into());
         }
-        groups.insert(&connection.group);
+        groups.insert(&pipeline.group);
     }
-    if profile.grouping == Grouping::PerConnection && groups.len() != 20 {
-        return Err("per_connection grouping requires 20 distinct group labels".into());
+    if profile.grouping == Grouping::PerPipeline && groups.len() != 20 {
+        return Err("per_pipeline grouping requires 20 distinct group labels".into());
     }
     if profile.grouping == Grouping::Grouped && groups.is_empty() {
         return Err("grouped workload requires a group label".into());
@@ -288,19 +288,19 @@ fn validate_profile(profile: &WorkloadProfile) -> Result<(), String> {
 fn plan_trials(bytes: &[u8], profile: &WorkloadProfile) -> TrialPlan {
     let mut trials = Vec::with_capacity(40);
     for topology in ["job", "service"] {
-        for connection in &profile.connections {
+        for pipeline in &profile.pipelines {
             let concurrency = profile
-                .connections
+                .pipelines
                 .iter()
-                .filter(|item| item.group == connection.group)
+                .filter(|item| item.group == pipeline.group)
                 .count() as u32;
             trials.push(PlannedTrial {
                 topology: topology.into(),
-                connection_id: connection.connection_id.clone(),
-                cadence_minutes: connection
+                pipeline_id: pipeline.pipeline_id.clone(),
+                cadence_minutes: pipeline
                     .cadence_minutes
                     .unwrap_or(profile.cadence_default_minutes),
-                group: connection.group.clone(),
+                group: pipeline.group.clone(),
                 concurrent_configurations: concurrency,
             });
         }
@@ -325,35 +325,35 @@ fn validate_measurements(profile: &WorkloadProfile, set: &MeasurementSet) -> Res
         return Err("measurement set is empty".into());
     }
     let expected: BTreeSet<_> = profile
-        .connections
+        .pipelines
         .iter()
-        .flat_map(|connection| {
+        .flat_map(|pipeline| {
             ["job", "service"]
                 .into_iter()
-                .map(move |topology| (topology, connection.connection_id.as_str()))
+                .map(move |topology| (topology, pipeline.pipeline_id.as_str()))
         })
         .collect();
     let mut seen = BTreeSet::new();
     let mut sample_ids = BTreeSet::new();
     for sample in &set.samples {
-        let key = (sample.topology.as_str(), sample.connection_id.as_str());
-        let Some(connection) = profile
-            .connections
+        let key = (sample.topology.as_str(), sample.pipeline_id.as_str());
+        let Some(pipeline) = profile
+            .pipelines
             .iter()
-            .find(|c| c.connection_id == sample.connection_id)
+            .find(|c| c.pipeline_id == sample.pipeline_id)
         else {
-            return Err(format!("unknown connection in sample {}", sample.sample_id));
+            return Err(format!("unknown pipeline in sample {}", sample.sample_id));
         };
         if !expected.contains(&key)
             || !sample_ids.insert(&sample.sample_id)
             || sample.sample_id.trim().is_empty()
             || !["job", "service"].contains(&sample.topology.as_str())
-            || sample.group != connection.group
+            || sample.group != pipeline.group
             || sample.concurrency
                 != profile
-                    .connections
+                    .pipelines
                     .iter()
-                    .filter(|item| item.group == connection.group)
+                    .filter(|item| item.group == pipeline.group)
                     .count() as u32
             || sample.started_at_utc.trim().is_empty()
             || chrono::DateTime::parse_from_rfc3339(&sample.started_at_utc)
@@ -388,7 +388,7 @@ fn validate_measurements(profile: &WorkloadProfile, set: &MeasurementSet) -> Res
         seen.insert(key);
     }
     if seen != expected {
-        return Err("both topologies require one complete measurement for every connection".into());
+        return Err("both topologies require one complete measurement for every pipeline".into());
     }
     for topology in ["job", "service"] {
         let samples: Vec<_> = set
@@ -490,10 +490,10 @@ fn monthly_costs(
 ) -> Result<BTreeMap<String, f64>, String> {
     let mut execution_costs = BTreeMap::<(String, String), Vec<f64>>::new();
     for sample in samples {
-        let connection = profile
-            .connections
+        let pipeline = profile
+            .pipelines
             .iter()
-            .find(|item| item.connection_id == sample.connection_id)
+            .find(|item| item.pipeline_id == sample.pipeline_id)
             .unwrap();
         let cost = sample.billable_vcpu_seconds * rates.vcpu_second
             + sample.billable_gib_seconds * rates.gib_second
@@ -502,19 +502,19 @@ fn monthly_costs(
             return Err("measurement cost overflow".into());
         }
         execution_costs
-            .entry((sample.topology.clone(), connection.connection_id.clone()))
+            .entry((sample.topology.clone(), pipeline.pipeline_id.clone()))
             .or_default()
             .push(cost);
     }
     let mut sums = BTreeMap::<String, f64>::new();
-    for ((topology, connection_id), costs) in execution_costs {
-        let connection = profile
-            .connections
+    for ((topology, pipeline_id), costs) in execution_costs {
+        let pipeline = profile
+            .pipelines
             .iter()
-            .find(|item| item.connection_id == connection_id)
+            .find(|item| item.pipeline_id == pipeline_id)
             .unwrap();
         let cadence = f64::from(
-            connection
+            pipeline
                 .cadence_minutes
                 .unwrap_or(profile.cadence_default_minutes),
         );

@@ -295,8 +295,8 @@ pub fn definition() -> Value {
         "identity": {
             "policy": IDENTITY_POLICY_VERSION,
             "namespace": IDENTITY_NAMESPACE.to_string(),
-            "run_scoped": "uuid-v5(connection, run, stream, ordinal)",
-            "content_scoped": "uuid-v5(connection, stream, canonical record)",
+            "run_scoped": "uuid-v5(pipeline, run, stream, ordinal)",
+            "content_scoped": "uuid-v5(pipeline, stream, canonical record)",
         },
     })
 }
@@ -323,7 +323,7 @@ fn identity_policy() -> crate::mapping::record_metadata::RecordIdentityPolicy {
 /// `docs/reference/output-contract.md`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RunLoad {
-    connection_id: String,
+    pipeline_id: String,
     run_id: String,
     attempt_id: String,
     extracted_at: DateTime<Utc>,
@@ -337,14 +337,14 @@ impl RunLoad {
     /// `extracted_at` (a clock that stepped back) is raised to it, so a row is never loaded before
     /// it was extracted.
     pub fn new(
-        connection_id: &str,
+        pipeline_id: &str,
         run_id: &str,
         attempt_id: &str,
         extracted_at: DateTime<Utc>,
         loaded_at: DateTime<Utc>,
     ) -> Self {
         Self {
-            connection_id: connection_id.to_owned(),
+            pipeline_id: pipeline_id.to_owned(),
             run_id: run_id.to_owned(),
             attempt_id: attempt_id.to_owned(),
             extracted_at,
@@ -354,7 +354,7 @@ impl RunLoad {
 
     /// The generation of a destination with no state of the stream. The high bits are the start
     /// instant of the run in Unix milliseconds. The low 20 bits are taken from a SHA-256 of the
-    /// connection and run identifiers, so two different runs that start within one millisecond
+    /// pipeline and run identifiers, so two different runs that start within one millisecond
     /// differ unless their 20-bit digests also match (about one in a million), and a retry of one
     /// run keeps the same low bits. The value is positive and fits a signed 64-bit integer.
     ///
@@ -364,7 +364,7 @@ impl RunLoad {
     /// generation as a strict order of runs; the record id is what drops repeats.
     pub fn start_generation(&self) -> i64 {
         const SUFFIX_BITS: u32 = 20;
-        let digest = crate::digest::sha256_hex(format!("{}\0{}", self.connection_id, self.run_id));
+        let digest = crate::digest::sha256_hex(format!("{}\0{}", self.pipeline_id, self.run_id));
         // The first five hex digits of the digest are 20 bits.
         let suffix = i64::from_str_radix(&digest[..5], 16).unwrap_or(0);
         let millis = self
@@ -390,7 +390,7 @@ impl RunLoad {
     /// of a row is the `record_index` the caller passes in [`RowInput`].
     pub fn context(&self, stream_key: &str, generation_id: i64) -> RecordContext {
         RecordContext {
-            connection_id: self.connection_id.clone(),
+            pipeline_id: self.pipeline_id.clone(),
             stream_key: stream_key.to_owned(),
             record_offset: 0,
             generation_id,
@@ -410,7 +410,7 @@ impl RunLoad {
 /// What a row's control values are derived from.
 #[derive(Clone, Copy, Debug)]
 pub struct RowInput<'a> {
-    /// The durable context of the stream, allocated under the connection's fenced lease. Without
+    /// The durable context of the stream, allocated under the pipeline's fenced lease. Without
     /// one (a caller with no durable run), the identity has no run and `generation_id` is null.
     pub context: Option<&'a RecordContext>,
     /// The position of the stream and of the row in this run. `record_index` is absolute: it
@@ -446,10 +446,10 @@ impl ControlValues {
     /// Derive the values. This is the only derivation: the mapper of the object destinations and
     /// every database sink call it.
     ///
-    /// `raw_id` is a UUID v5. Run-scoped, its seed is the connection, the run, the stream and the
+    /// `raw_id` is a UUID v5. Run-scoped, its seed is the pipeline, the run, the stream and the
     /// row's absolute position, so a retried attempt of the same run that reads the same rows
     /// writes the same ids; the attempt, the generation and the clocks are not part of it.
-    /// Content-scoped, its seed is the connection, the stream and the row's content.
+    /// Content-scoped, its seed is the pipeline, the stream and the row's content.
     ///
     /// `extracted_at` and `generation_id` are the durable values of the context, which a retry
     /// keeps. `meta` is `{"field_changes": [...], "origin_type": "run", "run_id": "..."}`.
@@ -468,12 +468,12 @@ impl ControlValues {
         }
         let raw_id = match input.context {
             Some(context) if input.content_identity => identity_policy().content_id(
-                &context.connection_id,
+                &context.pipeline_id,
                 &context.stream_key,
                 input.canonical,
             ),
             Some(context) => identity_policy().record_id(
-                Some(&context.connection_id),
+                Some(&context.pipeline_id),
                 &context.run_id,
                 &context.stream_key,
                 input.record_index,
@@ -549,7 +549,7 @@ pub enum Cell {
 
 /// What every destination's conformance test checks, and the shared input it checks it with.
 ///
-/// A destination runs [`records`] under [`schema`] through its own pipeline, reads the rows back
+/// A destination runs [`records`] under [`schema`] through its own write path, reads the rows back
 /// from its own storage, turns each into a [`NormalizedRow`] (its native types read as JSON
 /// values and an instant in microseconds) and hands them to [`verify`]. The same function judges
 /// every destination, so a destination cannot pass with columns, values or identities that
@@ -587,7 +587,7 @@ pub mod conformance {
     /// A durable context for a test that has no run: fixed values, the first generation.
     pub fn context() -> RecordContext {
         RecordContext {
-            connection_id: "conformance-connection".to_owned(),
+            pipeline_id: "conformance-pipeline".to_owned(),
             stream_key: "[null,\"conformance\"]".to_owned(),
             record_offset: 0,
             generation_id: 7,
@@ -620,7 +620,7 @@ pub mod conformance {
     /// What identifies the run that wrote the rows.
     #[derive(Clone, Debug)]
     pub struct RunFacts {
-        pub connection_id: String,
+        pub pipeline_id: String,
         pub run_id: String,
         pub stream_key: String,
         /// The records in the order the source delivered them.
@@ -692,7 +692,7 @@ pub mod conformance {
             return Err(format!("loaded_at {loaded} lies after the run"));
         }
         let context = RecordContext {
-            connection_id: facts.connection_id.clone(),
+            pipeline_id: facts.pipeline_id.clone(),
             stream_key: facts.stream_key.clone(),
             record_offset: facts.record_offset,
             generation_id: generation,

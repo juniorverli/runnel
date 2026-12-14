@@ -30,7 +30,7 @@ Azure SQL and TLS to a real server.
 
 ```yaml
 api_version: runnel/v1
-kind: connection
+kind: pipeline
 id: entries-sql
 source:
   manifest: entries-api
@@ -58,7 +58,7 @@ place of `username` and `password_secret`. Provide a valid token for the
 database server and arrange its refresh in the secret backend.
 
 Set the output `schema`, `table_prefix` (default `runnel`) and `write_mode`
-(default `overwrite`) in the Connection document. Runnel creates its control
+(default `overwrite`) in the Pipeline document. Runnel creates its control
 tables under `target_schema` (default `dbo`) and records ownership of the
 stream tables there. The database user needs permission to create tables,
 alter its stream tables, and read and write the target and control tables.
@@ -92,7 +92,7 @@ The publication unit is the run. SQL Server stages data in temporary tables
 and uses the shared fenced run protocol. Standalone CLI status has no SQL
 Server control reader. See [delivery guarantees](../delivery-guarantees.md#sql-server).
 
-## Connection settings
+## Pipeline settings
 
 | Field | Required | Meaning |
 | --- | --- | --- |
@@ -107,7 +107,7 @@ Server control reader. See [delivery guarantees](../delivery-guarantees.md#sql-s
 ## Control tables
 
 The names follow the other SQL destinations: `runnel_control_objects` holds the commit
-pointer, the lease and the run records, and `runnel_table_owners` names the connection and stream
+pointer, the lease and the run records, and `runnel_table_owners` names the pipeline and stream
 that created each table. Both live in `target_schema`. Where PostgreSQL and MySQL key
 `runnel_control_objects` by the text of an object path, SQL Server keys it by the SHA-256 of the
 path (`binary(32)`), because an index key is limited to 900 bytes. A table's owner is also kept as
@@ -138,7 +138,7 @@ uncommitted rows; no test covers that case.
 
 `runnel repair` works on the stream's table of this destination when its `write_mode` is `append`: a window is
 one SQL Server transaction that replaces or adds the window's rows and records the repair's progress in the
-`runnel_control_objects` row of the connection. See [Repair on table destinations](../repair.md#repair-on-table-destinations-experimental)
+`runnel_control_objects` row of the pipeline. See [Repair on table destinations](../repair.md#repair-on-table-destinations-experimental)
 for what each `--dedup` does and what a failure leaves behind. The account needs `DELETE` on the stream's table besides
 the privileges above. This path is implemented and has a test in this repository, but that test was never run.
 
@@ -151,7 +151,7 @@ the privileges above. This path is implemented and has a test in this repository
 
 A refused run publishes nothing and carries one of the ten `RNL-MSSQL-DESTINATION-*` diagnostics
 in [Diagnostics](../diagnostics.md): an invalid document or schema, a table name that is unsafe or
-conflicts with a control table, a table the connection does not own, a changed key policy, a
+conflicts with a control table, a table the pipeline does not own, a changed key policy, a
 column whose type changed, a value that does not fit its column, a damaged control table, and a
 database error with the step that failed.
 

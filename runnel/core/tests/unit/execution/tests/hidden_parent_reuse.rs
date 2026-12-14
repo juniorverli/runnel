@@ -53,7 +53,7 @@ fn same_named_intermediates_keep_distinct_grandparents_during_execution() {
         }
     }
 
-    let (mut source, mut connection) = documents();
+    let (mut source, mut pipeline) = documents();
     source["streams"] = json!([
         leaf("items", middle("left")),
         leaf("right", middle("right_root")),
@@ -61,12 +61,12 @@ fn same_named_intermediates_keep_distinct_grandparents_during_execution() {
         stream("middle"),
         stream("grandparent")
     ]);
-    connection["streams"] = json!([
+    pipeline["streams"] = json!([
         {"name":"items","sync_mode":"full_refresh"},
         {"name":"right","sync_mode":"full_refresh"},
         {"name":"again","sync_mode":"full_refresh"}
     ]);
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = ScopedResponses::default();
     let mut sink = Sink::default();
     plan.execute_with_cursor_state(
@@ -140,15 +140,15 @@ fn incremental_dependency_resumes_the_legacy_parent_alias_with_its_own_datetime_
         });
         child
     };
-    let (mut source, mut connection) = documents();
+    let (mut source, mut pipeline) = documents();
     source["check"]["stream_names"] = json!(["parent"]);
     source["streams"] = json!([
         stream("parent"),
         make_child("earlier", false),
         make_child("dependent", true)
     ]);
-    connection["streams"] = json!([{"name":"dependent","sync_mode":"incremental"}]);
-    let plan = compile(&source, &connection).unwrap();
+    pipeline["streams"] = json!([{"name":"dependent","sync_mode":"incremental"}]);
+    let plan = compile(&source, &pipeline).unwrap();
     let legacy_alias = serde_json::to_string(&(None::<&str>, "parent__parent_2")).unwrap();
     assert!(plan.available_stream_keys.contains(&legacy_alias));
     let parent_key = super::super::cursor::parent_state_key(&legacy_alias);
@@ -199,11 +199,11 @@ fn incremental_dependency_rejects_unreadable_parent_cursors_before_reading_child
             "partition_field":"item_id", "incremental_dependency":true
         }]
     });
-    let (mut source, mut connection) = documents();
+    let (mut source, mut pipeline) = documents();
     source["check"]["stream_names"] = json!(["parent"]);
     source["streams"] = json!([parent, child]);
-    connection["streams"] = json!([{"name":"child","sync_mode":"incremental"}]);
-    let plan = compile(&source, &connection).unwrap();
+    pipeline["streams"] = json!([{"name":"child","sync_mode":"incremental"}]);
+    let plan = compile(&source, &pipeline).unwrap();
 
     for invalid in [
         json!({"id":2}),
@@ -234,8 +234,8 @@ fn incremental_dependency_rejects_unreadable_parent_cursors_before_reading_child
     for (dependency, mode) in [(false, "incremental"), (true, "full_refresh")] {
         source["streams"][1]["retriever"]["partition_router"]["parent_stream_configs"][0]["incremental_dependency"] =
             json!(dependency);
-        connection["streams"][0]["sync_mode"] = json!(mode);
-        let plan = compile(&source, &connection).unwrap();
+        pipeline["streams"][0]["sync_mode"] = json!(mode);
+        let plan = compile(&source, &pipeline).unwrap();
         let mut http = Http::new(vec![
             (
                 200,
@@ -296,16 +296,16 @@ fn over_bound_reuse_keeps_incremental_parent_floors_and_full_parent_cache_separa
     streams.push(child("right", true));
     let after = streams.len();
     streams.push(child("after", false));
-    let (mut source, mut connection) = documents();
+    let (mut source, mut pipeline) = documents();
     source["check"]["stream_names"] = json!(["parent"]);
     source["streams"] = json!(streams);
-    connection["streams"] = json!([
+    pipeline["streams"] = json!([
         {"name":"before","sync_mode":"full_refresh"},
         {"name":"left","sync_mode":"incremental"},
         {"name":"right","sync_mode":"incremental"},
         {"name":"after","sync_mode":"full_refresh"}
     ]);
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let hidden_alias = serde_json::to_string(&(None::<&str>, "parent__parent_1")).unwrap();
     assert!(plan.available_stream_keys.contains(&hidden_alias));
     let parent_key = super::super::cursor::parent_state_key(&hidden_alias);

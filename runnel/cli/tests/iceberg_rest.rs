@@ -286,8 +286,8 @@ impl GoogleTokenPort for AdcToken {
 fn loaded_with(catalog: &str) -> ValidatedConfiguration {
     let fixture = FixtureDir::new();
     let source = fixture.write("manifest.json", NATIVE_ITEMS);
-    let connection = fixture.write(
-        "connection.json",
+    let pipeline = fixture.write(
+        "pipeline.json",
         r#"{"id":"iceberg-test","streams":[{"name":"items","sync_mode":"full_refresh"}]}"#,
     );
     let destination = fixture.write(
@@ -296,7 +296,7 @@ fn loaded_with(catalog: &str) -> ValidatedConfiguration {
             r#"{{"type":"gcs","bucket":"warehouse-bucket","format":"parquet","write_mode":"append","table":"iceberg","iceberg":{{"catalog":{catalog},"namespace":"raw","table":"example_records"}},"schema":{{"type":"object","properties":{{"id":{{"type":"integer"}}}}}}}}"#
         ),
     );
-    load_files(&source, &connection, &destination).unwrap()
+    load_files(&source, &pipeline, &destination).unwrap()
 }
 
 /// A pointer that commits the selected stream with no objects, so the publication has no data files.
@@ -787,8 +787,8 @@ fn two_streams_loaded(table: &str) -> ValidatedConfiguration {
             stream("orders", orders)
         ),
     );
-    let connection = fixture.write(
-        "connection.json",
+    let pipeline = fixture.write(
+        "pipeline.json",
         &format!(
             r#"{{"id":"iceberg-test","streams":[{{"name":"users","sync_mode":"full_refresh","schema":{{"type":"object","properties":{users}}}}},{{"name":"orders","sync_mode":"full_refresh","schema":{{"type":"object","properties":{orders}}}}}]}}"#
         ),
@@ -799,7 +799,7 @@ fn two_streams_loaded(table: &str) -> ValidatedConfiguration {
             r#"{{"type":"gcs","bucket":"warehouse-bucket","format":"parquet","write_mode":"append","table":"iceberg","iceberg":{{"catalog":{{"type":"rest","uri":"{URI}"}},"namespace":"raw","table":"{table}","table_location":"gs://warehouse-bucket/tables/lake"}},"schema":{{"type":"object","properties":{{"id":{{"type":"integer"}}}}}}}}"#
         ),
     );
-    load_files(&source, &connection, &destination).unwrap()
+    load_files(&source, &pipeline, &destination).unwrap()
 }
 
 /// A pointer that commits one data file per selected stream: 3 records for the first, 2 for the second.
@@ -1783,7 +1783,7 @@ fn iceberg_the_run_after_a_failed_publication_appends_the_missing_files_and_only
     assert_eq!(summary["total-data-files"], json!("4"));
     assert_eq!(summary["runnel.origin-generation"], json!("4"));
     assert_eq!(summary["runnel.run-id"], json!("run-4"));
-    assert_eq!(summary["runnel.connection-id"], json!("iceberg-test"));
+    assert_eq!(summary["runnel.pipeline-id"], json!("iceberg-test"));
     assert_eq!(summary["runnel.view-files"], json!("4"));
 
     // The list carries the two earlier manifests by reference and adds one for the two missing files.
@@ -1822,8 +1822,8 @@ fn iceberg_incremental_merge_publishes_append_overwrite_and_skips_unchanged() {
     let fixture = FixtureDir::new();
     let catalog_json = rest_catalog("");
     let source = fixture.write("manifest.json", NATIVE_INCREMENTAL_ITEMS);
-    let connection = fixture.write(
-        "connection.json",
+    let pipeline = fixture.write(
+        "pipeline.json",
         r#"{"id":"iceberg-test","streams":[{"name":"items","sync_mode":"incremental"}]}"#,
     );
     let destination = fixture.write(
@@ -1832,7 +1832,7 @@ fn iceberg_incremental_merge_publishes_append_overwrite_and_skips_unchanged() {
             r#"{{"type":"gcs","bucket":"warehouse-bucket","format":"parquet","write_mode":"append_deduped","incremental_merge":true,"table":"iceberg","iceberg":{{"catalog":{catalog_json},"namespace":"raw","table":"example_records"}},"schema":{{"type":"object","properties":{{"id":{{"type":"integer"}},"updated_at":{{"type":"string","format":"date-time"}}}}}}}}"#
         ),
     );
-    let loaded = load_files(&source, &connection, &destination).unwrap();
+    let loaded = load_files(&source, &pipeline, &destination).unwrap();
     let key = loaded
         .plan
         .selected_stream_descriptors()
@@ -2000,15 +2000,15 @@ fn oversize_pointer_object_fails_the_publication_as_a_pointer_error() {
 
     let fixture = FixtureDir::new();
     let source = fixture.write("manifest.json", NATIVE_ITEMS);
-    let connection = fixture.write(
-        "connection.json",
+    let pipeline = fixture.write(
+        "pipeline.json",
         r#"{"id":"iceberg-test","streams":[{"name":"items","sync_mode":"full_refresh"}]}"#,
     );
     let destination = fixture.write(
         "destination.json",
         r#"{"type":"gcs","bucket":"warehouse-bucket","format":"parquet","write_mode":"append","table":"iceberg","iceberg":{"catalog":{"type":"biglake","uri":"https://biglake.googleapis.com/iceberg/v1/restcatalog","warehouse":"bl://projects/test-project/catalogs/test-catalog"},"namespace":"raw","table":"example_records"},"schema":{"type":"object","properties":{"id":{"type":"integer"}}}}"#,
     );
-    let loaded = load_files(&source, &connection, &destination).unwrap();
+    let loaded = load_files(&source, &pipeline, &destination).unwrap();
     let error = publish_committed(&mut OversizePointer, &mut RefusedObjects, &loaded, "run-1")
         .expect_err("an oversize pointer object is refused");
     assert_eq!(error, "pointer InvalidPointer");

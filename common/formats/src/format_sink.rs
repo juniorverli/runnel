@@ -86,7 +86,7 @@ pub trait PartFormat: Sized + sealed::Sealed {
 
 /// The identity every staged part's path and metadata carry.
 pub struct PartIdentity<'a> {
-    pub connection_id: &'a str,
+    pub pipeline_id: &'a str,
     pub run_id: &'a str,
     pub attempt_id: &'a str,
 }
@@ -105,7 +105,7 @@ impl<'a> PartCountersMut<'a> {
 pub struct FormatSink<O: ObjectPort, F: PartFormat> {
     pub(crate) object_store: O,
     pub(crate) prefix: String,
-    pub(crate) connection_id: String,
+    pub(crate) pipeline_id: String,
     pub(crate) run_id: String,
     pub(crate) attempt_id: String,
     pub(crate) max_records: usize,
@@ -138,7 +138,7 @@ impl<O: ObjectPort, F: PartFormat> FormatSink<O, F> {
     pub fn new(
         object_store: O,
         prefix: String,
-        connection_id: String,
+        pipeline_id: String,
         run_id: String,
         attempt_id: String,
         json_schema: &Value,
@@ -150,7 +150,7 @@ impl<O: ObjectPort, F: PartFormat> FormatSink<O, F> {
         Ok(Self {
             object_store,
             prefix: prefix.trim_matches('/').to_owned(),
-            connection_id,
+            pipeline_id,
             run_id,
             attempt_id,
             format: F::new(json_schema)?,
@@ -304,7 +304,7 @@ impl<O: ObjectPort, F: PartFormat> PartSink for FormatSink<O, F> {
         // Convert before the part exists, so a record that fails to convert opens no part.
         let prepared = self.format.prepare(key.stream, records)?;
         let identity = PartIdentity {
-            connection_id: &self.connection_id,
+            pipeline_id: &self.pipeline_id,
             run_id: &self.run_id,
             attempt_id: &self.attempt_id,
         };
@@ -334,7 +334,7 @@ impl<O: ObjectPort, F: PartFormat> PartSink for FormatSink<O, F> {
         let records = F::counts(state).0;
         let path = part_path(
             &self.prefix,
-            &self.connection_id,
+            &self.pipeline_id,
             &self.run_id,
             &self.attempt_id,
             &key.directory(&self.stream_dirs),
@@ -480,7 +480,7 @@ impl PartFormat for AvroFormat {
                 let mut writer = Writer::with_codec(schema, &mut state.encoded, self.codec)
                     .map_err(|_| ExecutionError::Sink)?;
                 for (key, value) in [
-                    ("runnel.connection_id", identity.connection_id.to_owned()),
+                    ("runnel.pipeline_id", identity.pipeline_id.to_owned()),
                     ("runnel.run_id", identity.run_id.to_owned()),
                     ("runnel.attempt_id", identity.attempt_id.to_owned()),
                     ("runnel.stream_index", stream_index.to_string()),
@@ -599,10 +599,7 @@ fn parquet_writer_properties(
         .set_max_row_group_row_count(Some(PARQUET_ROW_GROUP_ROWS))
         .set_compression(compression)
         .set_key_value_metadata(Some(vec![
-            KeyValue::new(
-                "runnel.connection_id".into(),
-                identity.connection_id.to_owned(),
-            ),
+            KeyValue::new("runnel.pipeline_id".into(), identity.pipeline_id.to_owned()),
             KeyValue::new("runnel.run_id".into(), identity.run_id.to_owned()),
             KeyValue::new("runnel.attempt_id".into(), identity.attempt_id.to_owned()),
             KeyValue::new("runnel.stream_index".into(), stream_index.to_string()),

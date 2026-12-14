@@ -240,7 +240,7 @@ fn every_option_reaches_the_limits_it_names() {
         "batch_bytes": 524288,
         "record_bytes": 4194304
     }});
-    let resources = parse(&["--memory-limit-bytes", "268435456"]).with_connection_defaults(&config);
+    let resources = parse(&["--memory-limit-bytes", "268435456"]).with_pipeline_defaults(&config);
     assert_eq!(
         resources.limits(1).unwrap(),
         ResourceLimits {
@@ -258,7 +258,7 @@ fn a_service_splits_the_process_memory_among_its_active_runs() {
     let config = serde_json::json!({"resources": {
         "batch_records": 250
     }});
-    let resources = parse(&["--memory-limit-bytes", "536870912"]).with_connection_defaults(&config);
+    let resources = parse(&["--memory-limit-bytes", "536870912"]).with_pipeline_defaults(&config);
     assert_eq!(resources.limits(2).unwrap().memory_bytes, 256 * MIB);
     assert_eq!(
         resources.child_args(2),
@@ -287,13 +287,13 @@ fn an_unusable_combination_is_refused_before_any_run_starts() {
     );
     assert!(
         parse(&[])
-            .with_connection_defaults(&serde_json::json!({"resources": {"batch_records": 0}}))
+            .with_pipeline_defaults(&serde_json::json!({"resources": {"batch_records": 0}}))
             .limits(1)
             .is_err()
     );
     assert!(
         parse(&[])
-            .with_connection_defaults(&serde_json::json!({"resources": {"record_bytes": 0}}))
+            .with_pipeline_defaults(&serde_json::json!({"resources": {"record_bytes": 0}}))
             .limits(1)
             .is_err()
     );
@@ -313,7 +313,7 @@ fn the_default_options_are_admitted_at_256_mib_and_an_oversized_record_limit_is_
     // The record limit the default 72 MiB budget takes is 8 MiB; 16 MiB is refused, and the
     // sentence says which setting to lower and what the budget would have to be.
     let oversized_cfg = serde_json::json!({"resources": {"record_bytes": 16777216}});
-    let oversized = parse(&[]).with_connection_defaults(&oversized_cfg);
+    let oversized = parse(&[]).with_pipeline_defaults(&oversized_cfg);
     assert!(oversized.limits_with(Some(instance(256)), 1).is_err());
     let message = oversized
         .invalid_message_with(Some(instance(256)), 1)
@@ -329,7 +329,7 @@ fn the_default_options_are_admitted_at_256_mib_and_an_oversized_record_limit_is_
     // The same record limit is usable once the memory is raised to what the sentence names.
     assert!(
         parse(&["--memory-limit-bytes", "142606336"])
-            .with_connection_defaults(&oversized_cfg)
+            .with_pipeline_defaults(&oversized_cfg)
             .limits_with(Some(instance(256)), 1)
             .is_ok()
     );
@@ -374,7 +374,7 @@ fn linux_memory_probes_are_unavailable_on_other_platforms() {
 #[test]
 fn a_configured_memory_total_replaces_the_flag_and_is_split_among_the_runs() {
     let config = serde_json::json!({"resources": {"batch_records": 500}});
-    let flagged = parse(&["--memory-limit-bytes", "134217728"]).with_connection_defaults(&config);
+    let flagged = parse(&["--memory-limit-bytes", "134217728"]).with_pipeline_defaults(&config);
     let configured = flagged.with_memory_limit_bytes(1024 * MIB);
     let limits = configured.limits_with(Some(instance(4096)), 4).unwrap();
     assert_eq!(limits.memory_bytes, 256 * MIB);
@@ -403,8 +403,8 @@ fn parent_cache_setting_sets_the_bound_and_defaults_to_the_smaller_of_512_mib_an
             .parent_cache_bytes,
         128 * MIB
     );
-    // Set via Connection: the bound, shared among runs as the memory budget is.
-    let set = parse(&["--memory-limit-bytes", "4294967296"]).with_connection_defaults(
+    // Set via Pipeline: the bound, shared among runs as the memory budget is.
+    let set = parse(&["--memory-limit-bytes", "4294967296"]).with_pipeline_defaults(
         &serde_json::json!({"resources": {"parent_cache_bytes": 1073741824}}),
     );
     assert_eq!(set.limits(2).unwrap().parent_cache_bytes, 512 * MIB);
@@ -412,7 +412,7 @@ fn parent_cache_setting_sets_the_bound_and_defaults_to_the_smaller_of_512_mib_an
     // Refused when it is past the memory budget it must fit in.
     assert!(
         parse(&["--memory-limit-bytes", "1073741824"])
-            .with_connection_defaults(
+            .with_pipeline_defaults(
                 &serde_json::json!({"resources": {"parent_cache_bytes": 2147483648_u64}})
             )
             .limits(1)
@@ -421,7 +421,7 @@ fn parent_cache_setting_sets_the_bound_and_defaults_to_the_smaller_of_512_mib_an
 }
 
 #[test]
-fn connection_resources_set_batching_and_ignore_memory_limit_bytes() {
+fn pipeline_resources_set_batching_and_ignore_memory_limit_bytes() {
     let config = serde_json::json!({"resources": {
         "memory_limit_bytes": 134217728,
         "batch_records": 2000,
@@ -429,9 +429,9 @@ fn connection_resources_set_batching_and_ignore_memory_limit_bytes() {
         "record_bytes": 8388608,
         "parent_cache_bytes": 67108864
     }});
-    let resources = parse(&[]).with_connection_defaults(&config);
+    let resources = parse(&[]).with_pipeline_defaults(&config);
     let actual = resources.limits_with(None, 1).unwrap();
-    // memory_limit_bytes in the Connection is ignored; default 256 MiB applies.
+    // memory_limit_bytes in the Pipeline is ignored; default 256 MiB applies.
     assert_eq!(actual.memory_bytes, 256 * MIB);
     assert_eq!(actual.batch_records, 2000);
     assert_eq!(actual.parent_cache_bytes, 64 * MIB);
@@ -439,7 +439,7 @@ fn connection_resources_set_batching_and_ignore_memory_limit_bytes() {
     assert_eq!(shared.memory_bytes, 256 * MIB);
     assert_eq!(shared.parent_cache_bytes, 32 * MIB);
     let shared_flagged = parse(&["--memory-limit-bytes", "268435456"])
-        .with_connection_defaults(&config)
+        .with_pipeline_defaults(&config)
         .limits_with(None, 2)
         .unwrap();
     assert_eq!(shared_flagged.memory_bytes, 128 * MIB);

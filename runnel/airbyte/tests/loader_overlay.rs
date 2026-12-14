@@ -1,8 +1,8 @@
 //! Every manifest loader enforces a matching overlay, through the public `runnel_core` API. The
 //! test registers the independent fixture overlay first. It is this binary's only test, so the
 //! process-wide registration cannot race another test.
-#[path = "../../../dev/test-fixtures/src/connection.rs"]
-mod fixture_connection;
+#[path = "../../../dev/test-fixtures/src/pipeline.rs"]
+mod fixture_pipeline;
 
 use runnel_airbyte::OverlaySet;
 use runnel_core::destinations::{
@@ -115,14 +115,14 @@ fn matching_overlay_is_enforced_by_every_manifest_loader_and_spec_stays_publishe
     ));
     std::fs::create_dir_all(&root).unwrap();
     let source = root.join("source.json");
-    let connection_path = root.join("connection.json");
+    let pipeline_path = root.join("pipeline.json");
     let destination = root.join("destination.json");
     std::fs::write(&source, bytes).unwrap();
-    let connection = json!({
+    let pipeline = json!({
         "id":"policy-fixture",
         "streams":[{"name":"items","sync_mode":"full_refresh"}]
     });
-    std::fs::write(&connection_path, serde_json::to_vec(&connection).unwrap()).unwrap();
+    std::fs::write(&pipeline_path, serde_json::to_vec(&pipeline).unwrap()).unwrap();
     std::fs::write(
         &destination,
         serde_json::to_vec(&json!({
@@ -146,12 +146,12 @@ fn matching_overlay_is_enforced_by_every_manifest_loader_and_spec_stays_publishe
     let mut clock = execution::SystemClock::default();
     let limits = execution::Limits::default();
     let failures = [
-        fixture_connection::load(&source, &connection_path, &destination)
+        fixture_pipeline::load(&source, &pipeline_path, &destination)
             .err()
             .expect("strict full load must refuse the custom retriever"),
-        fixture_connection::load_with_ports(
+        fixture_pipeline::load_with_ports(
             &source,
-            &connection_path,
+            &pipeline_path,
             &destination,
             &mut http,
             &mut secrets,
@@ -160,12 +160,12 @@ fn matching_overlay_is_enforced_by_every_manifest_loader_and_spec_stays_publishe
         )
         .err()
         .expect("strict full port-aware load must refuse the custom retriever"),
-        load_source_execution(&source, connection.clone())
+        load_source_execution(&source, pipeline.clone())
             .err()
             .expect("strict source load must refuse the custom retriever"),
         load_source_execution_with_ports(
             &source,
-            connection.clone(),
+            pipeline.clone(),
             &mut http,
             &mut secrets,
             &mut clock,
@@ -175,7 +175,7 @@ fn matching_overlay_is_enforced_by_every_manifest_loader_and_spec_stays_publishe
         .expect("strict source port-aware load must refuse the custom retriever"),
         load_source_execution_files_with_ports(
             &source,
-            &connection_path,
+            &pipeline_path,
             &mut http,
             &mut secrets,
             &mut clock,
@@ -213,10 +213,10 @@ fn matching_overlay_is_enforced_by_every_manifest_loader_and_spec_stays_publishe
     assert_ne!(expected_semantic, canonical_sha256_hex(&original).unwrap());
     // No document selects the policy; a maintainer tool scopes it around its loads.
     ManifestPolicy::AllowAdaptations.scoped(|| {
-        let full = fixture_connection::load(&source, &connection_path, &destination).unwrap();
-        let full_ports = fixture_connection::load_with_ports(
+        let full = fixture_pipeline::load(&source, &pipeline_path, &destination).unwrap();
+        let full_ports = fixture_pipeline::load_with_ports(
             &source,
-            &connection_path,
+            &pipeline_path,
             &destination,
             &mut http,
             &mut secrets,
@@ -235,10 +235,10 @@ fn matching_overlay_is_enforced_by_every_manifest_loader_and_spec_stays_publishe
             assert_eq!(loaded.report.source_semantic_sha256, expected_semantic);
             execute_adapted_plan(&loaded.plan, &expected_stream_semantic);
         }
-        let source_only = load_source_execution(&source, connection.clone()).unwrap();
+        let source_only = load_source_execution(&source, pipeline.clone()).unwrap();
         let source_ports = load_source_execution_with_ports(
             &source,
-            connection,
+            pipeline,
             &mut http,
             &mut secrets,
             &mut clock,
@@ -247,7 +247,7 @@ fn matching_overlay_is_enforced_by_every_manifest_loader_and_spec_stays_publishe
         .unwrap();
         let source_files = load_source_execution_files_with_ports(
             &source,
-            &connection_path,
+            &pipeline_path,
             &mut http,
             &mut secrets,
             &mut clock,

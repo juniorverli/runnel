@@ -410,7 +410,7 @@ fn schema_has_only_local_refs(schema: &Value) -> bool {
 fn config_validation_failed(errors: &mut Vec<Diagnostic>) {
     errors.push(diagnostic(
         "RNL-SOURCE-CONFIG-INVALID",
-        "connection",
+        "pipeline",
         "/config",
         "A source-declared configuration validation failed.",
     ));
@@ -588,7 +588,7 @@ fn semantics(value: &Value, path: &str, rules: &Rules<'_>, errors: &mut Vec<Diag
                                 if !all_mapped
                                     || key.is_none_or(|name| !secret_references.contains(&name))
                                 {
-                                    errors.push(diagnostic("RNL-SECRET-REFERENCE-REQUIRED", "connection", "/secrets", "API key authentication must map its config field to a secret reference."));
+                                    errors.push(diagnostic("RNL-SECRET-REFERENCE-REQUIRED", "pipeline", "/secrets", "API key authentication must map its config field to a secret reference."));
                                 }
                                 let inject = auth.get("inject_into");
                                 let (location, field) = if let Some(inject) = inject {
@@ -1055,7 +1055,7 @@ fn require_auth_secret(
     if key.is_none_or(|key| !secret_references.contains(&key)) {
         errors.push(diagnostic(
             "RNL-SECRET-REFERENCE-REQUIRED",
-            "connection",
+            "pipeline",
             "/secrets",
             "Authentication credentials must map to Runnel secret references.",
         ));

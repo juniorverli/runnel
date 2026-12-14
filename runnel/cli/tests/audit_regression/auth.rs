@@ -6,7 +6,7 @@
 //! over loopback HTTP, with the host listed in `insecure_http_hosts`. The 7 that need a TLS
 //! server are not here: `02` (anonymous over HTTPS), `03` (unknown CA) and `50` to `53` (mTLS).
 //!
-//! Each case writes a native manifest, source, `local` destination and connection, runs
+//! Each case writes a native manifest, source, `local` destination and pipeline, runs
 //! `runnel --json --log-level debug run`, and checks the exit code, the error code, the
 //! records, what the fake API counted, and that no credential is in any output or file.
 
@@ -534,9 +534,9 @@ fn run_case(
             }),
         ),
         (
-            "connection.yaml",
+            "pipeline.yaml",
             json!({
-                "api_version": "runnel/v1", "kind": "connection",
+                "api_version": "runnel/v1", "kind": "pipeline",
                 "id": format!("f3-{name}"),
                 "source": {
                     "manifest": manifest_id,
@@ -570,8 +570,8 @@ fn run_case(
             "--log-level",
             "debug",
             "run",
-            "--connection",
-            "connection.yaml",
+            "--pipeline",
+            "pipeline.yaml",
         ])
         .stdin(std::process::Stdio::null())
         .output()

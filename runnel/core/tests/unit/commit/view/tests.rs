@@ -17,7 +17,7 @@ fn incremental_preflight_rejects_cursor_identity_change_and_stale_generation() {
         std::time::Duration::from_secs(1),
     )
     .unwrap();
-    let generation = store.objects["connections/conn/commit-pointer.json"].generation;
+    let generation = store.objects["pipelines/conn/commit-pointer.json"].generation;
     let checkpoint = checkpoint("cursor-a");
     let next = incremental_prepared(
         "r1",
@@ -147,7 +147,7 @@ fn incremental_preflight_migrates_a_legacy_datetime_checkpoint_to_schema_v2() {
     )
     .unwrap();
 
-    let path = "connections/conn/commit-pointer.json";
+    let path = "pipelines/conn/commit-pointer.json";
     let pointer = store.objects.get_mut(path).unwrap();
     let mut value: serde_json::Value = serde_json::from_slice(&pointer.bytes).unwrap();
     value["cursor_states"] = serde_json::json!({
@@ -194,7 +194,7 @@ fn incremental_preflight_preserves_partitioned_cursor_envelope() {
     )
     .unwrap();
 
-    let generation = store.objects["connections/conn/commit-pointer.json"].generation;
+    let generation = store.objects["pipelines/conn/commit-pointer.json"].generation;
     let mut checkpoint = checkpoint("cursor-a");
     checkpoint.schema_version = PARTITIONED_CURSOR_STATE_SCHEMA_VERSION;
     checkpoint.value = serde_json::Value::Object(serde_json::Map::from_iter([(
@@ -279,7 +279,7 @@ fn reader_rejects_malformed_schema_and_format_identities() {
     );
     store.next_generation = 1;
     store.objects.insert(
-        "connections/conn/commit-pointer.json".into(),
+        "pipelines/conn/commit-pointer.json".into(),
         VersionedObject {
             bytes: serde_json::to_vec(&pointer).unwrap(),
             generation: 1,

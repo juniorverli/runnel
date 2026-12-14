@@ -43,8 +43,8 @@ impl Workspace {
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
         let _ = std::fs::remove_dir_all(&dir);
-        // The workspace is the `connections` folder of a bundle, beside its `manifests`.
-        let dir = dir.join("connections");
+        // The workspace is the `pipelines` folder of a bundle, beside its `manifests`.
+        let dir = dir.join("pipelines");
         std::fs::create_dir_all(&dir).unwrap();
         Self(dir.canonicalize().unwrap())
     }
@@ -103,7 +103,7 @@ streams:
       type: InlineSchemaLoader
       schema: {type: object}
 ";
-const CONNECTION_FOR_VALIDATION: &str =
+const PIPELINE_FOR_VALIDATION: &str =
     "id: local-test\nstreams:\n  - name: items\n    sync_mode: full_refresh\n";
 
 fn destination_document(extra: &str) -> String {
@@ -115,7 +115,7 @@ fn destination_document(extra: &str) -> String {
 /// `runnel validate --json` on the three documents: the exit code and the diagnostics.
 fn validate(workspace: &Workspace, destination: &str) -> (Option<i32>, Value) {
     let source = workspace.write("source.yaml", SOURCE_FOR_VALIDATION);
-    let connection = workspace.write("connection.yaml", CONNECTION_FOR_VALIDATION);
+    let pipeline = workspace.write("pipeline.yaml", PIPELINE_FOR_VALIDATION);
     let destination = workspace.write("destination.yaml", destination);
     let output = Command::new(env!("CARGO_BIN_EXE_runnel"))
         .args(legacy_args::expand(&[
@@ -123,8 +123,8 @@ fn validate(workspace: &Workspace, destination: &str) -> (Option<i32>, Value) {
             "--json".to_owned(),
             "--source".to_owned(),
             source.to_string_lossy().into_owned(),
-            "--connection".to_owned(),
-            connection.to_string_lossy().into_owned(),
+            "--pipeline".to_owned(),
+            pipeline.to_string_lossy().into_owned(),
             "--destination".to_owned(),
             destination.to_string_lossy().into_owned(),
         ]))
@@ -238,7 +238,7 @@ fn validate_refuses_a_path_written_two_ways_a_bucket_and_the_cloud_fields() {
             "{extra}: {report}"
         );
     }
-    // Events belongs to the Connection's output, so a Destination that holds it is misplaced.
+    // Events belongs to the Pipeline's output, so a Destination that holds it is misplaced.
     let (code, report) = validate(
         &workspace,
         &destination_document("path: /data/raw\nevents: {topic: x}\n"),
@@ -279,20 +279,20 @@ fn destination_check_creates_the_directory_and_refuses_one_it_cannot_use() {
     let store = workspace.0.join("a/b/store");
     let run = |path: &Path| {
         let source = workspace.write("source.yaml", SOURCE_FOR_VALIDATION);
-        let connection = workspace.write("connection.yaml", CONNECTION_FOR_VALIDATION);
+        let pipeline = workspace.write("pipeline.yaml", PIPELINE_FOR_VALIDATION);
         let destination = workspace.write(
             "destination.yaml",
             &destination_document(&format!("path: {}\n", path.display())),
         );
-        // The command takes the Connection alone; the destination it names is the one checked.
+        // The command takes the Pipeline alone; the destination it names is the one checked.
         Command::new(env!("CARGO_BIN_EXE_runnel"))
             .args(legacy_args::expand(&[
                 "destination".to_owned(),
                 "check".to_owned(),
                 "--source".to_owned(),
                 source.to_string_lossy().into_owned(),
-                "--connection".to_owned(),
-                connection.to_string_lossy().into_owned(),
+                "--pipeline".to_owned(),
+                pipeline.to_string_lossy().into_owned(),
                 "--destination".to_owned(),
                 destination.to_string_lossy().into_owned(),
             ]))
@@ -459,8 +459,8 @@ fn runnel_run(workspace: &Workspace, key: &str) -> Output {
             key.to_owned(),
             "--source".to_owned(),
             "raw-source.yaml".to_owned(),
-            "--connection".to_owned(),
-            "raw-connection.yaml".to_owned(),
+            "--pipeline".to_owned(),
+            "raw-pipeline.yaml".to_owned(),
             "--destination".to_owned(),
             "raw-destination.yaml".to_owned(),
         ],
@@ -469,7 +469,7 @@ fn runnel_run(workspace: &Workspace, key: &str) -> Output {
     Command::new(env!("CARGO_BIN_EXE_runnel"))
         .args(args)
         .env_remove("RUNNEL_CONTROL_BUCKET")
-        .env_remove("RUNNEL_CONNECTION_CONFIG_SHA256")
+        .env_remove("RUNNEL_PIPELINE_CONFIG_SHA256")
         .env_remove("RUNNEL_TEST_EGRESS_STRICT")
         .current_dir(&workspace.0)
         .output()
@@ -513,9 +513,9 @@ fn transform_binary() -> PathBuf {
 fn transform_run(workspace: &Workspace, binary: &Path, key: &str) -> Output {
     Command::new(binary)
         .args(["run", "--json", "--idempotency-key", key])
-        .args(["--connection", "derived-connection.yaml"])
+        .args(["--pipeline", "derived-pipeline.yaml"])
         .env_remove("RUNNEL_CONTROL_BUCKET")
-        .env_remove("RUNNEL_CONNECTION_CONFIG_SHA256")
+        .env_remove("RUNNEL_PIPELINE_CONFIG_SHA256")
         .current_dir(&workspace.0)
         .output()
         .expect("run runnel-transform")
@@ -546,7 +546,7 @@ fn record_count(result: &Value) -> u64 {
 /// Every row of a stream's committed view in a local store, decoded as `runnel-view` decodes it.
 fn view_rows(
     root: &Path,
-    connection_id: &str,
+    pipeline_id: &str,
     stream: &str,
     format: DestinationFormat,
 ) -> Vec<Value> {
@@ -555,14 +555,14 @@ fn view_rows(
     let mut rows = Vec::new();
     let _: Option<_> = read_view_increment(
         &mut store,
-        connection_id,
+        pipeline_id,
         &key,
         TIMEOUT,
         None::<&ViewCursor>,
         |store, identity, batch: &[ObjectRef]| {
             let schema = runnel_core::commit::read_schema_document(
                 store,
-                connection_id,
+                pipeline_id,
                 &identity.schema,
                 TIMEOUT,
             )
@@ -593,10 +593,10 @@ fn view_rows(
     rows
 }
 
-fn pointer(root: &Path, connection_id: &str) -> Value {
+fn pointer(root: &Path, pipeline_id: &str) -> Value {
     let mut store = LocalObjectStore::open_existing(root.to_owned()).unwrap();
     let object = store
-        .read(&runnel_core::commit::pointer_path(connection_id), TIMEOUT)
+        .read(&runnel_core::commit::pointer_path(pipeline_id), TIMEOUT)
         .unwrap()
         .expect("the pointer exists");
     serde_json::from_slice(&object.bytes).unwrap()
@@ -612,7 +612,7 @@ fn raw_then_derived_on_a_laptop_with_no_cloud_account() {
     ]);
     workspace.write("raw-source.yaml", &api_source(api.port));
     workspace.write(
-        "raw-connection.yaml",
+        "raw-pipeline.yaml",
         &format!(
             "id: raw-items\nnetwork:\n  insecure_http_hosts: [\"127.0.0.1:{}\"]\nstreams:\n  - name: items\n    sync_mode: incremental\n",
             api.port
@@ -679,13 +679,13 @@ fn raw_then_derived_on_a_laptop_with_no_cloud_account() {
     workspace.write(
         "../manifests/derived-origin/manifest.yaml",
         &format!(
-            "api_version: runnel/v1\nkind: runnel-view\norigin:\n  connection_id: raw-items\n  path: {}\n  format: parquet\nstreams:\n  - name: items\n",
+            "api_version: runnel/v1\nkind: runnel-view\norigin:\n  pipeline_id: raw-items\n  path: {}\n  format: parquet\nstreams:\n  - name: items\n",
             workspace.raw().display()
         ),
     );
     workspace.write(
-        "derived-connection.yaml",
-        &format!("api_version: runnel/v1\nkind: connection\nid: derived-items\nsource:\n  manifest: derived-origin\ndestination:\n  manifest: local\n  config:\n    path: {}\n    format: parquet\nstreams:\n  - name: items\n    sync_mode: incremental\ntransform:\n  outputs:\n    items_clean:\n      sql: items_clean.sql\n      primary_key: [id]\noutput:\n  write_mode: append_deduped\n  schema:\n    type: object\n    properties:\n      value: {{type: integer}}\n  stream_schemas:\n    items_clean:\n      type: object\n      properties:\n        id: {{type: integer}}\n        name: {{type: string}}\n        updated_at: {{type: string}}\n", workspace.derived().display()),
+        "derived-pipeline.yaml",
+        &format!("api_version: runnel/v1\nkind: pipeline\nid: derived-items\nsource:\n  manifest: derived-origin\ndestination:\n  manifest: local\n  config:\n    path: {}\n    format: parquet\nstreams:\n  - name: items\n    sync_mode: incremental\ntransform:\n  outputs:\n    items_clean:\n      sql: items_clean.sql\n      primary_key: [id]\noutput:\n  write_mode: append_deduped\n  schema:\n    type: object\n    properties:\n      value: {{type: integer}}\n  stream_schemas:\n    items_clean:\n      type: object\n      properties:\n        id: {{type: integer}}\n        name: {{type: string}}\n        updated_at: {{type: string}}\n", workspace.derived().display()),
     );
     workspace.write("items_clean.sql", "SELECT id, name, updated_at FROM items");
     let transform = transform_binary();
@@ -696,10 +696,10 @@ fn raw_then_derived_on_a_laptop_with_no_cloud_account() {
         manifest.starts_with(&format!("file://{}/", workspace.derived().display())),
         "{manifest}"
     );
-    let output_connection = "derived-items--items_clean";
+    let output_pipeline = "derived-items--items_clean";
     let mut rows = view_rows(
         &workspace.derived(),
-        output_connection,
+        output_pipeline,
         "items_clean",
         DestinationFormat::Parquet,
     );
@@ -715,12 +715,12 @@ fn raw_then_derived_on_a_laptop_with_no_cloud_account() {
     );
 
     // 5. Nothing new in raw: an idle rerun leaves the output's pointer as it was, but for its epoch.
-    let before = pointer(&workspace.derived(), output_connection);
+    let before = pointer(&workspace.derived(), output_pipeline);
     let input_before = pointer(&workspace.derived(), "derived-items");
     let idle = succeeded(&transform_run(&workspace, &transform, "derived-2"));
     assert_eq!(idle["idle"], true, "{idle}");
     assert_eq!(record_count(&idle), 0);
-    let after = pointer(&workspace.derived(), output_connection);
+    let after = pointer(&workspace.derived(), output_pipeline);
     assert_eq!(
         without_epoch(&before),
         without_epoch(&after),
@@ -733,7 +733,7 @@ fn raw_then_derived_on_a_laptop_with_no_cloud_account() {
     );
     let rows_after = view_rows(
         &workspace.derived(),
-        output_connection,
+        output_pipeline,
         "items_clean",
         DestinationFormat::Parquet,
     );
@@ -752,7 +752,7 @@ fn a_csv_destination_runs_twice_through_the_binary() {
     ]);
     workspace.write("raw-source.yaml", &api_source(api.port));
     workspace.write(
-        "raw-connection.yaml",
+        "raw-pipeline.yaml",
         &format!(
             "id: raw-items\nnetwork:\n  insecure_http_hosts: [\"127.0.0.1:{}\"]\nstreams:\n  - name: items\n    sync_mode: incremental\n",
             api.port
@@ -793,10 +793,10 @@ fn a_csv_destination_runs_twice_through_the_binary() {
     names.sort();
     assert_eq!(names, ["alpha", "alpha-renamed", "beta", "gamma"]);
 
-    let (_, connection) = legacy_args::last_documents().expect("the Connection used for the run");
+    let (_, pipeline) = legacy_args::last_documents().expect("the Pipeline used for the run");
     let status = Command::new(env!("CARGO_BIN_EXE_runnel"))
-        .args(["status", "--connection"])
-        .arg(&connection)
+        .args(["status", "--pipeline"])
+        .arg(&pipeline)
         .args(["--run-id", second["run_id"].as_str().unwrap(), "--json"])
         .output()
         .unwrap();
@@ -806,8 +806,8 @@ fn a_csv_destination_runs_twice_through_the_binary() {
     assert_eq!(status["run_id"], second["run_id"]);
 
     let reset = Command::new(env!("CARGO_BIN_EXE_runnel"))
-        .args(["state", "reset", "--connection"])
-        .arg(&connection)
+        .args(["state", "reset", "--pipeline"])
+        .arg(&pipeline)
         .args(["--stream-key", "items", "--confirm", "items"])
         .output()
         .unwrap();
@@ -827,7 +827,7 @@ fn an_orc_destination_runs_twice_through_the_binary() {
     ]);
     workspace.write("raw-source.yaml", &api_source(api.port));
     workspace.write(
-        "raw-connection.yaml",
+        "raw-pipeline.yaml",
         &format!(
             "id: raw-items\nnetwork:\n  insecure_http_hosts: [\"127.0.0.1:{}\"]\nstreams:\n  - name: items\n    sync_mode: incremental\n",
             api.port

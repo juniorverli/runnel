@@ -1,5 +1,5 @@
 //! A smoke run of an accepted manifest: the compiled plan runs in process against a stand-in
-//! transport, so the request pipeline (path, query, body, authentication, pagination) is driven
+//! transport, so the request chain (path, query, body, authentication, pagination) is driven
 //! for real and not only validated. Responses and records are generated from the manifest,
 //! so counts, record/state digests and second reads are execution observations, not an
 //! independent semantic reference or proof of equivalence with the CDK.
@@ -854,7 +854,7 @@ pub struct StreamPlan {
 pub fn smoke_streams(
     source: &Path,
     manifest: &Value,
-    connection: &Value,
+    pipeline: &Value,
     plan: &[StreamPlan],
 ) -> SmokeResult {
     let mut total = SmokeResult {
@@ -867,7 +867,7 @@ pub fn smoke_streams(
         streams_ok: Some(0),
     };
     for (index, stream) in plan.iter().enumerate() {
-        let mut one = connection.clone();
+        let mut one = pipeline.clone();
         one["streams"] = json!([{
             "name": stream.name,
             "sync_mode": if stream.incremental { "incremental" } else { "full_refresh" },
@@ -947,11 +947,11 @@ fn evidence(
 }
 
 /// Bounded execution evidence from manifest-generated responses, not a CDK oracle.
-pub fn smoke(source: &Path, manifest: &Value, connection: &Value) -> SmokeResult {
+pub fn smoke(source: &Path, manifest: &Value, pipeline: &Value) -> SmokeResult {
     runnel_secret_manager::register_secret_syntax();
     // One stream, in the sync mode the fixture chose (an incremental one is read from no state,
     // then from the state that read committed).
-    let connection = connection.clone();
+    let pipeline = pipeline.clone();
     let limits = Limits {
         requests: 5_000,
         pages: 5_000,
@@ -965,14 +965,14 @@ pub fn smoke(source: &Path, manifest: &Value, connection: &Value) -> SmokeResult
         xml: manifest.to_string().contains("XmlDecoder"),
         served: std::collections::BTreeSet::new(),
         routes: routes(manifest),
-        selected: connection
+        selected: pipeline
             .pointer("/streams/0/name")
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_owned(),
         last: String::new(),
     };
-    let values = crate::generate::secret_values(manifest, &connection);
+    let values = crate::generate::secret_values(manifest, &pipeline);
     let writer = Writer::new(&values);
     let mut secrets = Secrets(values, writer);
     let mut time = Time(Duration::ZERO);
@@ -988,7 +988,7 @@ pub fn smoke(source: &Path, manifest: &Value, connection: &Value) -> SmokeResult
     };
     let configuration = match runnel_core::load_source_execution_with_ports(
         source,
-        connection.clone(),
+        pipeline.clone(),
         &mut transport,
         &mut secrets,
         &mut time,

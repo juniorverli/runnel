@@ -468,17 +468,12 @@ fn diagnostic_paths_are_json_pointers() {
 
     use runnel_core::{ValidationFailure, diagnostic};
     let failure = ValidationFailure(vec![
-        diagnostic(
-            "RNL-DOCUMENT-MALFORMED",
-            "connection",
-            "",
-            "Whole document.",
-        ),
+        diagnostic("RNL-DOCUMENT-MALFORMED", "pipeline", "", "Whole document."),
         diagnostic("RNL-DOCUMENT-UNKNOWN-FIELD", "source", "/a/b", "One field."),
     ]);
     assert_eq!(
         failure.to_string(),
-        "RNL-DOCUMENT-MALFORMED [connection] Whole document.\n\
+        "RNL-DOCUMENT-MALFORMED [pipeline] Whole document.\n\
          RNL-DOCUMENT-UNKNOWN-FIELD [source] One field. at /a/b\n"
     );
 }
@@ -725,7 +720,7 @@ fn json_diagnostics_include_registry_actions_when_available() {
     use serde_json::{json, to_value};
 
     let code = "RNL-COMMAND-MOVED";
-    let diagnostic = diagnostic(code, "connection", "/path", "Moved");
+    let diagnostic = diagnostic(code, "pipeline", "/path", "Moved");
     let value = to_value(&diagnostic).unwrap();
     assert_eq!(value["hint"], lookup(code).unwrap().action.as_str());
     assert_eq!(value["message"], "Moved");

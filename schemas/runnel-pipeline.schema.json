@@ -1,0 +1,799 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Runnel Pipeline document",
+  "description": "One pipeline: the source it reads, the streams it selects, the destination it writes and what the destination writes for them. Declares kind: pipeline. The source block names a manifest of the bundle by id and holds its config, secrets and network rules; the destination block names a destination compiled into the binary by id and holds its values. Both blocks are checked against the config_schema of the manifest they name. This schema checks shape only; runnel validate stays authoritative for manifests, stream declarations and secrets.",
+  "type": "object",
+  "required": [
+    "api_version",
+    "kind",
+    "id",
+    "source",
+    "streams"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "api_version": {
+      "description": "The only api_version a Runnel document may declare.",
+      "const": "runnel/v1"
+    },
+    "kind": {
+      "description": "Must be pipeline.",
+      "const": "pipeline"
+    },
+    "id": {
+      "description": "Identifier of this pipeline: ASCII letters, digits, hyphens and underscores, at most 128 bytes.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,128}$"
+    },
+    "source_identity": {
+      "description": "Optional non-secret label for the logical source or tenant this pipeline reads (1 to 128 ASCII letters, digits, dots, hyphens, underscores, or non-empty slash segments; never a reference to a secret). When set, it is hashed into the incremental cursor definition digest so changing it refuses old cursors.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^(?!/)(?!.*/$)(?!.*//)(?!.*(^|/)\\.\\.?(/|$))[A-Za-z0-9._/-]{1,128}$"
+    },
+    "source": {
+      "description": "The source this pipeline reads: a manifest of the bundle, named by id, with its config, its secrets and the network rules of its requests.",
+      "type": "object",
+      "required": [
+        "manifest"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "manifest": {
+          "description": "The id of the manifest: manifests/<id>/manifest.yaml beside the pipelines folder of the bundle. A lowercase identifier: a letter, then letters, digits, hyphens or underscores, at most 64 characters.",
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+        },
+        "config": {
+          "description": "Source configuration values. A field the manifest's config_schema marks secret: true takes a reference in secrets, not a literal value.",
+          "type": "object"
+        },
+        "secrets": {
+          "description": "Map from a config field name (or dotted path) to the reference of its secret: env:NAME locally or a Secret Manager version path. A secret enters only by reference.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "network": {
+          "description": "The network rules of this source's requests. HTTPS to public hosts needs none of them.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "allow_hosts": {
+              "description": "Up to 16 bare hosts, each a DNS name or an IP address with no scheme, port, path or wildcard, that this source may reach although the default egress policy refuses private, loopback, link-local, metadata and local addresses. Each entry matches exactly.",
+              "type": "array",
+              "maxItems": 16,
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9.:-]{1,253}$"
+              }
+            },
+            "insecure_http_hosts": {
+              "description": "Up to 16 hosts this source may reach over plain http://, for a proof of concept, a test or a private network. Each entry is a DNS name or an IP address with an optional port (host:port, or [ipv6]:port), no scheme, path or wildcard, and matches exactly; an entry without a port allows any port of that host. A cloud metadata name or address is never a valid entry. Credentials and data sent to a listed host travel unencrypted, the server's identity is not verified, and anyone on the network path can read or change them. Production should use https://. The list changes the scheme a host may use, not which hosts may be reached: a private or loopback host still needs allow_hosts.",
+              "type": "array",
+              "maxItems": 16,
+              "items": {
+                "type": "string",
+                "pattern": "^(\\[[0-9A-Fa-f:.]{2,45}\\](:[0-9]{1,5})?|[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?|[0-9A-Fa-f:]{2,45})$"
+              }
+            },
+            "extra_ca_file": {
+              "description": "An absolute path to a PEM file of certificate authority certificates that are added to the platform's trusted roots for https:// requests of this source, for a server whose certificate a private authority signed. It adds roots and never turns certificate verification off. The pipeline pin covers neither this path nor the content of the PEM file, because both are outside the Pipeline document.",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024
+            },
+            "client_certificate": {
+              "description": "The name of one key of secrets, which holds the client certificate chain and its private key as one PEM bundle. The certificate is never written here.",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          }
+        },
+        "budget_group": {
+          "description": "Name of the request budget group this source spends from, for sources that share one provider allowance (one OAuth client or API key). Every run of one process in the group draws from one api_budget window, and a 429 with Retry-After on any of them pauses them all. Every member must declare the same api_budget limits. Separate processes do not share a group: give each its share of the provider limit by hand. Needs a manifest with an api_budget.",
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+        }
+      }
+    },
+    "destination": {
+      "description": "The destination this pipeline writes: a destination compiled into the binary, named by id, with its values. A pipeline without this block can be read, discovered, checked and dry-run; running it needs the block.",
+      "type": "object",
+      "required": [
+        "manifest"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "manifest": {
+          "description": "The id of the destination, as runnel destination list prints it.",
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+        },
+        "config": {
+          "description": "The values of the destination that are not secrets, under the names its config_schema declares. runnel destination describe prints them.",
+          "type": "object",
+          "propertyNames": {
+            "not": {
+              "enum": [
+                "write_mode",
+                "schema",
+                "stream_schemas",
+                "stream_overrides",
+                "date_partitioning",
+                "events",
+                "prefix",
+                "table_prefix",
+                "raw_path",
+                "schema_drift",
+                "stream_schema_drift"
+              ]
+            }
+          }
+        },
+        "secrets": {
+          "description": "Map from a value the destination's config_schema marks secret to the reference of its secret: env:NAME locally or a Secret Manager version path.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          },
+          "propertyNames": {
+            "not": {
+              "enum": [
+                "write_mode",
+                "schema",
+                "stream_schemas",
+                "stream_overrides",
+                "date_partitioning",
+                "events",
+                "prefix",
+                "table_prefix",
+                "raw_path",
+                "schema_drift",
+                "stream_schema_drift"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "streams": {
+      "description": "The streams to read. Each must be declared in the manifest of the source. Between 1 and 256 entries.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 256,
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "sync_mode"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "description": "Stream name as declared in the manifest of the source.",
+            "type": "string",
+            "minLength": 1
+          },
+          "namespace": {
+            "description": "Optional stream namespace, as declared in the manifest of the source.",
+            "type": "string",
+            "minLength": 1
+          },
+          "sync_mode": {
+            "description": "full_refresh reads every record each run. incremental reads from the stream cursor.",
+            "enum": [
+              "full_refresh",
+              "incremental"
+            ]
+          },
+          "raw_name": {
+            "description": "Optional. The stream's folder below raw/<raw_path>/ (its data with layout: flat_parts, and its landed files below raw/<raw_path>/_files/). Default: the stream's name. The manifest's stream name does not change.",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+          },
+          "configured_schema_properties": {
+            "description": "Optional object of schema properties for this stream. The loader bounds its size.",
+            "type": "object"
+          },
+          "files": {
+            "description": "Land the raw file each record points to, beside the data. The stream's manifest must declare a file_uploader. The operator reviews every value; none is read from a payload. Only destinations that accept files take this block (gcs and local); bigquery, duckdb and Iceberg tables refuse it with files_unsupported_destination.",
+            "type": "object",
+            "required": [
+              "allowed_origins",
+              "content_types",
+              "max_file_bytes",
+              "max_run_bytes",
+              "max_files_per_run"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "allowed_origins": {
+                "description": "Up to 16 origins, each https://host or https://host:port, that a download may reach. Each redirect hop is checked again.",
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 16,
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "pattern": "^https://[^/?#@\\s]+/?$"
+                }
+              },
+              "content_types": {
+                "description": "The content types a file may have: lowercase type/subtype, no parameters, no wildcard.",
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 32,
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "maxLength": 127,
+                  "pattern": "^[a-z0-9][a-z0-9!#$&^_.+-]*/[a-z0-9][a-z0-9!#$&^_.+-]*$"
+                }
+              },
+              "max_file_bytes": {
+                "description": "The largest file, checked on Content-Length and while streaming. At most max_run_bytes.",
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 17179869184
+              },
+              "max_run_bytes": {
+                "description": "Bytes landed per run, summed over all streams. Past it, later records are deferred.",
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1099511627776
+              },
+              "max_files_per_run": {
+                "description": "Files landed per run. Past it, later records are deferred.",
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1000000
+              },
+              "concurrency": {
+                "description": "Downloads in flight within one page of records. Default 2.",
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 16,
+                "default": 2
+              },
+              "upload_chunk_bytes": {
+                "description": "Resumable upload buffer in bytes, a multiple of 262144 (256 KiB). Default 4194304.",
+                "type": "integer",
+                "minimum": 262144,
+                "maximum": 67108864,
+                "multipleOf": 262144,
+                "default": 4194304
+              },
+              "timeouts": {
+                "description": "Per-download timeouts in seconds. file_seconds is at least first_byte_seconds and idle_seconds, and shorter than the run deadline (limits.deadline_seconds): a download starts only while file_seconds of the run remain.",
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "first_byte_seconds": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 3600,
+                    "default": 30
+                  },
+                  "idle_seconds": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 3600,
+                    "default": 30
+                  },
+                  "file_seconds": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 3600,
+                    "default": 300
+                  }
+                }
+              },
+              "reuse_existing": {
+                "description": "What a record's file does when an object already exists at its key. size_match (default): an object with no recorded digest is read once, bounded by max_file_bytes, and a larger one stops the run with RNL-FILES-EXISTING-SIZE-MISMATCH. any: every existing object is adopted as stored, whatever its size; its bytes column is the stored size. Neither value requests the media link of an object that exists.",
+                "type": "string",
+                "enum": [
+                  "size_match",
+                  "any"
+                ],
+                "default": "size_match"
+              }
+            }
+          },
+          "partition_retry": {
+            "description": "Read again, on later runs, the partitions of a child stream that were not ready: a parent record whose child answered 202 or nothing, or whose file ended deferred, failed, expired or skipped with no_url. The owed set rides in the stream's committed state, so it advances only with committed data. Only for an incremental stream read once per record of one parent (SubstreamPartitionRouter with incremental_dependency, no extra_fields) with a datetime cursor and no step. See docs/architecture/survey-memos-retry-2026-11-21.md.",
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "retention": {
+                "description": "How long after its first sighting a partition is still asked for: an ISO 8601 duration from PT1M to P7D. Past it the partition is dropped and counted. Default PT24H.",
+                "type": "string",
+                "default": "PT24H"
+              },
+              "max_retries_per_run": {
+                "description": "Owed partitions one run reads again, at most; each costs one request. The rest wait for a later run. Default 50.",
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 10000,
+                "default": 50
+              },
+              "max_entries": {
+                "description": "Owed partitions kept, at most (and 32 KiB of state). A run fails if the complete owed set exceeds either limit. Default 200.",
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1000,
+                "default": 200
+              },
+              "initial_backoff": {
+                "description": "The wait before the first retry, doubled after each one: an ISO 8601 duration from PT1S to P1D, at most max_backoff. Default PT1M.",
+                "type": "string",
+                "default": "PT1M"
+              },
+              "max_backoff": {
+                "description": "The longest wait between two retries: an ISO 8601 duration from PT1S to P1D. Default PT1H.",
+                "type": "string",
+                "default": "PT1H"
+              },
+              "accepted_reprobe": {
+                "description": "Opt in to one in-run re-probe of HTTP 202 responses before adding them to the owed set. Wait at least this long after the initial response, from PT1S to PT1M. For single-page GET retrievers.",
+                "type": "string"
+              },
+              "fast_attempts": {
+                "description": "The first this many waits between reads are initial_backoff each, and the wait doubles only after them. Leave it out for the plain doubling from the first wait. With initial_backoff PT1M and 5, a partition is read at 0, 1, 2, 3, 4 and 5 minutes, then at 7, 11, 19, 35 and 67.",
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100
+              },
+              "max_attempts": {
+                "description": "Reads of one partition, the first included, after which it leaves the owed set unsettled (counted as dropped_attempts). Leave it out to keep a partition until retention ends. A partition that stays owed for a reason that no later read will change, such as a recording with no media, otherwise holds a place in the set and costs a request at every attempt.",
+                "type": "integer",
+                "minimum": 2,
+                "maximum": 1000
+              }
+            }
+          },
+          "schema": {
+            "description": "Optional. The JSON Schema this stream is written with. Default: output.schema, and without one the schema the manifest declares for the stream. A column whose type no value of the manifest's schema can have is refused by runnel validate. Only destinations that write objects (gcs, local) take a schema per stream.",
+            "type": "object"
+          },
+          "write_mode": {
+            "description": "Optional. How this stream is written. Default: output.write_mode.",
+            "enum": [
+              "append",
+              "overwrite",
+              "append_deduped",
+              "overwrite_deduped"
+            ]
+          },
+          "date_partitioning": {
+            "description": "Optional. Date partitioning of this stream. Default: output.date_partitioning; null turns it off for this stream.",
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "quality": {
+            "description": "Data-quality checks on what a run is about to commit, evaluated in the core for every destination. A check counts as a streaming counter; no record is kept. With a checkpointed (windowed) run each commit unit is checked. EXPERIMENTAL. See docs/reference/quality-checks.md. A check declared here replaces the default of the same name that the manifest's stream declares.",
+            "type": "object",
+            "additionalProperties": false,
+            "minProperties": 1,
+            "properties": {
+              "min_records": {
+                "description": "The commit unit holds at least count records. A full refresh that read nothing fails here, with the quality code, before the destination's own empty-overwrite refusal.",
+                "type": "object",
+                "required": [
+                  "count"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "count": {
+                    "description": "The least records a commit unit holds.",
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 1000000000000
+                  },
+                  "on_fail": {
+                    "description": "What a failed check does. fail (default) stops the commit: the previous committed result and the cursor stay. warn records the failure in the run's results and lets the commit go on.",
+                    "enum": [
+                      "fail",
+                      "warn"
+                    ],
+                    "default": "fail"
+                  }
+                }
+              },
+              "not_null": {
+                "description": "No record of the commit unit leaves any listed field null or absent. A path no column of the output record answers is read from the record's payload column.",
+                "type": "object",
+                "required": [
+                  "fields"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "fields": {
+                    "description": "Between 1 and 32 field paths, each listed once.",
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 32,
+                    "uniqueItems": true,
+                    "items": {
+                      "description": "A column name such as id, or a JSON Pointer such as /customer/id for a value inside a column or inside the record's payload. At most 256 bytes and 8 segments.",
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 256
+                    }
+                  },
+                  "on_fail": {
+                    "description": "What a failed check does. fail (default) stops the commit: the previous committed result and the cursor stay. warn records the failure in the run's results and lets the commit go on.",
+                    "enum": [
+                      "fail",
+                      "warn"
+                    ],
+                    "default": "fail"
+                  }
+                }
+              },
+              "freshness": {
+                "description": "The newest value of a timestamp field is at most max_age before the run started. Values are RFC 3339 text, a date and time with no offset, read as UTC, or a date alone, read as the start of that day in UTC. A commit unit with no readable value fails.",
+                "type": "object",
+                "required": [
+                  "field",
+                  "max_age"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "field": {
+                    "description": "A column name such as id, or a JSON Pointer such as /customer/id for a value inside a column or inside the record's payload. At most 256 bytes and 8 segments.",
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "max_age": {
+                    "description": "An ISO 8601 duration from PT1S to P3660D with no months or years, such as PT6H.",
+                    "type": "string"
+                  },
+                  "on_fail": {
+                    "description": "What a failed check does. fail (default) stops the commit: the previous committed result and the cursor stay. warn records the failure in the run's results and lets the commit go on.",
+                    "enum": [
+                      "fail",
+                      "warn"
+                    ],
+                    "default": "fail"
+                  }
+                }
+              }
+            }
+          },
+          "schema_drift": {
+            "description": "Optional. Experimental. The schema_drift keys of this stream; a key it leaves out takes the value of output.schema_drift.",
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "additive": {
+                "description": "A new field that may be null. apply (default) adds the column, or the field to the files; refuse ends the run before anything is written.",
+                "enum": [
+                  "apply",
+                  "refuse"
+                ]
+              },
+              "removal": {
+                "description": "A field the schema no longer declares. keep (default) keeps the column and writes null in it; refuse ends the run before anything is written.",
+                "enum": [
+                  "keep",
+                  "refuse"
+                ]
+              },
+              "widening": {
+                "description": "A type change that loses nothing, such as integer to number or any type to string. refuse (default) ends the run before anything is written; apply changes the column, on a destination that supports it.",
+                "enum": [
+                  "refuse",
+                  "apply"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "output": {
+      "description": "What this pipeline writes and where below the destination: the only place for prefix, table_prefix and raw_path.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "prefix": {
+          "description": "Storage prefix this pipeline writes under, below the destination's location.",
+          "type": "string"
+        },
+        "table_prefix": {
+          "description": "Prefix of the tables this pipeline writes (bigquery, duckdb). Default: runnel.",
+          "type": "string"
+        },
+        "raw_path": {
+          "description": "Optional, gcs and local. The folder below raw/ this pipeline publishes under (layout: flat_parts) and lands raw files under (raw/<raw_path>/_files/). Default: the pipeline id.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+        },
+        "write_mode": {
+          "description": "How records are written to the destination.",
+          "enum": [
+            "append",
+            "overwrite",
+            "append_deduped",
+            "overwrite_deduped"
+          ]
+        },
+        "schema": {
+          "description": "Optional. The JSON Schema every stream without a schema of its own is written with. Default: the schema the manifest declares for each stream. Declare it only when what is written differs from the manifest.",
+          "type": "object"
+        },
+        "stream_schemas": {
+          "description": "Only with a transform or an enrich block: the JSON Schema of each output table, keyed by table name. A pipeline without one of those blocks declares a stream's schema in its item of streams.",
+          "type": "object"
+        },
+        "date_partitioning": {
+          "description": "Date partitioning of the written records.",
+          "type": "object"
+        },
+        "events": {
+          "description": "Optional. Domain events after a committed run: one CloudEvents 1.0 message per selected row, in Pub/Sub binary content mode. It belongs to the pipeline because it describes what this pipeline publishes, not what the destination stores. runnel validate stays authoritative.",
+          "type": "object",
+          "required": [
+            "topic",
+            "source",
+            "key"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "topic": {
+              "description": "A full topic path, projects/PROJECT/topics/TOPIC.",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024
+            },
+            "source": {
+              "description": "The CloudEvents source of every event: a URI-reference that names this pipeline, unique across deployments. At most 1024 bytes, with no credentials and never a reference to a secret.",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024
+            },
+            "condition": {
+              "description": "Optional. A record filter condition over the row. A row for which it does not hold has no event.",
+              "type": "string",
+              "minLength": 1
+            },
+            "key": {
+              "description": "A record template that names each row, such as {{ record['id'] }}.",
+              "type": "string",
+              "minLength": 1
+            },
+            "attributes": {
+              "description": "Optional. Configured message attributes: names mapped to record templates. Names may not start with ce- in any letter case, and may not be content-type, traceparent or tracestate.",
+              "type": "object",
+              "maxProperties": 93,
+              "propertyNames": {
+                "minLength": 1,
+                "maxLength": 256,
+                "not": {
+                  "pattern": "^([Cc][Ee]-|[Cc][Oo][Nn][Tt][Ee][Nn][Tt]-[Tt][Yy][Pp][Ee]$|[Tt][Rr][Aa][Cc][Ee][Pp][Aa][Rr][Ee][Nn][Tt]$|[Tt][Rr][Aa][Cc][Ee][Ss][Tt][Aa][Tt][Ee]$)"
+                }
+              },
+              "additionalProperties": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "ordering": {
+              "description": "Optional, false when absent. true is refused in this release.",
+              "type": "boolean",
+              "const": false
+            }
+          }
+        },
+        "schema_drift": {
+          "description": "Experimental. What the pipeline does when the schema of a stream changes between runs. A change of a primary key, a cursor, or a type that loses data is always refused before anything is written and has no setting. See docs/reference/schema-drift.md.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "additive": {
+              "description": "A new field that may be null. apply (default) adds the column, or the field to the files; refuse ends the run before anything is written.",
+              "enum": [
+                "apply",
+                "refuse"
+              ]
+            },
+            "removal": {
+              "description": "A field the schema no longer declares. keep (default) keeps the column and writes null in it; refuse ends the run before anything is written.",
+              "enum": [
+                "keep",
+                "refuse"
+              ]
+            },
+            "widening": {
+              "description": "A type change that loses nothing, such as integer to number or any type to string. refuse (default) ends the run before anything is written; apply changes the column, on a destination that supports it.",
+              "enum": [
+                "refuse",
+                "apply"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "schedule": {
+      "description": "Optional five-field numeric Unix cron expression: minute, hour, day of month, month, day of week. Fields accept numbers, *, lists, ranges and steps; names are not accepted.",
+      "type": "string",
+      "pattern": "^[\\t\\n\\f\\r ]*(?:\\*|0*[0-5]?[0-9](?:-0*[0-5]?[0-9])?)(?:/0*(?:[1-9]|[1-5][0-9]))?(?:,(?:\\*|0*[0-5]?[0-9](?:-0*[0-5]?[0-9])?)(?:/0*(?:[1-9]|[1-5][0-9]))?)*[\\t\\n\\f\\r ]+(?:\\*|0*(?:2[0-3]|1[0-9]|[0-9])(?:-0*(?:2[0-3]|1[0-9]|[0-9]))?)(?:/0*(?:[1-9]|1[0-9]|2[0-3]))?(?:,(?:\\*|0*(?:2[0-3]|1[0-9]|[0-9])(?:-0*(?:2[0-3]|1[0-9]|[0-9]))?)(?:/0*(?:[1-9]|1[0-9]|2[0-3]))?)*[\\t\\n\\f\\r ]+(?:\\*|0*(?:3[01]|[12][0-9]|[1-9])(?:-0*(?:3[01]|[12][0-9]|[1-9]))?)(?:/0*(?:[1-9]|[12][0-9]|3[01]))?(?:,(?:\\*|0*(?:3[01]|[12][0-9]|[1-9])(?:-0*(?:3[01]|[12][0-9]|[1-9]))?)(?:/0*(?:[1-9]|[12][0-9]|3[01]))?)*[\\t\\n\\f\\r ]+(?:\\*|0*(?:1[0-2]|[1-9])(?:-0*(?:1[0-2]|[1-9]))?)(?:/0*(?:[1-9]|1[0-2]))?(?:,(?:\\*|0*(?:1[0-2]|[1-9])(?:-0*(?:1[0-2]|[1-9]))?)(?:/0*(?:[1-9]|1[0-2]))?)*[\\t\\n\\f\\r ]+(?:\\*|0*[0-7](?:-0*[0-7])?)(?:/0*[1-7])?(?:,(?:\\*|0*[0-7](?:-0*[0-7])?)(?:/0*[1-7])?)*[\\t\\n\\f\\r ]*$"
+    },
+    "interval_seconds": {
+      "description": "Optional sub-schedule cadence in seconds. When set, must be at least 1, evenly divide the schedule's uniform period, and start at most 60 runs per scheduled request.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 86400
+    },
+    "maintenance": {
+      "description": "Optional automatic maintenance of this pipeline's storage by runnel serve. Absent means off. Every interval_seconds the service deletes staged objects no committed view references once they are older than min_age_seconds, the run index objects no pointer reaches and, for layout flat_parts, published files outside the current list. A tick never starts while a run of the pipeline is active.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "description": "false keeps the block and turns the tick off. true when absent.",
+          "type": "boolean"
+        },
+        "interval_seconds": {
+          "description": "Seconds between two ticks, 3600 when absent.",
+          "type": "integer",
+          "minimum": 300,
+          "maximum": 86400
+        },
+        "min_age_seconds": {
+          "description": "Only objects last written at least this many seconds ago are deleted. Never below twice (90 + the run deadline) and never below 1800, which is also the default; runnel validate refuses less.",
+          "type": "integer",
+          "minimum": 1800,
+          "maximum": 2678400
+        },
+        "time_budget_seconds": {
+          "description": "The longest one tick may take, every collector together, 300 when absent. Must be shorter than interval_seconds.",
+          "type": "integer",
+          "minimum": 10,
+          "maximum": 3600
+        }
+      }
+    },
+    "limits": {
+      "description": "Run limits for this pipeline. Each value is a whole number in the range shown; the loader refuses values outside it.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "max_requests": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000
+        },
+        "max_pages": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000
+        },
+        "max_records": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000
+        },
+        "max_response_bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 33554432
+        },
+        "max_total_bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 17179869184
+        },
+        "max_partitions": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000
+        },
+        "max_retries": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000
+        },
+        "max_retry_delay_seconds": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3600
+        },
+        "deadline_seconds": {
+          "type": "integer",
+          "minimum": 20,
+          "maximum": 86400
+        }
+      }
+    },
+    "resources": {
+      "description": "Batching resource limits for this pipeline. Process memory is set on the command line with --memory-limit-bytes, not in this block.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "batch_records": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100000
+        },
+        "batch_bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 68719476736
+        },
+        "record_bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 68719476736
+        },
+        "parent_cache_bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 68719476736
+        }
+      }
+    },
+    "commit_granularity": {
+      "description": "window commits each completed datetime window, and is the default for a single eligible incremental append stream on a destination with independent window commits. run commits once when the run succeeds and is the default for other pipelines.",
+      "enum": [
+        "run",
+        "window"
+      ]
+    },
+    "async_download_origins": {
+      "description": "Up to 16 origins, each https://host or https://host:port, that a credentialed asynchronous download may reach besides the manifest's own download origin.",
+      "type": "array",
+      "maxItems": 16,
+      "items": {
+        "type": "string"
+      }
+    },
+    "enrich": {
+      "description": "Optional. The `enrich` stages of this Pipeline, a map from stage id to stage, each naming the stream it reads in input; `runnel run` ignores them and `runnel-enrich run --stage` runs one. The map is described by enrich.schema.json.",
+      "$ref": "enrich.schema.json"
+    },
+    "transform": {
+      "description": "Optional. The block that `runnel-transform run` applies: one SQL file and one primary key per output table; the inputs are this pipeline's streams, each read as a relation named by the stream. Each output names its file in sql, relative to this document, and its primary key in primary_key. The key is a map from stage id to stage, described by transform-stage.schema.json; `runnel run` ignores the stages.",
+      "$ref": "transform-stage.schema.json"
+    }
+  },
+  "if": {
+    "required": [
+      "output"
+    ],
+    "properties": {
+      "output": {
+        "required": [
+          "stream_schemas"
+        ]
+      }
+    }
+  },
+  "then": {
+    "anyOf": [
+      {
+        "required": [
+          "transform"
+        ]
+      },
+      {
+        "required": [
+          "enrich"
+        ]
+      }
+    ]
+  }
+}

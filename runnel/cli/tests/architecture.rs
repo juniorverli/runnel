@@ -611,7 +611,7 @@ const CORE_PROVIDER_ALLOWLIST: &[(&str, &str, usize, &str)] = &[
         "runnel/core/src/egress.rs",
         "google",
         1,
-        "permanent: the cloud metadata host name that no connection field may allow",
+        "permanent: the cloud metadata host name that no pipeline field may allow",
     ),
     ("runnel/core/src/execution/auth.rs", "s3", 1, "18-2c"),
     (
@@ -4108,7 +4108,7 @@ const SPLIT_CONTRACT: &[&str] = &[
     "maintenance",
     "load::object_destination",
     "load::source_family",
-    "load::connection_document",
+    "load::pipeline_document",
     "load::values",
     "mapping",
     "output_contract",
@@ -4226,7 +4226,7 @@ const CONTRACT_TO_INTERPRETER: &[(&str, &str, usize)] = &[
     ("load::object_destination", "load", 1),
     ("load::source_family", "load", 3),
     // The value check runs on the config a manifest's `config_normalization` leaves.
-    ("load::connection_document", "load", 2),
+    ("load::pipeline_document", "load", 2),
     ("sources", "execution::plan", 4),
     ("sources", "execution::runner", 2),
 ];
@@ -4266,16 +4266,16 @@ const RUNNEL_TRANSFORM_CHAIN_CORE_ITEMS: &[&str] = &[
     "runnel_core::events",
     "runnel_core::execution",
     "runnel_core::file_download",
-    "runnel_core::load_connection",
-    "runnel_core::load_connection_stream",
-    "runnel_core::load_connection_with_family",
+    "runnel_core::load_pipeline",
+    "runnel_core::load_pipeline_stream",
+    "runnel_core::load_pipeline_with_family",
     "runnel_core::load_stage",
     "runnel_core::maintenance",
     "runnel_core::mapping",
     "runnel_core::output_contract",
     "runnel_core::parse_strict_json",
     "runnel_core::raw_names",
-    "runnel_core::read_connection_transport",
+    "runnel_core::read_pipeline_transport",
     "runnel_core::read_stage_limits",
     "runnel_core::secrets",
     "runnel_core::serve_auth",
@@ -5158,15 +5158,15 @@ fn neutral_scan_errors_on_a_member_without_sources_and_tolerates_a_planned_crate
 }
 
 #[test]
-fn connection_create_has_no_socket_client_or_secret_resolution_path() {
+fn pipeline_create_has_no_socket_client_or_secret_resolution_path() {
     let root = workspace_root();
     for file in [
-        "runnel/cli/src/commands/connection.rs",
-        "runnel/cli/src/commands/connection/create.rs",
-        "runnel/cli/src/commands/connection/list.rs",
-        "runnel/cli/src/commands/connection/selection.rs",
-        "runnel/cli/src/commands/connection/install.rs",
-        "runnel/cli/src/commands/connection/interactive.rs",
+        "runnel/cli/src/commands/pipeline.rs",
+        "runnel/cli/src/commands/pipeline/create.rs",
+        "runnel/cli/src/commands/pipeline/list.rs",
+        "runnel/cli/src/commands/pipeline/selection.rs",
+        "runnel/cli/src/commands/pipeline/install.rs",
+        "runnel/cli/src/commands/pipeline/interactive.rs",
     ] {
         let source = fs::read_to_string(root.join(file)).unwrap();
         for forbidden in [

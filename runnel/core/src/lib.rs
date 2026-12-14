@@ -11,8 +11,8 @@
 //! - `document`: reading and parsing configuration documents, and their digests.
 //! - `components`: the pinned Airbyte schema, the runtime component allowlist,
 //!   and per-component semantic rules.
-//! - `validation`: source, connection, and destination configuration checks.
-//! - `load`: `load_connection`, which yields a `ValidatedConfiguration`.
+//! - `validation`: source, pipeline, and destination configuration checks.
+//! - `load`: `load_pipeline`, which yields a `ValidatedConfiguration`.
 pub mod adapters;
 pub mod attachments;
 pub mod authoring;
@@ -81,23 +81,23 @@ pub use components::{
 pub use diagnostics::{Diagnostic, ValidationFailure};
 pub use documents::{read_document_value, valid_document_id};
 pub use egress::{
-    EGRESS_ALLOW_HOSTS_FIELD, MAX_EGRESS_ALLOW_HOSTS, METADATA_NAMES,
-    connection_egress_allow_hosts, is_metadata_host, is_metadata_ip, parse_egress_host,
-    read_connection_egress_allow_hosts,
+    EGRESS_ALLOW_HOSTS_FIELD, MAX_EGRESS_ALLOW_HOSTS, METADATA_NAMES, is_metadata_host,
+    is_metadata_ip, parse_egress_host, pipeline_egress_allow_hosts,
+    read_pipeline_egress_allow_hosts,
 };
 pub use insecure_http::{
     EXTRA_CA_FILE_FIELD, INSECURE_HTTP_HOSTS_FIELD, InsecureHttpHosts, MAX_INSECURE_HTTP_HOSTS,
-    TransportSettings, read_connection_transport,
+    TransportSettings, read_pipeline_transport,
 };
 pub use load::{
-    CommitGranularity, LoadPorts, LoadScope, ResolvedConnectionBlocks,
-    SourceExecutionConfiguration, ValidatedConfiguration, ValidationReport, ValueRole,
-    check_config_keys_declared, check_config_schema_closed, check_values, load_connection,
-    load_connection_for_source, load_connection_stream, load_connection_with_family,
-    load_manifest_config_schema, load_source_execution, load_source_execution_files_with_ports,
+    CommitGranularity, LoadPorts, LoadScope, ResolvedPipelineBlocks, SourceExecutionConfiguration,
+    ValidatedConfiguration, ValidationReport, ValueRole, check_config_keys_declared,
+    check_config_schema_closed, check_values, load_manifest_config_schema, load_pipeline,
+    load_pipeline_for_source, load_pipeline_stream, load_pipeline_with_family,
+    load_source_execution, load_source_execution_files_with_ports,
     load_source_execution_with_ports, load_source_read_files_with_ports,
-    load_source_read_with_ports, load_stage, read_connection_limits, read_connection_source,
-    read_stage_limits, resolve_connection_blocks,
+    load_source_read_with_ports, load_stage, read_pipeline_limits, read_pipeline_source,
+    read_stage_limits, resolve_pipeline_blocks,
 };
 #[cfg(feature = "airbyte-import")]
 pub use partial::stream_support;
@@ -118,13 +118,13 @@ pub use overlay::{
     register_manifest_adaptation,
 };
 
-// The connection fixture is shared with the other crates' tests by path, and names this crate
+// The pipeline fixture is shared with the other crates' tests by path, and names this crate
 // as they do.
 #[cfg(test)]
 extern crate self as runnel_core;
 #[cfg(test)]
-#[path = "../../../dev/test-fixtures/src/connection.rs"]
-mod fixture_connection;
+#[path = "../../../dev/test-fixtures/src/pipeline.rs"]
+mod fixture_pipeline;
 
 #[cfg(feature = "otel")]
 pub mod telemetry;

@@ -29,7 +29,7 @@ const BIGQUERY_STAGING_RETENTION: Duration = Duration::from_secs(7 * 24 * 60 * 6
 #[derive(Clone, Debug)]
 pub(crate) struct StageIds {
     pub(crate) control_scope: String,
-    pub(crate) connection_id: String,
+    pub(crate) pipeline_id: String,
     pub(crate) run_id: String,
     pub(crate) attempt_id: String,
 }
@@ -38,7 +38,7 @@ impl StageIds {
     pub(crate) fn of(identity: &crate::BigQueryRunIdentity<'_>) -> Self {
         Self {
             control_scope: identity.control_scope.to_owned(),
-            connection_id: identity.connection_id.to_owned(),
+            pipeline_id: identity.pipeline_id.to_owned(),
             run_id: identity.run_id.to_owned(),
             attempt_id: identity.attempt_id.to_owned(),
         }
@@ -110,7 +110,7 @@ impl StreamStage {
         let plan = config
             .plan_scoped_stream(
                 &ids.control_scope,
-                &ids.connection_id,
+                &ids.pipeline_id,
                 source_mode_label(source_mode),
                 stream_key,
                 &staging,
@@ -149,17 +149,17 @@ pub(crate) fn staging_expiration_time(
         .ok_or(BigQueryApiError::InvalidRequest)
 }
 
-/// Read the connection pointer held by this run's active lease: the generation it was read at
+/// Read the pipeline pointer held by this run's active lease: the generation it was read at
 /// and the pointer. The pointer format and run identity are checked; a lease renewal during the
 /// run can move the generation, and the fence belongs to the coordinator.
 pub(crate) fn read_active_pointer(
     store: &mut impl CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     run: (&str, &str, &str),
     timeout: Duration,
 ) -> Result<(u64, CommitPointer), BigQueryApiError> {
     let (run_id, attempt_id, owner) = run;
-    let path = runnel_core::commit::pointer_path(connection_id);
+    let path = runnel_core::commit::pointer_path(pipeline_id);
     let object = store
         .read(&path, timeout)
         .map_err(|_| BigQueryApiError::ControlStore)?
@@ -184,7 +184,7 @@ pub(crate) fn active_run_created_at(
 }
 
 /// Refuse a stream whose committed table differs in any field (project, dataset, or table)
-/// from its derived connection-scoped target. Continuing would keep the cursor while silently
+/// from its derived pipeline-scoped target. Continuing would keep the cursor while silently
 /// switching the stream to a new, empty table. The only adoption step is `state reset`, which
 /// drops the committed table reference together with the cursor.
 pub(crate) fn ensure_committed_targets_match(
@@ -469,9 +469,9 @@ impl<'a, H, A, S> ClientStager<'a, H, A, S> {
         window: StageWindow,
         selected: &[SelectedStreamDescriptor],
     ) -> Result<Self, BigQueryApiError> {
-        let owner_label = crate::bigquery_planner::scoped_connection_label_value(
+        let owner_label = crate::bigquery_planner::scoped_pipeline_label_value(
             &ids.control_scope,
-            &ids.connection_id,
+            &ids.pipeline_id,
         )
         .map_err(|_| BigQueryApiError::InvalidRequest)?;
         let mut streams = BTreeMap::new();
@@ -535,7 +535,7 @@ where
         let remaining = self.window.remaining()?;
         let (_, pointer) = read_active_pointer(
             &mut store,
-            &self.ids.connection_id,
+            &self.ids.pipeline_id,
             (&self.ids.run_id, &self.ids.attempt_id, &self.owner),
             remaining,
         )?;

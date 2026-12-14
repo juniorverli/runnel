@@ -1,14 +1,14 @@
-//! Tests for Connection `interval_seconds`: validation, schedule period compatibility,
+//! Tests for Pipeline `interval_seconds`: validation, schedule period compatibility,
 //! schema & document forms, digests, and deadline-warning metadata.
 #![cfg_attr(not(feature = "airbyte-import"), allow(dead_code, unused_imports))]
-#[path = "../../../dev/test-fixtures/src/connection.rs"]
-mod fixture_connection;
+#[path = "../../../dev/test-fixtures/src/pipeline.rs"]
+mod fixture_pipeline;
 
 mod common;
 
 use std::path::PathBuf;
 
-use runnel_core::documents::CONNECTION_DOCUMENT_FIELDS;
+use runnel_core::documents::PIPELINE_DOCUMENT_FIELDS;
 use runnel_core::{ValidatedConfiguration, ValidationFailure, load_source_execution};
 use serde_json::{Value, json};
 
@@ -60,7 +60,7 @@ fn minimal_destination() -> Value {
     })
 }
 
-fn legacy_connection(schedule: Option<&str>, interval_seconds: Option<Value>) -> Value {
+fn legacy_pipeline(schedule: Option<&str>, interval_seconds: Option<Value>) -> Value {
     let mut conn = json!({
         "id": "interval-test",
         "streams": [{
@@ -79,41 +79,41 @@ fn legacy_connection(schedule: Option<&str>, interval_seconds: Option<Value>) ->
 
 fn try_load_legacy(
     name: &str,
-    connection: Value,
+    pipeline: Value,
 ) -> Result<ValidatedConfiguration, ValidationFailure> {
     common::register_objects();
     let dir = fixture_dir(name);
     let source_path = dir.join("source.json");
-    let connection_path = dir.join("connection.json");
+    let pipeline_path = dir.join("pipeline.json");
     let destination_path = dir.join("destination.json");
     std::fs::write(&source_path, serde_json::to_vec(&minimal_source()).unwrap()).unwrap();
-    std::fs::write(&connection_path, serde_json::to_vec(&connection).unwrap()).unwrap();
+    std::fs::write(&pipeline_path, serde_json::to_vec(&pipeline).unwrap()).unwrap();
     std::fs::write(
         &destination_path,
         serde_json::to_vec(&minimal_destination()).unwrap(),
     )
     .unwrap();
-    let result = fixture_connection::load(&source_path, &connection_path, &destination_path);
+    let result = fixture_pipeline::load(&source_path, &pipeline_path, &destination_path);
     let _ = std::fs::remove_dir_all(&dir);
     result
 }
 
 #[test]
-fn connection_document_fields_and_schema_accept_interval_seconds() {
+fn pipeline_document_fields_and_schema_accept_interval_seconds() {
     assert!(
-        CONNECTION_DOCUMENT_FIELDS.contains(&"interval_seconds"),
-        "CONNECTION_DOCUMENT_FIELDS must list interval_seconds"
+        PIPELINE_DOCUMENT_FIELDS.contains(&"interval_seconds"),
+        "PIPELINE_DOCUMENT_FIELDS must list interval_seconds"
     );
 
-    let schema_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../schemas/runnel-connection.schema.json");
+    let schema_path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../schemas/runnel-pipeline.schema.json");
     let schema: Value =
         serde_json::from_str(&std::fs::read_to_string(schema_path).unwrap()).unwrap();
     let validator = common::compile_schema(&schema);
 
     let mut base = json!({
         "api_version": "runnel/v1",
-        "kind": "connection",
+        "kind": "pipeline",
         "source": {"manifest": "items"},
         "destination": {"manifest": "gcs"},
         "id": "interval-test",
@@ -125,7 +125,7 @@ fn connection_document_fields_and_schema_accept_interval_seconds() {
         base["interval_seconds"] = json!(valid);
         assert!(
             validator.is_valid(&base),
-            "connection schema should accept interval_seconds={valid}"
+            "pipeline schema should accept interval_seconds={valid}"
         );
     }
 
@@ -140,7 +140,7 @@ fn connection_document_fields_and_schema_accept_interval_seconds() {
         base["interval_seconds"] = invalid.clone();
         assert!(
             !validator.is_valid(&base),
-            "connection schema must reject interval_seconds={invalid}"
+            "pipeline schema must reject interval_seconds={invalid}"
         );
     }
 }
@@ -151,15 +151,15 @@ fn accepted_intervals_for_every_minute_schedule() {
     for interval in [1, 2, 3, 4, 5, 6, 10, 12, 15, 20, 30, 60] {
         let loaded = try_load_legacy(
             &format!("every-min-{interval}"),
-            legacy_connection(Some("* * * * *"), Some(json!(interval))),
+            legacy_pipeline(Some("* * * * *"), Some(json!(interval))),
         )
         .unwrap_or_else(|err| panic!("interval={interval} with `* * * * *` failed: {err}"));
-        assert_eq!(loaded.connection_id, "interval-test");
+        assert_eq!(loaded.pipeline_id, "interval-test");
     }
     // `*/1 * * * *` is also a 60-second schedule.
     try_load_legacy(
         "slash-1",
-        legacy_connection(Some("*/1 * * * *"), Some(json!(30))),
+        legacy_pipeline(Some("*/1 * * * *"), Some(json!(30))),
     )
     .expect("*/1 * * * * with interval 30 must succeed");
 }
@@ -171,12 +171,12 @@ fn accepted_intervals_for_general_uniform_schedules_and_omitted_default() {
     for interval in [15, 20, 30, 60, 900] {
         try_load_legacy(
             &format!("default-sched-{interval}"),
-            legacy_connection(None, Some(json!(interval))),
+            legacy_pipeline(None, Some(json!(interval))),
         )
         .unwrap_or_else(|err| panic!("omitted schedule with interval={interval} failed: {err}"));
     }
     // `10` divides 900 cleanly, but 900 / 10 = 90 > 60 starts per request, so refused.
-    let too_many = try_load_legacy("default-sched-10", legacy_connection(None, Some(json!(10))))
+    let too_many = try_load_legacy("default-sched-10", legacy_pipeline(None, Some(json!(10))))
         .err()
         .expect("omitted schedule (900s) must refuse interval=10 (>60 starts)");
     assert!(
@@ -205,7 +205,7 @@ fn accepted_intervals_for_general_uniform_schedules_and_omitted_default() {
     {
         try_load_legacy(
             &format!("general-{idx}"),
-            legacy_connection(Some(sched), Some(json!(interval))),
+            legacy_pipeline(Some(sched), Some(json!(interval))),
         )
         .unwrap_or_else(|err| panic!("schedule={sched:?} interval={interval} failed: {err}"));
     }
@@ -238,14 +238,14 @@ fn refused_interval_values_report_registered_diagnostic() {
     for (idx, (sched, interval)) in cases.into_iter().enumerate() {
         let err = try_load_legacy(
             &format!("refused-{idx}"),
-            legacy_connection(sched, Some(interval.clone())),
+            legacy_pipeline(sched, Some(interval.clone())),
         )
         .err()
         .unwrap_or_else(|| panic!("expected refusal for schedule={sched:?} interval={interval}"));
         assert!(
             err.0.iter().any(|d| {
                 d.code == "RNL-INTERVAL-SECONDS-INVALID"
-                    && d.document == "connection"
+                    && d.document == "pipeline"
                     && d.path == "/interval_seconds"
             }),
             "unexpected diagnostics for schedule={sched:?} interval={interval}: {err:?}"
@@ -258,7 +258,7 @@ fn refused_interval_values_report_registered_diagnostic() {
     std::fs::write(&source_path, serde_json::to_vec(&minimal_source()).unwrap()).unwrap();
     let err = load_source_execution(
         &source_path,
-        legacy_connection(Some("* * * * *"), Some(json!(25))),
+        legacy_pipeline(Some("* * * * *"), Some(json!(25))),
     )
     .err()
     .expect("load_source_execution must refuse invalid interval_seconds");
@@ -273,34 +273,31 @@ fn refused_interval_values_report_registered_diagnostic() {
 
 #[cfg(feature = "airbyte-import")]
 #[test]
-fn interval_seconds_participates_in_connection_digests_only() {
-    let base = try_load_legacy("digest-none", legacy_connection(Some("* * * * *"), None)).unwrap();
+fn interval_seconds_participates_in_pipeline_digests_only() {
+    let base = try_load_legacy("digest-none", legacy_pipeline(Some("* * * * *"), None)).unwrap();
     let thirty = try_load_legacy(
         "digest-30",
-        legacy_connection(Some("* * * * *"), Some(json!(30))),
+        legacy_pipeline(Some("* * * * *"), Some(json!(30))),
     )
     .unwrap();
     let fifteen = try_load_legacy(
         "digest-15",
-        legacy_connection(Some("* * * * *"), Some(json!(15))),
+        legacy_pipeline(Some("* * * * *"), Some(json!(15))),
     )
     .unwrap();
 
+    assert_ne!(base.report.pipeline_sha256, thirty.report.pipeline_sha256);
     assert_ne!(
-        base.report.connection_sha256,
-        thirty.report.connection_sha256
+        base.report.pipeline_semantic_sha256,
+        thirty.report.pipeline_semantic_sha256
     );
     assert_ne!(
-        base.report.connection_semantic_sha256,
-        thirty.report.connection_semantic_sha256
+        thirty.report.pipeline_sha256,
+        fifteen.report.pipeline_sha256
     );
     assert_ne!(
-        thirty.report.connection_sha256,
-        fifteen.report.connection_sha256
-    );
-    assert_ne!(
-        thirty.report.connection_semantic_sha256,
-        fifteen.report.connection_semantic_sha256
+        thirty.report.pipeline_semantic_sha256,
+        fifteen.report.pipeline_semantic_sha256
     );
     assert_eq!(
         base.report.cursor_definition_sha256,
@@ -315,11 +312,11 @@ fn interval_seconds_participates_in_connection_digests_only() {
 #[cfg(feature = "airbyte-import")]
 #[test]
 fn interval_shorter_than_deadline_loads_without_error() {
-    let mut conn = legacy_connection(Some("* * * * *"), Some(json!(30)));
+    let mut conn = legacy_pipeline(Some("* * * * *"), Some(json!(30)));
     conn["limits"] = json!({ "deadline_seconds": 60 });
     let loaded = try_load_legacy("shorter-than-deadline", conn)
         .expect("interval shorter than deadline must be allowed");
-    assert_eq!(loaded.connection_id, "interval-test");
+    assert_eq!(loaded.pipeline_id, "interval-test");
     assert_eq!(
         loaded.plan.interval_config(),
         Some(runnel_core::interval::IntervalConfig {
@@ -329,7 +326,7 @@ fn interval_shorter_than_deadline_loads_without_error() {
     );
     assert_eq!(loaded.plan.interval_shorter_than_deadline(), Some((30, 60)));
 
-    let mut equal_conn = legacy_connection(Some("* * * * *"), Some(json!(30)));
+    let mut equal_conn = legacy_pipeline(Some("* * * * *"), Some(json!(30)));
     equal_conn["limits"] = json!({ "deadline_seconds": 30 });
     let equal_loaded = try_load_legacy("equal-to-deadline", equal_conn).unwrap();
     assert_eq!(equal_loaded.plan.interval_shorter_than_deadline(), None);

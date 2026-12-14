@@ -51,7 +51,7 @@ fn tool_with_receiver(receiver: Option<&otlp::Receiver>) {
         json!({"jsonrpc":"2.0", "id":1, "method":"initialize", "params":{"protocolVersion":"2025-11-25"}}),
         json!({"jsonrpc":"2.0", "method":"notifications/initialized"}),
         json!({"jsonrpc":"2.0", "id":2, "method":"tools/call", "params":{
-            "name":"run", "arguments":{"connection":"connections/connection.yaml"}
+            "name":"run", "arguments":{"pipeline":"pipelines/pipeline.yaml"}
         }}),
     ];
     let input: String = input.iter().map(|message| format!("{message}\n")).collect();
@@ -118,7 +118,7 @@ fn otlp_sigterm_after_a_tool_call_flushes_its_span() {
         json!({"jsonrpc":"2.0", "id":1, "method":"initialize", "params":{"protocolVersion":"2025-11-25"}}),
         json!({"jsonrpc":"2.0", "method":"notifications/initialized"}),
         json!({"jsonrpc":"2.0", "id":2, "method":"tools/call", "params":{
-            "name":"run", "arguments":{"connection":"connections/connection.yaml"}
+            "name":"run", "arguments":{"pipeline":"pipelines/pipeline.yaml"}
         }}),
     ] {
         writeln!(input, "{message}").unwrap();
@@ -158,22 +158,22 @@ fn otlp_without_an_endpoint_starts_no_export() {
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 
 #[test]
-fn connection_create_applies_the_guard_before_installing_bundle_files() {
+fn pipeline_create_applies_the_guard_before_installing_bundle_files() {
     let dir = scenario_dir("create-guard");
     let work = dir.join("work");
-    let base = json!({"connection": "pokemon", "source": "pokeapi", "destination": "local", "destination_value": [format!("path={}", work.join("data").display()), "format=parquet"]});
+    let base = json!({"pipeline": "pokemon", "source": "pokeapi", "destination": "local", "destination_value": [format!("path={}", work.join("data").display()), "format=parquet"]});
     let mut read_only = Session::start(&dir, &[], &[]);
-    let refused = read_only.call("connection_create", base.clone());
+    let refused = read_only.call("pipeline_create", base.clone());
     assert_eq!(codes(&refused), ["RNL-MCP-EFFECTS-DISABLED"]);
-    assert!(!work.join("connections").exists());
+    assert!(!work.join("pipelines").exists());
     read_only.finish();
 
     let mut restricted = Session::start(
         &dir,
-        &["--allow-effects", "--allow-connection", "other.yaml"],
+        &["--allow-effects", "--allow-pipeline", "other.yaml"],
         &[],
     );
-    let refused = restricted.call("connection_create", base.clone());
+    let refused = restricted.call("pipeline_create", base.clone());
     assert_eq!(codes(&refused), ["RNL-MCP-NOT-ALLOWED"]);
     restricted.finish();
 
@@ -181,14 +181,14 @@ fn connection_create_applies_the_guard_before_installing_bundle_files() {
         &dir,
         &[
             "--allow-effects",
-            "--allow-connection",
-            "connections/pokemon/connection.yaml",
+            "--allow-pipeline",
+            "pipelines/pokemon/pipeline.yaml",
             "--allow-destination-location",
             "different-directory",
         ],
         &[],
     );
-    let refused = restricted.call("connection_create", base.clone());
+    let refused = restricted.call("pipeline_create", base.clone());
     assert_eq!(codes(&refused), ["RNL-MCP-NOT-ALLOWED"]);
     assert_no_child_ran(&refused);
     restricted.finish();
@@ -201,53 +201,53 @@ fn connection_create_applies_the_guard_before_installing_bundle_files() {
     );
     let mut outside = base.clone();
     outside["dir"] = json!("../outside");
-    let refused = writer.call("connection_create", outside);
+    let refused = writer.call("pipeline_create", outside);
     assert_eq!(codes(&refused), ["RNL-MCP-PATH-OUTSIDE-WORKDIR"]);
     let mut inline = base.clone();
     inline["source_secret"] = json!(["token=raw-credential"]);
-    let refused = writer.call("connection_create", inline);
+    let refused = writer.call("pipeline_create", inline);
     assert_eq!(codes(&refused), ["RNL-MCP-ARGUMENT-INVALID"]);
     assert_no_child_ran(&refused);
-    std::os::unix::fs::symlink(dir.join("outside"), work.join("connections")).unwrap();
-    let refused = writer.call("connection_create", base.clone());
+    std::os::unix::fs::symlink(dir.join("outside"), work.join("pipelines")).unwrap();
+    let refused = writer.call("pipeline_create", base.clone());
     assert_eq!(codes(&refused), ["RNL-MCP-PATH-OUTSIDE-WORKDIR"]);
-    std::fs::remove_file(work.join("connections")).unwrap();
-    let created = writer.call("connection_create", base.clone());
+    std::fs::remove_file(work.join("pipelines")).unwrap();
+    let created = writer.call("pipeline_create", base.clone());
     assert_eq!(created["isError"], false, "{created}");
-    let file = work.join("connections/pokemon/connection.yaml");
+    let file = work.join("pipelines/pokemon/pipeline.yaml");
     let before = std::fs::read(&file).unwrap();
-    let refused = writer.call("connection_create", base.clone());
-    assert_eq!(codes(&refused), ["RNL-CONNECTION-WRITE-REFUSED"]);
+    let refused = writer.call("pipeline_create", base.clone());
+    assert_eq!(codes(&refused), ["RNL-PIPELINE-WRITE-REFUSED"]);
     assert_eq!(std::fs::read(file).unwrap(), before);
     let mut forced = base;
     forced["force"] = json!(true);
-    let replaced = writer.call("connection_create", forced);
+    let replaced = writer.call("pipeline_create", forced);
     assert_eq!(replaced["isError"], false, "{replaced}");
     writer.finish();
     let lines = audit_lines(&audit);
     assert_eq!(lines.len(), 6);
-    assert!(lines.iter().all(|line| line["tool"] == "connection_create"));
+    assert!(lines.iter().all(|line| line["tool"] == "pipeline_create"));
     assert_eq!(lines[1]["arguments"]["source_secret"], "[REDACTED]");
 }
 
 #[test]
-fn validate_confines_the_connections_listed_in_a_serve_project() {
+fn validate_confines_the_pipelines_listed_in_a_serve_project() {
     let dir = scenario_dir("serve-project-guard");
     let work = dir.join("work");
     write_reset_project(&work);
-    let project = |connection: &str| {
+    let project = |pipeline: &str| {
         format!(
-            "api_version: runnel/v1\nkind: serve\nlimits: {{max_concurrent_runs: 1}}\nconnections:\n  - connection: {connection}\n"
+            "api_version: runnel/v1\nkind: serve\nlimits: {{max_concurrent_runs: 1}}\npipelines:\n  - pipeline: {pipeline}\n"
         )
     };
-    write(&work, "serve.yaml", &project("../outside/connection.yaml"));
+    write(&work, "serve.yaml", &project("../outside/pipeline.yaml"));
     let mut session = Session::start(&dir, &[], &[]);
     let arguments = json!({"serve_project": "serve.yaml"});
     let refused = session.call("validate", arguments.clone());
     assert_eq!(codes(&refused), ["RNL-MCP-PATH-OUTSIDE-WORKDIR"]);
     assert_no_child_ran(&refused);
 
-    write(&work, "serve.yaml", &project("connections/connection.yaml"));
+    write(&work, "serve.yaml", &project("pipelines/pipeline.yaml"));
     let parsed = session.call("validate", arguments);
     let exit_code = parsed["structuredContent"]["exit_code"].as_i64();
     assert!(exit_code.is_some() && exit_code != Some(64), "{parsed}");
@@ -277,7 +277,7 @@ const READ_ONLY_TOOLS: &[&str] = &[
     "source_list",
     "destination_list",
     "destination_describe",
-    "connection_list",
+    "pipeline_list",
     "inspect",
     "help",
     "transform_help",
@@ -400,21 +400,18 @@ fn manifest_file(fixture: &str) -> String {
     format!("manifests/{}/manifest.yaml", fixture_manifest(fixture))
 }
 
-/// Write the bundle of battery fixture `fixture` into `dir`, pointed at `source`: the Connection
-/// in `connections/connection.yaml`, with a `local` destination block in `data`, and its manifest.
+/// Write the bundle of battery fixture `fixture` into `dir`, pointed at `source`: the Pipeline
+/// in `pipelines/pipeline.yaml`, with a `local` destination block in `data`, and its manifest.
 fn install(dir: &Path, fixture: &str, source: &MockSource) {
     let host = format!("127.0.0.1:{}", source.port());
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../cli/tests/fixtures/audit-battery")
         .join(fixture);
-    for document in [
-        "connections/connection.yaml".to_owned(),
-        manifest_file(fixture),
-    ] {
+    for document in ["pipelines/pipeline.yaml".to_owned(), manifest_file(fixture)] {
         let text = std::fs::read_to_string(fixtures.join(&document))
             .unwrap_or_else(|error| panic!("{fixture}/{document}: {error}"));
         let mut text = text.replace(FIXTURE_HOST, &host);
-        if document.starts_with("connections/") {
+        if document.starts_with("pipelines/") {
             text = text.replacen(
                 "streams:\n",
                 "destination:\n  manifest: local\n  config:\n    path: data\n    format: parquet\nstreams:\n",
@@ -635,7 +632,7 @@ fn the_tools_and_the_resources_are_listed() {
         .collect();
     for uri in [
         "runnel://schemas/runnel-manifest.schema.json",
-        "runnel://schemas/runnel-connection.schema.json",
+        "runnel://schemas/runnel-pipeline.schema.json",
         "runnel://docs/reference/runnel-manifest.md",
         "runnel://docs/operations/connector-from-documentation.md",
         "runnel://docs/reference/glossary.md",
@@ -652,15 +649,15 @@ fn the_tools_and_the_resources_are_listed() {
     assert!(String::from_utf8_lossy(&log).contains("tools that write: off"));
 }
 
-/// The connection schema a client reads through the protocol is the one of the repository: it
-/// names the schema drift policy of the connection and of a stream.
+/// The pipeline schema a client reads through the protocol is the one of the repository: it
+/// names the schema drift policy of the pipeline and of a stream.
 #[test]
-fn the_connection_schema_resource_names_the_drift_policy() {
-    let dir = scenario_dir("connection-schema");
+fn the_pipeline_schema_resource_names_the_drift_policy() {
+    let dir = scenario_dir("pipeline-schema");
     let mut session = Session::start(&dir, &[], &[]);
     let read = session.request(
         "resources/read",
-        json!({"uri": "runnel://schemas/runnel-connection.schema.json"}),
+        json!({"uri": "runnel://schemas/runnel-pipeline.schema.json"}),
     );
     let text = read["result"]["contents"][0]["text"]
         .as_str()
@@ -668,7 +665,7 @@ fn the_connection_schema_resource_names_the_drift_policy() {
     let served: serde_json::Value = serde_json::from_str(text).expect("a JSON schema");
     let file = std::fs::read_to_string(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../schemas/runnel-connection.schema.json"),
+            .join("../../schemas/runnel-pipeline.schema.json"),
     )
     .expect("the schema file");
     assert_eq!(
@@ -704,7 +701,7 @@ fn the_texts_of_the_tools_use_the_glossary() {
     );
     let listed = session.request("tools/list", json!({}));
     let tools = listed["result"]["tools"].as_array().expect("tools");
-    // The read tools, `run`, `state_reset`, `connection_add`, the companion tools, and the mirrored write tools.
+    // The read tools, `run`, `state_reset`, `pipeline_add`, the companion tools, and the mirrored write tools.
     assert!(tools.len() > READ_ONLY_TOOLS.len());
     let mut violations = Vec::new();
     for tool in tools {
@@ -756,10 +753,7 @@ fn validate_names_the_code_and_the_field_of_an_invalid_manifest() {
     install(&dir.join("work"), "bearer", &source);
     let mut session = Session::start(&dir, &[], &[]);
 
-    let valid = session.call(
-        "validate",
-        json!({"connection": "connections/connection.yaml"}),
-    );
+    let valid = session.call("validate", json!({"pipeline": "pipelines/pipeline.yaml"}));
     assert_eq!(valid["isError"], false, "{valid}");
     assert_eq!(valid["structuredContent"]["exit_code"], 0);
     assert_eq!(valid["structuredContent"]["output"]["selected_streams"], 1);
@@ -769,10 +763,7 @@ fn validate_names_the_code_and_the_field_of_an_invalid_manifest() {
         "pagination: { type: offset,",
         "pagination: { type: sideways,",
     );
-    let invalid = session.call(
-        "validate",
-        json!({"connection": "connections/connection.yaml"}),
-    );
+    let invalid = session.call("validate", json!({"pipeline": "pipelines/pipeline.yaml"}));
     assert_eq!(invalid["isError"], true, "{invalid}");
     assert_eq!(invalid["structuredContent"]["exit_code"], 2);
     let diagnostic = &invalid["structuredContent"]["diagnostics"][0];
@@ -804,10 +795,7 @@ fn dry_run_discover_and_read_return_the_records_of_the_loopback_source() {
         &[("FASE1_SECRET", BEARER_TOKEN)],
     );
 
-    let sample = session.call(
-        "dry_run",
-        json!({"connection": "connections/connection.yaml"}),
-    );
+    let sample = session.call("dry_run", json!({"pipeline": "pipelines/pipeline.yaml"}));
     assert_eq!(sample["isError"], false, "{sample}");
     let report = &sample["structuredContent"]["output"];
     assert_eq!(report["pages"], 1, "{report}");
@@ -817,17 +805,14 @@ fn dry_run_discover_and_read_return_the_records_of_the_loopback_source() {
 
     let two_pages = session.call(
         "dry_run",
-        json!({"connection": "connections/connection.yaml", "sample_pages": 2}),
+        json!({"pipeline": "pipelines/pipeline.yaml", "sample_pages": 2}),
     );
     assert_eq!(
         two_pages["structuredContent"]["output"]["records"], 20,
         "{two_pages}"
     );
 
-    let catalog = session.call(
-        "discover",
-        json!({"connection": "connections/connection.yaml"}),
-    );
+    let catalog = session.call("discover", json!({"pipeline": "pipelines/pipeline.yaml"}));
     assert_eq!(catalog["isError"], false, "{catalog}");
     let stream = &catalog["structuredContent"]["output"]["streams"][0];
     assert_eq!(stream["name"], "items");
@@ -835,7 +820,7 @@ fn dry_run_discover_and_read_return_the_records_of_the_loopback_source() {
 
     let read = session.call(
         "read",
-        json!({"connection": "connections/connection.yaml", "max_returned_records": 3}),
+        json!({"pipeline": "pipelines/pipeline.yaml", "max_returned_records": 3}),
     );
     assert_eq!(read["isError"], false, "{read}");
     let body = &read["structuredContent"];
@@ -847,7 +832,7 @@ fn dry_run_discover_and_read_return_the_records_of_the_loopback_source() {
     assert!(body["state"].is_object());
 
     // Nothing was written: the directory of the destination does not exist.
-    assert!(!dir.join("work/connections/data").exists());
+    assert!(!dir.join("work/pipelines/data").exists());
 }
 
 /// The manifest helpers hand back what the command printed: the description of a source, the result of the
@@ -878,10 +863,7 @@ fn the_manifest_tools_return_what_the_commands_print() {
     let dashed = session.call("source_describe", json!({"id": "--dir=/"}));
     assert_eq!(codes(&dashed), ["RNL-MANIFEST-NOT-FOUND"], "{dashed}");
 
-    let check = session.call(
-        "check",
-        json!({"connection": "connections/connection.yaml"}),
-    );
+    let check = session.call("check", json!({"pipeline": "pipelines/pipeline.yaml"}));
     assert_eq!(check["isError"], false, "{check}");
     assert_eq!(check["structuredContent"]["output"]["checked_streams"], 1);
 
@@ -902,7 +884,7 @@ fn the_manifest_tools_return_what_the_commands_print() {
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
     files.sort();
-    assert_eq!(files, ["connections", "external.yaml", "manifests"]);
+    assert_eq!(files, ["external.yaml", "manifests", "pipelines"]);
     // An OpenAPI 3 document is imported in every build; a file that is not one is refused by the
     // command, not by the guard.
     write(&dir.join("work"), "orders-openapi.json", ORDERS_OPENAPI);
@@ -933,11 +915,11 @@ fn the_manifest_tools_return_what_the_commands_print() {
     for (tool, arguments) in [
         (
             "manifest_infer_schema",
-            json!({"connection": "connections/connection.yaml", "max_pages": 1}),
+            json!({"pipeline": "pipelines/pipeline.yaml", "max_pages": 1}),
         ),
         (
             "manifest_detect_pagination",
-            json!({"connection": "connections/connection.yaml", "stream": "items"}),
+            json!({"pipeline": "pipelines/pipeline.yaml", "stream": "items"}),
         ),
     ] {
         let result = session.call(tool, arguments);
@@ -969,17 +951,17 @@ fn a_tool_that_writes_is_refused_unless_the_server_was_started_with_the_option()
     let envs = [("FASE1_SECRET", BEARER_TOKEN)];
 
     let mut session = Session::start(&dir, &["--secret-env", "FASE1_SECRET"], &envs);
-    let refused = session.call("run", json!({"connection": "connections/connection.yaml"}));
+    let refused = session.call("run", json!({"pipeline": "pipelines/pipeline.yaml"}));
     assert_eq!(refused["isError"], true, "{refused}");
     assert_eq!(codes(&refused), ["RNL-MCP-EFFECTS-DISABLED"]);
     let reset = session.call(
         "state_reset",
-        json!({"connection": "connections/connection.yaml", "stream": "items", "confirm_stream": "items"}),
+        json!({"pipeline": "pipelines/pipeline.yaml", "stream": "items", "confirm_stream": "items"}),
     );
     assert_eq!(codes(&reset), ["RNL-MCP-EFFECTS-DISABLED"]);
     assert_eq!(source.request_count(), 0, "a refused run reads nothing");
     assert!(
-        !dir.join("work/connections/data").exists(),
+        !dir.join("work/pipelines/data").exists(),
         "a refused run writes nothing"
     );
     session.finish();
@@ -998,22 +980,22 @@ fn a_tool_that_writes_is_refused_unless_the_server_was_started_with_the_option()
         .find(|tool| tool["name"] == "run")
         .expect("run is listed with --allow-effects");
     assert_eq!(run_tool["annotations"]["readOnlyHint"], false);
-    let ran = session.call("run", json!({"connection": "connections/connection.yaml"}));
+    let ran = session.call("run", json!({"pipeline": "pipelines/pipeline.yaml"}));
     assert_eq!(ran["isError"], false, "{ran}");
     let outcome = &ran["structuredContent"]["output"];
     assert_eq!(outcome["status"], "succeeded", "{outcome}");
-    assert!(dir.join("work/connections/data").is_dir());
+    assert!(dir.join("work/pipelines/data").is_dir());
 
     assert_eq!(outcome["outputs"][0]["records"], 25, "{outcome}");
 
     // A destination outside the working directory is refused before anything runs.
     let before = source.request_count();
     edit(
-        &dir.join("work/connections/connection.yaml"),
+        &dir.join("work/pipelines/pipeline.yaml"),
         "path: data",
         &format!("path: {}", dir.join("outside/data").display()),
     );
-    let outside = session.call("run", json!({"connection": "connections/connection.yaml"}));
+    let outside = session.call("run", json!({"pipeline": "pipelines/pipeline.yaml"}));
     assert_eq!(codes(&outside), ["RNL-MCP-PATH-OUTSIDE-WORKDIR"]);
     assert_eq!(source.request_count(), before);
     assert!(!dir.join("outside/data").exists());
@@ -1032,7 +1014,7 @@ fn no_credential_is_in_any_response_or_in_the_log() {
                 &["--allow-effects", "--secret-env", "FASE1_SECRET"],
                 &[("FASE1_SECRET", secret)],
             );
-            let arguments = json!({"connection": "connections/connection.yaml"});
+            let arguments = json!({"pipeline": "pipelines/pipeline.yaml"});
             for tool in ["validate", "discover", "dry_run", "check", "read", "run"] {
                 let result = session.call(tool, arguments.clone());
                 // The right credential reads; the wrong one is refused by the source, which for
@@ -1062,11 +1044,11 @@ fn no_credential_is_in_any_response_or_in_the_log() {
             source.fault(Fault::None);
             session.call(
                 "manifest_infer_schema",
-                json!({"connection": "connections/connection.yaml"}),
+                json!({"pipeline": "pipelines/pipeline.yaml"}),
             );
             session.call(
                 "manifest_detect_pagination",
-                json!({"connection": "connections/connection.yaml", "stream": "items"}),
+                json!({"pipeline": "pipelines/pipeline.yaml", "stream": "items"}),
             );
             assert!(source.request_count() > 0);
             let (transcript, log) = session.finish();
@@ -1089,11 +1071,11 @@ fn a_secret_value_that_runnel_prints_is_masked_by_the_server() {
     let source = MockSource::start();
     install(&dir.join("work"), "bearer", &source);
     edit(
-        &dir.join("work/connections/connection.yaml"),
+        &dir.join("work/pipelines/pipeline.yaml"),
         "id: fase1-bearer\n",
         &format!("id: fase1-bearer\n{BEARER_TOKEN}: 1\n"),
     );
-    let arguments = json!({"connection": "connections/connection.yaml"});
+    let arguments = json!({"pipeline": "pipelines/pipeline.yaml"});
 
     // Without the option the value is only an unknown field name, and `runnel` names it.
     let mut plain = Session::start(&dir, &[], &[("FASE1_SECRET", BEARER_TOKEN)]);
@@ -1128,15 +1110,15 @@ fn a_path_outside_the_working_directory_is_refused() {
         &["--secret-env", "FASE1_SECRET"],
         &[("FASE1_SECRET", BEARER_TOKEN)],
     );
-    let absolute = dir.join("outside/connections/connection.yaml");
+    let absolute = dir.join("outside/pipelines/pipeline.yaml");
     for path in [
-        "../outside/connections/connection.yaml",
+        "../outside/pipelines/pipeline.yaml",
         absolute.to_str().unwrap(),
-        "door/connections/connection.yaml",
+        "door/pipelines/pipeline.yaml",
         "/etc/hosts",
     ] {
         for tool in ["validate", "dry_run", "read"] {
-            let result = session.call(tool, json!({"connection": path}));
+            let result = session.call(tool, json!({"pipeline": path}));
             assert_eq!(result["isError"], true, "{tool} {path}");
             assert_eq!(
                 codes(&result),
@@ -1145,7 +1127,7 @@ fn a_path_outside_the_working_directory_is_refused() {
             );
             assert_eq!(
                 result["structuredContent"]["diagnostics"][0]["path"],
-                "/arguments/connection"
+                "/arguments/pipeline"
             );
         }
     }
@@ -1155,7 +1137,7 @@ fn a_path_outside_the_working_directory_is_refused() {
     );
     assert_eq!(codes(&imported), ["RNL-MCP-PATH-OUTSIDE-WORKDIR"]);
 
-    // A connection inside whose manifest leaves: the directory of the manifest is a link to the
+    // A pipeline inside whose manifest leaves: the directory of the manifest is a link to the
     // directory outside.
     let inside_manifest = dir.join("work/manifests/fase1-bearer");
     let kept = dir.join("work/manifests/kept");
@@ -1163,7 +1145,7 @@ fn a_path_outside_the_working_directory_is_refused() {
     std::os::unix::fs::symlink(dir.join("outside/manifests/fase1-bearer"), &inside_manifest)
         .unwrap();
     for tool in ["validate", "dry_run"] {
-        let result = session.call(tool, json!({"connection": "connections/connection.yaml"}));
+        let result = session.call(tool, json!({"pipeline": "pipelines/pipeline.yaml"}));
         assert_eq!(codes(&result), ["RNL-MCP-PATH-OUTSIDE-WORKDIR"], "{tool}");
     }
     std::fs::remove_file(&inside_manifest).unwrap();
@@ -1171,10 +1153,7 @@ fn a_path_outside_the_working_directory_is_refused() {
     assert_eq!(source.request_count(), 0, "a refused path reads nothing");
 
     // The same documents, inside, are read.
-    let inside = session.call(
-        "dry_run",
-        json!({"connection": "connections/connection.yaml"}),
-    );
+    let inside = session.call("dry_run", json!({"pipeline": "pipelines/pipeline.yaml"}));
     assert_eq!(inside["isError"], false, "{inside}");
 }
 
@@ -1183,7 +1162,7 @@ fn the_network_rules_of_the_source_and_the_environment_of_the_server_apply() {
     let dir = scenario_dir("egress");
     let source = MockSource::start();
     install(&dir.join("work"), "bearer", &source);
-    let arguments = json!({"connection": "connections/connection.yaml"});
+    let arguments = json!({"pipeline": "pipelines/pipeline.yaml"});
 
     // The variable is in the environment of the server but was not named at start-up: `runnel`
     // does not receive it, so a document cannot read it.
@@ -1196,7 +1175,7 @@ fn the_network_rules_of_the_source_and_the_environment_of_the_server_apply() {
     // Without the plain HTTP exception of the source block, the host is not reached.
     let host = format!("127.0.0.1:{}", source.port());
     edit(
-        &dir.join("work/connections/connection.yaml"),
+        &dir.join("work/pipelines/pipeline.yaml"),
         &format!("  network:\n    insecure_http_hosts: [\"{host}\"]\n"),
         "",
     );
@@ -1231,7 +1210,7 @@ fn a_cancelled_request_ends_its_child_and_gets_no_response() {
     source.fault(Fault::Hang { page: 1 });
     let held = session.post(
         "tools/call",
-        json!({"name": "dry_run", "arguments": {"connection": "connections/connection.yaml"}}),
+        json!({"name": "dry_run", "arguments": {"pipeline": "pipelines/pipeline.yaml"}}),
     );
     assert!(
         source.wait_hung(Duration::from_secs(30)),
@@ -1366,9 +1345,9 @@ const PROBE_MANIFEST: &str = "api_version: runnel/v1\nkind: manifest\nid: probe\
 const LOCAL_DESTINATION: &str =
     "destination:\n  manifest: local\n  config:\n    path: out\n    format: parquet\n";
 
-/// The documents of a Runnel Transform connection in `work`: `transform-connection.yaml` reads a view Source
+/// The documents of a Runnel Transform pipeline in `work`: `transform-pipeline.yaml` reads a view Source
 /// (the manifest `transform-origin`, of the kind that `source_type` names) over the committed view that `origin` holds (the
-/// `fase1-bearer` connection), writes the Destination `destination`, and runs the SQL file `sql`.
+/// `fase1-bearer` pipeline), writes the Destination `destination`, and runs the SQL file `sql`.
 fn write_transform_project(
     work: &Path,
     origin: &Path,
@@ -1378,14 +1357,14 @@ fn write_transform_project(
 ) {
     write(
         work,
-        "connections/transform-connection.yaml",
+        "pipelines/transform-pipeline.yaml",
         &format!(
-            "api_version: runnel/v1\nkind: connection\nid: derived-items\nsource:\n  manifest: transform-origin\n{destination}streams:\n  - name: items\n    sync_mode: incremental\ntransform:\n  outputs:\n    item_count:\n      sql: {sql}\n      primary_key: [items]\noutput:\n  write_mode: append_deduped\n  stream_schemas:\n    item_count:\n      type: object\n      properties:\n        items: {{type: integer}}\n      required: [items]\n"
+            "api_version: runnel/v1\nkind: pipeline\nid: derived-items\nsource:\n  manifest: transform-origin\n{destination}streams:\n  - name: items\n    sync_mode: incremental\ntransform:\n  outputs:\n    item_count:\n      sql: {sql}\n      primary_key: [items]\noutput:\n  write_mode: append_deduped\n  stream_schemas:\n    item_count:\n      type: object\n      properties:\n        items: {{type: integer}}\n      required: [items]\n"
         ),
     );
     let origin = if source_type == "view" {
         format!(
-            "api_version: runnel/v1\nkind: runnel-view\norigin:\n  connection_id: fase1-bearer\n  path: {}\n  format: parquet\nstreams:\n  - name: items\n",
+            "api_version: runnel/v1\nkind: runnel-view\norigin:\n  pipeline_id: fase1-bearer\n  path: {}\n  format: parquet\nstreams:\n  - name: items\n",
             origin.display()
         )
     } else {
@@ -1394,15 +1373,15 @@ fn write_transform_project(
     write(work, "manifests/transform-origin/manifest.yaml", &origin);
     write(
         work,
-        "connections/transform/item_count.sql",
+        "pipelines/transform/item_count.sql",
         "SELECT count(*) AS items FROM items",
     );
 }
 
-/// A Connection of Runnel Enrich over the view of the Runnel Transform project, with the `enrich` block `block`.
+/// A Pipeline of Runnel Enrich over the view of the Runnel Transform project, with the `enrich` block `block`.
 fn enrich_document(block: &str) -> String {
     format!(
-        "api_version: runnel/v1\nkind: connection\nid: derived-items\nsource:\n  manifest: transform-origin\n{LOCAL_DESTINATION}streams:\n  - name: items\n    sync_mode: incremental\n{block}"
+        "api_version: runnel/v1\nkind: pipeline\nid: derived-items\nsource:\n  manifest: transform-origin\n{LOCAL_DESTINATION}streams:\n  - name: items\n    sync_mode: incremental\n{block}"
     )
 }
 
@@ -1423,45 +1402,41 @@ fn the_companion_tools_refuse_a_wrong_argument_before_anything_runs() {
         ],
     );
     for (tool, arguments, path) in [
-        ("transform_run", json!({}), "/arguments/connection"),
+        ("transform_run", json!({}), "/arguments/pipeline"),
         (
             "transform_run",
-            json!({"connection": 7}),
-            "/arguments/connection",
+            json!({"pipeline": 7}),
+            "/arguments/pipeline",
         ),
         (
             "transform_run",
-            json!({"connection": "c.yaml", "limit": 1}),
+            json!({"pipeline": "c.yaml", "limit": 1}),
             "/arguments/limit",
         ),
         (
             "transform_run",
-            json!({"connection": "c.yaml", "max_runs": 0}),
+            json!({"pipeline": "c.yaml", "max_runs": 0}),
             "/arguments/max_runs",
         ),
         (
             "transform_run",
-            json!({"connection": "c.yaml", "max_runs": "2"}),
+            json!({"pipeline": "c.yaml", "max_runs": "2"}),
+            "/arguments/max_runs",
+        ),
+        ("enrich_run", json!({"max_runs": 1}), "/arguments/pipeline"),
+        (
+            "enrich_run",
+            json!({"pipeline": "c.yaml"}),
             "/arguments/max_runs",
         ),
         (
             "enrich_run",
-            json!({"max_runs": 1}),
-            "/arguments/connection",
-        ),
-        (
-            "enrich_run",
-            json!({"connection": "c.yaml"}),
+            json!({"pipeline": "c.yaml", "max_runs": 1001}),
             "/arguments/max_runs",
         ),
         (
             "enrich_run",
-            json!({"connection": "c.yaml", "max_runs": 1001}),
-            "/arguments/max_runs",
-        ),
-        (
-            "enrich_run",
-            json!({"connection": "c.yaml", "max_runs": 1, "usd": 5}),
+            json!({"pipeline": "c.yaml", "max_runs": 1, "usd": 5}),
             "/arguments/usd",
         ),
     ] {
@@ -1494,15 +1469,15 @@ fn the_companion_tools_refuse_a_document_or_a_type_they_do_not_take_before_they_
         &[
             "--allow-effects",
             "--pass-env",
-            "RUNNEL_ENRICH_MCP_CONNECTION_SHA256",
+            "RUNNEL_ENRICH_MCP_PIPELINE_SHA256",
         ],
         &[
             ("RUNNEL_TRANSFORM_BIN", transform.to_str().unwrap()),
             ("RUNNEL_ENRICH_BIN", enrich.to_str().unwrap()),
-            ("RUNNEL_ENRICH_MCP_CONNECTION_SHA256", &approved),
+            ("RUNNEL_ENRICH_MCP_PIPELINE_SHA256", &approved),
         ],
     );
-    let inside = work.join("connections/data");
+    let inside = work.join("pipelines/data");
     let outside = dir.join("outside/data");
     let outside_destination = format!(
         "destination:\n  manifest: local\n  config:\n    path: {}\n    format: parquet\n",
@@ -1556,7 +1531,7 @@ fn the_companion_tools_refuse_a_document_or_a_type_they_do_not_take_before_they_
         write_transform_project(&work, origin, sql, source_type, destination);
         let result = session.call(
             "transform_run",
-            json!({"connection": "connections/transform-connection.yaml"}),
+            json!({"pipeline": "pipelines/transform-pipeline.yaml"}),
         );
         assert_eq!(codes(&result), [code], "{case}");
     }
@@ -1584,7 +1559,7 @@ fn the_companion_tools_refuse_a_document_or_a_type_they_do_not_take_before_they_
             "RNL-MCP-PATH-OUTSIDE-WORKDIR",
         ),
         (
-            "an unreadable connection",
+            "an unreadable pipeline",
             "kind: [\n".to_owned(),
             "RNL-MCP-ARGUMENT-INVALID",
         ),
@@ -1618,26 +1593,26 @@ fn the_companion_tools_refuse_a_document_or_a_type_they_do_not_take_before_they_
         ),
     ];
     for (case, document, code) in enrich_cases {
-        write(&work, "connections/enrich-connection.yaml", &document);
+        write(&work, "pipelines/enrich-pipeline.yaml", &document);
         let result = session.call(
             "enrich_run",
-            json!({"connection": "connections/enrich-connection.yaml", "max_runs": 1}),
+            json!({"pipeline": "pipelines/enrich-pipeline.yaml", "max_runs": 1}),
         );
         assert_eq!(codes(&result), [code], "{case}");
     }
     assert!(!dir.join("bin/runnel-transform-invoked.txt").exists());
     assert!(!dir.join("bin/runnel-enrich-invoked.txt").exists());
 
-    // A capped connection with the Vertex endpoint passes every check and reaches the executable,
+    // A capped pipeline with the Vertex endpoint passes every check and reaches the executable,
     // with the flags of the call.
     write(
         &work,
-        "connections/enrich-connection.yaml",
+        "pipelines/enrich-pipeline.yaml",
         &enrich_document(CAPPED_ENRICH),
     );
     let reached = session.call(
         "enrich_run",
-        json!({"connection": "connections/enrich-connection.yaml", "max_runs": 3, "backfill": "summary"}),
+        json!({"pipeline": "pipelines/enrich-pipeline.yaml", "max_runs": 3, "backfill": "summary"}),
     );
     assert_eq!(reached["structuredContent"]["exit_code"], 1, "{reached}");
     session.finish();
@@ -1655,7 +1630,7 @@ fn a_secret_that_a_companion_prints_is_masked_in_its_result_and_in_the_log() {
     let transform = stub_companion(&dir, "runnel-transform");
     write_transform_project(
         &work,
-        &work.join("connections/data"),
+        &work.join("pipelines/data"),
         "transform/item_count.sql",
         "view",
         LOCAL_DESTINATION,
@@ -1675,7 +1650,7 @@ fn a_secret_that_a_companion_prints_is_masked_in_its_result_and_in_the_log() {
     );
     let ran = session.call(
         "transform_run",
-        json!({"connection": "connections/transform-connection.yaml"}),
+        json!({"pipeline": "pipelines/transform-pipeline.yaml"}),
     );
     let result = ran.to_string();
     assert!(result.contains("[REDACTED]"), "{ran}");
@@ -1709,7 +1684,7 @@ fn a_server_with_no_companion_beside_it_offers_no_companion_tool() {
     assert!(names.contains(&"run"), "{names:?}");
     assert!(!names.contains(&"transform_run"), "{names:?}");
     assert!(!names.contains(&"enrich_run"), "{names:?}");
-    let refused = session.call("enrich_run", json!({"connection": "c.yaml", "max_runs": 1}));
+    let refused = session.call("enrich_run", json!({"pipeline": "c.yaml", "max_runs": 1}));
     assert_eq!(codes(&refused), ["RNL-MCP-COMPANION-UNAVAILABLE"]);
     let (_, log) = session.finish();
     let log = String::from_utf8_lossy(&log);
@@ -1777,17 +1752,17 @@ fn a_companion_version_probe_rejects_output_past_the_cap() {
     assert!(String::from_utf8_lossy(&output.stderr).contains("RNL-MCP-COMPANION-UNAVAILABLE"));
 }
 
-/// `status` of a Connection reads the commit pointer of a `gcs` or `bigquery` destination only. A
+/// `status` of a Pipeline reads the commit pointer of a `gcs` or `bigquery` destination only. A
 /// local destination is refused before `runnel` starts, and the two forms of the tool are exclusive.
 #[test]
-fn status_reads_a_connection_only_when_its_destination_is_gcs_or_bigquery() {
-    let dir = scenario_dir("status-connection");
+fn status_reads_a_pipeline_only_when_its_destination_is_gcs_or_bigquery() {
+    let dir = scenario_dir("status-pipeline");
     let work = dir.join("work");
     write(
         &work,
-        "connections/connection.yaml",
+        "pipelines/pipeline.yaml",
         &format!(
-            "api_version: runnel/v1\nkind: connection\nid: fase1-bearer\nsource:\n  manifest: probe\n{LOCAL_DESTINATION}"
+            "api_version: runnel/v1\nkind: pipeline\nid: fase1-bearer\nsource:\n  manifest: probe\n{LOCAL_DESTINATION}"
         ),
     );
     write(&work, "manifests/probe/manifest.yaml", PROBE_MANIFEST);
@@ -1795,26 +1770,26 @@ fn status_reads_a_connection_only_when_its_destination_is_gcs_or_bigquery() {
     let mut session = Session::start(&dir, &[], &[]);
     let local = session.call(
         "status",
-        json!({"run_id": run_id, "connection": "connections/connection.yaml"}),
+        json!({"run_id": run_id, "pipeline": "pipelines/pipeline.yaml"}),
     );
     assert_eq!(
         codes(&local),
         ["RNL-MCP-DESTINATION-TYPE-REFUSED"],
         "{local}"
     );
-    let missing_connection = session.call("status", json!({"run_id": run_id}));
+    let missing_pipeline = session.call("status", json!({"run_id": run_id}));
     assert_eq!(
-        codes(&missing_connection),
+        codes(&missing_pipeline),
         ["RNL-MCP-ARGUMENT-INVALID"],
-        "{missing_connection}"
+        "{missing_pipeline}"
     );
     assert_eq!(
-        missing_connection["structuredContent"]["diagnostics"][0]["path"],
-        "/arguments/connection"
+        missing_pipeline["structuredContent"]["diagnostics"][0]["path"],
+        "/arguments/pipeline"
     );
     let removed_database = session.call(
         "status",
-        json!({"run_id": run_id, "connection": "connections/connection.yaml", "database": "x.duckdb"}),
+        json!({"run_id": run_id, "pipeline": "pipelines/pipeline.yaml", "database": "x.duckdb"}),
     );
     assert_eq!(
         codes(&removed_database),
@@ -1823,21 +1798,21 @@ fn status_reads_a_connection_only_when_its_destination_is_gcs_or_bigquery() {
     );
     write(
         &work,
-        "connections/connection.yaml",
-        "api_version: runnel/v1\nkind: connection\nid: fase1-bearer\nsource:\n  manifest: probe\ndestination:\n  manifest: gcs\n  config:\n    bucket: offline-example\n    format: parquet\n",
+        "pipelines/pipeline.yaml",
+        "api_version: runnel/v1\nkind: pipeline\nid: fase1-bearer\nsource:\n  manifest: probe\ndestination:\n  manifest: gcs\n  config:\n    bucket: offline-example\n    format: parquet\n",
     );
-    let removed_connection_id = session.call(
+    let removed_pipeline_id = session.call(
         "status",
-        json!({"connection_id": "fase1-bearer", "run_id": run_id, "connection": "connections/connection.yaml"}),
+        json!({"pipeline_id": "fase1-bearer", "run_id": run_id, "pipeline": "pipelines/pipeline.yaml"}),
     );
-    assert_eq!(codes(&removed_connection_id), ["RNL-MCP-ARGUMENT-INVALID"]);
+    assert_eq!(codes(&removed_pipeline_id), ["RNL-MCP-ARGUMENT-INVALID"]);
     assert_eq!(
-        removed_connection_id["structuredContent"]["diagnostics"][0]["path"],
-        "/arguments/connection_id"
+        removed_pipeline_id["structuredContent"]["diagnostics"][0]["path"],
+        "/arguments/pipeline_id"
     );
     let invalid_run = session.call(
         "status",
-        json!({"run_id": "--help", "connection": "connections/connection.yaml"}),
+        json!({"run_id": "--help", "pipeline": "pipelines/pipeline.yaml"}),
     );
     assert_eq!(invalid_run["isError"], true, "{invalid_run}");
     assert_eq!(
@@ -1851,11 +1826,11 @@ fn status_reads_a_connection_only_when_its_destination_is_gcs_or_bigquery() {
     session.finish();
 }
 
-/// `runnel-transform run` of a Connection whose view source reads the committed output of the bearer
-/// connection in a local directory, which the server ran first; the output lands in the working
+/// `runnel-transform run` of a Pipeline whose view source reads the committed output of the bearer
+/// pipeline in a local directory, which the server ran first; the output lands in the working
 /// directory. The real Runnel Transform executable runs here.
 #[test]
-fn transform_run_reads_the_committed_view_of_a_local_connection_into_the_working_directory() {
+fn transform_run_reads_the_committed_view_of_a_local_pipeline_into_the_working_directory() {
     let dir = scenario_dir("transform-run");
     let work = dir.join("work");
     let source = MockSource::start();
@@ -1870,23 +1845,23 @@ fn transform_run_reads_the_committed_view_of_a_local_connection_into_the_working
         &["--allow-effects", "--secret-env", "FASE1_SECRET"],
         &envs,
     );
-    // The bearer connection commits its stream to the local directory `data` of the working directory.
-    let committed = session.call("run", json!({"connection": "connections/connection.yaml"}));
+    // The bearer pipeline commits its stream to the local directory `data` of the working directory.
+    let committed = session.call("run", json!({"pipeline": "pipelines/pipeline.yaml"}));
     assert_eq!(committed["isError"], false, "{committed}");
-    assert!(work.join("connections/data").is_dir());
+    assert!(work.join("pipelines/data").is_dir());
     write_transform_project(
         &work,
-        &work.join("connections/data"),
+        &work.join("pipelines/data"),
         "transform/item_count.sql",
         "view",
         LOCAL_DESTINATION,
     );
     let ran = session.call(
         "transform_run",
-        json!({"connection": "connections/transform-connection.yaml"}),
+        json!({"pipeline": "pipelines/transform-pipeline.yaml"}),
     );
     assert_eq!(ran["isError"], false, "{ran}");
-    assert!(work.join("connections/out").is_dir(), "{ran}");
+    assert!(work.join("pipelines/out").is_dir(), "{ran}");
     let output = &ran["structuredContent"]["output"];
     assert_eq!(output["status"], "succeeded", "{ran}");
     // The parent result records the run. The table has its own committed manifest.
@@ -1902,7 +1877,7 @@ fn transform_run_reads_the_committed_view_of_a_local_connection_into_the_working
         .expect("Runnel Transform reported the committed table run");
     let key = runnel_core::commit::run_manifest_path("derived-items--item_count", table_run);
     let digest = runnel_core::digest::sha256_hex(&key);
-    let stored = std::fs::read(work.join("connections/out/objects").join(digest)).unwrap();
+    let stored = std::fs::read(work.join("pipelines/out/objects").join(digest)).unwrap();
     // The local store prefixes each object with a 20-byte header and its logical name.
     assert_eq!(&stored[20..20 + key.len()], key.as_bytes());
     let manifest: Value = serde_json::from_slice(&stored[20 + key.len()..]).unwrap();
@@ -1930,11 +1905,11 @@ fn transform_run_refuses_an_sql_file_that_reads_or_writes_a_local_file() {
         &["--allow-effects", "--secret-env", "FASE1_SECRET"],
         &envs,
     );
-    let committed = session.call("run", json!({"connection": "connections/connection.yaml"}));
+    let committed = session.call("run", json!({"pipeline": "pipelines/pipeline.yaml"}));
     assert_eq!(committed["isError"], false, "{committed}");
     write_transform_project(
         &work,
-        &work.join("connections/data"),
+        &work.join("pipelines/data"),
         "transform/item_count.sql",
         "view",
         LOCAL_DESTINATION,
@@ -1946,10 +1921,10 @@ fn transform_run_refuses_an_sql_file_that_reads_or_writes_a_local_file() {
         "SELECT * FROM '/etc/passwd'".to_owned(),
     ];
     for sql in hostile {
-        write(&work, "connections/transform/item_count.sql", &sql);
+        write(&work, "pipelines/transform/item_count.sql", &sql);
         let ran = session.call(
             "transform_run",
-            json!({"connection": "connections/transform-connection.yaml"}),
+            json!({"pipeline": "pipelines/transform-pipeline.yaml"}),
         );
         assert_eq!(ran["isError"], true, "{sql}: {ran}");
         assert!(!ran.to_string().contains("root:"), "{sql}: {ran}");
@@ -1959,7 +1934,7 @@ fn transform_run_refuses_an_sql_file_that_reads_or_writes_a_local_file() {
     session.finish();
 }
 
-/// `runnel-enrich run` of a Connection over the same local view. Runnel Enrich refuses its own configuration before
+/// `runnel-enrich run` of a Pipeline over the same local view. Runnel Enrich refuses its own configuration before
 /// it calls any model, and the tool hands back that refusal with the exit code of the command.
 #[test]
 fn enrich_run_runs_the_real_enrich_and_returns_its_configuration_refusal_before_any_model_call() {
@@ -1967,32 +1942,32 @@ fn enrich_run_runs_the_real_enrich_and_returns_its_configuration_refusal_before_
     let work = dir.join("work");
     write_transform_project(
         &work,
-        &work.join("connections/data"),
+        &work.join("pipelines/data"),
         "transform/item_count.sql",
         "view",
         LOCAL_DESTINATION,
     );
-    let connection = enrich_document(&format!(
+    let pipeline = enrich_document(&format!(
         "{CAPPED_ENRICH}output:\n  write_mode: append_deduped\n  schema: {{type: object}}\n"
     ));
-    write(&work, "connections/enrich-connection.yaml", &connection);
+    write(&work, "pipelines/enrich-pipeline.yaml", &pipeline);
     let enrich = companion_binary("runnel-enrich");
-    let approved = runnel_core::digest::sha256_hex(&connection);
+    let approved = runnel_core::digest::sha256_hex(&pipeline);
     let mut session = Session::start(
         &dir,
         &[
             "--allow-effects",
             "--pass-env",
-            "RUNNEL_ENRICH_MCP_CONNECTION_SHA256",
+            "RUNNEL_ENRICH_MCP_PIPELINE_SHA256",
         ],
         &[
             ("RUNNEL_ENRICH_BIN", enrich.to_str().unwrap()),
-            ("RUNNEL_ENRICH_MCP_CONNECTION_SHA256", &approved),
+            ("RUNNEL_ENRICH_MCP_PIPELINE_SHA256", &approved),
         ],
     );
     let ran = session.call(
         "enrich_run",
-        json!({"connection": "connections/enrich-connection.yaml", "max_runs": 1}),
+        json!({"pipeline": "pipelines/enrich-pipeline.yaml", "max_runs": 1}),
     );
     assert_eq!(ran["isError"], true, "{ran}");
     assert_eq!(ran["structuredContent"]["exit_code"], 2, "{ran}");
@@ -2009,12 +1984,12 @@ fn enrich_run_runs_the_real_enrich_and_returns_its_configuration_refusal_before_
             .any(|diagnostic| diagnostic["path"] == "/enrich/model"),
         "{ran}"
     );
-    assert!(!work.join("connections/out").exists(), "{ran}");
+    assert!(!work.join("pipelines/out").exists(), "{ran}");
     session.finish();
 }
 
 /// T28: `state_reset` through MCP with `--allow-effects` and the typed `confirm` reaches `runnel
-/// state reset` with its real flags (`--connection`, `--stream-key`, `--confirm`), not
+/// state reset` with its real flags (`--pipeline`, `--stream-key`, `--confirm`), not
 /// removed location flags. The destination is a local directory, so the command stops at its own
 /// refusal and nothing leaves this machine.
 #[test]
@@ -2026,7 +2001,7 @@ fn state_reset_with_allow_effects_reaches_runnel_state_reset_with_its_real_flags
     let reset = session.call(
         "state_reset",
         json!({
-            "connection": "connections/connection.yaml",
+            "pipeline": "pipelines/pipeline.yaml",
             "stream": "items",
             "confirm": "orders:state_reset:items"
         }),
@@ -2053,33 +2028,33 @@ fn every_mcp_tool_argument_set_parses_against_its_real_command() {
     write(&work, "manifests/probe/manifest.yaml", PROBE_MANIFEST);
     write(
         &work,
-        "connections/connection.yaml",
-        "api_version: runnel/v1\nkind: connection\nid: probe\nsource:\n  manifest: probe\ndestination:\n  manifest: gcs\n  config:\n    bucket: offline-example\n    format: parquet\n",
+        "pipelines/pipeline.yaml",
+        "api_version: runnel/v1\nkind: pipeline\nid: probe\nsource:\n  manifest: probe\ndestination:\n  manifest: gcs\n  config:\n    bucket: offline-example\n    format: parquet\n",
     );
     write(&work, "external.yaml", "not: valid-airbyte\n");
     write(
         &work,
-        "connections/reset-connection.yaml",
+        "pipelines/reset-pipeline.yaml",
         &format!(
-            "api_version: runnel/v1\nkind: connection\nid: probe-reset\nsource:\n  manifest: probe\n{LOCAL_DESTINATION}"
+            "api_version: runnel/v1\nkind: pipeline\nid: probe-reset\nsource:\n  manifest: probe\n{LOCAL_DESTINATION}"
         ),
     );
     write(
         &work,
         "manifests/transform-origin/manifest.yaml",
-        "api_version: runnel/v1\nkind: runnel-view\norigin:\n  connection_id: probe\n  path: data\n  format: parquet\nstreams:\n  - name: items\n",
+        "api_version: runnel/v1\nkind: runnel-view\norigin:\n  pipeline_id: probe\n  path: data\n  format: parquet\nstreams:\n  - name: items\n",
     );
     write(
         &work,
-        "connections/local-connection.yaml",
+        "pipelines/local-pipeline.yaml",
         &format!(
-            "api_version: runnel/v1\nkind: connection\nid: probe-local\nsource:\n  manifest: transform-origin\n{LOCAL_DESTINATION}"
+            "api_version: runnel/v1\nkind: pipeline\nid: probe-local\nsource:\n  manifest: transform-origin\n{LOCAL_DESTINATION}"
         ),
     );
     let enrich_conn = format!(
-        "api_version: runnel/v1\nkind: connection\nid: probe-enrich\nsource:\n  manifest: transform-origin\n{LOCAL_DESTINATION}{CAPPED_ENRICH}output:\n  write_mode: append_deduped\n  schema: {{type: object}}\n"
+        "api_version: runnel/v1\nkind: pipeline\nid: probe-enrich\nsource:\n  manifest: transform-origin\n{LOCAL_DESTINATION}{CAPPED_ENRICH}output:\n  write_mode: append_deduped\n  schema: {{type: object}}\n"
     );
-    write(&work, "connections/enrich-connection.yaml", &enrich_conn);
+    write(&work, "pipelines/enrich-pipeline.yaml", &enrich_conn);
     let approved = runnel_core::digest::sha256_hex(&enrich_conn);
 
     let transform = companion_binary("runnel-transform");
@@ -2089,12 +2064,12 @@ fn every_mcp_tool_argument_set_parses_against_its_real_command() {
         &[
             "--allow-effects",
             "--pass-env",
-            "RUNNEL_ENRICH_MCP_CONNECTION_SHA256",
+            "RUNNEL_ENRICH_MCP_PIPELINE_SHA256",
         ],
         &[
             ("RUNNEL_TRANSFORM_BIN", transform.to_str().unwrap()),
             ("RUNNEL_ENRICH_BIN", enrich.to_str().unwrap()),
-            ("RUNNEL_ENRICH_MCP_CONNECTION_SHA256", &approved),
+            ("RUNNEL_ENRICH_MCP_PIPELINE_SHA256", &approved),
         ],
     );
 
@@ -2106,26 +2081,17 @@ fn every_mcp_tool_argument_set_parses_against_its_real_command() {
         .collect();
 
     let cases: Vec<(&str, Value)> = vec![
-        (
-            "validate",
-            json!({"connection": "connections/connection.yaml"}),
-        ),
+        ("validate", json!({"pipeline": "pipelines/pipeline.yaml"})),
         ("explain", json!({"code": "RNL-SYNC-MODE-INVALID"})),
-        (
-            "discover",
-            json!({"connection": "connections/connection.yaml"}),
-        ),
+        ("discover", json!({"pipeline": "pipelines/pipeline.yaml"})),
         (
             "dry_run",
-            json!({"connection": "connections/connection.yaml", "sample_pages": 1}),
+            json!({"pipeline": "pipelines/pipeline.yaml", "sample_pages": 1}),
         ),
-        (
-            "check",
-            json!({"connection": "connections/connection.yaml"}),
-        ),
+        ("check", json!({"pipeline": "pipelines/pipeline.yaml"})),
         (
             "read",
-            json!({"connection": "connections/connection.yaml", "max_returned_records": 5}),
+            json!({"pipeline": "pipelines/pipeline.yaml", "max_returned_records": 5}),
         ),
         (
             "manifest_import",
@@ -2148,7 +2114,7 @@ fn every_mcp_tool_argument_set_parses_against_its_real_command() {
         (
             "manifest_infer_schema",
             json!({
-                "connection": "connections/connection.yaml",
+                "pipeline": "pipelines/pipeline.yaml",
                 "stream": "items",
                 "max_pages": 1,
                 "max_records": 10
@@ -2157,7 +2123,7 @@ fn every_mcp_tool_argument_set_parses_against_its_real_command() {
         (
             "manifest_detect_pagination",
             json!({
-                "connection": "connections/connection.yaml",
+                "pipeline": "pipelines/pipeline.yaml",
                 "stream": "items",
                 "max_requests": 1
             }),
@@ -2165,21 +2131,21 @@ fn every_mcp_tool_argument_set_parses_against_its_real_command() {
         (
             "status",
             json!({
-                "connection": "connections/connection.yaml",
+                "pipeline": "pipelines/pipeline.yaml",
                 "run_id": "not-a-uuid"
             }),
         ),
         (
             "run",
             json!({
-                "connection": "connections/connection.yaml",
+                "pipeline": "pipelines/pipeline.yaml",
                 "idempotency_key": "parser-check"
             }),
         ),
         (
             "state_reset",
             json!({
-                "connection": "connections/reset-connection.yaml",
+                "pipeline": "pipelines/reset-pipeline.yaml",
                 "stream": "items",
                 "confirm": "probe-reset:state_reset:items"
             }),
@@ -2187,9 +2153,9 @@ fn every_mcp_tool_argument_set_parses_against_its_real_command() {
         (
             // Every argument at once: the command's parser takes each option, and the command then
             // refuses the mix of both tools' options before it writes anything.
-            "connection_add",
+            "pipeline_add",
             json!({
-                "connection": "connections/connection.yaml",
+                "pipeline": "pipelines/pipeline.yaml",
                 "with": "enrich",
                 "transform_stage": "probe-transform",
                 "transform_input": ["items", "other:items=other_items"],
@@ -2213,7 +2179,7 @@ fn every_mcp_tool_argument_set_parses_against_its_real_command() {
         (
             "transform_run",
             json!({
-                "connection": "connections/local-connection.yaml",
+                "pipeline": "pipelines/local-pipeline.yaml",
                 "max_runs": 1,
                 "idempotency_key": "parser-check",
                 "stage": "probe"
@@ -2222,7 +2188,7 @@ fn every_mcp_tool_argument_set_parses_against_its_real_command() {
         (
             "enrich_run",
             json!({
-                "connection": "connections/enrich-connection.yaml",
+                "pipeline": "pipelines/enrich-pipeline.yaml",
                 "max_runs": 1,
                 "idempotency_key": "parser-check",
                 "backfill": "summary",
@@ -2232,7 +2198,7 @@ fn every_mcp_tool_argument_set_parses_against_its_real_command() {
         (
             "repair_plan",
             json!({
-                "connection": "connections/reset-connection.yaml",
+                "pipeline": "pipelines/reset-pipeline.yaml",
                 "stream": "items",
                 "from": "2026-01-01",
                 "to": "2026-02-01",
@@ -2246,7 +2212,7 @@ fn every_mcp_tool_argument_set_parses_against_its_real_command() {
         (
             "repair_run",
             json!({
-                "connection": "connections/reset-connection.yaml",
+                "pipeline": "pipelines/reset-pipeline.yaml",
                 "stream": "items",
                 "from": "2026-01-01",
                 "to": "2026-02-01",
@@ -2259,24 +2225,24 @@ fn every_mcp_tool_argument_set_parses_against_its_real_command() {
         ),
         (
             "repair_list",
-            json!({"connection": "connections/reset-connection.yaml"}),
+            json!({"pipeline": "pipelines/reset-pipeline.yaml"}),
         ),
         (
             "repair_abandon",
-            json!({"connection": "connections/reset-connection.yaml", "id": "repair-unknown"}),
+            json!({"pipeline": "pipelines/reset-pipeline.yaml", "id": "repair-unknown"}),
         ),
         ("source_list", json!({"dir": "."})),
         ("destination_list", json!({})),
         ("destination_describe", json!({"id": "local"})),
         (
             "destination_check",
-            json!({"connection": "connections/reset-connection.yaml", "timeout_seconds": 1}),
+            json!({"pipeline": "pipelines/reset-pipeline.yaml", "timeout_seconds": 1}),
         ),
-        ("connection_list", json!({"dir": "."})),
+        ("pipeline_list", json!({"dir": "."})),
         (
-            "connection_create",
+            "pipeline_create",
             json!({
-                "connection": "pokemon", "source": "pokeapi", "destination": "local",
+                "pipeline": "pokemon", "source": "pokeapi", "destination": "local",
                 "source_value": ["example=value"],
                 "source_secret": ["token=env:SOURCE_TEST_TOKEN"],
                 "destination_secret": ["token=env:DESTINATION_TEST_TOKEN"],
@@ -2284,73 +2250,73 @@ fn every_mcp_tool_argument_set_parses_against_its_real_command() {
                 "stream": ["pokemon"], "mode": "full_refresh", "write_mode": "append", "dir": ".", "force": true
             }),
         ),
-        ("inspect", json!({"file": "connections/connection.yaml"})),
+        ("inspect", json!({"file": "pipelines/pipeline.yaml"})),
         ("help", json!({})),
         ("transform_help", json!({})),
         ("enrich_help", json!({})),
         ("ops_help", json!({})),
         (
             "transform_validate",
-            json!({"connection": "connections/local-connection.yaml"}),
+            json!({"pipeline": "pipelines/local-pipeline.yaml"}),
         ),
         (
             "transform_describe",
-            json!({"connection": "connections/local-connection.yaml", "stage": "default"}),
+            json!({"pipeline": "pipelines/local-pipeline.yaml", "stage": "default"}),
         ),
         (
             "enrich_validate",
-            json!({"connection": "connections/enrich-connection.yaml"}),
+            json!({"pipeline": "pipelines/enrich-pipeline.yaml"}),
         ),
         (
             "enrich_describe",
-            json!({"connection": "connections/enrich-connection.yaml", "stage": "default", "table": "demo"}),
+            json!({"pipeline": "pipelines/enrich-pipeline.yaml", "stage": "default", "table": "demo"}),
         ),
         (
             "enrich_plan",
-            json!({"connection": "connections/enrich-connection.yaml", "backfill": "summary"}),
+            json!({"pipeline": "pipelines/enrich-pipeline.yaml", "backfill": "summary"}),
         ),
         (
             "state_import",
-            json!({"connection": "connections/reset-connection.yaml", "from": "airbyte", "state_file": "external.yaml", "dry_run": false, "replace": true, "confirm": "probe-reset:state_import"}),
+            json!({"pipeline": "pipelines/reset-pipeline.yaml", "from": "airbyte", "state_file": "external.yaml", "dry_run": false, "replace": true, "confirm": "probe-reset:state_import"}),
         ),
         (
             "ops_attachments_inventory",
             json!({
-                "connection": "connections/reset-connection.yaml", "stream": "items", "pointer_generation": 1,
+                "pipeline": "pipelines/reset-pipeline.yaml", "stream": "items", "pointer_generation": 1,
                 "descriptor": "external.yaml", "format": "parquet"
             }),
         ),
         (
             "ops_export",
-            json!({"connection": "connections/reset-connection.yaml", "stream": "items", "max_records": 1}),
+            json!({"pipeline": "pipelines/reset-pipeline.yaml", "stream": "items", "max_records": 1}),
         ),
         (
             "ops_flat_parts",
-            json!({"connection": "connections/reset-connection.yaml", "prune": true, "confirm": "probe-reset:flat_parts"}),
+            json!({"pipeline": "pipelines/reset-pipeline.yaml", "prune": true, "confirm": "probe-reset:flat_parts"}),
         ),
         (
             "ops_gc",
-            json!({"connection": "connections/reset-connection.yaml", "files": true, "timeout_seconds": 1, "delete": true, "confirm": "probe-reset:gc"}),
+            json!({"pipeline": "pipelines/reset-pipeline.yaml", "files": true, "timeout_seconds": 1, "delete": true, "confirm": "probe-reset:gc"}),
         ),
         (
             "ops_history_audit",
-            json!({"connection": "connections/reset-connection.yaml", "timeout_seconds": 1}),
+            json!({"pipeline": "pipelines/reset-pipeline.yaml", "timeout_seconds": 1}),
         ),
         (
             "ops_history_index",
-            json!({"connection": "connections/reset-connection.yaml", "collect": true, "apply": true, "timeout_seconds": 1, "confirm": "probe-reset:history_index"}),
+            json!({"pipeline": "pipelines/reset-pipeline.yaml", "collect": true, "apply": true, "timeout_seconds": 1, "confirm": "probe-reset:history_index"}),
         ),
         (
             "ops_repartition_plan",
-            json!({"connection": "connections/reset-connection.yaml", "plan": "plan.json", "stream": "items", "timeout_seconds": 1}),
+            json!({"pipeline": "pipelines/reset-pipeline.yaml", "plan": "plan.json", "stream": "items", "timeout_seconds": 1}),
         ),
         (
             "ops_repartition_apply",
-            json!({"connection": "connections/reset-connection.yaml", "plan": "external.yaml", "confirm": "probe-reset:repartition_apply"}),
+            json!({"pipeline": "pipelines/reset-pipeline.yaml", "plan": "external.yaml", "confirm": "probe-reset:repartition_apply"}),
         ),
         (
             "enrich_cache_prune",
-            json!({"connection": "connections/enrich-connection.yaml", "retention_days": 31, "delete": true, "confirm": "probe-enrich:cache_prune"}),
+            json!({"pipeline": "pipelines/enrich-pipeline.yaml", "retention_days": 31, "delete": true, "confirm": "probe-enrich:cache_prune"}),
         ),
         (
             "transform_develop",
@@ -2358,15 +2324,15 @@ fn every_mcp_tool_argument_set_parses_against_its_real_command() {
         ),
         (
             "enrich_taxonomy_propose",
-            json!({"connection": "connections/enrich-connection.yaml", "operation": "classify", "name": "topics", "version": 1, "sample_size": 1}),
+            json!({"pipeline": "pipelines/enrich-pipeline.yaml", "operation": "classify", "name": "topics", "version": 1, "sample_size": 1}),
         ),
         (
             "enrich_taxonomy_approve",
-            json!({"connection": "connections/enrich-connection.yaml", "operation": "classify", "draft": "external.yaml", "out": "topics.yaml", "by": "operator", "confirm": "probe-enrich:taxonomy_approve:topics.yaml"}),
+            json!({"pipeline": "pipelines/enrich-pipeline.yaml", "operation": "classify", "draft": "external.yaml", "out": "topics.yaml", "by": "operator", "confirm": "probe-enrich:taxonomy_approve:topics.yaml"}),
         ),
         (
             "enrich_taxonomy_drift",
-            json!({"connection": "connections/enrich-connection.yaml", "operation": "classify", "name": "topics", "window_days": 1}),
+            json!({"pipeline": "pipelines/enrich-pipeline.yaml", "operation": "classify", "name": "topics", "window_days": 1}),
         ),
     ];
 
@@ -2412,11 +2378,11 @@ fn every_mcp_tool_argument_set_parses_against_its_real_command() {
                 assert_no_child_ran(&refused);
             }
         }
-        let path_arg = ["dir", "file", "input", "connection"]
+        let path_arg = ["dir", "file", "input", "pipeline"]
             .into_iter()
             .find(|field| {
                 arguments.get(*field).is_some()
-                    && !(name == "connection_create" && *field == "connection")
+                    && !(name == "pipeline_create" && *field == "pipeline")
             });
         if let Some(path_arg) = path_arg {
             let mut outside = arguments.clone();
@@ -2453,14 +2419,14 @@ fn every_mcp_tool_argument_set_parses_against_its_real_command() {
 // the token limits of Runnel Enrich, and the binaries the harness runs.
 // ---------------------------------------------------------------------------------------------
 
-/// A Connection `orders` over a local directory in `work`, for the tests of the guard that must
+/// A Pipeline `orders` over a local directory in `work`, for the tests of the guard that must
 /// reach `runnel state reset` without leaving this machine.
 fn write_reset_project(work: &Path) {
     write(
         work,
-        "connections/connection.yaml",
+        "pipelines/pipeline.yaml",
         &format!(
-            "api_version: runnel/v1\nkind: connection\nid: orders\nsource:\n  manifest: probe\n{LOCAL_DESTINATION}"
+            "api_version: runnel/v1\nkind: pipeline\nid: orders\nsource:\n  manifest: probe\n{LOCAL_DESTINATION}"
         ),
     );
     write(work, "manifests/probe/manifest.yaml", PROBE_MANIFEST);
@@ -2513,29 +2479,29 @@ fn a_read_only_server_offers_and_runs_no_tool_with_an_effect() {
         .collect();
     assert_eq!(names, READ_ONLY_TOOLS);
     let effects = [
-        ("run", json!({"connection": "connections/connection.yaml"})),
+        ("run", json!({"pipeline": "pipelines/pipeline.yaml"})),
         (
             "state_reset",
-            json!({"connection": "connections/connection.yaml", "stream": "items", "confirm": "orders:state_reset:items"}),
+            json!({"pipeline": "pipelines/pipeline.yaml", "stream": "items", "confirm": "orders:state_reset:items"}),
         ),
         (
             "transform_run",
-            json!({"connection": "connections/connection.yaml"}),
+            json!({"pipeline": "pipelines/pipeline.yaml"}),
         ),
         (
             "enrich_run",
-            json!({"connection": "connections/connection.yaml", "max_runs": 1}),
+            json!({"pipeline": "pipelines/pipeline.yaml", "max_runs": 1}),
         ),
         (
             "repair_run",
-            json!({"connection": "connections/connection.yaml", "stream": "items", "from": "2026-01-01", "to": "2026-02-01", "dedup": "none", "step": "P1D"}),
+            json!({"pipeline": "pipelines/pipeline.yaml", "stream": "items", "from": "2026-01-01", "to": "2026-02-01", "dedup": "none", "step": "P1D"}),
         ),
         (
             "repair_abandon",
-            json!({"connection": "connections/connection.yaml", "id": "repair-unknown"}),
+            json!({"pipeline": "pipelines/pipeline.yaml", "id": "repair-unknown"}),
         ),
         ("destination_check", json!({})),
-        ("connection_create", json!({})),
+        ("pipeline_create", json!({})),
         ("state_import", json!({})),
         ("ops_flat_parts", json!({})),
         ("ops_gc", json!({"delete": true})),
@@ -2572,7 +2538,7 @@ fn a_read_only_server_offers_and_runs_no_tool_with_an_effect() {
     }
 }
 
-/// Guardrail (b): every destructive tool takes `confirm`, `<connection id>:<effect>:<stream>`, and
+/// Guardrail (b): every destructive tool takes `confirm`, `<pipeline id>:<effect>:<stream>`, and
 /// refuses a missing, wrong, partial or boolean value before any child starts. The bound on
 /// destructive calls refuses the call after the last one allowed.
 #[test]
@@ -2613,7 +2579,7 @@ fn every_destructive_tool_refuses_without_the_typed_confirmation() {
             );
         }
     }
-    let base = json!({"connection": "connections/connection.yaml", "stream": "items"});
+    let base = json!({"pipeline": "pipelines/pipeline.yaml", "stream": "items"});
     let with = |confirm: Value| {
         let mut arguments = base.clone();
         arguments["confirm"] = confirm;
@@ -2642,7 +2608,7 @@ fn every_destructive_tool_refuses_without_the_typed_confirmation() {
     // The old confirmation of the command is no argument of the tool any more.
     let old = session.call(
         "state_reset",
-        json!({"connection": "connections/connection.yaml", "stream": "items", "confirm_stream": "items"}),
+        json!({"pipeline": "pipelines/pipeline.yaml", "stream": "items", "confirm_stream": "items"}),
     );
     assert_eq!(old["isError"], true, "{old}");
     assert_no_child_ran(&old);
@@ -2681,7 +2647,7 @@ fn repair_replacement_requires_confirmation_and_spends_the_destructive_budget() 
         &[],
     );
     let mut arguments = json!({
-        "connection": "connections/connection.yaml",
+        "pipeline": "pipelines/pipeline.yaml",
         "stream": "items",
         "from": "2026-01-01",
         "to": "2026-01-02",
@@ -2717,7 +2683,7 @@ fn repair_replacement_requires_confirmation_and_spends_the_destructive_budget() 
     session.finish();
 }
 
-/// Guardrail (c), T65: a Connection or a destination location off the lists is refused before any
+/// Guardrail (c), T65: a Pipeline or a destination location off the lists is refused before any
 /// child starts, so the source sees no request. The lists are server options, not arguments.
 #[test]
 fn a_call_outside_the_allow_lists_is_refused_before_any_child_starts() {
@@ -2725,31 +2691,27 @@ fn a_call_outside_the_allow_lists_is_refused_before_any_child_starts() {
     let work = dir.join("work");
     let source = MockSource::start();
     install(&work, "bearer", &source);
-    let connection = std::fs::read_to_string(work.join("connections/connection.yaml")).unwrap();
+    let pipeline = std::fs::read_to_string(work.join("pipelines/pipeline.yaml")).unwrap();
     std::fs::write(
-        work.join("connections/other-connection.yaml"),
-        connection.replace("path: data", "path: elsewhere"),
+        work.join("pipelines/other-pipeline.yaml"),
+        pipeline.replace("path: data", "path: elsewhere"),
     )
     .unwrap();
-    std::os::unix::fs::symlink("connection.yaml", work.join("connections/alias.yaml")).unwrap();
-    std::os::unix::fs::symlink(
-        "other-connection.yaml",
-        work.join("connections/sneaky.yaml"),
-    )
-    .unwrap();
+    std::os::unix::fs::symlink("pipeline.yaml", work.join("pipelines/alias.yaml")).unwrap();
+    std::os::unix::fs::symlink("other-pipeline.yaml", work.join("pipelines/sneaky.yaml")).unwrap();
 
-    // A Connection list.
+    // A Pipeline list.
     let mut session = Session::start(
         &dir,
-        &["--allow-connection", "connections/connection.yaml"],
+        &["--allow-pipeline", "pipelines/pipeline.yaml"],
         &[("FASE1_SECRET", BEARER_TOKEN)],
     );
     for allowed in [
-        "connections/connection.yaml",
-        "./connections/connection.yaml",
-        "connections/alias.yaml",
+        "pipelines/pipeline.yaml",
+        "./pipelines/pipeline.yaml",
+        "pipelines/alias.yaml",
     ] {
-        let reply = session.call("validate", json!({"connection": allowed}));
+        let reply = session.call("validate", json!({"pipeline": allowed}));
         assert!(
             reply["structuredContent"]["exit_code"].is_number(),
             "{allowed}: {reply}"
@@ -2759,12 +2721,9 @@ fn a_call_outside_the_allow_lists_is_refused_before_any_child_starts() {
             "{allowed}: {reply}"
         );
     }
-    for refused in [
-        "connections/other-connection.yaml",
-        "connections/sneaky.yaml",
-    ] {
+    for refused in ["pipelines/other-pipeline.yaml", "pipelines/sneaky.yaml"] {
         for tool in ["validate", "discover", "dry_run", "check", "read"] {
-            let reply = session.call(tool, json!({"connection": refused}));
+            let reply = session.call(tool, json!({"pipeline": refused}));
             assert_eq!(
                 refusal_codes(&reply),
                 ["RNL-MCP-NOT-ALLOWED"],
@@ -2779,8 +2738,8 @@ fn a_call_outside_the_allow_lists_is_refused_before_any_child_starts() {
     // A destination list: a directory, then a bucket.
     write(
         &work,
-        "connections/gcs-connection.yaml",
-        &connection.replace(
+        "pipelines/gcs-pipeline.yaml",
+        &pipeline.replace(
             "  manifest: local\n  config:\n    path: data\n",
             "  manifest: gcs\n  config:\n    bucket: team-bucket\n",
         ),
@@ -2792,33 +2751,27 @@ fn a_call_outside_the_allow_lists_is_refused_before_any_child_starts() {
             "--allow-destination-location",
             "data",
             "--allow-destination-location",
-            "connections/data",
+            "pipelines/data",
             "--allow-destination-location",
             "team-bucket",
         ],
         &[("FASE1_SECRET", BEARER_TOKEN)],
     );
-    for allowed in [
-        "connections/connection.yaml",
-        "connections/gcs-connection.yaml",
-    ] {
-        let reply = session.call("validate", json!({"connection": allowed}));
+    for allowed in ["pipelines/pipeline.yaml", "pipelines/gcs-pipeline.yaml"] {
+        let reply = session.call("validate", json!({"pipeline": allowed}));
         assert!(
             !refusal_codes(&reply).contains(&"RNL-MCP-NOT-ALLOWED".to_owned()),
             "{allowed}: {reply}"
         );
     }
-    let reply = session.call(
-        "run",
-        json!({"connection": "connections/other-connection.yaml"}),
-    );
+    let reply = session.call("run", json!({"pipeline": "pipelines/other-pipeline.yaml"}));
     assert_eq!(refusal_codes(&reply), ["RNL-MCP-NOT-ALLOWED"], "{reply}");
     assert_no_child_ran(&reply);
     session.finish();
     let mut session = Session::start(&dir, &["--allow-destination-location", "other-bucket"], &[]);
     let reply = session.call(
         "validate",
-        json!({"connection": "connections/gcs-connection.yaml"}),
+        json!({"pipeline": "pipelines/gcs-pipeline.yaml"}),
     );
     assert_eq!(refusal_codes(&reply), ["RNL-MCP-NOT-ALLOWED"], "{reply}");
     assert_eq!(source.request_count(), 0);
@@ -2843,13 +2796,10 @@ fn every_call_writes_one_audit_line_with_secrets_masked() {
     ];
     let envs = [("FASE1_SECRET", BEARER_TOKEN)];
     let mut session = Session::start(&dir, &options, &envs);
-    session.call(
-        "validate",
-        json!({"connection": "connections/connection.yaml"}),
-    );
+    session.call("validate", json!({"pipeline": "pipelines/pipeline.yaml"}));
     session.call(
         "run",
-        json!({"connection": "connections/connection.yaml", "idempotency_key": BEARER_TOKEN}),
+        json!({"pipeline": "pipelines/pipeline.yaml", "idempotency_key": BEARER_TOKEN}),
     );
     session.call("explain", json!({"code": "NOT-A-CODE"}));
     let unknown = session.request("tools/call", json!({"name": "nothing", "arguments": {}}));
@@ -2873,10 +2823,7 @@ fn every_call_writes_one_audit_line_with_secrets_masked() {
     assert_eq!(lines[0]["outcome"]["status"], "completed");
     assert_eq!(lines[0]["outcome"]["exit_code"], 0, "{}", lines[0]);
     assert_eq!(lines[1]["effect"], "writes_destination");
-    assert_eq!(
-        lines[1]["arguments"]["connection"],
-        "connections/connection.yaml"
-    );
+    assert_eq!(lines[1]["arguments"]["pipeline"], "pipelines/pipeline.yaml");
     assert_eq!(lines[1]["arguments"]["idempotency_key"], "[REDACTED]");
     assert_eq!(lines[2]["outcome"]["status"], "refused");
     assert_eq!(
@@ -2904,7 +2851,7 @@ fn audit_write_failure_refuses_the_first_effect_call() {
     let mut session = Session::start(&dir, &["--allow-effects", "--audit-log", "/dev/full"], &[]);
     let reply = session.call(
         "repair_abandon",
-        json!({"connection": "connections/connection.yaml", "id": "r1"}),
+        json!({"pipeline": "pipelines/pipeline.yaml", "id": "r1"}),
     );
     assert_eq!(
         refusal_codes(&reply),
@@ -2928,7 +2875,7 @@ fn an_effect_call_writes_an_intent_line_that_its_completion_line_names() {
     session.call("explain", json!({"code": "RNL-SYNC-MODE-INVALID"}));
     session.call(
         "repair_abandon",
-        json!({"connection": "connections/connection.yaml", "id": "r1"}),
+        json!({"pipeline": "pipelines/pipeline.yaml", "id": "r1"}),
     );
     session.finish();
     let records = audit_records(&log);
@@ -2971,7 +2918,7 @@ fn audit_masks_the_secret_before_a_string_is_truncated() {
     session.call(
         "repair_plan",
         json!({
-            "connection": "connections/connection.yaml",
+            "pipeline": "pipelines/pipeline.yaml",
             "stream": "items",
             "step": format!("{}{secret}", "x".repeat(2048 - secret_prefix.len()))
         }),
@@ -3111,10 +3058,10 @@ fn no_tool_takes_the_audit_log_as_an_argument() {
     std::os::unix::fs::symlink("link.yaml", work.join("link-of-link.yaml")).unwrap();
     let mut session = Session::start(&dir, &["--audit-log", log.to_str().unwrap()], &[]);
     let attempts = [
-        ("validate", json!({"connection": "link.yaml"})),
-        ("validate", json!({"connection": "link-of-link.yaml"})),
-        ("validate", json!({"connection": "../audit.jsonl"})),
-        ("validate", json!({"connection": log.to_str().unwrap()})),
+        ("validate", json!({"pipeline": "link.yaml"})),
+        ("validate", json!({"pipeline": "link-of-link.yaml"})),
+        ("validate", json!({"pipeline": "../audit.jsonl"})),
+        ("validate", json!({"pipeline": log.to_str().unwrap()})),
         (
             "manifest_import",
             json!({"from": "airbyte", "input": "link.yaml"}),
@@ -3170,22 +3117,22 @@ fn a_refusal_by_a_token_limit_reaches_the_client_as_a_structured_result() {
     let work = dir.join("work");
     write_transform_project(
         &work,
-        &work.join("connections/data"),
+        &work.join("pipelines/data"),
         "transform/item_count.sql",
         "view",
         LOCAL_DESTINATION,
     );
-    let connection = enrich_document(&format!(
+    let pipeline = enrich_document(&format!(
         "{CAPPED_ENRICH}output:\n  write_mode: append_deduped\n  schema: {{type: object}}\n"
     ));
-    write(&work, "connections/enrich-connection.yaml", &connection);
-    let approved = runnel_core::digest::sha256_hex(&connection);
+    write(&work, "pipelines/enrich-pipeline.yaml", &pipeline);
+    let approved = runnel_core::digest::sha256_hex(&pipeline);
     let limit_stop = r#"{"run_id":"r1","status":"limit_reached","published":false,"outputs":[],"limit":{"level":"global","key":"RUNNEL_TOKEN_LIMIT","used":4980000,"limit":5000000,"remaining":20000,"needed":42000,"period":"month","reached":true,"items_done":10,"items_remaining":90},"provider_calls":3,"input_tokens":1200,"output_tokens":300,"cost_usd":0.01}"#;
     let ledger_down =
         r#"{"code":"ENR-TOKEN-LEDGER-UNREACHABLE","message":"The ledger cannot be reached."}"#;
     let log = dir.join("audit.jsonl");
     let envs = [
-        ("RUNNEL_ENRICH_MCP_CONNECTION_SHA256", approved.as_str()),
+        ("RUNNEL_ENRICH_MCP_PIPELINE_SHA256", approved.as_str()),
         ("RUNNEL_TOKEN_LIMIT", "5000000"),
         ("RUNNEL_TOKEN_LIMIT_PERIOD", "month"),
         ("RUNNEL_TOKEN_LEDGER", "gs://ledger-bucket/ledger"),
@@ -3201,13 +3148,13 @@ fn a_refusal_by_a_token_limit_reaches_the_client_as_a_structured_result() {
                 "--audit-log",
                 log.to_str().unwrap(),
                 "--pass-env",
-                "RUNNEL_ENRICH_MCP_CONNECTION_SHA256",
+                "RUNNEL_ENRICH_MCP_PIPELINE_SHA256",
             ],
             &envs,
         );
         let reply = session.call(
             "enrich_run",
-            json!({"connection": "connections/enrich-connection.yaml", "max_runs": 2}),
+            json!({"pipeline": "pipelines/enrich-pipeline.yaml", "max_runs": 2}),
         );
         if code == 0 {
             assert_eq!(
@@ -3279,7 +3226,7 @@ const ORDERS_OPENAPI: &str = r##"{
 }"##;
 
 #[test]
-fn manifest_create_returns_a_manifest_that_a_connection_then_validates() {
+fn manifest_create_returns_a_manifest_that_a_pipeline_then_validates() {
     let dir = scenario_dir("manifest-create");
     let work = dir.join("work");
     let mut session = Session::start(&dir, &["--allow-effects"], &[]);
@@ -3307,10 +3254,10 @@ fn manifest_create_returns_a_manifest_that_a_connection_then_validates() {
     assert!(!work.join("manifests").exists());
     write(&work, "manifests/orders-api/manifest.yaml", manifest);
 
-    let connection = session.call(
-        "connection_create",
+    let pipeline = session.call(
+        "pipeline_create",
         json!({
-            "connection": "orders",
+            "pipeline": "orders",
             "source": "orders-api",
             "source_secret": ["api_token=env:ORDERS_API_TOKEN"],
             "destination": "local",
@@ -3318,10 +3265,10 @@ fn manifest_create_returns_a_manifest_that_a_connection_then_validates() {
             "stream": ["orders"],
         }),
     );
-    assert_eq!(connection["isError"], false, "{connection}");
+    assert_eq!(pipeline["isError"], false, "{pipeline}");
     let validated = session.call(
         "validate",
-        json!({"connection": "connections/orders/connection.yaml"}),
+        json!({"pipeline": "pipelines/orders/pipeline.yaml"}),
     );
     assert_eq!(validated["isError"], false, "{validated}");
     session.finish();
@@ -3573,7 +3520,7 @@ fn the_server_announces_prompts_and_lists_create_connector() {
     let order = [
         "manifest_create",
         "manifest_import",
-        "connection_create",
+        "pipeline_create",
         "manifest_detect_pagination",
         "manifest_infer_schema",
         "validate",

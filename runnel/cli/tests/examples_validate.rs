@@ -1,4 +1,4 @@
-//! Representative connections and a serve project validate without network access.
+//! Representative pipelines and a serve project validate without network access.
 #![cfg(all(feature = "gcs", feature = "http"))]
 
 use serde_json::Value;
@@ -6,22 +6,22 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-const POKEAPI_CONNECTION: &str =
-    include_str!("../../core/tests/fixtures/pokeapi/connections/pokeapi-example/connection.yaml");
+const POKEAPI_PIPELINE: &str =
+    include_str!("../../core/tests/fixtures/pokeapi/pipelines/pokeapi-example/pipeline.yaml");
 
-/// A bundle in a temporary directory: `manifests/<id>/manifest.yaml` beside `connections/`.
+/// A bundle in a temporary directory: `manifests/<id>/manifest.yaml` beside `pipelines/`.
 struct FixtureDir(PathBuf);
 
 impl FixtureDir {
     fn new() -> Self {
         let path = std::env::temp_dir().join(format!("runnel-validate-{}", uuid::Uuid::new_v4()));
-        fs::create_dir_all(path.join("connections")).unwrap();
+        fs::create_dir_all(path.join("pipelines")).unwrap();
         Self(path)
     }
 
-    /// Writes a file under `connections/`, where a Connection finds the manifests of the bundle.
+    /// Writes a file under `pipelines/`, where a Pipeline finds the manifests of the bundle.
     fn write(&self, name: &str, contents: &str) -> PathBuf {
-        let path = self.0.join("connections").join(name);
+        let path = self.0.join("pipelines").join(name);
         fs::write(&path, contents).unwrap();
         path
     }
@@ -101,10 +101,10 @@ fn assert_valid_or_not_compiled(flag: &str, path: &Path, compiled: bool) {
 }
 
 #[test]
-fn the_pokeapi_example_connection_validates() {
+fn the_pokeapi_example_pipeline_validates() {
     let dir = FixtureDir::pokeapi();
-    let connection = dir.write("connection.yaml", POKEAPI_CONNECTION);
-    assert_valid(&validate("--connection", &connection, false));
+    let pipeline = dir.write("pipeline.yaml", POKEAPI_PIPELINE);
+    assert_valid(&validate("--pipeline", &pipeline, false));
 }
 
 type ServeEntry<'a> = (&'a str, &'a str, Option<u64>, Option<u64>, Option<&'a str>);
@@ -114,8 +114,8 @@ type ServeEntry<'a> = (&'a str, &'a str, Option<u64>, Option<u64>, Option<&'a st
 fn the_serve_project_example_validates() {
     let dir = FixtureDir::pokeapi();
     dir.write(
-        "connection.yaml",
-        &format!("{POKEAPI_CONNECTION}schedule: \"*/15 * * * *\"\n"),
+        "pipeline.yaml",
+        &format!("{POKEAPI_PIPELINE}schedule: \"*/15 * * * *\"\n"),
     );
     let serve = dir.write(
         "serve.yaml",
@@ -127,20 +127,20 @@ limits:
 classes:
   backfill:
     max_concurrent_runs: 1
-connections:
-  - connection: connection.yaml
+pipelines:
+  - pipeline: pipeline.yaml
 "#,
     );
     let output = validate("--serve-project", &serve, true);
     assert_valid(&output);
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    let entries: Vec<ServeEntry<'_>> = report["connections"]
+    let entries: Vec<ServeEntry<'_>> = report["pipelines"]
         .as_array()
         .unwrap()
         .iter()
         .map(|entry| {
             (
-                entry["connection_id"].as_str().unwrap(),
+                entry["pipeline_id"].as_str().unwrap(),
                 entry["runner"].as_str().unwrap(),
                 entry["cadence_seconds"].as_u64(),
                 entry["phase_seconds"].as_u64(),
@@ -155,16 +155,16 @@ connections:
 }
 
 #[test]
-fn the_postgres_example_connection_validates_or_names_the_missing_feature() {
+fn the_postgres_example_pipeline_validates_or_names_the_missing_feature() {
     let dir = FixtureDir::new();
     dir.manifest(
         "postgres",
         include_str!("../../../sources/postgres/manifest.yaml"),
     );
-    let connection = dir.write(
-        "connection.yaml",
+    let pipeline = dir.write(
+        "pipeline.yaml",
         r#"api_version: runnel/v1
-kind: connection
+kind: pipeline
 id: orders-prod
 source:
   manifest: postgres
@@ -197,22 +197,22 @@ output:
     required: [id, updated_id]
 "#,
     );
-    assert_valid_or_not_compiled("--connection", &connection, cfg!(feature = "postgres"));
+    assert_valid_or_not_compiled("--pipeline", &pipeline, cfg!(feature = "postgres"));
 }
 
 #[test]
-fn the_bigquery_example_connection_validates_or_names_the_missing_feature() {
+fn the_bigquery_example_pipeline_validates_or_names_the_missing_feature() {
     let dir = FixtureDir::pokeapi();
-    let connection = dir.write(
-        "connection.yaml",
-        &POKEAPI_CONNECTION
+    let pipeline = dir.write(
+        "pipeline.yaml",
+        &POKEAPI_PIPELINE
             .replace(
                 "  manifest: gcs\n  config:\n    bucket: replace-with-your-bucket\n    format: parquet\n",
                 "  manifest: bigquery\n  config:\n    project_id: replace-with-your-gcp-project\n    dataset_id: runnel\n    location: US\n",
             )
             .replace("  prefix: pokeapi/", "  table_prefix: runnel"),
     );
-    assert_valid_or_not_compiled("--connection", &connection, cfg!(feature = "bigquery"));
+    assert_valid_or_not_compiled("--pipeline", &pipeline, cfg!(feature = "bigquery"));
 }
 
 #[cfg(feature = "localfs")]
@@ -290,9 +290,9 @@ paths:
     );
     let init_output = Command::new(env!("CARGO_BIN_EXE_runnel"))
         .args([
-            "connection",
+            "pipeline",
             "create",
-            "--connection",
+            "--pipeline",
             "openapi",
             "--source",
             "openapi",
@@ -310,12 +310,12 @@ paths:
         .unwrap();
     assert!(
         init_output.status.success(),
-        "runnel connection create failed: {}",
+        "runnel pipeline create failed: {}",
         String::from_utf8_lossy(&init_output.stderr)
     );
-    let connection = out_dir.join("connections/openapi/connection.yaml");
+    let pipeline = out_dir.join("pipelines/openapi/pipeline.yaml");
     let validate_output = Command::new(env!("CARGO_BIN_EXE_runnel"))
-        .args(["validate", "--connection", connection.to_str().unwrap()])
+        .args(["validate", "--pipeline", pipeline.to_str().unwrap()])
         .output()
         .unwrap();
     assert_valid(&validate_output);

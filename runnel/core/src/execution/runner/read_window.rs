@@ -899,7 +899,7 @@ impl Judge<'_> {
                     }
                     // Include sidecar slots and permit storage as well as the original
                     // JSON tree; spare slots cover capacity growth and the temporary
-                    // second sidecar when connection mappings filter a batch.
+                    // second sidecar when pipeline mappings filter a batch.
                     let charge = bytes.saturating_add(8 * std::mem::size_of::<Value>());
                     let permit = memory.try_acquire(charge).ok_or_else(|| {
                         memory.note_rejection();

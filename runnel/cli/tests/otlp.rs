@@ -26,13 +26,13 @@ fn exercise(receiver: Option<&otlp::Receiver>) {
     let fixture =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/audit-battery/native");
     for path in [
-        "connections/connection.yaml",
+        "pipelines/pipeline.yaml",
         "manifests/fase1-items/manifest.yaml",
     ] {
         let mut text = std::fs::read_to_string(fixture.join(path))
             .unwrap()
             .replace("127.0.0.1:18081", &authority);
-        if path.starts_with("connections/") {
+        if path.starts_with("pipelines/") {
             // A freshness check over the records' timestamp field: its newest value is a record
             // value that must stay out of the collector's logs.
             text = text.replacen(
@@ -54,7 +54,7 @@ fn exercise(receiver: Option<&otlp::Receiver>) {
     otlp::clean_environment(&mut command);
     command
         .current_dir(&directory.0)
-        .args(["run", "--connection", "connections/connection.yaml"]);
+        .args(["run", "--pipeline", "pipelines/pipeline.yaml"]);
     let output = if let Some(receiver) = receiver {
         command.env("OTEL_EXPORTER_OTLP_ENDPOINT", receiver.endpoint());
         otlp::run(&mut command, b"")

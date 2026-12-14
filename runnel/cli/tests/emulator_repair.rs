@@ -544,7 +544,7 @@ impl Workspace {
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
         fs::create_dir_all(dir.join("manifests/items")).expect("create manifest dir");
-        fs::create_dir_all(dir.join("connections/emu-repair")).expect("create connection dir");
+        fs::create_dir_all(dir.join("pipelines/emu-repair")).expect("create pipeline dir");
         let manifest = format!(
             r#"api_version: runnel/v1
 kind: manifest
@@ -593,11 +593,11 @@ streams:
             endpoint: endpoint.to_owned(),
             bucket: bucket.to_owned(),
         };
-        ws.write_connection("2026-02-01", "2026-02-20", None, &api.host);
+        ws.write_pipeline("2026-02-01", "2026-02-20", None, &api.host);
         ws
     }
 
-    fn write_connection(
+    fn write_pipeline(
         &self,
         start_date: &str,
         end_date: &str,
@@ -627,7 +627,7 @@ streams:
         };
         let conn = format!(
             r#"api_version: runnel/v1
-kind: connection
+kind: pipeline
 id: emu-repair
 source:
   manifest: items
@@ -650,11 +650,8 @@ output:
     required: [id, updated_at, val]
 "#
         );
-        fs::write(
-            self.dir.join("connections/emu-repair/connection.yaml"),
-            conn,
-        )
-        .expect("write connection");
+        fs::write(self.dir.join("pipelines/emu-repair/pipeline.yaml"), conn)
+            .expect("write pipeline");
     }
 
     fn command(&self) -> Command {
@@ -750,8 +747,8 @@ fn run_emulator_repair_suite(kind: StoreKind, endpoint: &str) {
     // 1. Live run seeds February (6 rows) and establishes the live cursor at 2026-02-12.
     let (code, live, err) = ws.exec_json(&[
         "run",
-        "--connection",
-        "connections/emu-repair/connection.yaml",
+        "--pipeline",
+        "pipelines/emu-repair/pipeline.yaml",
         "--json",
     ]);
     assert_eq!(code, Some(0), "live run failed on {}: {err}", kind.label());
@@ -759,15 +756,15 @@ fn run_emulator_repair_suite(kind: StoreKind, endpoint: &str) {
     let live_cursor_before = ws.pointer()["cursor_states"].clone();
 
     // Move start_date back to January.
-    ws.write_connection("2026-01-01", "2026-02-20", None, &api.host);
+    ws.write_pipeline("2026-01-01", "2026-02-20", None, &api.host);
 
     // 2. `repair plan` with metadata, data, and source counts.
     let reqs_before = api.request_count();
     let (code, plan_meta, err) = ws.exec_json(&[
         "repair",
         "plan",
-        "--connection",
-        "connections/emu-repair/connection.yaml",
+        "--pipeline",
+        "pipelines/emu-repair/pipeline.yaml",
         "--stream",
         "items",
         "--to",
@@ -783,8 +780,8 @@ fn run_emulator_repair_suite(kind: StoreKind, endpoint: &str) {
     let (code, plan_data, err) = ws.exec_json(&[
         "repair",
         "plan",
-        "--connection",
-        "connections/emu-repair/connection.yaml",
+        "--pipeline",
+        "pipelines/emu-repair/pipeline.yaml",
         "--stream",
         "items",
         "--from",
@@ -803,8 +800,8 @@ fn run_emulator_repair_suite(kind: StoreKind, endpoint: &str) {
     let (code, plan_src, err) = ws.exec_json(&[
         "repair",
         "plan",
-        "--connection",
-        "connections/emu-repair/connection.yaml",
+        "--pipeline",
+        "pipelines/emu-repair/pipeline.yaml",
         "--stream",
         "items",
         "--from",
@@ -828,12 +825,12 @@ fn run_emulator_repair_suite(kind: StoreKind, endpoint: &str) {
     assert_eq!(src_write, 12, "all 12 Jan rows would be written");
 
     // 3. `repair run` over several windows (max_partitions: 2), then resume to completion.
-    ws.write_connection("2026-01-01", "2026-02-20", Some(2), &api.host);
+    ws.write_pipeline("2026-01-01", "2026-02-20", Some(2), &api.host);
     let (code, part1, err) = ws.exec_json(&[
         "repair",
         "run",
-        "--connection",
-        "connections/emu-repair/connection.yaml",
+        "--pipeline",
+        "pipelines/emu-repair/pipeline.yaml",
         "--stream",
         "items",
         "--from",
@@ -855,8 +852,8 @@ fn run_emulator_repair_suite(kind: StoreKind, endpoint: &str) {
     let (code, part2, err) = ws.exec_json(&[
         "repair",
         "run",
-        "--connection",
-        "connections/emu-repair/connection.yaml",
+        "--pipeline",
+        "pipelines/emu-repair/pipeline.yaml",
         "--stream",
         "items",
         "--from",
@@ -880,12 +877,12 @@ fn run_emulator_repair_suite(kind: StoreKind, endpoint: &str) {
     );
 
     // 4. Deduplication: abandon r1 and run skip_existing (0 written, 12 skipped).
-    ws.write_connection("2026-01-01", "2026-02-20", None, &api.host);
+    ws.write_pipeline("2026-01-01", "2026-02-20", None, &api.host);
     let (code, _, err) = ws.exec_json(&[
         "repair",
         "abandon",
-        "--connection",
-        "connections/emu-repair/connection.yaml",
+        "--pipeline",
+        "pipelines/emu-repair/pipeline.yaml",
         "r1",
         "--json",
     ]);
@@ -894,8 +891,8 @@ fn run_emulator_repair_suite(kind: StoreKind, endpoint: &str) {
     let (code, skip_run, err) = ws.exec_json(&[
         "repair",
         "run",
-        "--connection",
-        "connections/emu-repair/connection.yaml",
+        "--pipeline",
+        "pipelines/emu-repair/pipeline.yaml",
         "--stream",
         "items",
         "--from",
@@ -916,8 +913,8 @@ fn run_emulator_repair_suite(kind: StoreKind, endpoint: &str) {
     let (code, _, err) = ws.exec_json(&[
         "repair",
         "abandon",
-        "--connection",
-        "connections/emu-repair/connection.yaml",
+        "--pipeline",
+        "pipelines/emu-repair/pipeline.yaml",
         "r2",
         "--json",
     ]);
@@ -926,8 +923,8 @@ fn run_emulator_repair_suite(kind: StoreKind, endpoint: &str) {
     let (code, changed_run, err) = ws.exec_json(&[
         "repair",
         "run",
-        "--connection",
-        "connections/emu-repair/connection.yaml",
+        "--pipeline",
+        "pipelines/emu-repair/pipeline.yaml",
         "--stream",
         "items",
         "--from",
@@ -952,18 +949,18 @@ fn run_emulator_repair_suite(kind: StoreKind, endpoint: &str) {
     let (code, _, err) = ws.exec_json(&[
         "repair",
         "abandon",
-        "--connection",
-        "connections/emu-repair/connection.yaml",
+        "--pipeline",
+        "pipelines/emu-repair/pipeline.yaml",
         "r3",
         "--json",
     ]);
     assert_eq!(code, Some(0), "abandon r3: {err}");
-    ws.write_connection("2026-01-01", "2026-02-20", Some(1), &api.host);
+    ws.write_pipeline("2026-01-01", "2026-02-20", Some(1), &api.host);
     let (code, open_run, err) = ws.exec_json(&[
         "repair",
         "run",
-        "--connection",
-        "connections/emu-repair/connection.yaml",
+        "--pipeline",
+        "pipelines/emu-repair/pipeline.yaml",
         "--stream",
         "items",
         "--from",
@@ -981,8 +978,8 @@ fn run_emulator_repair_suite(kind: StoreKind, endpoint: &str) {
     let (code, ab, err) = ws.exec_json(&[
         "repair",
         "abandon",
-        "--connection",
-        "connections/emu-repair/connection.yaml",
+        "--pipeline",
+        "pipelines/emu-repair/pipeline.yaml",
         "r4",
         "--json",
     ]);
@@ -992,7 +989,7 @@ fn run_emulator_repair_suite(kind: StoreKind, endpoint: &str) {
 
     // 7. Live run and repair interleave through repair-yield.json without losing a window.
     api.state.include_march.store(true, Ordering::Relaxed);
-    ws.write_connection("2026-01-01", "2026-03-10", None, &api.host);
+    ws.write_pipeline("2026-01-01", "2026-03-10", None, &api.host);
     let gate = Gate::new();
     *api.state.pause_on_start.lock().unwrap() = Some(("2026-01-01".to_owned(), Arc::clone(&gate)));
     let mut repair_child = ws
@@ -1000,8 +997,8 @@ fn run_emulator_repair_suite(kind: StoreKind, endpoint: &str) {
         .args([
             "repair",
             "run",
-            "--connection",
-            "connections/emu-repair/connection.yaml",
+            "--pipeline",
+            "pipelines/emu-repair/pipeline.yaml",
             "--stream",
             "items",
             "--from",
@@ -1041,18 +1038,18 @@ fn run_emulator_repair_suite(kind: StoreKind, endpoint: &str) {
     thread::sleep(Duration::from_millis(1100));
     let (live_code, live_blocked, live_err) = ws.exec_json(&[
         "run",
-        "--connection",
-        "connections/emu-repair/connection.yaml",
+        "--pipeline",
+        "pipelines/emu-repair/pipeline.yaml",
         "--json",
     ]);
     assert_eq!(
         live_code,
         Some(3),
-        "live run sees connection_active: {live_err}"
+        "live run sees pipeline_active: {live_err}"
     );
     assert!(
-        live_blocked["error_code"] == "connection_active" || live_err.contains("connection_active"),
-        "expected connection_active in stdout ({live_blocked}) or stderr ({live_err})"
+        live_blocked["error_code"] == "pipeline_active" || live_err.contains("pipeline_active"),
+        "expected pipeline_active in stdout ({live_blocked}) or stderr ({live_err})"
     );
 
     // Release the repair: it commits window 1 and yields at the next window boundary.
@@ -1073,8 +1070,8 @@ fn run_emulator_repair_suite(kind: StoreKind, endpoint: &str) {
     // Now the live run takes the free lease and advances the live cursor into March.
     let (code, live_ok, err) = ws.exec_json(&[
         "run",
-        "--connection",
-        "connections/emu-repair/connection.yaml",
+        "--pipeline",
+        "pipelines/emu-repair/pipeline.yaml",
         "--json",
     ]);
     assert_eq!(code, Some(0), "live run after yield: {err}");
@@ -1089,8 +1086,8 @@ fn run_emulator_repair_suite(kind: StoreKind, endpoint: &str) {
     let (code, resumed, err) = ws.exec_json(&[
         "repair",
         "run",
-        "--connection",
-        "connections/emu-repair/connection.yaml",
+        "--pipeline",
+        "pipelines/emu-repair/pipeline.yaml",
         "--stream",
         "items",
         "--from",
@@ -1131,14 +1128,14 @@ fn committed_records(pointer: &Value) -> u64 {
 /// command again runs nothing, a repeated repair of the same day writes nothing, an abandoned repair leaves no staged object, and the
 /// live cursor is the same after every step.
 fn run_middle_day_proof(kind: StoreKind, endpoint: &str) {
-    const CONNECTION: &str = "connections/emu-repair/connection.yaml";
+    const PIPELINE: &str = "pipelines/emu-repair/pipeline.yaml";
     let api = MockApi::start();
     let bucket = create_store_namespace(kind, endpoint, "middle-day");
     let ws = Workspace::new(kind, endpoint, &bucket, &api);
 
     // The live run loads January and February: 12 + 6 rows, cursor at the last February day.
-    ws.write_connection("2026-01-01", "2026-02-20", None, &api.host);
-    let (code, live, err) = ws.exec_json(&["run", "--connection", CONNECTION, "--json"]);
+    ws.write_pipeline("2026-01-01", "2026-02-20", None, &api.host);
+    let (code, live, err) = ws.exec_json(&["run", "--pipeline", PIPELINE, "--json"]);
     assert_eq!(code, Some(0), "{}: live run: {err}", kind.label());
     assert_eq!(live["status"], "succeeded", "{live}");
     let cursor = ws.pointer()["cursor_states"].clone();
@@ -1160,8 +1157,8 @@ fn run_middle_day_proof(kind: StoreKind, endpoint: &str) {
     let mut plan_args = vec![
         "repair",
         "plan",
-        "--connection",
-        CONNECTION,
+        "--pipeline",
+        PIPELINE,
         "--stream",
         "items",
     ];
@@ -1178,14 +1175,7 @@ fn run_middle_day_proof(kind: StoreKind, endpoint: &str) {
 
     // The run rewrites that one day: one row written, none else touched.
     let run_args = |dedup: &'static str| {
-        let mut args = vec![
-            "repair",
-            "run",
-            "--connection",
-            CONNECTION,
-            "--stream",
-            "items",
-        ];
+        let mut args = vec!["repair", "run", "--pipeline", PIPELINE, "--stream", "items"];
         args.extend_from_slice(&day);
         args.extend_from_slice(&["--dedup", dedup, "--json"]);
         args
@@ -1216,8 +1206,8 @@ fn run_middle_day_proof(kind: StoreKind, endpoint: &str) {
     let (code, _, err) = ws.exec_json(&[
         "repair",
         "abandon",
-        "--connection",
-        CONNECTION,
+        "--pipeline",
+        PIPELINE,
         first_id.as_str(),
         "--json",
     ]);
@@ -1237,7 +1227,7 @@ fn run_middle_day_proof(kind: StoreKind, endpoint: &str) {
     );
 
     // `repair list` shows the repeated repair complete.
-    let (code, list, err) = ws.exec_json(&["repair", "list", "--connection", CONNECTION, "--json"]);
+    let (code, list, err) = ws.exec_json(&["repair", "list", "--pipeline", PIPELINE, "--json"]);
     assert_eq!(code, Some(0), "{}: repair list: {err}", kind.label());
     let complete = list["repairs"]
         .as_array()
@@ -1248,12 +1238,12 @@ fn run_middle_day_proof(kind: StoreKind, endpoint: &str) {
     assert_eq!(complete, 1, "{list}");
 
     // A repair that stops after one of two windows is abandoned: no staged object stays.
-    ws.write_connection("2026-01-01", "2026-02-20", Some(1), &api.host);
+    ws.write_pipeline("2026-01-01", "2026-02-20", Some(1), &api.host);
     let (code, open, err) = ws.exec_json(&[
         "repair",
         "run",
-        "--connection",
-        CONNECTION,
+        "--pipeline",
+        PIPELINE,
         "--stream",
         "items",
         "--from",
@@ -1272,8 +1262,8 @@ fn run_middle_day_proof(kind: StoreKind, endpoint: &str) {
     let (code, abandoned, err) = ws.exec_json(&[
         "repair",
         "abandon",
-        "--connection",
-        CONNECTION,
+        "--pipeline",
+        PIPELINE,
         id.as_str(),
         "--json",
     ]);

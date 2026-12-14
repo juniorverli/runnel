@@ -22,8 +22,8 @@
 //! Run `cargo test -p runnel-memory-benchmark --locked -- --nocapture` to print
 //! the measured numbers.
 
-#[path = "../../../test-fixtures/src/connection.rs"]
-mod fixture_connection;
+#[path = "../../../test-fixtures/src/pipeline.rs"]
+mod fixture_pipeline;
 
 #[path = "../../../../runnel/core/tests/common/mod.rs"]
 mod object_fixtures;
@@ -221,16 +221,16 @@ impl MemoryStore {
         self.0.lock().unwrap().retain_output_bytes = retain;
     }
 
-    /// Every object the connection's views hold: the inline ones and those in segments.
-    fn view_objects(&self, connection_id: &str) -> Vec<ObjectRef> {
-        let pointer = self.pointer(connection_id);
+    /// Every object the pipeline's views hold: the inline ones and those in segments.
+    fn view_objects(&self, pipeline_id: &str) -> Vec<ObjectRef> {
+        let pointer = self.pointer(pipeline_id);
         pointer
             .streams
             .iter()
             .flat_map(|(stream, view)| {
                 runnel_core::commit::view_objects(
                     &mut self.clone(),
-                    connection_id,
+                    pipeline_id,
                     stream,
                     view,
                     Duration::from_secs(30),
@@ -240,9 +240,9 @@ impl MemoryStore {
             .collect()
     }
 
-    fn pointer(&self, connection_id: &str) -> CommitPointer {
+    fn pointer(&self, pipeline_id: &str) -> CommitPointer {
         let state = self.0.lock().unwrap();
-        let path = format!("connections/{connection_id}/commit-pointer.json");
+        let path = format!("pipelines/{pipeline_id}/commit-pointer.json");
         serde_json::from_slice(&state.control[&path].bytes).unwrap()
     }
 }
@@ -623,7 +623,7 @@ impl<S: CompletingRecordSink> CompletingRecordSink for MeteredSink<S> {
 // Scenario plumbing
 // ---------------------------------------------------------------------------
 
-const CONNECTION_ID: &str = "memory-proof";
+const PIPELINE_ID: &str = "memory-proof";
 
 const PROPERTIES: &str = r#"{"id":{"type":"integer"},"date":{"type":"string","format":"date"},"name":{"type":"string"},"email":{"type":"string"},"status":{"type":"string"},"amount":{"type":"number"},"quantity":{"type":"integer"},"active":{"type":"boolean"},"city":{"type":"string"},"country":{"type":"string"},"updated_at":{"type":"string"},"notes":{"type":"string"}}"#;
 
@@ -635,7 +635,7 @@ fn scenario_dir(name: &str) -> PathBuf {
     dir
 }
 
-/// Load the synthetic connection through the public preflight.
+/// Load the synthetic pipeline through the public preflight.
 fn load(
     name: &str,
     sync_mode: &str,
@@ -662,7 +662,7 @@ fn load_from(
     object_fixtures::register_objects();
     let dir = scenario_dir(name);
     let source = dir.join("manifest.json");
-    let connection = dir.join("connection.yaml");
+    let pipeline = dir.join("pipeline.yaml");
     let destination = dir.join("destination.yaml");
     std::fs::write(
         &source,
@@ -684,8 +684,8 @@ fn load_from(
     )
     .unwrap();
     std::fs::write(
-        &connection,
-        format!("id: {CONNECTION_ID}\nstreams:\n  - name: items\n    sync_mode: {sync_mode}\n"),
+        &pipeline,
+        format!("id: {PIPELINE_ID}\nstreams:\n  - name: items\n    sync_mode: {sync_mode}\n"),
     )
     .unwrap();
     std::fs::write(
@@ -695,7 +695,7 @@ fn load_from(
         ),
     )
     .unwrap();
-    fixture_connection::load(&source, &connection, &destination)
+    fixture_pipeline::load(&source, &pipeline, &destination)
         .unwrap_or_else(|_| panic!("{name}: synthetic configuration must validate"))
 }
 
@@ -879,7 +879,7 @@ fn try_commit_run_spilling(
     let inner = runnel_formats::ConfiguredRecordSink::new(
         store.clone(),
         destination,
-        loaded.connection_id.clone(),
+        loaded.pipeline_id.clone(),
         run_id.clone(),
         attempt_id.clone(),
         runnel_formats::BatchLimits {
@@ -903,7 +903,7 @@ fn try_commit_run_spilling(
     };
     let committed = loaded.plan.execute_and_commit_selected_streams(
         &mut control,
-        &loaded.connection_id,
+        &loaded.pipeline_id,
         run_id,
         attempt_id,
         "memory-proof-worker",
@@ -926,7 +926,7 @@ fn try_commit_run_spilling(
     let memory = committed.outcome.report.memory;
     drop(committed);
     let output_records = store
-        .view_objects(CONNECTION_ID)
+        .view_objects(PIPELINE_ID)
         .iter()
         .map(|object| object.records)
         .sum();
@@ -950,7 +950,7 @@ fn warm_up(loaded: &runnel_core::ValidatedConfiguration) {
     let sink = runnel_formats::ConfiguredRecordSink::new(
         store.clone(),
         destination,
-        loaded.connection_id.clone(),
+        loaded.pipeline_id.clone(),
         "warm-up-run".into(),
         "warm-up-attempt".into(),
         runnel_formats::BatchLimits {
@@ -964,7 +964,7 @@ fn warm_up(loaded: &runnel_core::ValidatedConfiguration) {
         .plan
         .execute_and_commit_selected_streams(
             &mut store.clone(),
-            &loaded.connection_id,
+            &loaded.pipeline_id,
             "warm-up-run".into(),
             "warm-up-attempt".into(),
             "memory-proof-worker",
@@ -1152,10 +1152,10 @@ fn append_deduped_parquet_peak_is_within_budget() {
 // Dedup read bound: the committed view is read only up to the sink's budget
 // ---------------------------------------------------------------------------
 
-/// The objects `CONNECTION_ID` names, as `sha256 bytes records`, in pointer order.
+/// The objects `PIPELINE_ID` names, as `sha256 bytes records`, in pointer order.
 fn published_objects(store: &MemoryStore) -> Vec<String> {
     store
-        .view_objects(CONNECTION_ID)
+        .view_objects(PIPELINE_ID)
         .iter()
         .map(|object| format!("{} {} {}", object.sha256, object.bytes, object.records))
         .collect()
@@ -1164,7 +1164,7 @@ fn published_objects(store: &MemoryStore) -> Vec<String> {
 /// The rows the published objects hold, in pointer order, as a count and a digest over each row's
 /// canonical JSON. Avro bytes carry a random sync marker, so the rows are what the golden pins.
 fn published_rows_digest(store: &MemoryStore, format: &str) -> (usize, String) {
-    let objects = store.view_objects(CONNECTION_ID);
+    let objects = store.view_objects(PIPELINE_ID);
     let state = store.0.lock().unwrap();
     let mut hasher = Sha256::new();
     let mut rows = 0;
@@ -1332,7 +1332,7 @@ fn append_deduped_refuses_a_view_past_the_sink_budget_before_reading_it() {
     );
     store.retain_output_bytes(false);
     let view_bytes: usize = store
-        .view_objects(CONNECTION_ID)
+        .view_objects(PIPELINE_ID)
         .iter()
         .map(|object| object.bytes as usize)
         .sum();
@@ -2034,7 +2034,7 @@ impl PageCase {
     }
 
     /// Heap ceiling above baseline, per response size. A ceiling is the measured peak plus
-    /// about 14% (the count is deterministic): it stops the pipeline getting worse. It is a
+    /// about 14% (the count is deterministic): it stops the peak getting worse. It is a
     /// regression bound for these inputs, not a promise for other manifests.
     fn ceiling_bytes(self, target: usize) -> usize {
         match (self, target) {
@@ -2255,7 +2255,7 @@ enum ReadAhead {
     /// The plan's default, `DEFAULT_BODY_PREFETCH_BYTES`: what a run does.
     Default,
     /// None: the page is decoded as it arrives, so the measurement is what the decoding
-    /// pipeline itself keeps. The core's own streamed-page tests pin this contract the same way.
+    /// path itself keeps. The core's own streamed-page tests pin this contract the same way.
     Off,
 }
 
@@ -2287,13 +2287,13 @@ fn run_page_with(
     let url = provider
         .as_ref()
         .map_or_else(|| "https://example.invalid/items".to_owned(), |p| p.url());
-    // The standard loader writes the connection and destination documents.
+    // The standard loader writes the pipeline and destination documents.
     drop(load_from(&name, "full_refresh", "avro", "append", &url));
     let manifest = dir.join("manifest.json");
     std::fs::write(&manifest, serde_json::to_vec(&case.manifest(&url)).unwrap()).unwrap();
-    let mut loaded = fixture_connection::load(
+    let mut loaded = fixture_pipeline::load(
         &manifest,
-        &dir.join("connection.yaml"),
+        &dir.join("pipeline.yaml"),
         &dir.join("destination.yaml"),
     )
     .unwrap_or_else(|_| panic!("{name}: synthetic configuration must validate"));
@@ -2651,7 +2651,7 @@ static SINK_PAGE_MICROS: AtomicUsize = AtomicUsize::new(0);
 static FAKE_SERVE_MICROS: AtomicUsize = AtomicUsize::new(0);
 static FAKE_SERVE_MAX_MICROS: AtomicUsize = AtomicUsize::new(0);
 
-/// A local HTTPS provider. Each connection gets the response `respond` builds for its
+/// A local HTTPS provider. Each pipeline gets the response `respond` builds for its
 /// request number, then closes. It stands for a provider on another host, but it lives in this
 /// process: the single-page cases build their response before the measured window opens, the
 /// streaming workloads build each page as it is asked for, and the counting allocator and the
@@ -3194,7 +3194,7 @@ fn gate_dedup_overwrite_refused() {
     );
     // The failed run is recorded, but no stream became visible and no object was published.
     assert!(
-        store.pointer(CONNECTION_ID).streams.is_empty(),
+        store.pointer(PIPELINE_ID).streams.is_empty(),
         "a refused run publishes nothing"
     );
     print_gate_result(
@@ -3222,7 +3222,7 @@ fn append_refused_new_rows() -> usize {
     gate_pages() * (PAGE_SIZE / 4)
 }
 
-/// Commits `rows` as the committed view of `CONNECTION_ID` in `store`: an in-process append run
+/// Commits `rows` as the committed view of `PIPELINE_ID` in `store`: an in-process append run
 /// that keeps its bytes, so the measured run reads them back.
 fn commit_prior_view(store: &MemoryStore, name: &str, rows: Rows) {
     let seed = load(&format!("{name}-seed"), "full_refresh", "avro", "append");

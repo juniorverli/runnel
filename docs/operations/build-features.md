@@ -42,11 +42,11 @@ telemetry hooks to no-ops.
 | `postgres-iam` | Adds Google Cloud IAM database authentication to the `postgres` source through Application Default Credentials (`auth: gcp_iam`); opt-in, because the default `postgres` build stays free of cloud credential crates | PostgreSQL users that authenticate with a short-lived IAM token |
 | `iceberg` | `runnel-iceberg/biglake`: publishes a committed run's snapshot to an Iceberg table on a BigLake REST catalog (enables `gcs`) | Iceberg publication after a GCS run |
 | `sheets` | `runnel-sheets`: the read-only Google Sheets source and the `sheets` destination (`type: sheets`; incremental append with a declared `control` location), with the ADC token provider `runnel-gcp-auth` and the cloud secret backend `secrets`; it does **not** add the GCS destination | Projects selecting the Google Sheets source family or the `sheets` destination |
-| `view` | `runnel-view`, the source family that reads another connection's committed view, in a GCS bucket (`gcs`) or a local directory (`localfs`), and emits the objects its cursor has not consumed; see [runnel-view source](../reference/sources/view.md) | Projects selecting the `view` source family |
-| `events` | The Connection's `output.events` block: one Pub/Sub event per row a committed GCS run wrote, after the commit (enables `gcs`, `runnel-pubsub` and the core `events` feature); see [destination events](../destination-events.md) | Projects that publish domain events after a run |
+| `view` | `runnel-view`, the source family that reads another pipeline's committed view, in a GCS bucket (`gcs`) or a local directory (`localfs`), and emits the objects its cursor has not consumed; see [runnel-view source](../reference/sources/view.md) | Projects selecting the `view` source family |
+| `events` | The Pipeline's `output.events` block: one Pub/Sub event per row a committed GCS run wrote, after the commit (enables `gcs`, `runnel-pubsub` and the core `events` feature); see [destination events](../destination-events.md) | Projects that publish domain events after a run |
 | `otel` | OpenTelemetry instrumentation and context propagation | OpenTelemetry instrumentation |
 | `otel-otlp` (default) | Enables `otel` and adds OTLP/HTTP export for traces, metrics and logs when a base or signal endpoint is configured. See [observability](observability.md). | The exporter |
-| `airbyte-import` | `runnel-airbyte` and the conversion code of `runnel-core`: `runnel manifest import --from airbyte` and `runnel state import --from airbyte`. Not in the default set. Without it a build reads Runnel manifests only, does not embed the pinned component schema, and refuses a document in the declarative format. Runnel is not affiliated with or endorsed by Airbyte; a person who imports or runs a manifest written by someone else is responsible for its licence, see [Bring your own Airbyte manifest](../compatibility/bring-your-own-airbyte-manifest.md) | Both commands are refused with `RNL-TYPE-NOT-COMPILED`. Native `kind: manifest` documents are unaffected. A manifest written in the declarative format that a Connection names is refused with the same code. With the feature, the build runs Runnel manifests only as well, and refuses that document with `RNL-MANIFEST-INVALID` and a message that names the import command |
+| `airbyte-import` | `runnel-airbyte` and the conversion code of `runnel-core`: `runnel manifest import --from airbyte` and `runnel state import --from airbyte`. Not in the default set. Without it a build reads Runnel manifests only, does not embed the pinned component schema, and refuses a document in the declarative format. Runnel is not affiliated with or endorsed by Airbyte; a person who imports or runs a manifest written by someone else is responsible for its licence, see [Bring your own Airbyte manifest](../compatibility/bring-your-own-airbyte-manifest.md) | Both commands are refused with `RNL-TYPE-NOT-COMPILED`. Native `kind: manifest` documents are unaffected. A manifest written in the declarative format that a Pipeline names is refused with the same code. With the feature, the build runs Runnel manifests only as well, and refuses that document with `RNL-MANIFEST-INVALID` and a message that names the import command |
 
 To link the DuckDB tests, install the pinned library with
 `dev/scripts/install-libduckdb.sh`. It downloads the v1.5.6 release for the
@@ -54,7 +54,7 @@ host (Linux/macOS/Windows, amd64/arm64), verifies GitHub's SHA-256, extracts
 it under `target/libduckdb` and prints the `LIBRARY_PATH` and
 `LD_LIBRARY_PATH` exports to use for the build and test run.
 
-The default is `default = ["http", "gcs", "localfs", "secrets"]`: the HTTP source, two destinations and the cloud secret backend, which a bucket connection commonly needs for `sm:` references. For a build without Secret Manager, use `--no-default-features` and omit `secrets` and features that enable it, including `gcp`, `bigquery` and `sheets`. Runnel ships no manifest overlays, and neither `runnel` nor `runnel-ops` registers any. Add `bigquery`, `postgres` or `iceberg`
+The default is `default = ["http", "gcs", "localfs", "secrets"]`: the HTTP source, two destinations and the cloud secret backend, which a bucket pipeline commonly needs for `sm:` references. For a build without Secret Manager, use `--no-default-features` and omit `secrets` and features that enable it, including `gcp`, `bigquery` and `sheets`. Runnel ships no manifest overlays, and neither `runnel` nor `runnel-ops` registers any. Add `bigquery`, `postgres` or `iceberg`
 to a build that needs them, for example `--features http,gcs,bigquery,postgres,iceberg`.
 
 The dedup spill of `append_deduped` and `overwrite_deduped` is not a Cargo feature: every
@@ -69,7 +69,7 @@ template outside the engine's supported set is refused at validation with `RNL-T
 
 ## The transform block
 
-The `runnel` binary does not transform and has no feature for it: a Connection with a `transform` block is
+The `runnel` binary does not transform and has no feature for it: a Pipeline with a `transform` block is
 refused with `RNL-TRANSFORM-NOT-IN-RUNNEL` in `validate`, `run` and `serve`, before any request or store access.
 The block belongs to Runnel Transform, a separate tool: `runnel-transform run` applies it (see [Runnel Transform](transform.md)). A block that the
 core refuses for its own reason (an invalid block, or a source other than `view`) is reported with that code
@@ -114,7 +114,7 @@ there is no generic filesystem replacement for cloud transactions. `status`,
 `state reset`, `state import`, `serve` and `runnel-ops history` open the commit
 control store through the destination contract for every adapter compiled into
 the binary (so a cloud-free `--features local` build runs them against `local`
-and `duckdb` connections without `cloud-control` or `gcs`).
+and `duckdb` pipelines without `cloud-control` or `gcs`).
 State import `--dry-run` remains offline.
 
 ### Local secret policy
@@ -134,7 +134,7 @@ read-only, accepts regular files only, and uses existing reference keys and conc
 }
 ```
 
-Connection `secrets` retain their existing syntax. Both the configured
+Pipeline `secrets` retain their existing syntax. Both the configured
 alias and the concrete pin resolve from the same in-memory snapshot, so retries
 retain their pin. The file is limited to 1 MiB and 256 entries, with nonempty
 UTF-8 values of at most 64 KiB; mismatched/conflicting pins and duplicate JSON keys fail closed. Keep real
@@ -162,7 +162,7 @@ rotate it.
 
 ## Picking features
 
-Choose `http` plus the destination your connection uses:
+Choose `http` plus the destination your pipeline uses:
 
 ```sh
 # GCS destination only (no BigQuery client or planner)
@@ -174,14 +174,14 @@ cargo build --locked --release -p runnel --no-default-features --features http,b
 # Default: HTTP, GCS, local directory and Secret Manager
 cargo build --locked --release -p runnel
 
-# HTTP, GCS, BigQuery, PostgreSQL and Iceberg
+# HTTP, GCS, BigQuery, the PostgreSQL source and Iceberg
 cargo build --locked --release -p runnel --no-default-features --features http,gcs,bigquery,postgres,iceberg
 ```
 
 The `http,gcs` examples omit Secret Manager; add `secrets` if the configuration uses `sm:` references.
 
 A build without `http` rejects declarative API sources. The native PostgreSQL
-source requires `postgres` independently. `status` remains available with DuckDB Connections; bucket-based operations require `cloud-control`. A build without a destination feature rejects
+source requires `postgres` independently, and the PostgreSQL destination requires `postgres-destination`. `status` remains available with DuckDB Connections; bucket-based operations require `cloud-control`. A build without a destination feature rejects
 extraction configurations at destination validation.
 
 The `deploy/Dockerfile` uses the Cargo defaults (`http,gcs,localfs,secrets,otel-otlp`) unless the `RUNNEL_FEATURES`
@@ -191,7 +191,8 @@ build argument is set. When it is, the image builds with
 ```sh
 docker build -f deploy/Dockerfile --build-arg RUNNEL_FEATURES=http,gcs -t runnel:gcs .
 docker build -f deploy/Dockerfile --build-arg RUNNEL_FEATURES=http,bigquery -t runnel:bigquery .
-docker build -f deploy/Dockerfile --build-arg RUNNEL_FEATURES=http,gcs,postgres -t runnel:postgres .
+docker build -f deploy/Dockerfile --build-arg RUNNEL_FEATURES=http,gcs,postgres -t runnel:postgres-source .
+docker build -f deploy/Dockerfile --build-arg RUNNEL_FEATURES=http,postgres-destination -t runnel:postgres-destination .
 docker build -f deploy/Dockerfile --build-arg RUNNEL_FEATURES=http,gcs,bigquery,postgres,iceberg -t runnel:all .
 docker build -f deploy/Dockerfile -t runnel .   # default: http,gcs,localfs,secrets,otel-otlp
 ```
@@ -204,7 +205,7 @@ feature. It is never a panic and never a silent skip.
 
 - A destination left out (`azure_blob`, `bigquery`, `gcs`, `duckdb`, `mssql`, `mysql`, `postgres-destination`, or `s3`) fails validation, in `validate` and
   in every command that loads configuration (`run` reports it under
-  `configuration_invalid`, with the diagnostic). The Connection reports one
+  `configuration_invalid`, with the diagnostic). The Pipeline reports one
   diagnostic, which names the missing feature.
   Fields that only the missing adapter allows are not reported as unknown.
 
@@ -260,7 +261,7 @@ that was declared not compiled is rejected. The code and message are built in
 - `gcs` (default): the GCS staging collector, the GCS control store, the attachment inventory and the repartition writers. Commands that require this feature report `RNL-COMMAND-NOT-COMPILED` when it is unavailable.
 - `local` (default): local directory cleanup through `gc --files`.
 - `http` (with `gcs`, on Unix): the HTTPS source fetch that `attachments sync` needs.
-- `duckdb`: the local DuckDB control store that `history audit --connection` reads and `history index --connection` writes for DuckDB Connections. A build without this feature refuses a DuckDB Connection with `RNL-TYPE-NOT-COMPILED`.
+- `duckdb`: the local DuckDB control store that `history audit --pipeline` reads and `history index --pipeline` writes for DuckDB Pipelines. A build without this feature refuses a DuckDB Pipeline with `RNL-TYPE-NOT-COMPILED`.
 
 ```sh
 cargo build --locked --release -p runnel-ops
@@ -272,6 +273,28 @@ docker build -f deploy/Dockerfile --target ops -t runnel-ops .   # default: gcs,
 `RUNNEL_OPS_FEATURES` selects the features of the `ops` image target. When it is empty, the target builds the Cargo defaults (`gcs,local,otel-otlp`). Build the `ops` target by name: a build without `--target` produces the `runtime` image, whose entrypoint is `runnel`.
 
 ## Binary size
+
+### Hosted release binaries
+
+The figures below come from the release job of `v0.1.0-rc.1` ([run 49304940475](https://github.com/juniorverli/runnel/actions/runs/49304940475)) and from nothing else: a number measured on another build, machine or commit does not belong here. They are the sizes of the files the release workflow publishes, built with the default features of each binary (`http`, `gcs`, `localfs`, `secrets`, `otel-otlp` for `runnel`; see [Features](#features)). The next release refreshes them from its own job ([Release procedure](release.md)).
+
+Published archives (`.tar.gz`, compressed), as listed on the [release page](https://github.com/juniorverli/runnel/releases/tag/v0.1.0-rc.1):
+
+| Binary | Linux `amd64` bytes | Linux `arm64` bytes |
+| --- | ---: | ---: |
+| `runnel` | 21,832,452 | 20,175,461 |
+| `runnel-transform` | 59,749,018 | 55,968,077 |
+| `runnel-enrich` | 24,193,186 | 22,219,691 |
+| `runnel-ops` | 20,952,405 | 19,341,280 |
+| `runnel-mcp` | 3,759,057 | 3,475,714 |
+
+The binary itself, unpacked: the release job reports the size of the `runnel` executable only (`binary-size-amd64.txt`, `binary-size-arm64.txt`).
+
+| Binary | Linux `amd64` bytes | Linux `arm64` bytes |
+| --- | ---: | ---: |
+| `runnel` | 55,459,328 | 46,359,712 |
+
+The sizes of the other four executables unpacked are not reported by the job and are not stated. The sections below are measurements of older builds on a different machine and stay as the history they are.
 
 ### Measured builds and crate counts (2026-11-19 loading audit)
 

@@ -1,5 +1,5 @@
 //! The records of batch mode, in the control area
-//! `[<prefix>/]_runnel/control/enrich/<connection>/batch/`:
+//! `[<prefix>/]_runnel/control/enrich/<pipeline>/batch/`:
 //!
 //! - `state.json`: when the last job was submitted, when the open jobs were last polled and since
 //!   when items have waited, so that a restart keeps the cadence;
@@ -143,37 +143,37 @@ struct Failure {
     code: String,
 }
 
-/// The records of one connection.
+/// The records of one pipeline.
 pub struct BatchStore {
     results: Arc<ResultStore<DestinationStore>>,
     blobs: Arc<dyn Blobs>,
-    connection: String,
-    /// `enrich/<connection>/batch`, as the engine names a path of the results store.
+    pipeline: String,
+    /// `enrich/<pipeline>/batch`, as the engine names a path of the results store.
     area: String,
     /// The same area as an object name in the blobs.
     blob_area: String,
 }
 
 impl BatchStore {
-    /// The records of `connection`, in the results store and in `blobs`. `hidden` is
+    /// The records of `pipeline`, in the results store and in `blobs`. `hidden` is
     /// `[<prefix>/]_runnel`, where the destination keeps its control area.
     pub fn new(
         results: Arc<ResultStore<DestinationStore>>,
         blobs: Arc<dyn Blobs>,
-        connection: &str,
+        pipeline: &str,
         hidden: &str,
     ) -> Self {
         Self {
             results,
             blobs,
-            connection: connection.to_owned(),
-            area: format!("enrich/{connection}/batch"),
-            blob_area: format!("{hidden}/control/enrich/{connection}/batch"),
+            pipeline: pipeline.to_owned(),
+            area: format!("enrich/{pipeline}/batch"),
+            blob_area: format!("{hidden}/control/enrich/{pipeline}/batch"),
         }
     }
 
-    pub fn connection(&self) -> &str {
-        &self.connection
+    pub fn pipeline(&self) -> &str {
+        &self.pipeline
     }
 
     pub fn blobs(&self) -> &dyn Blobs {
@@ -231,7 +231,7 @@ impl BatchStore {
             .ok_or_else(|| "another writer changed a batch record".to_owned())
     }
 
-    /// Every job record of the connection, with the generation of each, in id order.
+    /// Every job record of the pipeline, with the generation of each, in id order.
     ///
     /// # Errors
     /// The store's failure, or a record that does not read.
@@ -271,7 +271,7 @@ impl BatchStore {
         period: Option<runnel_enrich::Period>,
         at: chrono::NaiveDate,
     ) -> Result<(f64, u64), String> {
-        crate::spend::spent_in(&self.results, &self.connection, period, at)
+        crate::spend::spent_in(&self.results, &self.pipeline, period, at)
     }
 
     /// Records what the job cost, once. Returns the tokens this call recorded: zero when an earlier
@@ -293,7 +293,7 @@ impl BatchStore {
                 total
             });
         if (spend.tokens != 0 || spend.usd != 0.0)
-            && crate::spend::record_batch(&self.results, &self.connection, day, &job.id, spend)?
+            && crate::spend::record_batch(&self.results, &self.pipeline, day, &job.id, spend)?
         {
             return Ok(spend.tokens);
         }

@@ -12,7 +12,7 @@ use std::{collections::BTreeMap, time::Duration};
 /// Source results passed from the family-neutral run coordinator to a
 /// destination publisher after source execution and cursor computation finish.
 pub struct DestinationRunContext<'a, Input = ()> {
-    pub connection_id: String,
+    pub pipeline_id: String,
     pub run_id: String,
     pub attempt_id: String,
     pub owner: String,
@@ -44,7 +44,7 @@ pub(super) struct SelectedClaim {
 #[allow(clippy::too_many_arguments)]
 pub(super) fn claim_selected_run<S: crate::commit::CommitControlPort>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     run_id: &str,
     attempt_id: &str,
     owner: &str,
@@ -69,7 +69,7 @@ pub(super) fn claim_selected_run<S: crate::commit::CommitControlPort>(
         crate::sources::failure::with_commit_step("commit", "claim", |_| {
             crate::commit::claim_run_from_observed_with_history(
                 store,
-                connection_id,
+                pipeline_id,
                 run_id,
                 attempt_id,
                 owner,
@@ -101,7 +101,7 @@ impl ExecutionPlan {
     pub fn execute_and_publish_selected_streams<S, Sink, Publish, Receipt>(
         &self,
         store: &mut S,
-        connection_id: &str,
+        pipeline_id: &str,
         run_id: String,
         attempt_id: String,
         owner: &str,
@@ -126,7 +126,7 @@ impl ExecutionPlan {
     {
         self.execute_or_resume_selected_streams(
             store,
-            connection_id,
+            pipeline_id,
             run_id,
             attempt_id,
             owner,
@@ -152,7 +152,7 @@ impl ExecutionPlan {
     pub fn execute_or_resume_selected_streams<S, Sink, Publish, Receipt>(
         &self,
         store: &mut S,
-        connection_id: &str,
+        pipeline_id: &str,
         run_id: String,
         attempt_id: String,
         owner: &str,
@@ -178,7 +178,7 @@ impl ExecutionPlan {
     {
         self.execute_or_resume_selected_streams_with_destination_pins(
             store,
-            connection_id,
+            pipeline_id,
             run_id,
             attempt_id,
             owner,
@@ -201,7 +201,7 @@ impl ExecutionPlan {
     pub fn execute_or_resume_selected_streams_with_destination_pins<S, Sink, Publish, Receipt>(
         &self,
         store: &mut S,
-        connection_id: &str,
+        pipeline_id: &str,
         run_id: String,
         attempt_id: String,
         owner: &str,
@@ -228,7 +228,7 @@ impl ExecutionPlan {
     {
         let result = self.execute_or_resume_unsettled(
             store,
-            connection_id,
+            pipeline_id,
             run_id,
             attempt_id,
             owner,
@@ -252,7 +252,7 @@ impl ExecutionPlan {
     fn execute_or_resume_unsettled<S, Sink, Publish, Receipt>(
         &self,
         store: &mut S,
-        connection_id: &str,
+        pipeline_id: &str,
         run_id: String,
         attempt_id: String,
         owner: &str,
@@ -319,7 +319,7 @@ impl ExecutionPlan {
                 let (claim, hold) = super::execute_repair::claim_repair(
                     resolution,
                     store,
-                    connection_id,
+                    pipeline_id,
                     &attempt_id,
                     owner,
                     lease_policy,
@@ -332,7 +332,7 @@ impl ExecutionPlan {
             None => (
                 claim_selected_run(
                     store,
-                    connection_id,
+                    pipeline_id,
                     &run_id,
                     &attempt_id,
                     owner,
@@ -364,7 +364,7 @@ impl ExecutionPlan {
             deferred_metadata: _,
         } = self.prepare_selected_streams(
             store,
-            connection_id,
+            pipeline_id,
             &run_id,
             &attempt_id,
             owner,
@@ -385,7 +385,7 @@ impl ExecutionPlan {
         let Some(remaining_work) = remaining_work else {
             crate::commit::finish_failed_run(
                 store,
-                connection_id,
+                pipeline_id,
                 &run_id,
                 &attempt_id,
                 owner,
@@ -409,7 +409,7 @@ impl ExecutionPlan {
             .collect();
         let mut control = DestinationRunControl {
             store,
-            connection_id,
+            pipeline_id,
             run_id: &run_id,
             attempt_id: &attempt_id,
             owner,
@@ -475,7 +475,7 @@ impl ExecutionPlan {
                     ExecutionError::QualityCheckFailed => {
                         self.record_quality(
                             &mut *control.store,
-                            (connection_id, &run_id, &attempt_id),
+                            (pipeline_id, &run_id, &attempt_id),
                             "stopped",
                             lease_policy.renewal_timeout,
                         );
@@ -582,7 +582,7 @@ impl ExecutionPlan {
             BTreeMap::new()
         };
         let context = DestinationRunContext {
-            connection_id: connection_id.to_owned(),
+            pipeline_id: pipeline_id.to_owned(),
             run_id: run_id.clone(),
             attempt_id: attempt_id.clone(),
             owner: owner.to_owned(),
@@ -597,7 +597,7 @@ impl ExecutionPlan {
         };
         let receipt = publish(&mut control, context, cancellation)?;
         if let Some(checkpoints) = freshness_checkpoints {
-            self.record_freshness(connection_id, &checkpoints, clock);
+            self.record_freshness(pipeline_id, &checkpoints, clock);
         }
         // The outcome moved into the publisher, so cleanup requests are held
         // separately and executed only after its publication receipt succeeds.

@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 use std::time::Duration;
 
 const T: Duration = Duration::from_secs(20);
-const POINTER: &str = "connections/conn/commit-pointer.json";
+const POINTER: &str = "pipelines/conn/commit-pointer.json";
 
 fn fixture(count: usize) -> (MemoryStore, Vec<ObjectRef>, Vec<ViewSegmentRef>) {
     let mut store = MemoryStore::default();
@@ -26,7 +26,7 @@ fn fixture(count: usize) -> (MemoryStore, Vec<ObjectRef>, Vec<ViewSegmentRef>) {
         .map(|chunk| {
             let value = ViewSegment {
                 schema_version: crate::commit::VIEW_SEGMENT_SCHEMA_VERSION,
-                connection_id: "conn".into(),
+                pipeline_id: "conn".into(),
                 stream: "items".into(),
                 objects: chunk.to_vec(),
             };
@@ -47,12 +47,12 @@ fn fixture(count: usize) -> (MemoryStore, Vec<ObjectRef>, Vec<ViewSegmentRef>) {
     let inputs = test_manifest_inputs(vec!["items".into()]);
     let record = RepartitionRecord {
         version: 2,
-        connection_id: "conn".into(),
+        pipeline_id: "conn".into(),
         run_id: "rewrite".into(),
         attempt_id: "final".into(),
         plan_sha256: "a".repeat(64),
         source_semantic_sha256: inputs.source_semantic_sha256.clone(),
-        connection_semantic_sha256: inputs.connection_semantic_sha256.clone(),
+        pipeline_semantic_sha256: inputs.pipeline_semantic_sha256.clone(),
         stream: "items".into(),
         target_identity: identity("schema", "avro"),
         expected_mode: WriteMode::Append,

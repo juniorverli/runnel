@@ -93,7 +93,7 @@ fn cli(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_runnel"))
         .args(args)
         .env_remove("RUNNEL_CONTROL_BUCKET")
-        .env_remove("RUNNEL_CONNECTION_CONFIG_SHA256")
+        .env_remove("RUNNEL_PIPELINE_CONFIG_SHA256")
         .output()
         .unwrap()
 }
@@ -162,7 +162,7 @@ fn native_validation_agrees_across_source_families_and_destination_mode_pairs() 
         for kind in compiled_destinations() {
             fixture.write("project.json", &json!({"api_version":"runnel/v1",
                 "source":{"id":"contract-source","type": if family == "declarative" {"api"} else {"postgres"},"manifest":"source.json"},
-                "connection":"connection.json","destination":{"type":kind,"config":"destination.json"}}));
+                "pipeline":"pipeline.json","destination":{"type":kind,"config":"destination.json"}}));
             for (source_mode, destination_mode, supported) in [
                 ("full_refresh", "append", true),
                 ("full_refresh", "overwrite", true),
@@ -173,15 +173,15 @@ fn native_validation_agrees_across_source_families_and_destination_mode_pairs() 
                 ("incremental", "overwrite", false),
                 ("incremental", "overwrite_deduped", false),
             ] {
-                let mut connection = json!({"id":"contract-test",
+                let mut pipeline = json!({"id":"contract-test",
                     "streams":[{"name":"items","sync_mode":source_mode}]});
                 if family == "postgres" {
-                    connection["config"] =
+                    pipeline["config"] =
                         json!({"host":"example.invalid","database":"contract","username":"reader"});
-                    connection["secrets"] =
+                    pipeline["secrets"] =
                         json!({"password":"projects/test/secrets/test/versions/latest"});
                 }
-                fixture.write("connection.json", &connection);
+                fixture.write("pipeline.json", &pipeline);
                 fixture.write(
                     "destination.json",
                     &fixture.destination(kind, destination_mode),

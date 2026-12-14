@@ -6,7 +6,7 @@ fictional APIs on `example.invalid` hosts. No Airbyte connector file is copied, 
 or fetched to build them, and no real provider is called.
 
 The corpus lives in [`dev/corpus/airbyte-format`](../../dev/corpus/airbyte-format):
-`manifests/` holds the five sources, `examples/<source>/` holds a connection and a
+`manifests/` holds the five sources, `examples/<source>/` holds a pipeline and a
 destination document for each, and `provenance.json` states the origin. The coverage of
 each source is in [Airbyte-format corpus behavior coverage](airbyte-corpus-coverage.md).
 

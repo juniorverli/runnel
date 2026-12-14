@@ -3,7 +3,7 @@
 //!
 //! Everything below happens in one PostgreSQL transaction at the default isolation level:
 //!
-//! 1. lock the connection's pointer row, and check this run still holds the lease;
+//! 1. lock the pipeline's pointer row, and check this run still holds the lease;
 //! 2. return the receipt when the record of this attempt already exists (a retry after a commit
 //!    whose answer was lost);
 //! 3. create or widen the stream tables;
@@ -114,7 +114,7 @@ impl StagedRun {
     pub fn publish(
         self,
         config: &DestinationConfig,
-        connection_id: &str,
+        pipeline_id: &str,
         attempt: &Attempt<'_>,
         cursor_checkpoints: &BTreeMap<usize, CursorCheckpoint>,
         proofs: &BTreeMap<String, EvolutionProof>,
@@ -123,7 +123,7 @@ impl StagedRun {
         publication_started_elapsed: Duration,
         publication_timeout: Duration,
     ) -> Result<PostgresPublishReceipt, Failure> {
-        if !valid_segment(connection_id) {
+        if !valid_segment(pipeline_id) {
             return Err("run_identity_invalid");
         }
         if self
@@ -149,10 +149,10 @@ impl StagedRun {
             timeout: publication_timeout,
         };
         let objects = qualified(&config.target_schema, CONTROL_TABLE);
-        let pointer_path = runnel_core::commit::pointer_path(connection_id);
+        let pointer_path = runnel_core::commit::pointer_path(pipeline_id);
         let mut session = lock(&self.session).map_err(|_| "database_lock_failed")?;
         session.client().map_err(|_| "database_connection_failed")?;
-        // The staging tables belong to the connection that built them.
+        // The staging tables belong to the pipeline that built them.
         if session.epoch != self.epoch {
             return Err("staging_lost");
         }
@@ -163,7 +163,7 @@ impl StagedRun {
         let outcome = self.apply(
             &mut transaction,
             config,
-            connection_id,
+            pipeline_id,
             attempt,
             &objects,
             &pointer_path,
@@ -198,7 +198,7 @@ impl StagedRun {
         &self,
         transaction: &mut Transaction<'_>,
         config: &DestinationConfig,
-        connection_id: &str,
+        pipeline_id: &str,
         attempt: &Attempt<'_>,
         objects: &str,
         pointer_path: &str,
@@ -247,7 +247,7 @@ impl StagedRun {
         if let Some(receipt) = self.existing_receipt(
             transaction,
             objects,
-            connection_id,
+            pipeline_id,
             attempt,
             &pointer,
             &destination_identity,
@@ -269,7 +269,7 @@ impl StagedRun {
         if budget.clock.now() < created_at {
             return Err("run_identity_invalid");
         }
-        let terminal_path = terminal_record_path(connection_id, &active.run_id, &active.attempt_id);
+        let terminal_path = terminal_record_path(pipeline_id, &active.run_id, &active.attempt_id);
 
         // 3. Tables.
         ensure_schema(transaction, &config.target_schema)?;
@@ -294,7 +294,7 @@ impl StagedRun {
                 transaction,
                 &config.target_schema,
                 &stream.table,
-                connection_id,
+                pipeline_id,
                 &self.columns,
                 &stream.key_columns,
                 proofs
@@ -352,7 +352,7 @@ impl StagedRun {
                 })
                 .collect(),
             schema_version: POINTER_SCHEMA_VERSION,
-            connection_id: connection_id.to_owned(),
+            pipeline_id: pipeline_id.to_owned(),
             run_id: active.run_id.clone(),
             attempt_id: active.attempt_id.clone(),
             destination_identity,
@@ -370,7 +370,7 @@ impl StagedRun {
         let bytes = serde_json::to_vec(&record).map_err(|_| "run_receipt_invalid")?;
         let terminal_record =
             object_ref(&terminal_path, 1, &bytes).map_err(|_| "run_receipt_invalid")?;
-        validate_commit_record(&record, &terminal_record, connection_id, &active.run_id)
+        validate_commit_record(&record, &terminal_record, pipeline_id, &active.run_id)
             .map_err(|_| "run_receipt_invalid")?;
         create_object(transaction, objects, &terminal_path, &bytes)
             .map_err(|_| "run_identity_write_failed")?;
@@ -426,12 +426,12 @@ impl StagedRun {
         &self,
         transaction: &mut Transaction<'_>,
         objects: &str,
-        connection_id: &str,
+        pipeline_id: &str,
         attempt: &Attempt<'_>,
         pointer: &CommitPointer,
         destination_identity: &str,
     ) -> Result<Option<PostgresPublishReceipt>, Failure> {
-        let terminal_path = terminal_record_path(connection_id, attempt.run_id, attempt.attempt_id);
+        let terminal_path = terminal_record_path(pipeline_id, attempt.run_id, attempt.attempt_id);
         let Some(row) = transaction
             .query_opt(
                 format!("SELECT generation, bytes FROM {objects} WHERE path = $1").as_str(),
@@ -447,7 +447,7 @@ impl StagedRun {
             object_ref(&terminal_path, generation, &bytes).map_err(|_| "run_receipt_invalid")?;
         let record: PostgresCommitRecord =
             serde_json::from_slice(&bytes).map_err(|_| "run_receipt_invalid")?;
-        validate_commit_record(&record, &reference, connection_id, attempt.run_id)
+        validate_commit_record(&record, &reference, pipeline_id, attempt.run_id)
             .map_err(|_| "run_receipt_invalid")?;
         let named = pointer
             .terminal_outcomes
@@ -558,8 +558,8 @@ impl StagedRun {
     }
 }
 
-fn terminal_record_path(connection_id: &str, run_id: &str, attempt_id: &str) -> String {
-    format!("{COMMIT_PREFIX}/{connection_id}/{run_id}/{attempt_id}.json")
+fn terminal_record_path(pipeline_id: &str, run_id: &str, attempt_id: &str) -> String {
+    format!("{COMMIT_PREFIX}/{pipeline_id}/{run_id}/{attempt_id}.json")
 }
 
 /// Decide, on a new connection, whether a commit that was sent landed. The old backend holds the

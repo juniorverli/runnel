@@ -5,8 +5,8 @@ use super::*;
 pub(super) fn load_merged_documents_with_ports(
     source_bytes: Vec<u8>,
     source_path: &Path,
-    connection_bytes: Vec<u8>,
-    connection_path: &Path,
+    pipeline_bytes: Vec<u8>,
+    pipeline_path: &Path,
     destination_bytes: Vec<u8>,
     destination_path: &Path,
     http: &mut impl execution::HttpPort,
@@ -15,20 +15,20 @@ pub(super) fn load_merged_documents_with_ports(
     limits: &execution::Limits,
     selected_only: bool,
 ) -> Result<ValidatedConfiguration, ValidationFailure> {
-    let connection = parse_document(&connection_bytes, "connection", connection_path)
+    let pipeline = parse_document(&pipeline_bytes, "pipeline", pipeline_path)
         .map_err(|error| ValidationFailure(vec![error]))?;
     let manifest_policy = ManifestPolicy::active();
     let (original_source, mut source, _) =
-        prepare_source_documents(&source_bytes, source_path, manifest_policy, &connection)?;
+        prepare_source_documents(&source_bytes, source_path, manifest_policy, &pipeline)?;
     let dynamic_origin = has_dynamic_origin(&source);
-    let secret_references: BTreeSet<String> = connection
+    let secret_references: BTreeSet<String> = pipeline
         .get("secrets")
         .and_then(Value::as_object)
         .map(crate::secret_paths::key_set_of)
         .unwrap_or_default();
-    let mut resolver_connection = connection.clone();
-    normalize_manifest_config(&source, &mut resolver_connection)?;
-    let resolved_config = resolver_connection
+    let mut resolver_pipeline = pipeline.clone();
+    normalize_manifest_config(&source, &mut resolver_pipeline)?;
+    let resolved_config = resolver_pipeline
         .get("config")
         .and_then(Value::as_object)
         .cloned()
@@ -37,12 +37,12 @@ pub(super) fn load_merged_documents_with_ports(
     let Some(dynamic_streams) = source.get("dynamic_streams").and_then(Value::as_array) else {
         return load_resolved_documents(
             source_bytes,
-            connection_bytes,
+            pipeline_bytes,
             destination_bytes,
             original_source,
             source,
             source_path,
-            connection_path,
+            pipeline_path,
             destination_path,
             true,
             dynamic_origin,
@@ -57,12 +57,12 @@ pub(super) fn load_merged_documents_with_ports(
     }) {
         return load_resolved_documents(
             source_bytes,
-            connection_bytes,
+            pipeline_bytes,
             destination_bytes,
             original_source,
             source,
             source_path,
-            connection_path,
+            pipeline_path,
             destination_path,
             true,
             dynamic_origin,
@@ -74,13 +74,13 @@ pub(super) fn load_merged_documents_with_ports(
     // cursor rules and mapping contracts without contacting the API.
     let validated = preflight_http_dynamic_documents(
         source_bytes.clone(),
-        connection_bytes.clone(),
+        pipeline_bytes.clone(),
         destination_bytes.clone(),
         original_source.clone(),
         source.clone(),
-        connection.clone(),
+        pipeline.clone(),
         source_path,
-        connection_path,
+        pipeline_path,
         destination_path,
         dynamic_origin,
         selected_only,
@@ -98,7 +98,7 @@ pub(super) fn load_merged_documents_with_ports(
         })?;
 
     let (resolver_plan, resolver_stream_map) =
-        compile_http_resolver_plan(&source, &resolver_connection, &secret_references)?;
+        compile_http_resolver_plan(&source, &resolver_pipeline, &secret_references)?;
     let mut sink = DynamicResolverSink::default();
     let mut bounded_limits = limits.clone();
     bounded_limits.requests = bounded_limits.requests.min(256);
@@ -149,12 +149,12 @@ pub(super) fn load_merged_documents_with_ports(
     )?;
     let mut loaded = load_resolved_documents(
         source_bytes,
-        connection_bytes,
+        pipeline_bytes,
         destination_bytes,
         original_source,
         source,
         source_path,
-        connection_path,
+        pipeline_path,
         destination_path,
         true,
         dynamic_origin,
@@ -200,7 +200,7 @@ impl execution::RecordSink for DynamicResolverSink {
 
 fn dynamic_http_preflight_source(
     source: &Value,
-    _connection: &Value,
+    _pipeline: &Value,
 ) -> Result<Value, ValidationFailure> {
     let mut preflight = source.clone();
     preflight["dynamic_streams"] = Value::Array(Vec::new());
@@ -210,31 +210,31 @@ fn dynamic_http_preflight_source(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn preflight_http_dynamic_documents(
     source_bytes: Vec<u8>,
-    connection_bytes: Vec<u8>,
+    pipeline_bytes: Vec<u8>,
     destination_bytes: Vec<u8>,
     original_source: Original,
     mut source: Value,
-    mut connection: Value,
+    mut pipeline: Value,
     source_path: &Path,
-    connection_path: &Path,
+    pipeline_path: &Path,
     destination_path: &Path,
     dynamic_origin: bool,
     selected_only: bool,
 ) -> Result<ValidatedConfiguration, ValidationFailure> {
-    normalize_manifest_config(&source, &mut connection)?;
-    let config = connection
+    normalize_manifest_config(&source, &mut pipeline)?;
+    let config = pipeline
         .get("config")
         .and_then(Value::as_object)
         .cloned()
         .unwrap_or_default();
-    let secret_references: BTreeSet<String> = connection
+    let secret_references: BTreeSet<String> = pipeline
         .get("secrets")
         .and_then(Value::as_object)
         .map(crate::secret_paths::key_set_of)
         .unwrap_or_default();
     expand_conditional_streams(&mut source, &config, &secret_references)?;
-    validate_dynamic_http_manifest(&source, &connection, &secret_references, &config)?;
-    let mut preflight = dynamic_http_preflight_source(&source, &connection)?;
+    validate_dynamic_http_manifest(&source, &pipeline, &secret_references, &config)?;
+    let mut preflight = dynamic_http_preflight_source(&source, &pipeline)?;
     let non_http_dynamic = source
         .get("dynamic_streams")
         .and_then(Value::as_array)
@@ -250,15 +250,15 @@ pub(crate) fn preflight_http_dynamic_documents(
         .collect::<Vec<_>>();
     preflight["dynamic_streams"] = Value::Array(non_http_dynamic);
     expand_dynamic_streams_for_http_preflight(&mut preflight, &config, &secret_references)?;
-    let probes = append_http_template_probes(&mut preflight, &source, &connection)?;
+    let probes = append_http_template_probes(&mut preflight, &source, &pipeline)?;
     load_resolved_documents(
         source_bytes,
-        connection_bytes,
+        pipeline_bytes,
         destination_bytes,
         original_source,
         preflight,
         source_path,
-        connection_path,
+        pipeline_path,
         destination_path,
         false,
         dynamic_origin,
@@ -275,25 +275,25 @@ pub(super) struct SourceResolverResolution {
 
 pub(super) fn prepare_source_only_http_preflight(
     source: &Value,
-    connection: &Value,
+    pipeline: &Value,
 ) -> Result<(Value, Vec<crate::StreamDescriptor>), ValidationFailure> {
-    let mut normalized_connection = connection.clone();
-    normalize_manifest_config(source, &mut normalized_connection)?;
+    let mut normalized_pipeline = pipeline.clone();
+    normalize_manifest_config(source, &mut normalized_pipeline)?;
     let mut source = source.clone();
-    let connection = &normalized_connection;
-    let config = connection
+    let pipeline = &normalized_pipeline;
+    let config = pipeline
         .get("config")
         .and_then(Value::as_object)
         .cloned()
         .unwrap_or_default();
-    let secret_references: BTreeSet<String> = connection
+    let secret_references: BTreeSet<String> = pipeline
         .get("secrets")
         .and_then(Value::as_object)
         .map(crate::secret_paths::key_set_of)
         .unwrap_or_default();
     expand_conditional_streams(&mut source, &config, &secret_references)?;
-    validate_dynamic_http_manifest(&source, connection, &secret_references, &config)?;
-    let mut preflight = dynamic_http_preflight_source(&source, connection)?;
+    validate_dynamic_http_manifest(&source, pipeline, &secret_references, &config)?;
+    let mut preflight = dynamic_http_preflight_source(&source, pipeline)?;
     let non_http_dynamic = source
         .get("dynamic_streams")
         .and_then(Value::as_array)
@@ -309,22 +309,22 @@ pub(super) fn prepare_source_only_http_preflight(
         .collect::<Vec<_>>();
     preflight["dynamic_streams"] = Value::Array(non_http_dynamic);
     expand_dynamic_streams_for_http_preflight(&mut preflight, &config, &secret_references)?;
-    let probes = append_http_template_probes(&mut preflight, &source, connection)?;
+    let probes = append_http_template_probes(&mut preflight, &source, pipeline)?;
     Ok((preflight, probes))
 }
 
 pub(super) fn resolve_source_dynamic_streams(
     source: &Value,
-    connection: &Value,
+    pipeline: &Value,
     secret_references: &BTreeSet<String>,
     http: &mut impl execution::HttpPort,
     secrets: &mut impl execution::SecretPort,
     clock: &mut impl execution::Clock,
     limits: &execution::Limits,
 ) -> Result<SourceResolverResolution, ValidationFailure> {
-    let mut normalized_connection = connection.clone();
-    normalize_manifest_config(source, &mut normalized_connection)?;
-    let config = normalized_connection
+    let mut normalized_pipeline = pipeline.clone();
+    normalize_manifest_config(source, &mut normalized_pipeline)?;
+    let config = normalized_pipeline
         .get("config")
         .and_then(Value::as_object)
         .cloned()
@@ -332,7 +332,7 @@ pub(super) fn resolve_source_dynamic_streams(
     let mut source = source.clone();
     expand_conditional_streams(&mut source, &config, secret_references)?;
     let (plan, resolver_stream_map) =
-        compile_http_resolver_plan(&source, &normalized_connection, secret_references)?;
+        compile_http_resolver_plan(&source, &normalized_pipeline, secret_references)?;
     let mut sink = DynamicResolverSink::default();
     let mut bounded_limits = limits.clone();
     bounded_limits.requests = bounded_limits.requests.min(256);
@@ -388,9 +388,9 @@ pub(super) fn resolve_source_dynamic_streams(
 fn append_http_template_probes(
     preflight: &mut Value,
     source: &Value,
-    connection: &Value,
+    pipeline: &Value,
 ) -> Result<Vec<crate::StreamDescriptor>, ValidationFailure> {
-    let mut selected = connection
+    let mut selected = pipeline
         .get("streams")
         .and_then(Value::as_array)
         .cloned()
@@ -457,12 +457,12 @@ fn append_http_template_probes(
         let candidate = validate_dynamic_mappings(
             template,
             mappings,
-            &connection
+            &pipeline
                 .get("config")
                 .and_then(Value::as_object)
                 .cloned()
                 .unwrap_or_default(),
-            &connection
+            &pipeline
                 .get("secrets")
                 .and_then(Value::as_object)
                 .map(crate::secret_paths::key_set_of)
@@ -543,7 +543,7 @@ fn set_stream_descriptor(stream: &mut Value, descriptor: &crate::validation::Str
 
 fn validate_dynamic_http_manifest(
     source: &Value,
-    connection: &Value,
+    pipeline: &Value,
     secret_references: &BTreeSet<String>,
     config: &Map<String, Value>,
 ) -> Result<(), ValidationFailure> {
@@ -560,12 +560,12 @@ fn validate_dynamic_http_manifest(
                 .and_then(Value::as_str)
                 == Some("HttpComponentsResolver")
         });
-    if crate::egress::network_field(connection, crate::egress::CLIENT_CERTIFICATE_FIELD).is_some()
+    if crate::egress::network_field(pipeline, crate::egress::CLIENT_CERTIFICATE_FIELD).is_some()
         && resolves_over_http
     {
         return Err(ValidationFailure(vec![diagnostic(
             "RNL-CLIENT-CERTIFICATE-DYNAMIC-UNSUPPORTED",
-            "connection",
+            "pipeline",
             "/network/client_certificate",
             "A client certificate is not supported together with dynamic streams that resolve over HTTP.",
         )]));
@@ -580,7 +580,7 @@ fn validate_dynamic_http_manifest(
     let mut errors =
         graph_findings(&offline_source).map_err(|error| ValidationFailure(vec![error]))?;
     inspect_inline_secrets(&offline_source, "source", "", &mut errors);
-    inspect_inline_secrets(connection, "connection", "", &mut errors);
+    inspect_inline_secrets(pipeline, "pipeline", "", &mut errors);
     validate_component_semantics(&offline_source, "", secret_references, config, &mut errors);
     if let Err(error) = manifest::audit(&offline_source, "", config, secret_references) {
         errors.push(error);
@@ -662,7 +662,7 @@ fn resolver_router_inputs(retriever: &Value) -> (Vec<Value>, Vec<Value>) {
 
 fn compile_http_resolver_plan(
     source: &Value,
-    connection: &Value,
+    pipeline: &Value,
     secret_references: &BTreeSet<String>,
 ) -> Result<(execution::ExecutionPlan, Vec<(usize, usize)>), ValidationFailure> {
     let mut resolver_streams = Vec::new();
@@ -697,7 +697,7 @@ fn compile_http_resolver_plan(
         let template = declaration.get("stream_template").ok_or_else(|| {
             unsupported_dynamic(&format!("/dynamic_streams/{dynamic_index}/stream_template"))
         })?;
-        let config = connection
+        let config = pipeline
             .get("config")
             .and_then(Value::as_object)
             .cloned()
@@ -740,40 +740,40 @@ fn compile_http_resolver_plan(
     if let Some(budget) = source.get("api_budget") {
         resolver_source["api_budget"] = budget.clone();
     }
-    let mut resolver_connection = serde_json::json!({
-        "id":connection.get("id").cloned().unwrap_or(Value::String("dynamic-resolution".into())),
+    let mut resolver_pipeline = serde_json::json!({
+        "id":pipeline.get("id").cloned().unwrap_or(Value::String("dynamic-resolution".into())),
         "streams":selected.iter().map(|(dynamic_index, _)| serde_json::json!({
             "name":format!("__runnel_dynamic_resolver_{dynamic_index}"),
             "sync_mode":"full_refresh"
         })).collect::<Vec<_>>(),
-        "config":connection.get("config").cloned().unwrap_or_else(|| Value::Object(Map::new())),
-        "secrets":connection.get("secrets").cloned().unwrap_or_else(|| Value::Object(Map::new()))
+        "config":pipeline.get("config").cloned().unwrap_or_else(|| Value::Object(Map::new())),
+        "secrets":pipeline.get("secrets").cloned().unwrap_or_else(|| Value::Object(Map::new()))
     });
     // The resolver's requests follow the same plain-HTTP rule as the streams it resolves.
     if let Some(hosts) =
-        crate::egress::network_field(connection, crate::insecure_http::INSECURE_HTTP_HOSTS_FIELD)
+        crate::egress::network_field(pipeline, crate::insecure_http::INSECURE_HTTP_HOSTS_FIELD)
     {
-        resolver_connection[crate::egress::NETWORK_FIELD] =
+        resolver_pipeline[crate::egress::NETWORK_FIELD] =
             serde_json::json!({crate::insecure_http::INSECURE_HTTP_HOSTS_FIELD: hosts});
     }
     let mut unlisted = Vec::new();
     crate::insecure_http::validate_insecure_http_urls(
         &resolver_source,
-        &resolver_connection,
+        &resolver_pipeline,
         &mut unlisted,
     );
     if !unlisted.is_empty() {
         return Err(ValidationFailure(unlisted));
     }
-    let plan = execution::compile_with_mapper(&resolver_source, &resolver_connection, None, None)
+    let plan = execution::compile_with_mapper(&resolver_source, &resolver_pipeline, None, None)
         .map_err(|_| {
-        ValidationFailure(vec![diagnostic(
-            "RNL-MANIFEST-COMPONENT-UNSUPPORTED",
-            "source",
-            "/dynamic_streams",
-            "HTTP dynamic resolver retriever is outside the native executable subset.",
-        )])
-    })?;
+            ValidationFailure(vec![diagnostic(
+                "RNL-MANIFEST-COMPONENT-UNSUPPORTED",
+                "source",
+                "/dynamic_streams",
+                "HTTP dynamic resolver retriever is outside the native executable subset.",
+            )])
+        })?;
     Ok((plan, selected))
 }
 

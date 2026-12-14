@@ -15,17 +15,17 @@ fn located(document: &'static str, path: &str) -> (&'static str, String) {
 }
 
 #[test]
-fn source_fields_of_the_merged_connection_belong_to_the_source() {
+fn source_fields_of_the_merged_pipeline_belong_to_the_source() {
     for path in [
         "/config/api_token",
         "/secrets",
         "/network/allow_hosts/0",
         "/budget_group",
     ] {
-        assert_eq!(located("connection", path), ("source", path.to_owned()));
+        assert_eq!(located("pipeline", path), ("source", path.to_owned()));
     }
     for path in ["", "/streams/0", "/schedule", "/configuration"] {
-        assert_eq!(located("connection", path), ("connection", path.to_owned()));
+        assert_eq!(located("pipeline", path), ("pipeline", path.to_owned()));
     }
     assert_eq!(
         located("source", "/config"),
@@ -34,7 +34,7 @@ fn source_fields_of_the_merged_connection_belong_to_the_source() {
 }
 
 #[test]
-fn stream_settings_of_the_merged_destination_belong_to_the_connection() {
+fn stream_settings_of_the_merged_destination_belong_to_the_pipeline() {
     for (merged, written) in [
         ("/stream_schemas", "/streams"),
         ("/stream_schemas/orders", "/streams/0/schema"),
@@ -49,7 +49,7 @@ fn stream_settings_of_the_merged_destination_belong_to_the_connection() {
     ] {
         assert_eq!(
             located("destination", merged),
-            ("connection", written.to_owned())
+            ("pipeline", written.to_owned())
         );
     }
     assert_eq!(

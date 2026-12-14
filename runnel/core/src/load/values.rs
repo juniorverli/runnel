@@ -1,10 +1,10 @@
-//! Connection block value checks: one function for both roles of a Connection, and the two defects a
+//! Pipeline block value checks: one function for both roles of a Pipeline, and the two defects a
 //! manifest can have in its `config_schema`.
 //!
 //! `check_values` applies a manifest's `config_schema` to the `config` and `secrets` of one block of
-//! a Connection (`source` or `destination`) and reports one diagnostic per property, with the rule
-//! and its bound in the message and the JSON pointer of the property in the Connection. Every load
-//! of a Connection runs it, so a hand-edited Connection cannot pass around the check.
+//! a Pipeline (`source` or `destination`) and reports one diagnostic per property, with the rule
+//! and its bound in the message and the JSON pointer of the property in the Pipeline. Every load
+//! of a Pipeline runs it, so a hand-edited Pipeline cannot pass around the check.
 use crate::diagnostics::{Diagnostic, diagnostic, dynamic_message};
 use crate::documents::pointer_segment;
 use crate::secret_paths::{
@@ -15,7 +15,7 @@ use jsonschema::error::ValidationErrorKind;
 use serde_json::{Map, Value};
 use std::collections::BTreeSet;
 
-/// Which block of the Connection the values belong to.
+/// Which block of the Pipeline the values belong to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ValueRole {
     Source,
@@ -75,7 +75,7 @@ pub fn check_values(
                 &mut errors,
                 diagnostic(
                     "RNL-VALUE-UNKNOWN",
-                    "connection",
+                    "pipeline",
                     path,
                     dynamic_message(
                         format!(
@@ -92,7 +92,7 @@ pub fn check_values(
                 &mut errors,
                 diagnostic(
                     "RNL-VALUE-NOT-SECRET",
-                    "connection",
+                    "pipeline",
                     path,
                     dynamic_message(
                         format!(
@@ -111,7 +111,7 @@ pub fn check_values(
                 &mut errors,
                 diagnostic(
                     "RNL-SECRET-REFERENCE-INVALID",
-                    "connection",
+                    "pipeline",
                     path,
                     "A secret is a reference (a name the secret store resolves), never the secret itself.",
                 ),
@@ -127,7 +127,7 @@ pub fn check_values(
             &mut errors,
             diagnostic(
                 "RNL-INLINE-SECRET",
-                "connection",
+                "pipeline",
                 format!("/{role_name}/config/{}", leaf.replace('.', "/")),
                 "The manifest marks this value `secret: true`: give it as a reference under secrets, never as a value under config.",
             ),
@@ -164,7 +164,7 @@ pub fn check_values(
                 };
                 vec![diagnostic(
                     "RNL-VALUE-REQUIRED",
-                    "connection",
+                    "pipeline",
                     path,
                     dynamic_message(
                         format!("{name} is required by the manifest {manifest_id}."),
@@ -179,7 +179,7 @@ pub fn check_values(
                     full.push(name.clone());
                     diagnostic(
                         "RNL-VALUE-UNKNOWN",
-                        "connection",
+                        "pipeline",
                         format!("/{role_name}/config{}", pointer_of(&full)),
                         dynamic_message(
                             format!(
@@ -225,7 +225,7 @@ pub fn check_values(
                 );
                 vec![diagnostic(
                     "RNL-VALUE-INVALID",
-                    "connection",
+                    "pipeline",
                     format!("/{role_name}/config{}", pointer_of(&at)),
                     dynamic_message(
                         message,

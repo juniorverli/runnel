@@ -1,6 +1,6 @@
-//! The `runnel-transform` binary: the transform tool. `runnel-transform run` applies a connection's `transform` block
+//! The `runnel-transform` binary: the transform tool. `runnel-transform run` applies a pipeline's `transform` block
 //! to what Runnel committed to GCS; `runnel-transform develop` runs one SQL file over a local Parquet file;
-//! `runnel-transform validate` checks a connection and its SQL offline.
+//! `runnel-transform validate` checks a pipeline and its SQL offline.
 
 use runnel_runtime::exit::EXIT_NOT_STARTED;
 use std::process::ExitCode;
@@ -19,7 +19,7 @@ use runnel_transform_cli::validate::{ValidateArgs, validate};
     version,
     disable_help_subcommand = true,
     arg_required_else_help = true,
-    about = "Transform what Runnel committed: run a connection's SQL outputs, or develop SQL against a local Parquet file"
+    about = "Transform what Runnel committed: run a pipeline's SQL outputs, or develop SQL against a local Parquet file"
 )]
 struct Cli {
     /// Level of the structured events on stderr: `error`, `warn`, `info` (the default) or
@@ -38,19 +38,19 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Apply a connection's transform block to what Runnel committed, and write each output table
+    /// Apply a pipeline's transform block to what Runnel committed, and write each output table
     /// to the GCS destination.
     Run(Box<RunArgs>),
     /// Run a transform when an upstream commit notification matches its rules.
     Serve(ServeArgs),
     /// Run one SQL file over one local Parquet input, then print the result or write it to Parquet.
     Develop(DevelopArgs),
-    /// Check a transform connection's documents and SQL without network, store or lease: exit code
+    /// Check a transform pipeline's documents and SQL without network, store or lease: exit code
     /// 0 when valid, 2 when not.
     Validate(ValidateArgs),
-    /// Print what a connection's transform stage reads and writes, offline: each input's relation,
-    /// origin connection and stream, and each output's SQL file, primary key, schema and output
-    /// connection id.
+    /// Print what a pipeline's transform stage reads and writes, offline: each input's relation,
+    /// origin pipeline and stream, and each output's SQL file, primary key, schema and output
+    /// pipeline id.
     Describe(DescribeArgs),
     /// Generate shell completions (`bash`, `zsh`, `fish`).
     Completions {
@@ -72,7 +72,7 @@ const COMMAND_ANNOTATIONS: &[runnel_runtime::help::CommandAnnotation] = {
     &[
         Ann {
             path: &["run"],
-            takes_documents: &["connection:reads"],
+            takes_documents: &["pipeline:reads"],
             effect: Effect::WritesDestination,
             effect_flags: &[],
             reaches: &[Reach::Destination],
@@ -80,7 +80,7 @@ const COMMAND_ANNOTATIONS: &[runnel_runtime::help::CommandAnnotation] = {
         },
         Ann {
             path: &["serve"],
-            takes_documents: &["connection:reads"],
+            takes_documents: &["pipeline:reads"],
             effect: Effect::WritesDestination,
             effect_flags: &[],
             reaches: &[Reach::Destination],
@@ -96,7 +96,7 @@ const COMMAND_ANNOTATIONS: &[runnel_runtime::help::CommandAnnotation] = {
         },
         Ann {
             path: &["validate"],
-            takes_documents: &["connection:reads"],
+            takes_documents: &["pipeline:reads"],
             effect: Effect::None,
             effect_flags: &[],
             reaches: &[],
@@ -104,7 +104,7 @@ const COMMAND_ANNOTATIONS: &[runnel_runtime::help::CommandAnnotation] = {
         },
         Ann {
             path: &["describe"],
-            takes_documents: &["connection:reads"],
+            takes_documents: &["pipeline:reads"],
             effect: Effect::None,
             effect_flags: &[],
             reaches: &[],

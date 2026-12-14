@@ -31,7 +31,7 @@ The sentences that must change are listed in [Sentences to change](#sentences-to
 1. `runnel repair plan|run|list|abandon`; `plan` alone resolves defaults, `run` takes `--from`, `--to`,
    `--dedup` and `--step` explicitly.
 2. One stream per command; the range is half-open `[from, to)` on the cursor field.
-3. A repair is identified by its key: connection, stream, range, deduplication, cursor identity, output
+3. A repair is identified by its key: pipeline, stream, range, deduplication, cursor identity, output
    identity.
 4. Its state is an entry in the commit pointer (`repairs`), written only by the lease holder.
 5. Each window commits its files and the repair's progress in one pointer compare-and-swap, appending to the
@@ -52,7 +52,7 @@ For every intent exactly one command applies. One sentence states each boundary.
 | --- | --- | --- |
 | `runnel run` | Extracts from the live cursor onward and moves it. | `run` extracts what follows the live cursor and moves it; `repair run` extracts a named range behind it and never moves it. |
 | `runnel run --max-runs` | Chains runs of a catch-up while windows remain (`runnel/cli/src/commands/run.rs:61`). | `--max-runs` continues a catch-up of the live cursor; `repair run --max-runs` continues one repair, and neither command continues the other. |
-| `runnel dry-run` | Reads a bounded sample of the configured window and discards it (`runnel/cli/src/main.rs:59`). | `dry-run` checks that a connection works; `repair plan` reports what a named range holds and never samples records. |
+| `runnel dry-run` | Reads a bounded sample of the configured window and discards it (`runnel/cli/src/main.rs:59`). | `dry-run` checks that a pipeline works; `repair plan` reports what a named range holds and never samples records. |
 | `runnel read` | Prints records from a given state and writes nothing (`runnel/cli/src/commands/read.rs:1`). | `read` shows records; `repair plan --count source` shows counts per day and never prints a record. |
 | `runnel state reset` | Clears the live cursor so the stream is extracted again from its start (`runnel/cli/src/commands/state.rs:22`). | `state reset` restarts the live cursor; a repair fills a range without touching it. |
 | `runnel state import` | Writes live cursors from another format. | `state import` sets live cursors; a repair has no cursor to import. |
@@ -103,10 +103,10 @@ The contract is [the repair state contract](../reference/repair-state.md). Its r
 
 ### The lease
 
-A connection has one lease, the `active_run` of its pointer (`pointer.rs:71`). A run claims it with a
+A pipeline has one lease, the `active_run` of its pointer (`pointer.rs:71`). A run claims it with a
 compare-and-swap, renews it every third of its 90-second time to live, and gives it up with its terminal record
 (`runnel/core/src/commit/run.rs:92`, `object_run_lease_policy`; `runnel/core/src/commit/lease.rs:16`). A claim
-that finds a live holder fails with `connection_active` (`run.rs:303`). A repair run is a run: it claims the same
+that finds a live holder fails with `pipeline_active` (`run.rs:303`). A repair run is a run: it claims the same
 lease, under its own run ID, with `active_run.repair_id` set. Everything that fences a live run fences a repair
 run: a lost lease fails the next window's commit (`checkpoint.rs:63` compares run, attempt, owner and fence), and
 recovery ends an expired repair attempt as it ends any other.
@@ -116,32 +116,32 @@ recovery ends an expired repair attempt as it ends any other.
 - **How long.** From the claim to the terminal record, at most the run's `--deadline-seconds`, as for any run
   (`lease.rs:91`, the deadline bounds the lease). Before each window the run checks that the window can be read
   and committed in the time left, using the same work budget the checkpoint path uses (`lease.rs:83`).
-- **What the loser sees.** A live run that loses to a repair gets `connection_active`, its existing outcome. A
-  repair that loses to anything gets `connection_active` too. Neither waits inside the claim.
+- **What the loser sees.** A live run that loses to a repair gets `pipeline_active`, its existing outcome. A
+  repair that loses to anything gets `pipeline_active` too. Neither waits inside the claim.
 
 ### Fairness
 
 A long repair must not keep the scheduled run out, and the reverse.
 
 - **The live run has priority.** A live claim that finds `active_run.repair_id` set writes
-  `connections/<c>/repair-yield.json` (state contract, "The yield request"). This is one extra write on the live
+  `pipelines/<c>/repair-yield.json` (state contract, "The yield request"). This is one extra write on the live
   path, only when it meets a repair; the pointer it needs is the one it already read. The repair reads the request
   before each window (one control read per window). If the request is newer than its claim, the repair commits the
   window it is reading, records its terminal outcome with `stopped_by: yield`, and releases the lease. The live
-  run's next start then finds the connection free. The live run waits at most one window of the repair plus its
+  run's next start then finds the pipeline free. The live run waits at most one window of the repair plus its
   own cadence.
 - **The request is outside the pointer.** A live run that does not hold the lease must not write the pointer:
   the holder's next window commit reads the pointer and swaps on that generation (`checkpoint.rs:56`,
   `checkpoint.rs:112`), and a foreign write in between fails the holder's commit. A separate object avoids that.
 - **The repair does not come back at once.** With `--max-runs`, the next run of the chain waits until the request
   is satisfied (a non-repair run created after `requested_at` appears in the pointer) or one deadline has passed.
-- **The repair is not starved.** A live run holds the lease at most its deadline, and a scheduled connection
-  leaves the lease free between its runs. A repair started then gets it. A live connection whose runs never end
-  leaves no room for anything; that is a configuration to fix, and the repair reports `connection_active`.
+- **The repair is not starved.** A live run holds the lease at most its deadline, and a scheduled pipeline
+  leaves the lease free between its runs. A repair started then gets it. A live pipeline whose runs never end
+  leaves no room for anything; that is a configuration to fix, and the repair reports `pipeline_active`.
 
 ### Several repairs
 
-Two repairs of one connection never run at the same time, because they share the lease. Two open repairs of one
+Two repairs of one pipeline never run at the same time, because they share the lease. Two open repairs of one
 stream may not overlap (rule R6): overlap with `--dedup none` would write the same range twice, and the order of
 two overlapping deduplicating repairs would decide which rows each skips. Non-overlapping repairs of one stream,
 and repairs of different streams, may both be open and run one after the other.
@@ -149,9 +149,9 @@ and repairs of different streams, may both be open and run one after the other.
 ### `runnel serve`
 
 `serve` does not start repairs in this release. Its loops see a repair only as a holder of the lease: a tick that
-finds one fails with `connection_active`, leaves the yield request, and the next tick runs. Its scheduling
+finds one fails with `pipeline_active`, leaves the yield request, and the next tick runs. Its scheduling
 classes (`runnel/cli/src/commands/serve/project.rs:9`) are named by the user; the example class `backfill` in the
-code comment and the documents becomes `catch-up`, because it caps long catch-up connections, not repairs.
+code comment and the documents becomes `catch-up`, because it caps long catch-up pipelines, not repairs.
 
 ## C. Windows, checkpoints and resume
 
@@ -206,11 +206,11 @@ after the next run of the same repair completes W, given that the row was not in
 
 | Stopped | Left in storage | Pointer | Next `repair run` | Each row of W |
 | --- | --- | --- | --- | --- |
-| Before staging (during the read) | Possibly partial staged objects under the attempt. | Unchanged; `done_through` is W's start. | Waits for the lease to expire (`connection_active` until then), recovery ends the attempt, then reads W again. | 1 |
+| Before staging (during the read) | Possibly partial staged objects under the attempt. | Unchanged; `done_through` is W's start. | Waits for the lease to expire (`pipeline_active` until then), recovery ends the attempt, then reads W again. | 1 |
 | Between staging and the commit | Staged objects of W, unreferenced. | Unchanged. | As above. The old staged objects become collectable once the attempt is no longer active and they pass `min_age` (`gc.rs:86` to `gc.rs:95`). | 1 |
 | The commit applied, its answer lost | W's objects. | Moved, or not: the run reports `commit_outcome_unknown` and exits 3. | Reads the pointer. If the swap landed, `done_through` is past W and W is not read again; if it did not, W is read again. | 1 |
 | After the commit, before the progress is recorded | No such state: the progress is in the same swap. | — | — | 1 |
-| During the copy to the raw folder | W's objects, some copied under their final names. | Moved. | Any later run of the connection, a repair or a live one, or `runnel-ops flat-parts`, finishes the copy from the pointer. | 1 in the view; 0 or 1 in the raw folder until the copy finishes, then 1 |
+| During the copy to the raw folder | W's objects, some copied under their final names. | Moved. | Any later run of the pipeline, a repair or a live one, or `runnel-ops flat-parts`, finishes the copy from the pointer. | 1 in the view; 0 or 1 in the raw folder until the copy finishes, then 1 |
 | The lease lost while reading W | As before staging. | Unchanged; the commit is refused as `FencedOwner`. | As above. | 1 |
 | After the last window's commit, before the terminal record | The last window's objects. | `status: complete`, set in the last window's swap. | Answers `complete`, makes no request. | 1 |
 
@@ -241,7 +241,7 @@ its correction). A repair does not open that door. `abandon` therefore releases 
 | `lookback_window` | Ignored. | The range is explicit. |
 
 Every refusal happens before the first request: the checks read the compiled stream, the documents and the
-pointer. A stream the connection does not select is refused with `RNL-REPAIR-STREAM-NOT-SELECTED`.
+pointer. A stream the pipeline does not select is refused with `RNL-REPAIR-STREAM-NOT-SELECTED`.
 
 `ExecutionPlan::resolve_repair` (`runnel/core/src/execution/repair_range.rs`) runs these checks in this order and
 stops at the first: range, stream, stream shape, cursor, alignment, step, bounds, destination, write mode,
@@ -260,7 +260,7 @@ takes part, because the plan does not know the destination's layout.
 An overwrite stream's folder holds one complete view, and the next run replaces it. A repair would either add
 rows to a view that disappears at the next run, or replace the view with the range alone and lose everything
 else. The raw folder of an overwrite stream holds the newest view only (decision on finding 4 of report R6), so a
-repair has nothing to add to. Running the connection is the repair of an overwrite stream.
+repair has nothing to add to. Running the pipeline is the repair of an overwrite stream.
 
 ## F. The deduplication read
 
@@ -409,7 +409,7 @@ repair's publication under it.
   row's raw ID (`docs/destination-events.md:130`). Skipped rows are not written and have no event. This is what the
   companions need: a derived table that is fed by events receives the repaired rows.
 - **Telling them apart.** With `commit_notifications`, the `run.committed` event (`runnel/core/src/downstream_trigger.rs:9`,
-  `connection_id`, `run_id`, `streams`) gains an optional `repair` object: `id`, `stream`, `from`, `to`. A consumer
+  `pipeline_id`, `run_id`, `streams`) gains an optional `repair` object: `id`, `stream`, `from`, `to`. A consumer
   that ignores unknown fields is unaffected. Row events stay as they are: adding the run to a row event is the open
   decision recorded on finding 4 of report R6, and a repair does not take it.
 - **No silent switch.** A switch would need the event cursor to skip chosen history entries, which it cannot express
@@ -418,13 +418,13 @@ repair's publication under it.
 - **Readers through the pointer.** A `runnel-view` cursor reads only the objects after those it consumed while the
   consumed ones are still the first of the view (`docs/reference/sources/view.md:85`). A repair only appends, so Runnel Transform
   and Runnel Enrich inputs read the repaired rows as new rows, with no rewrite and no full re-read. A derived table that
-  aggregates per day must recompute the days the repair touched; that is the derived connection's own logic.
+  aggregates per day must recompute the days the repair touched; that is the derived pipeline's own logic.
 
 ## J. Adoption: `runnel-ops flat-parts --adopt`
 
 ### What it is for
 
-Files produced outside Runnel (an export from the source's own tool, a rescue from another pipeline) that hold rows of
+Files produced outside Runnel (an export from the source's own tool, a rescue from another system) that hold rows of
 a stream, to be made part of the stream so that every reader sees one stream.
 
 ### Where the files go: an inbox, not the raw folder
@@ -453,7 +453,7 @@ With `--apply`:
 1. Check every file (below). One refusal refuses the whole adoption.
 2. Claim the lease, as a run (`active_run`, run ID `adopt-<sequence>`).
 3. Copy each file inside the bucket to the attempt's staging path,
-   `staging/<connection>/<run>/<attempt>/stream=<stream>/[partition_date=D/]part-<n>.parquet`, with a source
+   `staging/<pipeline>/<run>/<attempt>/stream=<stream>/[partition_date=D/]part-<n>.parquet`, with a source
    generation precondition equal to the generation that was checked. A changed file fails the copy
    (`RNL-ADOPT-FILE-CHANGED`).
 4. Verify the staged copies (size and SHA-256 equal to the checked file), then commit them as one append to the
@@ -475,7 +475,7 @@ without any extra state.
   (`common/formats/src/parquet_encoding.rs:224`, `encode_empty_parquet`). Equal means: the same field names, in the
   same order; the same data types, including timestamp unit and time zone, decimal precision and scale, and nested
   children; the same nullability; the same `PARQUET:field_id` of every field (`parquet_encoding.rs:84`); and file
-  key-value metadata `runnel.connection_id` and `runnel.stream_index` equal to the connection's and the stream's
+  key-value metadata `runnel.pipeline_id` and `runnel.stream_index` equal to the pipeline's and the stream's
   (`common/formats/src/format_sink.rs:595`). `runnel.run_id`, `runnel.attempt_id` and other keys are not compared.
 - **Output identity.** The stream's committed view has the identity that its documents compute now. Otherwise the
   stream itself is in another identity, and adoption is refused (`RNL-ADOPT-IDENTITY-MISMATCH`).
@@ -501,7 +501,7 @@ be learned. Run adoption first, then prune and compaction in their own invocatio
 
 The new codes, each with when it happens, what the user sees and what to do, are on the user page
 ([Diagnostics](../reference/repair.md#diagnostics)). They go through the diagnostic registry, and the generated
-reference is regenerated, in the unit that first emits each code. Run outcome codes (`connection_active`,
+reference is regenerated, in the unit that first emits each code. Run outcome codes (`pipeline_active`,
 `commit_outcome_unknown`, `lease_lost`) keep their existing meaning, and a repair adds none: stopping for a live run is
 `stopped_by: yield` in a succeeded run, not an error.
 
@@ -522,7 +522,7 @@ The requirements list, made precise:
    (`commit_outcome_unknown`, then keys 1 to 6 once); cancellation between staging and the swap; a lost lease while
    reading window 2.
 2. **A run concurrent with the live run.** Local, two threads on one in-memory store. The repair holds the lease
-   and reads window 1. A live run claims: assert `connection_active` and a yield request. The repair commits window 1
+   and reads window 1. A live run claims: assert `pipeline_active` and a yield request. The repair commits window 1
    and ends with `stopped_by: yield`. The live run claims and commits keys after the live cursor. The repair runs
    again and finishes. Assert: the live cursor moved only by the live run's commit; the repair entry was written only
    by repair runs; every key is in the view once; the raw folder numbers continue across both writers without a gap
@@ -537,7 +537,7 @@ The requirements list, made precise:
    repair of one day with a gap; `COUNT(*)` per `dt` equals the pointer's rows per day before compaction, after the
    repair, and after compaction.
 5. **Schema equality with the live output.** Local. A live part and a repair part of the same stream: equal Arrow
-   schemas, equal field IDs, equal `runnel.connection_id` and `runnel.stream_index`; the view's identity is unchanged
+   schemas, equal field IDs, equal `runnel.pipeline_id` and `runnel.stream_index`; the view's identity is unchanged
    by the repair commit; a repair under a scope-bound composition stream keeps the live identity (the window bounds do
    not reach `config`).
 
@@ -599,7 +599,7 @@ Added by these answers:
 A destination takes part through one port, so the design does not close the door on the others:
 
 ```rust
-/// What a destination does for a repair. Every method runs under the connection's lease.
+/// What a destination does for a repair. Every method runs under the pipeline's lease.
 pub trait RepairDestination {
     /// Whether this stream can be repaired here, and the refusal otherwise.
     fn repair_support(&self, stream: usize) -> Result<(), Diagnostic>;
@@ -629,7 +629,7 @@ pub trait RepairDestination {
 
 ## Alternatives rejected
 
-- **A second connection with its own `start_date` and `end_date`.** This is how a historical period is read today. It
+- **A second pipeline with its own `start_date` and `end_date`.** This is how a historical period is read today. It
   changes the output identity under scope-bound composition, so its files cannot join the live view
   ([Window bounds in the output identity](window-bounds-in-identity-2026-11-24.md)), and its own cursor is a second
   live cursor.
@@ -681,7 +681,7 @@ catch-up, so that "repair" and "catch-up" each have one meaning.
 | `runnel/core/src/execution/runner/parallel_windows.rs:1` | "Reading a backfill's datetime windows in parallel" | "Reading a catch-up's datetime windows in parallel" |
 | `runnel/core/src/execution/runner/stream.rs:1113` | "backfill's windows can be read by a pool" | "catch-up's windows can be read by a pool" |
 | `runnel/core/src/execution/runner/checkpoints.rs:383`, `:407`, `:411`, `:479`, `:578` | `is_backfill_limit`, `stop_child_backfill`, "long backfill" | `is_catch_up_limit`, `stop_child_catch_up`, "long catch-up" |
-| `runnel/core/src/commit/schema_docs.rs:180` | "a window backfill and its live" | "a bounded catch-up connection and its live" |
+| `runnel/core/src/commit/schema_docs.rs:180` | "a window backfill and its live" | "a bounded catch-up pipeline and its live" |
 | `common/formats/src/lib.rs:670` | "while a backfill makes a sixteenth" | "while a catch-up makes a sixteenth" |
 | `runnel/cli/src/commands/serve/multi.rs:11` | "keep a long backfill from taking the slots" | "keep a long catch-up from taking the slots" |
 | `runnel/cli/src/commands/serve/project.rs:9`, `:15`; `runnel/core/tests/document_schemas.rs:664`, `:667` | class `backfill` | class `catch-up` |
@@ -690,8 +690,8 @@ catch-up, so that "repair" and "catch-up" each have one meaning.
 | `docs/operations/cloud-run-scheduling.md:135`, `:137`, `:140` | "A multi-day backfill runs as …", "while the backfill is not done", "until the backfill is done" | "catch-up" in each |
 | `docs/operations/cloud-run-scheduling.md:312`, `:316` | class `backfill` | class `catch-up` |
 | `docs/operations/run-status-and-logs.md:93` | "A backfill …" | "A catch-up …" |
-| `docs/operations/run-status-and-logs.md:480` | "(for example `end_date` on a backfill)" | "(for example `end_date` on a bounded catch-up connection)" |
-| `docs/architecture/multi-connection-serve-2026-11-21.md:25`, `:31`, `:76`, `:78`, `:157` | class and prose `backfill` | `catch-up` |
+| `docs/operations/run-status-and-logs.md:480` | "(for example `end_date` on a backfill)" | "(for example `end_date` on a bounded catch-up pipeline)" |
+| `docs/architecture/multi-pipeline-serve-2026-11-21.md:25`, `:31`, `:76`, `:78`, `:157` | class and prose `backfill` | `catch-up` |
 | `docs/operations/runnel-config-outside-image.md:73` | "Independent backfill `--from` and `--to` arguments are not implemented yet" | "A named range is repaired with `runnel repair` (see the repair reference)." when the commands ship |
 | `docs/operations/orchestrators.md:38` | "for long runs/backfills" | "for long runs and repairs" |
 | `docs/operations/source-identity.md:98` | "unless it is backfilled again" | "unless it is extracted again" |
@@ -771,11 +771,11 @@ trait):
   the state contract). A repair run that committed no window releases the lease as an idle run does, with no
   terminal record.
 - **Abandon is one swap on an idle pointer.** The design said a claim and a commit. It takes no lease: it removes
-  the entry in one compare-and-swap and refuses while any run holds the connection, which is the design's rule
+  the entry in one compare-and-swap and refuses while any run holds the pipeline, which is the design's rule
   that a repair whose run holds the lease is refused. The counter stays, so an abandoned ID is never reused.
 - **New errors.** `RepairLimit`, `RepairOverlap`, `RepairNotFound` and `RepairRunning` are `CommitError` variants
   whose codes are `RNL-REPAIR-LIMIT`, `-OVERLAP`, `-NOT-FOUND` and `-RUNNING`. Other outcomes keep their codes:
-  a lease held is `connection_active`.
+  a lease held is `pipeline_active`.
 
 What unit 4 (the runner) will need from this:
 
@@ -821,7 +821,7 @@ trait):
 - **The history holds an entry per window.** Each swap adds an entry under the repair, as the entry's design said,
   and the terminal commit adds one more, so a repair of three windows leaves four entries under its ID.
 
-What unit 5 needs from this: narrow the connection document to the repair's stream before compiling the plan;
+What unit 5 needs from this: narrow the pipeline document to the repair's stream before compiling the plan;
 resolve, then name the sink's staging area with `resolution.run_id`; call `set_repair`, then
 `execute_repair_and_commit`; read the run's report (`report.repair`: windows read, counts, `done_through`) for the
 output. A resolution made against an older pointer than the claim reads comes back as `ConcurrentModification`,
@@ -832,7 +832,7 @@ and the command resolves again.
 Unit 5 added `runnel repair plan|run|list|abandon`. What differs from the plan this section replaced:
 
 - **Where a run reaches a destination.** `commands/run.rs` and `commands/repair/*` share one load, `commands/open.rs`
-  (`open_connection`), so a repair is refused for the same reasons, in the same order, as a run. A repair is a run whose
+  (`open_pipeline`), so a repair is refused for the same reasons, in the same order, as a run. A repair is a run whose
   plan carries a `RepairResolution`: `DestinationRuntime::run` is the one entry, and
   `run_object_with_destination_pins` (`core/src/commit/run.rs`) calls `execute_repair_and_commit` when
   `loaded.plan.repair()` is set. The sink is built with checkpoints on for a repair
@@ -844,11 +844,11 @@ Unit 5 added `runnel repair plan|run|list|abandon`. What differs from the plan t
     tests run without a cloud. A database runtime answers when it implements the next method and a per-window transaction.
   - `open_control(&self, ControlInvocation) -> Result<Box<dyn CommitControlPort>, &'static str>`: what `plan`, `list` and
     `abandon` read the pointer through, since they start no run. GCS returns `GcsObjectStore` under the destination prefix;
-    `local` returns the store of the directory, or `connection_not_found` when the directory does not exist yet.
+    `local` returns the store of the directory, or `pipeline_not_found` when the directory does not exist yet.
     `Box<dyn CommitControlPort>` implements `CommitControlPort` by forwarding, so the commit code takes it unchanged.
-- **The plan is narrowed to the stream.** `load_connection_stream` filters the connection's `streams` selection to the
-  stream named by `--stream` and recomputes the canonical bytes; `connection_sha256` is the digest of the file and does not
-  change. A name the connection does not select leaves the selection as it was, and `resolve_repair` refuses it with
+- **The plan is narrowed to the stream.** `load_pipeline_stream` filters the pipeline's `streams` selection to the
+  stream named by `--stream` and recomputes the canonical bytes; `pipeline_sha256` is the digest of the file and does not
+  change. A name the pipeline does not select leaves the selection as it was, and `resolve_repair` refuses it with
   `RNL-REPAIR-STREAM-NOT-SELECTED`.
 - **Defaults live in the engine.** `ExecutionPlan::repair_defaults` returns the start date, the live cursor, the manifest's
   step and the primary key; the command resolves `--from`, `--to`, `--dedup` and `--step` from it and keeps the basis of each
@@ -858,7 +858,7 @@ Unit 5 added `runnel repair plan|run|list|abandon`. What differs from the plan t
   stop the quiet windows still carried in memory are not committed, and the report is rolled back to what was committed. A
   limit reached inside a window fails the run; the window is read again. The value `limit` of `stopped_by` in the
   specification is therefore never emitted, and the documentation no longer lists it.
-- **Abandon is not a run.** `abandon_repair` is one conditional swap of the pointer, on an idle connection. It takes no
+- **Abandon is not a run.** `abandon_repair` is one conditional swap of the pointer, on an idle pipeline. It takes no
   lease and writes no run record, so `abandon --json` returns `run_id: null`. The specification text that said it
   takes the lease for a short commit is corrected.
 - **Stream label.** The JSON `stream` field is the label (`name` or `namespace/name`), as text output; the state contract
@@ -890,8 +890,8 @@ Unit 5 added `runnel repair plan|run|list|abandon`. What differs from the plan t
   are read.
 - **The chain.** After a run that yielded, `repair run --max-runs` waits (`wait_for_yield_satisfied`, polling every 2
   seconds) until the request is satisfied, one deadline of the repair has passed or the command is cancelled, then claims
-  again. A wait that ends by the deadline does not fail the chain: the next claim reports `connection_active` if the live run
-  still holds the connection.
+  again. A wait that ends by the deadline does not fail the chain: the next claim reports `pipeline_active` if the live run
+  still holds the pipeline.
 
 ## Unit 8 as built: the plan's counts from file metadata
 

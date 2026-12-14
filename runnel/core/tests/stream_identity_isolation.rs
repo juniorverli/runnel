@@ -1,6 +1,6 @@
 //! Per-stream cursor and output identity isolation tests.
-#[path = "../../../dev/test-fixtures/src/connection.rs"]
-mod fixture_connection;
+#[path = "../../../dev/test-fixtures/src/pipeline.rs"]
+mod fixture_pipeline;
 
 mod common;
 
@@ -163,7 +163,7 @@ impl FileSinkProvider for MemoryProvider {
 }
 
 struct MultiStreamSink {
-    connection_id: String,
+    pipeline_id: String,
     run_id: String,
     attempt_id: String,
     stream_dirs: BTreeMap<usize, String>,
@@ -187,7 +187,7 @@ impl MultiStreamSink {
             })
             .collect();
         Self {
-            connection_id: loaded.connection_id.clone(),
+            pipeline_id: loaded.pipeline_id.clone(),
             run_id: run_id.to_owned(),
             attempt_id: attempt_id.to_owned(),
             stream_dirs,
@@ -225,7 +225,7 @@ impl CompletingRecordSink for MultiStreamSink {
                 ObjectRef {
                     path: format!(
                         "staging/{}/{}/{}/{}/part-00000.parquet",
-                        self.connection_id, self.run_id, self.attempt_id, dir
+                        self.pipeline_id, self.run_id, self.attempt_id, dir
                     ),
                     generation: 1,
                     sha256: "a".repeat(64),
@@ -377,12 +377,12 @@ fn changing_unrelated_stream_does_not_change_cursor_or_output_identity() {
         let d = tmp.join(label);
         std::fs::create_dir_all(&d).unwrap();
         let sp = d.join("source.json");
-        let cp = d.join("connection.json");
+        let cp = d.join("pipeline.json");
         let dp = d.join("destination.json");
         std::fs::write(&sp, serde_json::to_vec(&src).unwrap()).unwrap();
         std::fs::write(&cp, serde_json::to_vec(&conn).unwrap()).unwrap();
         std::fs::write(&dp, serde_json::to_vec(&dest).unwrap()).unwrap();
-        fixture_connection::load(&sp, &cp, &dp).unwrap()
+        fixture_pipeline::load(&sp, &cp, &dp).unwrap()
     };
 
     let base = write_set(
@@ -491,7 +491,7 @@ fn changing_unrelated_stream_does_not_change_cursor_or_output_identity() {
     base.plan
         .execute_and_commit_selected_streams(
             &mut store,
-            &base.connection_id,
+            &base.pipeline_id,
             "run-1".into(),
             "att-1".into(),
             "worker-1",
@@ -519,7 +519,7 @@ fn changing_unrelated_stream_does_not_change_cursor_or_output_identity() {
     assert_eq!(
         preflight_incremental(
             &mut store,
-            &loaded_a_paginated.connection_id,
+            &loaded_a_paginated.pipeline_id,
             "[null,\"stream_a\"]",
             loaded_a_paginated.plan.output_identity_of(0).unwrap(),
             loaded_a_paginated.plan.cursor_identity_of(0).unwrap(),
@@ -530,7 +530,7 @@ fn changing_unrelated_stream_does_not_change_cursor_or_output_identity() {
     assert_eq!(
         preflight_incremental(
             &mut store,
-            &loaded_a_paginated.connection_id,
+            &loaded_a_paginated.pipeline_id,
             "[null,\"stream_a\"]",
             base.plan.output_identity_of(0).unwrap(),
             loaded_a_paginated.plan.cursor_identity_of(0).unwrap(),
@@ -549,7 +549,7 @@ fn changing_unrelated_stream_does_not_change_cursor_or_output_identity() {
     assert_eq!(
         preflight_incremental(
             &mut store,
-            &loaded_a_sid.connection_id,
+            &loaded_a_sid.pipeline_id,
             "[null,\"stream_a\"]",
             loaded_a_sid.plan.output_identity_of(0).unwrap(),
             loaded_a_sid.plan.cursor_identity_of(0).unwrap(),
@@ -568,7 +568,7 @@ fn changing_unrelated_stream_does_not_change_cursor_or_output_identity() {
     assert_eq!(
         preflight_incremental(
             &mut store,
-            &loaded_used_region.connection_id,
+            &loaded_used_region.pipeline_id,
             "[null,\"stream_a\"]",
             loaded_used_region.plan.output_identity_of(0).unwrap(),
             loaded_used_region.plan.cursor_identity_of(0).unwrap(),

@@ -112,7 +112,7 @@ pub(super) fn remove_if_superseded<C, D>(
     C: CommitControlPort + ?Sized,
     D: PublishedObjectPort + ?Sized,
 {
-    let Ok((winner, Some(_))) = read_state(control, target.connection_id, stream, timeout) else {
+    let Ok((winner, Some(_))) = read_state(control, target.pipeline_id, stream, timeout) else {
         return;
     };
     if winner.base == ours.base {

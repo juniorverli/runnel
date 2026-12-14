@@ -300,7 +300,7 @@ fn the_metadata_object_has_the_contract_keys_and_records_a_nulled_value() {
 }
 
 #[test]
-fn durable_record_ids_are_scoped_to_connection_and_stable_stream_identity() {
+fn durable_record_ids_are_scoped_to_pipeline_and_stable_stream_identity() {
     let raw_id = |edit: &dyn Fn(&mut runnel_core::mapping::RecordContext)| {
         let mut context = crate::tests::test_context(
             "same-explicit-invocation",
@@ -323,7 +323,7 @@ fn durable_record_ids_are_scoped_to_connection_and_stable_stream_identity() {
     assert_ne!(first, raw_id(&|context| context.record_offset = 1));
     assert_ne!(
         first,
-        raw_id(&|context| context.connection_id = "connection-b".into())
+        raw_id(&|context| context.pipeline_id = "pipeline-b".into())
     );
     assert_ne!(
         first,

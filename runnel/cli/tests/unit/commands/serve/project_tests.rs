@@ -19,8 +19,8 @@ fn codes(failure: ValidationFailure) -> Vec<(&'static str, String)> {
 const MINIMAL: &str = "api_version: runnel/v1
 kind: serve
 limits: {max_concurrent_runs: 2}
-connections:
-  - connection: a/connection.yaml
+pipelines:
+  - pipeline: a/pipeline.yaml
 ";
 
 #[test]
@@ -38,7 +38,7 @@ fn a_minimal_project_takes_the_defaults() {
     assert_eq!(
         listed,
         [ListedEntry {
-            connection: PathBuf::from("/srv/a/connection.yaml"),
+            pipeline: PathBuf::from("/srv/a/pipeline.yaml"),
             class: DEFAULT_CLASS.to_owned(),
             sha256: None,
             after: None,
@@ -55,9 +55,9 @@ fn classes_limits_and_pins_are_read() {
 kind: serve
 limits: {{max_concurrent_runs: 4, memory_bytes: 1073741824, shutdown_seconds: 60}}
 classes: {{backfill: {{max_concurrent_runs: 1}}}}
-connections:
-  - connection: a.yaml
-  - connection: b.yaml
+pipelines:
+  - pipeline: a.yaml
+  - pipeline: b.yaml
     class: backfill
     sha256: {pin}
 "
@@ -77,7 +77,7 @@ connections:
 #[test]
 fn a_wrong_shape_is_refused_at_its_path() {
     let cases = [
-        (MINIMAL.replace("kind: serve", "kind: connection"), "/kind"),
+        (MINIMAL.replace("kind: serve", "kind: pipeline"), "/kind"),
         (
             MINIMAL.replace("api_version: runnel/v1", "api_version: runnel/v2"),
             "/api_version",
@@ -103,36 +103,30 @@ fn a_wrong_shape_is_refused_at_its_path() {
             "/limits/runs",
         ),
         (
-            MINIMAL.replace("  - connection: a/connection.yaml\n", ""),
-            "/connections",
+            MINIMAL.replace("  - pipeline: a/pipeline.yaml\n", ""),
+            "/pipelines",
+        ),
+        (
+            MINIMAL.replace("pipeline: a/pipeline.yaml", "{pipeline: a.yaml, every: 30}"),
+            "/pipelines/0/every",
         ),
         (
             MINIMAL.replace(
-                "connection: a/connection.yaml",
-                "{connection: a.yaml, every: 30}",
+                "pipeline: a/pipeline.yaml",
+                "{pipeline: a.yaml, sha256: abc}",
             ),
-            "/connections/0/every",
+            "/pipelines/0/sha256",
+        ),
+        (
+            MINIMAL.replace("pipeline: a/pipeline.yaml", "{pipeline: a.yaml, after: ''}"),
+            "/pipelines/0/after",
         ),
         (
             MINIMAL.replace(
-                "connection: a/connection.yaml",
-                "{connection: a.yaml, sha256: abc}",
+                "pipeline: a/pipeline.yaml",
+                "{pipeline: a.yaml, after: [b]}",
             ),
-            "/connections/0/sha256",
-        ),
-        (
-            MINIMAL.replace(
-                "connection: a/connection.yaml",
-                "{connection: a.yaml, after: ''}",
-            ),
-            "/connections/0/after",
-        ),
-        (
-            MINIMAL.replace(
-                "connection: a/connection.yaml",
-                "{connection: a.yaml, after: [b]}",
-            ),
-            "/connections/0/after",
+            "/pipelines/0/after",
         ),
     ];
     for (yaml, path) in cases {
@@ -144,8 +138,8 @@ fn a_wrong_shape_is_refused_at_its_path() {
 #[test]
 fn a_class_above_the_process_cap_or_an_unknown_class_is_refused() {
     let over = MINIMAL.replace(
-        "connections:",
-        "classes: {backfill: {max_concurrent_runs: 3}}\nconnections:",
+        "pipelines:",
+        "classes: {backfill: {max_concurrent_runs: 3}}\npipelines:",
     );
     let failure = parse(&document(&over), Path::new("")).err().unwrap();
     assert_eq!(
@@ -153,19 +147,19 @@ fn a_class_above_the_process_cap_or_an_unknown_class_is_refused() {
         [("RNL-SERVE-CLASS-INVALID", "/classes/backfill".to_owned())]
     );
     let badly_named = MINIMAL.replace(
-        "connections:",
-        "classes: {Backfill: {max_concurrent_runs: 1}}\nconnections:",
+        "pipelines:",
+        "classes: {Backfill: {max_concurrent_runs: 1}}\npipelines:",
     );
     let failure = parse(&document(&badly_named), Path::new("")).err().unwrap();
     assert_eq!(failure.0[0].code, "RNL-SERVE-CLASS-INVALID");
     let unknown = MINIMAL.replace(
-        "connection: a/connection.yaml",
-        "{connection: a.yaml, class: backfill}",
+        "pipeline: a/pipeline.yaml",
+        "{pipeline: a.yaml, class: backfill}",
     );
     let failure = parse(&document(&unknown), Path::new("")).err().unwrap();
     assert_eq!(
         codes(failure),
-        [("RNL-SERVE-CLASS-UNKNOWN", "/connections/0/class".to_owned())]
+        [("RNL-SERVE-CLASS-UNKNOWN", "/pipelines/0/class".to_owned())]
     );
 }
 
@@ -185,8 +179,8 @@ fn a_missing_or_unreadable_file_is_refused_as_a_shape_error() {
 #[test]
 fn after_is_read_from_its_entry() {
     let yaml = MINIMAL.replace(
-        "connection: a/connection.yaml",
-        "{connection: derived.yaml, after: raw}",
+        "pipeline: a/pipeline.yaml",
+        "{pipeline: derived.yaml, after: raw}",
     );
     let (_, _, listed) = parse(&document(&yaml), Path::new("")).unwrap();
     assert_eq!(listed[0].after.as_deref(), Some("raw"));
@@ -195,13 +189,13 @@ fn after_is_read_from_its_entry() {
 /// A Runnel Transform entry, which needs no loaded configuration, on its own timer or after `after`.
 fn transform_entry(id: &str, after: Option<&str>) -> ProjectEntry {
     ProjectEntry {
-        connection: PathBuf::from(format!("{id}.yaml")),
+        pipeline: PathBuf::from(format!("{id}.yaml")),
         class: DEFAULT_CLASS.to_owned(),
         sha256: None,
         runner: EntryRunner::Transform(TransformEntry {
-            connection_id: id.to_owned(),
+            pipeline_id: id.to_owned(),
             stage: None,
-            connection_sha256: "00".repeat(32),
+            pipeline_sha256: "00".repeat(32),
         }),
         trigger: after.map_or(
             Trigger::Every {
@@ -244,11 +238,11 @@ fn a_chain_of_three_after_links_is_accepted() {
 fn an_unknown_a_looping_or_a_too_long_chain_is_refused() {
     assert_eq!(
         chain_codes(vec![transform_entry("derived", Some("raw"))]),
-        [("RNL-SERVE-AFTER-UNKNOWN", "/connections/0/after".to_owned())]
+        [("RNL-SERVE-AFTER-UNKNOWN", "/pipelines/0/after".to_owned())]
     );
     assert_eq!(
         chain_codes(vec![transform_entry("derived", Some("derived"))]),
-        [("RNL-SERVE-AFTER-CYCLE", "/connections/0/after".to_owned())]
+        [("RNL-SERVE-AFTER-CYCLE", "/pipelines/0/after".to_owned())]
     );
     assert_eq!(
         chain_codes(vec![
@@ -256,8 +250,8 @@ fn an_unknown_a_looping_or_a_too_long_chain_is_refused() {
             transform_entry("b", Some("a")),
         ]),
         [
-            ("RNL-SERVE-AFTER-CYCLE", "/connections/0/after".to_owned()),
-            ("RNL-SERVE-AFTER-CYCLE", "/connections/1/after".to_owned()),
+            ("RNL-SERVE-AFTER-CYCLE", "/pipelines/0/after".to_owned()),
+            ("RNL-SERVE-AFTER-CYCLE", "/pipelines/1/after".to_owned()),
         ]
     );
     assert_eq!(
@@ -270,36 +264,36 @@ fn an_unknown_a_looping_or_a_too_long_chain_is_refused() {
         ]),
         [(
             "RNL-SERVE-AFTER-DEPTH-EXCEEDED",
-            "/connections/4/after".to_owned()
+            "/pipelines/4/after".to_owned()
         )]
     );
 }
 
 #[test]
-fn chain_depth_counts_the_links_to_a_timed_connection() {
+fn chain_depth_counts_the_links_to_a_timed_pipeline() {
     let upstream = BTreeMap::from([("b", "a"), ("c", "b")]);
     assert_eq!(chain_depth("a", &upstream), Some(0));
     assert_eq!(chain_depth("c", &upstream), Some(2));
     assert_eq!(chain_depth("x", &BTreeMap::from([("x", "x")])), None);
 }
 
-/// A Connection document with a `transform` block is read, not loaded: the loader is never called,
+/// A Pipeline document with a `transform` block is read, not loaded: the loader is never called,
 /// and its ID, digest and cadence come from the document itself.
 #[test]
-fn a_transform_connection_is_read_without_the_loader() {
+fn a_transform_pipeline_is_read_without_the_loader() {
     let dir = std::env::temp_dir().join(format!("runnel-serve-project-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let connection = dir.join("derived.yaml");
-    let text = "api_version: runnel/v1\nkind: connection\nid: example-derived\nschedule: \"* * * * *\"\ninterval_seconds: 30\nsource:\n  manifest: origin\ndestination:\n  manifest: local\n  config:\n    path: out\n    format: parquet\nstreams:\n  - name: items\n    sync_mode: incremental\ntransform:\n  outputs:\n    items_clean: {sql: items.sql, primary_key: [id]}\n";
-    std::fs::write(&connection, text).unwrap();
-    let load: &Loader = &|_| unreachable!("a transform connection is not loaded");
-    let (runner, trigger) = load_entry(0, &connection, None, None, load).unwrap();
+    let pipeline = dir.join("derived.yaml");
+    let text = "api_version: runnel/v1\nkind: pipeline\nid: example-derived\nschedule: \"* * * * *\"\ninterval_seconds: 30\nsource:\n  manifest: origin\ndestination:\n  manifest: local\n  config:\n    path: out\n    format: parquet\nstreams:\n  - name: items\n    sync_mode: incremental\ntransform:\n  outputs:\n    items_clean: {sql: items.sql, primary_key: [id]}\n";
+    std::fs::write(&pipeline, text).unwrap();
+    let load: &Loader = &|_| unreachable!("a transform pipeline is not loaded");
+    let (runner, trigger) = load_entry(0, &pipeline, None, None, load).unwrap();
     let EntryRunner::Transform(transform) = runner else {
-        panic!("a transform connection runs in Runnel Transform");
+        panic!("a transform pipeline runs in Runnel Transform");
     };
-    assert_eq!(transform.connection_id, "example-derived");
+    assert_eq!(transform.pipeline_id, "example-derived");
     assert_eq!(
-        transform.connection_sha256,
+        transform.pipeline_sha256,
         runnel_core::digest::sha256_hex(text.as_bytes())
     );
     assert_eq!(
@@ -309,29 +303,29 @@ fn a_transform_connection_is_read_without_the_loader() {
             phase: Duration::ZERO
         }
     );
-    let (_, trigger) = load_entry(0, &connection, Some("raw".into()), None, load).unwrap();
+    let (_, trigger) = load_entry(0, &pipeline, Some("raw".into()), None, load).unwrap();
     assert_eq!(trigger, Trigger::After("raw".into()));
     assert_eq!(
-        transform_connection_id(&connection).as_deref(),
+        transform_pipeline_id(&pipeline).as_deref(),
         Some("example-derived")
     );
-    std::fs::write(&connection, text.replace("example-derived", "Not An Id")).unwrap();
-    let failure = load_entry(3, &connection, None, None, load).err().unwrap();
+    std::fs::write(&pipeline, text.replace("example-derived", "Not An Id")).unwrap();
+    let failure = load_entry(3, &pipeline, None, None, load).err().unwrap();
     assert_eq!(
         codes(failure),
-        [(TRANSFORM_INVALID, "/connections/3".to_owned())]
+        [(TRANSFORM_INVALID, "/pipelines/3".to_owned())]
     );
     std::fs::write(
-        &connection,
+        &pipeline,
         text.replace("interval_seconds: 30", "interval_seconds: 7"),
     )
     .unwrap();
-    let failure = load_entry(1, &connection, None, None, load).err().unwrap();
+    let failure = load_entry(1, &pipeline, None, None, load).err().unwrap();
     assert_eq!(
         codes(failure),
         [(
             "RNL-INTERVAL-SECONDS-INVALID",
-            "/connections/1/interval_seconds".to_owned()
+            "/pipelines/1/interval_seconds".to_owned()
         )]
     );
     let _ = std::fs::remove_dir_all(&dir);
@@ -341,13 +335,13 @@ fn a_transform_connection_is_read_without_the_loader() {
 fn an_entry_that_names_a_stage_runs_that_stage_of_an_extraction() {
     let dir = std::env::temp_dir().join(format!("runnel-serve-stage-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let connection = dir.join("pokemon.yaml");
-    let text = "api_version: runnel/v1\nkind: connection\nid: pokemon\ninterval_seconds: 60\nsource: source.yaml\ndestination: destination.yaml\nstreams:\n  - name: pokemon\n    sync_mode: full_refresh\ntransform:\n  pokemon-transform:\n    inputs: [{stream: pokemon}]\n";
-    std::fs::write(&connection, text).unwrap();
+    let pipeline = dir.join("pokemon.yaml");
+    let text = "api_version: runnel/v1\nkind: pipeline\nid: pokemon\ninterval_seconds: 60\nsource: source.yaml\ndestination: destination.yaml\nstreams:\n  - name: pokemon\n    sync_mode: full_refresh\ntransform:\n  pokemon-transform:\n    inputs: [{stream: pokemon}]\n";
+    std::fs::write(&pipeline, text).unwrap();
     let load: &Loader = &|_| unreachable!("a stage is not loaded by the process");
     let (runner, trigger) = load_entry(
         0,
-        &connection,
+        &pipeline,
         Some("pokemon".into()),
         Some("pokemon-transform".into()),
         load,
@@ -356,20 +350,20 @@ fn an_entry_that_names_a_stage_runs_that_stage_of_an_extraction() {
     let EntryRunner::Transform(transform) = runner else {
         panic!("a stage runs in Runnel Transform");
     };
-    assert_eq!(transform.connection_id, "pokemon-transform");
+    assert_eq!(transform.pipeline_id, "pokemon-transform");
     assert_eq!(transform.stage.as_deref(), Some("pokemon-transform"));
     assert_eq!(trigger, Trigger::After("pokemon".into()));
     assert_eq!(
-        transform_stage_id(&connection, "pokemon-transform").as_deref(),
+        transform_stage_id(&pipeline, "pokemon-transform").as_deref(),
         Some("pokemon-transform")
     );
-    // A stage the Connection does not hold is refused at the entry's stage.
-    let failure = load_entry(2, &connection, None, Some("nope".into()), load)
+    // A stage the Pipeline does not hold is refused at the entry's stage.
+    let failure = load_entry(2, &pipeline, None, Some("nope".into()), load)
         .err()
         .unwrap();
     assert_eq!(
         codes(failure),
-        [("RNL-STAGE-NOT-FOUND", "/connections/2/stage".to_owned())]
+        [("RNL-STAGE-NOT-FOUND", "/pipelines/2/stage".to_owned())]
     );
 }
 
@@ -377,7 +371,7 @@ fn an_entry_that_names_a_stage_runs_that_stage_of_an_extraction() {
 fn a_stage_key_is_read_from_its_entry() {
     let listed = parse(
         &document(
-            "api_version: runnel/v1\nkind: serve\nlimits: {max_concurrent_runs: 2}\nconnections:\n  - {connection: a.yaml, stage: a-transform, after: a}\n",
+            "api_version: runnel/v1\nkind: serve\nlimits: {max_concurrent_runs: 2}\npipelines:\n  - {pipeline: a.yaml, stage: a-transform, after: a}\n",
         ),
         Path::new("/srv"),
     )

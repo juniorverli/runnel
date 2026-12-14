@@ -142,7 +142,7 @@ impl ServeClock for FakeClock {
 fn test_serve_args() -> ServeArgs {
     ServeArgs {
         serve_project: None,
-        connection: Some("connection.yaml".into()),
+        pipeline: Some("pipeline.yaml".into()),
         bind: Some("127.0.0.1".into()),
         port: 8080,
         max_active_runs: 1,
@@ -168,7 +168,7 @@ fn header_idempotency_key(headers: &HeaderMap) -> String {
 #[test]
 fn scheduled_interval_30_runs_twice_at_0_and_30s_with_chained_keys() {
     let policy = IntervalPolicy::new("orders".into(), 30, 60);
-    let jitter = connection_jitter("orders", 30);
+    let jitter = pipeline_jitter("orders", 30);
     assert!(jitter < Duration::from_secs(5));
 
     let slots = Arc::new(RunSlots::new(1));
@@ -256,7 +256,7 @@ fn scheduled_interval_30_runs_twice_at_0_and_30s_with_chained_keys() {
 #[test]
 fn run_longer_than_interval_skips_second_start_and_logs_event() {
     let policy = IntervalPolicy::new("orders".into(), 30, 60);
-    let jitter = connection_jitter("orders", 30);
+    let jitter = pipeline_jitter("orders", 30);
 
     let slots = Arc::new(RunSlots::new(1));
     let stopping = Arc::new(AtomicBool::new(false));
@@ -348,7 +348,7 @@ fn run_longer_than_interval_skips_second_start_and_logs_event() {
         json!({
             "severity": "INFO",
             "message": "runnel_serve_interval_skipped",
-            "connection_id": "orders",
+            "pipeline_id": "orders",
             "start_index": 1
         })
     );
@@ -358,7 +358,7 @@ fn run_longer_than_interval_skips_second_start_and_logs_event() {
 #[test]
 fn sigterm_after_first_run_stops_further_starts() {
     let policy = IntervalPolicy::new("orders".into(), 30, 60);
-    let jitter = connection_jitter("orders", 30);
+    let jitter = pipeline_jitter("orders", 30);
 
     let slots = Arc::new(RunSlots::new(1));
     let stopping = Arc::new(AtomicBool::new(false));
@@ -426,7 +426,7 @@ fn sigterm_after_first_run_stops_further_starts() {
 #[test]
 fn sigterm_during_in_flight_run_waits_for_completion_without_next_start() {
     let policy = IntervalPolicy::new("orders".into(), 30, 60);
-    let jitter = connection_jitter("orders", 30);
+    let jitter = pipeline_jitter("orders", 30);
 
     let slots = Arc::new(RunSlots::new(1));
     let stopping = Arc::new(AtomicBool::new(false));
@@ -498,7 +498,7 @@ fn sigterm_during_in_flight_run_waits_for_completion_without_next_start() {
 #[test]
 fn failed_run_answers_502_and_lists_both_runs() {
     let policy = IntervalPolicy::new("orders".into(), 30, 60);
-    let jitter = connection_jitter("orders", 30);
+    let jitter = pipeline_jitter("orders", 30);
 
     let slots = Arc::new(RunSlots::new(1));
     let stopping = Arc::new(AtomicBool::new(false));
@@ -567,9 +567,9 @@ fn failed_run_answers_502_and_lists_both_runs() {
 }
 
 #[test]
-fn connection_active_refusal_counts_as_skipped_not_failed() {
+fn pipeline_active_refusal_counts_as_skipped_not_failed() {
     let policy = IntervalPolicy::new("orders".into(), 30, 60);
-    let jitter = connection_jitter("orders", 30);
+    let jitter = pipeline_jitter("orders", 30);
 
     let slots = Arc::new(RunSlots::new(1));
     let stopping = Arc::new(AtomicBool::new(false));
@@ -584,7 +584,7 @@ fn connection_active_refusal_counts_as_skipped_not_failed() {
         } else {
             (
                 502,
-                br#"{"code":"connection_active","run_id":"held-by-peer"}"#.to_vec(),
+                br#"{"code":"pipeline_active","run_id":"held-by-peer"}"#.to_vec(),
             )
         }
     });
@@ -636,23 +636,20 @@ fn connection_active_refusal_counts_as_skipped_not_failed() {
 }
 
 #[test]
-fn jitter_is_deterministic_per_connection_bounded_and_differs_across_connections() {
-    assert_eq!(
-        connection_jitter("orders", 30),
-        connection_jitter("orders", 30)
-    );
+fn jitter_is_deterministic_per_pipeline_bounded_and_differs_across_pipelines() {
+    assert_eq!(pipeline_jitter("orders", 30), pipeline_jitter("orders", 30));
     let distinct: BTreeSet<u128> = (0..10)
-        .map(|i| connection_jitter(&format!("connection-{i}"), 30).as_millis())
+        .map(|i| pipeline_jitter(&format!("pipeline-{i}"), 30).as_millis())
         .collect();
     assert!(
         distinct.len() > 1,
-        "jitter must vary across connections: {distinct:?}"
+        "jitter must vary across pipelines: {distinct:?}"
     );
 
     for interval in [1, 2, 3, 5, 10, 12, 15, 20, 30, 60, 120] {
         let cap_ms = 5_000u128.min(u128::from(interval) * 1_000 / 4);
         for i in 0..50 {
-            let jitter = connection_jitter(&format!("conn-{i}"), interval);
+            let jitter = pipeline_jitter(&format!("conn-{i}"), interval);
             assert!(
                 jitter.as_millis() < cap_ms,
                 "jitter {jitter:?} exceeded cap {cap_ms} ms for interval {interval}"
@@ -664,7 +661,7 @@ fn jitter_is_deterministic_per_connection_bounded_and_differs_across_connections
 #[test]
 fn redelivery_returns_finished_runs_reused_and_runs_idle_runs_again() {
     let policy = IntervalPolicy::new("orders".into(), 30, 60);
-    let jitter = connection_jitter("orders", 30);
+    let jitter = pipeline_jitter("orders", 30);
     let schedule_time = "2026-09-28T12:06:00Z";
     let key = header_idempotency_key(&scheduler_headers(schedule_time));
 
@@ -772,7 +769,7 @@ fn redelivery_returns_finished_runs_reused_and_runs_idle_runs_again() {
 fn deadline_stops_loop_and_busy_slot_on_first_start_answers_503_and_unscheduled_runs_once() {
     // 1. Busy slot at start 0 returns 503 service_busy without calling runner.
     let policy = IntervalPolicy::new("orders".into(), 30, 60);
-    let jitter = connection_jitter("orders", 30);
+    let jitter = pipeline_jitter("orders", 30);
     let slots = RunSlots::new(1);
     let held = slots.try_acquire().unwrap();
     let stopping = AtomicBool::new(false);
@@ -875,7 +872,7 @@ fn interval_workers_continue_the_trace_of_the_request() {
     use opentelemetry::trace::TraceContextExt;
     const PARENT: &str = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
     let policy = IntervalPolicy::new("orders".into(), 30, 60);
-    let jitter = connection_jitter("orders", 30);
+    let jitter = pipeline_jitter("orders", 30);
     let slots = Arc::new(RunSlots::new(1));
     let stopping = Arc::new(AtomicBool::new(false));
     let clock = FakeClock::new();
@@ -942,7 +939,7 @@ fn failure_streak_backoff_skips_ticks_exponentially_and_resets_on_success() {
 
     let policy = IntervalPolicy::new("orders".into(), 10, 60)
         .with_failure_backoff(Some(FailureBackoffPolicy::new(Duration::from_secs(20))));
-    let jitter = connection_jitter("orders", 10);
+    let jitter = pipeline_jitter("orders", 10);
 
     let slots = Arc::new(RunSlots::new(1));
     let stopping = Arc::new(AtomicBool::new(false));
@@ -1037,7 +1034,7 @@ fn failure_streak_backoff_skips_ticks_exponentially_and_resets_on_success() {
 #[test]
 fn one_second_interval_never_overlaps_a_run_still_going() {
     let policy = IntervalPolicy::new("orders".into(), 1, 60);
-    let jitter = connection_jitter("orders", 1);
+    let jitter = pipeline_jitter("orders", 1);
 
     let slots = Arc::new(RunSlots::new(4));
     let stopping = Arc::new(AtomicBool::new(false));
@@ -1120,7 +1117,7 @@ fn one_second_failures_back_off_instead_of_retrying_every_tick() {
 
     let policy = IntervalPolicy::new("orders".into(), 1, 60)
         .with_failure_backoff(Some(FailureBackoffPolicy::default()));
-    let jitter = connection_jitter("orders", 1);
+    let jitter = pipeline_jitter("orders", 1);
 
     let slots = Arc::new(RunSlots::new(1));
     let stopping = Arc::new(AtomicBool::new(false));

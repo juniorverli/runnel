@@ -177,16 +177,16 @@ fn classifier_shape_and_location_have_the_same_validation_and_compile_verdict() 
     ] {
         let mut auth = refresh_grant();
         auth[field] = bad;
-        let (source, connection) = documents(auth.clone(), GRANT_SECRETS);
-        assert!(compile(&source, &connection).is_err(), "{field}");
-        assert!(!validate(&auth, &connection).is_empty(), "{field}");
+        let (source, pipeline) = documents(auth.clone(), GRANT_SECRETS);
+        assert!(compile(&source, &pipeline).is_err(), "{field}");
+        assert!(!validate(&auth, &pipeline).is_empty(), "{field}");
     }
     let mut auth = custom();
     auth["refresh_token_updater"] =
         json!({"refresh_token_config_path":["refresh_token"],"refresh_token_error_key":"other"});
-    let (source, connection) = documents(auth.clone(), GRANT_SECRETS);
-    assert!(compile(&source, &connection).is_err());
-    assert!(!validate(&auth, &connection).is_empty());
+    let (source, pipeline) = documents(auth.clone(), GRANT_SECRETS);
+    assert!(compile(&source, &pipeline).is_err());
+    assert!(!validate(&auth, &pipeline).is_empty());
 }
 
 #[test]
@@ -199,14 +199,14 @@ fn messages_are_opaque_strings_not_templates_or_nested_components() {
         "authenticator":"{{ config['client_secret'] }}",
         "api_token":"CANARY message"
     });
-    let (source, connection) = documents(auth.clone(), GRANT_SECRETS);
-    assert!(validate(&auth, &connection).is_empty());
-    assert!(compile(&source, &connection).is_ok());
+    let (source, pipeline) = documents(auth.clone(), GRANT_SECRETS);
+    assert!(validate(&auth, &pipeline).is_empty());
+    assert!(compile(&source, &pipeline).is_ok());
     let clock = TestClock::default();
     let mut http = Http::new(&clock, vec![(400, json!({"error":"invalid_grant"}))]);
     let mut secrets = Secrets::default();
     let mut sink = Sink::default();
-    let error = compile(&source, &connection)
+    let error = compile(&source, &pipeline)
         .unwrap()
         .execute(
             &mut http,
@@ -337,8 +337,8 @@ fn empty_updater_alias_accepts_an_outer_classifier() {
     auth["refresh_token_error_status_codes"] = json!([400]);
     auth["refresh_token_error_key"] = json!("error");
     auth["refresh_token_error_values"] = json!(["invalid_grant"]);
-    let (source, connection) = documents(auth, GRANT_SECRETS);
-    assert!(compile(&source, &connection).is_ok());
+    let (source, pipeline) = documents(auth, GRANT_SECRETS);
+    assert!(compile(&source, &pipeline).is_ok());
 }
 
 #[test]

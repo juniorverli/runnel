@@ -26,7 +26,7 @@ fn gc_bounds_outside_their_ranges_are_refused() {
         assert_eq!(output.status.code(), Some(2), "{args:?}");
         assert_eq!(
             String::from_utf8_lossy(&output.stdout),
-            "{\"code\":\"gc_scope_invalid\",\"hint\":\"Specify a valid connection and control store scope.\"}\n",
+            "{\"code\":\"gc_scope_invalid\",\"hint\":\"Specify a valid pipeline and control store scope.\"}\n",
             "{args:?}"
         );
         assert!(output.stderr.is_empty(), "{args:?}");
@@ -41,22 +41,22 @@ fn gc_refusals_match_the_runnel_matrix_rows() {
     let rows: [(&[&str], &str, &str); 5] = [
         (
             &["gc", "--min-age-hours", "0", "--json"],
-            "{\"code\":\"gc_scope_invalid\",\"hint\":\"Specify a valid connection and control store scope.\"}\n",
+            "{\"code\":\"gc_scope_invalid\",\"hint\":\"Specify a valid pipeline and control store scope.\"}\n",
             "",
         ),
         (
-            &["gc", "--connection", "missing.yaml", "--json"],
-            "{\"code\":\"RNL-CONFIGURATION-INVALID\",\"hint\":\"Run runnel validate against the same connection and fix the diagnostics.\"}\n",
+            &["gc", "--pipeline", "missing.yaml", "--json"],
+            "{\"code\":\"RNL-CONFIGURATION-INVALID\",\"hint\":\"Run runnel validate against the same pipeline and fix the diagnostics.\"}\n",
             "",
         ),
         (
-            &["gc", "--connection", "missing.yaml"],
+            &["gc", "--pipeline", "missing.yaml"],
             "",
             "Garbage collection failed: RNL-CONFIGURATION-INVALID\n",
         ),
         (
             &["gc", "--json"],
-            "{\"code\":\"RNL-CONFIGURATION-INVALID\",\"hint\":\"Run runnel validate against the same connection and fix the diagnostics.\"}\n",
+            "{\"code\":\"RNL-CONFIGURATION-INVALID\",\"hint\":\"Run runnel validate against the same pipeline and fix the diagnostics.\"}\n",
             "",
         ),
         (
@@ -90,7 +90,7 @@ fn gc_refusals_match_the_runnel_matrix_rows() {
 fn gc_without_a_complete_input_selection_is_refused_before_storage() {
     let cases: [&[&str]; 3] = [
         &[],
-        &["--connection", "missing-gc-connection.yaml"],
+        &["--pipeline", "missing-gc-pipeline.yaml"],
         &["--files", "--delete"],
     ];
     for args in cases {
@@ -98,7 +98,7 @@ fn gc_without_a_complete_input_selection_is_refused_before_storage() {
         assert_eq!(output.status.code(), Some(2), "{args:?}");
         assert_eq!(
             String::from_utf8_lossy(&output.stdout),
-            "{\"code\":\"RNL-CONFIGURATION-INVALID\",\"hint\":\"Run runnel validate against the same connection and fix the diagnostics.\"}\n",
+            "{\"code\":\"RNL-CONFIGURATION-INVALID\",\"hint\":\"Run runnel validate against the same pipeline and fix the diagnostics.\"}\n",
             "{args:?}"
         );
         assert!(output.stderr.is_empty(), "{args:?}");
@@ -122,18 +122,18 @@ streams:
     records_path: []
     schema: { type: object }
 "#;
-    let connection = "api_version: runnel/v1\nkind: connection\nid: local-test\nsource:\n  manifest: local-test\ndestination:\n  manifest: duckdb\n  config:\n    path: gc-refusal.duckdb\nstreams:\n  - name: items\n    sync_mode: full_refresh\noutput:\n  table_prefix: runnel\n  write_mode: overwrite\n  schema: {type: object, additionalProperties: true}\n";
+    let pipeline = "api_version: runnel/v1\nkind: pipeline\nid: local-test\nsource:\n  manifest: local-test\ndestination:\n  manifest: duckdb\n  config:\n    path: gc-refusal.duckdb\nstreams:\n  - name: items\n    sync_mode: full_refresh\noutput:\n  table_prefix: runnel\n  write_mode: overwrite\n  schema: {type: object, additionalProperties: true}\n";
     let dir = std::env::temp_dir().join(format!("runnel-ops-gc-not-gcs-{}", std::process::id()));
-    std::fs::create_dir_all(dir.join("connections")).unwrap();
+    std::fs::create_dir_all(dir.join("pipelines")).unwrap();
     std::fs::create_dir_all(dir.join("manifests/local-test")).unwrap();
     std::fs::write(dir.join("manifests/local-test/manifest.yaml"), source).unwrap();
-    std::fs::write(dir.join("connections/connection.yaml"), connection).unwrap();
+    std::fs::write(dir.join("pipelines/pipeline.yaml"), pipeline).unwrap();
     let mut outputs = Vec::new();
     for json in [true, false] {
         let mut command = Command::new(env!("CARGO_BIN_EXE_runnel-ops"));
         command
             .current_dir(&dir)
-            .args(["gc", "--connection", "connections/connection.yaml"])
+            .args(["gc", "--pipeline", "pipelines/pipeline.yaml"])
             .stdin(std::process::Stdio::null());
         if json {
             command.arg("--json");
@@ -149,14 +149,14 @@ streams:
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(
         entries,
-        ["connections", "manifests"],
+        ["pipelines", "manifests"],
         "a refused gc must not create a database or sidecar"
     );
     let json_output = &outputs[0];
     assert_eq!(json_output.status.code(), Some(2));
     assert_eq!(
         String::from_utf8_lossy(&json_output.stdout),
-        "{\"code\":\"RNL-DESTINATION-OPERATION-UNSUPPORTED\",\"destination_type\":\"duckdb\",\"hint\":\"Select a connection whose destination type supports the command; the output names the refused type.\"}\n"
+        "{\"code\":\"RNL-DESTINATION-OPERATION-UNSUPPORTED\",\"destination_type\":\"duckdb\",\"hint\":\"Select a pipeline whose destination type supports the command; the output names the refused type.\"}\n"
     );
     assert!(json_output.stderr.is_empty());
     let text_output = &outputs[1];
@@ -178,8 +178,8 @@ fn valid_gc_bounds_without_cloud_support_are_refused_before_reading_configuratio
         "1",
         "--min-age-hours",
         "1",
-        "--connection",
-        "missing-gc-connection-must-not-be-read.yaml",
+        "--pipeline",
+        "missing-gc-pipeline-must-not-be-read.yaml",
     ]);
     assert_eq!(output.status.code(), Some(2));
     assert_eq!(

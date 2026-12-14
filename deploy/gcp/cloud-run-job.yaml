@@ -15,10 +15,10 @@ spec:
           containers:
             - name: runnel
               image: "<artifact-registry-image>@sha256:<image-digest>"
-              args: ["run", "--connection", "gs://<config-bucket>/_runnel/config/connections/<connection>.yaml"]
+              args: ["run", "--pipeline", "gs://<config-bucket>/_runnel/config/pipelines/<pipeline>.yaml"]
               env:
-                - name: RUNNEL_CONNECTION_CONFIG_SHA256
-                  value: "<connection-sha256>"
+                - name: RUNNEL_PIPELINE_CONFIG_SHA256
+                  value: "<pipeline-sha256>"
                 # BigQuery requires a control bucket. GCS output keeps state in its data bucket.
                 - name: RUNNEL_CONTROL_BUCKET
                   value: "<control-bucket>"

@@ -3,14 +3,14 @@
 //! A topic holds no cursor, so the cursor, the run lease and the receipt of every run live in the
 //! control location of the destination document (a directory here). These runs prove what that
 //! gives: a second run reads from the cursor the first committed, a publication whose
-//! acknowledgement was lost is sent again by the retry, two runs of one connection cannot both
+//! acknowledgement was lost is sent again by the retry, two runs of one pipeline cannot both
 //! publish, and a pointer write that fails after the topic took the batches leaves the cursor where
 //! it was, so the retry publishes them again (the delivery is at-least-once).
 
 #[path = "../../../../dev/test-fixtures/src/buffered_run.rs"]
 mod buffered_run;
-#[path = "../../../../dev/test-fixtures/src/connection.rs"]
-mod fixture_connection;
+#[path = "../../../../dev/test-fixtures/src/pipeline.rs"]
+mod fixture_pipeline;
 #[path = "../../../../dev/test-fixtures/src/incremental_run.rs"]
 mod incremental_run;
 
@@ -213,7 +213,7 @@ fn a_retry_after_a_lost_acknowledgement_publishes_the_same_rows_again() {
     );
 }
 
-/// While one run publishes, a second run of the same connection is refused: the lease is held, so
+/// While one run publishes, a second run of the same pipeline is refused: the lease is held, so
 /// only one run at a time reaches the topic.
 #[test]
 fn two_competing_runs_do_not_both_publish() {
@@ -257,7 +257,7 @@ fn two_competing_runs_do_not_both_publish() {
         .unwrap()
         .take()
         .expect("the rival run happened");
-    assert_eq!(failure_code(&rival.result), "connection_active");
+    assert_eq!(failure_code(&rival.result), "pipeline_active");
     assert!(rival.publishes().is_empty());
 }
 
@@ -358,7 +358,7 @@ fn six_records() -> Vec<Value> {
 
 /// The write phase has the time the lease leaves, and no more. A topic that takes an hour for its
 /// first batch has used it all: the second and third batch are never sent, so the write cannot
-/// outlive the lease and overlap the next run of the connection.
+/// outlive the lease and overlap the next run of the pipeline.
 #[test]
 fn a_slow_topic_does_not_publish_past_the_lease() {
     let (_documents, _, loaded) = setup("pubsub-slow");

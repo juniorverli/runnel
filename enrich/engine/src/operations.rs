@@ -465,7 +465,7 @@ fn read_classification(
             reader.push(
                 "ENR-CLASSIFICATION-MODE-INVALID",
                 &format!("{at}/labels"),
-                "A smart classification takes its labels from the taxonomy file, not from the connection.",
+                "A smart classification takes its labels from the taxonomy file, not from the pipeline.",
             );
         }
         let propose = map.get("propose").and_then(|v| read_propose(reader, v, at));

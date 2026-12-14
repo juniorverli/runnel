@@ -10,9 +10,9 @@ fn explicit_source_identity_is_stable_scoped_and_never_echoed_on_error() {
     let digest = "a".repeat(64);
     let legacy = bind_source_identity(&json!({}), digest.clone()).unwrap();
     assert_eq!(legacy, digest);
-    let connection = json!({"source_identity":"tenant-a/usw2", "config":{"timeout":1},
+    let pipeline = json!({"source_identity":"tenant-a/usw2", "config":{"timeout":1},
         "secrets":{"token":"projects/p/secrets/s/versions/1"}});
-    let bound = bind_source_identity(&connection, digest.clone()).unwrap();
+    let bound = bind_source_identity(&pipeline, digest.clone()).unwrap();
     assert_ne!(bound, legacy);
     let rotated = json!({"source_identity":"tenant-a/usw2", "config":{"timeout":30},
         "secrets":{"token":"projects/p/secrets/s/versions/2"}});
@@ -26,7 +26,7 @@ fn explicit_source_identity_is_stable_scoped_and_never_echoed_on_error() {
     );
     assert_ne!(
         bound,
-        bind_source_identity(&connection, "b".repeat(64)).unwrap()
+        bind_source_identity(&pipeline, "b".repeat(64)).unwrap()
     );
     for invalid in [
         json!(null),

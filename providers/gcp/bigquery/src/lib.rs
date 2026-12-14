@@ -25,8 +25,8 @@ pub use runtime::BigQueryRuntime;
 pub use source::{BigQuerySource, register_source};
 
 #[cfg(test)]
-#[path = "../../../../dev/test-fixtures/src/connection.rs"]
-mod fixture_connection;
+#[path = "../../../../dev/test-fixtures/src/pipeline.rs"]
+mod fixture_pipeline;
 #[cfg(test)]
 #[path = "../tests/unit/tests.rs"]
 mod tests;

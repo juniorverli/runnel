@@ -280,7 +280,7 @@ impl Bundle {
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
         let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(root.join("connections")).unwrap();
+        std::fs::create_dir_all(root.join("pipelines")).unwrap();
         std::fs::create_dir_all(root.join("manifests/event-feed")).unwrap();
         let mut manifest = EXAMPLE.replace(
             "https://events.example.com/v1/",
@@ -292,10 +292,10 @@ impl Bundle {
         }
         std::fs::write(root.join("manifests/event-feed/manifest.yaml"), manifest).unwrap();
         std::fs::write(
-            root.join("connections/connection.yaml"),
+            root.join("pipelines/pipeline.yaml"),
             format!(
                 "api_version: runnel/v1
-kind: connection
+kind: pipeline
 id: event-feed
 source:
   manifest: event-feed
@@ -387,10 +387,10 @@ streams:
     fn command(&self, args: &[&str]) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_runnel"));
         command
-            .current_dir(self.root.join("connections"))
+            .current_dir(self.root.join("pipelines"))
             .args(args)
             .env_remove("RUNNEL_CONTROL_BUCKET")
-            .env_remove("RUNNEL_CONNECTION_CONFIG_SHA256")
+            .env_remove("RUNNEL_PIPELINE_CONFIG_SHA256")
             .env_remove("RUNNEL_TEST_EGRESS_STRICT");
         for (key, value) in &self.env {
             command.env(key, value);
@@ -402,15 +402,15 @@ streams:
         output_within(self.command(&[
             "run",
             "--json",
-            "--connection",
-            "connection.yaml",
+            "--pipeline",
+            "pipeline.yaml",
             "--idempotency-key",
             key,
         ]))
     }
 
     fn validate(&self) -> Output {
-        output_within(self.command(&["validate", "--json", "--connection", "connection.yaml"]))
+        output_within(self.command(&["validate", "--json", "--pipeline", "pipeline.yaml"]))
     }
 }
 
@@ -491,7 +491,7 @@ fn local_committed_token(store: &Path) -> Option<String> {
     if !objects_dir.is_dir() {
         return None;
     }
-    let marker = b"connections/event-feed/commit-pointer.json";
+    let marker = b"pipelines/event-feed/commit-pointer.json";
     for entry in std::fs::read_dir(&objects_dir).ok()? {
         let bytes = std::fs::read(entry.ok()?.path()).ok()?;
         if let Some(pos) = bytes
@@ -718,8 +718,8 @@ fn a_signal_ends_the_run_and_discards_the_open_batch() {
         .command(&[
             "run",
             "--json",
-            "--connection",
-            "connection.yaml",
+            "--pipeline",
+            "pipeline.yaml",
             "--idempotency-key",
             "stream-sig-1",
         ])
@@ -1204,14 +1204,14 @@ fn custom_local_bundle(port: u16, manifest: &str) -> Bundle {
     ));
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&store);
-    std::fs::create_dir_all(root.join("connections")).unwrap();
+    std::fs::create_dir_all(root.join("pipelines")).unwrap();
     std::fs::create_dir_all(root.join("manifests/event-feed")).unwrap();
     std::fs::write(root.join("manifests/event-feed/manifest.yaml"), manifest).unwrap();
     std::fs::write(
-        root.join("connections/connection.yaml"),
+        root.join("pipelines/pipeline.yaml"),
         format!(
             "api_version: runnel/v1
-kind: connection
+kind: pipeline
 id: event-feed
 source:
   manifest: event-feed
@@ -1445,10 +1445,10 @@ fn ndjson_three_readings(seq: u64) -> String {
 
 #[cfg(feature = "localfs")]
 fn with_run_limit(bundle: &Bundle, max_records: u32) {
-    let connection = bundle.root.join("connections/connection.yaml");
-    let mut text = std::fs::read_to_string(&connection).unwrap();
+    let pipeline = bundle.root.join("pipelines/pipeline.yaml");
+    let mut text = std::fs::read_to_string(&pipeline).unwrap();
     text.push_str(&format!("limits:\n  max_records: {max_records}\n"));
-    std::fs::write(&connection, text).unwrap();
+    std::fs::write(&pipeline, text).unwrap();
 }
 
 #[cfg(feature = "localfs")]
@@ -1873,18 +1873,18 @@ streams:
 
 #[cfg(feature = "localfs")]
 #[test]
-fn websocket_plain_text_is_refused_for_a_host_the_connection_does_not_list() {
+fn websocket_plain_text_is_refused_for_a_host_the_pipeline_does_not_list() {
     let server = WsServer::start();
     server.push(1, ndjson_reading(1, "ws"));
     let bundle = custom_local_bundle(server.port, &ws_manifest(server.port));
-    let connection = bundle.root.join("connections/connection.yaml");
-    let text = std::fs::read_to_string(&connection).unwrap();
+    let pipeline = bundle.root.join("pipelines/pipeline.yaml");
+    let text = std::fs::read_to_string(&pipeline).unwrap();
     let without = text
         .lines()
         .filter(|line| !line.contains("insecure_http_hosts"))
         .collect::<Vec<_>>()
         .join("\n");
-    std::fs::write(&connection, without).unwrap();
+    std::fs::write(&pipeline, without).unwrap();
     let output = bundle.run("stream-ws-plain-1");
     assert!(!output.status.success(), "{}", rendered(&output));
     assert!(
@@ -2131,7 +2131,7 @@ mod killed_between_staging_and_commit {
     use runnel_local::{LocalObjectStore, LocalStagingGarbage, LocalStagingGcOptions};
     use serde_json::Value;
 
-    const CONNECTION: &str = "event-feed";
+    const PIPELINE: &str = "event-feed";
     const STREAM: &str = "readings";
     const TIMEOUT: Duration = Duration::from_secs(30);
     /// The process waits after the second staged part: the first batch is committed by then.
@@ -2191,8 +2191,8 @@ mod killed_between_staging_and_commit {
             .command(&[
                 "run",
                 "--json",
-                "--connection",
-                "connection.yaml",
+                "--pipeline",
+                "pipeline.yaml",
                 "--idempotency-key",
                 key,
             ])
@@ -2276,7 +2276,7 @@ mod killed_between_staging_and_commit {
     /// The commit pointer: the cursor, the lease and the references to the committed parts.
     fn pointer(bundle: &Bundle) -> Value {
         let observed = open(bundle)
-            .read(&pointer_path(CONNECTION), TIMEOUT)
+            .read(&pointer_path(PIPELINE), TIMEOUT)
             .expect("read the pointer")
             .expect("a commit pointer");
         serde_json::from_slice(&observed.bytes).expect("the pointer is JSON")
@@ -2307,14 +2307,14 @@ mod killed_between_staging_and_commit {
         let mut rows = Vec::new();
         let _: Option<_> = read_view_increment(
             &mut store,
-            CONNECTION,
+            PIPELINE,
             &key,
             TIMEOUT,
             None::<&ViewCursor>,
             |store, identity, batch: &[ObjectRef]| {
                 let schema = runnel_core::commit::read_schema_document(
                     store,
-                    CONNECTION,
+                    PIPELINE,
                     &identity.schema,
                     TIMEOUT,
                 )
@@ -2364,13 +2364,13 @@ mod killed_between_staging_and_commit {
         }
     }
 
-    /// The staged parts of the connection that no committed view and no history entry names.
+    /// The staged parts of the pipeline that no committed view and no history entry names.
     fn unreferenced(bundle: &Bundle) -> Vec<String> {
         let pointer = pointer(bundle);
         let mut referenced = BTreeSet::new();
         paths_named(&pointer["streams"], &mut referenced);
         paths_named(&pointer["history"], &mut referenced);
-        let prefix = format!("{}/{CONNECTION}/", hidden_area::staging_root(""));
+        let prefix = format!("{}/{PIPELINE}/", hidden_area::staging_root(""));
         open(bundle)
             .list(&prefix, TIMEOUT)
             .expect("list the staged parts")
@@ -2404,7 +2404,7 @@ mod killed_between_staging_and_commit {
             .expect("a store");
         store
             .collect_staging_garbage(
-                CONNECTION,
+                PIPELINE,
                 Utc::now() + chrono::Duration::days(1),
                 &LocalStagingGcOptions {
                     min_age: Duration::from_secs(3600),
@@ -2465,7 +2465,7 @@ mod killed_between_staging_and_commit {
         let early = bundle.run("restart-early");
         assert!(!early.status.success(), "{context}: {}", rendered(&early));
         assert!(
-            rendered(&early).contains("connection_active"),
+            rendered(&early).contains("pipeline_active"),
             "{context}: {}",
             rendered(&early)
         );

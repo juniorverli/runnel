@@ -2,15 +2,15 @@
 
 mod common;
 
-use common::{connection, edited, enrich_of, yaml_file};
+use common::{edited, enrich_of, pipeline, yaml_file};
 use runnel_enrich::{
     EnrichBlock, ModelPart, ModelRequest, call_key, canonical_json, operation_digest,
     output_digest, parse_enrich, parse_taxonomy,
 };
 use serde_json::{Value, json};
 
-fn block_of(connection: &Value) -> EnrichBlock {
-    parse_enrich(enrich_of(connection), connection, None).expect("valid")
+fn block_of(pipeline: &Value) -> EnrichBlock {
+    parse_enrich(enrich_of(pipeline), pipeline, None).expect("valid")
 }
 
 /// The digest of every operation of the example, with the prompt text and the taxonomy file the
@@ -35,7 +35,7 @@ fn digests(block: &EnrichBlock) -> Vec<(String, String)> {
 
 #[test]
 fn each_operation_has_a_golden_digest() {
-    let block = block_of(&connection());
+    let block = block_of(&pipeline());
     let got = digests(&block);
     let golden = [
         (
@@ -65,7 +65,7 @@ fn each_operation_has_a_golden_digest() {
 
 #[test]
 fn reordering_yaml_keys_does_not_change_a_digest() {
-    let original = digests(&block_of(&connection()));
+    let original = digests(&block_of(&pipeline()));
     // The same document with every object's keys in reverse order.
     fn reversed(value: &Value) -> Value {
         match value {
@@ -80,8 +80,8 @@ fn reordering_yaml_keys_does_not_change_a_digest() {
             other => other.clone(),
         }
     }
-    let connection = reversed(&connection());
-    assert_eq!(digests(&block_of(&connection)), original);
+    let pipeline = reversed(&pipeline());
+    assert_eq!(digests(&block_of(&pipeline)), original);
 }
 
 #[test]
@@ -92,7 +92,7 @@ fn canonical_json_sorts_keys_at_every_level() {
 
 #[test]
 fn what_changes_the_result_changes_the_digest() {
-    let base = digests(&block_of(&connection()));
+    let base = digests(&block_of(&pipeline()));
     let digest_of = |digests: &[(String, String)], name: &str| {
         digests.iter().find(|(n, _)| n == name).unwrap().1.clone()
     };
@@ -153,7 +153,7 @@ fn what_changes_the_result_changes_the_digest() {
         seed: 1,
         max_output_tokens: 8192,
         thinking_budget: 0,
-        connection: "connection".to_owned(),
+        pipeline: "pipeline".to_owned(),
         operation: "operation".to_owned(),
     };
     let key = call_key(&request);
@@ -170,7 +170,7 @@ fn what_changes_the_result_changes_the_digest() {
 
 #[test]
 fn the_digest_follows_the_prompt_text_and_the_taxonomy_identity() {
-    let block = block_of(&connection());
+    let block = block_of(&pipeline());
     let summary = block.outputs[0]
         .operations
         .iter()
@@ -186,7 +186,7 @@ fn the_digest_follows_the_prompt_text_and_the_taxonomy_identity() {
 
 #[test]
 fn the_output_digest_follows_its_operations() {
-    let block = block_of(&connection());
+    let block = block_of(&pipeline());
     let base = output_digest(&block, &block.outputs[0], &|_| None, &|_| None);
     let changed = block_of(&edited(|c| {
         c["enrich"]["model"]["name"] = json!("gemini-3-flash");

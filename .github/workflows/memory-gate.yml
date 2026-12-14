@@ -9,7 +9,7 @@ on:
     branches:
       - main
   workflow_dispatch:
-  # The release pipeline calls this workflow on every release candidate (PRD NFR-9).
+  # The release workflow calls this workflow on every release candidate (PRD NFR-9).
   workflow_call:
   schedule:
     - cron: '17 5 * * 1'

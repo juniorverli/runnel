@@ -1,18 +1,18 @@
 # Release
 
-This page holds the release rules of the production image: the procedure, what the pipeline proves, how to verify a published image, and the base-image pins.
+This page holds the release rules of the production image: the procedure, what the workflow proves, how to verify a published image, and the base-image pins.
 
-The pipeline is `.github/workflows/release.yml`. It has run on GitHub as a dry run; no tagged publication has happened yet. Every statement below about what a tag push does describes the workflow text and the Rust tests that hold it (`runnel/cli/tests/release_pipeline.rs`), not an observed publication.
+The workflow is `.github/workflows/release.yml`. It has run on GitHub as a dry run; no tagged publication has happened yet. Every statement below about what a tag push does describes the workflow text and the Rust tests that hold it (`runnel/cli/tests/release_workflow.rs`), not an observed publication.
 
 ## Release procedure
 
 1. Move `## [Unreleased]` in `CHANGELOG.md` to `## [X.Y.Z] - YYYY-MM-DD` and leave a new empty `## [Unreleased]` above it. The section must not be empty.
 2. Set `version = "X.Y.Z"` (or `"X.Y.Z-rc.N"` for a candidate) in the `[workspace.package]` table of `Cargo.toml`, and let `Cargo.lock` follow. A candidate's section in `CHANGELOG.md` is then `## [X.Y.Z-rc.N]`.
-3. Run the toolchain and pin tests: `cargo test -p runnel --test toolchain_agreement --test dockerfile_pins --test workflow_policy --test release_pipeline`.
+3. Run the toolchain and pin tests: `cargo test -p runnel --test toolchain_agreement --test dockerfile_pins --test workflow_policy --test release_workflow`.
 4. Start the workflow by hand first (Actions, Release, Run workflow). A manual run is always a dry run, see [Dry run](#dry-run). Then push `vX.Y.Z-rc.1`. That run publishes a GitHub pre-release and a signed image tagged `X.Y.Z-rc.1`, and nothing under a floating tag.
 5. Push `vX.Y.Z` from the commit that passed the dry run.
 
-A tag that is not `vX.Y.Z` or `vX.Y.Z-rc.N` does not start the pipeline. The two tag filters are glob patterns, not regular expressions: `+` repeats the character class before it and `.` is literal. `v0.1.0-rc.1` matches the second filter only. A release candidate is created as a pre-release and is never marked as the latest release.
+A tag that is not `vX.Y.Z` or `vX.Y.Z-rc.N` does not start the workflow. The two tag filters are glob patterns, not regular expressions: `+` repeats the character class before it and `.` is literal. `v0.1.0-rc.1` matches the second filter only. A release candidate is created as a pre-release and is never marked as the latest release.
 
 ## Dry run
 
@@ -56,8 +56,8 @@ The provenance attestation is read the same way with `--format '{{ json .Provena
 
 ## Decisions
 
-- **Registry.** The pipeline pushes to GitHub Container Registry, `ghcr.io/juniorverli/runnel`, with the job's `GITHUB_TOKEN` (`packages: write`). The maintainers chose this registry and image name. To change it, edit the one `REGISTRY` value in `release.yml` and the login step that uses it; the image name is built from that value and `GITHUB_REPOSITORY`.
-- **No floating tags.** The pipeline never pushes `latest` or any other moving tag. Each image is tagged `<version>` (the index) and `<version>-amd64`, `<version>-arm64`, and is deployed by digest. `release_pipeline.rs` fails when the workflow contains the text `:latest`, or a push or an index creation without a version tag.
+- **Registry.** The workflow pushes to GitHub Container Registry, `ghcr.io/juniorverli/runnel`, with the job's `GITHUB_TOKEN` (`packages: write`). The maintainers chose this registry and image name. To change it, edit the one `REGISTRY` value in `release.yml` and the login step that uses it; the image name is built from that value and `GITHUB_REPOSITORY`.
+- **No floating tags.** The workflow never pushes `latest` or any other moving tag. Each image is tagged `<version>` (the index) and `<version>-amd64`, `<version>-arm64`, and is deployed by digest. `release_workflow.rs` fails when the workflow contains the text `:latest`, or a push or an index creation without a version tag.
 - **Cosign.** The workflow installs cosign with `go install github.com/sigstore/cosign/v2/cmd/cosign@v2.6.5` (released 2026-08-06), so no third-party action is trusted. The Go module proxy and the checksum database pin the code. Move to a newer v2 release by editing `COSIGN_VERSION`, after the release is at least 14 days old.
 - **The `runtime` and `ops` images.** These are the two targets of `deploy/Dockerfile` after its `builder` and `base` stages, and both are released.
 

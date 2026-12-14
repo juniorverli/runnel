@@ -83,7 +83,7 @@ pub fn label_set_digest(labels: &[Label]) -> String {
     text_digest(&canonical_json(&value))
 }
 
-/// The identity of a manual classification's taxonomy, from the labels the connection lists.
+/// The identity of a manual classification's taxonomy, from the labels the pipeline lists.
 pub fn manual_identity(classification: &Classification) -> Option<TaxonomyIdentity> {
     match &classification.taxonomy {
         TaxonomyRef::Manual {

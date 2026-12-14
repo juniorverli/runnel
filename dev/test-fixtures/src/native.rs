@@ -26,7 +26,7 @@ pub(crate) fn nativize_as(path: &Path, id: &str) {
         return;
     };
     // Only a manifest of the declarative format: a Runnel document, a destination or a
-    // connection stays as it is.
+    // pipeline stays as it is.
     let declarative = document["type"] == "DeclarativeSource"
         || (document.get("kind").is_none()
             && document.get("version").is_some()

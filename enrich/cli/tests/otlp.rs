@@ -7,7 +7,7 @@ use std::process::Command;
 fn command() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_runnel-enrich"));
     otlp::clean_environment(&mut command);
-    command.args(["plan", "--connection", "missing-observability-test.yaml"]);
+    command.args(["plan", "--pipeline", "missing-observability-test.yaml"]);
     command
 }
 

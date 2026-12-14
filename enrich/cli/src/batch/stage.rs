@@ -48,8 +48,8 @@ fn job_limit(executor: &Executor) -> usize {
 }
 /// The most one output file may take, in bytes.
 const MAX_OUTPUT_FILE_BYTES: usize = 256 << 20;
-/// The longest part of the connection id in a job's name.
-const NAME_CONNECTION_CHARS: usize = 40;
+/// The longest part of the pipeline id in a job's name.
+const NAME_PIPELINE_CHARS: usize = 40;
 /// The characters of the job id in a job's name.
 const NAME_ID_CHARS: usize = 16;
 /// The code of a call whose job succeeded without answering it.
@@ -79,7 +79,7 @@ pub enum Step {
     Waiting(Waiting),
 }
 
-/// The batch step of one connection.
+/// The batch step of one pipeline.
 pub struct BatchStage {
     config: BatchConfig,
     store: Arc<BatchStore>,
@@ -628,7 +628,7 @@ impl BatchStage {
             return Ok(None);
         }
         let attempt = self.attempt_of(&refs, jobs)?;
-        let display_name = display_name(self.store.connection(), &id);
+        let display_name = display_name(self.store.pipeline(), &id);
         let blobs = self.store.blobs();
         let input_name = self.store.input_name(&id);
         blobs
@@ -720,9 +720,9 @@ fn unaccounted(jobs: &[(JobRecord, u64)], table: &str) -> Unaccounted {
     out
 }
 
-/// The fixed name of a job at the provider: the connection and the job's id.
-fn display_name(connection: &str, id: &str) -> String {
-    let connection: String = connection
+/// The fixed name of a job at the provider: the pipeline and the job's id.
+fn display_name(pipeline: &str, id: &str) -> String {
+    let pipeline: String = pipeline
         .chars()
         .map(|c| {
             if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
@@ -731,7 +731,7 @@ fn display_name(connection: &str, id: &str) -> String {
                 '-'
             }
         })
-        .take(NAME_CONNECTION_CHARS)
+        .take(NAME_PIPELINE_CHARS)
         .collect();
-    format!("enrich-{connection}-{}", &id[..NAME_ID_CHARS.min(id.len())])
+    format!("enrich-{pipeline}-{}", &id[..NAME_ID_CHARS.min(id.len())])
 }

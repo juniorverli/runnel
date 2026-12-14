@@ -116,7 +116,7 @@ impl DestinationConfig {
         {
             return Err(invalid("/location"));
         }
-        // The table name ends in a digest of the connection and the stream, so the prefix only
+        // The table name ends in a digest of the pipeline and the stream, so the prefix only
         // makes it readable: an absent one is `runnel`, the default of the other table destinations.
         let table_prefix = match object.get("table_prefix") {
             None => DEFAULT_TABLE_PREFIX.to_owned(),

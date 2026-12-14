@@ -4,11 +4,11 @@ use serde_json::{Map, Value};
 
 use crate::output_contract::{ControlValues, RowInput};
 
-/// Durable extraction context, allocated under the connection's fenced lease.
+/// Durable extraction context, allocated under the pipeline's fenced lease.
 /// A retry retains generation and extraction time; attempt_id identifies its current holder.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RecordContext {
-    pub connection_id: String,
+    pub pipeline_id: String,
     pub stream_key: String,
     /// Number of records already published by this invocation at checkpoints.
     pub record_offset: u64,
@@ -134,7 +134,7 @@ impl Mapper {
     }
 }
 
-/// The names of the control columns a connection's output carries.
+/// The names of the control columns a pipeline's output carries.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MetadataNames {
     pub raw_id: String,

@@ -9,9 +9,9 @@
 #
 # Prerequisites:
 #   - The Cloud Run Job is deployed (see `deploy/gcp/cloud-run-job.yaml`) with its required
-#     environment (`RUNNEL_CONNECTION_CONFIG_SHA256`, `RUNNEL_CONTROL_BUCKET`). Because
+#     environment (`RUNNEL_PIPELINE_CONFIG_SHA256`, `RUNNEL_CONTROL_BUCKET`). Because
 #     `containerOverrides[].args` replaces the Job's container `args`, this workflow passes the
-#     full `run --connection ... --idempotency-key ... --json` argument list.
+#     full `run --pipeline ... --idempotency-key ... --json` argument list.
 main:
   params: [args]
   steps:
@@ -20,7 +20,7 @@ main:
           - project_id: ${args.project_id}
           - region: ${args.region}
           - job_name: ${args.job_name}
-          - connection_path: ${args.connection_path}
+          - pipeline_path: ${args.pipeline_path}
           # Workflow execution IDs use ASCII letters, digits, and hyphens, matching the
           # idempotency-key character set (`[A-Za-z0-9._:-]`, 1..=128 chars).
           - idempotency_key: ${"wf-" + sys.get_env("GOOGLE_CLOUD_WORKFLOW_EXECUTION_ID")}
@@ -38,8 +38,8 @@ main:
                 containerOverrides:
                   - args:
                       - "run"
-                      - "--connection"
-                      - ${connection_path}
+                      - "--pipeline"
+                      - ${pipeline_path}
                       - "--idempotency-key"
                       - ${idempotency_key}
                       - "--json"

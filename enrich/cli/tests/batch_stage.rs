@@ -26,7 +26,7 @@ use runnel_enrich_cli::store::{ProcessStores, ResultStore};
 use runnel_enrich_cli::validate::{ValidateArgs, check};
 use serde_json::json;
 
-const CONNECTION: &str = "surveys-stage";
+const PIPELINE: &str = "surveys-stage";
 const TABLE: &str = "memo_enrichment";
 /// What one transcription call costs at the fake's usage and the fixture's prices.
 const CALL_USD: f64 = (200.0 * 0.30 + 800.0 * 1.0 + 100.0 * 2.5) / 1_000_000.0;
@@ -76,16 +76,16 @@ fn rig(name: &str, ops: Ops, cadence: &str, total: Option<u64>) -> Rig {
     let script = Script::default();
     let batch = script.batch.clone();
     let (fake, _) = responder::start(script);
-    let mut settings = Settings::new(CONNECTION, &fake.endpoint);
+    let mut settings = Settings::new(PIPELINE, &fake.endpoint);
     settings.ops = ops;
     settings.mode = mode(cadence);
     settings.max_tokens = total.or(settings.max_tokens);
-    let connection = world.write_connection(&settings);
+    let pipeline = world.write_pipeline(&settings);
     let valid = check(&ValidateArgs {
-        connection: Some(connection),
+        pipeline: Some(pipeline),
         ..ValidateArgs::default()
     })
-    .unwrap_or_else(|failure| panic!("a valid connection: {failure:?}"));
+    .unwrap_or_else(|failure| panic!("a valid pipeline: {failure:?}"));
     let destination = world.destination();
     let results = Arc::new(ResultStore::new(
         ProcessStores::open_document("local", b"{}", destination.to_str().unwrap(), "").unwrap(),
@@ -94,7 +94,7 @@ fn rig(name: &str, ops: Ops, cadence: &str, total: Option<u64>) -> Rig {
     let store = Arc::new(BatchStore::new(
         Arc::clone(&results),
         Arc::new(LocalBlobs::new(&destination)),
-        CONNECTION,
+        PIPELINE,
         &hidden_root(""),
     ));
     let executor = executor_of(&valid);
@@ -118,7 +118,7 @@ fn executor_of(valid: &runnel_enrich_cli::validate::Valid) -> Executor {
         runnel_enrich_cli::run::tables(valid)[TABLE]
             .operations
             .clone(),
-        RunOptions::new(CONNECTION, "2026-11-21T10:00:00Z"),
+        RunOptions::new(PIPELINE, "2026-11-21T10:00:00Z"),
     )
     .expect("an executor")
 }
@@ -223,7 +223,7 @@ fn a_collected_job_counts_against_the_daily_total_before_any_output_commit() {
     assert_eq!(rig.calls("POST"), 1, "the second job would pass the total");
     assert_eq!(rig.jobs()[0].phase, JobPhase::Succeeded);
     let (_, tokens) =
-        runnel_enrich_cli::spend::spent_on(&rig.results, CONNECTION, base().date_naive()).unwrap();
+        runnel_enrich_cli::spend::spent_on(&rig.results, PIPELINE, base().date_naive()).unwrap();
     assert_eq!(tokens, responder::INPUT_TOKENS + responder::OUTPUT_TOKENS);
 }
 

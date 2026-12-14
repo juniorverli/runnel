@@ -3,7 +3,7 @@
 # Required: GCP_REGION, PROOF_IMAGE (digest-pinned release image with Runnel Transform events), PROOF_RUNTIME_SA,
 # PROOF_PUSH_SA (existing service accounts in GCP_PROJECT). The caller needs actAs on both.
 # Pub/Sub's service agent must already be able to mint tokens for PROOF_PUSH_SA.
-# Required parity inputs: SURVEY_READINGS_CONNECTION (local Runnel Transform bundle for one day of real
+# Required parity inputs: SURVEY_READINGS_PIPELINE (local Runnel Transform bundle for one day of real
 # raw data), SURVEY_READINGS_DBT_PARQUET (local legacy dbt export of that same day), and
 # SURVEY_READINGS_COLUMNS (comma-separated business columns, including keys, in both results).
 # The bundle must name the generated output bucket/prefix, supplied as @PROOF_BUCKET@
@@ -19,13 +19,13 @@ source "$here/prove-gcp-gcs-bq.sh"
 : "${PROOF_IMAGE:?Set PROOF_IMAGE to the digest-pinned Runnel release image}"
 : "${PROOF_RUNTIME_SA:?Set PROOF_RUNTIME_SA}"
 : "${PROOF_PUSH_SA:?Set PROOF_PUSH_SA}"
-: "${SURVEY_READINGS_CONNECTION:?Set SURVEY_READINGS_CONNECTION}"
+: "${SURVEY_READINGS_PIPELINE:?Set SURVEY_READINGS_PIPELINE}"
 : "${SURVEY_READINGS_DBT_PARQUET:?Set SURVEY_READINGS_DBT_PARQUET}"
 : "${SURVEY_READINGS_COLUMNS:?Set SURVEY_READINGS_COLUMNS}"
 [[ "$PROOF_IMAGE" =~ @sha256:[0-9a-f]{64}$ ]]
 [[ "$SURVEY_READINGS_COLUMNS" =~ ^[a-z_][a-z0-9_]*(,[a-z_][a-z0-9_]*)*$ ]]
-[[ -f "$SURVEY_READINGS_CONNECTION" && -f "$SURVEY_READINGS_DBT_PARQUET" ]]
-grep -Eq "^[[:space:]]+bucket: [\"']?@PROOF_BUCKET@[\"']?[[:space:]]*$" "$SURVEY_READINGS_CONNECTION"
+[[ -f "$SURVEY_READINGS_PIPELINE" && -f "$SURVEY_READINGS_DBT_PARQUET" ]]
+grep -Eq "^[[:space:]]+bucket: [\"']?@PROOF_BUCKET@[\"']?[[:space:]]*$" "$SURVEY_READINGS_PIPELINE"
 if [[ -n "${PROOF_POKE_PROXY:-}${PROOF_POKE_SECRET:-}" ]]; then
     [[ "${PROOF_POKE_PROXY:-}" =~ ^https://[A-Za-z0-9.-]+(/[A-Za-z0-9._/-]*)?/$ ]]
     [[ "${PROOF_POKE_SECRET:-}" =~ ^projects/[A-Za-z0-9-]+/secrets/[A-Za-z0-9_-]+/versions/[1-9][0-9]*$ ]]
@@ -93,7 +93,7 @@ fi
 
 cat >"$out/config/extract.yaml" <<YAML
 api_version: runnel/v1
-kind: connection
+kind: pipeline
 id: $extract
 source:
   api_version: runnel/v1
@@ -122,12 +122,12 @@ YAML
 cat >"$out/config/view.yaml" <<YAML
 api_version: runnel/v1
 kind: runnel-view
-origin: {connection_id: $extract, bucket: $bucket, prefix: raw, format: parquet}
+origin: {pipeline_id: $extract, bucket: $bucket, prefix: raw, format: parquet}
 streams: [{name: pokemon}]
 YAML
 cat >"$out/config/derived.yaml" <<YAML
 api_version: runnel/v1
-kind: connection
+kind: pipeline
 id: $derived
 source: {api_version: runnel/v1, kind: source, id: proof-view, type: view, manifest: view.yaml}
 destination: {api_version: runnel/v1, kind: destination, id: proof-derived, type: gcs, bucket: $bucket, prefix: derived, format: parquet}
@@ -153,8 +153,8 @@ cat >"$out/config/serve.yaml" <<'YAML'
 api_version: runnel/v1
 kind: serve
 limits: {max_concurrent_runs: 1, memory_bytes: 536870912, shutdown_seconds: 9}
-connections:
-  - connection: derived.yaml
+pipelines:
+  - pipeline: derived.yaml
 YAML
 gcp storage cp --recursive "$out/config" "gs://$bucket/"
 deploy() {
@@ -168,7 +168,7 @@ deploy() {
     gcp run services add-iam-policy-binding "$name" --region "$GCP_REGION" \
         --member="serviceAccount:$PROOF_PUSH_SA" --role=roles/run.invoker
 }
-deploy "$extract" 'serve,--connection,/mnt/proof/config/extract.yaml,--port,8080'
+deploy "$extract" 'serve,--pipeline,/mnt/proof/config/extract.yaml,--port,8080'
 deploy "$derived" 'serve,--serve-project,/mnt/proof/config/serve.yaml,--port,8080'
 url() { gcp run services describe "$1" --region "$GCP_REGION" --format='value(status.url)'; }
 extract_url=$(url "$extract")
@@ -184,11 +184,11 @@ push_subscription() {
         --member="$pubsub_agent" --role=roles/pubsub.subscriber
 }
 push_subscription "$tick_topic" "$extract_url" /pubsub
-push_subscription "$raw_topic" "$derived_url" "/pubsub?connection=$derived"
+push_subscription "$raw_topic" "$derived_url" "/pubsub?pipeline=$derived"
 push_subscription "$bad_topic" "$derived_url" /proof-missing
 gcp storage buckets notifications create "gs://$bucket" --topic "$raw_topic" --event-types OBJECT_FINALIZE \
-    --payload-format json --object-prefix "raw/_runnel/control/connections/$extract/commit-pointer.json"
-for endpoint in "$extract_url/pubsub" "$derived_url/pubsub?connection=$derived"; do
+    --payload-format json --object-prefix "raw/_runnel/control/pipelines/$extract/commit-pointer.json"
+for endpoint in "$extract_url/pubsub" "$derived_url/pubsub?pipeline=$derived"; do
     [[ $(curl --disable --silent --show-error --max-time 30 --output /dev/null --write-out '%{http_code}' \
         --request POST "$endpoint") =~ ^40[13]$ ]]
 done
@@ -212,7 +212,7 @@ gcp storage cat "$derived_pointer" >"$out/derived-pointer.json"
 jq -e '[.streams[].objects[].records] | add == 20' "$out/derived-pointer.json" >/dev/null
 
 # Compare multisets in both directions, including duplicate multiplicity. Do not save row data.
-cp -R -- "$(dirname -- "$SURVEY_READINGS_CONNECTION")" "$out/survey-readings"
+cp -R -- "$(dirname -- "$SURVEY_READINGS_PIPELINE")" "$out/survey-readings"
 python3 - "$out/survey-readings" "$bucket" <<'PY'
 from pathlib import Path
 import sys
@@ -222,7 +222,7 @@ for file in Path(sys.argv[1]).rglob("*.yaml"):
     if "@PROOF_BUCKET@" in text:
         file.write_text(text.replace("@PROOF_BUCKET@", sys.argv[2]))
 PY
-"$RUNNEL_BIN" transform --connection "$out/survey-readings/$(basename -- "$SURVEY_READINGS_CONNECTION")" \
+"$RUNNEL_BIN" transform --pipeline "$out/survey-readings/$(basename -- "$SURVEY_READINGS_PIPELINE")" \
     --idempotency-key "$tag-parity" --json >"$out/survey-readings.json" 2>"$out/survey-readings.log"
 python3 - "$out/survey-readings.json" "$SURVEY_READINGS_DBT_PARQUET" "$SURVEY_READINGS_COLUMNS" "$bucket" <<'PY'
 import json

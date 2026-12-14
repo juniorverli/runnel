@@ -1,4 +1,4 @@
-//! `runnel serve --connection` accepts every destination type that `runnel
+//! `runnel serve --pipeline` accepts every destination type that `runnel
 //! run` accepts, by consulting the destination contract instead of a hardcoded type list.
 #![cfg(feature = "http")]
 // Its helpers serve the tests of the destinations; a build with none leaves them unused.
@@ -83,10 +83,10 @@ impl RunningServe {
             "manifests/pokeapi/manifest.yaml",
             include_str!("../../../sources/pokeapi/manifest.yaml"),
         );
-        let connection = workspace.write(
-            "connections/connection.yaml",
+        let pipeline = workspace.write(
+            "pipelines/pipeline.yaml",
             &format!(
-                "api_version: runnel/v1\nkind: connection\nid: serve-every\nsource:\n  manifest: pokeapi\n{destination_yaml}streams:\n  - name: pokemon\n    sync_mode: full_refresh\n{output_yaml}"
+                "api_version: runnel/v1\nkind: pipeline\nid: serve-every\nsource:\n  manifest: pokeapi\n{destination_yaml}streams:\n  - name: pokemon\n    sync_mode: full_refresh\n{output_yaml}"
             ),
         );
         let port = TcpListener::bind("127.0.0.1:0")
@@ -101,8 +101,8 @@ impl RunningServe {
             "127.0.0.1",
             "--port",
             &port.to_string(),
-            "--connection",
-            connection.to_str().unwrap(),
+            "--pipeline",
+            pipeline.to_str().unwrap(),
         ])
         .env_remove("RUNNEL_CONTROL_BUCKET")
         .env_remove("RUNNEL_GCS_LOOPBACK_ENDPOINT")
@@ -311,7 +311,7 @@ fn serve_starts_and_reports_ready_for_databricks() {
 
 #[cfg(feature = "postgres-destination")]
 #[test]
-fn serve_starts_for_postgres_connection() {
+fn serve_starts_for_postgres_pipeline() {
     let workspace = Workspace::new("postgres");
     let mut service = RunningServe::start(
         &workspace,
@@ -325,7 +325,7 @@ fn serve_starts_for_postgres_connection() {
 
 #[cfg(feature = "mysql")]
 #[test]
-fn serve_starts_for_mysql_connection() {
+fn serve_starts_for_mysql_pipeline() {
     let workspace = Workspace::new("mysql");
     let mut service = RunningServe::start(
         &workspace,
@@ -339,7 +339,7 @@ fn serve_starts_for_mysql_connection() {
 
 #[cfg(feature = "mssql")]
 #[test]
-fn serve_starts_for_mssql_connection() {
+fn serve_starts_for_mssql_pipeline() {
     let workspace = Workspace::new("mssql");
     let mut service = RunningServe::start(
         &workspace,

@@ -1,6 +1,6 @@
 //! The `network` block of a Source document and its `allow_hosts` field: the private hosts a
-//! source may reach. The block is validated offline and read before the connection loads, the
-//! way `limits` is, because loading may already read the source. The merged connection carries
+//! source may reach. The block is validated offline and read before the pipeline loads, the
+//! way `limits` is, because loading may already read the source. The merged pipeline carries
 //! the block unchanged, under the same name.
 use crate::diagnostics::{Diagnostic, diagnostic};
 use crate::document::{parse_document, read_config_file};
@@ -26,21 +26,21 @@ pub const EGRESS_ALLOW_HOSTS_FIELD: &str = "allow_hosts";
 /// The `network` field that names the secret holding the client certificate.
 pub const CLIENT_CERTIFICATE_FIELD: &str = "client_certificate";
 
-/// One field of the `network` block of a Source document, or of the merged connection that
+/// One field of the `network` block of a Source document, or of the merged pipeline that
 /// carries it. `None` when the block or the field is absent.
 pub fn network_field<'a>(document: &'a Value, field: &str) -> Option<&'a Value> {
     document.get(NETWORK_FIELD)?.get(field)
 }
 
 /// Reports a `network` block that is not a mapping, or that holds a field it does not define.
-pub(crate) fn validate_network(connection: &Value, errors: &mut Vec<Diagnostic>) {
-    let Some(network) = connection.get(NETWORK_FIELD) else {
+pub(crate) fn validate_network(pipeline: &Value, errors: &mut Vec<Diagnostic>) {
+    let Some(network) = pipeline.get(NETWORK_FIELD) else {
         return;
     };
     if !network.is_object() {
         errors.push(diagnostic(
-            "RNL-CONNECTION-FIELD-INVALID",
-            "connection",
+            "RNL-PIPELINE-FIELD-INVALID",
+            "pipeline",
             format!("/{NETWORK_FIELD}"),
             "network must be a mapping.",
         ));
@@ -48,14 +48,14 @@ pub(crate) fn validate_network(connection: &Value, errors: &mut Vec<Diagnostic>)
     }
     crate::document::reject_unknown_fields(
         network,
-        "connection",
+        "pipeline",
         &format!("/{NETWORK_FIELD}"),
         &NETWORK_FIELDS,
         errors,
     );
 }
 
-/// The most entries one connection's list may hold.
+/// The most entries one pipeline's list may hold.
 pub const MAX_EGRESS_ALLOW_HOSTS: usize = 16;
 
 const INVALID: &str = "RNL-EGRESS-ALLOW-HOSTS-INVALID";
@@ -80,7 +80,7 @@ pub fn parse_egress_host(text: &str) -> Option<String> {
     valid_name(&host).then_some(host)
 }
 
-/// The host names of cloud metadata services. No source is served from one, so no connection
+/// The host names of cloud metadata services. No source is served from one, so no pipeline
 /// field may allow one and the egress policy refuses them even for a listed host.
 pub const METADATA_NAMES: [&str; 4] = [
     "metadata.google.internal",
@@ -147,11 +147,11 @@ fn valid_name(name: &str) -> bool {
         .is_some_and(|label| !label.bytes().all(|byte| byte.is_ascii_digit()))
 }
 
-/// The normalized, de-duplicated list of a connection's `network.allow_hosts`. An absent field
+/// The normalized, de-duplicated list of a pipeline's `network.allow_hosts`. An absent field
 /// gives an empty list. `Err(())` when the value is not a list of at most 16 valid entries.
 #[allow(clippy::result_unit_err)]
-pub fn connection_egress_allow_hosts(connection: &Value) -> Result<Vec<String>, ()> {
-    let Some(entries) = network_field(connection, EGRESS_ALLOW_HOSTS_FIELD) else {
+pub fn pipeline_egress_allow_hosts(pipeline: &Value) -> Result<Vec<String>, ()> {
+    let Some(entries) = network_field(pipeline, EGRESS_ALLOW_HOSTS_FIELD) else {
         return Ok(Vec::new());
     };
     let entries = entries
@@ -166,11 +166,11 @@ pub fn connection_egress_allow_hosts(connection: &Value) -> Result<Vec<String>, 
 }
 
 /// Reports a malformed `network.allow_hosts`: the list itself, or one entry by its index.
-pub(crate) fn validate_egress_allow_hosts(connection: &Value, errors: &mut Vec<Diagnostic>) {
-    let Some(field) = network_field(connection, EGRESS_ALLOW_HOSTS_FIELD) else {
+pub(crate) fn validate_egress_allow_hosts(pipeline: &Value, errors: &mut Vec<Diagnostic>) {
+    let Some(field) = network_field(pipeline, EGRESS_ALLOW_HOSTS_FIELD) else {
         return;
     };
-    let at = |path: String| diagnostic(INVALID, "connection", path, MESSAGE);
+    let at = |path: String| diagnostic(INVALID, "pipeline", path, MESSAGE);
     let Some(entries) = field
         .as_array()
         .filter(|entries| entries.len() <= MAX_EGRESS_ALLOW_HOSTS)
@@ -187,12 +187,12 @@ pub(crate) fn validate_egress_allow_hosts(connection: &Value, errors: &mut Vec<D
     }
 }
 
-/// The `source` block of a Connection document, read before the connection loads so its `network`
+/// The `source` block of a Pipeline document, read before the pipeline loads so its `network`
 /// block can configure the client. `None` when the document cannot be parsed or has no such block;
 /// loading then reports why.
-pub(crate) fn read_source_block(connection_path: &Path, connection_bytes: &[u8]) -> Option<Value> {
-    let connection = parse_document(connection_bytes, "connection", connection_path).ok()?;
-    connection
+pub(crate) fn read_source_block(pipeline_path: &Path, pipeline_bytes: &[u8]) -> Option<Value> {
+    let pipeline = parse_document(pipeline_bytes, "pipeline", pipeline_path).ok()?;
+    pipeline
         .get("source")
         .filter(|block| block.is_object())
         .cloned()
@@ -201,13 +201,13 @@ pub(crate) fn read_source_block(connection_path: &Path, connection_bytes: &[u8])
 /// The `network.allow_hosts` of the source a run will load, read before loading. A document
 /// that cannot be read or parsed and an invalid list both give an empty list here; loading then
 /// reports why.
-pub fn read_connection_egress_allow_hosts(connection: Option<&Path>) -> Vec<String> {
-    connection
+pub fn read_pipeline_egress_allow_hosts(pipeline: Option<&Path>) -> Vec<String> {
+    pipeline
         .and_then(|path| {
-            let bytes = read_config_file(path, "connection").ok()?;
+            let bytes = read_config_file(path, "pipeline").ok()?;
             read_source_block(path, &bytes)
         })
-        .and_then(|source| connection_egress_allow_hosts(&source).ok())
+        .and_then(|source| pipeline_egress_allow_hosts(&source).ok())
         .unwrap_or_default()
 }
 

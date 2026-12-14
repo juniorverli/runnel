@@ -14,12 +14,12 @@ fn latest_read_returns_one_generation_and_enforces_the_stream_bound() {
         .state
         .lock()
         .unwrap()
-        .insert("_runnel/connection/example.yaml", b"example bytes");
+        .insert("_runnel/pipeline/example.yaml", b"example bytes");
     let mut client = fake.client();
     let object = client
         .read_latest_bounded(
             "example-bucket",
-            "_runnel/connection/example.yaml",
+            "_runnel/pipeline/example.yaml",
             32,
             Duration::from_secs(10),
         )
@@ -30,7 +30,7 @@ fn latest_read_returns_one_generation_and_enforces_the_stream_bound() {
     assert_eq!(
         client.read_latest_bounded(
             "example-bucket",
-            "_runnel/connection/example.yaml",
+            "_runnel/pipeline/example.yaml",
             3,
             Duration::from_secs(10)
         ),
@@ -39,7 +39,7 @@ fn latest_read_returns_one_generation_and_enforces_the_stream_bound() {
     assert_eq!(
         client.read_latest_bounded(
             "example-bucket",
-            "_runnel/connection/absent.yaml",
+            "_runnel/pipeline/absent.yaml",
             32,
             Duration::from_secs(10)
         ),

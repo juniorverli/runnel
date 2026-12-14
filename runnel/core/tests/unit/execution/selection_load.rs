@@ -1,5 +1,5 @@
 use super::*;
-use crate::fixture_connection;
+use crate::fixture_pipeline;
 use serde_json::{Value, json};
 use std::{cell::RefCell, collections::BTreeMap, time::Duration};
 
@@ -82,11 +82,11 @@ fn selected_child_recompiles_its_ancestor_closure_and_reuses_unrelated_audit_res
     let path = directory.join("manifest.json");
     std::fs::write(&path, serde_json::to_vec(&source).unwrap()).unwrap();
     COMPILED.with_borrow_mut(Vec::clear);
-    let connection = json!({
+    let pipeline = json!({
         "id":"selection-example",
         "streams":[{"name":"children", "sync_mode":"full_refresh"}]
     });
-    let loaded = crate::load_source_execution(&path, connection.clone()).unwrap();
+    let loaded = crate::load_source_execution(&path, pipeline.clone()).unwrap();
     let mut api = Api::default();
     let mut records = Records::default();
     loaded
@@ -125,12 +125,12 @@ fn selected_child_recompiles_its_ancestor_closure_and_reuses_unrelated_audit_res
     });
 
     COMPILED.with_borrow_mut(Vec::clear);
-    let connection_path = directory.join("connection.json");
-    std::fs::write(&connection_path, serde_json::to_vec(&connection).unwrap()).unwrap();
+    let pipeline_path = directory.join("pipeline.json");
+    std::fs::write(&pipeline_path, serde_json::to_vec(&pipeline).unwrap()).unwrap();
     let mut read_api = Api::default();
     let selected = crate::load_source_read_files_with_ports(
         &path,
-        &connection_path,
+        &pipeline_path,
         &mut read_api,
         &mut NoSecrets,
         &mut SystemClock::default(),
@@ -180,13 +180,12 @@ fn selected_child_recompiles_its_ancestor_closure_and_reuses_unrelated_audit_res
         })).unwrap(),
     )
     .unwrap();
-    let full = fixture_connection::load(&path, &connection_path, &destination_path).unwrap();
+    let full = fixture_pipeline::load(&path, &pipeline_path, &destination_path).unwrap();
     COMPILED.with_borrow_mut(Vec::clear);
     let fixture =
-        fixture_connection::ConnectionFixture::new(&path, &connection_path, &destination_path)
-            .unwrap();
+        fixture_pipeline::PipelineFixture::new(&path, &pipeline_path, &destination_path).unwrap();
     let execution =
-        crate::load_connection(&fixture.connection, crate::LoadScope::Selected, None).unwrap();
+        crate::load_pipeline(&fixture.pipeline, crate::LoadScope::Selected, None).unwrap();
     std::fs::remove_dir_all(directory).unwrap();
     COMPILED.with_borrow(|compiled| {
         assert_eq!(&**compiled, ["grandparents", "parents", "children"]);
@@ -249,10 +248,10 @@ fn http_resolver_preflight_compiles_its_probe_without_compiling_unselected_strea
     let directory = std::env::temp_dir().join(format!("runnel-selection-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir(&directory).unwrap();
     let manifest_path = directory.join("manifest.json");
-    let connection_path = directory.join("connection.json");
+    let pipeline_path = directory.join("pipeline.json");
     std::fs::write(&manifest_path, serde_json::to_vec(&source).unwrap()).unwrap();
     std::fs::write(
-        &connection_path,
+        &pipeline_path,
         br#"{"id":"selection-example","streams":[{"name":"items","sync_mode":"full_refresh"}]}"#,
     )
     .unwrap();
@@ -261,7 +260,7 @@ fn http_resolver_preflight_compiles_its_probe_without_compiling_unselected_strea
     let mut api = ResolverApi(Vec::new());
     let loaded = crate::load_source_read_files_with_ports(
         &manifest_path,
-        &connection_path,
+        &pipeline_path,
         &mut api,
         &mut NoSecrets,
         &mut SystemClock::default(),

@@ -38,7 +38,7 @@ impl Drop for Workspace {
 
 const SOURCE: &str = r#"{"api_version":"runnel/v1","kind":"manifest","id":"source","version":"0.1.0","base_url":"https://example.invalid/","auth":{"type":"none"},"streams":[{"name":"items","path":"items","method":"GET","records_path":["items"],"schema":{"type":"object","properties":{"id":{"type":"integer"}}}}]}"#;
 
-const CONNECTION: &str =
+const PIPELINE: &str =
     r#"{"id":"iceberg-maintain","streams":[{"name":"items","sync_mode":"full_refresh"}]}"#;
 
 const SCHEMA: &str = r#""schema":{"type":"object","properties":{"id":{"type":"integer"}}}"#;
@@ -91,7 +91,7 @@ fn iceberg_maintain_refuses_zero_retained_snapshots_before_reading_any_document(
 fn iceberg_maintain_refuses_a_destination_that_does_not_declare_an_iceberg_table() {
     let workspace = Workspace::new("no-table");
     let source = workspace.write("source.json", SOURCE);
-    let connection = workspace.write("connection.json", CONNECTION);
+    let pipeline = workspace.write("pipeline.json", PIPELINE);
     let destination = workspace.write(
         "destination.json",
         &format!(
@@ -101,8 +101,8 @@ fn iceberg_maintain_refuses_a_destination_that_does_not_declare_an_iceberg_table
     let output = maintain(&[
         "--source",
         source.to_str().unwrap(),
-        "--connection",
-        connection.to_str().unwrap(),
+        "--pipeline",
+        pipeline.to_str().unwrap(),
         "--destination",
         destination.to_str().unwrap(),
     ]);
@@ -122,7 +122,7 @@ fn iceberg_maintain_reports_an_unreachable_rest_catalog_by_its_code() {
     // command names the catalog refusal code, not the address or any value.
     let workspace = Workspace::new("unreachable");
     let source = workspace.write("source.json", SOURCE);
-    let connection = workspace.write("connection.json", CONNECTION);
+    let pipeline = workspace.write("pipeline.json", PIPELINE);
     let destination = workspace.write(
         "destination.json",
         &format!(
@@ -132,8 +132,8 @@ fn iceberg_maintain_reports_an_unreachable_rest_catalog_by_its_code() {
     let output = maintain(&[
         "--source",
         source.to_str().unwrap(),
-        "--connection",
-        connection.to_str().unwrap(),
+        "--pipeline",
+        pipeline.to_str().unwrap(),
         "--destination",
         destination.to_str().unwrap(),
     ]);

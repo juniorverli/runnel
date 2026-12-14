@@ -59,7 +59,7 @@ pub(crate) struct Staging {
 /// What a repair run's sink needs to commit a window.
 struct RepairCommit {
     settings: DestinationConfig,
-    connection_id: String,
+    pipeline_id: String,
 }
 
 /// The longest one statement of a repair window may run.
@@ -178,13 +178,13 @@ impl Staging {
     pub(crate) fn with_repair(
         mut self,
         settings: &DestinationConfig,
-        connection_id: &str,
+        pipeline_id: &str,
         compares_keys: bool,
         streams: &[SelectedStreamDescriptor],
     ) -> Self {
         self.repair = Some(RepairCommit {
             settings: settings.clone(),
-            connection_id: connection_id.to_owned(),
+            pipeline_id: pipeline_id.to_owned(),
         });
         if compares_keys {
             for stream in streams {
@@ -210,7 +210,7 @@ impl Staging {
             .repair
             .as_ref()
             .ok_or(CommitError::InvalidPreparedOutput)?;
-        let (settings, connection_id) = (repair.settings.clone(), repair.connection_id.clone());
+        let (settings, pipeline_id) = (repair.settings.clone(), repair.pipeline_id.clone());
         let stage = self
             .tables
             .get(&index)
@@ -243,14 +243,14 @@ impl Staging {
                 "SET XACT_ABORT ON; SET TRANSACTION ISOLATION LEVEL READ COMMITTED; BEGIN TRANSACTION;",
                 REPAIR_STATEMENT,
             )?;
-            let path = runnel_core::commit::pointer_path(&connection_id);
+            let path = runnel_core::commit::pointer_path(&pipeline_id);
             let current =
                 runnel_core::commit::CommitControlPort::read(&mut tx, &path, REPAIR_STATEMENT)?
                     .ok_or(CommitError::InvalidPointer)?;
             if current.generation != expected {
                 return Err(CommitError::FencedOwner);
             }
-            let target = stage.prepare_target(&mut tx.session, &settings, &connection_id)?;
+            let target = stage.prepare_target(&mut tx.session, &settings, &pipeline_id)?;
             let mut counts = window.counts;
             counts.rows_written = 0;
             let staged = u64::try_from(stage.count).map_err(|_| CommitError::StoreFailure)?;
@@ -370,7 +370,7 @@ impl Staging {
                     let next_context = match pointer.active_run.as_ref() {
                         Some(active) if staged > 0 => runnel_core::commit::record_context_in(
                             &pointer,
-                            &connection_id,
+                            &pipeline_id,
                             &active.run_id,
                             &active.attempt_id,
                             &stream_key,
@@ -623,13 +623,13 @@ impl Stage {
     }
 
     /// Make the stream's table exist and fit the layout, or refuse: the table is created and marked
-    /// with the connection that owns it, or an owned table gains the columns the layout adds.
+    /// with the pipeline that owns it, or an owned table gains the columns the layout adds.
     /// Returns the quoted name of the table.
     pub(crate) fn prepare_target(
         &self,
         session: &mut Session,
         settings: &DestinationConfig,
-        connection_id: &str,
+        pipeline_id: &str,
     ) -> Result<String, CommitError> {
         let schema = quote(&settings.target_schema)?;
         let target = format!("{schema}.{}", quote(&self.target)?);
@@ -652,7 +652,7 @@ impl Stage {
                    AND marker.minor_id = 0 AND marker.name = N'runnel_owner_v1'
                  WHERE owned.[object_id] = @P1 AND CONVERT(nvarchar(128), marker.value) = @P2"
                     ),
-                    &[&object, &connection_id],
+                    &[&object, &pipeline_id],
                     TIMEOUT,
                 )?
                 .ok_or_else(|| {
@@ -667,7 +667,7 @@ impl Stage {
                 .map_err(|_| CommitError::StoreFailure)?
                 .and_then(|value| serde_json::from_str::<Layout>(value).ok())
                 .ok_or(CommitError::InvalidPreparedOutput)?;
-            if owner != Some(connection_id) || old.stream != self.layout.stream {
+            if owner != Some(pipeline_id) || old.stream != self.layout.stream {
                 refusal::note("table_not_owned");
                 return Err(CommitError::InvalidPreparedOutput);
             }
@@ -719,12 +719,12 @@ impl Stage {
                 "EXEC sys.sp_addextendedproperty @name = N'runnel_owner_v1', @value = @P1,
                     @level0type = N'SCHEMA', @level0name = @P2,
                     @level1type = N'TABLE', @level1name = @P3",
-                &[&connection_id, &settings.target_schema, &self.target],
+                &[&pipeline_id, &settings.target_schema, &self.target],
                 TIMEOUT,
             )?;
             session.query(&format!(
                 "INSERT INTO {owners} ([object_id], [owner], [layout]) VALUES (OBJECT_ID(@P1, 'U'), @P2, @P3)"
-            ), &[&target, &connection_id, &layout], TIMEOUT)?;
+            ), &[&target, &pipeline_id, &layout], TIMEOUT)?;
         }
         Ok(target)
     }
@@ -733,9 +733,9 @@ impl Stage {
         &self,
         session: &mut Session,
         settings: &DestinationConfig,
-        connection_id: &str,
+        pipeline_id: &str,
     ) -> Result<u64, CommitError> {
-        let target = self.prepare_target(session, settings, connection_id)?;
+        let target = self.prepare_target(session, settings, pipeline_id)?;
         session.batch(
             &move_rows(
                 &target,

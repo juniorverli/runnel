@@ -6,24 +6,24 @@ mod common;
 
 use std::collections::BTreeSet;
 
-use common::{connection, edited, enrich_of, found};
+use common::{edited, enrich_of, found, pipeline};
 use runnel_enrich::{EnrichBlock, parse_enrich};
 use serde_json::{Value, json};
 
-fn parse(connection: &Value) -> Result<EnrichBlock, Vec<runnel_enrich::Diagnostic>> {
-    parse_enrich(enrich_of(connection), connection, None)
+fn parse(pipeline: &Value) -> Result<EnrichBlock, Vec<runnel_enrich::Diagnostic>> {
+    parse_enrich(enrich_of(pipeline), pipeline, None)
 }
 
 fn parse_with_inputs(
-    connection: &Value,
+    pipeline: &Value,
     inputs: &[&str],
 ) -> Result<EnrichBlock, Vec<runnel_enrich::Diagnostic>> {
     let columns: BTreeSet<String> = inputs.iter().map(|c| (*c).to_owned()).collect();
-    parse_enrich(enrich_of(connection), connection, Some(&columns))
+    parse_enrich(enrich_of(pipeline), pipeline, Some(&columns))
 }
 
-fn refused(connection: &Value) -> Vec<(&'static str, String)> {
-    found(&parse(connection).expect_err("the block must be refused"))
+fn refused(pipeline: &Value) -> Vec<(&'static str, String)> {
+    found(&parse(pipeline).expect_err("the block must be refused"))
 }
 
 /// The example with a second stream, `listed_memos`, that is a full-refresh list of its own.
@@ -38,7 +38,7 @@ fn with_list_stream(sync_mode: &str) -> Value {
 
 #[test]
 fn the_defaults_leave_the_population_unfiltered() {
-    let block = parse(&connection()).expect("the example is valid");
+    let block = parse(&pipeline()).expect("the example is valid");
     assert!(block.only.is_none());
     assert!(block.recency.is_none());
     assert!(block.skip.is_none());
@@ -53,7 +53,7 @@ fn the_defaults_leave_the_population_unfiltered() {
 
 #[test]
 fn a_population_list_is_read_from_a_stream_beside_the_skip_list() {
-    let connection = edited(|c| {
+    let pipeline = edited(|c| {
         c["streams"] = json!([
             {"name": "survey_memos", "sync_mode": "incremental"},
             {"name": "listed_memos", "sync_mode": "full_refresh"},
@@ -70,7 +70,7 @@ fn a_population_list_is_read_from_a_stream_beside_the_skip_list() {
             "list_key": "memo_id"
         });
     });
-    let block = parse(&connection).expect("a population list and a skip list may both be set");
+    let block = parse(&pipeline).expect("a population list and a skip list may both be set");
     let only = block.only.expect("the population list");
     assert_eq!(only.stream.as_deref(), Some("listed_memos"));
     assert_eq!(only.input_key, "memo_id");
@@ -80,14 +80,14 @@ fn a_population_list_is_read_from_a_stream_beside_the_skip_list() {
 
 #[test]
 fn a_population_list_takes_a_local_path_too() {
-    let connection = edited(|c| {
+    let pipeline = edited(|c| {
         c["enrich"]["only"] = json!({
             "path": "listed_memos.csv",
             "input_key": "memo_id",
             "list_key": "memo_id"
         });
     });
-    let block = parse(&connection).expect("a local list is supported");
+    let block = parse(&pipeline).expect("a local list is supported");
     assert_eq!(
         block.only.expect("the list").path.as_deref(),
         Some("listed_memos.csv")
@@ -162,7 +162,7 @@ fn a_population_list_stream_is_a_full_refresh_stream_of_its_own() {
 
 #[test]
 fn a_population_list_takes_only_its_known_keys() {
-    let connection = edited(|c| {
+    let pipeline = edited(|c| {
         c["enrich"]["only"] = json!({
             "path": "listed_memos.csv",
             "input_key": "memo_id",
@@ -171,17 +171,17 @@ fn a_population_list_takes_only_its_known_keys() {
         });
     });
     assert_eq!(
-        refused(&connection),
+        refused(&pipeline),
         [("ENR-UNKNOWN-KEY", "/enrich/only/unexpected".to_owned())]
     );
 }
 
 #[test]
 fn recency_takes_a_column_and_a_window_in_days() {
-    let connection = edited(|c| {
+    let pipeline = edited(|c| {
         c["enrich"]["recency"] = json!({"column": "started_at", "max_age_days": 30});
     });
-    let block = parse(&connection).expect("a recency guard is supported");
+    let block = parse(&pipeline).expect("a recency guard is supported");
     let recency = block.recency.expect("the guard");
     assert_eq!(recency.column, "started_at");
     assert_eq!(recency.max_age_days, 30);
@@ -218,16 +218,16 @@ fn recency_refuses_a_missing_column_a_zero_window_and_an_unknown_key() {
 
 #[test]
 fn recency_column_must_be_an_input_column_when_the_inputs_are_declared() {
-    let connection = edited(|c| {
+    let pipeline = edited(|c| {
         c["enrich"]["recency"] = json!({"column": "started_at", "max_age_days": 30});
     });
-    let refused = parse_with_inputs(&connection, &["survey_id", "memo_id"])
+    let refused = parse_with_inputs(&pipeline, &["survey_id", "memo_id"])
         .expect_err("the column is not an input");
     assert_eq!(
         found(&refused),
         [("ENR-FIELD-INVALID", "/enrich/recency/column".to_owned())]
     );
-    parse_with_inputs(&connection, &["survey_id", "memo_id", "started_at"])
+    parse_with_inputs(&pipeline, &["survey_id", "memo_id", "started_at"])
         .expect("the column is an input");
 }
 
@@ -269,7 +269,7 @@ fn a_run_cap_is_a_positive_number_of_calls_and_counts_as_a_cap() {
 
 #[test]
 fn the_population_examples_parse_and_the_growth_cause_one_reads_its_memo_list() {
-    let sales = common::yaml_file("connections/pollination-check-analysis.yaml");
+    let sales = common::yaml_file("pipelines/pollination-check-analysis.yaml");
     let block = parse_enrich(enrich_of(&sales), &sales, None).expect("the sales example is valid");
     assert!(block.only.is_none(), "every memo is in the population");
     assert_eq!(block.recency.as_ref().map(|r| r.max_age_days), Some(30));
@@ -279,7 +279,7 @@ fn the_population_examples_parse_and_the_growth_cause_one_reads_its_memo_list() 
         Some(200)
     );
 
-    let cx = common::yaml_file("connections/growth-cause-analysis.yaml");
+    let cx = common::yaml_file("pipelines/growth-cause-analysis.yaml");
     let block = parse_enrich(enrich_of(&cx), &cx, None).expect("the cx example is valid");
     let only = block.only.expect("the memo list");
     assert_eq!(only.stream.as_deref(), Some("listed_memos"));

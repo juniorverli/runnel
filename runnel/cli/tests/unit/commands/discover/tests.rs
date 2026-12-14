@@ -1,6 +1,6 @@
 use super::DiscoverArgs;
 use clap::Parser;
-use runnel_core::execution::ConnectionLimits;
+use runnel_core::execution::PipelineLimits;
 use std::time::Duration;
 
 #[derive(clap::Parser)]
@@ -10,8 +10,8 @@ struct Cli {
 }
 
 #[test]
-fn probe_limits_default_and_connection_override_fill_all_nine_fields() {
-    let limits = runnel_runtime::limits::probe_limits(&ConnectionLimits::default());
+fn probe_limits_default_and_pipeline_override_fill_all_nine_fields() {
+    let limits = runnel_runtime::limits::probe_limits(&PipelineLimits::default());
     assert_eq!(limits.requests, 100);
     assert_eq!(limits.pages, 100);
     assert_eq!(limits.records, 100_000);
@@ -22,7 +22,7 @@ fn probe_limits_default_and_connection_override_fill_all_nine_fields() {
     assert_eq!(limits.retry_delay, Duration::from_secs(30));
     assert_eq!(limits.elapsed, Duration::from_secs(60));
 
-    let connection = ConnectionLimits {
+    let pipeline = PipelineLimits {
         requests: Some(7),
         pages: Some(8),
         records: Some(9),
@@ -33,7 +33,7 @@ fn probe_limits_default_and_connection_override_fill_all_nine_fields() {
         retry_delay_seconds: Some(14),
         deadline_seconds: Some(15),
     };
-    let limits = runnel_runtime::limits::probe_limits(&connection);
+    let limits = runnel_runtime::limits::probe_limits(&pipeline);
     assert_eq!(limits.requests, 7);
     assert_eq!(limits.pages, 8);
     assert_eq!(limits.records, 9);

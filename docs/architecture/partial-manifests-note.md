@@ -28,7 +28,7 @@ A manifest that holds one Custom component is refused as a whole. Nothing is par
 - Exception: a `CustomRecordExtractor` or `CustomAuthenticator` whose `class_name` is a registered
   `runnel.ext.*` class is a Runnel extension. An externally supplied overlay in maintainer tooling
   can add it (`extensions.rs`).
-- A connection must select at least one stream (`RNL-STREAM-SELECTION-REQUIRED`). Only the source-only
+- A pipeline must select at least one stream (`RNL-STREAM-SELECTION-REQUIRED`). Only the source-only
   loader fills an empty selection with every declared stream in full refresh.
 
 ## What decides that a stream depends on a Custom component
@@ -68,7 +68,7 @@ the root) follows from the `$ref` rule: each stream owns a copy, so all streams 
 2. Validation passes when at least one stream is supported. A manifest in which every stream is
    unsupported, or in which a shared part is Custom (all streams unsupported), is refused as a whole with
    `RNL-MANIFEST-COMPONENT-UNSUPPORTED` at the Custom component, as today.
-3. Selecting an unsupported stream in a connection is refused with the new code
+3. Selecting an unsupported stream in a pipeline is refused with the new code
    `RNL-MANIFEST-STREAM-CUSTOM-UNSUPPORTED`. The diagnostic path names the stream and the Custom class. The
    check runs before the generic stream-selection rules, so the operator does not see
    `RNL-STREAM-UNDECLARED` for a stream the manifest does declare.

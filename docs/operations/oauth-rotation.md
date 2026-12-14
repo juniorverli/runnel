@@ -9,7 +9,7 @@ they do not need a destination configuration. Nonrotating authentication needs n
 coordination bucket.
 
 Use the same complete `projects/PROJECT/secrets/SECRET` resource name in every
-connection sharing a credential; numbered versions and `latest` share one claim.
+pipeline sharing a credential; numbered versions and `latest` share one claim.
 Project ID versus project number spellings are not interchangeable in Runnel's
 existing secret-reference contract. Credentials copied into different secrets are
 independent to the runtime and must not share a single-use provider token.
@@ -33,7 +33,7 @@ The guard lives at
 only a schema version, claim flag/timestamp, and concrete Secret Manager version
 name. It contains no credential payload or source URL. Terraform grants
 `secretVersionAdder` on `rotating_secret_ids`, and conditional object access on
-each exact guard object. Set `oauth_coordination_bucket` when connections use
+each exact guard object. Set `oauth_coordination_bucket` when pipelines use
 different destination buckets. These grants require no object listing and give
 no access to other credentials' guard objects.
 

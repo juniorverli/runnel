@@ -302,7 +302,7 @@ impl ExecutionPlan {
     pub(crate) fn bind_partition_composition(
         &mut self,
         source: &Value,
-        connection: &Value,
+        pipeline: &Value,
         dynamic_origin: bool,
     ) -> super::Result<()> {
         if !self
@@ -408,7 +408,7 @@ impl ExecutionPlan {
             if scope_bound {
                 // Only immutable references can bind authentication context across
                 // independent runs. Rotating refresh credentials would invalidate it.
-                let refs_ok = connection.get("secrets").is_none_or(|refs| {
+                let refs_ok = pipeline.get("secrets").is_none_or(|refs| {
                     refs.as_object().is_some_and(|refs| {
                         refs.values().all(|value| {
                             value
@@ -444,7 +444,7 @@ impl ExecutionPlan {
                 "source_schema_for_normalization": if normalized { stream.schema_document.as_deref() } else { None },
                 "normalize": normalized,
                 "transform_before_filtering": stream.transform_before_filtering,
-                "connection_operations": Value::Null,
+                "pipeline_operations": Value::Null,
             });
             let canonical = crate::mapping::lossless_json(&fragment)
                 .map_err(|_| super::ExecutionError::Configuration)?;
@@ -458,14 +458,12 @@ impl ExecutionPlan {
                     false,
                 );
                 // Secret references always describe scope, even when read as tuning.
-                let scoped_secrets = crate::source_identity::filter_object_keys(
-                    connection.get("secrets"),
-                    &all_keys,
-                );
+                let scoped_secrets =
+                    crate::source_identity::filter_object_keys(pipeline.get("secrets"), &all_keys);
                 let context = |used_keys| {
                     let context = json!({
                         "stream": stream_definition,
-                        "config": crate::source_identity::filter_object_keys(connection.get("config"), used_keys),
+                        "config": crate::source_identity::filter_object_keys(pipeline.get("config"), used_keys),
                         "secrets": scoped_secrets,
                         "descriptor": declaration.get("name"),
                         "namespace": declaration.get("namespace"),

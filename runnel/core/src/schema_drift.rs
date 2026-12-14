@@ -2,11 +2,11 @@
 //! between runs.
 //!
 //! The current schema of a stream is the document its output identity hashes
-//! ([`crate::mapping::Mapper::identity_document`]): declared in the manifest or the connection,
+//! ([`crate::mapping::Mapper::identity_document`]): declared in the manifest or the pipeline,
 //! or discovered for a database source. The schema of the last committed run is the document the
 //! committed view's identity names, recorded in the destination's control store
-//! (`connections/<connection>/schemas/<hash>.json`). This module compares the two, classifies each
-//! difference of a top-level field, and decides, from the policy of the connection and of the
+//! (`pipelines/<pipeline>/schemas/<hash>.json`). This module compares the two, classifies each
+//! difference of a top-level field, and decides, from the policy of the pipeline and of the
 //! stream, whether the run may continue. It touches no store and no destination.
 //!
 //! The classes and their defaults are in `docs/reference/schema-drift.md`.
@@ -23,17 +23,17 @@ pub const CODE_REMOVAL: &str = "RNL-SCHEMA-DRIFT-REMOVAL";
 pub const CODE_WIDENING: &str = "RNL-SCHEMA-DRIFT-WIDENING";
 /// The registered diagnostic code of a breaking change.
 pub const CODE_BREAKING: &str = "RNL-SCHEMA-DRIFT-BREAKING";
-/// A `schema_drift` value the connection schema does not allow.
+/// A `schema_drift` value the pipeline schema does not allow.
 pub const CODE_POLICY_INVALID: &str = "RNL-SCHEMA-DRIFT-POLICY-INVALID";
 /// A `schema_drift` value the destination type cannot honour.
 pub const CODE_POLICY_UNSUPPORTED: &str = "RNL-SCHEMA-DRIFT-POLICY-UNSUPPORTED";
 
-/// The key of the policy in the `output` block of a connection and in an item of `streams`.
+/// The key of the policy in the `output` block of a pipeline and in an item of `streams`.
 pub const POLICY_FIELD: &str = "schema_drift";
 
 /// What the operator does about a refused change of the stream's key or cursor, or a breaking
 /// type change.
-const BREAKING_ACTION: &str = "Reset the stream with runnel state reset --connection <file> --stream-key <key> --confirm <key> and run it as a refresh, or write it under a new stream name.";
+const BREAKING_ACTION: &str = "Reset the stream with runnel state reset --pipeline <file> --stream-key <key> --confirm <key> and run it as a refresh, or write it under a new stream name.";
 
 /// How a difference between the committed schema and the current one is classified.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -482,14 +482,14 @@ pub fn columns_differ_only(old: &Value, new: &Value) -> bool {
     })
 }
 
-/// What a connection does about additive changes.
+/// What a pipeline does about additive changes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AdditivePolicy {
     Apply,
     Refuse,
 }
 
-/// What a connection does about a removed field.
+/// What a pipeline does about a removed field.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RemovalPolicy {
     /// The column stays and receives null.
@@ -497,14 +497,14 @@ pub enum RemovalPolicy {
     Refuse,
 }
 
-/// What a connection does about a widened type.
+/// What a pipeline does about a widened type.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WideningPolicy {
     Refuse,
     Apply,
 }
 
-/// The `schema_drift` policy of a connection, or of one stream. A breaking change is never a
+/// The `schema_drift` policy of a pipeline, or of one stream. A breaking change is never a
 /// setting: it is always refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DriftPolicy {
@@ -523,7 +523,7 @@ impl Default for DriftPolicy {
     }
 }
 
-/// The values the policy keys allow, for each class: the connection schema and the destination
+/// The values the policy keys allow, for each class: the pipeline schema and the destination
 /// manifests agree with them.
 pub const ADDITIVE_VALUES: [&str; 2] = ["apply", "refuse"];
 pub const REMOVAL_VALUES: [&str; 2] = ["keep", "refuse"];
@@ -536,7 +536,7 @@ pub struct PolicyError {
 }
 
 impl DriftPolicy {
-    /// The policy a connection has when it names none, for a destination that declares `support`
+    /// The policy a pipeline has when it names none, for a destination that declares `support`
     /// (the `schema_drift` block of its manifest): the engine default where the destination
     /// honours it, else the first value it lists, else a refusal, because a class the destination
     /// cannot carry out must stop the run before anything is written.
@@ -632,10 +632,10 @@ impl DriftPolicy {
     }
 }
 
-/// The policy of every stream of a plan: the connection's, and each stream's own over it.
+/// The policy of every stream of a plan: the pipeline's, and each stream's own over it.
 #[derive(Clone, Debug, Default)]
 pub struct DriftPolicies {
-    pub connection: DriftPolicy,
+    pub pipeline: DriftPolicy,
     pub streams: BTreeMap<usize, DriftPolicy>,
     /// The destination writes no typed columns (its manifest says `typed_columns: false`), so the
     /// schema of a stream has no column to drift and the run does not compare it.
@@ -647,7 +647,7 @@ impl DriftPolicies {
         self.streams
             .get(&stream_index)
             .copied()
-            .unwrap_or(self.connection)
+            .unwrap_or(self.pipeline)
     }
 }
 
@@ -711,7 +711,7 @@ impl Change {
                     self.field,
                     new.unwrap_or("unknown")
                 ),
-                "Set schema_drift.additive to apply, or reset the stream with runnel state reset --connection <file> --stream-key <key> --confirm <key> and run it as a refresh.".to_owned(),
+                "Set schema_drift.additive to apply, or reset the stream with runnel state reset --pipeline <file> --stream-key <key> --confirm <key> and run it as a refresh.".to_owned(),
             ),
             (DriftClass::Removal, false) => (
                 format!(
@@ -727,7 +727,7 @@ impl Change {
                     self.field,
                     old.unwrap_or("unknown")
                 ),
-                "Declare the field again, set schema_drift.removal to keep (a destination that lists it), or reset the stream with runnel state reset --connection <file> --stream-key <key> --confirm <key> and run it as a refresh.".to_owned(),
+                "Declare the field again, set schema_drift.removal to keep (a destination that lists it), or reset the stream with runnel state reset --pipeline <file> --stream-key <key> --confirm <key> and run it as a refresh.".to_owned(),
             ),
             (DriftClass::Widening, false) => (
                 format!(
@@ -747,7 +747,7 @@ impl Change {
                     new.unwrap_or("unknown"),
                     self.widening_exactness()
                 ),
-                "Set schema_drift.widening to apply (a destination that supports it), declare the old type again, or reset the stream with runnel state reset --connection <file> --stream-key <key> --confirm <key> and run it as a refresh.".to_owned(),
+                "Set schema_drift.widening to apply (a destination that supports it), declare the old type again, or reset the stream with runnel state reset --pipeline <file> --stream-key <key> --confirm <key> and run it as a refresh.".to_owned(),
             ),
             (DriftClass::Breaking, _) => {
                 let what = match (old, new) {

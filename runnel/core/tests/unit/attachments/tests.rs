@@ -24,7 +24,7 @@ fn provenance() -> RecordProvenance {
     RecordProvenance {
         pointer_generation: 4,
         stream: "contacts".into(),
-        object_path: "raw/staging/connection/part.parquet".into(),
+        object_path: "raw/staging/pipeline/part.parquet".into(),
         object_generation: 5,
         object_sha256: "a".repeat(64),
         object_bytes: 42,

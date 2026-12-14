@@ -219,7 +219,7 @@ fn no_variable_uses_the_former_prefix() {
 fn required_facts_are_stated() {
     let document = read(&document_path());
     for fact in [
-        "RNL-RUN-CONNECTION-CONFIG-MISMATCH",
+        "RNL-RUN-PIPELINE-CONFIG-MISMATCH",
         "@sha256:",
         "roles/secretmanager.secretAccessor",
         "roles/secretmanager.secretVersionAdder",
@@ -231,7 +231,7 @@ fn required_facts_are_stated() {
         assert!(document.contains(fact), "the document must state {fact}");
     }
     for namespace in [
-        "connections",
+        "pipelines",
         "commits",
         "outcomes",
         "runs",
@@ -247,8 +247,8 @@ fn required_facts_are_stated() {
     assert!(
         code_files()
             .iter()
-            .any(|(_, text)| text.contains("\"RNL-RUN-CONNECTION-CONFIG-MISMATCH\"")),
-        "the code must contain the RNL-RUN-CONNECTION-CONFIG-MISMATCH error code"
+            .any(|(_, text)| text.contains("\"RNL-RUN-PIPELINE-CONFIG-MISMATCH\"")),
+        "the code must contain the RNL-RUN-PIPELINE-CONFIG-MISMATCH error code"
     );
 }
 

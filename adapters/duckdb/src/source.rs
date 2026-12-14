@@ -70,9 +70,9 @@ impl SourceAdapter for DuckDbSource {
     fn compile_source_document(
         &self,
         source_document: &Value,
-        connection: &Value,
+        pipeline: &Value,
     ) -> Result<SourceDocumentPlan, runnel_core::Diagnostic> {
-        compile_document(source_document, connection)
+        compile_document(source_document, pipeline)
     }
 
     fn execute(&self, context: SourceRunContext<'_>) -> Result<ExecutionOutcome, ExecutionError> {
@@ -114,18 +114,18 @@ fn reject_unknown(
 
 fn compile_document(
     document: &Value,
-    connection: &Value,
+    pipeline: &Value,
 ) -> Result<SourceDocumentPlan, runnel_core::Diagnostic> {
-    let config = connection
+    let config = pipeline
         .get("config")
         .and_then(Value::as_object)
         .cloned()
         .ok_or_else(|| {
             diag(
                 "RNL-DUCKDB-CONFIG-INVALID",
-                "connection",
+                "pipeline",
                 "/config",
-                "Connection requires a DuckDB config object.",
+                "Pipeline requires a DuckDB config object.",
             )
         })?;
     if let Some(error) =
@@ -138,7 +138,7 @@ fn compile_document(
     let db_path = config.get("path").and_then(Value::as_str).ok_or_else(|| {
         diag(
             "RNL-DUCKDB-CONFIG-INVALID",
-            "connection",
+            "pipeline",
             "/config/path",
             "DuckDB source requires a local database file path.",
         )
@@ -146,7 +146,7 @@ fn compile_document(
     if !valid_local_database_path(db_path) {
         return Err(diag(
             "RNL-DUCKDB-CONFIG-INVALID",
-            "connection",
+            "pipeline",
             "/config/path",
             "DuckDB source path is not a valid local database file path.",
         ));
@@ -158,7 +158,7 @@ fn compile_document(
     if !valid_identifier(default_schema) {
         return Err(diag(
             "RNL-DUCKDB-IDENTIFIER-INVALID",
-            "connection",
+            "pipeline",
             "/config/schema",
             "DuckDB default schema must be a safe SQL identifier.",
         ));
@@ -190,7 +190,7 @@ fn compile_document(
         ));
     }
     if document.get("streams").is_none() {
-        return compile_dynamic_document(connection, default_schema);
+        return compile_dynamic_document(pipeline, default_schema);
     }
     let definitions = document
         .get("streams")
@@ -337,7 +337,7 @@ fn compile_document(
         }));
     }
 
-    let selected_streams = parse_selection(connection, &streams)?;
+    let selected_streams = parse_selection(pipeline, &streams)?;
     let plan = SourceDocumentPlan {
         streams,
         selected_streams,
@@ -433,10 +433,10 @@ fn parse_cursor_kind(
 }
 
 fn parse_selection(
-    connection: &Value,
+    pipeline: &Value,
     streams: &[SourceStreamDefinition],
 ) -> Result<Vec<SelectedSourceStream>, runnel_core::Diagnostic> {
-    let Some(entries) = connection.get("streams").and_then(Value::as_array) else {
+    let Some(entries) = pipeline.get("streams").and_then(Value::as_array) else {
         return Ok((0..streams.len())
             .map(|source_index| SelectedSourceStream {
                 source_index,
@@ -447,9 +447,9 @@ fn parse_selection(
     if entries.is_empty() {
         return Err(diag(
             "RNL-DUCKDB-SELECTION-INVALID",
-            "connection",
+            "pipeline",
             "/streams",
-            "Connection must select at least one stream.",
+            "Pipeline must select at least one stream.",
         ));
     }
     let mut seen = BTreeSet::new();
@@ -459,7 +459,7 @@ fn parse_selection(
         let name = entry.get("name").and_then(Value::as_str).ok_or_else(|| {
             diag(
                 "RNL-DUCKDB-SELECTION-INVALID",
-                "connection",
+                "pipeline",
                 format!("{path}/name"),
                 "Selected stream must have a string name.",
             )
@@ -467,7 +467,7 @@ fn parse_selection(
         let source_index = streams.iter().position(|s| s.name == name).ok_or_else(|| {
             diag(
                 "RNL-DUCKDB-SELECTION-INVALID",
-                "connection",
+                "pipeline",
                 format!("{path}/name"),
                 "Selected stream is not declared in the DuckDB source document.",
             )
@@ -475,9 +475,9 @@ fn parse_selection(
         if !seen.insert(source_index) {
             return Err(diag(
                 "RNL-DUCKDB-SELECTION-INVALID",
-                "connection",
+                "pipeline",
                 format!("{path}/name"),
-                "Duplicate selected stream in connection.",
+                "Duplicate selected stream in pipeline.",
             ));
         }
         let sync_mode = match entry.get("sync_mode").and_then(Value::as_str) {
@@ -486,7 +486,7 @@ fn parse_selection(
                 if streams[source_index].cursor_field.is_none() {
                     return Err(diag(
                         "RNL-DUCKDB-SELECTION-INVALID",
-                        "connection",
+                        "pipeline",
                         format!("{path}/sync_mode"),
                         "Incremental sync_mode requires cursor_field on the stream.",
                     ));
@@ -496,7 +496,7 @@ fn parse_selection(
             Some(_) => {
                 return Err(diag(
                     "RNL-DUCKDB-SELECTION-INVALID",
-                    "connection",
+                    "pipeline",
                     format!("{path}/sync_mode"),
                     "sync_mode must be full_refresh or incremental.",
                 ));
@@ -821,10 +821,10 @@ fn execute(mut context: SourceRunContext<'_>) -> Result<ExecutionOutcome, Execut
 }
 
 fn compile_dynamic_document(
-    connection: &Value,
+    pipeline: &Value,
     default_schema: &str,
 ) -> Result<SourceDocumentPlan, runnel_core::Diagnostic> {
-    let Some(entries) = connection.get("streams").and_then(Value::as_array) else {
+    let Some(entries) = pipeline.get("streams").and_then(Value::as_array) else {
         let plan = SourceDocumentPlan {
             streams: Vec::new(),
             selected_streams: Vec::new(),
@@ -851,7 +851,7 @@ fn compile_dynamic_document(
         let raw_name = entry.get("name").and_then(Value::as_str).ok_or_else(|| {
             diag(
                 "RNL-DUCKDB-SELECTION-INVALID",
-                "connection",
+                "pipeline",
                 format!("{path}/name"),
                 "Each selected stream must have a string name.",
             )
@@ -869,7 +869,7 @@ fn compile_dynamic_document(
         if !valid_identifier(schema) || !valid_identifier(table) {
             return Err(diag(
                 "RNL-DUCKDB-IDENTIFIER-INVALID",
-                "connection",
+                "pipeline",
                 format!("{path}/name"),
                 "Schema and table names must be safe SQL identifiers.",
             ));
@@ -877,9 +877,9 @@ fn compile_dynamic_document(
         if !seen.insert((schema.to_owned(), table.to_owned())) {
             return Err(diag(
                 "RNL-DUCKDB-SELECTION-INVALID",
-                "connection",
+                "pipeline",
                 format!("{path}/name"),
-                "Duplicate selected stream in connection.",
+                "Duplicate selected stream in pipeline.",
             ));
         }
         let cursor_field = entry
@@ -891,7 +891,7 @@ fn compile_dynamic_document(
         {
             return Err(diag(
                 "RNL-DUCKDB-CURSOR-INVALID",
-                "connection",
+                "pipeline",
                 format!("{path}/cursor_field"),
                 "cursor_field must be a safe SQL identifier.",
             ));
@@ -910,7 +910,7 @@ fn compile_dynamic_document(
             Some(_) => {
                 return Err(diag(
                     "RNL-DUCKDB-SELECTION-INVALID",
-                    "connection",
+                    "pipeline",
                     format!("{path}/sync_mode"),
                     "sync_mode must be full_refresh or incremental.",
                 ));

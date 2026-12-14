@@ -26,7 +26,7 @@ impl CompletingRecordSink for Capture {
 }
 
 fn partition_plan(budget: &Arc<MemoryBudget>) -> ExecutionPlan {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     source["streams"][0]["transformations"] = json!([{
         "type":"AddFields", "fields":[{"type":"AddedFieldDefinition", "path":["modified"], "value":"{{ record['replacement'] }}"}]
     }]);
@@ -48,7 +48,7 @@ fn partition_plan(budget: &Arc<MemoryBudget>) -> ExecutionPlan {
         .unwrap();
     let mut plan = compile_with_mapper(
         &source,
-        &connection,
+        &pipeline,
         Some(mapper),
         Some(DestinationConfig {
             date_partitioning: Some(policy),
@@ -146,14 +146,14 @@ fn partition_provenance_is_released_and_budget_failure_preserves_visible_state_i
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0]["modified"], "2026-10-01T00:00:00Z");
         assert_eq!(rows[0]["_runnel_partition_date"], "2026-09-26");
-        let before = store.objects["connections/test/commit-pointer.json"]
+        let before = store.objects["pipelines/test/commit-pointer.json"]
             .bytes
             .clone();
         let (failed, _) = run_partition(&plan, &mut store, "too-large", streaming, 140 * 1024);
         assert!(failed.is_err());
         assert_eq!(budget.used(), 0);
         let after = crate::commit::decode_pointer(
-            &store.objects["connections/test/commit-pointer.json"].bytes,
+            &store.objects["pipelines/test/commit-pointer.json"].bytes,
         )
         .unwrap();
         let before = crate::commit::decode_pointer(&before).unwrap();

@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "connection_id": "metrics-connection",
+  "pipeline_id": "metrics-pipeline",
   "run_id": "metrics-run",
   "attempt_id": "metrics-attempt",
   "destination_identity": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -10,8 +10,8 @@
     "schema_version": 1,
     "source_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     "source_semantic_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-    "connection_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-    "connection_semantic_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "pipeline_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "pipeline_semantic_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
     "destination_sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
     "destination_semantic_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
     "source_type": "api",

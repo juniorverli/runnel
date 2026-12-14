@@ -58,7 +58,7 @@ impl CompletingRecordSink for MetadataSink {
 }
 
 pub(super) fn metadata_plan(overwrite: bool) -> ExecutionPlan {
-    let (source, connection) = documents();
+    let (source, pipeline) = documents();
     let mapper = crate::mapping::Mapper::compile_with_metadata(
         &json!({"type":"object","properties":{"id":{"type":"integer"}}}),
         "avro",
@@ -66,7 +66,7 @@ pub(super) fn metadata_plan(overwrite: bool) -> ExecutionPlan {
     .unwrap();
     compile_with_mapper(
         &source,
-        &connection,
+        &pipeline,
         Some(mapper.clone()),
         Some(DestinationConfig {
             date_partitioning: None,
@@ -118,7 +118,7 @@ fn committed_metadata_separates_extraction_write_and_publication_and_failed_refr
         let rows = Rc::new(std::cell::RefCell::new(Vec::new()));
         let before = store
             .objects
-            .get("connections/test/commit-pointer.json")
+            .get("pipelines/test/commit-pointer.json")
             .map(|object| crate::commit::decode_pointer(&object.bytes).unwrap());
         let result = plan.execute_and_commit_selected_streams(
             &mut store,
@@ -154,7 +154,7 @@ fn committed_metadata_separates_extraction_write_and_publication_and_failed_refr
         assert_eq!(metadata["origin_type"], "run");
         assert!(metadata.get("sync_id").is_none());
         let pointer = crate::commit::decode_pointer(
-            &store.objects["connections/test/commit-pointer.json"].bytes,
+            &store.objects["pipelines/test/commit-pointer.json"].bytes,
         )
         .unwrap();
         let key = &plan.selected_stream_keys[0];
@@ -281,7 +281,7 @@ fn native_source_metadata_uses_the_same_fenced_publication() {
         json!({"retained":true})
     );
     let pointer =
-        crate::commit::decode_pointer(&store.objects["connections/test/commit-pointer.json"].bytes)
+        crate::commit::decode_pointer(&store.objects["pipelines/test/commit-pointer.json"].bytes)
             .unwrap();
     assert_eq!(
         pointer.metadata_generations[&plan.selected_stream_keys[0]].published_id,
@@ -291,7 +291,7 @@ fn native_source_metadata_uses_the_same_fenced_publication() {
 
 #[test]
 fn full_refresh_append_then_incremental_then_full_refresh_allocates_snapshot_generations() {
-    let (mut source, mut connection) = documents();
+    let (mut source, mut pipeline) = documents();
     source["streams"][0]["incremental_sync"] = json!({
         "type":"DatetimeBasedCursor","cursor_field":"date","datetime_format":"%Y-%m-%d",
         "start_datetime":"2026-09-01","end_datetime":"2026-09-28",
@@ -306,7 +306,7 @@ fn full_refresh_append_then_incremental_then_full_refresh_allocates_snapshot_gen
         ("incremental", true, 1),
         ("replacement", false, 2),
     ] {
-        connection["streams"][0]["sync_mode"] = json!(if incremental {
+        pipeline["streams"][0]["sync_mode"] = json!(if incremental {
             "incremental"
         } else {
             "full_refresh"
@@ -314,7 +314,7 @@ fn full_refresh_append_then_incremental_then_full_refresh_allocates_snapshot_gen
         let mapper = crate::mapping::Mapper::compile_with_metadata(&schema, "avro").unwrap();
         let mut plan = compile_with_mapper(
             &source,
-            &connection,
+            &pipeline,
             Some(mapper.clone()),
             Some(DestinationConfig {
                 date_partitioning: None,
@@ -374,7 +374,7 @@ fn full_refresh_append_then_incremental_then_full_refresh_allocates_snapshot_gen
         assert_eq!(result.outcome.report.records, 1);
         assert_eq!(rows.borrow()[0]["_runnel_generation_id"], generation);
         let pointer = crate::commit::decode_pointer(
-            &store.objects["connections/test/commit-pointer.json"].bytes,
+            &store.objects["pipelines/test/commit-pointer.json"].bytes,
         )
         .unwrap();
         let key = &plan.selected_stream_keys[0];
@@ -476,7 +476,7 @@ impl HttpPort for CheckpointMetadataHttp {
 
 #[test]
 fn an_empty_overlap_failure_keeps_the_durable_checkpoint_then_a_later_window_advances() {
-    let (mut source, mut connection) = documents();
+    let (mut source, mut pipeline) = documents();
     source["streams"][0]["incremental_sync"] = json!({
         "type":"DatetimeBasedCursor", "cursor_field":"date", "datetime_format":"%Y-%m-%d",
         "start_datetime":"2026-09-23", "end_datetime":"2026-09-27",
@@ -485,13 +485,13 @@ fn an_empty_overlap_failure_keeps_the_durable_checkpoint_then_a_later_window_adv
         "start_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"start"},
         "end_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"end"}
     });
-    connection["streams"][0]["sync_mode"] = json!("incremental");
+    pipeline["streams"][0]["sync_mode"] = json!("incremental");
     let schema =
         json!({"type":"object","properties":{"id":{"type":"integer"},"date":{"type":"string"}}});
     let mapper = crate::mapping::Mapper::compile_with_metadata(&schema, "avro").unwrap();
     let mut plan = compile_with_mapper(
         &source,
-        &connection,
+        &pipeline,
         Some(mapper.clone()),
         Some(DestinationConfig {
             date_partitioning: None,
@@ -526,7 +526,7 @@ fn an_empty_overlap_failure_keeps_the_durable_checkpoint_then_a_later_window_adv
     let now = parse_datetime("2026-09-27T00:00:00Z").unwrap();
     let staged = Rc::new(std::cell::RefCell::new(BTreeMap::new()));
     let mut store = CommitStore::default();
-    let pointer_path = "connections/test/commit-pointer.json";
+    let pointer_path = "pipelines/test/commit-pointer.json";
     let key = &plan.selected_stream_keys[0];
     let empty = || (200, json!({"items":[]}));
 
@@ -649,20 +649,20 @@ fn an_empty_overlap_failure_keeps_the_durable_checkpoint_then_a_later_window_adv
 
 #[test]
 fn runner_retry_resumes_published_checkpoint_ordinal_without_colliding_or_rewriting_prefix() {
-    let (mut source, mut connection) = documents();
+    let (mut source, mut pipeline) = documents();
     source["streams"][0]["incremental_sync"] = json!({
         "type":"DatetimeBasedCursor","cursor_field":"date","datetime_format":"%Y-%m-%d",
         "cursor_granularity":"P1D","step":"P1D","start_datetime":"2026-09-01","end_datetime":"2026-09-02",
         "start_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"start"},
         "end_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"end"}
     });
-    connection["streams"][0]["sync_mode"] = json!("incremental");
+    pipeline["streams"][0]["sync_mode"] = json!("incremental");
     let schema =
         json!({"type":"object","properties":{"id":{"type":"integer"},"date":{"type":"string"}}});
     let mapper = crate::mapping::Mapper::compile_with_metadata(&schema, "avro").unwrap();
     let mut plan = compile_with_mapper(
         &source,
-        &connection,
+        &pipeline,
         Some(mapper.clone()),
         Some(DestinationConfig {
             date_partitioning: None,
@@ -728,7 +728,7 @@ fn runner_retry_resumes_published_checkpoint_ordinal_without_colliding_or_rewrit
         crash.is_err(),
         "fixture must stop the real Runner after publication"
     );
-    let pointer_path = "connections/test/commit-pointer.json";
+    let pointer_path = "pipelines/test/commit-pointer.json";
     let prefix = crate::commit::decode_pointer(&store.objects[pointer_path].bytes).unwrap();
     let key = &plan.selected_stream_keys[0];
     assert!(prefix.active_run.is_some());

@@ -13,7 +13,7 @@ use super::source::{BEARER_TOKEN, Fault, URL_KEY};
 use std::path::Path;
 
 const WRONG: &str = "ERRADO_SEGREDO_FASE2_9f3a";
-const DOCUMENTS: [&str; 1] = ["connection.yaml"];
+const DOCUMENTS: [&str; 1] = ["pipeline.yaml"];
 
 /// Every place a credential could have been persisted or printed, as `(where, bytes)`.
 #[derive(Default)]
@@ -31,7 +31,7 @@ impl Evidence {
         ));
     }
 
-    /// Every file under `dir` except the Connection document.
+    /// Every file under `dir` except the Pipeline document.
     pub fn add_files(&mut self, dir: &Path) {
         for entry in std::fs::read_dir(dir).unwrap().flatten() {
             let path = entry.path();
@@ -171,8 +171,8 @@ fn no_credential_reaches_stdout_stderr_or_storage_of_any_command() {
                 for command in ["run", "check", "read", "dry-run"] {
                     let scenario = Scenario::new("probe", Backend::Local, fixture);
                     let context = format!("{kind} right={right} {level} {command}");
-                    let connection = scenario.dir.join("connection.yaml");
-                    let connection = connection.to_str().unwrap();
+                    let pipeline = scenario.dir.join("pipeline.yaml");
+                    let pipeline = pipeline.to_str().unwrap();
                     let mut evidence = Evidence::default();
                     let expected = match (right, command) {
                         (true, _) => 0,
@@ -184,7 +184,7 @@ fn no_credential_reaches_stdout_stderr_or_storage_of_any_command() {
                         if json {
                             args.push("--json");
                         }
-                        args.extend(["--log-level", level, command, "--connection", connection]);
+                        args.extend(["--log-level", level, command, "--pipeline", pipeline]);
                         let outcome = scenario.exec(&[("FASE1_SECRET", credential)], &args);
                         assert_eq!(
                             outcome.exit,

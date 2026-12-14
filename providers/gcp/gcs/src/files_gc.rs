@@ -35,16 +35,16 @@ const RAW_DIRECTORY: &str = "raw";
 /// The largest committed part the traversal reads, as the other readers of committed parts do.
 const MAX_PART_BYTES: usize = runnel_core::commit::MAX_OBJECT_BYTES;
 
-/// Where a connection lands files.
+/// Where a pipeline lands files.
 #[derive(Clone, Copy, Debug)]
 pub struct FilesTarget<'a> {
-    pub connection_id: &'a str,
+    pub pipeline_id: &'a str,
     pub prefix: &'a str,
-    /// The folder below `raw/` the connection lands under.
+    /// The folder below `raw/` the pipeline lands under.
     pub raw_path: &'a str,
     /// The selected streams that land files: the pointer key and the raw name of each.
     pub file_streams: &'a [FlatStream],
-    /// Every selected stream key of the connection. A stream of the pointer that is in neither
+    /// Every selected stream key of the pipeline. A stream of the pointer that is in neither
     /// list is unknown, may hold references from an older configuration, and is read too.
     pub selected_keys: &'a [String],
 }
@@ -101,10 +101,10 @@ fn files_prefix(target: FilesTarget<'_>, dir: &str) -> String {
     }
 }
 
-/// The landed-file collection of an object store: the files a connection landed that no committed
+/// The landed-file collection of an object store: the files a pipeline landed that no committed
 /// row references. A provider's store implements it through the shared [`ObjectStore`].
 pub trait FileGarbageCollection {
-    /// The connection's landed files that no committed row references and that were last updated
+    /// The pipeline's landed files that no committed row references and that were last updated
     /// before `now - max(min_age, 7 days)`; with `delete`, each is deleted at the generation
     /// listed. See the module documentation for what is never deleted.
     fn collect_file_garbage(
@@ -122,8 +122,8 @@ impl<C: StorageClient> FileGarbageCollection for ObjectStore<C> {
         now: chrono::DateTime<chrono::Utc>,
         options: &FilesGcOptions<'_>,
     ) -> Result<FilesGarbage, CommitError> {
-        if !runnel_core::commit::valid_segment(target.connection_id) {
-            return Err(CommitError::InvalidConnectionId);
+        if !runnel_core::commit::valid_segment(target.pipeline_id) {
+            return Err(CommitError::InvalidPipelineId);
         }
         // The pointer lies under the same prefix as the files.
         self.set_control_prefix(target.prefix);
@@ -190,7 +190,7 @@ impl<C: StorageClient> FileGarbageCollection for ObjectStore<C> {
 }
 
 /// The candidates left after every reference of every readable view was struck. Empty when
-/// the connection has no pointer: nothing is known unused.
+/// the pipeline has no pointer: nothing is known unused.
 fn unreferenced_files<C: StorageClient>(
     store: &mut ObjectStore<C>,
     target: FilesTarget<'_>,
@@ -212,7 +212,7 @@ fn unreferenced_files<C: StorageClient>(
     };
     let known = strike_file_references(
         store,
-        target.connection_id,
+        target.pipeline_id,
         &selected,
         &mut candidates,
         &references,

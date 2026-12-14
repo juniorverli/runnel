@@ -11,8 +11,8 @@ use std::time::Duration;
 mod fake_gcs;
 use fake_gcs::FakeGcs;
 
-const NAME: &str = "raw/example-connection/_files/memo_media/c1/r1.opus";
-const OBJECT: &str = "memos/raw/example-connection/_files/memo_media/c1/r1.opus";
+const NAME: &str = "raw/example-pipeline/_files/memo_media/c1/r1.opus";
+const OBJECT: &str = "memos/raw/example-pipeline/_files/memo_media/c1/r1.opus";
 const QUANTUM: usize = 256 * 1024;
 
 fn sinks(fake: &Arc<FakeGcs>, run: &str) -> GcsFileSinks {

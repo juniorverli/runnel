@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::{connection, edited, enrich_of, found};
+use common::{edited, enrich_of, found, pipeline};
 use runnel_enrich::{
     EnrichBlock, Operation, OperationKind, operation_columns, operation_digest, parse_enrich,
 };
@@ -37,8 +37,8 @@ fn with(op: Value) -> Value {
     })
 }
 
-fn parse(connection: &Value) -> Result<EnrichBlock, Vec<runnel_enrich::Diagnostic>> {
-    parse_enrich(enrich_of(connection), connection, None)
+fn parse(pipeline: &Value) -> Result<EnrichBlock, Vec<runnel_enrich::Diagnostic>> {
+    parse_enrich(enrich_of(pipeline), pipeline, None)
 }
 
 fn analysis(block: &EnrichBlock) -> &Operation {
@@ -189,22 +189,22 @@ fn structured_refusals_are_registered_codes_at_pointers() {
 
 #[test]
 fn the_structured_keys_belong_to_the_structured_kind() {
-    let connection = edited(|c| {
+    let pipeline = edited(|c| {
         c.pointer_mut(OPS).unwrap()["summary"]["instructions"] = json!(["../prompts/a.md"]);
     });
-    let errors = found(&parse(&connection).expect_err("refused"));
+    let errors = found(&parse(&pipeline).expect_err("refused"));
     assert!(errors.contains(&("ENR-UNKNOWN-KEY", format!("{OPS}/summary/instructions"))));
 }
 
 #[test]
 fn a_structured_column_may_not_collide_with_another_operation() {
-    let connection = edited(|c| {
+    let pipeline = edited(|c| {
         let ops = c.pointer_mut(OPS).unwrap();
         ops["analysis"] = structured();
         ops["analysis"]["response_schema"]["properties"]["x"] = json!({"type": "string"});
         ops["analysis_x"] = json!({"kind": "summary", "from": "transcript"});
     });
-    let errors = found(&parse(&connection).expect_err("refused"));
+    let errors = found(&parse(&pipeline).expect_err("refused"));
     assert!(
         errors
             .iter()
@@ -214,13 +214,13 @@ fn a_structured_column_may_not_collide_with_another_operation() {
 
 #[test]
 fn metadata_is_a_template_over_input_columns_on_any_kind() {
-    let connection = edited(|c| {
+    let pipeline = edited(|c| {
         let ops = c.pointer_mut(OPS).unwrap();
         ops["summary"]["metadata"] = json!("Visitor {{ visitor_name }} called on {{ call_date }}.");
         ops["analysis"] = structured();
         ops["analysis"]["metadata"] = json!("Queue {{ queue }}");
     });
-    let block = parse(&connection).expect("valid");
+    let block = parse(&pipeline).expect("valid");
     assert_eq!(
         block.outputs[0]
             .operation("summary")
@@ -241,29 +241,27 @@ fn metadata_is_a_template_over_input_columns_on_any_kind() {
 
 #[test]
 fn a_metadata_template_that_does_not_parse_is_refused() {
-    let connection = edited(|c| {
+    let pipeline = edited(|c| {
         c.pointer_mut(OPS).unwrap()["summary"]["metadata"] = json!("{{ unclosed");
     });
-    let errors = found(&parse(&connection).expect_err("refused"));
+    let errors = found(&parse(&pipeline).expect_err("refused"));
     assert!(errors.contains(&("ENR-FIELD-INVALID", format!("{OPS}/summary/metadata"))));
 }
 
 #[test]
 fn metadata_and_structured_settings_change_the_digest_and_nothing_else_does() {
-    let digest = |connection: &Value, prompt: Option<&str>| {
-        let block = parse(connection).unwrap();
+    let digest = |pipeline: &Value, prompt: Option<&str>| {
+        let block = parse(pipeline).unwrap();
         let op = block.outputs[0]
-            .operation(
-                if connection.pointer(&format!("{OPS}/analysis")).is_some() {
-                    "analysis"
-                } else {
-                    "summary"
-                },
-            )
+            .operation(if pipeline.pointer(&format!("{OPS}/analysis")).is_some() {
+                "analysis"
+            } else {
+                "summary"
+            })
             .unwrap();
         operation_digest(&block.model, op, prompt, None)
     };
-    let base = digest(&connection(), None);
+    let base = digest(&pipeline(), None);
     let with_meta = digest(
         &edited(|c| c.pointer_mut(OPS).unwrap()["summary"]["metadata"] = json!("a {{ b }}")),
         None,

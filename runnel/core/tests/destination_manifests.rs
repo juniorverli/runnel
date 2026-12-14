@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use runnel_core::destinations::{catalog_entry, catalog_ids};
-use runnel_core::documents::CONNECTION_OWNED_DESTINATION_FIELDS;
+use runnel_core::documents::PIPELINE_OWNED_DESTINATION_FIELDS;
 use serde_json::Value;
 
 fn destination_manifest(id: &str) -> Option<Value> {
@@ -112,7 +112,7 @@ fn the_schema_refuses_what_a_manifest_must_not_say() {
         ("default on a secret", default_on_secret),
         ("keyword outside the vocabulary", unknown_keyword),
         ("unknown write mode", bad_mode),
-        ("connection-owned property", owned),
+        ("pipeline-owned property", owned),
     ] {
         assert!(!validator.is_valid(&document), "{name} must be refused");
     }
@@ -162,12 +162,12 @@ fn the_secret_fields_are_marked_and_carry_no_default() {
 }
 
 #[test]
-fn no_manifest_declares_a_connection_owned_field_or_type() {
+fn no_manifest_declares_a_pipeline_owned_field_or_type() {
     for id in destination_manifest_ids() {
         let manifest = destination_manifest(id).unwrap();
         let properties = manifest["config_schema"]["properties"].as_object().unwrap();
         let names: BTreeSet<&str> = properties.keys().map(String::as_str).collect();
-        for owned in CONNECTION_OWNED_DESTINATION_FIELDS.iter().chain(&["type"]) {
+        for owned in PIPELINE_OWNED_DESTINATION_FIELDS.iter().chain(&["type"]) {
             assert!(!names.contains(owned), "{id} declares {owned}");
         }
     }

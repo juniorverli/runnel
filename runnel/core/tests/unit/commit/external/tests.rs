@@ -107,7 +107,7 @@ fn store_with(pointer: &CommitPointer) -> MemoryStore {
         ..MemoryStore::default()
     };
     store.objects.insert(
-        "connections/conn/commit-pointer.json".into(),
+        "pipelines/conn/commit-pointer.json".into(),
         VersionedObject {
             bytes: serde_json::to_vec(pointer).unwrap(),
             generation: 5,
@@ -304,7 +304,7 @@ fn external_publication_cas_is_fenced_and_rejects_malformed_publications() {
         fencing_epoch: 3,
         ..CommitPointer::empty()
     };
-    let path = "connections/conn/commit-pointer.json";
+    let path = "pipelines/conn/commit-pointer.json";
     let record = terminal_ref("cas-test-commits/conn/run-1/attempt-1.json");
     let cas = |store: &mut MemoryStore,
                owner: &str,
@@ -413,7 +413,7 @@ fn external_publication_cas_validates_sync_token_checkpoints() {
         let before = store.objects.clone();
         let result = compare_and_swap_external_publication(
             &mut store,
-            "connections/conn/commit-pointer.json",
+            "pipelines/conn/commit-pointer.json",
             pointer.clone(),
             5,
             "run-1",
@@ -427,10 +427,9 @@ fn external_publication_cas_validates_sync_token_checkpoints() {
         );
         if valid {
             assert!(result.unwrap().is_some());
-            let saved: CommitPointer = serde_json::from_slice(
-                &store.objects["connections/conn/commit-pointer.json"].bytes,
-            )
-            .unwrap();
+            let saved: CommitPointer =
+                serde_json::from_slice(&store.objects["pipelines/conn/commit-pointer.json"].bytes)
+                    .unwrap();
             assert_eq!(saved.cursor_states["items"], cursor);
             assert_eq!(saved.external_streams["items"].target, output.target);
         } else {
@@ -463,7 +462,7 @@ fn external_append_rejects_a_target_change_without_mutating_the_pointer() {
     assert_eq!(
         compare_and_swap_external_publication(
             &mut store,
-            "connections/conn/commit-pointer.json",
+            "pipelines/conn/commit-pointer.json",
             pointer,
             5,
             "run-1",
@@ -494,7 +493,7 @@ fn evolving_mapper(
     .unwrap()
 }
 
-/// Record `mapper`'s schema document for the connection and return its identity.
+/// Record `mapper`'s schema document for the pipeline and return its identity.
 fn recorded(store: &mut MemoryStore, mapper: &Mapper) -> OutputIdentity {
     let identity = mapper.identity();
     record_external_output_schema(store, "conn", &identity, mapper.identity_document(), T).unwrap();
@@ -608,7 +607,7 @@ fn external_publication_accepts_a_matching_proof_only() {
         },
     );
     let pointer = view_pointer;
-    let path = "connections/conn/commit-pointer.json";
+    let path = "pipelines/conn/commit-pointer.json";
     let record = terminal_ref("proof-evolve-commits/conn/run-1/attempt-1.json");
     let publish = |store: &mut MemoryStore, output: ExternalCommittedOutput| {
         compare_and_swap_external_publication(
@@ -866,7 +865,7 @@ mod history_callbacks {
         fn recover_expired_with_history(
             &self,
             store: &mut dyn CommitControlPort,
-            connection_id: &str,
+            pipeline_id: &str,
             expired: &ExpiredRun<'_>,
             now: DateTime<Utc>,
             timeout: Duration,
@@ -874,7 +873,7 @@ mod history_callbacks {
         ) -> Result<ExternalRecovery, CommitError> {
             if self.legacy_late {
                 // A legacy/custom adapter can return late: the core must check it too.
-                return self.recover_expired(store, connection_id, expired, now, timeout);
+                return self.recover_expired(store, pipeline_id, expired, now, timeout);
             }
             for path in ["callback/one", "callback/two", "callback/three"] {
                 history.complete(store.read(path, history.timeout(timeout)?))?;

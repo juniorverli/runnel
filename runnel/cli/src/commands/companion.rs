@@ -16,7 +16,7 @@ pub(crate) use runnel_runtime::companion::{
 /// Suggest the direct companion invocation for arguments handed to the retired `runnel <tool>` stub.
 fn suggested_command(tool: &Tool, args: &[String]) -> String {
     if args.is_empty() {
-        return format!("{} run --connection ...", tool.name);
+        return format!("{} run --pipeline ...", tool.name);
     }
     let first = args[0].as_str();
     if tool.subcommands.contains(&first) {

@@ -1,7 +1,7 @@
 //! The result cache port. A paid result is written before the row that holds it is returned, and the
 //! key is the content, so a relanded or moved audio file costs nothing and a retried window reads the
 //! cache instead of paying again. `runnel-enrich-cli` implements the port over the store (a create-only write
-//! under `enrich/<connection>/cache/<operation>/<result_id>.json`); [`MemoryCache`] is the fake.
+//! under `enrich/<pipeline>/cache/<operation>/<result_id>.json`); [`MemoryCache`] is the fake.
 
 use std::collections::BTreeMap;
 use std::sync::Mutex;

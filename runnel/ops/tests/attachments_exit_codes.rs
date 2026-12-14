@@ -59,7 +59,7 @@ fn inventory_args<'a>(descriptor: &'a str, pointer_generation: &'a str) -> Vec<&
     vec![
         "attachments",
         "inventory",
-        "--connection",
+        "--pipeline",
         "missing.yaml",
         "--stream",
         "s",
@@ -81,17 +81,17 @@ const OVER_LIMIT_DESCRIPTOR: &str = "{\"resource\":\"contacts\",\"parent_id\":[\
 #[test]
 fn attachments_refusals_match_the_runnel_matrix_rows() {
     let rows: [(Vec<&str>, &str, &str); 2] = [
-        // The connection document is read first: a missing one is refused before the descriptor.
+        // The pipeline document is read first: a missing one is refused before the descriptor.
         (
             inventory_args("missing.json", "1"),
             "",
-            "{\"code\":\"RNL-CONFIGURATION-INVALID\",\"hint\":\"Run runnel validate against the same connection and fix the diagnostics.\"}\n",
+            "{\"code\":\"RNL-CONFIGURATION-INVALID\",\"hint\":\"Run runnel validate against the same pipeline and fix the diagnostics.\"}\n",
         ),
-        // Pointer generation 0 is also refused behind the same missing connection document.
+        // Pointer generation 0 is also refused behind the same missing pipeline document.
         (
             inventory_args("missing.json", "0"),
             "",
-            "{\"code\":\"RNL-CONFIGURATION-INVALID\",\"hint\":\"Run runnel validate against the same connection and fix the diagnostics.\"}\n",
+            "{\"code\":\"RNL-CONFIGURATION-INVALID\",\"hint\":\"Run runnel validate against the same pipeline and fix the diagnostics.\"}\n",
         ),
     ];
     let mut mismatches = Vec::new();
@@ -118,7 +118,7 @@ fn attachments_descriptor_over_the_item_limit_matches_the_runnel_matrix_row() {
         &output,
         2,
         "",
-        "{\"code\":\"RNL-CONFIGURATION-INVALID\",\"hint\":\"Run runnel validate against the same connection and fix the diagnostics.\"}\n",
+        "{\"code\":\"RNL-CONFIGURATION-INVALID\",\"hint\":\"Run runnel validate against the same pipeline and fix the diagnostics.\"}\n",
     );
     assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
 }

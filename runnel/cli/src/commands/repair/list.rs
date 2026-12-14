@@ -1,4 +1,4 @@
-//! `runnel repair list`: the open and complete repairs of a connection, with their progress.
+//! `runnel repair list`: the open and complete repairs of a pipeline, with their progress.
 use std::process::ExitCode;
 
 use runnel_core::commit::{
@@ -9,16 +9,16 @@ use runnel_runtime::exit::EXIT_SUCCESS;
 use runnel_runtime::result::{Console, Process};
 use serde_json::{Value, json};
 
-use super::ConnectionArgs;
+use super::PipelineArgs;
 use super::shared::{
-    READ_TIMEOUT, open_refusal_detail, open_store, refuse, rfc, snapshot_connection,
+    READ_TIMEOUT, open_refusal_detail, open_store, refuse, rfc, snapshot_pipeline,
 };
 use runnel_core::destinations::ControlAccess;
 
 #[derive(clap::Args)]
 pub(crate) struct ListArgs {
     #[command(flatten)]
-    target: ConnectionArgs,
+    target: PipelineArgs,
     #[arg(long)]
     json: bool,
 }
@@ -29,7 +29,7 @@ pub(crate) fn run(args: ListArgs) -> ExitCode {
 
 fn execute(mut args: ListArgs, console: &mut dyn Console) -> u8 {
     let json = args.json;
-    let _snapshot = match snapshot_connection(&mut args.target.connection) {
+    let _snapshot = match snapshot_pipeline(&mut args.target.pipeline) {
         Ok(snapshot) => snapshot,
         Err(error) => {
             console.err(&format!("runnel repair list configuration: {error}"));
@@ -37,8 +37,7 @@ fn execute(mut args: ListArgs, console: &mut dyn Console) -> u8 {
         }
     };
     // Offline: listing reads the commit pointer and the compiled plan, never the source.
-    let loaded = match crate::commands::load_selected_connection(args.target.connection.as_deref())
-    {
+    let loaded = match crate::commands::load_selected_pipeline(args.target.pipeline.as_deref()) {
         Ok(loaded) => loaded,
         Err(failure) => {
             return runnel_runtime::result::start_failed(
@@ -60,9 +59,9 @@ fn execute(mut args: ListArgs, console: &mut dyn Console) -> u8 {
             return refuse(console, json, code, &open_refusal_detail(code, &loaded));
         }
     };
-    let pointer = match read_pointer_snapshot(&mut store, &loaded.connection_id, READ_TIMEOUT) {
+    let pointer = match read_pointer_snapshot(&mut store, &loaded.pipeline_id, READ_TIMEOUT) {
         Ok(Some(pointer)) => pointer,
-        Ok(None) => return refuse(console, json, "connection_not_found", ""),
+        Ok(None) => return refuse(console, json, "pipeline_not_found", ""),
         Err(error) => return refuse(console, json, safe_commit_error(&error), ""),
     };
     let entries: Vec<&RepairEntry> = pointer
@@ -79,7 +78,7 @@ fn execute(mut args: ListArgs, console: &mut dyn Console) -> u8 {
     if json {
         console.out(
             &list_value(
-                &loaded.connection_id,
+                &loaded.pipeline_id,
                 &pointer,
                 &entries,
                 active.as_deref(),
@@ -89,7 +88,7 @@ fn execute(mut args: ListArgs, console: &mut dyn Console) -> u8 {
         );
     } else {
         for line in list_lines(
-            &loaded.connection_id,
+            &loaded.pipeline_id,
             &entries,
             active.as_deref(),
             &windows_total,
@@ -108,7 +107,7 @@ fn status_text(status: RepairStatus) -> &'static str {
 }
 
 fn list_value(
-    connection_id: &str,
+    pipeline_id: &str,
     _pointer: &CommitPointer,
     entries: &[&RepairEntry],
     active: Option<&str>,
@@ -133,24 +132,24 @@ fn list_value(
         })
         .collect::<Vec<_>>();
     json!({
-        "connection_id": connection_id,
+        "pipeline_id": pipeline_id,
         "active_repair_id": active,
         "repairs": repairs,
     })
 }
 
 fn list_lines(
-    connection_id: &str,
+    pipeline_id: &str,
     entries: &[&RepairEntry],
     active: Option<&str>,
     windows_total: &dyn Fn(&RepairEntry) -> Option<u64>,
 ) -> Vec<String> {
     let mut lines = vec![match active {
         Some(id) => format!(
-            "Repairs of {connection_id}: {} (running now: {id})",
+            "Repairs of {pipeline_id}: {} (running now: {id})",
             entries.len()
         ),
-        None => format!("Repairs of {connection_id}: {}", entries.len()),
+        None => format!("Repairs of {pipeline_id}: {}", entries.len()),
     }];
     for entry in entries {
         let total = windows_total(entry).map_or_else(|| "?".to_owned(), |total| total.to_string());

@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Runnel Transform stages",
-  "description": "The `transform` key of a Runnel Connection document: a map from stage id to stage, each naming the streams it reads in inputs and one SQL file per output table. The old single block (outputs) is read too, until the repository's documents are migrated. `runnel-transform validate` is authoritative: this schema checks shape only. `runnel run` runs the Connection's extraction and ignores stages; `runnel-transform run --stage` runs one.",
+  "description": "The `transform` key of a Runnel Pipeline document: a map from stage id to stage, each naming the streams it reads in inputs and one SQL file per output table. The old single block (outputs) is read too, until the repository's documents are migrated. `runnel-transform validate` is authoritative: this schema checks shape only. `runnel run` runs the Pipeline's extraction and ignores stages; `runnel-transform run --stage` runs one.",
   "anyOf": [
     {
       "$ref": "#/$defs/block"
@@ -122,7 +122,7 @@
           }
         },
         "inputs": {
-          "description": "The streams the stage reads, each a relation named by the stream (or by as). Written, never filled from the Connection's streams.",
+          "description": "The streams the stage reads, each a relation named by the stream (or by as). Written, never filled from the Pipeline's streams.",
           "type": "array",
           "minItems": 1,
           "items": {
@@ -137,7 +137,7 @@
                 "minLength": 1,
                 "maxLength": 64
               },
-              "connection": {
+              "pipeline": {
                 "type": "string"
               },
               "as": {
@@ -148,7 +148,7 @@
           }
         },
         "output": {
-          "description": "The stage's connection-owned destination fields for its outputs. Its outputs are always written append_deduped, so write_mode is not accepted. schema_drift is the policy of the stage's tables. The Connection's own output block applies to the raw streams only.",
+          "description": "The stage's pipeline-owned destination fields for its outputs. Its outputs are always written append_deduped, so write_mode is not accepted. schema_drift is the policy of the stage's tables. The Pipeline's own output block applies to the raw streams only.",
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -167,7 +167,7 @@
           }
         },
         "limits": {
-          "description": "The stage's limits (the same keys as the Connection's limits). The Connection's own limits never apply to a stage.",
+          "description": "The stage's limits (the same keys as the Pipeline's limits). The Pipeline's own limits never apply to a stage.",
           "type": "object"
         }
       }

@@ -384,7 +384,7 @@ fn destination_with(topic: &str, attributes: Value) -> Value {
         "schema": {"type": "object"},
         "events": {
             "topic": topic_path(topic),
-            "source": "urn:runnel:example-org:connections:example-connection",
+            "source": "urn:runnel:example-org:pipelines:example-pipeline",
             "key": "{{ record['name'] }}",
             "attributes": attributes
         }
@@ -418,12 +418,12 @@ fn object_rows(rows: &[(String, String)], run: &str) -> Vec<Value> {
 
 /// Writes one run's rows, as JSON arrays, under `DATA_PREFIX`, then records the run in the commit
 /// pointer. Returns after the commit, before any publication.
-fn commit_run(control: &mut PrefixedControl, connection: &str, run: &str, objects: &[Vec<Value>]) {
+fn commit_run(control: &mut PrefixedControl, pipeline: &str, run: &str, objects: &[Vec<Value>]) {
     let raw: Vec<(Vec<u8>, usize)> = objects
         .iter()
         .map(|rows| (serde_json::to_vec(rows).expect("json"), rows.len()))
         .collect();
-    commit_objects(control, connection, run, raw);
+    commit_objects(control, pipeline, run, raw);
 }
 
 /// Writes one run's objects, each given as its bytes and the record count the history states for it,
@@ -431,13 +431,13 @@ fn commit_run(control: &mut PrefixedControl, connection: &str, run: &str, object
 /// committed object that the publication cannot read or decode.
 fn commit_objects(
     control: &mut PrefixedControl,
-    connection: &str,
+    pipeline: &str,
     run: &str,
     objects: Vec<(Vec<u8>, usize)>,
 ) {
     let mut refs = Vec::new();
     for (index, (bytes, records)) in objects.into_iter().enumerate() {
-        let path = format!("{DATA_PREFIX}{connection}/{run}/{STREAM}-{index:03}.json");
+        let path = format!("{DATA_PREFIX}{pipeline}/{run}/{STREAM}-{index:03}.json");
         let sha256 = hex::encode(Sha256::digest(&bytes));
         let length = bytes.len();
         let generation = control
@@ -452,7 +452,7 @@ fn commit_objects(
             "records": records,
         }));
     }
-    let key = pointer_path(connection);
+    let key = pointer_path(pipeline);
     let (mut pointer, expected) = match control.read(&key, TIMEOUT).expect("the pointer reads") {
         Some(stored) => (
             serde_json::from_slice::<Value>(&stored.bytes).expect("pointer json"),
@@ -492,11 +492,11 @@ fn commit_objects(
 }
 
 /// One publication after the commit: the core's publication, the real publisher, the PokeAPI rows.
-fn publish(connection: &str, topic: &str) -> (EventReport, Measured) {
-    publish_spec(connection, &spec(topic))
+fn publish(pipeline: &str, topic: &str) -> (EventReport, Measured) {
+    publish_spec(pipeline, &spec(topic))
 }
 
-fn publish_spec(connection: &str, spec: &EventSpec) -> (EventReport, Measured) {
+fn publish_spec(pipeline: &str, spec: &EventSpec) -> (EventReport, Measured) {
     let mut control = PrefixedControl::new();
     let mut publisher = Measured::new();
     let report = publish_after_commit(
@@ -504,7 +504,7 @@ fn publish_spec(connection: &str, spec: &EventSpec) -> (EventReport, Measured) {
         &mut publisher,
         &mut JsonRows,
         spec,
-        connection,
+        pipeline,
         PublicationBudget::default(),
         None,
     );
@@ -626,25 +626,25 @@ fn pokeapi_rows_cross_the_request_limit_and_publish_once() {
     let mut api = Api::new();
     api.drain(SUB_UNORDERED);
     let tag = fresh_tag();
-    let connection = format!("e2e-rows-{tag}");
+    let pipeline = format!("e2e-rows-{tag}");
     let rows = pokeapi_rows();
     assert!(rows.len() > 1000, "PokeAPI returned {} rows", rows.len());
 
     let mut control = PrefixedControl::new();
-    prepare_run(&mut control, &connection).expect("the baseline is recorded");
+    prepare_run(&mut control, &pipeline).expect("the baseline is recorded");
     let runs = 3;
     for run in 0..runs {
         let run_id = format!("{tag}-run-{run:02}");
         commit_run(
             &mut control,
-            &connection,
+            &pipeline,
             &run_id,
             &[object_rows(&rows, &run_id)],
         );
     }
     let expected = runs * rows.len();
 
-    let (report, publisher) = publish(&connection, TOPIC);
+    let (report, publisher) = publish(&pipeline, TOPIC);
     eprintln!("REPORT {report:?}");
     eprintln!("CALLS {:?}", publisher.calls);
     assert_eq!(report.error, None);
@@ -669,7 +669,7 @@ fn pokeapi_rows_cross_the_request_limit_and_publish_once() {
     assert_eq!(attributes["ce-specversion"], "1.0", "CloudEvents 1.0");
     assert_eq!(
         attributes["ce-source"],
-        "urn:runnel:example-org:connections:example-connection"
+        "urn:runnel:example-org:pipelines:example-pipeline"
     );
     assert_eq!(attributes["ce-type"], "runnel.row_written");
     assert_eq!(attributes["content-type"], "application/json");
@@ -678,7 +678,7 @@ fn pokeapi_rows_cross_the_request_limit_and_publish_once() {
     assert_eq!(sample["table"], STREAM);
     assert!(sample["version"].as_str().unwrap().starts_with(&tag));
 
-    let (again, second) = publish(&connection, TOPIC);
+    let (again, second) = publish(&pipeline, TOPIC);
     assert_eq!(again.published, 0, "a second publication sends nothing");
     assert!(second.calls.is_empty());
     assert!(api.quiet_drain(SUB_UNORDERED).is_empty());
@@ -862,14 +862,14 @@ fn killed_between_commit_and_publish_is_published_once_by_the_next_publication()
     guard();
     if let Ok(tag) = std::env::var(CHILD_TAG_ENV) {
         // The child: prepares, commits, reports, and then waits to be killed. It never publishes.
-        let connection = format!("e2e-kill-{tag}");
+        let pipeline = format!("e2e-kill-{tag}");
         let rows = pokeapi_rows();
         let mut control = PrefixedControl::new();
-        prepare_run(&mut control, &connection).expect("the baseline is recorded");
+        prepare_run(&mut control, &pipeline).expect("the baseline is recorded");
         let run_id = format!("{tag}-kill-run");
         commit_run(
             &mut control,
-            &connection,
+            &pipeline,
             &run_id,
             &[object_rows(&rows, &run_id)],
         );
@@ -916,8 +916,8 @@ fn killed_between_commit_and_publish_is_published_once_by_the_next_publication()
         before.len()
     );
 
-    let connection = format!("e2e-kill-{tag}");
-    let (report, _) = publish(&connection, TOPIC);
+    let pipeline = format!("e2e-kill-{tag}");
+    let (report, _) = publish(&pipeline, TOPIC);
     eprintln!("REPORT after kill {report:?}");
     assert_eq!(report.error, None);
     assert_eq!(report.published as usize, committed_rows);
@@ -930,7 +930,7 @@ fn killed_between_commit_and_publish_is_published_once_by_the_next_publication()
     );
     assert_eq!(ids.len(), committed_rows);
 
-    let (again, _) = publish(&connection, TOPIC);
+    let (again, _) = publish(&pipeline, TOPIC);
     assert_eq!(again.published, 0);
     assert!(api.quiet_drain(SUB_UNORDERED).is_empty());
 }
@@ -948,19 +948,19 @@ fn a_missing_topic_keeps_events_pending_until_the_next_publication() {
         "{TOPIC_LATE} must not exist before this test"
     );
     let tag = fresh_tag();
-    let connection = format!("e2e-late-{tag}");
+    let pipeline = format!("e2e-late-{tag}");
     let rows = pokeapi_rows();
     let mut control = PrefixedControl::new();
-    prepare_run(&mut control, &connection).expect("the baseline is recorded");
+    prepare_run(&mut control, &pipeline).expect("the baseline is recorded");
     let run_id = format!("{tag}-late-run");
     commit_run(
         &mut control,
-        &connection,
+        &pipeline,
         &run_id,
         &[object_rows(&rows, &run_id)],
     );
 
-    let (first, _) = publish(&connection, TOPIC_LATE);
+    let (first, _) = publish(&pipeline, TOPIC_LATE);
     eprintln!("REPORT missing topic {first:?}");
     assert_eq!(first.published, 0);
     assert_eq!(
@@ -988,7 +988,7 @@ fn a_missing_topic_keeps_events_pending_until_the_next_publication() {
     ]);
     assert!(subscribed.status.success(), "subscription created");
 
-    let (second, _) = publish(&connection, TOPIC_LATE);
+    let (second, _) = publish(&pipeline, TOPIC_LATE);
     eprintln!("REPORT after topic exists {second:?}");
     assert_eq!(second.error, None);
     assert_eq!(second.published as usize, rows.len());
@@ -1113,7 +1113,7 @@ fn a_row_with_a_template_error_is_skipped_and_the_cursor_moves_past_it() {
     let mut api = Api::new();
     api.drain(SUB_UNORDERED);
     let tag = fresh_tag();
-    let connection = format!("e2e-tpl-{tag}");
+    let pipeline = format!("e2e-tpl-{tag}");
     let run = format!("{tag}-tpl-run");
     let rows: Vec<(String, String)> = pokeapi_rows().into_iter().take(200).collect();
     let mut objects = object_rows(&rows, &run);
@@ -1124,12 +1124,12 @@ fn a_row_with_a_template_error_is_skipped_and_the_cursor_moves_past_it() {
         }
     }
     let mut control = PrefixedControl::new();
-    prepare_run(&mut control, &connection).expect("the baseline is recorded");
-    commit_run(&mut control, &connection, &run, &[objects]);
+    prepare_run(&mut control, &pipeline).expect("the baseline is recorded");
+    commit_run(&mut control, &pipeline, &run, &[objects]);
 
     let attributes =
         json!({"pokemon_url": "{{ record['url'] }}", "maybe": "{{ record['maybe'] }}"});
-    let (report, _) = publish_spec(&connection, &spec_with(TOPIC, attributes));
+    let (report, _) = publish_spec(&pipeline, &spec_with(TOPIC, attributes));
     eprintln!("REPORT template errors {report:?}");
     assert_eq!(report.error, None, "a template error is not a stop");
     assert_eq!(
@@ -1160,33 +1160,33 @@ fn a_committed_object_that_cannot_be_decoded_stops_the_publication_and_holds_the
     let mut api = Api::new();
     api.drain(SUB_UNORDERED);
     let tag = fresh_tag();
-    let connection = format!("e2e-dec-{tag}");
+    let pipeline = format!("e2e-dec-{tag}");
     let rows: Vec<(String, String)> = pokeapi_rows().into_iter().take(50).collect();
     let mut control = PrefixedControl::new();
-    prepare_run(&mut control, &connection).expect("the baseline is recorded");
+    prepare_run(&mut control, &pipeline).expect("the baseline is recorded");
     let first_run = format!("{tag}-dec-1");
     let broken_run = format!("{tag}-dec-2");
     let last_run = format!("{tag}-dec-3");
     commit_run(
         &mut control,
-        &connection,
+        &pipeline,
         &first_run,
         &[object_rows(&rows, &first_run)],
     );
     commit_objects(
         &mut control,
-        &connection,
+        &pipeline,
         &broken_run,
         vec![(b"this is not a JSON array".to_vec(), 50)],
     );
     commit_run(
         &mut control,
-        &connection,
+        &pipeline,
         &last_run,
         &[object_rows(&rows, &last_run)],
     );
 
-    let (first, _) = publish(&connection, TOPIC);
+    let (first, _) = publish(&pipeline, TOPIC);
     eprintln!("REPORT decode stop {first:?}");
     assert_eq!(first.error, Some(EventError::DecodeFailed));
     assert_eq!(
@@ -1207,7 +1207,7 @@ fn a_committed_object_that_cannot_be_decoded_stops_the_publication_and_holds_the
         "nothing after the broken object is sent"
     );
 
-    let (second, _) = publish(&connection, TOPIC);
+    let (second, _) = publish(&pipeline, TOPIC);
     assert_eq!(second.error, Some(EventError::DecodeFailed));
     assert_eq!(second.published, 0);
     assert!(
@@ -1226,11 +1226,11 @@ fn an_object_too_large_to_read_stops_without_moving_the_cursor() {
     let mut api = Api::new();
     api.drain(SUB_UNORDERED);
     let tag = fresh_tag();
-    let connection = format!("e2e-big-{tag}");
+    let pipeline = format!("e2e-big-{tag}");
     let run = format!("{tag}-big-run");
     let mut control = PrefixedControl::new();
-    prepare_run(&mut control, &connection).expect("the baseline is recorded");
-    let cursor_key = format!("connections/{connection}/event-cursor.json");
+    prepare_run(&mut control, &pipeline).expect("the baseline is recorded");
+    let cursor_key = format!("pipelines/{pipeline}/event-cursor.json");
     let before = control
         .read(&cursor_key, TIMEOUT)
         .expect("the cursor reads")
@@ -1238,9 +1238,9 @@ fn an_object_too_large_to_read_stops_without_moving_the_cursor() {
 
     let big = vec![b'x'; 64 * 1024 * 1024 + 1];
     let sha256 = hex::encode(Sha256::digest(&big));
-    commit_objects(&mut control, &connection, &run, vec![(big, 1)]);
+    commit_objects(&mut control, &pipeline, &run, vec![(big, 1)]);
 
-    let (report, publisher) = publish(&connection, TOPIC);
+    let (report, publisher) = publish(&pipeline, TOPIC);
     eprintln!("REPORT object too large {report:?}");
     assert_eq!(report.error, Some(EventError::ObjectTooLarge));
     assert_eq!(report.error_object.as_deref(), Some(sha256.as_str()));

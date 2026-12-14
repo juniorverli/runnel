@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reads a Runnel commit pointer (connections/<id>/commit-pointer.json) for the proof scripts.
+"""Reads a Runnel commit pointer (pipelines/<id>/commit-pointer.json) for the proof scripts.
 
 Run with `python3 -I`, which ignores the user's site packages and the current directory.
 

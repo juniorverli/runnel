@@ -806,7 +806,7 @@ mod tests {
         let statements = publication_statements(
             "\"T\"",
             &(
-                "connections/c/commit-pointer.json".to_owned(),
+                "pipelines/c/commit-pointer.json".to_owned(),
                 4,
                 b"x".to_vec(),
             ),

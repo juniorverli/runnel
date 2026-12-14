@@ -1,9 +1,9 @@
 {
   "version": 1,
-  "connection_id": "conn",
+  "pipeline_id": "conn",
   "run_id": "run",
   "source_identity": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-  "connection_identity": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+  "pipeline_identity": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
   "destination_identity": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
   "refresh": {
     "items": true

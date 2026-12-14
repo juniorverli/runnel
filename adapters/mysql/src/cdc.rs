@@ -38,11 +38,11 @@ const PAGE_ROWS: usize = 512;
 
 /// Compile a MySQL source when `streams` is omitted from the source manifest.
 pub(crate) fn compile_dynamic_document(
-    connection: &Value,
+    pipeline: &Value,
     database: &str,
     cdc_enabled: bool,
 ) -> Result<SourceDocumentPlan, runnel_core::Diagnostic> {
-    let Some(entries) = connection.get("streams").and_then(Value::as_array) else {
+    let Some(entries) = pipeline.get("streams").and_then(Value::as_array) else {
         let plan = SourceDocumentPlan {
             streams: Vec::new(),
             selected_streams: Vec::new(),
@@ -71,7 +71,7 @@ pub(crate) fn compile_dynamic_document(
         let raw_name = entry.get("name").and_then(Value::as_str).ok_or_else(|| {
             runnel_core::diagnostic(
                 "RNL-MYSQL-SELECTION-INVALID",
-                "connection",
+                "pipeline",
                 format!("{path}/name"),
                 "Each selected stream must have a string name.",
             )
@@ -89,7 +89,7 @@ pub(crate) fn compile_dynamic_document(
         if !sql::valid_identifier(db) || !valid_identifier(table) {
             return Err(runnel_core::diagnostic(
                 "RNL-MYSQL-IDENTIFIER-INVALID",
-                "connection",
+                "pipeline",
                 format!("{path}/name"),
                 "Database and table names must be safe MySQL identifiers.",
             ));
@@ -97,9 +97,9 @@ pub(crate) fn compile_dynamic_document(
         if !seen.insert((db.to_owned(), table.to_owned())) {
             return Err(runnel_core::diagnostic(
                 "RNL-MYSQL-SELECTION-INVALID",
-                "connection",
+                "pipeline",
                 format!("{path}/name"),
-                "Duplicate selected stream in connection.",
+                "Duplicate selected stream in pipeline.",
             ));
         }
         let sync_mode = match entry.get("sync_mode").and_then(Value::as_str) {
@@ -108,7 +108,7 @@ pub(crate) fn compile_dynamic_document(
             Some(_) => {
                 return Err(runnel_core::diagnostic(
                     "RNL-MYSQL-SELECTION-INVALID",
-                    "connection",
+                    "pipeline",
                     format!("{path}/sync_mode"),
                     "sync_mode must be full_refresh or incremental.",
                 ));
@@ -124,7 +124,7 @@ pub(crate) fn compile_dynamic_document(
             if !valid_identifier(cf) {
                 return Err(runnel_core::diagnostic(
                     "RNL-MYSQL-CURSOR-INVALID",
-                    "connection",
+                    "pipeline",
                     format!("{path}/cursor_field"),
                     "cursor_field must be a safe SQL identifier.",
                 ));

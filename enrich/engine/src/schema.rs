@@ -1,4 +1,4 @@
-//! The check of the output tables the connection declares in `output.stream_schemas`.
+//! The check of the output tables the pipeline declares in `output.stream_schemas`.
 //!
 //! Each declared property is one of three things: an input column (copied), an operation column or
 //! a row column. The columns that every row must carry are required: the primary key,
@@ -15,19 +15,17 @@ use crate::read::segment;
 
 const STREAM_SCHEMAS: &str = "/output/stream_schemas";
 
-/// Checks the declared schema of every output table of `block` in `connection`. `input_columns` are
+/// Checks the declared schema of every output table of `block` in `pipeline`. `input_columns` are
 /// the columns the input rows are known to have, as for [`crate::parse_enrich`]. When they are not
 /// known, a property that is not an operation column or a row column is presumed to be an input
 /// column, except that a name starting with `_runnel_enrich_` is never an input: Runnel Enrich reserves it.
 pub fn check_stream_schemas(
     block: &EnrichBlock,
-    connection: &Value,
+    pipeline: &Value,
     input_columns: Option<&BTreeSet<String>>,
 ) -> Vec<Diagnostic> {
     let mut found = Vec::new();
-    let schemas = connection
-        .pointer(STREAM_SCHEMAS)
-        .and_then(Value::as_object);
+    let schemas = pipeline.pointer(STREAM_SCHEMAS).and_then(Value::as_object);
     let mut inputs: BTreeSet<String> = block
         .audio
         .columns()
@@ -43,7 +41,7 @@ pub fn check_stream_schemas(
             found.push(
                 Diagnostic::new(
                     "ENR-STREAM-SCHEMA-MISSING",
-                    "connection",
+                    "pipeline",
                     STREAM_SCHEMAS,
                     "An output table needs its schema in output.stream_schemas.",
                 )
@@ -64,7 +62,7 @@ pub fn check_stream_schemas(
                 found.push(
                     Diagnostic::new(
                         "ENR-REQUIRED-COLUMN-MISSING",
-                        "connection",
+                        "pipeline",
                         format!("{base}/required"),
                         "The primary key, _runnel_enrich_status and each classification's taxonomy version column are required.",
                     )
@@ -77,7 +75,7 @@ pub fn check_stream_schemas(
                 found.push(
                     Diagnostic::new(
                         "ENR-REQUIRED-COLUMN-MISSING",
-                        "connection",
+                        "pipeline",
                         format!("{base}/properties"),
                         "A required column must be declared in properties.",
                     )
@@ -91,7 +89,7 @@ pub fn check_stream_schemas(
             found.push(
                 Diagnostic::new(
                     "ENR-ORDER-BY-NOT-DECLARED",
-                    "connection",
+                    "pipeline",
                     format!("/enrich/outputs/{}/order_by", segment(&output.table)),
                     "order_by names a column that the table's schema does not declare.",
                 )
@@ -114,7 +112,7 @@ pub fn check_stream_schemas(
                 found.push(
                     Diagnostic::new(
                         "ENR-STREAM-SCHEMA-PROPERTY-UNKNOWN",
-                        "connection",
+                        "pipeline",
                         format!("{base}/properties/{}", segment(name)),
                         "A property is neither an input column nor a column an operation or the row produces. `runnel-enrich describe --table <table>` prints the columns.",
                     )
@@ -133,7 +131,7 @@ pub fn check_stream_schemas(
     for name in extras {
         found.push(Diagnostic::new(
             "ENR-STREAM-SCHEMA-UNKNOWN-TABLE",
-            "connection",
+            "pipeline",
             format!("{STREAM_SCHEMAS}/{}", segment(name)),
             "output.stream_schemas names a table that is not an output of the enrich block.",
         ));

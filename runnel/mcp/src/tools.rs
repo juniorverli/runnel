@@ -62,7 +62,7 @@ pub(crate) struct Server {
     pub(crate) environment: Vec<(OsString, OsString)>,
     pub(crate) mask: Mask,
     pub(crate) running: Arc<Running>,
-    /// `--allow-connection`, `--allow-destination-location` and `--max-destructive-calls`.
+    /// `--allow-pipeline`, `--allow-destination-location` and `--max-destructive-calls`.
     pub(crate) policy: Policy,
     /// `--audit-log`: one line for every call. Required with `--allow-effects`.
     pub(crate) audit: Option<Audit>,
@@ -102,16 +102,16 @@ pub(crate) enum Kind {
     OutputPath,
     /// The bundle directory for a catalog or creation command.
     Bundle,
-    /// A serve project and all its listed Connections.
+    /// A serve project and all its listed Pipelines.
     ServeProject,
     /// A repeatable CLI flag; secret flags accept references only.
     TextList {
         secrets: bool,
     },
     Boolean,
-    /// A Connection document inside the working directory, used as `Use` says. The guard follows
+    /// A Pipeline document inside the working directory, used as `Use` says. The guard follows
     /// the documents it links and checks them against the lists of the server.
-    Connection(Use),
+    Pipeline(Use),
     /// The typed confirmation of a tool that deletes or resets: any value reaches the guard, which
     /// accepts one text only.
     Confirm,
@@ -270,7 +270,7 @@ impl<'a> Arguments<'a> {
                 | Kind::OutputPath
                 | Kind::Bundle
                 | Kind::ServeProject
-                | Kind::Connection(_)
+                | Kind::Pipeline(_)
                 | Kind::Text => match value.as_str() {
                     Some(text) if !text.is_empty() && !text.contains('\0') => {}
                     _ => {
@@ -393,7 +393,7 @@ fn input_schema(tool: &Tool) -> Value {
             | Kind::OutputPath
             | Kind::Bundle
             | Kind::ServeProject
-            | Kind::Connection(_)
+            | Kind::Pipeline(_)
             | Kind::Text
             | Kind::Confirm => {
                 json!({"type": "string", "minLength": 1})
@@ -609,7 +609,7 @@ impl ChildEnvironment {
                     || matches!(
                         name,
                         Some(
-                            "RUNNEL_CONNECTION_CONFIG_SHA256"
+                            "RUNNEL_PIPELINE_CONFIG_SHA256"
                                 | "RUNNEL_TOKEN_LIMIT"
                                 | "RUNNEL_TOKEN_LIMIT_PERIOD"
                                 | "RUNNEL_TOKEN_LEDGER"
@@ -703,7 +703,7 @@ fn companion_run(
     };
     let mut command = command_for(server, program, ChildEnvironment::Companion);
     if let Some(pin) = pin {
-        command.env("RUNNEL_CONNECTION_CONFIG_SHA256", pin);
+        command.env("RUNNEL_PIPELINE_CONFIG_SHA256", pin);
     }
     spawn(
         server,
@@ -729,7 +729,7 @@ fn validate(
     let mut argv = words(&["validate", "--json"]);
     let project = admitted.path("serve_project");
     if project.as_os_str().is_empty() {
-        argv.push(path_flag("--connection", admitted.connection()));
+        argv.push(path_flag("--pipeline", admitted.pipeline()));
     } else {
         argv.push(path_flag("--serve-project", project));
     }
@@ -770,7 +770,7 @@ fn explain(_: &Server, arguments: &Arguments<'_>, _: &Value, _: &Admitted) -> Re
     })
 }
 
-/// A command that takes `--connection <path> --json` and reads from the source.
+/// A command that takes `--pipeline <path> --json` and reads from the source.
 fn source_command(
     server: &Server,
     id: &Value,
@@ -778,8 +778,8 @@ fn source_command(
     command: &str,
     extra: Vec<OsString>,
 ) -> Result<Reply, Stop> {
-    let mut argv = words(&[command, "--json", "--connection"]);
-    argv.push(admitted.connection().into());
+    let mut argv = words(&[command, "--json", "--pipeline"]);
+    argv.push(admitted.pipeline().into());
     argv.extend(extra);
     Ok(report(runnel(server, id, admitted, argv)?, Shape::Json))
 }
@@ -819,8 +819,8 @@ fn read(
     id: &Value,
     admitted: &Admitted,
 ) -> Result<Reply, Stop> {
-    let mut argv = words(&["read", "--connection"]);
-    argv.push(admitted.connection().into());
+    let mut argv = words(&["read", "--pipeline"]);
+    argv.push(admitted.pipeline().into());
     let returned = arguments.number("max_returned_records").unwrap_or(50) as usize;
     Ok(report(
         runnel(server, id, admitted, argv)?,
@@ -828,16 +828,16 @@ fn read(
     ))
 }
 
-fn connection_create(
+fn pipeline_create(
     server: &Server,
     arguments: &Arguments<'_>,
     id: &Value,
     admitted: &Admitted,
 ) -> Result<Reply, Stop> {
-    let mut argv = words(&["connection", "create", "--json", "--yes"]);
+    let mut argv = words(&["pipeline", "create", "--json", "--yes"]);
     argv.push(path_flag("--dir", admitted.path("dir")));
     for name in [
-        "connection",
+        "pipeline",
         "source",
         "destination",
         "source_value",
@@ -882,7 +882,7 @@ fn source_describe(
     Ok(report(runnel(server, id, admitted, argv)?, Shape::Json))
 }
 
-/// `runnel manifest <helper> --connection <connection>`, without `--write`
+/// `runnel manifest <helper> --pipeline <pipeline>`, without `--write`
 /// and without `--output`: the manifest comes back on standard output.
 fn manifest_helper(
     server: &Server,
@@ -892,8 +892,8 @@ fn manifest_helper(
     helper: &str,
     flags: &[(&str, &str)],
 ) -> Result<Reply, Stop> {
-    let mut argv = words(&["manifest", helper, "--connection"]);
-    argv.push(admitted.connection().into());
+    let mut argv = words(&["manifest", helper, "--pipeline"]);
+    argv.push(admitted.pipeline().into());
     for (name, flag) in flags {
         arguments.flag(name, flag, &mut argv);
     }
@@ -939,15 +939,15 @@ fn manifest_detect_pagination(
     )
 }
 
-/// `runnel status` of one run, through a Connection document (`gcs`, `bigquery`, or `duckdb`).
+/// `runnel status` of one run, through a Pipeline document (`gcs`, `bigquery`, or `duckdb`).
 fn status(
     server: &Server,
     arguments: &Arguments<'_>,
     id: &Value,
     admitted: &Admitted,
 ) -> Result<Reply, Stop> {
-    let mut argv = words(&["status", "--json", "--connection"]);
-    argv.push(admitted.connection().into());
+    let mut argv = words(&["status", "--json", "--pipeline"]);
+    argv.push(admitted.pipeline().into());
     arguments.flag("run_id", "--run-id", &mut argv);
     let command = command_for(
         server,
@@ -973,8 +973,8 @@ fn run(
     admitted: &Admitted,
 ) -> Result<Reply, Stop> {
     // `--quiet` keeps the progress events of the run out of the result; errors still come.
-    let mut argv = words(&["run", "--json", "--quiet", "--connection"]);
-    argv.push(admitted.connection().into());
+    let mut argv = words(&["run", "--json", "--quiet", "--pipeline"]);
+    argv.push(admitted.pipeline().into());
     arguments.flag("idempotency_key", "--idempotency-key", &mut argv);
     Ok(report(runnel(server, id, admitted, argv)?, Shape::Json))
 }
@@ -987,8 +987,8 @@ fn state_reset(
     id: &Value,
     admitted: &Admitted,
 ) -> Result<Reply, Stop> {
-    let mut argv = words(&["state", "reset", "--connection"]);
-    argv.push(admitted.connection().into());
+    let mut argv = words(&["state", "reset", "--pipeline"]);
+    argv.push(admitted.pipeline().into());
     arguments.flag("stream", "--stream-key", &mut argv);
     arguments.flag("stream", "--confirm", &mut argv);
     Ok(report(
@@ -997,16 +997,16 @@ fn state_reset(
     ))
 }
 
-/// `runnel-transform run` of the `transform` block of a Connection. Runnel Transform reads a `view` or `files` source and
-/// writes a `gcs` or `local` destination; the connection's documents are confined as for a companion.
+/// `runnel-transform run` of the `transform` block of a Pipeline. Runnel Transform reads a `view` or `files` source and
+/// writes a `gcs` or `local` destination; the pipeline's documents are confined as for a companion.
 fn transform_run(
     server: &Server,
     arguments: &Arguments<'_>,
     id: &Value,
     admitted: &Admitted,
 ) -> Result<Reply, Stop> {
-    let mut argv = words(&["run", "--json", "--quiet", "--connection"]);
-    argv.push(admitted.connection().into());
+    let mut argv = words(&["run", "--json", "--quiet", "--pipeline"]);
+    argv.push(admitted.pipeline().into());
     arguments.flag("stage", "--stage", &mut argv);
     arguments.flag("max_runs", "--max-runs", &mut argv);
     arguments.flag("idempotency_key", "--idempotency-key", &mut argv);
@@ -1016,18 +1016,18 @@ fn transform_run(
     ))
 }
 
-/// `runnel-enrich run` of the `enrich` block of a Connection. The operator must have approved the
-/// Connection's digest and the model endpoint must be allowed before Runnel Enrich starts: see
-/// [`check_enrich_connection`]. The token limits are Runnel Enrich's own, for every caller.
+/// `runnel-enrich run` of the `enrich` block of a Pipeline. The operator must have approved the
+/// Pipeline's digest and the model endpoint must be allowed before Runnel Enrich starts: see
+/// [`check_enrich_pipeline`]. The token limits are Runnel Enrich's own, for every caller.
 fn enrich_run(
     server: &Server,
     arguments: &Arguments<'_>,
     id: &Value,
     admitted: &Admitted,
 ) -> Result<Reply, Stop> {
-    let path = admitted.connection();
+    let path = admitted.pipeline();
     let pinned = approved_enrich(server, path)?;
-    let mut argv = words(&["run", "--json", "--quiet", "--connection"]);
+    let mut argv = words(&["run", "--json", "--quiet", "--pipeline"]);
     argv.push(path.into());
     arguments.flag("stage", "--stage", &mut argv);
     arguments.flag("max_runs", "--max-runs", &mut argv);
@@ -1041,11 +1041,11 @@ fn enrich_run(
 
 fn approved_enrich(server: &Server, path: &Path) -> Result<String, Stop> {
     let pin = server.environment.iter().find_map(|(name, value)| {
-        (name == "RUNNEL_ENRICH_MCP_CONNECTION_SHA256")
+        (name == "RUNNEL_ENRICH_MCP_PIPELINE_SHA256")
             .then_some(value)
             .and_then(|value| value.to_str())
     });
-    check_enrich_connection(path, &pointer("connection"), pin)
+    check_enrich_pipeline(path, &pointer("pipeline"), pin)
 }
 
 fn command_report(captured: Captured) -> Reply {
@@ -1073,37 +1073,37 @@ fn command_report(captured: Captured) -> Reply {
     reply
 }
 
-/// Check the budget and the operator-approved digest against the same Connection bytes.
-fn check_enrich_connection(path: &Path, argument: &str, pin: Option<&str>) -> Result<String, Stop> {
+/// Check the budget and the operator-approved digest against the same Pipeline bytes.
+fn check_enrich_pipeline(path: &Path, argument: &str, pin: Option<&str>) -> Result<String, Stop> {
     use std::io::Read;
 
     let invalid = || {
         Refusal::new(
             ARGUMENT_INVALID,
             argument,
-            "The Runnel Enrich Connection document cannot be read or parsed.",
+            "The Runnel Enrich Pipeline document cannot be read or parsed.",
         )
     };
     let mut bytes = Vec::new();
     std::fs::File::open(path)
         .and_then(|file| file.take(16 * 1024 * 1024 + 1).read_to_end(&mut bytes))
         .map_err(|_| invalid())?;
-    let document = runnel_core::transform::connection_document(&bytes).ok_or_else(invalid)?;
+    let document = runnel_core::transform::pipeline_document(&bytes).ok_or_else(invalid)?;
     companion::check_enrich(&document, argument)?;
     let digest = runnel_core::digest::sha256_hex(&bytes);
     if !pin.is_some_and(|pin| pin.eq_ignore_ascii_case(&digest)) {
         return Err(Refusal::new(
             ARGUMENT_INVALID,
             argument,
-            "The Runnel Enrich Connection must match the operator-approved RUNNEL_ENRICH_MCP_CONNECTION_SHA256 digest. The Connection sets the model pricing used to estimate spend.",
+            "The Runnel Enrich Pipeline must match the operator-approved RUNNEL_ENRICH_MCP_PIPELINE_SHA256 digest. The Pipeline sets the model pricing used to estimate spend.",
         ).into());
     }
     Ok(digest)
 }
 
-/// The options of `connection add`, as the arguments of the tool name them: the name without `--`
+/// The options of `pipeline add`, as the arguments of the tool name them: the name without `--`
 /// and with `_` for `-`.
-const CONNECTION_ADD_OPTIONS: &[&str] = &[
+const PIPELINE_ADD_OPTIONS: &[&str] = &[
     "with",
     "transform_stage",
     "transform_input",
@@ -1124,26 +1124,26 @@ const CONNECTION_ADD_OPTIONS: &[&str] = &[
     "enrich_pricing",
 ];
 
-/// `runnel connection add`: one stage inserted into a Connection document of the working
+/// `runnel pipeline add`: one stage inserted into a Pipeline document of the working
 /// directory. The command writes only that document and, for a Runnel Transform stage, starter SQL files
 /// named after its tables beside it. The taxonomy file it reads is confined here, because the
-/// command resolves it from the Connection's directory.
-fn connection_add(
+/// command resolves it from the Pipeline's directory.
+fn pipeline_add(
     server: &Server,
     arguments: &Arguments<'_>,
     id: &Value,
     admitted: &Admitted,
 ) -> Result<Reply, Stop> {
-    let path = admitted.connection();
+    let path = admitted.pipeline();
     if let Some(taxonomy) = arguments.text("enrich_taxonomy") {
         let directory = path.parent().unwrap_or(server.workdir.root());
         server
             .workdir
             .inside(directory, taxonomy, &pointer("enrich_taxonomy"))?;
     }
-    let mut argv = words(&["--json", "connection", "add", "--connection"]);
+    let mut argv = words(&["--json", "pipeline", "add", "--pipeline"]);
     argv.push(path.into());
-    for name in CONNECTION_ADD_OPTIONS {
+    for name in PIPELINE_ADD_OPTIONS {
         arguments.flag(name, &format!("--{}", name.replace('_', "-")), &mut argv);
     }
     Ok(report(runnel(server, id, admitted, argv)?, Shape::Json))
@@ -1260,7 +1260,7 @@ mod tests {
             captured(
                 2,
                 "",
-                "[{\"code\":\"RNL-SYNC-MODE-INVALID\",\"document\":\"connection\",\"path\":\"/streams/0/sync_mode\",\"message\":\"m\"}]\n",
+                "[{\"code\":\"RNL-SYNC-MODE-INVALID\",\"document\":\"pipeline\",\"path\":\"/streams/0/sync_mode\",\"message\":\"m\"}]\n",
             ),
             Shape::Json,
         );
@@ -1340,19 +1340,19 @@ mod tests {
                 .map(|_| ())
                 .map_err(|refusal| refusal.path)
         };
-        assert_eq!(check(json!({"connection": "c.yaml"})), Ok(()));
+        assert_eq!(check(json!({"pipeline": "c.yaml"})), Ok(()));
         assert_eq!(
-            check(json!({"connection": "c.yaml", "sample_pages": 10})),
+            check(json!({"pipeline": "c.yaml", "sample_pages": 10})),
             Ok(())
         );
-        assert_eq!(check(json!({})), Err("/arguments/connection".to_owned()));
+        assert_eq!(check(json!({})), Err("/arguments/pipeline".to_owned()));
         assert_eq!(
-            check(json!({"connection": 7})),
-            Err("/arguments/connection".to_owned())
+            check(json!({"pipeline": 7})),
+            Err("/arguments/pipeline".to_owned())
         );
         for pages in [json!(0), json!(11), json!("2"), json!(-1), json!(1.5)] {
             assert_eq!(
-                check(json!({"connection": "c.yaml", "sample_pages": pages})),
+                check(json!({"pipeline": "c.yaml", "sample_pages": pages})),
                 Err("/arguments/sample_pages".to_owned())
             );
         }
@@ -1442,13 +1442,13 @@ mod tests {
     }
 
     #[test]
-    fn status_takes_a_connection_and_run_id_only() {
+    fn status_takes_a_pipeline_and_run_id_only() {
         let tool = TOOLS.iter().find(|tool| tool.name == "status").unwrap();
-        let valid = json!({"connection": "c.yaml", "run_id": "r"});
+        let valid = json!({"pipeline": "c.yaml", "run_id": "r"});
         assert!(Arguments::checked(tool, valid.as_object().unwrap()).is_ok());
         for rejected in [
             json!({"run_id": "r"}),
-            json!({"connection_id": "c", "run_id": "r", "connection": "c.yaml"}),
+            json!({"pipeline_id": "c", "run_id": "r", "pipeline": "c.yaml"}),
             json!({"run_id": "r", "database": "d.duckdb"}),
         ] {
             let err = Arguments::checked(tool, rejected.as_object().unwrap())
@@ -1458,30 +1458,30 @@ mod tests {
         }
         let schema = input_schema(tool);
         assert!(schema.get("oneOf").is_none());
-        assert_eq!(schema["required"], json!(["connection", "run_id"]));
+        assert_eq!(schema["required"], json!(["pipeline", "run_id"]));
     }
 
     #[test]
-    fn connection_add_writes_files_and_gives_a_repeated_option_once_for_each_item() {
+    fn pipeline_add_writes_files_and_gives_a_repeated_option_once_for_each_item() {
         let tool = TOOLS
             .iter()
-            .find(|tool| tool.name == "connection_add")
+            .find(|tool| tool.name == "pipeline_add")
             .unwrap();
         assert_eq!(tool.class.effect(), "writes_files");
         assert!(tool.class.has_effect() && !tool.network);
         let schema = input_schema(tool);
-        assert_eq!(schema["required"], json!(["connection", "with"]));
+        assert_eq!(schema["required"], json!(["pipeline", "with"]));
         assert_eq!(schema["properties"]["transform_input"]["type"], "array");
-        // Every option of the command but `--connection` is an argument of the same name.
-        for name in CONNECTION_ADD_OPTIONS {
+        // Every option of the command but `--pipeline` is an argument of the same name.
+        for name in PIPELINE_ADD_OPTIONS {
             assert!(schema["properties"].get(*name).is_some(), "{name}");
         }
         assert_eq!(
             schema["properties"].as_object().unwrap().len(),
-            CONNECTION_ADD_OPTIONS.len() + 1
+            PIPELINE_ADD_OPTIONS.len() + 1
         );
         let given = json!({
-            "connection": "c.yaml",
+            "pipeline": "c.yaml",
             "with": "transform",
             "transform_input": ["items", "other:orders=other_orders"],
         });
@@ -1499,7 +1499,7 @@ mod tests {
         );
         for wrong in [json!("items"), json!([]), json!([""]), json!([1])] {
             let given =
-                json!({"connection": "c.yaml", "with": "transform", "transform_input": wrong});
+                json!({"pipeline": "c.yaml", "with": "transform", "transform_input": wrong});
             assert!(
                 Arguments::checked(tool, given.as_object().unwrap()).is_err(),
                 "{wrong}"
@@ -1511,7 +1511,7 @@ mod tests {
     fn enrich_run_has_no_default_that_spends() {
         let tool = TOOLS.iter().find(|tool| tool.name == "enrich_run").unwrap();
         let schema = input_schema(tool);
-        assert_eq!(schema["required"], json!(["connection", "max_runs"]));
+        assert_eq!(schema["required"], json!(["pipeline", "max_runs"]));
         assert!(schema["properties"]["max_runs"].get("default").is_none());
         assert!(
             tool.description
@@ -1521,36 +1521,36 @@ mod tests {
             .iter()
             .find(|tool| tool.name == "transform_run")
             .unwrap();
-        assert_eq!(input_schema(transform)["required"], json!(["connection"]));
+        assert_eq!(input_schema(transform)["required"], json!(["pipeline"]));
     }
 
     #[test]
-    fn enrich_reads_a_connection_and_refuses_one_it_cannot_read_or_that_changed_after_approval() {
+    fn enrich_reads_a_pipeline_and_refuses_one_it_cannot_read_or_that_changed_after_approval() {
         let dir = std::env::temp_dir().join(format!("runnel-mcp-budget-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let capped = dir.join("capped.yaml");
         std::fs::write(
             &capped,
-            "kind: connection\nenrich:\n  budget:\n    max_tokens: 1000000\n",
+            "kind: pipeline\nenrich:\n  budget:\n    max_tokens: 1000000\n",
         )
         .unwrap();
         let uncapped = dir.join("uncapped.yaml");
-        std::fs::write(&uncapped, "kind: connection\nenrich:\n  model: {}\n").unwrap();
+        std::fs::write(&uncapped, "kind: pipeline\nenrich:\n  model: {}\n").unwrap();
         let broken = dir.join("broken.yaml");
         std::fs::write(&broken, "kind: [\n").unwrap();
         let pin = runnel_core::digest::sha256_hex(std::fs::read(&capped).unwrap());
-        assert!(check_enrich_connection(&capped, "/a", Some(&pin)).is_ok());
-        assert!(check_enrich_connection(&capped, "/a", None).is_err());
+        assert!(check_enrich_pipeline(&capped, "/a", Some(&pin)).is_ok());
+        assert!(check_enrich_pipeline(&capped, "/a", None).is_err());
         // Runnel Enrich, not this server, refuses a block with no token total.
         let uncapped_pin = runnel_core::digest::sha256_hex(std::fs::read(&uncapped).unwrap());
-        assert!(check_enrich_connection(&uncapped, "/a", Some(&uncapped_pin)).is_ok());
-        assert!(check_enrich_connection(&broken, "/a", Some(&pin)).is_err());
+        assert!(check_enrich_pipeline(&uncapped, "/a", Some(&uncapped_pin)).is_ok());
+        assert!(check_enrich_pipeline(&broken, "/a", Some(&pin)).is_err());
 
         let mut changed = std::fs::read_to_string(&capped).unwrap();
         changed.push_str("  model:\n    pricing: {input_text: 0, input_audio: 0, output: 0}\n");
         std::fs::write(&capped, changed).unwrap();
-        assert!(check_enrich_connection(&capped, "/a", Some(&pin)).is_err());
+        assert!(check_enrich_pipeline(&capped, "/a", Some(&pin)).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

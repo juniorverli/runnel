@@ -7,28 +7,23 @@ use runnel_core::{
 use std::time::Duration;
 
 const LEGACY_RECEIPT: &[u8] = include_bytes!("fixtures/legacy-receipt.json");
-const CONNECTION: &str = "metrics-connection";
+const PIPELINE: &str = "metrics-pipeline";
 const RUN: &str = "metrics-run";
 const ATTEMPT: &str = "metrics-attempt";
 
 #[test]
 fn legacy_receipt_without_memory_metrics_reads_manifest_status_and_durable_receipt() {
     register().unwrap();
-    let path = format!("{DUCKDB_COMMIT_PREFIX}/{CONNECTION}/{RUN}/{ATTEMPT}.json");
+    let path = format!("{DUCKDB_COMMIT_PREFIX}/{PIPELINE}/{RUN}/{ATTEMPT}.json");
     let mut control = DuckDbControlStore::in_memory().unwrap();
     let generation = control
         .create_immutable(&path, LEGACY_RECEIPT.to_vec(), Duration::from_secs(1))
         .unwrap();
     let reference = object_ref(&path, generation, LEGACY_RECEIPT).unwrap();
-    let receipt = read_durable_receipt(
-        &mut control,
-        CONNECTION,
-        RUN,
-        ATTEMPT,
-        Duration::from_secs(1),
-    )
-    .unwrap()
-    .unwrap();
+    let receipt =
+        read_durable_receipt(&mut control, PIPELINE, RUN, ATTEMPT, Duration::from_secs(1))
+            .unwrap()
+            .unwrap();
     assert_eq!(receipt.record.memory_estimate, None);
     assert_eq!(receipt.terminal_record, reference);
     // The same receipt in the names this release writes: only the execution key differs.
@@ -41,10 +36,10 @@ fn legacy_receipt_without_memory_metrics_reads_manifest_status_and_durable_recei
         "absent evidence must remain absent when a legacy receipt is serialized"
     );
     let manifest = DuckDbTerminalRecords
-        .run_manifest(&reference, LEGACY_RECEIPT, CONNECTION, RUN)
+        .run_manifest(&reference, LEGACY_RECEIPT, PIPELINE, RUN)
         .unwrap();
     let status = DuckDbTerminalRecords
-        .run_status(&reference, LEGACY_RECEIPT, CONNECTION, RUN)
+        .run_status(&reference, LEGACY_RECEIPT, PIPELINE, RUN)
         .unwrap();
     assert_eq!(manifest.status, TerminalStatus::Succeeded);
     assert_eq!(status.status, TerminalStatus::Succeeded);
@@ -105,7 +100,7 @@ fn publication_persists_all_memory_counters_and_retry_preserves_original_receipt
             .with_memory_estimate(memory)
             .publish(
                 &config,
-                CONNECTION,
+                PIPELINE,
                 &active,
                 &BTreeMap::new(),
                 &runnel_core::execution::Limits::default(),
@@ -118,15 +113,10 @@ fn publication_persists_all_memory_counters_and_retry_preserves_original_receipt
     };
     let published = publish(&control, memory);
     assert_eq!(published.record.memory_estimate, Some(memory));
-    let durable = read_durable_receipt(
-        &mut control,
-        CONNECTION,
-        RUN,
-        ATTEMPT,
-        Duration::from_secs(1),
-    )
-    .unwrap()
-    .unwrap();
+    let durable =
+        read_durable_receipt(&mut control, PIPELINE, RUN, ATTEMPT, Duration::from_secs(1))
+            .unwrap()
+            .unwrap();
     assert_eq!(durable, published);
     let bytes = control
         .read(&durable.terminal_record.path, Duration::from_secs(1))
@@ -134,10 +124,10 @@ fn publication_persists_all_memory_counters_and_retry_preserves_original_receipt
         .unwrap()
         .bytes;
     let manifest = DuckDbTerminalRecords
-        .run_manifest(&durable.terminal_record, &bytes, CONNECTION, RUN)
+        .run_manifest(&durable.terminal_record, &bytes, PIPELINE, RUN)
         .unwrap();
     let status = DuckDbTerminalRecords
-        .run_status(&durable.terminal_record, &bytes, CONNECTION, RUN)
+        .run_status(&durable.terminal_record, &bytes, PIPELINE, RUN)
         .unwrap();
     assert_eq!(manifest.memory_estimate, Some(memory));
     assert_eq!(status.memory_estimate, Some(memory));

@@ -1,4 +1,4 @@
-//! The checked-in source, connection and destination compose without a cloud account.
+//! The checked-in source, pipeline and destination compose without a cloud account.
 mod common;
 
 use runnel_core::execution::{
@@ -81,11 +81,10 @@ impl RecordSink for Records {
 #[test]
 fn checked_in_pokeapi_project_maps_catalog_records_to_its_gcs_schema() {
     common::register_objects();
-    let connection = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/pokeapi/connections/pokeapi-example/connection.yaml");
-    let configuration =
-        runnel_core::load_connection(&connection, runnel_core::LoadScope::All, None)
-            .expect("the checked-in connection validates");
+    let pipeline = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/pokeapi/pipelines/pokeapi-example/pipeline.yaml");
+    let configuration = runnel_core::load_pipeline(&pipeline, runnel_core::LoadScope::All, None)
+        .expect("the checked-in pipeline validates");
     let mut http = Catalog::default();
     let mut sink = Records::default();
     let outcome = configuration

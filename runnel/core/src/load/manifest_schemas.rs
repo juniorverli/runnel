@@ -1,12 +1,12 @@
-//! The schema a stream is written with when the connection declares none: the one its source
-//! declares for it. A schema the connection does declare is checked against the source's, so a
+//! The schema a stream is written with when the pipeline declares none: the one its source
+//! declares for it. A schema the pipeline does declare is checked against the source's, so a
 //! column whose type no record can have is refused by `validate` and not by the first record.
 use super::*;
 
 /// The code of a declared output schema that contradicts the source's schema of the stream.
 const INCOMPATIBLE: &str = "RNL-DESTINATION-SCHEMA-INCOMPATIBLE";
 
-/// One selected stream: where the connection selects it and what the source declares for it.
+/// One selected stream: where the pipeline selects it and what the source declares for it.
 struct Selected<'a> {
     index: usize,
     name: &'a str,
@@ -18,20 +18,20 @@ struct Selected<'a> {
 /// with by default, and refuse a declared schema that contradicts the manifest. Returns whether
 /// `destination` changed.
 ///
-/// A connection with a `runnel-transform` or an `enrich` block is left as written: its schemas are those
+/// A pipeline with a `runnel-transform` or an `enrich` block is left as written: its schemas are those
 /// of its output tables. While HTTP-resolved dynamic streams are still stand-ins (`resolved` is
 /// false) a selected stream the source does not name yet is written as an open object.
 pub(super) fn apply_manifest_schemas(
     source: &Value,
-    connection: &Value,
+    pipeline: &Value,
     destination: &mut Value,
     resolved: bool,
 ) -> Result<bool, ValidationFailure> {
-    if connection.get("transform").is_some() || connection.get("enrich").is_some() {
+    if pipeline.get("transform").is_some() || pipeline.get("enrich").is_some() {
         return Ok(false);
     }
     let streams = source.get("streams").and_then(Value::as_array);
-    let selected = connection
+    let selected = pipeline
         .get("streams")
         .and_then(Value::as_array)
         .into_iter()
@@ -89,7 +89,7 @@ fn manifest_schema(stream: &Value) -> Option<Value> {
     .then_some(schema)
 }
 
-/// Refuse a schema the connection declares for a stream when one of its columns has a type no
+/// Refuse a schema the pipeline declares for a stream when one of its columns has a type no
 /// value of the manifest's column can have.
 fn refuse_incompatible(
     selected: &[Selected<'_>],
@@ -113,7 +113,7 @@ fn refuse_incompatible(
         errors.extend(paths.into_iter().map(|path| {
             diagnostic(
                 INCOMPATIBLE,
-                "connection",
+                "pipeline",
                 path,
                 "The output schema gives this column a type that no value of the manifest's schema for the stream can have.",
             )

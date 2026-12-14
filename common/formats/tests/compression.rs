@@ -94,7 +94,7 @@ fn avro_default_objects() -> StoredObjects {
     let mut sink = AvroRecordSink::new(
         store,
         "base".into(),
-        "connection".into(),
+        "pipeline".into(),
         "run".into(),
         "attempt".into(),
         &schema(),
@@ -112,7 +112,7 @@ fn parquet_default_objects() -> StoredObjects {
     let mut sink = ParquetRecordSink::new(
         store,
         "base".into(),
-        "connection".into(),
+        "pipeline".into(),
         "run".into(),
         "attempt".into(),
         &schema(),
@@ -277,7 +277,7 @@ fn configured_default_objects(format: DestinationFormat) -> StoredObjects {
     let mut sink = ConfiguredRecordSink::new(
         store,
         &config,
-        "connection".into(),
+        "pipeline".into(),
         "run".into(),
         "attempt".into(),
         limits(),
@@ -289,15 +289,15 @@ fn configured_default_objects(format: DestinationFormat) -> StoredObjects {
 }
 
 const AVRO_DEFAULT_CANONICAL_SHA256: [&str; 3] = [
-    "0f860d16647a0bd7d75cdda59675e0ec772728d86de350e87c5ce32189883fbc",
-    "fc14ad87b52b850a18b67df655cdf1558fee5cc1c6ffcfefef8231c1aa176ab7",
-    "134a618fffc1ebc9ac61704d3c31dd09b567056e1222071110fadbfaeb4b6ac7",
+    "590a6c1a46b01a421bcf9438f6ae4187307beb24373182fe0ca57d21ebce86a1",
+    "782a692df1044628fe7d26b2315b7addb6ce4ace4d3b4dcf405e2305a3f6669e",
+    "0b12332d86b163373eb5aa1e2b03bbb3407164c7df24676ed88ab05f97c737f6",
 ];
 // Parquet 59 writer output, verified against the decoded rows and writer properties.
 const PARQUET_DEFAULT_SHA256: [&str; 3] = [
-    "d9809a6a204595dfdb0645638f6c30c09eacb958d93d0a11d10af33f45c16bc9",
-    "842929bfe0ec21afadd3ed6f00f54feca5ca87e62509602dfcbe6f74002d3e7a",
-    "7b66e459d31a739a4053346aa28a0bffdcd1c7be4a139d3dd6c307b3a3975cd7",
+    "262ab748409a30df38a4fdaf5ec0294b18eaea755238bf21988b762d8bd7764c",
+    "9016249b02c9f7f523a010e5b873e36ad4f357f12f3aa63d750f03977eb698a7",
+    "ffd7bac28f2fa830b6a8ebe12c4c82055705f4df3bee526290aa5d7e5caaeb6f",
 ];
 
 fn format_name(format: DestinationFormat) -> &'static str {
@@ -392,7 +392,7 @@ fn write(format: DestinationFormat, compression: Compression, records: &[Value])
     let mut sink = ConfiguredRecordSink::new(
         store,
         &config,
-        "connection".into(),
+        "pipeline".into(),
         "run".into(),
         "attempt".into(),
         batch_limits(250),
@@ -573,7 +573,7 @@ fn mixed_codec_views_repartition_and_compact() {
         let mut sink = ConfiguredRecordSink::new(
             store,
             &config,
-            "connection".into(),
+            "pipeline".into(),
             "run".into(),
             "attempt".into(),
             batch_limits(100),
@@ -685,7 +685,7 @@ fn parquet_writer_properties_are_pinned() {
         let mut sink = ConfiguredRecordSink::new(
             store,
             &config,
-            "connection".into(),
+            "pipeline".into(),
             "run".into(),
             "attempt".into(),
             batch_limits(100),
@@ -787,7 +787,7 @@ fn previous_snappy_default_parquet_files_still_decode() {
         .set_max_row_group_row_count(Some(64 * 1024))
         .set_compression(ParquetCodec::SNAPPY)
         .set_key_value_metadata(Some(vec![
-            KeyValue::new("runnel.connection_id".into(), "connection".to_owned()),
+            KeyValue::new("runnel.pipeline_id".into(), "pipeline".to_owned()),
             KeyValue::new("runnel.run_id".into(), "run".to_owned()),
             KeyValue::new("runnel.attempt_id".into(), "attempt".to_owned()),
             KeyValue::new("runnel.stream_index".into(), "0".to_owned()),
@@ -805,7 +805,7 @@ fn previous_snappy_default_parquet_files_still_decode() {
 
     assert_eq!(
         sha256_hex(&legacy_bytes),
-        "457b27780417bde321e9bf300c59c14e1dfd0bd6113dfb295fd420ee1437ea56",
+        "dcbfff5e43500988ea811b33b989cf0e62a5c427011bc732ae8f298576afbbac",
         "matches the exact bytes written by the previous Snappy default"
     );
     assert_eq!(

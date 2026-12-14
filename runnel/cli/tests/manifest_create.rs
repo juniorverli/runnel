@@ -1,7 +1,7 @@
 #![cfg(all(feature = "http", feature = "localfs"))]
 //! `runnel manifest create` through the binary: the manifest it writes goes the whole way a first
-//! connector goes, against a local server that answers on `127.0.0.1` (the Connection lists that
-//! host in `network.insecure_http_hosts`, as a test of plain HTTP must): `connection create` with a
+//! connector goes, against a local server that answers on `127.0.0.1` (the Pipeline lists that
+//! host in `network.insecure_http_hosts`, as a test of plain HTTP must): `pipeline create` with a
 //! local destination, `manifest detect-pagination`, `manifest infer-schema`, `validate`, `check`
 //! and `read`. Every command runs under a hard timeout.
 //!
@@ -23,7 +23,7 @@ use std::{
 use serde_json::Value;
 
 /// The token of the test API. It is given to the commands only as the value of an environment
-/// variable the Connection names, and must never appear in a file or in any output.
+/// variable the Pipeline names, and must never appear in a file or in any output.
 const TOKEN: &str = "orders-token-canary-7731";
 /// How long one command may run before the test fails.
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(120);
@@ -225,7 +225,7 @@ fn yaml(text: &str) -> Value {
     serde_saphyr::from_str(text).unwrap()
 }
 
-const CONNECTION: &str = "connections/orders/connection.yaml";
+const PIPELINE: &str = "pipelines/orders/pipeline.yaml";
 const MANIFEST: &str = "manifests/orders-api/manifest.yaml";
 
 #[test]
@@ -297,13 +297,13 @@ fn a_created_manifest_goes_the_whole_way_to_a_read() {
     assert!(rendered(&again).contains("RNL-MANIFEST-CREATE-FILE-EXISTS"));
     assert!(workspace.read(MANIFEST).contains("bearer"));
 
-    // 2. The Connection, with a local destination; the secret is a reference.
-    let connection = runnel(
+    // 2. The Pipeline, with a local destination; the secret is a reference.
+    let pipeline = runnel(
         &workspace,
         &[
-            "connection",
+            "pipeline",
             "create",
-            "--connection",
+            "--pipeline",
             "orders",
             "--source",
             "orders-api",
@@ -320,10 +320,10 @@ fn a_created_manifest_goes_the_whole_way_to_a_read() {
             "--yes",
         ],
     );
-    succeeded(&connection, "connection create");
+    succeeded(&pipeline, "pipeline create");
     assert!(server.requests().is_empty(), "creating contacted the API");
 
-    // The test API is plain HTTP on loopback: the Connection lists it, as a test must.
+    // The test API is plain HTTP on loopback: the Pipeline lists it, as a test must.
     let manifest_text = workspace.read(MANIFEST);
     let local = format!("http://127.0.0.1:{}/v1/", server.port);
     std::fs::write(
@@ -331,13 +331,13 @@ fn a_created_manifest_goes_the_whole_way_to_a_read() {
         manifest_text.replace("https://api.example.test/v1/", &local),
     )
     .unwrap();
-    let mut document = yaml(&workspace.read(CONNECTION));
+    let mut document = yaml(&workspace.read(PIPELINE));
     document["source"]["network"] = serde_json::json!({
         "allow_hosts": ["127.0.0.1"],
         "insecure_http_hosts": [format!("127.0.0.1:{}", server.port)],
     });
     std::fs::write(
-        workspace.path(CONNECTION),
+        workspace.path(PIPELINE),
         serde_saphyr::to_string(&document).unwrap(),
     )
     .unwrap();
@@ -348,8 +348,8 @@ fn a_created_manifest_goes_the_whole_way_to_a_read() {
         &[
             "manifest",
             "detect-pagination",
-            "--connection",
-            CONNECTION,
+            "--pipeline",
+            PIPELINE,
             "--stream",
             "orders",
             "--write",
@@ -366,8 +366,8 @@ fn a_created_manifest_goes_the_whole_way_to_a_read() {
         &[
             "manifest",
             "infer-schema",
-            "--connection",
-            CONNECTION,
+            "--pipeline",
+            PIPELINE,
             "--write",
         ],
     );
@@ -380,11 +380,11 @@ fn a_created_manifest_goes_the_whole_way_to_a_read() {
     assert_eq!(schema["properties"]["status"]["type"], "string", "{schema}");
 
     // 4. The documents are valid, the check passes and the read returns every page.
-    let validated = runnel(&workspace, &["validate", "--connection", CONNECTION]);
+    let validated = runnel(&workspace, &["validate", "--pipeline", PIPELINE]);
     succeeded(&validated, "validate");
-    let checked = runnel(&workspace, &["check", "--connection", CONNECTION, "--json"]);
+    let checked = runnel(&workspace, &["check", "--pipeline", PIPELINE, "--json"]);
     succeeded(&checked, "check");
-    let read = runnel(&workspace, &["read", "--connection", CONNECTION]);
+    let read = runnel(&workspace, &["read", "--pipeline", PIPELINE]);
     let output = succeeded(&read, "read");
     let records = String::from_utf8_lossy(&read.stdout)
         .lines()
@@ -414,20 +414,14 @@ fn a_created_manifest_goes_the_whole_way_to_a_read() {
             .all(|request| request.authorization.as_deref() == Some(&format!("Bearer {TOKEN}"))),
         "{requests:?}"
     );
-    for file in [MANIFEST, CONNECTION] {
+    for file in [MANIFEST, PIPELINE] {
         assert!(
             !workspace.read(file).contains(TOKEN),
             "{file} holds the token"
         );
     }
     for output in [
-        &created,
-        &connection,
-        &detected,
-        &inferred,
-        &validated,
-        &checked,
-        &read,
+        &created, &pipeline, &detected, &inferred, &validated, &checked, &read,
     ] {
         assert!(
             !rendered(output).contains(TOKEN),
@@ -541,10 +535,10 @@ fn without_out_the_manifest_goes_to_stdout_and_nothing_is_contacted() {
     );
 }
 
-/// Each authentication choice gives a manifest that a Connection over it validates, with every
+/// Each authentication choice gives a manifest that a Pipeline over it validates, with every
 /// credential given as a reference.
 #[test]
-fn every_authentication_choice_validates_through_a_connection() {
+fn every_authentication_choice_validates_through_a_pipeline() {
     let cases: [(&str, &[&str], &[&str]); 5] = [
         ("none", &[], &[]),
         (
@@ -595,10 +589,10 @@ fn every_authentication_choice_validates_through_a_connection() {
         succeeded(&runnel(&workspace, &create), "manifest create");
         let store = workspace.path("out");
         let store = format!("path={}", store.display());
-        let mut connection = vec![
-            "connection",
+        let mut pipeline = vec![
+            "pipeline",
             "create",
-            "--connection",
+            "--pipeline",
             "orders",
             "--source",
             &id,
@@ -612,15 +606,11 @@ fn every_authentication_choice_validates_through_a_connection() {
             "orders",
             "--yes",
         ];
-        connection.extend_from_slice(given);
-        succeeded(&runnel(&workspace, &connection), "connection create");
+        pipeline.extend_from_slice(given);
+        succeeded(&runnel(&workspace, &pipeline), "pipeline create");
         let validated = runnel(
             &workspace,
-            &[
-                "validate",
-                "--connection",
-                "connections/orders/connection.yaml",
-            ],
+            &["validate", "--pipeline", "pipelines/orders/pipeline.yaml"],
         );
         succeeded(&validated, &format!("validate with {auth} {place:?}"));
         assert!(!workspace.read(&manifest).contains(TOKEN));

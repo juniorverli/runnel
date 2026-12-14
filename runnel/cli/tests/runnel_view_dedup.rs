@@ -1,5 +1,5 @@
-//! The `runnel-view` deduplication rule: a runnel-view connection writes its stream deduplicated on
-//! `_runnel_raw_id`, or validation refuses the connection. Each case validates a project directory
+//! The `runnel-view` deduplication rule: a runnel-view pipeline writes its stream deduplicated on
+//! `_runnel_raw_id`, or validation refuses the pipeline. Each case validates a project directory
 //! through the CLI.
 #![cfg(all(feature = "view", feature = "gcs"))]
 
@@ -18,7 +18,7 @@ static NEXT_DIR: AtomicUsize = AtomicUsize::new(0);
 const DEDUPLICATION_CODE: &str = "RNL-SOURCE-DEDUPLICATION-REQUIRED";
 const DEDUPLICATION_MESSAGE: &str = "This source can deliver a record again, so each stream must write a deduplicating mode with its record column as the only primary key.";
 
-const ORIGIN: &str = "api_version: runnel/v1\nkind: runnel-view\norigin:\n  connection_id: herbarium-memos\n  bucket: raw-bucket\n  format: parquet\nstreams:\n  - name: surveys\n";
+const ORIGIN: &str = "api_version: runnel/v1\nkind: runnel-view\norigin:\n  pipeline_id: herbarium-memos\n  bucket: raw-bucket\n  format: parquet\nstreams:\n  - name: surveys\n";
 
 /// An Iceberg derived table with the given `write_mode`.
 fn destination(write_mode: &str) -> String {
@@ -35,15 +35,15 @@ impl Project {
         Self::with(ORIGIN.to_owned(), destination(write_mode))
     }
 
-    /// A bundle: a `runnel-view` manifest and the Connection whose blocks name it and hold the
-    /// destination values. The fields of `destination` that belong to the connection move to its
+    /// A bundle: a `runnel-view` manifest and the Pipeline whose blocks name it and hold the
+    /// destination values. The fields of `destination` that belong to the pipeline move to its
     /// `output` block.
     fn with(origin: String, destination: String) -> Self {
         let serial = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
         let path =
             std::env::temp_dir().join(format!("runnel-view-dedup-{}-{serial}", std::process::id()));
         fs::create_dir_all(path.join("manifests/origin")).expect("create fixture directory");
-        fs::create_dir_all(path.join("connections")).expect("create fixture directory");
+        fs::create_dir_all(path.join("pipelines")).expect("create fixture directory");
         let mut destination: Value = serde_saphyr::from_str(&destination).expect("destination");
         let object = destination.as_object_mut().expect("destination object");
         let mut output = serde_json::Map::new();
@@ -53,9 +53,9 @@ impl Project {
             }
         }
         let manifest = object.remove("type").unwrap_or(Value::Null);
-        let connection = serde_json::json!({
+        let pipeline = serde_json::json!({
             "api_version": "runnel/v1",
-            "kind": "connection",
+            "kind": "pipeline",
             "id": "derived-surveys",
             "source": {"manifest": "origin"},
             "destination": {"manifest": manifest, "config": destination},
@@ -65,8 +65,8 @@ impl Project {
         for (name, bytes) in [
             ("manifests/origin/manifest.yaml", origin),
             (
-                "connections/connection.yaml",
-                serde_json::to_string_pretty(&connection).expect("connection"),
+                "pipelines/pipeline.yaml",
+                serde_json::to_string_pretty(&pipeline).expect("pipeline"),
             ),
         ] {
             fs::write(path.join(name), bytes).expect("write fixture");
@@ -77,8 +77,8 @@ impl Project {
     fn validate(&self) -> Output {
         project_args::command(&[
             "validate",
-            "--connection",
-            self.0.join("connections/connection.yaml").to_str().unwrap(),
+            "--pipeline",
+            self.0.join("pipelines/pipeline.yaml").to_str().unwrap(),
             "--json",
         ])
         .output()
@@ -133,7 +133,7 @@ fn an_overwriting_stream_is_refused_with_the_deduplication_code() {
     );
 }
 
-/// The origin document no longer declares how the origin writes: every connection writes the
+/// The origin document no longer declares how the origin writes: every pipeline writes the
 /// same control columns, so the two removed options are refused as fields the document does not
 /// have.
 #[test]

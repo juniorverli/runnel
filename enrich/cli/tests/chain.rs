@@ -1,5 +1,5 @@
-//! The chain, offline: an origin connection lands survey_memos in a local directory, `runnel-enrich run`
-//! enriches them with a fake Vertex into `<connection>--memo_enrichment`, and `runnel-transform run` reads that
+//! The chain, offline: an origin pipeline lands survey_memos in a local directory, `runnel-enrich run`
+//! enriches them with a fake Vertex into `<pipeline>--memo_enrichment`, and `runnel-transform run` reads that
 //! view and writes its own table. Runnel Enrich and Runnel Transform meet only in committed data: the test runs `runnel-transform`
 //! as a child process, as `runnel transform` does, and `runnel-enrich-cli` links no transform code.
 
@@ -18,22 +18,22 @@ FROM memo_enrichment
 WHERE _runnel_enrich_status <> 'failed'
 ";
 
-fn write_transform_project(world: &World, enriched_connection: &str) -> std::path::PathBuf {
+fn write_transform_project(world: &World, enriched_pipeline: &str) -> std::path::PathBuf {
     let derived = world.dir.join("enriched");
     world.write_manifest(
         "enriched-view",
         &format!(
-            "api_version: runnel/v1\nkind: runnel-view\norigin:\n  connection_id: {enriched_connection}--memo_enrichment\n  path: {}\n  format: parquet\nstreams:\n  - name: memo_enrichment\n",
+            "api_version: runnel/v1\nkind: runnel-view\norigin:\n  pipeline_id: {enriched_pipeline}--memo_enrichment\n  path: {}\n  format: parquet\nstreams:\n  - name: memo_enrichment\n",
             world.destination().display()
         ),
     );
     std::fs::write(world.dir.join("survey_facts.sql"), SQL).unwrap();
-    let connection = world.dir.join("survey-facts.yaml");
+    let pipeline = world.dir.join("survey-facts.yaml");
     std::fs::write(
-        &connection,
+        &pipeline,
         format!(
             "api_version: runnel/v1
-kind: connection
+kind: pipeline
 id: survey-facts
 source:
   manifest: enriched-view
@@ -70,7 +70,7 @@ output:
         ),
     )
     .unwrap();
-    connection
+    pipeline
 }
 
 #[test]
@@ -81,14 +81,14 @@ fn enrich_enriches_what_is_landed_and_transform_reads_the_enriched_view() {
         &[Memo::stored("r1"), Memo::stored("r2"), Memo::failed("r3")],
     );
     let (fake, _) = responder::start(Script::default());
-    let connection = world.write_connection(&Settings::new("surveys-chain", &fake.endpoint));
+    let pipeline = world.write_pipeline(&Settings::new("surveys-chain", &fake.endpoint));
 
-    let (code, result, stderr) = world.run(&connection, "chain-1");
+    let (code, result, stderr) = world.run(&pipeline, "chain-1");
     assert_eq!(code, Some(0), "{result} {stderr}");
     assert_eq!(result["items"], 2, "{result}");
     assert_eq!(result["skipped"], 1, "{result}");
 
-    // The enriched view: one row per landed memo, with the columns the connection declares.
+    // The enriched view: one row per landed memo, with the columns the pipeline declares.
     let rows = view_rows(
         &world.destination(),
         "surveys-chain--memo_enrichment",
@@ -129,10 +129,10 @@ fn enrich_enriches_what_is_landed_and_transform_reads_the_enriched_view() {
             "--json",
             "--idempotency-key",
             "facts-1",
-            "--connection",
+            "--pipeline",
         ])
         .arg(&facts)
-        .env_remove("RUNNEL_CONNECTION_CONFIG_SHA256")
+        .env_remove("RUNNEL_PIPELINE_CONFIG_SHA256")
         .env_remove("RUNNEL_ENRICH_LOG_LEVEL")
         .current_dir(&world.dir)
         .output()

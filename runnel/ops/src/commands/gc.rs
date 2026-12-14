@@ -1,6 +1,6 @@
-//! `runnel-ops gc`: find, and with `--delete` remove, staged GCS or local objects of one connection that no
+//! `runnel-ops gc`: find, and with `--delete` remove, staged GCS or local objects of one pipeline that no
 //! committed view or history references (parts of runs that failed or were superseded before
-//! publishing them). With `--files` it also collects the connection's landed raw files that no
+//! publishing them). With `--files` it also collects the pipeline's landed raw files that no
 //! committed row references and that were last updated at least seven days ago.
 #[cfg(feature = "gcs")]
 use runnel_runtime::exit::{EXIT_FAILURE, EXIT_SUCCESS};
@@ -13,10 +13,10 @@ use runnel_core::diagnostic_registry::with_hint;
 
 #[derive(clap::Args)]
 pub(crate) struct GcArgs {
-    /// The Connection document, as `run` takes it: the connection ID, bucket and prefix
+    /// The Pipeline document, as `run` takes it: the pipeline ID, bucket and prefix
     /// collected come from it and the documents it links.
     #[arg(long)]
-    connection: Option<PathBuf>,
+    pipeline: Option<PathBuf>,
     /// Only objects last written at least this many hours ago are considered (1 to 8760).
     #[arg(long, default_value_t = 24)]
     min_age_hours: u64,
@@ -30,7 +30,7 @@ pub(crate) struct GcArgs {
     #[arg(long, default_value_t = 200_000)]
     max_objects: usize,
     /// Also collect landed raw files (`raw/<raw_path>/_files/`) that no committed row of the
-    /// connection references. Only files last updated at least 7 days ago (or `--min-age-hours`
+    /// pipeline references. Only files last updated at least 7 days ago (or `--min-age-hours`
     /// when that is longer) are considered, and nothing is deleted unless every committed part
     /// was read to the end. Without `--delete` the files are only listed.
     #[arg(long)]
@@ -74,7 +74,7 @@ fn gc_backend(args: GcArgs) -> Result<ExitCode, Exit> {
 
 #[cfg(any(feature = "gcs", feature = "local"))]
 fn gc_backend(args: GcArgs) -> Result<ExitCode, Exit> {
-    let loaded = super::load_connection(args.connection.as_deref()).map_err(|failure| {
+    let loaded = super::load_pipeline(args.pipeline.as_deref()).map_err(|failure| {
         fail(
             args.json,
             runnel_runtime::load::operator_configuration_code(&failure),
@@ -114,17 +114,17 @@ fn gc_gcs(args: GcArgs, loaded: &runnel_core::ValidatedConfiguration) -> Result<
     let client = runnel_runtime::composition::gcs_client().map_err(|code| fail(args.json, code))?;
     let mut store = runnel_gcs::GcsObjectStore::new(bucket.clone(), client).in_prefix(&prefix);
     {
-        // Collecting for a connection that is not under this prefix would find nothing to keep.
+        // Collecting for a pipeline that is not under this prefix would find nothing to keep.
         let location = store.control_location();
-        runnel_gcs::require_connection(
+        runnel_gcs::require_pipeline(
             &mut store,
             &location,
-            &loaded.connection_id,
+            &loaded.pipeline_id,
             Duration::from_secs(30),
         )
         .map_err(|missing| {
             eprintln!("{missing}");
-            fail(args.json, runnel_gcs::CONNECTION_NOT_FOUND)
+            fail(args.json, runnel_gcs::PIPELINE_NOT_FOUND)
         })?;
     }
     let options = runnel_gcs::StagingGcOptions {
@@ -135,7 +135,7 @@ fn gc_gcs(args: GcArgs, loaded: &runnel_core::ValidatedConfiguration) -> Result<
         cancellation: Some(&crate::cancellation::HistoryCancellation),
     };
     let report = match store.collect_staging_garbage(
-        &loaded.connection_id,
+        &loaded.pipeline_id,
         &prefix,
         chrono::Utc::now(),
         &options,
@@ -144,7 +144,7 @@ fn gc_gcs(args: GcArgs, loaded: &runnel_core::ValidatedConfiguration) -> Result<
         Err(error) => {
             if error == runnel_core::commit::CommitError::ConcurrentModification {
                 eprintln!(
-                    "the connection published or resumed a run while collection read its commit pointer; nothing was deleted. Run the command again."
+                    "the pipeline published or resumed a run while collection read its commit pointer; nothing was deleted. Run the command again."
                 );
             }
             return Err(fail(
@@ -312,7 +312,7 @@ fn collect_files(
         read_paths: &file_paths,
     };
     let target = runnel_gcs::files_gc::FilesTarget {
-        connection_id: &loaded.connection_id,
+        pipeline_id: &loaded.pipeline_id,
         prefix,
         raw_path: &raw_path,
         file_streams: &file_streams,

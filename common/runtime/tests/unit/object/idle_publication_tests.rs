@@ -1,5 +1,5 @@
-#[path = "../../../../../dev/test-fixtures/src/connection.rs"]
-mod fixture_connection;
+#[path = "../../../../../dev/test-fixtures/src/pipeline.rs"]
+mod fixture_pipeline;
 
 #[cfg(all(feature = "iceberg", feature = "airbyte-import"))]
 use super::AfterRunBudget;
@@ -8,11 +8,11 @@ use runnel_core::commit::{IdleRun, RunManifest};
 
 fn manifest(idle: Option<IdleRun>) -> RunManifest {
     let mut manifest: RunManifest = serde_json::from_value(serde_json::json!({
-        "schema_version": 1, "connection_id": "c", "run_id": "r", "attempt_id": "a",
+        "schema_version": 1, "pipeline_id": "c", "run_id": "r", "attempt_id": "a",
         "status": "succeeded", "created_at": "2026-01-01T00:00:00Z",
         "finished_at": "2026-01-01T00:00:00Z", "configuration": {
             "schema_version": 1, "source_sha256": "", "source_semantic_sha256": "",
-            "connection_sha256": "", "connection_semantic_sha256": "", "destination_sha256": "",
+            "pipeline_sha256": "", "pipeline_semantic_sha256": "", "destination_sha256": "",
             "destination_semantic_sha256": "", "destination_bucket": "b",
             "selected_streams": 1, "selected_stream_names": ["s"]},
         "counts": {"records": 0, "output_objects": 0}, "outputs": [],
@@ -442,7 +442,7 @@ fn an_idle_run_caps_events_at_the_verified_snapshot_run_when_a_commit_interleave
             }
         }]
     });
-    let connection = json!({
+    let pipeline = json!({
         "id": "idle-cap",
         "streams": [{"name": "items", "sync_mode": "incremental"}]
     });
@@ -465,21 +465,21 @@ fn an_idle_run_caps_events_at_the_verified_snapshot_run_when_a_commit_interleave
     });
     for (name, val) in [
         ("source.json", source),
-        ("connection.json", connection),
+        ("pipeline.json", pipeline),
         ("destination.json", destination),
     ] {
         std::fs::write(dir.join(name), serde_json::to_vec(&val).unwrap()).unwrap();
     }
-    let mut loaded = fixture_connection::load(
+    let mut loaded = fixture_pipeline::load(
         &dir.join("source.json"),
-        &dir.join("connection.json"),
+        &dir.join("pipeline.json"),
         &dir.join("destination.json"),
     )
     .unwrap();
     let mut dest_doc: Value = serde_json::from_slice(&loaded.destination_bytes).unwrap();
     dest_doc["events"] = json!({
         "topic": "projects/example-project/topics/items",
-        "source": "urn:runnel:example-org:connections:example-connection",
+        "source": "urn:runnel:example-org:pipelines:example-pipeline",
         "key": "{{ record['id'] }}"
     });
     loaded.destination_bytes = serde_json::to_vec(&dest_doc).unwrap();
@@ -497,7 +497,7 @@ fn an_idle_run_caps_events_at_the_verified_snapshot_run_when_a_commit_interleave
 
     // Run 1 commits `run-1` and publishes its Iceberg snapshot, while events fail and stay pending.
     let events_before_1 =
-        super::events_prepare_run(&mut store, &loaded.connection_id, &loaded.destination_bytes)
+        super::events_prepare_run(&mut store, &loaded.pipeline_id, &loaded.destination_bytes)
             .unwrap();
     let cat_1 =
         super::prepare_iceberg_catalog_with(&loaded, &mut NoSecrets, catalog.clone()).unwrap();
@@ -583,7 +583,7 @@ fn an_idle_run_caps_events_at_the_verified_snapshot_run_when_a_commit_interleave
     // Process B starts an idle check: observes `run-1` on the pointer and Iceberg snapshot at `run-1`.
     publisher.fail = false;
     let events_before_b =
-        super::events_prepare_run(&mut store, &loaded.connection_id, &loaded.destination_bytes)
+        super::events_prepare_run(&mut store, &loaded.pipeline_id, &loaded.destination_bytes)
             .unwrap();
     let cat_b =
         super::prepare_iceberg_catalog_with(&loaded, &mut NoSecrets, catalog.clone()).unwrap();
@@ -593,7 +593,7 @@ fn an_idle_run_caps_events_at_the_verified_snapshot_run_when_a_commit_interleave
         newest_committed_run: Some("run-1".to_owned()),
         ..IdleRun::default()
     }));
-    m_b.connection_id = loaded.connection_id.clone();
+    m_b.pipeline_id = loaded.pipeline_id.clone();
     m_b.run_id = "run-idle".to_owned();
 
     // Interleave Process A committing `run-2` (without Iceberg snapshot) right when B's events walk reads the pointer.
@@ -605,7 +605,7 @@ fn an_idle_run_caps_events_at_the_verified_snapshot_run_when_a_commit_interleave
         fail_commit: true,
     };
     *store.on_read.lock().unwrap() = Some((
-        format!("connections/{}/commit-pointer.json", loaded.connection_id),
+        format!("pipelines/{}/commit-pointer.json", loaded.pipeline_id),
         Box::new(move || {
             let mut clock_a = FixedClock("2026-09-27T00:01:00Z".parse().unwrap());
             let cat_a =
@@ -695,7 +695,7 @@ fn the_catalog_a_biglake_retry_opens_ends_by_the_budget_of_the_retry() {
             }}
         }]
     });
-    let connection =
+    let pipeline =
         json!({"id": "biglake-retry", "streams": [{"name": "items", "sync_mode": "full_refresh"}]});
     let destination = json!({
         "type": "memory-objects", "bucket": "fixture-bucket", "format": "parquet",
@@ -713,14 +713,14 @@ fn the_catalog_a_biglake_retry_opens_ends_by_the_budget_of_the_retry() {
     });
     for (name, value) in [
         ("source.json", source),
-        ("connection.json", connection),
+        ("pipeline.json", pipeline),
         ("destination.json", destination),
     ] {
         std::fs::write(dir.join(name), serde_json::to_vec(&value).unwrap()).unwrap();
     }
-    let loaded = fixture_connection::load(
+    let loaded = fixture_pipeline::load(
         &dir.join("source.json"),
-        &dir.join("connection.json"),
+        &dir.join("pipeline.json"),
         &dir.join("destination.json"),
     )
     .unwrap();

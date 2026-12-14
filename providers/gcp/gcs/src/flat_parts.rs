@@ -5,7 +5,7 @@
 //! [<prefix>/]raw/<raw_path>/<raw_name>/[dt=YYYY-MM-DD/]part-<number>.<avro|parquet|csv>
 //! ```
 //!
-//! (`raw_path` and `raw_name` default to the connection ID and the stream's name; see
+//! (`raw_path` and `raw_name` default to the pipeline ID and the stream's name; see
 //! `runnel_core::raw_names`), and only committed objects ever appear there. The commit pointer stays the one source of truth:
 //! the published prefix mirrors each stream's committed view.
 //!
@@ -15,7 +15,7 @@
 //! object takes the next number of its own folder, so a new day starts at zero and a second part in a
 //! day takes one. A folder's counter never goes back: a number is never reused, so a name a reader saw
 //! never later holds other bytes, and a copy left behind by an earlier list cannot take a current name.
-//! A small control record per stream (`connections/<connection>/flat-parts/<stream>.json`, written with
+//! A small control record per stream (`pipelines/<pipeline>/flat-parts/<stream>.json`, written with
 //! compare-and-swap) keeps each folder's counter, the numbers the current list holds, how many positions
 //! are named and copied, and the identity of the last one, which is how a replaced list is told from a
 //! longer one. See [`FlatPartsState`] for the fields; the earlier numbering is adopted as described in the layout
@@ -333,8 +333,8 @@ pub fn published_name(stream_prefix: &str, name: &str) -> Option<PublishedName> 
 }
 
 /// The control path of a stream's publication record.
-pub fn state_path(connection_id: &str, dir: &str) -> String {
-    format!("connections/{connection_id}/flat-parts/{dir}.json")
+pub fn state_path(pipeline_id: &str, dir: &str) -> String {
+    format!("pipelines/{pipeline_id}/flat-parts/{dir}.json")
 }
 
 /// Exact identity of one view object.
@@ -365,7 +365,7 @@ impl From<&ObjectRef> for PublishedIdentity {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FlatPartsState {
     pub schema_version: u32,
-    pub connection_id: String,
+    pub pipeline_id: String,
     pub stream: String,
     /// The pointer generation the record was written from. A publisher holding an older pointer
     /// stops: a newer one already published.
@@ -416,10 +416,10 @@ pub struct FlatPartsState {
 }
 
 impl FlatPartsState {
-    fn empty(connection_id: &str, stream: &str) -> Self {
+    fn empty(pipeline_id: &str, stream: &str) -> Self {
         Self {
             schema_version: STATE_SCHEMA_VERSION,
-            connection_id: connection_id.to_owned(),
+            pipeline_id: pipeline_id.to_owned(),
             stream: stream.to_owned(),
             pointer_generation: 0,
             run_id: None,
@@ -633,12 +633,12 @@ impl<C: runnel_gcs_client::StorageClient> PublishedObjectPort for crate::GcsObje
     }
 }
 
-/// Where a connection publishes.
+/// Where a pipeline publishes.
 #[derive(Clone, Copy, Debug)]
 pub struct FlatPartsTarget<'a> {
-    pub connection_id: &'a str,
+    pub pipeline_id: &'a str,
     pub prefix: &'a str,
-    /// The folder below `raw/` the connection publishes under.
+    /// The folder below `raw/` the pipeline publishes under.
     pub raw_path: &'a str,
     pub streams: &'a [FlatStream],
 }
@@ -667,7 +667,7 @@ pub struct StreamPublication {
     pub outcome: Result<FlatPartsOutcome, &'static str>,
 }
 
-/// Publish every stream of `target` from the connection's current commit pointer. The pointer is
+/// Publish every stream of `target` from the pipeline's current commit pointer. The pointer is
 /// read once; a failure before any stream is touched is the error, and one stream's failure is
 /// that stream's outcome while the others still publish.
 pub fn publish_flat_parts<C, D>(
@@ -681,7 +681,7 @@ where
     D: PublishedObjectPort + ?Sized,
 {
     let stored = control
-        .read(&pointer_path(target.connection_id), timeout)?
+        .read(&pointer_path(target.pipeline_id), timeout)?
         .ok_or(CommitError::InvalidPointer)?;
     let pointer = parse_pointer_object(&stored)?;
     let committed = Committed {
@@ -714,7 +714,7 @@ pub fn flat_parts_pending<C: CommitControlPort + ?Sized>(
     timeout: Duration,
 ) -> bool {
     target.streams.iter().any(|stream| {
-        match read_state(control, target.connection_id, stream, timeout) {
+        match read_state(control, target.pipeline_id, stream, timeout) {
             Ok((state, Some(_))) => {
                 !state.complete() || state.run_id.as_deref() != newest_committed_run
             }
@@ -733,19 +733,19 @@ struct Committed<'a> {
 /// A stream's record and its generation, or an empty record when none was written yet.
 pub(crate) fn read_state<C: CommitControlPort + ?Sized>(
     control: &mut C,
-    connection_id: &str,
+    pipeline_id: &str,
     stream: &FlatStream,
     timeout: Duration,
 ) -> Result<(FlatPartsState, Option<u64>), CommitError> {
-    let Some(stored) = control.read(&state_path(connection_id, &stream.dir), timeout)? else {
-        return Ok((FlatPartsState::empty(connection_id, &stream.key), None));
+    let Some(stored) = control.read(&state_path(pipeline_id, &stream.dir), timeout)? else {
+        return Ok((FlatPartsState::empty(pipeline_id, &stream.key), None));
     };
     let state: FlatPartsState =
         serde_json::from_slice(&stored.bytes).map_err(|_| CommitError::InvalidManifest)?;
     if !matches!(
         state.schema_version,
         SEQUENCE_SCHEMA_VERSION | STATE_SCHEMA_VERSION
-    ) || state.connection_id != connection_id
+    ) || state.pipeline_id != pipeline_id
         || state.stream != stream.key
         || state.verified > state.count
         || state.sequenced > state.count
@@ -833,8 +833,8 @@ where
     C: CommitControlPort + ?Sized,
     D: PublishedObjectPort + ?Sized,
 {
-    let path = state_path(target.connection_id, &stream.dir);
-    let (stored, mut expected) = read_state(control, target.connection_id, stream, timeout)?;
+    let path = state_path(target.pipeline_id, &stream.dir);
+    let (stored, mut expected) = read_state(control, target.pipeline_id, stream, timeout)?;
     if stored.pointer_generation > committed.generation {
         return Ok(FlatPartsOutcome::Stale);
     }
@@ -856,7 +856,7 @@ where
     let read = |control: &mut C, from: u64, to: u64| {
         view_objects_range(
             control,
-            target.connection_id,
+            target.pipeline_id,
             &stream.key,
             view,
             from,
@@ -1073,7 +1073,7 @@ where
             retired += retire_below_first(data, &stream_prefix, &next, timeout)?;
             // Compacted files of the replaced list are named by the compaction record, not by name.
             retired +=
-                compaction::retire_outputs(control, data, target.connection_id, stream, timeout)?;
+                compaction::retire_outputs(control, data, target.pipeline_id, stream, timeout)?;
             next.retire = false;
         }
         let mut keep = fresh_at_risk;

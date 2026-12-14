@@ -13,8 +13,8 @@ fn describe(args: &[&str]) -> (Option<i32>, String, String) {
     let output = Command::new(env!("CARGO_BIN_EXE_runnel-enrich"))
         .arg("describe")
         .args(args)
-        .arg("--connection")
-        .arg("connections/herbarium-memos-enriched.yaml")
+        .arg("--pipeline")
+        .arg("pipelines/herbarium-memos-enriched.yaml")
         .env_remove("RUNNEL_ENRICH_LOG_LEVEL")
         .env_remove("RUNNEL_TOKEN_LIMIT")
         .env_remove("RUNNEL_TOKEN_LIMIT_PERIOD")
@@ -60,18 +60,18 @@ fn describe_json_matches_the_golden_file() {
 }
 
 #[test]
-fn a_stage_that_is_not_in_the_connection_is_refused() {
+fn a_stage_that_is_not_in_the_pipeline_is_refused() {
     let (code, stdout, stderr) = describe(&["--stage", "nope"]);
     assert_eq!(code, Some(2), "{stderr}");
     assert_eq!(stdout, "");
     assert_eq!(
         stderr,
-        "RNL-STAGE-NOT-FOUND [connection] --stage names a stage the connection does not hold. at /enrich (stage `nope`; the connection's stage is `herbarium-memos-enriched`)\n"
+        "RNL-STAGE-NOT-FOUND [pipeline] --stage names a stage the pipeline does not hold. at /enrich (stage `nope`; the pipeline's stage is `herbarium-memos-enriched`)\n"
     );
 }
 
 #[test]
-fn a_stage_that_is_not_in_the_connection_is_refused_as_json() {
+fn a_stage_that_is_not_in_the_pipeline_is_refused_as_json() {
     let (code, stdout, stderr) = describe(&["--stage", "nope", "--json"]);
     assert_eq!(code, Some(2), "{stderr}");
     assert_eq!(stdout, "");
@@ -110,12 +110,12 @@ fn with_usage_where(
             std::fs::create_dir_all(path).expect("create the directory");
         }
     }
-    let connection = dir.join("connections/herbarium-memos-enriched.yaml");
-    let text = std::fs::read_to_string(&connection).expect("read the connection");
+    let pipeline = dir.join("pipelines/herbarium-memos-enriched.yaml");
+    let text = std::fs::read_to_string(&pipeline).expect("read the pipeline");
     let example_destination = "destination:\n  manifest: gcs\n  config:\n    bucket: example-derived-bucket\n    format: parquet\n";
     assert!(text.contains(example_destination), "{text}");
     std::fs::write(
-        &connection,
+        &pipeline,
         text.replace(
             example_destination,
             &format!(
@@ -129,8 +129,8 @@ fn with_usage_where(
         .arg("describe")
         .args(args)
         .arg("--with-usage")
-        .arg("--connection")
-        .arg("connections/herbarium-memos-enriched.yaml")
+        .arg("--pipeline")
+        .arg("pipelines/herbarium-memos-enriched.yaml")
         .env_remove("RUNNEL_ENRICH_LOG_LEVEL")
         .env("RUNNEL_TOKEN_LIMIT", "1000000")
         .env("RUNNEL_TOKEN_LIMIT_PERIOD", "month")
@@ -177,8 +177,8 @@ fn describe_with_usage_json_carries_the_three_limits_and_what_is_spent() {
     assert_eq!((code, stderr.as_str()), (Some(0), ""));
     let value: serde_json::Value = serde_json::from_str(&stdout).expect("JSON");
     let limits = &value["stages"][0]["limits"];
-    assert_eq!(limits["connection"]["used"], 0);
-    assert_eq!(limits["connection"]["remaining"], 50_000_000);
+    assert_eq!(limits["pipeline"]["used"], 0);
+    assert_eq!(limits["pipeline"]["remaining"], 50_000_000);
     assert_eq!(limits["global"]["limit"], 1_000_000);
     assert_eq!(limits["global"]["used"], 0);
     golden("describe_herbarium_memos_usage.json", &stdout);
@@ -209,7 +209,7 @@ fn a_ledger_that_cannot_be_read_is_refused_with_a_registered_code() {
     assert_eq!(stdout, "");
     assert!(
         stderr.starts_with(
-            "ENR-TOKEN-LEDGER-UNREACHABLE [connection] The installation's token ledger cannot be read, so its use is unknown. at /environment/RUNNEL_TOKEN_LEDGER ("
+            "ENR-TOKEN-LEDGER-UNREACHABLE [pipeline] The installation's token ledger cannot be read, so its use is unknown. at /environment/RUNNEL_TOKEN_LEDGER ("
         ),
         "{stderr}"
     );

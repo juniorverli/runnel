@@ -204,32 +204,32 @@ fn cli_validates_discovers_reads_and_runs_local_csv_and_xlsx() {
         .as_bytes(),
     );
     let csv_conn = ws.write(
-        "connections/csv.yaml",
+        "pipelines/csv.yaml",
         format!(
-            "api_version: runnel/v1\nkind: connection\nid: local-csv\nsource:\n  manifest: csv-inbox\ndestination:\n  manifest: local\n  config:\n    path: {}\n    format: parquet\nstreams:\n  - name: users\n    sync_mode: incremental\noutput:\n  prefix: csv\n  write_mode: append\n",
+            "api_version: runnel/v1\nkind: pipeline\nid: local-csv\nsource:\n  manifest: csv-inbox\ndestination:\n  manifest: local\n  config:\n    path: {}\n    format: parquet\nstreams:\n  - name: users\n    sync_mode: incremental\noutput:\n  prefix: csv\n  write_mode: append\n",
             out_dir.display()
         )
         .as_bytes(),
     );
     let xlsx_conn = ws.write(
-        "connections/xlsx.yaml",
+        "pipelines/xlsx.yaml",
         format!(
-            "api_version: runnel/v1\nkind: connection\nid: local-xlsx\nsource:\n  manifest: xlsx-inbox\ndestination:\n  manifest: local\n  config:\n    path: {}\n    format: parquet\nstreams:\n  - name: sales\n    sync_mode: incremental\noutput:\n  prefix: xlsx\n  write_mode: append\n  schema:\n    type: object\n    properties:\n      id: {{ type: integer }}\n      region: {{ type: string }}\n      amount: {{ type: integer }}\n",
+            "api_version: runnel/v1\nkind: pipeline\nid: local-xlsx\nsource:\n  manifest: xlsx-inbox\ndestination:\n  manifest: local\n  config:\n    path: {}\n    format: parquet\nstreams:\n  - name: sales\n    sync_mode: incremental\noutput:\n  prefix: xlsx\n  write_mode: append\n  schema:\n    type: object\n    properties:\n      id: {{ type: integer }}\n      region: {{ type: string }}\n      amount: {{ type: integer }}\n",
             out_dir.display()
         )
         .as_bytes(),
     );
 
-    // 1. Validate both connections
+    // 1. Validate both pipelines
     for conn in [&csv_conn, &xlsx_conn] {
-        let out = run_cli(&["validate", "--connection", conn.to_str().unwrap()]);
+        let out = run_cli(&["validate", "--pipeline", conn.to_str().unwrap()]);
         assert!(out.status.success(), "validate failed: {}", rendered(&out));
     }
 
     // 2. Discover Excel .xlsx schema
     let out = run_cli(&[
         "discover",
-        "--connection",
+        "--pipeline",
         xlsx_conn.to_str().unwrap(),
         "--json",
     ]);
@@ -240,7 +240,7 @@ fn cli_validates_discovers_reads_and_runs_local_csv_and_xlsx() {
     assert!(text.contains("region"), "missing region column: {text}");
 
     // 3. Read Excel .xlsx records to stdout
-    let out = run_cli(&["read", "--connection", xlsx_conn.to_str().unwrap()]);
+    let out = run_cli(&["read", "--pipeline", xlsx_conn.to_str().unwrap()]);
     assert!(out.status.success(), "read failed: {}", rendered(&out));
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
@@ -255,7 +255,7 @@ fn cli_validates_discovers_reads_and_runs_local_csv_and_xlsx() {
     // 4. Full run for CSV into local destination
     let out = run_cli(&[
         "run",
-        "--connection",
+        "--pipeline",
         csv_conn.to_str().unwrap(),
         "--idempotency-key",
         "csv-run-1",
@@ -265,7 +265,7 @@ fn cli_validates_discovers_reads_and_runs_local_csv_and_xlsx() {
     // 5. Full run for Excel .xlsx into local destination
     let out = run_cli(&[
         "run",
-        "--connection",
+        "--pipeline",
         xlsx_conn.to_str().unwrap(),
         "--idempotency-key",
         "xlsx-run-1",
@@ -287,15 +287,15 @@ fn a_quality_block_on_a_files_stream_is_refused_at_validation() {
         )
         .as_bytes(),
     );
-    let connection = ws.write(
-        "connections/csv.yaml",
+    let pipeline = ws.write(
+        "pipelines/csv.yaml",
         format!(
-            "api_version: runnel/v1\nkind: connection\nid: local-csv\nsource:\n  manifest: csv-inbox\ndestination:\n  manifest: local\n  config:\n    path: {}\n    format: parquet\nstreams:\n  - name: users\n    sync_mode: incremental\n    quality:\n      min_records:\n        count: 1\noutput:\n  prefix: csv\n  write_mode: append\n",
+            "api_version: runnel/v1\nkind: pipeline\nid: local-csv\nsource:\n  manifest: csv-inbox\ndestination:\n  manifest: local\n  config:\n    path: {}\n    format: parquet\nstreams:\n  - name: users\n    sync_mode: incremental\n    quality:\n      min_records:\n        count: 1\noutput:\n  prefix: csv\n  write_mode: append\n",
             ws.0.join("out").display()
         )
         .as_bytes(),
     );
-    let out = run_cli(&["validate", "--connection", connection.to_str().unwrap()]);
+    let out = run_cli(&["validate", "--pipeline", pipeline.to_str().unwrap()]);
     assert!(!out.status.success(), "validate passed: {}", rendered(&out));
     assert!(
         rendered(&out).contains("RNL-QUALITY-SOURCE-UNSUPPORTED"),

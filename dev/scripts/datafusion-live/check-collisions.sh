@@ -10,16 +10,16 @@ cloud_proof_require_work
 cloud_proof_require_cloud
 
 taken=0
-for family in connections runs commits outcomes derived-outputs; do
+for family in pipelines runs commits outcomes derived-outputs; do
     set +e
     listing="$(gcloud storage ls --project "$CLOUD_PROOF_PROJECT" "gs://$CLOUD_PROOF_BUCKET/$family/" 2>&1)"
     set -e
-    hits="$(printf '%s\n' "$listing" | grep "/$CLOUD_PROOF_CONNECTION_PREFIX" || true)"
+    hits="$(printf '%s\n' "$listing" | grep "/$CLOUD_PROOF_PIPELINE_PREFIX" || true)"
     if [[ -n "$hits" ]]; then
         echo "TAKEN $family: $hits" >&2
         taken=$((taken + 1))
     else
-        echo "free  $family/ ($(printf '%s\n' "$listing" | grep -c 'gs://' || true) entries listed, none named $CLOUD_PROOF_CONNECTION_PREFIX*)"
+        echo "free  $family/ ($(printf '%s\n' "$listing" | grep -c 'gs://' || true) entries listed, none named $CLOUD_PROOF_PIPELINE_PREFIX*)"
     fi
 done
 if [[ -n "$(cloud_proof_list "$CLOUD_PROOF_DATA_PREFIX")" ]]; then

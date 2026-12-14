@@ -10,7 +10,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 /// Reads a schema of the `schemas/` directory by file name, so that a `$ref` from one schema to a
-/// sibling file (`runnel-connection.schema.json` names `enrich.schema.json`) resolves offline.
+/// sibling file (`runnel-pipeline.schema.json` names `enrich.schema.json`) resolves offline.
 struct SchemasDirectory;
 
 impl jsonschema::Retrieve for SchemasDirectory {

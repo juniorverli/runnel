@@ -45,8 +45,8 @@ pub(crate) struct ExistingColumn {
 
 /// Make the stream table fit the record schema, or refuse.
 ///
-/// * A table that is absent is created and marked with the connection that owns it.
-/// * A table that exists must carry that mark: a table somebody else made, or another connection's,
+/// * A table that is absent is created and marked with the pipeline that owns it.
+/// * A table that exists must carry that mark: a table somebody else made, or another pipeline's,
 ///   is never written.
 /// * A column the schema declares and the table lacks is added, nullable. A column whose type
 ///   differs is refused (nothing is converted), unless the schema drift policy approved the
@@ -60,13 +60,13 @@ pub(crate) fn ensure_table(
     transaction: &mut Transaction<'_>,
     schema: &str,
     table: &str,
-    connection_id: &str,
+    pipeline_id: &str,
     columns: &[Column],
     key_columns: &[String],
     changes: &[Change],
 ) -> Result<(), &'static str> {
     let target = qualified(schema, table);
-    let marker = ownership_marker(connection_id);
+    let marker = ownership_marker(pipeline_id);
     let found = transaction
         .query_opt(
             "SELECT c.relkind::text, obj_description(c.oid, 'pg_class') FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = $1 AND c.relname = $2",

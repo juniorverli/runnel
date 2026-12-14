@@ -26,8 +26,8 @@ fn active_run_for_streams(run_id: &str, attempt_id: &str, streams: &[&str]) -> A
             schema_version: runnel_core::commit::MANIFEST_INPUTS_SCHEMA_VERSION,
             source_sha256: "a".repeat(64),
             source_semantic_sha256: "b".repeat(64),
-            connection_sha256: "c".repeat(64),
-            connection_semantic_sha256: "d".repeat(64),
+            pipeline_sha256: "c".repeat(64),
+            pipeline_semantic_sha256: "d".repeat(64),
             destination_sha256: "e".repeat(64),
             destination_semantic_sha256: "f".repeat(64),
             source_type: Some(runnel_core::sources::SourceType::API.as_str().into()),
@@ -121,7 +121,7 @@ fn publish_streams(
     .unwrap();
     sink.finish_selected(&BTreeMap::new()).unwrap().publish(
         &config,
-        "keyed-connection",
+        "keyed-pipeline",
         &active_run_for_streams("run-keyed", "attempt-keyed", keys),
         &BTreeMap::new(),
         &runnel_core::execution::Limits::default(),
@@ -148,7 +148,7 @@ fn real_stream_keys_publish_under_the_stream_name_and_stay_readable() {
     // The read-only handle `runnel status --database` uses must still find
     // the terminal record through the catalog-qualified control table.
     let read_only = DuckDbControlStore::open_read_only(&path).unwrap();
-    let terminal = format!("{DUCKDB_COMMIT_PREFIX}/keyed-connection/run-keyed/attempt-keyed.json");
+    let terminal = format!("{DUCKDB_COMMIT_PREFIX}/keyed-pipeline/run-keyed/attempt-keyed.json");
     let mut read_only = read_only;
     assert!(
         read_only
@@ -487,7 +487,7 @@ fn incremental_dedup_uses_cursor_then_current_run_then_position() {
         staged
             .publish(
                 &config,
-                "pokemon-connection",
+                "pokemon-pipeline",
                 &active,
                 &BTreeMap::new(),
                 &runnel_core::execution::Limits::default(),
@@ -586,7 +586,7 @@ fn try_publish_deduped(
         .unwrap()
         .publish(
             &config,
-            "items-connection",
+            "items-pipeline",
             &active_run_for_streams(run_id, &format!("attempt-{run_id}"), &["items"]),
             &BTreeMap::new(),
             &runnel_core::execution::Limits::default(),
@@ -662,7 +662,7 @@ fn publish_two_rows_expecting_error(
     .unwrap();
     let published = sink.finish_selected(&BTreeMap::new()).unwrap().publish(
         &config,
-        "items-connection",
+        "items-pipeline",
         &active_run_for_streams("run-one", "attempt-one", &["items"]),
         &BTreeMap::new(),
         limits,
@@ -1075,7 +1075,7 @@ fn staging_of_other_runs_is_discarded_and_a_commit_removes_its_own() {
         .unwrap()
         .publish(
             &config,
-            "keyed-connection",
+            "keyed-pipeline",
             &active_run_for_streams("run-keep", "attempt-2", &["items"]),
             &BTreeMap::new(),
             &runnel_core::execution::Limits::default(),
@@ -1092,7 +1092,7 @@ fn staging_of_other_runs_is_discarded_and_a_commit_removes_its_own() {
         .run_manifest(
             &receipt.terminal_record,
             &serde_json::to_vec(&receipt.record).unwrap(),
-            "keyed-connection",
+            "keyed-pipeline",
             "run-keep",
         )
         .unwrap();
@@ -1213,7 +1213,7 @@ fn all_supported_mode_pairs_publish_rows_cursors_and_terminal_receipts() {
     for (case_index, (source_mode, destination_mode, expected_mode, expected_rows)) in
         cases.into_iter().enumerate()
     {
-        let connection_id = format!("mode-connection-{case_index}");
+        let pipeline_id = format!("mode-pipeline-{case_index}");
         let run_id = format!("mode-run-{case_index}");
         let attempt_id = "attempt-1";
         let deduped = destination_mode.ends_with("deduped");
@@ -1265,7 +1265,7 @@ fn all_supported_mode_pairs_publish_rows_cursors_and_terminal_receipts() {
         let receipt = staged
             .publish(
                 &config,
-                &connection_id,
+                &pipeline_id,
                 &active,
                 &checkpoints,
                 &runnel_core::execution::Limits::default(),
@@ -1305,8 +1305,8 @@ fn all_supported_mode_pairs_publish_rows_cursors_and_terminal_receipts() {
         if source_mode == SourceSyncMode::Incremental {
             let cursor_rows: i64 = connection
                 .query_row(
-                    "SELECT COUNT(*) FROM main.runnel__runnel_state WHERE connection_id = ? AND stream_name = ?",
-                    duckdb::params![connection_id, "pokemon"],
+                    "SELECT COUNT(*) FROM main.runnel__runnel_state WHERE pipeline_id = ? AND stream_name = ?",
+                    duckdb::params![pipeline_id, "pokemon"],
                     |row| row.get(0),
                 )
                 .unwrap();
@@ -1426,7 +1426,7 @@ fn invalid_cursor_rolls_back_output_checkpoint_and_terminal_receipt() {
     let error = staged
         .publish(
             &config,
-            "invalid-cursor-connection",
+            "invalid-cursor-pipeline",
             &active,
             &checkpoints,
             &runnel_core::execution::Limits::default(),
@@ -1454,7 +1454,7 @@ fn invalid_cursor_rolls_back_output_checkpoint_and_terminal_receipt() {
         .query_row(
             "SELECT COUNT(*) FROM main.runnel_control_objects WHERE path = ?",
             duckdb::params![
-                "duckdb-commits/invalid-cursor-connection/run-invalid-cursor/attempt-1.json"
+                "duckdb-commits/invalid-cursor-pipeline/run-invalid-cursor/attempt-1.json"
             ],
             |row| row.get(0),
         )

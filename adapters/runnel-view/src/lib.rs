@@ -1,4 +1,4 @@
-//! The `runnel-view` source family. A run reads the committed views another connection wrote and
+//! The `runnel-view` source family. A run reads the committed views another pipeline wrote and
 //! emits the records of the objects its cursor has not consumed.
 //!
 //! The origin writes its objects and its pointer through the commit protocol; this family only
@@ -7,7 +7,7 @@
 //! the rows to the shared sink: as Arrow batches, a few thousand rows at a time, to a sink that
 //! takes typed pages (`runnel_formats::decode_committed_batches`), and as JSON rows, one object at
 //! a time, to any other (`runnel_formats::decode_committed_records`). Records keep
-//! the origin's `_runnel_*` control columns, which every connection writes. A run refuses an origin
+//! the origin's `_runnel_*` control columns, which every pipeline writes. A run refuses an origin
 //! whose committed schema has no control columns. When the origin rewrites a view it has already
 //! published, the whole view is read again, so the destination must deduplicate by the raw-id
 //! column, `_runnel_raw_id`.
@@ -18,7 +18,7 @@
 //! api_version: runnel/v1
 //! kind: runnel-view
 //! origin:
-//!   connection_id: herbarium-memos
+//!   pipeline_id: herbarium-memos
 //!   bucket: raw-bucket    # or `path: /var/lib/runnel/raw`, the directory of a local destination
 //!   format: parquet
 //! streams:
@@ -90,7 +90,7 @@ impl DecodeBudget {
     }
 }
 
-/// Where the origin connection's committed state lives: a bucket of an object store, or a directory
+/// Where the origin pipeline's committed state lives: a bucket of an object store, or a directory
 /// of a local destination. A source document names exactly one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OriginLocation {
@@ -110,7 +110,7 @@ impl OriginLocation {
     }
 }
 
-/// Opens the control store of the origin connection's location. The composition root supplies it,
+/// Opens the control store of the origin pipeline's location. The composition root supplies it,
 /// so this crate names no storage provider.
 pub type OriginOpener = Arc<
     dyn Fn(&OriginLocation) -> Result<Box<dyn CommitControlPort>, ExecutionError> + Send + Sync,
@@ -149,7 +149,7 @@ impl SourceAdapter for RunnelViewSource {
     fn compile_source_document(
         &self,
         source_document: &Value,
-        _connection: &Value,
+        _pipeline: &Value,
     ) -> Result<SourceDocumentPlan, Diagnostic> {
         compile_document(source_document)
     }
@@ -165,21 +165,21 @@ impl SourceAdapter for RunnelViewSource {
 
 /// The origin a compiled source document names, carried to the run in the adapter plan.
 struct OriginPlan {
-    connection_id: String,
+    pipeline_id: String,
     location: OriginLocation,
     format: DestinationFormat,
     streams: Vec<String>,
-    /// For a stream read from another connection of the store, or under another name: the
-    /// connection that committed it and its name there.
+    /// For a stream read from another pipeline of the store, or under another name: the
+    /// pipeline that committed it and its name there.
     stream_origins: BTreeMap<String, (String, String)>,
 }
 
 impl OriginPlan {
-    /// The connection that committed `stream` and the stream's name in its commits.
+    /// The pipeline that committed `stream` and the stream's name in its commits.
     fn origin_of<'a>(&'a self, stream: &'a str) -> (&'a str, &'a str) {
         match self.stream_origins.get(stream) {
-            Some((connection_id, name)) => (connection_id, name),
-            None => (&self.connection_id, stream),
+            Some((pipeline_id, name)) => (pipeline_id, name),
+            None => (&self.pipeline_id, stream),
         }
     }
 }
@@ -207,7 +207,7 @@ fn compile_document(document: &Value) -> Result<SourceDocumentPlan, Diagnostic> 
             "Source kind must be runnel-view.",
         ));
     }
-    let (connection_id, location, format) = compile_origin(object.get("origin"))?;
+    let (pipeline_id, location, format) = compile_origin(object.get("origin"))?;
     let key = RAW_ID_COLUMN;
     let selected = compile_streams(object.get("streams"))?;
     let names: Vec<String> = selected.iter().map(|stream| stream.name.clone()).collect();
@@ -234,7 +234,7 @@ fn compile_document(document: &Value) -> Result<SourceDocumentPlan, Diagnostic> 
         })
         .collect();
     let mut origin_plan = json!({
-        "connection_id": connection_id,
+        "pipeline_id": pipeline_id,
         (location_key(&location)): location.name(),
         "format": format,
     });
@@ -257,7 +257,7 @@ fn compile_document(document: &Value) -> Result<SourceDocumentPlan, Diagnostic> 
             Some((
                 stream.name.clone(),
                 json!({
-                    "connection_id": own.as_deref().unwrap_or(&connection_id),
+                    "pipeline_id": own.as_deref().unwrap_or(&pipeline_id),
                     "stream": origin_stream,
                 }),
             ))
@@ -275,30 +275,30 @@ fn compile_document(document: &Value) -> Result<SourceDocumentPlan, Diagnostic> 
     Ok(plan)
 }
 
-/// The origin's connection ID, location (bucket or directory) and object format, validated. The
+/// The origin's pipeline ID, location (bucket or directory) and object format, validated. The
 /// format is not in the object identity, which holds a digest, so the document states it.
 fn compile_origin(value: Option<&Value>) -> Result<(String, OriginLocation, String), Diagnostic> {
     let object = value.and_then(Value::as_object).ok_or_else(|| {
         diag(
             "RNL-VIEW-ORIGIN-INVALID",
             "/origin",
-            "Source origin must name a connection_id, a bucket or a path, and a format.",
+            "Source origin must name a pipeline_id, a bucket or a path, and a format.",
         )
     })?;
     reject_unknown(
         object,
-        &["connection_id", "bucket", "prefix", "path", "format"],
+        &["pipeline_id", "bucket", "prefix", "path", "format"],
         "/origin",
     )?;
-    let connection_id = object
-        .get("connection_id")
+    let pipeline_id = object
+        .get("pipeline_id")
         .and_then(Value::as_str)
         .filter(|id| valid_segment(id))
         .ok_or_else(|| {
             diag(
                 "RNL-VIEW-ORIGIN-INVALID",
-                "/origin/connection_id",
-                "Origin connection_id is not a valid connection identifier.",
+                "/origin/pipeline_id",
+                "Origin pipeline_id is not a valid pipeline identifier.",
             )
         })?;
     let location = compile_location(object)?;
@@ -313,7 +313,7 @@ fn compile_origin(value: Option<&Value>) -> Result<(String, OriginLocation, Stri
                 "Origin format must be avro, parquet, csv, or orc.",
             )
         })?;
-    Ok((connection_id.to_owned(), location, format.to_owned()))
+    Ok((pipeline_id.to_owned(), location, format.to_owned()))
 }
 
 /// The origin's location: exactly one of `bucket` (a valid bucket name) and `path` (an absolute
@@ -394,12 +394,12 @@ fn location_key(location: &OriginLocation) -> &'static str {
 /// that is not the document's origin under the same name.
 struct SelectedStream {
     name: String,
-    /// The connection that committed the stream, when it is not the document's origin, and the
+    /// The pipeline that committed the stream, when it is not the document's origin, and the
     /// stream's name there.
     origin: Option<(Option<String>, String)>,
 }
 
-/// A stream's own `origin`: `connection_id` and `stream`, each optional, in the document's store.
+/// A stream's own `origin`: `pipeline_id` and `stream`, each optional, in the document's store.
 fn compile_stream_origin(
     value: &Value,
     name: &str,
@@ -409,15 +409,15 @@ fn compile_stream_origin(
         diag(
             "RNL-VIEW-STREAM-INVALID",
             path.to_owned(),
-            "A stream's origin names a connection_id, a stream, or both, in the store of the document's origin.",
+            "A stream's origin names a pipeline_id, a stream, or both, in the store of the document's origin.",
         )
     };
     let object = value
         .as_object()
         .filter(|object| !object.is_empty())
         .ok_or_else(invalid)?;
-    reject_unknown(object, &["connection_id", "stream"], path)?;
-    let connection_id = match object.get("connection_id") {
+    reject_unknown(object, &["pipeline_id", "stream"], path)?;
+    let pipeline_id = match object.get("pipeline_id") {
         None => None,
         Some(Value::String(id)) if valid_segment(id) => Some(id.clone()),
         Some(_) => return Err(invalid()),
@@ -433,7 +433,7 @@ fn compile_stream_origin(
         }
         Some(_) => return Err(invalid()),
     };
-    Ok((connection_id, stream))
+    Ok((pipeline_id, stream))
 }
 
 fn compile_streams(value: Option<&Value>) -> Result<Vec<SelectedStream>, Diagnostic> {
@@ -545,9 +545,9 @@ fn execute_steps(
             .streams
             .get(index)
             .ok_or(ExecutionError::Configuration)?;
-        // Every origin of a document is in one store: a stream of another connection is read from
-        // the same store, under that connection's id, in the same run.
-        let (origin_connection, stream) = plan.origin_of(selected_name);
+        // Every origin of a document is in one store: a stream of another pipeline is read from
+        // the same store, under that pipeline's id, in the same run.
+        let (origin_pipeline, stream) = plan.origin_of(selected_name);
         at.set(step::CURSOR);
         let cursor = committed_cursor_states
             .get(&index)
@@ -563,7 +563,7 @@ fn execute_steps(
         let typed: Cell<Option<bool>> = Cell::new(None);
         let next = read_new_records(
             store.as_mut(),
-            origin_connection,
+            origin_pipeline,
             stream,
             cursor.as_ref(),
             |store, identity, object| {
@@ -572,7 +572,7 @@ fn execute_steps(
                 at.set(step::LEASE);
                 supervise(&mut lease.borrow_mut(), &*clock)?;
                 at.set(step::ORIGIN_SCHEMA);
-                ensure_schema(store, origin_connection, identity, &schema)?;
+                ensure_schema(store, origin_pipeline, identity, &schema)?;
                 let known = schema.borrow();
                 let (document, _) = known.as_ref().ok_or(ExecutionError::Configuration)?;
                 let budget = DecodeBudget::for_object(limits, memory_limit);
@@ -642,7 +642,7 @@ fn execute_steps(
                 at.set(step::LEASE);
                 supervise(&mut lease.borrow_mut(), &*clock)?;
                 at.set(step::ORIGIN_SCHEMA);
-                ensure_schema(store, origin_connection, identity, &schema)?;
+                ensure_schema(store, origin_pipeline, identity, &schema)?;
                 at.set(step::ROWS_EMIT);
                 if !announced.replace(true)
                     && let Some((document, identity)) = schema.borrow().as_ref()
@@ -668,14 +668,14 @@ fn execute_steps(
 /// Reads the origin stream's schema document once, the first time a view's identity is known.
 fn ensure_schema<S: CommitControlPort + ?Sized>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     identity: &OutputIdentity,
     schema: &RefCell<Option<(Value, OutputIdentity)>>,
 ) -> Result<(), ExecutionError> {
     if schema.borrow().is_some() {
         return Ok(());
     }
-    let document = read_schema_document(store, connection_id, &identity.schema, READ_TIMEOUT)
+    let document = read_schema_document(store, pipeline_id, &identity.schema, READ_TIMEOUT)
         .map_err(origin_read_failure)?
         .ok_or(ExecutionError::SourceObjectIntegrity)?;
     // The committed schema is the authority. A view without control columns refuses here,
@@ -725,7 +725,7 @@ impl From<Vec<Value>> for Decoded {
 /// nothing past the cursor. It lets a caller type an empty relation for the stream.
 pub fn read_new_records<S, R, T, E, I>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     stream: &str,
     cursor: Option<&ViewCursor>,
     mut records: R,
@@ -742,7 +742,7 @@ where
     let key = origin_stream_key(stream);
     let step = read_view_increment(
         store,
-        connection_id,
+        pipeline_id,
         &key,
         READ_TIMEOUT,
         cursor,
@@ -873,11 +873,11 @@ fn origin_plan(value: &Value) -> Result<OriginPlan, ExecutionError> {
                 .map(str::to_owned)
                 .ok_or(ExecutionError::Configuration)
         };
-        stream_origins.insert(name.clone(), (part("connection_id")?, part("stream")?));
+        stream_origins.insert(name.clone(), (part("pipeline_id")?, part("stream")?));
     }
     Ok(OriginPlan {
         stream_origins,
-        connection_id: text("connection_id")?.to_owned(),
+        pipeline_id: text("pipeline_id")?.to_owned(),
         location,
         format: destination_format(text("format")?)?,
         streams,

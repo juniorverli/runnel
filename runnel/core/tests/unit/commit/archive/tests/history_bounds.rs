@@ -28,7 +28,7 @@ impl Probe {
         for sequence in 1..=count {
             let segment = ArchiveSegment {
                 schema_version: ARCHIVE_SCHEMA_VERSION,
-                connection_id: CONN.into(),
+                pipeline_id: CONN.into(),
                 sequence,
                 parent,
                 history: vec![history_entry(&format!("run-{sequence}"))],

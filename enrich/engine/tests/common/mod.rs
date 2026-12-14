@@ -17,20 +17,20 @@ pub fn yaml_file(relative: &str) -> Value {
     serde_saphyr::from_str(&text).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
 }
 
-/// The example Connection document.
-pub fn connection() -> Value {
-    yaml_file("connections/herbarium-memos-enriched.yaml")
+/// The example Pipeline document.
+pub fn pipeline() -> Value {
+    yaml_file("pipelines/herbarium-memos-enriched.yaml")
 }
 
-/// The Connection document after `edit` changed it, addressed with JSON pointers.
+/// The Pipeline document after `edit` changed it, addressed with JSON pointers.
 pub fn edited(edit: impl FnOnce(&mut Value)) -> Value {
-    let mut connection = connection();
-    edit(&mut connection);
-    connection
+    let mut pipeline = pipeline();
+    edit(&mut pipeline);
+    pipeline
 }
 
-pub fn enrich_of(connection: &Value) -> &Value {
-    &connection["enrich"]
+pub fn enrich_of(pipeline: &Value) -> &Value {
+    &pipeline["enrich"]
 }
 
 /// The `(code, path)` pairs of the diagnostics.

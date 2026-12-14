@@ -26,14 +26,14 @@ impl IndexAdditions {
     /// Index one new segment: its exact reference and the run IDs of its terminal outcomes.
     pub(in crate::commit) fn add_segment(
         &mut self,
-        connection_id: &str,
+        pipeline_id: &str,
         reference: ArchiveRef,
         outcomes: &[ObjectRef],
     ) {
         for outcome in outcomes {
-            if let Some(run_id) = indexed_run_id(outcome, connection_id) {
+            if let Some(run_id) = indexed_run_id(outcome, pipeline_id) {
                 self.entries
-                    .entry(run_index_digest(connection_id, run_id))
+                    .entry(run_index_digest(pipeline_id, run_id))
                     .or_default()
                     .push(reference.sequence);
             }
@@ -101,7 +101,7 @@ fn write_object<S: CommitControlPort + ?Sized, T: Serialize>(
 
 fn write_page<S: CommitControlPort + ?Sized>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     page_count: usize,
     page: usize,
     entries: BTreeMap<String, Vec<u64>>,
@@ -110,7 +110,7 @@ fn write_page<S: CommitControlPort + ?Sized>(
 ) -> Result<RunIndexPageRef, CommitError> {
     let content = RunIndexPage {
         schema_version: RUN_INDEX_SCHEMA_VERSION,
-        connection_id: connection_id.to_owned(),
+        pipeline_id: pipeline_id.to_owned(),
         page_count: page_count as u64,
         page: page as u64,
         entries: entries
@@ -122,7 +122,7 @@ fn write_page<S: CommitControlPort + ?Sized>(
     let written = write_object(
         store,
         &content,
-        |sha256| run_index_page_path(connection_id, page_count as u64, page as u64, sha256),
+        |sha256| run_index_page_path(pipeline_id, page_count as u64, page as u64, sha256),
         timeout,
         history,
     )?;
@@ -139,7 +139,7 @@ fn write_page<S: CommitControlPort + ?Sized>(
 /// and rewritten, and every page is rewritten when the run-ID count calls for more pages.
 fn write_pages<S: CommitControlPort + ?Sized>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     base: Option<&RunIndexRoot>,
     additions: BTreeMap<String, Vec<u64>>,
     timeout: std::time::Duration,
@@ -155,7 +155,7 @@ fn write_pages<S: CommitControlPort + ?Sized>(
     }
     let mut merged: BTreeMap<usize, BTreeMap<String, Vec<u64>>> = BTreeMap::new();
     for (page, added) in touched {
-        let mut entries = read_entries(store, connection_id, base, page, timeout, history)?;
+        let mut entries = read_entries(store, pipeline_id, base, page, timeout, history)?;
         for (digest, sequences) in added {
             merge(entries.entry(digest).or_default(), &sequences);
         }
@@ -174,7 +174,7 @@ fn write_pages<S: CommitControlPort + ?Sized>(
             pages.push(match merged.remove(&page) {
                 Some(entries) => write_page(
                     store,
-                    connection_id,
+                    pipeline_id,
                     new_count,
                     page,
                     entries,
@@ -185,7 +185,7 @@ fn write_pages<S: CommitControlPort + ?Sized>(
                     Some(root) => root.pages[page].clone(),
                     None => write_page(
                         store,
-                        connection_id,
+                        pipeline_id,
                         new_count,
                         page,
                         BTreeMap::new(),
@@ -202,7 +202,7 @@ fn write_pages<S: CommitControlPort + ?Sized>(
     for page in 0..old_count {
         let entries = match merged.remove(&page) {
             Some(entries) => entries,
-            None => read_entries(store, connection_id, base, page, timeout, history)?,
+            None => read_entries(store, pipeline_id, base, page, timeout, history)?,
         };
         all.extend(entries);
     }
@@ -216,7 +216,7 @@ fn write_pages<S: CommitControlPort + ?Sized>(
         .map(|(page, entries)| {
             write_page(
                 store,
-                connection_id,
+                pipeline_id,
                 new_count,
                 page,
                 entries,
@@ -230,7 +230,7 @@ fn write_pages<S: CommitControlPort + ?Sized>(
 /// The entries of the base's page `page`, or none without a base.
 fn read_entries<S: CommitControlPort + ?Sized>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     base: Option<&RunIndexRoot>,
     page: usize,
     timeout: std::time::Duration,
@@ -239,19 +239,17 @@ fn read_entries<S: CommitControlPort + ?Sized>(
     let Some(root) = base else {
         return Ok(BTreeMap::new());
     };
-    Ok(
-        read_page(store, connection_id, root, page, timeout, history)?
-            .entries
-            .into_iter()
-            .map(|entry| (entry.digest, entry.sequences))
-            .collect(),
-    )
+    Ok(read_page(store, pipeline_id, root, page, timeout, history)?
+        .entries
+        .into_iter()
+        .map(|entry| (entry.digest, entry.sequences))
+        .collect())
 }
 
 /// Write the directory: the base's full chunks are kept, its partial last chunk is extended.
 fn write_directory<S: CommitControlPort + ?Sized>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     base: Option<&RunIndexRoot>,
     segments: Vec<ArchiveRef>,
     timeout: std::time::Duration,
@@ -264,7 +262,7 @@ fn write_directory<S: CommitControlPort + ?Sized>(
     });
     let mut pending = match base {
         Some(root) if directory_chunks(covered) > full => {
-            read_directory(store, connection_id, root, full, timeout, history)?.segments
+            read_directory(store, pipeline_id, root, full, timeout, history)?.segments
         }
         _ => Vec::new(),
     };
@@ -276,14 +274,14 @@ fn write_directory<S: CommitControlPort + ?Sized>(
         let chunk = full + offset as u64;
         let content = RunIndexDirectory {
             schema_version: RUN_INDEX_SCHEMA_VERSION,
-            connection_id: connection_id.to_owned(),
+            pipeline_id: pipeline_id.to_owned(),
             chunk,
             segments: segments.to_vec(),
         };
         let written = write_object(
             store,
             &content,
-            |sha256| run_index_directory_path(connection_id, chunk, sha256),
+            |sha256| run_index_directory_path(pipeline_id, chunk, sha256),
             timeout,
             history,
         )?;
@@ -306,7 +304,7 @@ fn write_directory<S: CommitControlPort + ?Sized>(
 /// its checks, `ArchiveEntryTooLarge` for an object over the size cap, and store and history errors.
 pub(in crate::commit) fn encode_run_index<S: CommitControlPort + ?Sized>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     base: Option<&RunIndexRoot>,
     previous: Option<RunIndexRef>,
     additions: IndexAdditions,
@@ -330,13 +328,12 @@ pub(in crate::commit) fn encode_run_index<S: CommitControlPort + ?Sized>(
         sequences.sort_unstable();
         sequences.dedup();
     }
-    let pages = write_pages(store, connection_id, base, entries, timeout, history)?;
-    let segment_directory =
-        write_directory(store, connection_id, base, segments, timeout, history)?;
+    let pages = write_pages(store, pipeline_id, base, entries, timeout, history)?;
+    let segment_directory = write_directory(store, pipeline_id, base, segments, timeout, history)?;
     let covers = head.sequence;
     let root = RunIndexRoot {
         schema_version: RUN_INDEX_SCHEMA_VERSION,
-        connection_id: connection_id.to_owned(),
+        pipeline_id: pipeline_id.to_owned(),
         covers_through_sequence: covers,
         head,
         pages,
@@ -346,7 +343,7 @@ pub(in crate::commit) fn encode_run_index<S: CommitControlPort + ?Sized>(
     let written = write_object(
         store,
         &root,
-        |sha256| run_index_root_path(connection_id, covers, sha256),
+        |sha256| run_index_root_path(pipeline_id, covers, sha256),
         timeout,
         history,
     )?;

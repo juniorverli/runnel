@@ -1,10 +1,10 @@
-//! What a manifest's `config_schema` asks a Connection to fill, as `source describe` and
-//! `destination describe` print it and as `connection create` reads it. One reading of the schema
+//! What a manifest's `config_schema` asks a Pipeline to fill, as `source describe` and
+//! `destination describe` print it and as `pipeline create` reads it. One reading of the schema
 //! serves both, so the flags the describe output names are the flags the creation command takes.
 use serde_json::{Map, Value, json};
 use std::collections::BTreeSet;
 
-/// Which block of the Connection a value belongs to.
+/// Which block of the Pipeline a value belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Role {
     Source,
@@ -41,7 +41,7 @@ impl Role {
 pub(crate) struct ValueDescription {
     /// The property name, dotted for a nested property.
     pub(crate) name: String,
-    /// The JSON pointer the diagnostics use for the value in the Connection.
+    /// The JSON pointer the diagnostics use for the value in the Pipeline.
     pub(crate) path: String,
     pub(crate) kind: String,
     pub(crate) required: bool,

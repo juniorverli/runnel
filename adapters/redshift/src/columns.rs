@@ -1,4 +1,4 @@
-//! The record schema a connection declares, projected to Amazon Redshift columns, and the SQL
+//! The record schema a pipeline declares, projected to Amazon Redshift columns, and the SQL
 //! text of one row.
 //!
 //! Nothing here touches the service. The projection decides which column type holds which schema

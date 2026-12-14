@@ -12,7 +12,7 @@
 - D-01: the exporter stays vendor-neutral OTLP/HTTP with protobuf bodies. Endpoint and
   authentication configuration use standard `OTEL_EXPORTER_OTLP_*` variables. No vendor SDK or
   vendor-specific code is compiled in. Headers are credentials: inject them through the platform's
-  secret mechanism, never a connection document or a log. Exporter failures emit fixed warnings
+  secret mechanism, never a pipeline document or a log. Exporter failures emit fixed warnings
   without the endpoint, headers or SDK error text. An exporter boundary also suppresses SDK
   internal diagnostic text during export and returns fixed errors, so a collector that echoes
   authentication headers cannot leak them through debug logs.
@@ -20,7 +20,7 @@
   context has valid IDs. During a run these identify the run span; phase spans do not replace the
   current context. See [run status and logs](run-status-and-logs.md).
 - Partition retries also emit an INFO `runnel_partition_retries` event per reported stream at the
-  end of a run, even without OTel or when `OTEL_SDK_DISABLED=true`. It contains `run_id`, `connection_id`,
+  end of a run, even without OTel or when `OTEL_SDK_DISABLED=true`. It contains `run_id`, `pipeline_id`,
   `stream_sha256` and a `partition_retries` object with `retried`, `landed_late`, `owed`, `postponed`,
   `pending` and drops by reason. Replaying a stored outcome emits no new retry summary. The stream
   digest matches lifecycle logs; no conversation ID or media URL enters this event. The optional
@@ -85,7 +85,7 @@ export OTEL_EXPORTER_OTLP_LOGS_ENDPOINT=https://collector.example.com/v1/logs
 
 Supply `OTEL_EXPORTER_OTLP_HEADERS` through the platform's secret injection, as
 `<header-name>=<injected value>`. The placeholder is not a credential; never paste one into this
-document, a connection file, a shell transcript or logs. Take the endpoints and the header names
+document, a pipeline file, a shell transcript or logs. Take the endpoints and the header names
 from the documentation of your collector or backend, including the metric aggregation it
 requires (see the temporality note above).
 
@@ -138,7 +138,7 @@ In a `--max-runs` chain later runs reuse the configuration, so their `runnel.loa
 
 | Name | Parent | Interval | Attributes |
 | --- | --- | --- | --- |
-| `runnel.run` | accepted incoming context, otherwise none | started to finished | `runnel.run_id`, `runnel.connection_id`, `runnel.destination`, `runnel.outcome`, `runnel.idempotency_key` (first 16 lowercase hex characters of SHA-256, never the raw key), `runnel.error_code` (only when present). Status is Error when the outcome is `failed` or `cancelled`. |
+| `runnel.run` | accepted incoming context, otherwise none | started to finished | `runnel.run_id`, `runnel.pipeline_id`, `runnel.destination`, `runnel.outcome`, `runnel.idempotency_key` (first 16 lowercase hex characters of SHA-256, never the raw key), `runnel.error_code` (only when present). Status is Error when the outcome is `failed` or `cancelled`. |
 | `runnel.load` | `runnel.run` | started to loaded | none |
 | `runnel.execute` | `runnel.run` | loaded to finished | none |
 | `runnel.claim`, `runnel.extract`, `runnel.commit` | `runnel.run` | existing object-run claim, source execution, and final commit boundaries | none |
@@ -185,8 +185,8 @@ case-insensitively in `events.attributes`, alongside `ce-*` and `content-type`; 
 attributes leave room for the five CloudEvents attributes and two trace attributes.
 
 **Nothing is sent to source APIs.** No trace headers are added to third-party source HTTP requests,
-because the Connection has no propagation opt-in and trace identifiers must not be disclosed there.
-There is no new Connection property or schema change for source propagation. Without `otel`,
+because the Pipeline has no propagation opt-in and trace identifiers must not be disclosed there.
+There is no new Pipeline property or schema change for source propagation. Without `otel`,
 request context, phase spans and publisher trace propagation are not compiled, and the logger adds no trace or span IDs.
 
 ### Metrics
@@ -195,13 +195,13 @@ Meter `runnel`.
 
 | Name | Type | Unit | Attributes |
 | --- | --- | --- | --- |
-| `runnel.runs` | counter | none | `outcome`, `destination`, `connection_id` |
-| `runnel.records` | counter | none | `destination`, `connection_id` |
-| `runnel.output.objects` | counter | none | `destination`, `connection_id` |
-| `runnel.run.duration` | histogram | `s` | `outcome`, `destination`, `connection_id` |
-| `runnel.memory.estimate.peak` | histogram | `By` | `destination`, `connection_id` |
-| `runnel.process.rss.peak` | histogram | `By` | `destination`, `connection_id` |
-| `runnel.destination.buffer.peak` | histogram | `By` | `destination`, `connection_id` |
+| `runnel.runs` | counter | none | `outcome`, `destination`, `pipeline_id` |
+| `runnel.records` | counter | none | `destination`, `pipeline_id` |
+| `runnel.output.objects` | counter | none | `destination`, `pipeline_id` |
+| `runnel.run.duration` | histogram | `s` | `outcome`, `destination`, `pipeline_id` |
+| `runnel.memory.estimate.peak` | histogram | `By` | `destination`, `pipeline_id` |
+| `runnel.process.rss.peak` | histogram | `By` | `destination`, `pipeline_id` |
+| `runnel.destination.buffer.peak` | histogram | `By` | `destination`, `pipeline_id` |
 | `runnel.http.requests` | counter | `{request}` | `stream`, `status_class` |
 | `runnel.http.retries` | counter | `{request}` | `stream`, `reason` |
 | `runnel.http.backoff.seconds` | histogram | `s` | `stream` |
@@ -212,15 +212,15 @@ Meter `runnel`.
 | `runnel.budget_group.requests` | counter | `{request}` | `budget_group` (see [shared request budgets](shared-request-budgets.md)) |
 | `runnel.budget_group.waits` | counter | `{wait}` | `budget_group` |
 | `runnel.budget_group.wait.duration` | counter | `s` | `budget_group` |
-| `runnel.stream.freshness.lag` | gauge | `s` | `connection_id`, `stream` |
-| `runnel.serve.starts` | counter | `{start}` | `connection_id`, `class`, `outcome` (`started`, `skipped_running`, `skipped_busy`, `skipped_backoff`, `coalesced`) |
-| `runnel.serve.runs` | counter | `{run}` | `connection_id`, `outcome` (`succeeded`, `failed`) |
-| `runnel.maintenance.passes` | counter | `{pass}` | `outcome` (`completed`, `stopped`, `skipped`), `connection_id` |
-| `runnel.maintenance.objects.listed` | counter | `{object}` | `connection_id` |
-| `runnel.maintenance.objects.deleted` | counter | `{object}` | `connection_id` |
-| `runnel.maintenance.deleted.bytes` | counter | `By` | `connection_id` |
-| `runnel.maintenance.errors` | counter | `{error}` | `connection_id` |
-| `runnel.maintenance.duration` | histogram | `s` | `outcome`, `connection_id` |
+| `runnel.stream.freshness.lag` | gauge | `s` | `pipeline_id`, `stream` |
+| `runnel.serve.starts` | counter | `{start}` | `pipeline_id`, `class`, `outcome` (`started`, `skipped_running`, `skipped_busy`, `skipped_backoff`, `coalesced`) |
+| `runnel.serve.runs` | counter | `{run}` | `pipeline_id`, `outcome` (`succeeded`, `failed`) |
+| `runnel.maintenance.passes` | counter | `{pass}` | `outcome` (`completed`, `stopped`, `skipped`), `pipeline_id` |
+| `runnel.maintenance.objects.listed` | counter | `{object}` | `pipeline_id` |
+| `runnel.maintenance.objects.deleted` | counter | `{object}` | `pipeline_id` |
+| `runnel.maintenance.deleted.bytes` | counter | `By` | `pipeline_id` |
+| `runnel.maintenance.errors` | counter | `{error}` | `pipeline_id` |
+| `runnel.maintenance.duration` | histogram | `s` | `outcome`, `pipeline_id` |
 | `runnel.streaming.batches` | counter | `{batch}` | none |
 | `runnel.streaming.batch.records` | histogram | `{record}` | none |
 | `runnel.streaming.batch.window.duration` | histogram | `s` | none |
@@ -243,7 +243,7 @@ at zero for future timestamps. Initial snapshots have no position-lag sample.
 
 - `runnel.files` counts raw file landing results by status. `runnel.file.bytes` counts bytes
   written to the destination for those files.
-- `runnel.serve.starts` counts admission outcomes for hosted connection ticks, requests, and
+- `runnel.serve.starts` counts admission outcomes for hosted pipeline ticks, requests, and
   follow-ups. `runnel.serve.runs` counts completed hosted runs by terminal outcome.
 - The `runnel.maintenance.*` instruments come from the maintenance tick of `runnel serve`, not from a run;
   see [automatic maintenance](automatic-maintenance.md).
@@ -275,14 +275,14 @@ HTTP streams use their cursor's declared input formats. Cursor values stay insid
 D-09: stream names are included with a process-wide bound. The first 32 distinct names seen keep
 their name; every later name is exported as `other`. The overflow bucket is additional to the 32
 retained names. Repeated observations of a retained name keep it. The same registry is shared by
-all stream instruments, connections, runs and telemetry providers in a process. No URLs, hosts,
+all stream instruments, pipelines, runs and telemetry providers in a process. No URLs, hosts,
 headers, query strings, error text or record data enter the request observer port.
 
 For a collector that maps dots to underscores, example PromQL queries are
 `sum by (stream, status_class) (rate(runnel_http_requests_total[5m]))` for attempt rates and
 `sum by (stream, reason) (rate(runnel_http_retries_total[5m]))` for retry rates. Use the names
 and temporality conversion supplied by the collector's metric mapping. The query
-`max by (connection_id, stream) (runnel_stream_freshness_lag)` shows the most recent freshness lag
+`max by (pipeline_id, stream) (runnel_stream_freshness_lag)` shows the most recent freshness lag
 under that mapping.
 
 ## Companion signals
@@ -312,14 +312,14 @@ the compiled tool catalog and carry neither tool arguments nor tool results.
 
 ## Attribution
 
-The run root carries `runnel.run_id` and `runnel.connection_id`. Events log the same identifier as
-`connection_id`, so a span, a metric and a log line of one run join on it.
-Run and freshness metrics carry `connection_id`; HTTP metrics carry their bounded stream labels.
+The run root carries `runnel.run_id` and `runnel.pipeline_id`. Events log the same identifier as
+`pipeline_id`, so a span, a metric and a log line of one run join on it.
+Run and freshness metrics carry `pipeline_id`; HTTP metrics carry their bounded stream labels.
 Metrics omit `run_id`: a run ID is new for every run, and an attribute that never repeats grows
 without bound at the collector. Join a run metric to its run through the span, which has both IDs.
 
 Run attributes contain identifiers, destination type, outcome codes and the idempotency-key hash.
-Runnel never exports the raw idempotency key, record values or connection documents. Operator-set
+Runnel never exports the raw idempotency key, record values or pipeline documents. Operator-set
 resource attributes and incoming vendor tracestate are exported as supplied; keep secrets out of them.
 
 ## Not measured

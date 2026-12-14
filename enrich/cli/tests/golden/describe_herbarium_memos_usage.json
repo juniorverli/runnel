@@ -24,19 +24,19 @@
           "max_input_tokens_per_item": null,
           "max_output_tokens_per_item": 8192
         },
-        "connection": {
-          "key": "enrich.budget.max_tokens",
-          "max_tokens": 50000000,
-          "period": "day",
-          "remaining": 50000000,
-          "used": 0
-        },
         "global": {
           "key": "RUNNEL_TOKEN_LIMIT",
           "ledger": "<LEDGER>",
           "limit": 1000000,
           "period": "month",
           "remaining": 1000000,
+          "used": 0
+        },
+        "pipeline": {
+          "key": "enrich.budget.max_tokens",
+          "max_tokens": 50000000,
+          "period": "day",
+          "remaining": 50000000,
           "used": 0
         }
       },
@@ -55,7 +55,6 @@
       },
       "outputs": [
         {
-          "connection_id": "herbarium-memos-enriched--memo_enrichment",
           "operations": [
             {
               "instructions": null,
@@ -99,6 +98,7 @@
             }
           ],
           "order_by": "_runnel_enrich_enriched_at",
+          "pipeline_id": "herbarium-memos-enriched--memo_enrichment",
           "primary_key": [
             "survey_id",
             "memo_id"

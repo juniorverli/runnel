@@ -353,7 +353,7 @@ pub struct ControlReceipt {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub source_schema_observations: BTreeMap<String, crate::execution::SourceSchemaObservation>,
     pub schema_version: u32,
-    pub connection_id: String,
+    pub pipeline_id: String,
     pub run_id: String,
     pub attempt_id: String,
     pub created_at: DateTime<Utc>,
@@ -379,14 +379,14 @@ impl ControlReceipt {
     pub fn path(&self, record_prefix: &str) -> String {
         format!(
             "{record_prefix}/{}/{}/{}.json",
-            self.connection_id, self.run_id, self.attempt_id
+            self.pipeline_id, self.run_id, self.attempt_id
         )
     }
 
     fn facts(&self) -> ExternalRecordFacts<'_> {
         ExternalRecordFacts {
             schema_version: self.schema_version,
-            connection_id: &self.connection_id,
+            pipeline_id: &self.pipeline_id,
             run_id: &self.run_id,
             attempt_id: &self.attempt_id,
             created_at: self.created_at,
@@ -422,7 +422,7 @@ impl TerminalRecordReader for ControlReceiptReader {
         &self,
         reference: &ObjectRef,
         bytes: &[u8],
-        connection: &str,
+        pipeline: &str,
         run: &str,
     ) -> Result<RunManifest, CommitError> {
         let record: ControlReceipt =
@@ -431,7 +431,7 @@ impl TerminalRecordReader for ControlReceiptReader {
         validate_external_record(
             &facts,
             reference,
-            connection,
+            pipeline,
             run,
             &ExternalRecordRules {
                 destination_type: self.destination_type,
@@ -457,11 +457,11 @@ impl TerminalRecordReader for ControlReceiptReader {
         &self,
         reference: &ObjectRef,
         bytes: &[u8],
-        connection: &str,
+        pipeline: &str,
         run: &str,
     ) -> Result<TerminalRunStatus, CommitError> {
         Ok(self
-            .run_manifest(reference, bytes, connection, run)?
+            .run_manifest(reference, bytes, pipeline, run)?
             .external_terminal_status(self.destination_type))
     }
 
@@ -537,7 +537,7 @@ pub fn controlled_lease_policy(run_deadline_seconds: u64) -> Result<LeasePolicy,
     )
 }
 
-/// Run the selected streams of a connection under the shared commit protocol, with the control
+/// Run the selected streams of a pipeline under the shared commit protocol, with the control
 /// records in `store` and the rows written by `write`.
 ///
 /// `write` is called once per attempt, after the source has ended and while the run holds its
@@ -582,7 +582,7 @@ where
     let mut history = commit::HistoryReadContext::new(IO, Some(cancellation));
     match commit::prior_terminal_with_history(
         store,
-        &loaded.connection_id,
+        &loaded.pipeline_id,
         run_id,
         expired,
         &mut history,
@@ -591,13 +591,13 @@ where
             return Ok((*manifest, true));
         }
         Some(PriorRun::Terminal(_)) | None => {}
-        Some(PriorRun::Active) => return Err(RunFailure::Execution("connection_active")),
+        Some(PriorRun::Active) => return Err(RunFailure::Execution("pipeline_active")),
     }
-    commit::recover_before_run_with_history(store, &loaded.connection_id, expired, &mut history)?;
+    commit::recover_before_run_with_history(store, &loaded.pipeline_id, expired, &mut history)?;
     if let Some(schema) = destination.schema {
         commit::record_external_output_schema(
             store,
-            &loaded.connection_id,
+            &loaded.pipeline_id,
             &destination.identity,
             schema,
             IO,
@@ -605,7 +605,7 @@ where
     }
     commit::record_output_contract_version(
         store,
-        &loaded.connection_id,
+        &loaded.pipeline_id,
         crate::output_contract::CONTRACT_VERSION,
         IO,
     )?;
@@ -625,7 +625,7 @@ where
         .plan
         .execute_or_resume_selected_streams_with_destination_pins(
             store,
-            &loaded.connection_id,
+            &loaded.pipeline_id,
             run_id.into(),
             attempt_id.into(),
             owner,
@@ -691,7 +691,7 @@ where
         );
     match result {
         Ok(()) => Ok((
-            commit::materialize_run_manifest(store, &loaded.connection_id, run_id, IO)?,
+            commit::materialize_run_manifest(store, &loaded.pipeline_id, run_id, IO)?,
             false,
         )),
         Err(CommittedExecutionError::Commit(
@@ -701,7 +701,7 @@ where
             // is read back inside the publication, and a receipt that is absent now does not
             // say it will stay absent: the run is left as it is, and the next run recovers it.
             if let Some(PriorRun::Terminal(manifest)) =
-                commit::prior_terminal_snapshot(store, &loaded.connection_id, run_id)?
+                commit::prior_terminal_snapshot(store, &loaded.pipeline_id, run_id)?
                 && manifest.attempt_id == attempt_id
                 && manifest.status == TerminalStatus::Succeeded
             {
@@ -745,7 +745,7 @@ where
             .filter(|time| !time.is_zero())
             .ok_or(CommitError::LeaseExpired)
     };
-    let path = commit::pointer_path(&context.connection_id);
+    let path = commit::pointer_path(&context.pipeline_id);
     let current = store
         .read(&path, remaining(context.clock).map_err(Commit)?)
         .map_err(Commit)?
@@ -771,7 +771,7 @@ where
         return Err(Execution(ExecutionError::Cancelled));
     }
     let DestinationRunContext {
-        connection_id,
+        pipeline_id,
         run_id,
         attempt_id,
         owner,
@@ -835,7 +835,7 @@ where
                     evolution = Some(
                         commit::external_evolution_proof(
                             store,
-                            &connection_id,
+                            &pipeline_id,
                             &previous.identity,
                             identity,
                             remaining(clock).map_err(Commit)?,
@@ -882,7 +882,7 @@ where
         memory_estimate: Some(outcome.report.memory),
         source_schema_observations: BTreeMap::new(),
         schema_version: commit::POINTER_SCHEMA_VERSION,
-        connection_id: connection_id.clone(),
+        pipeline_id: pipeline_id.clone(),
         run_id: run_id.clone(),
         attempt_id: attempt_id.clone(),
         created_at: active

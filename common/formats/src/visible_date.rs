@@ -102,7 +102,7 @@ pub struct DateScanMetrics {
 #[allow(clippy::too_many_arguments)]
 pub fn scan_visible_dates<S: CommitControlPort>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     stream: &str,
     identity: &OutputIdentity,
     schema_document: &Value,
@@ -132,7 +132,7 @@ pub fn scan_visible_dates<S: CommitControlPort>(
     let mut metrics = DateScanMetrics::default();
     let found = visit_stream_view_for_read(
         store,
-        connection_id,
+        pipeline_id,
         stream,
         timeout,
         |store, visible_identity, objects, history| {

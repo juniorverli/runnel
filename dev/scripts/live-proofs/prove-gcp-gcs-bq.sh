@@ -30,8 +30,8 @@ proof_init() {
     echo "Proof resources: $tag. Evidence: $out"
 }
 pointer_uri() {
-    local prefix=$1 connection=$2
-    printf 'gs://%s/%s_runnel/control/connections/%s/commit-pointer.json\n' "$bucket" "${prefix:+$prefix/}" "$connection"
+    local prefix=$1 pipeline=$2
+    printf 'gs://%s/%s_runnel/control/pipelines/%s/commit-pointer.json\n' "$bucket" "${prefix:+$prefix/}" "$pipeline"
 }
 wait_until() {
     local seconds=$1
@@ -120,12 +120,12 @@ streams:
 YAML
 }
 
-write_connection() {
+write_pipeline() {
     local id=$1 type=$2 format=$3 sync=$4 mode=$5 profile=$6 layout=$7
     {
         cat <<YAML
 api_version: runnel/v1
-kind: connection
+kind: pipeline
 id: $id
 source:
   api_version: runnel/v1
@@ -169,7 +169,7 @@ YAML
 
 run_fixture() {
     local id=$1 key=$2
-    "$RUNNEL_BIN" run --connection "$out/$id.yaml" --idempotency-key "$key" --json \
+    "$RUNNEL_BIN" run --pipeline "$out/$id.yaml" --idempotency-key "$key" --json \
         >"$out/$id-$key.json" 2>"$out/$id-$key.log"
     jq -e '.status == "succeeded"' "$out/$id-$key.json" >/dev/null
 }
@@ -214,7 +214,7 @@ check_bq() {
     run_fixture "$id" first
     run_fixture "$id" second
     # Reissue the exact invocation after a completed operation, preserving the original evidence.
-    "$RUNNEL_BIN" run --connection "$out/$id.yaml" --idempotency-key first --json >"$out/$id-replay.json"
+    "$RUNNEL_BIN" run --pipeline "$out/$id.yaml" --idempotency-key first --json >"$out/$id-replay.json"
     jq -e --arg run "$(jq -er '.run_id' "$out/$id-first.json")" \
         '.status == "succeeded" and .reused == true and .run_id == $run' "$out/$id-replay.json" >/dev/null
     gcp storage cat "$(pointer_uri '' "$id")" >"$out/$id-pointer.json"
@@ -276,14 +276,14 @@ main() {
         if [[ "$sync/$mode" == full_refresh/append ]]; then expected=$((PROOF_ROWS * 2)); fi
         for format in avro parquet; do
             id="gcs-$format-${sync//_/-}-${mode//_/-}"
-            write_connection "$id" gcs "$format" "$sync" "$mode" runnel direct
+            write_pipeline "$id" gcs "$format" "$sync" "$mode" runnel direct
             check_gcs "$id" "$expected"
         done
         for profile in runnel airbyte; do
             for layout in direct legacy_raw; do
                 if [[ "$mode" == *_deduped && "$layout" == legacy_raw ]]; then continue; fi
                 id="bq-$profile-${layout//_/-}-${sync//_/-}-${mode//_/-}"
-                write_connection "$id" bigquery '' "$sync" "$mode" "$profile" "$layout"
+                write_pipeline "$id" bigquery '' "$sync" "$mode" "$profile" "$layout"
                 check_bq "$id" "$expected" "$profile" "$layout"
             done
         done

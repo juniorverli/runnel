@@ -71,25 +71,25 @@ fn manifest() -> Value {
     })
 }
 
-fn connection(with_certificate: bool) -> Value {
-    let mut connection = json!({
+fn pipeline(with_certificate: bool) -> Value {
+    let mut pipeline = json!({
         "id": "mtls-example",
         "streams": [{"name": "items", "sync_mode": "full_refresh"}],
         "secrets": {"client_pem": SECRET}
     });
     if with_certificate {
-        connection["network"]["client_certificate"] = json!("client_pem");
+        pipeline["network"]["client_certificate"] = json!("client_pem");
     } else {
-        connection
+        pipeline
             .as_object_mut()
-            .expect("a connection is an object")
+            .expect("a pipeline is an object")
             .remove("secrets");
     }
-    connection
+    pipeline
 }
 
-/// Compiles the connection against a manifest written under the test's own directory.
-fn load(name: &str, connection: Value) -> ExecutionPlan {
+/// Compiles the pipeline against a manifest written under the test's own directory.
+fn load(name: &str, pipeline: Value) -> ExecutionPlan {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
         .join("client-certificate")
         .join(name);
@@ -97,7 +97,7 @@ fn load(name: &str, connection: Value) -> ExecutionPlan {
     let path = dir.join("manifest.json");
     std::fs::write(&path, manifest().to_string()).expect("a test manifest");
     native::nativize(&path);
-    load_source_execution(&path, connection)
+    load_source_execution(&path, pipeline)
         .unwrap_or_else(|failure| panic!("the fixture must load: {:?}", failure.0))
         .plan
 }
@@ -251,11 +251,11 @@ fn assert_no_canary(
 }
 
 #[test]
-fn the_connection_schema_declares_the_field_as_a_bounded_string() {
+fn the_pipeline_schema_declares_the_field_as_a_bounded_string() {
     let path =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/runnel-connection.schema.json");
-    let text = std::fs::read_to_string(&path).expect("the connection schema");
-    let schema: Value = serde_json::from_str(&text).expect("the connection schema is JSON");
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/runnel-pipeline.schema.json");
+    let text = std::fs::read_to_string(&path).expect("the pipeline schema");
+    let schema: Value = serde_json::from_str(&text).expect("the pipeline schema is JSON");
     let field = &schema["properties"]["source"]["properties"]["network"]["properties"]["client_certificate"];
     assert_eq!(field["type"], "string");
     assert_eq!(field["minLength"], 1);
@@ -265,7 +265,7 @@ fn the_connection_schema_declares_the_field_as_a_bounded_string() {
     let document = |value: Value| {
         let mut document = json!({
             "api_version": "runnel/v1",
-            "kind": "connection",
+            "kind": "pipeline",
             "id": "mtls-example",
             "source": {"manifest": "mtls-source"},
             "streams": [{"name": "items", "sync_mode": "full_refresh"}],
@@ -283,7 +283,7 @@ fn the_connection_schema_declares_the_field_as_a_bounded_string() {
 #[test]
 fn run_installs_the_identity_once_before_the_first_request() {
     common::register_objects();
-    let plan = load("installs-once", connection(true));
+    let plan = load("installs-once", pipeline(true));
     let mut vault = vault_with(1);
     let mut http = Presenting::default();
 
@@ -322,7 +322,7 @@ fn run_installs_the_identity_once_before_the_first_request() {
 #[test]
 fn run_without_identity_support_fails_before_any_request() {
     common::register_objects();
-    let plan = load("refuses", connection(true));
+    let plan = load("refuses", pipeline(true));
     let mut vault = vault_with(1);
     let mut http = Plain::default();
 
@@ -345,13 +345,13 @@ fn run_without_identity_support_fails_before_any_request() {
 #[test]
 fn no_field_means_no_install() {
     common::register_objects();
-    let plan = load("no-field", connection(false));
+    let plan = load("no-field", pipeline(false));
     let mut vault = Vault::default();
 
     let mut presenting = Presenting::default();
     ran(
         run(&plan, &mut presenting, &mut vault, &BTreeMap::new()),
-        "a connection without the field runs",
+        "a pipeline without the field runs",
     );
     assert!(
         presenting.seen.calls.iter().all(|call| call != "install"),
@@ -363,7 +363,7 @@ fn no_field_means_no_install() {
     let mut plain = Plain::default();
     ran(
         run(&plan, &mut plain, &mut vault, &BTreeMap::new()),
-        "a transport without identity support runs such a connection",
+        "a transport without identity support runs such a pipeline",
     );
     assert!(
         plain

@@ -1,6 +1,6 @@
 //! The run path of the `transform` block.
 //!
-//! A connection with a block reads the committed view of another connection (a `runnel-view`
+//! A pipeline with a block reads the committed view of another pipeline (a `runnel-view`
 //! source) or the Parquet objects under a storage prefix (a `files` source). The run is the *input
 //! run*. Its sink spools every page and writes nothing. When the source has read everything, the
 //! sink's finish runs the stage: every output's SQL and every destination schema check complete
@@ -13,7 +13,7 @@
 //! the spool batch by batch ([`SqlProducer::produce_streaming`]), so the stage's memory does not
 //! grow with the number of rows.
 //!
-//! The commit protocol (output connections `<connection>--<table>`, keys, lease, replay) is the
+//! The commit protocol (output pipelines `<pipeline>--<table>`, keys, lease, replay) is the
 //! shared derived-output runner's, `runnel_runtime::derived`. This module keeps what is Runnel Transform's:
 //! the `transform` block read as a [`TransformPlan`], and the stage as a closure over DataFusion,
 //! [`SqlProducer`].
@@ -53,7 +53,7 @@ use super::{
 /// The largest SQL file the run reads, in bytes.
 const MAX_SQL_BYTES: u64 = 1 << 20;
 
-/// The transform block of a loaded connection, read.
+/// The transform block of a loaded pipeline, read.
 #[derive(Clone)]
 pub struct TransformPlan {
     /// Outputs in table order.
@@ -295,34 +295,33 @@ impl runnel_transform::Relation for SpooledRelation {
     }
 }
 
-/// Whether the loaded connection has an `enrich` block, which Runnel Enrich runs and Runnel Transform refuses.
+/// Whether the loaded pipeline has an `enrich` block, which Runnel Enrich runs and Runnel Transform refuses.
 pub fn has_enrich(loaded: &ValidatedConfiguration) -> bool {
-    runnel_core::transform::connection_document(&loaded.connection_bytes)
-        .is_some_and(|connection| connection.get("enrich").is_some())
+    runnel_core::transform::pipeline_document(&loaded.pipeline_bytes)
+        .is_some_and(|pipeline| pipeline.get("enrich").is_some())
 }
 
-/// Whether the loaded connection has a `transform` block.
+/// Whether the loaded pipeline has a `transform` block.
 pub fn has_block(loaded: &ValidatedConfiguration) -> bool {
-    runnel_core::transform::connection_document(&loaded.connection_bytes)
-        .is_some_and(|connection| connection.get("transform").is_some())
+    runnel_core::transform::pipeline_document(&loaded.pipeline_bytes)
+        .is_some_and(|pipeline| pipeline.get("transform").is_some())
 }
 
-/// Reads the loaded connection's `transform` block and its SQL files. `None` when it has none.
+/// Reads the loaded pipeline's `transform` block and its SQL files. `None` when it has none.
 pub fn plan_of(
     loaded: &ValidatedConfiguration,
 ) -> Result<Option<TransformPlan>, ValidationFailure> {
-    let Some(connection) = runnel_core::transform::connection_document(&loaded.connection_bytes)
-    else {
+    let Some(pipeline) = runnel_core::transform::pipeline_document(&loaded.pipeline_bytes) else {
         return Ok(None);
     };
-    let Some(block) = connection.get("transform") else {
+    let Some(block) = pipeline.get("transform") else {
         return Ok(None);
     };
     let destination = destination_value(loaded);
     let parsed: TransformBlock =
-        runnel_core::transform::parse(block, &connection).map_err(ValidationFailure)?;
+        runnel_core::transform::parse(block, &pipeline).map_err(ValidationFailure)?;
     let kind = TargetKind::for_destination(&loaded.destination_bytes);
-    let dir = loaded.connection_dir.as_deref().unwrap_or(Path::new("."));
+    let dir = loaded.pipeline_dir.as_deref().unwrap_or(Path::new("."));
     let mut outputs = Vec::with_capacity(parsed.outputs.len());
     for output in parsed.outputs {
         let at = format!("/transform/outputs/{}", output.table);
@@ -365,7 +364,7 @@ pub fn plan_of(
 }
 
 /// Reads one SQL file: a regular text file of at most 1 MiB, whose real path (links resolved) is
-/// inside the connection directory. A link that leaves the directory is not read.
+/// inside the pipeline directory. A link that leaves the directory is not read.
 fn read_sql(dir: &Path, path: &Path) -> Option<String> {
     let real = std::fs::canonicalize(path).ok()?;
     if !real.starts_with(std::fs::canonicalize(dir).ok()?) {
@@ -378,7 +377,7 @@ fn read_sql(dir: &Path, path: &Path) -> Option<String> {
     std::fs::read_to_string(real).ok()
 }
 
-/// The synthetic connection of each output table, from the shared derived-output runner. A `files`
+/// The synthetic pipeline of each output table, from the shared derived-output runner. A `files`
 /// source's rows carry no identity of their own, so its outputs take a content identity.
 pub fn output_configurations(
     loaded: &ValidatedConfiguration,
@@ -392,7 +391,7 @@ pub fn output_configurations(
     )
 }
 
-/// Runs the input run of a connection with a transform block, then its outputs, and returns the
+/// Runs the input run of a pipeline with a transform block, then its outputs, and returns the
 /// input run's manifest. `control` becomes the one store of the input run and every output run.
 #[allow(clippy::too_many_arguments)]
 pub fn run_transform<C: CommitControlPort + 'static>(

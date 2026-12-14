@@ -13,13 +13,13 @@ const MAX_READ_STATE_BYTES: u64 = 1024 * 1024;
 
 #[derive(clap::Args)]
 pub(crate) struct ReadArgs {
-    /// Connection document; it names its source and destination.
+    /// Pipeline document; it names its source and destination.
     #[arg(long)]
-    pub(crate) connection: Option<PathBuf>,
-    /// State JSON that an earlier `read` of this connection printed.
+    pub(crate) pipeline: Option<PathBuf>,
+    /// State JSON that an earlier `read` of this pipeline printed.
     #[arg(long)]
     state: Option<PathBuf>,
-    // Removed: sampling a manifest without a Connection. The hidden flags take what an old
+    // Removed: sampling a manifest without a Pipeline. The hidden flags take what an old
     // invocation gave, so it is refused with the new path and not with a usage error.
     #[arg(long, hide = true, value_name = "MANIFEST")]
     source: Option<String>,
@@ -41,7 +41,7 @@ pub(crate) fn read(args: ReadArgs) -> ExitCode {
     if args.source.is_some() || !args.stream.is_empty() || args.source_config.is_some() {
         return super::moved(
             "read --source",
-            "runnel connection create, then runnel read --connection <file>",
+            "runnel pipeline create, then runnel read --pipeline <file>",
         );
     }
     match checked_read(args) {
@@ -52,17 +52,15 @@ pub(crate) fn read(args: ReadArgs) -> ExitCode {
 
 fn checked_read(args: ReadArgs) -> Result<(), Exit> {
     let cursor_states = read_state(args.state.as_deref()).map_err(fail)?;
-    let limits = limits::probe_limits(&runnel_core::read_connection_limits(
-        args.connection.as_deref(),
-    ));
-    let mut http = super::source_client(runnel_core::read_connection_transport(
-        args.connection.as_deref(),
+    let limits = limits::probe_limits(&runnel_core::read_pipeline_limits(args.pipeline.as_deref()));
+    let mut http = super::source_client(runnel_core::read_pipeline_transport(
+        args.pipeline.as_deref(),
     ))
     .map_err(|error| fail(error.to_string()))?;
     let mut secrets = super::composition::secrets().map_err(|error| fail(error.to_string()))?;
     let mut clock = runnel_core::execution::SystemClock::default();
-    let loaded = super::load_executable_source_connection_with_ports(
-        args.connection.as_deref(),
+    let loaded = super::load_executable_source_pipeline_with_ports(
+        args.pipeline.as_deref(),
         runnel_core::LoadScope::Selected,
         &mut http,
         &mut secrets,
@@ -180,7 +178,7 @@ fn execute_source_read_parts(
             .find(|descriptor| descriptor.stream_key == *key)
         else {
             return Err(
-                "Read state contains a stream that is not selected by this connection.".into(),
+                "Read state contains a stream that is not selected by this pipeline.".into(),
             );
         };
         if descriptor.source_mode != runnel_core::commit::SourceSyncMode::Incremental {

@@ -157,7 +157,7 @@ fn an_empty_answer_replaces_the_view_when_explicitly_allowed() {
 // Checkpoint granularity
 // ---------------------------------------------------------------------------------------------
 
-/// The native connection with `commit_granularity: window`, ten-day windows with an end
+/// The native pipeline with `commit_granularity: window`, ten-day windows with an end
 /// parameter, and the source in phase C (45 ids, January to March 2026, out of cursor order
 /// inside a page).
 fn checkpoint_scenario(name: &str, backend: Backend) -> Scenario {
@@ -168,7 +168,7 @@ fn checkpoint_scenario(name: &str, backend: Backend) -> Scenario {
         "      start_param: updated_since\n      end_param: updated_until\n      step: P10D\n      granularity: P1D\n",
     );
     scenario.edit(
-        "connection.yaml",
+        "pipeline.yaml",
         "streams:\n",
         "commit_granularity: window\nstreams:\n",
     );
@@ -222,7 +222,7 @@ fn checkpoint_commits_load_everything_once_and_later_runs_repeat_nothing() {
     for backend in BACKENDS {
         let scenario = checkpoint_scenario("ck-base", backend);
         let context = format!("{backend:?}");
-        let validate = scenario.exec(&[], &["validate", "--connection", "connection.yaml"]);
+        let validate = scenario.exec(&[], &["validate", "--pipeline", "pipeline.yaml"]);
         assert_eq!(validate.exit, Some(0), "{context}: {validate:?}");
         let first = scenario.run_key("c1");
         first.assert_succeeded(&context);
@@ -362,7 +362,7 @@ fn data_integrity_ignored_later_page_keeps_the_complete_overwrite_view() {
 fn data_integrity_ignored_later_page_cannot_checkpoint_a_window() {
     for backend in BACKENDS {
         let scenario = checkpoint_scenario("ck-ignore-page", backend);
-        scenario.edit("connection.yaml", "page_size: 10", "page_size: 2");
+        scenario.edit("pipeline.yaml", "page_size: 10", "page_size: 2");
         let context = format!("{backend:?}");
         ignore_not_found(&scenario);
         scenario.source.fault(Fault::Status {

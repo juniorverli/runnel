@@ -63,15 +63,15 @@ fn manifest(ids: Option<&[u64]>) -> Value {
 
 fn load(
     dir: &FixtureDir,
-    connection: &str,
+    pipeline: &str,
     ids: Option<&[u64]>,
 ) -> runnel_core::ValidatedConfiguration {
     let name = if ids.is_some() { "details" } else { "parents" };
     let source = dir.write("source.json", &manifest(ids).to_string());
-    let connection = dir.write(
-        "connection.json",
+    let pipeline = dir.write(
+        "pipeline.json",
         &json!({
-            "id":connection,"streams":[{"name":name,"sync_mode":"full_refresh"}]
+            "id":pipeline,"streams":[{"name":name,"sync_mode":"full_refresh"}]
         })
         .to_string(),
     );
@@ -86,7 +86,7 @@ fn load(
         })
         .to_string(),
     );
-    support::load_files(&source, &connection, &destination)
+    support::load_files(&source, &pipeline, &destination)
         .unwrap_or_else(|error| panic!("{name}: {error:?}"))
 }
 
@@ -146,7 +146,7 @@ impl HttpPort for Http {
 fn run(
     loaded: &runnel_core::ValidatedConfiguration,
     store: &mut Store,
-    connection: &str,
+    pipeline: &str,
     run_id: &str,
     http: &mut Http,
 ) -> (commit::RunManifest, bool) {
@@ -176,7 +176,7 @@ fn run(
             ConfiguredRecordSink::new_for_selection(
                 output,
                 destination,
-                connection.into(),
+                pipeline.into(),
                 run_id.into(),
                 "attempt".into(),
                 BatchLimits {
@@ -205,22 +205,22 @@ fn run(
 }
 
 /// Same logical run identity as `runnel run --idempotency-key`.
-fn logical_run_id(connection: &str, idempotency_key: &str) -> String {
+fn logical_run_id(pipeline: &str, idempotency_key: &str) -> String {
     uuid::Uuid::new_v5(
         &uuid::Uuid::NAMESPACE_URL,
-        format!("runnel:connection:{connection}:invocation:{idempotency_key}").as_bytes(),
+        format!("runnel:pipeline:{pipeline}:invocation:{idempotency_key}").as_bytes(),
     )
     .to_string()
 }
 
 /// Capture one pointer-defined view and verify every exact object generation and digest.
 /// Callers discard the entire result if any part of the scan fails.
-fn visible_ids(store: &mut Store, connection: &str, stream: &str) -> Vec<u64> {
+fn visible_ids(store: &mut Store, pipeline: &str, stream: &str) -> Vec<u64> {
     let mut ids = Vec::new();
     assert!(
         commit::visit_stream_view_for_read(
             store,
-            connection,
+            pipeline,
             stream,
             TIMEOUT,
             |store, _, objects, history| {
@@ -262,7 +262,7 @@ fn sealed_parent_inventory_runs_disjoint_batches_once_with_failure_recovery() {
     assert_eq!(parent_run.counts.records, 7);
     assert_eq!(http.parent_calls, 1);
 
-    // This dedicated connection has only this successful parent run: its exact
+    // This dedicated pipeline has only this successful parent run: its exact
     // committed references must agree with the terminal manifest before use.
     let parent_view = commit::resolve_stream_view(&mut store, PARENT, PARENT_STREAM, TIMEOUT)
         .unwrap()
@@ -338,8 +338,8 @@ fn sealed_parent_inventory_runs_disjoint_batches_once_with_failure_recovery() {
             child.report.source_sha256
         );
         assert_eq!(
-            success.configuration.connection_sha256,
-            child.report.connection_sha256
+            success.configuration.pipeline_sha256,
+            child.report.pipeline_sha256
         );
         assert_eq!(
             success.configuration.destination_sha256,

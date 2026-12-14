@@ -1,4 +1,4 @@
-//! The `source_identity` field of a Connection: an optional, non-secret operator label
+//! The `source_identity` field of a Pipeline: an optional, non-secret operator label
 //! bound into the incremental cursor definition digest.
 use crate::diagnostics::{Diagnostic, diagnostic};
 use crate::document::semantic_sha256;
@@ -20,8 +20,8 @@ pub(crate) fn looks_like_secret_reference(label: &str) -> bool {
     )
 }
 
-fn parse_source_identity(connection: &Value) -> Option<Result<&str, Diagnostic>> {
-    let value = connection.get("source_identity")?;
+fn parse_source_identity(pipeline: &Value) -> Option<Result<&str, Diagnostic>> {
+    let value = pipeline.get("source_identity")?;
     let valid = value.as_str().filter(|label| {
         !label.is_empty()
             && label.len() <= 128
@@ -36,15 +36,15 @@ fn parse_source_identity(connection: &Value) -> Option<Result<&str, Diagnostic>>
     Some(valid.ok_or_else(|| {
         diagnostic(
             "RNL-SOURCE-IDENTITY-INVALID",
-            "connection",
+            "pipeline",
             "/source_identity",
             "source_identity must be a non-secret label of 1 to 128 ASCII letters, digits, dots, hyphens, underscores or non-empty slash segments, and never a secret reference.",
         )
     }))
 }
 
-pub(crate) fn validate_source_identity(connection: &Value, errors: &mut Vec<Diagnostic>) {
-    if let Some(Err(error)) = parse_source_identity(connection) {
+pub(crate) fn validate_source_identity(pipeline: &Value, errors: &mut Vec<Diagnostic>) {
+    if let Some(Err(error)) = parse_source_identity(pipeline) {
         errors.push(error);
     }
 }
@@ -52,10 +52,10 @@ pub(crate) fn validate_source_identity(connection: &Value, errors: &mut Vec<Diag
 /// Bind an operator-chosen, non-secret source/tenant label to a cursor definition.
 /// Omitting the label preserves the exact legacy digest and checkpoint behavior.
 pub(crate) fn bind_source_identity(
-    connection: &Value,
+    pipeline: &Value,
     cursor_digest: String,
 ) -> Result<String, Diagnostic> {
-    let Some(parsed) = parse_source_identity(connection) else {
+    let Some(parsed) = parse_source_identity(pipeline) else {
         return Ok(cursor_digest);
     };
     let label = parsed?;

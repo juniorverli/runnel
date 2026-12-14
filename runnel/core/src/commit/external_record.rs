@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 /// The facts a destination's persisted terminal record carries, borrowed from it.
 pub struct ExternalRecordFacts<'a> {
     pub schema_version: u32,
-    pub connection_id: &'a str,
+    pub pipeline_id: &'a str,
     pub run_id: &'a str,
     pub attempt_id: &'a str,
     pub created_at: DateTime<Utc>,
@@ -32,7 +32,7 @@ pub struct ExternalRecordFacts<'a> {
 /// and the rules that only some destinations enforce.
 pub struct ExternalRecordRules<'a> {
     pub destination_type: &'a str,
-    /// The expected record path is `<record_prefix>/<connection>/<run>/<attempt>.json`.
+    /// The expected record path is `<record_prefix>/<pipeline>/<run>/<attempt>.json`.
     pub record_prefix: &'a str,
     pub require_nonzero_generation: bool,
     pub require_empty_bucket: bool,
@@ -54,18 +54,18 @@ pub struct ExternalRunExtras {
 ///
 /// # Errors
 /// Returns `InvalidManifest` when the record does not match the expected
-/// connection, run, or reference, or when a shared rule fails.
+/// pipeline, run, or reference, or when a shared rule fails.
 pub fn validate_external_record(
     facts: &ExternalRecordFacts<'_>,
     reference: &ObjectRef,
-    connection_id: &str,
+    pipeline_id: &str,
     run_id: &str,
     rules: &ExternalRecordRules<'_>,
 ) -> Result<(), CommitError> {
     let inputs = facts.manifest_inputs;
     let selected = &inputs.selected_stream_names;
     let path = format!(
-        "{}/{connection_id}/{run_id}/{}.json",
+        "{}/{pipeline_id}/{run_id}/{}.json",
         rules.record_prefix, facts.attempt_id
     );
     let records = facts
@@ -79,7 +79,7 @@ pub fn validate_external_record(
         .map(|output| output.stream.as_str())
         .collect();
     if facts.schema_version != POINTER_SCHEMA_VERSION
-        || facts.connection_id != connection_id
+        || facts.pipeline_id != pipeline_id
         || facts.run_id != run_id
         || !valid_segment(facts.attempt_id)
         || reference.path != path
@@ -143,7 +143,7 @@ pub fn external_run_manifest(
     RunManifest {
         source_schema_observations: facts.source_schema_observations.clone(),
         schema_version: POINTER_SCHEMA_VERSION,
-        connection_id: facts.connection_id.to_owned(),
+        pipeline_id: facts.pipeline_id.to_owned(),
         run_id: facts.run_id.to_owned(),
         attempt_id: facts.attempt_id.to_owned(),
         status: TerminalStatus::Succeeded,

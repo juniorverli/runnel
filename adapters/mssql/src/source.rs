@@ -87,9 +87,9 @@ impl SourceAdapter for MssqlSource {
     fn compile_source_document(
         &self,
         source_document: &Value,
-        connection: &Value,
+        pipeline: &Value,
     ) -> Result<SourceDocumentPlan, runnel_core::Diagnostic> {
-        compile_document(source_document, connection)
+        compile_document(source_document, pipeline)
     }
 
     fn execute(&self, context: SourceRunContext<'_>) -> Result<ExecutionOutcome, ExecutionError> {
@@ -131,18 +131,18 @@ fn reject_unknown(
 
 fn compile_document(
     document: &Value,
-    connection: &Value,
+    pipeline: &Value,
 ) -> Result<SourceDocumentPlan, runnel_core::Diagnostic> {
-    let config = connection
+    let config = pipeline
         .get("config")
         .and_then(Value::as_object)
         .cloned()
         .ok_or_else(|| {
             diag(
                 "RNL-MSSQL-CONFIG-INVALID",
-                "connection",
+                "pipeline",
                 "/config",
-                "Connection requires a SQL Server config object.",
+                "Pipeline requires a SQL Server config object.",
             )
         })?;
     if let Some(error) =
@@ -159,7 +159,7 @@ fn compile_document(
     if !matches!(ssl_mode, "verify-full" | "disable") {
         return Err(diag(
             "RNL-MSSQL-SSL-MODE-INVALID",
-            "connection",
+            "pipeline",
             "/config/ssl_mode",
             "ssl_mode must be verify-full or disable.",
         ));
@@ -169,7 +169,7 @@ fn compile_document(
         .and_then(Value::as_str)
         .is_some_and(|u| !u.trim().is_empty());
     let has_secret = |key: &str| {
-        connection
+        pipeline
             .get("secrets")
             .and_then(Value::as_object)
             .and_then(|refs| refs.get(key))
@@ -183,7 +183,7 @@ fn compile_document(
     if !valid_auth {
         return Err(diag(
             "RNL-MSSQL-AUTH-INVALID",
-            "connection",
+            "pipeline",
             "/secrets",
             "SQL Server source requires either username + secrets.password or secrets.access_token.",
         ));
@@ -195,7 +195,7 @@ fn compile_document(
     if !valid_identifier(default_schema) {
         return Err(diag(
             "RNL-MSSQL-IDENTIFIER-INVALID",
-            "connection",
+            "pipeline",
             "/config/schema",
             "SQL Server default schema must be a safe SQL identifier.",
         ));
@@ -228,7 +228,7 @@ fn compile_document(
     }
     let cdc_enabled = config.get("replication_method").and_then(Value::as_str) == Some("cdc");
     if document.get("streams").is_none() {
-        return crate::cdc::compile_dynamic_document(connection, default_schema, cdc_enabled);
+        return crate::cdc::compile_dynamic_document(pipeline, default_schema, cdc_enabled);
     }
     let definitions = document
         .get("streams")
@@ -375,7 +375,7 @@ fn compile_document(
         }));
     }
 
-    let selected_streams = parse_selection(connection, &streams)?;
+    let selected_streams = parse_selection(pipeline, &streams)?;
     let plan = SourceDocumentPlan {
         streams,
         selected_streams,
@@ -471,10 +471,10 @@ fn parse_cursor_kind(
 }
 
 fn parse_selection(
-    connection: &Value,
+    pipeline: &Value,
     streams: &[SourceStreamDefinition],
 ) -> Result<Vec<SelectedSourceStream>, runnel_core::Diagnostic> {
-    let Some(entries) = connection.get("streams").and_then(Value::as_array) else {
+    let Some(entries) = pipeline.get("streams").and_then(Value::as_array) else {
         return Ok((0..streams.len())
             .map(|source_index| SelectedSourceStream {
                 source_index,
@@ -485,9 +485,9 @@ fn parse_selection(
     if entries.is_empty() {
         return Err(diag(
             "RNL-MSSQL-SELECTION-INVALID",
-            "connection",
+            "pipeline",
             "/streams",
-            "Connection must select at least one stream.",
+            "Pipeline must select at least one stream.",
         ));
     }
     let mut seen = BTreeSet::new();
@@ -497,7 +497,7 @@ fn parse_selection(
         let name = entry.get("name").and_then(Value::as_str).ok_or_else(|| {
             diag(
                 "RNL-MSSQL-SELECTION-INVALID",
-                "connection",
+                "pipeline",
                 format!("{path}/name"),
                 "Selected stream must have a string name.",
             )
@@ -505,7 +505,7 @@ fn parse_selection(
         let source_index = streams.iter().position(|s| s.name == name).ok_or_else(|| {
             diag(
                 "RNL-MSSQL-SELECTION-INVALID",
-                "connection",
+                "pipeline",
                 format!("{path}/name"),
                 "Selected stream is not declared in the SQL Server source document.",
             )
@@ -513,9 +513,9 @@ fn parse_selection(
         if !seen.insert(source_index) {
             return Err(diag(
                 "RNL-MSSQL-SELECTION-INVALID",
-                "connection",
+                "pipeline",
                 format!("{path}/name"),
-                "Duplicate selected stream in connection.",
+                "Duplicate selected stream in pipeline.",
             ));
         }
         let sync_mode = match entry.get("sync_mode").and_then(Value::as_str) {
@@ -524,7 +524,7 @@ fn parse_selection(
                 if streams[source_index].cursor_field.is_none() {
                     return Err(diag(
                         "RNL-MSSQL-SELECTION-INVALID",
-                        "connection",
+                        "pipeline",
                         format!("{path}/sync_mode"),
                         "Incremental sync_mode requires cursor_field on the stream.",
                     ));
@@ -534,7 +534,7 @@ fn parse_selection(
             Some(_) => {
                 return Err(diag(
                     "RNL-MSSQL-SELECTION-INVALID",
-                    "connection",
+                    "pipeline",
                     format!("{path}/sync_mode"),
                     "sync_mode must be full_refresh or incremental.",
                 ));

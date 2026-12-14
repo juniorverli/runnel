@@ -69,11 +69,11 @@ impl AsRef<str> for SourceType {
 /// state is returned in `ExecutionOutcome` and is committed by the destination
 /// path only after publication succeeds.
 pub struct SourceRunContext<'a> {
-    /// Per-connection source configuration validated during project loading.
+    /// Per-pipeline source configuration validated during project loading.
     /// Keeping it in the run context lets a registered stateless adapter serve
-    /// concurrent connections without storing credentials or settings globally.
+    /// concurrent pipelines without storing credentials or settings globally.
     pub config: &'a serde_json::Map<String, Value>,
-    /// Secret references keyed by connection config field.
+    /// Secret references keyed by pipeline config field.
     /// This contains reference identifiers only, never resolved secret values.
     pub secret_references: &'a BTreeMap<String, SecretRef>,
     pub selected_streams: Vec<crate::execution::SelectedStreamDescriptor>,
@@ -161,7 +161,7 @@ pub enum SourceCursorKind {
     SyncToken,
 }
 
-/// One source stream selected by the connection document.
+/// One source stream selected by the pipeline document.
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub struct SelectedSourceStream {
     pub source_index: usize,
@@ -319,18 +319,18 @@ impl SourceDocumentPlan {
         if !dynamic_catalog && self.selected_streams.is_empty() {
             return Err(crate::diagnostic(
                 "RNL-MANIFEST-SELECTION-INVALID",
-                "connection",
+                "pipeline",
                 "/streams",
-                "Connection must select at least one supported source stream.",
+                "Pipeline must select at least one supported source stream.",
             ));
         }
         for item in &self.selected_streams {
             let Some(stream) = self.streams.get(item.source_index) else {
                 return Err(crate::diagnostic(
                     "RNL-MANIFEST-SELECTION-INVALID",
-                    "connection",
+                    "pipeline",
                     "/streams",
-                    "Connection selects a source stream that is not in the source document.",
+                    "Pipeline selects a source stream that is not in the source document.",
                 ));
             };
             if !selected.insert(item.source_index)
@@ -338,9 +338,9 @@ impl SourceDocumentPlan {
             {
                 return Err(crate::diagnostic(
                     "RNL-MANIFEST-SELECTION-INVALID",
-                    "connection",
+                    "pipeline",
                     "/streams",
-                    "Connection selects a duplicate stream or unsupported sync mode.",
+                    "Pipeline selects a duplicate stream or unsupported sync mode.",
                 ));
             }
         }
@@ -354,7 +354,7 @@ pub trait SourceAdapter: Send + Sync {
     /// Stable project-manifest adapter ID.
     fn source_type(&self) -> &'static str;
 
-    /// The `kind` of the manifest document this family reads. A Connection names a manifest by id,
+    /// The `kind` of the manifest document this family reads. A Pipeline names a manifest by id,
     /// and the manifest's `kind` selects the adapter. It is the adapter ID unless a family names
     /// its document otherwise (the `view` type reads `kind: runnel-view`).
     fn document_kind(&self) -> &'static str {
@@ -375,7 +375,7 @@ pub trait SourceAdapter: Send + Sync {
     fn compile_source_document(
         &self,
         _source_document: &Value,
-        _connection: &Value,
+        _pipeline: &Value,
     ) -> Result<SourceDocumentPlan, Diagnostic> {
         Err(crate::diagnostic(
             "RNL-MANIFEST-LOADING-UNSUPPORTED",
@@ -490,7 +490,7 @@ pub(crate) fn registered(source_type: &str) -> Option<SharedSourceAdapter> {
 pub(crate) fn compile_source_document(
     source_type: &str,
     source_document: &Value,
-    connection: &Value,
+    pipeline: &Value,
 ) -> Result<SourceDocumentPlan, Diagnostic> {
     let Some(adapter) = registered(source_type) else {
         return Err(crate::diagnostic(
@@ -500,7 +500,7 @@ pub(crate) fn compile_source_document(
             "Selected source type is not registered in this build.",
         ));
     };
-    let plan = adapter.compile_source_document(source_document, connection)?;
+    let plan = adapter.compile_source_document(source_document, pipeline)?;
     plan.validate()?;
     Ok(plan)
 }
@@ -565,7 +565,7 @@ pub(crate) fn specification(source_type: &str) -> Result<Value, Diagnostic> {
     Ok(specification)
 }
 
-/// Validate the family configuration in `connection.config` against the
+/// Validate the family configuration in `pipeline.config` against the
 /// registered adapter's published specification. Diagnostics expose only
 /// schema paths, never the rejected values.
 pub fn validate_configuration(
@@ -631,9 +631,9 @@ fn validate_configuration_against_schema(schema: &Value, config: &Value) -> Vec<
         .map(|error| {
             crate::diagnostic(
                 "RNL-SOURCE-CONFIG-INVALID",
-                "connection",
+                "pipeline",
                 format!("/config{}", error.instance_path()),
-                "Connection source configuration does not match the schema of the selected source type.",
+                "Pipeline source configuration does not match the schema of the selected source type.",
             )
         })
         .collect()

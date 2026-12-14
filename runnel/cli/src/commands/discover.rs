@@ -7,9 +7,9 @@ use super::source_failure::SourceOperationError;
 
 #[derive(clap::Args)]
 pub(crate) struct DiscoverArgs {
-    /// Connection document; it names its source and destination.
+    /// Pipeline document; it names its source and destination.
     #[arg(long)]
-    pub(crate) connection: Option<PathBuf>,
+    pub(crate) pipeline: Option<PathBuf>,
     #[arg(long)]
     json: bool,
 }
@@ -31,16 +31,14 @@ pub(crate) fn discover_catalog(
     args: &DiscoverArgs,
 ) -> Result<serde_json::Value, SourceOperationError> {
     use runnel_core::execution::SystemClock;
-    let limits = limits::probe_limits(&runnel_core::read_connection_limits(
-        args.connection.as_deref(),
-    ));
-    let mut http = super::source_client(runnel_core::read_connection_transport(
-        args.connection.as_deref(),
+    let limits = limits::probe_limits(&runnel_core::read_pipeline_limits(args.pipeline.as_deref()));
+    let mut http = super::source_client(runnel_core::read_pipeline_transport(
+        args.pipeline.as_deref(),
     ))?;
     let mut secrets = super::composition::secrets().map_err(SourceOperationError::from)?;
     let mut clock = SystemClock::default();
-    let loaded = super::load_executable_source_connection_with_ports(
-        args.connection.as_deref(),
+    let loaded = super::load_executable_source_pipeline_with_ports(
+        args.pipeline.as_deref(),
         runnel_core::LoadScope::All,
         &mut http,
         &mut secrets,

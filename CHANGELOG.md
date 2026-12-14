@@ -7,6 +7,42 @@ Releases are cut by `.github/workflows/release.yml`: before tagging `vX.Y.Z` (or
 
 ## [Unreleased]
 
+### Added
+
+- **MCP client recipes.** [Connect an AI client](docs/operations/mcp-clients.md) gives one stdio configuration each for Claude Code, Codex CLI, Antigravity and OpenCode, read-only by default, with the flags for effects (`--allow-effects`, `--allow-pipeline`, `--allow-destination-location`, `--audit-log`). None of the recipes has been run with its client; each page section has empty lines for the client version and the date of the test.
+- **One model per task.** [Runnel Enrich](docs/operations/enrich.md#one-model-per-task) shows a stage with different models for a classification and a summary through the operation `model` setting, and what `describe --with-usage` and `plan` print for it. The page states that `plan` prints no model name and that the price list is one per block.
+
+### Documentation
+
+- The README says which destinations exist in the tree and which of them the default build carries (GCS, local directory and `devnull`), with links to the destination list and the build features.
+- [Build features](docs/operations/build-features.md#hosted-release-binaries) states the sizes of the hosted release binaries of `v0.1.0-rc.1`: the published archives of the five executables for `amd64` and `arm64`, and the unpacked size of `runnel`, all from the release job.
+
+## [0.1.0-rc.2] - 2026-12-14
+
+### Breaking
+
+The document that joins a source to a destination is now called a pipeline, not a connection: a source can have a connection and a destination can have one too, so "connection" named the wrong thing. There are no aliases and no fallback reads. A document, a folder or a store written by `0.1.0-rc.1` is not read by `0.1.0-rc.2`: that covers the control record names, the object paths in the control store and the destination, the BigQuery table labels, the Parquet and Avro file metadata key and the run IDs derived from an idempotency key. Start from new documents and new state, or rename by hand what you keep. There is no migration code. The word "connection" now means a network or database connection only. What changed:
+
+- **Document.** `kind: connection` is `kind: pipeline`; the file `connection.yaml` is `pipeline.yaml`; the folder `connections/` of a bundle is `pipelines/`; the schema `schemas/runnel-connection.schema.json` is `schemas/runnel-pipeline.schema.json`; the field `connections:` of a serve project file is `pipelines:` and its entry key `connection:` is `pipeline:`; the `connection` key of the `limits` object of `runnel-enrich` is `pipeline`.
+- **Commands.** `runnel connection ...` is `runnel pipeline ...` (`create`, `add`, `list`, `install` and the rest); the flag `--connection` is `--pipeline` and `--connection-id` is `--pipeline-id` on every binary; `--allow-connection` of `runnel-mcp` is `--allow-pipeline`. The serve query parameter `?connection=` is `?pipeline=`.
+- **MCP.** The tools `connection_create`, `connection_add` and `connection_list` are `pipeline_create`, `pipeline_add` and `pipeline_list`; the argument `connection` is `pipeline` in every tool; `enrich_connection` in a model request is `enrich_pipeline`.
+- **Environment.** `RUNNEL_CONNECTION_CONFIG_SHA256` is `RUNNEL_PIPELINE_CONFIG_SHA256`; `RUNNEL_ENRICH_MCP_CONNECTION_SHA256` is `RUNNEL_ENRICH_MCP_PIPELINE_SHA256`; `RUNNEL_ENRICH_CONNECTION` and `RUNNEL_PARENT_CONNECTION` are `RUNNEL_ENRICH_PIPELINE` and `RUNNEL_PARENT_PIPELINE`.
+- **Error and diagnostic codes.** Every `RNL-CONNECTION-*` code is `RNL-PIPELINE-*`; `RNL-CLI-CONNECTION-REQUIRED`, `RNL-COMMIT-INVALID-CONNECTION-ID`, `RNL-RUN-CONNECTION-CONFIG-MISMATCH`, `RNL-SERVE-CONNECTION-DUPLICATE`, `RNL-SERVE-CONNECTION-PIN-MISMATCH`, `RNL-TRANSFORM-OUTPUT-CONNECTION-IN-USE` and `RNL-TRANSFORM-OUTPUT-CONNECTION-INVALID` carry `PIPELINE` in the same place; the codes in the HTTP answers of `runnel serve` are `pipeline_active`, `pipeline_not_found`, `pipeline_required` and `pipeline_unknown`.
+- **Control records and receipts** (every record and JSON field): `connection_id` is `pipeline_id`; `connection_sha256` and `connection_semantic_sha256` are `pipeline_sha256` and `pipeline_semantic_sha256`; the log, metric and event fields `connection_id` are `pipeline_id`. The run ID a retry derives from an idempotency key is seeded with `runnel:pipeline:` where rc.1 used `runnel:connection:`, so the same key gives a different run ID than under rc.1; the digests of control records that carry the renamed fields change with the names.
+- **Object paths and prefixes** in the control store and the destination: `connections/<id>/...` (commit pointer, pointer archive, run index, view segments, schemas, `output-contract/v2.json`, flat parts, BigQuery intents) is `pipelines/<id>/...`; `_runnel/control/connections/` is `_runnel/control/pipelines/`; `_runnel/config/connections/` is `_runnel/config/pipelines/`; `_runnel/staging/<connection>/` and `raw/<connection>/` use the pipeline id under the same names; `<connection>-transform`, `<connection>-enrich` and `<connection>--<table>` are `<pipeline>-transform`, `<pipeline>-enrich` and `<pipeline>--<table>`. The output contract version stays 2: no column, metadata key or row identity changes; only the labels `uuid-v5(pipeline, ...)` in its golden file and the path of the version object change.
+- **Names written into destinations and telemetry.** The key-value metadata `runnel.connection_id` of Parquet and Avro files is `runnel.pipeline_id`, and so is the OpenTelemetry attribute. The BigQuery ownership label `runnel-connection` of a table is `runnel-pipeline`, and its value is derived under the name `runnel-bigquery-pipeline-v2`, so rc.2 does not recognise a table that rc.1 labelled and refuses it as not owned (`RNL-BIGQUERY-TABLE-NOT-OWNED`) until its label is changed by hand. No migration code is shipped.
+- **Names of artifacts.** The test and example folders, the Terraform module `deploy/terraform/multi-connection` (now `multi-pipeline`), the folder `deploy/connections-repo` (now `pipelines-repo`) and the variable names `connection_config_file` and `connection_path` (now `pipeline_config_file` and `pipeline_path`) follow.
+
+### Added
+
+- **Docker Compose example.** [`deploy/compose/compose.yaml`](deploy/compose/compose.yaml) runs PostgreSQL 17 and one `runnel` load of the bundled PokeAPI source into it, with the password given as an `env:` reference and a placeholder in `.env.example`. It was validated as a file and has not been run. See [Docker Compose](docs/operations/docker-compose.md).
+- **A README beside each source manifest** under `sources/`: what the source type reads, its evidence label and a link to its reference page.
+
+### Changed
+
+- **README.** It opens with the banner, states that Runnel is open source under Apache-2.0 and has a short section saying that `runnel` alone is a complete load and that `runnel-transform` and `runnel-enrich` are optional companions.
+- **Documentation.** [Runnel Enrich](docs/operations/enrich.md#stages-in-the-pipeline) says that a stage can read the output of a Runnel Transform stage, and that no test runs that case end to end.
+
 ## [0.1.0-rc.1] - 2026-12-11
 
 The first release candidate. Interfaces, CLI flags, schemas and storage layouts may change between `0.x` releases. An item marked experimental may also change its behaviour and settings before `0.1.0`: the label says how stable the item is, not how it was tested. The evidence for each item (a real engine or service, a local emulator, or only fakes inside this repository) is stated beside it, and what is not proven against a live service is listed under [Known limitations](#known-limitations).

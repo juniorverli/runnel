@@ -28,7 +28,7 @@ const MAX_OBJECT: usize = 8 * 1024 * 1024;
 #[derive(Clone, Serialize, serde::Deserialize)]
 pub(crate) struct Receipt {
     pub schema_version: u32,
-    pub connection_id: String,
+    pub pipeline_id: String,
     pub run_id: String,
     pub attempt_id: String,
     pub created_at: DateTime<Utc>,
@@ -47,7 +47,7 @@ impl Receipt {
     fn facts(&self) -> ExternalRecordFacts<'_> {
         ExternalRecordFacts {
             schema_version: self.schema_version,
-            connection_id: &self.connection_id,
+            pipeline_id: &self.pipeline_id,
             run_id: &self.run_id,
             attempt_id: &self.attempt_id,
             created_at: self.created_at,
@@ -76,13 +76,13 @@ impl Receipt {
     fn validate(
         &self,
         reference: &ObjectRef,
-        connection: &str,
+        pipeline: &str,
         run: &str,
     ) -> Result<(), CommitError> {
         validate_external_record(
             &self.facts(),
             reference,
-            connection,
+            pipeline,
             run,
             &ExternalRecordRules {
                 destination_type: DESTINATION_TYPE,
@@ -108,13 +108,13 @@ fn target_ok(target: &ExternalTableRef) -> bool {
 }
 
 /// The immutable intent of one attempt: written before the publication, read by a recovery.
-pub(crate) fn intent_path(connection: &str, run: &str, attempt: &str) -> String {
-    format!("databricks-intents/{connection}/{run}/{attempt}.json")
+pub(crate) fn intent_path(pipeline: &str, run: &str, attempt: &str) -> String {
+    format!("databricks-intents/{pipeline}/{run}/{attempt}.json")
 }
 
 /// The terminal record of one attempt, at the path the pointer names.
-pub(crate) fn terminal_path(connection: &str, run: &str, attempt: &str) -> String {
-    format!("{COMMIT_PREFIX}/{connection}/{run}/{attempt}.json")
+pub(crate) fn terminal_path(pipeline: &str, run: &str, attempt: &str) -> String {
+    format!("{COMMIT_PREFIX}/{pipeline}/{run}/{attempt}.json")
 }
 
 /// Read a JSON control object with its generation. A missing object is `None`.
@@ -154,7 +154,7 @@ pub(crate) fn cas<T: Serialize>(
 /// an evolved identity continues an existing view.
 pub(crate) fn additive(
     store: &mut dyn CommitControlPort,
-    connection: &str,
+    pipeline: &str,
     pointer: &CommitPointer,
     outputs: &mut [ExternalCommittedOutput],
 ) -> Result<(), CommitError> {
@@ -169,7 +169,7 @@ pub(crate) fn additive(
             if previous.identity != output.identity {
                 output.evolution = external_evolution_proof(
                     store,
-                    connection,
+                    pipeline,
                     &previous.identity,
                     &output.identity,
                     IO,
@@ -196,7 +196,7 @@ pub(crate) fn finish(
     store: &mut dyn CommitControlPort,
     receipt: &Receipt,
 ) -> Result<RunManifest, CommitError> {
-    let path = terminal_path(&receipt.connection_id, &receipt.run_id, &receipt.attempt_id);
+    let path = terminal_path(&receipt.pipeline_id, &receipt.run_id, &receipt.attempt_id);
     let bytes = serde_json::to_vec(receipt).map_err(|_| CommitError::InvalidManifest)?;
     let generation = match store.compare_and_swap(&path, None, bytes.clone(), IO)? {
         CasResult::Written { generation } => generation,
@@ -215,8 +215,8 @@ pub(crate) fn finish(
         bytes: bytes.len() as u64,
         records: receipt.total_records,
     };
-    receipt.validate(&reference, &receipt.connection_id, &receipt.run_id)?;
-    let pointer = pointer_path(&receipt.connection_id);
+    receipt.validate(&reference, &receipt.pipeline_id, &receipt.run_id)?;
+    let pointer = pointer_path(&receipt.pipeline_id);
     for _ in 0..3 {
         let current = store.read(&pointer, IO)?.ok_or(CommitError::FencedOwner)?;
         check_pointer_object(&current)?;
@@ -242,7 +242,7 @@ pub(crate) fn finish(
             .ok_or(CommitError::FencedOwner)?;
         let (owner, fence) = (active.owner.clone(), active.fence);
         let mut outputs = receipt.outputs.clone();
-        additive(store, &receipt.connection_id, &known, &mut outputs)?;
+        additive(store, &receipt.pipeline_id, &known, &mut outputs)?;
         if compare_and_swap_external_publication(
             store,
             &pointer,
@@ -277,12 +277,12 @@ impl TerminalRecordReader for TerminalReader {
         &self,
         reference: &ObjectRef,
         bytes: &[u8],
-        connection: &str,
+        pipeline: &str,
         run: &str,
     ) -> Result<RunManifest, CommitError> {
         let receipt: Receipt =
             serde_json::from_slice(bytes).map_err(|_| CommitError::InvalidManifest)?;
-        receipt.validate(reference, connection, run)?;
+        receipt.validate(reference, pipeline, run)?;
         Ok(receipt.manifest())
     }
 
@@ -290,11 +290,11 @@ impl TerminalRecordReader for TerminalReader {
         &self,
         reference: &ObjectRef,
         bytes: &[u8],
-        connection: &str,
+        pipeline: &str,
         run: &str,
     ) -> Result<TerminalRunStatus, CommitError> {
         Ok(self
-            .run_manifest(reference, bytes, connection, run)?
+            .run_manifest(reference, bytes, pipeline, run)?
             .external_terminal_status(DESTINATION_TYPE))
     }
 
@@ -303,24 +303,20 @@ impl TerminalRecordReader for TerminalReader {
     fn recover_expired(
         &self,
         store: &mut dyn CommitControlPort,
-        connection: &str,
+        pipeline: &str,
         expired: &ExpiredRun<'_>,
         _now: DateTime<Utc>,
         timeout: Duration,
     ) -> Result<ExternalRecovery, CommitError> {
         let pointer_object = store
-            .read(&pointer_path(connection), timeout)?
+            .read(&pointer_path(pipeline), timeout)?
             .ok_or(CommitError::ConcurrentModification)?;
         let pointer: CommitPointer = serde_json::from_slice(&pointer_object.bytes)
             .map_err(|_| CommitError::InvalidPointer)?;
         if !expired.is_observed(pointer_object.generation, pointer.active_run.as_ref()) {
             return Err(CommitError::ConcurrentModification);
         }
-        let path = intent_path(
-            connection,
-            &expired.active.run_id,
-            &expired.active.attempt_id,
-        );
+        let path = intent_path(pipeline, &expired.active.run_id, &expired.active.attempt_id);
         if store.read(&path, timeout)?.is_some() {
             Ok(ExternalRecovery::ReconciliationRequired)
         } else {

@@ -5,7 +5,7 @@ use serde_json::json;
 use std::collections::{BTreeMap, VecDeque};
 
 const TOPIC: &str = "projects/example-project/topics/call-events";
-const SOURCE: &str = "urn:runnel:example-org:connections:example-connection";
+const SOURCE: &str = "urn:runnel:example-org:pipelines:example-pipeline";
 const ROOT: &str = "https://pubsub.example.test/v1";
 
 struct FakeToken {

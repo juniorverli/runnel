@@ -75,7 +75,7 @@ enum ItemCommand {
 const SAMPLE_ANNOTATIONS: &[CommandAnnotation] = &[
     CommandAnnotation {
         path: &["item", "create"],
-        takes_documents: &["connection:writes"],
+        takes_documents: &["pipeline:writes"],
         effect: Effect::WritesFiles,
         effect_flags: &[("--delete", Effect::Deletes)],
         reaches: &[Reach::Destination],
@@ -83,7 +83,7 @@ const SAMPLE_ANNOTATIONS: &[CommandAnnotation] = &[
     },
     CommandAnnotation {
         path: &["check"],
-        takes_documents: &["connection:reads"],
+        takes_documents: &["pipeline:reads"],
         effect: Effect::None,
         effect_flags: &[],
         reaches: &[Reach::Source],

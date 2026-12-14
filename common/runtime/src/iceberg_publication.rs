@@ -687,7 +687,7 @@ fn publish_committed_through_within<C: CommitControlPort, O: ObjectPort + TableO
     if targets.is_empty() {
         return Err("no selected stream".to_owned());
     }
-    let pointer_path = runnel_core::commit::pointer_path(&loaded.connection_id);
+    let pointer_path = runnel_core::commit::pointer_path(&loaded.pipeline_id);
     let stored = control
         .read(&pointer_path, TIMEOUT)
         .map_err(|error| format!("pointer read {error:?}"))?
@@ -784,7 +784,7 @@ fn publish_stream<C: CommitControlPort, O: ObjectPort + TableObjectRead>(
         .streams
         .get(&target.key)
         .ok_or("selected stream missing from the pointer")?;
-    let refs = view_objects(control, &loaded.connection_id, &target.key, view, TIMEOUT)
+    let refs = view_objects(control, &loaded.pipeline_id, &target.key, view, TIMEOUT)
         .map_err(|error| format!("view {error:?}"))?;
     let json_schema = stream_table_schema(
         run.destination,
@@ -868,7 +868,7 @@ fn publish_stream<C: CommitControlPort, O: ObjectPort + TableObjectRead>(
             json_schema: &json_schema,
             snapshot_id: run.snapshot_id,
             run_id: run.run_id,
-            connection_id: &loaded.connection_id,
+            pipeline_id: &loaded.pipeline_id,
             timestamp_ms: run.timestamp_ms,
             operation,
             diff,

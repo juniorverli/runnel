@@ -11,8 +11,8 @@ use std::{
 const DISPOSABLE: &str = r#"{"labels":{"runnel-smoke":"disposable"}}"#;
 const UNLABELLED: &str = r#"{"labels":{}}"#;
 const TARGET: &str = "smoke_0123456789ab_abc";
-const BQ_LABEL: &str = "f37193e7db266f41af40f90ff0bb7d99";
-const IAM_LABEL: &str = "5181189d0b3deed8ed390f671a9c228e";
+const BQ_LABEL: &str = "f8613153db9e1636841cd5bd97a6694a";
+const IAM_LABEL: &str = "353811963e098976770c99793803880c";
 /// The cargo runs of the PostgreSQL script: the five source checks, the 25 destination checks of
 /// the adapter and the 2 end-to-end checks of the binary, each one exact ignored test.
 const POSTGRES_CARGO_RUNS: usize = 5 + 25 + 2;
@@ -123,7 +123,7 @@ impl Fixture {
 fn table(name: &str, label: Option<&str>) -> Value {
     let mut v = json!({"tableReference":{"projectId":"disposable-proj-1","datasetId":"runnel_smoke_t","tableId":name}});
     if let Some(label) = label {
-        v["labels"] = json!({"runnel-connection":label});
+        v["labels"] = json!({"runnel-pipeline":label});
     }
     v
 }

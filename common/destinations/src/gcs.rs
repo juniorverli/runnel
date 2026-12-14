@@ -54,16 +54,13 @@ impl DestinationRuntime for GcsRuntime {
             runnel_runtime::composition::gcs_client().map_err(RunFailure::Execution)?,
         )
         .in_prefix(&destination.prefix);
-        runnel_gcs::remember_destination_prefix(&loaded.connection_id, &destination.prefix);
+        runnel_gcs::remember_destination_prefix(&loaded.pipeline_id, &destination.prefix);
         // The events baseline is recorded before the commit, so a run whose publication does not
         // happen is still covered by the next successful one. Refused before any commit if it fails.
         #[allow(clippy::let_unit_value)]
-        let events_before = events_prepare_run(
-            &mut control,
-            &loaded.connection_id,
-            &loaded.destination_bytes,
-        )
-        .map_err(RunFailure::Execution)?;
+        let events_before =
+            events_prepare_run(&mut control, &loaded.pipeline_id, &loaded.destination_bytes)
+                .map_err(RunFailure::Execution)?;
         let mut manifest = run_with_ports(
             loaded,
             run_id,
@@ -82,8 +79,8 @@ impl DestinationRuntime for GcsRuntime {
         Ok(manifest)
     }
 
-    fn remember_prefix(&self, connection_id: &str, prefix: &str) {
-        runnel_gcs::remember_destination_prefix(connection_id, prefix);
+    fn remember_prefix(&self, pipeline_id: &str, prefix: &str) {
+        runnel_gcs::remember_destination_prefix(pipeline_id, prefix);
     }
 
     fn opens_store(&self) -> bool {
@@ -147,7 +144,7 @@ impl DestinationRuntime for GcsRuntime {
                 "Run record: {}",
                 object_manifest_uri(
                     &manifest.configuration.destination_bucket,
-                    &manifest.connection_id,
+                    &manifest.pipeline_id,
                     &manifest.run_id,
                 )
             ))
@@ -171,24 +168,20 @@ impl DestinationRuntime for GcsRuntime {
     fn manifest_uri(
         &self,
         destination_bucket: &str,
-        connection_id: &str,
+        pipeline_id: &str,
         run_id: &str,
     ) -> Option<String> {
-        Some(object_manifest_uri(
-            destination_bucket,
-            connection_id,
-            run_id,
-        ))
+        Some(object_manifest_uri(destination_bucket, pipeline_id, run_id))
     }
 }
 
 /// The URI of a run's manifest object in a GCS bucket. The URI is a plain projection, so `status`
 /// reports it without any SDK.
-fn object_manifest_uri(bucket: &str, connection: &str, run: &str) -> String {
+fn object_manifest_uri(bucket: &str, pipeline: &str, run: &str) -> String {
     runnel_gcs::gcs_run_manifest_uri(
         bucket,
-        &runnel_gcs::destination_prefix_of(connection),
-        connection,
+        &runnel_gcs::destination_prefix_of(pipeline),
+        pipeline,
         run,
     )
 }

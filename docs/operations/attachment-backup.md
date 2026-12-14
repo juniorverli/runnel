@@ -10,7 +10,7 @@ The source must use a direct, permissive unmapped Avro, Parquet, CSV or ORC sche
 
 ```sh
 runnel-ops attachments sync \
-  --connection CONNECTION_FILE --stream STREAM \
+  --pipeline PIPELINE_FILE --stream STREAM \
   --pointer-generation GENERATION --format parquet --descriptor descriptor.json \
   --target-bucket TARGET_BUCKET --target-prefix raw/provider/attachments \
   --allowed-origin https://reviewed-download-origin.example \

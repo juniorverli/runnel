@@ -21,8 +21,8 @@ pub(crate) fn test_manifest_inputs() -> ManifestInputs {
         schema_version: MANIFEST_INPUTS_SCHEMA_VERSION,
         source_sha256: "a".repeat(64),
         source_semantic_sha256: "b".repeat(64),
-        connection_sha256: "c".repeat(64),
-        connection_semantic_sha256: "d".repeat(64),
+        pipeline_sha256: "c".repeat(64),
+        pipeline_semantic_sha256: "d".repeat(64),
         destination_sha256: "e".repeat(64),
         destination_semantic_sha256: "f".repeat(64),
         source_type: Some("api".into()),
@@ -78,11 +78,11 @@ impl BigQueryHttpPort for FakeBigQueryHttp {
     }
 }
 
-/// A table resource as BigQuery returns it for one owning connection.
-pub(crate) fn owned_by(mut definition: Value, connection_id: &str) -> Value {
+/// A table resource as BigQuery returns it for one owning pipeline.
+pub(crate) fn owned_by(mut definition: Value, pipeline_id: &str) -> Value {
     definition["labels"] = serde_json::json!({
-        crate::bigquery_planner::CONNECTION_LABEL_KEY:
-            crate::bigquery_planner::connection_label_value(connection_id).unwrap()
+        crate::bigquery_planner::PIPELINE_LABEL_KEY:
+            crate::bigquery_planner::pipeline_label_value(pipeline_id).unwrap()
     });
     definition
 }
@@ -90,23 +90,23 @@ pub(crate) fn owned_by(mut definition: Value, connection_id: &str) -> Value {
 pub(crate) fn owned_by_scoped(
     mut definition: Value,
     control_scope: &str,
-    connection_id: &str,
+    pipeline_id: &str,
 ) -> Value {
     definition["labels"] = serde_json::json!({
-        crate::bigquery_planner::CONNECTION_LABEL_KEY:
-            crate::bigquery_planner::scoped_connection_label_value(control_scope, connection_id).unwrap()
+        crate::bigquery_planner::PIPELINE_LABEL_KEY:
+            crate::bigquery_planner::scoped_pipeline_label_value(control_scope, pipeline_id).unwrap()
     });
     definition
 }
 
-/// The durable context a run reserves for a stream: fixed connection, the first generation.
+/// The durable context a run reserves for a stream: fixed pipeline, the first generation.
 pub(crate) fn test_context(
     run_id: &str,
     stream_key: &str,
     extracted_at: chrono::DateTime<chrono::Utc>,
 ) -> runnel_core::mapping::RecordContext {
     runnel_core::mapping::RecordContext {
-        connection_id: "test-connection".into(),
+        pipeline_id: "test-pipeline".into(),
         stream_key: stream_key.into(),
         record_offset: 0,
         generation_id: 1,

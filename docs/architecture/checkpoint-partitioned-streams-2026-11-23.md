@@ -15,10 +15,10 @@ commits. Checkpoints are opt-in.
 
 ## Catch up and keep running
 
-Use one connection per selected incremental stream with
+Use one pipeline per selected incremental stream with
 `commit_granularity: window` and append output. Set the source's `start_date`
 to the beginning of the history to read and leave `end_date` unset. Keep running
-that connection on its normal schedule. Each run reads from its published
+that pipeline on its normal schedule. Each run reads from its published
 checkpoint through the live upper bound, including any delay configured on the
 parent. A run that reaches its work limit after advancing a checkpoint returns
 `windows_remaining: true`; the next run reads the unfinished window again. The
@@ -44,7 +44,7 @@ one was the runner's rule for child and router streams.
 
 1. `ExecutionPlan::can_checkpoint` (`runnel/core/src/execution/execute_commit.rs`)
    returned false for any stream with `date_partitioning`. `load.rs` then refused
-   the connection.
+   the pipeline.
 2. `load/object_destination.rs::validate_partition_plan` refused
    `commit_granularity: window` next to a date policy with a dedicated
    diagnostic.
@@ -76,13 +76,13 @@ excluded. That sentence is updated with this change.
   A checkpoint whose write does not land leaves its objects unreferenced; they are
   removed by maintenance (`commit/gc.rs`), and the next run starts at the committed
   cursor.
-- **Part names.** Staged names are `staging/<connection>/<run>/<attempt>/<stream>/[partition_date=D/]part-NNNNN.<ext>`.
+- **Part names.** Staged names are `staging/<pipeline>/<run>/<attempt>/<stream>/[partition_date=D/]part-NNNNN.<ext>`.
   The part counter is kept per stream and date (`FormatSink::flush` replaces a part
   with `next_part`), so a date's parts within one attempt never reuse a name, even
   across checkpoints. The attempt ID is part of the path, so a replay in a new
   attempt never reuses a name either.
 - **Cursor identity.** `validation::stream_cursor_identity` is computed from the
-  source, the stream descriptor, the connection and the manifest version. This
+  source, the stream descriptor, the pipeline and the manifest version. This
   change adds no input to it. A plain stream checkpoints a datetime cursor. A
   child checkpoints its existing partition-state map with the parent's datetime
   cursor and any owed partitions.
@@ -154,6 +154,6 @@ with only the completed partition advanced.
 
 A checkpointed run writes one object per date per window instead of one per date
 per run, so object counts grow with the number of windows. The default would also
-change the commit cadence of every existing GCS, BigQuery and DuckDB connection.
-The setting is therefore opt-in per connection, and the operator chooses it for
+change the commit cadence of every existing GCS, BigQuery and DuckDB pipeline.
+The setting is therefore opt-in per pipeline, and the operator chooses it for
 backfills and for long windowed runs.

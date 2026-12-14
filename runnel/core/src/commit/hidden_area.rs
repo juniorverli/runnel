@@ -4,22 +4,22 @@
 //!
 //! The hidden area has three reserved directories and nothing else at its root:
 //!
-//! - `staging/`: staged output, `[<prefix>/]_runnel/staging/<connection>/<run>/<attempt>/...`.
+//! - `staging/`: staged output, `[<prefix>/]_runnel/staging/<pipeline>/<run>/<attempt>/...`.
 //! - `control/`: mutable run state (commit pointers, run records, prepared commits, outcomes,
 //!   maintenance records, raw-folder owners and Runnel Enrich's records), under
 //!   `[<prefix>/]_runnel/control/<logical path>`.
-//! - `config/`: the configuration bundle an operator publishes (connections, sources,
+//! - `config/`: the configuration bundle an operator publishes (pipelines, sources,
 //!   destinations and manifests), under `[<prefix>/]_runnel/config/<kind>/...`.
 //!
-//! The core names control records with logical paths (`connections/...`, `runs/...`,
+//! The core names control records with logical paths (`pipelines/...`, `runs/...`,
 //! `commits/...`, `outcomes/...`, `maintenance/...`, `owners/...`, `quality/...`, `enrich/...`), and an object
 //! store maps a logical path to its object name under the destination's hidden root with
 //! [`control_object_name`]. Configuration documents are read, never written, by the runtime.
 //!
-//! The destination prefix is therefore part of where a connection's records are: every tool opens
-//! a control store with the prefix the connection documents name (or an explicit `--prefix`), and
-//! a tool that reads a connection refuses when no commit pointer is under that root rather than
-//! treating the connection as new.
+//! The destination prefix is therefore part of where a pipeline's records are: every tool opens
+//! a control store with the prefix the pipeline documents name (or an explicit `--prefix`), and
+//! a tool that reads a pipeline refuses when no commit pointer is under that root rather than
+//! treating the pipeline as new.
 use std::borrow::Cow;
 
 /// The hidden directory: a leading underscore keeps it apart from published data.
@@ -35,7 +35,7 @@ pub const CONFIG_DIR: &str = "config";
 /// product's records (result cache, taxonomy locks, stats and batch state) in the same control
 /// area, so one rule governs every record that is not staged output or configuration.
 pub const CONTROL_ROOTS: [&str; 11] = [
-    "connections",
+    "pipelines",
     "runs",
     "commits",
     "outcomes",

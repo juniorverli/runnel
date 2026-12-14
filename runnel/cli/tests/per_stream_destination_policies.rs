@@ -2,8 +2,8 @@
 
 //! Mixed object policies through the real source runner, writer and commit coordinator.
 //! All HTTP responses and object/control operations are in memory.
-#[path = "../../../dev/test-fixtures/src/connection.rs"]
-mod fixture_connection;
+#[path = "../../../dev/test-fixtures/src/pipeline.rs"]
+mod fixture_pipeline;
 
 use chrono::{DateTime, Utc};
 use runnel_core::{
@@ -27,7 +27,7 @@ use std::{
     time::Duration,
 };
 
-const CONNECTION: &str = "mixed-policy-connection";
+const PIPELINE: &str = "mixed-policy-pipeline";
 const EVENTS: &str = "[null,\"events\"]";
 const SNAPSHOT: &str = "[null,\"snapshot\"]";
 const CATALOG: &str = "[null,\"catalog\"]";
@@ -217,7 +217,7 @@ impl HttpPort for Http {
 struct Project {
     dir: PathBuf,
     source: Value,
-    connection: Value,
+    pipeline: Value,
     destination: Value,
 }
 impl Project {
@@ -272,7 +272,7 @@ impl Project {
             "parent_streams": [parent],
             "streams": [events, snapshot, child("catalog")]
         });
-        let connection = json!({"id":CONNECTION,"streams":[
+        let pipeline = json!({"id":PIPELINE,"streams":[
             {"name":"events","sync_mode":"incremental",
                 "schema":{"type":"object","additionalProperties":true,
                     "required":["id","updated_at"],"properties":{
@@ -295,14 +295,14 @@ impl Project {
         Self {
             dir,
             source,
-            connection,
+            pipeline,
             destination,
         }
     }
     fn load(&self) -> runnel_core::ValidatedConfiguration {
         for (name, value) in [
             ("source", &self.source),
-            ("connection", &self.connection),
+            ("pipeline", &self.pipeline),
             ("destination", &self.destination),
         ] {
             std::fs::write(
@@ -311,9 +311,9 @@ impl Project {
             )
             .unwrap();
         }
-        fixture_connection::load(
+        fixture_pipeline::load(
             &self.dir.join("source.json"),
-            &self.dir.join("connection.json"),
+            &self.dir.join("pipeline.json"),
             &self.dir.join("destination.json"),
         )
         .unwrap_or_else(|error| panic!("mixed policy admission failed: {error:?}"))
@@ -356,7 +356,7 @@ fn run(
             ConfiguredRecordSink::new_for_selection(
                 output,
                 destination,
-                CONNECTION.into(),
+                PIPELINE.into(),
                 name.into(),
                 "attempt".into(),
                 BatchLimits {
@@ -392,7 +392,7 @@ fn succeeded(result: Result<(commit::RunManifest, bool), commit::RunFailure>) {
 fn pointer(store: &mut Memory) -> commit::CommitPointer {
     let object = store
         .read(
-            &format!("connections/{CONNECTION}/commit-pointer.json"),
+            &format!("pipelines/{PIPELINE}/commit-pointer.json"),
             TIMEOUT,
         )
         .unwrap()
@@ -401,7 +401,7 @@ fn pointer(store: &mut Memory) -> commit::CommitPointer {
 }
 
 fn rows(store: &mut Memory, stream: &str, format: &str) -> Vec<Value> {
-    let view = commit::resolve_stream_view(store, CONNECTION, stream, TIMEOUT)
+    let view = commit::resolve_stream_view(store, PIPELINE, stream, TIMEOUT)
         .unwrap()
         .unwrap();
     view.objects
@@ -471,7 +471,7 @@ fn mixed_stream_policies_publish_and_fail_atomically_with_independent_state() {
             by_id,
             BTreeMap::from([(1, "new".to_owned()), (2, "retained".to_owned())])
         );
-        let event_view = commit::resolve_stream_view(&mut store, CONNECTION, EVENTS, TIMEOUT)
+        let event_view = commit::resolve_stream_view(&mut store, PIPELINE, EVENTS, TIMEOUT)
             .unwrap()
             .unwrap();
         assert!(
@@ -485,7 +485,7 @@ fn mixed_stream_policies_publish_and_fail_atomically_with_independent_state() {
         assert_eq!(payload(&snapshots[0]), json!({"name":"new","_scope":1}));
         assert!(snapshots[0]["_runnel_raw_id"].as_str().is_some());
         assert!(snapshots[0].get("_runnel_partition_date").is_none());
-        let snapshot_view = commit::resolve_stream_view(&mut store, CONNECTION, SNAPSHOT, TIMEOUT)
+        let snapshot_view = commit::resolve_stream_view(&mut store, PIPELINE, SNAPSHOT, TIMEOUT)
             .unwrap()
             .unwrap();
         assert!(
@@ -539,7 +539,7 @@ fn mixed_stream_policies_publish_and_fail_atomically_with_independent_state() {
         assert_eq!(rows(&mut store, EVENTS, format).len(), 2);
         assert!(rows(&mut store, SNAPSHOT, format).is_empty());
 
-        project.connection["streams"][0]["write_mode"] = json!("append");
+        project.pipeline["streams"][0]["write_mode"] = json!("append");
         let changed = project.load();
         let mut refused = Http::new(Phase::Refused);
         let result = run(&changed, &mut store, "mode-change", &mut refused);

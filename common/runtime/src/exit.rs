@@ -122,7 +122,7 @@ fn removed_flag_hint(error: &clap::Error) -> Option<String> {
         .iter()
         .chain(crate::resources::REMOVED_RESOURCE_FLAGS.iter())
         .find_map(|(removed, key)| (*removed == flag).then_some(*key))?;
-    Some(format!("Set '{key}' in the Connection document instead."))
+    Some(format!("Set '{key}' in the Pipeline document instead."))
 }
 
 fn insert_removed_flag_note(rendered: &str, note: &str) -> String {
@@ -323,7 +323,7 @@ impl Exit {
 }
 
 /// Project a commit error for an operator command. A compiled-out destination uses the same
-/// refusal whether it was named by the Connection or found in the stored history.
+/// refusal whether it was named by the Pipeline or found in the stored history.
 pub fn operator_commit_error(error: &runnel_core::commit::CommitError) -> &'static str {
     match error {
         runnel_core::commit::CommitError::AdapterNotCompiled(_) => "RNL-TYPE-NOT-COMPILED",

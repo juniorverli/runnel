@@ -222,7 +222,7 @@ impl<O: ObjectPort> RepartitionWriter<O> {
         mapping: RepartitionMapping,
         store: O,
         destination: &DestinationConfig,
-        connection_id: String,
+        pipeline_id: String,
         run_id: String,
         attempt_id: String,
         limits: BatchLimits,
@@ -246,7 +246,7 @@ impl<O: ObjectPort> RepartitionWriter<O> {
         let sink = ConfiguredRecordSink::new_regular(
             store,
             destination,
-            connection_id,
+            pipeline_id,
             run_id,
             attempt_id,
             limits,

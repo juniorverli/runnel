@@ -16,7 +16,7 @@ fn policy() -> crate::commit::LeasePolicy {
 
 fn plan(incremental: bool, delegating: bool) -> ExecutionPlan {
     let base = super::control_metadata::metadata_plan(false);
-    let (mut source, mut connection) = documents();
+    let (mut source, mut pipeline) = documents();
     let mut full = stream("items");
     full["incremental_sync"] = json!({
         "type":"DatetimeBasedCursor", "cursor_field":"date",
@@ -31,14 +31,14 @@ fn plan(incremental: bool, delegating: bool) -> ExecutionPlan {
     } else {
         full
     };
-    connection["streams"][0]["sync_mode"] = json!(if incremental {
+    pipeline["streams"][0]["sync_mode"] = json!(if incremental {
         "incremental"
     } else {
         "full_refresh"
     });
     let mut plan = compile_with_mapper(
         &source,
-        &connection,
+        &pipeline,
         base.mapper_of(0).cloned(),
         base.destination.clone(),
     )
@@ -81,7 +81,7 @@ impl DestinationRecordSink for PreparedSink {
 }
 
 fn pointer(store: &CommitStore) -> crate::commit::CommitPointer {
-    crate::commit::decode_pointer(&store.objects["connections/test/commit-pointer.json"].bytes)
+    crate::commit::decode_pointer(&store.objects["pipelines/test/commit-pointer.json"].bytes)
         .unwrap()
 }
 
@@ -350,7 +350,7 @@ fn shared_preparation_preserves_retry_identity_and_refuses_expired_or_fenced_own
         inputs.clone(),
     )
     .unwrap();
-    let original = store.objects["connections/test/commit-pointer.json"].clone();
+    let original = store.objects["pipelines/test/commit-pointer.json"].clone();
     let (unchanged, empty) = prepare_record_metadata(
         &mut store,
         "test",
@@ -367,7 +367,7 @@ fn shared_preparation_preserves_retry_identity_and_refuses_expired_or_fenced_own
     assert!(empty.is_empty());
     assert_eq!(unchanged, generation);
     assert_eq!(
-        store.objects["connections/test/commit-pointer.json"],
+        store.objects["pipelines/test/commit-pointer.json"],
         original
     );
     for (stale_fence, time, error) in [
@@ -395,7 +395,7 @@ fn shared_preparation_preserves_retry_identity_and_refuses_expired_or_fenced_own
             error
         );
         assert_eq!(
-            store.objects["connections/test/commit-pointer.json"],
+            store.objects["pipelines/test/commit-pointer.json"],
             original
         );
     }

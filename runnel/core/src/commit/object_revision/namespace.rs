@@ -43,11 +43,11 @@ pub fn validate_object_namespace_pointer(bytes: &[u8], namespace: &str) -> Resul
     check_pointer_namespace(&pointer, Some(namespace))
 }
 
-fn pointer_path(connection_id: &str, namespace: &str) -> Result<String, CommitError> {
-    if !valid_segment(connection_id) || !valid_namespace(namespace) {
+fn pointer_path(pipeline_id: &str, namespace: &str) -> Result<String, CommitError> {
+    if !valid_segment(pipeline_id) || !valid_namespace(namespace) {
         return Err(CommitError::InvalidPreparedOutput);
     }
-    Ok(crate::commit::pointer_path(connection_id))
+    Ok(crate::commit::pointer_path(pipeline_id))
 }
 
 fn read_namespace(
@@ -71,12 +71,12 @@ fn read_namespace(
 /// valid nonzero pointer. Initialization never claims a lease or resets a fence.
 pub fn ensure_object_namespace<S: CommitControlPort + ?Sized>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     namespace: &str,
     timeout: Duration,
 ) -> Result<(), CommitError> {
     let started = Instant::now();
-    let path = pointer_path(connection_id, namespace)?;
+    let path = pointer_path(pipeline_id, namespace)?;
     if read_namespace(store, &path, namespace, remaining(started, timeout)?)? {
         remaining(started, timeout)?;
         return Ok(());
@@ -102,12 +102,12 @@ pub fn ensure_object_namespace<S: CommitControlPort + ?Sized>(
 /// Missing/corrupt/replaced authority fails before any data-store effect.
 pub fn verify_object_namespace<S: CommitControlPort + ?Sized>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     namespace: &str,
     timeout: Duration,
 ) -> Result<(), CommitError> {
     let started = Instant::now();
-    let path = pointer_path(connection_id, namespace)?;
+    let path = pointer_path(pipeline_id, namespace)?;
     if !read_namespace(store, &path, namespace, remaining(started, timeout)?)? {
         return Err(CommitError::ManifestIntegrity);
     }

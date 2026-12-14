@@ -4,7 +4,7 @@ use crate::commit::*;
 use serde_json::json;
 
 const TIMEOUT: Duration = Duration::from_secs(3);
-const POINTER: &str = "connections/conn/commit-pointer.json";
+const POINTER: &str = "pipelines/conn/commit-pointer.json";
 
 fn fixture() -> (MemoryStore, RepartitionPlan) {
     fixture_with_prefix("")
@@ -643,7 +643,7 @@ fn selected_producer_validation_ignores_missing_unrelated_output_but_rejects_mal
         "conn",
         "items",
         &original.source_semantic_sha256,
-        &original.connection_semantic_sha256,
+        &original.pipeline_semantic_sha256,
         &original.target_destination_semantic_sha256,
         &original.target_destination_type,
         &original.target_bucket,
@@ -675,14 +675,14 @@ fn selected_producer_validation_ignores_missing_unrelated_output_but_rejects_mal
 
     let (mut store, original) = fixture();
     rewrite_base_record(&mut store, |record| {
-        record.streams[0].connection_id = "wrong".into()
+        record.streams[0].pipeline_id = "wrong".into()
     });
     let result = plan_repartition(
         &mut store,
         "conn",
         "items",
         &original.source_semantic_sha256,
-        &original.connection_semantic_sha256,
+        &original.pipeline_semantic_sha256,
         &original.target_destination_semantic_sha256,
         &original.target_destination_type,
         &original.target_bucket,

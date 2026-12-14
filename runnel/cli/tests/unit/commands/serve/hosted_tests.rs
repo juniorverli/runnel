@@ -1,4 +1,4 @@
-//! The process side of a serve project without a socket: the aggregate readiness, the connection
+//! The process side of a serve project without a socket: the aggregate readiness, the pipeline
 //! selector, the stop flag as a cancellation, and the budget-group counts of the summary.
 use super::*;
 use crate::commands::serve::readiness::{ReadinessProbes, SystemReadinessClock};
@@ -26,7 +26,7 @@ fn readiness(ok: bool) -> Readiness {
 }
 
 #[test]
-fn readiness_is_ready_only_when_every_connection_is_and_names_each() {
+fn readiness_is_ready_only_when_every_pipeline_is_and_names_each() {
     let all = HostReadiness::new(vec![
         ("first".into(), readiness(true)),
         ("second".into(), readiness(true)),
@@ -35,7 +35,7 @@ fn readiness_is_ready_only_when_every_connection_is_and_names_each() {
     assert_eq!(status, 200);
     let body: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(body["ready"], true);
-    assert_eq!(body["connections"]["second"]["checks"]["secrets"], "ok");
+    assert_eq!(body["pipelines"]["second"]["checks"]["secrets"], "ok");
 
     let one_down = HostReadiness::new(vec![
         ("first".into(), readiness(true)),
@@ -45,26 +45,26 @@ fn readiness_is_ready_only_when_every_connection_is_and_names_each() {
     assert_eq!(status, 503);
     let body: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(body["ready"], false);
-    assert_eq!(body["connections"]["first"]["ready"], true);
-    assert_eq!(body["connections"]["second"]["checks"]["secrets"], "fail");
+    assert_eq!(body["pipelines"]["first"]["ready"], true);
+    assert_eq!(body["pipelines"]["second"]["checks"]["secrets"], "fail");
 }
 
 #[test]
 fn a_target_splits_into_its_path_and_plain_parameters() {
-    let (path, parameters) = split_target("/status?run_id=abc&connection=one").unwrap();
+    let (path, parameters) = split_target("/status?run_id=abc&pipeline=one").unwrap();
     assert_eq!(path, "/status");
-    assert_eq!(parameters["connection"], "one");
+    assert_eq!(parameters["pipeline"], "one");
     assert_eq!(parameters["run_id"], "abc");
     assert_eq!(split_target("/run").unwrap().1.len(), 0);
-    assert!(split_target("/run?connection=a&connection=b").is_none());
-    assert!(split_target("/run?connection").is_none());
-    assert!(split_target("/run?connection=%61").is_none());
+    assert!(split_target("/run?pipeline=a&pipeline=b").is_none());
+    assert!(split_target("/run?pipeline").is_none());
+    assert!(split_target("/run?pipeline=%61").is_none());
 }
 
 struct Never;
 
 impl HostedRunner for Never {
-    fn run(&self, _: &HostedConnection, _: &str) -> (u16, Vec<u8>) {
+    fn run(&self, _: &HostedPipeline, _: &str) -> (u16, Vec<u8>) {
         unreachable!("no run starts in these tests")
     }
 }
@@ -77,7 +77,7 @@ fn hosted_with_runner(ids: &[&str], runner: Arc<dyn HostedRunner>) -> Hosted {
     let host = Host::new(
         ids.iter()
             .map(|id| {
-                HostedConnection::new(
+                HostedPipeline::new(
                     (*id).to_owned(),
                     project::DEFAULT_CLASS.to_owned(),
                     Duration::from_secs(60),
@@ -98,31 +98,31 @@ fn hosted_with_runner(ids: &[&str], runner: Arc<dyn HostedRunner>) -> Hosted {
 }
 
 #[test]
-fn a_request_must_name_a_known_connection_and_nothing_else() {
+fn a_request_must_name_a_known_pipeline_and_nothing_else() {
     let hosted = hosted(&["herbarium-surveys", "snipe-it"]);
     let code = |target: &str, allowed: &[&str]| -> Result<String, (u16, String)> {
         let (_, parameters) = split_target(target).unwrap();
         selected(&hosted, &parameters, allowed)
-            .map(|connection| connection.id.clone())
+            .map(|pipeline| pipeline.id.clone())
             .map_err(|reply| {
                 let (status, body) = reply.parts();
                 (status, String::from_utf8(body.to_vec()).unwrap())
             })
     };
     assert_eq!(
-        code("/run?connection=snipe-it", &["connection"]),
+        code("/run?pipeline=snipe-it", &["pipeline"]),
         Ok("snipe-it".to_owned())
     );
     assert_eq!(
-        code("/run", &["connection"]),
-        Err((400, r#"{"code":"connection_required"}"#.to_owned()))
+        code("/run", &["pipeline"]),
+        Err((400, r#"{"code":"pipeline_required"}"#.to_owned()))
     );
     assert_eq!(
-        code("/run?connection=other", &["connection"]),
-        Err((404, r#"{"code":"connection_unknown"}"#.to_owned()))
+        code("/run?pipeline=other", &["pipeline"]),
+        Err((404, r#"{"code":"pipeline_unknown"}"#.to_owned()))
     );
     assert_eq!(
-        code("/run?connection=snipe-it&debug=1", &["connection"]),
+        code("/run?pipeline=snipe-it&debug=1", &["pipeline"]),
         Err((400, r#"{"code":"invalid_request"}"#.to_owned()))
     );
 }
@@ -158,7 +158,7 @@ fn the_summary_counts_each_budget_group_and_names_no_request() {
     assert_eq!(event["message"], "runnel_serve_summary");
     assert_eq!(event["budget_groups"]["example-group"]["wait_ms"], 1_500);
     assert_eq!(event["budget_groups"]["other-group"]["requests"], 1);
-    assert_eq!(event["connections"]["first"]["started"], 0);
+    assert_eq!(event["pipelines"]["first"]["started"], 0);
 }
 
 #[cfg(feature = "otel")]
@@ -168,7 +168,7 @@ fn a_hosted_run_attaches_its_request_context_on_the_blocking_worker() {
 
     struct TraceEcho;
     impl HostedRunner for TraceEcho {
-        fn run(&self, _: &HostedConnection, _: &str) -> (u16, Vec<u8>) {
+        fn run(&self, _: &HostedPipeline, _: &str) -> (u16, Vec<u8>) {
             let context = opentelemetry::Context::current();
             let span = context.span();
             let span = span.span_context();

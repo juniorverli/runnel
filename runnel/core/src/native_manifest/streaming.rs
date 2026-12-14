@@ -27,7 +27,7 @@ const EXCLUSIVE: &[&str] = &[
 const GRPC_EXCLUSIVE: &[&str] = &["path", "params", "body", "method"];
 
 /// The field the run puts the position of a batch in, and the one the records are in: the
-/// streaming read hands the record pipeline one page shaped
+/// streaming read hands the record path one page shaped
 /// `{"records": [...], "position": "..."}`.
 pub(super) const RECORDS_FIELD: &str = "records";
 pub(super) const POSITION_FIELD: &str = "position";

@@ -522,7 +522,7 @@ impl CountReport {
 
 /// What `repair plan` resolved, as plain data: the text and the JSON document are built from it.
 pub(super) struct PlanReport<'a> {
-    pub connection_id: String,
+    pub pipeline_id: String,
     /// The stream as a person names it.
     pub stream: String,
     pub from: DateTime<Utc>,
@@ -574,7 +574,7 @@ impl PlanReport<'_> {
     /// The JSON document of `repair plan --json`.
     pub(super) fn value(&self) -> Value {
         let mut value = json!({
-            "connection_id": self.connection_id,
+            "pipeline_id": self.pipeline_id,
             "stream": self.stream,
             "range": {
                 "from": rfc(self.from),
@@ -616,10 +616,7 @@ impl PlanReport<'_> {
     /// The text of `repair plan`.
     pub(super) fn lines(&self) -> Vec<String> {
         let mut lines = vec![
-            format!(
-                "Repair plan: {}, stream {}",
-                self.connection_id, self.stream
-            ),
+            format!("Repair plan: {}, stream {}", self.pipeline_id, self.stream),
             format!("Range: {} to {}", rfc(self.from), rfc(self.to)),
             format!(
                 "  from: {}",

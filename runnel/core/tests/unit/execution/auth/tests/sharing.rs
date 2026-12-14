@@ -7,7 +7,7 @@ use std::sync::{
 
 #[test]
 fn delegated_authentication_never_reuses_an_unrelated_outer_provider_token() {
-    let (mut source, mut connection) = documents(refresh_grant(), GRANT_SECRETS);
+    let (mut source, mut pipeline) = documents(refresh_grant(), GRANT_SECRETS);
     let cursor = json!({"type":"DatetimeBasedCursor","cursor_field":"date","datetime_format":"%Y-%m-%d","start_datetime":"2026-09-01"});
     let mut full = stream("items", &json!({"type":"NoAuth"}));
     full["incremental_sync"] = cursor.clone();
@@ -20,8 +20,8 @@ fn delegated_authentication_never_reuses_an_unrelated_outer_provider_token() {
         .as_array_mut()
         .unwrap()
         .push(stream("other", &second_auth));
-    connection["streams"] = json!([{"name":"items","sync_mode":"incremental"},{"name":"other","sync_mode":"full_refresh"}]);
-    let plan = compile(&source, &connection).unwrap();
+    pipeline["streams"] = json!([{"name":"items","sync_mode":"incremental"},{"name":"other","sync_mode":"full_refresh"}]);
+    let plan = compile(&source, &pipeline).unwrap();
     let clock = TestClock::default();
     let mut http = Http::new(
         &clock,
@@ -139,14 +139,14 @@ impl HttpPort for SharedHttp {
 
 #[test]
 fn parallel_streams_share_one_token_and_keep_the_three_request_budget() {
-    let (mut source, connection) = documents(refresh_grant(), GRANT_SECRETS);
+    let (mut source, pipeline) = documents(refresh_grant(), GRANT_SECRETS);
     source["streams"]
         .as_array_mut()
         .unwrap()
         .push(stream("other", &refresh_grant()));
     source["check"]["stream_names"] = json!(["items", "other"]);
     source["concurrency_level"] = json!({"type":"ConcurrencyLevel","default_concurrency":2});
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let clock = SharedClock::default();
     let mut http = SharedHttp {
         calls: Arc::new((Mutex::new(Calls::default()), Condvar::new())),
@@ -177,7 +177,7 @@ fn parallel_streams_share_one_token_and_keep_the_three_request_budget() {
 
 #[test]
 fn parallel_windows_share_initial_and_expired_token_acquisitions() {
-    let (mut source, mut connection) = documents(refresh_grant(), GRANT_SECRETS);
+    let (mut source, mut pipeline) = documents(refresh_grant(), GRANT_SECRETS);
     source["streams"][0]["incremental_sync"] = json!({
         "type":"DatetimeBasedCursor","cursor_field":"date","datetime_format":"%Y-%m-%d",
         "cursor_granularity":"P1D","step":"P1D","start_datetime":"2026-09-01","end_datetime":"2026-09-05",
@@ -185,8 +185,8 @@ fn parallel_windows_share_initial_and_expired_token_acquisitions() {
         "end_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"end"}
     });
     source["concurrency_level"] = json!({"type":"ConcurrencyLevel","default_concurrency":2});
-    connection["streams"][0]["sync_mode"] = json!("incremental");
-    let plan = compile(&source, &connection).unwrap();
+    pipeline["streams"][0]["sync_mode"] = json!("incremental");
+    let plan = compile(&source, &pipeline).unwrap();
     let clock = SharedClock::default();
     let mut http = SharedHttp {
         calls: Arc::new((Mutex::new(Calls::default()), Condvar::new())),
@@ -375,7 +375,7 @@ fn token_waiters_observe_cancellation_deadline_and_lease_loss_before_any_provide
 #[test]
 fn matching_nested_declarations_reuse_tokens_but_same_provider_distinct_scopes_do_not() {
     for distinct in [false, true] {
-        let (mut source, mut connection) = documents(refresh_grant(), GRANT_SECRETS);
+        let (mut source, mut pipeline) = documents(refresh_grant(), GRANT_SECRETS);
         let mut full = stream("items", &json!({"type":"NoAuth"}));
         full["incremental_sync"] = json!({"type":"DatetimeBasedCursor","cursor_field":"date","datetime_format":"%Y-%m-%d","start_datetime":"2026-09-01"});
         let mut incremental = full.clone();
@@ -389,8 +389,8 @@ fn matching_nested_declarations_reuse_tokens_but_same_provider_distinct_scopes_d
             .as_array_mut()
             .unwrap()
             .push(stream("other", &other));
-        connection["streams"] = json!([{"name":"items","sync_mode":"incremental"},{"name":"other","sync_mode":"full_refresh"}]);
-        let plan = compile(&source, &connection).unwrap();
+        pipeline["streams"] = json!([{"name":"items","sync_mode":"incremental"},{"name":"other","sync_mode":"full_refresh"}]);
+        let plan = compile(&source, &pipeline).unwrap();
         let clock = TestClock::default();
         let mut replies = vec![token("NESTED", json!(3600)), page(1)];
         if distinct {
@@ -491,7 +491,7 @@ fn a_late_401_reuses_the_newer_peer_token_without_a_third_provider_grant() {
             Some(Box::new(self.clone()))
         }
     }
-    let (mut source, connection) = documents(refresh_grant(), GRANT_SECRETS);
+    let (mut source, pipeline) = documents(refresh_grant(), GRANT_SECRETS);
     source["streams"]
         .as_array_mut()
         .unwrap()
@@ -501,7 +501,7 @@ fn a_late_401_reuses_the_newer_peer_token_without_a_third_provider_grant() {
     }
     source["check"]["stream_names"] = json!(["items", "other"]);
     source["concurrency_level"] = json!({"type":"ConcurrencyLevel","default_concurrency":2});
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Port::default();
     let outcome = plan
         .execute(
@@ -633,14 +633,14 @@ fn overlapping_session_acquisitions_use_one_login_and_two_parallel_data_requests
         }
     }
     let session = json!({"type":"SessionTokenAuthenticator","login_requester":{"type":"HttpRequester","url":"https://auth.example.invalid/login"},"session_token_path":["token"],"expiration_duration":"PT2M","request_authentication":{"type":"Bearer"}});
-    let (mut source, connection) = documents(session.clone(), &[]);
+    let (mut source, pipeline) = documents(session.clone(), &[]);
     source["streams"]
         .as_array_mut()
         .unwrap()
         .push(stream("other", &session));
     source["check"]["stream_names"] = json!(["items", "other"]);
     source["concurrency_level"] = json!({"type":"ConcurrencyLevel","default_concurrency":2});
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let shared = Shared::default();
     let outcome = plan
         .execute(

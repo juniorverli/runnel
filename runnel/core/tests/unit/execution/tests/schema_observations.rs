@@ -3,12 +3,12 @@ use super::*;
 #[test]
 fn page_and_offset_header_tokens_fetch_two_complete_pages() {
     for (kind, first) in [("PageIncrement", "1"), ("OffsetIncrement", "0")] {
-        let (mut source, connection) = documents();
+        let (mut source, pipeline) = documents();
         let mut pagination = paginator(kind);
         pagination["page_token_option"] =
             json!({"type":"RequestOption","inject_into":"header","field_name":"X-Page"});
         source["streams"][0]["retriever"]["paginator"] = pagination;
-        let plan = compile(&source, &connection).unwrap();
+        let plan = compile(&source, &pipeline).unwrap();
         let mut http = Http::new(vec![
             (200, json!({"items":[{"id":1},{"id":2}]})),
             (200, json!({"items":[{"id":3}]})),
@@ -37,7 +37,7 @@ fn page_and_offset_header_tokens_fetch_two_complete_pages() {
 fn increment_header_tokens_refuse_case_insensitive_collisions_before_http() {
     for kind in ["PageIncrement", "OffsetIncrement"] {
         for other in ["static", "auth", "size"] {
-            let (mut source, mut connection) = documents();
+            let (mut source, mut pipeline) = documents();
             let mut pagination = paginator(kind);
             pagination["page_token_option"] =
                 json!({"type":"RequestOption","inject_into":"header","field_name":"X-Page"});
@@ -45,7 +45,7 @@ fn increment_header_tokens_refuse_case_insensitive_collisions_before_http() {
             match other {
                 "static" => requester["request_headers"] = json!({"x-PAGE":"value"}),
                 "auth" => {
-                    connection["secrets"] =
+                    pipeline["secrets"] =
                         json!({"api_key":"projects/test/secrets/key/versions/latest"});
                     requester["authenticator"] = json!({"type":"ApiKeyAuthenticator","api_token":"{{ config['api_key'] }}","inject_into":{"type":"RequestOption","inject_into":"header","field_name":"x-PAGE"}})
                 }
@@ -56,10 +56,7 @@ fn increment_header_tokens_refuse_case_insensitive_collisions_before_http() {
             }
             source["streams"][0]["retriever"]["paginator"] = pagination;
             assert!(
-                matches!(
-                    compile(&source, &connection),
-                    Err(ExecutionError::Collision)
-                ),
+                matches!(compile(&source, &pipeline), Err(ExecutionError::Collision)),
                 "{kind}: {other}"
             );
         }
@@ -68,9 +65,9 @@ fn increment_header_tokens_refuse_case_insensitive_collisions_before_http() {
 
 #[test]
 fn source_schema_counts_observe_normalized_rows_without_dropping_mismatches() {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     source["streams"][0]["retriever"]["record_selector"]["schema_normalization"] = json!("Default");
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(200, json!({"items":[{"id":"7"},{"id":"wrong"}]}))]);
     let (result, sink) = run(&plan, &mut http, Mode::Extract, &Limits::default());
     let report = result.unwrap().report;
@@ -89,7 +86,7 @@ fn source_schema_counts_observe_normalized_rows_without_dropping_mismatches() {
 #[test]
 fn streams_without_usable_validators_are_unobserved() {
     for schema in [None, Some(json!({"type":"invalid-type"}))] {
-        let (mut source, connection) = documents();
+        let (mut source, pipeline) = documents();
         match schema {
             None => {
                 source["streams"][0]
@@ -99,7 +96,7 @@ fn streams_without_usable_validators_are_unobserved() {
             }
             Some(schema) => source["streams"][0]["schema_loader"]["schema"] = schema,
         }
-        let plan = compile(&source, &connection).unwrap();
+        let plan = compile(&source, &pipeline).unwrap();
         let mut http = Http::new(vec![(200, json!({"items":[{"id":"wrong"}]}))]);
         let (result, sink) = run(&plan, &mut http, Mode::Extract, &Limits::default());
         let report = result.unwrap().report;

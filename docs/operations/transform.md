@@ -4,11 +4,11 @@ Runnel and Runnel Transform are two products with two binaries. `runnel` extract
 commits what it read to a destination. `runnel-transform` transforms: it reads Parquet from GCS, or what Runnel committed to GCS or a local
 directory, and writes output tables to GCS or a local directory through the commit protocol. Its input is one of two sources: a [`files` source](../reference/sources/files.md),
 any Parquet under a storage prefix, written by anything, so Runnel Transform runs alone; or a
-[`view` source](../reference/sources/view.md), the committed view of a Runnel connection, with the commit
+[`view` source](../reference/sources/view.md), the committed view of a Runnel pipeline, with the commit
 guarantees that come with it. The `runnel` binary never embeds the transform. It has no
-dependency on Runnel Transform or DataFusion in any build, and it refuses a Connection with a `transform` block with
+dependency on Runnel Transform or DataFusion in any build, and it refuses a Pipeline with a `transform` block with
 `RNL-TRANSFORM-NOT-IN-RUNNEL` in `validate`, `run` and `serve`, before any request or store access. A serve project
-(`runnel serve --serve-project`) is the one exception: it runs such a connection as a `runnel-transform run` child, see
+(`runnel serve --serve-project`) is the one exception: it runs such a pipeline as a `runnel-transform run` child, see
 [Runnel Transform in a serve project](#runnel-transform-in-a-serve-project).
 
 The `runnel-transform` binary comes from the `runnel-transform-cli` package (`transform/cli`). Its commands include `runnel-transform run`,
@@ -27,14 +27,14 @@ cargo build -p runnel-transform-cli --release --features events,iceberg # with P
 
 ## Runnel Transform alone: a `files` source
 
-A transform connection with a `files` source reads the Parquet objects under each stream's prefix that it has
+A transform pipeline with a `files` source reads the Parquet objects under each stream's prefix that it has
 not consumed yet, runs one SQL file per output table over them, and commits each output table. Nothing else has
-to run first. A complete bundle is a manifest for the files source and a Connection that holds the destination, the output and the `transform` block, side by side:
+to run first. A complete bundle is a manifest for the files source and a Pipeline that holds the destination, the output and the `transform` block, side by side:
 
 ```text
 manifests/raw-orders/manifest.yaml
-connections/orders-derived/connection.yaml
-connections/orders-derived/sql/orders_clean.sql
+pipelines/orders-derived/pipeline.yaml
+pipelines/orders-derived/sql/orders_clean.sql
 ```
 
 ```yaml
@@ -54,9 +54,9 @@ streams:
 ```
 
 ```yaml
-# connections/orders-derived/connection.yaml
+# pipelines/orders-derived/pipeline.yaml
 api_version: runnel/v1
-kind: connection
+kind: pipeline
 id: orders-derived
 source:
   manifest: raw-orders            # manifests/raw-orders/manifest.yaml
@@ -93,7 +93,7 @@ output:
 ```
 
 ```sql
--- connections/orders-derived/sql/orders_clean.sql
+-- pipelines/orders-derived/sql/orders_clean.sql
 SELECT
   order_id,
   lower(trim(customer)) AS customer,
@@ -104,7 +104,7 @@ WHERE order_id IS NOT NULL
 ```
 
 ```sh
-runnel-transform run --connection connections/orders-derived/connection.yaml --idempotency-key "orders-derived-${RUN_DATE}" --json
+runnel-transform run --pipeline pipelines/orders-derived/pipeline.yaml --idempotency-key "orders-derived-${RUN_DATE}" --json
 ```
 
 The SQL reads each stream as a relation with the columns the stream declares (`columns`), or the Parquet file's own
@@ -117,7 +117,7 @@ rules, the per-object budget, the cursor and its bound, and the refusals.
 
 | | `files` | `view` |
 | --- | --- | --- |
-| Who wrote the data | Anything that writes Parquet to GCS: no Runnel commit needed | A Runnel connection, through its commit protocol |
+| Who wrote the data | Anything that writes Parquet to GCS: no Runnel commit needed | A Runnel pipeline, through its commit protocol |
 | Incremental unit | An object (name and generation) not yet consumed, in `(update time, name, generation)` order | A committed view object the cursor has not consumed |
 | Rewritten objects | Read again in full; outputs (`append_deduped`) converge by key | A rewritten view is read again in full; outputs converge by key |
 | Deleted objects | Not detected: rows read earlier stay in the outputs | The origin's view is the authority: only committed objects are read |
@@ -126,22 +126,22 @@ rules, the per-object budget, the cursor and its bound, and the refusals.
 | Output row identity | `_runnel_raw_id` from the row's content: stable across reruns | `_runnel_raw_id` from the output run's window and row position |
 
 Use `files` when Runnel Transform is the only tool, or the data comes from elsewhere. Use `view` after a Runnel
-connection: it never reads a half-finished load, and an origin object that does not match its commit stops the
+pipeline: it never reads a half-finished load, and an origin object that does not match its commit stops the
 run.
 
 ## The Runnel-then-Transform chain: a `view` source
 
-A transform has two connections. The *origin connection* is a plain Runnel connection: a source, a GCS
-destination, no `transform` block. The *transform connection* has a `view` source, whose manifest
-(`kind: runnel-view`) names the origin connection (its ID, its bucket and its format), a GCS destination, and a
+A transform has two pipelines. The *origin pipeline* is a plain Runnel pipeline: a source, a GCS
+destination, no `transform` block. The *transform pipeline* has a `view` source, whose manifest
+(`kind: runnel-view`) names the origin pipeline (its ID, its bucket and its format), a GCS destination, and a
 `transform` block. The orchestrator runs
 them in order, and the second reads the committed view of the first:
 
 ```sh
-# 1. Extract and load the origin connection.
-runnel run --connection connections/pokeapi/connection.yaml --idempotency-key "pokeapi-${RUN_DATE}"
+# 1. Extract and load the origin pipeline.
+runnel run --pipeline pipelines/pokeapi/pipeline.yaml --idempotency-key "pokeapi-${RUN_DATE}"
 # 2. Transform what step 1 committed.
-runnel-transform run --connection connections/pokeapi-derived/connection.yaml --idempotency-key "pokeapi-derived-${RUN_DATE}"
+runnel-transform run --pipeline pipelines/pokeapi-derived/pipeline.yaml --idempotency-key "pokeapi-derived-${RUN_DATE}"
 ```
 
 In one long-lived process, a serve project runs the second right after each commit of the first, with
@@ -153,31 +153,31 @@ the origin view; with nothing new it commits nothing and the run is `idle`. See
 [Dagster orchestration](dagster-orchestration.md) for how an orchestrator keys and retries runs, and
 [the runnel-view source](../reference/sources/view.md) for the origin side.
 
-### Pointing Runnel Transform at a deployed Runnel connection
+### Pointing Runnel Transform at a deployed Runnel pipeline
 
-A deployed origin connection often writes with an output `prefix`, `layout: flat_parts`, a `raw_path` and
+A deployed origin pipeline often writes with an output `prefix`, `layout: flat_parts`, a `raw_path` and
 streams published under a `raw_name`.
 Its bucket then holds two areas under the prefix:
 
 ```text
-<prefix>/_runnel/control/connections/<connection_id>/commit-pointer.json   the commit pointer and the other control records
-<prefix>/_runnel/staging/<connection_id>/<run>/<attempt>/...        the committed objects the pointer names
+<prefix>/_runnel/control/pipelines/<pipeline_id>/commit-pointer.json   the commit pointer and the other control records
+<prefix>/_runnel/staging/<pipeline_id>/<run>/<attempt>/...        the committed objects the pointer names
 <prefix>/raw/<raw_path>/<raw_name>/dt=YYYY-MM-DD/part-*.parquet    the published copies (flat_parts)
 ```
 
 **Through a `view` source** (the committed view, with the commit guarantees). Copy `bucket` and `prefix` from the
-origin Connection's `destination.config`, and name each stream by the origin manifest's stream name, which is also the
+origin Pipeline's `destination.config`, and name each stream by the origin manifest's stream name, which is also the
 relation the SQL reads. `layout`, `raw_path` and `raw_name` play no part: the view reads the objects the pointer
 names, never the `raw/` copies.
 
 ```yaml
-# manifests/herbarium-view/manifest.yaml, over a connection that writes with output.prefix: herbarium
+# manifests/herbarium-view/manifest.yaml, over a pipeline that writes with output.prefix: herbarium
 api_version: runnel/v1
 kind: runnel-view
 origin:
-  connection_id: herbarium-memos
+  pipeline_id: herbarium-memos
   bucket: example-bucket
-  prefix: herbarium            # the origin connection's output.prefix; leave it out when it has none
+  prefix: herbarium            # the origin pipeline's output.prefix; leave it out when it has none
   format: parquet
 streams:
   - name: survey_details_query   # the manifest's name, not the raw_name `surveys`
@@ -208,23 +208,23 @@ name, not a column (the rows carry `_runnel_partition_date`). The rows keep the 
 plain columns. Only objects already published are read: a commit whose publication has not run yet is read by a
 later run.
 
-`runnel connection create` writes the raw Connection only. Write the Connection with the `transform` block
+`runnel pipeline create` writes the raw Pipeline only. Write the Pipeline with the `transform` block
 by hand, next to the raw one, with `source.manifest` naming the view or files manifest above, and check it with
 `runnel-transform validate`.
 
-## Stages in the Connection
+## Stages in the Pipeline
 
-A Connection that extracts may hold its Runnel Transform work itself, as named stages under `transform`. The key is a map from a
+A Pipeline that extracts may hold its Runnel Transform work itself, as named stages under `transform`. The key is a map from a
 stage id to a stage, so one file says what is extracted and what is made of it:
 
 ```yaml
-# connections/tickets-raw/connection.yaml, after the extraction's own keys
+# pipelines/tickets-raw/pipeline.yaml, after the extraction's own keys
 transform:
   tickets-raw-transform:
     inputs: [{stream: tickets}]
     outputs:
       tickets:
-        sql: sql/tickets.sql          # relative to the Connection file; reads the relation `tickets`
+        sql: sql/tickets.sql          # relative to the Pipeline file; reads the relation `tickets`
         primary_key: [id]
         schema:
           type: object
@@ -235,63 +235,63 @@ transform:
 ```
 
 - **What a stage reads.** `inputs` lists the streams, and is always written: it is never filled from `streams`. Each
-  input is a stream of this Connection (`{stream: tickets}`), or a stream of another Connection of the same bundle that
-  writes to the same destination store and prefix (`{connection: customers-raw, stream: customers, as: crm_customers}`).
-  `connection` may also name an output of a stage by its id, `<stage>--<table>`. Each input is a relation named by `as`,
+  input is a stream of this Pipeline (`{stream: tickets}`), or a stream of another Pipeline of the same bundle that
+  writes to the same destination store and prefix (`{pipeline: customers-raw, stream: customers, as: crm_customers}`).
+  `pipeline` may also name an output of a stage by its id, `<stage>--<table>`. Each input is a relation named by `as`,
   else by its stream. An input that is not in the bundle, does not select the stream, or is written elsewhere is refused
   with `RNL-STAGE-INPUT-ELSEWHERE`.
-- **Where it reads.** A stage reads the committed view of its Connection: the Connection's own `id`, its destination's
+- **Where it reads.** A stage reads the committed view of its Pipeline: the Pipeline's own `id`, its destination's
   store, its `output.prefix` and its format. `runnel run` must have committed first. The destination is `gcs` or
   `local` (`RNL-STAGE-DESTINATION-UNSUPPORTED` otherwise).
-- **What it writes.** Each output is a table of its own, written by the output connection `<stage>--<table>`, always
+- **What it writes.** Each output is a table of its own, written by the output pipeline `<stage>--<table>`, always
   `append_deduped`. `outputs.<table>.schema` is the table's JSON schema. The stage's `output` holds placement
   (`prefix`, `table_prefix`, `raw_path`, `date_partitioning`, `events`) and the `schema_drift` policy of its tables (see
-  [schema drift](../reference/schema-drift.md)); the Connection's own `output` applies to the extraction. `limits` is the stage's own.
-- **The stage id names the state.** The pointer is `connections/<stage id>/commit-pointer.json`, in the control store
-  of the destination. A stage id may not be the id of a Connection, of another stage or of an output of the bundle
+  [schema drift](../reference/schema-drift.md)); the Pipeline's own `output` applies to the extraction. `limits` is the stage's own.
+- **The stage id names the state.** The pointer is `pipelines/<stage id>/commit-pointer.json`, in the control store
+  of the destination. A stage id may not be the id of a Pipeline, of another stage or of an output of the bundle
   (`RNL-STAGE-ID-TAKEN`). Editing a stage does not change what identifies the extraction, and `runnel run` runs the
   extraction and ignores the stages.
 
-`runnel-transform run`, `runnel-transform validate` and `runnel-transform serve` take `--stage ID`. It is needed when the Connection holds more than
+`runnel-transform run`, `runnel-transform validate` and `runnel-transform serve` take `--stage ID`. It is needed when the Pipeline holds more than
 one Runnel Transform stage (`RNL-STAGE-REQUIRED`), and refused when it names none (`RNL-STAGE-NOT-FOUND`). `runnel validate`
 checks the shape of every stage and runs `runnel-transform validate --stage` as a child for each when `runnel-transform` is installed.
-`runnel connection add --connection FILE --with transform` adds a stage to a Connection file that exists: it inserts the
+`runnel pipeline add --pipeline FILE --with transform` adds a stage to a Pipeline file that exists: it inserts the
 stage's lines, keeps every other byte, writes one starter SQL file for each table, and writes nothing when a check
 fails. In a serve project, an entry with `stage: <stage id>` runs that stage.
 
-A Connection whose source is a `view` or a `files` source (the sections above) may write its block as a map with one
-stage too; the stage then reads the source as it is, and its id is the Connection's `id`. Inside one bundle, a `view`
-Connection with a stage whose origin is another Connection of the bundle on the same store is refused with
-`RNL-STAGE-BELONGS-IN-ORIGIN`: the stage is written in the Connection it reads. The single block of the sections
+A Pipeline whose source is a `view` or a `files` source (the sections above) may write its block as a map with one
+stage too; the stage then reads the source as it is, and its id is the Pipeline's `id`. Inside one bundle, a `view`
+Pipeline with a stage whose origin is another Pipeline of the bundle on the same store is refused with
+`RNL-STAGE-BELONGS-IN-ORIGIN`: the stage is written in the Pipeline it reads. The single block of the sections
 above still loads.
 
 ## `runnel-transform run`
 
 ```sh
-runnel-transform run --connection connections/pokeapi-derived/connection.yaml --idempotency-key "pokeapi-derived-${RUN_DATE}" --json
+runnel-transform run --pipeline pipelines/pokeapi-derived/pipeline.yaml --idempotency-key "pokeapi-derived-${RUN_DATE}" --json
 ```
 
-It takes the same document as `runnel run`: `--connection`, a Connection whose `source` and `destination` blocks name
-their manifests in the bundle. The Connection must hold a
+It takes the same document as `runnel run`: `--pipeline`, a Pipeline whose `source` and `destination` blocks name
+their manifests in the bundle. The Pipeline must hold a
 `transform` block on a `files` or `view` source with a GCS destination.
 
 | Flag | Meaning |
 | --- | --- |
-| `--connection` | The Connection document, as for `runnel run`. |
-| `--idempotency-key` | Names the run: a run started again with the same key returns the outcome of the first. Without it a key is generated and printed. The logical run ID is the UUID v5 of the connection and the key, the same derivation as `runnel run`. |
+| `--pipeline` | The Pipeline document, as for `runnel run`. |
+| `--idempotency-key` | Names the run: a run started again with the same key returns the outcome of the first. Without it a key is generated and printed. The logical run ID is the UUID v5 of the pipeline and the key, the same derivation as `runnel run`. |
 | `--json` | Print the result, or the failure, as one JSON object. |
-| `--memory-limit-bytes` | The memory budget of the process, as for `runnel run`. Run limits (`limits.*`) and batching resources (`resources.batch_records`, `resources.batch_bytes`, `resources.record_bytes`, `resources.parent_cache_bytes`) live in the Connection document (Runnel Transform defaults `limits.max_records` to 1000000 and `limits.max_total_bytes` to 256 MiB). |
+| `--memory-limit-bytes` | The memory budget of the process, as for `runnel run`. Run limits (`limits.*`) and batching resources (`resources.batch_records`, `resources.batch_bytes`, `resources.record_bytes`, `resources.parent_cache_bytes`) live in the Pipeline document (Runnel Transform defaults `limits.max_records` to 1000000 and `limits.max_total_bytes` to 256 MiB). |
 | `--max-runs` | Run again, up to this many runs in all (1 to 1000, default 1), while each succeeds leaving windows for the next (`windows_remaining`): a backlog continues in this process. The first run has the ID of the key, the next ones IDs derived from it, so the same key retried later finds every run of the chain; the `--json` result of a chain adds `runs`. |
 | `--log-level` | `error`, `warn`, `info` (default) or `debug`; overrides `RUNNEL_TRANSFORM_LOG_LEVEL`. |
 
-It refuses, with exit code 2 and a registered code before any effect: a connection without a `transform` block
+It refuses, with exit code 2 and a registered code before any effect: a pipeline without a `transform` block
 (`RNL-TRANSFORM-BLOCK-REQUIRED`, which names `runnel run`), or a destination type that has no writer for
 stage outputs yet (`RNL-DESTINATION-OPERATION-UNSUPPORTED`).
 
 The result and the exit codes are `runnel run`'s. The JSON result has the same keys (`run_id`, `status`, `reused`,
 `manifest`, `outputs`, `error_code`, and the optional ones). The run is the *input run*, which commits no object of
-its own, so `outputs` is empty; each output table is committed by its own run of the connection
-`<connection>--<table>`, reported on standard error as `transform output <table>: committed by run <id>`. A failed
+its own, so `outputs` is empty; each output table is committed by its own run of the pipeline
+`<pipeline>--<table>`, reported on standard error as `transform output <table>: committed by run <id>`. A failed
 run also prints where it stopped, in text and JSON modes, as `Failure: <component> step=<step> code=<code>`: the
 component is the source type (`view`, `files`) or the `derived` stage, the step a closed label (for
 example `origin_schema`, `object_read`, `query`, `output_run`) and the code the error's (`RNL-EXECUTION-SINK`), never
@@ -299,7 +299,7 @@ a value; a failure no component noted prints `Failure: run step=unrecorded code=
 `0` for a succeeded, idle or reused-succeeded run, `2` for a run that could not start (the failure is printed first),
 `3` for a failed run, `4` for a cancelled one. SIGINT and SIGTERM cancel the run, as for `runnel run`: the commit
 protocol stops at its next check and the run is `cancelled`. The environment is `runnel run`'s too:
-`RUNNEL_CONNECTION_CONFIG_SHA256` (a configuration pin), `RUNNEL_LOCAL_SECRETS_FILE`, `RUNNEL_INSTANCE_MEMORY_BYTES`,
+`RUNNEL_PIPELINE_CONFIG_SHA256` (a configuration pin), `RUNNEL_LOCAL_SECRETS_FILE`, `RUNNEL_INSTANCE_MEMORY_BYTES`,
 `RUNNEL_DEDUP_SPILL_DIR` and `RUNNEL_DEDUP_SPILL_MAX_BYTES` (where the run spools its rows and spills the dedup merge of
 each output, and how many bytes those files may hold; unset, the system's temporary directory and 1 GiB),
 and `RUNNEL_TRANSFORM_LOG_LEVEL`. The structured events on standard error keep `runnel`'s names (`runnel_run_lifecycle`,
@@ -312,8 +312,8 @@ start it. It refuses with `RNL-COMMAND-MOVED` and exit code `2`, and the message
 arguments given:
 
 ```sh
-runnel transform --connection connections/pokeapi-derived/connection.yaml --json   # refused: run 'runnel-transform run --connection ...'
-runnel transform validate --connection connections/pokeapi-derived/connection.yaml --json   # refused: run 'runnel-transform validate --connection ...'
+runnel transform --pipeline pipelines/pokeapi-derived/pipeline.yaml --json   # refused: run 'runnel-transform run --pipeline ...'
+runnel transform validate --pipeline pipelines/pokeapi-derived/pipeline.yaml --json   # refused: run 'runnel-transform validate --pipeline ...'
 ```
 
 Run `runnel-transform` itself: see [`runnel-transform run`](#runnel-transform-run) and
@@ -333,38 +333,38 @@ Where `runnel` looks for the executable, to name it in that message and to start
 ## Runnel Transform in a serve project
 
 A serve project (`runnel serve --serve-project`, see
-[several connections in one service](cloud-run-scheduling.md#several-connections-in-one-service)) may list a
-Connection document with a `transform` block (the Connection holds its own source and destination blocks). Each run of it is a `runnel-transform run` child of the serve process:
+[several pipelines in one service](cloud-run-scheduling.md#several-pipelines-in-one-service)) may list a
+Pipeline document with a `transform` block (the Pipeline holds its own source and destination blocks). Each run of it is a `runnel-transform run` child of the serve process:
 the `runnel-transform` executable found as above (`RUNNEL_TRANSFORM_BIN`, or beside `runnel`), with the document, the run's invocation
 key and `--json`. Runnel Transform takes the run's lease and commits as it does from the command line, and its exit code is the
 run's outcome: `0` succeeded, idle or reused, `3` failed, `4` cancelled, `2` refused. Add `after` to run it right
-after the raw connection it reads:
+after the raw pipeline it reads:
 
 ```yaml
 api_version: runnel/v1
 kind: serve
 limits: {max_concurrent_runs: 3, memory_bytes: 1073741824, shutdown_seconds: 9}
-connections:
-  - connection: herbarium-memos/connection.yaml                # raw, every 60 s
-  - connection: herbarium-memos-derived/connection.yaml         # derived, a runnel-transform run child
+pipelines:
+  - pipeline: herbarium-memos/pipeline.yaml                # raw, every 60 s
+  - pipeline: herbarium-memos-derived/pipeline.yaml         # derived, a runnel-transform run child
     after: herbarium-memos
 ```
 
-- **`after: <connection_id>`.** The entry has no timer of its own. It runs once after each run of the named
-  connection that committed a new generation: a Runnel run that wrote rows, or a Runnel Transform run that is not idle; never
+- **`after: <pipeline_id>`.** The entry has no timer of its own. It runs once after each run of the named
+  pipeline that committed a new generation: a Runnel run that wrote rows, or a Runnel Transform run that is not idle; never
   a run that read nothing new, an idle run or a reused one. Its idempotency key is `after:<run ID of that run>`, so two
   processes that saw one commit derive one run ID, and the lease refuses the second.
-- **One at a time, coalesced.** A follow-up that finds the connection running, or no slot free, is held: one per
-  connection, the latest commit's (`coalesced` in the counts, `runnel_serve_after_coalesced` in the log). It starts
+- **One at a time, coalesced.** A follow-up that finds the pipeline running, or no slot free, is held: one per
+  pipeline, the latest commit's (`coalesced` in the counts, `runnel_serve_after_coalesced` in the log). It starts
   as soon as a run of the process ends, so many commits during one derived run give one follow-up run, which reads
   everything they committed.
 - **Failure isolation.** The raw run's outcome is settled before its follow-up starts: a failed or panicking derived
-  run is counted for the derived connection only. Each follow-up logs `runnel_serve_after_finished` with its outcome
+  run is counted for the derived pipeline only. Each follow-up logs `runnel_serve_after_finished` with its outcome
   and `since_commit_ms`, the time from the commit that asked for it to its end.
-- **Bounded chains.** `after` must name another connection of the project (`RNL-SERVE-AFTER-UNKNOWN`), the links
-  must not loop (`RNL-SERVE-AFTER-CYCLE`), and a chain is at most 3 links long behind the connection with its own
-  timer (`RNL-SERVE-AFTER-DEPTH-EXCEEDED`), all refused offline. A Runnel Transform connection without `after` runs on its own
-  `interval_seconds` or `schedule`, as any served connection does.
+- **Bounded chains.** `after` must name another pipeline of the project (`RNL-SERVE-AFTER-UNKNOWN`), the links
+  must not loop (`RNL-SERVE-AFTER-CYCLE`), and a chain is at most 3 links long behind the pipeline with its own
+  timer (`RNL-SERVE-AFTER-DEPTH-EXCEEDED`), all refused offline. A Runnel Transform pipeline without `after` runs on its own
+  `interval_seconds` or `schedule`, as any served pipeline does.
 - **Memory and slots.** A Runnel Transform run is admitted like any run: it holds one of `max_concurrent_runs` and one slot of
   its class, so it counts against the process cap and is never started twice. Its memory is one run's share of the
   process, `memory_bytes / max_concurrent_runs` (else the instance memory split the same way): the share is its
@@ -381,11 +381,11 @@ connections:
   when a signal ended it) and `elapsed_ms`.
 - **Stop.** SIGTERM reaches every child: the child records its run cancelled at its next commit check and exits `4`,
   and the process waits for it within `shutdown_seconds`, as for an in-process run.
-- **Readiness and status.** `GET /readyz` checks that the document still names the connection with its `transform`
+- **Readiness and status.** `GET /readyz` checks that the document still names the pipeline with its `transform`
   block and that the `runnel-transform` executable is found; Runnel Transform reaches its own secrets and control store when it runs.
-  `GET /status` answers `501 status_unavailable` for a Runnel Transform connection. `POST /run?connection=<id>` runs it now,
+  `GET /status` answers `501 status_unavailable` for a Runnel Transform pipeline. `POST /run?pipeline=<id>` runs it now,
   under the same admission.
-- **Validation.** `runnel validate --serve-project` checks each Runnel Transform connection with `runnel-transform validate --connection
+- **Validation.** `runnel validate --serve-project` checks each Runnel Transform pipeline with `runnel-transform validate --pipeline
   <document> --json` as a child, offline. A refusal is `RNL-SERVE-TRANSFORM-INVALID` for the entry, followed by
   Runnel Transform's own diagnostics with the entry's place in their path. Without a `runnel-transform` executable the check is skipped
   with the warning `RNL-SERVE-TRANSFORM-MISSING` (exit `0`); `runnel serve` refuses to start instead, and runs the same
@@ -401,9 +401,9 @@ the ignored test `timing_from_a_raw_commit_to_the_end_of_the_derived_run_on_the_
 CARGO_PROFILE_RELEASE_LTO=false cargo test --release -p runnel --test serve_transform -- --ignored --nocapture timing
 ```
 
-The serve project holds the raw stage of a Orbital Herbarium connection in its shape (stream
+The serve project holds the raw stage of a Orbital Herbarium pipeline in its shape (stream
 `survey_details_query` with its output columns, incremental, over a fake API on loopback) and a
-derived connection (its transform block, its `survey_readings.sql` and its table schema), after it, both on local
+derived pipeline (its transform block, its `survey_readings.sql` and its table schema), after it, both on local
 destinations. Each of 20 iterations adds one
 survey (two observers, one session each, two segments each) and asks for one raw run; the time is
 `since_commit_ms` of `runnel_serve_after_finished`, from the end of the committed raw run to the end of the derived run.
@@ -425,21 +425,21 @@ Iceberg.
 
 ## `runnel-transform serve`
 
-Run a transform connection in response to upstream commits:
+Run a transform pipeline in response to upstream commits:
 
 ```sh
-runnel-transform serve --connection connections/derived/connection.yaml --rules downstream.json
+runnel-transform serve --pipeline pipelines/derived/pipeline.yaml --rules downstream.json
 ```
 
-The rules file is a JSON array. Each rule names an upstream connection, its
-required committed streams, and the configured transform connection:
+The rules file is a JSON array. Each rule names an upstream pipeline, its
+required committed streams, and the configured transform pipeline:
 
 ```json
 [
   {
-    "source_connection": "raw",
+    "source_pipeline": "raw",
     "required_streams": ["surveys"],
-    "target_connection": "derived"
+    "target_pipeline": "derived"
   }
 ]
 ```
@@ -460,22 +460,22 @@ Use an authenticated HTTPS ingress for external delivery.
 ## `runnel-transform validate`
 
 ```sh
-runnel-transform validate --connection connections/orders-derived/connection.yaml
-runnel-transform validate --connection connections/orders-derived/connection.yaml --json
+runnel-transform validate --pipeline pipelines/orders-derived/pipeline.yaml
+runnel-transform validate --pipeline pipelines/orders-derived/pipeline.yaml --json
 ```
 
-`runnel-transform validate` is the check for a CI job that must reject a bad connection or SQL before a deploy. It takes the
-document flag of `runnel-transform run` (`--connection`) and `--json`. It works
+`runnel-transform validate` is the check for a CI job that must reject a bad pipeline or SQL before a deploy. It takes the
+document flag of `runnel-transform run` (`--pipeline`) and `--json`. It works
 offline: it opens no store, sends no request and takes no lease, so it needs no bucket, no credential and no origin. It
 exits with `0` when the documents are valid and `2` when they are not, as `runnel validate` does, and prints nothing
 on standard output for a failure.
 
 It checks, in order:
 
-1. The Connection and the manifest of its source load exactly as `runnel-transform run` loads them at its start, with the
+1. The Pipeline and the manifest of its source load exactly as `runnel-transform run` loads them at its start, with the
    same diagnostics: the document rules, the Iceberg table rules and the `events` declaration of the destination
    (`RNL-DESTINATION-ICEBERG-NOT-COMPILED` and `RNL-DESTINATION-EVENTS-NOT-COMPILED` in a build without those features).
-2. The connection has a `transform` block (`RNL-TRANSFORM-BLOCK-REQUIRED`, which names `runnel run`, as for `runnel-transform run`), its
+2. The pipeline has a `transform` block (`RNL-TRANSFORM-BLOCK-REQUIRED`, which names `runnel run`, as for `runnel-transform run`), its
    destination is GCS or local, and the block reads: its SQL files, its table schemas and its `order_by` columns.
 3. Every output's SQL, by the Runnel Transform library (`RNL-TRANSFORM-SQL-SYNTAX` for SQL that does not parse as one `SELECT`,
    `RNL-TRANSFORM-INPUT-INVALID` for a table that is not an input stream, `RNL-TRANSFORM-SQL-PLAN` for an unknown
@@ -488,18 +488,18 @@ names the output and carries the engine's message (the parser's or the planner's
 no value, because no row is read). The diagnostics are `runnel validate`'s, an array on standard error:
 
 ```json
-[{"code":"RNL-TRANSFORM-SQL-PLAN","detail":"output `orders_clean`: Schema error: No field named custmer. Valid fields are orders.amount, orders.customer, orders.order_id, orders.updated_at.","document":"connection","message":"The SQL of an output parses but does not plan over the input columns: an unknown column or function, or a type error.","path":"/transform/outputs/orders_clean/sql"}]
+[{"code":"RNL-TRANSFORM-SQL-PLAN","detail":"output `orders_clean`: Schema error: No field named custmer. Valid fields are orders.amount, orders.customer, orders.order_id, orders.updated_at.","document":"pipeline","message":"The SQL of an output parses but does not plan over the input columns: an unknown column or function, or a type error.","path":"/transform/outputs/orders_clean/sql"}]
 ```
 
-Without `--json` the same failure prints as `<code> [connection] <message> at <path>`, then the detail line.
+Without `--json` the same failure prints as `<code> [pipeline] <message> at <path>`, then the detail line.
 
-A valid connection prints the report of `runnel validate`, with a `transform` block: for each output, `sql_check`
+A valid pipeline prints the report of `runnel validate`, with a `transform` block: for each output, `sql_check`
 (`plan` or `syntax`) and, for a planned SQL, its `columns`. `warnings` lists what could not be checked.
 
 ### What the SQL is planned against
 
 The planner builds the query over empty tables, so an unknown column fails here and not in a run. It needs the input
-columns. A `view` source has none in its documents: it reads the origin connection's committed schema, control
+columns. A `view` source has none in its documents: it reads the origin pipeline's committed schema, control
 columns included, which a run learns when it reads. A `files` source has them when its stream declares `columns`.
 
 - **`files` stream with `columns`.** The relation is exactly the declared columns, in order, with the declared types
@@ -518,7 +518,7 @@ columns included, which a run learns when it reads. A `files` source has them wh
   their types and nullability, and the planned result must hold the key and order columns. A schema that is a sample of the
   columns (no `additionalProperties: false`), or that has an object or array column, is not trusted: `validate` falls back
   to the next case.
-- **`view` source.** The origin's columns are not declared in the transform connection's documents, so the SQL is
+- **`view` source.** The origin's columns are not declared in the transform pipeline's documents, so the SQL is
   not planned.
 - **No complete declaration.** The SQL is checked for syntax and for the relations it reads only, and the report has a
   warning `RNL-TRANSFORM-INPUT-SCHEMA-UNDECLARED` for each output whose `detail` says why (exit code `0`). The SQL is planned
@@ -532,7 +532,7 @@ run time (`RNL-FILES-SCHEMA-MISMATCH`), not a validation failure.
 
 `runnel-transform validate` does not compare the planned columns with the destination table's types or nullability (that is
 `RNL-TRANSFORM-SCHEMA-MISMATCH` at run time), and it does not check secrets, the configuration pin
-(`RUNNEL_CONNECTION_CONFIG_SHA256`) or anything that needs the cloud.
+(`RUNNEL_PIPELINE_CONFIG_SHA256`) or anything that needs the cloud.
 
 ## Prepare Herbarium survey_memos and calls
 
@@ -545,7 +545,7 @@ join the two inside Runnel Transform: a survey and its survey_memos usually arri
 Join the two derived tables on the survey id in a BigQuery view. Select no names or
 attributes in either query.
 
-Run `runnel-transform validate --connection <connection document>` in the project to plan it offline. Append
+Run `runnel-transform validate --pipeline <pipeline document>` in the project to plan it offline. Append
 deduplication keeps the newest row per key and does not retract rows.
 
 ## Post-commit publications and build features
@@ -567,7 +567,7 @@ output) and domain events (an `events` block on the destination) after each outp
 ## `runnel-transform develop`
 
 `runnel-transform develop` is the developer tool of the SQL: one local Parquet file in (every common codec, brotli included),
-one SQL file, a printed table or a Parquet file out. It reads no connection and touches no cloud storage.
+one SQL file, a printed table or a Parquet file out. It reads no pipeline and touches no cloud storage.
 
 ```sh
 runnel-transform develop --input raw.parquet --sql transform/engine/sql/survey_readings.sql [--output out.parquet]
@@ -575,13 +575,13 @@ runnel-transform develop --input raw.parquet --sql transform/engine/sql/survey_r
 
 ## The transform block
 
-The core always parses the block, so every product that reads a Connection document checks it the same way. The
+The core always parses the block, so every product that reads a Pipeline document checks it the same way. The
 block names one or more output tables (1 to 16), each with a `sql` file relative to the document, a
 `primary_key`, the columns that a retry deduplicates the output on, and an optional `order_by`: one column the
 output's stream schema types as an `integer` or a `date-time` string. With `order_by`, the row with the greatest
 value of a key wins, in the run and against the rows already committed; without it, a row of the run wins over
 a committed one, and within the run the row the SQL gives last (`RNL-TRANSFORM-ORDER-INVALID` for a column of
-another type). Changing an output's `order_by` changes its definition, and so its output run keys. The inputs are the connection's streams, each
+another type). Changing an output's `order_by` changes its definition, and so its output run keys. The inputs are the pipeline's streams, each
 read as a relation named by the stream. The core checks the block offline, with transform diagnostic codes listed
 in the diagnostic reference. `runnel-transform run` runs the SQL through the
 [Runnel Transform library](../../transform/engine/README.md), which reads no file and opens no connection, and checks every
@@ -591,7 +591,7 @@ Either every output passes or none does, so a failure leaves nothing for a commi
 What `runnel-transform run` accepts:
 
 - **Source.** A `files` source (Parquet under a GCS prefix) or a `view` source (the committed view of
-  another connection, in GCS or a local directory). Any other source refuses the block with `RNL-TRANSFORM-SOURCE-UNSUPPORTED`.
+  another pipeline, in GCS or a local directory). Any other source refuses the block with `RNL-TRANSFORM-SOURCE-UNSUPPORTED`.
 - **Destination.** An object store (GCS, Amazon S3, Azure Blob Storage or a local directory, see [Run locally](run-locally.md)) or a database (DuckDB, PostgreSQL or MySQL), in a build that compiles it in. On a database each output is a table of its own, written by the destination as it writes any run, and the stream the stage reads gets no table. SQL Server, BigQuery and Databricks refuse the block with `RNL-DESTINATION-OPERATION-UNSUPPORTED` until they have a writer for stage outputs. The origin a stage reads is always in an object store.
   An Iceberg table (`--features iceberg`) writes each output to its own Iceberg table named for the output;
   domain events (`--features events`) publish after commit and snapshot publication.
@@ -600,10 +600,10 @@ What `runnel-transform run` accepts:
   empty key refuses the block with `RNL-TRANSFORM-PRIMARY-KEY-REQUIRED`. A key column that is not distinct, or not
   in the declared schema, refuses it with `RNL-TRANSFORM-PRIMARY-KEY-INVALID`. Every output declares its table in
   `output.stream_schemas.<table>` (`RNL-TRANSFORM-TARGET-MISSING` otherwise): the SQL result must match it. The
-  `sql` file must be readable and at most 1 MiB (`RNL-TRANSFORM-SQL-UNREADABLE`). The connection's own
+  `sql` file must be readable and at most 1 MiB (`RNL-TRANSFORM-SQL-UNREADABLE`). The pipeline's own
   `output.schema` and stream schema for the input stream are still required, though the input stream is never
   written.
-- **Run.** `runnel-transform run` applies the block. A connection without a block is refused with
+- **Run.** `runnel-transform run` applies the block. A pipeline without a block is refused with
   `RNL-TRANSFORM-BLOCK-REQUIRED`, which names `runnel run`.
 
 
@@ -632,8 +632,8 @@ and a stream that declares none and never consumed an object has none.
 A join sees only the unconsumed increment of each side, never earlier rows of either. A new `pokemon` row does not
 find its `kind` row from an earlier run, and a new `kind` row does not find earlier `pokemon` rows. That is by design
 for an incremental derived table: the window is what the run commits and replays by key. A join against a slowly
-changing dimension is therefore not modelled as an incremental stream of the same connection. Model it as a separate
-connection that reads the dimension in full (a full-refresh view of the origin), and join in a later stage.
+changing dimension is therefore not modelled as an incremental stream of the same pipeline. Model it as a separate
+pipeline that reads the dimension in full (a full-refresh view of the origin), and join in a later stage.
 
 When the source has read everything, the sink's finish runs the stage. Nothing has committed during it, so every
 failure the stage can find is found here, before the first output commits, and each one stops the run with a
@@ -648,13 +648,13 @@ registered code and a pointer that names the output (and column):
   infinity, which the row conversion would write as NULL (`RNL-TRANSFORM-NON-FINITE-NUMBER`).
 - An output has at most `limits.max_records` rows, and the rows it would merge into the committed view fit the dedup
   budget (`RNL-TRANSFORM-LIMIT-EXCEEDED`). An unnest can make an output larger than its input.
-- The connection ID of each output run is this transform's (see below), and the key of each output run is free or
+- The pipeline ID of each output run is this transform's (see below), and the key of each output run is free or
   already succeeded.
 
 Then each output table is written, in table order, by a nested run of its
-own. The nested run is a normal run of a synthetic connection `<connection>--<table>` (checked against the
-connection ID pattern, `RNL-TRANSFORM-OUTPUT-CONNECTION-INVALID`): one stream named for the table, from a
-source family that reads the table's rows from the run's spool a page at a time, written with `append_deduped` on the output's `primary_key`, to the connection's own
+own. The nested run is a normal run of a synthetic pipeline `<pipeline>--<table>` (checked against the
+pipeline ID pattern, `RNL-TRANSFORM-OUTPUT-PIPELINE-INVALID`): one stream named for the table, from a
+source family that reads the table's rows from the run's spool a page at a time, written with `append_deduped` on the output's `primary_key`, to the pipeline's own
 destination and control store, with the table's `output.stream_schemas` entry as its schema. The input run commits
 last, with no object of its own, and its commit advances the source cursor (the origin cursor of a `runnel-view`
 source, the consumed objects of a `files` source).
@@ -684,18 +684,18 @@ nanoseconds without a zone, so write `arrow_cast(x, 'Timestamp(Microsecond, Some
   key" ([Dagster orchestration](dagster-orchestration.md)). A succeeded output is not run again under its key: the
   run finds it and moves on, so it is not committed twice while the window and definition are unchanged. A run
   whose instance was killed keeps its key, as for any run.
-- The output connection ID `<connection>--<table>` belongs to the transform. Before anything commits, the input run
-  marks each ID in the control store (`derived-outputs/<id>.json`, which names the input connection). An ID whose
-  pointer exists with no mark, because a plain connection already has that name, or that another transform marked,
-  is refused with `RNL-TRANSFORM-OUTPUT-CONNECTION-IN-USE`. Outputs written before the mark existed are refused the
-  same way, and need their ID marked by hand or a new connection ID.
-- A new connection ID over an older connection's raw folder is refused, not merged. With `layout: flat_parts`, each
+- The output pipeline ID `<pipeline>--<table>` belongs to the transform. Before anything commits, the input run
+  marks each ID in the control store (`derived-outputs/<id>.json`, which names the input pipeline). An ID whose
+  pointer exists with no mark, because a plain pipeline already has that name, or that another transform marked,
+  is refused with `RNL-TRANSFORM-OUTPUT-PIPELINE-IN-USE`. Outputs written before the mark existed are refused the
+  same way, and need their ID marked by hand or a new pipeline ID.
+- A new pipeline ID over an older pipeline's raw folder is refused, not merged. With `layout: flat_parts`, each
   output publishes into `raw/<raw_path>/<table>/`, and the first output that publishes there owns the folder
-  (`owners/<raw_path>/<table>.json` names its output connection ID). A new connection ID gives every output a new
+  (`owners/<raw_path>/<table>.json` names its output pipeline ID). A new pipeline ID gives every output a new
   ID, so its output run finds the folder owned by the old ID and stops before it writes, and the input run fails in
   its deduplicating finish with `RNL-TRANSFORM-OUTPUT-RAW-FOLDER-OWNED` (failure kind `configuration`). The marker is
-  not relaxed, because two connections publishing into one folder would mix their parts. Set a `raw_path` of its own
-  in the new destination, or keep the old connection ID.
+  not relaxed, because two pipelines publishing into one folder would mix their parts. Set a `raw_path` of its own
+  in the new destination, or keep the old pipeline ID.
 - The input run's lease is renewed before each query, before each output's conversion and before each output run.
   Each query runs for at most the time its lease leaves, less a sixth of the lease; a query that passes it stops the
   stage with `RNL-TRANSFORM-STAGE-TIMEOUT` before any commit, so a window cannot fail forever as a lost lease. A
@@ -744,13 +744,13 @@ nanoseconds without a zone, so write `arrow_cast(x, 'Timestamp(Microsecond, Some
   `RUNNEL_DEDUP_SPILL_MAX_BYTES` as the setting to raise. With no directory it can write, the merge is in memory and a
   table that does not fit its buffer stops the output run with `RNL-EXECUTION-DEDUP-BUFFER-EXCEEDED`.
 - Measured on the audit's workload (rows of 365 bytes, one projection that keeps every row and one aggregation into
-  50 groups, both `append_deduped` to a local directory), with `runnel-transform run --connection` and no other flag or
+  50 groups, both `append_deduped` to a local directory), with `runnel-transform run --pipeline` and no other flag or
   variable, on macOS: the peak resident memory is 127 MiB at 100 thousand rows and 128 to 138 MiB at 400 thousand,
   and the peak heap stays between 30 and 40 MiB from 20 to 400 thousand rows (`transform/cli/tests/memory.rs`). One
   million rows need about 1.5 GiB of spill, so they stop at the default limit and pass with
   `RUNNEL_DEDUP_SPILL_MAX_BYTES=4294967296`, at 128 MiB. A table is still at most 1,000,000 rows, new and committed
   together, the most `limits.max_records` accepts.
-- A `.sql` file is read from inside the connection directory: a link whose real path leaves it is refused with
+- A `.sql` file is read from inside the pipeline directory: a link whose real path leaves it is refused with
   `RNL-TRANSFORM-SQL-UNREADABLE`. Only `runnel-transform run` reads the SQL files.
 - After each output commits, `runnel-transform run` publishes any declared Iceberg snapshot (`iceberg` feature) first and then
   any new-key domain events (`events` feature), while the input run commits only the source cursor (or releases idle
@@ -758,7 +758,7 @@ nanoseconds without a zone, so write `arrow_cast(x, 'Timestamp(Microsecond, Some
 
 ### Considered and deferred
 
-Core synthetic streams: each output as a stream of the connection's own plan, committed in one run with its inputs.
+Core synthetic streams: each output as a stream of the pipeline's own plan, committed in one run with its inputs.
 This would make the commit atomic across outputs. It is deferred, because the core indexes every stream by its
 position in the source manifest:
 

@@ -1,6 +1,6 @@
 //! A Runnel Transform stage on Amazon S3 and on Azure Blob Storage, each behind an in-memory loopback double:
 //! the stage reads an origin in a local directory and writes its output table as objects under the
-//! output's own connection, and nothing under the stream it read.
+//! output's own pipeline, and nothing under the stream it read.
 #![cfg(any(feature = "s3", feature = "azure"))]
 
 #[path = "support/local_origin.rs"]
@@ -17,8 +17,8 @@ use serde_json::{Value, json};
 fn run_stage(name: &str, destination: &str, environment: &[(&str, &str)]) -> Value {
     let bundle = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("transform-objects-{name}"));
     let _ = std::fs::remove_dir_all(&bundle);
-    // The `connections` folder of a bundle, so that a connection finds its manifests beside it.
-    let dir: PathBuf = bundle.join("connections");
+    // The `pipelines` folder of a bundle, so that a pipeline finds its manifests beside it.
+    let dir: PathBuf = bundle.join("pipelines");
     std::fs::create_dir_all(&dir).expect("create the test directory");
     let origin = dir.join("origin");
     local_origin::publish(
@@ -30,17 +30,17 @@ fn run_stage(name: &str, destination: &str, environment: &[(&str, &str)]) -> Val
             json!({"reading_id": "b", "value": 2}),
         ],
     );
-    let connection = local_origin::write_stage(&dir, &origin, "reading-stage", destination);
+    let pipeline = local_origin::write_stage(&dir, &origin, "reading-stage", destination);
     let output = Command::new(env!("CARGO_BIN_EXE_runnel-transform"))
         .args([
             "run",
             "--json",
             "--idempotency-key",
             "objects-1",
-            "--connection",
+            "--pipeline",
         ])
-        .arg(&connection)
-        .env_remove("RUNNEL_CONNECTION_CONFIG_SHA256")
+        .arg(&pipeline)
+        .env_remove("RUNNEL_PIPELINE_CONFIG_SHA256")
         .env_remove("RUNNEL_TRANSFORM_LOG_LEVEL")
         .envs(environment.iter().copied())
         .current_dir(&dir)
@@ -54,8 +54,8 @@ fn run_stage(name: &str, destination: &str, environment: &[(&str, &str)]) -> Val
     result
 }
 
-/// The stage's table is the only data written: Parquet under the output's connection, and none
-/// under the connection of the stream the stage read.
+/// The stage's table is the only data written: Parquet under the output's pipeline, and none
+/// under the pipeline of the stream the stage read.
 fn assert_only_the_stage_table(keys: &[String]) {
     let data: Vec<&String> = keys
         .iter()

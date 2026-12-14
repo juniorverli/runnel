@@ -1,9 +1,9 @@
 //! Secret references that name a leaf of an object-valued config field.
 //!
 //! A `config_schema` marks each sensitive leaf `secret: true`, and a reference names it by path, so a
-//! connection holds `credentials.client_secret` next to a literal `credentials.auth_type`.
+//! pipeline holds `credentials.client_secret` next to a literal `credentials.auth_type`.
 //! A reference key is one to four plain segments joined by `.`; a key without a dot is the
-//! single-field reference every connection has always used.
+//! single-field reference every pipeline has always used.
 //!
 //! Every "must not read a secret" check asks about the FIRST config key, so the set those
 //! checks see holds each reference together with all its dotted prefixes. A mapped leaf then
@@ -65,7 +65,7 @@ pub(crate) fn key_set<'a>(keys: impl IntoIterator<Item = &'a String>) -> BTreeSe
     set
 }
 
-/// The key set of a connection's `secrets` object.
+/// The key set of a pipeline's `secrets` object.
 pub(crate) fn key_set_of(references: &Map<String, Value>) -> BTreeSet<String> {
     key_set(references.keys())
 }
@@ -155,7 +155,7 @@ pub(crate) fn literal_secret_leaves(
         .collect()
 }
 
-/// Replace each secret leaf the connection references with a plain string schema, so the
+/// Replace each secret leaf the pipeline references with a plain string schema, so the
 /// offline check of a config holding placeholders is not tripped by a constraint on the
 /// real credential (it is checked against the original schema once the value is resolved).
 /// Walks `properties` by path and passes through `oneOf`/`anyOf`/`allOf`/`items`.

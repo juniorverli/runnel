@@ -12,7 +12,7 @@ use crate::schema_drift::{
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
-const CONNECTION: &str = "conn";
+const PIPELINE: &str = "conn";
 const STREAM: &str = "items";
 const TIMEOUT: Duration = Duration::from_secs(1);
 
@@ -185,8 +185,8 @@ fn run(
 ) -> Outcome {
     let (old_identity, new_identity) = (identity_of(old), identity_of(new));
     let mut store = TestStore::default();
-    record_output_schema(&mut store, CONNECTION, &old_identity, old, TIMEOUT).unwrap();
-    record_stream_definition(&mut store, CONNECTION, STREAM, None, recorded, TIMEOUT);
+    record_output_schema(&mut store, PIPELINE, &old_identity, old, TIMEOUT).unwrap();
+    record_stream_definition(&mut store, PIPELINE, STREAM, None, recorded, TIMEOUT);
     let mut pointer = CommitPointer::empty();
     if external {
         pointer.external_streams.insert(
@@ -214,19 +214,19 @@ fn run(
     }
     store
         .create_immutable(
-            &pointer_path(CONNECTION),
+            &pointer_path(PIPELINE),
             serde_json::to_vec(&pointer).unwrap(),
             TIMEOUT,
         )
         .unwrap();
     // The preflight records the schema a run writes under before it calls the check.
-    record_output_schema(&mut store, CONNECTION, &new_identity, new, TIMEOUT).unwrap();
+    record_output_schema(&mut store, PIPELINE, &new_identity, new, TIMEOUT).unwrap();
     let before = store.objects.clone();
     take_applied();
     take_refused();
     let result = check(
         &mut store,
-        CONNECTION,
+        PIPELINE,
         STREAM,
         mode,
         Current {

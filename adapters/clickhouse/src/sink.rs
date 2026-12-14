@@ -17,17 +17,17 @@ use std::collections::BTreeMap;
 /// The column that ranks the rows of a deduplicated table.
 pub const VERSION_COLUMN: &str = "_runnel_version";
 
-/// The staging table of one stream for one attempt. The name is a digest of the connection, the
+/// The staging table of one stream for one attempt. The name is a digest of the pipeline, the
 /// run, the attempt and the stream, so two attempts of a run never share a staging table and a
 /// retry cannot load its rows into a table an earlier attempt already exchanged with the target.
 pub fn staging_table_name(
     table_prefix: &str,
-    connection_id: &str,
+    pipeline_id: &str,
     run_id: &str,
     attempt_id: &str,
     stream_key: &str,
 ) -> String {
-    let digest = digest_parts(&[connection_id, run_id, attempt_id, stream_key]);
+    let digest = digest_parts(&[pipeline_id, run_id, attempt_id, stream_key]);
     format!("{}{}", staging_prefix(table_prefix), &digest[..32])
 }
 
@@ -277,7 +277,7 @@ impl ClickHouseRecordSink {
         &self,
         client: &ClickHouseClient,
         http: &mut (impl HttpPort + ?Sized),
-        connection_id: &str,
+        pipeline_id: &str,
         run_key: &str,
         stream_key: &str,
         staging_table: &str,
@@ -296,13 +296,13 @@ impl ClickHouseRecordSink {
         let token = match self.write_mode {
             WriteMode::Overwrite | WriteMode::OverwriteDeduped => None,
             WriteMode::Append | WriteMode::AppendDeduped => {
-                Some(deduplication_token(connection_id, run_key, stream_key))
+                Some(deduplication_token(pipeline_id, run_key, stream_key))
             }
         };
         // An append is named by run and stream, so a retry can find it still running.
         let query_id = match self.write_mode {
             WriteMode::Append | WriteMode::AppendDeduped => {
-                Some(append_query_id(connection_id, run_key, stream_key))
+                Some(append_query_id(pipeline_id, run_key, stream_key))
             }
             WriteMode::Overwrite | WriteMode::OverwriteDeduped => None,
         };

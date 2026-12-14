@@ -10,8 +10,8 @@
 //! transaction, then cuts the connection before the server hears it, or right after the server has
 //! it and before the client can read the answer.
 
-#[path = "../../../dev/test-fixtures/src/connection.rs"]
-mod fixture_connection;
+#[path = "../../../dev/test-fixtures/src/pipeline.rs"]
+mod fixture_pipeline;
 
 use mysql_async::{Conn, Opts, OptsBuilder, prelude::Queryable};
 use runnel_core::commit::{RunFailure, RunManifest, TerminalStatus, run_outcome_state};
@@ -288,7 +288,7 @@ impl World {
         format!("`{}`.`{}`", self.database, name.replace('`', "``"))
     }
 
-    /// Load a connection for the stream under `dir`, which a concurrent test shares only by
+    /// Load a pipeline for the stream under `dir`, which a concurrent test shares only by
     /// database.
     fn load_in(
         &self,
@@ -297,11 +297,11 @@ impl World {
         properties: &Value,
         required: &[&str],
         incremental: bool,
-        connection_id: &str,
+        pipeline_id: &str,
     ) -> runnel_core::ValidatedConfiguration {
         std::fs::create_dir_all(dir).unwrap();
         let source = dir.join("source.yaml");
-        let connection = dir.join("connection.yaml");
+        let pipeline = dir.join("pipeline.yaml");
         let destination = dir.join("destination.yaml");
         std::fs::write(
             &source,
@@ -314,9 +314,9 @@ impl World {
             "full_refresh"
         };
         std::fs::write(
-            &connection,
+            &pipeline,
             format!(
-                "id: {connection_id}\nstreams:\n  - name: {}\n    sync_mode: {sync_mode}\nconfig: {{}}\n",
+                "id: {pipeline_id}\nstreams:\n  - name: {}\n    sync_mode: {sync_mode}\nconfig: {{}}\n",
                 json!(self.stream)
             ),
         )
@@ -330,7 +330,7 @@ impl World {
             ),
         )
         .unwrap();
-        fixture_connection::load(&source, &connection, &destination)
+        fixture_pipeline::load(&source, &pipeline, &destination)
             .unwrap_or_else(|failure| panic!("configuration invalid: {failure:?}"))
     }
 
@@ -347,7 +347,7 @@ impl World {
             properties,
             required,
             incremental,
-            "items-connection",
+            "items-pipeline",
         )
     }
 
@@ -376,7 +376,7 @@ impl World {
 
     fn generation(&self) -> u64 {
         self.rows(&format!(
-            "SELECT CAST(generation AS CHAR) FROM {} WHERE path = 'connections/items-connection/commit-pointer.json'",
+            "SELECT CAST(generation AS CHAR) FROM {} WHERE path = 'pipelines/items-pipeline/commit-pointer.json'",
             self.table("runnel_control_objects")
         ))
         .first()
@@ -546,7 +546,7 @@ fn thirty_concurrent_runs_produce_a_single_commit() {
                     &plain_properties(),
                     &["id", "name"],
                     false,
-                    "items-connection",
+                    "items-pipeline",
                 );
                 barrier.wait();
                 // The source holds the lease long enough for every other run to meet it.
@@ -563,7 +563,7 @@ fn thirty_concurrent_runs_produce_a_single_commit() {
                         assert_eq!(manifest.status, TerminalStatus::Succeeded);
                         committed.fetch_add(1, Ordering::SeqCst);
                     }
-                    Err(failure) if failure.safe_code() == "connection_active" => {
+                    Err(failure) if failure.safe_code() == "pipeline_active" => {
                         refused.fetch_add(1, Ordering::SeqCst);
                     }
                     Err(failure) => other.lock().unwrap().push(failure.safe_code().to_owned()),
@@ -607,7 +607,7 @@ fn two_racing_runs_have_exactly_one_committer_in_each_of_thirty_rounds() {
                         &plain_properties(),
                         &["id", "name"],
                         false,
-                        "items-connection",
+                        "items-pipeline",
                     );
                     barrier.wait();
                     let result = run_with(
@@ -629,11 +629,7 @@ fn two_racing_runs_have_exactly_one_committer_in_each_of_thirty_rounds() {
             .collect();
         let mut outcomes: Vec<String> = handles.into_iter().map(|h| h.join().unwrap()).collect();
         outcomes.sort();
-        assert_eq!(
-            outcomes,
-            ["committed", "connection_active"],
-            "round {round}"
-        );
+        assert_eq!(outcomes, ["committed", "pipeline_active"], "round {round}");
         assert_eq!(
             id_name(&world, "id"),
             pairs(&[(1, "one"), (2, "two"), (3, "three")]),
@@ -644,9 +640,9 @@ fn two_racing_runs_have_exactly_one_committer_in_each_of_thirty_rounds() {
 
 #[test]
 #[ignore = "needs a disposable loopback MySQL: RUNNEL_TEST_MYSQL_DISPOSABLE=1, RUNNEL_TEST_MYSQL_PORT and RUNNEL_TEST_MYSQL_PASSWORD"]
-fn two_connections_of_one_database_do_not_block_each_other() {
+fn two_pipelines_of_one_database_do_not_block_each_other() {
     // The inherited design held a database-wide named lock for a whole run, so a second Runnel
-    // connection to the same database was refused as "connection active" while the first ran.
+    // pipeline to the same database was refused as "pipeline active" while the first ran.
     let world = Arc::new(World::new("twoconn"));
     let source = records(vec![record(1, "one")]);
     let barrier = Arc::new(Barrier::new(2));
@@ -658,7 +654,7 @@ fn two_connections_of_one_database_do_not_block_each_other() {
             let barrier = barrier.clone();
             std::thread::spawn(move || {
                 let dir = world.dir.join(id);
-                // Each connection owns a differently prefixed table through its own stream name.
+                // Each pipeline owns a differently prefixed table through its own stream name.
                 let loaded = world.load_in(
                     &dir,
                     "append",
@@ -681,10 +677,10 @@ fn two_connections_of_one_database_do_not_block_each_other() {
         .collect();
     let results: Vec<RunResult> = handles.into_iter().map(|h| h.join().unwrap()).collect();
     // One of them meets the other's table (same stream, other owner): refused as not owned.
-    // The point is that neither is refused as an active connection.
+    // The point is that neither is refused as an active pipeline.
     for result in &results {
         if let Err(failure) = result {
-            assert_ne!(failure.safe_code(), "connection_active");
+            assert_ne!(failure.safe_code(), "pipeline_active");
         }
     }
     assert!(results.iter().any(Result::is_ok));
@@ -1062,7 +1058,7 @@ fn a_reader_of_an_overwrite_sees_the_old_state_or_the_new_state_never_a_mixture(
                     world.table("runnel_items")
                 ));
                 let generation = conn.rows(&format!(
-                    "SELECT CAST(generation AS CHAR) FROM {} WHERE path = 'connections/items-connection/commit-pointer.json'",
+                    "SELECT CAST(generation AS CHAR) FROM {} WHERE path = 'pipelines/items-pipeline/commit-pointer.json'",
                     world.table("runnel_control_objects")
                 ));
                 conn.run("COMMIT");
@@ -1667,7 +1663,7 @@ fn a_widening_is_refused_and_the_destination_does_not_offer_to_apply_it() {
             &wider,
             &["id", "name"],
             false,
-            "items-connection",
+            "items-pipeline",
         )
     }));
     let Err(failure) = outcome else {
@@ -1947,7 +1943,7 @@ fn conforms_to_output_contract() {
     run(&loaded, "contract-run", &records(input.clone())).unwrap();
     let after = now_micros();
     let facts = conformance::RunFacts {
-        connection_id: "items-connection".to_owned(),
+        pipeline_id: "items-pipeline".to_owned(),
         run_id: "contract-run".to_owned(),
         stream_key: loaded.plan.selected_stream_descriptors()[0]
             .stream_key

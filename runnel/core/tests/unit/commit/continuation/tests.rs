@@ -4,7 +4,7 @@ use crate::commit::*;
 use chrono::Duration as ChronoDuration;
 use std::time::Duration;
 
-const POINTER: &str = "connections/conn/commit-pointer.json";
+const POINTER: &str = "pipelines/conn/commit-pointer.json";
 const TIMEOUT: Duration = Duration::from_secs(1);
 const MAX_AGE: Duration = Duration::from_secs(3600);
 
@@ -18,10 +18,10 @@ fn clock_after(seconds: i64) -> impl Fn() -> DateTime<Utc> {
 
 fn ident(destination: char) -> ContinuationIdentity {
     ContinuationIdentity {
-        connection_id: "conn".into(),
+        pipeline_id: "conn".into(),
         stream: "items".into(),
         source_semantic_sha256: "b".repeat(64),
-        connection_semantic_sha256: "d".repeat(64),
+        pipeline_semantic_sha256: "d".repeat(64),
         destination_semantic_sha256: destination.to_string().repeat(64),
         write_mode: WriteMode::Overwrite,
         output: identity("schema", "avro"),
@@ -43,7 +43,7 @@ struct Attempt {
 impl Attempt {
     fn holder(&self) -> Holder<'_> {
         Holder {
-            connection_id: "conn",
+            pipeline_id: "conn",
             run_id: self.run,
             attempt_id: self.attempt,
             owner: "owner",
@@ -381,7 +381,7 @@ fn a_forged_cross_attempt_reference_fails_before_publication() {
         "staging/conn/run-1/attempt-x/stream-00000/part-00000.avro",
         7,
     );
-    // Another connection's object.
+    // Another pipeline's object.
     let foreign = object(
         "staging/other/run-1/attempt-a/stream-00000/part-00000.avro",
         7,

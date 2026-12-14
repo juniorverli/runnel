@@ -1,4 +1,4 @@
-//! Collision and mutual exclusion: two runs on one connection
+//! Collision and mutual exclusion: two runs on one pipeline
 //! (the collision scenario), a writer that loses its lease while suspended and comes back after another
 //! run took over and committed (the collision scenario, the zombie-writer scenario), and lease renewal in a run
 //! longer than the lease (the lease-renewal scenario).
@@ -15,12 +15,12 @@ use std::time::{Duration, Instant};
 
 const POINT_TIMEOUT: Duration = Duration::from_secs(60);
 
-/// The run was refused because another one holds the connection.
+/// The run was refused because another one holds the pipeline.
 #[track_caller]
 fn assert_refused_as_active(outcome: &Outcome, context: &str) {
     assert_eq!(outcome.exit, Some(3), "{context}: {outcome:?}");
     assert!(
-        outcome.has_code("connection_active"),
+        outcome.has_code("pipeline_active"),
         "{context}: {outcome:?}"
     );
     assert_eq!(outcome.stdout.trim(), "", "{context}: no result on stdout");
@@ -40,7 +40,7 @@ fn assert_exactly_one_won(first: &Outcome, second: &Outcome, context: &str) {
 }
 
 /// `c-simultaneo`: B starts while A extracts from a slow source. B is refused with
-/// `connection_active` and A finishes: 25 rows, none repeated.
+/// `pipeline_active` and A finishes: 25 rows, none repeated.
 #[test]
 fn a_run_started_while_another_extracts_is_refused() {
     for backend in BACKENDS {
@@ -299,7 +299,7 @@ fn full_a_run_longer_than_the_lease_renews_it_and_keeps_others_out() {
             std::thread::spawn(move || {
                 let scenario = Scenario::new("l-long", backend, Fixture::Native);
                 let context = format!("{backend:?}");
-                scenario.edit("connection.yaml", "page_size: 10", "page_size: 2");
+                scenario.edit("pipeline.yaml", "page_size: 10", "page_size: 2");
                 scenario.source.delay(10_000);
                 let long = scenario.spawn(&["--idempotency-key", "long", "--max-pages=50"]);
                 std::thread::sleep(Duration::from_secs(100));

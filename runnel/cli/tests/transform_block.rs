@@ -1,7 +1,7 @@
-//! The Connection document's `transform` block through the `runnel` binary, offline. The core
+//! The Pipeline document's `transform` block through the `runnel` binary, offline. The core
 //! always checks the block and the source gate. The binary then refuses any block that passed those
 //! checks with `RNL-TRANSFORM-NOT-IN-RUNNEL`: Runnel does not transform, and `runnel-transform run` runs the
-//! connection that carries the block. The refusal comes in `validate`, `run` and `serve`, before any
+//! pipeline that carries the block. The refusal comes in `validate`, `run` and `serve`, before any
 //! source or commit effect. The run path is in `transform/cli/tests/transform_run.rs`.
 #![cfg(all(feature = "gcs", feature = "http"))]
 
@@ -13,11 +13,11 @@ fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// Writes a PokeAPI bundle, with `runnel-transform` (when given) in the Connection document, and returns the
-/// Connection document's path. The bundle holds a copy of the repository's PokeAPI manifest.
+/// Writes a PokeAPI bundle, with `runnel-transform` (when given) in the Pipeline document, and returns the
+/// Pipeline document's path. The bundle holds a copy of the repository's PokeAPI manifest.
 fn configuration(name: &str, block: Option<&str>) -> PathBuf {
     let bundle = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("transform-{name}"));
-    let dir = bundle.join("connections");
+    let dir = bundle.join("pipelines");
     std::fs::create_dir_all(&dir).expect("create the test directory");
     std::fs::create_dir_all(bundle.join("manifests/pokeapi")).expect("create the manifest folder");
     std::fs::copy(
@@ -28,21 +28,21 @@ fn configuration(name: &str, block: Option<&str>) -> PathBuf {
     let block = block
         .map(|block| format!("transform:\n{block}"))
         .unwrap_or_default();
-    let connection = dir.join("connection.yaml");
+    let pipeline = dir.join("pipeline.yaml");
     std::fs::write(
-        &connection,
+        &pipeline,
         format!(
-            "api_version: runnel/v1\nkind: connection\nid: pokeapi-transform\nsource:\n  manifest: pokeapi\n  config:\n    page_size: 200\ndestination:\n  manifest: gcs\n  config:\n    bucket: replace-with-your-bucket\n    format: parquet\nstreams:\n  - name: pokemon\n    sync_mode: full_refresh\noutput:\n  write_mode: overwrite\n  schema:\n    type: object\n    properties:\n      id: {{type: integer}}\n      name: {{type: string}}\n    required: [id, name]\n{block}"
+            "api_version: runnel/v1\nkind: pipeline\nid: pokeapi-transform\nsource:\n  manifest: pokeapi\n  config:\n    page_size: 200\ndestination:\n  manifest: gcs\n  config:\n    bucket: replace-with-your-bucket\n    format: parquet\nstreams:\n  - name: pokemon\n    sync_mode: full_refresh\noutput:\n  write_mode: overwrite\n  schema:\n    type: object\n    properties:\n      id: {{type: integer}}\n      name: {{type: string}}\n    required: [id, name]\n{block}"
         ),
     )
-    .expect("write the connection document");
-    connection
+    .expect("write the pipeline document");
+    pipeline
 }
 
-fn validate(connection: &Path) -> (Option<i32>, Vec<Value>) {
+fn validate(pipeline: &Path) -> (Option<i32>, Vec<Value>) {
     let output: Output = Command::new(env!("CARGO_BIN_EXE_runnel"))
-        .args(["validate", "--json", "--connection"])
-        .arg(connection)
+        .args(["validate", "--json", "--pipeline"])
+        .arg(pipeline)
         .output()
         .expect("run the Runnel CLI");
     // A refused configuration prints its diagnostics as a JSON array on standard error.
@@ -65,32 +65,32 @@ const VALID_BLOCK: &str = "  outputs:\n    pokemon_abilities:\n      sql: transf
 #[test]
 fn a_valid_block_on_a_manifest_source_is_refused_by_the_source_gate_in_every_build() {
     // The fixture's source is an Airbyte manifest; only a runnel-view source may carry a block.
-    let connection = configuration("valid-block", Some(VALID_BLOCK));
-    let (status, diagnostics) = validate(&connection);
+    let pipeline = configuration("valid-block", Some(VALID_BLOCK));
+    let (status, diagnostics) = validate(&pipeline);
     assert_eq!(status, Some(2));
     assert_eq!(codes(&diagnostics), ["RNL-TRANSFORM-SOURCE-UNSUPPORTED"]);
 }
 
 #[test]
 fn two_outputs_that_each_name_a_key_pass_the_block_rules_and_reach_the_source_gate() {
-    let connection = configuration(
+    let pipeline = configuration(
         "two-outputs",
         Some(
             "  outputs:\n    pokemon_abilities:\n      sql: transform/pokemon_abilities.sql\n      primary_key: [pokemon_id]\n    pokemon_primary_type:\n      sql: transform/pokemon_primary_type.sql\n      primary_key: [pokemon_id]\n",
         ),
     );
-    let (status, diagnostics) = validate(&connection);
+    let (status, diagnostics) = validate(&pipeline);
     assert_eq!(status, Some(2));
     assert_eq!(codes(&diagnostics), ["RNL-TRANSFORM-SOURCE-UNSUPPORTED"]);
 }
 
 #[test]
 fn an_output_without_a_primary_key_is_refused_with_its_pointer() {
-    let connection = configuration(
+    let pipeline = configuration(
         "no-key",
         Some("  outputs:\n    pokemon_abilities:\n      sql: transform/pokemon_abilities.sql\n"),
     );
-    let (status, diagnostics) = validate(&connection);
+    let (status, diagnostics) = validate(&pipeline);
     assert_eq!(status, Some(2));
     assert_eq!(codes(&diagnostics), ["RNL-TRANSFORM-PRIMARY-KEY-REQUIRED"]);
     assert_eq!(
@@ -101,13 +101,13 @@ fn an_output_without_a_primary_key_is_refused_with_its_pointer() {
 
 #[test]
 fn an_invalid_transform_block_names_its_pointer() {
-    let connection = configuration(
+    let pipeline = configuration(
         "bad-output-name",
         Some(
             "  outputs:\n    Pokemon-Abilities:\n      sql: transform/abilities.sql\n      primary_key: [pokemon_id]\n",
         ),
     );
-    let (status, diagnostics) = validate(&connection);
+    let (status, diagnostics) = validate(&pipeline);
     assert_eq!(status, Some(2));
     assert_eq!(codes(&diagnostics), ["RNL-TRANSFORM-OUTPUT-NAME-INVALID"]);
     assert_eq!(
@@ -117,9 +117,9 @@ fn an_invalid_transform_block_names_its_pointer() {
 }
 
 #[test]
-fn a_connection_without_the_block_validates_in_every_build() {
-    let connection = configuration("no-block", None);
-    let (status, diagnostics) = validate(&connection);
+fn a_pipeline_without_the_block_validates_in_every_build() {
+    let pipeline = configuration("no-block", None);
+    let (status, diagnostics) = validate(&pipeline);
     assert_eq!(status, Some(0), "{diagnostics:?}");
     assert!(diagnostics.is_empty());
 }
@@ -135,29 +135,29 @@ mod not_in_runnel {
 
     const NOT_IN_RUNNEL: &str = "RNL-TRANSFORM-NOT-IN-RUNNEL";
 
-    const MESSAGE: &str = "Runnel does not transform. A connection with a transform block is run by `runnel-transform run`, and the origin connection it reads is run by `runnel run`.";
+    const MESSAGE: &str = "Runnel does not transform. A pipeline with a transform block is run by `runnel-transform run`, and the origin pipeline it reads is run by `runnel run`.";
 
-    /// A project whose connection holds a valid `transform` block on a `runnel-view` source.
+    /// A project whose pipeline holds a valid `transform` block on a `runnel-view` source.
     fn project(name: &str) -> PathBuf {
         let bundle =
             Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("transform-not-in-runnel-{name}"));
-        let dir = bundle.join("connections");
+        let dir = bundle.join("pipelines");
         std::fs::create_dir_all(&dir).expect("create the test directory");
         std::fs::create_dir_all(bundle.join("manifests/origin"))
             .expect("create the manifest folder");
         for (file, bytes) in [
             (
                 "../manifests/origin/manifest.yaml",
-                "api_version: runnel/v1\nkind: runnel-view\norigin:\n  connection_id: herbarium-memos\n  bucket: raw-bucket\n  format: parquet\nstreams:\n  - name: surveys\n",
+                "api_version: runnel/v1\nkind: runnel-view\norigin:\n  pipeline_id: herbarium-memos\n  bucket: raw-bucket\n  format: parquet\nstreams:\n  - name: surveys\n",
             ),
             (
-                "connection.yaml",
-                "api_version: runnel/v1\nkind: connection\nid: derived-surveys\nsource:\n  manifest: origin\ndestination:\n  manifest: gcs\n  config:\n    bucket: derived-bucket\n    format: parquet\nstreams:\n  - name: surveys\n    sync_mode: incremental\ntransform:\n  outputs:\n    survey_readings:\n      sql: transform/survey_readings.sql\n      primary_key: [leg_id]\noutput:\n  write_mode: append_deduped\n  schema:\n    type: object\n    properties:\n      value: {type: integer}\n  stream_schemas:\n    survey_readings:\n      type: object\n      properties:\n        leg_id: {type: string}\n      required: [leg_id]\n",
+                "pipeline.yaml",
+                "api_version: runnel/v1\nkind: pipeline\nid: derived-surveys\nsource:\n  manifest: origin\ndestination:\n  manifest: gcs\n  config:\n    bucket: derived-bucket\n    format: parquet\nstreams:\n  - name: surveys\n    sync_mode: incremental\ntransform:\n  outputs:\n    survey_readings:\n      sql: transform/survey_readings.sql\n      primary_key: [leg_id]\noutput:\n  write_mode: append_deduped\n  schema:\n    type: object\n    properties:\n      value: {type: integer}\n  stream_schemas:\n    survey_readings:\n      type: object\n      properties:\n        leg_id: {type: string}\n      required: [leg_id]\n",
             ),
         ] {
             std::fs::write(dir.join(file), bytes).expect("write the fixture");
         }
-        dir.join("connection.yaml")
+        dir.join("pipeline.yaml")
     }
 
     fn assert_refused(output: &Output, what: &str) {
@@ -171,7 +171,7 @@ mod not_in_runnel {
     fn validate_refuses_a_valid_block_with_the_new_code() {
         let project = project("validate");
         let output = Command::new(env!("CARGO_BIN_EXE_runnel"))
-            .args(["validate", "--json", "--connection"])
+            .args(["validate", "--json", "--pipeline"])
             .arg(&project)
             .output()
             .expect("run the Runnel CLI");
@@ -179,7 +179,7 @@ mod not_in_runnel {
         let diagnostics: Vec<Value> = serde_json::from_slice(&output.stderr).expect("diagnostics");
         assert_eq!(codes(&diagnostics), [NOT_IN_RUNNEL]);
         assert_eq!(diagnostics[0]["path"], "/transform");
-        assert_eq!(diagnostics[0]["document"], "connection");
+        assert_eq!(diagnostics[0]["document"], "pipeline");
         assert_eq!(diagnostics[0]["message"], MESSAGE);
     }
 
@@ -187,17 +187,17 @@ mod not_in_runnel {
     fn run_refuses_a_valid_block_before_any_effect() {
         let project = project("run");
         let output = Command::new(env!("CARGO_BIN_EXE_runnel"))
-            .args(["run", "--json", "--connection"])
+            .args(["run", "--json", "--pipeline"])
             .arg(&project)
             .output()
             .expect("run the Runnel CLI");
         assert_refused(&output, "run");
     }
 
-    /// A command that never runs the connection does not read the block, so it neither refuses it
+    /// A command that never runs the pipeline does not read the block, so it neither refuses it
     /// nor reads its SQL files: `state import` reaches its own input check.
     #[test]
-    fn a_command_that_never_runs_the_connection_does_not_refuse_the_block() {
+    fn a_command_that_never_runs_the_pipeline_does_not_refuse_the_block() {
         let project = project("state");
         let missing = project.with_file_name("no-such-state.json");
         let output = Command::new(env!("CARGO_BIN_EXE_runnel"))
@@ -210,7 +210,7 @@ mod not_in_runnel {
                 "--state-file",
             ])
             .arg(&missing)
-            .arg("--connection")
+            .arg("--pipeline")
             .arg(&project)
             .output()
             .expect("run the Runnel CLI");
@@ -231,7 +231,7 @@ mod not_in_runnel {
     fn serve_refuses_a_valid_block_before_it_listens() {
         let project = project("serve");
         let output = Command::new(env!("CARGO_BIN_EXE_runnel"))
-            .args(["serve", "--port", "0", "--connection"])
+            .args(["serve", "--port", "0", "--pipeline"])
             .arg(&project)
             .output()
             .expect("run the Runnel CLI");
@@ -239,7 +239,7 @@ mod not_in_runnel {
     }
 }
 
-/// A connection with an `enrich` block, on a `runnel-view` source so the core accepts the block: the
+/// A pipeline with an `enrich` block, on a `runnel-view` source so the core accepts the block: the
 /// binary's own refusal, `RNL-ENRICH-NOT-IN-RUNNEL`, is what remains.
 #[cfg(feature = "view")]
 mod enrich_not_in_runnel {
@@ -250,28 +250,28 @@ mod enrich_not_in_runnel {
 
     const NOT_IN_RUNNEL: &str = "RNL-ENRICH-NOT-IN-RUNNEL";
 
-    const MESSAGE: &str = "Runnel does not enrich. A connection with an enrich block is run by `runnel-enrich run`, and the origin connection it reads is run by `runnel run`.";
+    const MESSAGE: &str = "Runnel does not enrich. A pipeline with an enrich block is run by `runnel-enrich run`, and the origin pipeline it reads is run by `runnel run`.";
 
     fn project(name: &str) -> PathBuf {
         let bundle =
             Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("enrich-not-in-runnel-{name}"));
-        let dir = bundle.join("connections");
+        let dir = bundle.join("pipelines");
         std::fs::create_dir_all(&dir).expect("create the test directory");
         std::fs::create_dir_all(bundle.join("manifests/origin"))
             .expect("create the manifest folder");
         for (file, bytes) in [
             (
                 "../manifests/origin/manifest.yaml",
-                "api_version: runnel/v1\nkind: runnel-view\norigin:\n  connection_id: herbarium-survey_memos\n  bucket: raw-bucket\n  format: parquet\nstreams:\n  - name: survey_memos\n",
+                "api_version: runnel/v1\nkind: runnel-view\norigin:\n  pipeline_id: herbarium-survey_memos\n  bucket: raw-bucket\n  format: parquet\nstreams:\n  - name: survey_memos\n",
             ),
             (
-                "connection.yaml",
-                "api_version: runnel/v1\nkind: connection\nid: surveys-enriched\nsource:\n  manifest: origin\ndestination:\n  manifest: gcs\n  config:\n    bucket: derived-bucket\n    format: parquet\nstreams:\n  - name: survey_memos\n    sync_mode: incremental\nenrich:\n  stream: survey_memos\n  model: {provider: vertex, project: p, location: us-central1, name: gemini-2.5-flash}\n  outputs:\n    memo_enrichment:\n      primary_key: [survey_id]\n      operations:\n        transcript: {kind: transcription}\noutput:\n  write_mode: append_deduped\n  schema:\n    type: object\n    properties:\n      value: {type: integer}\n  stream_schemas:\n    memo_enrichment:\n      type: object\n      properties:\n        survey_id: {type: string}\n      required: [survey_id]\n",
+                "pipeline.yaml",
+                "api_version: runnel/v1\nkind: pipeline\nid: surveys-enriched\nsource:\n  manifest: origin\ndestination:\n  manifest: gcs\n  config:\n    bucket: derived-bucket\n    format: parquet\nstreams:\n  - name: survey_memos\n    sync_mode: incremental\nenrich:\n  stream: survey_memos\n  model: {provider: vertex, project: p, location: us-central1, name: gemini-2.5-flash}\n  outputs:\n    memo_enrichment:\n      primary_key: [survey_id]\n      operations:\n        transcript: {kind: transcription}\noutput:\n  write_mode: append_deduped\n  schema:\n    type: object\n    properties:\n      value: {type: integer}\n  stream_schemas:\n    memo_enrichment:\n      type: object\n      properties:\n        survey_id: {type: string}\n      required: [survey_id]\n",
             ),
         ] {
             std::fs::write(dir.join(file), bytes).expect("write the fixture");
         }
-        dir.join("connection.yaml")
+        dir.join("pipeline.yaml")
     }
 
     fn assert_refused(output: &Output, what: &str) {
@@ -285,7 +285,7 @@ mod enrich_not_in_runnel {
     fn validate_refuses_an_enrich_block() {
         let project = project("validate");
         let output = Command::new(env!("CARGO_BIN_EXE_runnel"))
-            .args(["validate", "--json", "--connection"])
+            .args(["validate", "--json", "--pipeline"])
             .arg(&project)
             .output()
             .expect("run the Runnel CLI");
@@ -293,7 +293,7 @@ mod enrich_not_in_runnel {
         let diagnostics: Vec<Value> = serde_json::from_slice(&output.stderr).expect("diagnostics");
         assert_eq!(codes(&diagnostics), [NOT_IN_RUNNEL]);
         assert_eq!(diagnostics[0]["path"], "/enrich");
-        assert_eq!(diagnostics[0]["document"], "connection");
+        assert_eq!(diagnostics[0]["document"], "pipeline");
         assert_eq!(diagnostics[0]["message"], MESSAGE);
     }
 
@@ -301,13 +301,13 @@ mod enrich_not_in_runnel {
     fn run_and_serve_refuse_an_enrich_block_before_any_effect() {
         let project = project("run");
         let output = Command::new(env!("CARGO_BIN_EXE_runnel"))
-            .args(["run", "--json", "--connection"])
+            .args(["run", "--json", "--pipeline"])
             .arg(&project)
             .output()
             .expect("run the Runnel CLI");
         assert_refused(&output, "run");
         let output = Command::new(env!("CARGO_BIN_EXE_runnel"))
-            .args(["serve", "--port", "0", "--connection"])
+            .args(["serve", "--port", "0", "--pipeline"])
             .arg(&project)
             .output()
             .expect("run the Runnel CLI");

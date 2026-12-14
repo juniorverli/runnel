@@ -56,8 +56,8 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             .as_deref_mut()
             .ok_or(ExecutionError::Configuration)?;
         let identity = supervisor
-            .connection_id()
-            .and_then(|connection| self.plan.continuation_identity(connection, index))
+            .pipeline_id()
+            .and_then(|pipeline| self.plan.continuation_identity(pipeline, index))
             .ok_or(ExecutionError::Configuration)?;
         let begun = supervisor.continuation_begin(&identity, policy.max_age, &|| clock.now())?;
         let mut report = ContinuationStreamReport::default();

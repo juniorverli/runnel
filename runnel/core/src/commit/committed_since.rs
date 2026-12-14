@@ -1,4 +1,4 @@
-//! The commit history of one connection, read from the newest entry back to a run, for a publication
+//! The commit history of one pipeline, read from the newest entry back to a run, for a publication
 //! that must act on the committed runs it has not seen yet.
 //!
 //! The history is the pointer's inline window, oldest first, followed by the archive chain, which
@@ -15,7 +15,7 @@ use std::time::Duration;
 /// Where a publication starts reading the history.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HistoryAnchor {
-    /// The first entry the connection ever committed.
+    /// The first entry the pipeline ever committed.
     Beginning,
     /// The entries committed after this run's last entry.
     AfterRun(String),
@@ -28,7 +28,7 @@ pub enum HistoryAnchor {
 /// The store's error when an archive segment cannot be read and verified.
 pub fn committed_runs_after<S>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     pointer: &CommitPointer,
     anchor: &HistoryAnchor,
     timeout: Duration,
@@ -36,16 +36,11 @@ pub fn committed_runs_after<S>(
 where
     S: CommitControlPort + ?Sized,
 {
-    let (newest_first, stopper) = walk(
-        store,
-        connection_id,
-        pointer,
-        timeout,
-        |entry| match anchor {
+    let (newest_first, stopper) =
+        walk(store, pipeline_id, pointer, timeout, |entry| match anchor {
             HistoryAnchor::Beginning => false,
             HistoryAnchor::AfterRun(run) => entry.run_id == *run,
-        },
-    )?;
+        })?;
     match anchor {
         HistoryAnchor::Beginning => Ok(Some(oldest_first(newest_first))),
         HistoryAnchor::AfterRun(_) if stopper.is_some() => Ok(Some(oldest_first(newest_first))),
@@ -53,20 +48,20 @@ where
     }
 }
 
-/// The run ID of the newest entry in the history, or `None` when the connection has no history.
+/// The run ID of the newest entry in the history, or `None` when the pipeline has no history.
 ///
 /// # Errors
 /// The store's error when an archive segment cannot be read and verified.
 pub fn newest_committed_run<S>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     pointer: &CommitPointer,
     timeout: Duration,
 ) -> Result<Option<String>, CommitError>
 where
     S: CommitControlPort + ?Sized,
 {
-    let (_, stopper) = walk(store, connection_id, pointer, timeout, |_| true)?;
+    let (_, stopper) = walk(store, pipeline_id, pointer, timeout, |_| true)?;
     Ok(stopper)
 }
 
@@ -80,7 +75,7 @@ where
 /// The store's error when an archive segment cannot be read and verified.
 pub fn stream_view_before_run<S>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     pointer: &CommitPointer,
     run_id: &str,
     stream: &str,
@@ -102,7 +97,7 @@ where
         groups.push(entry.objects.clone());
         entry.mode != WriteMode::Append
     };
-    visit_newest_first(store, connection_id, pointer, timeout, &mut visit)?;
+    visit_newest_first(store, pipeline_id, pointer, timeout, &mut visit)?;
     Ok(groups.into_iter().rev().flatten().collect())
 }
 
@@ -110,7 +105,7 @@ where
 /// segments, until `visit` returns `true`.
 fn visit_newest_first<S>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     pointer: &CommitPointer,
     timeout: Duration,
     visit: &mut impl FnMut(&CommittedRun) -> bool,
@@ -124,7 +119,7 @@ where
     let mut history = HistoryReadContext::new(timeout, None);
     archive::walk_with_history(
         store,
-        connection_id,
+        pipeline_id,
         pointer.archive_head.as_ref(),
         timeout,
         &mut history,
@@ -137,7 +132,7 @@ where
 /// (newest first) and the run ID of the entry that stopped the walk, if any.
 fn walk<S>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     pointer: &CommitPointer,
     timeout: Duration,
     stop: impl Fn(&CommittedRun) -> bool,
@@ -156,7 +151,7 @@ where
     let mut stopper = None;
     archive::walk_with_history(
         store,
-        connection_id,
+        pipeline_id,
         pointer.archive_head.as_ref(),
         timeout,
         &mut history,

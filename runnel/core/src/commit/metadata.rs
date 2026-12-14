@@ -98,10 +98,10 @@ impl RecordGeneration {
 #[serde(deny_unknown_fields)]
 struct Allocation {
     version: u32,
-    connection_id: String,
+    pipeline_id: String,
     run_id: String,
     source_identity: String,
-    connection_identity: String,
+    pipeline_identity: String,
     destination_identity: String,
     refresh: BTreeMap<String, bool>,
     based_on: BTreeMap<String, i64>,
@@ -111,7 +111,7 @@ struct Allocation {
 #[allow(clippy::too_many_arguments)]
 fn active_pointer(
     store: &mut impl CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     run_id: &str,
     attempt_id: &str,
     owner: &str,
@@ -119,14 +119,14 @@ fn active_pointer(
     now: DateTime<Utc>,
     timeout: Duration,
 ) -> Result<(u64, CommitPointer), CommitError> {
-    if ![connection_id, run_id, attempt_id, owner]
+    if ![pipeline_id, run_id, attempt_id, owner]
         .into_iter()
         .all(valid_segment)
     {
         return Err(CommitError::InvalidPreparedOutput);
     }
     let current = store
-        .read(&pointer_path(connection_id), timeout)?
+        .read(&pointer_path(pipeline_id), timeout)?
         .ok_or(CommitError::FencedOwner)?;
     check_pointer_object(&current)?;
     let pointer = decode_pointer_for_write(&current.bytes, store)?;
@@ -154,7 +154,7 @@ fn active_pointer(
 #[allow(clippy::too_many_arguments)]
 pub fn reserve_record_metadata(
     store: &mut impl CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     run_id: &str,
     attempt_id: &str,
     owner: &str,
@@ -165,7 +165,7 @@ pub fn reserve_record_metadata(
 ) -> Result<(u64, BTreeMap<String, RecordContext>), CommitError> {
     let (generation, mut pointer) = active_pointer(
         store,
-        connection_id,
+        pipeline_id,
         run_id,
         attempt_id,
         owner,
@@ -233,16 +233,16 @@ pub fn reserve_record_metadata(
         .collect::<Result<BTreeMap<_, _>, CommitError>>()?;
     let candidate = Allocation {
         version: 1,
-        connection_id: connection_id.to_owned(),
+        pipeline_id: pipeline_id.to_owned(),
         run_id: run_id.to_owned(),
         source_identity: active.manifest_inputs.source_semantic_sha256.clone(),
-        connection_identity: active.manifest_inputs.connection_semantic_sha256.clone(),
+        pipeline_identity: active.manifest_inputs.pipeline_semantic_sha256.clone(),
         destination_identity: active.manifest_inputs.destination_semantic_sha256.clone(),
         refresh: modes,
         based_on,
         streams,
     };
-    let record_path = allocation_path(connection_id, run_id);
+    let record_path = allocation_path(pipeline_id, run_id);
     let allocation = if let Some(record) = store.read(&record_path, timeout)? {
         // A different invocation may have replaced this run's checkpoint ordinal.
         // Its immutable allocation predates those checkpoints, so resuming it would
@@ -301,7 +301,7 @@ pub fn reserve_record_metadata(
     if bytes.len() > MAX_POINTER_BYTES {
         return Err(CommitError::PointerTooLarge);
     }
-    let path = pointer_path(connection_id);
+    let path = pointer_path(pipeline_id);
     let written = match store.compare_and_swap(&path, Some(generation), bytes.clone(), timeout) {
         Ok(CasResult::Written { generation }) => generation,
         Ok(CasResult::Conflict) => return Err(CommitError::ConcurrentModification),
@@ -322,7 +322,7 @@ pub fn reserve_record_metadata(
             (
                 stream.clone(),
                 RecordContext {
-                    connection_id: connection_id.to_owned(),
+                    pipeline_id: pipeline_id.to_owned(),
                     record_offset: pointer.metadata_generations[&stream]
                         .reservation
                         .next_ordinal,
@@ -341,8 +341,8 @@ pub fn reserve_record_metadata(
     Ok((written, contexts))
 }
 
-fn allocation_path(connection_id: &str, run_id: &str) -> String {
-    format!("connections/{connection_id}/record-metadata/{run_id}.json")
+fn allocation_path(pipeline_id: &str, run_id: &str) -> String {
+    format!("pipelines/{pipeline_id}/record-metadata/{run_id}.json")
 }
 
 /// Validate the immutable format once, for both retry matching and lifecycle inspection.
@@ -353,7 +353,7 @@ fn read_allocation(record: super::VersionedObject) -> Result<Allocation, CommitE
     let allocation: Allocation =
         serde_json::from_slice(&record.bytes).map_err(|_| CommitError::InvalidPointer)?;
     if allocation.version != 1
-        || !valid_segment(&allocation.connection_id)
+        || !valid_segment(&allocation.pipeline_id)
         || !valid_segment(&allocation.run_id)
         || allocation.streams.is_empty()
         || allocation.streams.len() != allocation.refresh.len()
@@ -387,10 +387,10 @@ fn decode_allocation(
     candidate: &Allocation,
 ) -> Result<Allocation, CommitError> {
     let allocation = read_allocation(record)?;
-    if allocation.connection_id != candidate.connection_id
+    if allocation.pipeline_id != candidate.pipeline_id
         || allocation.run_id != candidate.run_id
         || allocation.source_identity != candidate.source_identity
-        || allocation.connection_identity != candidate.connection_identity
+        || allocation.pipeline_identity != candidate.pipeline_identity
         || allocation.destination_identity != candidate.destination_identity
         || allocation.refresh != candidate.refresh
         || allocation.streams.len() != candidate.streams.len()
@@ -414,7 +414,7 @@ fn decode_allocation(
 #[allow(clippy::too_many_arguments)]
 pub fn read_record_context(
     store: &mut impl CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     run_id: &str,
     attempt_id: &str,
     owner: &str,
@@ -425,7 +425,7 @@ pub fn read_record_context(
 ) -> Result<Option<RecordContext>, CommitError> {
     let (_, pointer) = active_pointer(
         store,
-        connection_id,
+        pipeline_id,
         run_id,
         attempt_id,
         owner,
@@ -433,7 +433,7 @@ pub fn read_record_context(
         now,
         timeout,
     )?;
-    record_context_in(&pointer, connection_id, run_id, attempt_id, stream)
+    record_context_in(&pointer, pipeline_id, run_id, attempt_id, stream)
 }
 
 /// The allocation of `stream` in a pointer a caller already holds: the context of the commit unit
@@ -441,7 +441,7 @@ pub fn read_record_context(
 /// the pointer it just wrote.
 pub fn record_context_in(
     pointer: &CommitPointer,
-    connection_id: &str,
+    pipeline_id: &str,
     run_id: &str,
     attempt_id: &str,
     stream: &str,
@@ -453,7 +453,7 @@ pub fn record_context_in(
         return Err(CommitError::FencedOwner);
     }
     Ok(Some(RecordContext {
-        connection_id: connection_id.to_owned(),
+        pipeline_id: pipeline_id.to_owned(),
         stream_key: stream.to_owned(),
         record_offset: state.reservation.next_ordinal,
         generation_id: state.reservation.generation_id,

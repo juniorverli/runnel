@@ -22,7 +22,7 @@ use runnel_enrich_cli::stats;
 use runnel_enrich_cli::store::{ProcessStores, ResultStore};
 use serde_json::{Value, json};
 
-const CONNECTION: &str = "surveys-topic";
+const PIPELINE: &str = "surveys-topic";
 const TABLE: &str = "memo_enrichment";
 const OPERATION: &str = "growth_topic";
 const ROWS: usize = 10;
@@ -124,7 +124,7 @@ struct Scenario {
 }
 
 impl Scenario {
-    /// A smart connection with the approved taxonomy `growth-topic@2` over `ROWS` memos.
+    /// A smart pipeline with the approved taxonomy `growth-topic@2` over `ROWS` memos.
     fn new(name: &str, others: usize, drift: Option<&'static str>) -> Self {
         Self::with_rows(name, ROWS, others, drift)
     }
@@ -136,7 +136,7 @@ impl Scenario {
         std::fs::write(world.dir.join("taxonomies/growth-topic.yaml"), APPROVED).unwrap();
         let behavior = Behavior::new(others);
         let fake = fake(&behavior);
-        let mut settings = Settings::new(CONNECTION, &fake.endpoint);
+        let mut settings = Settings::new(PIPELINE, &fake.endpoint);
         settings.ops = Ops::Smart;
         settings.drift = drift;
         Self {
@@ -147,12 +147,12 @@ impl Scenario {
         }
     }
 
-    fn connection(&self) -> PathBuf {
-        self.world.write_connection(&self.settings)
+    fn pipeline(&self) -> PathBuf {
+        self.world.write_pipeline(&self.settings)
     }
 
     fn run(&self, key: &str) -> (Option<i32>, Value, String) {
-        self.world.run(&self.connection(), key)
+        self.world.run(&self.pipeline(), key)
     }
 
     fn drift(&self, args: &[&str]) -> (Option<i32>, Value, String) {
@@ -160,7 +160,7 @@ impl Scenario {
         all.extend_from_slice(args);
         parsed(
             self.world
-                .enrich(&all, &self.connection())
+                .enrich(&all, &self.pipeline())
                 .output()
                 .expect("run runnel-enrich"),
         )
@@ -184,17 +184,17 @@ impl Scenario {
                     .to_string()
             })
             .collect();
-        stats::read_days(&self.store(), CONNECTION, &days).unwrap()
+        stats::read_days(&self.store(), PIPELINE, &days).unwrap()
     }
 
-    /// The names of the taxonomy objects of the connection, relative to `enrich/<connection>/`.
+    /// The names of the taxonomy objects of the pipeline, relative to `enrich/<pipeline>/`.
     fn taxonomy_objects(&self) -> Vec<String> {
         self.store()
-            .list_objects(&format!("enrich/{CONNECTION}/taxonomies/"))
+            .list_objects(&format!("enrich/{PIPELINE}/taxonomies/"))
             .unwrap()
             .into_iter()
             .filter_map(|name| {
-                name.strip_prefix(&format!("enrich/{CONNECTION}/taxonomies/growth-topic/"))
+                name.strip_prefix(&format!("enrich/{PIPELINE}/taxonomies/growth-topic/"))
                     .map(str::to_owned)
             })
             .collect()
@@ -204,7 +204,7 @@ impl Scenario {
         let text = self
             .store()
             .read_object(&format!(
-                "enrich/{CONNECTION}/taxonomies/growth-topic/v{version}.draft.yaml"
+                "enrich/{PIPELINE}/taxonomies/growth-topic/v{version}.draft.yaml"
             ))
             .unwrap()?;
         Some(serde_saphyr::from_str(&text).expect("a YAML draft"))
@@ -378,7 +378,7 @@ fn above_the_threshold_it_writes_exactly_one_draft_and_never_activates_it() {
     let text = s
         .store()
         .read_object(&format!(
-            "enrich/{CONNECTION}/taxonomies/growth-topic/v3.draft.yaml"
+            "enrich/{PIPELINE}/taxonomies/growth-topic/v3.draft.yaml"
         ))
         .unwrap();
     let (code, again, _) = s.drift(&["--min-items", "10", "--threshold", "0.15"]);
@@ -388,7 +388,7 @@ fn above_the_threshold_it_writes_exactly_one_draft_and_never_activates_it() {
     assert_eq!(
         s.store()
             .read_object(&format!(
-                "enrich/{CONNECTION}/taxonomies/growth-topic/v3.draft.yaml"
+                "enrich/{PIPELINE}/taxonomies/growth-topic/v3.draft.yaml"
             ))
             .unwrap(),
         text
@@ -454,7 +454,7 @@ fn the_window_leaves_out_older_days_and_only_the_active_version_counts() {
     // Ten days ago, all `other` under the active version; yesterday, all `other` under another one.
     stats::write_run(
         &s.store(),
-        CONNECTION,
+        PIPELINE,
         &[
             all_other("growth-topic@2", 10),
             all_other("growth-topic@1", 1),
@@ -503,8 +503,7 @@ fn the_daily_total_counts_the_spend_of_the_day_and_not_only_the_current_run() {
     let mut s = Scenario::new("cap-tokens", OTHERS, None);
     assert_eq!(s.run("key-1").0, Some(0));
     let (_, tokens) =
-        runnel_enrich_cli::spend::spent_on(&s.store(), CONNECTION, today().parse().unwrap())
-            .unwrap();
+        runnel_enrich_cli::spend::spent_on(&s.store(), PIPELINE, today().parse().unwrap()).unwrap();
     assert_eq!(
         tokens,
         ROWS as u64 * 3 * (responder::INPUT_TOKENS + responder::OUTPUT_TOKENS)
@@ -546,7 +545,7 @@ fn spend_of_another_day_does_not_count_against_today() {
         items: 1,
         classification: None,
     };
-    stats::write_run(&s.store(), CONNECTION, &[stat]).unwrap();
+    stats::write_run(&s.store(), PIPELINE, &[stat]).unwrap();
     s.settings.max_tokens = Some(20_000);
     let (code, result, stderr) = s.run("key-1");
     assert_eq!(code, Some(0), "{result} {stderr}");
@@ -562,8 +561,7 @@ fn drift_drafts_from_the_recorded_stats_and_calls_no_model_so_it_spends_no_token
     assert_eq!(s.run("key-1").0, Some(0));
     let calls_before = s._fake.seen().len();
     let (_, spent_before) =
-        runnel_enrich_cli::spend::spent_on(&s.store(), CONNECTION, today().parse().unwrap())
-            .unwrap();
+        runnel_enrich_cli::spend::spent_on(&s.store(), PIPELINE, today().parse().unwrap()).unwrap();
 
     // Even with an installation total that nothing could be paid from, the draft is written.
     let ledger = s.world.dir.join("ledger");
@@ -577,7 +575,7 @@ fn drift_drafts_from_the_recorded_stats_and_calls_no_model_so_it_spends_no_token
             "--threshold",
             "0.15",
         ],
-        &s.connection(),
+        &s.pipeline(),
     );
     command
         .env("RUNNEL_TOKEN_LIMIT", "1")
@@ -587,7 +585,6 @@ fn drift_drafts_from_the_recorded_stats_and_calls_no_model_so_it_spends_no_token
     assert_eq!(result["status"], "proposed", "{result}");
     assert_eq!(s._fake.seen().len(), calls_before, "drift called no model");
     let (_, spent_after) =
-        runnel_enrich_cli::spend::spent_on(&s.store(), CONNECTION, today().parse().unwrap())
-            .unwrap();
+        runnel_enrich_cli::spend::spent_on(&s.store(), PIPELINE, today().parse().unwrap()).unwrap();
     assert_eq!(spent_after, spent_before, "drift spent no tokens");
 }

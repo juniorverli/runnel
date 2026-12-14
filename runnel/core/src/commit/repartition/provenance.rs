@@ -16,7 +16,7 @@ pub(super) fn validate_snapshot_claim(
     timeout: Duration,
 ) -> Result<(u64, CommitPointer), CommitError> {
     check_cancel(cancel)?;
-    let (generation, pointer) = read_pointer(store, &plan.connection_id, timeout)?;
+    let (generation, pointer) = read_pointer(store, &plan.pipeline_id, timeout)?;
     let active = pointer
         .active_run
         .as_ref()
@@ -32,7 +32,7 @@ pub(super) fn validate_snapshot_claim(
         return Err(CommitError::LeaseExpired);
     }
     if active.manifest_inputs.source_semantic_sha256 != plan.source_semantic_sha256
-        || active.manifest_inputs.connection_semantic_sha256 != plan.connection_semantic_sha256
+        || active.manifest_inputs.pipeline_semantic_sha256 != plan.pipeline_semantic_sha256
         || active.manifest_inputs.destination_semantic_sha256
             != plan.target_destination_semantic_sha256
         || active.manifest_inputs.destination_type != plan.target_destination_type
@@ -89,13 +89,13 @@ fn maintenance_identity_matches(
             .iter()
             .any(|scope| scope.run_id == run && scope.attempt_id == attempt)
         && record.stream == plan.stream
-        && record.connection_id == plan.connection_id
+        && record.pipeline_id == plan.pipeline_id
         && record.target_identity == plan.source_identity
         && record.expected_mode == plan.expected_mode
         && record.manifest_inputs.destination_type == plan.target_destination_type
         && record.manifest_inputs.destination_bucket == plan.target_bucket
         && record.source_semantic_sha256 == plan.source_semantic_sha256
-        && record.connection_semantic_sha256 == plan.connection_semantic_sha256
+        && record.pipeline_semantic_sha256 == plan.pipeline_semantic_sha256
 }
 
 fn prove_maintenance_batch(
@@ -137,7 +137,7 @@ fn prove_maintenance_batch(
                 .ok_or(CommitError::InvalidPreparedOutput)?;
             cache.current = history.complete(commit::view_segments::read_segment(
                 store,
-                &plan.connection_id,
+                &plan.pipeline_id,
                 &plan.stream,
                 reference,
                 history.timeout(timeout)?,
@@ -259,7 +259,7 @@ pub(in crate::commit) fn indexed_repartition_batch<S: CommitControlPort + ?Sized
     if let Some(segment) = snapshot.view.segments.get(segment_index) {
         let objects = commit::view_segments::read_segment(
             store,
-            &plan.connection_id,
+            &plan.pipeline_id,
             &plan.stream,
             segment,
             timeout,
@@ -278,10 +278,10 @@ pub(in crate::commit) fn indexed_repartition_batch<S: CommitControlPort + ?Sized
 #[allow(clippy::too_many_arguments)]
 pub fn plan_repartition_segmented(
     store: &mut impl CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     stream: &str,
     source_semantic_sha256: &str,
-    connection_semantic_sha256: &str,
+    pipeline_semantic_sha256: &str,
     target_destination_semantic_sha256: &str,
     target_destination_type: &str,
     target_bucket: &str,
@@ -290,23 +290,20 @@ pub fn plan_repartition_segmented(
     target_identity: OutputIdentity,
     timeout: Duration,
 ) -> Result<RepartitionPlan, CommitError> {
-    if !commit::valid_segment(connection_id) || !commit::valid_stream_key(stream) {
+    if !commit::valid_segment(pipeline_id) || !commit::valid_stream_key(stream) {
         return Err(CommitError::InvalidPreparedOutput);
     }
     commit::external::known_destination(target_destination_type)?;
     let mut history = HistoryReadContext::new(timeout, None);
-    let (_, pointer) = history.complete(read_pointer(
-        store,
-        connection_id,
-        history.timeout(timeout)?,
-    ))?;
+    let (_, pointer) =
+        history.complete(read_pointer(store, pipeline_id, history.timeout(timeout)?))?;
     if pointer.active_run.is_some() || !pointer.metadata_generations.contains_key(stream) {
         return Err(CommitError::InvalidPreparedOutput);
     }
     if let Some(entry) = pointer.continuations.get(stream)
         && !commit::continuation::maintenance_abandonable(
             store,
-            connection_id,
+            pipeline_id,
             stream,
             entry,
             Utc::now(),
@@ -322,7 +319,7 @@ pub fn plan_repartition_segmented(
     if history
         .complete(commit::read_schema_document(
             store,
-            connection_id,
+            pipeline_id,
             &view.identity.schema,
             history.timeout(timeout)?,
         ))?
@@ -333,10 +330,10 @@ pub fn plan_repartition_segmented(
     let (view_sha256, checkpoint_sha256, metadata_sha256) = evidence(&pointer, stream)?;
     let mut plan = RepartitionPlan {
         version: 2,
-        connection_id: connection_id.into(),
+        pipeline_id: pipeline_id.into(),
         stream: stream.into(),
         source_semantic_sha256: source_semantic_sha256.into(),
-        connection_semantic_sha256: connection_semantic_sha256.into(),
+        pipeline_semantic_sha256: pipeline_semantic_sha256.into(),
         target_destination_semantic_sha256: target_destination_semantic_sha256.into(),
         target_destination_type: target_destination_type.into(),
         target_bucket: target_bucket.into(),
@@ -362,7 +359,7 @@ pub fn plan_repartition_segmented(
         .ok_or(CommitError::InvalidPreparedOutput)?;
     commit::view_segments::visit_view_objects_with_store(
         store,
-        connection_id,
+        pipeline_id,
         stream,
         view,
         timeout,
@@ -471,7 +468,7 @@ pub(super) fn verify_producer_batch(
     let mut proven = std::collections::BTreeSet::new();
     for object in &plan.source_objects {
         history.check()?;
-        let staging_prefix = paths::staging_prefix(&plan.target_prefix, &plan.connection_id);
+        let staging_prefix = paths::staging_prefix(&plan.target_prefix, &plan.pipeline_id);
         let suffix = object
             .path
             .strip_prefix(&staging_prefix)
@@ -496,7 +493,7 @@ pub(super) fn verify_producer_batch(
                 }
                 let scope = paths::attempt_staging_prefix(
                     &plan.target_prefix,
-                    &plan.connection_id,
+                    &plan.pipeline_id,
                     run,
                     attempt,
                 );
@@ -506,7 +503,7 @@ pub(super) fn verify_producer_batch(
             }
             let reference = commit::find_run_terminal_outcome_with_history(
                 store,
-                &plan.connection_id,
+                &plan.pipeline_id,
                 pointer,
                 run,
                 timeout,
@@ -518,12 +515,7 @@ pub(super) fn verify_producer_batch(
                 &reference,
                 history.timeout(timeout)?,
             ))?;
-            commit::run_manifest::terminal_run_status(
-                &reference,
-                &bytes,
-                &plan.connection_id,
-                run,
-            )?;
+            commit::run_manifest::terminal_run_status(&reference, &bytes, &plan.pipeline_id, run)?;
             let producer_objects = if paths::is_maintenance_path(&reference.path) {
                 let record = decode_repartition_record(&reference, &bytes)?;
                 if record.run_id != run
@@ -534,20 +526,20 @@ pub(super) fn verify_producer_batch(
                             .iter()
                             .any(|scope| scope.run_id == run && scope.attempt_id == attempt))
                     || record.stream != plan.stream
-                    || record.connection_id != plan.connection_id
+                    || record.pipeline_id != plan.pipeline_id
                     || record.target_identity != plan.source_identity
                     || record.expected_mode != plan.expected_mode
                     || record.manifest_inputs.destination_type != plan.target_destination_type
                     || record.manifest_inputs.destination_bucket != plan.target_bucket
                     || record.source_semantic_sha256 != plan.source_semantic_sha256
-                    || record.connection_semantic_sha256 != plan.connection_semantic_sha256
+                    || record.pipeline_semantic_sha256 != plan.pipeline_semantic_sha256
                 {
                     return Err(CommitError::InvalidPreparedOutput);
                 }
                 if record.version == 2 {
                     let scope = paths::attempt_staging_prefix(
                         &plan.target_prefix,
-                        &plan.connection_id,
+                        &plan.pipeline_id,
                         run,
                         attempt,
                     );
@@ -581,12 +573,12 @@ pub(super) fn verify_producer_batch(
             } else if reference.path.starts_with("commits/") {
                 let record: PreparedCommitRecord =
                     serde_json::from_slice(&bytes).map_err(|_| CommitError::InvalidManifest)?;
-                if record.connection_id != plan.connection_id
+                if record.pipeline_id != plan.pipeline_id
                     || record.run_id != run
                     || record.attempt_id != attempt
                     || record.manifest_inputs.source_semantic_sha256 != plan.source_semantic_sha256
-                    || record.manifest_inputs.connection_semantic_sha256
-                        != plan.connection_semantic_sha256
+                    || record.manifest_inputs.pipeline_semantic_sha256
+                        != plan.pipeline_semantic_sha256
                 {
                     return Err(CommitError::InvalidPreparedOutput);
                 }
@@ -611,7 +603,7 @@ pub(super) fn verify_producer_batch(
                     || history
                         .complete(commit::read_schema_document(
                             store,
-                            &plan.connection_id,
+                            &plan.pipeline_id,
                             &entry.identity.schema,
                             history.timeout(timeout)?,
                         ))?
@@ -623,12 +615,8 @@ pub(super) fn verify_producer_batch(
             } else {
                 return Err(CommitError::InvalidPreparedOutput);
             };
-            let scope = paths::attempt_staging_prefix(
-                &plan.target_prefix,
-                &plan.connection_id,
-                run,
-                attempt,
-            );
+            let scope =
+                paths::attempt_staging_prefix(&plan.target_prefix, &plan.pipeline_id, run, attempt);
             for candidate in plan
                 .source_objects
                 .iter()

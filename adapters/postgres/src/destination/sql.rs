@@ -125,13 +125,13 @@ pub(crate) fn create_table_sql(target: &str, columns: &[Column], keys: &[String]
     )
 }
 
-/// The marker a table carries in its comment when the destination created it for a connection.
-pub(crate) fn ownership_marker(connection_id: &str) -> String {
-    format!("runnel:v1:{connection_id}")
+/// The marker a table carries in its comment when the destination created it for a pipeline.
+pub(crate) fn ownership_marker(pipeline_id: &str) -> String {
+    format!("runnel:v1:{pipeline_id}")
 }
 
 /// `COMMENT ON TABLE` takes a literal, not a bind parameter. The marker is built from a
-/// connection id that is a validated path segment, and quotes are doubled regardless.
+/// pipeline id that is a validated path segment, and quotes are doubled regardless.
 pub(crate) fn comment_sql(target: &str, marker: &str) -> String {
     format!(
         "COMMENT ON TABLE {target} IS '{}'",

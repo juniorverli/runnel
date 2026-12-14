@@ -1,7 +1,7 @@
 # Google Sheets source type reference: the source document the sheets family compiles
 # (adapters/sheets/src/lib.rs, compile; the runnel binary registers the family with the `sheets`
 # feature). The document declares the tabs of a spreadsheet and their column names, and it takes no
-# other top-level key than config_schema, which describes the values of the connection's config
+# other top-level key than config_schema, which describes the values of the pipeline's config
 # (the spreadsheet and batch_size). Every selected tab is read with sync_mode full_refresh.
 config_schema:
   type: object

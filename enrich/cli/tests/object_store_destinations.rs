@@ -1,5 +1,5 @@
 //! A Runnel Enrich stage on Amazon S3 and on Azure Blob Storage, each behind an in-memory loopback double:
-//! the enriched rows are objects under the output's own connection, and nothing is written under
+//! the enriched rows are objects under the output's own pipeline, and nothing is written under
 //! the stream the stage read.
 #![cfg(any(feature = "s3", feature = "azure"))]
 
@@ -23,11 +23,11 @@ fn run_stage(name: &str, destination: &str, environment: &[(&str, &str)]) {
     // The fixture writes a local directory: this test replaces it with the object store.
     let mut settings = Settings::new("surveys-objects", &fake.endpoint);
     settings.destination = Some(destination.to_owned());
-    let connection = world.write_connection(&settings);
+    let pipeline = world.write_pipeline(&settings);
     let output = world
         .enrich(
             &["run", "--json", "--idempotency-key", "objects-1"],
-            &connection,
+            &pipeline,
         )
         .envs(environment.iter().copied())
         .output()
@@ -37,7 +37,7 @@ fn run_stage(name: &str, destination: &str, environment: &[(&str, &str)]) {
     assert_eq!(result["items"], 2, "{result}");
 }
 
-/// The stage's table is the only data written: Parquet under the output's connection.
+/// The stage's table is the only data written: Parquet under the output's pipeline.
 fn assert_only_the_stage_table(keys: &[String]) {
     let data: Vec<&String> = keys
         .iter()

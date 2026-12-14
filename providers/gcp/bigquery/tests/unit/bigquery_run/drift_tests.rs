@@ -3,7 +3,7 @@
 //! runtime and commit protocol against an in-memory control store and a provider double that keeps
 //! its tables, so what the second run does to the table (a PATCH) or does not do (anything at
 //! all) is read from what the provider received.
-use crate::fixture_connection;
+use crate::fixture_pipeline;
 use crate::tests::{FakeBigQueryAuth, FakeStorage};
 use crate::*;
 use runnel_core::commit::TerminalStatus;
@@ -221,14 +221,14 @@ fn load(
     )
     .unwrap();
     std::fs::write(
-        root.join("connection.yaml"),
+        root.join("pipeline.yaml"),
         "id: test\nstreams:\n  - name: items\n    sync_mode: full_refresh\n",
     )
     .unwrap();
     std::fs::write(root.join("destination.yaml"), destination).unwrap();
-    let loaded = fixture_connection::load(
+    let loaded = fixture_pipeline::load(
         &root.join("manifest.json"),
-        &root.join("connection.yaml"),
+        &root.join("pipeline.yaml"),
         &root.join("destination.yaml"),
     );
     std::fs::remove_dir_all(&root).unwrap();

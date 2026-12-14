@@ -5,12 +5,12 @@
 //!   activates anything.
 //! - `runnel-enrich taxonomy approve` checks a draft a person edited, stamps it approved and writes the
 //!   approved file into the configuration repository ([`approve`]). When the classification
-//!   reclassifies on a version change it also writes the backfill connection stub ([`backfill`]).
+//!   reclassifies on a version change it also writes the backfill pipeline stub ([`backfill`]).
 //!
 //! - `runnel-enrich taxonomy drift` sums the stats of the runs over a window and, when the share of `other`
 //!   passes the threshold, drafts the next version ([`drift`]).
 //!
-//! All the commands load the connection offline like `runnel-enrich validate` and exit with `0` on success,
+//! All the commands load the pipeline offline like `runnel-enrich validate` and exit with `0` on success,
 //! `2` when they refuse before changing anything (invalid documents, an invalid draft, nothing to
 //! sample), and `3` when the model or a store fails after the work began.
 
@@ -45,7 +45,7 @@ pub enum TaxonomyCommand {
     /// before any call (invalid documents, no text to sample), 3 the model or the store failed.
     Propose(Box<ProposeArgs>),
     /// Check an edited draft, stamp it approved and write the approved taxonomy file. With
-    /// `on_version_change: reclassify` also write the backfill connection stub. Exit codes: 0 done,
+    /// `on_version_change: reclassify` also write the backfill pipeline stub. Exit codes: 0 done,
     /// 2 refused (the draft is invalid, or the file in the repository is as new or newer), 3 a file
     /// could not be written.
     Approve(Box<ApproveArgs>),
@@ -59,14 +59,14 @@ pub enum TaxonomyCommand {
     Drift(Box<DriftArgs>),
 }
 
-/// The documents of a connection, as every Runnel Enrich command names them.
+/// The documents of a pipeline, as every Runnel Enrich command names them.
 #[derive(clap::Args, Clone, Default)]
 pub struct Documents {
-    /// Connection document that holds the `enrich` block. It names its source and
+    /// Pipeline document that holds the `enrich` block. It names its source and
     /// destination documents itself.
     #[arg(long)]
-    pub connection: Option<PathBuf>,
-    /// The stage of the Connection: its key under `enrich`. Needed only when the Connection holds
+    pub pipeline: Option<PathBuf>,
+    /// The stage of the Pipeline: its key under `enrich`. Needed only when the Pipeline holds
     /// more than one.
     #[arg(long)]
     pub stage: Option<String>,
@@ -75,7 +75,7 @@ pub struct Documents {
 impl Documents {
     pub fn validate_args(&self) -> ValidateArgs {
         ValidateArgs {
-            connection: self.connection.clone(),
+            pipeline: self.pipeline.clone(),
             stage: self.stage.clone(),
             json: false,
         }
@@ -97,7 +97,7 @@ pub struct Target<'a> {
     pub table: &'a str,
     pub operation: &'a Operation,
     pub classification: &'a Classification,
-    /// The taxonomy file as the connection spells it, relative to the connection's directory.
+    /// The taxonomy file as the pipeline spells it, relative to the pipeline's directory.
     pub file: &'a str,
 }
 
@@ -159,15 +159,15 @@ pub fn select<'a>(
     let named: Vec<&str> = found.iter().map(|t| t.operation.name.as_str()).collect();
     let detail = match (operation, named.is_empty()) {
         (Some(wanted), true) => format!("`{wanted}` is not a classification with a taxonomy file"),
-        (None, true) => "the connection has no classification with a taxonomy file".to_owned(),
+        (None, true) => "the pipeline has no classification with a taxonomy file".to_owned(),
         _ => format!("several classifications fit: {}", named.join(", ")),
     };
     Err(Failure(vec![
         Diagnostic::new(
             "ENR-TAXONOMY-OPERATION-UNKNOWN",
-            "connection",
+            "pipeline",
             "/enrich/outputs",
-            "The connection has no single smart classification the command could act on.",
+            "The pipeline has no single smart classification the command could act on.",
         )
         .with_detail(detail),
     ]))

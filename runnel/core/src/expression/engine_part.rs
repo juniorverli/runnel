@@ -1,7 +1,7 @@
 //! A template the native grammar does not recognise, evaluated by the engine behind the
 //! `template_engine` seam. The template stays usable only when the engine's reading of it can name
 //! every `config` key it reads, so the callers' secret checks, which compare those keys with the
-//! connection's secret references, hold for it exactly as for the native grammar.
+//! pipeline's secret references, hold for it exactly as for the native grammar.
 use super::{Context, Page, Result, invalid};
 use crate::execution::ExecutionError;
 use crate::template_engine::{

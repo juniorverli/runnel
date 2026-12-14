@@ -3,21 +3,21 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 
-const CONNECTION_PATH: &str = "connections/pokeapi/connection.yaml";
+const PIPELINE_PATH: &str = "pipelines/pokeapi/pipeline.yaml";
 const MANIFEST_PATH: &str = "manifests/pokeapi/manifest.yaml";
-const WORKFLOW_PATH: &str = ".github/workflows/validate-connections.yml";
+const WORKFLOW_PATH: &str = ".github/workflows/validate-pipelines.yml";
 
-struct ConnectionsRepository(PathBuf);
+struct PipelinesRepository(PathBuf);
 
-impl ConnectionsRepository {
+impl PipelinesRepository {
     fn new() -> Self {
         let root = std::env::temp_dir().join(format!("runnel-usage-{}", uuid::Uuid::new_v4()));
         fs::create_dir(&root).unwrap();
         let repository = Self(root);
         repository.write(
-            CONNECTION_PATH,
+            PIPELINE_PATH,
             r#"api_version: runnel/v1
-kind: connection
+kind: pipeline
 id: pokeapi
 source:
   manifest: pokeapi
@@ -56,7 +56,7 @@ streams:
     }
 }
 
-impl Drop for ConnectionsRepository {
+impl Drop for PipelinesRepository {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
@@ -80,29 +80,29 @@ fn help_succeeds_and_invalid_arguments_are_usage_errors() {
 
 #[cfg(all(feature = "http", feature = "localfs"))]
 #[test]
-fn inspect_command_outputs_json_for_connection_file() {
-    let repository = ConnectionsRepository::new();
+fn inspect_command_outputs_json_for_pipeline_file() {
+    let repository = PipelinesRepository::new();
     let output = Command::new(env!("CARGO_BIN_EXE_runnel"))
         .args(["--json", "inspect", "--file"])
-        .arg(repository.0.join(CONNECTION_PATH))
+        .arg(repository.0.join(PIPELINE_PATH))
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(0));
     let summary: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(
         summary,
-        serde_json::json!({"config": {"page_size": 200}, "kind": "connection", "selected_streams": 1})
+        serde_json::json!({"config": {"page_size": 200}, "kind": "pipeline", "selected_streams": 1})
     );
 }
 
 // The template names a declarative source and a `local` destination, so the build must compile both.
 #[cfg(all(feature = "http", feature = "localfs"))]
 #[test]
-fn validate_accepts_connections_repository_template() {
-    let repository = ConnectionsRepository::new();
+fn validate_accepts_pipelines_repository_template() {
+    let repository = PipelinesRepository::new();
     let output = Command::new(env!("CARGO_BIN_EXE_runnel"))
-        .args(["--json", "validate", "--connection"])
-        .arg(repository.0.join(CONNECTION_PATH))
+        .args(["--json", "validate", "--pipeline"])
+        .arg(repository.0.join(PIPELINE_PATH))
         .current_dir(&repository.0)
         .output()
         .unwrap();
@@ -121,11 +121,11 @@ fn validate_accepts_connections_repository_template() {
 }
 
 #[test]
-fn connections_repository_template_uses_one_connection_document_and_valid_workflow_yaml() {
-    let repository = ConnectionsRepository::new();
+fn pipelines_repository_template_uses_one_pipeline_document_and_valid_workflow_yaml() {
+    let repository = PipelinesRepository::new();
     repository.write(
         WORKFLOW_PATH,
-        r#"name: Validate connections
+        r#"name: Validate pipelines
 on:
   pull_request:
 jobs:
@@ -133,7 +133,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: runnel validate --connection connections/pokeapi/connection.yaml
+      - run: runnel validate --pipeline pipelines/pokeapi/pipeline.yaml
 "#,
     );
     let read_yaml = |path: &str| -> serde_json::Value {
@@ -141,12 +141,12 @@ jobs:
         serde_saphyr::from_str(&text).unwrap_or_else(|error| panic!("{path}: {error}"))
     };
 
-    let connection = read_yaml(CONNECTION_PATH);
-    assert_eq!(connection["kind"], "connection");
-    assert_eq!(connection["source"]["manifest"], "pokeapi");
-    assert_eq!(connection["source"]["config"]["page_size"], 200);
-    assert_eq!(connection["destination"]["manifest"], "local");
-    assert_eq!(connection["streams"][0]["name"], "pokemon");
+    let pipeline = read_yaml(PIPELINE_PATH);
+    assert_eq!(pipeline["kind"], "pipeline");
+    assert_eq!(pipeline["source"]["manifest"], "pokeapi");
+    assert_eq!(pipeline["source"]["config"]["page_size"], 200);
+    assert_eq!(pipeline["destination"]["manifest"], "local");
+    assert_eq!(pipeline["streams"][0]["name"], "pokemon");
 
     let manifest = read_yaml(MANIFEST_PATH);
     assert_eq!(manifest["kind"], "manifest");
@@ -162,8 +162,8 @@ jobs:
 
 #[cfg(all(feature = "http", feature = "localfs"))]
 #[test]
-fn inspection_never_prints_a_literal_connection_credential() {
-    let repository = ConnectionsRepository::new();
+fn inspection_never_prints_a_literal_pipeline_credential() {
+    let repository = PipelinesRepository::new();
     let credential = "sensitive-inspection-fixture-73912";
     repository.write(
         "manifests/items/manifest.yaml",
@@ -182,13 +182,13 @@ streams:
     path: items
 "#,
     );
-    let path = "connections/invalid/connection.yaml";
+    let path = "pipelines/invalid/pipeline.yaml";
     repository.write(
         path,
         &format!(
             r#"
 api_version: runnel/v1
-kind: connection
+kind: pipeline
 id: invalid
 source:
   manifest: items
@@ -225,11 +225,11 @@ streams:
 
 #[test]
 fn inspection_parse_errors_use_a_generic_message() {
-    let repository = ConnectionsRepository::new();
-    let path = "connections/malformed/connection.yaml";
+    let repository = PipelinesRepository::new();
+    let path = "pipelines/malformed/pipeline.yaml";
     repository.write(
         path,
-        "kind: connection\nsource: {token: sensitive-malformed-fixture-73912",
+        "kind: pipeline\nsource: {token: sensitive-malformed-fixture-73912",
     );
     for flags in [&["--json"][..], &[][..]] {
         let output = Command::new(env!("CARGO_BIN_EXE_runnel"))

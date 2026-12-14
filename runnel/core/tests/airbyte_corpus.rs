@@ -1,5 +1,5 @@
-#[path = "../../../dev/test-fixtures/src/connection.rs"]
-mod fixture_connection;
+#[path = "../../../dev/test-fixtures/src/pipeline.rs"]
+mod fixture_pipeline;
 
 use chrono::{DateTime, TimeZone, Utc};
 mod common;
@@ -314,9 +314,9 @@ fn in_repository_airbyte_format_corpus_validates_and_runs_against_offline_fixtur
         );
 
         let examples = root.join("examples").join(source);
-        let configuration = fixture_connection::load(
+        let configuration = fixture_pipeline::load(
             &manifest,
-            &examples.join("connection.yaml"),
+            &examples.join("pipeline.yaml"),
             &examples.join("destination.yaml"),
         )
         .unwrap_or_else(|failure| {
@@ -378,8 +378,8 @@ fn in_repository_airbyte_format_corpus_validates_and_runs_against_offline_fixtur
 
         // A source-only plan checks raw source semantics; the destination plan
         // checks mapping separately. Both use the incremental-capable entrypoint.
-        let source_connection = serde_saphyr::from_str(
-            &std::fs::read_to_string(examples.join("connection.yaml")).unwrap(),
+        let source_pipeline = serde_saphyr::from_str(
+            &std::fs::read_to_string(examples.join("pipeline.yaml")).unwrap(),
         )
         .unwrap();
         // The corpus manifest is importer input: the loader reads the manifest the importer makes.
@@ -388,9 +388,9 @@ fn in_repository_airbyte_format_corpus_validates_and_runs_against_offline_fixtur
         std::fs::create_dir_all(&converted_dir).unwrap();
         let converted = converted_dir.join(format!("{source}.yaml"));
         std::fs::copy(&manifest, &converted).unwrap();
-        fixture_connection::native::nativize(&converted);
+        fixture_pipeline::native::nativize(&converted);
         let source_configuration =
-            runnel_core::load_source_execution(&converted, source_connection).unwrap();
+            runnel_core::load_source_execution(&converted, source_pipeline).unwrap();
         let _ = std::fs::remove_dir_all(&converted_dir);
         for mode in [Mode::Read, Mode::Extract] {
             let mut http = FixtureHttp {
@@ -456,12 +456,12 @@ fn in_repository_airbyte_format_corpus_validates_and_runs_against_offline_fixtur
         if source == "source-tallyman-rates" {
             let variants = [
                 (
-                    "connection-full-refresh.yaml",
+                    "pipeline-full-refresh.yaml",
                     "destination-full-refresh.yaml",
                     false,
                 ),
                 (
-                    "connection-incremental.yaml",
+                    "pipeline-incremental.yaml",
                     "destination-incremental.yaml",
                     true,
                 ),
@@ -469,16 +469,16 @@ fn in_repository_airbyte_format_corpus_validates_and_runs_against_offline_fixtur
             let mut reference_records = None;
             let mut reference_identity = None;
             let mut control = ReferenceControl::default();
-            for (connection_file, destination_file, incremental) in variants {
-                let configuration = fixture_connection::load(
+            for (pipeline_file, destination_file, incremental) in variants {
+                let configuration = fixture_pipeline::load(
                     &manifest,
-                    &examples.join(connection_file),
+                    &examples.join(pipeline_file),
                     &examples.join(destination_file),
                 )
                 .unwrap_or_else(|failure| {
-                    panic!("reference-run configuration failed for {connection_file}: {failure}")
+                    panic!("reference-run configuration failed for {pipeline_file}: {failure}")
                 });
-                assert_eq!(configuration.connection_id, "source-tallyman-rates");
+                assert_eq!(configuration.pipeline_id, "source-tallyman-rates");
                 if let Some(identity) = &reference_identity {
                     assert_eq!(&configuration.output_identity, identity);
                 } else {
@@ -529,7 +529,7 @@ fn in_repository_airbyte_format_corpus_validates_and_runs_against_offline_fixtur
                         &BTreeMap::new(),
                     )
                     .unwrap_or_else(|error| {
-                        panic!("offline {connection_file} execution failed: {error:?}")
+                        panic!("offline {pipeline_file} execution failed: {error:?}")
                     });
                 assert_eq!(http.requests, 1);
                 assert_eq!(outcome.outcome.report.records, 1);
@@ -555,7 +555,7 @@ fn in_repository_airbyte_format_corpus_validates_and_runs_against_offline_fixtur
                 }
             }
             let pointer: runnel_core::commit::CommitPointer = serde_json::from_slice(
-                &control.objects["connections/source-tallyman-rates/commit-pointer.json"].bytes,
+                &control.objects["pipelines/source-tallyman-rates/commit-pointer.json"].bytes,
             )
             .expect("both reference runs must leave a valid commit pointer");
             assert_eq!(pointer.history.len(), 2);

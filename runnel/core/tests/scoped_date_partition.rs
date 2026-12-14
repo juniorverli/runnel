@@ -1,8 +1,8 @@
-//! Several streams of one connection under a date-partitioned object destination: a plain
+//! Several streams of one pipeline under a date-partitioned object destination: a plain
 //! listing and two children of hidden parents. A child's output identity binds its routing and
-//! the connection config, and each stream keeps an identity of its own.
-#[path = "../../../dev/test-fixtures/src/connection.rs"]
-mod fixture_connection;
+//! the pipeline config, and each stream keeps an identity of its own.
+#[path = "../../../dev/test-fixtures/src/pipeline.rs"]
+mod fixture_pipeline;
 
 mod common;
 
@@ -126,13 +126,13 @@ fn destination(format: &str) -> Value {
 struct Project {
     documents: Documents,
     source: Value,
-    connection: Value,
+    pipeline: Value,
     destination: Value,
 }
 
 impl Project {
     fn new(format: &str, streams: &[&str]) -> Self {
-        let connection = json!({
+        let pipeline = json!({
             "id": "scoped-date-partition-example",
             "streams": streams
                 .iter()
@@ -144,15 +144,15 @@ impl Project {
         Self {
             documents: Documents::new(),
             source: source_manifest(),
-            connection,
+            pipeline,
             destination: destination(format),
         }
     }
 
     fn load(&self) -> Result<ValidatedConfiguration, ValidationFailure> {
-        fixture_connection::load(
+        fixture_pipeline::load(
             &self.documents.write("source", &self.source),
-            &self.documents.write("connection", &self.connection),
+            &self.documents.write("pipeline", &self.pipeline),
             &self.documents.write("destination", &self.destination),
         )
     }
@@ -196,18 +196,18 @@ fn each_selected_stream_binds_its_own_scope_for_both_formats() {
 
         // A composed stream binds only the config keys and source definition that it references;
         // the plain stream binds neither, and unreferenced config keys bind nothing.
-        project.connection["config"]["unused"] = json!("ignored");
+        project.pipeline["config"]["unused"] = json!("ignored");
         assert_eq!(
             identities(&project.load().unwrap()),
             original,
             "{format}: unreferenced config"
         );
-        project.connection["config"]["account"] = json!("two");
+        project.pipeline["config"]["account"] = json!("two");
         let changed = identities(&project.load().unwrap());
         assert_eq!(changed[0], original[0], "{format}: plain stream, config");
         assert_ne!(changed[1], original[1], "{format}: items, config");
         assert_ne!(changed[2], original[2], "{format}: notes, config");
-        project.connection["config"]["account"] = json!("one");
+        project.pipeline["config"]["account"] = json!("one");
         assert_eq!(identities(&project.load().unwrap()), original, "{format}");
 
         // A routing change of one child rebinds only that child, never unrelated streams.
@@ -302,7 +302,7 @@ fn mutable_secret_versions_are_refused_when_a_selected_stream_binds_its_scope() 
     for format in ["avro", "parquet"] {
         let admitted = |streams: &[&str]| {
             let mut project = Project::new(format, streams);
-            project.connection["secrets"]["api_key"] = json!(MUTABLE);
+            project.pipeline["secrets"]["api_key"] = json!(MUTABLE);
             project.load()
         };
         // A plain stream binds no scope, so a mutable reference stays admitted for it.

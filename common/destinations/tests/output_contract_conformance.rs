@@ -15,7 +15,7 @@ use runnel_core::output_contract::{
 use runnel_destinations::devnull::DevNullSink;
 use serde_json::{Value, json};
 
-const CONNECTION: &str = "conn-devnull";
+const PIPELINE: &str = "conn-devnull";
 const RUN: &str = "run-1";
 const STREAM_KEY: &str = "[null,\"items\"]";
 
@@ -29,7 +29,7 @@ fn instant(text: &str) -> DateTime<Utc> {
 fn sink(started: DateTime<Utc>) -> DevNullSink {
     DevNullSink {
         load: RunLoad::new(
-            CONNECTION,
+            PIPELINE,
             RUN,
             "attempt-1",
             started,
@@ -95,7 +95,7 @@ fn conforms_to_output_contract() {
         rows.push(stored_row(record, &derived));
     }
     let facts = conformance::RunFacts {
-        connection_id: CONNECTION.to_owned(),
+        pipeline_id: PIPELINE.to_owned(),
         run_id: RUN.to_owned(),
         stream_key: STREAM_KEY.to_owned(),
         records,

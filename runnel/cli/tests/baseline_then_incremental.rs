@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use std::{collections::BTreeMap, time::Duration};
 use support::{FixtureDir, Store};
 
-const CONNECTION: &str = "orders-history-handoff";
+const PIPELINE: &str = "orders-history-handoff";
 const STREAM: &str = "[null,\"order_details\"]";
 const TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_BYTES: usize = 2 * 1024 * 1024;
@@ -49,7 +49,7 @@ fn register_rules() {
 }
 
 /// A native manifest: `order_details` reads one detail request for each order the `orders`
-/// listing names. The connection chooses `full_refresh` or `incremental` for it. Turning the
+/// listing names. The pipeline chooses `full_refresh` or `incremental` for it. Turning the
 /// incremental read on in the config (`order_details_incremental`) derives `details_start_date`
 /// from `start_date` with `config_normalization`, and that date is where the cursors start.
 fn source_manifest() -> Value {
@@ -175,14 +175,14 @@ fn load_in_mode(
     } else {
         ("full_refresh", "  {}\n")
     };
-    let connection = dir.write(
+    let pipeline = dir.write(
         if incremental {
             "incremental.yaml"
         } else {
             "baseline.yaml"
         },
         &format!(
-            "id: {CONNECTION}\nstreams:\n- name: order_details\n  sync_mode: {mode}\n{selection}config:\n{config}secrets:\n  api_key: projects/12345/secrets/example-api-key/versions/latest\n"
+            "id: {PIPELINE}\nstreams:\n- name: order_details\n  sync_mode: {mode}\n{selection}config:\n{config}secrets:\n  api_key: projects/12345/secrets/example-api-key/versions/latest\n"
         ),
     );
     let destination = dir.write(
@@ -207,7 +207,7 @@ schema:
 "#
         .replace("WRITE_MODE", write_mode),
     );
-    support::load_files(&source, &connection, &destination)
+    support::load_files(&source, &pipeline, &destination)
         .unwrap_or_else(|error| panic!("neutral baseline/incremental fixture must load: {error:?}"))
 }
 
@@ -374,7 +374,7 @@ fn execute_run(
             ConfiguredRecordSink::new_for_selection(
                 objects,
                 destination,
-                CONNECTION.into(),
+                PIPELINE.into(),
                 run_id.into(),
                 "attempt".into(),
                 BatchLimits {
@@ -422,7 +422,7 @@ fn run(
 fn pointer(store: &mut Store) -> commit::CommitPointer {
     let object = store
         .read(
-            &format!("connections/{CONNECTION}/commit-pointer.json"),
+            &format!("pipelines/{PIPELINE}/commit-pointer.json"),
             TIMEOUT,
         )
         .unwrap()
@@ -444,7 +444,7 @@ fn cursor_dates(pointer: &commit::CommitPointer) -> Vec<String> {
 }
 
 fn rows(store: &mut Store) -> Vec<(i64, String)> {
-    let view = commit::resolve_stream_view(store, CONNECTION, STREAM, TIMEOUT)
+    let view = commit::resolve_stream_view(store, PIPELINE, STREAM, TIMEOUT)
         .unwrap()
         .unwrap();
     let mut rows = Vec::new();
@@ -481,7 +481,7 @@ fn full_refresh_baseline_survives_incremental_append_interruption_and_resume() {
     let mut first = OrdersApi::new(Phase::Baseline);
     run(&baseline, &mut store, "baseline", &mut first);
     assert!(!pointer(&mut store).cursor_states.contains_key(STREAM));
-    let (_, definition) = commit::read_stream_definition(&mut store, CONNECTION, STREAM, TIMEOUT)
+    let (_, definition) = commit::read_stream_definition(&mut store, PIPELINE, STREAM, TIMEOUT)
         .unwrap()
         .unwrap();
     assert!(definition.primary_key.is_empty());
@@ -492,7 +492,7 @@ fn full_refresh_baseline_survives_incremental_append_interruption_and_resume() {
 
     let mut initial = OrdersApi::new(Phase::Initial);
     run(&incremental, &mut store, "initial", &mut initial);
-    let (_, definition) = commit::read_stream_definition(&mut store, CONNECTION, STREAM, TIMEOUT)
+    let (_, definition) = commit::read_stream_definition(&mut store, PIPELINE, STREAM, TIMEOUT)
         .unwrap()
         .unwrap();
     assert_eq!(definition.primary_key, [vec!["id".to_owned()]]);
@@ -658,7 +658,7 @@ fn assert_cursor_refusal(
     let record = pointer(store)
         .terminal_outcomes
         .into_iter()
-        .find(|outcome| outcome.path == format!("outcomes/{CONNECTION}/{run_id}/attempt.json"))
+        .find(|outcome| outcome.path == format!("outcomes/{PIPELINE}/{run_id}/attempt.json"))
         .unwrap();
     let json: Value =
         serde_json::from_slice(&store.read(&record.path, TIMEOUT).unwrap().unwrap().bytes).unwrap();
@@ -701,15 +701,14 @@ fn a_quality_refusal_keeps_its_code_and_observations_in_the_run_record() {
         ("failed", Some("RNL-QUALITY-CHECK-FAILED"))
     );
     let manifest =
-        commit::materialize_run_manifest(&mut store, CONNECTION, "quality-refused", TIMEOUT)
-            .unwrap();
+        commit::materialize_run_manifest(&mut store, PIPELINE, "quality-refused", TIMEOUT).unwrap();
     assert_eq!(
         manifest.safe_error_code.as_deref(),
         Some("RNL-QUALITY-CHECK-FAILED")
     );
     let quality = runnel_core::quality::QualityRecord::read(
         &mut store,
-        CONNECTION,
+        PIPELINE,
         "quality-refused",
         &manifest.attempt_id,
         TIMEOUT,

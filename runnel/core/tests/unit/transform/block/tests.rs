@@ -1,17 +1,17 @@
 use super::{MAX_OUTPUTS, parse};
 use serde_json::{Value, json};
 
-/// A Connection document with one stream and, when given, the destination schemas per stream.
-fn connection(stream_schemas: Option<Value>) -> Value {
-    let mut connection = json!({"streams": [{"name": "pokemon", "sync_mode": "full_refresh"}]});
+/// A Pipeline document with one stream and, when given, the destination schemas per stream.
+fn pipeline(stream_schemas: Option<Value>) -> Value {
+    let mut pipeline = json!({"streams": [{"name": "pokemon", "sync_mode": "full_refresh"}]});
     if let Some(schemas) = stream_schemas {
-        connection["output"] = json!({"stream_schemas": schemas});
+        pipeline["output"] = json!({"stream_schemas": schemas});
     }
-    connection
+    pipeline
 }
 
-fn codes(block: &Value, connection: &Value) -> Vec<&'static str> {
-    match parse(block, connection) {
+fn codes(block: &Value, pipeline: &Value) -> Vec<&'static str> {
+    match parse(block, pipeline) {
         Ok(_) => Vec::new(),
         Err(found) => found.iter().map(|d| d.code).collect(),
     }
@@ -26,7 +26,7 @@ fn a_block_with_one_output_and_its_key_parses() {
     let block = json!({"outputs": {
         "pokemon_abilities": output("transform/pokemon_abilities.sql", &["pokemon_id", "ability_name"]),
     }});
-    let parsed = parse(&block, &connection(None)).expect("valid block");
+    let parsed = parse(&block, &pipeline(None)).expect("valid block");
     assert_eq!(parsed.outputs.len(), 1);
     assert_eq!(parsed.outputs[0].table, "pokemon_abilities");
     assert_eq!(
@@ -45,7 +45,7 @@ fn several_outputs_each_with_a_key_parse_in_table_order() {
         "pokemon_types": output("transform/pokemon_types.sql", &["pokemon_id"]),
         "pokemon_abilities": output("transform/pokemon_abilities.sql", &["pokemon_id"]),
     }});
-    let parsed = parse(&block, &connection(None)).expect("valid block");
+    let parsed = parse(&block, &pipeline(None)).expect("valid block");
     let tables: Vec<_> = parsed.outputs.iter().map(|o| o.table.as_str()).collect();
     assert_eq!(tables, ["pokemon_abilities", "pokemon_types"]);
 }
@@ -53,12 +53,12 @@ fn several_outputs_each_with_a_key_parse_in_table_order() {
 #[test]
 fn a_missing_or_empty_primary_key_is_refused_with_its_pointer() {
     let no_key = json!({"outputs": {"calls": {"sql": "a.sql"}}});
-    let errors = parse(&no_key, &connection(None)).expect_err("no key");
+    let errors = parse(&no_key, &pipeline(None)).expect_err("no key");
     assert_eq!(errors[0].code, "RNL-TRANSFORM-PRIMARY-KEY-REQUIRED");
     assert_eq!(errors[0].path, "/transform/outputs/calls/primary_key");
     let empty = json!({"outputs": {"calls": output("a.sql", &[])}});
     assert_eq!(
-        codes(&empty, &connection(None)),
+        codes(&empty, &pipeline(None)),
         ["RNL-TRANSFORM-PRIMARY-KEY-REQUIRED"]
     );
 }
@@ -75,7 +75,7 @@ fn a_key_that_is_not_a_list_of_distinct_column_names_is_refused() {
     for key in cases {
         let block = json!({"outputs": {"calls": {"sql": "a.sql", "primary_key": key}}});
         assert_eq!(
-            codes(&block, &connection(None)),
+            codes(&block, &pipeline(None)),
             ["RNL-TRANSFORM-PRIMARY-KEY-INVALID"],
             "key {key}"
         );
@@ -87,24 +87,24 @@ fn a_key_column_missing_from_the_declared_stream_schema_is_refused() {
     let schemas =
         json!({"calls": {"type": "object", "properties": {"pokemon_id": {"type": "integer"}}}});
     let unknown = json!({"outputs": {"calls": output("a.sql", &["ability_name"])}});
-    let errors = parse(&unknown, &connection(Some(schemas.clone()))).expect_err("unknown column");
+    let errors = parse(&unknown, &pipeline(Some(schemas.clone()))).expect_err("unknown column");
     assert_eq!(errors[0].code, "RNL-TRANSFORM-PRIMARY-KEY-INVALID");
     assert_eq!(errors[0].path, "/transform/outputs/calls/primary_key/0");
     let known = json!({"outputs": {"calls": output("a.sql", &["pokemon_id"])}});
-    assert!(parse(&known, &connection(Some(schemas))).is_ok());
+    assert!(parse(&known, &pipeline(Some(schemas))).is_ok());
 }
 
 #[test]
 fn a_stream_schema_without_properties_leaves_the_key_unchecked() {
     let block = json!({"outputs": {"calls": output("a.sql", &["anything"])}});
     let schemas = json!({"calls": {"type": "object"}});
-    assert!(parse(&block, &connection(Some(schemas))).is_ok());
+    assert!(parse(&block, &pipeline(Some(schemas))).is_ok());
 }
 
 #[test]
 fn an_order_column_is_kept_and_checked_against_a_declared_schema() {
     let block = json!({"outputs": {"calls": {"sql": "a.sql", "primary_key": ["id"], "order_by": "updated_at"}}});
-    let parsed = parse(&block, &connection(None)).expect("no schema to check against");
+    let parsed = parse(&block, &pipeline(None)).expect("no schema to check against");
     assert_eq!(parsed.outputs[0].order_by.as_deref(), Some("updated_at"));
     let typed = json!({"calls": {"type": "object", "properties": {
         "id": {"type": "integer"},
@@ -112,12 +112,12 @@ fn an_order_column_is_kept_and_checked_against_a_declared_schema() {
         "version": {"type": "integer"},
         "day": {"type": "string", "format": "date"},
     }}});
-    assert!(parse(&block, &connection(Some(typed.clone()))).is_ok());
+    assert!(parse(&block, &pipeline(Some(typed.clone()))).is_ok());
     let version = json!({"outputs": {"calls": {"sql": "a.sql", "primary_key": ["id"], "order_by": "version"}}});
-    assert!(parse(&version, &connection(Some(typed.clone()))).is_ok());
+    assert!(parse(&version, &pipeline(Some(typed.clone()))).is_ok());
     for column in [json!("day"), json!("missing"), json!(1), json!("")] {
         let block = json!({"outputs": {"calls": {"sql": "a.sql", "primary_key": ["id"], "order_by": column}}});
-        let errors = parse(&block, &connection(Some(typed.clone()))).expect_err("refused");
+        let errors = parse(&block, &pipeline(Some(typed.clone()))).expect_err("refused");
         assert_eq!(errors[0].code, "RNL-TRANSFORM-ORDER-INVALID", "{column}");
         assert_eq!(errors[0].path, "/transform/outputs/calls/order_by");
     }
@@ -125,7 +125,7 @@ fn an_order_column_is_kept_and_checked_against_a_declared_schema() {
 
 #[test]
 fn a_block_that_is_not_a_mapping_or_names_no_output_is_refused() {
-    let good = connection(None);
+    let good = pipeline(None);
     assert_eq!(codes(&json!("sql"), &good), ["RNL-TRANSFORM-INVALID"]);
     assert_eq!(codes(&json!({}), &good), ["RNL-TRANSFORM-INVALID"]);
     assert_eq!(
@@ -142,7 +142,7 @@ fn more_than_the_output_limit_is_refused() {
         .map(|i| (format!("table_{i}"), output("a.sql", &["id"])))
         .collect();
     assert_eq!(
-        codes(&json!({"outputs": outputs}), &connection(None)),
+        codes(&json!({"outputs": outputs}), &pipeline(None)),
         ["RNL-TRANSFORM-INVALID"]
     );
 }
@@ -150,7 +150,7 @@ fn more_than_the_output_limit_is_refused() {
 #[test]
 fn a_bad_output_name_is_refused_with_its_pointer() {
     let block = json!({"outputs": {"Call-Legs": output("a.sql", &["id"])}});
-    let errors = parse(&block, &connection(None)).expect_err("bad name");
+    let errors = parse(&block, &pipeline(None)).expect_err("bad name");
     assert_eq!(errors[0].code, "RNL-TRANSFORM-OUTPUT-NAME-INVALID");
     assert_eq!(errors[0].path, "/transform/outputs/Call-Legs");
 }
@@ -169,7 +169,7 @@ fn a_sql_path_that_escapes_or_is_not_sql_is_refused() {
     ] {
         let block = json!({"outputs": {"calls": output(path, &["id"])}});
         assert_eq!(
-            codes(&block, &connection(None)),
+            codes(&block, &pipeline(None)),
             ["RNL-TRANSFORM-SQL-PATH-INVALID"],
             "path {path:?}"
         );
@@ -180,7 +180,7 @@ fn a_sql_path_that_escapes_or_is_not_sql_is_refused() {
 fn an_output_with_another_field_or_a_stream_name_that_is_no_identifier_is_refused() {
     let block =
         json!({"outputs": {"calls": {"sql": "a.sql", "primary_key": ["id"], "schema": {}}}});
-    assert_eq!(codes(&block, &connection(None)), ["RNL-TRANSFORM-INVALID"]);
+    assert_eq!(codes(&block, &pipeline(None)), ["RNL-TRANSFORM-INVALID"]);
     let bad_stream = json!({"streams": [{"name": "Pokemon-Stream", "sync_mode": "full_refresh"}]});
     let block = json!({"outputs": {"calls": output("a.sql", &["id"])}});
     let errors = parse(&block, &bad_stream).expect_err("bad stream name");

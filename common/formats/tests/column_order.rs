@@ -67,17 +67,17 @@ fn written(mapper: &Mapper, parquet: bool) -> Vec<u8> {
     let names = || {
         (
             "base".to_owned(),
-            "connection".to_owned(),
+            "pipeline".to_owned(),
             "run".to_owned(),
             "attempt".to_owned(),
         )
     };
-    let (base, connection, run, attempt) = names();
+    let (base, pipeline, run, attempt) = names();
     if parquet {
         let mut sink = ParquetRecordSink::new(
             store,
             base,
-            connection,
+            pipeline,
             run,
             attempt,
             mapper.format_schema(),
@@ -90,7 +90,7 @@ fn written(mapper: &Mapper, parquet: bool) -> Vec<u8> {
         let mut sink = AvroRecordSink::new(
             store,
             base,
-            connection,
+            pipeline,
             run,
             attempt,
             mapper.format_schema(),

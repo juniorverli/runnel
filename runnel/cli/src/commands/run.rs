@@ -33,13 +33,13 @@ use uuid::Uuid;
 use super::log;
 use super::resources::{self, ResourceArgs};
 use super::telemetry::{Telemetry, Timeline};
-use super::{configured_connection_digest, valid_idempotency_key};
+use super::{configured_pipeline_digest, valid_idempotency_key};
 
 #[derive(clap::Args)]
 pub(crate) struct RunArgs {
-    /// Connection document; it names its source and destination.
+    /// Pipeline document; it names its source and destination.
     #[arg(long)]
-    connection: Option<PathBuf>,
+    pipeline: Option<PathBuf>,
     /// Names this run: a run started again with the same key returns the outcome of the first
     /// instead of running twice.
     #[arg(long)]
@@ -72,11 +72,11 @@ pub(crate) fn run(mut args: RunArgs) -> ExitCode {
             None,
         ));
     }
-    if let Some(connection) = args.connection.as_deref() {
-        args.connection = Some(super::config_dir::resolve_connection(connection));
+    if let Some(pipeline) = args.pipeline.as_deref() {
+        args.pipeline = Some(super::config_dir::resolve_pipeline(pipeline));
     }
     let _snapshot = match args
-        .connection
+        .pipeline
         .as_deref()
         .map(super::config_snapshot::load)
         .transpose()
@@ -89,12 +89,12 @@ pub(crate) fn run(mut args: RunArgs) -> ExitCode {
         }
     };
     if let Some(snapshot) = &_snapshot {
-        args.connection = Some(snapshot.connection.clone());
+        args.pipeline = Some(snapshot.pipeline.clone());
     }
     let host = RunHost {
         cancellation: &SignalCancellation,
         telemetry: &telemetry,
-        connection_pin: configured_connection_digest(),
+        pipeline_pin: configured_pipeline_digest(),
         runs_sharing: 1,
         request_observer: None,
         process_context: true,
@@ -105,13 +105,13 @@ pub(crate) fn run(mut args: RunArgs) -> ExitCode {
 }
 
 /// What the process that runs a run supplies: `runnel run` gives its own signal flag, telemetry and
-/// pin, and a `runnel serve` that hosts several connections gives its stop flag, its one telemetry,
-/// each connection's pin and its share of the memory.
+/// pin, and a `runnel serve` that hosts several pipelines gives its stop flag, its one telemetry,
+/// each pipeline's pin and its share of the memory.
 pub(crate) struct RunHost<'a> {
     pub(crate) cancellation: &'a dyn CancellationPort,
     pub(crate) telemetry: &'a Telemetry,
-    /// The SHA-256 the Connection document must have, when one is pinned.
-    pub(crate) connection_pin: Option<String>,
+    /// The SHA-256 the Pipeline document must have, when one is pinned.
+    pub(crate) pipeline_pin: Option<String>,
     /// The runs that share the process's memory budget: each takes `1 / runs_sharing` of it.
     pub(crate) runs_sharing: u32,
     /// Observes the run's requests in place of the telemetry's own observer.
@@ -120,15 +120,15 @@ pub(crate) struct RunHost<'a> {
     pub(crate) process_context: bool,
 }
 
-/// One `runnel run` with arguments built by a host: the connection document and the idempotency
+/// One `runnel run` with arguments built by a host: the pipeline document and the idempotency
 /// key. Its answer is the JSON `runnel run --json` prints, captured in `console`.
 pub(crate) fn hosted_run_args(
-    connection: PathBuf,
+    pipeline: PathBuf,
     idempotency_key: String,
     resources: ResourceArgs,
 ) -> RunArgs {
     RunArgs {
-        connection: Some(connection),
+        pipeline: Some(pipeline),
         idempotency_key: Some(idempotency_key),
         json: true,
         resources,
@@ -152,13 +152,13 @@ pub(crate) fn execute(args: &RunArgs, console: &mut dyn Console, host: &RunHost<
         limits,
         control_database,
         control_bucket,
-    } = match super::open::open_connection(&super::open::Open {
-        connection: args.connection.as_deref(),
+    } = match super::open::open_pipeline(&super::open::Open {
+        pipeline: args.pipeline.as_deref(),
         control_database: None,
         resources: &args.resources,
         stream: None,
         repair: false,
-        connection_pin: host.connection_pin.as_deref(),
+        pipeline_pin: host.pipeline_pin.as_deref(),
         runs_sharing: host.runs_sharing,
     }) {
         Ok(opened) => opened,
@@ -215,14 +215,14 @@ pub(crate) fn execute(args: &RunArgs, console: &mut dyn Console, host: &RunHost<
     }
     let execution_reference = cloud_run_execution_reference();
     attach_cloud_run_execution(&mut loaded, execution_reference.clone());
-    // The hosts the source may reach over plain HTTP. Not empty only when the connection opted in.
+    // The hosts the source may reach over plain HTTP. Not empty only when the pipeline opted in.
     let insecure_hosts = loaded.plan.insecure_http_hosts().entries();
     let insecure = !insecure_hosts.is_empty();
     if host.process_context {
-        super::panic_hook::set_connection(&loaded.connection_id);
+        super::panic_hook::set_pipeline(&loaded.pipeline_id);
     }
     timeline.mark_loaded();
-    // The listener of a webhook stream (none for any other connection) lives as long as the
+    // The listener of a webhook stream (none for any other pipeline) lives as long as the
     // chain of runs, and answers what it still owes when the chain ends.
     let _webhook = match super::webhook::start(&loaded.plan, &mut secrets, &args.webhook) {
         Ok(listener) => listener,
@@ -247,7 +247,7 @@ pub(crate) fn execute(args: &RunArgs, console: &mut dyn Console, host: &RunHost<
     let mut runs = 0;
     loop {
         runs += 1;
-        let run_id = chained_run_id(&loaded.connection_id, &idempotency_key, runs);
+        let run_id = chained_run_id(&loaded.pipeline_id, &idempotency_key, runs);
         if host.process_context {
             super::panic_hook::set_run(&run_id);
         }
@@ -259,14 +259,14 @@ pub(crate) fn execute(args: &RunArgs, console: &mut dyn Console, host: &RunHost<
                 resources::instance_limits(),
                 loaded.plan.resources(),
             );
-            event["connection_id"] = serde_json::json!(loaded.connection_id);
+            event["pipeline_id"] = serde_json::json!(loaded.pipeline_id);
             log::emit(&event);
         }
         // Said once per run, before anything is sent: plain HTTP is in use for these hosts.
         if insecure {
             log::emit(&super::insecure_transport::run_event(
                 &run_id,
-                &loaded.connection_id,
+                &loaded.pipeline_id,
                 &insecure_hosts,
             ));
         }
@@ -293,24 +293,24 @@ pub(crate) fn execute(args: &RunArgs, console: &mut dyn Console, host: &RunHost<
             None => telemetry.request_observer(),
         };
         loaded.plan.set_request_observer(Some(Arc::new(
-            super::credential_log::CredentialLog::new(observer, &run_id, &loaded.connection_id),
+            super::credential_log::CredentialLog::new(observer, &run_id, &loaded.pipeline_id),
         )));
         loaded
             .plan
             .set_freshness_observer(telemetry.freshness_observer());
         #[cfg(feature = "otel")]
         let run_trace = if host.process_context {
-            telemetry.begin_run(&loaded.connection_id, &idempotency_key, times.started)
+            telemetry.begin_run(&loaded.pipeline_id, &idempotency_key, times.started)
         } else {
             telemetry.begin_run_with_parent(
-                &loaded.connection_id,
+                &loaded.pipeline_id,
                 &idempotency_key,
                 times.started,
                 &opentelemetry::Context::current(),
             )
         };
         #[cfg(not(feature = "otel"))]
-        let run_trace = telemetry.begin_run(&loaded.connection_id, &idempotency_key, times.started);
+        let run_trace = telemetry.begin_run(&loaded.pipeline_id, &idempotency_key, times.started);
         let run_started = std::time::Instant::now();
         #[allow(clippy::redundant_closure_call)]
         // A note left by an earlier run of this process is not this run's.

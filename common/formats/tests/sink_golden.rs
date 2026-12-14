@@ -94,7 +94,7 @@ fn avro_run() -> Run {
     let mut sink = AvroRecordSink::new(
         store,
         "base".into(),
-        "connection".into(),
+        "pipeline".into(),
         "run".into(),
         "attempt".into(),
         &schema(),
@@ -113,7 +113,7 @@ fn parquet_run() -> Run {
     let mut sink = ParquetRecordSink::new(
         store,
         "base".into(),
-        "connection".into(),
+        "pipeline".into(),
         "run".into(),
         "attempt".into(),
         &schema(),
@@ -194,7 +194,7 @@ fn expected_layout(extension: &str) -> Vec<(String, usize, usize, usize, u64)> {
     vec![
         (
             format!(
-                "base/_runnel/staging/connection/run/attempt/stream-00000/part-00000.{extension}"
+                "base/_runnel/staging/pipeline/run/attempt/stream-00000/part-00000.{extension}"
             ),
             0,
             0,
@@ -203,7 +203,7 @@ fn expected_layout(extension: &str) -> Vec<(String, usize, usize, usize, u64)> {
         ),
         (
             format!(
-                "base/_runnel/staging/connection/run/attempt/stream-00000/part-00001.{extension}"
+                "base/_runnel/staging/pipeline/run/attempt/stream-00000/part-00001.{extension}"
             ),
             0,
             1,
@@ -212,7 +212,7 @@ fn expected_layout(extension: &str) -> Vec<(String, usize, usize, usize, u64)> {
         ),
         (
             format!(
-                "base/_runnel/staging/connection/run/attempt/stream-00002/part-00000.{extension}"
+                "base/_runnel/staging/pipeline/run/attempt/stream-00002/part-00000.{extension}"
             ),
             2,
             0,
@@ -249,9 +249,9 @@ fn avro_sink_output_is_pinned() {
             .iter()
             .map(|object| object.bytes)
             .collect::<Vec<_>>(),
-        [536, 556, 526]
+        [532, 552, 522]
     );
-    assert_eq!(run.output.buffer_metrics.peak_buffered_bytes, 1892);
+    assert_eq!(run.output.buffer_metrics.peak_buffered_bytes, 1876);
     assert_eq!(run.output.buffer_metrics.buffered_bytes, 0);
     assert_eq!(run.output.buffer_metrics.limit_bytes, 64 * 1024 * 1024);
     let expected = expected_records();
@@ -268,7 +268,7 @@ fn avro_sink_output_is_pinned() {
         let header = avro_header(stored);
         assert_eq!(header["avro.codec"], "snappy");
         assert_eq!(header["avro.schema"], AVRO_WRITER_SCHEMA);
-        assert_eq!(header["runnel.connection_id"], "connection");
+        assert_eq!(header["runnel.pipeline_id"], "pipeline");
         assert_eq!(header["runnel.run_id"], "run");
         assert_eq!(header["runnel.attempt_id"], "attempt");
         assert_eq!(
@@ -284,7 +284,7 @@ fn avro_sink_output_is_pinned() {
             .iter()
             .map(|(_, bytes)| bytes.len())
             .collect::<Vec<_>>();
-        assert_eq!(lengths, [536, 556, 526]);
+        assert_eq!(lengths, [532, 552, 522]);
     }
 }
 
@@ -298,7 +298,7 @@ fn parquet_sink_output_is_pinned_and_deterministic() {
             .iter()
             .map(|object| object.bytes)
             .collect::<Vec<_>>(),
-        [1751, 1739, 1746]
+        [1747, 1735, 1742]
     );
     assert_eq!(run.output.buffer_metrics.buffered_bytes, 0);
     assert_eq!(run.output.buffer_metrics.limit_bytes, 64 * 1024 * 1024);
@@ -348,9 +348,9 @@ fn parquet_sink_output_is_pinned_and_deterministic() {
             .map(|object| object.sha256.as_str())
             .collect::<Vec<_>>(),
         [
-            "d9809a6a204595dfdb0645638f6c30c09eacb958d93d0a11d10af33f45c16bc9",
-            "842929bfe0ec21afadd3ed6f00f54feca5ca87e62509602dfcbe6f74002d3e7a",
-            "7b66e459d31a739a4053346aa28a0bffdcd1c7be4a139d3dd6c307b3a3975cd7",
+            "262ab748409a30df38a4fdaf5ec0294b18eaea755238bf21988b762d8bd7764c",
+            "9016249b02c9f7f523a010e5b873e36ad4f357f12f3aa63d750f03977eb698a7",
+            "ffd7bac28f2fa830b6a8ebe12c4c82055705f4df3bee526290aa5d7e5caaeb6f",
         ]
     );
     // The peak is an estimate of the memory the writers retain: the output buffers and the
@@ -383,7 +383,7 @@ fn csv_run() -> Run {
     let mut sink = CsvRecordSink::new(
         store,
         "base".into(),
-        "connection".into(),
+        "pipeline".into(),
         "run".into(),
         "attempt".into(),
         &schema(),
@@ -402,7 +402,7 @@ fn orc_run() -> Run {
     let mut sink = OrcRecordSink::new(
         store,
         "base".into(),
-        "connection".into(),
+        "pipeline".into(),
         "run".into(),
         "attempt".into(),
         &schema(),

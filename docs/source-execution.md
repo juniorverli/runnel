@@ -11,10 +11,10 @@ effect.
 ## Commands and effects
 
 `runnel source describe <id>` prints every value the manifest's `config_schema`
-asks for, with the `connection create` flag that gives it; add `--json` for JSON.
+asks for, with the `pipeline create` flag that gives it; add `--json` for JSON.
 A native manifest that declares no `config_schema` asks for no value.
 
-`runnel discover --connection connection.yaml` returns
+`runnel discover --pipeline pipeline.yaml` returns
 the source's available stream catalog, inline JSON schemas, primary keys,
 cursor fields, and supported sync modes; it also indicates a configured mode
 where that stream is selected. It does not require a destination. The same offline validation runs first. When the manifest defines HTTP-backed
@@ -24,7 +24,7 @@ does not read records for publication, write to a destination, or commit state.
 Runtime schema loaders are fetched with a bounded sample and their resolved
 schemas are included in the catalog.
 
-`runnel read --connection connection.yaml` runs the
+`runnel read --pipeline pipeline.yaml` runs the
 selected streams without requiring a destination and writes JSONL to stdout:
 one `record` envelope per source-shaped record, followed by one `state` envelope
 containing candidate cursor values keyed by the canonical `[namespace,name]`
@@ -37,7 +37,7 @@ and a 64 MiB serialized-record-output ceiling before retaining each page. A
 page that would exceed either bound is rejected atomically, even if a
 registered source adapter ignores its supplied limits.
 
-Every source operation automatically loads and validates its Connection document (with the source manifest it names) offline before any network effect. `check`, `dry-run`, `discover`, and `read` do not write to a destination or commit state; `run` also validates destination credentials and control state before source or publication effects. A failure stops the operation before the source is contacted. `source describe` reads only the manifest. This preflight is an internal gate, not an operation of its own. `runnel validate` runs the same gate as an optional standalone diagnostic command, without contacting the source or cloud. `check` is a separate network operation that exercises the manifest's configured check stream. It does not run implicitly before other operations. Each operation passes offline preflight first, then makes only the network requests its own behavior requires, and stops on its own errors. `runnel dry-run` performs a bounded sample extraction and discards records; `runnel check` checks the first response of each configured check stream and discards records; both take `--connection connection.yaml`. `runnel run --connection connection.yaml` extracts and publishes through the selected destination adapter. `serve` exposes the configured execution service. See the [README](../README.md) for the document format and [operations guides](operations) for deployment and run controls.
+Every source operation automatically loads and validates its Pipeline document (with the source manifest it names) offline before any network effect. `check`, `dry-run`, `discover`, and `read` do not write to a destination or commit state; `run` also validates destination credentials and control state before source or publication effects. A failure stops the operation before the source is contacted. `source describe` reads only the manifest. This preflight is an internal gate, not an operation of its own. `runnel validate` runs the same gate as an optional standalone diagnostic command, without contacting the source or cloud. `check` is a separate network operation that exercises the manifest's configured check stream. It does not run implicitly before other operations. Each operation passes offline preflight first, then makes only the network requests its own behavior requires, and stops on its own errors. `runnel dry-run` performs a bounded sample extraction and discards records; `runnel check` checks the first response of each configured check stream and discards records; both take `--pipeline pipeline.yaml`. `runnel run --pipeline pipeline.yaml` extracts and publishes through the selected destination adapter. `serve` exposes the configured execution service. See the [README](../README.md) for the document format and [operations guides](operations) for deployment and run controls.
 
 Validation is offline. Dry-run, check, and run can call the configured source
 and access referenced secrets. Check and dry-run do not verify destination
@@ -61,7 +61,7 @@ The CDK's fallback also retries an unmapped status such as 409, 422, 501 or
 520 to 530, but Runnel fails 410, 413, 414 and 415 at once, and a certificate
 error, because waiting cannot fix them.
 The default run budget is twenty retries, never more than five for one request,
-and 30 seconds of cumulative retry wait. A connection may explicitly raise the
+and 30 seconds of cumulative retry wait. A pipeline may explicitly raise the
 run budgets to 1,000 retries and 3,600 seconds; the request, elapsed-time and
 per-request handler limits (five retries) still apply independently. A 429 or
 503 with a `Retry-After` waits that long, within these budgets. Otherwise the
@@ -103,10 +103,10 @@ next appears. With more live partitions than fit, the quietest are dropped and
 re-read in full on every run: records then repeat on every run, which an
 `append_deduped` destination absorbs and a plain `append` one keeps, but none
 is skipped. Every stream's state shares the commit pointer's 1 MiB, so many
-such substreams on one connection can still fill it. (The CDK switches to one
+such substreams on one pipeline can still fill it. (The CDK switches to one
 global cursor past 10,000 partitions; Runnel does not.)
 
-A connection with `commit_granularity: window` (one incremental stream that
+A pipeline with `commit_granularity: window` (one incremental stream that
 is not a child and has no partition routers, with a stepped datetime cursor, on
 a destination that takes checkpoints: DuckDB, or GCS with `write_mode: append`;
 on GCS its output may be date partitioned, and each checkpoint then publishes the

@@ -1,4 +1,4 @@
-//! `runnel-enrich run` and `runnel-enrich plan` through the binary, offline: the origin is a connection committed to
+//! `runnel-enrich run` and `runnel-enrich plan` through the binary, offline: the origin is a pipeline committed to
 //! a local directory (rows with the landed audio's columns), the destination is a local directory,
 //! and the model is a fake Vertex on loopback that answers from the response schema, counts the
 //! calls it receives and can fail them or take its time.
@@ -35,10 +35,10 @@ fn control_file(destination: &Path, path: &str) -> std::path::PathBuf {
         .join(runnel_core::digest::sha256_hex(path))
 }
 
-fn output_pointer(world: &World, connection: &str) -> std::path::PathBuf {
+fn output_pointer(world: &World, pipeline: &str) -> std::path::PathBuf {
     control_file(
         &world.destination(),
-        &runnel_core::commit::pointer_path(&format!("{connection}--memo_enrichment")),
+        &runnel_core::commit::pointer_path(&format!("{pipeline}--memo_enrichment")),
     )
 }
 
@@ -53,8 +53,8 @@ fn audit_operation_models_route_each_request_and_identify_the_responding_models(
     let (fake, _) = responder::start(Script::default());
     let mut settings = Settings::new("surveys-models", &fake.endpoint);
     settings.ops = Ops::Summaries;
-    let connection = world.write_connection(&settings);
-    let text = std::fs::read_to_string(&connection)
+    let pipeline = world.write_pipeline(&settings);
+    let text = std::fs::read_to_string(&pipeline)
         .unwrap()
         .replace(
             "kind: summary\n",
@@ -68,9 +68,9 @@ fn audit_operation_models_route_each_request_and_identify_the_responding_models(
             "_runnel_enrich_status: {type: string}\n",
             "_runnel_enrich_status: {type: string}\n        _runnel_enrich_model: {type: string}\n",
         );
-    std::fs::write(&connection, text).unwrap();
+    std::fs::write(&pipeline, text).unwrap();
 
-    let (code, result, stderr) = world.run(&connection, "models-1");
+    let (code, result, stderr) = world.run(&pipeline, "models-1");
     assert_eq!(code, Some(0), "{result} {stderr}");
     let paths: Vec<_> = fake
         .seen()
@@ -102,11 +102,11 @@ fn audit_validation_rejects_untrusted_https_endpoint_before_provider_io() {
     let world = World::new("untrusted-endpoint");
     let (fake, _) = responder::start(Script::default());
     let mut settings = Settings::new("surveys-endpoint", &fake.endpoint);
-    let connection = world.write_connection(&settings);
+    let pipeline = world.write_pipeline(&settings);
     let validate = || {
         parsed(
             world
-                .enrich(&["validate", "--json"], &connection)
+                .enrich(&["validate", "--json"], &pipeline)
                 .output()
                 .unwrap(),
         )
@@ -115,7 +115,7 @@ fn audit_validation_rejects_untrusted_https_endpoint_before_provider_io() {
     assert_eq!(code, Some(0), "{result} {stderr}");
 
     settings.endpoint = "https://model-proxy.invalid".to_owned();
-    world.write_connection(&settings);
+    world.write_pipeline(&settings);
     let (code, result, stderr) = validate();
     assert_eq!(code, Some(2), "{result} {stderr}");
     assert!(
@@ -124,11 +124,11 @@ fn audit_validation_rejects_untrusted_https_endpoint_before_provider_io() {
         "{result} {stderr}"
     );
 
-    let text = std::fs::read_to_string(&connection).unwrap().replace(
+    let text = std::fs::read_to_string(&pipeline).unwrap().replace(
         "    endpoint:",
         "    allow_custom_endpoint: true\n    endpoint:",
     );
-    std::fs::write(&connection, text).unwrap();
+    std::fs::write(&pipeline, text).unwrap();
     let (code, result, stderr) = validate();
     assert_eq!(code, Some(0), "{result} {stderr}");
     assert!(fake.seen().is_empty());
@@ -145,14 +145,14 @@ fn audit_daily_total_counts_paid_calls_from_uncommitted_runs() {
     // Each call reserves its input and the default 8,192 output tokens and bills 1,100 tokens.
     // After two answers (2,200 tokens) a third call would need about 8,300 more: over 10,250.
     settings.max_tokens = Some(10_250);
-    let connection = world.write_connection(&settings);
+    let pipeline = world.write_pipeline(&settings);
 
-    let (code, result, stderr) = world.run(&connection, "daily-1");
+    let (code, result, stderr) = world.run(&pipeline, "daily-1");
     // Period limit stop: exit 0, status and the `limit` object, nothing published.
     assert_eq!(code, Some(0), "{result} {stderr}");
     assert_eq!(result["status"], "limit_reached", "{result}");
     assert_eq!(result["published"], false, "{result}");
-    assert_eq!(result["limit"]["level"], "connection", "{result}");
+    assert_eq!(result["limit"]["level"], "pipeline", "{result}");
     assert_eq!(
         result["limit"]["key"], "enrich.budget.max_tokens",
         "{result}"
@@ -173,7 +173,7 @@ fn audit_daily_total_counts_paid_calls_from_uncommitted_runs() {
 
     // The same day, a second run: the 2,200 paid tokens count, the two cached results do not
     // count again, and the third call is refused. No call is made.
-    let (code, result, stderr) = world.run(&connection, "daily-2");
+    let (code, result, stderr) = world.run(&pipeline, "daily-2");
     assert_eq!(code, Some(0), "{result} {stderr}");
     assert_eq!(result["status"], "limit_reached", "{result}");
     assert_eq!(result["limit"]["used"], 2 * 1_100, "{result}");
@@ -188,8 +188,8 @@ fn audit_daily_total_counts_paid_calls_from_uncommitted_runs() {
     // The limit is raised: the cached results cost nothing, the missing call is made, and the
     // window publishes once.
     settings.max_tokens = Some(20_000);
-    let connection = world.write_connection(&settings);
-    let (code, result, stderr) = world.run(&connection, "daily-3");
+    let pipeline = world.write_pipeline(&settings);
+    let (code, result, stderr) = world.run(&pipeline, "daily-3");
     assert_eq!(code, Some(0), "{result} {stderr}");
     assert_eq!(result["status"], "succeeded", "{result}");
     assert_eq!(result["cache_hits"], 2, "{result}");
@@ -224,14 +224,14 @@ fn audit_a_billed_retry_uses_a_generation_slot_and_is_recorded() {
     }));
     let mut settings = Settings::new("surveys-retry", &fake.endpoint);
     settings.ops = Ops::TranscriptOnly;
-    let connection = world.write_connection(&settings);
-    let text = std::fs::read_to_string(&connection).unwrap().replace(
+    let pipeline = world.write_pipeline(&settings);
+    let text = std::fs::read_to_string(&pipeline).unwrap().replace(
         "  outputs:\n",
         "  limits:\n    max_calls_per_run: 1\n  outputs:\n",
     );
-    std::fs::write(&connection, text).unwrap();
+    std::fs::write(&pipeline, text).unwrap();
 
-    let (code, result, stderr) = world.run(&connection, "retry-1");
+    let (code, result, stderr) = world.run(&pipeline, "retry-1");
     assert_eq!(code, Some(3), "{result} {stderr}");
     assert!(
         stderr.contains("/enrich/limits/max_calls_per_run"),
@@ -259,14 +259,14 @@ fn audit_missing_pricing_warns_without_requiring_it_for_token_limits() {
     let (fake, _) = responder::start(Script::default());
     let mut settings = Settings::new("surveys-unpriced", &fake.endpoint);
     settings.max_tokens = Some(10_000);
-    let connection = world.write_connection(&settings);
-    let text = std::fs::read_to_string(&connection).unwrap().replace(
+    let pipeline = world.write_pipeline(&settings);
+    let text = std::fs::read_to_string(&pipeline).unwrap().replace(
         "    pricing:\n      input_text: 0.30\n      input_audio: 1.00\n      output: 2.50\n",
         "",
     );
-    std::fs::write(&connection, text).unwrap();
+    std::fs::write(&pipeline, text).unwrap();
     let output = world
-        .enrich(&["validate", "--json"], &connection)
+        .enrich(&["validate", "--json"], &pipeline)
         .output()
         .unwrap();
     assert!(
@@ -289,16 +289,16 @@ fn audit_missing_pricing_warns_without_requiring_it_for_token_limits() {
 }
 
 #[test]
-fn a_window_is_enriched_a_rerun_is_reused_a_new_key_is_idle_and_a_new_connection_pays_nothing() {
+fn a_window_is_enriched_a_rerun_is_reused_a_new_key_is_idle_and_a_new_pipeline_pays_nothing() {
     let world = World::new("window");
     world.publish_origin(
         "origin-1",
         &[Memo::stored("r1"), Memo::stored("r2"), Memo::failed("r3")],
     );
     let (fake, generated) = responder::start(Script::default());
-    let connection = world.write_connection(&Settings::new("surveys-a", &fake.endpoint));
+    let pipeline = world.write_pipeline(&Settings::new("surveys-a", &fake.endpoint));
 
-    let (code, first, stderr) = world.run(&connection, "key-1");
+    let (code, first, stderr) = world.run(&pipeline, "key-1");
     assert_eq!(code, Some(0), "{first} {stderr}");
     assert_eq!(first["status"], "succeeded", "{first}");
     assert_eq!(first["reused"], false);
@@ -314,22 +314,22 @@ fn a_window_is_enriched_a_rerun_is_reused_a_new_key_is_idle_and_a_new_connection
     );
 
     // The same key returns the stored outcome and calls nobody.
-    let (code, again, _) = world.run(&connection, "key-1");
+    let (code, again, _) = world.run(&pipeline, "key-1");
     assert_eq!(code, Some(0), "{again}");
     assert_eq!(again["reused"], true, "{again}");
     assert_eq!(generated.load(Ordering::SeqCst), 8);
 
     // A new key finds the cursor consumed: nothing new, nothing called.
-    let (code, idle, _) = world.run(&connection, "key-2");
+    let (code, idle, _) = world.run(&pipeline, "key-2");
     assert_eq!(code, Some(0), "{idle}");
     assert_eq!(idle["idle"], true, "{idle}");
     assert_eq!(calls(&idle), 0);
 
-    // The output is deleted; a new connection reads the input from the start. Every result is in the
-    // cache, which is keyed by content and not by connection, so nothing is paid.
+    // The output is deleted; a new pipeline reads the input from the start. Every result is in the
+    // cache, which is keyed by content and not by pipeline, so nothing is paid.
     std::fs::remove_file(output_pointer(&world, "surveys-a")).expect("delete the output");
-    let connection_b = world.write_connection(&Settings::new("surveys-b", &fake.endpoint));
-    let (code, third, stderr) = world.run(&connection_b, "key-3");
+    let pipeline_b = world.write_pipeline(&Settings::new("surveys-b", &fake.endpoint));
+    let (code, third, stderr) = world.run(&pipeline_b, "key-3");
     assert_eq!(code, Some(0), "{third} {stderr}");
     assert_eq!(third["status"], "succeeded", "{third}");
     assert_eq!(third["items"], 2);
@@ -348,9 +348,9 @@ fn a_503_storm_trips_the_breaker_and_commits_nothing() {
     let (fake, _) = responder::start(script.clone());
     let mut settings = Settings::new("surveys-storm", &fake.endpoint);
     settings.ops = Ops::TranscriptOnly;
-    let connection = world.write_connection(&settings);
+    let pipeline = world.write_pipeline(&settings);
 
-    let (code, result, stderr) = world.run(&connection, "key-1");
+    let (code, result, stderr) = world.run(&pipeline, "key-1");
     assert_eq!(code, Some(3), "{result} {stderr}");
     assert!(stderr.contains("ENR-CIRCUIT-OPEN"), "{stderr}");
     assert!(
@@ -360,7 +360,7 @@ fn a_503_storm_trips_the_breaker_and_commits_nothing() {
 
     // The provider is back: the next run reads the same window and completes it.
     script.fail_status.store(0, Ordering::SeqCst);
-    let (code, result, stderr) = world.run(&connection, "key-2");
+    let (code, result, stderr) = world.run(&pipeline, "key-2");
     assert_eq!(code, Some(0), "{result} {stderr}");
     assert_eq!(result["items"], 24);
     assert_eq!(calls(&result), 24);
@@ -376,9 +376,9 @@ fn a_token_total_stops_the_run_and_the_next_run_makes_only_the_missing_calls() {
     // A call may cost at most about 8,300 tokens (the output limit) and costs about 1,100, so a total
     // of 10,000 stops the run after two calls.
     settings.max_tokens = Some(10_000);
-    let connection = world.write_connection(&settings);
+    let pipeline = world.write_pipeline(&settings);
 
-    let (code, result, stderr) = world.run(&connection, "key-1");
+    let (code, result, stderr) = world.run(&pipeline, "key-1");
     assert_eq!(code, Some(0), "{result} {stderr}");
     assert_eq!(result["status"], "limit_reached", "{result}");
     assert!(stderr.contains("ENR-TOKEN-LIMIT-REACHED"), "{stderr}");
@@ -394,7 +394,7 @@ fn a_token_total_stops_the_run_and_the_next_run_makes_only_the_missing_calls() {
 
     // What the plan shows now: the paid results are hits, the rest are calls.
     let output = world
-        .enrich(&["plan", "--json"], &connection)
+        .enrich(&["plan", "--json"], &pipeline)
         .output()
         .expect("run runnel-enrich plan");
     let (code, plan, stderr) = parsed(output);
@@ -408,8 +408,8 @@ fn a_token_total_stops_the_run_and_the_next_run_makes_only_the_missing_calls() {
 
     // The total is raised: the paid results are reused at no cost and the window publishes once.
     settings.max_tokens = Some(1_000_000);
-    let connection = world.write_connection(&settings);
-    let (code, result, stderr) = world.run(&connection, "key-2");
+    let pipeline = world.write_pipeline(&settings);
+    let (code, result, stderr) = world.run(&pipeline, "key-2");
     assert_eq!(code, Some(0), "{result} {stderr}");
     assert_eq!(result["items"], 3);
     assert_eq!(result["cache_hits"].as_u64(), Some(paid), "{result}");
@@ -428,13 +428,10 @@ fn a_sigterm_cancels_the_run_and_a_retry_pays_only_for_missing_calls() {
     });
     let mut settings = Settings::new("surveys-term", &fake.endpoint);
     settings.max_concurrency = 4;
-    let connection = world.write_connection(&settings);
+    let pipeline = world.write_pipeline(&settings);
 
     let child = world
-        .enrich(
-            &["run", "--json", "--idempotency-key", "key-1"],
-            &connection,
-        )
+        .enrich(&["run", "--json", "--idempotency-key", "key-1"], &pipeline)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -460,7 +457,7 @@ fn a_sigterm_cancels_the_run_and_a_retry_pays_only_for_missing_calls() {
 
     let paid = generate_calls(&fake) as u64;
     assert!((1..12 * FULL_CALLS_A_ROW).contains(&paid));
-    let (code, result, stderr) = world.run(&connection, "key-2");
+    let (code, result, stderr) = world.run(&pipeline, "key-2");
     assert_eq!(code, Some(0), "{result} {stderr}");
     assert_eq!(result["cache_hits"], paid);
     assert_eq!(calls(&result), 12 * FULL_CALLS_A_ROW - paid);
@@ -474,11 +471,11 @@ fn item_limit_defaults_to_instance_memory_and_refuses_the_window_before_calls() 
     let (fake, _) = responder::start(Script::default());
     let mut settings = Settings::new("surveys-item-limit", &fake.endpoint);
     settings.ops = Ops::TranscriptOnly;
-    let connection = world.write_connection(&settings);
+    let pipeline = world.write_pipeline(&settings);
     let plan = || {
         let (code, result, stderr) = parsed(
             world
-                .enrich(&["plan", "--json"], &connection)
+                .enrich(&["plan", "--json"], &pipeline)
                 .env(
                     "RUNNEL_INSTANCE_MEMORY_BYTES",
                     (128 * 1024 * 1024).to_string(),
@@ -491,28 +488,28 @@ fn item_limit_defaults_to_instance_memory_and_refuses_the_window_before_calls() 
     };
     assert_eq!(plan()["max_items_per_run"], 2048);
 
-    let text = std::fs::read_to_string(&connection).unwrap().replace(
+    let text = std::fs::read_to_string(&pipeline).unwrap().replace(
         "  outputs:\n",
         "  limits:\n    max_items_per_run: 2\n  outputs:\n",
     );
-    std::fs::write(&connection, &text).unwrap();
+    std::fs::write(&pipeline, &text).unwrap();
     let estimate = plan();
     assert_eq!(estimate["input_items"], 3);
     assert_eq!(estimate["max_items_per_run"], 2);
     assert_eq!(estimate["over_max_items_per_run"], true);
     assert_eq!(estimate["calls"], 0);
-    let (code, result, stderr) = world.run(&connection, "low-cap");
+    let (code, result, stderr) = world.run(&pipeline, "low-cap");
     assert_eq!(code, Some(3), "{result} {stderr}");
     assert!(stderr.contains("ENR-ITEM-LIMIT"), "{stderr}");
     assert_eq!(generate_calls(&fake), 0);
     assert!(!output_pointer(&world, "surveys-item-limit").exists());
 
     std::fs::write(
-        &connection,
+        &pipeline,
         text.replace("max_items_per_run: 2", "max_items_per_run: 3"),
     )
     .unwrap();
-    let (code, result, stderr) = world.run(&connection, "raised-cap");
+    let (code, result, stderr) = world.run(&pipeline, "raised-cap");
     assert_eq!(code, Some(0), "{result} {stderr}");
     assert_eq!(result["items"], 3);
     assert_eq!(generate_calls(&fake), 3);
@@ -526,14 +523,13 @@ fn the_default_item_limit_counts_captured_rows_before_guards() {
         .collect();
     world.publish_origin("origin-1", &rows);
     let (fake, _) = responder::start(Script::default());
-    let connection =
-        world.write_connection(&Settings::new("surveys-default-limit", &fake.endpoint));
+    let pipeline = world.write_pipeline(&Settings::new("surveys-default-limit", &fake.endpoint));
 
     let (code, result, stderr) = parsed(
         world
             .enrich(
                 &["run", "--json", "--idempotency-key", "too-many"],
-                &connection,
+                &pipeline,
             )
             .env(
                 "RUNNEL_INSTANCE_MEMORY_BYTES",
@@ -560,14 +556,14 @@ fn a_call_cap_carries_across_item_batches_and_retry_reuses_the_checkpointed_answ
     let mut settings = Settings::new("surveys-batch-budget", &fake.endpoint);
     settings.ops = Ops::TranscriptOnly;
     settings.max_concurrency = 4;
-    let connection = world.write_connection(&settings);
-    let text = std::fs::read_to_string(&connection).unwrap().replace(
+    let pipeline = world.write_pipeline(&settings);
+    let text = std::fs::read_to_string(&pipeline).unwrap().replace(
         "  outputs:\n",
         "  limits:\n    max_calls_per_run: 129\n  outputs:\n",
     );
-    std::fs::write(&connection, text).unwrap();
+    std::fs::write(&pipeline, text).unwrap();
 
-    let (code, result, stderr) = world.run(&connection, "first");
+    let (code, result, stderr) = world.run(&pipeline, "first");
     assert_eq!(code, Some(3), "{result} {stderr}");
     assert!(
         stderr.contains("/enrich/limits/max_calls_per_run"),
@@ -576,7 +572,7 @@ fn a_call_cap_carries_across_item_batches_and_retry_reuses_the_checkpointed_answ
     assert_eq!(generate_calls(&fake), 129);
     assert!(!output_pointer(&world, "surveys-batch-budget").exists());
 
-    let (code, result, stderr) = world.run(&connection, "second");
+    let (code, result, stderr) = world.run(&pipeline, "second");
     assert_eq!(code, Some(0), "{result} {stderr}");
     assert_eq!(result["items"], 130);
     assert_eq!(result["cache_hits"], 129);
@@ -591,10 +587,10 @@ fn a_plan_prices_the_window_and_writes_nothing() {
         &[Memo::stored("r1"), Memo::stored("r2"), Memo::failed("r3")],
     );
     let (fake, generated) = responder::start(Script::default());
-    let connection = world.write_connection(&Settings::new("surveys-plan", &fake.endpoint));
+    let pipeline = world.write_pipeline(&Settings::new("surveys-plan", &fake.endpoint));
 
     let output = world
-        .enrich(&["plan", "--json"], &connection)
+        .enrich(&["plan", "--json"], &pipeline)
         .output()
         .expect("run runnel-enrich plan");
     let (code, plan, stderr) = parsed(output);
@@ -611,7 +607,7 @@ fn a_plan_prices_the_window_and_writes_nothing() {
 
     // Planning never contacts the provider, even if the old flag is supplied.
     let output = world
-        .enrich(&["plan", "--json", "--count-tokens"], &connection)
+        .enrich(&["plan", "--json", "--count-tokens"], &pipeline)
         .output()
         .unwrap();
     assert_ne!(output.status.code(), Some(0));
@@ -624,8 +620,8 @@ fn an_idempotency_key_that_is_not_one_cannot_start_a_run() {
     let world = World::new("bad-key");
     world.publish_origin("origin-1", &survey_memos(1));
     let (fake, generated) = responder::start(Script::default());
-    let connection = world.write_connection(&Settings::new("surveys-key", &fake.endpoint));
-    let (code, result, stderr) = world.run(&connection, "has a space");
+    let pipeline = world.write_pipeline(&Settings::new("surveys-key", &fake.endpoint));
+    let (code, result, stderr) = world.run(&pipeline, "has a space");
     assert_eq!(code, Some(2), "{result} {stderr}");
     assert!(
         stderr.contains("RNL-RUN-IDEMPOTENCY-KEY-INVALID"),
@@ -639,24 +635,24 @@ fn labels_edited_without_a_version_bump_are_refused_before_anything_runs() {
     let world = World::new("lock");
     world.publish_origin("origin-1", &survey_memos(1));
     let (fake, generated) = responder::start(Script::default());
-    let connection = world.write_connection(&Settings::new("surveys-lock", &fake.endpoint));
-    let (code, first, stderr) = world.run(&connection, "key-1");
+    let pipeline = world.write_pipeline(&Settings::new("surveys-lock", &fake.endpoint));
+    let (code, first, stderr) = world.run(&pipeline, "key-1");
     assert_eq!(code, Some(0), "{first} {stderr}");
     let paid = generated.load(Ordering::SeqCst);
     assert!(paid > 0);
 
     // The same taxonomy version with another label description: its lock refuses it.
-    let text = std::fs::read_to_string(&connection).unwrap();
+    let text = std::fs::read_to_string(&pipeline).unwrap();
     assert!(text.contains("Cabinet or drawer breakdown."));
     std::fs::write(
-        &connection,
+        &pipeline,
         text.replace(
             "Cabinet or drawer breakdown.",
             "Anything about the cabinets.",
         ),
     )
     .unwrap();
-    let (code, second, stderr) = world.run(&connection, "key-2");
+    let (code, second, stderr) = world.run(&pipeline, "key-2");
     assert_eq!(code, Some(2), "{second} {stderr}");
     assert!(
         stderr.contains("ENR-TAXONOMY-EDITED-WITHOUT-VERSION"),
@@ -674,9 +670,9 @@ fn waiting_run(name: &str, column: VersionColumn) {
     let mut settings = Settings::new("surveys-wait", &fake.endpoint);
     settings.ops = Ops::SmartWaiting;
     settings.version_column = column;
-    let connection = world.write_connection(&settings);
+    let pipeline = world.write_pipeline(&settings);
 
-    let (code, result, stderr) = world.run(&connection, "key-1");
+    let (code, result, stderr) = world.run(&pipeline, "key-1");
     assert_eq!(code, Some(0), "{result} {stderr}");
     assert_eq!(result["status"], "waiting_for_taxonomy", "{result}");
     assert_eq!(result["items"], 2, "{result}");
@@ -712,9 +708,9 @@ fn a_required_version_column_that_is_not_nullable_refuses_the_rows_and_names_the
     let mut settings = Settings::new("surveys-wait", &fake.endpoint);
     settings.ops = Ops::SmartWaiting;
     settings.version_column = VersionColumn::Plain;
-    let connection = world.write_connection(&settings);
+    let pipeline = world.write_pipeline(&settings);
 
-    let (code, result, stderr) = world.run(&connection, "key-1");
+    let (code, result, stderr) = world.run(&pipeline, "key-1");
     assert_eq!(code, Some(3), "{result} {stderr}");
     assert!(stderr.contains("ENR-OUTPUT-INVALID"), "{stderr}");
     assert!(stderr.contains("growth_topic_taxonomy_version"), "{stderr}");
@@ -738,11 +734,11 @@ fn the_schema_describe_prints_is_the_schema_the_run_writes() {
     let (fake, _) = responder::start(Script::default());
     let mut settings = Settings::new("surveys-printed", &fake.endpoint);
     settings.ops = Ops::SmartWaiting;
-    let connection = world.write_connection(&settings);
+    let pipeline = world.write_pipeline(&settings);
     let output = world
         .enrich(
             &["describe", "--json", "--table", "memo_enrichment"],
-            &connection,
+            &pipeline,
         )
         .output()
         .expect("run runnel-enrich validate");
@@ -750,9 +746,9 @@ fn the_schema_describe_prints_is_the_schema_the_run_writes() {
     let described: Value = serde_json::from_slice(&output.stdout).expect("the description");
     let printed = described["stages"][0]["outputs"][0]["schema"].clone();
     settings.stream_schema = Some(printed);
-    let connection = world.write_connection(&settings);
+    let pipeline = world.write_pipeline(&settings);
 
-    let (code, result, stderr) = world.run(&connection, "key-1");
+    let (code, result, stderr) = world.run(&pipeline, "key-1");
     assert_eq!(code, Some(0), "{result} {stderr}");
     assert_eq!(result["status"], "waiting_for_taxonomy", "{result}");
     assert!(output_pointer(&world, "surveys-printed").exists());
@@ -763,16 +759,16 @@ fn legacy_list_is_read_for_plan_and_each_run_without_model_calls_for_matches() {
     let world = World::new("memo-skip");
     world.publish_origin("origin-1", &[Memo::stored("r1"), Memo::stored("r2")]);
     let (fake, generated) = responder::start(Script::default());
-    let connection = world.write_connection(&Settings::new("surveys-legacy", &fake.endpoint));
-    let text = std::fs::read_to_string(&connection).unwrap().replace(
+    let pipeline = world.write_pipeline(&Settings::new("surveys-legacy", &fake.endpoint));
+    let text = std::fs::read_to_string(&pipeline).unwrap().replace(
         "  stream: survey_memos\n",
         "  stream: survey_memos\n  skip:\n    path: legacy.csv\n    input_key: memo_id\n    list_key: memo_id\n",
     );
-    std::fs::write(&connection, text).unwrap();
+    std::fs::write(&pipeline, text).unwrap();
     std::fs::write(world.dir.join("legacy.csv"), "memo_id\nr1\n").unwrap();
     let (code, plan, stderr) = parsed(
         world
-            .enrich(&["plan", "--json"], &connection)
+            .enrich(&["plan", "--json"], &pipeline)
             .output()
             .unwrap(),
     );
@@ -781,7 +777,7 @@ fn legacy_list_is_read_for_plan_and_each_run_without_model_calls_for_matches() {
     assert_eq!(plan["skipped_reasons"]["skip_list"], 1);
     assert_eq!(generated.load(Ordering::SeqCst), 0);
     std::fs::write(world.dir.join("legacy.csv"), "memo_id\nr1\nr2\n").unwrap();
-    let (code, result, stderr) = world.run(&connection, "legacy-run");
+    let (code, result, stderr) = world.run(&pipeline, "legacy-run");
     assert_eq!(code, Some(0), "{result} {stderr}");
     assert_eq!(result["skipped"], 2);
     assert_eq!(result["skipped_reasons"]["skip_list"], 2);
@@ -803,15 +799,14 @@ fn a_malformed_legacy_list_is_refused_before_any_model_call() {
     let world = World::new("legacy-invalid");
     world.publish_origin("origin-1", &[Memo::stored("r1")]);
     let (fake, generated) = responder::start(Script::default());
-    let connection =
-        world.write_connection(&Settings::new("surveys-legacy-invalid", &fake.endpoint));
-    let text = std::fs::read_to_string(&connection).unwrap().replace(
+    let pipeline = world.write_pipeline(&Settings::new("surveys-legacy-invalid", &fake.endpoint));
+    let text = std::fs::read_to_string(&pipeline).unwrap().replace(
         "  stream: survey_memos\n",
         "  stream: survey_memos\n  skip:\n    path: legacy.csv\n    input_key: memo_id\n    list_key: memo_id\n",
     );
-    std::fs::write(&connection, text).unwrap();
+    std::fs::write(&pipeline, text).unwrap();
     std::fs::write(world.dir.join("legacy.csv"), "wrong_column\nr1\n").unwrap();
-    let (code, result, stderr) = world.run(&connection, "invalid-list");
+    let (code, result, stderr) = world.run(&pipeline, "invalid-list");
     assert_ne!(code, Some(0), "{result} {stderr}");
     assert!(stderr.contains("RNL-ENRICH-SKIP-INVALID"), "{stderr}");
     assert_eq!(generated.load(Ordering::SeqCst), 0);
@@ -874,12 +869,12 @@ fn legacy_parquet_skip_list_with_prod_columns_skips_listed_survey_memos() {
         ],
     );
     let (fake, generated) = responder::start(Script::default());
-    let connection = world.write_connection(&Settings::new("surveys-legacy-pq", &fake.endpoint));
-    let text = std::fs::read_to_string(&connection).unwrap().replace(
+    let pipeline = world.write_pipeline(&Settings::new("surveys-legacy-pq", &fake.endpoint));
+    let text = std::fs::read_to_string(&pipeline).unwrap().replace(
         "  stream: survey_memos\n",
         "  stream: survey_memos\n  skip:\n    path: legacy_herbarium_analyses.parquet\n    input_key: memo_id\n    list_key: memo_id\n",
     );
-    std::fs::write(&connection, text).unwrap();
+    std::fs::write(&pipeline, text).unwrap();
 
     // Fixture with exact production columns: (pipeline, unit_id, survey_date, survey_id, memo_id).
     // Include rec_pollination_only with rec_unlisted_same_conv's survey_id (`conv-<rec>`) to prove
@@ -916,7 +911,7 @@ fn legacy_parquet_skip_list_with_prod_columns_skips_listed_survey_memos() {
     // Plan reports 2 skipped by legacy list and 1 remaining item, with 0 provider calls.
     let (code, plan, stderr) = parsed(
         world
-            .enrich(&["plan", "--json"], &connection)
+            .enrich(&["plan", "--json"], &pipeline)
             .output()
             .unwrap(),
     );
@@ -927,7 +922,7 @@ fn legacy_parquet_skip_list_with_prod_columns_skips_listed_survey_memos() {
     assert_eq!(generated.load(Ordering::SeqCst), 0);
 
     // Run makes provider calls ONLY for the unlisted memo (rec_unlisted_same_conv).
-    let (code, result, stderr) = world.run(&connection, "legacy-pq-run-1");
+    let (code, result, stderr) = world.run(&pipeline, "legacy-pq-run-1");
     assert_eq!(code, Some(0), "{result} {stderr}");
     assert_eq!(result["items"], 1, "{result}");
     assert_eq!(result["skipped"], 2, "{result}");
@@ -955,7 +950,7 @@ fn legacy_parquet_skip_list_with_prod_columns_skips_listed_survey_memos() {
             rec_all_listed,
         )],
     );
-    let (code, result2, stderr) = world.run(&connection, "legacy-pq-run-2");
+    let (code, result2, stderr) = world.run(&pipeline, "legacy-pq-run-2");
     assert_eq!(code, Some(0), "{result2} {stderr}");
     assert_eq!(result2["items"], 0, "{result2}");
     assert_eq!(result2["skipped"], 1, "{result2}");
@@ -971,13 +966,13 @@ fn backfill_commits_updated_output_rows_without_moving_input_cursor() {
     let (fake, generated) = responder::start(Script::default());
     let mut settings = Settings::new("surveys-backfill", &fake.endpoint);
     settings.ops = Ops::Summaries;
-    let base_connection = world.write_connection(&settings);
+    let base_pipeline = world.write_pipeline(&settings);
     let endpoint = &fake.endpoint;
     let destination = world.destination().display().to_string();
     let analysis_yaml = |extra_field: &str, extra_schema: &str| {
         format!(
             r#"api_version: runnel/v1
-kind: connection
+kind: pipeline
 id: surveys-backfill
 source:
   manifest: origin-view
@@ -1028,8 +1023,8 @@ enrich:
 "#
         )
     };
-    std::fs::write(&base_connection, analysis_yaml("", "")).unwrap();
-    let (code, first, stderr) = world.run(&base_connection, "key-1");
+    std::fs::write(&base_pipeline, analysis_yaml("", "")).unwrap();
+    let (code, first, stderr) = world.run(&base_pipeline, "key-1");
     assert_eq!(code, Some(0), "{first} {stderr}");
     assert_eq!(first["status"], "succeeded", "{first}");
     assert_eq!(calls(&first), 2);
@@ -1041,7 +1036,7 @@ enrich:
 
     // Add a new manual field and backfill only that field over the already-consumed input.
     std::fs::write(
-        &base_connection,
+        &base_pipeline,
         analysis_yaml(
             "          fields:\n            tone: {type: string, enum: [calm, upset]}\n",
             "        analysis_tone: {type: [string, \"null\"]}\n",
@@ -1059,7 +1054,7 @@ enrich:
                     "backfill-1",
                     "--json",
                 ],
-                &base_connection,
+                &base_pipeline,
             )
             .output()
             .unwrap(),
@@ -1071,7 +1066,7 @@ enrich:
     assert_eq!(
         std::fs::read(&input_pointer).expect("input pointer stays"),
         pointer_before,
-        "backfill must not move or alter the input connection's commit pointer"
+        "backfill must not move or alter the input pipeline's commit pointer"
     );
     let rows = view_rows(
         &world.destination(),
@@ -1085,7 +1080,7 @@ enrich:
     }
 
     // Normal incremental run afterwards still sees the input cursor at the end (idle).
-    let (code, idle, stderr) = world.run(&base_connection, "key-2");
+    let (code, idle, stderr) = world.run(&base_pipeline, "key-2");
     assert_eq!(code, Some(0), "{idle} {stderr}");
     assert_eq!(idle["idle"], true, "{idle}");
 }
@@ -1109,16 +1104,16 @@ fn the_population_guards_are_counted_by_plan_and_run_before_any_model_call() {
     );
     std::fs::write(world.dir.join("listed_memos.csv"), "memo_id\nr1\nr3\nr4\n").unwrap();
     let (fake, generated) = responder::start(Script::default());
-    let connection = world.write_connection(&Settings::new("surveys-population", &fake.endpoint));
-    let text = std::fs::read_to_string(&connection).unwrap().replace(
+    let pipeline = world.write_pipeline(&Settings::new("surveys-population", &fake.endpoint));
+    let text = std::fs::read_to_string(&pipeline).unwrap().replace(
         "  stream: survey_memos\n",
         "  stream: survey_memos\n  only:\n    path: listed_memos.csv\n    input_key: memo_id\n    list_key: memo_id\n  recency:\n    column: started_at\n    max_age_days: 30\n",
     );
-    std::fs::write(&connection, text).unwrap();
+    std::fs::write(&pipeline, text).unwrap();
 
     let (code, plan, stderr) = parsed(
         world
-            .enrich(&["plan", "--json"], &connection)
+            .enrich(&["plan", "--json"], &pipeline)
             .output()
             .unwrap(),
     );
@@ -1135,7 +1130,7 @@ fn the_population_guards_are_counted_by_plan_and_run_before_any_model_call() {
     assert_eq!(reasons["media_too_large"], 0);
     assert_eq!(generated.load(Ordering::SeqCst), 0, "a plan calls no model");
 
-    let (code, result, stderr) = world.run(&connection, "population-run");
+    let (code, result, stderr) = world.run(&pipeline, "population-run");
     assert_eq!(code, Some(0), "{result} {stderr}");
     assert_eq!(
         result["skipped_reasons"], plan["skipped_reasons"],
@@ -1150,16 +1145,16 @@ fn a_run_cap_makes_the_plan_wait_and_the_runs_finish_the_window_within_the_cap()
     let world = World::new("run-cap");
     world.publish_origin("origin-1", &survey_memos(3));
     let (fake, generated) = responder::start(Script::default());
-    let connection = world.write_connection(&Settings::new("surveys-capped", &fake.endpoint));
-    let text = std::fs::read_to_string(&connection).unwrap().replace(
+    let pipeline = world.write_pipeline(&Settings::new("surveys-capped", &fake.endpoint));
+    let text = std::fs::read_to_string(&pipeline).unwrap().replace(
         "  outputs:\n",
         "  limits:\n    max_calls_per_run: 5\n  outputs:\n",
     );
-    std::fs::write(&connection, text).unwrap();
+    std::fs::write(&pipeline, text).unwrap();
 
     let (code, plan, stderr) = parsed(
         world
-            .enrich(&["plan", "--json"], &connection)
+            .enrich(&["plan", "--json"], &pipeline)
             .output()
             .unwrap(),
     );
@@ -1174,7 +1169,7 @@ fn a_run_cap_makes_the_plan_wait_and_the_runs_finish_the_window_within_the_cap()
     let mut paid = 0;
     let mut finished = false;
     for attempt in 0..6 {
-        let (code, result, stderr) = world.run(&connection, &format!("capped-{attempt}"));
+        let (code, result, stderr) = world.run(&pipeline, &format!("capped-{attempt}"));
         let made = generated.load(Ordering::SeqCst) - paid;
         assert!(made <= 5, "attempt {attempt} made {made} calls: {result}");
         paid += made;
@@ -1194,13 +1189,13 @@ fn a_population_list_that_cannot_be_read_is_refused_under_its_code_before_any_mo
     let world = World::new("population-invalid");
     world.publish_origin("origin-1", &[Memo::stored("r1")]);
     let (fake, generated) = responder::start(Script::default());
-    let connection = world.write_connection(&Settings::new("surveys-invalid-only", &fake.endpoint));
-    let text = std::fs::read_to_string(&connection).unwrap().replace(
+    let pipeline = world.write_pipeline(&Settings::new("surveys-invalid-only", &fake.endpoint));
+    let text = std::fs::read_to_string(&pipeline).unwrap().replace(
         "  stream: survey_memos\n",
         "  stream: survey_memos\n  only:\n    path: missing.csv\n    input_key: memo_id\n    list_key: memo_id\n",
     );
-    std::fs::write(&connection, text).unwrap();
-    let (code, result, stderr) = world.run(&connection, "invalid-only");
+    std::fs::write(&pipeline, text).unwrap();
+    let (code, result, stderr) = world.run(&pipeline, "invalid-only");
     assert_ne!(code, Some(0), "{result} {stderr}");
     assert!(stderr.contains("ENR-ONLY-LIST-INVALID"), "{stderr}");
     assert_eq!(generated.load(Ordering::SeqCst), 0);
@@ -1209,11 +1204,11 @@ fn a_population_list_that_cannot_be_read_is_refused_under_its_code_before_any_mo
 /// `runnel-enrich run --json` with the environment `vars` set.
 fn run_with_env(
     world: &World,
-    connection: &Path,
+    pipeline: &Path,
     key: &str,
     vars: &[(&str, &std::ffi::OsStr)],
 ) -> (Option<i32>, Value, String) {
-    let mut command = world.enrich(&["run", "--json", "--idempotency-key", key], connection);
+    let mut command = world.enrich(&["run", "--json", "--idempotency-key", key], pipeline);
     for (name, value) in vars {
         command.env(name, value);
     }
@@ -1233,7 +1228,7 @@ fn a_window_over_one_periods_total_completes_over_several_periods_and_publishes_
     let mut settings = Settings::new("surveys-periods", &fake.endpoint);
     settings.ops = Ops::TranscriptOnly;
     settings.max_concurrency = 1;
-    let connection = world.write_connection(&settings);
+    let pipeline = world.write_pipeline(&settings);
 
     let mut paid = Vec::new();
     for period in 1..=3 {
@@ -1243,8 +1238,7 @@ fn a_window_over_one_periods_total_completes_over_several_periods_and_publishes_
             ("RUNNEL_TOKEN_LIMIT", "10250".as_ref()),
             ("RUNNEL_TOKEN_LEDGER", ledger.as_os_str()),
         ];
-        let (code, result, stderr) =
-            run_with_env(&world, &connection, &format!("p-{period}"), &vars);
+        let (code, result, stderr) = run_with_env(&world, &pipeline, &format!("p-{period}"), &vars);
         assert_eq!(code, Some(0), "{result} {stderr}");
         paid.push(generate_calls(&fake));
         if period < 3 {
@@ -1256,7 +1250,7 @@ fn a_window_over_one_periods_total_completes_over_several_periods_and_publishes_
             // The same period again pays nothing: its two answers count, and the cached ones are
             // not paid, nor counted, a second time.
             let (code, again, stderr) =
-                run_with_env(&world, &connection, &format!("p-{period}-again"), &vars);
+                run_with_env(&world, &pipeline, &format!("p-{period}-again"), &vars);
             assert_eq!(code, Some(0), "{again} {stderr}");
             assert_eq!(again["status"], "limit_reached", "{again}");
             assert_eq!(generate_calls(&fake), *paid.last().unwrap());
@@ -1279,14 +1273,14 @@ fn a_window_over_one_periods_total_completes_over_several_periods_and_publishes_
 }
 
 #[test]
-fn the_installation_total_stops_every_connection_that_shares_the_ledger() {
+fn the_installation_total_stops_every_pipeline_that_shares_the_ledger() {
     let world = World::new("global");
     world.publish_origin("origin-1", &survey_memos(3));
     let (fake, _) = responder::start(Script::default());
     let mut settings = Settings::new("surveys-global", &fake.endpoint);
     settings.ops = Ops::TranscriptOnly;
     settings.max_concurrency = 1;
-    let connection = world.write_connection(&settings);
+    let pipeline = world.write_pipeline(&settings);
     let ledger = world.dir.join("ledger");
     let ledger_text = ledger.to_str().unwrap().to_owned();
     let vars = |limit: &'static str| {
@@ -1304,7 +1298,7 @@ fn the_installation_total_stops_every_connection_that_shares_the_ledger() {
             .iter()
             .map(|(name, value)| (*name, value.as_os_str()))
             .collect();
-        run_with_env(&world, &connection, &format!("global-{limit}"), &borrowed)
+        run_with_env(&world, &pipeline, &format!("global-{limit}"), &borrowed)
     };
 
     let (code, result, stderr) = with("10250");
@@ -1354,14 +1348,14 @@ fn a_ledger_that_cannot_be_written_stops_the_run_before_any_call() {
     let (fake, _) = responder::start(Script::default());
     let mut settings = Settings::new("surveys-down", &fake.endpoint);
     settings.ops = Ops::TranscriptOnly;
-    let connection = world.write_connection(&settings);
+    let pipeline = world.write_pipeline(&settings);
     let ledger = world.dir.join("ledger-down");
     std::fs::create_dir_all(&ledger).unwrap();
     std::fs::set_permissions(&ledger, std::fs::Permissions::from_mode(0o500)).unwrap();
     let ledger_text = ledger.to_str().unwrap().to_owned();
     let (code, result, stderr) = run_with_env(
         &world,
-        &connection,
+        &pipeline,
         "down-1",
         &[
             ("RUNNEL_TOKEN_LIMIT", "1000000".as_ref()),
@@ -1385,10 +1379,10 @@ fn a_limit_without_a_ledger_does_not_start() {
     world.publish_origin("origin-1", &survey_memos(1));
     let (fake, _) = responder::start(Script::default());
     let settings = Settings::new("surveys-nolegder", &fake.endpoint);
-    let connection = world.write_connection(&settings);
+    let pipeline = world.write_pipeline(&settings);
     let (code, result, stderr) = run_with_env(
         &world,
-        &connection,
+        &pipeline,
         "missing-1",
         &[("RUNNEL_TOKEN_LIMIT", "1000".as_ref())],
     );

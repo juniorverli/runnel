@@ -35,16 +35,16 @@ mkdir -p -- "$RUNNEL_DEDUP_SPILL_DIR"
 DERIVED_PREFIX="e2e-datafusion/derived/"
 
 # A snapshot of the transform's committed state: every object under the derived data prefix, and for
-# the input connection and each output connection the committed streams and the cursor states (the
-# input connection's cursor state is the origin cursor). Written to $OUT/$1.*.
+# the input pipeline and each output pipeline the committed streams and the cursor states (the
+# input pipeline's cursor state is the origin cursor). Written to $OUT/$1.*.
 snapshot() {
     local label="$1" table
     cloud_proof_list "$DERIVED_PREFIX" | sort >"$OUT/$label.objects"
-    for connection in "$DF_DERIVED" $(for table in $DF_CORR_TABLES; do echo "${DF_DERIVED}--${table}"; done); do
-        if cloud_proof_fetch_pointer "$connection" "$OUT/$label.$connection.pointer.json" 2>/dev/null; then
-            jq -S '{streams, cursor_states}' "$OUT/$label.$connection.pointer.json" >"$OUT/$label.$connection.streams.json"
+    for pipeline in "$DF_DERIVED" $(for table in $DF_CORR_TABLES; do echo "${DF_DERIVED}--${table}"; done); do
+        if cloud_proof_fetch_pointer "$pipeline" "$OUT/$label.$pipeline.pointer.json" 2>/dev/null; then
+            jq -S '{streams, cursor_states}' "$OUT/$label.$pipeline.pointer.json" >"$OUT/$label.$pipeline.streams.json"
         else
-            echo null >"$OUT/$label.$connection.streams.json"
+            echo null >"$OUT/$label.$pipeline.streams.json"
         fi
     done
 }
@@ -53,8 +53,8 @@ snapshot() {
 same_state() {
     local before="$1" after="$2" table equal=0
     cmp -s "$OUT/$before.objects" "$OUT/$after.objects" || equal=1
-    for connection in "$DF_DERIVED" $(for table in $DF_CORR_TABLES; do echo "${DF_DERIVED}--${table}"; done); do
-        cmp -s "$OUT/$before.$connection.streams.json" "$OUT/$after.$connection.streams.json" || equal=1
+    for pipeline in "$DF_DERIVED" $(for table in $DF_CORR_TABLES; do echo "${DF_DERIVED}--${table}"; done); do
+        cmp -s "$OUT/$before.$pipeline.streams.json" "$OUT/$after.$pipeline.streams.json" || equal=1
     done
     echo "$equal"
 }
@@ -127,14 +127,14 @@ d)
     cloud_proof_check "(d) the origin cursor did not move" "$(cmp -s "$OUT/before.$DF_DERIVED.streams.json" "$OUT/after-kill.$DF_DERIVED.streams.json" && echo 0 || echo 1)"
     fi
     first="$(echo "$DF_CORR_TABLES" | cut -d' ' -f1)"
-    # The killed run still holds the input connection's lease, so an immediate re-run is answered
-    # connection_active (exit 3), as for any killed run. The re-run retries every 15 s until the lease
+    # The killed run still holds the input pipeline's lease, so an immediate re-run is answered
+    # pipeline_active (exit 3), as for any killed run. The re-run retries every 15 s until the lease
     # expires (the run lease is 90 s) and records how long it waited.
     echo "proof: re-running after the kill" >&2
     waited=0
     while :; do
         status="$(run_derived run-after-kill)"
-        if [[ "$status" -eq 0 ]] || ! grep -q '"error_code":"connection_active"' "$OUT/run-after-kill.stderr" || [[ $waited -ge 240 ]]; then
+        if [[ "$status" -eq 0 ]] || ! grep -q '"error_code":"pipeline_active"' "$OUT/run-after-kill.stderr" || [[ $waited -ge 240 ]]; then
             break
         fi
         sleep 15

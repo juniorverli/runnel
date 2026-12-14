@@ -167,7 +167,7 @@ impl Control {
     }
 
     /// Connect to a control table that a run already made. Nothing is created: a database without the
-    /// table is `None`, so the operator commands report an unknown connection instead of making a
+    /// table is `None`, so the operator commands report an unknown pipeline instead of making a
     /// store. A table of that name which this destination did not make is refused.
     pub fn open_existing(options: Opts) -> Result<Option<Self>> {
         let mut db = Session::connect(options)?;

@@ -185,21 +185,21 @@ fn normalize_variant(row: &Value) -> Result<RegistryVariant, String> {
     let language = string(row.get("language"));
     let source_type = string(row.get("sourceType"));
     let spec = row.get("spec").unwrap_or(&Value::Null);
-    let connection = spec.get("connectionSpecification").unwrap_or(&Value::Null);
+    let pipeline = spec.get("connectionSpecification").unwrap_or(&Value::Null);
     let advanced = spec.get("advanced_auth").unwrap_or(&Value::Null);
     let contract_source = json!({
-        "connectionSpecification": connection,
+        "connectionSpecification": pipeline,
         "advanced_auth": advanced,
     });
     let canonical = serde_json::to_vec(&contract_source)
-        .map_err(|error| format!("serialize connection contract: {error}"))?;
+        .map_err(|error| format!("serialize pipeline contract: {error}"))?;
     let mut fields = Vec::new();
     let mut secret_paths = BTreeSet::new();
     let mut credential_paths = BTreeSet::new();
     let mut auth_mode_values = BTreeSet::new();
     let mut auth_branch_labels = BTreeSet::new();
     collect_schema_fields(
-        connection,
+        pipeline,
         "",
         &mut fields,
         &mut secret_paths,
@@ -214,7 +214,7 @@ fn normalize_variant(row: &Value) -> Result<RegistryVariant, String> {
         &mut credential_paths,
         &mut auth_mode_values,
     );
-    collect_auth_branch_labels(connection, "", &mut auth_branch_labels);
+    collect_auth_branch_labels(pipeline, "", &mut auth_branch_labels);
     collect_auth_branch_labels(advanced, "$advanced_auth", &mut auth_branch_labels);
     fields.sort_by(|a, b| {
         (&a.path, &a.value_type, a.required).cmp(&(&b.path, &b.value_type, b.required))
@@ -227,7 +227,7 @@ fn normalize_variant(row: &Value) -> Result<RegistryVariant, String> {
         || !advanced_auth_flows.is_empty()
     {
         "explicit registry schema fields; credential values are never included"
-    } else if connection.is_null() {
+    } else if pipeline.is_null() {
         "unknown: registry does not provide a connectionSpecification"
     } else {
         "unknown: no explicit credential or auth marker in registry schema"
@@ -257,12 +257,12 @@ fn normalize_variant(row: &Value) -> Result<RegistryVariant, String> {
     .to_owned();
     let config = ConfigContract {
         canonical_spec_sha256: hex::encode(Sha256::digest(&canonical)),
-        root_type: connection
+        root_type: pipeline
             .get("type")
             .and_then(Value::as_str)
             .unwrap_or("unspecified")
             .to_owned(),
-        top_level_required: connection
+        top_level_required: pipeline
             .get("required")
             .and_then(Value::as_array)
             .into_iter()
@@ -270,7 +270,7 @@ fn normalize_variant(row: &Value) -> Result<RegistryVariant, String> {
             .filter_map(Value::as_str)
             .map(ToOwned::to_owned)
             .collect(),
-        additional_properties_allowed: connection
+        additional_properties_allowed: pipeline
             .get("additionalProperties")
             .and_then(Value::as_bool),
         fields,
@@ -662,7 +662,7 @@ fn classify_family(role: &str, row: &Value, variant: &RegistryVariant) -> (Strin
                 if has_cdc_contract(variant) {
                     return (
                         "source/database/cdc".into(),
-                        "connection schema contains an explicit CDC/log-based replication enum"
+                        "pipeline schema contains an explicit CDC/log-based replication enum"
                             .into(),
                     );
                 }

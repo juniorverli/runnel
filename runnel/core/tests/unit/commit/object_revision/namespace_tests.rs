@@ -6,8 +6,8 @@ use crate::commit::{
 };
 
 const TIMEOUT: Duration = Duration::from_secs(2);
-const CONNECTION: &str = "namespace-test";
-const PATH: &str = "connections/namespace-test/commit-pointer.json";
+const PIPELINE: &str = "namespace-test";
+const PATH: &str = "pipelines/namespace-test/commit-pointer.json";
 const NAMESPACE: &str = "https://s3.fixture.invalid/bucket";
 
 fn pointer(store: &MemoryStore) -> CommitPointer {
@@ -17,7 +17,7 @@ fn pointer(store: &MemoryStore) -> CommitPointer {
 #[test]
 fn initialize_and_reopen_preserves_authority_without_claiming_or_resetting_a_fence() {
     let mut store = MemoryStore::default();
-    ensure_object_namespace(&mut store, CONNECTION, NAMESPACE, TIMEOUT).unwrap();
+    ensure_object_namespace(&mut store, PIPELINE, NAMESPACE, TIMEOUT).unwrap();
     let created = store.objects[PATH].clone();
     assert_ne!(created.generation, 0);
     assert_eq!(pointer(&store).object_namespace.as_deref(), Some(NAMESPACE));
@@ -32,12 +32,12 @@ fn initialize_and_reopen_preserves_authority_without_claiming_or_resetting_a_fen
         next_generation: store.next_generation,
         ..MemoryStore::default()
     };
-    ensure_object_namespace(&mut reopened, CONNECTION, NAMESPACE, TIMEOUT).unwrap();
-    verify_object_namespace(&mut reopened, CONNECTION, NAMESPACE, TIMEOUT).unwrap();
+    ensure_object_namespace(&mut reopened, PIPELINE, NAMESPACE, TIMEOUT).unwrap();
+    verify_object_namespace(&mut reopened, PIPELINE, NAMESPACE, TIMEOUT).unwrap();
     assert_eq!(reopened.cas_calls, 0);
     assert_eq!(reopened.objects[PATH], created);
     assert_eq!(
-        ensure_object_namespace(&mut reopened, CONNECTION, "another-store", TIMEOUT),
+        ensure_object_namespace(&mut reopened, PIPELINE, "another-store", TIMEOUT),
         Err(CommitError::ManifestIntegrity)
     );
     assert_eq!(reopened.objects[PATH], created);
@@ -77,7 +77,7 @@ fn namespace_presence_and_pointer_version_must_agree() {
 fn absent_legacy_corrupt_and_zero_generation_authority_are_not_adopted() {
     let mut absent = MemoryStore::default();
     assert_eq!(
-        verify_object_namespace(&mut absent, CONNECTION, NAMESPACE, TIMEOUT),
+        verify_object_namespace(&mut absent, PIPELINE, NAMESPACE, TIMEOUT),
         Err(CommitError::ManifestIntegrity)
     );
     assert_eq!(absent.cas_calls, 0);
@@ -91,7 +91,7 @@ fn absent_legacy_corrupt_and_zero_generation_authority_are_not_adopted() {
         .unwrap();
     let before = legacy.objects[PATH].clone();
     assert_eq!(
-        ensure_object_namespace(&mut legacy, CONNECTION, NAMESPACE, TIMEOUT),
+        ensure_object_namespace(&mut legacy, PIPELINE, NAMESPACE, TIMEOUT),
         Err(CommitError::ManifestIntegrity)
     );
     assert_eq!(legacy.objects[PATH], before);
@@ -103,15 +103,15 @@ fn absent_legacy_corrupt_and_zero_generation_authority_are_not_adopted() {
         let mut store = MemoryStore::default();
         store.create_immutable(PATH, bytes, TIMEOUT).unwrap();
         assert_eq!(
-            ensure_object_namespace(&mut store, CONNECTION, NAMESPACE, TIMEOUT),
+            ensure_object_namespace(&mut store, PIPELINE, NAMESPACE, TIMEOUT),
             Err(CommitError::InvalidPointer)
         );
         assert_eq!(store.cas_calls, 0);
     }
-    ensure_object_namespace(&mut absent, CONNECTION, NAMESPACE, TIMEOUT).unwrap();
+    ensure_object_namespace(&mut absent, PIPELINE, NAMESPACE, TIMEOUT).unwrap();
     absent.objects.get_mut(PATH).unwrap().generation = 0;
     assert_eq!(
-        verify_object_namespace(&mut absent, CONNECTION, NAMESPACE, TIMEOUT),
+        verify_object_namespace(&mut absent, PIPELINE, NAMESPACE, TIMEOUT),
         Err(CommitError::InvalidPointer)
     );
 }
@@ -122,7 +122,7 @@ fn lost_initialization_reply_requires_a_positive_read_and_zero_budget_has_no_eff
         lose_cas_response_on: Some(1),
         ..MemoryStore::default()
     };
-    ensure_object_namespace(&mut store, CONNECTION, NAMESPACE, TIMEOUT).unwrap();
+    ensure_object_namespace(&mut store, PIPELINE, NAMESPACE, TIMEOUT).unwrap();
     assert_eq!(store.cas_calls, 1);
     let mut unknown = MemoryStore {
         lose_cas_response_on: Some(1),
@@ -130,14 +130,14 @@ fn lost_initialization_reply_requires_a_positive_read_and_zero_budget_has_no_eff
         ..MemoryStore::default()
     };
     assert_eq!(
-        ensure_object_namespace(&mut unknown, CONNECTION, NAMESPACE, TIMEOUT),
+        ensure_object_namespace(&mut unknown, PIPELINE, NAMESPACE, TIMEOUT),
         Err(CommitError::StoreFailure)
     );
-    ensure_object_namespace(&mut unknown, CONNECTION, NAMESPACE, TIMEOUT).unwrap();
+    ensure_object_namespace(&mut unknown, PIPELINE, NAMESPACE, TIMEOUT).unwrap();
     assert_eq!(unknown.cas_calls, 1);
     let mut zero = MemoryStore::default();
     assert_eq!(
-        ensure_object_namespace(&mut zero, CONNECTION, NAMESPACE, Duration::ZERO),
+        ensure_object_namespace(&mut zero, PIPELINE, NAMESPACE, Duration::ZERO),
         Err(CommitError::StoreFailure)
     );
     assert_eq!((zero.read_calls, zero.cas_calls), (0, 0));
@@ -180,7 +180,7 @@ impl CommitControlPort for Scoped {
 fn claim(store: &mut impl CommitControlPort) -> Result<(u64, u64), CommitError> {
     claim_run_with_manifest_inputs(
         store,
-        CONNECTION,
+        PIPELINE,
         "run",
         "attempt",
         "owner",
@@ -206,7 +206,7 @@ fn claims_require_the_same_bound_store_and_preserve_ordinary_numeric_fences() {
     };
     assert_eq!(claim(&mut scope), Err(CommitError::ManifestIntegrity));
     assert_eq!(scope.inner.cas_calls, 0);
-    ensure_object_namespace(&mut scope.inner, CONNECTION, NAMESPACE, TIMEOUT).unwrap();
+    ensure_object_namespace(&mut scope.inner, PIPELINE, NAMESPACE, TIMEOUT).unwrap();
     assert_eq!(claim(&mut scope.inner), Err(CommitError::ManifestIntegrity));
     scope.namespace = "different".into();
     assert_eq!(claim(&mut scope), Err(CommitError::ManifestIntegrity));
@@ -258,19 +258,19 @@ fn native_recovery_cannot_terminalize_a_bound_run_through_an_incompatible_store(
         inner: MemoryStore::default(),
         namespace: NAMESPACE.into(),
     };
-    ensure_object_namespace(&mut scope.inner, CONNECTION, NAMESPACE, TIMEOUT).unwrap();
+    ensure_object_namespace(&mut scope.inner, PIPELINE, NAMESPACE, TIMEOUT).unwrap();
     claim(&mut scope).unwrap();
     let before = scope.inner.objects.clone();
     let before_writes = (scope.inner.cas_calls, scope.inner.create_calls);
     let expired = chrono::DateTime::from_timestamp(1_700_000_120, 0).unwrap();
     assert_eq!(
-        recover_expired_run(&mut scope.inner, CONNECTION, expired, TIMEOUT),
+        recover_expired_run(&mut scope.inner, PIPELINE, expired, TIMEOUT),
         Err(CommitError::ManifestIntegrity)
     );
-    let failure = recover_before_run(&mut scope.inner, CONNECTION, expired).unwrap_err();
+    let failure = recover_before_run(&mut scope.inner, PIPELINE, expired).unwrap_err();
     assert_eq!(failure.safe_code(), "control_state_invalid");
     scope.namespace = "different-scope".into();
-    let failure = recover_before_run(&mut scope, CONNECTION, expired).unwrap_err();
+    let failure = recover_before_run(&mut scope, PIPELINE, expired).unwrap_err();
     assert_eq!(failure.safe_code(), "control_state_invalid");
     assert_eq!(scope.inner.objects, before);
     assert_eq!(
@@ -311,7 +311,7 @@ fn native_recovery_cannot_terminalize_a_bound_run_through_an_incompatible_store(
         before_writes
     );
     scope.namespace = NAMESPACE.into();
-    recover_before_run(&mut scope, CONNECTION, expired).unwrap();
+    recover_before_run(&mut scope, PIPELINE, expired).unwrap();
     let recovered = pointer(&scope.inner);
     assert!(recovered.active_run.is_none());
     assert_eq!(recovered.terminal_outcomes.len(), 1);

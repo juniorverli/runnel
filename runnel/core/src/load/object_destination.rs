@@ -3,7 +3,7 @@
 use super::*;
 
 /// The mapper of `schema`, found at `path` in the destination, under the destination's
-/// format, with the control columns every connection writes.
+/// format, with the control columns every pipeline writes.
 pub(crate) fn mapper(
     destination: &Value,
     schema: &Value,
@@ -58,7 +58,7 @@ pub(super) fn bind_stream_overrides(
         .and_then(Value::as_array)
         .ok_or_else(|| {
             ValidationFailure(vec![diagnostic(
-                "RNL-CONNECTION-STREAM-POLICY-INVALID",
+                "RNL-PIPELINE-STREAM-POLICY-INVALID",
                 "destination",
                 "/stream_overrides",
                 "Stream overrides need a resolved source catalog.",
@@ -67,7 +67,7 @@ pub(super) fn bind_stream_overrides(
     for (name, value) in overrides {
         let policy = destinations::parse_stream_override(value).ok_or_else(|| {
             ValidationFailure(vec![diagnostic(
-                "RNL-CONNECTION-STREAM-POLICY-INVALID",
+                "RNL-PIPELINE-STREAM-POLICY-INVALID",
                 "destination",
                 "/stream_overrides",
                 "Invalid stream override.",
@@ -84,7 +84,7 @@ pub(super) fn bind_stream_overrides(
             .collect::<Vec<_>>();
         if indexes.len() > 1 {
             return Err(ValidationFailure(vec![diagnostic(
-                "RNL-CONNECTION-STREAM-POLICY-AMBIGUOUS",
+                "RNL-PIPELINE-STREAM-POLICY-AMBIGUOUS",
                 "destination",
                 format!(
                     "/stream_overrides/{}",
@@ -95,7 +95,7 @@ pub(super) fn bind_stream_overrides(
         }
         if indexes.is_empty() && resolved {
             return Err(ValidationFailure(vec![diagnostic(
-                "RNL-CONNECTION-STREAM-POLICY-UNKNOWN",
+                "RNL-PIPELINE-STREAM-POLICY-UNKNOWN",
                 "destination",
                 format!(
                     "/stream_overrides/{}",
@@ -200,7 +200,7 @@ pub(super) fn attach_stream_schemas(
         if has_overrides {
             let mode = effective["write_mode"].as_str().ok_or_else(|| {
                 ValidationFailure(vec![diagnostic(
-                    "RNL-CONNECTION-STREAM-POLICY-INVALID",
+                    "RNL-PIPELINE-STREAM-POLICY-INVALID",
                     "destination",
                     "/stream_overrides",
                     "The effective stream mode is invalid.",
@@ -220,7 +220,7 @@ pub(super) fn attach_stream_schemas(
     }
     match plan.set_stream_outputs(outputs).first() {
         Some(name) if resolved => Err(ValidationFailure(vec![diagnostic(
-            "RNL-CONNECTION-STREAM-SCHEMA-UNKNOWN",
+            "RNL-PIPELINE-STREAM-SCHEMA-UNKNOWN",
             "destination",
             pointer(name),
             "A stream schema names a stream the source does not declare.",

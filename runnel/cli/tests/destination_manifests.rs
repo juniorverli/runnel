@@ -1,7 +1,7 @@
 //! For every compiled destination adapter, the manifest under `destinations/` and the
 //! adapter's own contract name the same values. The adapter's `allowed_fields` and, when it has one,
 //! its `specification()` are compared with the manifest's `config_schema`: the same property names,
-//! the same required names and the same secret leaves, without the fields the Connection owns and
+//! the same required names and the same secret leaves, without the fields the Pipeline owns and
 //! without `type` (the manifest's `destination_type` names the destination type). A manifest and its adapter cannot
 //! disagree without this test failing. Each adapter is covered under its own Cargo feature.
 
@@ -13,7 +13,7 @@ use runnel_core::destinations::{catalog_entry, registered};
 fn destination_manifest(id: &str) -> Option<Value> {
     catalog_entry(id).map(|entry| entry.manifest)
 }
-use runnel_core::documents::CONNECTION_OWNED_DESTINATION_FIELDS;
+use runnel_core::documents::PIPELINE_OWNED_DESTINATION_FIELDS;
 use runnel_core::spec_secret_paths;
 use serde_json::Value;
 
@@ -111,7 +111,7 @@ fn required(schema: &Value) -> BTreeSet<String> {
 fn destination_values(set: BTreeSet<String>) -> BTreeSet<String> {
     set.into_iter()
         .filter(|name| {
-            name != "type" && !CONNECTION_OWNED_DESTINATION_FIELDS.contains(&name.as_str())
+            name != "type" && !PIPELINE_OWNED_DESTINATION_FIELDS.contains(&name.as_str())
         })
         .collect()
 }

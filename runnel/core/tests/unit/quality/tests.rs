@@ -83,7 +83,7 @@ fn a_block_is_read_with_the_defaults_and_the_limits() {
 }
 
 #[test]
-fn a_connection_check_replaces_the_manifest_default_of_the_same_name() {
+fn a_pipeline_check_replaces_the_manifest_default_of_the_same_name() {
     let default = parse(json!({
         "min_records": {"count": 10},
         "not_null": {"fields": ["id"]},

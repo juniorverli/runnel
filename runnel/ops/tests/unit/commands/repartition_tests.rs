@@ -8,8 +8,8 @@ fn command_accepts_plan_and_apply_without_source_execution() {
             "runnel",
             "repartition",
             "plan",
-            "--connection",
-            "connection.yaml",
+            "--pipeline",
+            "pipeline.yaml",
             "--plan",
             "plan.json",
             "--stream",
@@ -22,8 +22,8 @@ fn command_accepts_plan_and_apply_without_source_execution() {
             "runnel",
             "repartition",
             "plan",
-            "--connection",
-            "connection.yaml",
+            "--pipeline",
+            "pipeline.yaml",
             "--plan",
             "plan.json"
         ])
@@ -34,8 +34,8 @@ fn command_accepts_plan_and_apply_without_source_execution() {
             "runnel",
             "repartition",
             "apply",
-            "--connection",
-            "connection.yaml",
+            "--pipeline",
+            "pipeline.yaml",
             "--plan",
             "plan.json"
         ])
@@ -46,8 +46,8 @@ fn command_accepts_plan_and_apply_without_source_execution() {
             "runnel",
             "repartition",
             "apply",
-            "--connection",
-            "connection.yaml"
+            "--pipeline",
+            "pipeline.yaml"
         ])
         .is_err()
     );
@@ -105,7 +105,7 @@ fn preflight_calls_share_deadline_and_reject_late_results() {
 struct Fixture {
     dir: PathBuf,
     source: serde_json::Value,
-    connection: serde_json::Value,
+    pipeline: serde_json::Value,
     destination: serde_json::Value,
 }
 
@@ -124,26 +124,26 @@ impl Fixture {
             source: json!({"api_version":"runnel/v1","kind":"manifest","id":"fixture-source",
                 "version":"0.1.0","base_url":"https://fixture.invalid/",
                 "streams":[stream("other"),stream("items")]}),
-            connection: json!({"id":"fixture","streams":[{"name":"items","sync_mode":"full_refresh",
+            pipeline: json!({"id":"fixture","streams":[{"name":"items","sync_mode":"full_refresh",
                 "schema":{"type":"object","properties":{"id":{"type":"integer"},"extra":{"type":"string"}}}}]}),
             destination: json!({"type":"gcs","bucket":"fixture-bucket","prefix":"fixture",
                     "format":"avro","write_mode":"append","schema":{"type":"object","properties":{"id":{"type":"integer"}}},
                     "date_partitioning":{"source_path":["modified"],"source_type":"date-time"}}),
         }
     }
-    /// Writes the bundle of the fixture and loads it: the Connection holds the source block, which
+    /// Writes the bundle of the fixture and loads it: the Pipeline holds the source block, which
     /// names the manifest, and the destination block with the destination's own values. The fields
-    /// a Connection owns go under `output`.
+    /// a Pipeline owns go under `output`.
     fn load(&self) -> Result<runnel_core::ValidatedConfiguration, super::Refusal> {
-        use runnel_core::documents::CONNECTION_OWNED_DESTINATION_FIELDS;
+        use runnel_core::documents::PIPELINE_OWNED_DESTINATION_FIELDS;
         use serde_json::json;
-        let mut connection = self.connection.clone();
+        let mut pipeline = self.pipeline.clone();
         let mut config = self.destination.clone();
-        if let (Some(conn), Some(dest)) = (connection.as_object_mut(), config.as_object_mut()) {
+        if let (Some(conn), Some(dest)) = (pipeline.as_object_mut(), config.as_object_mut()) {
             conn.insert("api_version".into(), json!("runnel/v1"));
-            conn.insert("kind".into(), json!("connection"));
+            conn.insert("kind".into(), json!("pipeline"));
             conn.insert("source".into(), json!({"manifest": "fixture-source"}));
-            for field in CONNECTION_OWNED_DESTINATION_FIELDS {
+            for field in PIPELINE_OWNED_DESTINATION_FIELDS {
                 if let Some(value) = dest.remove(*field) {
                     conn.entry("output").or_insert_with(|| json!({}))[field] = value;
                 }
@@ -156,14 +156,14 @@ impl Fixture {
         }
         for (path, value) in [
             ("manifests/fixture-source/manifest.yaml", &self.source),
-            ("connections/connection.json", &connection),
+            ("pipelines/pipeline.json", &pipeline),
         ] {
             let path = self.dir.join(path);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, serde_json::to_vec(value).unwrap()).unwrap();
         }
         load_target(&ConfigArgs {
-            connection: Some(self.dir.join("connections/connection.json")),
+            pipeline: Some(self.dir.join("pipelines/pipeline.json")),
         })
     }
 }
@@ -217,13 +217,13 @@ fn offline_admission_uses_selected_stream_mapper_and_schema() {
 
 #[cfg(feature = "gcs")]
 #[test]
-fn chooses_one_stream_without_changing_multi_stream_connection() {
+fn chooses_one_stream_without_changing_multi_stream_pipeline() {
     let mut fixture = Fixture::new();
-    fixture.connection["streams"] = serde_json::json!([
+    fixture.pipeline["streams"] = serde_json::json!([
             {"name":"other","sync_mode":"full_refresh"},
             {"name":"items","sync_mode":"full_refresh"}]);
     let loaded = fixture.load().unwrap();
-    let original_hash = loaded.report.connection_semantic_sha256.clone();
+    let original_hash = loaded.report.pipeline_semantic_sha256.clone();
     assert_eq!(
         select_stream(&loaded, None).unwrap_err(),
         "repartition_stream_required"
@@ -235,7 +235,7 @@ fn chooses_one_stream_without_changing_multi_stream_connection() {
             select_stream(&loaded, Some(&stream.stream_key)).unwrap().1,
             stream
         );
-        assert_eq!(loaded.report.connection_semantic_sha256, original_hash);
+        assert_eq!(loaded.report.pipeline_semantic_sha256, original_hash);
     }
     assert_eq!(
         select_stream(&loaded, Some("missing")).unwrap_err(),
@@ -259,7 +259,7 @@ fn chooses_one_stream_without_changing_multi_stream_connection() {
         "repartition_stream_required"
     );
     assert_eq!(
-        fixture.load().unwrap().report.connection_semantic_sha256,
+        fixture.load().unwrap().report.pipeline_semantic_sha256,
         original_hash
     );
 }
@@ -315,10 +315,10 @@ fn tampered_plan_config_and_bounds_are_rejected_offline() {
         },
         evidence: RepartitionPlan {
             version: 1,
-            connection_id: loaded.connection_id.clone(),
+            pipeline_id: loaded.pipeline_id.clone(),
             stream: selected[0].stream_key.clone(),
             source_semantic_sha256: loaded.report.source_semantic_sha256.clone(),
-            connection_semantic_sha256: loaded.report.connection_semantic_sha256.clone(),
+            pipeline_semantic_sha256: loaded.report.pipeline_semantic_sha256.clone(),
             target_destination_semantic_sha256: loaded.report.destination_semantic_sha256.clone(),
             target_destination_type: loaded.destination_type.clone(),
             target_bucket: destination.bucket.clone(),

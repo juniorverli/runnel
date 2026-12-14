@@ -2,7 +2,7 @@
 //! live cursor, with its own state (`docs/reference/repair.md`).
 //!
 //! Four commands, one explicit path each: `plan` reads and resolves every default, `run` takes the
-//! resolved arguments and commits one window at a time, `list` reads the repairs of the connection
+//! resolved arguments and commits one window at a time, `list` reads the repairs of the pipeline
 //! and `abandon` ends one. What a repair is made of (range, windows, filter, commit) lives in the
 //! core; the destination's runtime says whether it takes part and opens the state the commands read.
 use std::path::PathBuf;
@@ -29,7 +29,7 @@ enum RepairCommand {
     Plan(plan::PlanArgs),
     /// Extract the range of a repair and commit it window by window.
     Run(run::RunArgs),
-    /// List the open and complete repairs of a connection.
+    /// List the open and complete repairs of a pipeline.
     List(list::ListArgs),
     /// End a repair: its committed windows stay, its range is released.
     Abandon(abandon::AbandonArgs),
@@ -56,10 +56,10 @@ impl DedupArg {
 
 /// The arguments every repair command shares.
 #[derive(clap::Args, Clone)]
-pub(crate) struct ConnectionArgs {
-    /// Connection document; it names its source and destination.
+pub(crate) struct PipelineArgs {
+    /// Pipeline document; it names its source and destination.
     #[arg(long)]
-    connection: Option<PathBuf>,
+    pipeline: Option<PathBuf>,
 }
 
 pub(crate) fn repair(args: RepairArgs) -> ExitCode {

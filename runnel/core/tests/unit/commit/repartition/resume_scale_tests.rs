@@ -11,7 +11,7 @@ use serde_json::json;
 const TIMEOUT: Duration = Duration::from_secs(240);
 const COUNT: usize = 4097;
 const INPUT_BYTES: u64 = 1024 * 1024;
-const POINTER: &str = "connections/conn/commit-pointer.json";
+const POINTER: &str = "pipelines/conn/commit-pointer.json";
 
 struct SegmentReadMeter<'a> {
     inner: &'a mut MemoryStore,
@@ -142,7 +142,7 @@ impl CommitControlPort for SegmentReadMeter<'_> {
         path: &str,
         timeout: Duration,
     ) -> Result<Option<VersionedObject>, CommitError> {
-        if path.starts_with("connections/conn/view-segments/") {
+        if path.starts_with("pipelines/conn/view-segments/") {
             self.reads += 1;
             *self.by_path.entry(path.to_owned()).or_default() += 1;
         }
@@ -207,7 +207,7 @@ fn fixture(count: usize) -> (MemoryStore, RepartitionPlan, CommitPointer) {
             .collect();
         let segment = ViewSegment {
             schema_version: VIEW_SEGMENT_SCHEMA_VERSION,
-            connection_id: "conn".into(),
+            pipeline_id: "conn".into(),
             stream: "items".into(),
             objects: produced.objects.clone(),
         };
@@ -310,7 +310,7 @@ fn add_fixture_segments(
     for chunk in objects.chunks(chunk_size) {
         let segment = ViewSegment {
             schema_version: VIEW_SEGMENT_SCHEMA_VERSION,
-            connection_id: "conn".into(),
+            pipeline_id: "conn".into(),
             stream: "items".into(),
             objects: chunk.to_vec(),
         };
@@ -828,7 +828,7 @@ fn resume_reconciles_adoption_checks_evidence_and_reuses_cross_attempt_provenanc
     assert_eq!(interrupted.streams, before.streams);
     let entry = &interrupted.continuations["items"];
     assert_eq!(entry.attempts.len(), 1);
-    let record_path = format!("connections/conn/continuations/{}.json", entry.key);
+    let record_path = format!("pipelines/conn/continuations/{}.json", entry.key);
     let record: ContinuationRecord =
         serde_json::from_slice(&store.objects[&record_path].bytes).unwrap();
     assert_eq!(record.attempts.len(), 2);

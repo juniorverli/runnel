@@ -1,7 +1,7 @@
-//! The Connection document: its envelope, its fields and its `source` and `destination` blocks.
+//! The Pipeline document: its envelope, its fields and its `source` and `destination` blocks.
 //!
-//! `check_connection_blocks` checks it and `merge_connection_blocks` merges it into the
-//! `connection` and `destination` values that validation, compilation and the semantic digests
+//! `check_pipeline_blocks` checks it and `merge_pipeline_blocks` merges it into the
+//! `pipeline` and `destination` values that validation, compilation and the semantic digests
 //! read. Manifests are resolved by the loader, because they need the file system; this module
 //! reads none.
 use crate::diagnostics::{Diagnostic, ValidationFailure, diagnostic};
@@ -13,15 +13,15 @@ use std::path::Path;
 /// The only `api_version` a Runnel document may declare.
 const API_VERSION: &str = "runnel/v1";
 
-/// The fields of the `source` block the merged connection carries: what the source reads, the
+/// The fields of the `source` block the merged pipeline carries: what the source reads, the
 /// request budget group it spends from and the network rules its requests follow.
-const SOURCE_FIELDS_IN_CONNECTION: &[&str] = &["config", "secrets", "budget_group", "network"];
+const SOURCE_FIELDS_IN_PIPELINE: &[&str] = &["config", "secrets", "budget_group", "network"];
 
 /// Envelope names the merged destination never carries.
 const DESTINATION_ENVELOPE_FIELDS: &[&str] = &["api_version", "kind", "id"];
 
-/// Top-level fields a Connection document may hold.
-pub const CONNECTION_DOCUMENT_FIELDS: &[&str] = &[
+/// Top-level fields a Pipeline document may hold.
+pub const PIPELINE_DOCUMENT_FIELDS: &[&str] = &[
     "api_version",
     "kind",
     "id",
@@ -41,10 +41,10 @@ pub const CONNECTION_DOCUMENT_FIELDS: &[&str] = &[
     "enrich",
 ];
 
-/// Fields of the merged destination that the Connection document owns: what one connection
+/// Fields of the merged destination that the Pipeline document owns: what one pipeline
 /// writes and where below the destination. None may appear in a Destination document. The loader
-/// fills them from the Connection's `output` block and from each item of `streams`.
-pub const CONNECTION_OWNED_DESTINATION_FIELDS: &[&str] = &[
+/// fills them from the Pipeline's `output` block and from each item of `streams`.
+pub const PIPELINE_OWNED_DESTINATION_FIELDS: &[&str] = &[
     "write_mode",
     "schema",
     "stream_schemas",
@@ -58,7 +58,7 @@ pub const CONNECTION_OWNED_DESTINATION_FIELDS: &[&str] = &[
     "stream_schema_drift",
 ];
 
-/// Fields the `output` block of a Connection document may hold.
+/// Fields the `output` block of a Pipeline document may hold.
 pub const OUTPUT_FIELDS: &[&str] = &[
     "prefix",
     "table_prefix",
@@ -71,10 +71,10 @@ pub const OUTPUT_FIELDS: &[&str] = &[
 ];
 
 /// The `output` field that holds the schema of each output table of a `runnel-transform` or `runnel-enrich`
-/// block. A connection without one of those blocks declares a stream's schema in `streams`.
+/// block. A pipeline without one of those blocks declares a stream's schema in `streams`.
 pub const OUTPUT_TABLE_SCHEMAS_FIELD: &str = "stream_schemas";
 
-/// Output fields that place the connection below the destination. Each is a string.
+/// Output fields that place the pipeline below the destination. Each is a string.
 const OUTPUT_PLACEMENT_FIELDS: &[&str] = &["prefix", "table_prefix", "raw_path"];
 
 /// Fields of an item of `streams` that say how the stream is written. The loader moves them to
@@ -87,7 +87,7 @@ pub const STREAM_OUTPUT_FIELDS: &[&str] =
 pub enum DocumentKind {
     Source,
     Destination,
-    Connection,
+    Pipeline,
 }
 
 /// The kind a parsed document declares, or `None` when it declares none or an unknown one.
@@ -95,7 +95,7 @@ pub fn document_kind(value: &Value) -> Option<DocumentKind> {
     match value.get("kind")?.as_str()? {
         "source" => Some(DocumentKind::Source),
         "destination" => Some(DocumentKind::Destination),
-        "connection" => Some(DocumentKind::Connection),
+        "pipeline" => Some(DocumentKind::Pipeline),
         _ => None,
     }
 }
@@ -103,7 +103,7 @@ pub fn document_kind(value: &Value) -> Option<DocumentKind> {
 /// The values a three-document set merges into, which the rest of the loader reads.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct MergedDocuments {
-    pub(crate) connection: Value,
+    pub(crate) pipeline: Value,
     pub(crate) destination: Value,
 }
 
@@ -142,10 +142,10 @@ fn check_envelope(
     true
 }
 
-/// The `output` block of a Connection document.
-fn check_connection_output(connection: &Value, errors: &mut Vec<Diagnostic>) {
-    let derived = connection.get("transform").is_some() || connection.get("enrich").is_some();
-    match connection.get("output") {
+/// The `output` block of a Pipeline document.
+fn check_pipeline_output(pipeline: &Value, errors: &mut Vec<Diagnostic>) {
+    let derived = pipeline.get("transform").is_some() || pipeline.get("enrich").is_some();
+    match pipeline.get("output") {
         None => {}
         Some(Value::Object(output)) => {
             for (key, value) in output {
@@ -153,7 +153,7 @@ fn check_connection_output(connection: &Value, errors: &mut Vec<Diagnostic>) {
                     if !value.is_string() {
                         errors.push(diagnostic(
                             "RNL-DOCUMENT-OUTPUT-PREFIX-INVALID",
-                            "connection",
+                            "pipeline",
                             format!("/output/{key}"),
                             "Output prefix, table_prefix and raw_path must each be a string.",
                         ));
@@ -167,21 +167,21 @@ fn check_connection_output(connection: &Value, errors: &mut Vec<Diagnostic>) {
                 }
                 errors.push(diagnostic(
                     "RNL-DOCUMENT-FIELD-MISPLACED",
-                    "connection",
+                    "pipeline",
                     format!("/output/{}", pointer_segment(key)),
                     if STREAM_SETTINGS_IN_OUTPUT.contains(&key.as_str()) {
                         "A stream's schema, write_mode and date_partitioning belong in its item of streams."
                     } else {
-                        "output holds only connection-owned destination fields."
+                        "output holds only pipeline-owned destination fields."
                     },
                 ));
             }
         }
         Some(_) => errors.push(diagnostic(
             "RNL-DOCUMENT-FIELD-MISPLACED",
-            "connection",
+            "pipeline",
             "/output",
-            "output must be a mapping of connection-owned destination fields.",
+            "output must be a mapping of pipeline-owned destination fields.",
         )),
     }
 }
@@ -193,11 +193,11 @@ pub(crate) fn pointer_segment(key: &str) -> String {
     key.replace('~', "~0").replace('/', "~1")
 }
 
-/// The merged connection: the Connection document without its envelope, its links, its
+/// The merged pipeline: the Pipeline document without its envelope, its links, its
 /// `output` block and the output fields of each stream, plus the Source's `config`, `secrets`,
 /// `budget_group` and `network` when present.
-fn merged_connection(connection: &Value, source: &Value) -> Value {
-    let mut merged: Map<String, Value> = connection.as_object().cloned().unwrap_or_default();
+fn merged_pipeline(pipeline: &Value, source: &Value) -> Value {
+    let mut merged: Map<String, Value> = pipeline.as_object().cloned().unwrap_or_default();
     for key in ["api_version", "kind", "source", "destination", "output"] {
         merged.remove(key);
     }
@@ -212,7 +212,7 @@ fn merged_connection(connection: &Value, source: &Value) -> Value {
             stream.remove(*key);
         }
     }
-    for key in SOURCE_FIELDS_IN_CONNECTION {
+    for key in SOURCE_FIELDS_IN_PIPELINE {
         if let Some(value) = source.get(*key) {
             merged.insert((*key).to_owned(), value.clone());
         }
@@ -221,15 +221,15 @@ fn merged_connection(connection: &Value, source: &Value) -> Value {
 }
 
 /// The merged destination: the Destination document without its envelope, plus each field of
-/// the Connection's `output` block, plus what each item of `streams` says about how it is
+/// the Pipeline's `output` block, plus what each item of `streams` says about how it is
 /// written: its `schema` under `stream_schemas`, and its `write_mode` and `date_partitioning`
 /// under `stream_overrides`, both keyed by the stream's name.
-fn merged_destination(destination: &Value, connection: &Value) -> Value {
+fn merged_destination(destination: &Value, pipeline: &Value) -> Value {
     let mut merged: Map<String, Value> = destination.as_object().cloned().unwrap_or_default();
     for key in DESTINATION_ENVELOPE_FIELDS {
         merged.remove(*key);
     }
-    if let Some(output) = connection.get("output").and_then(Value::as_object) {
+    if let Some(output) = pipeline.get("output").and_then(Value::as_object) {
         for (key, value) in output {
             merged.insert(key.clone(), value.clone());
         }
@@ -237,7 +237,7 @@ fn merged_destination(destination: &Value, connection: &Value) -> Value {
     let mut schemas = Map::new();
     let mut overrides = Map::new();
     let mut drift = Map::new();
-    for stream in connection
+    for stream in pipeline
         .get("streams")
         .and_then(Value::as_array)
         .into_iter()
@@ -278,11 +278,11 @@ fn merged_destination(destination: &Value, connection: &Value) -> Value {
     Value::Object(merged)
 }
 
-/// Fields the `source` block of a Connection document may hold.
+/// Fields the `source` block of a Pipeline document may hold.
 pub const SOURCE_BLOCK_FIELDS: &[&str] =
     &["manifest", "config", "secrets", "network", "budget_group"];
 
-/// Fields the `destination` block of a Connection document may hold.
+/// Fields the `destination` block of a Pipeline document may hold.
 pub const DESTINATION_BLOCK_FIELDS: &[&str] = &["manifest", "config", "secrets"];
 
 /// Names no value of `destination.config` or `destination.secrets` may take: the merged destination
@@ -293,74 +293,62 @@ const DESTINATION_RESERVED_VALUES: &[&str] = &["api_version", "kind", "id", "typ
 pub(crate) fn retired_document_kind(value: &Value) -> Option<DocumentKind> {
     match document_kind(value)? {
         kind @ (DocumentKind::Source | DocumentKind::Destination) => Some(kind),
-        DocumentKind::Connection => None,
+        DocumentKind::Pipeline => None,
     }
 }
 
 /// What every refusal of the retired three-document form says: what replaced it, the command that
 /// writes the new form and the script that converts the old files.
-const RETIRED_FORM: &str = "Source and Destination documents no longer exist: a Connection document holds the source's and the destination's values in its source and destination blocks and names each manifest by id. Create the Connection with runnel connection create, or convert the old files once with dev/scripts/convert-three-documents.py of the Runnel repository.";
+const RETIRED_FORM: &str = "Source and Destination documents no longer exist: a Pipeline document holds the source's and the destination's values in its source and destination blocks and names each manifest by id. Create the Pipeline with runnel pipeline create, or convert the old files once with dev/scripts/convert-three-documents.py of the Runnel repository.";
 
 /// The diagnostic for the retired three-document form, at `path`: a `kind: source` or
-/// `kind: destination` document, or a Connection that links one by file name.
+/// `kind: destination` document, or a Pipeline that links one by file name.
 pub(crate) fn retired_form_diagnostic(path: &str) -> Diagnostic {
-    diagnostic(
-        "RNL-DOCUMENT-KIND-RETIRED",
-        "connection",
-        path,
-        RETIRED_FORM,
-    )
+    diagnostic("RNL-DOCUMENT-KIND-RETIRED", "pipeline", path, RETIRED_FORM)
 }
 
-/// The two manifest ids a Connection with blocks names.
+/// The two manifest ids a Pipeline with blocks names.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct BlockManifests {
     pub(crate) source: String,
-    /// `None` for a Connection without a `destination` block, which only reads its source.
+    /// `None` for a Pipeline without a `destination` block, which only reads its source.
     pub(crate) destination: Option<String>,
 }
 
-/// Check a Connection document: the envelope, its fields, the `source` block, the `destination`
+/// Check a Pipeline document: the envelope, its fields, the `source` block, the `destination`
 /// block when it has one, and the `output` block. Pure: it reads no file and resolves no manifest.
 /// Returns the manifest ids when the shape is sound, and every error found otherwise.
-pub(crate) fn check_connection_blocks(
-    connection: &Value,
-) -> Result<BlockManifests, Vec<Diagnostic>> {
+pub(crate) fn check_pipeline_blocks(pipeline: &Value) -> Result<BlockManifests, Vec<Diagnostic>> {
     let mut errors = Vec::new();
-    if !check_envelope(
-        connection,
-        DocumentKind::Connection,
-        "connection",
-        &mut errors,
-    ) {
+    if !check_envelope(pipeline, DocumentKind::Pipeline, "pipeline", &mut errors) {
         return Err(errors);
     }
     reject_unknown_fields(
-        connection,
-        "connection",
+        pipeline,
+        "pipeline",
         "",
-        CONNECTION_DOCUMENT_FIELDS,
+        PIPELINE_DOCUMENT_FIELDS,
         &mut errors,
     );
-    let source = check_block(connection, "source", SOURCE_BLOCK_FIELDS, &mut errors);
-    // A Connection may have no destination block: `read`, `discover`, `check` and `dry-run` load it.
-    let destination = match connection.get("destination") {
+    let source = check_block(pipeline, "source", SOURCE_BLOCK_FIELDS, &mut errors);
+    // A Pipeline may have no destination block: `read`, `discover`, `check` and `dry-run` load it.
+    let destination = match pipeline.get("destination") {
         None => Some(None),
         Some(_) => check_block(
-            connection,
+            pipeline,
             "destination",
             DESTINATION_BLOCK_FIELDS,
             &mut errors,
         )
         .map(Some),
     };
-    if let Some(destination) = connection
+    if let Some(destination) = pipeline
         .get("destination")
         .filter(|value| value.is_object())
     {
         check_destination_values(destination, &mut errors);
     }
-    check_connection_output(connection, &mut errors);
+    check_pipeline_output(pipeline, &mut errors);
     match (source, destination) {
         (Some(source), Some(destination)) if errors.is_empty() => Ok(BlockManifests {
             source,
@@ -373,13 +361,13 @@ pub(crate) fn check_connection_blocks(
 /// One block: it is a mapping of known fields, it names a manifest by a valid id, and each of
 /// `config`, `secrets` and `network` is a mapping. Returns the manifest id.
 fn check_block(
-    connection: &Value,
+    pipeline: &Value,
     name: &'static str,
     known: &[&str],
     errors: &mut Vec<Diagnostic>,
 ) -> Option<String> {
     let path = format!("/{name}");
-    let block = match connection.get(name) {
+    let block = match pipeline.get(name) {
         Some(block) if block.is_object() => block,
         // A file name is the link of the retired three-document form.
         Some(Value::String(_)) => {
@@ -389,7 +377,7 @@ fn check_block(
         _ => {
             errors.push(diagnostic(
                 "RNL-DOCUMENT-FIELD-MISPLACED",
-                "connection",
+                "pipeline",
                 path,
                 if name == "source" {
                     "source must be a mapping that names a manifest by id."
@@ -404,12 +392,12 @@ fn check_block(
         errors.push(retired_form_diagnostic(&format!("{path}/kind")));
         return None;
     }
-    reject_unknown_fields(block, "connection", &path, known, errors);
+    reject_unknown_fields(block, "pipeline", &path, known, errors);
     for field in ["config", "secrets", "network"] {
         if known.contains(&field) && block.get(field).is_some_and(|value| !value.is_object()) {
             errors.push(diagnostic(
                 "RNL-DOCUMENT-FIELD-MISPLACED",
-                "connection",
+                "pipeline",
                 format!("{path}/{field}"),
                 "config, secrets and network must each be a mapping.",
             ));
@@ -422,7 +410,7 @@ fn check_block(
     if manifest.is_none() {
         errors.push(diagnostic(
             "RNL-DOCUMENT-ID-INVALID",
-            "connection",
+            "pipeline",
             format!("{path}/manifest"),
             "Document id must be a lowercase identifier using letters, digits, hyphens, and underscores.",
         ));
@@ -431,14 +419,14 @@ fn check_block(
 }
 
 /// The values of the `destination` block become the fields of the merged destination, so none may
-/// take the name of a field the Connection owns, an envelope name or a name written in both maps.
+/// take the name of a field the Pipeline owns, an envelope name or a name written in both maps.
 fn check_destination_values(destination: &Value, errors: &mut Vec<Diagnostic>) {
     for map in ["config", "secrets"] {
         let Some(values) = destination.get(map).and_then(Value::as_object) else {
             continue;
         };
         for key in values.keys() {
-            let owned = CONNECTION_OWNED_DESTINATION_FIELDS.contains(&key.as_str())
+            let owned = PIPELINE_OWNED_DESTINATION_FIELDS.contains(&key.as_str())
                 || key == "streams"
                 || DESTINATION_RESERVED_VALUES.contains(&key.as_str());
             let repeated = map == "secrets"
@@ -449,12 +437,12 @@ fn check_destination_values(destination: &Value, errors: &mut Vec<Diagnostic>) {
             if owned || repeated {
                 errors.push(diagnostic(
                     "RNL-DOCUMENT-FIELD-MISPLACED",
-                    "connection",
+                    "pipeline",
                     format!("/destination/{map}/{}", pointer_segment(key)),
                     if repeated {
                         "A destination value is written once: in config, or in secrets when it is a secret."
                     } else {
-                        "This name belongs to the Connection (its output block and streams) or to the document envelope, not to a destination value."
+                        "This name belongs to the Pipeline (its output block and streams) or to the document envelope, not to a destination value."
                     },
                 ));
             }
@@ -462,10 +450,10 @@ fn check_destination_values(destination: &Value, errors: &mut Vec<Diagnostic>) {
     }
 }
 
-/// Merge a checked Connection with blocks into the two values the rest of the loader reads, the
+/// Merge a checked Pipeline with blocks into the two values the rest of the loader reads, the
 /// values [`merge_documents`] builds from the equivalent three documents:
 ///
-/// - the merged connection is the Connection without its envelope, `source`, `destination`, `output`
+/// - the merged pipeline is the Pipeline without its envelope, `source`, `destination`, `output`
 ///   and stream output fields, plus `source.config`, `source.secrets`, `source.network` and
 ///   `source.budget_group`;
 /// - the merged destination is `{type: <adapter>}` plus `destination.config` plus
@@ -473,18 +461,15 @@ fn check_destination_values(destination: &Value, errors: &mut Vec<Diagnostic>) {
 ///   `stream_overrides`.
 ///
 /// `destination_type` is the adapter the destination manifest names (its `connector`).
-pub(crate) fn merge_connection_blocks(
-    connection: &Value,
-    destination_type: &str,
-) -> MergedDocuments {
-    let source = connection.get("source").cloned().unwrap_or(Value::Null);
+pub(crate) fn merge_pipeline_blocks(pipeline: &Value, destination_type: &str) -> MergedDocuments {
+    let source = pipeline.get("source").cloned().unwrap_or(Value::Null);
     let mut destination = Map::new();
     destination.insert(
         "type".to_owned(),
         Value::String(destination_type.to_owned()),
     );
     for map in ["config", "secrets"] {
-        let values = connection
+        let values = pipeline
             .get("destination")
             .and_then(|block| block.get(map))
             .and_then(Value::as_object)
@@ -495,14 +480,14 @@ pub(crate) fn merge_connection_blocks(
         }
     }
     MergedDocuments {
-        connection: merged_connection(connection, &source),
-        destination: merged_destination(&Value::Object(destination), connection),
+        pipeline: merged_pipeline(pipeline, &source),
+        destination: merged_destination(&Value::Object(destination), pipeline),
     }
 }
 
-/// The names of the destination values a Connection with blocks writes under `secrets`.
-pub(crate) fn destination_secret_names(connection: &Value) -> Vec<String> {
-    connection
+/// The names of the destination values a Pipeline with blocks writes under `secrets`.
+pub(crate) fn destination_secret_names(pipeline: &Value) -> Vec<String> {
+    pipeline
         .get("destination")
         .and_then(|block| block.get("secrets"))
         .and_then(Value::as_object)
@@ -513,7 +498,7 @@ pub(crate) fn destination_secret_names(connection: &Value) -> Vec<String> {
 /// Give `destination` the schemas its selected streams are written with by default. With one
 /// schema for every stream it becomes `schema`; with several, and a destination that takes a
 /// schema per stream, each stream gets its own entry in `stream_schemas`. Nothing changes when
-/// the connection already declares `schema`, or when a stream is left with no schema at all:
+/// the pipeline already declares `schema`, or when a stream is left with no schema at all:
 /// the destination then reports the missing schema.
 pub(crate) fn default_output_schemas(
     destination: &mut Value,

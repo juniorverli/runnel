@@ -414,7 +414,7 @@ impl Mapper {
         Self::compile_columns(schema, format, None)
     }
 
-    /// A mapper that also writes the `_runnel_*` control columns: what a connection publishes.
+    /// A mapper that also writes the `_runnel_*` control columns: what a pipeline publishes.
     pub fn compile_with_metadata(schema: &Value, format: &str) -> Result<Self, MappingConfigError> {
         Self::compile_columns(schema, format, Some(MetadataNames::new()))
     }
@@ -644,7 +644,7 @@ impl Mapper {
         })
     }
 
-    /// Derive each mapped row's raw ID from the row's content, its connection and its stream, instead
+    /// Derive each mapped row's raw ID from the row's content, its pipeline and its stream, instead
     /// of from the run and the row's position. The same row then has the same raw ID in every run that
     /// writes it, and a changed row has another. A composition root sets it for rows that have no
     /// identity of their own; the schema identity does not change.

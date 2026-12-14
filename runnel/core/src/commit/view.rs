@@ -26,35 +26,35 @@ pub struct VisibleStream {
 /// generation. This API never lists object prefixes.
 pub fn resolve_stream_view(
     store: &mut impl CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     stream: &str,
     timeout: std::time::Duration,
 ) -> Result<Option<VisibleStream>, CommitError> {
-    resolve_stream_view_inner(store, connection_id, stream, timeout, true)
+    resolve_stream_view_inner(store, pipeline_id, stream, timeout, true)
 }
 
 /// Resolve committed refs for a caller that will read each object through
 /// `read_output`, which verifies the exact generation and digest under a byte cap.
 pub fn resolve_stream_view_for_read(
     store: &mut impl CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     stream: &str,
     timeout: std::time::Duration,
 ) -> Result<Option<VisibleStream>, CommitError> {
-    resolve_stream_view_inner(store, connection_id, stream, timeout, false)
+    resolve_stream_view_inner(store, pipeline_id, stream, timeout, false)
 }
 
 fn resolve_stream_view_inner(
     store: &mut impl CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     stream: &str,
     timeout: std::time::Duration,
     verify: bool,
 ) -> Result<Option<VisibleStream>, CommitError> {
-    if !valid_segment(connection_id) || stream.is_empty() || stream.len() > 512 {
+    if !valid_segment(pipeline_id) || stream.is_empty() || stream.len() > 512 {
         return Err(CommitError::InvalidPreparedOutput);
     }
-    let path = pointer_path(connection_id);
+    let path = pointer_path(pipeline_id);
     let Some(object) = store.read(&path, timeout)? else {
         return Ok(None);
     };
@@ -66,9 +66,9 @@ fn resolve_stream_view_inner(
     if !valid_identity(&view.identity) {
         return Err(CommitError::InvalidPointer);
     }
-    let objects = super::view_objects(store, connection_id, stream, view, timeout)?;
+    let objects = super::view_objects(store, pipeline_id, stream, view, timeout)?;
     for reference in &objects {
-        validate_visible_ref(reference, connection_id)?;
+        validate_visible_ref(reference, pipeline_id)?;
         if verify {
             store.verify_output(reference, timeout)?;
         }
@@ -82,14 +82,14 @@ fn resolve_stream_view_inner(
 
 pub(super) fn validate_visible_ref(
     reference: &ObjectRef,
-    connection_id: &str,
+    pipeline_id: &str,
 ) -> Result<(), CommitError> {
     // A NUL byte never appears in a path, so the view digest, which closes each path with one, is
     // unambiguous.
     if reference.generation == 0
         || !super::valid_digest(&reference.sha256)
         || reference.path.contains('\0')
-        || !namespace_scoped_output(&reference.path, connection_id)
+        || !namespace_scoped_output(&reference.path, pipeline_id)
     {
         return Err(CommitError::InvalidPreparedOutput);
     }
@@ -102,7 +102,7 @@ pub(super) fn validate_visible_ref(
 /// must not treat partial results as a successful query. No prefix is listed.
 pub fn visit_stream_view_for_read<S: CommitControlPort>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     stream: &str,
     timeout: std::time::Duration,
     mut visit: impl FnMut(
@@ -112,11 +112,11 @@ pub fn visit_stream_view_for_read<S: CommitControlPort>(
         &super::HistoryReadContext<'_>,
     ) -> Result<(), CommitError>,
 ) -> Result<bool, CommitError> {
-    if !valid_segment(connection_id) || stream.is_empty() || stream.len() > 512 {
+    if !valid_segment(pipeline_id) || stream.is_empty() || stream.len() > 512 {
         return Err(CommitError::InvalidPreparedOutput);
     }
     let mut history = super::HistoryReadContext::new(timeout, None);
-    let path = pointer_path(connection_id);
+    let path = pointer_path(pipeline_id);
     let Some(object) = history.complete(store.read(&path, history.timeout(timeout)?))? else {
         return Ok(false);
     };
@@ -130,14 +130,14 @@ pub fn visit_stream_view_for_read<S: CommitControlPort>(
     }
     super::view_segments::visit_view_objects_with_store(
         store,
-        connection_id,
+        pipeline_id,
         stream,
         view,
         timeout,
         &mut history,
         |store, objects, history| {
             for reference in objects {
-                validate_visible_ref(reference, connection_id)?;
+                validate_visible_ref(reference, pipeline_id)?;
             }
             visit(store, &view.identity, objects, history)?;
             Ok(false)
@@ -146,7 +146,7 @@ pub fn visit_stream_view_for_read<S: CommitControlPort>(
     Ok(true)
 }
 
-fn namespace_scoped_output(path: &str, connection_id: &str) -> bool {
+fn namespace_scoped_output(path: &str, pipeline_id: &str) -> bool {
     let parts = path.split('/').collect::<Vec<_>>();
     if parts
         .iter()
@@ -156,7 +156,7 @@ fn namespace_scoped_output(path: &str, connection_id: &str) -> bool {
     }
     parts.windows(5).any(|window| {
         window[0] == "staging"
-            && window[1] == connection_id
+            && window[1] == pipeline_id
             && valid_segment(window[2])
             && valid_segment(window[3])
             && !window[4].is_empty()
@@ -165,16 +165,16 @@ fn namespace_scoped_output(path: &str, connection_id: &str) -> bool {
 
 pub fn preflight_incremental(
     store: &mut impl CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     stream: &str,
     output_identity: &OutputIdentity,
     cursor_identity: &CursorIdentity,
     timeout: std::time::Duration,
 ) -> Result<CursorPreflight, CommitError> {
-    if !valid_segment(connection_id) {
-        return Err(CommitError::InvalidConnectionId);
+    if !valid_segment(pipeline_id) {
+        return Err(CommitError::InvalidPipelineId);
     }
-    let path = pointer_path(connection_id);
+    let path = pointer_path(pipeline_id);
     let Some(object) = store.read(&path, timeout)? else {
         return Ok(CursorPreflight {
             pointer_generation: None,
@@ -185,14 +185,14 @@ pub fn preflight_incremental(
     let pointer = decode_pointer(&object.bytes)?;
     if !object_view_continues(
         store,
-        connection_id,
+        pipeline_id,
         &pointer,
         stream,
         output_identity,
         timeout,
     )? || !external_view_continues(
         store,
-        connection_id,
+        pipeline_id,
         &pointer,
         stream,
         output_identity,
@@ -221,26 +221,26 @@ pub fn preflight_incremental(
 /// Check the current append identity before any source request or output write.
 pub fn preflight_full_refresh(
     store: &mut impl CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     stream: &str,
     identity: &OutputIdentity,
     mode: WriteMode,
     timeout: std::time::Duration,
 ) -> Result<(), CommitError> {
-    if !valid_segment(connection_id) {
-        return Err(CommitError::InvalidConnectionId);
+    if !valid_segment(pipeline_id) {
+        return Err(CommitError::InvalidPipelineId);
     }
     if stream.is_empty() || stream.len() > 512 {
         return Err(CommitError::InvalidPreparedOutput);
     }
-    let Some(current) = store.read(&pointer_path(connection_id), timeout)? else {
+    let Some(current) = store.read(&pointer_path(pipeline_id), timeout)? else {
         return Ok(());
     };
     check_pointer_object(&current)?;
     let pointer = decode_pointer(&current.bytes)?;
     if matches!(mode, WriteMode::Append | WriteMode::AppendDeduped)
-        && (!object_view_continues(store, connection_id, &pointer, stream, identity, timeout)?
-            || !external_view_continues(store, connection_id, &pointer, stream, identity, timeout)?)
+        && (!object_view_continues(store, pipeline_id, &pointer, stream, identity, timeout)?
+            || !external_view_continues(store, pipeline_id, &pointer, stream, identity, timeout)?)
     {
         return Err(CommitError::AppendIdentityMismatch);
     }
@@ -252,7 +252,7 @@ pub fn preflight_full_refresh(
 /// ([`super::external_evolution_proof`]). The publication checks the same proof again.
 fn external_view_continues(
     store: &mut impl CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     pointer: &super::CommitPointer,
     stream: &str,
     identity: &OutputIdentity,
@@ -263,7 +263,7 @@ fn external_view_continues(
         Some(view) if &view.identity == identity => Ok(true),
         Some(view) => Ok(super::external_evolution_proof(
             store,
-            connection_id,
+            pipeline_id,
             &view.identity,
             identity,
             timeout,
@@ -277,7 +277,7 @@ fn external_view_continues(
 /// ([`super::evolution_allowed`]).
 pub(super) fn object_view_continues(
     store: &mut impl CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     pointer: &super::CommitPointer,
     stream: &str,
     identity: &OutputIdentity,
@@ -287,7 +287,7 @@ pub(super) fn object_view_continues(
         None => Ok(true),
         Some(view) => view_continues_under(
             store,
-            connection_id,
+            pipeline_id,
             &view.identity,
             view.identity_reset,
             identity,
@@ -301,17 +301,16 @@ pub(super) fn object_view_continues(
 /// the view (`released`), a reset adoption that keeps the columns ([`super::reset_adoption_allowed`]).
 pub fn view_continues_under<S: CommitControlPort + ?Sized>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     view: &OutputIdentity,
     released: bool,
     identity: &OutputIdentity,
     timeout: std::time::Duration,
 ) -> Result<bool, CommitError> {
-    if view == identity || super::evolution_allowed(store, connection_id, view, identity, timeout)?
-    {
+    if view == identity || super::evolution_allowed(store, pipeline_id, view, identity, timeout)? {
         return Ok(true);
     }
-    Ok(released && super::reset_adoption_allowed(store, connection_id, view, identity, timeout)?)
+    Ok(released && super::reset_adoption_allowed(store, pipeline_id, view, identity, timeout)?)
 }
 
 #[cfg(test)]

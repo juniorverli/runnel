@@ -342,8 +342,8 @@ fn run_case(case: &Case, evidence: &mut Vec<ReadEvidence>) -> Result<(), String>
         serde_json::to_vec(&native).expect("fixture serializes"),
     )
     .map_err(|_| "cannot write replay source".to_owned())?;
-    let connection = json!({"id":"independent-replay", "streams":[{"name":"items","sync_mode":case.sync_mode}], "config":{}, "secrets":{}});
-    let configuration = runnel_core::load_source_execution(&source, connection)
+    let pipeline = json!({"id":"independent-replay", "streams":[{"name":"items","sync_mode":case.sync_mode}], "config":{}, "secrets":{}});
+    let configuration = runnel_core::load_source_execution(&source, pipeline)
         .map_err(|error| format!("replay source rejected: {error}"))?;
     let limits = Limits {
         retries: 0,

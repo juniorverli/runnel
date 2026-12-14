@@ -143,7 +143,7 @@ fn concurrent_view_move_refuses_stale_kept_ref_and_commits_nothing() {
     #[derive(Clone)]
     struct RacingStore {
         inner: Store,
-        connection_id: String,
+        pipeline_id: String,
         armed: Arc<std::sync::atomic::AtomicBool>,
         raced: Arc<std::sync::atomic::AtomicBool>,
     }
@@ -193,10 +193,8 @@ fn concurrent_view_move_refuses_stale_kept_ref_and_commits_nothing() {
                 let mut current = self.inner.pointer();
                 let mut replacement = current.streams[STREAM].clone();
                 let obj_bytes = b"concurrent-replacement".to_vec();
-                let replacement_path = format!(
-                    "staging/{}/concurrent/a1/part-0.parquet",
-                    self.connection_id
-                );
+                let replacement_path =
+                    format!("staging/{}/concurrent/a1/part-0.parquet", self.pipeline_id);
                 let obj_gen = self
                     .inner
                     .create_immutable(&replacement_path, obj_bytes.clone(), timeout)
@@ -269,7 +267,7 @@ fn concurrent_view_move_refuses_stale_kept_ref_and_commits_nothing() {
 
     let mut racing = RacingStore {
         inner: store.clone(),
-        connection_id: loaded.connection_id.clone(),
+        pipeline_id: loaded.pipeline_id.clone(),
         armed: Arc::new(AtomicBool::new(true)),
         raced: Arc::new(AtomicBool::new(false)),
     };

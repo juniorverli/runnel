@@ -14,7 +14,7 @@ use crate::{DESTINATION_TYPE, MSSQL_COMMIT_PREFIX};
 
 /// Immutable local proof that a SQL Server transaction published one complete
 /// source run. Its control-object reference is made reachable by the shared
-/// connection pointer in the same database transaction.
+/// pipeline pointer in the same database transaction.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MssqlCommitRecord {
     /// Shared execution-budget observations; receipts from older builds have none.
@@ -26,7 +26,7 @@ pub struct MssqlCommitRecord {
     pub source_schema_observations:
         BTreeMap<String, runnel_core::execution::SourceSchemaObservation>,
     pub schema_version: u32,
-    pub connection_id: String,
+    pub pipeline_id: String,
     pub run_id: String,
     pub attempt_id: String,
     pub destination_identity: String,
@@ -56,12 +56,12 @@ impl TerminalRecordReader for MssqlTerminalRecords {
         &self,
         reference: &ObjectRef,
         bytes: &[u8],
-        connection_id: &str,
+        pipeline_id: &str,
         run_id: &str,
     ) -> Result<RunManifest, CommitError> {
         let record: MssqlCommitRecord =
             serde_json::from_slice(bytes).map_err(|_| CommitError::InvalidManifest)?;
-        validate_commit_record(&record, reference, connection_id, run_id)?;
+        validate_commit_record(&record, reference, pipeline_id, run_id)?;
         Ok(external_run_manifest(
             &record_facts(&record),
             record_extras(&record),
@@ -72,12 +72,12 @@ impl TerminalRecordReader for MssqlTerminalRecords {
         &self,
         reference: &ObjectRef,
         bytes: &[u8],
-        connection_id: &str,
+        pipeline_id: &str,
         run_id: &str,
     ) -> Result<TerminalRunStatus, CommitError> {
         let record: MssqlCommitRecord =
             serde_json::from_slice(bytes).map_err(|_| CommitError::InvalidManifest)?;
-        validate_commit_record(&record, reference, connection_id, run_id)?;
+        validate_commit_record(&record, reference, pipeline_id, run_id)?;
         Ok(
             external_run_manifest(&record_facts(&record), record_extras(&record))
                 .external_terminal_status(DESTINATION_TYPE),
@@ -87,14 +87,14 @@ impl TerminalRecordReader for MssqlTerminalRecords {
     fn recover_expired(
         &self,
         store: &mut dyn CommitControlPort,
-        connection_id: &str,
+        pipeline_id: &str,
         expired: &ExpiredRun<'_>,
         _now: DateTime<Utc>,
         timeout: std::time::Duration,
     ) -> Result<ExternalRecovery, CommitError> {
         use runnel_core::commit::{CommitPointer, check_pointer_object, pointer_path};
         let current = store
-            .read(&pointer_path(connection_id), timeout)?
+            .read(&pointer_path(pipeline_id), timeout)?
             .ok_or(CommitError::ConcurrentModification)?;
         check_pointer_object(&current)?;
         let pointer: CommitPointer =
@@ -115,13 +115,13 @@ impl TerminalRecordReader for MssqlTerminalRecords {
 pub(crate) fn validate_commit_record(
     record: &MssqlCommitRecord,
     reference: &ObjectRef,
-    connection_id: &str,
+    pipeline_id: &str,
     run_id: &str,
 ) -> Result<(), CommitError> {
     validate_external_record(
         &record_facts(record),
         reference,
-        connection_id,
+        pipeline_id,
         run_id,
         &MSSQL_RECORD_RULES,
     )?;
@@ -159,7 +159,7 @@ fn local_target(target: &ExternalTableRef) -> bool {
 fn record_facts(record: &MssqlCommitRecord) -> ExternalRecordFacts<'_> {
     ExternalRecordFacts {
         schema_version: record.schema_version,
-        connection_id: &record.connection_id,
+        pipeline_id: &record.pipeline_id,
         run_id: &record.run_id,
         attempt_id: &record.attempt_id,
         created_at: record.created_at,

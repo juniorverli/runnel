@@ -21,7 +21,7 @@ use std::{
 /// The source sync mode is the persisted commit-pointer mode; it has one definition.
 pub type SyncMode = crate::commit::SourceSyncMode;
 
-/// Destination-neutral description of one connection-selected source stream.
+/// Destination-neutral description of one pipeline-selected source stream.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SelectedStreamDescriptor {
     pub source_index: usize,
@@ -266,7 +266,7 @@ pub struct ExecutionPlan {
     /// The streams the destination gives a schema of their own: mapper and output identity.
     /// Earlier output identities computed with this same configuration, including tuning keys.
     pub(super) scope_tuning_predecessors: BTreeMap<usize, crate::mapping::OutputIdentity>,
-    /// What the connection does about a change of a stream's schema, and each stream's own policy.
+    /// What the pipeline does about a change of a stream's schema, and each stream's own policy.
     pub(super) schema_drift: crate::schema_drift::DriftPolicies,
     pub(super) stream_outputs: BTreeMap<usize, (Mapper, crate::mapping::OutputIdentity)>,
     pub(super) destination_write_modes: Vec<crate::commit::WriteMode>,
@@ -286,12 +286,12 @@ pub struct ExecutionPlan {
     /// Family-neutral metadata for an adapter-owned source document. The
     /// built-in Airbyte compiler leaves this unset and retains its HTTP plans.
     pub(super) source_document_plan: Option<crate::sources::SourceDocumentPlan>,
-    /// The connection's opt-in to continue interrupted full refreshes (`resume_full_refresh`).
+    /// The pipeline's opt-in to continue interrupted full refreshes (`resume_full_refresh`).
     pub(super) continuation: Option<super::ContinuationPolicy>,
     /// The `secrets` key that holds the client certificate and its private key. The run
     /// installs the resolved bundle on its transport before the first request.
     pub(super) client_certificate: Option<String>,
-    /// The hosts the connection accepts plain `http://` for (`insecure_http_hosts`). Empty means
+    /// The hosts the pipeline accepts plain `http://` for (`insecure_http_hosts`). Empty means
     /// every request must use HTTPS. Every request of a run is checked against it when it is sent.
     pub(super) insecure_http_hosts: crate::insecure_http::InsecureHttpHosts,
     /// Optional sub-schedule cadence validated from `interval_seconds` and `schedule`.
@@ -300,7 +300,7 @@ pub struct ExecutionPlan {
     pub(super) run_deadline_seconds: u64,
     /// Validated `maintenance` block, when it is present and enabled.
     pub(super) maintenance: Option<crate::maintenance::MaintenanceConfig>,
-    /// The streams that land raw files (`files` in the connection, `file_uploader` in the manifest).
+    /// The streams that land raw files (`files` in the pipeline, `file_uploader` in the manifest).
     pub(super) file_landing: super::FileLanding,
     /// The streams that read their owed partitions again (`partition_retry`), by source index.
     pub(super) partition_retry: BTreeMap<usize, crate::partition_retry::PartitionRetryConfig>,
@@ -432,7 +432,7 @@ impl ExecutionPlan {
             parent_cache_bytes: super::ResourceLimits::default().parent_cache_bytes,
             body_prefetch_bytes: super::DEFAULT_BODY_PREFETCH_BYTES,
             requires_dynamic_resolution: false,
-            // An adapter-owned source takes no connection-level client certificate.
+            // An adapter-owned source takes no pipeline-level client certificate.
             client_certificate: None,
             insecure_http_hosts: crate::insecure_http::InsecureHttpHosts::none(),
             streams: StreamSlots::default(),
@@ -710,7 +710,7 @@ impl ExecutionPlan {
         now: DateTime<Utc>,
     ) -> bool {
         // StateDelegatingStream is an implementation detail of incremental sync.
-        // An explicitly full-refresh connection must always use its full branch,
+        // An explicitly full-refresh pipeline must always use its full branch,
         // even if an older incremental checkpoint is still present.
         if !self
             .selected
@@ -911,23 +911,23 @@ impl ExecutionPlan {
         self.manifest_inputs.runtime_execution_id = identity;
     }
 
-    /// The hosts this plan's connection accepts plain `http://` for. Empty means HTTPS only.
+    /// The hosts this plan's pipeline accepts plain `http://` for. Empty means HTTPS only.
     pub fn insecure_http_hosts(&self) -> &crate::insecure_http::InsecureHttpHosts {
         &self.insecure_http_hosts
     }
 
-    pub(crate) fn set_interval_policy(&mut self, connection: &Value) {
-        self.interval = crate::interval::parse_interval_config(connection)
+    pub(crate) fn set_interval_policy(&mut self, pipeline: &Value) {
+        self.interval = crate::interval::parse_interval_config(pipeline)
             .ok()
             .flatten();
-        self.run_deadline_seconds = crate::interval::run_deadline_seconds(connection);
+        self.run_deadline_seconds = crate::interval::run_deadline_seconds(pipeline);
         self.maintenance =
-            crate::maintenance::parse_maintenance_config(connection, self.run_deadline_seconds)
+            crate::maintenance::parse_maintenance_config(pipeline, self.run_deadline_seconds)
                 .ok()
                 .flatten();
     }
 
-    /// Validated maintenance settings, when the connection's `maintenance` block is enabled.
+    /// Validated maintenance settings, when the pipeline's `maintenance` block is enabled.
     pub fn maintenance_config(&self) -> Option<crate::maintenance::MaintenanceConfig> {
         self.maintenance
     }
@@ -937,7 +937,7 @@ impl ExecutionPlan {
         self.interval
     }
 
-    /// Effective run deadline in seconds for this connection.
+    /// Effective run deadline in seconds for this pipeline.
     pub fn run_deadline_seconds(&self) -> u64 {
         self.run_deadline_seconds
     }
@@ -951,12 +951,12 @@ impl ExecutionPlan {
         })
     }
 
-    /// Stream keys selected by the validated connection configuration.
+    /// Stream keys selected by the validated pipeline configuration.
     pub fn selected_stream_keys(&self) -> &[String] {
         &self.selected_stream_keys
     }
 
-    /// Per-connection source configuration passed to a registered source
+    /// Per-pipeline source configuration passed to a registered source
     /// adapter. Secrets remain references resolved through the secret port.
     pub fn source_config(&self) -> &Map<String, Value> {
         &self.config

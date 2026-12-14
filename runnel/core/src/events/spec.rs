@@ -2,7 +2,7 @@
 //!
 //! The block names a topic, a source, a key, an optional condition and optional attributes. The
 //! source is the CloudEvents `source` of every event: a URI-reference the operator chooses, unique
-//! to the connection across deployments. The condition is a record filter condition and each key or
+//! to the pipeline across deployments. The condition is a record filter condition and each key or
 //! attribute a record value: the same grammar, so a template reads the row and nothing else (no
 //! clock, config, state or partition). A destination that publishes events must keep the metadata
 //! columns, because the event identity reads the row version from `_runnel_raw_id` (or the Airbyte
@@ -156,7 +156,7 @@ fn topic(value: Option<&Value>, errors: &mut Vec<Diagnostic>) -> Option<String> 
     }
 }
 
-/// The block's `source`, the CloudEvents source of every event: a URI-reference that names the connection.
+/// The block's `source`, the CloudEvents source of every event: a URI-reference that names the pipeline.
 /// Refused when it is missing, and when it is empty, longer than [`MAX_SOURCE_BYTES`], not a URI-reference,
 /// carries credentials, or is a secret reference. The message never repeats the value.
 fn source(value: Option<&Value>, errors: &mut Vec<Diagnostic>) -> Option<String> {
@@ -165,7 +165,7 @@ fn source(value: Option<&Value>, errors: &mut Vec<Diagnostic>) -> Option<String>
             "RNL-DESTINATION-EVENTS-SOURCE-REQUIRED",
             "destination",
             "/events/source",
-            "events needs a source: a URI-reference that names this connection, such as urn:runnel:example-org:connections:example-connection.",
+            "events needs a source: a URI-reference that names this pipeline, such as urn:runnel:example-org:pipelines:example-pipeline.",
         ));
         return None;
     };
@@ -296,7 +296,7 @@ fn ordering(value: Option<&Value>, errors: &mut Vec<Diagnostic>) -> bool {
     }
 }
 
-/// The row's version and extraction-time columns: the control columns every connection writes.
+/// The row's version and extraction-time columns: the control columns every pipeline writes.
 fn row_names() -> (String, String) {
     let names = MetadataNames::new();
     (names.raw_id, names.extracted_at)

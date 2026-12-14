@@ -1,6 +1,6 @@
 //! The large objects of batch mode: a job's input and its keys, and the output files the provider
 //! writes. They lie beside the small control records under
-//! `[<prefix>/]_runnel/control/enrich/<connection>/batch/`, but not in the control port, whose records are
+//! `[<prefix>/]_runnel/control/enrich/<pipeline>/batch/`, but not in the control port, whose records are
 //! bounded and whose reads cannot take the provider's files.
 //!
 //! A GCS destination holds them as objects of its bucket, which the provider reads and writes by

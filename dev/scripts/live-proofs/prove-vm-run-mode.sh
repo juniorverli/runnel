@@ -42,11 +42,11 @@ printf 'GOOGLE_CLOUD_PROJECT=%s\n' "$GCP_PROJECT" >"$stage/runnel.env"
 write_poke_manifest >"$stage/manifest.yaml"
 sed -e "s#https://pokeapi.co/api/v2/#$VM_CANCEL_BASE_URL#" -e 's/path: pokemon?limit=20/path: slow/' \
     "$stage/manifest.yaml" >"$stage/slow.yaml"
-connection() {
+pipeline() {
     local id=$1 manifest=$2
     cat <<YAML
 api_version: runnel/v1
-kind: connection
+kind: pipeline
 id: $id
 source: {api_version: runnel/v1, kind: source, id: proof-poke, manifest: $manifest}
 destination: {api_version: runnel/v1, kind: destination, id: proof-gcs, type: gcs, bucket: $bucket, prefix: $id, format: parquet}
@@ -59,8 +59,8 @@ streams: [{name: pokemon, sync_mode: full_refresh}]
 limits: {max_requests: 2, max_pages: 2, max_records: 20, deadline_seconds: 90}
 YAML
 }
-connection "$tag-timer" manifest.yaml >"$stage/connection.yaml"
-connection "$tag-cancel" slow.yaml >"$stage/cancel.yaml"
+pipeline "$tag-timer" manifest.yaml >"$stage/pipeline.yaml"
+pipeline "$tag-cancel" slow.yaml >"$stage/cancel.yaml"
 cat >"$stage/verify.sh" <<'REMOTE'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -68,7 +68,7 @@ bucket=$1
 tag=$2
 sudo install -m 755 runnel /usr/local/bin/runnel
 sudo install -d -m 755 /etc/runnel /etc/systemd/system/runnel.timer.d
-sudo install -m 644 connection.yaml cancel.yaml manifest.yaml slow.yaml /etc/runnel/
+sudo install -m 644 pipeline.yaml cancel.yaml manifest.yaml slow.yaml /etc/runnel/
 sudo install -m 600 runnel.env /etc/runnel/runnel.env
 sudo install -m 644 runnel.service runnel.timer /etc/systemd/system/
 # Exercise the shipped timer and service on the proof VM without waiting for a quarter-hour.
@@ -88,7 +88,7 @@ for line in sys.stdin:
     except ValueError:
         continue
     if (event.get("message") == "runnel_run_lifecycle" and event.get("phase") == ("invocation" if sys.argv[2] == "started" else "run")
-            and event.get("connection_id") == sys.argv[1] and event.get("state") == sys.argv[2]):
+            and event.get("pipeline_id") == sys.argv[1] and event.get("state") == sys.argv[2]):
         print(event["run_id"])
 ' "$1" "$2" | tail -n 1
 }
@@ -103,9 +103,9 @@ wait_for_run() {
     return 1
 }
 status() {
-    local id=$1 run=$2 expected=$3 conn=/etc/runnel/connection.yaml
+    local id=$1 run=$2 expected=$3 conn=/etc/runnel/pipeline.yaml
     if [[ $id == *-cancel ]]; then conn=/etc/runnel/cancel.yaml; fi
-    runnel status --connection "$conn" --run-id "$run" --json |
+    runnel status --pipeline "$conn" --run-id "$run" --json |
         python3 -c '
 import json, sys
 value = json.load(sys.stdin)
@@ -120,7 +120,7 @@ sudo systemctl stop runnel.timer
 sudo systemctl show runnel.timer --property=LastTriggerUSec >&2
 status "$tag-timer" "$timer_run" succeeded
 sudo systemctl stop runnel.service
-sudo install -m 644 /etc/runnel/cancel.yaml /etc/runnel/connection.yaml
+sudo install -m 644 /etc/runnel/cancel.yaml /etc/runnel/pipeline.yaml
 sudo systemctl start --no-block runnel.service
 cancel_run=$(wait_for_run "$tag-cancel" started 30)
 # Allow the run claim to become visible before stopping the service.

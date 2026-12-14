@@ -1,27 +1,27 @@
-//! Several connections in one `runnel serve`: one loop per connection on its own cadence, one
+//! Several pipelines in one `runnel serve`: one loop per pipeline on its own cadence, one
 //! admission for the whole process, and runs that never stop one another.
 //!
-//! - **Cadence.** Tick `k` of a connection is at the wall boundary `floor(now / cadence) × cadence`,
-//!   plus the per-connection jitter of the interval loop. A tick that falls behind is dropped: the
+//! - **Cadence.** Tick `k` of a pipeline is at the wall boundary `floor(now / cadence) × cadence`,
+//!   plus the per-pipeline jitter of the interval loop. A tick that falls behind is dropped: the
 //!   next run reads from the committed cursor. Its idempotency key is `interval:<tick>`, so two
 //!   processes on one tick derive one run ID and the lease refuses the second.
-//! - **Skip if running.** A connection never has two runs at once: a tick that finds its previous
+//! - **Skip if running.** A pipeline never has two runs at once: a tick that finds its previous
 //!   run going is skipped (`skipped_running`).
 //! - **Admission.** A run takes a slot of the process and a slot of its class, or the tick is
 //!   skipped (`skipped_busy`). Nothing waits, so no queue grows; class caps keep a long backfill
 //!   from taking the slots of a frequent loop.
 //! - **Isolation.** A run executes on a thread of its own inside `catch_unwind`: a failure or a
-//!   panic is counted for its connection and the loop goes on.
-//! - **Chains.** A connection that runs `after` another has no loop: each run of the other that
+//!   panic is counted for its pipeline and the loop goes on.
+//! - **Chains.** A pipeline that runs `after` another has no loop: each run of the other that
 //!   commits a new generation (rows written, for a Runnel run; not idle, for a Runnel Transform run; never a
 //!   reused run) asks for one run of it, under the key
 //!   `after:<run ID>`. A request that finds it running, or no slot free, is held (`coalesced`):
-//!   one follow-up per connection, the latest request's, starts when a run of the process ends.
+//!   one follow-up per pipeline, the latest request's, starts when a run of the process ends.
 //!   Its outcome is its own: a failed follow-up never changes the run that asked for it.
-//! - **Backoff.** A failed run makes the timer of its connection wait one cadence, twice as long
+//! - **Backoff.** A failed run makes the timer of its pipeline wait one cadence, twice as long
 //!   after each further failure in a row, up to the cap (`RUNNEL_SERVE_FAILURE_BACKOFF_MAX_SECONDS`,
 //!   300 seconds by default). A tick inside that wait is skipped (`skipped_backoff`), and a success
-//!   ends it. A run refused because another process holds the connection's lease is a skip, not a
+//!   ends it. A run refused because another process holds the pipeline's lease is a skip, not a
 //!   failure.
 use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -32,7 +32,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
-use super::interval::{FailureBackoffPolicy, backoff_for_streak, connection_jitter};
+use super::interval::{FailureBackoffPolicy, backoff_for_streak, pipeline_jitter};
 use super::log;
 
 /// The longest a loop sleeps before it looks at the stop flag again.
@@ -41,7 +41,7 @@ const STOP_POLL_SLICE: Duration = Duration::from_millis(100);
 /// The prefix of the idempotency key of a timed run.
 const INTERVAL_KEY_PREFIX: &str = "interval:";
 
-/// The prefix of the idempotency key of a run that follows a committed run of another connection.
+/// The prefix of the idempotency key of a run that follows a committed run of another pipeline.
 const AFTER_KEY_PREFIX: &str = "after:";
 
 /// Wall time as the loops see it: since the Unix epoch. Tests drive a virtual one.
@@ -99,7 +99,7 @@ pub(super) fn interval_key(tick: Duration) -> String {
     )
 }
 
-/// Counts of one connection.
+/// Counts of one pipeline.
 #[derive(Default)]
 pub(super) struct Counts {
     pub(super) started: AtomicU64,
@@ -108,9 +108,9 @@ pub(super) struct Counts {
     pub(super) panicked: AtomicU64,
     pub(super) skipped_running: AtomicU64,
     pub(super) skipped_busy: AtomicU64,
-    /// Ticks inside the failure backoff of the connection's timer.
+    /// Ticks inside the failure backoff of the pipeline's timer.
     pub(super) skipped_backoff: AtomicU64,
-    /// Requests of a chained connection held for later: it was running, or no slot was free.
+    /// Requests of a chained pipeline held for later: it was running, or no slot was free.
     pub(super) coalesced: AtomicU64,
 }
 
@@ -139,32 +139,32 @@ impl Counts {
     }
 }
 
-/// A run asked for by a committed run of the connection a chained one follows.
+/// A run asked for by a committed run of the pipeline a chained one follows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct FollowUp {
     /// The idempotency key: `after:<run ID of the committed run>`.
     pub(super) key: String,
-    /// The connection whose run committed.
+    /// The pipeline whose run committed.
     pub(super) after: String,
     /// When that run ended, on the host's wall clock.
     pub(super) committed_at: Duration,
 }
 
-/// One hosted connection.
-pub(super) struct HostedConnection {
+/// One hosted pipeline.
+pub(super) struct HostedPipeline {
     pub(super) id: String,
     pub(super) class: String,
     pub(super) cadence: Duration,
     /// Where the ticks fall within the cadence: the schedule's first firing after midnight UTC.
     pub(super) phase: Duration,
     pub(super) jitter: Duration,
-    /// The connection whose committed runs start this one; it then has no loop.
+    /// The pipeline whose committed runs start this one; it then has no loop.
     pub(super) after: Option<String>,
-    /// A Runnel Transform connection: its result lists no output of its own, so a run that is not idle
+    /// A Runnel Transform pipeline: its result lists no output of its own, so a run that is not idle
     /// committed. A Runnel run committed when it wrote rows.
     pub(super) transform: bool,
     running: AtomicBool,
-    /// The one follow-up held while this connection could not start.
+    /// The one follow-up held while this pipeline could not start.
     pending: Mutex<Option<FollowUp>>,
     /// The failure backoff of the timer after a failed run; `None` when a failure does not delay
     /// the next tick.
@@ -174,9 +174,9 @@ pub(super) struct HostedConnection {
     pub(super) counts: Counts,
 }
 
-impl HostedConnection {
+impl HostedPipeline {
     pub(super) fn new(id: String, class: String, cadence: Duration) -> Self {
-        let jitter = connection_jitter(&id, cadence.as_secs());
+        let jitter = pipeline_jitter(&id, cadence.as_secs());
         Self {
             id,
             class,
@@ -193,7 +193,7 @@ impl HostedConnection {
         }
     }
 
-    /// A connection with no timer that runs after each committed run of `after`.
+    /// A pipeline with no timer that runs after each committed run of `after`.
     pub(super) fn chained(id: String, class: String, after: String) -> Self {
         Self {
             after: Some(after),
@@ -201,23 +201,23 @@ impl HostedConnection {
         }
     }
 
-    /// The same connection, run by Runnel Transform.
+    /// The same pipeline, run by Runnel Transform.
     pub(super) fn with_transform(self, transform: bool) -> Self {
         Self { transform, ..self }
     }
 
-    /// The same connection with its ticks `phase` after each cadence boundary (less than the
+    /// The same pipeline with its ticks `phase` after each cadence boundary (less than the
     /// cadence).
     pub(super) fn with_phase(self, phase: Duration) -> Self {
         Self { phase, ..self }
     }
 
-    /// The first tick of this connection at or after `now`.
+    /// The first tick of this pipeline at or after `now`.
     fn next_tick(&self, now: Duration) -> Duration {
         next_tick(now.saturating_sub(self.phase), self.cadence) + self.phase
     }
 
-    /// Whether no run of this connection is going: the maintenance tick runs only then.
+    /// Whether no run of this pipeline is going: the maintenance tick runs only then.
     pub(super) fn is_idle(&self) -> bool {
         !self.running.load(Ordering::SeqCst)
     }
@@ -226,7 +226,7 @@ impl HostedConnection {
         self.pending.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The same connection, whose timer waits after failed runs when `policy` is set.
+    /// The same pipeline, whose timer waits after failed runs when `policy` is set.
     pub(super) fn with_failure_backoff(self, policy: Option<FailureBackoffPolicy>) -> Self {
         Self {
             failure_backoff: policy,
@@ -243,7 +243,7 @@ impl HostedConnection {
         self.streak().wait_until.is_some_and(|until| now < until)
     }
 
-    /// A run of this connection failed at `now`: the timer waits one cadence, twice as long after
+    /// A run of this pipeline failed at `now`: the timer waits one cadence, twice as long after
     /// each further failure in a row, up to the policy's cap.
     fn record_failure(&self, now: Duration) {
         let Some(policy) = self.failure_backoff else {
@@ -255,23 +255,23 @@ impl HostedConnection {
         streak.wait_until = Some(now + wait);
     }
 
-    /// A run of this connection succeeded: the streak of failures ends.
+    /// A run of this pipeline succeeded: the streak of failures ends.
     fn record_success(&self) {
         *self.streak() = FailureStreak::default();
     }
 }
 
-/// The failed runs of a connection in a row, and the time its timer waits until after the last.
+/// The failed runs of a pipeline in a row, and the time its timer waits until after the last.
 #[derive(Default)]
 struct FailureStreak {
     failures: u32,
     wait_until: Option<Duration>,
 }
 
-/// Runs one connection once: the in-process runner in the service, a fake in the tests.
+/// Runs one pipeline once: the in-process runner in the service, a fake in the tests.
 pub(super) trait HostedRunner: Send + Sync {
     /// The answer `POST /run` gives for this run: its status and JSON body.
-    fn run(&self, connection: &HostedConnection, idempotency_key: &str) -> (u16, Vec<u8>);
+    fn run(&self, pipeline: &HostedPipeline, idempotency_key: &str) -> (u16, Vec<u8>);
 }
 
 /// Counted slots: the process's, or one class's.
@@ -304,11 +304,11 @@ impl Slots {
 /// Why a tick or a request did not start a run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Skip {
-    /// The connection's previous run is still going.
+    /// The pipeline's previous run is still going.
     Running,
-    /// Every slot of the process or of the connection's class is held.
+    /// Every slot of the process or of the pipeline's class is held.
     Busy,
-    /// The timer of the connection waits after failed runs, and the wait is not over.
+    /// The timer of the pipeline waits after failed runs, and the wait is not over.
     Backoff,
 }
 
@@ -322,17 +322,17 @@ impl Skip {
     }
 }
 
-/// The right to run one connection once. Dropping it frees the connection, its class slot and its
+/// The right to run one pipeline once. Dropping it frees the pipeline, its class slot and its
 /// process slot, and tells a stopping host one run fewer is going: on every exit, a panic included.
 pub(super) struct Ticket {
     host: Arc<HostShared>,
-    connection: Arc<HostedConnection>,
+    pipeline: Arc<HostedPipeline>,
     class: Arc<Slots>,
 }
 
 impl Drop for Ticket {
     fn drop(&mut self) {
-        self.connection.running.store(false, Ordering::SeqCst);
+        self.pipeline.running.store(false, Ordering::SeqCst);
         self.class.give_back();
         self.host.global.give_back();
         let mut active = self
@@ -353,11 +353,11 @@ struct HostShared {
 }
 
 /// Observes what the host does, for the logs and the metrics.
-pub(super) type HostEvents = dyn Fn(&HostedConnection, &'static str) + Send + Sync;
+pub(super) type HostEvents = dyn Fn(&HostedPipeline, &'static str) + Send + Sync;
 
-/// The connections of one process and what runs them.
+/// The pipelines of one process and what runs them.
 pub(super) struct Host {
-    connections: Vec<Arc<HostedConnection>>,
+    pipelines: Vec<Arc<HostedPipeline>>,
     classes: BTreeMap<String, Arc<Slots>>,
     shared: Arc<HostShared>,
     runner: Arc<dyn HostedRunner>,
@@ -371,7 +371,7 @@ pub(super) struct Host {
 
 impl Host {
     pub(super) fn new(
-        connections: Vec<HostedConnection>,
+        pipelines: Vec<HostedPipeline>,
         classes: &BTreeMap<String, u32>,
         max_concurrent_runs: u32,
         runner: Arc<dyn HostedRunner>,
@@ -379,7 +379,7 @@ impl Host {
         stopping: Arc<AtomicBool>,
     ) -> Self {
         Self {
-            connections: connections.into_iter().map(Arc::new).collect(),
+            pipelines: pipelines.into_iter().map(Arc::new).collect(),
             classes: classes
                 .iter()
                 .map(|(name, cap)| (name.clone(), Slots::new(*cap)))
@@ -402,10 +402,8 @@ impl Host {
         Self { events, ..self }
     }
 
-    pub(super) fn connection(&self, id: &str) -> Option<&Arc<HostedConnection>> {
-        self.connections
-            .iter()
-            .find(|connection| connection.id == id)
+    pub(super) fn pipeline(&self, id: &str) -> Option<&Arc<HostedPipeline>> {
+        self.pipelines.iter().find(|pipeline| pipeline.id == id)
     }
 
     /// Runs going now, timed or requested.
@@ -418,16 +416,16 @@ impl Host {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Take the right to run `connection` once, or say why not. A refusal is counted.
-    pub(super) fn try_start(&self, connection: &Arc<HostedConnection>) -> Result<Ticket, Skip> {
-        let outcome = self.admit(connection);
+    /// Take the right to run `pipeline` once, or say why not. A refusal is counted.
+    pub(super) fn try_start(&self, pipeline: &Arc<HostedPipeline>) -> Result<Ticket, Skip> {
+        let outcome = self.admit(pipeline);
         let counter = match outcome {
-            Ok(_) => &connection.counts.started,
-            Err(skip) => connection.counts.skip_counter(skip),
+            Ok(_) => &pipeline.counts.started,
+            Err(skip) => pipeline.counts.skip_counter(skip),
         };
         counter.fetch_add(1, Ordering::SeqCst);
         (self.events)(
-            connection,
+            pipeline,
             match outcome {
                 Ok(_) => "started",
                 Err(skip) => skip.reason(),
@@ -436,27 +434,27 @@ impl Host {
         outcome
     }
 
-    /// Take the right to run `connection` on a tick of its timer, or say why not. A tick inside the
-    /// failure backoff of the connection is skipped first.
-    fn try_tick(&self, connection: &Arc<HostedConnection>) -> Result<Ticket, Skip> {
-        if connection.waiting_after_failures(self.clock.now()) {
-            connection
+    /// Take the right to run `pipeline` on a tick of its timer, or say why not. A tick inside the
+    /// failure backoff of the pipeline is skipped first.
+    fn try_tick(&self, pipeline: &Arc<HostedPipeline>) -> Result<Ticket, Skip> {
+        if pipeline.waiting_after_failures(self.clock.now()) {
+            pipeline
                 .counts
                 .skip_counter(Skip::Backoff)
                 .fetch_add(1, Ordering::SeqCst);
-            (self.events)(connection, Skip::Backoff.reason());
+            (self.events)(pipeline, Skip::Backoff.reason());
             return Err(Skip::Backoff);
         }
-        self.try_start(connection)
+        self.try_start(pipeline)
     }
 
-    fn admit(&self, connection: &Arc<HostedConnection>) -> Result<Ticket, Skip> {
+    fn admit(&self, pipeline: &Arc<HostedPipeline>) -> Result<Ticket, Skip> {
         let class = self
             .classes
-            .get(&connection.class)
+            .get(&pipeline.class)
             .cloned()
             .ok_or(Skip::Busy)?;
-        if connection
+        if pipeline
             .running
             .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
             .is_err()
@@ -466,12 +464,12 @@ impl Host {
         // The class first: a tick of a full class never holds a process slot, even for an instant,
         // so it cannot make a tick of another class find the process full.
         if !class.try_take() {
-            connection.running.store(false, Ordering::SeqCst);
+            pipeline.running.store(false, Ordering::SeqCst);
             return Err(Skip::Busy);
         }
         if !self.shared.global.try_take() {
             class.give_back();
-            connection.running.store(false, Ordering::SeqCst);
+            pipeline.running.store(false, Ordering::SeqCst);
             return Err(Skip::Busy);
         }
         *self
@@ -481,14 +479,14 @@ impl Host {
             .unwrap_or_else(PoisonError::into_inner) += 1;
         Ok(Ticket {
             host: Arc::clone(&self.shared),
-            connection: Arc::clone(connection),
+            pipeline: Arc::clone(pipeline),
             class,
         })
     }
 
-    /// Run the ticket's connection under `idempotency_key` on this thread. A panic of the runner is
+    /// Run the ticket's pipeline under `idempotency_key` on this thread. A panic of the runner is
     /// caught and answered as a run that could not start; the outcome is counted either way. A run
-    /// that committed asks for a run of each connection that follows it.
+    /// that committed asks for a run of each pipeline that follows it.
     pub(super) fn run(self: &Arc<Self>, ticket: Ticket, idempotency_key: &str) -> (u16, Vec<u8>) {
         self.run_from(ticket, idempotency_key, None)
     }
@@ -499,11 +497,9 @@ impl Host {
         idempotency_key: &str,
         follow_up: Option<FollowUp>,
     ) -> (u16, Vec<u8>) {
-        let connection = Arc::clone(&ticket.connection);
+        let pipeline = Arc::clone(&ticket.pipeline);
         let runner = Arc::clone(&self.runner);
-        let outcome = catch_unwind(AssertUnwindSafe(|| {
-            runner.run(&connection, idempotency_key)
-        }));
+        let outcome = catch_unwind(AssertUnwindSafe(|| runner.run(&pipeline, idempotency_key)));
         let (answer, outcome) = match outcome {
             Ok((status, body)) => {
                 let failed = status != 200
@@ -519,46 +515,46 @@ impl Host {
             ),
         };
         let counter = match outcome {
-            "succeeded" => &connection.counts.succeeded,
-            "failed" => &connection.counts.failed,
-            _ => &connection.counts.panicked,
+            "succeeded" => &pipeline.counts.succeeded,
+            "failed" => &pipeline.counts.failed,
+            _ => &pipeline.counts.panicked,
         };
         counter.fetch_add(1, Ordering::SeqCst);
-        (self.events)(&connection, outcome);
+        (self.events)(&pipeline, outcome);
         match outcome {
-            "succeeded" => connection.record_success(),
+            "succeeded" => pipeline.record_success(),
             "failed" | "panicked" if !lease_held(answer.0, &answer.1) => {
-                connection.record_failure(self.clock.now());
+                pipeline.record_failure(self.clock.now());
             }
             _ => {}
         }
         if let Some(follow_up) = &follow_up {
             log::emit(&after_finished_event(
-                &connection.id,
+                &pipeline.id,
                 follow_up,
                 outcome,
                 self.clock.now().saturating_sub(follow_up.committed_at),
             ));
         }
         let committed = (outcome == "succeeded")
-            .then(|| committed_run_id(answer.0, &answer.1, connection.transform))
+            .then(|| committed_run_id(answer.0, &answer.1, pipeline.transform))
             .flatten();
         // Counted before the ticket goes, so a host that sees no run going sees every count.
         drop(ticket);
         if let Some(run_id) = committed {
-            self.follow(&connection, &run_id);
+            self.follow(&pipeline, &run_id);
         }
         self.start_held();
         answer
     }
 
-    /// Ask for one run of each connection that follows `upstream`, whose run `run_id` committed.
-    fn follow(self: &Arc<Self>, upstream: &HostedConnection, run_id: &str) {
+    /// Ask for one run of each pipeline that follows `upstream`, whose run `run_id` committed.
+    fn follow(self: &Arc<Self>, upstream: &HostedPipeline, run_id: &str) {
         let committed_at = self.clock.now();
         for dependent in self
-            .connections
+            .pipelines
             .iter()
-            .filter(|connection| connection.after.as_deref() == Some(upstream.id.as_str()))
+            .filter(|pipeline| pipeline.after.as_deref() == Some(upstream.id.as_str()))
         {
             let _chain = self.chain.lock().unwrap_or_else(PoisonError::into_inner);
             if self.stopping.load(Ordering::SeqCst) {
@@ -577,75 +573,75 @@ impl Host {
         }
     }
 
-    /// Start every held follow-up that can start now: a run just ended, so its connection and its
+    /// Start every held follow-up that can start now: a run just ended, so its pipeline and its
     /// slots may be free.
     fn start_held(self: &Arc<Self>) {
         let _chain = self.chain.lock().unwrap_or_else(PoisonError::into_inner);
         if self.stopping.load(Ordering::SeqCst) {
             return;
         }
-        for connection in &self.connections {
-            self.start_pending(connection);
+        for pipeline in &self.pipelines {
+            self.start_pending(pipeline);
         }
     }
 
-    /// Start `connection`'s held follow-up, or keep holding it; `false` when one is still held.
+    /// Start `pipeline`'s held follow-up, or keep holding it; `false` when one is still held.
     /// Called with the chain lock held.
-    fn start_pending(self: &Arc<Self>, connection: &Arc<HostedConnection>) -> bool {
-        let Some(follow_up) = connection.pending().take() else {
+    fn start_pending(self: &Arc<Self>, pipeline: &Arc<HostedPipeline>) -> bool {
+        let Some(follow_up) = pipeline.pending().take() else {
             return true;
         };
-        match self.admit(connection) {
+        match self.admit(pipeline) {
             Ok(ticket) => {
-                connection.counts.started.fetch_add(1, Ordering::SeqCst);
-                (self.events)(connection, "started");
+                pipeline.counts.started.fetch_add(1, Ordering::SeqCst);
+                (self.events)(pipeline, "started");
                 let key = follow_up.key.clone();
                 self.spawn_run(ticket, key, Some(follow_up));
                 true
             }
             Err(_) => {
-                *connection.pending() = Some(follow_up);
+                *pipeline.pending() = Some(follow_up);
                 false
             }
         }
     }
 
-    /// Start one loop thread per connection that has its own timer. They end when the stop flag is
+    /// Start one loop thread per pipeline that has its own timer. They end when the stop flag is
     /// set.
     pub(super) fn spawn_loops(self: &Arc<Self>) -> Vec<thread::JoinHandle<()>> {
-        self.connections
+        self.pipelines
             .iter()
             .enumerate()
-            .filter(|(_, connection)| connection.after.is_none())
-            .filter_map(|(index, connection)| {
+            .filter(|(_, pipeline)| pipeline.after.is_none())
+            .filter_map(|(index, pipeline)| {
                 let host = Arc::clone(self);
-                let connection = Arc::clone(connection);
+                let pipeline = Arc::clone(pipeline);
                 thread::Builder::new()
                     .name(format!("runnel-loop-{index}"))
-                    .spawn(move || host.connection_loop(&connection))
+                    .spawn(move || host.pipeline_loop(&pipeline))
                     .ok()
             })
             .collect()
     }
 
-    fn connection_loop(self: &Arc<Self>, connection: &Arc<HostedConnection>) {
-        let mut tick = connection.next_tick(self.clock.now());
+    fn pipeline_loop(self: &Arc<Self>, pipeline: &Arc<HostedPipeline>) {
+        let mut tick = pipeline.next_tick(self.clock.now());
         loop {
             if !self
                 .clock
-                .sleep_until(tick + connection.jitter, &self.stopping)
+                .sleep_until(tick + pipeline.jitter, &self.stopping)
                 || self.stopping.load(Ordering::SeqCst)
             {
                 return;
             }
-            match self.try_tick(connection) {
+            match self.try_tick(pipeline) {
                 Ok(ticket) => self.spawn_run(ticket, interval_key(tick), None),
-                Err(skip) => log::emit(&skipped_event(&connection.id, skip)),
+                Err(skip) => log::emit(&skipped_event(&pipeline.id, skip)),
             }
-            tick += connection.cadence;
+            tick += pipeline.cadence;
             let now = self.clock.now();
-            if tick + connection.jitter < now {
-                tick = connection.next_tick(now);
+            if tick + pipeline.jitter < now {
+                tick = pipeline.next_tick(now);
             }
         }
     }
@@ -657,7 +653,7 @@ impl Host {
         follow_up: Option<FollowUp>,
     ) {
         let host = Arc::clone(self);
-        let connection = Arc::clone(&ticket.connection);
+        let pipeline = Arc::clone(&ticket.pipeline);
         let slot = Arc::new(Mutex::new(Some(ticket)));
         let held = Arc::clone(&slot);
         let spawned = thread::Builder::new()
@@ -670,7 +666,7 @@ impl Host {
             });
         if spawned.is_err() {
             // No thread: the run never started. Its ticket goes back here.
-            connection.counts.failed.fetch_add(1, Ordering::SeqCst);
+            pipeline.counts.failed.fetch_add(1, Ordering::SeqCst);
             drop(slot.lock().unwrap_or_else(PoisonError::into_inner).take());
         }
     }
@@ -696,23 +692,23 @@ impl Host {
         *active
     }
 
-    /// The counts of every connection, by connection ID.
+    /// The counts of every pipeline, by pipeline ID.
     pub(super) fn counts(&self) -> Value {
         Value::Object(
-            self.connections
+            self.pipelines
                 .iter()
-                .map(|connection| (connection.id.clone(), connection.counts.value()))
+                .map(|pipeline| (pipeline.id.clone(), pipeline.counts.value()))
                 .collect(),
         )
     }
 }
 
-/// Whether an answer refuses a run because another process holds the connection's lease: the
-/// control store's `connection_active`. Such a refusal is a skip, not a failure.
+/// Whether an answer refuses a run because another process holds the pipeline's lease: the
+/// control store's `pipeline_active`. Such a refusal is a skip, not a failure.
 fn lease_held(status: u16, body: &[u8]) -> bool {
     status != 200
         && serde_json::from_slice::<Value>(body).is_ok_and(|value| {
-            value["code"] == "connection_active" || value["error_code"] == "connection_active"
+            value["code"] == "pipeline_active" || value["error_code"] == "pipeline_active"
         })
 }
 
@@ -761,11 +757,11 @@ pub(super) fn after_key(run_id: &str) -> String {
 }
 
 /// The event of a follow-up held for later.
-fn coalesced_event(connection_id: &str, after: &str) -> Value {
+fn coalesced_event(pipeline_id: &str, after: &str) -> Value {
     json!({
         "severity": "INFO",
         "message": "runnel_serve_after_coalesced",
-        "connection_id": connection_id,
+        "pipeline_id": pipeline_id,
         "after": after,
     })
 }
@@ -773,7 +769,7 @@ fn coalesced_event(connection_id: &str, after: &str) -> Value {
 /// The event of a follow-up that ended: its outcome and the time from the commit that asked for it
 /// to its end.
 fn after_finished_event(
-    connection_id: &str,
+    pipeline_id: &str,
     follow_up: &FollowUp,
     outcome: &str,
     since_commit: Duration,
@@ -781,7 +777,7 @@ fn after_finished_event(
     json!({
         "severity": "INFO",
         "message": "runnel_serve_after_finished",
-        "connection_id": connection_id,
+        "pipeline_id": pipeline_id,
         "after": follow_up.after,
         "outcome": outcome,
         "since_commit_ms": u64::try_from(since_commit.as_millis()).unwrap_or(u64::MAX),
@@ -789,11 +785,11 @@ fn after_finished_event(
 }
 
 /// The event of a tick that started no run.
-pub(super) fn skipped_event(connection_id: &str, skip: Skip) -> Value {
+pub(super) fn skipped_event(pipeline_id: &str, skip: Skip) -> Value {
     json!({
         "severity": "INFO",
         "message": "runnel_serve_interval_skipped",
-        "connection_id": connection_id,
+        "pipeline_id": pipeline_id,
         "reason": skip.reason(),
     })
 }

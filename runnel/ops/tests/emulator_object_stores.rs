@@ -129,7 +129,7 @@ mod gcs {
     use serde_json::json;
     use std::collections::BTreeMap;
 
-    const CONNECTION_ID: &str = "ops-gcs-emu";
+    const PIPELINE_ID: &str = "ops-gcs-emu";
     const PREFIX: &str = "ops-proof";
     const TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -190,7 +190,7 @@ streams:
         );
     }
 
-    fn write_connection(workspace: &Workspace, bucket: &str, partitioned: bool) -> PathBuf {
+    fn write_pipeline(workspace: &Workspace, bucket: &str, partitioned: bool) -> PathBuf {
         let partitioning = if partitioned {
             "  date_partitioning:\n    source_path: [updated_at]\n    source_type: date-time\n"
         } else {
@@ -198,12 +198,12 @@ streams:
         };
         workspace.write(
             if partitioned {
-                "connections/partitioned.yaml"
+                "pipelines/partitioned.yaml"
             } else {
-                "connections/unpartitioned.yaml"
+                "pipelines/unpartitioned.yaml"
             },
             &format!(
-                "api_version: runnel/v1\nkind: connection\nid: {CONNECTION_ID}\nsource:\n  manifest: items-api\ndestination:\n  manifest: gcs\n  config:\n    bucket: {bucket}\n    format: parquet\nstreams:\n  - name: items\n    sync_mode: full_refresh\noutput:\n  prefix: {PREFIX}\n  write_mode: append\n{partitioning}  schema:\n    type: object\n    required: [id, updated_at]\n    properties:\n      id: {{ type: integer }}\n      updated_at: {{ type: string, format: date-time }}\n"
+                "api_version: runnel/v1\nkind: pipeline\nid: {PIPELINE_ID}\nsource:\n  manifest: items-api\ndestination:\n  manifest: gcs\n  config:\n    bucket: {bucket}\n    format: parquet\nstreams:\n  - name: items\n    sync_mode: full_refresh\noutput:\n  prefix: {PREFIX}\n  write_mode: append\n{partitioning}  schema:\n    type: object\n    required: [id, updated_at]\n    properties:\n      id: {{ type: integer }}\n      updated_at: {{ type: string, format: date-time }}\n"
             ),
         )
     }
@@ -252,13 +252,13 @@ streams:
         let workspace = Workspace::new("gcs");
         write_source(&workspace);
         let bucket = create_bucket(&endpoint, "gcs");
-        let unpartitioned = write_connection(&workspace, &bucket, false);
-        let partitioned = write_connection(&workspace, &bucket, true);
+        let unpartitioned = write_pipeline(&workspace, &bucket, false);
+        let partitioned = write_pipeline(&workspace, &bucket, true);
 
         // Seed an unpartitioned committed view of three rows across two days on floci-gcp.
         let loaded =
-            runnel_core::load_connection(&unpartitioned, runnel_core::LoadScope::Selected, None)
-                .expect("load unpartitioned connection");
+            runnel_core::load_pipeline(&unpartitioned, runnel_core::LoadScope::Selected, None)
+                .expect("load unpartitioned pipeline");
         let mut control = GcsObjectStore::new(
             bucket.clone(),
             GoogleStorageClient::loopback(&endpoint).expect("loopback gcs control"),
@@ -300,7 +300,7 @@ streams:
                 ConfiguredRecordSink::new_for_selection(
                     objects,
                     dest,
-                    CONNECTION_ID.to_owned(),
+                    PIPELINE_ID.to_owned(),
                     "seed-run-1".to_owned(),
                     "attempt-1".to_owned(),
                     BatchLimits::run_default(),
@@ -320,7 +320,7 @@ streams:
 
         // Put an unreferenced staged object from an interrupted attempt under the staging prefix.
         let orphan_path = format!(
-            "{PREFIX}/_runnel/staging/{CONNECTION_ID}/abandoned-run/attempt-1/stream=items/part-00000.parquet"
+            "{PREFIX}/_runnel/staging/{PIPELINE_ID}/abandoned-run/attempt-1/stream=items/part-00000.parquet"
         );
         let mut raw_objects = GcsObjectStore::new(
             bucket.clone(),
@@ -337,7 +337,7 @@ streams:
             workspace.path(),
             &[
                 "gc",
-                "--connection",
+                "--pipeline",
                 unpartitioned.to_str().unwrap(),
                 "--min-age-hours",
                 "1",
@@ -357,7 +357,7 @@ streams:
         let future_now = Utc::now() + chrono::Duration::hours(2);
         let report = control
             .collect_staging_garbage(
-                CONNECTION_ID,
+                PIPELINE_ID,
                 PREFIX,
                 future_now,
                 &runnel_gcs::StagingGcOptions {
@@ -379,7 +379,7 @@ streams:
             &[
                 "repartition",
                 "plan",
-                "--connection",
+                "--pipeline",
                 partitioned.to_str().unwrap(),
                 "--plan",
                 plan_path.to_str().unwrap(),
@@ -403,7 +403,7 @@ streams:
             &[
                 "repartition",
                 "apply",
-                "--connection",
+                "--pipeline",
                 partitioned.to_str().unwrap(),
                 "--plan",
                 plan_path.to_str().unwrap(),
@@ -427,7 +427,7 @@ streams:
             &[
                 "repartition",
                 "apply",
-                "--connection",
+                "--pipeline",
                 partitioned.to_str().unwrap(),
                 "--plan",
                 plan_path.to_str().unwrap(),
@@ -444,7 +444,7 @@ streams:
             &[
                 "history",
                 "audit",
-                "--connection",
+                "--pipeline",
                 partitioned.to_str().unwrap(),
                 "--json",
             ],
@@ -461,7 +461,7 @@ streams:
             "{hist_json}"
         );
         let pointer = control
-            .read(&runnel_core::commit::pointer_path(CONNECTION_ID), TIMEOUT)
+            .read(&runnel_core::commit::pointer_path(PIPELINE_ID), TIMEOUT)
             .expect("read pointer")
             .expect("pointer exists");
         assert!(!pointer.bytes.is_empty());
@@ -473,7 +473,7 @@ mod s3 {
     use super::*;
     use runnel_core::commit::{CommitControlPort, CommitPointer, pointer_path};
 
-    const CONNECTION_ID: &str = "ops-s3-emu";
+    const PIPELINE_ID: &str = "ops-s3-emu";
     const TIMEOUT: Duration = Duration::from_secs(15);
 
     fn endpoint() -> Option<String> {
@@ -520,7 +520,7 @@ mod s3 {
         .in_prefix("ops/");
         store
             .create_immutable(
-                &pointer_path(CONNECTION_ID),
+                &pointer_path(PIPELINE_ID),
                 serde_json::to_vec(&CommitPointer::empty()).unwrap(),
                 TIMEOUT,
             )
@@ -530,10 +530,10 @@ mod s3 {
             "manifests/pokeapi/manifest.yaml",
             include_str!("../../../sources/pokeapi/manifest.yaml"),
         );
-        let connection = workspace.write(
-            "connections/connection.yaml",
+        let pipeline = workspace.write(
+            "pipelines/pipeline.yaml",
             &format!(
-                "api_version: runnel/v1\nkind: connection\nid: {CONNECTION_ID}\nsource:\n  manifest: pokeapi\ndestination:\n  manifest: s3\n  config:\n    bucket: {bucket}\n    region: us-east-1\n    endpoint: {endpoint}\n    allow_insecure_loopback: true\n    format: parquet\nstreams:\n  - name: pokemon\n    sync_mode: full_refresh\noutput:\n  prefix: ops/\n  write_mode: overwrite\n"
+                "api_version: runnel/v1\nkind: pipeline\nid: {PIPELINE_ID}\nsource:\n  manifest: pokeapi\ndestination:\n  manifest: s3\n  config:\n    bucket: {bucket}\n    region: us-east-1\n    endpoint: {endpoint}\n    allow_insecure_loopback: true\n    format: parquet\nstreams:\n  - name: pokemon\n    sync_mode: full_refresh\noutput:\n  prefix: ops/\n  write_mode: overwrite\n"
             ),
         );
         let envs = [
@@ -544,7 +544,7 @@ mod s3 {
         // gc and repartition are refused cleanly with RNL-DESTINATION-OPERATION-UNSUPPORTED.
         let (gc_out, gc_json) = run_ops(
             workspace.path(),
-            &["gc", "--connection", connection.to_str().unwrap(), "--json"],
+            &["gc", "--pipeline", pipeline.to_str().unwrap(), "--json"],
             &envs,
         );
         assert_eq!(gc_out.status.code(), Some(2));
@@ -557,8 +557,8 @@ mod s3 {
             &[
                 "repartition",
                 "plan",
-                "--connection",
-                connection.to_str().unwrap(),
+                "--pipeline",
+                pipeline.to_str().unwrap(),
                 "--plan",
                 plan.to_str().unwrap(),
                 "--json",
@@ -575,8 +575,8 @@ mod s3 {
             &[
                 "history",
                 "audit",
-                "--connection",
-                connection.to_str().unwrap(),
+                "--pipeline",
+                pipeline.to_str().unwrap(),
                 "--json",
             ],
             &envs,
@@ -599,7 +599,7 @@ mod azure {
     use super::*;
     use runnel_core::commit::{CommitControlPort, CommitPointer, pointer_path};
 
-    const CONNECTION_ID: &str = "ops-az-emu";
+    const PIPELINE_ID: &str = "ops-az-emu";
     const ACCOUNT: &str = "devacct";
     const KEY_ENV: &str = "RUNNEL_TEST_FLOCI_AZ_KEY";
     const KEY_DEFAULT: &str = "cnVubmVsLWVtdWxhdG9yLXRlc3Qta2V5LTAwMDA=";
@@ -645,18 +645,17 @@ mod azure {
             "manifests/pokeapi/manifest.yaml",
             include_str!("../../../sources/pokeapi/manifest.yaml"),
         );
-        let connection = workspace.write(
-            "connections/connection.yaml",
+        let pipeline = workspace.write(
+            "pipelines/pipeline.yaml",
             &format!(
-                "api_version: runnel/v1\nkind: connection\nid: {CONNECTION_ID}\nsource:\n  manifest: pokeapi\ndestination:\n  manifest: azure_blob\n  config:\n    account: {ACCOUNT}\n    container: {container}\n    endpoint: {base}\n    allow_insecure_loopback: true\n    auth: shared_key\n    format: parquet\n  secrets:\n    secret: env:{KEY_ENV}\nstreams:\n  - name: pokemon\n    sync_mode: full_refresh\noutput:\n  prefix: ops/\n  write_mode: overwrite\n"
+                "api_version: runnel/v1\nkind: pipeline\nid: {PIPELINE_ID}\nsource:\n  manifest: pokeapi\ndestination:\n  manifest: azure_blob\n  config:\n    account: {ACCOUNT}\n    container: {container}\n    endpoint: {base}\n    allow_insecure_loopback: true\n    auth: shared_key\n    format: parquet\n  secrets:\n    secret: env:{KEY_ENV}\nstreams:\n  - name: pokemon\n    sync_mode: full_refresh\noutput:\n  prefix: ops/\n  write_mode: overwrite\n"
             ),
         );
 
         runnel_azure_blob::register_azure_blob().unwrap();
         runnel_core::secrets::register_syntax(std::sync::Arc::new(runnel_core::secrets::EnvSyntax));
         let loaded =
-            runnel_core::load_connection(&connection, runnel_core::LoadScope::Selected, None)
-                .unwrap();
+            runnel_core::load_pipeline(&pipeline, runnel_core::LoadScope::Selected, None).unwrap();
         struct FixedSecret(String);
         impl runnel_core::execution::SecretPort for FixedSecret {
             fn access(
@@ -683,7 +682,7 @@ mod azure {
             .unwrap();
         handle
             .create_immutable(
-                &pointer_path(CONNECTION_ID),
+                &pointer_path(PIPELINE_ID),
                 serde_json::to_vec(&CommitPointer::empty()).unwrap(),
                 TIMEOUT,
             )
@@ -693,7 +692,7 @@ mod azure {
 
         let (gc_out, gc_json) = run_ops(
             workspace.path(),
-            &["gc", "--connection", connection.to_str().unwrap(), "--json"],
+            &["gc", "--pipeline", pipeline.to_str().unwrap(), "--json"],
             &envs,
         );
         assert_eq!(gc_out.status.code(), Some(2));
@@ -706,8 +705,8 @@ mod azure {
             &[
                 "repartition",
                 "plan",
-                "--connection",
-                connection.to_str().unwrap(),
+                "--pipeline",
+                pipeline.to_str().unwrap(),
                 "--plan",
                 plan.to_str().unwrap(),
                 "--json",
@@ -723,8 +722,8 @@ mod azure {
             &[
                 "history",
                 "audit",
-                "--connection",
-                connection.to_str().unwrap(),
+                "--pipeline",
+                pipeline.to_str().unwrap(),
                 "--json",
             ],
             &envs,

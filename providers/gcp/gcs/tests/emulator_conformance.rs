@@ -25,7 +25,7 @@ use runnel_gcs_client::GoogleStorageClient;
 use shared_gcs::SharedGcs;
 
 /// A fresh handle on the objects of `bucket`, each with its own client (and so its own runtime
-/// and connection), as separate processes would have.
+/// and pipeline), as separate processes would have.
 fn store(emulator: &Emulator, bucket: &str) -> SharedGcs<GoogleStorageClient> {
     SharedGcs::new(GcsObjectStore::new(bucket.to_owned(), emulator.client()))
 }

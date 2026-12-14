@@ -469,7 +469,7 @@ pub(crate) fn oauth_credential(
 }
 
 /// As [`oauth_credential`], except that the client ID may also be a plain config value the
-/// connection sets: it names the application (a Basic user name is the same kind of value), and
+/// pipeline sets: it names the application (a Basic user name is the same kind of value), and
 /// the secret, the refresh token and the access token stay references.
 pub(crate) fn oauth_credential_in(
     a: &Value,
@@ -518,7 +518,7 @@ fn oauth_authorization_header(a: &Value) -> Option<&Value> {
         .map(|(_, value)| value)
 }
 
-/// Check and render `token_refresh_endpoint` against the connection's
+/// Check and render `token_refresh_endpoint` against the pipeline's
 /// non-secret config.
 pub(crate) fn oauth_endpoint(
     a: &Value,
@@ -860,8 +860,8 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
     }
 
     fn fetch_token(&mut self, refresh: &Refresh) -> Result<Token> {
-        // A run lease protects a connection, whereas a credential can be shared by many
-        // connections and source-only commands. Claim its own guard before rendering the
+        // A run lease protects a pipeline, whereas a credential can be shared by many
+        // pipelines and source-only commands. Claim its own guard before rendering the
         // request, then replace any earlier run pin with the fresh value read under it.
         let rotation = if let Some(updater) = &refresh.updater {
             self.before_effect()?;
@@ -1035,7 +1035,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
     }
 
     /// Persist a rotated refresh token (AD-7 option a): write it as a new version of the secret
-    /// the connection references for `updater.key`, then use it in memory, then record the new
+    /// the pipeline references for `updater.key`, then use it in memory, then record the new
     /// version id (never the value) with the lease holder. A write that fails or is not
     /// acknowledged with a version of that same secret fails the run, so the spent token is
     /// never sent again and nothing is committed. Every failure is the value-free `Secret`.

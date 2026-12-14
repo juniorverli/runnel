@@ -2,7 +2,7 @@
 use super::*;
 
 fn declared(strategy: Value, reduction: Value, token: Value) -> (Value, Value) {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     let retriever = &mut source["streams"][0]["retriever"];
     retriever["paginator"] = json!({
         "type":"DefaultPaginator","pagination_strategy":strategy,
@@ -14,7 +14,7 @@ fn declared(strategy: Value, reduction: Value, token: Value) -> (Value, Value) {
         "type":"DefaultErrorHandler",
         "response_filters":[{"type":"HttpResponseFilter","http_codes":[413],"action":"REDUCE_PAGE_SIZE"}]
     });
-    (source, connection)
+    (source, pipeline)
 }
 
 fn cursor_source(reduction: Value) -> (Value, Value) {
@@ -62,8 +62,8 @@ fn items(range: std::ops::Range<u64>) -> Vec<Value> {
 
 #[test]
 fn a_cursor_page_is_asked_for_again_smaller_and_the_token_stays() {
-    let (source, connection) = cursor_source(reduction(json!({"minimum_page_size":2})));
-    let plan = compile(&source, &connection).unwrap();
+    let (source, pipeline) = cursor_source(reduction(json!({"minimum_page_size":2})));
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![
         (413, json!({})),
         (413, json!({})),
@@ -95,10 +95,10 @@ fn a_cursor_page_is_asked_for_again_smaller_and_the_token_stays() {
 
 #[test]
 fn the_configured_size_returns_after_a_successful_page_when_the_policy_says_so() {
-    let (source, connection) = cursor_source(reduction(
+    let (source, pipeline) = cursor_source(reduction(
         json!({"minimum_page_size":2,"reset_policy":"AFTER_SUCCESSFUL_PAGE"}),
     ));
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![
         (413, json!({})),
         (200, json!({"items": items(0..4), "next":"t2"})),
@@ -117,8 +117,8 @@ fn the_configured_size_returns_after_a_successful_page_when_the_policy_says_so()
 
 #[test]
 fn an_offset_keeps_counting_records_across_a_reduction() {
-    let (source, connection) = offset_source(reduction(json!({"minimum_page_size":2})));
-    let plan = compile(&source, &connection).unwrap();
+    let (source, pipeline) = offset_source(reduction(json!({"minimum_page_size":2})));
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![
         (413, json!({})),
         (200, json!({"items": items(0..4)})),
@@ -149,8 +149,8 @@ fn an_offset_keeps_counting_records_across_a_reduction() {
 #[test]
 fn the_reductions_in_a_row_and_the_floor_are_bounded() {
     // `max_attempts` reductions, then the next refusal fails the stream.
-    let (source, connection) = cursor_source(reduction(json!({"max_attempts":2})));
-    let plan = compile(&source, &connection).unwrap();
+    let (source, pipeline) = cursor_source(reduction(json!({"max_attempts":2})));
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![
         (413, json!({})),
         (413, json!({})),
@@ -167,10 +167,10 @@ fn the_reductions_in_a_row_and_the_floor_are_bounded() {
     assert_eq!(http.requests.len(), 3);
 
     // At the floor only `retries_at_minimum_page_size` unchanged re-issues are left.
-    let (source, connection) = cursor_source(reduction(
+    let (source, pipeline) = cursor_source(reduction(
         json!({"minimum_page_size":4,"retries_at_minimum_page_size":1}),
     ));
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![
         (413, json!({})),
         (413, json!({})),
@@ -193,10 +193,10 @@ fn the_reductions_in_a_row_and_the_floor_are_bounded() {
 
 #[test]
 fn a_successful_page_restarts_the_reduction_budget() {
-    let (source, connection) = cursor_source(reduction(
+    let (source, pipeline) = cursor_source(reduction(
         json!({"max_attempts":1,"minimum_page_size":1,"reset_policy":"AFTER_SUCCESSFUL_PAGE"}),
     ));
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![
         (413, json!({})),
         (200, json!({"items": items(0..1), "next":"t2"})),
@@ -215,53 +215,53 @@ fn a_successful_page_restarts_the_reduction_budget() {
 #[test]
 fn a_reduction_that_could_move_the_position_fails_closed_before_any_request() {
     // A page number moves every later boundary when the size changes.
-    let (source, connection) = declared(
+    let (source, pipeline) = declared(
         json!({"type":"PageIncrement","page_size":8,"start_from_page":1,"inject_on_first_request":true}),
         reduction(json!({})),
         json!({"type":"RequestOption","inject_into":"request_parameter","field_name":"page"}),
     );
     assert!(matches!(
-        compile(&source, &connection),
+        compile(&source, &pipeline),
         Err(ExecutionError::Unsupported)
     ));
     // A `RequestPath` token is a URL the API built with the old size in it.
-    let (source, connection) = declared(
+    let (source, pipeline) = declared(
         json!({"type":"CursorPagination","cursor_value":"{{ response.get('next', '') }}","page_size":8}),
         reduction(json!({})),
         json!({"type":"RequestPath"}),
     );
     assert!(matches!(
-        compile(&source, &connection),
+        compile(&source, &pipeline),
         Err(ExecutionError::Unsupported)
     ));
     // The action without the declaration, and the declaration without a paginator.
-    let (mut source, connection) = cursor_source(reduction(json!({})));
+    let (mut source, pipeline) = cursor_source(reduction(json!({})));
     source["streams"][0]["retriever"]
         .as_object_mut()
         .unwrap()
         .remove("page_size_reduction");
     assert!(matches!(
-        compile(&source, &connection),
+        compile(&source, &pipeline),
         Err(ExecutionError::Unsupported)
     ));
-    let (mut source, connection) = cursor_source(reduction(json!({})));
+    let (mut source, pipeline) = cursor_source(reduction(json!({})));
     source["streams"][0]["retriever"]
         .as_object_mut()
         .unwrap()
         .remove("paginator");
-    assert!(compile(&source, &connection).is_err());
+    assert!(compile(&source, &pipeline).is_err());
     // A floor that is not below the configured size could never reduce anything.
-    let (source, connection) = cursor_source(reduction(json!({"minimum_page_size":8})));
+    let (source, pipeline) = cursor_source(reduction(json!({"minimum_page_size":8})));
     assert!(matches!(
-        compile(&source, &connection),
+        compile(&source, &pipeline),
         Err(ExecutionError::Configuration)
     ));
 }
 
 #[test]
 fn other_failures_keep_the_ordinary_error_handling() {
-    let (source, connection) = cursor_source(reduction(json!({})));
-    let plan = compile(&source, &connection).unwrap();
+    let (source, pipeline) = cursor_source(reduction(json!({})));
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(400, json!({}))]);
     let (result, _) = run(&plan, &mut http, Mode::Extract, &Limits::default());
     assert!(result.is_err());
@@ -282,10 +282,10 @@ fn refused_twice_then_served() -> Http {
 
 #[test]
 fn each_reduction_waits_its_backoff_times_the_attempts_in_a_row_through_the_run_clock() {
-    let (source, connection) = cursor_source(reduction(
+    let (source, pipeline) = cursor_source(reduction(
         json!({"minimum_page_size":2,"backoff_seconds":2}),
     ));
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut time = Time::default();
     plan.execute(
         &mut refused_twice_then_served(),
@@ -303,10 +303,10 @@ fn each_reduction_waits_its_backoff_times_the_attempts_in_a_row_through_the_run_
 
 #[test]
 fn a_reduction_wait_that_does_not_fit_the_run_fails_the_page_at_its_deadline() {
-    let (source, connection) = cursor_source(reduction(
+    let (source, pipeline) = cursor_source(reduction(
         json!({"minimum_page_size":2,"backoff_seconds":2}),
     ));
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let limits = Limits {
         elapsed: Duration::from_secs(5),
         ..Limits::default()

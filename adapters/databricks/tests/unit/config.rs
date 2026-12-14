@@ -86,10 +86,10 @@ fn staging_and_publication_settings_are_checked() {
 #[test]
 fn target_names_are_stable_and_per_stream() {
     let config = Config::parse(&document()).expect("the document parses");
-    let first = config.target("connection", "[null,\"orders\"]");
+    let first = config.target("pipeline", "[null,\"orders\"]");
     assert!(first.starts_with("runnel_orders_"), "{first}");
     assert_eq!(first.len(), "runnel_orders_".len() + 24);
-    assert_eq!(first, config.target("connection", "[null,\"orders\"]"));
+    assert_eq!(first, config.target("pipeline", "[null,\"orders\"]"));
     assert_ne!(first, config.target("other", "[null,\"orders\"]"));
 }
 

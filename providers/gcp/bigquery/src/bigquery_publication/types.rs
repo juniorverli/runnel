@@ -8,7 +8,7 @@ use chrono::{DateTime, Utc};
 /// Identity and SQL for one attempt-scoped publication query. The caller must
 /// keep the run lease current and pass its latest pointer generation.
 pub struct BigQueryQueryExecution<'a> {
-    pub connection_id: &'a str,
+    pub pipeline_id: &'a str,
     pub run_id: &'a str,
     pub attempt_id: &'a str,
     pub owner: &'a str,
@@ -27,7 +27,7 @@ pub struct BigQueryQueryExecution<'a> {
 pub struct BigQueryRunIdentity<'a> {
     /// Stable namespace of the control bucket for this deployment.
     pub control_scope: &'a str,
-    pub connection_id: &'a str,
+    pub pipeline_id: &'a str,
     pub run_id: &'a str,
     pub attempt_id: &'a str,
     pub owner: &'a str,

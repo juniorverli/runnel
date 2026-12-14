@@ -1,7 +1,7 @@
 //! `runnel-enrich taxonomy approve`: from an edited draft to the approved taxonomy file.
 //!
 //! In order: the draft is read and checked (an invalid edit is refused, and so is a taxonomy that is
-//! already approved); the connection is checked offline and its smart classification selected; the
+//! already approved); the pipeline is checked offline and its smart classification selected; the
 //! file in the configuration repository, if there is one, must be an older version of the same
 //! taxonomy; the draft is stamped (`status: approved`, `approved.by`, `approved.at`); when the
 //! classification reclassifies on a version change the backfill stub is written ([`super::backfill`]),
@@ -25,7 +25,7 @@ const MAX_FILE_BYTES: u64 = 256 * 1024;
 pub struct ApproveArgs {
     #[command(flatten)]
     pub documents: Documents,
-    /// The classification the taxonomy is for, when the connection has several with a taxonomy file.
+    /// The classification the taxonomy is for, when the pipeline has several with a taxonomy file.
     #[arg(long)]
     pub operation: Option<String>,
     /// The draft to approve, as edited. It stays where it is.
@@ -34,7 +34,7 @@ pub struct ApproveArgs {
     /// Who approves: written to `approved.by`.
     #[arg(long, value_name = "NAME")]
     pub by: String,
-    /// The approved file to write. Default: the taxonomy file the connection names.
+    /// The approved file to write. Default: the taxonomy file the pipeline names.
     #[arg(long, value_name = "FILE")]
     pub out: Option<PathBuf>,
     /// Print the result as JSON.
@@ -153,10 +153,10 @@ fn write_new(path: &Path, text: &str) -> Result<bool, String> {
     }
 }
 
-/// The destination block of the Connection document, as the person wrote it, which a stub beside
+/// The destination block of the Pipeline document, as the person wrote it, which a stub beside
 /// the document repeats.
 fn destination_block(documents: &Documents) -> Option<serde_json::Value> {
-    let text = std::fs::read_to_string(documents.connection.as_ref()?).ok()?;
+    let text = std::fs::read_to_string(documents.pipeline.as_ref()?).ok()?;
     let document: serde_json::Value = serde_saphyr::from_str(&text).ok()?;
     document
         .get("destination")
@@ -164,16 +164,14 @@ fn destination_block(documents: &Documents) -> Option<serde_json::Value> {
         .cloned()
 }
 
-/// The `manifests` directory of the bundle that holds the Connection in `directory`: the one
-/// beside the nearest directory named `connections` at or above it.
+/// The `manifests` directory of the bundle that holds the Pipeline in `directory`: the one
+/// beside the nearest directory named `pipelines` at or above it.
 fn manifests_of(directory: &Path) -> Option<PathBuf> {
     let absolute = std::path::absolute(directory).ok()?;
-    let connections = absolute.ancestors().find(|ancestor| {
-        ancestor
-            .file_name()
-            .is_some_and(|name| name == "connections")
-    })?;
-    Some(connections.parent()?.join("manifests"))
+    let pipelines = absolute
+        .ancestors()
+        .find(|ancestor| ancestor.file_name().is_some_and(|name| name == "pipelines"))?;
+    Some(pipelines.parent()?.join("manifests"))
 }
 
 /// Runs the command on `console` and returns its exit code. See the module documentation.
@@ -193,7 +191,7 @@ pub fn execute(args: &ApproveArgs, console: &mut dyn Console) -> u8 {
     };
     let directory = valid
         .loaded
-        .connection_dir
+        .pipeline_dir
         .clone()
         .unwrap_or_else(|| PathBuf::from("."));
     let out = args
@@ -221,17 +219,14 @@ pub fn execute(args: &ApproveArgs, console: &mut dyn Console) -> u8 {
             return failed(
                 console,
                 json,
-                write_failed(
-                    &directory,
-                    "the connection is not in a `connections` directory",
-                ),
+                write_failed(&directory, "the pipeline is not in a `pipelines` directory"),
             );
         };
-        let manifest = manifests.join(&stub.connection_id).join("manifest.yaml");
+        let manifest = manifests.join(&stub.pipeline_id).join("manifest.yaml");
         for (path, text) in [
             (
-                directory.join(format!("{}.yaml", stub.connection_id)),
-                &stub.connection,
+                directory.join(format!("{}.yaml", stub.pipeline_id)),
+                &stub.pipeline,
             ),
             (manifest, &stub.manifest),
         ] {
@@ -251,7 +246,7 @@ pub fn execute(args: &ApproveArgs, console: &mut dyn Console) -> u8 {
                 Err(reason) => return failed(console, json, write_failed(&path, &reason)),
             }
         }
-        backfill_id = Some(stub.connection_id);
+        backfill_id = Some(stub.pipeline_id);
     }
     if let Err(reason) = write_atomic(&out, &approved.to_yaml()) {
         return failed(console, json, write_failed(&out, &reason));
@@ -266,7 +261,7 @@ pub fn execute(args: &ApproveArgs, console: &mut dyn Console) -> u8 {
                 "approved_by": by,
                 "approved_at": at,
                 "file": out.display().to_string(),
-                "backfill": backfill_id.as_ref().map(|id| json!({"connection_id": id, "files": files})),
+                "backfill": backfill_id.as_ref().map(|id| json!({"pipeline_id": id, "files": files})),
             })
             .to_string(),
         );
@@ -279,7 +274,7 @@ pub fn execute(args: &ApproveArgs, console: &mut dyn Console) -> u8 {
         out.display()
     ));
     if let Some(id) = &backfill_id {
-        console.out(&format!("Backfill connection stub: {id}"));
+        console.out(&format!("Backfill pipeline stub: {id}"));
         for file in &files {
             let state = if file["written"] == true {
                 "written"

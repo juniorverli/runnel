@@ -2,8 +2,8 @@
 //! that reads only the record, and window fields written from the request interval, leave the
 //! stream partitionable. The window fields bind the stream's output to the config and to pinned
 //! secrets, as `scoped_date_partition.rs` shows for streams that read a parent.
-#[path = "../../../dev/test-fixtures/src/connection.rs"]
-mod fixture_connection;
+#[path = "../../../dev/test-fixtures/src/pipeline.rs"]
+mod fixture_pipeline;
 
 mod common;
 
@@ -65,13 +65,13 @@ fn destination(format: &str) -> Value {
 struct Project {
     documents: Documents,
     source: Value,
-    connection: Value,
+    pipeline: Value,
     destination: Value,
 }
 
 impl Project {
     fn new(format: &str, streams: &[&str]) -> Self {
-        let connection = json!({
+        let pipeline = json!({
             "id": "scoped-date-partition-example",
             "streams": streams
                 .iter()
@@ -83,15 +83,15 @@ impl Project {
         Self {
             documents: Documents::new(),
             source: source_manifest(),
-            connection,
+            pipeline,
             destination: destination(format),
         }
     }
 
     fn load(&self) -> Result<ValidatedConfiguration, ValidationFailure> {
-        fixture_connection::load(
+        fixture_pipeline::load(
             &self.documents.write("source", &self.source),
-            &self.documents.write("connection", &self.connection),
+            &self.documents.write("pipeline", &self.pipeline),
             &self.documents.write("destination", &self.destination),
         )
     }
@@ -132,9 +132,9 @@ fn record_string_filters_and_window_fields_are_partitionable() {
         COMPOSITION_POLICY
     );
     let original = identity(&loaded, PLAIN);
-    project.connection["config"]["account"] = json!("two");
+    project.pipeline["config"]["account"] = json!("two");
     assert_ne!(identity(&project.load().unwrap(), PLAIN), original);
-    project.connection["secrets"]["api_key"] = json!(MUTABLE);
+    project.pipeline["secrets"]["api_key"] = json!(MUTABLE);
     assert_eq!(
         codes(&project.load().err().unwrap()),
         [INVALID_DATE_PARTITIONING]

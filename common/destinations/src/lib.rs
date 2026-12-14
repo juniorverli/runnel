@@ -41,7 +41,7 @@ pub fn register() -> Result<(), &'static str> {
     register_object_stores()?;
     #[cfg(feature = "events")]
     runnel_runtime::events::register_validation();
-    // The origin of a `runnel-view` source is another connection's committed view, read through
+    // The origin of a `runnel-view` source is another pipeline's committed view, read through
     // the store its destination's runtime opens. An opener registered before this one is kept.
     #[cfg(feature = "view")]
     runnel_view::register(std::sync::Arc::new(open_origin))
@@ -290,13 +290,13 @@ mod store_tests {
     fn a_local_store_forwards_control_namespace_and_collection() {
         let root = std::env::temp_dir().join(format!("runnel-store-{}", std::process::id()));
         let timeout = Duration::from_secs(5);
-        let path = "runs/connection/run.json";
+        let path = "runs/pipeline/run.json";
         let mut store = open(root.to_str().unwrap(), StoreAccess::Create)
             .unwrap()
             .unwrap();
         let generation = store.create_immutable(path, vec![1], timeout).unwrap();
         let collects = store.collects_objects();
-        let listed = store.list_objects("runs/connection/", 1, timeout).unwrap();
+        let listed = store.list_objects("runs/pipeline/", 1, timeout).unwrap();
         let stale = store.delete_object_generation(path, 0, timeout);
         let deleted = store.delete_object_generation(path, generation, timeout);
         let directory = store.directory().map(std::path::Path::to_path_buf);

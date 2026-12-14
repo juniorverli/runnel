@@ -28,9 +28,9 @@ enum RepartitionCommand {
 
 #[derive(clap::Args)]
 struct ConfigArgs {
-    /// The Connection document, as `run` takes it.
+    /// The Pipeline document, as `run` takes it.
     #[arg(long)]
-    connection: Option<PathBuf>,
+    pipeline: Option<PathBuf>,
 }
 
 #[derive(clap::Args)]
@@ -230,7 +230,7 @@ fn apply(args: ApplyArgs) -> Result<(), Exit> {
 
 #[cfg(feature = "gcs")]
 fn load_target(config: &ConfigArgs) -> Result<runnel_core::ValidatedConfiguration, Refusal> {
-    let loaded = super::load_connection(config.connection.as_deref()).map_err(|failure| {
+    let loaded = super::load_pipeline(config.pipeline.as_deref()).map_err(|failure| {
         Refusal::Code(runnel_runtime::load::operator_configuration_code(&failure))
     })?;
     if loaded.destination_type != runnel_gcs::GCS_DESTINATION_TYPE
@@ -450,7 +450,7 @@ fn validate_cursor<S: runnel_core::commit::CommitControlPort>(
     use sha2::{Digest, Sha256};
     let object = store
         .read(
-            &runnel_core::commit::pointer_path(&plan.connection_id),
+            &runnel_core::commit::pointer_path(&plan.pipeline_id),
             timeout,
         )
         .map_err(|_| "repartition_state_unavailable")?
@@ -484,7 +484,7 @@ fn validate_mapping<S: runnel_core::commit::CommitControlPort>(
 ) -> Result<runnel_formats::RepartitionMapping, &'static str> {
     let source = runnel_core::commit::read_schema_document(
         store,
-        &evidence.connection_id,
+        &evidence.pipeline_id,
         &evidence.source_identity.schema,
         timeout,
     )
@@ -527,10 +527,10 @@ fn matches_target(
     let Ok((position, stream)) = select_stream(loaded, Some(&evidence.stream)) else {
         return false;
     };
-    loaded.connection_id == evidence.connection_id
+    loaded.pipeline_id == evidence.pipeline_id
         && stream.stream_key == evidence.stream
         && loaded.report.source_semantic_sha256 == evidence.source_semantic_sha256
-        && loaded.report.connection_semantic_sha256 == evidence.connection_semantic_sha256
+        && loaded.report.pipeline_semantic_sha256 == evidence.pipeline_semantic_sha256
         && loaded.report.destination_semantic_sha256 == evidence.target_destination_semantic_sha256
         && loaded.destination_type == evidence.target_destination_type
         && loaded.plan.output_identity_of(stream.source_index) == Some(&evidence.target_identity)
@@ -557,16 +557,16 @@ fn plan(args: PlanArgs) -> Result<(), Exit> {
     let client = runnel_runtime::composition::gcs_client().map_err(|code| fail(args.json, code))?;
     let mut store = runnel_gcs::GcsObjectStore::new(destination.bucket.clone(), client)
         .in_prefix(&destination.prefix);
-    super::require_existing(&mut store, &loaded.connection_id)
-        .map_err(|_| fail(args.json, runnel_gcs::CONNECTION_NOT_FOUND))?;
+    super::require_existing(&mut store, &loaded.pipeline_id)
+        .map_err(|_| fail(args.json, runnel_gcs::PIPELINE_NOT_FOUND))?;
     let evidence = deadline
         .call(|timeout| {
             runnel_core::commit::plan_repartition_segmented(
                 &mut store,
-                &loaded.connection_id,
+                &loaded.pipeline_id,
                 &selected.stream_key,
                 &loaded.report.source_semantic_sha256,
-                &loaded.report.connection_semantic_sha256,
+                &loaded.report.pipeline_semantic_sha256,
                 &loaded.report.destination_semantic_sha256,
                 &loaded.destination_type,
                 &destination.bucket,
@@ -643,8 +643,8 @@ fn apply(args: ApplyArgs) -> Result<(), Exit> {
     let client = runnel_runtime::composition::gcs_client().map_err(|code| fail(args.json, code))?;
     let mut store = runnel_gcs::GcsObjectStore::new(destination.bucket.clone(), client)
         .in_prefix(&destination.prefix);
-    super::require_existing(&mut store, &loaded.connection_id)
-        .map_err(|_| fail(args.json, runnel_gcs::CONNECTION_NOT_FOUND))?;
+    super::require_existing(&mut store, &loaded.pipeline_id)
+        .map_err(|_| fail(args.json, runnel_gcs::PIPELINE_NOT_FOUND))?;
     if deadline
         .call(|timeout| {
             if file.version == 1 {
@@ -814,7 +814,7 @@ fn rewrite<S: runnel_core::commit::CommitControlPort, O: runnel_core::execution:
     let bounded = control.supervise_lease(chrono::Utc::now(), remaining)?;
     runnel_core::commit::record_output_schema(
         control,
-        &evidence.connection_id,
+        &evidence.pipeline_id,
         &evidence.target_identity,
         mapper.identity_document(),
         bounded,
@@ -840,7 +840,7 @@ fn rewrite<S: runnel_core::commit::CommitControlPort, O: runnel_core::execution:
         mapping,
         output,
         destination,
-        evidence.connection_id.clone(),
+        evidence.pipeline_id.clone(),
         run_id.into(),
         attempt_id.into(),
         batch,
@@ -921,7 +921,7 @@ fn rewrite_resumable<
     let bounded = control.supervise_lease(chrono::Utc::now(), remaining)?;
     runnel_core::commit::record_output_schema(
         control,
-        &evidence.connection_id,
+        &evidence.pipeline_id,
         &evidence.target_identity,
         mapper.identity_document(),
         bounded,
@@ -948,7 +948,7 @@ fn rewrite_resumable<
         mapping,
         output,
         destination,
-        evidence.connection_id.clone(),
+        evidence.pipeline_id.clone(),
         run_id.into(),
         attempt_id.into(),
         runnel_formats::BatchLimits::run_default(),

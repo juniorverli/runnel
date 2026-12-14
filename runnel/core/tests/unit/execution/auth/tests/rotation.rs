@@ -541,8 +541,8 @@ fn an_updater_must_name_a_secret_reference_the_grant_reads() {
     let with = |updater: Value| {
         let mut auth = refresh_grant();
         auth["refresh_token_updater"] = updater;
-        let (source, connection) = documents(auth, GRANT_SECRETS);
-        compile(&source, &connection).err()
+        let (source, pipeline) = documents(auth, GRANT_SECRETS);
+        compile(&source, &pipeline).err()
     };
     assert_eq!(
         with(json!({"refresh_token_config_path":["refresh_token"]})),
@@ -559,7 +559,7 @@ fn an_updater_must_name_a_secret_reference_the_grant_reads() {
         // A key no secret reference backs (a literal config value, or nothing at all).
         json!({"refresh_token_config_path":["tenant"]}),
         json!({"refresh_token_config_path":["missing"]}),
-        // The default path (`credentials.refresh_token`) is no reference of this connection.
+        // The default path (`credentials.refresh_token`) is no reference of this pipeline.
         json!({}),
         // A secret the grant does not read.
         json!({"refresh_token_config_path":["client_secret"]}),
@@ -580,20 +580,20 @@ fn an_updater_must_name_a_secret_reference_the_grant_reads() {
     let mut credentials = refresh_grant();
     credentials["grant_type"] = json!("client_credentials");
     credentials["refresh_token_updater"] = json!({"refresh_token_config_path":["refresh_token"]});
-    let (source, connection) = documents(credentials, GRANT_SECRETS);
-    assert_eq!(compile(&source, &connection).err(), wrong);
+    let (source, pipeline) = documents(credentials, GRANT_SECRETS);
+    assert_eq!(compile(&source, &pipeline).err(), wrong);
 }
 
 #[test]
-fn the_write_names_only_the_secret_the_connection_references() {
+fn the_write_names_only_the_secret_the_pipeline_references() {
     // A pinned reference names its secret without the version; so does a `latest` one.
     for reference in [
         "projects/test/secrets/rt/versions/latest",
         "projects/test/secrets/rt/versions/4",
     ] {
-        let (source, mut connection) = documents(rotating(), GRANT_SECRETS);
-        connection["secrets"]["refresh_token"] = json!(reference);
-        let plan = compile(&source, &connection).unwrap();
+        let (source, mut pipeline) = documents(rotating(), GRANT_SECRETS);
+        pipeline["secrets"]["refresh_token"] = json!(reference);
+        let plan = compile(&source, &pipeline).unwrap();
         let clock = TestClock::default();
         let mut http = Http::new(
             &clock,
@@ -663,19 +663,19 @@ fn a_port_that_answers_with_another_secrets_version_is_refused() {
 fn a_rotating_plan_reads_its_streams_one_at_a_time() {
     // Two streams under a concurrency level of four would each refresh and rotate on their own
     // workers; the run stays sequential so one token chain writes one version history.
-    let (mut source, connection) = documents(rotating(), GRANT_SECRETS);
+    let (mut source, pipeline) = documents(rotating(), GRANT_SECRETS);
     let mut second = stream("items", &rotating());
     second["name"] = json!("other");
     let first = source["streams"][0].clone();
     source["streams"] = json!([first, second]);
     source["concurrency_level"] =
         json!({"type":"ConcurrencyLevel","default_concurrency":4,"max_concurrency":4});
-    let mut connection = connection;
-    connection["streams"] = json!([
+    let mut pipeline = pipeline;
+    pipeline["streams"] = json!([
         {"name":"items","sync_mode":"full_refresh"},
         {"name":"other","sync_mode":"full_refresh"}
     ]);
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     assert_eq!(plan.concurrency_level, 4);
     let clock = TestClock::default();
     let mut http = Http::new(
@@ -765,11 +765,11 @@ fn a_non_string_refresh_token_in_the_response_is_malformed_and_writes_nothing() 
 #[test]
 fn an_updater_path_naming_a_parent_of_a_reference_fails_compilation_too() {
     // `credentials` and `credentials.refresh_token` together are a prefix conflict: the
-    // connection is refused before the leaf rule is asked, so compile agrees with validation.
+    // pipeline is refused before the leaf rule is asked, so compile agrees with validation.
     let mut auth = refresh_grant();
     auth["refresh_token"] = json!("{{ config['credentials'] }}");
     auth["refresh_token_updater"] = json!({"refresh_token_config_path":["credentials"]});
-    let (source, connection) = documents(
+    let (source, pipeline) = documents(
         auth,
         &[
             "client_id",
@@ -778,7 +778,7 @@ fn an_updater_path_naming_a_parent_of_a_reference_fails_compilation_too() {
             "credentials.refresh_token",
         ],
     );
-    assert!(compile(&source, &connection).is_err());
+    assert!(compile(&source, &pipeline).is_err());
 }
 
 #[test]
@@ -958,7 +958,7 @@ fn source_only_modes_coordinate_rotation_without_a_destination_or_run_lease() {
 
 #[test]
 fn rotating_aliases_advance_together_while_an_ordinary_numbered_alias_stays_pinned() {
-    let (mut source, mut connection) = documents(rotating(), GRANT_SECRETS);
+    let (mut source, mut pipeline) = documents(rotating(), GRANT_SECRETS);
     let mut other_auth = rotating();
     other_auth["refresh_token"] = json!("{{ config['refresh_alias'] }}");
     other_auth["refresh_token_updater"]["refresh_token_config_path"] = json!(["refresh_alias"]);
@@ -966,13 +966,13 @@ fn rotating_aliases_advance_together_while_an_ordinary_numbered_alias_stays_pinn
         .as_array_mut()
         .unwrap()
         .push(stream("other", &other_auth));
-    connection["streams"]
+    pipeline["streams"]
         .as_array_mut()
         .unwrap()
         .push(json!({"name":"other","sync_mode":"full_refresh"}));
-    connection["secrets"]["refresh_alias"] = json!(format!("{REFRESH_SECRET}/versions/1"));
-    connection["secrets"]["ordinary_alias"] = json!(format!("{REFRESH_SECRET}/versions/1"));
-    let plan = compile(&source, &connection).unwrap();
+    pipeline["secrets"]["refresh_alias"] = json!(format!("{REFRESH_SECRET}/versions/1"));
+    pipeline["secrets"]["ordinary_alias"] = json!(format!("{REFRESH_SECRET}/versions/1"));
+    let plan = compile(&source, &pipeline).unwrap();
     let clock = TestClock::default();
     let mut http = Http::new(
         &clock,
@@ -1049,9 +1049,9 @@ fn rotating_aliases_advance_together_while_an_ordinary_numbered_alias_stays_pinn
 
 #[test]
 fn a_fresh_rotation_read_does_not_repin_an_ordinary_numbered_alias() {
-    let (source, mut connection) = documents(rotating(), GRANT_SECRETS);
-    connection["secrets"]["ordinary_alias"] = json!(format!("{REFRESH_SECRET}/versions/1"));
-    let plan = compile(&source, &connection).unwrap();
+    let (source, mut pipeline) = documents(rotating(), GRANT_SECRETS);
+    pipeline["secrets"]["ordinary_alias"] = json!(format!("{REFRESH_SECRET}/versions/1"));
+    let plan = compile(&source, &pipeline).unwrap();
     let clock = TestClock::default();
     let mut vault = Vault {
         latest: Some(SecretValue {
@@ -1095,7 +1095,7 @@ fn a_fresh_rotation_read_does_not_repin_an_ordinary_numbered_alias() {
 
 #[test]
 fn auxiliary_and_delegated_updaters_retain_outer_rotation_preflight_metadata() {
-    let (mut source, connection) = documents(rotating(), GRANT_SECRETS);
+    let (mut source, pipeline) = documents(rotating(), GRANT_SECRETS);
     let requester =
         |url: &str, auth: Value| json!({"type":"HttpRequester","url":url,"authenticator":auth});
     source["streams"][0]["retriever"] = json!({
@@ -1108,16 +1108,16 @@ fn auxiliary_and_delegated_updaters_retain_outer_rotation_preflight_metadata() {
         "download_target_extractor":{"type":"DpathExtractor","field_path":["url"]},
         "record_selector":{"type":"RecordSelector","extractor":{"type":"DpathExtractor","field_path":["items"]}}
     });
-    let async_plan = compile(&source, &connection).unwrap();
+    let async_plan = compile(&source, &pipeline).unwrap();
     assert!(async_plan.rotating_keys.contains("refresh_token"));
-    let (mut source, mut connection) = documents(json!({"type":"NoAuth"}), GRANT_SECRETS);
+    let (mut source, mut pipeline) = documents(json!({"type":"NoAuth"}), GRANT_SECRETS);
     let mut full = source["streams"][0].clone();
     full["incremental_sync"] = json!({"type":"DatetimeBasedCursor","cursor_field":"date","datetime_format":"%Y-%m-%d","start_datetime":"2026-09-01"});
     let mut incremental = full.clone();
     incremental["retriever"]["requester"]["authenticator"] = rotating();
     source["streams"][0] = json!({"type":"StateDelegatingStream","name":"items","full_refresh_stream":full,"incremental_stream":incremental});
-    connection["streams"][0]["sync_mode"] = json!("incremental");
-    let delegate_plan = compile(&source, &connection).unwrap();
+    pipeline["streams"][0]["sync_mode"] = json!("incremental");
+    let delegate_plan = compile(&source, &pipeline).unwrap();
     assert!(delegate_plan.rotating_keys.contains("refresh_token"));
     for plan in [async_plan, delegate_plan] {
         let clock = TestClock::default();

@@ -1,7 +1,7 @@
 # Binding an incremental cursor to a source
 
-Set the optional `source_identity` field on a Connection document to a stable,
-non-secret label for the logical source, tenant, or region that the connection
+Set the optional `source_identity` field on a Pipeline document to a stable,
+non-secret label for the logical source, tenant, or region that the pipeline
 reads:
 
 ```yaml
@@ -22,7 +22,7 @@ never echoes the rejected value.
 
 `source_identity` is **not a secret**:
 
-- It is stored in plain text in the Connection document.
+- It is stored in plain text in the Pipeline document.
 - Checkpoints store a domain-separated SHA-256 digest of the cursor definition
   and the label, and a digest does not make a secret safe.
 - Never put a password, token, credentialed URL, or secret reference (such as
@@ -31,7 +31,7 @@ never echoes the rejected value.
 
 ## When to set it
 
-Set `source_identity` whenever a connection's `config` chooses which tenant,
+Set `source_identity` whenever a pipeline's `config` chooses which tenant,
 account, environment, or region it reads (for example, setting `source_identity`
 to the configured region on a multi-region source). Each selected stream's cursor
 identity hashes its own `incremental_sync` definition (bound to `source_identity`)
@@ -41,13 +41,13 @@ definitions leaves unrelated streams' cursors valid, while changing `config`
 alone would reuse the previous cursor and could silently skip records.
 
 Keep the same `source_identity` when rotating secret versions, adjusting
-`schedule` or `limits`, or changing unrelated connection options. Change
+`schedule` or `limits`, or changing unrelated pipeline options. Change
 `source_identity` whenever the logical source, tenant, or region changes. Runnel
 cannot inspect the remote account behind a credential to verify that the label
 still matches.
 
 The setting applies to declarative sources and `view` sources, and binds
-every selected stream of the connection.
+every selected stream of the pipeline.
 
 ## Changing `source_identity` and external read state
 
@@ -58,12 +58,12 @@ every selected stream of the connection.
   extraction with the same cursor-identity mismatch refusal used when a stream's
   `incremental_sync` definition changes. Existing state and output stay intact;
   an unbound checkpoint is never silently adopted.
-- **Adopting on an existing connection**: pause scheduled runs and verify that
+- **Adopting on an existing pipeline**: pause scheduled runs and verify that
   any existing destination output belongs to the same logical source. Then
   either clear the stream checkpoint with `runnel state reset` (and handle any
   necessary destination cleanup or overwrite) or rebind an exported cursor with
   `runnel state import --replace`.
-- **External read state (`runnel read`)**: `runnel read` rejects connections
+- **External read state (`runnel read`)**: `runnel read` rejects pipelines
   with `source_identity` set (`RNL-READ-SOURCE-IDENTITY-UNSUPPORTED`), because
   the read state format does not carry the bound cursor identity. Use `runnel run` for
   identity-protected checkpoints.
@@ -81,7 +81,7 @@ Herbarium surveys group were run offline against the committed state of the one 
 | 744e20c8 to 8245759b (scope columns) | `survey_details_query` | Both identities changed (`interval_scope` added to its definition, two typed columns declared), refused with `AppendIdentityMismatch`. A reset of its cursor alone does not clear the refusal. `survey_aggregates`, `survey_memos` and `user_details` stay valid. |
 | 8245759b to the aligned analytics bodies | `survey_aggregates` and `survey_details_query` | Both refused. Changing a request body field changes the resolved definition, so the cursor identity changes too. `survey_memos` and `user_details` stay valid. |
 
-What this means for an upgrade on an existing connection:
+What this means for an upgrade on an existing pipeline:
 
 - An additive typed column is not accepted without a migration. The refusal is the same as for a changed
   column type.
@@ -96,7 +96,7 @@ What this means for an upgrade on an existing connection:
   these, decided per folder:
   - an overwrite run for that stream, which replaces its folder with the rows of one run (the history of the
     folder is lost unless it is backfilled again), or
-  - a new connection and a new raw folder, so the old rows stay as they are.
-- Until one of these is done, or a reset that the columns allow, the deployed short-interval connection cannot append
+  - a new pipeline and a new raw folder, so the old rows stay as they are.
+- Until one of these is done, or a reset that the columns allow, the deployed short-interval pipeline cannot append
   `survey_details_query` or `survey_aggregates` after its manifest is upgraded. The other streams of
-  the connection keep running.
+  the pipeline keep running.

@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Item 5 of the cloud proof: a derived view read of a segmented origin view of about 350k rows,
-# and the incremental read after one more origin object. The origin is a PokeAPI connection in append
+# and the incremental read after one more origin object. The origin is a PokeAPI pipeline in append
 # mode with page size 1000: each run adds about 1,350 rows as two API pages. Its view is grown to
 # CLOUD_PROOF_BULK_OBJECTS objects (default 260). Past 256 inline objects the view moves into segments, so
 # the derived read follows segments. The origin's rows are fetched from PokeAPI, not copied: each run is
 # one extract. Runs are paced, one at a time, CLOUD_PROOF_PACE_SECONDS apart (default 2). The first error or
 # HTTP 429 stops the script.
 #
-# Numbers are reported as measured. Nothing is tuned here. The derived connection uses append_deduped,
+# Numbers are reported as measured. Nothing is tuned here. The derived pipeline uses append_deduped,
 # the mode a view stream must use, so the memory includes the dedup of the previous view.
 #
 #   CLOUD_PROOF_WORK=$HOME/runnel-proof-work/run3 CLOUD_PROOF_BIN=$HOME/runnel-proof-bin/integration/runnel ./item5-rss.sh
@@ -22,12 +22,12 @@ BULK=runnel-e2e-pokemon-bulk
 DERIVED=runnel-e2e-derived-rss
 TARGET_OBJECTS="${CLOUD_PROOF_BULK_OBJECTS:-260}"
 PACE="${CLOUD_PROOF_PACE_SECONDS:-2}"
-BULK_CONFIG="$CLOUD_PROOF_WORK/configs/bulk/connection.yaml"
+BULK_CONFIG="$CLOUD_PROOF_WORK/configs/bulk/pipeline.yaml"
 DERIVED_PROJECT="$CLOUD_PROOF_WORK/configs/derived-rss/runnel.yaml"
 OUT="$CLOUD_PROOF_WORK/item5"
 # The derived read of 260 objects needs the dedup spill directory (without it the run fails at about 29 s
 # with execution_failed, at the in-memory dedup buffer) and run limits above the defaults (64 MiB of
-# dedup bytes, 100,000 records). A view connection cannot set its limits, so the run takes them as flags.
+# dedup bytes, 100,000 records). A view pipeline cannot set its limits, so the run takes them as flags.
 export RUNNEL_DEDUP_SPILL_DIR="$CLOUD_PROOF_WORK/spill"
 mkdir -p -- "$RUNNEL_DEDUP_SPILL_DIR"
 DERIVED_LIMITS=()
@@ -52,7 +52,7 @@ bulk_run() {
     local label="$1" status
     sleep "$PACE"
     set +e
-    "$CLOUD_PROOF_BIN" run --connection "$BULK_CONFIG" --json >"$OUT/$label.stdout" 2>"$OUT/$label.stderr"
+    "$CLOUD_PROOF_BIN" run --pipeline "$BULK_CONFIG" --json >"$OUT/$label.stdout" 2>"$OUT/$label.stderr"
     status=$?
     set -e
     if cloud_proof_names_429 "$OUT/$label.stderr"; then
@@ -96,7 +96,7 @@ cloud_proof_check "100k or more rows in the origin view" "$([[ "$origin_rows" -g
 read -r cold_rss cold_wall < <(cloud_proof_measure "$CLOUD_PROOF_BIN" validate --project "$DERIVED_PROJECT" --json)
 echo "proof: cold start validate max_rss_bytes=$cold_rss wall_seconds=$cold_wall" >&2
 
-# Full read: a fresh derived connection reads the whole segmented origin view.
+# Full read: a fresh derived pipeline reads the whole segmented origin view.
 set +e
 /usr/bin/time -l -o "$OUT/full-time.txt" "$CLOUD_PROOF_BIN" run --project "$DERIVED_PROJECT" "${DERIVED_LIMITS[@]}" --json \
     >"$OUT/full.stdout" 2>"$OUT/full.stderr"
@@ -119,7 +119,7 @@ cloud_proof_check "full read: derived ids are distinct" "$([[ "$full_derived_dis
 cloud_proof_check "full read: derived holds no id the origin does not" "$([[ "$full_extra" -eq 0 ]] && echo 0 || echo 1)" "derived-only=$full_extra"
 cloud_proof_check "full read: derived holds every origin id" "$([[ "$full_missing" -eq 0 ]] && echo 0 || echo 1)" "origin-only=$full_missing"
 
-# Incremental read: one more origin object, then the derived connection reads only what is new.
+# Incremental read: one more origin object, then the derived pipeline reads only what is new.
 echo "proof: one more origin object, then the incremental read" >&2
 bulk_run "bulk-extra"
 cloud_proof_fetch_pointer "$BULK" "$OUT/bulk-pointer-extra.json"

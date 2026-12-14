@@ -29,7 +29,7 @@ margin at 512 MiB is 350 MiB (68%). That margin is provisional, see
 
 ## How an entry is written
 
-The release pipeline renders each entry from the gate's evidence, so no figure is typed by hand.
+The release workflow renders each entry from the gate's evidence, so no figure is typed by hand.
 The renderer reads only the files it is given and prints markdown on stdout:
 
 ```sh
@@ -45,4 +45,4 @@ The same evidence always renders the same text. The command is described in the
 
 ## Unreleased
 
-No hosted gate run has produced evidence yet. The first entry is written by the release pipeline from `runnel-ci memory-report`.
+No hosted gate run has produced evidence yet. The first entry is written by the release workflow from `runnel-ci memory-report`.

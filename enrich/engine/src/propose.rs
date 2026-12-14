@@ -96,12 +96,12 @@ pub fn sample(candidates: Vec<Candidate>, seed: u64, size: usize) -> Sample {
     }
 }
 
-/// Where the draft of `name` at `version` lives in the store of `connection`, relative to the
+/// Where the draft of `name` at `version` lives in the store of `pipeline`, relative to the
 /// store's root, beside the version locks.
-pub fn draft_path(connection: &str, name: &str, version: u32) -> String {
+pub fn draft_path(pipeline: &str, name: &str, version: u32) -> String {
     format!(
         "{}v{version}.draft.yaml",
-        crate::paths::taxonomy_dir(connection, name)
+        crate::paths::taxonomy_dir(pipeline, name)
     )
 }
 
@@ -134,8 +134,8 @@ pub struct ProposeRequest<'a> {
     pub max_labels: u32,
     /// The most input tokens of one call, at least [`MIN_CHUNK_TOKENS`].
     pub chunk_tokens: u64,
-    /// The connection, sent as a billing label.
-    pub connection: &'a str,
+    /// The pipeline, sent as a billing label.
+    pub pipeline: &'a str,
     pub model: &'a str,
     pub thinking_budget: u32,
     /// The RFC 3339 time recorded as the time of the proposal.
@@ -339,7 +339,7 @@ impl Proposer<'_> {
             seed: GENERATION_SEED,
             max_output_tokens: MAX_OUTPUT_TOKENS,
             thinking_budget: self.request.thinking_budget,
-            connection: self.request.connection.to_owned(),
+            pipeline: self.request.pipeline.to_owned(),
             operation: OPERATION_LABEL.to_owned(),
         }
     }
@@ -468,7 +468,7 @@ pub fn propose(
             "ENR-TAXONOMY-SAMPLE-EMPTY",
             "taxonomy",
             "",
-            "There is no text to sample: run the connection first so the results are cached, or read an input column.",
+            "There is no text to sample: run the pipeline first so the results are cached, or read an input column.",
         ));
     }
     let max = request.max_labels.max(1) as usize;

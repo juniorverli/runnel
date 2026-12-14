@@ -11,7 +11,7 @@ fn table(from: u64, to: u64) -> Vec<Value> {
         .collect()
 }
 
-/// A connection whose runs commit `append_deduped` tables.
+/// A pipeline whose runs commit `append_deduped` tables.
 fn deduped() -> (FakeControl, FakeDecoder, Pointer) {
     let mut control = FakeControl::default();
     let decoder = FakeDecoder::default();
@@ -306,13 +306,13 @@ fn a_version_one_cursor_still_works() {
     let mut publisher = FakePublisher::accepting();
     publish(&mut control, &mut decoder, &mut publisher, "run-1");
     // The cursor an earlier build wrote.
-    let stored = control.objects[&event_cursor_path(CONNECTION)].generation;
+    let stored = control.objects[&event_cursor_path(PIPELINE)].generation;
     control.objects.insert(
-        event_cursor_path(CONNECTION),
+        event_cursor_path(PIPELINE),
         crate::commit::VersionedObject {
             bytes: serde_json::to_vec(&json!({
                 "schema_version": 1,
-                "connection_id": CONNECTION,
+                "pipeline_id": PIPELINE,
                 "run_id": "run-1",
                 "pointer_generation": 1
             }))
@@ -334,9 +334,9 @@ fn a_version_one_cursor_still_works() {
 fn a_version_one_cursor_that_holds_a_position_is_invalid() {
     let (mut control, mut decoder, mut pointer) = deduped();
     pointer.commit(&mut control, &mut decoder, "run-1", &[("o1", table(1, 2))]);
-    let stored = control.objects[&event_cursor_path(CONNECTION)].generation;
+    let stored = control.objects[&event_cursor_path(PIPELINE)].generation;
     control.objects.insert(
-        event_cursor_path(CONNECTION),
+        event_cursor_path(PIPELINE),
         crate::commit::VersionedObject {
             bytes: serde_json::to_vec(&position_cursor("run-1", 0, "o1", 2, 1, 1)).expect("json"),
             generation: stored,
@@ -362,7 +362,7 @@ fn position_cursor(
 ) -> Value {
     json!({
         "schema_version": version,
-        "connection_id": CONNECTION,
+        "pipeline_id": PIPELINE,
         "pointer_generation": 1,
         "position": {
             "run_id": run,
@@ -376,9 +376,9 @@ fn position_cursor(
 
 /// Replaces the stored cursor with `cursor`.
 fn put_cursor(control: &mut FakeControl, cursor: &Value) {
-    let stored = control.objects[&event_cursor_path(CONNECTION)].generation;
+    let stored = control.objects[&event_cursor_path(PIPELINE)].generation;
     control.objects.insert(
-        event_cursor_path(CONNECTION),
+        event_cursor_path(PIPELINE),
         crate::commit::VersionedObject {
             bytes: serde_json::to_vec(cursor).expect("json"),
             generation: stored,
@@ -456,7 +456,7 @@ fn a_previous_table_under_another_schema_publishes_the_whole_entry_once() {
 
     let report = publish(&mut control, &mut decoder, &mut second, "run-2");
 
-    assert!(report.error.is_none(), "the connection is not stuck");
+    assert!(report.error.is_none(), "the pipeline is not stuck");
     assert_eq!(accepted_keys(&second), ["1", "2", "3", "4", "5"]);
     assert_eq!(control.cursor()["run_id"], "run-2");
 }

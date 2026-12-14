@@ -18,8 +18,8 @@ fn dry_run_and_check_share_the_loaded_engine_and_format_safe_success_reports() {
                   "page_token_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"page"}}},
               "schema_loader":{"type":"InlineSchemaLoader","schema":{"type":"object","properties":{"id":{"type":"integer"}}}}}]
         }"#);
-    let connection = fixture.write(
-        "connection.yaml",
+    let pipeline = fixture.write(
+        "pipeline.yaml",
         "id: synthetic\nstreams:\n  - name: items\n    sync_mode: full_refresh\n",
     );
     let destination_document = if cfg!(feature = "gcs") {
@@ -29,7 +29,7 @@ fn dry_run_and_check_share_the_loaded_engine_and_format_safe_success_reports() {
     };
     let destination = fixture.write("destination.yaml", destination_document);
     let before = fixture.count();
-    let loaded = load_files(&source, &connection, &destination).unwrap();
+    let loaded = load_files(&source, &pipeline, &destination).unwrap();
     let mut http = Replies { calls: 0 };
     let sample = exercise_loaded(
         &loaded,

@@ -450,7 +450,7 @@ impl Fixture {
             }
         }
         std::fs::write(
-            self.dir.join("connection.json"),
+            self.dir.join("pipeline.json"),
             serde_json::to_vec(&json!({
                 "id":"http-conformance", "streams":[{"name":"items", "sync_mode":"full_refresh"}],
                 "config":{"sensitive_canary":CANARY},
@@ -463,9 +463,9 @@ impl Fixture {
 
         command_args.extend([
             operation.to_owned(),
-            "--connection".to_owned(),
+            "--pipeline".to_owned(),
             self.dir
-                .join("connection.json")
+                .join("pipeline.json")
                 .to_string_lossy()
                 .into_owned(),
         ]);
@@ -512,7 +512,7 @@ impl Fixture {
         for (name, document) in [
             ("source.json", source.clone()),
             (
-                "connection.json",
+                "pipeline.json",
                 json!({"id":"postman-hardening", "streams":[{"name":"items", "sync_mode":"full_refresh"}]}),
             ),
             (
@@ -532,9 +532,9 @@ impl Fixture {
                     "run".to_owned(),
                     "--source".to_owned(),
                     self.dir.join("source.json").to_string_lossy().into_owned(),
-                    "--connection".to_owned(),
+                    "--pipeline".to_owned(),
                     self.dir
-                        .join("connection.json")
+                        .join("pipeline.json")
                         .to_string_lossy()
                         .into_owned(),
                     "--destination".to_owned(),
@@ -1461,7 +1461,7 @@ fn oauth_fixture_plan(fixture: &Fixture) -> runnel_core::execution::ExecutionPla
             "record_selector":{"type":"RecordSelector", "extractor":{"type":"DpathExtractor", "field_path":["items"]}}
         }}]
     });
-    let connection = json!({
+    let pipeline = json!({
         "id":"oauth-conformance", "streams":[{"name":"items", "sync_mode":"full_refresh"}],
         "secrets":{
             "client_id":"projects/test/secrets/client-id/versions/1",
@@ -1474,7 +1474,7 @@ fn oauth_fixture_plan(fixture: &Fixture) -> runnel_core::execution::ExecutionPla
         serde_json::to_vec(&native::native_value(source)).unwrap(),
     )
     .unwrap();
-    runnel_core::load_source_execution(&source_path, connection)
+    runnel_core::load_source_execution(&source_path, pipeline)
         .unwrap()
         .plan
 }

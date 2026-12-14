@@ -71,7 +71,7 @@ pub struct S3StorageClient {
 
 impl S3StorageClient {
     /// Build an S3 client with explicit config, credential provider and egress policy. The policy
-    /// refuses every address the connection does not name, checked again after name resolution.
+    /// refuses every address the pipeline does not name, checked again after name resolution.
     pub fn new(
         config: S3Config,
         credentials: Arc<dyn CredentialsProvider>,

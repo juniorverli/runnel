@@ -188,13 +188,13 @@ fn partition_composition_rejects_original_and_introduced_reserved_column() {
 fn selected_composition_loads_and_executes_with_an_inline_hidden_parent() {
     let mut store = Store::new("composition-hidden-parent");
     let mut project = Project::new("composition-hidden-parent", "avro", "append", false, false);
-    // The parent is declared only as a parent: no connection selects it.
+    // The parent is declared only as a parent: no pipeline selects it.
     let mut parent = project.source["streams"][0].clone();
     parent["name"] = json!("parents");
     parent["path"] = json!("parents");
     parent.as_object_mut().unwrap().remove("incremental");
     parent["transformations"] = json!({"add_fields":{"scope":"{{ config['scope'] }}"}});
-    project.connection["config"] = json!({"scope":"fixture"});
+    project.pipeline["config"] = json!({"scope":"fixture"});
     project.source["parent_streams"] = json!([parent]);
     project.source["streams"][0]["partitions"] = json!({"resolve":{
         "parent_stream":"parents", "parent_key":"id", "param":"parent_id"
@@ -245,7 +245,7 @@ fn selected_composition_loads_and_executes_with_an_inline_hidden_parent() {
 fn filter_only_partition_composition_binds_identity_and_rejects_non_record_context() {
     let mut store = Store::new("filter-only-partition-composition");
     let mut project = Project::new("filter-only", "avro", "append", false, false);
-    project.connection["config"] = json!({"include":true});
+    project.pipeline["config"] = json!({"include":true});
     let plain = project.load().unwrap();
     let plain_identity = plain.plan.output_identity_of(0).unwrap().clone();
     project.source["streams"][0]["transformations"] =
@@ -311,7 +311,7 @@ fn partition_column_checks_selected_and_delegated_output_schemas_only() {
     project
         .load()
         .expect("an unselected schema cannot collide with selected output");
-    project.connection["streams"] = json!([{"name":"other", "sync_mode":"full_refresh"}]);
+    project.pipeline["streams"] = json!([{"name":"other", "sync_mode":"full_refresh"}]);
     let failure = project.load().err().expect("selected collision must fail");
     assert!(
         failure
@@ -346,7 +346,7 @@ fn partition_composition_identity_changes_reject_append_before_source() {
             )
             .unwrap();
             let before = store.pointer();
-            let schema_path = format!("connections/conn/schemas/{}.json", first_identity.schema);
+            let schema_path = format!("pipelines/conn/schemas/{}.json", first_identity.schema);
             assert!(store.read(&schema_path, TIMEOUT).unwrap().is_some());
             match case {
                 "source" => {
@@ -388,7 +388,7 @@ fn composed_stream_identities_and_physical_schemas_are_independent() {
                 .as_array_mut()
                 .unwrap()
                 .push(second);
-            project.connection["streams"] = json!([
+            project.pipeline["streams"] = json!([
                 {"name":"items","sync_mode":"full_refresh"},
                 {"name":"others","sync_mode":"full_refresh"}
             ]);
@@ -397,9 +397,9 @@ fn composed_stream_identities_and_physical_schemas_are_independent() {
             let mut second_schema = schema(false);
             second_schema["properties"]["id"] = json!({"type":"string"});
             // The manifest declares the same type: a column no value of the manifest's
-            // schema can have is refused when the connection loads.
+            // schema can have is refused when the pipeline loads.
             project.source["streams"][1]["schema"]["properties"]["id"] = json!({"type":"string"});
-            project.connection["streams"][1]["schema"] = second_schema;
+            project.pipeline["streams"][1]["schema"] = second_schema;
             let mut store = Store::new(&format!("multi-composition-{name}"));
             let loaded = project.load().unwrap();
             let first_identity = loaded.plan.output_identity_of(0).unwrap().clone();
@@ -894,8 +894,8 @@ fn unsupported_configurations_and_identity_changes_refuse_before_source_or_outpu
         project.destination[field] = value;
         assert!(project.load().is_err());
     }
-    let mut project = Project::new("connection", "avro", "append", true, false);
-    project.connection["commit_granularity"] = json!("window");
+    let mut project = Project::new("pipeline", "avro", "append", true, false);
+    project.pipeline["commit_granularity"] = json!("window");
     assert!(project.load().is_err());
     let mut collision = Project::new("collision", "avro", "append", false, false);
     collision.destination["schema"]["properties"][PARTITION_COLUMN] = json!({"type":"string"});
@@ -1356,7 +1356,7 @@ fn partition_identity_and_recorded_schema_preserve_adjacent_large_number_constra
             .unwrap();
             let schema = store
                 .read(
-                    &format!("connections/conn/schemas/{}.json", identity.schema),
+                    &format!("pipelines/conn/schemas/{}.json", identity.schema),
                     TIMEOUT,
                 )
                 .unwrap()

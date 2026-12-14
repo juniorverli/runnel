@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Convert one retired three-document set into a Connection bundle.
+"""Convert one retired three-document set into a Pipeline bundle.
 
-Runnel no longer reads a Connection that links a Source and a Destination document by file name
-to the block-form Connection. This script writes the equivalent
+Runnel no longer reads a Pipeline that links a Source and a Destination document by file name
+to the block-form Pipeline. This script writes the equivalent
 bundle once:
 
     <bundle>/manifests/<source id>/manifest.yaml       the Source's manifest, byte for byte
-    <bundle>/connections/<connection id>/connection.yaml
+    <bundle>/pipelines/<pipeline id>/pipeline.yaml
 
 The conversion:
 
@@ -15,14 +15,14 @@ The conversion:
 - the Destination's `type` becomes `destination.manifest`; each `*_secret` field moves to
   `destination.secrets` and every other field to `destination.config`, under the same name; its
   `id` is dropped;
-- a relative `path` of a `local` destination is rebased to the directory of the new Connection
+- a relative `path` of a `local` destination is rebased to the directory of the new Pipeline
   document, and written absolute when the rebased path would climb out of it.
 
-Files the old Connection names by a relative path (a serve file, a taxonomy) are not moved: copy
-them beside the new Connection document. The old documents are left as they were; delete them when
-`runnel validate --connection <new file>` passes.
+Files the old Pipeline names by a relative path (a serve file, a taxonomy) are not moved: copy
+them beside the new Pipeline document. The old documents are left as they were; delete them when
+`runnel validate --pipeline <new file>` passes.
 
-Usage: convert-three-documents.py CONNECTION BUNDLE [--official-manifests DIR]
+Usage: convert-three-documents.py PIPELINE BUNDLE [--official-manifests DIR]
 """
 
 import argparse
@@ -71,7 +71,7 @@ def manifest_of(source, source_path, official):
     return source_path.parent / link
 
 
-def destination_block(destination, destination_path, connection_directory):
+def destination_block(destination, destination_path, pipeline_directory):
     kind = destination.get("type")
     if not isinstance(kind, str):
         sys.exit(f"{destination_path}: a Destination document names its type")
@@ -81,7 +81,7 @@ def destination_block(destination, destination_path, connection_directory):
             continue
         if kind == "local" and key == "path" and not os.path.isabs(value):
             absolute = os.path.normpath(destination_path.parent.resolve() / value)
-            relative = os.path.relpath(absolute, connection_directory.resolve())
+            relative = os.path.relpath(absolute, pipeline_directory.resolve())
             value = absolute if relative.startswith("..") else relative
         (secrets if key.endswith("_secret") else config)[key] = value
     block = {"manifest": kind}
@@ -94,7 +94,7 @@ def destination_block(destination, destination_path, connection_directory):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
-    parser.add_argument("connection", type=pathlib.Path)
+    parser.add_argument("pipeline", type=pathlib.Path)
     parser.add_argument("bundle", type=pathlib.Path)
     parser.add_argument(
         "--official-manifests",
@@ -104,16 +104,16 @@ def main():
     )
     arguments = parser.parse_args()
 
-    old = read(arguments.connection)
-    if not isinstance(old, dict) or old.get("kind") != "connection":
-        sys.exit(f"{arguments.connection}: not a Connection document")
-    base = arguments.connection.parent
-    source_path = linked(old, "source", base, arguments.connection)
-    destination_path = linked(old, "destination", base, arguments.connection)
+    old = read(arguments.pipeline)
+    if not isinstance(old, dict) or old.get("kind") != "pipeline":
+        sys.exit(f"{arguments.pipeline}: not a Pipeline document")
+    base = arguments.pipeline.parent
+    source_path = linked(old, "source", base, arguments.pipeline)
+    destination_path = linked(old, "destination", base, arguments.pipeline)
     source, destination = read(source_path), read(destination_path)
 
     manifests = arguments.bundle / "manifests" / source["id"]
-    directory = arguments.bundle / "connections" / old["id"]
+    directory = arguments.bundle / "pipelines" / old["id"]
     manifests.mkdir(parents=True, exist_ok=True)
     directory.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(
@@ -132,9 +132,9 @@ def main():
         else:
             new[key] = value
 
-    target = directory / "connection.yaml"
+    target = directory / "pipeline.yaml"
     with open(target, "w", encoding="utf-8") as handle:
-        handle.write(leading_comment(arguments.connection))
+        handle.write(leading_comment(arguments.pipeline))
         yaml.safe_dump(new, handle, sort_keys=False, default_flow_style=False, width=100)
     print(target)
 

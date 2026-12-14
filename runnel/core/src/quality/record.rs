@@ -1,5 +1,5 @@
 //! What a run keeps of its quality results: one immutable record in the control store, named by
-//! connection, run and attempt, so `runnel status` can show the results of the run it is asked for.
+//! pipeline, run and attempt, so `runnel status` can show the results of the run it is asked for.
 use super::QualityReport;
 use crate::commit::CommitControlPort;
 use std::time::Duration;
@@ -9,8 +9,8 @@ pub const RECORD_VERSION: u64 = 1;
 
 /// The logical control path of the record of one attempt.
 #[must_use]
-pub fn record_path(connection_id: &str, run_id: &str, attempt_id: &str) -> String {
-    format!("quality/{connection_id}/{run_id}/{attempt_id}.json")
+pub fn record_path(pipeline_id: &str, run_id: &str, attempt_id: &str) -> String {
+    format!("quality/{pipeline_id}/{run_id}/{attempt_id}.json")
 }
 
 /// The stored record of one attempt.
@@ -29,7 +29,7 @@ impl QualityRecord {
     /// it is: the results are still in the run's own result.
     pub fn write(
         store: &mut (impl CommitControlPort + ?Sized),
-        connection_id: &str,
+        pipeline_id: &str,
         run_id: &str,
         attempt_id: &str,
         outcome: &str,
@@ -46,7 +46,7 @@ impl QualityRecord {
         serde_json::to_vec(&record).is_ok_and(|bytes| {
             store
                 .create_immutable(
-                    &record_path(connection_id, run_id, attempt_id),
+                    &record_path(pipeline_id, run_id, attempt_id),
                     bytes,
                     timeout,
                 )
@@ -57,13 +57,13 @@ impl QualityRecord {
     /// The stored record of an attempt, or `None` when the attempt kept none or it cannot be read.
     pub fn read(
         store: &mut (impl CommitControlPort + ?Sized),
-        connection_id: &str,
+        pipeline_id: &str,
         run_id: &str,
         attempt_id: &str,
         timeout: Duration,
     ) -> Option<Self> {
         let stored = store
-            .read(&record_path(connection_id, run_id, attempt_id), timeout)
+            .read(&record_path(pipeline_id, run_id, attempt_id), timeout)
             .ok()??;
         serde_json::from_slice::<Self>(&stored.bytes)
             .ok()

@@ -1,5 +1,5 @@
 //! Raw-file landing and the destination adapters (slice 3 of the raw-files design): the real adapters
-//! of this build, behind `runnel validate`, refuse a connection whose stream lands files unless the
+//! of this build, behind `runnel validate`, refuse a pipeline whose stream lands files unless the
 //! adapter can hold them. Nothing here downloads a file or touches a network.
 #![cfg(all(
     feature = "http",
@@ -43,7 +43,7 @@ impl Fixture {
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
         fs::create_dir_all(dir.join("manifests/memos")).unwrap();
-        fs::create_dir_all(dir.join("connections")).unwrap();
+        fs::create_dir_all(dir.join("pipelines")).unwrap();
         let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/raw-files");
         fs::write(
             dir.join("manifests/memos/manifest.yaml"),
@@ -53,30 +53,30 @@ impl Fixture {
         )
         .unwrap();
         let destination = destination.replace("{dir}", dir.to_str().unwrap());
-        // The fixture's connection writes under `output.prefix`; a table destination takes a
+        // The fixture's pipeline writes under `output.prefix`; a table destination takes a
         // table prefix there instead.
-        let connection =
-            fs::read_to_string(source.join("connections/survey-memos-example/connection.yaml"))
+        let pipeline =
+            fs::read_to_string(source.join("pipelines/survey-memos-example/pipeline.yaml"))
                 .unwrap();
-        assert!(connection.contains(FIXTURE_DESTINATION));
-        assert!(connection.contains("  prefix: survey_memos/\n"));
-        let mut connection = connection.replace(FIXTURE_DESTINATION, &destination);
+        assert!(pipeline.contains(FIXTURE_DESTINATION));
+        assert!(pipeline.contains("  prefix: survey_memos/\n"));
+        let mut pipeline = pipeline.replace(FIXTURE_DESTINATION, &destination);
         if destination_takes_tables(&destination) {
-            connection = connection.replace(
+            pipeline = pipeline.replace(
                 "  prefix: survey_memos/\n",
                 "  table_prefix: survey_memos\n",
             );
         }
-        fs::write(dir.join("connections/connection.yaml"), connection).unwrap();
+        fs::write(dir.join("pipelines/pipeline.yaml"), pipeline).unwrap();
         Self(dir)
     }
 
     fn validate(&self) -> Output {
         Command::new(env!("CARGO_BIN_EXE_runnel"))
-            .args(["validate", "--json", "--connection"])
-            .arg(self.0.join("connections/connection.yaml"))
+            .args(["validate", "--json", "--pipeline"])
+            .arg(self.0.join("pipelines/pipeline.yaml"))
             .env_remove("RUNNEL_CONTROL_BUCKET")
-            .env_remove("RUNNEL_CONNECTION_CONFIG_SHA256")
+            .env_remove("RUNNEL_PIPELINE_CONFIG_SHA256")
             .output()
             .expect("run the Runnel CLI")
     }

@@ -21,7 +21,7 @@ pub(crate) struct StateArgs {
 pub(crate) enum StateCommand {
     /// Clear the state of exactly one stream and release its committed identity.
     Reset(ResetStateArgs),
-    /// Validate a state exported from another format and import it into a connection.
+    /// Validate a state exported from another format and import it into a pipeline.
     Import(ImportStateArgs),
 }
 
@@ -39,9 +39,9 @@ pub(crate) struct ImportStateArgs {
     /// The exported state, a JSON file.
     #[arg(long)]
     state_file: PathBuf,
-    /// Connection document; it names its source and destination.
+    /// Pipeline document; it names its source and destination.
     #[arg(long)]
-    connection: Option<PathBuf>,
+    pipeline: Option<PathBuf>,
     /// Validate locally without contacting the configured control store.
     #[arg(long)]
     dry_run: bool,
@@ -54,9 +54,9 @@ pub(crate) struct ImportStateArgs {
 
 #[derive(clap::Args)]
 pub(crate) struct ResetStateArgs {
-    /// The Connection document whose destination holds the commit pointer.
+    /// The Pipeline document whose destination holds the commit pointer.
     #[arg(long)]
-    connection: PathBuf,
+    pipeline: PathBuf,
     /// The stream to reset: its name, or `namespace/name` for a stream with a namespace.
     #[arg(long)]
     stream_key: String,
@@ -70,16 +70,13 @@ pub(crate) fn reset_state(args: ResetStateArgs) -> ExitCode {
         use runnel_core::commit::CommitControlPort;
         use runnel_core::destinations::{ControlAccess, ControlOpenError, ControlRequest};
 
-        let loaded =
-            super::load_connection(Some(args.connection.as_path())).map_err(|failure| {
-                let code = runnel_runtime::load::operator_configuration_code(&failure);
-                if let Some(diagnostic) =
-                    failure.0.iter().find(|diagnostic| diagnostic.code == code)
-                {
-                    return Cow::Owned(format!("{code}: {}", diagnostic.message));
-                }
-                Cow::Borrowed(code)
-            })?;
+        let loaded = super::load_pipeline(Some(args.pipeline.as_path())).map_err(|failure| {
+            let code = runnel_runtime::load::operator_configuration_code(&failure);
+            if let Some(diagnostic) = failure.0.iter().find(|diagnostic| diagnostic.code == code) {
+                return Cow::Owned(format!("{code}: {}", diagnostic.message));
+            }
+            Cow::Borrowed(code)
+        })?;
         let mut secrets = runnel_runtime::composition::LazySecrets::default();
         let request = ControlRequest {
             loaded: &loaded,
@@ -91,8 +88,7 @@ pub(crate) fn reset_state(args: ResetStateArgs) -> ExitCode {
             Ok(Some(control)) => control,
             Ok(None) => {
                 return Err(
-                    "connection_not_found: no commit pointer in the destination control store"
-                        .into(),
+                    "pipeline_not_found: no commit pointer in the destination control store".into(),
                 );
             }
             Err(ControlOpenError::Unsupported) => {
@@ -106,13 +102,12 @@ pub(crate) fn reset_state(args: ResetStateArgs) -> ExitCode {
             Err(ControlOpenError::Invalid(code)) => return Err(code.into()),
             Err(ControlOpenError::Unavailable) => return Err("storage_failed".into()),
         };
-        let pointer = runnel_core::commit::pointer_path(&loaded.connection_id);
+        let pointer = runnel_core::commit::pointer_path(&loaded.pipeline_id);
         match control.read(&pointer, Duration::from_secs(10)) {
             Ok(Some(_)) => {}
             Ok(None) => {
                 return Err(
-                    "connection_not_found: no commit pointer in the destination control store"
-                        .into(),
+                    "pipeline_not_found: no commit pointer in the destination control store".into(),
                 );
             }
             Err(_) => return Err("storage_failed".into()),
@@ -120,7 +115,7 @@ pub(crate) fn reset_state(args: ResetStateArgs) -> ExitCode {
         let reset_id = Uuid::new_v4().to_string();
         runnel_core::commit::reset_stream_state(
             &mut control,
-            &loaded.connection_id,
+            &loaded.pipeline_id,
             &runnel_core::commit::stream_key_of_label(&args.stream_key),
             &reset_id,
             chrono::Utc::now(),
@@ -275,7 +270,7 @@ fn checked_import_state(args: ImportStateArgs) -> Result<(), Exit> {
         return Err(state_import_fail("RNL-TYPE-NOT-COMPILED"));
     }
     const MAX_STATE_BYTES: u64 = 1_048_576;
-    let loaded = super::load_connection(args.connection.as_deref()).map_err(|failure| {
+    let loaded = super::load_pipeline(args.pipeline.as_deref()).map_err(|failure| {
         if let Some(diagnostic) = failure.0.iter().find(|d| d.code == "RNL-TYPE-NOT-COMPILED") {
             eprintln!("{}", diagnostic.message);
             state_import_fail(diagnostic.code)
@@ -356,8 +351,8 @@ fn import_to_control(
             .map_err(|_| state_import_fail("RNL-SECRET-BACKEND-UNAVAILABLE"))?;
         let mut clock = runnel_core::execution::SystemClock::default();
         let limits = runnel_core::execution::Limits::default();
-        loaded = super::load_executable_connection_with_ports(
-            args.connection.as_deref(),
+        loaded = super::load_executable_pipeline_with_ports(
+            args.pipeline.as_deref(),
             runnel_core::LoadScope::All,
             &mut http,
             &mut secrets,
@@ -434,7 +429,7 @@ fn import_to_control(
     let import_id = Uuid::new_v4().to_string();
     match runnel_core::commit::import_stream_cursor_states_by_identity(
         &mut control,
-        &loaded.connection_id,
+        &loaded.pipeline_id,
         &import_id,
         chrono::Utc::now(),
         &cursor_identities,
@@ -456,7 +451,7 @@ fn import_to_control(
     }
 }
 
-/// The safe state operation failure: the stable commit-error code, or, for a connection
+/// The safe state operation failure: the stable commit-error code, or, for a pipeline
 /// whose run state belongs to a destination this build left out, the message
 /// naming the missing feature.
 fn state_commit_error(error: &runnel_core::commit::CommitError) -> Cow<'static, str> {
@@ -472,7 +467,7 @@ fn reset_state_with(
     args: &ResetStateArgs,
     reset: impl FnOnce() -> Result<runnel_core::commit::StateResetReceipt, Cow<'static, str>>,
 ) -> Result<runnel_core::commit::StateResetReceipt, Cow<'static, str>> {
-    if args.connection.as_os_str().is_empty() || args.stream_key.is_empty() {
+    if args.pipeline.as_os_str().is_empty() || args.stream_key.is_empty() {
         return Err("RNL-STATE-RESET-SCOPE-INVALID".into());
     }
     if args.confirm.as_deref() != Some(args.stream_key.as_str()) {

@@ -86,17 +86,17 @@ impl execution::SecretPort for EmptyPage {
 fn page_size_defaults_before_pagination_compiles() {
     let manifest = serde_json::to_vec(&page_size_manifest()).unwrap();
     for (config, expected) in [(json!({}), 10), (json!({"page_size": 7}), 7)] {
-        let connection = json!({"id": "items", "config": config,
+        let pipeline = json!({"id": "items", "config": config,
             "streams": [{"name": "items", "sync_mode": "full_refresh"}]});
         let (original, source, _) = prepare_source_documents(
             &manifest,
             Path::new("manifest.yaml"),
             ManifestPolicy::Strict,
-            &connection,
+            &pipeline,
         )
         .unwrap();
         let loaded =
-            compile_source_execution_documents(original, source, connection, None, None).unwrap();
+            compile_source_execution_documents(original, source, pipeline, None, None).unwrap();
         let mut http = EmptyPage::default();
         loaded
             .plan
@@ -188,7 +188,7 @@ fn native_configuration_checks_resolved_secret_formats_before_requesting() {
     manifest["config_schema"]["properties"]["credential"] =
         json!({"type": "string", "format": "date", "secret": true});
     manifest["streams"][0]["auth"] = json!({"type": "bearer", "token": "{{ config.credential }}"});
-    let connection = json!({
+    let pipeline = json!({
         "id": "items",
         "secrets": {"credential": "projects/test/secrets/credential/versions/7"},
         "streams": [{"name": "items", "sync_mode": "full_refresh"}]
@@ -197,11 +197,10 @@ fn native_configuration_checks_resolved_secret_formats_before_requesting() {
         &serde_json::to_vec(&manifest).unwrap(),
         Path::new("manifest.json"),
         ManifestPolicy::Strict,
-        &connection,
+        &pipeline,
     )
     .unwrap();
-    let loaded =
-        compile_source_execution_documents(original, graph, connection, None, None).unwrap();
+    let loaded = compile_source_execution_documents(original, graph, pipeline, None, None).unwrap();
     let mut http = EmptyPage::default();
     let result = loaded.plan.execute(
         &mut http,

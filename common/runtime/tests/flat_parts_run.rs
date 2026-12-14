@@ -1,10 +1,10 @@
 //! `layout: flat_parts` through the real object run path: runs commit through the core's protocol
 //! into an in-memory bucket, and checkpoint and final publication copy only committed objects to
-//! `<prefix>/raw/<connection>/<stream>/`. A process that dies between a commit and its
+//! `<prefix>/raw/<pipeline>/<stream>/`. A process that dies between a commit and its
 //! publication leaves the run's objects unpublished; the next run publishes them under the names
 //! they would have had.
-#[path = "../../../dev/test-fixtures/src/connection.rs"]
-mod fixture_connection;
+#[path = "../../../dev/test-fixtures/src/pipeline.rs"]
+mod fixture_pipeline;
 
 use runnel_core::commit::{
     CasResult, CommitControlPort, CommitError, ObjectRef, StagedListing, TerminalStatus,
@@ -24,7 +24,7 @@ use std::sync::{
 };
 use std::time::Duration;
 
-const CONNECTION: &str = "flat-parts-run";
+const PIPELINE: &str = "flat-parts-run";
 const RAW: &str = "base/raw/flat-parts-run/items/";
 
 /// One in-memory bucket: the control store and the data store are two handles on it.
@@ -308,8 +308,8 @@ fn loaded_with_checkpoints(checkpoint: bool) -> runnel_core::ValidatedConfigurat
             "schema_loader": {"type": "InlineSchemaLoader", "schema": schema}
         }]
     });
-    let mut connection = json!({
-        "id": CONNECTION,
+    let mut pipeline = json!({
+        "id": PIPELINE,
         "streams": [{"name": "items", "sync_mode": "full_refresh"}]
     });
     let mut destination = json!({
@@ -334,9 +334,9 @@ fn loaded_with_checkpoints(checkpoint: bool) -> runnel_core::ValidatedConfigurat
             "step": "PT1H",
             "cursor_granularity": "PT1S"
         });
-        connection["commit_granularity"] = json!("window");
-        connection["streams"][0]["sync_mode"] = json!("incremental");
-        connection["streams"][0]["raw_name"] = json!("published-items");
+        pipeline["commit_granularity"] = json!("window");
+        pipeline["streams"][0]["sync_mode"] = json!("incremental");
+        pipeline["streams"][0]["raw_name"] = json!("published-items");
         destination["schema"] = schema;
         destination["date_partitioning"] = json!({
             "source_path": ["updated_at"], "source_type": "date-time"
@@ -352,14 +352,14 @@ fn loaded_with_checkpoints(checkpoint: bool) -> runnel_core::ValidatedConfigurat
     std::fs::create_dir_all(&dir).unwrap();
     for (name, value) in [
         ("source.json", source),
-        ("connection.json", connection),
+        ("pipeline.json", pipeline),
         ("destination.json", destination),
     ] {
         std::fs::write(dir.join(name), serde_json::to_vec(&value).unwrap()).unwrap();
     }
-    let loaded = fixture_connection::load(
+    let loaded = fixture_pipeline::load(
         &dir.join("source.json"),
-        &dir.join("connection.json"),
+        &dir.join("pipeline.json"),
         &dir.join("destination.json"),
     )
     .unwrap();
@@ -367,7 +367,7 @@ fn loaded_with_checkpoints(checkpoint: bool) -> runnel_core::ValidatedConfigurat
     loaded
 }
 
-/// One run of the connection against `bucket`, answered by `replies`.
+/// One run of the pipeline against `bucket`, answered by `replies`.
 fn run(
     bucket: &Bucket,
     loaded: &runnel_core::ValidatedConfiguration,
@@ -491,7 +491,7 @@ fn only_committed_runs_reach_the_raw_prefix_and_a_missed_publication_is_finished
 }
 
 fn loaded_with(
-    connection_id: &str,
+    pipeline_id: &str,
     write_mode: &str,
     partitioned: bool,
     empty_part: bool,
@@ -518,8 +518,8 @@ fn loaded_with(
             "schema_loader": {"type": "InlineSchemaLoader", "schema": schema}
         }]
     });
-    let connection = json!({
-        "id": connection_id,
+    let pipeline = json!({
+        "id": pipeline_id,
         "streams": [{"name": "items", "sync_mode": "full_refresh"}]
     });
     let mut destination = json!({
@@ -537,7 +537,7 @@ fn loaded_with(
     static CONFIGURATIONS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let dir = std::env::temp_dir().join(format!(
         "runnel-flat-parts-empty-{}-{}-{}-{}",
-        connection_id,
+        pipeline_id,
         partitioned,
         std::process::id(),
         CONFIGURATIONS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
@@ -545,14 +545,14 @@ fn loaded_with(
     std::fs::create_dir_all(&dir).unwrap();
     for (name, value) in [
         ("source.json", source),
-        ("connection.json", connection),
+        ("pipeline.json", pipeline),
         ("destination.json", destination),
     ] {
         std::fs::write(dir.join(name), serde_json::to_vec(&value).unwrap()).unwrap();
     }
-    let loaded = fixture_connection::load(
+    let loaded = fixture_pipeline::load(
         &dir.join("source.json"),
-        &dir.join("connection.json"),
+        &dir.join("pipeline.json"),
         &dir.join("destination.json"),
     )
     .unwrap();
@@ -560,9 +560,9 @@ fn loaded_with(
     loaded
 }
 
-fn pointer_of(bucket: &Bucket, connection_id: &str) -> runnel_core::commit::CommitPointer {
+fn pointer_of(bucket: &Bucket, pipeline_id: &str) -> runnel_core::commit::CommitPointer {
     let stored = bucket
-        .get(&format!("connections/{connection_id}/commit-pointer.json"))
+        .get(&format!("pipelines/{pipeline_id}/commit-pointer.json"))
         .expect("pointer exists");
     runnel_core::commit::parse_pointer_object(&stored).unwrap()
 }
@@ -964,7 +964,7 @@ fn checkpoint_parquet_parts_are_visible_before_the_next_window_and_survive_failu
 
 #[test]
 fn data_integrity_raw_globs_can_see_both_overwrites_before_retirement() {
-    let loaded = loaded_with(CONNECTION, "overwrite", false, false, false);
+    let loaded = loaded_with(PIPELINE, "overwrite", false, false, false);
     let bucket = Bucket::default();
     for (minute, id) in [(0, 1), (1, 2)] {
         let manifest = run(
@@ -1004,7 +1004,7 @@ fn raw_ids(bucket: &Bucket) -> Vec<i64> {
 /// them, so the raw prefix holds each row once and no row is lost.
 #[test]
 fn a_copy_the_client_cut_and_the_store_carried_out_is_reused_by_the_retry() {
-    let loaded = loaded_with(CONNECTION, "append", false, false, false);
+    let loaded = loaded_with(PIPELINE, "append", false, false, false);
     let bucket = Bucket::default();
 
     bucket.cut_copies.store(true, Ordering::Relaxed);
@@ -1057,7 +1057,7 @@ fn a_copy_the_client_cut_and_the_store_carried_out_is_reused_by_the_retry() {
 /// new number for the list moves object paths); see the report of the lease-fix corrections.
 #[test]
 fn a_copy_that_lands_after_the_view_it_belongs_to_was_replaced_does_not_keep_the_stream_pending() {
-    let loaded = loaded_with(CONNECTION, "overwrite", false, false, false);
+    let loaded = loaded_with(PIPELINE, "overwrite", false, false, false);
     let bucket = Bucket::default();
 
     bucket.cut_copies.store(true, Ordering::Relaxed);
@@ -1258,7 +1258,7 @@ fn publish_within(
     )
 }
 
-/// A committed run of the connection whose publication has not run, and its bucket.
+/// A committed run of the pipeline whose publication has not run, and its bucket.
 fn committed_unpublished(
     id: u64,
 ) -> (
@@ -1483,7 +1483,7 @@ mod events {
         let mut destination: Value = serde_json::from_slice(&loaded.destination_bytes).unwrap();
         destination["events"] = json!({
             "topic": "projects/example-project/topics/items",
-            "source": "urn:runnel:example-org:connections:example-connection",
+            "source": "urn:runnel:example-org:pipelines:example-pipeline",
             "key": "{{ record['id'] }}"
         });
         loaded.destination_bytes = serde_json::to_vec(&destination).unwrap();
@@ -1502,7 +1502,7 @@ mod events {
         let mut control = bucket.clone();
         let before = runnel_runtime::object::events_prepare_run(
             &mut control,
-            CONNECTION,
+            PIPELINE,
             &loaded.destination_bytes,
         )
         .unwrap();
@@ -1532,7 +1532,7 @@ mod events {
     // without a word, so the result and the log showed nothing.
     #[test]
     fn events_that_get_no_time_are_reported_as_pending() {
-        let mut loaded = with_events(loaded_with(CONNECTION, "append", false, false, false));
+        let mut loaded = with_events(loaded_with(PIPELINE, "append", false, false, false));
         let mut destination: Value = serde_json::from_slice(&loaded.destination_bytes).unwrap();
         // No flat parts: only the events are left to publish.
         destination.as_object_mut().unwrap().remove("layout");
@@ -1541,7 +1541,7 @@ mod events {
         let mut control = bucket.clone();
         let before = runnel_runtime::object::events_prepare_run(
             &mut control,
-            CONNECTION,
+            PIPELINE,
             &loaded.destination_bytes,
         )
         .unwrap();
@@ -1577,7 +1577,7 @@ mod events {
     // both runs.
     #[test]
     fn an_overwrite_whose_raw_copy_never_happened_still_announces_its_rows_once() {
-        let loaded = with_events(loaded_with(CONNECTION, "overwrite", false, false, false));
+        let loaded = with_events(loaded_with(PIPELINE, "overwrite", false, false, false));
         let bucket = Bucket::default();
         let mut published = Published::default();
 

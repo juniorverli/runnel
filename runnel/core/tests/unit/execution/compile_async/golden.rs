@@ -48,7 +48,7 @@ fn compile_aux_requester_compiles_with_dynamic_check_and_sibling_definitions() {
             "record_selector": {"type": "RecordSelector", "extractor": {"type": "DpathExtractor", "field_path": []}}
         }
     });
-    let connection = json!({
+    let pipeline = json!({
         "id": "c1",
         "config": {},
         "streams": [{"name": "sibling", "sync_mode": "full_refresh"}, {"name": "reports", "sync_mode": "full_refresh"}]
@@ -57,7 +57,7 @@ fn compile_aux_requester_compiles_with_dynamic_check_and_sibling_definitions() {
     let mut tokens = Vec::new();
     let stream = compile_aux_requester(
         &source,
-        &connection,
+        &pipeline,
         &declaration,
         &requester,
         &BTreeSet::new(),

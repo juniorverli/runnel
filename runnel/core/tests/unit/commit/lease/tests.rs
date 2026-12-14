@@ -60,8 +60,7 @@ fn claims_and_renewals_advance_fence_under_generation_preconditions() {
         Err(CommitError::ConcurrentModification)
     );
     let pointer: CommitPointer =
-        serde_json::from_slice(&store.objects["connections/conn/commit-pointer.json"].bytes)
-            .unwrap();
+        serde_json::from_slice(&store.objects["pipelines/conn/commit-pointer.json"].bytes).unwrap();
     assert_eq!(pointer.active_run.unwrap().fence, fence);
     assert_eq!(
         claim_run(
@@ -167,7 +166,7 @@ fn success_record_contains_only_resolved_secret_version_identifiers() {
 fn store_with_an_idle_pointer() -> MemoryStore {
     let mut store = MemoryStore::default();
     store.objects.insert(
-        "connections/conn/commit-pointer.json".into(),
+        "pipelines/conn/commit-pointer.json".into(),
         VersionedObject {
             bytes: serde_json::to_vec(&CommitPointer {
                 schema_version: POINTER_SCHEMA_VERSION,
@@ -184,8 +183,8 @@ fn store_with_an_idle_pointer() -> MemoryStore {
 #[test]
 fn a_claim_that_loses_the_pointer_race_to_another_run_is_refused_as_a_second_run() {
     // Two runs read the idle pointer. The other run's claim lands first, so this claim's
-    // compare-and-swap conflicts. The connection is held now: the documented second-run refusal,
-    // connection_active, not a commit failure.
+    // compare-and-swap conflicts. The pipeline is held now: the documented second-run refusal,
+    // pipeline_active, not a commit failure.
     let mut store = store_with_an_idle_pointer();
     store.activate_on_conflict_call = Some(1);
     assert_eq!(
@@ -205,7 +204,7 @@ fn a_claim_that_loses_the_pointer_race_to_another_run_is_refused_as_a_second_run
 
 #[test]
 fn a_claim_that_conflicts_without_another_run_stays_a_concurrent_modification() {
-    // A plain write conflict with no active run is a retry for the caller, not a held connection.
+    // A plain write conflict with no active run is a retry for the caller, not a held pipeline.
     let mut store = store_with_an_idle_pointer();
     store.conflict_on_cas = Some(1);
     assert_eq!(
@@ -223,7 +222,7 @@ fn a_claim_that_conflicts_without_another_run_stays_a_concurrent_modification() 
     );
 }
 
-const POINTER_PATH: &str = "connections/conn/commit-pointer.json";
+const POINTER_PATH: &str = "pipelines/conn/commit-pointer.json";
 const T: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// A pointer with one finished run, and that pointer as an earlier phase read it.

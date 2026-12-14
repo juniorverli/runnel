@@ -57,20 +57,18 @@ pub(crate) fn run(args: ManifestArgs) -> ExitCode {
     }
 }
 
-/// The source side of the Connection a manifest command was given: the manifest file it names
-/// (`manifests/<id>/manifest.yaml` of its bundle) and the merged connection the source loader takes.
-/// The Connection is read as `validate` reads it, so a value a `config_schema` refuses stops the
+/// The source side of the Pipeline a manifest command was given: the manifest file it names
+/// (`manifests/<id>/manifest.yaml` of its bundle) and the merged pipeline the source loader takes.
+/// The Pipeline is read as `validate` reads it, so a value a `config_schema` refuses stops the
 /// command before anything is contacted.
-pub(super) fn connection_manifest(
-    connection: &Path,
-) -> Result<(std::path::PathBuf, Value), String> {
+pub(super) fn pipeline_manifest(pipeline: &Path) -> Result<(std::path::PathBuf, Value), String> {
     crate::register_for_validation().map_err(|failure| failure.to_string())?;
-    runnel_core::read_connection_source(connection).map_err(|failure| failure.to_string())
+    runnel_core::read_pipeline_source(pipeline).map_err(|failure| failure.to_string())
 }
 
-/// Validate a serialized source manifest offline against the merged connection before writing or
+/// Validate a serialized source manifest offline against the merged pipeline before writing or
 /// printing.
-pub(super) fn validate_manifest_offline(yaml_text: &str, connection: &Value) -> Result<(), String> {
+pub(super) fn validate_manifest_offline(yaml_text: &str, pipeline: &Value) -> Result<(), String> {
     let temp_dir =
         std::env::temp_dir().join(format!("runnel-manifest-val-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&temp_dir).map_err(|_| {
@@ -85,7 +83,7 @@ pub(super) fn validate_manifest_offline(yaml_text: &str, connection: &Value) -> 
         let limits = Limits::default();
         runnel_core::load_source_read_with_ports(
             &temp_manifest,
-            connection.clone(),
+            pipeline.clone(),
             &mut http,
             &mut secrets,
             &mut clock,
@@ -103,7 +101,7 @@ pub(super) fn validate_manifest_offline(yaml_text: &str, connection: &Value) -> 
     validation_res
 }
 
-/// Write the updated manifest atomically to the Connection's manifest (`--write`), `--output`, or stdout.
+/// Write the updated manifest atomically to the Pipeline's manifest (`--write`), `--output`, or stdout.
 pub(super) fn write_or_print_manifest(
     source_path: &Path,
     output: Option<&Path>,

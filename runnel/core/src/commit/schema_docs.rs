@@ -1,5 +1,5 @@
 //! Output schema documents: the document each GCS output identity hashes, recorded under
-//! `connections/<connection>/schemas/<schema identity>.json`, so a later run whose destination
+//! `pipelines/<pipeline>/schemas/<schema identity>.json`, so a later run whose destination
 //! schema only adds optional columns can show that it continues the same view.
 use super::{
     CommitControlPort, CommitError, CommitPointer, PreparedStream, WriteMode, valid_segment,
@@ -10,33 +10,33 @@ use serde_json::Value;
 /// The largest schema document recorded.
 const MAX_SCHEMA_DOCUMENT_BYTES: usize = 1024 * 1024;
 
-fn schema_document_path(connection_id: &str, schema_identity: &str) -> Result<String, CommitError> {
-    if !valid_segment(connection_id)
+fn schema_document_path(pipeline_id: &str, schema_identity: &str) -> Result<String, CommitError> {
+    if !valid_segment(pipeline_id)
         || schema_identity.len() != 64
         || !schema_identity.bytes().all(|byte| byte.is_ascii_hexdigit())
     {
         return Err(CommitError::InvalidPreparedOutput);
     }
     Ok(format!(
-        "connections/{connection_id}/schemas/{schema_identity}.json"
+        "pipelines/{pipeline_id}/schemas/{schema_identity}.json"
     ))
 }
 
-/// Record, in the connection's control store, that output was written under output contract
+/// Record, in the pipeline's control store, that output was written under output contract
 /// `version`. One immutable object per version, created at the first run of a build that writes
-/// it, so a reader of the control store sees the versions a connection's data was written under
+/// it, so a reader of the control store sees the versions a pipeline's data was written under
 /// and when each began. Best effort like the schema documents: a store that cannot take it only
 /// leaves the version unrecorded; the rows carry the same columns either way.
 pub fn record_output_contract_version(
     store: &mut impl CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     version: u32,
     timeout: std::time::Duration,
 ) -> Result<(), CommitError> {
-    if !valid_segment(connection_id) {
+    if !valid_segment(pipeline_id) {
         return Err(CommitError::InvalidPreparedOutput);
     }
-    let path = format!("connections/{connection_id}/output-contract/v{version}.json");
+    let path = format!("pipelines/{pipeline_id}/output-contract/v{version}.json");
     if store.read(&path, timeout)?.is_some() {
         return Ok(());
     }
@@ -50,7 +50,7 @@ pub fn record_output_contract_version(
 /// be the same bytes). A document that does not hash to the identity is refused.
 pub fn record_output_schema(
     store: &mut impl CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     identity: &OutputIdentity,
     document: &Value,
     timeout: std::time::Duration,
@@ -60,7 +60,7 @@ pub fn record_output_schema(
     {
         return Err(CommitError::InvalidPreparedOutput);
     }
-    let path = schema_document_path(connection_id, &identity.schema)?;
+    let path = schema_document_path(pipeline_id, &identity.schema)?;
     let bytes = crate::mapping::schema_document_bytes(document)
         .map_err(|_| CommitError::InvalidPreparedOutput)?;
     if bytes.len() > MAX_SCHEMA_DOCUMENT_BYTES {
@@ -83,11 +83,11 @@ pub fn record_output_schema(
 
 pub fn read_schema_document<S: CommitControlPort + ?Sized>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     schema_identity: &str,
     timeout: std::time::Duration,
 ) -> Result<Option<Value>, CommitError> {
-    let path = schema_document_path(connection_id, schema_identity)?;
+    let path = schema_document_path(pipeline_id, schema_identity)?;
     let Some(object) = store.read(&path, timeout)? else {
         return Ok(None);
     };
@@ -111,23 +111,23 @@ pub fn read_schema_document<S: CommitControlPort + ?Sized>(
 const SCOPE_TUNING_TRANSITION: &[u8] = b"partition-scope-tuning-v1";
 
 fn scope_tuning_transition_path(
-    connection_id: &str,
+    pipeline_id: &str,
     previous: &OutputIdentity,
     current: &OutputIdentity,
 ) -> Result<String, CommitError> {
-    schema_document_path(connection_id, &previous.schema)?;
-    let current = schema_document_path(connection_id, &current.schema)?;
+    schema_document_path(pipeline_id, &previous.schema)?;
+    let current = schema_document_path(pipeline_id, &current.schema)?;
     Ok(format!("{current}.from-{}", previous.schema))
 }
 
 fn record_scope_tuning_transition(
     store: &mut impl CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     previous: &OutputIdentity,
     current: &OutputIdentity,
     timeout: std::time::Duration,
 ) -> Result<(), CommitError> {
-    let path = scope_tuning_transition_path(connection_id, previous, current)?;
+    let path = scope_tuning_transition_path(pipeline_id, previous, current)?;
     match store.create_immutable(&path, SCOPE_TUNING_TRANSITION.to_vec(), timeout) {
         Ok(_) => Ok(()),
         Err(_) => match store.read(&path, timeout)? {
@@ -139,7 +139,7 @@ fn record_scope_tuning_transition(
 
 pub(crate) fn preflight_with_scope_tuning<S: CommitControlPort, T>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     identity: &OutputIdentity,
     predecessor: Option<&OutputIdentity>,
     timeout: std::time::Duration,
@@ -149,7 +149,7 @@ pub(crate) fn preflight_with_scope_tuning<S: CommitControlPort, T>(
         Err(CommitError::AppendIdentityMismatch) if predecessor.is_some() => {
             let predecessor = predecessor.ok_or(CommitError::AppendIdentityMismatch)?;
             preflight(store, predecessor)?;
-            record_scope_tuning_transition(store, connection_id, predecessor, identity, timeout)?;
+            record_scope_tuning_transition(store, pipeline_id, predecessor, identity, timeout)?;
             preflight(store, identity)
         }
         result => result,
@@ -159,16 +159,16 @@ pub(crate) fn preflight_with_scope_tuning<S: CommitControlPort, T>(
 /// Whether a GCS view written under `previous` may be continued under `current`: the same
 /// output format, both schema documents recorded, and either `current` only adds optional columns
 /// ([`crate::mapping::additive_schema_change`]) or the store holds a verified tuning transition.
-/// A missing document keeps the connection strict.
+/// A missing document keeps the pipeline strict.
 pub fn evolution_allowed<S: CommitControlPort + ?Sized>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     previous: &OutputIdentity,
     current: &OutputIdentity,
     timeout: std::time::Duration,
 ) -> Result<bool, CommitError> {
     let named =
-        |identity: &OutputIdentity| schema_document_path(connection_id, &identity.schema).is_ok();
+        |identity: &OutputIdentity| schema_document_path(pipeline_id, &identity.schema).is_ok();
     if previous.format != current.format
         || previous.schema == current.schema
         || !named(previous)
@@ -176,10 +176,10 @@ pub fn evolution_allowed<S: CommitControlPort + ?Sized>(
     {
         return Ok(false);
     }
-    let Some(old) = read_schema_document(store, connection_id, &previous.schema, timeout)? else {
+    let Some(old) = read_schema_document(store, pipeline_id, &previous.schema, timeout)? else {
         return Ok(false);
     };
-    let Some(new) = read_schema_document(store, connection_id, &current.schema, timeout)? else {
+    let Some(new) = read_schema_document(store, pipeline_id, &current.schema, timeout)? else {
         return Ok(false);
     };
     if crate::mapping::additive_schema_change(&old, &new) {
@@ -187,7 +187,7 @@ pub fn evolution_allowed<S: CommitControlPort + ?Sized>(
     }
     if super::drift::drift_transition_approved(
         store,
-        connection_id,
+        pipeline_id,
         previous,
         current,
         &old,
@@ -202,7 +202,7 @@ pub fn evolution_allowed<S: CommitControlPort + ?Sized>(
     {
         return Ok(false);
     }
-    let path = scope_tuning_transition_path(connection_id, previous, current)?;
+    let path = scope_tuning_transition_path(pipeline_id, previous, current)?;
     Ok(store
         .read(&path, timeout)?
         .is_some_and(|proof| proof.bytes == SCOPE_TUNING_TRANSITION))
@@ -216,13 +216,13 @@ pub fn evolution_allowed<S: CommitControlPort + ?Sized>(
 /// continuation. A missing or unreadable document refuses, so the view stays strict.
 pub fn reset_adoption_allowed<S: CommitControlPort + ?Sized>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     released: &OutputIdentity,
     current: &OutputIdentity,
     timeout: std::time::Duration,
 ) -> Result<bool, CommitError> {
     let named =
-        |identity: &OutputIdentity| schema_document_path(connection_id, &identity.schema).is_ok();
+        |identity: &OutputIdentity| schema_document_path(pipeline_id, &identity.schema).is_ok();
     if released.format != current.format
         || released.schema == current.schema
         || !named(released)
@@ -230,10 +230,10 @@ pub fn reset_adoption_allowed<S: CommitControlPort + ?Sized>(
     {
         return Ok(false);
     }
-    let Some(old) = read_schema_document(store, connection_id, &released.schema, timeout)? else {
+    let Some(old) = read_schema_document(store, pipeline_id, &released.schema, timeout)? else {
         return Ok(false);
     };
-    let Some(new) = read_schema_document(store, connection_id, &current.schema, timeout)? else {
+    let Some(new) = read_schema_document(store, pipeline_id, &current.schema, timeout)? else {
         return Ok(false);
     };
     Ok(same_columns_under_composition(&old, &new))
@@ -254,12 +254,12 @@ fn same_columns_under_composition(old: &Value, new: &Value) -> bool {
         && old["base_output"] == new["base_output"]
 }
 
-/// Record the schema document an external-table output's identity hashes, for the connection.
+/// Record the schema document an external-table output's identity hashes, for the pipeline.
 /// Best effort, as on the object path: a document that cannot be recorded (too large, a store
 /// failure) only keeps the view strict. A document that does not hash to `identity` is refused.
 pub fn record_external_output_schema(
     store: &mut impl CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     identity: &OutputIdentity,
     document: &Value,
     timeout: std::time::Duration,
@@ -269,7 +269,7 @@ pub fn record_external_output_schema(
     {
         return Err(CommitError::InvalidPreparedOutput);
     }
-    let _ = record_output_schema(store, connection_id, identity, document, timeout);
+    let _ = record_output_schema(store, pipeline_id, identity, document, timeout);
     Ok(())
 }
 
@@ -308,16 +308,16 @@ impl EvolutionProof {
 /// error; store failures propagate.
 pub fn external_evolution_proof<S: CommitControlPort + ?Sized>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     previous: &OutputIdentity,
     current: &OutputIdentity,
     timeout: std::time::Duration,
 ) -> Result<Option<EvolutionProof>, CommitError> {
-    if !evolution_allowed(store, connection_id, previous, current, timeout)? {
+    if !evolution_allowed(store, pipeline_id, previous, current, timeout)? {
         return Ok(None);
     }
     let shape = |store: &mut S, identity: &OutputIdentity| {
-        read_schema_document(store, connection_id, &identity.schema, timeout)
+        read_schema_document(store, pipeline_id, &identity.schema, timeout)
             .map(|document| document.as_ref().and_then(crate::schema_drift::shape_of))
     };
     let changes = match (shape(store, previous)?, shape(store, current)?) {
@@ -377,7 +377,7 @@ pub(super) fn mark_evolutions(
             None => {
                 let allowed = super::evolution_allowed(
                     store,
-                    &stream.connection_id,
+                    &stream.pipeline_id,
                     &view.identity,
                     &stream.identity,
                     timeout,
@@ -391,7 +391,7 @@ pub(super) fn mark_evolutions(
             || (view.identity_reset
                 && super::reset_adoption_allowed(
                     store,
-                    &stream.connection_id,
+                    &stream.pipeline_id,
                     &view.identity,
                     &stream.identity,
                     timeout,

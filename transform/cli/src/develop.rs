@@ -1,5 +1,5 @@
 //! `runnel-transform develop`: develop Runnel Transform SQL against a local Parquet file. One Parquet file in, one SQL
-//! file, a printed table or a Parquet file out. It reads no connection and touches no cloud
+//! file, a printed table or a Parquet file out. It reads no pipeline and touches no cloud
 //! storage: `runnel-transform run` is the production command.
 
 use runnel_runtime::exit::{EXIT_FAILURE, EXIT_SUCCESS};

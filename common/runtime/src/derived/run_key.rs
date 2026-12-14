@@ -20,7 +20,7 @@ pub(super) enum Key {
     Done(Box<RunManifest>),
 }
 
-/// The first key of `window` for `connection_id` that has not failed: the output's runs of this
+/// The first key of `window` for `pipeline_id` that has not failed: the output's runs of this
 /// window that ended in a failure, or cancellation, are final for their key, so the run moves on
 /// to the next `n`. A succeeded run is returned, to be replayed, not run again. A live lease of another
 /// instance is taken over only past the tolerated clock skew, as the core's own run entry takes it over.
@@ -28,14 +28,14 @@ pub(super) fn probe_key(
     control: &mut impl CommitControlPort,
     now: &dyn Fn() -> DateTime<Utc>,
     lease: LeasePolicy,
-    connection_id: &str,
+    pipeline_id: &str,
     window: &str,
     definition: &str,
 ) -> Result<Key, ExecutionError> {
     for n in 0..=MAX_FAILED_RUNS {
-        let run_id = output_run_id(connection_id, window, definition, n);
+        let run_id = output_run_id(pipeline_id, window, definition, n);
         let expired_before = lease.expired_before(now());
-        match prior_terminal(control, connection_id, &run_id, expired_before)
+        match prior_terminal(control, pipeline_id, &run_id, expired_before)
             .map_err(|_| ExecutionError::Sink)?
         {
             None => return Ok(Key::Free(run_id)),

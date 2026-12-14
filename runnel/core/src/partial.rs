@@ -26,28 +26,28 @@ pub struct StreamSupport {
     pub pruned: bool,
 }
 
-/// The names under `secrets` of a connection.
-pub(crate) fn secret_references_of(connection: &Value) -> BTreeSet<String> {
-    connection
+/// The names under `secrets` of a pipeline.
+pub(crate) fn secret_references_of(pipeline: &Value) -> BTreeSet<String> {
+    pipeline
         .get("secrets")
         .and_then(Value::as_object)
         .map(crate::secret_paths::key_set_of)
         .unwrap_or_default()
 }
 
-/// The connection as the loaders read it: its `config` after the spec's normalization rules, or as
+/// The pipeline as the loaders read it: its `config` after the spec's normalization rules, or as
 /// written when the rules cannot be applied (the loaders then report that failure themselves).
-pub(crate) fn effective_connection(source: &Value, connection: &Value) -> Value {
-    let mut normalized = connection.clone();
+pub(crate) fn effective_pipeline(source: &Value, pipeline: &Value) -> Value {
+    let mut normalized = pipeline.clone();
     if crate::execution::normalize_source_config(source, &mut normalized).is_err() {
-        normalized = connection.clone();
+        normalized = pipeline.clone();
     }
     normalized
 }
 
-/// The `config` of [`effective_connection`].
-pub(crate) fn effective_config(source: &Value, connection: &Value) -> Map<String, Value> {
-    effective_connection(source, connection)
+/// The `config` of [`effective_pipeline`].
+pub(crate) fn effective_config(source: &Value, pipeline: &Value) -> Map<String, Value> {
+    effective_pipeline(source, pipeline)
         .get("config")
         .and_then(Value::as_object)
         .cloned()
@@ -58,22 +58,22 @@ pub(crate) fn effective_config(source: &Value, connection: &Value) -> Map<String
 /// ignored. This inspects the external format, which no loader reads: it is an import and
 /// maintainer API, present only in a build with `airbyte-import`. A stream is ignored because it
 /// depends on a Custom component, because it fails a validation pass, or because it does not
-/// compile. The connection supplies the config that picks a `SelectiveAuthenticator` branch
+/// compile. The pipeline supplies the config that picks a `SelectiveAuthenticator` branch
 /// and that the passes read.
 #[cfg(feature = "airbyte-import")]
-pub fn stream_support(manifest: &Value, connection: &Value) -> Result<StreamSupport, Diagnostic> {
+pub fn stream_support(manifest: &Value, pipeline: &Value) -> Result<StreamSupport, Diagnostic> {
     let mut source = manifest.clone();
     crate::manifest::infer_root_type(&mut source);
     let mut resolved = crate::manifest::resolve(&source)?;
-    let connection = effective_connection(&resolved, connection);
-    let config = connection
+    let pipeline = effective_pipeline(&resolved, pipeline);
+    let config = pipeline
         .get("config")
         .and_then(Value::as_object)
         .cloned()
         .unwrap_or_default();
     let mut support = partition(&mut resolved, &config);
     if support.shared.is_none() && (support.pruned || support.ignored.is_empty()) {
-        let secrets = secret_references_of(&connection);
+        let secrets = secret_references_of(&pipeline);
         let mut refused = Vec::new();
         if let Some(passes) = crate::stream_refusal::SourcePasses::new(&config, &secrets) {
             refused = crate::stream_refusal::refuse_failing_streams(
@@ -87,7 +87,7 @@ pub fn stream_support(manifest: &Value, connection: &Value) -> Result<StreamSupp
         {
             refused.extend(crate::stream_refusal::refuse_uncompilable_streams(
                 &mut expanded,
-                &connection,
+                &pipeline,
             ));
         }
         if !refused.is_empty() {
@@ -108,9 +108,9 @@ pub fn stream_support(manifest: &Value, connection: &Value) -> Result<StreamSupp
 /// A selected stream that is ignored gets its own diagnostic, naming the stream and the cause.
 pub(crate) fn check_selection(
     ignored: &IgnoredStreams,
-    connection: &Value,
+    pipeline: &Value,
 ) -> Result<(), crate::ValidationFailure> {
-    let refused = refuse_selected(ignored, connection);
+    let refused = refuse_selected(ignored, pipeline);
     if refused.is_empty() {
         Ok(())
     } else {
@@ -119,8 +119,8 @@ pub(crate) fn check_selection(
 }
 
 /// A selected stream that is ignored gets its own diagnostic, naming the stream and the cause.
-pub(crate) fn refuse_selected(ignored: &IgnoredStreams, connection: &Value) -> Vec<Diagnostic> {
-    let Some(selections) = connection.get("streams").and_then(Value::as_array) else {
+pub(crate) fn refuse_selected(ignored: &IgnoredStreams, pipeline: &Value) -> Vec<Diagnostic> {
+    let Some(selections) = pipeline.get("streams").and_then(Value::as_array) else {
         return Vec::new();
     };
     selections
@@ -135,7 +135,7 @@ pub(crate) fn refuse_selected(ignored: &IgnoredStreams, connection: &Value) -> V
             Some(if found.cause == IgnoredCause::Custom {
                 diagnostic(
                     "RNL-MANIFEST-STREAM-CUSTOM-UNSUPPORTED",
-                    "connection",
+                    "pipeline",
                     format!(
                         "/streams/{index} stream `{name}` depends on {} via {}",
                         found.custom_component, found.path
@@ -145,7 +145,7 @@ pub(crate) fn refuse_selected(ignored: &IgnoredStreams, connection: &Value) -> V
             } else {
                 diagnostic(
                     "RNL-MANIFEST-STREAM-UNSUPPORTED",
-                    "connection",
+                    "pipeline",
                     format!(
                         "/streams/{index} stream `{name}` is refused ({}): {} at {}",
                         found.cause.as_str(),
@@ -251,7 +251,7 @@ pub(crate) fn partition(source: &mut Value, config: &Map<String, Value>) -> Stre
         return support;
     }
     if has_custom(source) {
-        // The connection picks the branch of a selective authenticator: a Custom branch that the
+        // The pipeline picks the branch of a selective authenticator: a Custom branch that the
         // config does not select runs nothing, so it is dropped before streams are judged.
         narrow_selective(source, config, true);
     }

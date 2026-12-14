@@ -4,8 +4,8 @@
 //! BigQuery query intent, provider evidence, and terminal commit records, and
 //! publishes committed tables through the core's external-publication CAS.
 //! Record paths:
-//! `connections/<connection_id>/bigquery/<run_id>/<attempt_id>/{query-intent,query-succeeded,query-failed}.json`
-//! and `bigquery-commits/<connection_id>/<run_id>/<attempt_id>.json`.
+//! `pipelines/<pipeline_id>/bigquery/<run_id>/<attempt_id>/{query-intent,query-succeeded,query-failed}.json`
+//! and `bigquery-commits/<pipeline_id>/<run_id>/<attempt_id>.json`.
 use chrono::{DateTime, Utc};
 use runnel_core::commit::{
     ActiveRun, CURSOR_STATE_SCHEMA_VERSION, CommitControlPort, CommitError, CommitPointer,
@@ -39,7 +39,7 @@ pub const BIGQUERY_COMMIT_PREFIX: &str = "bigquery-commits";
 /// Validated reference to a permanent BigQuery table.
 pub type BigQueryTableRef = ExternalTableRef;
 
-/// Committed BigQuery table view of a stream in the connection pointer.
+/// Committed BigQuery table view of a stream in the pipeline pointer.
 pub type BigQueryStreamView = ExternalStreamView;
 
 /// One table published by a BigQuery terminal commit record.
@@ -51,7 +51,7 @@ pub type BigQueryCommittedOutput = ExternalCommittedOutput;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BigQueryQueryIntent {
     pub schema_version: u32,
-    pub connection_id: String,
+    pub pipeline_id: String,
     pub run_id: String,
     pub attempt_id: String,
     pub job_id: String,
@@ -91,7 +91,7 @@ pub struct BigQueryIntentReceipt {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BigQueryQuerySuccess {
     pub schema_version: u32,
-    pub connection_id: String,
+    pub pipeline_id: String,
     pub run_id: String,
     pub attempt_id: String,
     pub job_id: String,
@@ -110,7 +110,7 @@ pub enum BigQueryQueryFailureReason {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BigQueryQueryFailure {
     pub schema_version: u32,
-    pub connection_id: String,
+    pub pipeline_id: String,
     pub run_id: String,
     pub attempt_id: String,
     pub job_id: String,
@@ -159,7 +159,7 @@ pub struct BigQueryCommitRecord {
     pub source_schema_observations:
         BTreeMap<String, runnel_core::execution::SourceSchemaObservation>,
     pub schema_version: u32,
-    pub connection_id: String,
+    pub pipeline_id: String,
     pub run_id: String,
     pub attempt_id: String,
     pub job_id: String,
@@ -192,7 +192,7 @@ pub struct BigQueryCommitReceipt {
 /// provisioned the table with.
 pub(crate) fn stream_evolution_proof<S: CommitControlPort + ?Sized>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     pointer: &CommitPointer,
     stream: &str,
     identity: &OutputIdentity,
@@ -204,21 +204,21 @@ pub(crate) fn stream_evolution_proof<S: CommitControlPort + ?Sized>(
     if view.identity == *identity {
         return Ok(None);
     }
-    external_evolution_proof(store, connection_id, &view.identity, identity, timeout)
+    external_evolution_proof(store, pipeline_id, &view.identity, identity, timeout)
 }
 
 /// Resolve the committed BigQuery table for a stream without treating it as a
 /// GCS object or performing provider calls.
 pub fn resolve_bigquery_stream_view<S: CommitControlPort + ?Sized>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     stream: &str,
     timeout: std::time::Duration,
 ) -> Result<Option<BigQueryStreamView>, CommitError> {
-    if !valid_segment(connection_id) || !valid_stream_key(stream) {
+    if !valid_segment(pipeline_id) || !valid_stream_key(stream) {
         return Err(CommitError::InvalidPreparedOutput);
     }
-    let path = runnel_core::commit::pointer_path(connection_id);
+    let path = runnel_core::commit::pointer_path(pipeline_id);
     let Some(object) = store.read(&path, timeout)? else {
         return Ok(None);
     };
@@ -244,7 +244,7 @@ pub fn resolve_bigquery_stream_view<S: CommitControlPort + ?Sized>(
 #[cfg(test)]
 pub fn record_bigquery_query_intent<S: CommitControlPort + ?Sized>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     run_id: &str,
     attempt_id: &str,
     owner: &str,
@@ -257,7 +257,7 @@ pub fn record_bigquery_query_intent<S: CommitControlPort + ?Sized>(
 ) -> Result<BigQueryIntentReceipt, CommitError> {
     record_bigquery_query_intent_with_cursor_states(
         store,
-        connection_id,
+        pipeline_id,
         run_id,
         attempt_id,
         owner,
@@ -278,7 +278,7 @@ pub fn record_bigquery_query_intent<S: CommitControlPort + ?Sized>(
 #[cfg(test)]
 pub fn record_bigquery_query_intent_with_cursor_states<S: CommitControlPort + ?Sized>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     run_id: &str,
     attempt_id: &str,
     owner: &str,
@@ -292,7 +292,7 @@ pub fn record_bigquery_query_intent_with_cursor_states<S: CommitControlPort + ?S
 ) -> Result<BigQueryIntentReceipt, CommitError> {
     record_bigquery_query_intent_with_publication(
         store,
-        connection_id,
+        pipeline_id,
         run_id,
         attempt_id,
         owner,
@@ -314,7 +314,7 @@ pub fn record_bigquery_query_intent_with_cursor_states<S: CommitControlPort + ?S
 #[cfg(test)]
 pub fn record_bigquery_query_intent_with_publication<S: CommitControlPort + ?Sized>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     run_id: &str,
     attempt_id: &str,
     owner: &str,
@@ -329,7 +329,7 @@ pub fn record_bigquery_query_intent_with_publication<S: CommitControlPort + ?Siz
 ) -> Result<BigQueryIntentReceipt, CommitError> {
     record_bigquery_query_intent_for_job(
         store,
-        connection_id,
+        pipeline_id,
         run_id,
         attempt_id,
         owner,
@@ -350,7 +350,7 @@ pub fn record_bigquery_query_intent_with_publication<S: CommitControlPort + ?Siz
 #[allow(clippy::too_many_arguments)]
 pub fn record_bigquery_query_intent_for_job<S: CommitControlPort + ?Sized>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     run_id: &str,
     attempt_id: &str,
     owner: &str,
@@ -369,7 +369,7 @@ pub fn record_bigquery_query_intent_for_job<S: CommitControlPort + ?Sized>(
     }) {
         return Err(CommitError::InvalidPreparedOutput);
     }
-    if !valid_segment(connection_id)
+    if !valid_segment(pipeline_id)
         || !valid_segment(run_id)
         || !valid_segment(attempt_id)
         || !valid_segment(owner)
@@ -382,7 +382,7 @@ pub fn record_bigquery_query_intent_for_job<S: CommitControlPort + ?Sized>(
         return Err(CommitError::InvalidPreparedOutput);
     }
     let pointer_object = store
-        .read(&runnel_core::commit::pointer_path(connection_id), timeout)?
+        .read(&runnel_core::commit::pointer_path(pipeline_id), timeout)?
         .ok_or(CommitError::FencedOwner)?;
     if pointer_object.generation != expected_generation
         || pointer_object.bytes.len() > MAX_POINTER_BYTES
@@ -466,7 +466,7 @@ pub fn record_bigquery_query_intent_for_job<S: CommitControlPort + ?Sized>(
     }
     let intent = BigQueryQueryIntent {
         schema_version: BIGQUERY_QUERY_INTENT_SCHEMA_VERSION,
-        connection_id: connection_id.to_owned(),
+        pipeline_id: pipeline_id.to_owned(),
         run_id: run_id.to_owned(),
         attempt_id: attempt_id.to_owned(),
         job_id: job_id.to_owned(),
@@ -481,8 +481,7 @@ pub fn record_bigquery_query_intent_for_job<S: CommitControlPort + ?Sized>(
     if bytes.len() > MAX_CURSOR_STATE_BYTES {
         return Err(CommitError::CursorStateTooLarge);
     }
-    let path =
-        format!("connections/{connection_id}/bigquery/{run_id}/{attempt_id}/query-intent.json");
+    let path = format!("pipelines/{pipeline_id}/bigquery/{run_id}/{attempt_id}/query-intent.json");
     match store.create_immutable(&path, bytes.clone(), timeout) {
         Ok(generation) => Ok(BigQueryIntentReceipt {
             path,
@@ -496,7 +495,7 @@ pub fn record_bigquery_query_intent_for_job<S: CommitControlPort + ?Sized>(
             let existing_intent: BigQueryQueryIntent =
                 serde_json::from_slice(&existing.bytes).map_err(|_| CommitError::InvalidPointer)?;
             if existing_intent.schema_version == intent.schema_version
-                && existing_intent.connection_id == intent.connection_id
+                && existing_intent.pipeline_id == intent.pipeline_id
                 && existing_intent.run_id == intent.run_id
                 && existing_intent.attempt_id == intent.attempt_id
                 && existing_intent.job_id == intent.job_id
@@ -521,7 +520,7 @@ pub fn record_bigquery_query_intent_for_job<S: CommitControlPort + ?Sized>(
 /// Read and validate the immutable BigQuery query intent for one attempt.
 pub fn read_bigquery_query_intent<S: CommitControlPort + ?Sized>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     run_id: &str,
     attempt_id: &str,
     timeout: std::time::Duration,
@@ -529,7 +528,7 @@ pub fn read_bigquery_query_intent<S: CommitControlPort + ?Sized>(
     let mut history = runnel_core::commit::HistoryReadContext::new(timeout, None);
     read_bigquery_query_intent_with_history(
         store,
-        connection_id,
+        pipeline_id,
         run_id,
         attempt_id,
         timeout,
@@ -540,18 +539,17 @@ pub fn read_bigquery_query_intent<S: CommitControlPort + ?Sized>(
 
 pub fn read_bigquery_query_intent_with_history<S: CommitControlPort + ?Sized>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     run_id: &str,
     attempt_id: &str,
     timeout: std::time::Duration,
     history: &mut runnel_core::commit::HistoryReadContext<'_>,
 ) -> Result<Option<BigQueryQueryIntent>, CommitError> {
     history.check()?;
-    if !valid_segment(connection_id) || !valid_segment(run_id) || !valid_segment(attempt_id) {
+    if !valid_segment(pipeline_id) || !valid_segment(run_id) || !valid_segment(attempt_id) {
         return Err(CommitError::InvalidPreparedOutput);
     }
-    let path =
-        format!("connections/{connection_id}/bigquery/{run_id}/{attempt_id}/query-intent.json");
+    let path = format!("pipelines/{pipeline_id}/bigquery/{run_id}/{attempt_id}/query-intent.json");
     let Some(object) = history.complete(store.read(&path, history.timeout(timeout)?))? else {
         return Ok(None);
     };
@@ -561,7 +559,7 @@ pub fn read_bigquery_query_intent_with_history<S: CommitControlPort + ?Sized>(
     let intent: BigQueryQueryIntent =
         serde_json::from_slice(&object.bytes).map_err(|_| CommitError::InvalidPointer)?;
     if intent.schema_version != BIGQUERY_QUERY_INTENT_SCHEMA_VERSION
-        || intent.connection_id != connection_id
+        || intent.pipeline_id != pipeline_id
         || intent.run_id != run_id
         || intent.attempt_id != attempt_id
         || !valid_segment(&intent.job_id)
@@ -649,7 +647,7 @@ pub fn read_bigquery_query_intent_with_history<S: CommitControlPort + ?Sized>(
 /// intent already recorded for this attempt. Retrying the same result is safe.
 pub fn record_bigquery_query_success<S: CommitControlPort + ?Sized>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     run_id: &str,
     attempt_id: &str,
     job_id: &str,
@@ -659,7 +657,7 @@ pub fn record_bigquery_query_success<S: CommitControlPort + ?Sized>(
     let mut history = runnel_core::commit::HistoryReadContext::new(timeout, None);
     record_bigquery_query_success_with_history(
         store,
-        connection_id,
+        pipeline_id,
         run_id,
         attempt_id,
         job_id,
@@ -673,7 +671,7 @@ pub fn record_bigquery_query_success<S: CommitControlPort + ?Sized>(
 #[allow(clippy::too_many_arguments)]
 pub fn record_bigquery_query_success_with_history<S: CommitControlPort + ?Sized>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     run_id: &str,
     attempt_id: &str,
     job_id: &str,
@@ -684,7 +682,7 @@ pub fn record_bigquery_query_success_with_history<S: CommitControlPort + ?Sized>
     history.check()?;
     let intent = read_bigquery_query_intent_with_history(
         store,
-        connection_id,
+        pipeline_id,
         run_id,
         attempt_id,
         timeout,
@@ -696,7 +694,7 @@ pub fn record_bigquery_query_success_with_history<S: CommitControlPort + ?Sized>
     }
     if read_bigquery_query_failure_with_history(
         store,
-        connection_id,
+        pipeline_id,
         run_id,
         attempt_id,
         timeout,
@@ -708,7 +706,7 @@ pub fn record_bigquery_query_success_with_history<S: CommitControlPort + ?Sized>
     }
     let success = BigQueryQuerySuccess {
         schema_version: BIGQUERY_QUERY_INTENT_SCHEMA_VERSION,
-        connection_id: connection_id.to_owned(),
+        pipeline_id: pipeline_id.to_owned(),
         run_id: run_id.to_owned(),
         attempt_id: attempt_id.to_owned(),
         job_id: job_id.to_owned(),
@@ -716,7 +714,7 @@ pub fn record_bigquery_query_success_with_history<S: CommitControlPort + ?Sized>
     };
     let bytes = serde_json::to_vec(&success).map_err(|_| CommitError::InvalidPointer)?;
     let path =
-        format!("connections/{connection_id}/bigquery/{run_id}/{attempt_id}/query-succeeded.json");
+        format!("pipelines/{pipeline_id}/bigquery/{run_id}/{attempt_id}/query-succeeded.json");
     match history.complete(store.create_immutable(&path, bytes.clone(), history.timeout(timeout)?))
     {
         Ok(generation) => Ok(BigQuerySuccessReceipt {
@@ -749,7 +747,7 @@ pub fn record_bigquery_query_success_with_history<S: CommitControlPort + ?Sized>
 
 pub fn read_bigquery_query_success_with_history<S: CommitControlPort + ?Sized>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     run_id: &str,
     attempt_id: &str,
     timeout: std::time::Duration,
@@ -758,7 +756,7 @@ pub fn read_bigquery_query_success_with_history<S: CommitControlPort + ?Sized>(
     history.check()?;
     let Some(intent) = read_bigquery_query_intent_with_history(
         store,
-        connection_id,
+        pipeline_id,
         run_id,
         attempt_id,
         timeout,
@@ -769,7 +767,7 @@ pub fn read_bigquery_query_success_with_history<S: CommitControlPort + ?Sized>(
     };
     if read_bigquery_query_failure_with_history(
         store,
-        connection_id,
+        pipeline_id,
         run_id,
         attempt_id,
         timeout,
@@ -780,7 +778,7 @@ pub fn read_bigquery_query_success_with_history<S: CommitControlPort + ?Sized>(
         return Ok(None);
     }
     let path =
-        format!("connections/{connection_id}/bigquery/{run_id}/{attempt_id}/query-succeeded.json");
+        format!("pipelines/{pipeline_id}/bigquery/{run_id}/{attempt_id}/query-succeeded.json");
     let Some(object) = history.complete(store.read(&path, history.timeout(timeout)?))? else {
         return Ok(None);
     };
@@ -790,7 +788,7 @@ pub fn read_bigquery_query_success_with_history<S: CommitControlPort + ?Sized>(
     let success: BigQueryQuerySuccess =
         serde_json::from_slice(&object.bytes).map_err(|_| CommitError::InvalidPointer)?;
     if success.schema_version != BIGQUERY_QUERY_INTENT_SCHEMA_VERSION
-        || success.connection_id != connection_id
+        || success.pipeline_id != pipeline_id
         || success.run_id != run_id
         || success.attempt_id != attempt_id
         || success.job_id != intent.job_id
@@ -804,7 +802,7 @@ pub fn read_bigquery_query_success_with_history<S: CommitControlPort + ?Sized>(
 #[allow(clippy::too_many_arguments)]
 pub fn record_bigquery_query_failure_with_history<S: CommitControlPort + ?Sized>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     run_id: &str,
     attempt_id: &str,
     job_id: &str,
@@ -816,7 +814,7 @@ pub fn record_bigquery_query_failure_with_history<S: CommitControlPort + ?Sized>
     history.check()?;
     let intent = read_bigquery_query_intent_with_history(
         store,
-        connection_id,
+        pipeline_id,
         run_id,
         attempt_id,
         timeout,
@@ -828,7 +826,7 @@ pub fn record_bigquery_query_failure_with_history<S: CommitControlPort + ?Sized>
     }
     if read_bigquery_query_success_with_history(
         store,
-        connection_id,
+        pipeline_id,
         run_id,
         attempt_id,
         timeout,
@@ -840,7 +838,7 @@ pub fn record_bigquery_query_failure_with_history<S: CommitControlPort + ?Sized>
     }
     let failure = BigQueryQueryFailure {
         schema_version: BIGQUERY_QUERY_INTENT_SCHEMA_VERSION,
-        connection_id: connection_id.to_owned(),
+        pipeline_id: pipeline_id.to_owned(),
         run_id: run_id.to_owned(),
         attempt_id: attempt_id.to_owned(),
         job_id: job_id.to_owned(),
@@ -848,8 +846,7 @@ pub fn record_bigquery_query_failure_with_history<S: CommitControlPort + ?Sized>
         reason,
     };
     let bytes = serde_json::to_vec(&failure).map_err(|_| CommitError::InvalidPointer)?;
-    let path =
-        format!("connections/{connection_id}/bigquery/{run_id}/{attempt_id}/query-failed.json");
+    let path = format!("pipelines/{pipeline_id}/bigquery/{run_id}/{attempt_id}/query-failed.json");
     match history.complete(store.create_immutable(&path, bytes, history.timeout(timeout)?)) {
         Ok(_) => Ok(failure),
         Err(_) => {
@@ -873,7 +870,7 @@ pub fn record_bigquery_query_failure_with_history<S: CommitControlPort + ?Sized>
 
 pub fn read_bigquery_query_failure_with_history<S: CommitControlPort + ?Sized>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     run_id: &str,
     attempt_id: &str,
     timeout: std::time::Duration,
@@ -882,7 +879,7 @@ pub fn read_bigquery_query_failure_with_history<S: CommitControlPort + ?Sized>(
     history.check()?;
     let Some(intent) = read_bigquery_query_intent_with_history(
         store,
-        connection_id,
+        pipeline_id,
         run_id,
         attempt_id,
         timeout,
@@ -891,13 +888,12 @@ pub fn read_bigquery_query_failure_with_history<S: CommitControlPort + ?Sized>(
     else {
         return Ok(None);
     };
-    let path =
-        format!("connections/{connection_id}/bigquery/{run_id}/{attempt_id}/query-failed.json");
+    let path = format!("pipelines/{pipeline_id}/bigquery/{run_id}/{attempt_id}/query-failed.json");
     let Some(object) = history.complete(store.read(&path, history.timeout(timeout)?))? else {
         return Ok(None);
     };
     let success_path =
-        format!("connections/{connection_id}/bigquery/{run_id}/{attempt_id}/query-succeeded.json");
+        format!("pipelines/{pipeline_id}/bigquery/{run_id}/{attempt_id}/query-succeeded.json");
     if history
         .complete(store.read(&success_path, history.timeout(timeout)?))?
         .is_some()
@@ -910,7 +906,7 @@ pub fn read_bigquery_query_failure_with_history<S: CommitControlPort + ?Sized>(
     let failure: BigQueryQueryFailure =
         serde_json::from_slice(&object.bytes).map_err(|_| CommitError::InvalidPointer)?;
     if failure.schema_version != BIGQUERY_QUERY_INTENT_SCHEMA_VERSION
-        || failure.connection_id != connection_id
+        || failure.pipeline_id != pipeline_id
         || failure.run_id != run_id
         || failure.attempt_id != attempt_id
         || failure.job_id != intent.job_id

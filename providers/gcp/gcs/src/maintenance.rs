@@ -1,5 +1,5 @@
-//! One maintenance pass over a connection's storage in a GCS destination, as `runnel serve` runs it
-//! on its tick (the `maintenance` block of the Connection document).
+//! One maintenance pass over a pipeline's storage in a GCS destination, as `runnel serve` runs it
+//! on its tick (the `maintenance` block of the Pipeline document).
 //!
 //! A pass runs up to four collectors in turn under one time budget and one cancellation signal:
 //!
@@ -9,7 +9,7 @@
 //!    pointer reaches, older than the same age;
 //! 3. for `layout: flat_parts`, the publication of what a crashed run left pending, then
 //!    [`prune_flat_parts`]: published names outside each stream's current list;
-//! 4. when the connection lands raw files, the files collector
+//! 4. when the pipeline lands raw files, the files collector
 //!    ([`files_gc::FileGarbageCollection::collect_file_garbage`]): landed files no committed row references, with
 //!    a floor of seven days since their last update whatever `min_age` is.
 //!
@@ -41,7 +41,7 @@ const INDEX_CALL: Duration = Duration::from_secs(10);
 /// The most run index objects one pass deletes; the next pass continues.
 const INDEX_MAX_DELETES: usize = 10_000;
 
-/// The files a connection lands, and how to read the file column of its committed parts.
+/// The files a pipeline lands, and how to read the file column of its committed parts.
 #[derive(Clone, Copy)]
 pub struct MaintenanceFiles<'a> {
     pub target: FilesTarget<'a>,
@@ -52,7 +52,7 @@ pub struct MaintenanceFiles<'a> {
 /// What a pass works on.
 #[derive(Clone, Copy)]
 pub struct MaintenanceTarget<'a> {
-    pub connection_id: &'a str,
+    pub pipeline_id: &'a str,
     /// The destination prefix; the control store's hidden root lies under it.
     pub prefix: &'a str,
     /// The published layout, when the destination declares `flat_parts`.
@@ -230,7 +230,7 @@ fn collect_staging<C: StorageClient>(
         max_listed_objects: options.max_listed_objects,
         cancellation: options.cancellation,
     };
-    match control.collect_staging_garbage(target.connection_id, target.prefix, now, &staging) {
+    match control.collect_staging_garbage(target.pipeline_id, target.prefix, now, &staging) {
         Ok(garbage) => CollectorReport {
             ran: true,
             listed: garbage.listed,
@@ -262,7 +262,7 @@ fn collect_index<C: StorageClient>(
     let mut history = HistoryReadContext::new(remaining, options.cancellation);
     match collect_run_index(
         control,
-        target.connection_id,
+        target.pipeline_id,
         &collect,
         now,
         remaining.min(INDEX_CALL),

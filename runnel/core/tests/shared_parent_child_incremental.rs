@@ -1,7 +1,7 @@
 //! Three child streams sharing one parent with a two-run incremental resume,
 //! start-bounded full-refresh children, and composite primary key admission.
-#[path = "../../../dev/test-fixtures/src/connection.rs"]
-mod fixture_connection;
+#[path = "../../../dev/test-fixtures/src/pipeline.rs"]
+mod fixture_pipeline;
 
 mod common;
 
@@ -103,10 +103,10 @@ impl Drop for TempFixture {
     }
 }
 
-/// The manifest a connection reads. With a `start_date` in its config the parent and the
+/// The manifest a pipeline reads. With a `start_date` in its config the parent and the
 /// children are incremental, keyed and typed, and send a sort order; without one they are plain
 /// full-refresh streams with no key and an open schema. A native manifest has no conditional
-/// component mapping, so each case is its own manifest and the connection's config picks one.
+/// component mapping, so each case is its own manifest and the pipeline's config picks one.
 fn source_manifest(start: bool) -> Value {
     let paginated = |name: &str, path: &str| {
         json!({
@@ -215,7 +215,7 @@ fn source_manifest(start: bool) -> Value {
     })
 }
 
-fn connection(kind: Kind, start: bool, select_parent: bool) -> Value {
+fn pipeline(kind: Kind, start: bool, select_parent: bool) -> Value {
     let mut streams = vec![
         json!({"name":kind.name(),"sync_mode":if start {"incremental"} else {"full_refresh"}}),
     ];
@@ -236,7 +236,7 @@ fn connection(kind: Kind, start: bool, select_parent: bool) -> Value {
     })
 }
 
-fn combined_connection() -> Value {
+fn combined_pipeline() -> Value {
     json!({
         "id": "shared-parent-child-combined",
         "streams": [
@@ -254,7 +254,7 @@ fn combined_connection() -> Value {
     })
 }
 
-/// The connection of the three children with the schema each is written with, and the
+/// The pipeline of the three children with the schema each is written with, and the
 /// destination settings they are written to.
 fn combined_documents() -> (Value, Value) {
     let composite = json!({
@@ -276,9 +276,9 @@ fn combined_documents() -> (Value, Value) {
             "updated_at": {"type": "string", "format": "date-time"}
         }
     });
-    let mut connection = combined_connection();
+    let mut pipeline = combined_pipeline();
     for (index, schema) in [&composite, &single, &composite].into_iter().enumerate() {
-        connection["streams"][index]["schema"] = schema.clone();
+        pipeline["streams"][index]["schema"] = schema.clone();
     }
     let destination = json!({
         "type": "gcs",
@@ -288,15 +288,15 @@ fn combined_documents() -> (Value, Value) {
         "write_mode": "append_deduped",
         "schema": single
     });
-    (connection, destination)
+    (pipeline, destination)
 }
 
-fn load(connection: Value) -> SourceExecutionConfiguration {
+fn load(pipeline: Value) -> SourceExecutionConfiguration {
     // Pinning a secret needs the reference syntax; every test that executes must register it
     // itself because tests of one process run in any order.
     common::register_objects();
-    let fixture = TempFixture::new(connection["config"].get("start_date").is_some());
-    load_source_execution(&fixture.source_path(), connection).unwrap()
+    let fixture = TempFixture::new(pipeline["config"].get("start_date").is_some());
+    load_source_execution(&fixture.source_path(), pipeline).unwrap()
 }
 
 fn index(loaded: &SourceExecutionConfiguration, name: &str) -> usize {
@@ -742,7 +742,7 @@ fn assert_combined_rows_and_cursors(
 
 #[test]
 fn three_children_share_one_parent_and_resume_independently() {
-    let loaded = load(combined_connection());
+    let loaded = load(combined_pipeline());
     assert_eq!(loaded.plan.selected_stream_keys().len(), 3);
 
     let mut first = CombinedOrders::new(Phase::First);
@@ -759,7 +759,7 @@ fn three_children_share_one_parent_and_resume_independently() {
 #[test]
 fn children_resume_by_parent_and_keep_raw_records() {
     for kind in KINDS {
-        let loaded = load(connection(kind, true, true));
+        let loaded = load(pipeline(kind, true, true));
         let child = index(&loaded, kind.name());
         let parent = index(&loaded, kind.parent());
         let discovered = loaded.plan.discover_streams();
@@ -884,7 +884,7 @@ fn children_resume_by_parent_and_keep_raw_records() {
 #[test]
 fn no_start_keeps_unkeyed_full_refresh_and_unfiltered_child_requests() {
     for kind in KINDS {
-        let loaded = load(connection(kind, false, false));
+        let loaded = load(pipeline(kind, false, false));
         let child = index(&loaded, kind.name());
         let discovered = loaded.plan.discover_streams();
         let stream = &discovered[child];
@@ -905,7 +905,7 @@ fn no_start_keeps_unkeyed_full_refresh_and_unfiltered_child_requests() {
 #[test]
 fn with_start_full_refresh_bounds_children_but_still_pages_all_parents() {
     for kind in KINDS {
-        let mut config = connection(kind, true, false);
+        let mut config = pipeline(kind, true, false);
         config["streams"][0]["sync_mode"] = json!("full_refresh");
         let loaded = load(config);
         let child = index(&loaded, kind.name());
@@ -932,15 +932,14 @@ fn child_destination_admits_composite_keys_and_requires_each_typed_field() {
     use runnel_core::mapping::Mapper;
     common::register_objects();
     let fixture = TempFixture::new(true);
-    let connection_path = fixture.0.join("connection.json");
+    let pipeline_path = fixture.0.join("pipeline.json");
     let destination_path = fixture.0.join("destination.json");
-    let (connection, destination) = combined_documents();
-    std::fs::write(&connection_path, serde_json::to_vec(&connection).unwrap()).unwrap();
+    let (pipeline, destination) = combined_documents();
+    std::fs::write(&pipeline_path, serde_json::to_vec(&pipeline).unwrap()).unwrap();
     std::fs::write(&destination_path, serde_json::to_vec(&destination).unwrap()).unwrap();
 
     let loaded =
-        fixture_connection::load(&fixture.source_path(), &connection_path, &destination_path)
-            .unwrap();
+        fixture_pipeline::load(&fixture.source_path(), &pipeline_path, &destination_path).unwrap();
     assert_eq!(loaded.report.selected_streams, 3);
     let discovered = loaded.plan.discover_streams();
     for stream in loaded.plan.selected_stream_descriptors() {
@@ -953,7 +952,7 @@ fn child_destination_admits_composite_keys_and_requires_each_typed_field() {
         assert_eq!(stream.cursor_field.as_deref(), Some("updated_at"));
     }
     for kind in KINDS {
-        let schema = connection["streams"]
+        let schema = pipeline["streams"]
             .as_array()
             .unwrap()
             .iter()

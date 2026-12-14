@@ -48,15 +48,15 @@ The `pubsub` destination (`runnel-pubsub`, Cargo feature `pubsub`) publishes eac
 
 ## Incremental streams and the control location
 
-The control location is an object store or a directory of another destination type: `gcs`, `s3`, `azure_blob` or `local`, the types whose store has a conditional write. It holds what a run needs to read from where the last one stopped and to keep two runs of one connection apart:
+The control location is an object store or a directory of another destination type: `gcs`, `s3`, `azure_blob` or `local`, the types whose store has a conditional write. It holds what a run needs to read from where the last one stopped and to keep two runs of one pipeline apart:
 
 - the commit pointer, which carries the committed cursor of every incremental stream;
-- the run lease, which only one run of the connection holds at a time and which a competing run finds held (the run ends with `connection_active`);
+- the run lease, which only one run of the pipeline holds at a time and which a competing run finds held (the run ends with `pipeline_active`);
 - one receipt for each attempt of a run, named for this destination, which tells a later reader what the run published.
 
 ```yaml
 api_version: runnel/v1
-kind: connection
+kind: pipeline
 id: orders-events
 source:
   manifest: orders-api
@@ -100,7 +100,7 @@ A subscriber must therefore tolerate repeated messages. The control location bou
 
 ## Control column values
 
-The destination keeps no state of a stream, so the control values come from the run, and every message carries all five attributes: `_runnel_generation_id` is never left out. The generation is the start instant of the run in Unix milliseconds (high bits) joined to 20 bits of a digest of the connection and run identifiers (low bits), the same for every message of a run and greater in a later run on a clock that does not step back. `_runnel_extracted_at` is the reading of the run's clock when the run starts. `_runnel_loaded_at` is the reading when the load begins, after the destination is configured and before the first record is encoded, and never earlier than `_runnel_extracted_at`. A retry of a run publishes the same record IDs, and a new generation and load timestamp, so a subscriber must drop repeats by `_runnel_raw_id` and not by generation. Timestamps in attributes have millisecond precision. The rule is in the [output contract](../output-contract.md#destinations-without-a-commit-pointer).
+The destination keeps no state of a stream, so the control values come from the run, and every message carries all five attributes: `_runnel_generation_id` is never left out. The generation is the start instant of the run in Unix milliseconds (high bits) joined to 20 bits of a digest of the pipeline and run identifiers (low bits), the same for every message of a run and greater in a later run on a clock that does not step back. `_runnel_extracted_at` is the reading of the run's clock when the run starts. `_runnel_loaded_at` is the reading when the load begins, after the destination is configured and before the first record is encoded, and never earlier than `_runnel_extracted_at`. A retry of a run publishes the same record IDs, and a new generation and load timestamp, so a subscriber must drop repeats by `_runnel_raw_id` and not by generation. Timestamps in attributes have millisecond precision. The rule is in the [output contract](../output-contract.md#destinations-without-a-commit-pointer).
 
 ## Schema drift
 
@@ -109,6 +109,6 @@ Pub/Sub sends the record as JSON text and has no typed columns, so it declares n
 
 ## Message identity for deduplication
 
-The attribute `_runnel_raw_id` is the record ID of the message. It is a UUID derived from the connection, the run, the stream and the position of the record in the stream. The attempt and the clocks are not part of it, so a retry of the same run that reads the same records in the same order publishes the same IDs, and a subscriber can drop a message whose `_runnel_raw_id` it has already processed.
+The attribute `_runnel_raw_id` is the record ID of the message. It is a UUID derived from the pipeline, the run, the stream and the position of the record in the stream. The attempt and the clocks are not part of it, so a retry of the same run that reads the same records in the same order publishes the same IDs, and a subscriber can drop a message whose `_runnel_raw_id` it has already processed.
 
-The record ID is scoped to the run. Another run of the same connection publishes the same source records under new IDs, because a full refresh is a new copy of the data. To recognise a record across runs, use a key from the record itself. The message ID that the service assigns is new for every publish request and does not identify a record.
+The record ID is scoped to the run. Another run of the same pipeline publishes the same source records under new IDs, because a full refresh is a new copy of the data. To recognise a record across runs, use a key from the record itself. The message ID that the service assigns is new for every publish request and does not identify a record.

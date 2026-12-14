@@ -1,5 +1,5 @@
 //! Staging garbage: output objects a run staged that nothing ever published. A run stages its
-//! parts under `staging/<connection>/<run>/<attempt>/`; a commit makes some of them visible
+//! parts under `staging/<pipeline>/<run>/<attempt>/`; a commit makes some of them visible
 //! (stream views and their segments) and records them (history, inline and archived). An
 //! object no view, history entry or live continuation names, outside the active attempt and older than a
 //! minimum age, was left by a run that failed or was superseded before publishing it, and no
@@ -12,7 +12,7 @@ use chrono::{DateTime, Utc};
 use std::collections::HashSet;
 use std::time::Duration;
 
-/// One object a listing of the connection's staging prefix returned.
+/// One object a listing of the pipeline's staging prefix returned.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StagedListing {
     pub path: String,
@@ -22,9 +22,9 @@ pub struct StagedListing {
     pub bytes: u64,
 }
 
-/// The listed objects nothing references: a staged part of this connection (exactly
-/// `staging/<connection>/<run>/<attempt>/<stream>/[partition_date=YYYY-MM-DD/]part-NNNNN.<avro|parquet|csv|orc>` after any
-/// destination prefix, so another connection's output under a nested prefix never matches),
+/// The listed objects nothing references: a staged part of this pipeline (exactly
+/// `staging/<pipeline>/<run>/<attempt>/<stream>/[partition_date=YYYY-MM-DD/]part-NNNNN.<avro|parquet|csv|orc>` after any
+/// destination prefix, so another pipeline's output under a nested prefix never matches),
 /// not in a stream view (segments included), not in the history (inline or archived), not
 /// under the active attempt, and last written before `now - min_age`. Without a commit pointer
 /// nothing is returned: with no committed record to read, nothing is known unused.
@@ -33,7 +33,7 @@ pub struct StagedListing {
 /// read; any failure leaves the answer unknown and returns an error, never a partial list.
 pub fn unreferenced_staging(
     store: &mut impl CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     listed: &[StagedListing],
     now: DateTime<Utc>,
     min_age: std::time::Duration,
@@ -42,7 +42,7 @@ pub fn unreferenced_staging(
     let mut history = super::HistoryReadContext::new(timeout, None);
     unreferenced_staging_with_history(
         store,
-        connection_id,
+        pipeline_id,
         listed,
         now,
         min_age,
@@ -60,7 +60,7 @@ pub fn unreferenced_staging(
 /// out, and the traversal stops as soon as none is left.
 pub fn unreferenced_staging_with_history(
     store: &mut impl CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     listed: &[StagedListing],
     now: DateTime<Utc>,
     min_age: std::time::Duration,
@@ -68,15 +68,15 @@ pub fn unreferenced_staging_with_history(
     history: &mut super::HistoryReadContext<'_>,
 ) -> Result<Vec<StagedListing>, CommitError> {
     history.check()?;
-    if !valid_segment(connection_id) {
-        return Err(CommitError::InvalidConnectionId);
+    if !valid_segment(pipeline_id) {
+        return Err(CommitError::InvalidPipelineId);
     }
     let cutoff = chrono::Duration::from_std(min_age)
         .ok()
         .and_then(|age| now.checked_sub_signed(age))
         .ok_or(CommitError::InvalidLeasePolicy)?;
     let observed =
-        history.complete(store.read(&pointer_path(connection_id), history.timeout(timeout)?))?;
+        history.complete(store.read(&pointer_path(pipeline_id), history.timeout(timeout)?))?;
     let Some(observed) = observed else {
         return Ok(Vec::new());
     };
@@ -90,7 +90,7 @@ pub fn unreferenced_staging_with_history(
         .iter()
         .filter(|object| object.updated_at < cutoff)
         .filter(|object| {
-            staged_part_attempt(&object.path, connection_id)
+            staged_part_attempt(&object.path, pipeline_id)
                 .is_some_and(|attempt| active != Some(attempt))
         })
         .map(|object| object.path.as_str())
@@ -109,7 +109,7 @@ pub fn unreferenced_staging_with_history(
         }
         super::view_segments::visit_view_objects(
             store,
-            connection_id,
+            pipeline_id,
             stream,
             view,
             timeout,
@@ -125,7 +125,7 @@ pub fn unreferenced_staging_with_history(
     if !candidates.is_empty() {
         super::continuation::live_objects(
             store,
-            connection_id,
+            pipeline_id,
             &pointer,
             timeout,
             history,
@@ -139,7 +139,7 @@ pub fn unreferenced_staging_with_history(
     if !candidates.is_empty() && maintenance {
         super::repartition::visit_maintenance_refs(
             store,
-            connection_id,
+            pipeline_id,
             &pointer.terminal_outcomes,
             timeout,
             history,
@@ -155,7 +155,7 @@ pub fn unreferenced_staging_with_history(
             history.start_segment(reference.sequence)?;
             let segment = archive::read_archive_segment(
                 store,
-                connection_id,
+                pipeline_id,
                 &reference,
                 history.timeout(timeout)?,
             );
@@ -169,7 +169,7 @@ pub fn unreferenced_staging_with_history(
             if !candidates.is_empty() && maintenance {
                 super::repartition::visit_maintenance_refs(
                     store,
-                    connection_id,
+                    pipeline_id,
                     &segment.terminal_outcomes,
                     timeout,
                     history,
@@ -193,8 +193,8 @@ pub fn unreferenced_staging_with_history(
     // that no longer names the same references fails the answer instead of returning objects
     // that may have been published since.
     if !candidates.is_empty() {
-        let current = history
-            .complete(store.read(&pointer_path(connection_id), history.timeout(timeout)?))?;
+        let current =
+            history.complete(store.read(&pointer_path(pipeline_id), history.timeout(timeout)?))?;
         let current = current.ok_or(CommitError::ConcurrentModification)?;
         check_pointer_object(&current)?;
         if reference_fingerprint(&decode_pointer(&current.bytes)?)?
@@ -235,7 +235,7 @@ pub type PartFileReferences<'a> = dyn Fn(&str, &[u8]) -> Result<Vec<String>, ()>
 /// parts are those of the pointer's stream views for which `selected` returns true; each is read
 /// at its committed generation and digest under `max_part_bytes`, and nothing outside the views
 /// is read. Memory is bounded by the candidates and one part: the traversal stops at once when no
-/// candidate is left. Returns `false` when the connection has no commit pointer, which leaves the
+/// candidate is left. Returns `false` when the pipeline has no commit pointer, which leaves the
 /// references unknown (nothing may be deleted); `true` means every selected view was read to the
 /// end. Any failure, including the deadline and the cancellation of `history`, is an error.
 ///
@@ -245,7 +245,7 @@ pub type PartFileReferences<'a> = dyn Fn(&str, &[u8]) -> Result<Vec<String>, ()>
 #[allow(clippy::too_many_arguments)]
 pub fn strike_file_references<S: CommitControlPort>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     selected: &dyn Fn(&str) -> bool,
     candidates: &mut HashSet<String>,
     references: &PartFileReferences<'_>,
@@ -254,11 +254,11 @@ pub fn strike_file_references<S: CommitControlPort>(
     history: &mut super::HistoryReadContext<'_>,
 ) -> Result<bool, CommitError> {
     history.check()?;
-    if !valid_segment(connection_id) {
-        return Err(CommitError::InvalidConnectionId);
+    if !valid_segment(pipeline_id) {
+        return Err(CommitError::InvalidPipelineId);
     }
     let observed =
-        history.complete(store.read(&pointer_path(connection_id), history.timeout(timeout)?))?;
+        history.complete(store.read(&pointer_path(pipeline_id), history.timeout(timeout)?))?;
     let Some(observed) = observed else {
         return Ok(false);
     };
@@ -276,7 +276,7 @@ pub fn strike_file_references<S: CommitControlPort>(
         }
         super::view_segments::visit_view_objects_with_store(
             store,
-            connection_id,
+            pipeline_id,
             stream,
             view,
             timeout,
@@ -286,7 +286,7 @@ pub fn strike_file_references<S: CommitControlPort>(
                     if candidates.is_empty() {
                         return Ok(true);
                     }
-                    super::view::validate_visible_ref(object, connection_id)?;
+                    super::view::validate_visible_ref(object, pipeline_id)?;
                     let bytes =
                         store.read_output(object, max_part_bytes, history.timeout(timeout)?);
                     history.check()?;
@@ -305,9 +305,9 @@ pub fn strike_file_references<S: CommitControlPort>(
     Ok(true)
 }
 
-/// The run and attempt of a staged part of `connection_id`: a path that ends in exactly
-/// `staging/<connection>/<run>/<attempt>/<stream>/[partition_date=YYYY-MM-DD/]part-NNNNN.<avro|parquet|csv|orc>`.
-fn staged_part_attempt<'p>(path: &'p str, connection_id: &str) -> Option<(&'p str, &'p str)> {
+/// The run and attempt of a staged part of `pipeline_id`: a path that ends in exactly
+/// `staging/<pipeline>/<run>/<attempt>/<stream>/[partition_date=YYYY-MM-DD/]part-NNNNN.<avro|parquet|csv|orc>`.
+fn staged_part_attempt<'p>(path: &'p str, pipeline_id: &str) -> Option<(&'p str, &'p str)> {
     let mut segments = path.rsplit('/');
     let part = segments.next()?;
     let mut stream = segments.next()?;
@@ -324,7 +324,7 @@ fn staged_part_attempt<'p>(path: &'p str, connection_id: &str) -> Option<(&'p st
     }
     let attempt = segments.next()?;
     let run = segments.next()?;
-    let connection = segments.next()?;
+    let pipeline = segments.next()?;
     let staging = segments.next()?;
     let numbered = |text: &str, prefix: &str| {
         text.strip_prefix(prefix).is_some_and(|digits| {
@@ -340,7 +340,7 @@ fn staged_part_attempt<'p>(path: &'p str, connection_id: &str) -> Option<(&'p st
         .or_else(|| part.strip_suffix(".orc"))
         .is_some_and(|stem| numbered(stem, "part-"));
     (staging == "staging"
-        && connection == connection_id
+        && pipeline == pipeline_id
         && valid_segment(run)
         && valid_segment(attempt)
         && (numbered(stream, "stream-")

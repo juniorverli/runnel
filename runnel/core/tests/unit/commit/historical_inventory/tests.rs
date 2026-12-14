@@ -149,7 +149,7 @@ fn overwritten_history() -> (Store, CommitPointer, ObjectRef, ObjectRef, ObjectR
     let current_entry = entry(&mut store, "current", std::slice::from_ref(&current));
     let archive = ArchiveSegment {
         schema_version: ARCHIVE_SCHEMA_VERSION,
-        connection_id: "conn".into(),
+        pipeline_id: "conn".into(),
         sequence: 1,
         parent: None,
         history: vec![old_entry],
@@ -410,7 +410,7 @@ fn real_segmented_inventory_protects_overwritten_objects_and_fails_closed() {
         ("current", vec![current.clone()]),
     ] {
         let identity = RunInventoryIdentity {
-            connection_id: "conn".into(),
+            pipeline_id: "conn".into(),
             run_id: run.into(),
             attempt_id: "attempt".into(),
             stream: "items".into(),
@@ -445,7 +445,7 @@ fn real_segmented_inventory_protects_overwritten_objects_and_fails_closed() {
                     .get(&entry.run_id)
                     .ok_or(CommitError::InvalidManifest)?;
                 let expected = RunInventoryIdentity {
-                    connection_id: "conn".into(),
+                    pipeline_id: "conn".into(),
                     run_id: entry.run_id.clone(),
                     attempt_id: entry.attempt_id.clone(),
                     stream: entry.stream.clone(),

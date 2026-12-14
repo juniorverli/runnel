@@ -47,14 +47,14 @@ pub fn concatenate_parquet(inputs: &[Vec<u8>]) -> Result<(Vec<u8>, u64), ConcatE
         .and_then(|group| group.columns().first())
         .map(|column| column.compression())
         .unwrap_or(parquet::basic::Compression::UNCOMPRESSED);
-    let connection = builder
+    let pipeline = builder
         .metadata()
         .file_metadata()
         .key_value_metadata()
         .and_then(|values| {
             values
                 .iter()
-                .find(|value| value.key == "runnel.connection_id")
+                .find(|value| value.key == "runnel.pipeline_id")
                 .and_then(|value| value.value.clone())
         });
     // The merged file keeps the contract version of its inputs, which have one schema; an input
@@ -74,8 +74,8 @@ pub fn concatenate_parquet(inputs: &[Vec<u8>]) -> Result<(Vec<u8>, u64), ConcatE
         "runnel.compacted_files".into(),
         inputs.len().to_string(),
     )];
-    if let Some(connection) = connection {
-        metadata.push(KeyValue::new("runnel.connection_id".into(), connection));
+    if let Some(pipeline) = pipeline {
+        metadata.push(KeyValue::new("runnel.pipeline_id".into(), pipeline));
     }
     if let Some(version) = version {
         metadata.push(KeyValue::new(

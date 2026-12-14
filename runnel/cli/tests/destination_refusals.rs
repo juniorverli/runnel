@@ -15,7 +15,7 @@ const AZURE_KEY_VALUE: &str = "cnVubmVsLWVtdWxhdG9yLXRlc3Qta2V5LTAwMDA=";
 
 struct Project {
     root: PathBuf,
-    connection: PathBuf,
+    pipeline: PathBuf,
 }
 
 impl Project {
@@ -41,17 +41,17 @@ impl Project {
             include_str!("../../../sources/pokeapi/manifest.yaml"),
         )
         .unwrap();
-        fs::create_dir(root.join("connections")).unwrap();
-        let connection = root.join("connections/connection.yaml");
+        fs::create_dir(root.join("pipelines")).unwrap();
+        let pipeline = root.join("pipelines/pipeline.yaml");
         fs::write(
-            &connection,
+            &pipeline,
             format!(
-                "api_version: runnel/v1\nkind: connection\nid: pokeapi-accepted\nsource:\n  manifest: pokeapi\ndestination:\n  manifest: {destination_type}\n{store}streams:\n  - name: pokemon\n    sync_mode: full_refresh\noutput:\n  prefix: pokeapi/\n  write_mode: overwrite\n"
+                "api_version: runnel/v1\nkind: pipeline\nid: pokeapi-accepted\nsource:\n  manifest: pokeapi\ndestination:\n  manifest: {destination_type}\n{store}streams:\n  - name: pokemon\n    sync_mode: full_refresh\noutput:\n  prefix: pokeapi/\n  write_mode: overwrite\n"
             ),
         )
         .unwrap();
         fs::write(root.join("state.json"), "[]\n").unwrap();
-        Self { root, connection }
+        Self { root, pipeline }
     }
 
     fn runnel(&self, args: &[&str]) -> Output {
@@ -83,13 +83,13 @@ fn combined(output: &Output) -> String {
 fn status_accepts_s3_and_azure_blob_and_reaches_the_contract() {
     for destination_type in DESTINATION_TYPES {
         let project = Project::new(destination_type);
-        let connection = project.connection.to_str().unwrap();
+        let pipeline = project.pipeline.to_str().unwrap();
         let output = project.runnel(&[
             "status",
             "--run-id",
             "11111111-1111-4111-8111-111111111111",
-            "--connection",
-            connection,
+            "--pipeline",
+            pipeline,
             "--json",
         ]);
         let text = combined(&output);
@@ -104,12 +104,12 @@ fn status_accepts_s3_and_azure_blob_and_reaches_the_contract() {
 fn state_reset_accepts_s3_and_azure_blob_and_reaches_the_contract() {
     for destination_type in DESTINATION_TYPES {
         let project = Project::new(destination_type);
-        let connection = project.connection.to_str().unwrap();
+        let pipeline = project.pipeline.to_str().unwrap();
         let output = project.runnel(&[
             "state",
             "reset",
-            "--connection",
-            connection,
+            "--pipeline",
+            pipeline,
             "--stream-key",
             "pokemon",
             "--confirm",
@@ -127,7 +127,7 @@ fn state_reset_accepts_s3_and_azure_blob_and_reaches_the_contract() {
 fn state_import_accepts_s3_and_azure_blob_without_type_refusal() {
     for destination_type in DESTINATION_TYPES {
         let project = Project::new(destination_type);
-        let connection = project.connection.to_str().unwrap();
+        let pipeline = project.pipeline.to_str().unwrap();
         let state = project.root.join("state.json");
         let state = state.to_str().unwrap();
         let output = project.runnel(&[
@@ -137,8 +137,8 @@ fn state_import_accepts_s3_and_azure_blob_without_type_refusal() {
             "airbyte",
             "--state-file",
             state,
-            "--connection",
-            connection,
+            "--pipeline",
+            pipeline,
         ]);
         let text = combined(&output);
         assert!(

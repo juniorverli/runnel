@@ -5,7 +5,7 @@ use crate::taxonomy::Label;
 /// A checked `enrich` block. Outputs are sorted by table name.
 #[derive(Clone, Debug, PartialEq)]
 pub struct EnrichBlock {
-    /// The connection's stream that holds the input rows.
+    /// The pipeline's stream that holds the input rows.
     pub stream: String,
     pub skip: Option<SkipConfig>,
     pub mode: Mode,
@@ -28,7 +28,7 @@ pub struct EnrichBlock {
     pub recency: Option<Recency>,
 }
 
-/// A list of keys read from a stream of the connection or from a local file: the skip list (rows
+/// A list of keys read from a stream of the pipeline or from a local file: the skip list (rows
 /// already enriched elsewhere, left out) or the population list (`only`, the rows that may be
 /// enriched, all others left out).
 #[derive(Clone, Debug, PartialEq)]
@@ -96,7 +96,7 @@ impl Default for BatchConfig {
 }
 
 /// The input columns that hold the audio object, with their defaults: the columns Runnel puts on a
-/// record row of a raw-file connection.
+/// record row of a raw-file pipeline.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AudioConfig {
     /// The `gs://` or `file://` URI of the audio object.
@@ -276,7 +276,7 @@ pub struct Operation {
     pub name: String,
     pub kind: OperationKind,
     pub from: Source,
-    /// The `prompt:` file, relative to the Connection document.
+    /// The `prompt:` file, relative to the Pipeline document.
     pub prompt: Option<String>,
     /// The operation's own model name, when it is not the shared one.
     pub model: Option<String>,
@@ -293,9 +293,9 @@ pub enum OperationKind {
     Summary,
     Sentiment,
     Classification(Classification),
-    /// One call that returns every field of a JSON schema the connection supplies.
+    /// One call that returns every field of a JSON schema the pipeline supplies.
     Structured {
-        /// The instruction files, relative to the Connection document, joined in order.
+        /// The instruction files, relative to the Pipeline document, joined in order.
         instructions: Vec<String>,
         /// The JSON schema of the answer: an object whose properties become columns.
         response_schema: serde_json::Value,
@@ -351,11 +351,11 @@ pub struct Unit {
     pub builtin: Option<Builtin>,
     /// The JSON schema of each property the unit answers, by property name.
     pub properties: serde_json::Map<String, serde_json::Value>,
-    /// The instruction text the connection gives, which replaces the built-in default.
+    /// The instruction text the pipeline gives, which replaces the built-in default.
     pub instructions: Option<Instructions>,
 }
 
-/// A built-in unit that the connection can select by name.
+/// A built-in unit that the pipeline can select by name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Builtin {
     Summary,
@@ -366,7 +366,7 @@ pub enum Builtin {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Instructions {
     Inline(String),
-    /// A path relative to the Connection document, read before the block is used.
+    /// A path relative to the Pipeline document, read before the block is used.
     File(String),
 }
 
@@ -381,7 +381,7 @@ pub struct Group {
 /// Where a classification takes its labels from.
 #[derive(Clone, Debug, PartialEq)]
 pub enum TaxonomyRef {
-    /// Manual mode: the connection lists the labels and names the taxonomy version they are.
+    /// Manual mode: the pipeline lists the labels and names the taxonomy version they are.
     Manual {
         name: String,
         version: u32,
@@ -397,7 +397,7 @@ pub enum VersionChange {
     /// Classify only the rows enriched after the switch.
     #[default]
     NewItemsOnly,
-    /// Reclassify every row, in a backfill connection.
+    /// Reclassify every row, in a backfill pipeline.
     ReclassifyAll,
     /// Reclassify the rows from a date (`YYYY-MM-DD`).
     ReclassifySince(String),

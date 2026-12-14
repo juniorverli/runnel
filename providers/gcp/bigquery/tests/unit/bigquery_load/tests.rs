@@ -21,7 +21,7 @@ fn config() -> crate::bigquery_planner::DestinationConfig {
 fn ids() -> StageIds {
     StageIds {
         control_scope: "example-bucket".into(),
-        connection_id: "conn".into(),
+        pipeline_id: "conn".into(),
         run_id: "run-1".into(),
         attempt_id: "attempt-1".into(),
     }

@@ -44,19 +44,19 @@ use super::log;
 use super::resources::{ResourceArgs, child_environment};
 use super::telemetry::Telemetry;
 use super::{
-    configured_connection_digest, connection_digest_matches, destination_control_bucket,
-    load_selected_connection, valid_idempotency_key,
+    configured_pipeline_digest, destination_control_bucket, load_selected_pipeline,
+    pipeline_digest_matches, valid_idempotency_key,
 };
 
 #[derive(clap::Args)]
 pub(crate) struct ServeArgs {
-    /// A serve project (`kind: serve`) that lists several Connection documents to host in this
+    /// A serve project (`kind: serve`) that lists several Pipeline documents to host in this
     /// process, each on its own cadence. Its `limits` replace `--max-active-runs`.
-    #[arg(long, conflicts_with = "connection")]
+    #[arg(long, conflicts_with = "pipeline")]
     serve_project: Option<PathBuf>,
-    /// Connection document; it names its source and destination.
+    /// Pipeline document; it names its source and destination.
     #[arg(long)]
-    connection: Option<PathBuf>,
+    pipeline: Option<PathBuf>,
     /// Bind address. Defaults to `0.0.0.0` in Cloud Run (`K_SERVICE` set) and `127.0.0.1` locally.
     /// Non-loopback addresses require a bearer token via `RUNNEL_SERVE_AUTH_TOKEN` or `RUNNEL_SERVE_AUTH_PREVIOUS_TOKEN`, or its digest from `runnel serve-token-digest` via `RUNNEL_SERVE_AUTH_TOKEN_SHA256` or `RUNNEL_SERVE_AUTH_PREVIOUS_TOKEN_SHA256`.
     #[arg(long)]
@@ -188,11 +188,11 @@ fn terminate(pid: u32) {
 fn terminate(_: u32) {}
 
 pub(crate) fn serve(mut args: ServeArgs) -> ExitCode {
-    if let Some(connection) = args.connection.as_deref() {
-        args.connection = Some(super::config_dir::resolve_connection(connection));
+    if let Some(pipeline) = args.pipeline.as_deref() {
+        args.pipeline = Some(super::config_dir::resolve_pipeline(pipeline));
     }
     let _snapshot = match args
-        .connection
+        .pipeline
         .as_deref()
         .map(super::config_snapshot::load)
         .transpose()
@@ -204,12 +204,12 @@ pub(crate) fn serve(mut args: ServeArgs) -> ExitCode {
         }
     };
     if let Some(snapshot) = &_snapshot {
-        args.connection = Some(snapshot.connection.clone());
+        args.pipeline = Some(snapshot.pipeline.clone());
     }
     if let Some(path) = args.serve_project.clone() {
         return hosted::serve_project(args, &path);
     }
-    let loaded = match load_selected_connection(args.connection.as_deref()) {
+    let loaded = match load_selected_pipeline(args.pipeline.as_deref()) {
         Ok(report) => report,
         Err(failure) => {
             eprintln!("runnel serve configuration is invalid");
@@ -226,20 +226,20 @@ pub(crate) fn serve(mut args: ServeArgs) -> ExitCode {
         eprintln!("{message}");
         return ExitCode::from(EXIT_NOT_STARTED);
     }
-    if !connection_digest_matches(
-        &loaded.report.connection_sha256,
-        configured_connection_digest().as_deref(),
+    if !pipeline_digest_matches(
+        &loaded.report.pipeline_sha256,
+        configured_pipeline_digest().as_deref(),
     ) {
-        eprintln!("runnel serve connection config does not match its schedule configuration");
+        eprintln!("runnel serve pipeline config does not match its schedule configuration");
         return ExitCode::from(EXIT_NOT_STARTED);
     }
     if !super::config_snapshot::local_manifest_pin_matches(&loaded.source_bytes) {
         eprintln!("RUNNEL_MANIFEST_SHA256 does not match the manifest bytes");
         return ExitCode::from(EXIT_NOT_STARTED);
     }
-    let connection =
-        runnel_core::transform::connection_document(&loaded.connection_bytes).unwrap_or_default();
-    args.resources = args.resources.with_connection_defaults(&connection);
+    let pipeline =
+        runnel_core::transform::pipeline_document(&loaded.pipeline_bytes).unwrap_or_default();
+    args.resources = args.resources.with_pipeline_defaults(&pipeline);
     if args.resources.validate(args.max_active_runs).is_err() {
         eprintln!(
             "runnel serve resource options are invalid: each active run's share of \
@@ -268,7 +268,7 @@ pub(crate) fn serve(mut args: ServeArgs) -> ExitCode {
     };
     let interval_policy = loaded.plan.interval_config().map(|cfg| {
         interval::IntervalPolicy::new(
-            loaded.connection_id.clone(),
+            loaded.pipeline_id.clone(),
             cfg.interval_seconds,
             cfg.period_seconds,
         )
@@ -386,7 +386,7 @@ type ConfiguredMaintenance = (
     Arc<dyn maintenance::MaintenancePass>,
 );
 
-/// The maintenance tick of the loaded connection and what it runs, when its `maintenance` block is
+/// The maintenance tick of the loaded pipeline and what it runs, when its `maintenance` block is
 /// enabled. A destination the pass does not cover refuses to start the service rather than
 /// silently never collecting.
 fn maintenance_pass(
@@ -407,7 +407,7 @@ fn maintenance_pass(
     };
     Ok(Some((
         maintenance::MaintenancePolicy {
-            connection_id: loaded.connection_id.clone(),
+            pipeline_id: loaded.pipeline_id.clone(),
             config,
         },
         pass,
@@ -432,7 +432,7 @@ fn spawn_maintenance(
                 pass.as_ref(),
                 &clock,
                 &stopping,
-                &mut |outcome| maintenance::report_tick(&policy.connection_id, outcome, &telemetry),
+                &mut |outcome| maintenance::report_tick(&policy.pipeline_id, outcome, &telemetry),
             );
         });
     match spawned {
@@ -473,7 +473,7 @@ fn drain_maintenance(workers: impl IntoIterator<Item = thread::JoinHandle<()>>, 
 }
 
 /// The readiness answer of the loaded service: its configuration check, the secret references the
-/// connection declares, and its control store. A configuration that names no control store is never
+/// pipeline declares, and its control store. A configuration that names no control store is never
 /// ready.
 fn live_readiness(
     loaded: &runnel_core::ValidatedConfiguration,
@@ -491,7 +491,7 @@ fn live_readiness(
         references,
         readiness::ComposedSecrets::new(),
         readiness::ControlStore::new(control),
-        &loaded.connection_id,
+        &loaded.pipeline_id,
     );
     readiness::Readiness::new(
         Box::new(probes),
@@ -705,21 +705,21 @@ fn status_run_id(url: &str) -> Option<String> {
         .map(|id| id.to_string())
 }
 
-/// Look a run up through `runnel status`, scoped to this service's connection
+/// Look a run up through `runnel status`, scoped to this service's pipeline
 /// and destination. The service never reads the pointer itself.
 fn execute_service_status(run_id: &str, args: &ServeArgs) -> (u16, Vec<u8>) {
     let Ok(exe) = std::env::current_exe() else {
         return (500, br#"{"code":"runtime_unavailable"}"#.to_vec());
     };
-    let Some(connection) = args.connection.as_deref() else {
+    let Some(pipeline) = args.pipeline.as_deref() else {
         return (500, br#"{"code":"RNL-CONFIGURATION-INVALID"}"#.to_vec());
     };
     let mut command = ProcessCommand::new(exe);
     runnel_core::serve_auth::remove_serve_variables(&mut command);
     command
         .args(["status", "--run-id", run_id, "--json"])
-        .arg("--connection")
-        .arg(connection);
+        .arg("--pipeline")
+        .arg(pipeline);
     run_status_child(&mut command)
 }
 
@@ -789,9 +789,9 @@ pub(super) fn idempotency_key_argument(key: &str) -> OsString {
 fn run_command(exe: PathBuf, idempotency_key: &str, args: &ServeArgs) -> Option<ProcessCommand> {
     let mut command = ProcessCommand::new(exe);
     command.arg("run");
-    // Startup has already loaded this Connection document, so the child receives exactly the
+    // Startup has already loaded this Pipeline document, so the child receives exactly the
     // input the service accepted.
-    command.arg("--connection").arg(args.connection.as_ref()?);
+    command.arg("--pipeline").arg(args.pipeline.as_ref()?);
     // The child runs at this service's level. It takes it from the environment, not an argument,
     // so the argument list of a run child is unchanged.
     // One `--idempotency-key=<value>` argument: a key that starts with `-` is read as the value,
@@ -890,7 +890,7 @@ fn service_child_answer(
                             | "run_id"
                             | "invocation_id"
                             | "attempt_id"
-                            | "connection_id"
+                            | "pipeline_id"
                             | "stream_index"
                             | "raw_path"
                             | "raw_name"

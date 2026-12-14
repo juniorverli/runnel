@@ -54,7 +54,7 @@ pub struct Publisher<'a> {
     pub write_mode: WriteMode,
     /// The data columns followed by the output contract columns.
     pub columns: &'a [ClickHouseColumn],
-    pub connection_id: &'a str,
+    pub pipeline_id: &'a str,
     pub run_id: &'a str,
     pub attempt_id: &'a str,
     pub version: u64,
@@ -71,7 +71,7 @@ impl Publisher<'_> {
     /// `append_layout_mismatch` when an append target holds other columns,
     /// `append_publication_incomplete` when an earlier attempt appended only part of its rows,
     /// `append_in_flight` when the server still runs the append of an earlier attempt,
-    /// `lease_lost` when another run claimed the connection while this one was loading,
+    /// `lease_lost` when another run claimed the pipeline while this one was loading,
     /// `staging_incomplete` when the staging table does not hold every row, or the code of the
     /// statement that failed.
     pub fn publish(
@@ -91,7 +91,7 @@ impl Publisher<'_> {
         }
         let markers =
             self.control
-                .publication_markers(self.client, http, self.connection_id, self.run_id)?;
+                .publication_markers(self.client, http, self.pipeline_id, self.run_id)?;
         let prefix = staging_prefix(&self.control.table_prefix);
         if markers
             .iter()
@@ -165,7 +165,7 @@ impl Publisher<'_> {
         );
         let staging = staging_table_name(
             &self.control.table_prefix,
-            self.connection_id,
+            self.pipeline_id,
             self.run_id,
             self.attempt_id,
             stream.stream_key,
@@ -232,7 +232,7 @@ impl Publisher<'_> {
             rows: written,
             cursor: stream.cursor.clone().map(Box::new),
         };
-        // The load can take long: confirm that no other run claimed the connection meanwhile.
+        // The load can take long: confirm that no other run claimed the pipeline meanwhile.
         if let Some(lease) = self.lease {
             self.control.renew_lease(self.client, http, lease)?;
         }
@@ -240,7 +240,7 @@ impl Publisher<'_> {
         sink.make_visible(
             self.client,
             http,
-            self.connection_id,
+            self.pipeline_id,
             self.run_id,
             stream.stream_key,
             &staging,
@@ -304,7 +304,7 @@ impl Publisher<'_> {
         if self.control.query_in_flight(
             self.client,
             http,
-            &append_query_id(self.connection_id, self.run_id, stream_key),
+            &append_query_id(self.pipeline_id, self.run_id, stream_key),
         )? {
             return Err("append_in_flight");
         }
@@ -345,7 +345,7 @@ impl Publisher<'_> {
         self.control.record_marker(
             self.client,
             http,
-            self.connection_id,
+            self.pipeline_id,
             self.run_id,
             status,
             marker,

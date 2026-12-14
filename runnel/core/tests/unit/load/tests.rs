@@ -1,6 +1,6 @@
 #![cfg_attr(not(feature = "airbyte-import"), allow(dead_code, unused_imports))]
 use super::*;
-use crate::fixture_connection;
+use crate::fixture_pipeline;
 
 #[derive(Default)]
 struct AdapterRecordSink(Vec<(usize, Vec<Value>)>);
@@ -37,7 +37,7 @@ impl sources::SourceAdapter for NativeDocumentSourceAdapter {
     fn compile_source_document(
         &self,
         source_document: &Value,
-        connection: &Value,
+        pipeline: &Value,
     ) -> std::result::Result<sources::SourceDocumentPlan, Diagnostic> {
         if source_document.get("kind").and_then(Value::as_str) != Some("warehouse_catalog") {
             return Err(diagnostic(
@@ -89,15 +89,15 @@ impl sources::SourceAdapter for NativeDocumentSourceAdapter {
                 })
             })
             .collect::<std::result::Result<Vec<_>, Diagnostic>>()?;
-        let selected_streams = connection
+        let selected_streams = pipeline
             .get("streams")
             .and_then(Value::as_array)
             .ok_or_else(|| {
                 diagnostic(
-                    "TEST-CONNECTION-INVALID",
-                    "connection",
+                    "TEST-PIPELINE-INVALID",
+                    "pipeline",
                     "/streams",
-                    "Native test connection streams are invalid.",
+                    "Native test pipeline streams are invalid.",
                 )
             })?
             .iter()
@@ -107,8 +107,8 @@ impl sources::SourceAdapter for NativeDocumentSourceAdapter {
                     .and_then(Value::as_str)
                     .ok_or_else(|| {
                         diagnostic(
-                            "TEST-CONNECTION-INVALID",
-                            "connection",
+                            "TEST-PIPELINE-INVALID",
+                            "pipeline",
                             "/streams",
                             "Native test stream selection is invalid.",
                         )
@@ -118,8 +118,8 @@ impl sources::SourceAdapter for NativeDocumentSourceAdapter {
                     .position(|stream| stream.name == name)
                     .ok_or_else(|| {
                         diagnostic(
-                            "TEST-CONNECTION-INVALID",
-                            "connection",
+                            "TEST-PIPELINE-INVALID",
+                            "pipeline",
                             "/streams",
                             "Native test selects an unknown stream.",
                         )
@@ -129,8 +129,8 @@ impl sources::SourceAdapter for NativeDocumentSourceAdapter {
                     Some("incremental") => execution::SyncMode::Incremental,
                     _ => {
                         return Err(diagnostic(
-                            "TEST-CONNECTION-INVALID",
-                            "connection",
+                            "TEST-PIPELINE-INVALID",
+                            "pipeline",
                             "/streams/sync_mode",
                             "Native test sync mode is invalid.",
                         ));
@@ -178,7 +178,7 @@ impl sources::SourceAdapter for NativeDocumentSourceAdapter {
 }
 
 #[test]
-fn connection_loader_dispatches_native_source_documents_without_airbyte_compilation() {
+fn pipeline_loader_dispatches_native_source_documents_without_airbyte_compilation() {
     sources::register(std::sync::Arc::new(NativeDocumentSourceAdapter)).unwrap();
     let root = std::env::temp_dir().join(format!(
         "runnel-native-source-loader-{}-{}",
@@ -187,8 +187,8 @@ fn connection_loader_dispatches_native_source_documents_without_airbyte_compilat
     ));
     let manifests = root.join("manifests/warehouse");
     std::fs::create_dir_all(&manifests).unwrap();
-    std::fs::create_dir_all(root.join("connections")).unwrap();
-    let connection_path = root.join("connections/connection.json");
+    std::fs::create_dir_all(root.join("pipelines")).unwrap();
+    let pipeline_path = root.join("pipelines/pipeline.json");
     // The manifest's kind selects the registered family.
     std::fs::write(
         manifests.join("manifest.yaml"),
@@ -196,69 +196,66 @@ fn connection_loader_dispatches_native_source_documents_without_airbyte_compilat
     )
     .unwrap();
     std::fs::write(
-        &connection_path,
-        r#"{"api_version":"runnel/v1","kind":"connection","id":"warehouse-test","source":{"manifest":"warehouse","config":{}},"destination":{"manifest":"gcs","config":{"bucket":"example-bucket","format":"avro"}},"streams":[{"name":"orders","sync_mode":"incremental"}],"output":{"write_mode":"append","schema":{"type":"object","properties":{"id":{"type":"integer"},"updated_at":{"type":"string","format":"date-time"}}}}}"#,
+        &pipeline_path,
+        r#"{"api_version":"runnel/v1","kind":"pipeline","id":"warehouse-test","source":{"manifest":"warehouse","config":{}},"destination":{"manifest":"gcs","config":{"bucket":"example-bucket","format":"avro"}},"streams":[{"name":"orders","sync_mode":"incremental"}],"output":{"write_mode":"append","schema":{"type":"object","properties":{"id":{"type":"integer"},"updated_at":{"type":"string","format":"date-time"}}}}}"#,
     )
     .unwrap();
 
-    let loaded = load_connection(&connection_path, LoadScope::All, None).unwrap();
+    let loaded = load_pipeline(&pipeline_path, LoadScope::All, None).unwrap();
     assert!(!loaded.plan.source_identity_bound());
     assert_eq!(loaded.source_type, "test-native-document");
     assert_eq!(loaded.report.selected_streams, 1);
     assert_eq!(loaded.report.manifest_policy, ManifestPolicy::Strict);
     assert!(loaded.report.applied_overlay.is_none());
-    let mut policy_connection: Value =
-        serde_json::from_slice(&std::fs::read(&connection_path).unwrap()).unwrap();
-    policy_connection["source_identity"] = "warehouse-a/usw2".into();
+    let mut policy_pipeline: Value =
+        serde_json::from_slice(&std::fs::read(&pipeline_path).unwrap()).unwrap();
+    policy_pipeline["source_identity"] = "warehouse-a/usw2".into();
     std::fs::write(
-        &connection_path,
-        serde_json::to_vec(&policy_connection).unwrap(),
+        &pipeline_path,
+        serde_json::to_vec(&policy_pipeline).unwrap(),
     )
     .unwrap();
-    let bound = load_connection(&connection_path, LoadScope::All, None).unwrap();
+    let bound = load_pipeline(&pipeline_path, LoadScope::All, None).unwrap();
     assert!(bound.plan.source_identity_bound());
     assert_ne!(loaded.plan.cursor_identity(), bound.plan.cursor_identity());
-    policy_connection["schedule"] = "0 1 * * *".into();
+    policy_pipeline["schedule"] = "0 1 * * *".into();
     std::fs::write(
-        &connection_path,
-        serde_json::to_vec(&policy_connection).unwrap(),
+        &pipeline_path,
+        serde_json::to_vec(&policy_pipeline).unwrap(),
     )
     .unwrap();
     assert_eq!(
         bound.plan.cursor_identity(),
-        load_connection(&connection_path, LoadScope::All, None)
+        load_pipeline(&pipeline_path, LoadScope::All, None)
             .unwrap()
             .plan
             .cursor_identity()
     );
-    policy_connection["source_identity"] = "warehouse-b/usw2".into();
+    policy_pipeline["source_identity"] = "warehouse-b/usw2".into();
     std::fs::write(
-        &connection_path,
-        serde_json::to_vec(&policy_connection).unwrap(),
+        &pipeline_path,
+        serde_json::to_vec(&policy_pipeline).unwrap(),
     )
     .unwrap();
     assert_ne!(
         bound.plan.cursor_identity(),
-        load_connection(&connection_path, LoadScope::All, None)
+        load_pipeline(&pipeline_path, LoadScope::All, None)
             .unwrap()
             .plan
             .cursor_identity()
     );
-    policy_connection
+    policy_pipeline
         .as_object_mut()
         .unwrap()
         .remove("source_identity");
-    policy_connection
-        .as_object_mut()
-        .unwrap()
-        .remove("schedule");
+    policy_pipeline.as_object_mut().unwrap().remove("schedule");
     std::fs::write(
-        &connection_path,
-        serde_json::to_vec(&policy_connection).unwrap(),
+        &pipeline_path,
+        serde_json::to_vec(&policy_pipeline).unwrap(),
     )
     .unwrap();
     let adapted = ManifestPolicy::AllowAdaptations
-        .scoped(|| load_connection(&connection_path, LoadScope::All, None))
+        .scoped(|| load_pipeline(&pipeline_path, LoadScope::All, None))
         .unwrap();
     assert_eq!(
         adapted.report.manifest_policy,
@@ -266,23 +263,23 @@ fn connection_loader_dispatches_native_source_documents_without_airbyte_compilat
     );
     assert!(adapted.report.applied_overlay.is_none());
     // No document selects the policy: the field is refused like any unknown one.
-    policy_connection["manifest_policy"] = "allow_adaptations".into();
+    policy_pipeline["manifest_policy"] = "allow_adaptations".into();
     std::fs::write(
-        &connection_path,
-        serde_json::to_vec(&policy_connection).unwrap(),
+        &pipeline_path,
+        serde_json::to_vec(&policy_pipeline).unwrap(),
     )
     .unwrap();
-    let failure = load_connection(&connection_path, LoadScope::All, None)
+    let failure = load_pipeline(&pipeline_path, LoadScope::All, None)
         .err()
         .unwrap();
     assert_eq!(failure.0[0].path, "/manifest_policy");
-    policy_connection
+    policy_pipeline
         .as_object_mut()
         .unwrap()
         .remove("manifest_policy");
     std::fs::write(
-        &connection_path,
-        serde_json::to_vec(&policy_connection).unwrap(),
+        &pipeline_path,
+        serde_json::to_vec(&policy_pipeline).unwrap(),
     )
     .unwrap();
     assert_eq!(loaded.plan.selected_stream_keys(), &["[null,\"orders\"]"]);
@@ -353,8 +350,8 @@ fn connection_loader_dispatches_native_source_documents_without_airbyte_compilat
     let mut secrets = ResolverSecrets::default();
     let mut clock = execution::SystemClock::default();
     let limits = execution::Limits::default();
-    let with_ports = load_connection(
-        &connection_path,
+    let with_ports = load_pipeline(
+        &pipeline_path,
         LoadScope::All,
         Some(LoadPorts {
             http: &mut http,
@@ -420,15 +417,15 @@ fn connection_loader_dispatches_native_source_documents_without_airbyte_compilat
         terminal_records: None,
     })
     .unwrap();
-    let mut physical = policy_connection.clone();
+    let mut physical = policy_pipeline.clone();
     physical["destination"] = serde_json::json!({
         "manifest": "native-physical",
         "config": {
             "bucket": "memory://native-data", "format": "avro", "physical_root": "adapter/objects"
         }
     });
-    std::fs::write(&connection_path, serde_json::to_vec(&physical).unwrap()).unwrap();
-    let physical_plan = load_connection(&connection_path, LoadScope::All, None).unwrap();
+    std::fs::write(&pipeline_path, serde_json::to_vec(&physical).unwrap()).unwrap();
+    let physical_plan = load_pipeline(&pipeline_path, LoadScope::All, None).unwrap();
     assert_eq!(
         physical_plan.plan.destination().unwrap().prefix,
         "adapter/objects"
@@ -442,14 +439,14 @@ fn connection_loader_dispatches_native_source_documents_without_airbyte_compilat
     ] {
         // A stream's own schema reaches the merged destination as `stream_schemas`; the others
         // are values of the destination block.
-        let mut connection = physical.clone();
+        let mut pipeline = physical.clone();
         if option == "stream_schemas" {
-            connection["streams"][0]["schema"] = serde_json::json!({"type": "object"});
+            pipeline["streams"][0]["schema"] = serde_json::json!({"type": "object"});
         } else {
-            connection["destination"]["config"][option] = serde_json::json!({});
+            pipeline["destination"]["config"][option] = serde_json::json!({});
         }
-        std::fs::write(&connection_path, serde_json::to_vec(&connection).unwrap()).unwrap();
-        let rejected = load_connection(&connection_path, LoadScope::All, None)
+        std::fs::write(&pipeline_path, serde_json::to_vec(&pipeline).unwrap()).unwrap();
+        let rejected = load_pipeline(&pipeline_path, LoadScope::All, None)
             .err()
             .unwrap();
         assert!(
@@ -467,8 +464,8 @@ fn connection_loader_dispatches_native_source_documents_without_airbyte_compilat
         );
     }
     std::fs::write(
-        &connection_path,
-        serde_json::to_vec(&policy_connection).unwrap(),
+        &pipeline_path,
+        serde_json::to_vec(&policy_pipeline).unwrap(),
     )
     .unwrap();
 
@@ -478,7 +475,7 @@ fn connection_loader_dispatches_native_source_documents_without_airbyte_compilat
         r#"{"kind":"warehouse_catalog","resources":"wrong"}"#,
     )
     .unwrap();
-    let failure = match load_connection(&connection_path, LoadScope::All, None) {
+    let failure = match load_pipeline(&pipeline_path, LoadScope::All, None) {
         Ok(_) => panic!("invalid native source document must fail"),
         Err(failure) => failure,
     };
@@ -526,21 +523,21 @@ fn registered_source_configuration_is_validated_offline_and_diagnostics_hide_val
     ));
     let manifests = root.join("manifests/database");
     std::fs::create_dir_all(&manifests).unwrap();
-    std::fs::create_dir_all(root.join("connections")).unwrap();
+    std::fs::create_dir_all(root.join("pipelines")).unwrap();
     // The manifest must resolve; the configuration is checked before the family reads its document.
     std::fs::write(
         manifests.join("manifest.yaml"),
         "kind: test-config-validation\n",
     )
     .unwrap();
-    let connection_path = root.join("connections/connection.json");
+    let pipeline_path = root.join("pipelines/pipeline.json");
     std::fs::write(
-        &connection_path,
-        r#"{"api_version":"runnel/v1","kind":"connection","id":"test","source":{"manifest":"database","config":{"schema":42,"password":"SECRET-canary"}},"destination":{"manifest":"gcs","config":{"bucket":"example-bucket","format":"avro"}},"streams":[{"name":"orders","sync_mode":"full_refresh"}],"output":{"write_mode":"append","schema":{"type":"object","properties":{"id":{"type":"integer"}}}}}"#,
+        &pipeline_path,
+        r#"{"api_version":"runnel/v1","kind":"pipeline","id":"test","source":{"manifest":"database","config":{"schema":42,"password":"SECRET-canary"}},"destination":{"manifest":"gcs","config":{"bucket":"example-bucket","format":"avro"}},"streams":[{"name":"orders","sync_mode":"full_refresh"}],"output":{"write_mode":"append","schema":{"type":"object","properties":{"id":{"type":"integer"}}}}}"#,
     )
     .unwrap();
 
-    let failure = load_connection(&connection_path, LoadScope::All, None)
+    let failure = load_pipeline(&pipeline_path, LoadScope::All, None)
         .err()
         .unwrap();
     assert_eq!(failure.0[0].code, "RNL-SOURCE-CONFIG-INVALID");
@@ -606,16 +603,16 @@ impl execution::SecretPort for ResolverSecrets {
 }
 
 #[test]
-fn source_execution_compiles_manifest_and_connection_without_destination() {
+fn source_execution_compiles_manifest_and_pipeline_without_destination() {
     let source_path =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sources/pokeapi/manifest.yaml");
-    let connection = serde_json::json!({
+    let pipeline = serde_json::json!({
         "id": "airbyte-pokeapi",
         "streams": [{"name":"pokemon", "sync_mode":"full_refresh"}],
         "config": {"page_size":200}
     });
-    let loaded = load_source_execution(&source_path, connection).unwrap();
-    assert_eq!(loaded.connection_id, "airbyte-pokeapi");
+    let loaded = load_source_execution(&source_path, pipeline).unwrap();
+    assert_eq!(loaded.pipeline_id, "airbyte-pokeapi");
     let selected = loaded.plan.selected_stream_descriptors();
     assert_eq!(selected.len(), 1);
     let (_, name): (Option<String>, String) =
@@ -722,7 +719,7 @@ fn bundled_schema_fixture(name: &str) -> (std::path::PathBuf, std::path::PathBuf
     )
     .unwrap();
     std::fs::write(
-        root.join("connection.json"),
+        root.join("pipeline.json"),
         r#"{"id":"bundle-test","streams":[{"name":"items","sync_mode":"full_refresh"}]}"#,
     )
     .unwrap();
@@ -792,7 +789,7 @@ fn native_dynamic_manifest(instances: Value) -> Value {
 const NATIVE_OBJECT_DESTINATION: &str = r#"{"type":"gcs","bucket":"example-bucket","format":"avro","write_mode":"append","schema":{"type":"object","properties":{"id":{"type":"integer"}}}}"#;
 
 /// A bundle of three documents: a native manifest with two dynamic streams written in it
-/// (`customers` and `orders`), a Connection that selects both, and an object destination.
+/// (`customers` and `orders`), a Pipeline that selects both, and an object destination.
 fn parameterized_dynamic_fixture() -> std::path::PathBuf {
     let root = native_root("parametrized-dynamic");
     std::fs::write(
@@ -804,7 +801,7 @@ fn parameterized_dynamic_fixture() -> std::path::PathBuf {
     )
     .unwrap();
     std::fs::write(
-        root.join("connection.json"),
+        root.join("pipeline.json"),
         r#"{"id":"dynamic-test","streams":[{"name":"customers","sync_mode":"full_refresh"},{"name":"orders","sync_mode":"full_refresh"}]}"#,
     )
     .unwrap();
@@ -815,7 +812,7 @@ fn parameterized_dynamic_fixture() -> std::path::PathBuf {
 #[test]
 fn bundled_json_schema_loader_hydrates_and_changes_semantic_identity() {
     let (root, source) = bundled_schema_fixture("identity");
-    let connection = root.join("connection.json");
+    let pipeline = root.join("pipeline.json");
     let destination = root.join("destination.json");
     let schema = root.join("schemas/items.json");
     std::fs::write(
@@ -823,14 +820,13 @@ fn bundled_json_schema_loader_hydrates_and_changes_semantic_identity() {
         r#"{"type":"object","properties":{"id":{"type":"integer"}}}"#,
     )
     .unwrap();
-    let first = fixture_connection::load_with_siblings(&source, &connection, &destination).unwrap();
+    let first = fixture_pipeline::load_with_siblings(&source, &pipeline, &destination).unwrap();
     std::fs::write(
         &schema,
         r#"{"type":"object","required":["id"],"properties":{"id":{"type":"integer"}}}"#,
     )
     .unwrap();
-    let second =
-        fixture_connection::load_with_siblings(&source, &connection, &destination).unwrap();
+    let second = fixture_pipeline::load_with_siblings(&source, &pipeline, &destination).unwrap();
 
     assert_eq!(first.report.source_sha256, second.report.source_sha256);
     assert_ne!(
@@ -843,7 +839,7 @@ fn bundled_json_schema_loader_hydrates_and_changes_semantic_identity() {
 #[test]
 fn bundled_json_schema_loader_rejects_paths_outside_the_bundle() {
     let (root, source) = bundled_schema_fixture("traversal");
-    let connection = root.join("connection.json");
+    let pipeline = root.join("pipeline.json");
     let destination = root.join("destination.json");
     let outside = root.parent().unwrap().join("outside.json");
     std::fs::write(&outside, r#"{"type":"object"}"#).unwrap();
@@ -852,7 +848,7 @@ fn bundled_json_schema_loader_rejects_paths_outside_the_bundle() {
         .replace("schemas/items.json", "../outside.json");
     std::fs::write(&source, manifest).unwrap();
 
-    let failure = match fixture_connection::load_with_siblings(&source, &connection, &destination) {
+    let failure = match fixture_pipeline::load_with_siblings(&source, &pipeline, &destination) {
         Ok(_) => panic!("schema path outside the bundle must be rejected"),
         Err(failure) => failure,
     };
@@ -873,7 +869,7 @@ fn bundled_json_schema_loader_rejects_symlinks_that_escape_the_bundle() {
     use std::os::unix::fs::symlink;
 
     let (root, source) = bundled_schema_fixture("symlink");
-    let connection = root.join("connection.json");
+    let pipeline = root.join("pipeline.json");
     let destination = root.join("destination.json");
     let outside = root.parent().unwrap().join(format!(
         "runnel-bundled-schema-outside-{}-{}.json",
@@ -883,7 +879,7 @@ fn bundled_json_schema_loader_rejects_symlinks_that_escape_the_bundle() {
     std::fs::write(&outside, r#"{"type":"object"}"#).unwrap();
     symlink(&outside, root.join("schemas/items.json")).unwrap();
 
-    let failure = match fixture_connection::load_with_siblings(&source, &connection, &destination) {
+    let failure = match fixture_pipeline::load_with_siblings(&source, &pipeline, &destination) {
         Ok(_) => panic!("schema symlink outside the bundle must be rejected"),
         Err(failure) => failure,
     };
@@ -901,7 +897,7 @@ fn bundled_json_schema_loader_rejects_symlinks_that_escape_the_bundle() {
 #[test]
 fn bundled_json_schema_loader_enforces_its_byte_limit() {
     let (root, source) = bundled_schema_fixture("size");
-    let connection = root.join("connection.json");
+    let pipeline = root.join("pipeline.json");
     let destination = root.join("destination.json");
     std::fs::write(
         root.join("schemas/items.json"),
@@ -912,7 +908,7 @@ fn bundled_json_schema_loader_enforces_its_byte_limit() {
     )
     .unwrap();
 
-    let failure = match fixture_connection::load_with_siblings(&source, &connection, &destination) {
+    let failure = match fixture_pipeline::load_with_siblings(&source, &pipeline, &destination) {
         Ok(_) => panic!("oversized schema must be rejected"),
         Err(failure) => failure,
     };
@@ -1056,10 +1052,9 @@ fn native_manifest_with_config_schema(streams: Vec<Value>, config_schema: Value)
 fn manifest_policy_is_consistent_across_source_and_full_loaders() {
     let root = parameterized_dynamic_fixture();
     let source = root.join("manifest.json");
-    let connection_path = root.join("connection.json");
+    let pipeline_path = root.join("pipeline.json");
     let destination = root.join("destination.json");
-    let connection: Value =
-        serde_json::from_slice(&std::fs::read(&connection_path).unwrap()).unwrap();
+    let pipeline: Value = serde_json::from_slice(&std::fs::read(&pipeline_path).unwrap()).unwrap();
     let mut http = ResolverHttp {
         responses: Vec::new(),
         requests: 0,
@@ -1068,19 +1063,19 @@ fn manifest_policy_is_consistent_across_source_and_full_loaders() {
     let mut secrets = ResolverSecrets::default();
     let mut clock = execution::SystemClock::default();
     let limits = execution::Limits::default();
-    std::fs::write(&connection_path, serde_json::to_vec(&connection).unwrap()).unwrap();
+    std::fs::write(&pipeline_path, serde_json::to_vec(&pipeline).unwrap()).unwrap();
     for expected in ManifestPolicy::ALL {
         expected.scoped(|| {
-            let full = fixture_connection::load(&source, &connection_path, &destination).unwrap();
+            let full = fixture_pipeline::load(&source, &pipeline_path, &destination).unwrap();
             assert_eq!(full.report.manifest_policy, expected);
             assert!(full.report.applied_overlay.is_none());
             assert_eq!(
                 full.report.source_sha256,
                 sha256(&std::fs::read(&source).unwrap())
             );
-            let full_ports = fixture_connection::load_with_ports(
+            let full_ports = fixture_pipeline::load_with_ports(
                 &source,
-                &connection_path,
+                &pipeline_path,
                 &destination,
                 &mut http,
                 &mut secrets,
@@ -1089,12 +1084,12 @@ fn manifest_policy_is_consistent_across_source_and_full_loaders() {
             )
             .unwrap();
             assert_eq!(full_ports.report.manifest_policy, expected);
-            let source_only = load_source_execution(&source, connection.clone()).unwrap();
+            let source_only = load_source_execution(&source, pipeline.clone()).unwrap();
             assert_eq!(source_only.manifest_policy, expected);
             assert!(source_only.applied_overlay.is_none());
             let source_ports = load_source_execution_with_ports(
                 &source,
-                connection.clone(),
+                pipeline.clone(),
                 &mut http,
                 &mut secrets,
                 &mut clock,
@@ -1104,7 +1099,7 @@ fn manifest_policy_is_consistent_across_source_and_full_loaders() {
             assert_eq!(source_ports.manifest_policy, expected);
             let source_files = load_source_execution_files_with_ports(
                 &source,
-                &connection_path,
+                &pipeline_path,
                 &mut http,
                 &mut secrets,
                 &mut clock,
@@ -1286,15 +1281,15 @@ fn a_config_migration_rewrites_only_the_in_memory_config_before_validation() {
     manifest["config_normalization"] =
         serde_json::json!([{"remap": {"field": "plan", "values": {"legacy": "42"}}}]);
     std::fs::write(&source_path, serde_json::to_vec(&manifest).unwrap()).unwrap();
-    let connection = serde_json::json!({
+    let pipeline = serde_json::json!({
         "id":"config-migration-test",
         "streams":[{"name":"items","sync_mode":"full_refresh"}],
         "config":{"plan":"legacy"}
     });
-    load_source_execution(&source_path, connection.clone())
+    load_source_execution(&source_path, pipeline.clone())
         .unwrap_or_else(|failure| panic!("{:?}", failure.0));
     assert_eq!(
-        connection["config"]["plan"], "legacy",
+        pipeline["config"]["plan"], "legacy",
         "the input is never rewritten"
     );
     std::fs::remove_dir_all(root).unwrap();
@@ -1545,7 +1540,7 @@ fn a_conditional_stream_condition_cannot_read_a_secret_config_key_however_it_is_
 // `/streams/0/schema_loader/schema_type_identifier`. The test is the old one, ported.
 #[test]
 #[ignore = "FINDING: native schema.from_endpoint lowers to types_map, which the engine refuses"]
-fn dynamic_schema_loader_passes_offline_manifest_and_connection_validation() {
+fn dynamic_schema_loader_passes_offline_manifest_and_pipeline_validation() {
     let root = native_root("dynamic-schema-loader");
     let source = root.join("manifest.json");
     let mut stream = native_stream("items", "items");
@@ -1560,33 +1555,33 @@ fn dynamic_schema_loader_passes_offline_manifest_and_connection_validation() {
     let mut manifest = native_manifest(vec![stream]);
     manifest["check"] = serde_json::json!({"stream_names": ["items"]});
     std::fs::write(&source, serde_json::to_vec(&manifest).unwrap()).unwrap();
-    let connection = root.join("connection.json");
+    let pipeline = root.join("pipeline.json");
     std::fs::write(
-        &connection,
+        &pipeline,
         r#"{"id":"dynamic-schema-test","streams":[{"name":"items","sync_mode":"full_refresh"}]}"#,
     )
     .unwrap();
     let destination = root.join("destination.json");
     std::fs::write(&destination, NATIVE_OBJECT_DESTINATION).unwrap();
 
-    let loaded = fixture_connection::load(&source, &connection, &destination)
+    let loaded = fixture_pipeline::load(&source, &pipeline, &destination)
         .unwrap_or_else(|failure| panic!("{:?}", failure.0));
     assert_eq!(loaded.report.selected_streams, 1);
     std::fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
-fn parametrized_dynamic_streams_resolve_before_connection_selection() {
+fn parametrized_dynamic_streams_resolve_before_pipeline_selection() {
     let root = parameterized_dynamic_fixture();
-    let connection_path = root.join("connection.json");
+    let pipeline_path = root.join("pipeline.json");
     std::fs::write(
-        &connection_path,
+        &pipeline_path,
         r#"{"id":"dynamic-test","streams":[{"name":"customers","sync_mode":"full_refresh"}]}"#,
     )
     .unwrap();
-    let loaded = fixture_connection::load(
+    let loaded = fixture_pipeline::load(
         &root.join("manifest.json"),
-        &connection_path,
+        &pipeline_path,
         &root.join("destination.json"),
     )
     .unwrap_or_else(|failure| panic!("{:?}", failure.0));
@@ -1650,9 +1645,9 @@ fn dynamic_stream_check_config_checks_only_its_bounded_generated_streams() {
         serde_json::from_slice(&std::fs::read(&manifest_path).unwrap()).unwrap();
     manifest["dynamic_streams"][0]["check"] = serde_json::json!({"stream_count": 1});
     std::fs::write(&manifest_path, serde_json::to_vec(&manifest).unwrap()).unwrap();
-    let loaded = fixture_connection::load(
+    let loaded = fixture_pipeline::load(
         &manifest_path,
-        &root.join("connection.json"),
+        &root.join("pipeline.json"),
         &root.join("destination.json"),
     )
     .unwrap_or_else(|failure| panic!("{:?}", failure.0));
@@ -1687,18 +1682,18 @@ fn dynamic_stream_check_config_checks_only_its_bounded_generated_streams() {
 #[test]
 fn selected_dynamic_stream_that_does_not_resolve_fails_during_preflight() {
     let root = parameterized_dynamic_fixture();
-    let connection_path = root.join("connection.json");
-    let mut connection: Value =
-        serde_json::from_slice(&std::fs::read(&connection_path).unwrap()).unwrap();
-    connection["streams"] = serde_json::json!([{
+    let pipeline_path = root.join("pipeline.json");
+    let mut pipeline: Value =
+        serde_json::from_slice(&std::fs::read(&pipeline_path).unwrap()).unwrap();
+    pipeline["streams"] = serde_json::json!([{
         "name":"missing",
         "sync_mode":"full_refresh"
     }]);
-    std::fs::write(&connection_path, serde_json::to_vec(&connection).unwrap()).unwrap();
+    std::fs::write(&pipeline_path, serde_json::to_vec(&pipeline).unwrap()).unwrap();
 
-    let failure = match fixture_connection::load(
+    let failure = match fixture_pipeline::load(
         &root.join("manifest.json"),
-        &connection_path,
+        &pipeline_path,
         &root.join("destination.json"),
     ) {
         Err(failure) => failure,
@@ -1706,12 +1701,12 @@ fn selected_dynamic_stream_that_does_not_resolve_fails_during_preflight() {
     };
 
     assert!(failure.0.iter().any(|diagnostic| {
-        diagnostic.code == "RNL-STREAM-UNDECLARED" && diagnostic.document == "connection"
+        diagnostic.code == "RNL-STREAM-UNDECLARED" && diagnostic.document == "pipeline"
     }));
     std::fs::remove_dir_all(root).unwrap();
 }
 
-/// The fixture with its list of instances read from the Connection's config, under
+/// The fixture with its list of instances read from the Pipeline's config, under
 /// `stream_definitions`; each item of the list may carry an `api_token` of its own.
 fn config_dynamic_fixture() -> (std::path::PathBuf, std::path::PathBuf, std::path::PathBuf) {
     let root = parameterized_dynamic_fixture();
@@ -1733,23 +1728,23 @@ fn config_dynamic_fixture() -> (std::path::PathBuf, std::path::PathBuf, std::pat
         }
     });
     std::fs::write(&manifest_path, serde_json::to_vec(&manifest).unwrap()).unwrap();
-    let connection_path = root.join("connection.json");
-    (root, manifest_path, connection_path)
+    let pipeline_path = root.join("pipeline.json");
+    (root, manifest_path, pipeline_path)
 }
 
 #[test]
-fn config_dynamic_streams_resolve_before_connection_selection() {
-    let (root, manifest_path, connection_path) = config_dynamic_fixture();
-    let mut connection: Value =
-        serde_json::from_slice(&std::fs::read(&connection_path).unwrap()).unwrap();
-    connection["config"] = serde_json::json!({
+fn config_dynamic_streams_resolve_before_pipeline_selection() {
+    let (root, manifest_path, pipeline_path) = config_dynamic_fixture();
+    let mut pipeline: Value =
+        serde_json::from_slice(&std::fs::read(&pipeline_path).unwrap()).unwrap();
+    pipeline["config"] = serde_json::json!({
         "stream_definitions":[{"name":"customers"},{"name":"orders"}]
     });
-    std::fs::write(&connection_path, serde_json::to_vec(&connection).unwrap()).unwrap();
+    std::fs::write(&pipeline_path, serde_json::to_vec(&pipeline).unwrap()).unwrap();
 
-    let loaded = fixture_connection::load(
+    let loaded = fixture_pipeline::load(
         &manifest_path,
-        &connection_path,
+        &pipeline_path,
         &root.join("destination.json"),
     )
     .unwrap_or_else(|failure| panic!("{:?}", failure.0));
@@ -1767,20 +1762,20 @@ fn config_dynamic_streams_resolve_before_connection_selection() {
 
 #[test]
 fn config_dynamic_streams_reject_secret_bearing_values() {
-    let (root, manifest_path, connection_path) = config_dynamic_fixture();
-    let mut connection: Value =
-        serde_json::from_slice(&std::fs::read(&connection_path).unwrap()).unwrap();
-    connection["secrets"] = serde_json::json!({
+    let (root, manifest_path, pipeline_path) = config_dynamic_fixture();
+    let mut pipeline: Value =
+        serde_json::from_slice(&std::fs::read(&pipeline_path).unwrap()).unwrap();
+    pipeline["secrets"] = serde_json::json!({
         "api_token":"projects/demo/secrets/api-token/versions/1"
     });
-    connection["config"] = serde_json::json!({
+    pipeline["config"] = serde_json::json!({
         "stream_definitions":[{"name":"customers","api_token":"must-not-enter-identity"}]
     });
-    std::fs::write(&connection_path, serde_json::to_vec(&connection).unwrap()).unwrap();
+    std::fs::write(&pipeline_path, serde_json::to_vec(&pipeline).unwrap()).unwrap();
 
-    let failure = match fixture_connection::load(
+    let failure = match fixture_pipeline::load(
         &manifest_path,
-        &connection_path,
+        &pipeline_path,
         &root.join("destination.json"),
     ) {
         Ok(_) => panic!("secret-bearing stream config must be rejected"),
@@ -1812,9 +1807,9 @@ fn parametrized_dynamic_streams_reject_unsupported_component_expressions() {
         "properties": {"name": {"type": "string"}}
     });
     std::fs::write(&manifest_path, serde_json::to_vec(&manifest).unwrap()).unwrap();
-    let failure = match fixture_connection::load(
+    let failure = match fixture_pipeline::load(
         &manifest_path,
-        &root.join("connection.json"),
+        &root.join("pipeline.json"),
         &root.join("destination.json"),
     ) {
         Ok(_) => panic!("unsupported dynamic mapping expression must fail closed"),
@@ -1845,9 +1840,9 @@ fn parametrized_dynamic_streams_enforce_the_expansion_limit_before_selection() {
     );
     manifest["streams"] = serde_json::json!([native_stream("extra", "extra")]);
     std::fs::write(&manifest_path, serde_json::to_vec(&manifest).unwrap()).unwrap();
-    let failure = match fixture_connection::load(
+    let failure = match fixture_pipeline::load(
         &manifest_path,
-        &root.join("connection.json"),
+        &root.join("pipeline.json"),
         &root.join("destination.json"),
     ) {
         Ok(_) => panic!("expansion limit must fail before selection"),
@@ -1860,19 +1855,19 @@ fn parametrized_dynamic_streams_enforce_the_expansion_limit_before_selection() {
             .any(|diagnostic| diagnostic.code == "RNL-MANIFEST-BUDGET-EXCEEDED"),
         "{failure:?}"
     );
-    // The same list of 257 instances read from the Connection's config is refused as well.
-    let (config_root, config_manifest, connection_path) = config_dynamic_fixture();
-    let mut connection: Value =
-        serde_json::from_slice(&std::fs::read(&connection_path).unwrap()).unwrap();
-    connection["config"] = serde_json::json!({
+    // The same list of 257 instances read from the Pipeline's config is refused as well.
+    let (config_root, config_manifest, pipeline_path) = config_dynamic_fixture();
+    let mut pipeline: Value =
+        serde_json::from_slice(&std::fs::read(&pipeline_path).unwrap()).unwrap();
+    pipeline["config"] = serde_json::json!({
         "stream_definitions": (0..257)
             .map(|index| serde_json::json!({"name":format!("stream-{index}")}))
             .collect::<Vec<_>>()
     });
-    std::fs::write(&connection_path, serde_json::to_vec(&connection).unwrap()).unwrap();
-    let failure = match fixture_connection::load(
+    std::fs::write(&pipeline_path, serde_json::to_vec(&pipeline).unwrap()).unwrap();
+    let failure = match fixture_pipeline::load(
         &config_manifest,
-        &connection_path,
+        &pipeline_path,
         &config_root.join("destination.json"),
     ) {
         Ok(_) => panic!("a configured list over the limit must fail before selection"),
@@ -1889,7 +1884,7 @@ fn parametrized_dynamic_streams_enforce_the_expansion_limit_before_selection() {
     std::fs::remove_dir_all(config_root).unwrap();
 }
 
-/// A native manifest whose streams are listed by a request when the Connection loads: each record
+/// A native manifest whose streams are listed by a request when the Pipeline loads: each record
 /// of the response, `{"metadata": {"name": ..., "endpoint": ...}}`, makes one stream. `request`
 /// replaces the request's keys.
 fn native_resolver_manifest(request: Value) -> Value {
@@ -1908,9 +1903,9 @@ fn native_resolver_manifest(request: Value) -> Value {
 #[test]
 fn an_http_resolver_that_fails_returns_nothing_or_exceeds_its_budget_fails_loading() {
     let root = native_root("http-resolver-failures");
-    let (source_path, connection_path, destination_path) = (
+    let (source_path, pipeline_path, destination_path) = (
         root.join("source.json"),
-        root.join("connection.json"),
+        root.join("pipeline.json"),
         root.join("destination.json"),
     );
     std::fs::write(
@@ -1922,7 +1917,7 @@ fn an_http_resolver_that_fails_returns_nothing_or_exceeds_its_budget_fails_loadi
     )
     .unwrap();
     std::fs::write(
-        &connection_path,
+        &pipeline_path,
         br#"{"id":"dynamic","streams":[{"name":"users","sync_mode":"full_refresh"}]}"#,
     )
     .unwrap();
@@ -1933,9 +1928,9 @@ fn an_http_resolver_that_fails_returns_nothing_or_exceeds_its_budget_fails_loadi
             requests: 0,
             request_headers: Vec::new(),
         };
-        let result = fixture_connection::load_with_ports(
+        let result = fixture_pipeline::load_with_ports(
             &source_path,
-            &connection_path,
+            &pipeline_path,
             &destination_path,
             &mut http,
             &mut ResolverSecrets::default(),
@@ -1967,9 +1962,9 @@ fn an_http_resolver_that_fails_returns_nothing_or_exceeds_its_budget_fails_loadi
         requests: 0,
         request_headers: Vec::new(),
     };
-    let failure = fixture_connection::load_with_ports(
+    let failure = fixture_pipeline::load_with_ports(
         &source_path,
-        &connection_path,
+        &pipeline_path,
         &destination_path,
         &mut forbidden_http,
         &mut ResolverSecrets::default(),
@@ -2083,9 +2078,9 @@ fn an_http_resolver_that_fails_returns_nothing_or_exceeds_its_budget_fails_loadi
 #[test]
 fn an_http_resolver_reaches_a_listed_plain_http_host_and_not_an_unlisted_one() {
     let root = native_root("http-resolver-insecure");
-    let (source_path, connection_path, destination_path) = (
+    let (source_path, pipeline_path, destination_path) = (
         root.join("source.json"),
-        root.join("connection.json"),
+        root.join("pipeline.json"),
         root.join("destination.json"),
     );
     std::fs::write(
@@ -2098,8 +2093,8 @@ fn an_http_resolver_reaches_a_listed_plain_http_host_and_not_an_unlisted_one() {
     )
     .unwrap();
     std::fs::write(&destination_path, NATIVE_OBJECT_DESTINATION).unwrap();
-    let load = |connection: &str| {
-        std::fs::write(&connection_path, connection).unwrap();
+    let load = |pipeline: &str| {
+        std::fs::write(&pipeline_path, pipeline).unwrap();
         let mut http = ResolverHttp {
             responses: vec![execution::HttpResponse {
                 status: 200,
@@ -2109,9 +2104,9 @@ fn an_http_resolver_reaches_a_listed_plain_http_host_and_not_an_unlisted_one() {
             requests: 0,
             request_headers: Vec::new(),
         };
-        let result = fixture_connection::load_with_ports(
+        let result = fixture_pipeline::load_with_ports(
             &source_path,
-            &connection_path,
+            &pipeline_path,
             &destination_path,
             &mut http,
             &mut ResolverSecrets::default(),
@@ -2146,7 +2141,7 @@ fn an_http_resolver_reaches_a_listed_plain_http_host_and_not_an_unlisted_one() {
 fn http_components_resolve_after_offline_preflight_and_compile_selected_streams() {
     let root = native_root("http-components");
     let source_path = root.join("source.json");
-    let connection_path = root.join("connection.json");
+    let pipeline_path = root.join("pipeline.json");
     let destination_path = root.join("destination.json");
     let mut manifest = native_resolver_manifest(serde_json::json!({
         "path": "catalog",
@@ -2161,7 +2156,7 @@ fn http_components_resolve_after_offline_preflight_and_compile_selected_streams(
     std::fs::write(&source_path, serde_json::to_vec(&manifest).unwrap()).unwrap();
     std::fs::write(&destination_path, NATIVE_OBJECT_DESTINATION).unwrap();
     std::fs::write(
-        &connection_path,
+        &pipeline_path,
         br#"{"id":"dynamic","streams":[{"name":"users","sync_mode":"invalid"}]}"#,
     )
     .unwrap();
@@ -2173,9 +2168,9 @@ fn http_components_resolve_after_offline_preflight_and_compile_selected_streams(
     let mut no_effect_secrets = ResolverSecrets::default();
     let mut no_effect_clock = execution::SystemClock::default();
     assert!(
-        fixture_connection::load_with_ports(
+        fixture_pipeline::load_with_ports(
             &source_path,
-            &connection_path,
+            &pipeline_path,
             &destination_path,
             &mut no_effect_http,
             &mut no_effect_secrets,
@@ -2186,7 +2181,7 @@ fn http_components_resolve_after_offline_preflight_and_compile_selected_streams(
     );
     assert_eq!(no_effect_http.requests, 0);
     std::fs::write(
-        &connection_path,
+        &pipeline_path,
         br#"{"id":"dynamic","streams":[{"name":"users","sync_mode":"full_refresh"}],"secrets":{"api_key":"projects/test/secrets/key/versions/latest"}}"#,
     )
     .unwrap();
@@ -2211,16 +2206,16 @@ fn http_components_resolve_after_offline_preflight_and_compile_selected_streams(
             serde_json::to_vec(&unsupported_template).unwrap(),
         )
         .unwrap();
-        let connection = serde_json::json!({"id":"dynamic","streams":[{"name":"users","sync_mode":"full_refresh"}],"secrets":{"api_key":"projects/test/secrets/key/versions/latest"}});
+        let pipeline = serde_json::json!({"id":"dynamic","streams":[{"name":"users","sync_mode":"full_refresh"}],"secrets":{"api_key":"projects/test/secrets/key/versions/latest"}});
         let mut rejected_http = ResolverHttp {
             responses: Vec::new(),
             requests: 0,
             request_headers: Vec::new(),
         };
         let mut rejected_secrets = ResolverSecrets::default();
-        let failure = fixture_connection::load_with_ports(
+        let failure = fixture_pipeline::load_with_ports(
             &source_path,
-            &connection_path,
+            &pipeline_path,
             &destination_path,
             &mut rejected_http,
             &mut rejected_secrets,
@@ -2243,7 +2238,7 @@ fn http_components_resolve_after_offline_preflight_and_compile_selected_streams(
         let mut rejected_secrets = ResolverSecrets::default();
         let failure = load_source_execution_with_ports(
             &source_path,
-            connection,
+            pipeline,
             &mut rejected_http,
             &mut rejected_secrets,
             &mut execution::SystemClock::default(),
@@ -2259,8 +2254,7 @@ fn http_components_resolve_after_offline_preflight_and_compile_selected_streams(
         assert_eq!(rejected_secrets.calls, 0);
     }
     std::fs::write(&source_path, &original_source).unwrap();
-    let offline =
-        fixture_connection::load(&source_path, &connection_path, &destination_path).unwrap();
+    let offline = fixture_pipeline::load(&source_path, &pipeline_path, &destination_path).unwrap();
     assert_eq!(
         offline.plan.selected_stream_descriptors()[0].stream_key,
         "[null,\"users\"]"
@@ -2297,9 +2291,9 @@ fn http_components_resolve_after_offline_preflight_and_compile_selected_streams(
     };
     let mut secrets = ResolverSecrets::default();
     let mut clock = execution::SystemClock::default();
-    let loaded = fixture_connection::load_with_ports(
+    let loaded = fixture_pipeline::load_with_ports(
         &source_path,
-        &connection_path,
+        &pipeline_path,
         &destination_path,
         &mut http,
         &mut secrets,
@@ -2336,15 +2330,15 @@ fn http_components_resolve_after_offline_preflight_and_compile_selected_streams(
     // A schema of its own for a stream only the resolver names: the offline load (whose
     // dynamic streams are stand-ins) accepts it, and the resolved load attaches it.
     let catalog = br#"{"streams":[{"metadata":{"name":"users","endpoint":"users"}},{"metadata":{"name":"orders","endpoint":"orders"}}]}"#;
-    let selection = std::fs::read(&connection_path).unwrap();
+    let selection = std::fs::read(&pipeline_path).unwrap();
     let mut own_schema: Value = crate::parse_strict_json(&selection).unwrap();
     own_schema["streams"] = serde_json::json!([
         {"name":"users","sync_mode":"full_refresh"},
         {"name":"orders","sync_mode":"full_refresh",
          "schema":{"type":"object","properties":{"id":{"type":"string"}}}}
     ]);
-    std::fs::write(&connection_path, serde_json::to_vec(&own_schema).unwrap()).unwrap();
-    assert!(fixture_connection::load(&source_path, &connection_path, &destination_path).is_ok());
+    std::fs::write(&pipeline_path, serde_json::to_vec(&own_schema).unwrap()).unwrap();
+    assert!(fixture_pipeline::load(&source_path, &pipeline_path, &destination_path).is_ok());
     let mut http = ResolverHttp {
         responses: vec![execution::HttpResponse {
             status: 200,
@@ -2354,9 +2348,9 @@ fn http_components_resolve_after_offline_preflight_and_compile_selected_streams(
         requests: 0,
         request_headers: Vec::new(),
     };
-    let resolved = fixture_connection::load_with_ports(
+    let resolved = fixture_pipeline::load_with_ports(
         &source_path,
-        &connection_path,
+        &pipeline_path,
         &destination_path,
         &mut http,
         &mut ResolverSecrets::default(),
@@ -2374,7 +2368,7 @@ fn http_components_resolve_after_offline_preflight_and_compile_selected_streams(
         resolved.plan.output_identity_of(orders),
         Some(&resolved.output_identity)
     );
-    std::fs::write(&connection_path, selection).unwrap();
+    std::fs::write(&pipeline_path, selection).unwrap();
     std::fs::write(&destination_path, NATIVE_OBJECT_DESTINATION).unwrap();
     let mut source_http = ResolverHttp {
         responses: vec![execution::HttpResponse {
@@ -2428,9 +2422,9 @@ fn http_components_resolve_after_offline_preflight_and_compile_selected_streams(
         request_headers: Vec::new(),
     };
     assert!(
-        fixture_connection::load_with_ports(
+        fixture_pipeline::load_with_ports(
             &source_path,
-            &connection_path,
+            &pipeline_path,
             &destination_path,
             &mut partition_http,
             &mut ResolverSecrets::default(),
@@ -2452,9 +2446,9 @@ fn http_components_resolve_after_offline_preflight_and_compile_selected_streams(
         serde_json::json!({"remove_fields": ["modified"]});
     std::fs::write(&source_path, serde_json::to_vec(&transformed).unwrap()).unwrap();
     assert!(
-        fixture_connection::load_with_ports(
+        fixture_pipeline::load_with_ports(
             &source_path,
-            &connection_path,
+            &pipeline_path,
             &destination_path,
             &mut rejected,
             &mut no_secrets,

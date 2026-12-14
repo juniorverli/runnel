@@ -1,5 +1,5 @@
 //! The `taxonomy.proposed` event of a drift draft, through the shared events path to a Pub/Sub
-//! service on the loopback address, offline. The connection's destination is a GCS destination with an
+//! service on the loopback address, offline. The pipeline's destination is a GCS destination with an
 //! `events` block, validated offline; the stats live in a local store, which is where the check reads
 //! them. The drift check acts once, so the topic receives one message.
 #![cfg(feature = "events")]
@@ -31,7 +31,7 @@ use serde_json::{Value, json};
 use tiny_http::{Response, Server, StatusCode};
 
 const TOPIC: &str = "projects/example-project/topics/taxonomy-events";
-const SOURCE: &str = "urn:runnel:example-org:connections:surveys-topic";
+const SOURCE: &str = "urn:runnel:example-org:pipelines:surveys-topic";
 const APPROVED: &str = "api_version: enrich/v1
 kind: taxonomy
 name: growth-topic
@@ -115,7 +115,7 @@ fn drifted_stats(run: &str) -> OperationRunStats {
     }
 }
 
-/// The documents of a connection whose destination is a GCS destination with an `events` block.
+/// The documents of a pipeline whose destination is a GCS destination with an `events` block.
 fn world(name: &str, with_events: bool) -> (World, std::path::PathBuf) {
     let world = World::new(name);
     world.publish_origin("origin-1", &[Memo::stored("r00")]);
@@ -123,9 +123,9 @@ fn world(name: &str, with_events: bool) -> (World, std::path::PathBuf) {
     std::fs::write(world.dir.join("taxonomies/growth-topic.yaml"), APPROVED).unwrap();
     let mut settings = Settings::new("surveys-topic", "http://127.0.0.1:9");
     settings.ops = Ops::Smart;
-    let connection = world.write_connection(&settings);
+    let pipeline = world.write_pipeline(&settings);
     if with_events {
-        let text = std::fs::read_to_string(&connection).unwrap();
+        let text = std::fs::read_to_string(&pipeline).unwrap();
         let events = format!(
             "  events:\n    topic: {TOPIC}\n    source: \"{SOURCE}\"\n    key: \"{{{{ record['survey_id'] }}}}\"\n"
         );
@@ -135,24 +135,24 @@ fn world(name: &str, with_events: bool) -> (World, std::path::PathBuf) {
             &format!("output:\n  write_mode: append_deduped\n{events}"),
         );
         assert_ne!(text, before, "the events block is added to the output");
-        std::fs::write(&connection, text).unwrap();
+        std::fs::write(&pipeline, text).unwrap();
     }
-    // The connection writes to a GCS destination here; nothing opens it.
-    let text = std::fs::read_to_string(&connection).unwrap();
+    // The pipeline writes to a GCS destination here; nothing opens it.
+    let text = std::fs::read_to_string(&pipeline).unwrap();
     let local = format!(
         "destination:\n  manifest: local\n  config:\n    path: {}\n    format: parquet\n",
         world.destination().display()
     );
     assert!(text.contains(&local), "{text}");
     std::fs::write(
-        &connection,
+        &pipeline,
         text.replace(
             &local,
             "destination:\n  manifest: gcs\n  config:\n    bucket: example-bucket\n    format: parquet\n",
         ),
     )
     .unwrap();
-    (world, connection)
+    (world, pipeline)
 }
 
 fn store(world: &World) -> ResultStore<LocalObjectStore> {
@@ -162,9 +162,9 @@ fn store(world: &World) -> ResultStore<LocalObjectStore> {
 
 #[test]
 fn one_proposed_taxonomy_sends_one_event_through_the_shared_events_path() {
-    let (world, connection) = world("drift-event", true);
+    let (world, pipeline) = world("drift-event", true);
     let valid = check(&ValidateArgs {
-        connection: Some(connection),
+        pipeline: Some(pipeline),
         ..ValidateArgs::default()
     })
     .unwrap_or_else(|failure| panic!("{failure}"));
@@ -242,7 +242,7 @@ fn one_proposed_taxonomy_sends_one_event_through_the_shared_events_path() {
     )
     .unwrap();
     assert_eq!(data["event_type"], "taxonomy.proposed");
-    assert_eq!(data["connection"], "surveys-topic");
+    assert_eq!(data["pipeline"], "surveys-topic");
     assert_eq!(data["taxonomy"], "growth-topic");
     assert_eq!(
         (data["version"].as_u64(), data["parent_version"].as_u64()),
@@ -274,9 +274,9 @@ fn one_proposed_taxonomy_sends_one_event_through_the_shared_events_path() {
 
 #[test]
 fn a_topic_that_refuses_the_event_is_reported_and_the_draft_stays() {
-    let (world, connection) = world("drift-event-down", true);
+    let (world, pipeline) = world("drift-event-down", true);
     let valid = check(&ValidateArgs {
-        connection: Some(connection),
+        pipeline: Some(pipeline),
         ..ValidateArgs::default()
     })
     .unwrap_or_else(|failure| panic!("{failure}"));
@@ -338,9 +338,9 @@ fn a_topic_that_refuses_the_event_is_reported_and_the_draft_stays() {
 
 #[test]
 fn a_destination_without_an_events_block_sends_nothing() {
-    let (world, connection) = world("drift-event-none", false);
+    let (world, pipeline) = world("drift-event-none", false);
     let valid = check(&ValidateArgs {
-        connection: Some(connection),
+        pipeline: Some(pipeline),
         ..ValidateArgs::default()
     })
     .unwrap_or_else(|failure| panic!("{failure}"));

@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 const T: Duration = Duration::from_secs(1);
-const POINTER: &str = "connections/conn/commit-pointer.json";
+const POINTER: &str = "pipelines/conn/commit-pointer.json";
 
 /// The clock an hour behind the time the run was claimed at.
 fn stepped_back() -> DateTime<Utc> {
@@ -50,7 +50,7 @@ fn assert_readable(store: &mut MemoryStore, run: &str) -> RunManifest {
     manifest
 }
 
-/// The connection's next run commits and its manifest reads.
+/// The pipeline's next run commits and its manifest reads.
 fn assert_next_run_proceeds(store: &mut MemoryStore) {
     commit_for_test(
         store,

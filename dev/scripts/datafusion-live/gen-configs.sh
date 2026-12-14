@@ -31,10 +31,10 @@ additionalProperties: true'
 
 indent() { sed "s/^/$1/"; }
 
-# An extract connection: source.yaml, connection.yaml, destination.yaml of one origin.
+# An extract pipeline: source.yaml, pipeline.yaml, destination.yaml of one origin.
 write_origin() {
     local dir="$1" id="$2" prefix="$3" manifest="$4" config="$5" streams="$6"
-    cloud_proof_require_connection_id "$id"
+    cloud_proof_require_pipeline_id "$id"
     mkdir -p -- "$dir"
     cat >"$dir/source.yaml" <<EOF
 api_version: runnel/v1
@@ -57,7 +57,7 @@ EOF
 api_version: runnel/v1
 id: $id
 destination: destination.yaml
-kind: connection
+kind: pipeline
 limits:
   max_requests: 200
 output:
@@ -73,7 +73,7 @@ EOF
         for stream in $streams; do
             printf -- '- name: %s\n  sync_mode: full_refresh\n' "$stream"
         done
-    } >"$dir/connection.yaml"
+    } >"$dir/pipeline.yaml"
 }
 
 # The declared table schema of each transform output, as YAML under stream_schemas.
@@ -171,8 +171,8 @@ EOF
 # A runnel-view project with a transform block. $5 is corr or scale; $6 is the SQL directory.
 write_derived() {
     local dir="$1" id="$2" origin="$3" prefix="$4" kind="$5" sqldir="$6" streams blocks schemas
-    cloud_proof_require_connection_id "$id"
-    cloud_proof_require_connection_id "$origin"
+    cloud_proof_require_pipeline_id "$id"
+    cloud_proof_require_pipeline_id "$origin"
     mkdir -p -- "$dir/sql"
     if [[ "$kind" == corr ]]; then
         streams="pokemon type ability"
@@ -201,7 +201,7 @@ source:
   id: pokemon-view
   type: view
   manifest: source.yaml
-connection: connection.yaml
+pipeline: pipeline.yaml
 destination:
   type: gcs
   config: destination.yaml
@@ -211,7 +211,7 @@ EOF
 api_version: runnel/v1
 kind: runnel-view
 origin:
-  connection_id: $origin
+  pipeline_id: $origin
   bucket: $CLOUD_PROOF_BUCKET
   format: parquet
 streams:
@@ -222,7 +222,7 @@ EOF
         printf 'id: %s\nstreams:\n' "$id"
         for stream in $streams; do printf '  - name: %s\n    sync_mode: incremental\n' "$stream"; done
         printf 'transform:\n  outputs:\n%s\n' "$blocks"
-    } >"$dir/connection.yaml"
+    } >"$dir/pipeline.yaml"
     cat >"$dir/destination.yaml" <<EOF
 type: gcs
 bucket: $CLOUD_PROOF_BUCKET
@@ -294,7 +294,7 @@ echo "proof: configs written to $CONFIGS" >&2
 if [[ -x "$CLOUD_PROOF_BIN" ]]; then
     cloud_proof_require_binary
     for config in origin bulk; do
-        "$CLOUD_PROOF_BIN" validate --connection "$CONFIGS/$config/connection.yaml" --json >/dev/null
+        "$CLOUD_PROOF_BIN" validate --pipeline "$CONFIGS/$config/pipeline.yaml" --json >/dev/null
         echo "PASS validate $config (document form)"
     done
     for config in derived derived-fail derived-mismatch derived-live scale1 scale10 scale100; do

@@ -6,15 +6,15 @@ use runnel_core::commit::{
 use runnel_core::execution::MemoryMetrics;
 use runnel_core::mapping::OutputIdentity;
 
-const CONNECTION: &str = "conn-1";
+const PIPELINE: &str = "conn-1";
 const RUN: &str = "run-1";
 const ATTEMPT: &str = "attempt-1";
 
 // Literals captured from the code before the validators moved; the adapters must keep producing them.
-const PINNED_RECORD_JSON: &str = r##"{"memory_estimate":{"limit_bytes":1048576,"peak_bytes":4096,"waits":0,"wait_micros":0,"forced_admissions":0,"rejections":0,"streamed_pages":0,"selected_pages":0,"buffered_pages":0},"schema_version":1,"connection_id":"conn-1","run_id":"run-1","attempt_id":"attempt-1","destination_identity":"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee","created_at":"2026-11-01T10:00:00Z","finished_at":"2026-11-01T10:05:00Z","manifest_inputs":{"schema_version":1,"source_sha256":"1111111111111111111111111111111111111111111111111111111111111111","source_semantic_sha256":"2222222222222222222222222222222222222222222222222222222222222222","connection_sha256":"3333333333333333333333333333333333333333333333333333333333333333","connection_semantic_sha256":"4444444444444444444444444444444444444444444444444444444444444444","destination_sha256":"5555555555555555555555555555555555555555555555555555555555555555","destination_semantic_sha256":"6666666666666666666666666666666666666666666666666666666666666666","source_type":null,"destination_type":"duckdb","destination_bucket":"","selected_streams":2,"selected_stream_names":["orders","customers"],"runtime_execution_id":"jobs/runnel-1/executions/run-1"},"cursor_boundaries":{"orders":"7777777777777777777777777777777777777777777777777777777777777777"},"resolved_secret_versions":{},"outputs":[{"stream":"orders","identity":{"schema":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","format":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},"target":{"project":"local","dataset":"raw","table":"orders"},"mode":"append","source_mode":"incremental","records":3},{"stream":"customers","identity":{"schema":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","format":"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"},"target":{"project":"local","dataset":"raw","table":"customers"},"mode":"overwrite","source_mode":"full_refresh","records":2}],"cursor_states":{"orders":{"schema_version":2,"kind":"datetime","identity":{"manifest_version":"1","manifest_sha256":"8888888888888888888888888888888888888888888888888888888888888888","cursor_definition_sha256":"9999999999999999999999999999999999999999999999999999999999999999"},"sync_mode":"incremental","value":"2026-11-01T10:00:00Z"}},"total_records":5,"windows_remaining":true,"partition_states_evicted":3}"##;
+const PINNED_RECORD_JSON: &str = r##"{"memory_estimate":{"limit_bytes":1048576,"peak_bytes":4096,"waits":0,"wait_micros":0,"forced_admissions":0,"rejections":0,"streamed_pages":0,"selected_pages":0,"buffered_pages":0},"schema_version":1,"pipeline_id":"conn-1","run_id":"run-1","attempt_id":"attempt-1","destination_identity":"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee","created_at":"2026-11-01T10:00:00Z","finished_at":"2026-11-01T10:05:00Z","manifest_inputs":{"schema_version":1,"source_sha256":"1111111111111111111111111111111111111111111111111111111111111111","source_semantic_sha256":"2222222222222222222222222222222222222222222222222222222222222222","pipeline_sha256":"3333333333333333333333333333333333333333333333333333333333333333","pipeline_semantic_sha256":"4444444444444444444444444444444444444444444444444444444444444444","destination_sha256":"5555555555555555555555555555555555555555555555555555555555555555","destination_semantic_sha256":"6666666666666666666666666666666666666666666666666666666666666666","source_type":null,"destination_type":"duckdb","destination_bucket":"","selected_streams":2,"selected_stream_names":["orders","customers"],"runtime_execution_id":"jobs/runnel-1/executions/run-1"},"cursor_boundaries":{"orders":"7777777777777777777777777777777777777777777777777777777777777777"},"resolved_secret_versions":{},"outputs":[{"stream":"orders","identity":{"schema":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","format":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},"target":{"project":"local","dataset":"raw","table":"orders"},"mode":"append","source_mode":"incremental","records":3},{"stream":"customers","identity":{"schema":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","format":"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"},"target":{"project":"local","dataset":"raw","table":"customers"},"mode":"overwrite","source_mode":"full_refresh","records":2}],"cursor_states":{"orders":{"schema_version":2,"kind":"datetime","identity":{"manifest_version":"1","manifest_sha256":"8888888888888888888888888888888888888888888888888888888888888888","cursor_definition_sha256":"9999999999999999999999999999999999999999999999999999999999999999"},"sync_mode":"incremental","value":"2026-11-01T10:00:00Z"}},"total_records":5,"windows_remaining":true,"partition_states_evicted":3}"##;
 const PINNED_RECORD_SHA256: &str =
-    "090ac9b62a16ebd2803f935b3e7af29d4877ecf10eac324350d639cd38a647ba";
-const PINNED_MANIFEST_JSON: &str = r##"{"schema_version":1,"connection_id":"conn-1","run_id":"run-1","attempt_id":"attempt-1","status":"succeeded","created_at":"2026-11-01T10:00:00Z","finished_at":"2026-11-01T10:05:00Z","configuration":{"schema_version":1,"source_sha256":"1111111111111111111111111111111111111111111111111111111111111111","source_semantic_sha256":"2222222222222222222222222222222222222222222222222222222222222222","connection_sha256":"3333333333333333333333333333333333333333333333333333333333333333","connection_semantic_sha256":"4444444444444444444444444444444444444444444444444444444444444444","destination_sha256":"5555555555555555555555555555555555555555555555555555555555555555","destination_semantic_sha256":"6666666666666666666666666666666666666666666666666666666666666666","source_type":null,"destination_type":"duckdb","destination_bucket":"","selected_streams":2,"selected_stream_names":["orders","customers"],"runtime_execution_id":"jobs/runnel-1/executions/run-1"},"counts":{"records":5,"output_objects":0,"output_tables":2},"outputs":[],"external_outputs":[{"stream":"orders","identity":{"schema":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","format":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},"target":{"project":"local","dataset":"raw","table":"orders"},"mode":"append","source_mode":"incremental","records":3},{"stream":"customers","identity":{"schema":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","format":"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"},"target":{"project":"local","dataset":"raw","table":"customers"},"mode":"overwrite","source_mode":"full_refresh","records":2}],"cursor_boundaries":{"orders":"7777777777777777777777777777777777777777777777777777777777777777"},"safe_error_code":null,"memory_estimate":{"limit_bytes":1048576,"peak_bytes":4096,"waits":0,"wait_micros":0,"forced_admissions":0,"rejections":0,"streamed_pages":0,"selected_pages":0,"buffered_pages":0},"windows_remaining":true,"partition_states_evicted":3}"##;
+    "f0865d6c353c968d7681169607815634c3c3c082d3e5e33cbb9faf8a531d4c4c";
+const PINNED_MANIFEST_JSON: &str = r##"{"schema_version":1,"pipeline_id":"conn-1","run_id":"run-1","attempt_id":"attempt-1","status":"succeeded","created_at":"2026-11-01T10:00:00Z","finished_at":"2026-11-01T10:05:00Z","configuration":{"schema_version":1,"source_sha256":"1111111111111111111111111111111111111111111111111111111111111111","source_semantic_sha256":"2222222222222222222222222222222222222222222222222222222222222222","pipeline_sha256":"3333333333333333333333333333333333333333333333333333333333333333","pipeline_semantic_sha256":"4444444444444444444444444444444444444444444444444444444444444444","destination_sha256":"5555555555555555555555555555555555555555555555555555555555555555","destination_semantic_sha256":"6666666666666666666666666666666666666666666666666666666666666666","source_type":null,"destination_type":"duckdb","destination_bucket":"","selected_streams":2,"selected_stream_names":["orders","customers"],"runtime_execution_id":"jobs/runnel-1/executions/run-1"},"counts":{"records":5,"output_objects":0,"output_tables":2},"outputs":[],"external_outputs":[{"stream":"orders","identity":{"schema":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","format":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},"target":{"project":"local","dataset":"raw","table":"orders"},"mode":"append","source_mode":"incremental","records":3},{"stream":"customers","identity":{"schema":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","format":"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"},"target":{"project":"local","dataset":"raw","table":"customers"},"mode":"overwrite","source_mode":"full_refresh","records":2}],"cursor_boundaries":{"orders":"7777777777777777777777777777777777777777777777777777777777777777"},"safe_error_code":null,"memory_estimate":{"limit_bytes":1048576,"peak_bytes":4096,"waits":0,"wait_micros":0,"forced_admissions":0,"rejections":0,"streamed_pages":0,"selected_pages":0,"buffered_pages":0},"windows_remaining":true,"partition_states_evicted":3}"##;
 const PINNED_STATUS_DEBUG: &str = r##"TerminalRunStatus { status: Succeeded, attempt_id: "attempt-1", created_at: 2026-11-01T10:00:00Z, finished_at: 2026-11-01T10:05:00Z, destination_bucket: "", destination_type: "duckdb", runtime_execution_id: Some("jobs/runnel-1/executions/run-1"), safe_error_code: None, http_error: None, memory_estimate: Some(MemoryMetrics { limit_bytes: 1048576, peak_bytes: 4096, waits: 0, wait_micros: 0, forced_admissions: 0, rejections: 0, streamed_pages: 0, skipped_read_ahead: 0, selected_pages: 0, buffered_pages: 0 }) }"##;
 
 fn digest(fill: char) -> String {
@@ -22,7 +22,7 @@ fn digest(fill: char) -> String {
 }
 
 fn record_path(attempt: &str) -> String {
-    format!("{DUCKDB_COMMIT_PREFIX}/{CONNECTION}/{RUN}/{attempt}.json")
+    format!("{DUCKDB_COMMIT_PREFIX}/{PIPELINE}/{RUN}/{attempt}.json")
 }
 
 /// One incremental stream (`orders`, append, with a cursor) and one full-refresh
@@ -82,7 +82,7 @@ fn fixed_record() -> DuckDbCommitRecord {
         }),
         source_schema_observations: BTreeMap::new(),
         schema_version: POINTER_SCHEMA_VERSION,
-        connection_id: CONNECTION.into(),
+        pipeline_id: PIPELINE.into(),
         run_id: RUN.into(),
         attempt_id: ATTEMPT.into(),
         destination_identity: digest('e'),
@@ -92,8 +92,8 @@ fn fixed_record() -> DuckDbCommitRecord {
             schema_version: MANIFEST_INPUTS_SCHEMA_VERSION,
             source_sha256: digest('1'),
             source_semantic_sha256: digest('2'),
-            connection_sha256: digest('3'),
-            connection_semantic_sha256: digest('4'),
+            pipeline_sha256: digest('3'),
+            pipeline_semantic_sha256: digest('4'),
             destination_sha256: digest('5'),
             destination_semantic_sha256: digest('6'),
             source_type: None,
@@ -154,14 +154,14 @@ fn duckdb_terminal_projection_is_pinned() {
     );
     assert_eq!(reference.sha256, PINNED_RECORD_SHA256);
     let manifest = DuckDbTerminalRecords
-        .run_manifest(&reference, &bytes, CONNECTION, RUN)
+        .run_manifest(&reference, &bytes, PIPELINE, RUN)
         .unwrap();
     assert_eq!(
         serde_json::to_string(&manifest).unwrap(),
         PINNED_MANIFEST_JSON
     );
     let status = DuckDbTerminalRecords
-        .run_status(&reference, &bytes, CONNECTION, RUN)
+        .run_status(&reference, &bytes, PIPELINE, RUN)
         .unwrap();
     assert_eq!(format!("{status:?}"), PINNED_STATUS_DEBUG);
 }
@@ -175,8 +175,8 @@ fn duckdb_validator_matrix_is_pinned() {
         ("baseline", |_| {}, |_| {}, true),
         ("schema version", |r| r.schema_version += 1, |_| {}, false),
         (
-            "connection",
-            |r| r.connection_id = "other".into(),
+            "pipeline",
+            |r| r.pipeline_id = "other".into(),
             |_| {},
             false,
         ),
@@ -252,7 +252,7 @@ fn duckdb_validator_matrix_is_pinned() {
         let bytes = serde_json::to_vec(&record).unwrap();
         let mut reference = object_ref(&record_path(ATTEMPT), 1, &bytes).unwrap();
         edit_reference(&mut reference);
-        let result = validate_commit_record(&record, &reference, CONNECTION, RUN);
+        let result = validate_commit_record(&record, &reference, PIPELINE, RUN);
         let observed = match result {
             Ok(()) => true,
             Err(CommitError::InvalidManifest) => false,

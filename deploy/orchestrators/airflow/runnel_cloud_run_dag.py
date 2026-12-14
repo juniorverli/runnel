@@ -27,7 +27,7 @@ from airflow.providers.google.cloud.operators.cloud_run import CloudRunExecuteJo
 PROJECT_ID = "example-project"
 REGION = "us-central1"
 JOB_NAME = "runnel-batch"
-CONNECTION_PATH = "gs://example-config-bucket/_runnel/config/connections/example-connection.yaml"
+PIPELINE_PATH = "gs://example-config-bucket/_runnel/config/pipelines/example-pipeline.yaml"
 
 with DAG(
     dag_id="runnel_cloud_run_extract",
@@ -42,7 +42,7 @@ with DAG(
     },
     tags=["runnel", "example"],
 ) as dag:
-    # A non-zero exit code (2 invalid config, 3 failed/connection_active, 4 cancelled, 101 panic)
+    # A non-zero exit code (2 invalid config, 3 failed/pipeline_active, 4 cancelled, 101 panic)
     # fails the Cloud Run Job execution and marks this Airflow task failed.
     extract = CloudRunExecuteJobOperator(
         task_id="runnel_run",
@@ -54,8 +54,8 @@ with DAG(
                 {
                     "args": [
                         "run",
-                        "--connection",
-                        CONNECTION_PATH,
+                        "--pipeline",
+                        PIPELINE_PATH,
                         "--idempotency-key",
                         "airflow-{{ dag.dag_id }}-{{ ts_nodash }}-try-{{ ti.try_number }}",
                         "--json",

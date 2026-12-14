@@ -141,7 +141,7 @@ fn stream(name: &str, auth: &Value) -> Value {
         "record_selector":{"type":"RecordSelector","extractor":{"type":"DpathExtractor","field_path":["items"]}}}})
 }
 
-/// One `items` stream with `auth`, and a connection whose `secrets` are
+/// One `items` stream with `auth`, and a pipeline whose `secrets` are
 /// Secret Manager references.
 fn documents(auth: Value, secrets: &[&str]) -> (Value, Value) {
     let references: Map<String, Value> = secrets
@@ -180,11 +180,11 @@ fn a_token_url_read_from_config_may_carry_a_query_but_a_written_one_may_not() {
     };
     let secrets: &[&str] = &["client_id", "client_secret"];
     let build = |endpoint: &str, token_url: Option<&str>| {
-        let (source, mut connection) = documents(grant(endpoint), secrets);
+        let (source, mut pipeline) = documents(grant(endpoint), secrets);
         if let Some(url) = token_url {
-            connection["config"]["token_url"] = json!(url);
+            pipeline["config"]["token_url"] = json!(url);
         }
-        compile(&source, &connection)
+        compile(&source, &pipeline)
     };
     let read = "{{ config.get('token_url', 'https://auth.example.invalid/token?grant_type=client_credentials&scope=org') }}";
     // The default, or the operator's own URL, may name a scope in its query.
@@ -216,19 +216,19 @@ fn a_token_endpoint_may_choose_between_https_hosts_with_an_if_else() {
     // lever-hiring: a sandbox host or the live one, picked by an `environment` option.
     let endpoint = "{{ 'https://sandbox.example.invalid/oauth/token' if config['environment'] == 'Sandbox' else 'https://auth.example.invalid/oauth/token' }}";
     let build = |endpoint: &str, environment: &str| {
-        let (source, mut connection) = documents(
+        let (source, mut pipeline) = documents(
             json!({"type":"OAuthAuthenticator","grant_type":"client_credentials",
                 "client_id":"{{ config['client_id'] }}","client_secret":"{{ config['client_secret'] }}",
                 "token_refresh_endpoint":endpoint}),
             &["client_id", "client_secret"],
         );
-        connection["config"]["environment"] = json!(environment);
-        compile(&source, &connection)
+        pipeline["config"]["environment"] = json!(environment);
+        compile(&source, &pipeline)
     };
     assert!(build(endpoint, "Sandbox").is_ok());
     assert!(build(endpoint, "Production").is_ok());
     // What the choice renders is still checked: another scheme, a secret key, or a clock is not
-    // an endpoint. Plain `http` is a scheme the connection's `insecure_http_hosts` decides on.
+    // an endpoint. Plain `http` is a scheme the pipeline's `insecure_http_hosts` decides on.
     assert!(
         build(
             "{{ 'ftp://a.example.invalid/t' if config['environment'] == 'Sandbox' else 'https://b.example.invalid/t' }}",
@@ -253,17 +253,17 @@ fn a_token_endpoint_may_choose_between_https_hosts_with_an_if_else() {
 }
 
 fn plan(auth: Value, secrets: &[&str]) -> ExecutionPlan {
-    let (source, connection) = documents(auth, secrets);
-    compile(&source, &connection).unwrap()
+    let (source, pipeline) = documents(auth, secrets);
+    compile(&source, &pipeline).unwrap()
 }
 
 /// One page per record: a `PageIncrement` paginator with page size 1.
 fn paged(auth: Value, secrets: &[&str]) -> ExecutionPlan {
-    let (mut source, connection) = documents(auth, secrets);
+    let (mut source, pipeline) = documents(auth, secrets);
     source["streams"][0]["retriever"]["paginator"] = json!({"type":"DefaultPaginator",
         "pagination_strategy":{"type":"PageIncrement","page_size":1,"start_from_page":1},
         "page_token_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"page"}});
-    compile(&source, &connection).unwrap()
+    compile(&source, &pipeline).unwrap()
 }
 
 fn run(
@@ -301,9 +301,9 @@ fn assert_clean(text: &str) {
 fn an_oauth_client_id_may_be_a_plain_config_value_but_the_secret_may_not() {
     // harvest and lever-hiring: the spec marks the client secret and the refresh token
     // `secret` and leaves the client ID, which names the application, plain.
-    let (source, mut connection) = documents(refresh_grant(), &["client_secret", "refresh_token"]);
-    connection["config"]["client_id"] = json!("plain-id");
-    let plan = compile(&source, &connection).unwrap();
+    let (source, mut pipeline) = documents(refresh_grant(), &["client_secret", "refresh_token"]);
+    pipeline["config"]["client_id"] = json!("plain-id");
+    let plan = compile(&source, &pipeline).unwrap();
     let clock = TestClock::default();
     let mut http = Http::new(&clock, vec![token("CANARY-ACCESS-1", json!(3600)), page(1)]);
     run(&plan, &mut http, &clock, &Limits::default()).0.unwrap();
@@ -319,14 +319,14 @@ fn an_oauth_client_id_may_be_a_plain_config_value_but_the_secret_may_not() {
     );
     // The secret and the refresh token stay references, and a client ID that is neither
     // mapped nor set is no credential at all.
-    let (source, mut connection) = documents(refresh_grant(), &["client_id", "refresh_token"]);
-    connection["config"]["client_secret"] = json!("plain-secret");
-    assert!(compile(&source, &connection).is_err());
-    let (source, mut connection) = documents(refresh_grant(), &["client_id", "client_secret"]);
-    connection["config"]["refresh_token"] = json!("plain-token");
-    assert!(compile(&source, &connection).is_err());
-    let (source, connection) = documents(refresh_grant(), &["client_secret", "refresh_token"]);
-    assert!(compile(&source, &connection).is_err());
+    let (source, mut pipeline) = documents(refresh_grant(), &["client_id", "refresh_token"]);
+    pipeline["config"]["client_secret"] = json!("plain-secret");
+    assert!(compile(&source, &pipeline).is_err());
+    let (source, mut pipeline) = documents(refresh_grant(), &["client_id", "client_secret"]);
+    pipeline["config"]["refresh_token"] = json!("plain-token");
+    assert!(compile(&source, &pipeline).is_err());
+    let (source, pipeline) = documents(refresh_grant(), &["client_secret", "refresh_token"]);
+    assert!(compile(&source, &pipeline).is_err());
 }
 
 #[test]
@@ -340,9 +340,9 @@ fn an_empty_refresh_token_is_sent_empty_as_the_cdk_sends_it() {
         "refresh_token":"",
         "token_refresh_endpoint":"https://auth.example.invalid/token"
     });
-    let (source, mut connection) = documents(auth.clone(), &["client_secret"]);
-    connection["config"]["client_id"] = json!("plain-id");
-    let plan = compile(&source, &connection).unwrap();
+    let (source, mut pipeline) = documents(auth.clone(), &["client_secret"]);
+    pipeline["config"]["client_id"] = json!("plain-id");
+    let plan = compile(&source, &pipeline).unwrap();
     let clock = TestClock::default();
     let mut http = Http::new(&clock, vec![token("CANARY-ACCESS-1", json!(3600)), page(1)]);
     run(&plan, &mut http, &clock, &Limits::default()).0.unwrap();
@@ -361,9 +361,9 @@ fn an_empty_refresh_token_is_sent_empty_as_the_cdk_sends_it() {
     for text in ["literal-token", " "] {
         let mut changed = auth.clone();
         changed["refresh_token"] = json!(text);
-        let (source, mut connection) = documents(changed, &["client_secret"]);
-        connection["config"]["client_id"] = json!("plain-id");
-        assert!(compile(&source, &connection).is_err(), "{text:?}");
+        let (source, mut pipeline) = documents(changed, &["client_secret"]);
+        pipeline["config"]["client_id"] = json!("plain-id");
+        assert!(compile(&source, &pipeline).is_err(), "{text:?}");
     }
 }
 
@@ -378,8 +378,8 @@ fn a_token_endpoint_may_read_a_secret_in_its_path_after_a_literal_host() {
     };
     let secrets: &[&str] = &["client_id", "client_secret", "tenant_id"];
     let endpoint = "https://auth.example.invalid/{{ config['tenant_id'] }}/oauth2/v2.0/token";
-    let (source, connection) = documents(grant(endpoint), secrets);
-    let plan = compile(&source, &connection).unwrap();
+    let (source, pipeline) = documents(grant(endpoint), secrets);
+    let plan = compile(&source, &pipeline).unwrap();
     let clock = TestClock::default();
     let mut http = Http::new(&clock, vec![token("CANARY-ACCESS-1", json!(3600)), page(1)]);
     run(&plan, &mut http, &clock, &Limits::default()).0.unwrap();
@@ -391,7 +391,7 @@ fn a_token_endpoint_may_read_a_secret_in_its_path_after_a_literal_host() {
     // A nested leaf (microsoft-teams: `credentials.tenant_id`) reads the same way.
     let nested =
         "https://auth.example.invalid/{{ config['credentials']['tenant_id'] }}/oauth2/token";
-    let (source, connection) = nested_documents(
+    let (source, pipeline) = nested_documents(
         json!({"type":"OAuthAuthenticator","grant_type":"client_credentials",
             "client_id":"{{ config['credentials']['client_id'] }}",
             "client_secret":"{{ config['credentials']['client_secret'] }}",
@@ -402,7 +402,7 @@ fn a_token_endpoint_may_read_a_secret_in_its_path_after_a_literal_host() {
             "credentials.tenant_id",
         ],
     );
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(&clock, vec![token("CANARY-ACCESS-2", json!(3600)), page(1)]);
     run(&plan, &mut http, &clock, &Limits::default()).0.unwrap();
     assert_eq!(
@@ -418,8 +418,8 @@ fn a_token_endpoint_may_read_a_secret_in_its_path_after_a_literal_host() {
         "{{ config['tenant_id'] }}/oauth2/token",
         "https://auth.example.invalid/token?tenant={{ config['tenant_id'] }}",
     ] {
-        let (source, connection) = documents(grant(refused), secrets);
-        assert!(compile(&source, &connection).is_err(), "{refused}");
+        let (source, pipeline) = documents(grant(refused), secrets);
+        assert!(compile(&source, &pipeline).is_err(), "{refused}");
     }
 }
 
@@ -628,13 +628,13 @@ fn oauth_token_is_refreshed_mid_run_before_it_expires() {
 fn oauth_retry_after_expiry_sends_a_refreshed_token() {
     let mut auth = refresh_grant();
     auth["expires_in_name"] = json!("lifetime");
-    let (mut source, connection) = documents(auth, GRANT_SECRETS);
+    let (mut source, pipeline) = documents(auth, GRANT_SECRETS);
     source["streams"][0]["retriever"]["requester"]["error_handler"] = json!({
         "type":"DefaultErrorHandler",
         "response_filters":[{"type":"HttpResponseFilter","http_codes":[503],"action":"RETRY"}],
         "backoff_strategies":[{"type":"ConstantBackoffStrategy","backoff_time_in_seconds":70}]
     });
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let clock = TestClock::default();
     let mut http = Http::new(
         &clock,
@@ -672,13 +672,13 @@ fn oauth_retry_after_expiry_sends_a_refreshed_token() {
 
 #[test]
 fn oauth_streams_with_one_declaration_share_a_token() {
-    let (mut source, connection) = documents(refresh_grant(), GRANT_SECRETS);
+    let (mut source, pipeline) = documents(refresh_grant(), GRANT_SECRETS);
     source["streams"]
         .as_array_mut()
         .unwrap()
         .push(stream("other", &refresh_grant()));
     source["check"]["stream_names"] = json!(["items", "other"]);
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let clock = TestClock::default();
     let mut http = Http::new(
         &clock,
@@ -1032,7 +1032,7 @@ fn oauth_unsupported_fields_and_forms_fail_compilation() {
     supplied_with_endpoint["token_refresh_endpoint"] = json!("https://auth.example.invalid/token");
     for (auth, expected) in [
         (
-            // The default path is no secret reference of this connection (AD-7: rotation needs one).
+            // The default path is no secret reference of this pipeline (AD-7: rotation needs one).
             with("refresh_token_updater", json!({})),
             ExecutionError::RefreshTokenUpdater,
         ),
@@ -1145,19 +1145,19 @@ fn oauth_unsupported_fields_and_forms_fail_compilation() {
             ExecutionError::Secret,
         ),
     ] {
-        let (source, connection) = documents(auth.clone(), GRANT_SECRETS);
+        let (source, pipeline) = documents(auth.clone(), GRANT_SECRETS);
         assert_eq!(
-            compile(&source, &connection).err(),
+            compile(&source, &pipeline).err(),
             Some(expected.clone()),
             "{auth}"
         );
     }
     // An explicit Authorization request header would collide with the token.
-    let (mut source, connection) = documents(base, GRANT_SECRETS);
+    let (mut source, pipeline) = documents(base, GRANT_SECRETS);
     source["streams"][0]["retriever"]["requester"]["request_headers"] =
         json!({"authorization":"spoof"});
     assert_eq!(
-        compile(&source, &connection).err(),
+        compile(&source, &pipeline).err(),
         Some(ExecutionError::Collision)
     );
 }
@@ -1261,31 +1261,31 @@ fn oauth_endpoint_config_values_cannot_reshape_the_url() {
         (json!(""), false),
         (json!(["acme"]), false),
     ] {
-        let (source, mut connection) = documents(auth.clone(), GRANT_SECRETS);
-        connection["config"]["tenant"] = tenant.clone();
-        connection["config"]["realm"] = json!("main");
-        let compiled = compile(&source, &connection);
+        let (source, mut pipeline) = documents(auth.clone(), GRANT_SECRETS);
+        pipeline["config"]["tenant"] = tenant.clone();
+        pipeline["config"]["realm"] = json!("main");
+        let compiled = compile(&source, &pipeline);
         assert_eq!(compiled.is_ok(), accepted, "{tenant}");
         if !accepted {
             assert_eq!(compiled.err(), Some(ExecutionError::UnsafeRequest));
         }
-        let codes = validate(&auth, &connection);
+        let codes = validate(&auth, &pipeline);
         assert_eq!(codes.is_empty(), accepted, "{tenant}: {codes:?}");
         if !accepted {
             assert_eq!(codes, ["RNL-AUTH-OAUTH-ENDPOINT-CONFIG-UNSAFE"]);
         }
     }
     // Probe: a host-steering value never reaches the port.
-    let (source, mut connection) = documents(auth, GRANT_SECRETS);
-    connection["config"]["tenant"] = json!("evil.example/x?");
-    connection["config"]["realm"] = json!("main");
-    assert!(compile(&source, &connection).is_err());
+    let (source, mut pipeline) = documents(auth, GRANT_SECRETS);
+    pipeline["config"]["tenant"] = json!("evil.example/x?");
+    pipeline["config"]["realm"] = json!("main");
+    assert!(compile(&source, &pipeline).is_err());
 }
 
 /// The validation codes for `auth` as a requester's authenticator, with the
-/// connection's config and secret references.
-fn validate(auth: &Value, connection: &Value) -> Vec<&'static str> {
-    let references = connection["secrets"]
+/// pipeline's config and secret references.
+fn validate(auth: &Value, pipeline: &Value) -> Vec<&'static str> {
+    let references = pipeline["secrets"]
         .as_object()
         .unwrap()
         .keys()
@@ -1298,7 +1298,7 @@ fn validate(auth: &Value, connection: &Value) -> Vec<&'static str> {
         &requester,
         "",
         &references,
-        connection["config"].as_object().unwrap(),
+        pipeline["config"].as_object().unwrap(),
         &mut errors,
     );
     errors.into_iter().map(|e| e.code).collect()
@@ -1439,7 +1439,7 @@ fn oauth_validation_and_compilation_share_one_verdict() {
             false,
             "RNL-SECRET-REFERENCE-REQUIRED",
         ),
-        // A client ID names the application: a plain config value the connection sets may carry
+        // A client ID names the application: a plain config value the pipeline sets may carry
         // it (harvest, lever-hiring); a key it neither sets nor maps does not.
         (with("client_id", json!("{{ config['tenant'] }}")), true, ""),
         (
@@ -1449,14 +1449,14 @@ fn oauth_validation_and_compilation_share_one_verdict() {
         ),
     ];
     for (auth, accepted, code) in cases {
-        let (source, mut connection) = documents(auth.clone(), GRANT_SECRETS);
-        let config = connection["config"].as_object_mut().unwrap();
+        let (source, mut pipeline) = documents(auth.clone(), GRANT_SECRETS);
+        let config = pipeline["config"].as_object_mut().unwrap();
         config.insert("scheme".into(), json!("https"));
         config.insert("insecure".into(), json!("ftp"));
         config.insert("realm".into(), json!("token"));
         config.insert("url".into(), json!("https://auth.example.invalid/token"));
-        let compiled = compile(&source, &connection).is_ok();
-        let codes = validate(&auth, &connection);
+        let compiled = compile(&source, &pipeline).is_ok();
+        let codes = validate(&auth, &pipeline);
         assert_eq!(compiled, accepted, "compile: {auth}");
         assert_eq!(codes.is_empty(), accepted, "validate: {auth}: {codes:?}");
         if !accepted {
@@ -1485,15 +1485,15 @@ fn nested_grant() -> Value {
 
 /// The literal half of the `credentials` object; the secret leaves are references.
 fn nested_documents(auth: Value, secrets: &[&str]) -> (Value, Value) {
-    let (source, mut connection) = documents(auth, secrets);
-    connection["config"]["credentials"] = json!({"auth_method":"oauth2.0"});
-    (source, connection)
+    let (source, mut pipeline) = documents(auth, secrets);
+    pipeline["config"]["credentials"] = json!({"auth_method":"oauth2.0"});
+    (source, pipeline)
 }
 
 #[test]
 fn oauth_reads_its_credentials_from_leaves_of_an_object_field() {
-    let (source, connection) = nested_documents(nested_grant(), NESTED_GRANT_SECRETS);
-    let plan = compile(&source, &connection).unwrap();
+    let (source, pipeline) = nested_documents(nested_grant(), NESTED_GRANT_SECRETS);
+    let plan = compile(&source, &pipeline).unwrap();
     let clock = TestClock::default();
     let mut http = Http::new(&clock, vec![token("CANARY-ACCESS-1", json!(3600)), page(1)]);
     let (outcome, sink) = run(&plan, &mut http, &clock, &Limits::default());
@@ -1533,9 +1533,9 @@ fn a_selective_authenticator_drops_a_stream_name_pasted_into_it() {
             }
         });
         a[extra.0] = extra.1;
-        let (source, mut connection) = nested_documents(a, &["credentials.api_key"]);
-        connection["config"]["credentials"]["auth_method"] = "api_key".into();
-        compile(&source, &connection)
+        let (source, mut pipeline) = nested_documents(a, &["credentials.api_key"]);
+        pipeline["config"]["credentials"]["auth_method"] = "api_key".into();
+        compile(&source, &pipeline)
     };
     assert!(selective(("name", json!("opportunities"))).is_ok());
     // Anything that is not a plain stream field stays refused.
@@ -1554,7 +1554,7 @@ fn a_selective_authenticator_chooses_by_the_literal_half_of_the_object() {
         }
     });
     // OAuth selected.
-    let (source, connection) = nested_documents(
+    let (source, pipeline) = nested_documents(
         selective.clone(),
         &[
             "credentials.client_id",
@@ -1563,14 +1563,14 @@ fn a_selective_authenticator_chooses_by_the_literal_half_of_the_object() {
             "credentials.api_key",
         ],
     );
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let clock = TestClock::default();
     let mut http = Http::new(&clock, vec![token("CANARY-ACCESS-1", json!(3600)), page(1)]);
     run(&plan, &mut http, &clock, &Limits::default()).0.unwrap();
     assert_eq!(http.sent[0].url, "https://auth.example.invalid/token");
 
     // API key selected: only the bearer secret is used, no token request.
-    let (source, mut connection) = nested_documents(
+    let (source, mut pipeline) = nested_documents(
         selective,
         &[
             "credentials.client_id",
@@ -1579,8 +1579,8 @@ fn a_selective_authenticator_chooses_by_the_literal_half_of_the_object() {
             "credentials.api_key",
         ],
     );
-    connection["config"]["credentials"]["auth_method"] = "api_key".into();
-    let plan = compile(&source, &connection).unwrap();
+    pipeline["config"]["credentials"]["auth_method"] = "api_key".into();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(&clock, vec![page(1)]);
     run(&plan, &mut http, &clock, &Limits::default()).0.unwrap();
     assert_eq!(
@@ -1598,37 +1598,37 @@ fn a_selection_that_points_at_a_secret_leaf_cannot_be_made() {
         "authenticators":{"x": {"type":"BearerAuthenticator","api_token":"{{ config['credentials']['api_key'] }}"}}
     });
     // `auth_method` is itself a secret reference, so the compile-time config does not hold it.
-    let (source, mut connection) = nested_documents(
+    let (source, mut pipeline) = nested_documents(
         selective,
         &["credentials.api_key", "credentials.auth_method"],
     );
-    connection["config"]["credentials"] = json!({});
-    assert!(compile(&source, &connection).is_err());
+    pipeline["config"]["credentials"] = json!({});
+    assert!(compile(&source, &pipeline).is_err());
 }
 
 #[test]
 fn a_secret_leaf_and_a_literal_at_the_same_path_collide_before_any_effect() {
-    let (source, mut connection) = nested_documents(nested_grant(), NESTED_GRANT_SECRETS);
-    connection["config"]["credentials"]["client_secret"] = "literal".into();
+    let (source, mut pipeline) = nested_documents(nested_grant(), NESTED_GRANT_SECRETS);
+    pipeline["config"]["credentials"]["client_secret"] = "literal".into();
     assert!(matches!(
-        compile(&source, &connection),
+        compile(&source, &pipeline),
         Err(ExecutionError::Collision)
     ));
     // A literal where the path needs an object.
-    let (source, mut connection) = nested_documents(nested_grant(), NESTED_GRANT_SECRETS);
-    connection["config"]["credentials"] = json!("flat");
+    let (source, mut pipeline) = nested_documents(nested_grant(), NESTED_GRANT_SECRETS);
+    pipeline["config"]["credentials"] = json!("flat");
     assert!(matches!(
-        compile(&source, &connection),
+        compile(&source, &pipeline),
         Err(ExecutionError::Collision)
     ));
 }
 
-/// What a connection run would accept: the manifest audit `load` applies, then compilation.
-fn accepted(source: &Value, connection: &Value) -> bool {
-    let config = connection["config"].as_object().unwrap();
-    let secrets = crate::secret_paths::key_set_of(connection["secrets"].as_object().unwrap());
+/// What a pipeline run would accept: the manifest audit `load` applies, then compilation.
+fn accepted(source: &Value, pipeline: &Value) -> bool {
+    let config = pipeline["config"].as_object().unwrap();
+    let secrets = crate::secret_paths::key_set_of(pipeline["secrets"].as_object().unwrap());
     crate::manifest::audit(source, "", config, &secrets).is_ok()
-        && compile(source, connection).is_ok()
+        && compile(source, pipeline).is_ok()
 }
 
 /// The places a template can sit, each with the way to put one there.
@@ -1696,16 +1696,16 @@ fn a_nested_secret_leaf_is_refused_wherever_a_flat_secret_is() {
     let mut refused = 0;
     for (place, apply) in places() {
         for template in nested {
-            let (mut source, connection) =
+            let (mut source, pipeline) =
                 nested_documents(json!({"type":"NoAuth"}), &["credentials.client_secret"]);
             apply(&mut source, template);
-            let nested_result = accepted(&source, &connection);
+            let nested_result = accepted(&source, &pipeline);
 
-            let (mut source, mut connection) =
+            let (mut source, mut pipeline) =
                 documents(json!({"type":"NoAuth"}), &["client_secret"]);
-            connection["config"]["tenant"] = "acme".into();
+            pipeline["config"]["tenant"] = "acme".into();
             apply(&mut source, &flat(template));
-            let flat_result = accepted(&source, &connection);
+            let flat_result = accepted(&source, &pipeline);
             assert_eq!(
                 nested_result, flat_result,
                 "{place}: {template} is judged differently from its flat twin"
@@ -1721,10 +1721,10 @@ fn a_nested_secret_leaf_is_refused_wherever_a_flat_secret_is() {
 #[test]
 fn the_whole_object_that_holds_a_secret_leaf_is_never_a_request_value() {
     for (place, apply) in places() {
-        let (mut source, connection) =
+        let (mut source, pipeline) =
             nested_documents(json!({"type":"NoAuth"}), &["credentials.client_secret"]);
         apply(&mut source, "{{ config['credentials'] }}");
-        assert!(!accepted(&source, &connection), "{place}");
+        assert!(!accepted(&source, &pipeline), "{place}");
     }
 }
 
@@ -1735,21 +1735,21 @@ fn a_literal_sibling_of_a_secret_leaf_is_refused_where_a_secret_is() {
     for (place, apply) in places() {
         let sibling = "{{ config['credentials']['auth_method'] }}";
         let leaf = "{{ config['credentials']['client_secret'] }}";
-        let (mut source, connection) =
+        let (mut source, pipeline) =
             nested_documents(json!({"type":"NoAuth"}), &["credentials.client_secret"]);
         apply(&mut source, leaf);
-        let leaf_ok = accepted(&source, &connection);
-        let (mut source, connection) =
+        let leaf_ok = accepted(&source, &pipeline);
+        let (mut source, pipeline) =
             nested_documents(json!({"type":"NoAuth"}), &["credentials.client_secret"]);
         apply(&mut source, sibling);
-        assert_eq!(accepted(&source, &connection), leaf_ok, "{place}");
+        assert_eq!(accepted(&source, &pipeline), leaf_ok, "{place}");
     }
 }
 
 #[test]
 fn a_nested_secret_is_not_in_the_error_of_a_failed_run() {
-    let (source, connection) = nested_documents(nested_grant(), NESTED_GRANT_SECRETS);
-    let plan = compile(&source, &connection).unwrap();
+    let (source, pipeline) = nested_documents(nested_grant(), NESTED_GRANT_SECRETS);
+    let plan = compile(&source, &pipeline).unwrap();
     let clock = TestClock::default();
     // The token endpoint refuses: the run fails without echoing any credential.
     let mut http = Http::new(
@@ -1770,9 +1770,9 @@ fn refresh_on_401() -> Value {
 
 #[test]
 fn a_401_refreshes_the_token_and_retries_once_and_a_second_401_fails() {
-    let (mut source, connection) = documents(refresh_grant(), GRANT_SECRETS);
+    let (mut source, pipeline) = documents(refresh_grant(), GRANT_SECRETS);
     source["streams"][0]["retriever"]["requester"]["error_handler"] = refresh_on_401();
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let clock = TestClock::default();
     let mut http = Http::new(
         &clock,
@@ -1816,12 +1816,12 @@ fn a_401_refreshes_the_token_and_retries_once_and_a_second_401_fails() {
 #[test]
 fn refresh_then_retry_needs_a_token_to_refresh() {
     // A static credential has nothing to refresh: the filter is refused at compilation.
-    let (mut source, connection) = documents(
+    let (mut source, pipeline) = documents(
         json!({"type":"BearerAuthenticator","api_token":"{{ config['api_token'] }}"}),
         &["api_token"],
     );
     source["streams"][0]["retriever"]["requester"]["error_handler"] = refresh_on_401();
-    assert!(compile(&source, &connection).is_err());
+    assert!(compile(&source, &pipeline).is_err());
 }
 
 #[test]
@@ -1856,8 +1856,8 @@ fn oauth_password_grant_posts_the_extras_and_never_leaks_the_credentials() {
     // Other grants stay outside the subset.
     let mut other = auth;
     other["grant_type"] = json!("authorization_code");
-    let (source, connection) = documents(other, &["client_id", "client_secret", "password"]);
-    assert!(compile(&source, &connection).is_err());
+    let (source, pipeline) = documents(other, &["client_id", "client_secret", "password"]);
+    assert!(compile(&source, &pipeline).is_err());
 }
 
 #[path = "tests/rotation.rs"]

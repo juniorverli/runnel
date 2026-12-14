@@ -29,7 +29,7 @@ const RUNNERS: &[&str] = &["ubuntu-24.04", "ubuntu-24.04-arm", "macos-15"];
 /// Permissions that may ever be `write`.
 const WRITABLE: &[&str] = &["id-token", "packages", "contents"];
 
-/// `write` grants allowed: `(workflow file, job id, permission)`. Only the release pipeline
+/// `write` grants allowed: `(workflow file, job id, permission)`. Only the release workflow
 /// needs them: the image push, the keyless signature and the GitHub release.
 const WRITE_ALLOWED: &[(&str, &str, &str)] = &[
     ("release.yml", "build", "packages"),

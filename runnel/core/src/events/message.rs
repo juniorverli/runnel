@@ -97,7 +97,7 @@ impl EventSpec {
     /// cannot be read from the row or the row has no version, `KeyInvalid` when the key is not a non-empty
     /// scalar of at most [`MAX_KEY_BYTES`], and `AttributeInvalid` when an attribute is not a scalar of at
     /// most [`MAX_ATTRIBUTE_VALUE_BYTES`]. The publication skips and counts such a row, and moves the
-    /// cursor past it, so one row never stops the connection; the row gets no event.
+    /// cursor past it, so one row never stops the pipeline; the row gets no event.
     pub(in crate::events) fn message(
         &self,
         table: &str,

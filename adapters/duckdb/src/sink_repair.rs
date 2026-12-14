@@ -12,10 +12,10 @@ impl DuckDbRecordSink {
         use runnel_core::commit::RepairDedup;
         let expected_generation = expected_generation.ok_or("checkpoint_unsupported")?;
         let fault = self.repair_commit_fault();
-        let (config, connection_id) = self
+        let (config, pipeline_id) = self
             .repair_commit
             .as_ref()
-            .map(|repair| (repair.config.clone(), repair.connection_id.clone()))
+            .map(|repair| (repair.config.clone(), repair.pipeline_id.clone()))
             .ok_or("checkpoint_unsupported")?;
         let stream = self
             .stream_names
@@ -98,7 +98,7 @@ impl DuckDbRecordSink {
         }
         // The pointer is a row of the same database: it moves in the same transaction.
         let objects = format!("{durable}.runnel_control_objects");
-        let pointer_path = runnel_core::commit::pointer_path(&connection_id);
+        let pointer_path = runnel_core::commit::pointer_path(&pipeline_id);
         let (generation, bytes): (i64, Vec<u8>) = transaction
             .query_row(
                 &format!("SELECT generation, bytes FROM {objects} WHERE path = ?"),
@@ -161,7 +161,7 @@ impl DuckDbRecordSink {
         let next_context = match pointer.active_run.as_ref() {
             Some(active) if staged > 0 => runnel_core::commit::record_context_in(
                 &pointer,
-                &connection_id,
+                &pipeline_id,
                 &active.run_id,
                 &active.attempt_id,
                 &stream,

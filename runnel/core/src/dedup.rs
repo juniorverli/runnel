@@ -434,12 +434,12 @@ fn source_cursor(
 /// when they declare an unused or unsupported key form.
 pub(crate) fn validate_dedup_streams(
     source: &Value,
-    connection: &Value,
+    pipeline: &Value,
     destination: &Value,
     errors: &mut Vec<Diagnostic>,
 ) -> BTreeMap<crate::StreamDescriptor, SourceCursor> {
     let mut cursors = BTreeMap::new();
-    let selected_streams = connection
+    let selected_streams = pipeline
         .get("streams")
         .and_then(Value::as_array)
         .into_iter()
