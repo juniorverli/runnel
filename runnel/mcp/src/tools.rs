@@ -21,9 +21,9 @@ mod catalog;
 mod manifest;
 mod output;
 pub(crate) use catalog::TOOLS;
-pub(crate) use output::offered as output_schemas_offered;
 use catalog::path_flag;
 use manifest::{manifest_create, manifest_import};
+pub(crate) use output::offered as output_schemas_offered;
 
 pub(crate) const EFFECTS_DISABLED: &str = "RNL-MCP-EFFECTS-DISABLED";
 // Known feature-gated commands are offered only if the installed binary reports them available.
@@ -1514,7 +1514,10 @@ mod tests {
         let schema = input_schema(tool);
         assert_eq!(schema["required"], json!(["pipeline"]));
         assert_eq!(schema["properties"].as_object().unwrap().len(), 1);
-        for rejected in [json!({}), json!({"pipeline": "c.yaml", "redact_cursors": false})] {
+        for rejected in [
+            json!({}),
+            json!({"pipeline": "c.yaml", "redact_cursors": false}),
+        ] {
             let err = Arguments::checked(tool, rejected.as_object().unwrap())
                 .err()
                 .unwrap();

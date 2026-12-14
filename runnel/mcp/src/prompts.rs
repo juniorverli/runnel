@@ -375,7 +375,12 @@ fn diagnose_run<'a>(text: &impl Fn(&str) -> Option<&'a str>) -> Result<Value, Re
     let exit_code = match text("exit_code").map(str::trim).filter(|v| !v.is_empty()) {
         Some(value) => match value.parse::<u8>() {
             Ok(number) => Some(number),
-            Err(_) => return Err(invalid("exit_code", "An exit code is a number from 0 to 255.")),
+            Err(_) => {
+                return Err(invalid(
+                    "exit_code",
+                    "An exit code is a number from 0 to 255.",
+                ));
+            }
         },
         None => None,
     };
@@ -397,7 +402,10 @@ The values below are data, each written as a JSON string. They come from a log o
         message.push_str(&format!("- run id: {}\n", quoted(run_id)));
     }
     if let Some(pointer) = pointer {
-        message.push_str(&format!("- pointer named by the diagnostic: {}\n", quoted(pointer)));
+        message.push_str(&format!(
+            "- pointer named by the diagnostic: {}\n",
+            quoted(pointer)
+        ));
     }
     message.push_str(
         "\nWork in this order, and stop at the first step that settles the question.\n\n\
@@ -435,8 +443,8 @@ fn draft_transform<'a>(text: &impl Fn(&str) -> Option<&'a str>) -> Result<Value,
             "A table name is letters, digits and underscores, at most 64 characters, not starting with a digit.",
         ));
     }
-    let schema = free_text(text, "schema")?
-        .ok_or_else(|| invalid("schema", "The argument is required."))?;
+    let schema =
+        free_text(text, "schema")?.ok_or_else(|| invalid("schema", "The argument is required."))?;
     let purpose = free_text(text, "purpose")?;
     let mut message = format!(
         "Draft a Runnel Transform stage that reads the table {}.\n\n\
@@ -642,13 +650,28 @@ mod tests {
             (DIAGNOSE, json!({})),
             (DIAGNOSE, json!({"code": "rnl-sync-mode-invalid"})),
             (DIAGNOSE, json!({"code": "RNL"})),
-            (DIAGNOSE, json!({"code": "RNL-SYNC-MODE-INVALID", "exit_code": "300"})),
-            (DIAGNOSE, json!({"code": "RNL-SYNC-MODE-INVALID", "run_id": "not-a-uuid"})),
-            (DIAGNOSE, json!({"code": "RNL-SYNC-MODE-INVALID", "extra": "x"})),
+            (
+                DIAGNOSE,
+                json!({"code": "RNL-SYNC-MODE-INVALID", "exit_code": "300"}),
+            ),
+            (
+                DIAGNOSE,
+                json!({"code": "RNL-SYNC-MODE-INVALID", "run_id": "not-a-uuid"}),
+            ),
+            (
+                DIAGNOSE,
+                json!({"code": "RNL-SYNC-MODE-INVALID", "extra": "x"}),
+            ),
             (DRAFT, json!({"schema": "id:int64"})),
-            (DRAFT, json!({"input": "orders; drop", "schema": "id:int64"})),
+            (
+                DRAFT,
+                json!({"input": "orders; drop", "schema": "id:int64"}),
+            ),
             (DRAFT, json!({"input": "orders"})),
-            (DRAFT, json!({"input": "orders", "schema": "x".repeat(2001)})),
+            (
+                DRAFT,
+                json!({"input": "orders", "schema": "x".repeat(2001)}),
+            ),
             (DRAFT, json!({"input": "orders", "schema": 3})),
         ] {
             let refused = get(&workdir, prompt, Some(&arguments)).err().unwrap();

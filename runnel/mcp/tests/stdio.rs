@@ -3497,7 +3497,10 @@ fn the_server_announces_prompts_and_lists_three() {
         .iter()
         .map(|prompt| prompt["name"].as_str().unwrap())
         .collect();
-    assert_eq!(names, ["create_connector", "diagnose_run", "draft_transform"]);
+    assert_eq!(
+        names,
+        ["create_connector", "diagnose_run", "draft_transform"]
+    );
     assert_eq!(prompts[0]["name"], "create_connector");
     let arguments: Vec<(&str, bool)> = prompts[0]["arguments"]
         .as_array()

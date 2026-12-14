@@ -811,7 +811,10 @@ fn the_groups_together_run_exactly_the_checks_of_the_whole_matrix() {
     let mut together = Vec::new();
     for group in &groups {
         let f = Fixture::new("features");
-        code(&f.command("check-features.sh").arg(group).output().unwrap(), 0);
+        code(
+            &f.command("check-features.sh").arg(group).output().unwrap(),
+            0,
+        );
         let work = work_calls(&f.calls());
         assert!(!work.is_empty(), "group {group} runs no check");
         together.extend(work);
@@ -848,12 +851,17 @@ fn a_named_group_states_the_proofs_first_and_runs_only_its_own_checks() {
         "the cloud-free tree proof runs in every group"
     );
     assert!(actions_for(&calls, "local").is_empty());
-    assert!(calls.iter().any(|c| c["args"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|a| a == "runnel-core")));
-    assert!(contains_text(&r, "feature matrix passed: enrich-runtime-core"));
+    assert!(calls.iter().any(|c| {
+        c["args"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| a == "runnel-core")
+    }));
+    assert!(contains_text(
+        &r,
+        "feature matrix passed: enrich-runtime-core"
+    ));
 }
 
 /// Whether the standard error of an output holds `needle`.
@@ -893,7 +901,10 @@ fn an_unknown_group_or_a_second_argument_is_refused_before_any_cargo_call() {
             .output()
             .unwrap();
         code(&r, 2);
-        contains(&r, "usage: dev/scripts/check-features.sh [all|list|profiles|");
+        contains(
+            &r,
+            "usage: dev/scripts/check-features.sh [all|list|profiles|",
+        );
         assert!(f.calls().is_empty(), "{arguments:?}");
     }
 }

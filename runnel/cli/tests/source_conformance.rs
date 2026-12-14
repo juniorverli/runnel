@@ -21,8 +21,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const REFERENCE: &str = "docs/reference/source-conformance.md";
-const REGENERATE: &str =
-    "cargo test --locked -p runnel --test integration source_conformance::regenerate_reference -- --ignored";
+const REGENERATE: &str = "cargo test --locked -p runnel --test integration source_conformance::regenerate_reference -- --ignored";
 
 fn repository_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
