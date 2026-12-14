@@ -346,6 +346,72 @@ fn metadata_retries_are_bounded() {
     let fake = Arc::new(FakeGcs::start());
     let mut sink = sinks(&fake, "retry-run").open(QUANTUM).unwrap();
     fake.state.lock().unwrap().fail_metadata_reads = vec![503; 5];
-    assert_eq!(sink.existing(NAME), Err(FileSinkError::Unavailable));
+    assert_eq!(sink.existing(NAME), Err(FileSinkError::Storage));
     assert_eq!(fake.state.lock().unwrap().fail_metadata_reads, [503]);
+}
+
+/// The client factory of a sink whose first client opens it and whose every later client fails to
+/// build. The counter says how many builds were asked for.
+fn sinks_whose_rebuilds_fail(
+    fake: &Arc<FakeGcs>,
+    builds: &Arc<std::sync::atomic::AtomicUsize>,
+) -> GcsFileSinks {
+    use std::sync::atomic::Ordering;
+    let fake = Arc::clone(fake);
+    let builds = Arc::clone(builds);
+    GcsFileSinks::new(fake_gcs::BUCKET, "memos", "retry-run", move || {
+        if builds.fetch_add(1, Ordering::Relaxed) == 0 {
+            Ok(fake.client())
+        } else {
+            Err("client_unavailable")
+        }
+    })
+}
+
+#[test]
+fn a_client_that_cannot_be_rebuilt_still_repeats_the_call_with_the_client_it_holds() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let fake = Arc::new(FakeGcs::start());
+    let builds = Arc::new(AtomicUsize::new(0));
+    let mut sink = sinks_whose_rebuilds_fail(&fake, &builds)
+        .open(QUANTUM)
+        .unwrap();
+    // Two failed reads: each repeat tries to rebuild the client, fails, and calls again anyway.
+    fake.state.lock().unwrap().fail_metadata_reads = vec![503, 503];
+    assert_eq!(sink.existing(NAME), Ok(None));
+    assert!(fake.state.lock().unwrap().fail_metadata_reads.is_empty());
+    assert_eq!(
+        builds.load(Ordering::Relaxed),
+        3,
+        "one open and two rebuilds"
+    );
+}
+
+#[test]
+fn a_call_whose_client_cannot_be_rebuilt_is_repeated_three_times_and_reports_its_own_error() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let fake = Arc::new(FakeGcs::start());
+    let builds = Arc::new(AtomicUsize::new(0));
+    let mut sink = sinks_whose_rebuilds_fail(&fake, &builds)
+        .open(QUANTUM)
+        .unwrap();
+    fake.state.lock().unwrap().fail_metadata_reads = vec![503; 5];
+    // Four calls in all, as with a client that rebuilds; the error is the store's, not the client's.
+    assert_eq!(sink.existing(NAME), Err(FileSinkError::Storage));
+    assert_eq!(fake.state.lock().unwrap().fail_metadata_reads, [503]);
+    assert_eq!(
+        builds.load(Ordering::Relaxed),
+        4,
+        "one open and three rebuilds"
+    );
+}
+
+#[test]
+fn a_sink_whose_client_cannot_be_built_is_reported_as_a_client_failure() {
+    let provider = GcsFileSinks::new(fake_gcs::BUCKET, "memos", "run", || {
+        Err("client_unavailable")
+    });
+    assert_eq!(provider.open(QUANTUM).err(), Some(FileSinkError::Client));
 }

@@ -61,8 +61,9 @@ stream names never enter logs. Other values are safe identifiers or allowlisted
 enums. Events never include source URLs, HTTP headers or bodies, secret values, or
 cursor values. A failed terminal event (`phase: run`, `state: failed`) also carries
 `error`, an object whose only field is `kind`, `component`, `step`, and `diagnostic`
-(the closed component, step, and diagnostic code where the run stopped, with no values), and `http_error` when the failure has HTTP
-evidence. `error.kind` is one of the values in [Source HTTP failures](#source-http-failures).
+(the closed component, step, and diagnostic code where the run stopped, with no values), `http_error` when the failure has HTTP
+evidence, and, when a raw-file landing stopped it, `reason` and `file_key` (see
+[File landing failures](#file-landing-failures)). `error.kind` is one of the values in [Source HTTP failures](#source-http-failures).
 `error_code` stays `execution_failed` for every source HTTP failure. On Linux the terminal event (`phase: run`) also carries
 `process_peak_rss_kib`, the kernel's peak resident set of the run process: a
 measured number, distinct from the estimated `destination_buffer_peak_bytes` (see
@@ -425,10 +426,57 @@ alerts by. It is derived from `stop_reason` when there is one, and otherwise fro
 
 `runnel serve` forwards `http_error` with only its `status`, `category`, `action`,
 `attempts`, `retry_exhausted` and `stop_reason` fields, `error` with only `kind`, and
-`component`, `step`, and `diagnostic` when each is a closed identifier or code.
+`component`, `step`, `diagnostic`, `transport_kind` and `reason` when each is a closed identifier
+or code. It forwards `file_key` only when it is 1 to 256 bytes of printable ASCII (see
+[File landing failures](#file-landing-failures)).
 The failing stream name and the transport cause (DNS, TLS, reset, timeout) are not in
 the event yet: a failure is written once per selected stream, and the transport cause
 is not kept. Those need a persisted-record change, which is deferred.
+
+## File landing failures
+
+A pipeline that lands raw files (a stream with a `files` block) stops with
+`RNL-FILES-WRITE-FAILED` when the destination cannot write or finish a new file, with
+`RNL-FILES-EXISTING-UNREADABLE` when it cannot read or record an object already at a file's key,
+and with `RNL-FILES-SINK-UNAVAILABLE` when it cannot open a sink at all. The failed terminal and
+lifecycle events of such a run carry two more fields beside `component`, `step` and `diagnostic`:
+
+- `reason`, a closed label of the answer that stopped the file (the table below). It is the
+  `reason=` of the error text, and it never holds provider text, a URL or a header.
+- `file_key`, the key of the file's object below its stream directory, which the pipeline's
+  filename template produced. It is present only when the key is 1 to 256 bytes of printable ASCII
+  with no control character; a key of any other shape is left out and the event stays whole.
+
+Neither field is present on a run that failed for another reason.
+
+| `reason` | What happened | What to do |
+| --- | --- | --- |
+| `sink_deadline` | A call to the object store ran out of its time: 30 s for a metadata read or update, 300 s for reading an object to record its digest, or what is left of the file timeout for the upload. The call may have taken effect. | Look for a slow or blocked path between the run and the store (egress, proxy, store latency in that window). If the object was uploaded, the next run finds it and records its digest. |
+| `sink_storage` | The object store answered a call with an error. | Check the store's status, quota and the run's permissions for that bucket and prefix, then run again. |
+| `sink_client` | No storage client could be built to open the sink, so the run stopped before it landed a file (with `RNL-FILES-SINK-UNAVAILABLE`). | Check that the run can load its credentials, for example that the instance's metadata endpoint answers. |
+| `sink_not_found` | The object, or the directory of its path, was gone when the sink needed it. | Look for something else that removes objects under the stream directory, such as a lifecycle rule or a cleanup job, and run again. |
+| `sink_invalid` | The sink refused a request as input: a name or path outside its area, a name held by something other than a file, or an object larger than the bound of the digest read. | Check the destination path and that nothing else writes under the stream directory. |
+| `sink_exists` | Another writer created or replaced the object while this run worked on it. | Run one run per pipeline at a time. |
+| `sink_source` | The reader of the download that the sink was given failed, so nothing was stored. | Run again. |
+| `sink_integrity` | The sink reported that a stored object does not match what it was sent. | Run again; if it repeats, remove the named object so that the next run uploads it again. |
+| `sink_incomplete` | The sink returned before it had read the whole body. | Run again. |
+| `object_vanished` | An object that blocked the upload was gone when it was read. | Run again; look for a cleanup job as under `sink_not_found`. |
+| `sink_unavailable` | The sink could not be reached or refused the write and cannot say more. | Check the destination's storage access and availability, then run again. |
+
+What the run retries before it stops:
+
+- A call to the object store that ends in `sink_storage` or `sink_deadline` is repeated up to three
+  times, after pauses of 100, 200 and 400 ms. Before each repeat the client is rebuilt; if it cannot
+  be rebuilt, the call repeats with the client already held. The worst case of one such call is four
+  attempts of its own timeout plus 0.7 s: about 121 s for a metadata read or update, and about
+  1,201 s for the digest read.
+- When the digest of an uploaded file cannot be recorded in time (`sink_deadline` or `sink_storage`
+  on that step), the file is tried again within the file's own attempts and its file timeout, as a
+  stream timeout is. The object is already there, so the retry adopts it by a bounded read and the
+  file ends `reused`. Only when the attempts or the time are used up does the run stop, with the
+  `reason` of the last failure.
+- Any other landing failure stops the run at once. A run that stopped leaves its uploaded objects,
+  and the next run adopts them without a source call.
 
 ## Reset one stream cursor
 

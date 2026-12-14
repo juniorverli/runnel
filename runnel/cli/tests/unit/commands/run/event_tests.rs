@@ -193,6 +193,8 @@ fn failed_lifecycle_event_carries_component_step_and_diagnostic_without_values()
         component: "api",
         step: "file_land",
         code: "RNL-RUN-BUDGET".to_owned(),
+        reason: None,
+        file_key: None,
     };
     let with_step = run_lifecycle_event(
         "conn",
@@ -253,6 +255,8 @@ fn run_terminal_event_emits_counts_duration_and_transport_kind() {
         component: "http",
         step: "fetch",
         code: "RNL-SOURCE-HTTP".to_owned(),
+        reason: None,
+        file_key: None,
     };
     let failed = run_terminal_event(
         "conn",
@@ -282,4 +286,124 @@ fn run_terminal_event_emits_counts_duration_and_transport_kind() {
     assert_eq!(failed["component"], "http");
     assert_eq!(failed["step"], "fetch");
     assert_eq!(failed["diagnostic"], "RNL-SOURCE-HTTP");
+}
+
+fn failed_terminal(
+    noted: Option<&runnel_core::sources::failure::StepFailure>,
+) -> serde_json::Value {
+    use runnel_runtime::result::{RunTerminalEvent, run_terminal_event};
+
+    run_terminal_event(
+        "conn",
+        "source-sha",
+        &RunTerminalEvent {
+            run_id: "run-3",
+            invocation_id: "inv-3",
+            committed_attempt_id: None,
+            state: "failed",
+            reused: false,
+            idle: false,
+            streams_selected: 1,
+            records: 0,
+            output_objects: 0,
+            duration_ms: 31_000,
+            error_code: Some("execution_failed"),
+            http_error: None,
+            execution_failure: None,
+            step_failure: noted,
+            history_error: None,
+            execution_reference: None,
+            published: None,
+        },
+    )
+}
+
+fn landing_failure(
+    reason: Option<&'static str>,
+    file_key: Option<&str>,
+) -> runnel_core::sources::failure::StepFailure {
+    runnel_core::sources::failure::StepFailure {
+        component: "sink",
+        step: "file_land",
+        code: "RNL-FILES-WRITE-FAILED".to_owned(),
+        reason,
+        file_key: file_key.map(str::to_owned),
+    }
+}
+
+#[test]
+fn a_failed_landing_names_its_reason_and_its_file_in_the_terminal_event() {
+    let noted = landing_failure(Some("sink_deadline"), Some("c1/r1.opus"));
+    let failed = failed_terminal(Some(&noted));
+    assert_eq!(failed["diagnostic"], "RNL-FILES-WRITE-FAILED");
+    assert_eq!(failed["step"], "file_land");
+    assert_eq!(failed["transport_kind"], "sink");
+    assert_eq!(failed["reason"], "sink_deadline");
+    assert_eq!(failed["file_key"], "c1/r1.opus");
+}
+
+#[test]
+fn a_failed_landing_names_its_reason_and_its_file_in_the_lifecycle_event() {
+    let noted = landing_failure(Some("sink_storage"), Some("c1/r1.opus"));
+    let failed = run_lifecycle_event(
+        "conn",
+        "source-sha",
+        "stream-sha",
+        "run-1",
+        "invocation-1",
+        None,
+        "run",
+        "failed",
+        Some("execution_failed"),
+        None,
+        None,
+        None,
+        Some(&noted),
+    );
+    assert_eq!(failed["reason"], "sink_storage");
+    assert_eq!(failed["file_key"], "c1/r1.opus");
+    // Another failure, and a run that did not fail, carry neither field.
+    assert!(
+        lifecycle("failed", Some("execution_failed"))
+            .get("reason")
+            .is_none()
+    );
+    assert!(lifecycle("succeeded", None).get("file_key").is_none());
+}
+
+#[test]
+fn a_terminal_event_without_a_landing_fault_carries_neither_field() {
+    for noted in [None, Some(landing_failure(None, None))] {
+        let failed = failed_terminal(noted.as_ref());
+        assert!(failed.get("reason").is_none(), "{failed}");
+        assert!(failed.get("file_key").is_none(), "{failed}");
+    }
+}
+
+#[test]
+fn a_key_that_is_not_short_printable_ascii_is_left_out_of_the_terminal_event() {
+    for key in [
+        "c1/line\nbreak.opus".to_owned(),
+        "c1/nul\0.opus".to_owned(),
+        "c1/m\u{e9}mo.opus".to_owned(),
+        "a".repeat(257),
+        String::new(),
+    ] {
+        let noted = landing_failure(Some("sink_storage"), Some(&key));
+        let failed = failed_terminal(Some(&noted));
+        assert!(failed.get("file_key").is_none(), "{key:?}");
+        assert_eq!(failed["reason"], "sink_storage", "the reason stays");
+    }
+    // A key at the limit is kept whole.
+    let long = "a".repeat(256);
+    let noted = landing_failure(Some("sink_storage"), Some(&long));
+    assert_eq!(failed_terminal(Some(&noted))["file_key"], long.as_str());
+}
+
+#[test]
+fn a_reason_that_is_not_a_closed_token_is_left_out_of_the_terminal_event() {
+    let noted = landing_failure(Some("https://canary.invalid/x?sig=1"), Some("c1/r1.opus"));
+    let failed = failed_terminal(Some(&noted));
+    assert!(failed.get("reason").is_none(), "{failed}");
+    assert!(!failed.to_string().contains("canary"), "{failed}");
 }

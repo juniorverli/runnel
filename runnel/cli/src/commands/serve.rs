@@ -951,6 +951,7 @@ fn service_child_output(
                             | "process_peak_rss_kib"
                             | "table"
                             | "reason"
+                            | "file_key"
                             | "published"
                             | "skipped"
                             | "skip_reason"
@@ -1007,8 +1008,10 @@ fn project_partition_retry_fields(fields: &mut serde_json::Map<String, serde_jso
     );
 }
 
-/// Reduces `http_error` and `error` to their forwarded keys, and keeps `component`, `step` and
-/// `diagnostic` only when they are closed safe tokens. Values of another shape are dropped.
+/// Reduces `http_error` and `error` to their forwarded keys, and keeps `component`, `step`,
+/// `diagnostic`, `transport_kind` and `reason` only when they are closed safe tokens. `file_key`,
+/// the key of the object a file-landing refusal names, is kept only when it is 1 to 256 bytes of
+/// printable ASCII with no control character. Values of another shape are dropped.
 fn project_error_fields(fields: &mut serde_json::Map<String, serde_json::Value>) {
     for (key, keep) in [
         ("http_error", &HTTP_ERROR_FIELDS[..]),
@@ -1022,7 +1025,13 @@ fn project_error_fields(fields: &mut serde_json::Map<String, serde_json::Value>)
             fields.insert(key.into(), serde_json::Value::Object(kept));
         }
     }
-    for key in ["component", "step", "diagnostic", "transport_kind"] {
+    for key in [
+        "component",
+        "step",
+        "diagnostic",
+        "transport_kind",
+        "reason",
+    ] {
         let valid = fields
             .get(key)
             .and_then(serde_json::Value::as_str)
@@ -1030,6 +1039,13 @@ fn project_error_fields(fields: &mut serde_json::Map<String, serde_json::Value>)
         if !valid {
             fields.remove(key);
         }
+    }
+    let forwardable_key = fields
+        .get("file_key")
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(runnel_core::sources::failure::is_forwardable_file_key);
+    if !forwardable_key {
+        fields.remove("file_key");
     }
 }
 
