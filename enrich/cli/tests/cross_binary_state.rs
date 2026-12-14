@@ -4,10 +4,9 @@
 //! through the ports and never through another tool's code; the test drives the built executables
 //! and links none of them.
 //!
-//! The executables are the ones beside this test's `runnel-enrich`: a gate builds `runnel`,
-//! `runnel-transform` and `runnel-ops` in the same profile first, as it does for the MCP stdio tests
-//! (`sibling_binary` in `runnel/mcp/tests/stdio.rs`). A missing executable fails the test and says
-//! which to build; it is not skipped.
+//! The executables are the ones beside this test's `runnel-enrich`, built there on first use by
+//! `fixture::sibling_binary`, as the chain and batch tests do for `runnel-transform`. The
+//! hosted group that runs this package builds none of them first.
 
 #[path = "support/fake_vertex.rs"]
 mod fake_vertex;
@@ -21,21 +20,9 @@ use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
-use fixture::{Memo, Settings, World, origin_schema, parsed, view_rows};
+use fixture::{Memo, Settings, World, origin_schema, parsed, sibling_binary, view_rows};
 use responder::Script;
 use serde_json::{Value, json};
-
-/// The executable `name` of this build profile, found beside `runnel-enrich`.
-fn built_binary(name: &str) -> PathBuf {
-    let enrich = PathBuf::from(env!("CARGO_BIN_EXE_runnel-enrich"));
-    let path = enrich.with_file_name(format!("{name}{}", std::env::consts::EXE_SUFFIX));
-    assert!(
-        path.is_file(),
-        "Build {name} in this profile before running the cross-binary state test: {}",
-        path.display()
-    );
-    path
-}
 
 /// A loopback source: every request, on any path, is answered with `body` as JSON.
 fn serve_json(body: String) -> u16 {
@@ -200,9 +187,9 @@ output:
 
 #[test]
 fn one_committed_state_is_read_by_every_executable_and_audited_by_ops() {
-    let runnel = built_binary("runnel");
-    let transform = built_binary("runnel-transform");
-    let ops = built_binary("runnel-ops");
+    let runnel = sibling_binary("runnel", "runnel");
+    let transform = sibling_binary("runnel-transform-cli", "runnel-transform");
+    let ops = sibling_binary("runnel-ops", "runnel-ops");
     let world = World::new("cross-binary");
     let memos = [Memo::stored("r1"), Memo::stored("r2"), Memo::failed("r3")];
     let port = serve_json(json!({"records": memo_rows(&world, &memos)}).to_string());
