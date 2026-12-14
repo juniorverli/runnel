@@ -252,7 +252,7 @@ cli_run g2b gcs g2b
 refused_rc=$rc
 wait "$holder" || true
 rm -f "$work/slow"
-if ((holding)) && [[ $(cat "$work/g2a.rc" 2>/dev/null) == 0 ]] && [[ $refused_rc != 0 ]] &&
+if ((holding)) && [[ $(cat "$work/g2a.rc" 2>/dev/null) == 0 ]] && [[ $refused_rc == 75 ]] &&
   [[ $(run_error_code "$work/g2b.json") == pipeline_active ]]; then
   record gcs-concurrent-conflict passed "second run refused with pipeline_active while the first held the lease"
 else

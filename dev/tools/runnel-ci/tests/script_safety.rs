@@ -299,6 +299,7 @@ fn smoke_consumes_current_cli_streams_and_rejects_obsolete_envelopes() {
             "gcs-concurrent-conflict",
         ),
         ("FAKE_LIFECYCLE_ERROR_ONLY", "gcs-concurrent-conflict"),
+        ("FAKE_RC2_RUN_ERROR", "gcs-concurrent-conflict"),
     ] {
         let f = Fixture::new("smoke");
         let mut vars = valid();

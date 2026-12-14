@@ -17,6 +17,11 @@ fn tables() -> Value {
 fn save(v: &Value) {
     fs::write(env::var("FAKE_TABLES").unwrap(), v.to_string()).unwrap();
 }
+/// The one error object a failed `runnel run --json` writes to standard output.
+fn error_object(code: &str) -> Value {
+    json!({"code": code, "hint": "See the diagnostics registry.", "run_id": "fake-run"})
+}
+
 fn main() {
     let argv: Vec<_> = env::args().collect();
     let name = Path::new(&argv[0]).file_name().unwrap().to_str().unwrap();
@@ -269,17 +274,28 @@ fn main() {
                     writeln!(log, "/items").unwrap();
                     thread::sleep(Duration::from_millis(500));
                 }
+                // The answers of a failed `run --json`, as the rc.3 binary gives them: the one
+                // error object on standard output, the lifecycle events and the text diagnostic
+                // (`Run <id>: <code>`) on standard error. A run refused because another holds the
+                // pipeline exits 75; any other failed run exits 3.
                 "g2b" => {
                     eprintln!("{{\"event\":\"run_finished\",\"error_code\":\"pipeline_active\"}}");
+                    if flag("FAKE_RC2_RUN_ERROR") {
+                        // The rc.2 answer: the object on standard error, exit 3.
+                        eprintln!("{{\"code\":\"pipeline_active\",\"run_id\":\"fake-run\"}}");
+                        process::exit(3);
+                    }
                     if flag("FAKE_OBSOLETE_RUN_ERROR_ENVELOPE") {
                         println!("{{\"error_code\":\"pipeline_active\"}}");
                     } else if !flag("FAKE_LIFECYCLE_ERROR_ONLY") {
-                        eprintln!("{{\"code\":\"pipeline_active\",\"run_id\":\"fake-run\"}}");
+                        println!("{}", error_object("pipeline_active"));
                     }
-                    process::exit(3);
+                    eprintln!("Run fake-run: pipeline_active");
+                    process::exit(75);
                 }
                 "b2" => {
-                    eprintln!("{{\"code\":\"RNL-BIGQUERY-TABLE-NOT-OWNED\"}}");
+                    println!("{}", error_object("RNL-BIGQUERY-TABLE-NOT-OWNED"));
+                    eprintln!("Run fake-run: RNL-BIGQUERY-TABLE-NOT-OWNED");
                     process::exit(3);
                 }
                 "i1" => {
@@ -288,7 +304,11 @@ fn main() {
                         rows.as_array_mut().unwrap().push(json!({"tableReference":{"projectId":"disposable-proj-1","datasetId":"runnel_smoke_t","tableId":format!("stage_{}","e".repeat(32))},"labels":{"runnel-pipeline":"353811963e098976770c99793803880c"}}));
                         save(&rows);
                     }
-                    eprintln!("{{\"code\":\"RNL-BIGQUERY-TABLE-METADATA-PERMISSION-DENIED\"}}");
+                    println!(
+                        "{}",
+                        error_object("RNL-BIGQUERY-TABLE-METADATA-PERMISSION-DENIED")
+                    );
+                    eprintln!("Run fake-run: RNL-BIGQUERY-TABLE-METADATA-PERMISSION-DENIED");
                     process::exit(3);
                 }
                 _ => (),
