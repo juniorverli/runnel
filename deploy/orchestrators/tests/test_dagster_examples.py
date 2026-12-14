@@ -12,6 +12,7 @@ import re
 import stat
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -79,22 +80,33 @@ def test_a_refusal_or_unknown_outcome_fails_without_a_retry(fake, fixture: str) 
 def test_a_busy_pipeline_is_tried_again_with_the_same_key(fake, monkeypatch: pytest.MonkeyPatch) -> None:
     """One try of the step: the example waits and calls `runnel run` again with the key it started with.
 
-    The asset is called directly, not through `dagster.materialize`. Materialized, a busy pipeline
-    ends the step with a retryable `Failure`, and the example's `RetryPolicy(max_retries=2, delay=60)`
-    runs the step again: three tries of `BUSY_ATTEMPTS` calls each, the second and the third with the
-    keys `-r1` and `-r2` (docs/operations/orchestrators.md, "Keys and retries"), 60 seconds apart.
-    That is the design, and it is why a test that materializes cannot count three calls.
+    `run_extract` is the step without the Dagster context. Materialized, a busy pipeline ends the step
+    with a retryable `Failure`, and the example's `RetryPolicy(max_retries=2, delay=60)` runs the step
+    again: three tries of `BUSY_ATTEMPTS` calls each, the second and the third with the keys `-r1` and
+    `-r2` (docs/operations/orchestrators.md, "Keys and retries"), 60 seconds apart. That is the design,
+    and it is why a test that materializes cannot count three calls. A context from
+    `build_asset_context` cannot be used either: its `retry_number` fails in Dagster 1.9.
     """
     monkeypatch.setattr(runnel_asset, "BUSY_ATTEMPTS", 3)
     binary, log = fake("busy")
     config = runnel_asset.RunnelPipelineConfig(**_config(binary))
+    logged: list[str] = []
     with pytest.raises(dagster.Failure) as raised:
-        runnel_asset.runnel_pipeline_extract(dagster.build_asset_context(), config)
+        runnel_asset.run_extract(logged.append, config, "dagster-abc")
     assert raised.value.allow_retries is not False
     keys = [json.loads(line)[json.loads(line).index("--idempotency-key") + 1] for line in log.read_text().splitlines()]
-    assert len(keys) == 3
-    assert len(set(keys)) == 1
-    assert re.fullmatch(r"dagster-[0-9a-f-]+", keys[0]), keys[0]
+    assert keys == ["dagster-abc"] * 3
+    assert logged, "the stderr events of the runs are passed to the log"
+
+
+def test_a_step_retry_takes_the_next_key_and_keeps_the_dagster_run_id() -> None:
+    first = SimpleNamespace(run_id="abc", retry_number=0)
+    retry = SimpleNamespace(run_id="abc", retry_number=2)
+    assert runnel_asset._idempotency_key(first) == "dagster-abc"
+    assert runnel_asset._idempotency_key(retry) == "dagster-abc-r2"
+    with pytest.raises(dagster.Failure) as raised:
+        runnel_asset._idempotency_key(SimpleNamespace(run_id="r" * 200, retry_number=0))
+    assert raised.value.allow_retries is False
 
 
 def test_the_multi_asset_materializes_one_result_per_stream(fake) -> None:

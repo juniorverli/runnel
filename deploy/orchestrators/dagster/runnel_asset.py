@@ -36,6 +36,7 @@ import os
 import signal
 import subprocess
 import time
+from typing import Callable
 
 from dagster import (
     AssetExecutionContext,
@@ -99,7 +100,18 @@ def runnel_pipeline_extract(
     context: AssetExecutionContext,
     config: RunnelPipelineConfig,
 ) -> MaterializeResult:
-    idempotency_key = _idempotency_key(context)
+    return run_extract(context.log.info, config, _idempotency_key(context))
+
+
+def run_extract(
+    log: Callable[[str], None], config: RunnelPipelineConfig, idempotency_key: str
+) -> MaterializeResult:
+    """One try of the step: run `runnel run` under `idempotency_key`, wait and keep the key while the
+    pipeline is busy, and turn the outcome into a `MaterializeResult` or a `Failure`.
+
+    Apart from the key, the step reads nothing from the Dagster context (only `log`), so a test can
+    call it with a plain function: a direct-invocation context has no `retry_number` in Dagster 1.9.
+    """
     cmd = [
         config.runnel_bin,
         "run",
@@ -115,7 +127,7 @@ def runnel_pipeline_extract(
     for attempt in range(BUSY_ATTEMPTS):
         for line in stderr.splitlines():
             if line.strip():
-                context.log.info(line.strip())
+                log(line.strip())
         if outcome.kind != "busy" or attempt == BUSY_ATTEMPTS - 1:
             break
         # Nothing started: wait and keep the same key.
