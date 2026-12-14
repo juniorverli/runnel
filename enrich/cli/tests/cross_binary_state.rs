@@ -185,6 +185,21 @@ output:
     pipeline
 }
 
+/// A Pipeline document that names the state a stage wrote: the stage's output pipeline id and the
+/// store it writes to, on the origin's API source. `runnel-ops` registers destinations only and
+/// loads no `view` source (`runnel/ops/src/register.rs`), so it cannot read the stage's own
+/// Pipeline file; it needs only an id and a destination to audit the history under them.
+fn write_audit_pipeline(world: &World, origin: &Path, id: &str, store: &Path) -> PathBuf {
+    let mut document: Value =
+        serde_json::from_slice(&std::fs::read(origin).expect("read the origin pipeline"))
+            .expect("the origin pipeline is JSON");
+    document["id"] = json!(id);
+    document["destination"]["config"]["path"] = json!(store.display().to_string());
+    let file = world.dir.join(format!("audit-{id}.json"));
+    std::fs::write(&file, document.to_string()).expect("write the audit pipeline");
+    file
+}
+
 #[test]
 fn one_committed_state_is_read_by_every_executable_and_audited_by_ops() {
     let runnel = sibling_binary("runnel", "runnel");
@@ -260,8 +275,25 @@ fn one_committed_state_is_read_by_every_executable_and_audited_by_ops() {
     );
     assert_eq!(rows.len(), 2, "{rows:?}");
 
-    // 4. `runnel-ops` sees the history of all three pipelines and exports the origin's committed rows.
-    for pipeline in [origin.as_path(), enrich_pipeline.as_path(), facts.as_path()] {
+    // 4. `runnel-ops` sees the history of the origin and of the state each stage wrote (the
+    // stage's output pipeline id on its store), and exports the origin's committed rows.
+    let enriched_audit = write_audit_pipeline(
+        &world,
+        &origin,
+        "surveys-cross--memo_enrichment",
+        &world.destination(),
+    );
+    let facts_audit = write_audit_pipeline(
+        &world,
+        &origin,
+        "survey-facts--survey_facts",
+        &world.dir.join("facts"),
+    );
+    for pipeline in [
+        origin.as_path(),
+        enriched_audit.as_path(),
+        facts_audit.as_path(),
+    ] {
         let output = run_in(
             &world,
             &ops,
