@@ -281,7 +281,7 @@ fn main() {
                 "i1" => {
                     if flag("FAKE_IAM_CREATES_STAGE") {
                         let mut rows = tables();
-                        rows.as_array_mut().unwrap().push(json!({"tableReference":{"projectId":"disposable-proj-1","datasetId":"runnel_smoke_t","tableId":format!("stage_{}","e".repeat(32))},"labels":{"runnel-pipeline":"5181189d0b3deed8ed390f671a9c228e"}}));
+                        rows.as_array_mut().unwrap().push(json!({"tableReference":{"projectId":"disposable-proj-1","datasetId":"runnel_smoke_t","tableId":format!("stage_{}","e".repeat(32))},"labels":{"runnel-pipeline":"353811963e098976770c99793803880c"}}));
                         save(&rows);
                     }
                     eprintln!("{{\"code\":\"RNL-BIGQUERY-TABLE-METADATA-PERMISSION-DENIED\"}}");
