@@ -94,6 +94,9 @@ fn parallel_streams_under_a_small_budget_finish_in_order_without_starving_the_he
             json!(names.map(|name| json!({"name":name,"sync_mode":"full_refresh"})));
         source["concurrency_level"] = json!({"type":"ConcurrencyLevel","default_concurrency":4});
         let mut plan = compile(&source, &connection).unwrap();
+        // The run draws from a budget the sink can read, so the sink can tell when it is pressed.
+        let budget = MemoryBudget::new(4 * 1024 * 1024);
+        plan.share_memory_budget(Arc::clone(&budget));
         plan.set_resources(ResourceLimits {
             memory_bytes: 4 * 1024 * 1024,
             batch_records: 200,
@@ -102,12 +105,32 @@ fn parallel_streams_under_a_small_budget_finish_in_order_without_starving_the_he
             parent_cache_bytes: 4 * 1024 * 1024,
         })
         .unwrap();
-        struct Collect(Vec<(usize, u64)>);
+        struct Collect {
+            rows: Vec<(usize, u64)>,
+            budget: Arc<MemoryBudget>,
+            held: bool,
+        }
         impl RecordSink for Collect {
             fn page(&mut self, index: usize, records: &[Value]) -> Result<()> {
+                if !self.held {
+                    // The consumer takes nothing past the first page until the budget has been
+                    // pressed: the four streams hold about 5.4 MB of queued output, the budget
+                    // 4 MiB, so the workers behind the head must wait (or the head be forced)
+                    // however the threads are scheduled, even on one core. A run that never gets
+                    // there leaves the loop at the deadline and fails the pressure assertion.
+                    self.held = true;
+                    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+                    while std::time::Instant::now() < deadline {
+                        let metrics = self.budget.metrics();
+                        if metrics.waits + metrics.forced_admissions > 0 {
+                            break;
+                        }
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
+                }
                 // A slow consumer: the later workers' output piles up behind the first's.
                 std::thread::sleep(Duration::from_millis(3));
-                self.0.extend(
+                self.rows.extend(
                     records
                         .iter()
                         .map(|row| (index, row["id"].as_u64().unwrap())),
@@ -115,7 +138,11 @@ fn parallel_streams_under_a_small_budget_finish_in_order_without_starving_the_he
                 Ok(())
             }
         }
-        let mut sink = Collect(Vec::new());
+        let mut sink = Collect {
+            rows: Vec::new(),
+            budget,
+            held: false,
+        };
         let outcome = plan.execute_from_state(
             &mut PerStream { records: 6_000 },
             &mut Secrets::default(),
@@ -125,7 +152,7 @@ fn parallel_streams_under_a_small_budget_finish_in_order_without_starving_the_he
             &Limits::default(),
             BTreeMap::new(),
         );
-        let _ = tx.send((outcome.map(|outcome| outcome.report.memory), sink.0));
+        let _ = tx.send((outcome.map(|outcome| outcome.report.memory), sink.rows));
     });
     let (outcome, rows) = rx
         .recv_timeout(Duration::from_secs(120))
