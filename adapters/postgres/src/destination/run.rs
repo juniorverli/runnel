@@ -1,4 +1,4 @@
-//! One PostgreSQL run: claim the connection's lease, stage the source's pages, publish them in one
+//! One PostgreSQL run: claim the pipeline's lease, stage the source's pages, publish them in one
 //! transaction, and report the run's manifest.
 //!
 //! The destination keeps no staging between processes. A run that fails before its transaction
@@ -101,7 +101,7 @@ pub fn run_postgres_with_ports(
         runnel_core::commit::HistoryReadContext::new(Duration::from_secs(10), Some(cancellation));
     match runnel_core::commit::prior_terminal_with_history(
         &mut control,
-        &loaded.connection_id,
+        &loaded.pipeline_id,
         run_id,
         expired_before,
         &mut history,
@@ -111,13 +111,13 @@ pub fn run_postgres_with_ports(
             return Ok((*manifest, true));
         }
         Some(PriorRun::Terminal(_)) => {}
-        Some(PriorRun::Active) => return Err(RunFailure::Execution("connection_active")),
+        Some(PriorRun::Active) => return Err(RunFailure::Execution("pipeline_active")),
         Some(_) => return Err(RunFailure::Execution("control_state_invalid")),
         None => {}
     }
     runnel_core::commit::recover_before_run_with_history(
         &mut control,
-        &loaded.connection_id,
+        &loaded.pipeline_id,
         expired_before,
         &mut history,
     )?;
@@ -143,14 +143,14 @@ pub fn run_postgres_with_ports(
     // adds optional columns can show that it continues this view.
     record_external_output_schema(
         &mut control,
-        &loaded.connection_id,
+        &loaded.pipeline_id,
         &identity,
         &config.schema,
         Duration::from_secs(10),
     )?;
     runnel_core::commit::record_output_contract_version(
         &mut control,
-        &loaded.connection_id,
+        &loaded.pipeline_id,
         runnel_core::output_contract::CONTRACT_VERSION,
         Duration::from_secs(10),
     )?;
@@ -160,7 +160,7 @@ pub fn run_postgres_with_ports(
     // A repair commits each window itself and never moves the live cursor: it stages nothing
     // between windows and reads no checkpoint of its own.
     if let Some(repair) = loaded.plan.repair() {
-        sink = sink.with_repair_commits(config.clone(), &loaded.connection_id);
+        sink = sink.with_repair_commits(config.clone(), &loaded.pipeline_id);
         if repair.dedup != runnel_core::commit::RepairDedup::None {
             sink = sink.with_required_primary_keys(true);
         }
@@ -170,7 +170,7 @@ pub fn run_postgres_with_ports(
         .plan
         .execute_or_resume_selected_streams_with_destination_pins(
             &mut control,
-            &loaded.connection_id,
+            &loaded.pipeline_id,
             run_id.to_owned(),
             attempt_id.to_owned(),
             owner,
@@ -201,7 +201,7 @@ pub fn run_postgres_with_ports(
                 let publication_timeout = control
                     .supervise_lease(context.source_completed_at, context.publisher_budget)
                     .map_err(CommittedExecutionError::Commit)?;
-                let pointer_path = runnel_core::commit::pointer_path(&context.connection_id);
+                let pointer_path = runnel_core::commit::pointer_path(&context.pipeline_id);
                 let pointer_object = control
                     .read(&pointer_path, Duration::from_secs(10))
                     .map_err(CommittedExecutionError::Commit)?
@@ -213,7 +213,7 @@ pub fn run_postgres_with_ports(
                 if !pointer.has_valid_schema_version() {
                     return Err(CommittedExecutionError::Commit(CommitError::InvalidPointer));
                 }
-                let connection_id = context.connection_id.clone();
+                let pipeline_id = context.pipeline_id.clone();
                 let run_id = context.run_id.clone();
                 let attempt_id = context.attempt_id.clone();
                 let owner = context.owner.clone();
@@ -225,7 +225,7 @@ pub fn run_postgres_with_ports(
                     .with_memory_estimate(context.outcome.report.memory);
                 let streams = loaded.plan.selected_stream_descriptors();
                 let proofs =
-                    continuation_proofs(control, &connection_id, &pointer, &config, &streams)
+                    continuation_proofs(control, &pipeline_id, &pointer, &config, &streams)
                         .map_err(CommittedExecutionError::Commit)?;
                 validate_append_targets(&pointer, &config, &streams, &proofs)
                     .map_err(CommittedExecutionError::Commit)?;
@@ -240,7 +240,7 @@ pub fn run_postgres_with_ports(
                 staged
                     .publish(
                         &config,
-                        &connection_id,
+                        &pipeline_id,
                         &attempt,
                         &checkpoints,
                         &proofs,
@@ -280,7 +280,7 @@ pub fn run_postgres_with_ports(
         Ok(_) => {
             let manifest = materialize_run_manifest(
                 &mut control,
-                &loaded.connection_id,
+                &loaded.pipeline_id,
                 run_id,
                 Duration::from_secs(10),
             )?;
@@ -297,7 +297,7 @@ pub fn run_postgres_with_ports(
             if let Ok(Some(PriorRun::Terminal(manifest))) =
                 runnel_core::commit::prior_terminal_snapshot(
                     &mut control,
-                    &loaded.connection_id,
+                    &loaded.pipeline_id,
                     run_id,
                 )
                 && !(runnel_core::commit::ended_by_expiry(&manifest)
@@ -323,7 +323,7 @@ pub fn run_postgres_with_ports(
                 // An unknown outcome is left unrecorded: the next run reads the pointer first.
                 CommittedExecutionError::Commit(_) => None,
             } {
-                let pointer_path = runnel_core::commit::pointer_path(&loaded.connection_id);
+                let pointer_path = runnel_core::commit::pointer_path(&loaded.pipeline_id);
                 if let Some(pointer_object) =
                     control.read(&pointer_path, Duration::from_secs(10))?
                     && runnel_core::commit::pointer_bytes_ok(
@@ -342,7 +342,7 @@ pub fn run_postgres_with_ports(
                 {
                     finish_failed_run(
                         &mut control,
-                        &loaded.connection_id,
+                        &loaded.pipeline_id,
                         run_id,
                         attempt_id,
                         owner,
@@ -379,7 +379,7 @@ fn appends(
 /// [`validate_append_targets`] refuses it.
 fn continuation_proofs(
     control: &mut impl CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     pointer: &CommitPointer,
     config: &DestinationConfig,
     streams: &[SelectedStreamDescriptor],
@@ -398,7 +398,7 @@ fn continuation_proofs(
         }
         if let Some(proof) = external_evolution_proof(
             control,
-            connection_id,
+            pipeline_id,
             &view.identity,
             &identity,
             Duration::from_secs(10),

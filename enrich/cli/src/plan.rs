@@ -1,11 +1,11 @@
-//! `runnel-enrich plan`: what a run of the connection would call and cost, with nothing paid and nothing
+//! `runnel-enrich plan`: what a run of the pipeline would call and cost, with nothing paid and nothing
 //! written.
 //!
-//! The command reads the connection and its input like `runnel-enrich run` does, through the same input
+//! The command reads the pipeline and its input like `runnel-enrich run` does, through the same input
 //! run, and stops at the stage: the stage estimates the window instead of calling the model, and
 //! ends the run uncommitted. The run's own records (its lease, its outcome) go to memory, over the
 //! destination's real control state, which is only read: the window is the one the next run would
-//! read from the connection's cursor, and a result already in the cache is a hit, not a call. The
+//! read from the pipeline's cursor, and a result already in the cache is a hit, not a call. The
 //! estimate is the executor's: the input is measured with the executor's own estimate, or with the
 //! a local estimate, and the output is priced at the most each call
 //! may return, so the dollar figure is an upper bound.
@@ -34,6 +34,7 @@ use runnel_runtime::result::{Console, Process, start_failed};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use crate::cost::OperationCost;
 use crate::enrich::refuse;
 use crate::models::{self, ModelFactory};
 use crate::plans::{Skips, TablePlan, WindowFilter, input_count, item_limit};
@@ -46,12 +47,12 @@ const PLAN_MEMORY_BYTES: u64 = 1 << 30;
 
 #[derive(clap::Args, Clone, Default)]
 pub struct PlanArgs {
-    /// Connection document that holds the `enrich` block. It names its source and
+    /// Pipeline document that holds the `enrich` block. It names its source and
     /// destination documents itself.
     #[arg(long)]
-    pub connection: Option<PathBuf>,
-    /// The stage of the Connection to plan: its key under `enrich`. Needed only when the
-    /// Connection holds more than one.
+    pub pipeline: Option<PathBuf>,
+    /// The stage of the Pipeline to plan: its key under `enrich`. Needed only when the
+    /// Pipeline holds more than one.
     #[arg(long)]
     pub stage: Option<String>,
     /// Print the estimate as JSON.
@@ -66,7 +67,7 @@ pub struct PlanArgs {
     pub count_tokens: bool,
 }
 
-/// A store that reads the connection's real state and keeps every write in memory.
+/// A store that reads the pipeline's real state and keeps every write in memory.
 pub(crate) struct Overlay {
     real: Option<DestinationStore>,
     written: BTreeMap<String, VersionedObject>,
@@ -74,7 +75,7 @@ pub(crate) struct Overlay {
 }
 
 impl Overlay {
-    /// An overlay over nothing: the connection looks new, so its input is read from the start.
+    /// An overlay over nothing: the pipeline looks new, so its input is read from the start.
     pub(crate) fn fresh() -> Self {
         Self {
             real: None,
@@ -154,7 +155,7 @@ impl CommitControlPort for Overlay {
 struct PlanProducer {
     block: EnrichBlock,
     skip_base: PathBuf,
-    connection: String,
+    pipeline: String,
     tables: BTreeMap<String, TablePlan>,
     cache: Arc<dyn ResultCache>,
     models: Option<Arc<ModelFactory>>,
@@ -208,7 +209,7 @@ impl OutputProducer for PlanProducer {
         )
         .and_then(|filter| filter.read(rows))
         .map_err(|error| refuse(error.code, &error.path, &error.message))?;
-        let mut options = RunOptions::new(self.connection.clone(), "1970-01-01T00:00:00Z");
+        let mut options = RunOptions::new(self.pipeline.clone(), "1970-01-01T00:00:00Z");
         options.backfill = self.backfill.clone();
         let executor = Executor::new(&self.block, table, plan.operations.clone(), options)
             .map_err(|_| ExecutionError::Configuration)?;
@@ -269,7 +270,18 @@ impl OutputProducer for PlanProducer {
     }
 }
 
-fn table_value(found: &TableEstimate) -> Value {
+/// The model and the cost line of operation `name` of `table`: what the operation will call and the
+/// prices that apply, with the online and the batch rate apart.
+fn operation_cost(block: &EnrichBlock, table: &str, name: &str) -> Option<OperationCost> {
+    block
+        .outputs
+        .iter()
+        .find(|output| output.table == table)
+        .and_then(|output| output.operation(name))
+        .map(|operation| OperationCost::of(block, operation))
+}
+
+fn table_value(block: &EnrichBlock, found: &TableEstimate) -> Value {
     json!({
         "table": found.table,
         "items": found.estimate.items,
@@ -280,6 +292,8 @@ fn table_value(found: &TableEstimate) -> Value {
         "cache_hits": found.estimate.cache_hits(),
         "operations": found.estimate.operations.iter().map(|op| json!({
             "operation": op.operation,
+            "model": operation_cost(block, &found.table, &op.operation).map(|cost| cost.model),
+            "cost": operation_cost(block, &found.table, &op.operation).map(|cost| cost.to_json()),
             "calls": op.calls,
             "cache_hits": op.cache_hits,
             "input_tokens": op.input_tokens,
@@ -301,7 +315,7 @@ pub fn plan(args: &PlanArgs) -> ExitCode {
 }
 
 /// Runs the command on `console` and returns its exit code: `0` with an estimate, `2` when the
-/// connection or its input could not be read.
+/// pipeline or its input could not be read.
 pub fn execute(args: &PlanArgs, console: &mut dyn Console) -> u8 {
     let json = args.json;
     if args.count_tokens {
@@ -309,7 +323,7 @@ pub fn execute(args: &PlanArgs, console: &mut dyn Console) -> u8 {
         return EXIT_NOT_STARTED;
     }
     let documents = ValidateArgs {
-        connection: args.connection.clone(),
+        pipeline: args.pipeline.clone(),
         stage: args.stage.clone(),
         json: false,
     };
@@ -328,9 +342,7 @@ pub fn execute(args: &PlanArgs, console: &mut dyn Console) -> u8 {
     };
     crate::validate::warn_if_unpriced(&valid, console);
     let loaded = &valid.loaded;
-    let limits = limits::run_limits(&runnel_core::read_connection_limits(
-        args.connection.as_deref(),
-    ));
+    let limits = limits::run_limits(&runnel_core::read_pipeline_limits(args.pipeline.as_deref()));
     let (bucket, prefix) = loaded
         .plan
         .destination()
@@ -400,12 +412,12 @@ pub fn execute(args: &PlanArgs, console: &mut dyn Console) -> u8 {
         backfill: (!args.backfill.is_empty()).then(|| args.backfill.clone()),
         block: valid.block.clone(),
         skip_base: loaded
-            .connection_dir
+            .pipeline_dir
             .as_deref()
-            .or_else(|| args.connection.as_deref().and_then(std::path::Path::parent))
+            .or_else(|| args.pipeline.as_deref().and_then(std::path::Path::parent))
             .unwrap_or(std::path::Path::new("."))
             .to_path_buf(),
-        connection: loaded.connection_id.clone(),
+        pipeline: loaded.pipeline_id.clone(),
         tables: tables(&valid),
         cache,
         models,
@@ -442,7 +454,7 @@ pub fn execute(args: &PlanArgs, console: &mut dyn Console) -> u8 {
         Err(_) => return start_failed(console, json, None, None, "deadline_invalid", None),
     };
     let key = format!("plan-{}", Uuid::new_v4());
-    let run_id = runnel_runtime::invocation::chained_run_id(&loaded.connection_id, &key, 1);
+    let run_id = runnel_runtime::invocation::chained_run_id(&loaded.pipeline_id, &key, 1);
     // The run ends cancelled by design once the stage has its estimate: only `found` matters.
     let _ = run_derived(
         loaded,
@@ -461,11 +473,11 @@ pub fn execute(args: &PlanArgs, console: &mut dyn Console) -> u8 {
     let found = found.lock().unwrap_or_else(PoisonError::into_inner);
     let input_items = input_items.load(Ordering::Relaxed);
     if found.is_empty() && input_items <= item_limit(&valid.block) {
-        let note = "the connection has no new input rows: nothing would be called";
+        let note = "the pipeline has no new input rows: nothing would be called";
         if json {
-            console.out(&json!({"connection": loaded.connection_id, "items": 0, "skipped": 0, "skipped_reasons": Skips::default().to_json(), "max_items_per_run": item_limit(&valid.block), "input_items": 0, "over_max_items_per_run": false, "max_calls_per_run": valid.block.limits.as_ref().and_then(|l| l.max_calls_per_run), "max_tokens": valid.block.budget.as_ref().and_then(|b| b.max_tokens), "estimated_tokens": 0, "calls": 0, "cache_hits": 0, "estimated_usd": 0.0, "tables": [], "note": note}).to_string());
+            console.out(&json!({"pipeline": loaded.pipeline_id, "items": 0, "skipped": 0, "skipped_reasons": Skips::default().to_json(), "max_items_per_run": item_limit(&valid.block), "input_items": 0, "over_max_items_per_run": false, "max_calls_per_run": valid.block.limits.as_ref().and_then(|l| l.max_calls_per_run), "max_tokens": valid.block.budget.as_ref().and_then(|b| b.max_tokens), "estimated_tokens": 0, "calls": 0, "cache_hits": 0, "estimated_usd": 0.0, "tables": [], "note": note}).to_string());
         } else {
-            console.out(&format!("Plan for {}: {note}.", loaded.connection_id));
+            console.out(&format!("Plan for {}: {note}.", loaded.pipeline_id));
         }
         return EXIT_SUCCESS;
     }
@@ -473,7 +485,7 @@ pub fn execute(args: &PlanArgs, console: &mut dyn Console) -> u8 {
         console,
         args,
         &valid.block,
-        &loaded.connection_id,
+        &loaded.pipeline_id,
         input_items,
         &found,
     );
@@ -484,7 +496,7 @@ fn report(
     console: &mut dyn Console,
     args: &PlanArgs,
     block: &EnrichBlock,
-    connection: &str,
+    pipeline: &str,
     input_items: u64,
     found: &[TableEstimate],
 ) {
@@ -508,7 +520,7 @@ fn report(
     if args.json {
         console.out(
             &json!({
-                "connection": connection,
+                "pipeline": pipeline,
                 "items": items,
                 "skipped": skips.total(),
                 "skipped_reasons": skips.to_json(),
@@ -527,13 +539,13 @@ fn report(
                 "over_max_items_per_run": input_items > limit,
                 "max_calls_per_run": run_cap,
                 "over_max_calls_per_run": run_cap.is_some_and(|cap| calls > cap),
-                "tables": found.iter().map(table_value).collect::<Vec<_>>(),
+                "tables": found.iter().map(|table| table_value(block, table)).collect::<Vec<_>>(),
             })
             .to_string(),
         );
         return;
     }
-    console.out(&format!("Plan for {connection}:"));
+    console.out(&format!("Plan for {pipeline}:"));
     console.out(&format!(
         "  {items} item(s) to enrich, {} skipped.",
         skips.total()
@@ -592,6 +604,9 @@ fn report(
                 "  {}.{}: {} call(s), {} cache hit(s), ${:.6}",
                 found.table, op.operation, op.calls, op.cache_hits, op.usd
             ));
+            if let Some(cost) = operation_cost(block, &found.table, &op.operation) {
+                console.out(&format!("    model and cost: {}", cost.line()));
+            }
             // An analysis: one call per row that lacks a field, asking the missing fields together.
             for unit in &op.units {
                 console.out(&format!(

@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn data_integrity_append_reports_evictions_and_replays_an_evicted_partition() {
-    let (mut source, mut connection) = documents();
+    let (mut source, mut pipeline) = documents();
     let parent = stream("parents");
     let mut child = stream("child");
     child["retriever"]["requester"]["path"] = json!("child/{{ stream_partition.parent_id }}");
@@ -13,8 +13,8 @@ fn data_integrity_append_reports_evictions_and_replays_an_evicted_partition() {
         "type":"ParentStreamConfig","stream":parent.clone(),"parent_key":"id","partition_field":"parent_id"}]});
     source["streams"] = json!([parent, child]);
     source["check"]["stream_names"] = json!(["child"]);
-    connection["streams"] = json!([{"name":"child","sync_mode":"incremental"}]);
-    let mut plan = compile(&source, &connection).unwrap();
+    pipeline["streams"] = json!([{"name":"child","sync_mode":"incremental"}]);
+    let mut plan = compile(&source, &pipeline).unwrap();
     let identity = crate::mapping::Mapper::compile(
         &json!({"type":"object","properties":{"id":{"type":"integer"},"date":{"type":"string"}}}),
         "avro",

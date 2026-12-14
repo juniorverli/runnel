@@ -27,7 +27,7 @@ const POINTER_READ_TIMEOUT: Duration = Duration::from_secs(10);
 /// Iceberg catalogs opened per output table before the transform run starts.
 pub type Catalogs = BTreeMap<String, Option<Box<dyn runnel_iceberg::IcebergCatalog + Send>>>;
 
-/// Iceberg catalog and post-commit publication strategy for [`run_transform_connection_with`] and
+/// Iceberg catalog and post-commit publication strategy for [`run_transform_pipeline_with`] and
 /// [`output_runner_with`]. Production runs use [`ProductionPublication`]; tests supply an
 /// in-memory or fault-injecting implementation.
 pub trait PublicationDriver {
@@ -102,10 +102,10 @@ pub fn output_needs_publication(loaded: &ValidatedConfiguration) -> bool {
         || runnel_iceberg::declares_iceberg_table(&loaded.destination_bytes)
 }
 
-fn output_retry_run_id(connection_id: &str, scope_id: &str) -> String {
+fn output_retry_run_id(pipeline_id: &str, scope_id: &str) -> String {
     uuid::Uuid::new_v5(
         &uuid::Uuid::NAMESPACE_URL,
-        format!("runnel:derived:{connection_id}:idle:{scope_id}").as_bytes(),
+        format!("runnel:derived:{pipeline_id}:idle:{scope_id}").as_bytes(),
     )
     .to_string()
 }
@@ -113,7 +113,7 @@ fn output_retry_run_id(connection_id: &str, scope_id: &str) -> String {
 fn pending_warning(output: &OutputConfig, reason: &str) -> String {
     format!(
         "output {} ({}): publication pending ({reason})",
-        output.table, output.connection_id
+        output.table, output.pipeline_id
     )
 }
 
@@ -127,7 +127,7 @@ fn record_pending_warning(output: &OutputConfig, reason: &str) -> String {
 fn record_pending_warning_text(output: &OutputConfig, warning: &str) -> String {
     let named = format!(
         "output {} ({}): {warning}",
-        output.table, output.connection_id
+        output.table, output.pipeline_id
     );
     eprintln!("transform {named}");
     named
@@ -144,7 +144,7 @@ where
 {
     Box::new(
         move |control, output, attempt_id, now, remaining, cancellation| {
-            let retry_run_id = output_retry_run_id(&output.connection_id, attempt_id);
+            let retry_run_id = output_retry_run_id(&output.pipeline_id, attempt_id);
             let mut catalogs = catalogs.lock().unwrap_or_else(PoisonError::into_inner);
             // What is left shrinks as the retry works, so the steps share one deadline, computed
             // once. A time past what the clock holds is a spent budget, never a panic.
@@ -215,7 +215,7 @@ where
     let timeout = POINTER_READ_TIMEOUT.min(initial_remaining);
     let mut out_manifest = match read_idle_manifest(
         shared_control,
-        &output.connection_id,
+        &output.pipeline_id,
         retry_run_id,
         attempt_id,
         output.loaded.plan.manifest_inputs().clone(),
@@ -237,7 +237,7 @@ where
     #[allow(clippy::let_unit_value)]
     let events_before = match crate::object::events_prepare_run(
         shared_control,
-        &output.connection_id,
+        &output.pipeline_id,
         &output.loaded.destination_bytes,
     ) {
         Ok(before) => before,
@@ -301,7 +301,7 @@ pub fn retry_idle_outputs<C, D>(
     let mut catalogs = catalogs.lock().unwrap_or_else(PoisonError::into_inner);
     let now = clock.now();
     for output in outputs {
-        let retry_run_id = output_retry_run_id(&output.connection_id, run_id);
+        let retry_run_id = output_retry_run_id(&output.pipeline_id, run_id);
         let mut remaining = || deadline.saturating_sub(clock.elapsed());
         let found = retry_output_publication(
             &retry_run_id,
@@ -405,7 +405,7 @@ where
     #[allow(clippy::let_unit_value)]
     let events_before = crate::object::events_prepare_run(
         run.control,
-        &run.output.connection_id,
+        &run.output.pipeline_id,
         &run.output.loaded.destination_bytes,
     )
     .map_err(RunFailure::Execution)?;

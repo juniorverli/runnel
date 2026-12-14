@@ -6,6 +6,7 @@ api_version: runnel/v1
 kind: destination_manifest
 id: databricks
 destination_type: databricks
+stability: experimental
 dual_source: false
 cdc_supported: false
 write_modes: ["append", "overwrite", "append_deduped", "overwrite_deduped"]

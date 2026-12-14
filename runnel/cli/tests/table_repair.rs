@@ -26,7 +26,7 @@
 //! 4. The same repair again changes nothing.
 //! 5. A repair whose second window fails at the source keeps the first window; running it again
 //!    completes it. The live cursor never moves.
-//! 6. A live run started while a repair holds the connection is refused, and changes nothing.
+//! 6. A live run started while a repair holds the pipeline is refused, and changes nothing.
 //! 7. `--dedup skip_existing` adds the rows a day lacks and keeps the ones it has; `--dedup
 //!    when_changed` also replaces the ones whose content changed.
 
@@ -289,7 +289,7 @@ fn finish(mut child: std::process::Child, what: &str, limit: Duration) -> std::p
 
 /// How the test reaches the destination's tables.
 trait Db {
-    /// The text of the `destination:` block of the connection.
+    /// The text of the `destination:` block of the pipeline.
     fn destination(&self) -> String;
     /// Environment the child needs (the password).
     fn env(&self) -> Vec<(&'static str, String)>;
@@ -335,7 +335,7 @@ fn pointer_of(db: &mut dyn Db) -> Value {
         .unwrap_or_else(|| panic!("{}: no commit pointer in the control table", db.label()))
 }
 
-/// The cursor of the manifest and the dates the connection reads: whole days by default.
+/// The cursor of the manifest and the dates the pipeline reads: whole days by default.
 #[derive(Clone, Copy)]
 struct Variant {
     /// The format the request writes its bounds in.
@@ -388,7 +388,7 @@ impl Workspace {
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
         fs::create_dir_all(dir.join("manifests/events")).expect("create manifest dir");
-        fs::create_dir_all(dir.join("connections/table-repair")).expect("create connection dir");
+        fs::create_dir_all(dir.join("pipelines/table-repair")).expect("create pipeline dir");
         let manifest = format!(
             r#"api_version: runnel/v1
 kind: manifest
@@ -435,14 +435,14 @@ streams:
             dir,
             envs: db.env(),
         };
-        workspace.write_connection(db, &api.host, variant);
+        workspace.write_pipeline(db, &api.host, variant);
         workspace
     }
 
-    fn write_connection(&self, db: &dyn Db, api_host: &str, variant: Variant) {
-        let connection = format!(
+    fn write_pipeline(&self, db: &dyn Db, api_host: &str, variant: Variant) {
+        let pipeline = format!(
             r#"api_version: runnel/v1
-kind: connection
+kind: pipeline
 id: table-repair
 source:
   manifest: events
@@ -471,10 +471,10 @@ output:
             db.destination()
         );
         fs::write(
-            self.dir.join("connections/table-repair/connection.yaml"),
-            connection,
+            self.dir.join("pipelines/table-repair/pipeline.yaml"),
+            pipeline,
         )
-        .expect("write connection");
+        .expect("write pipeline");
     }
 
     fn command(&self) -> Command {
@@ -516,8 +516,8 @@ output:
     fn live(&self) -> (Option<i32>, Value, String) {
         self.exec(&[
             "run",
-            "--connection",
-            "connections/table-repair/connection.yaml",
+            "--pipeline",
+            "pipelines/table-repair/pipeline.yaml",
             "--json",
         ])
     }
@@ -526,8 +526,8 @@ output:
         vec![
             "repair",
             verb,
-            "--connection",
-            "connections/table-repair/connection.yaml",
+            "--pipeline",
+            "pipelines/table-repair/pipeline.yaml",
             "--stream",
             "events",
             "--from",
@@ -585,8 +585,8 @@ fn run_scenario(db: &mut dyn Db) {
     let (code, plan, err) = ws.exec(&[
         "repair",
         "plan",
-        "--connection",
-        "connections/table-repair/connection.yaml",
+        "--pipeline",
+        "pipelines/table-repair/pipeline.yaml",
         "--stream",
         "events",
         "--from",
@@ -625,8 +625,8 @@ fn run_scenario(db: &mut dyn Db) {
         ws.exec(&[
             "repair",
             "list",
-            "--connection",
-            "connections/table-repair/connection.yaml",
+            "--pipeline",
+            "pipelines/table-repair/pipeline.yaml",
             "--json"
         ])
     );
@@ -728,8 +728,8 @@ fn run_scenario(db: &mut dyn Db) {
             "{label}: live run while repairing: {blocked} {err}"
         );
         assert!(
-            blocked["error_code"] == "connection_active" || err.contains("connection_active"),
-            "{label}: connection_active expected: {blocked} {err}"
+            blocked["error_code"] == "pipeline_active" || err.contains("pipeline_active"),
+            "{label}: pipeline_active expected: {blocked} {err}"
         );
         assert_eq!(
             db.rows(),
@@ -803,20 +803,21 @@ fn run_scenario(db: &mut dyn Db) {
     );
 }
 
-/// The `repair list --json` entries of the connection.
+/// The `repair list --json` entries of the pipeline.
 fn listed(ws: &Workspace) -> Value {
     ws.exec(&[
         "repair",
         "list",
-        "--connection",
-        "connections/table-repair/connection.yaml",
+        "--pipeline",
+        "pipelines/table-repair/pipeline.yaml",
         "--json",
     ])
     .1
 }
 
 /// Run a repair again until the lease a killed process left behind has run out: a re-run is
-/// refused as `connection_active` (exit 3) until then, which is the fence working as designed.
+/// refused as `pipeline_active` (exit 75, retry later) until then, which is the fence working as
+/// designed.
 fn rerun_after_kill(ws: &Workspace, label: &str, from: &str, to: &str) -> Value {
     let started = Instant::now();
     loop {
@@ -825,8 +826,8 @@ fn rerun_after_kill(ws: &Workspace, label: &str, from: &str, to: &str) -> Value 
             return out;
         }
         assert!(
-            code == Some(3)
-                && (out["error_code"] == "connection_active" || err.contains("connection_active")),
+            code == Some(75)
+                && (out["error_code"] == "pipeline_active" || err.contains("pipeline_active")),
             "{label}: the re-run failed for another reason: {code:?} {out} {err}"
         );
         assert!(
@@ -879,8 +880,8 @@ fn run_recovery_scenario(db: &mut dyn Db) {
     let (code, abandoned, err) = ws.exec(&[
         "repair",
         "abandon",
-        "--connection",
-        "connections/table-repair/connection.yaml",
+        "--pipeline",
+        "pipelines/table-repair/pipeline.yaml",
         &id,
         "--json",
     ]);
@@ -1089,8 +1090,8 @@ impl Db for DuckDb {
     }
 
     fn rows(&mut self) -> Vec<Row> {
-        let connection = runnel_duckdb::open(&self.path).expect("open the database file");
-        let mut statement = connection
+        let pipeline = runnel_duckdb::open(&self.path).expect("open the database file");
+        let mut statement = pipeline
             .prepare("SELECT id, CAST(occurred_at AS VARCHAR), val FROM runnel_events ORDER BY id")
             .expect("prepare");
         statement
@@ -1101,8 +1102,8 @@ impl Db for DuckDb {
     }
 
     fn control_texts(&mut self) -> Vec<String> {
-        let connection = runnel_duckdb::open(&self.path).expect("open the database file");
-        let mut statement = connection
+        let pipeline = runnel_duckdb::open(&self.path).expect("open the database file");
+        let mut statement = pipeline
             .prepare("SELECT decode(bytes) FROM runnel_control_objects")
             .expect("prepare");
         statement
@@ -1392,7 +1393,7 @@ mod mysql_server {
     }
 
     impl Mysql {
-        /// The connections of this database that run a `DELETE`: with the day locked, the repair
+        /// The pipelines of this database that run a `DELETE`: with the day locked, the repair
         /// window's one waits for it.
         fn waiting_ids(&self) -> Vec<String> {
             admin(self.port, None)
@@ -1654,11 +1655,11 @@ fn printed(result: &(Option<i32>, Value, String)) -> String {
 }
 
 #[cfg(feature = "duckdb")]
-fn edit_connection(ws: &Workspace, from: &str, to: &str) {
-    let path = ws.dir.join("connections/table-repair/connection.yaml");
-    let text = fs::read_to_string(&path).expect("read connection");
-    assert!(text.contains(from), "the connection has no {from:?}");
-    fs::write(path, text.replacen(from, to, 1)).expect("write connection");
+fn edit_pipeline(ws: &Workspace, from: &str, to: &str) {
+    let path = ws.dir.join("pipelines/table-repair/pipeline.yaml");
+    let text = fs::read_to_string(&path).expect("read pipeline");
+    assert!(text.contains(from), "the pipeline has no {from:?}");
+    fs::write(path, text.replacen(from, to, 1)).expect("write pipeline");
 }
 
 #[cfg(feature = "duckdb")]
@@ -1757,7 +1758,7 @@ fn duckdb_repair_runs_the_quality_checks_before_the_window_transaction() {
     let (code, live, err) = ws.live();
     assert_eq!(code, Some(0), "live run: {live} {err}");
     let seeded = db.rows();
-    edit_connection(
+    edit_pipeline(
         &ws,
         "    sync_mode: incremental\n",
         "    sync_mode: incremental\n    quality:\n      min_records:\n        count: 2\n",
@@ -1809,7 +1810,7 @@ fn duckdb_repair_runs_the_quality_checks_before_the_window_transaction() {
     );
 
     // With the check relaxed the same repair resumes from where it was and completes.
-    edit_connection(&ws, "        count: 2\n", "        count: 1\n");
+    edit_pipeline(&ws, "        count: 2\n", "        count: 1\n");
     let resumed = ws.exec(&Workspace::repair_args(
         "run",
         "2026-02-04",
@@ -1830,7 +1831,7 @@ fn duckdb_key_only_plan_counts_a_table_whose_cursor_is_not_countable() {
     let api = MockApi::start(initial_rows());
     let ws = Workspace::new(&db, &api);
     // The cursor is stored as plain text: it cannot be counted by day or used to replace rows.
-    edit_connection(
+    edit_pipeline(
         &ws,
         "occurred_at: { type: string, format: date }",
         "occurred_at: { type: string }",

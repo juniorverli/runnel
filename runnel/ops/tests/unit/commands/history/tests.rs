@@ -7,16 +7,16 @@ use runnel_core::{
 };
 
 #[test]
-fn audit_cli_requires_connection_and_refuses_removed_flags() {
+fn audit_cli_requires_pipeline_and_refuses_removed_flags() {
     assert!(crate::Cli::try_parse_from(["runnel-ops", "history", "audit"]).is_err());
     assert!(
         crate::Cli::try_parse_from([
             "runnel-ops",
             "history",
             "audit",
-            "--connection-id",
+            "--pipeline-id",
             "conn",
-            "--connection",
+            "--pipeline",
             "conn.yaml",
         ])
         .is_err()
@@ -37,7 +37,7 @@ fn audit_cli_requires_connection_and_refuses_removed_flags() {
             "runnel-ops",
             "history",
             "audit",
-            "--connection",
+            "--pipeline",
             "conn.yaml",
             "--json"
         ])
@@ -51,12 +51,12 @@ fn audit_projects_complete_empty_pointer_and_missing_chain_safely() {
     let timeout = Duration::from_secs(1);
     assert_eq!(
         audit_with(&mut control, "conn", timeout, &NeverCancelled),
-        (1, serde_json::json!({"code":"connection_not_found"}))
+        (1, serde_json::json!({"code":"pipeline_not_found"}))
     );
     let mut pointer = CommitPointer::empty();
     control
         .create_immutable(
-            "connections/conn/commit-pointer.json",
+            "pipelines/conn/commit-pointer.json",
             serde_json::to_vec(&pointer).unwrap(),
             timeout,
         )
@@ -66,19 +66,19 @@ fn audit_projects_complete_empty_pointer_and_missing_chain_safely() {
     assert_eq!(report["segments_verified"], 0);
     pointer.schema_version = POINTER_SCHEMA_VERSION_ARCHIVED;
     pointer.archive_head = Some(ArchiveRef {
-        path: format!("connections/conn/pointer-archive/1-{}.json", "0".repeat(64)),
+        path: format!("pipelines/conn/pointer-archive/1-{}.json", "0".repeat(64)),
         generation: 4,
         sha256: "0".repeat(64),
         bytes: 30,
         sequence: 1,
     });
     let current = control
-        .read("connections/conn/commit-pointer.json", timeout)
+        .read("pipelines/conn/commit-pointer.json", timeout)
         .unwrap()
         .unwrap();
     control
         .compare_and_swap(
-            "connections/conn/commit-pointer.json",
+            "pipelines/conn/commit-pointer.json",
             Some(current.generation),
             serde_json::to_vec(&pointer).unwrap(),
             timeout,
@@ -94,9 +94,9 @@ fn audit_projects_complete_empty_pointer_and_missing_chain_safely() {
     );
 }
 
-const POINTER_PATH: &str = "connections/conn/commit-pointer.json";
+const POINTER_PATH: &str = "pipelines/conn/commit-pointer.json";
 
-/// A connection whose oldest outcomes live in one archive segment, written before the run index:
+/// A pipeline whose oldest outcomes live in one archive segment, written before the run index:
 /// version 2 and no index.
 fn unindexed_control() -> Store {
     let timeout = Duration::from_secs(10);
@@ -131,16 +131,16 @@ fn stored_pointer(control: &mut Store) -> CommitPointer {
 }
 
 #[test]
-fn index_cli_takes_connection_and_an_optional_remove() {
+fn index_cli_takes_pipeline_and_an_optional_remove() {
     for args in [
         &["runnel-ops", "history", "index"][..],
         &[
             "runnel-ops",
             "history",
             "index",
-            "--connection-id",
+            "--pipeline-id",
             "conn",
-            "--connection",
+            "--pipeline",
             "conn.yaml",
         ][..],
         &["runnel-ops", "history", "index", "--database", "x.duckdb"][..],
@@ -148,18 +148,12 @@ fn index_cli_takes_connection_and_an_optional_remove() {
         assert!(crate::Cli::try_parse_from(args).is_err(), "{args:?}");
     }
     for args in [
+        &["runnel-ops", "history", "index", "--pipeline", "conn.yaml"][..],
         &[
             "runnel-ops",
             "history",
             "index",
-            "--connection",
-            "conn.yaml",
-        ][..],
-        &[
-            "runnel-ops",
-            "history",
-            "index",
-            "--connection",
+            "--pipeline",
             "conn.yaml",
             "--remove",
             "--json",
@@ -256,7 +250,7 @@ fn index_remove_writes_the_pointer_back_at_version_8() {
 }
 
 #[test]
-fn index_refuses_a_held_lease_and_reports_a_missing_connection() {
+fn index_refuses_a_held_lease_and_reports_a_missing_pipeline() {
     let timeout = Duration::from_secs(60);
     let mut missing = Store::default();
     assert_eq!(
@@ -267,7 +261,7 @@ fn index_refuses_a_held_lease_and_reports_a_missing_connection() {
             timeout,
             &NeverCancelled
         ),
-        (1, serde_json::json!({"code":"connection_not_found"}))
+        (1, serde_json::json!({"code":"pipeline_not_found"}))
     );
     let mut control = unindexed_control();
     let mut pointer = stored_pointer(&mut control);
@@ -306,20 +300,14 @@ fn index_refuses_a_held_lease_and_reports_a_missing_connection() {
         };
         assert_eq!(
             index_with(&mut control, "conn", mode, timeout, &NeverCancelled),
-            (2, serde_json::json!({"code":"connection_active"}))
+            (2, serde_json::json!({"code":"pipeline_active"}))
         );
     }
     assert_eq!(stored_pointer(&mut control), pointer);
 }
 
 fn collect_args(extra: &[&str]) -> Result<crate::Cli, clap::Error> {
-    let mut args = vec![
-        "runnel-ops",
-        "history",
-        "index",
-        "--connection",
-        "conn.yaml",
-    ];
+    let mut args = vec!["runnel-ops", "history", "index", "--pipeline", "conn.yaml"];
     args.extend_from_slice(extra);
     crate::Cli::try_parse_from(args)
 }
@@ -394,9 +382,9 @@ fn collect_scope_refuses_an_age_below_twice_the_claim_deadline_plus_the_lease() 
     }
 }
 
-const PREFIX: &str = "connections/conn/run-index/";
+const PREFIX: &str = "pipelines/conn/run-index/";
 
-/// A connection archived in `batches` batches, so its index has been rewritten `batches` times,
+/// A pipeline archived in `batches` batches, so its index has been rewritten `batches` times,
 /// every object written three days ago.
 fn generations_control(batches: usize) -> Store {
     let timeout = Duration::from_secs(10);
@@ -546,7 +534,7 @@ fn collect_refuses_an_old_pointer_an_unreadable_one_and_a_store_that_cannot_coll
             timeout,
             &NeverCancelled
         ),
-        (1, serde_json::json!({"code":"connection_not_found"}))
+        (1, serde_json::json!({"code":"pipeline_not_found"}))
     );
     let mut cannot = CannotCollect(Store::default());
     let (code, value) = index_with(

@@ -8,7 +8,7 @@ runnel manifest import --from airbyte airbyte.yaml --out manifest.yaml --report-
 
 The importer derives the manifest ID from the input filename and keeps the source version.
 It resolves local component references, embeds bundled JSON schemas, and checks that each stream
-lowers to the same resolved definition. For a connection that keeps its existing identity and
+lowers to the same resolved definition. For a pipeline that keeps its existing identity and
 stream selection, this preserves the cursor definition hash and the per-stream checkpoint identity.
 If a field or component cannot be preserved, import exits with a diagnostic and writes no YAML.
 
@@ -22,7 +22,7 @@ build without it refuses it with `RNL-TYPE-NOT-COMPILED`.
 |---|---|
 | `type: DeclarativeSource` + `version` | `api_version: runnel/v1`, `kind: manifest`, `version` |
 | `spec.connection_specification` | `config_schema` |
-| `airbyte_secret: true` on a specification field | `secret: true` on the `config_schema` field; the Connection's `source.secrets` then supplies the value, by reference |
+| `airbyte_secret: true` on a specification field | `secret: true` on the `config_schema` field; the Pipeline's `source.secrets` then supplies the value, by reference |
 | `requester.url_base` | Top-level `base_url` with optional stream `base_url` overrides |
 | `requester.authenticator` | Stream `auth` |
 | `requester.url` | Stream `url` |

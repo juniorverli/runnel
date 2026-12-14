@@ -15,7 +15,7 @@ Issues and discussion are welcome; pull requests from outside are not accepted u
 
 **Rust versions.** `rust-version` in `Cargo.toml` is the minimum supported version. `rust-toolchain.toml`, the `deploy/Dockerfile` and `dev/scripts/memory-cgroup-gate.sh` use the pinned toolchain.
 The minimum may be older than the pinned toolchain, never newer. Today the two are equal, so the gate already builds with the minimum and no separate workflow does.
-`cargo test -p runnel --test toolchain_agreement` checks these rules, and fails when the two differ and no job builds with the minimum.
+`cargo test -p runnel --test integration toolchain_agreement::` checks these rules, and fails when the two differ and no job builds with the minimum.
 
 ## DuckDB needs a native library
 
@@ -45,6 +45,8 @@ It runs these steps in order. Name one or more to run only those, for example `d
 | `deny` | `cargo deny check licenses bans sources advisories` | `cargo-deny` 0.20.2 |
 | `corpus` | the five pinned Airbyte manifests: content and state assertions, then `manifest-conformance --execute` against the reviewed baseline | libduckdb; the first run downloads the manifests |
 
+To check one feature profile only, pass its name first: `dev/scripts/gate.sh --profile small` runs `fmt`, `clippy` and `test` of the `runnel` package with the features of that profile. The profiles (`small`, `default`, `sql`, `everything`) and their commands are in [build features](docs/operations/build-features.md#tested-profiles). Only `fmt`, `clippy` and `test` take a profile, and CI does not use the flag.
+
 The `clippy`, `test` and `corpus` steps use the features `runnel/duckdb,runnel/bigquery,runnel/postgres,runnel/iceberg`. The script holds that list in one place.
 
 The `test` step includes `repository_hygiene`, which fails on a tracked file that names
@@ -62,12 +64,22 @@ A test of that file named `open_*` reproduces an open defect and is ignored with
 Run these when your change touches them:
 
 - `dev/scripts/check-host.sh`: tests for the `runnel-ci` tooling with its fixtures. It needs no Docker.
-- `dev/scripts/check-features.sh`: the feature matrix. Run it before merging changes to adapters,
-  feature gates or the composition root.
+- `dev/scripts/check-features.sh <group>`: the feature matrix, one named group at a time
+  (`dev/scripts/check-features.sh list` prints them). Run the group your change touches before
+  merging changes to adapters, feature gates or the composition root. Without an argument it runs
+  every group in one process, which takes hours on a small machine. CI runs each group as its own job.
+  See [build features](docs/operations/build-features.md#feature-groups).
 - `cargo audit`, with `cargo-audit` 0.23.0: see [supply-chain checks](docs/operations/supply-chain.md).
 
 The PostgreSQL container gate and the Linux memory gate run only in
 GitHub Actions, in `.github/workflows/gate.yml` and `memory-gate.yml`.
+The Gate workflow reports the checks `gate`, `feature-matrix` (one check that joins the parallel
+`feature-group` jobs), `postgres` and `mysql`; `gcs-emulator` reports and does not gate yet. A release
+tag is accepted only when those four checks succeeded for the tagged commit, see
+[Release](docs/operations/release.md).
+The release sweep (every package with all features, the database and emulator suites, the memory gate)
+is the workflow `.github/workflows/full-sweep.yml`, started by hand from the Actions tab. See
+[Release sweep](docs/operations/release-sweep.md).
 `.github/workflows/ci-platforms.yml` builds the shipped binaries and runs the library tests on
 Linux x86_64, Linux arm64 and macOS arm64, the platforms Runnel is distributed for.
 

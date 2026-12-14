@@ -27,7 +27,7 @@ fn partitioned_child_plan() -> ExecutionPlan {
 }
 
 fn partitioned_child_plan_for(dependency: bool, mode: &str) -> ExecutionPlan {
-    let (mut source, mut connection) = documents();
+    let (mut source, mut pipeline) = documents();
     let mut parent = stream("parents");
     if dependency {
         parent["incremental_sync"] = json!({
@@ -53,8 +53,8 @@ fn partitioned_child_plan_for(dependency: bool, mode: &str) -> ExecutionPlan {
     });
     source["streams"] = json!([parent, child]);
     source["check"]["stream_names"] = json!(["children"]);
-    connection["streams"] = json!([{"name":"children","sync_mode":mode}]);
-    compile(&source, &connection).unwrap()
+    pipeline["streams"] = json!([{"name":"children","sync_mode":mode}]);
+    compile(&source, &pipeline).unwrap()
 }
 
 #[test]
@@ -216,7 +216,7 @@ impl LeaseSupervisor for IdentityControl {
 #[test]
 fn rounded_async_partition_and_request_id_fail_before_job_lookup_claim_or_creation() {
     for unsafe_request in [false, true] {
-        let (mut source, connection) = async_documents();
+        let (mut source, pipeline) = async_documents();
         if unsafe_request {
             source["streams"][0]["retriever"]["creation_requester"]["request_body_json"] = json!({
                 "jsonrpc":"2.0","method":"startExport","id":ROUNDED_ID
@@ -226,7 +226,7 @@ fn rounded_async_partition_and_request_id_fail_before_job_lookup_claim_or_creati
                 "type":"ListPartitionRouter","values":[ROUNDED_ID],"cursor_field":"account_id"
             });
         }
-        let plan = compile(&source, &connection).unwrap();
+        let plan = compile(&source, &pipeline).unwrap();
         let mut control = IdentityControl::default();
         let mut http = Http::new(vec![(200, json!({"id":"would-create-job"}))]);
         let mut sink = Sink::default();

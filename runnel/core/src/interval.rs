@@ -1,21 +1,21 @@
 //! Sub-schedule cadence (`interval_seconds`): uniform cron period parsing, validation against
 //! the schedule period and run cap, and deadline-overlap warning helper.
 use crate::diagnostics::{Diagnostic, diagnostic};
-use crate::execution::{ConnectionLimits, Limits};
+use crate::execution::{Limits, PipelineLimits};
 use serde_json::Value;
 
-/// Top-level Connection field configuring sub-schedule repetition inside one scheduled request.
+/// Top-level Pipeline field configuring sub-schedule repetition inside one scheduled request.
 pub const INTERVAL_SECONDS_FIELD: &str = "interval_seconds";
 /// Shortest allowed cadence in seconds.
 pub const MIN_INTERVAL_SECONDS: u64 = 1;
 /// Maximum number of runs one scheduled request may launch (`period / interval_seconds <= 60`).
 pub const MAX_INTERVAL_RUNS: u64 = 60;
-/// Implicit schedule when a Connection document omits `schedule`.
+/// Implicit schedule when a Pipeline document omits `schedule`.
 pub const DEFAULT_CRON_SCHEDULE: &str = "*/15 * * * *";
 /// Diagnostic code emitted when `interval_seconds` violates its domain or schedule contract.
 pub const INVALID_INTERVAL_CODE: &str = "RNL-INTERVAL-SECONDS-INVALID";
 
-/// Validated sub-schedule interval configuration derived from a Connection document.
+/// Validated sub-schedule interval configuration derived from a Pipeline document.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct IntervalConfig {
     pub interval_seconds: u64,
@@ -131,17 +131,17 @@ pub fn uniform_schedule(schedule: Option<&str>) -> Option<(u64, u64)> {
 fn invalid_interval_diagnostic() -> Diagnostic {
     diagnostic(
         INVALID_INTERVAL_CODE,
-        "connection",
+        "pipeline",
         "/interval_seconds",
         "interval_seconds must be an integer >= 1 dividing the schedule's uniform period with at most 60 runs per request.",
     )
 }
 
-/// Validate and parse `interval_seconds` against the Connection document's `schedule`.
+/// Validate and parse `interval_seconds` against the Pipeline document's `schedule`.
 pub fn parse_interval_config(
-    connection: &Value,
+    pipeline: &Value,
 ) -> std::result::Result<Option<IntervalConfig>, Diagnostic> {
-    let Some(raw) = connection.get(INTERVAL_SECONDS_FIELD) else {
+    let Some(raw) = pipeline.get(INTERVAL_SECONDS_FIELD) else {
         return Ok(None);
     };
     let Some(interval) = raw.as_u64() else {
@@ -150,7 +150,7 @@ pub fn parse_interval_config(
     if interval < MIN_INTERVAL_SECONDS {
         return Err(invalid_interval_diagnostic());
     }
-    let schedule = match connection.get("schedule") {
+    let schedule = match pipeline.get("schedule") {
         Some(Value::String(expr)) => {
             if !crate::validation::valid_schedule(expr) {
                 // RNL-SCHEDULE-INVALID handles malformed schedules separately.
@@ -173,16 +173,16 @@ pub fn parse_interval_config(
     }))
 }
 
-pub(crate) fn validate_interval_seconds(connection: &Value, errors: &mut Vec<Diagnostic>) {
-    if let Err(error) = parse_interval_config(connection) {
+pub(crate) fn validate_interval_seconds(pipeline: &Value, errors: &mut Vec<Diagnostic>) {
+    if let Err(error) = parse_interval_config(pipeline) {
         errors.push(error);
     }
 }
 
-/// Effective run deadline in seconds from the Connection's `limits.deadline_seconds` or the
+/// Effective run deadline in seconds from the Pipeline's `limits.deadline_seconds` or the
 /// default run limit.
-pub(crate) fn run_deadline_seconds(connection: &Value) -> u64 {
-    ConnectionLimits::from_connection(connection)
+pub(crate) fn run_deadline_seconds(pipeline: &Value) -> u64 {
+    PipelineLimits::from_pipeline(pipeline)
         .deadline_seconds
         .unwrap_or_else(|| Limits::run_default().elapsed.as_secs())
 }

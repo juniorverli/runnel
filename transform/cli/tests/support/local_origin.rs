@@ -1,4 +1,4 @@
-//! An origin for a stage test: a connection committed to a local directory with the real object
+//! An origin for a stage test: a pipeline committed to a local directory with the real object
 //! writer, which a `runnel-view` source then reads. Everything is a file under the test's directory.
 #![allow(dead_code)]
 
@@ -16,29 +16,25 @@ use runnel_local::LocalObjectStore;
 use runnel_runtime::derived::run::NoSecrets;
 use serde_json::{Value, json};
 
-pub const ORIGIN_CONNECTION: &str = "origin-readings";
+pub const ORIGIN_PIPELINE: &str = "origin-readings";
 pub const STREAM: &str = "readings";
 const MAX_BYTES: usize = 2 * 1024 * 1024;
 
-/// Writes the source manifest `id` of the bundle that holds `connections`, the directory the
-/// connection documents are in (the loader finds `<bundle>/manifests/<id>/manifest.yaml`).
-fn write_manifest(connections: &Path, id: &str, text: &str) {
-    let dir = bundle_of(connections).join("manifests").join(id);
+/// Writes the source manifest `id` of the bundle that holds `pipelines`, the directory the
+/// pipeline documents are in (the loader finds `<bundle>/manifests/<id>/manifest.yaml`).
+fn write_manifest(pipelines: &Path, id: &str, text: &str) {
+    let dir = bundle_of(pipelines).join("manifests").join(id);
     std::fs::create_dir_all(&dir).expect("create the manifest directory");
     std::fs::write(dir.join("manifest.yaml"), text).expect("write the manifest");
 }
 
-/// The bundle of a directory under a folder named `connections`.
+/// The bundle of a directory under a folder named `pipelines`.
 fn bundle_of(directory: &Path) -> std::path::PathBuf {
     directory
         .ancestors()
-        .find(|ancestor| {
-            ancestor
-                .file_name()
-                .is_some_and(|name| name == "connections")
-        })
+        .find(|ancestor| ancestor.file_name().is_some_and(|name| name == "pipelines"))
         .and_then(Path::parent)
-        .expect("the directory is under a folder named connections")
+        .expect("the directory is under a folder named pipelines")
         .to_path_buf()
 }
 
@@ -74,9 +70,9 @@ pub fn publish(documents: &Path, root: &Path, run: &str, rows: Vec<Value>) {
         .to_string(),
     );
     std::fs::write(
-        documents.join("connection.json"),
+        documents.join("pipeline.json"),
         json!({
-            "api_version": "runnel/v1", "kind": "connection", "id": ORIGIN_CONNECTION,
+            "api_version": "runnel/v1", "kind": "pipeline", "id": ORIGIN_PIPELINE,
             "source": {"manifest": "origin-source"},
             "destination": {
                 "manifest": "local",
@@ -87,9 +83,9 @@ pub fn publish(documents: &Path, root: &Path, run: &str, rows: Vec<Value>) {
         })
         .to_string(),
     )
-    .expect("write the origin connection");
-    let origin = runnel_core::load_connection(
-        &documents.join("connection.json"),
+    .expect("write the origin pipeline");
+    let origin = runnel_core::load_pipeline(
+        &documents.join("pipeline.json"),
         runnel_core::LoadScope::All,
         None,
     )
@@ -122,7 +118,7 @@ pub fn publish(documents: &Path, root: &Path, run: &str, rows: Vec<Value>) {
             ConfiguredRecordSink::new_for_selection(
                 output,
                 destination,
-                ORIGIN_CONNECTION.to_owned(),
+                ORIGIN_PIPELINE.to_owned(),
                 run_id.clone(),
                 "attempt".to_owned(),
                 BatchLimits {
@@ -151,16 +147,16 @@ pub fn publish(documents: &Path, root: &Path, run: &str, rows: Vec<Value>) {
     assert_eq!(manifest.status, TerminalStatus::Succeeded, "{manifest:?}");
 }
 
-/// Writes a stage over the origin in `root`: the view manifest of the bundle, and a connection `id`
+/// Writes a stage over the origin in `root`: the view manifest of the bundle, and a pipeline `id`
 /// with a `transform` block whose one output `reading_totals` selects every reading. `destination` is
-/// the caller's `destination:` block, as YAML ending in a newline. `dir` is the `connections`
+/// the caller's `destination:` block, as YAML ending in a newline. `dir` is the `pipelines`
 /// folder of the bundle.
 pub fn write_stage(dir: &Path, root: &Path, id: &str, destination: &str) -> std::path::PathBuf {
     write_manifest(
         dir,
         "origin-view",
         &format!(
-            "api_version: runnel/v1\nkind: runnel-view\norigin:\n  connection_id: {ORIGIN_CONNECTION}\n  path: {}\n  format: parquet\nstreams:\n  - name: {STREAM}\n",
+            "api_version: runnel/v1\nkind: runnel-view\norigin:\n  pipeline_id: {ORIGIN_PIPELINE}\n  path: {}\n  format: parquet\nstreams:\n  - name: {STREAM}\n",
             root.display()
         ),
     );
@@ -169,12 +165,12 @@ pub fn write_stage(dir: &Path, root: &Path, id: &str, destination: &str) -> std:
         format!("SELECT reading_id, value * 2 AS doubled FROM {STREAM}"),
     )
     .expect("write the SQL");
-    let connection = dir.join(format!("{id}.yaml"));
+    let pipeline = dir.join(format!("{id}.yaml"));
     std::fs::write(
-        &connection,
+        &pipeline,
         format!(
             "api_version: runnel/v1
-kind: connection
+kind: pipeline
 id: {id}
 source:
   manifest: origin-view
@@ -199,8 +195,8 @@ output:
 "
         ),
     )
-    .expect("write the connection");
-    connection
+    .expect("write the pipeline");
+    pipeline
 }
 
 struct Records {

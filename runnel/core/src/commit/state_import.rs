@@ -23,7 +23,7 @@ pub struct StateImportReceipt {
 #[derive(Serialize)]
 struct ImportEvent<'a> {
     schema_version: u32,
-    connection_id: &'a str,
+    pipeline_id: &'a str,
     import_id: &'a str,
     imported_at: DateTime<Utc>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -45,7 +45,7 @@ struct ImportedStreamDigest<'a> {
 #[allow(clippy::too_many_arguments)]
 pub fn import_stream_cursor_states(
     store: &mut impl CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     import_id: &str,
     imported_at: DateTime<Utc>,
     cursor_identity: &CursorIdentity,
@@ -62,7 +62,7 @@ pub fn import_stream_cursor_states(
         .collect::<BTreeMap<_, _>>();
     import_stream_cursor_states_inner(
         store,
-        connection_id,
+        pipeline_id,
         import_id,
         imported_at,
         Some(cursor_identity),
@@ -77,7 +77,7 @@ pub fn import_stream_cursor_states(
 #[allow(clippy::too_many_arguments)]
 pub fn import_stream_cursor_states_by_identity(
     store: &mut impl CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     import_id: &str,
     imported_at: DateTime<Utc>,
     cursor_identities: &BTreeMap<String, CursorIdentity>,
@@ -87,7 +87,7 @@ pub fn import_stream_cursor_states_by_identity(
 ) -> Result<StateImportReceipt, CommitError> {
     import_stream_cursor_states_inner(
         store,
-        connection_id,
+        pipeline_id,
         import_id,
         imported_at,
         None,
@@ -101,7 +101,7 @@ pub fn import_stream_cursor_states_by_identity(
 #[allow(clippy::too_many_arguments)]
 fn import_stream_cursor_states_inner(
     store: &mut impl CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     import_id: &str,
     imported_at: DateTime<Utc>,
     shared_identity: Option<&CursorIdentity>,
@@ -110,7 +110,7 @@ fn import_stream_cursor_states_inner(
     replace: bool,
     timeout: std::time::Duration,
 ) -> Result<StateImportReceipt, CommitError> {
-    if !valid_segment(connection_id)
+    if !valid_segment(pipeline_id)
         || !valid_segment(import_id)
         || cursor_values.is_empty()
         || cursor_values.len() > MAX_SELECTED_STREAMS
@@ -145,7 +145,7 @@ fn import_stream_cursor_states_inner(
 
     // Reject known conflicts before creating the immutable audit event. The
     // generation CAS below repeats these checks to close races after this read.
-    let pointer_path = super::pointer_path(connection_id);
+    let pointer_path = super::pointer_path(pipeline_id);
     let mut pointer_object = store.read(&pointer_path, timeout)?;
     let pointer = match pointer_object.as_ref() {
         Some(object) if pointer_bytes_ok(object.generation, object.bytes.len()) => {
@@ -197,7 +197,7 @@ fn import_stream_cursor_states_inner(
         .collect::<Result<Vec<_>, CommitError>>()?;
     let event = ImportEvent {
         schema_version: POINTER_SCHEMA_VERSION,
-        connection_id,
+        pipeline_id,
         import_id,
         imported_at,
         cursor_identity: shared_identity,
@@ -207,7 +207,7 @@ fn import_stream_cursor_states_inner(
     if event_bytes.len() > MAX_CURSOR_STATE_BYTES {
         return Err(CommitError::CursorStateTooLarge);
     }
-    let event_path = format!("connections/{connection_id}/events/state-import-{import_id}.json");
+    let event_path = format!("pipelines/{pipeline_id}/events/state-import-{import_id}.json");
     let event_sha256 = hex::encode(sha2::Sha256::digest(&event_bytes));
     let event_generation = match store.create_immutable(&event_path, event_bytes.clone(), timeout) {
         Ok(generation) if generation > 0 => generation,
@@ -293,6 +293,7 @@ fn import_stream_cursor_states_inner(
                 stream_key.clone(),
                 CursorCheckpoint {
                     boundary_records: Default::default(),
+                    http_validators: None,
                     schema_version: if value.is_object() {
                         super::PARTITIONED_CURSOR_STATE_SCHEMA_VERSION
                     } else {

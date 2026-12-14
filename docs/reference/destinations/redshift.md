@@ -4,7 +4,8 @@
 
 | Fact | redshift |
 |---|---|
-| Status | Experimental. Never run against a cluster. |
+| Evidence | Stand-ins only. Never run against a cluster. |
+| Stability | Experimental |
 | Cargo feature | `redshift` |
 | Full refresh write modes | `append`, `overwrite` |
 | Incremental write modes | `append` |
@@ -33,7 +34,7 @@ The `redshift` destination (`runnel-redshift`, compiled in with the Cargo featur
 | `region` | Yes | AWS region (for example `us-east-1`). |
 | `database` | Yes | Target Redshift database name. |
 | `target_schema` | No | The database schema of the stream tables and of the control table. Default `public`. Letters, digits and underscores, not starting with a digit. The run creates it when it is absent. |
-| `write_mode` | No | `overwrite` (the default) or `append`. Set in the `output` block of the Connection. See [Write modes](#write-modes). |
+| `write_mode` | No | `overwrite` (the default) or `append`. Set in the `output` block of the Pipeline. See [Write modes](#write-modes). |
 | `cluster_identifier` | Conditional | Provisioned cluster identifier (mutually exclusive with `workgroup_name`). |
 | `workgroup_name` | Conditional | Redshift Serverless workgroup name (mutually exclusive with `cluster_identifier`). |
 | `db_user` | No | Database user for provisioned clusters. |
@@ -42,9 +43,9 @@ The `redshift` destination (`runnel-redshift`, compiled in with the Cargo featur
 | `s3_prefix` | No | Key prefix in that bucket. |
 | `iam_role_arn` | Yes | IAM role of the adapter's Parquet staging path. The runtime of this release does not use it. |
 
-The record schema of the connection (`output.schema`) reaches the destination as `schema`, as for every table destination. A Connection that sets `schema` to the name of a database schema is refused with `RNL-REDSHIFT-CONFIG`; name the database schema in `target_schema`.
+The record schema of the pipeline (`output.schema`) reaches the destination as `schema`, as for every table destination. A Pipeline that sets `schema` to the name of a database schema is refused with `RNL-REDSHIFT-CONFIG`; name the database schema in `target_schema`.
 
-## Connection settings
+## Pipeline settings
 
 A stream writes the table named after it. A stream with a namespace writes `<namespace>_<name>`, so two streams of the same name in different namespaces have a table each. Redshift folds identifiers to lower case, so names are compared without regard to case. A run stops before it reads the source, with `RNL-REDSHIFT-DESTINATION-TABLE-NAME-CONFLICT`, when two selected streams would write the same table, and with `RNL-REDSHIFT-DESTINATION-TABLE-NAME-INVALID` when a name is empty, longer than 127 bytes or starts with `_runnel_`.
 
@@ -76,15 +77,15 @@ The context of a row is the one the run reserved for its stream on the commit po
 
 ## Write modes
 
-`write_mode`, in the `output` block of the Connection, is `overwrite` or `append`. The default is `overwrite`, which replaces each stream table with the rows of the run and is accepted only for a full refresh. `append` adds the rows of the run and is accepted for a full refresh and for an incremental read; an incremental stream needs it. `runnel validate` refuses an incremental selection under `overwrite` with `RNL-SYNC-DESTINATION-INCOMPATIBLE`.
+`write_mode`, in the `output` block of the Pipeline, is `overwrite` or `append`. The default is `overwrite`, which replaces each stream table with the rows of the run and is accepted only for a full refresh. `append` adds the rows of the run and is accepted for a full refresh and for an incremental read; an incremental stream needs it. `runnel validate` refuses an incremental selection under `overwrite` with `RNL-SYNC-DESTINATION-INCOMPATIBLE`.
 
 An empty result never replaces a table. When a selected `overwrite` stream delivers no record, the run fails with `RNL-EXECUTION-EMPTY-OVERWRITE-REJECTED` before the publication batch is sent, and every table keeps what it held. This cannot be turned off.
 
 ## What a run does
 
 1. **Control table.** The control records of the commit protocol (the commit pointer with the committed cursors, and one receipt per committed run) are rows of the table `_runnel_control_objects` in the target schema: `path`, `generation`, `bytes` (base64 text) and `updated_at`. The run creates the schema and the table when they are absent and refuses a table of that name whose columns are not these four, in this order, under the types `VARCHAR(1024)`, `BIGINT`, `VARCHAR(65535)` and `TIMESTAMP`. Redshift does not enforce a primary key, and under snapshot isolation two transactions that both find a path absent can both insert it. So every write to the table is one `BatchExecuteStatement` that takes `LOCK TABLE` before it reads the table: a competing writer waits for the commit of the one before it and then reads the table as that commit left it. The answer of a compare-and-swap or of a delete is the answer of its own batch, which ends in a guard, not a second query that a later write could have changed. A path that appeared twice anyway is read as a damaged store and refuses the run.
-2. **Lease.** The run claims the connection in the pointer, as every destination does. The cursors the source continues from are read from the pointer. A second run of the same connection finds the first one active and stops with `connection_active`.
-3. **Table check.** The columns of every stream table that already exists are read from `information_schema.columns` and compared with the columns the run would write, before the source is read: the names and their order, the data type of each column, the length of a text column and the precision and scale of a decimal. The comment of the table is read too, and must be the mark of this connection and stream, `runnel-redshift-v1-` followed by the SHA-256 digest, in hexadecimal, of `<connection id>:<stream key>`. A table that differs in any of these, or that carries no mark or another mark, is refused with `RNL-REDSHIFT-DESTINATION-LAYOUT-MISMATCH`, and nothing was changed. Drop or rename the table, or select another `target_schema`. A table that an earlier release made carries no mark: drop it, or set its comment to the mark with `COMMENT ON TABLE`.
+2. **Lease.** The run claims the pipeline in the pointer, as every destination does. The cursors the source continues from are read from the pointer. A second run of the same pipeline finds the first one active and stops with `pipeline_active`.
+3. **Table check.** The columns of every stream table that already exists are read from `information_schema.columns` and compared with the columns the run would write, before the source is read: the names and their order, the data type of each column, the length of a text column and the precision and scale of a decimal. The comment of the table is read too, and must be the mark of this pipeline and stream, `runnel-redshift-v1-` followed by the SHA-256 digest, in hexadecimal, of `<pipeline id>:<stream key>`. A table that differs in any of these, or that carries no mark or another mark, is refused with `RNL-REDSHIFT-DESTINATION-LAYOUT-MISMATCH`, and nothing was changed. Drop or rename the table, or select another `target_schema`. A table that an earlier release made carries no mark: drop it, or set its comment to the mark with `COMMENT ON TABLE`.
 4. **Staging.** The run drops and creates a staging table named `_runnel_stage_<32 hex digits>` for each stream, which belongs to this attempt alone. Every page of records is inserted into it by `INSERT ... VALUES` statements of at most 64 KiB each (unless one row alone is larger), sent in `BatchExecuteStatement` requests of at most 40 statements. The rows are not kept in memory. A statement of more than 100 KB is not sent: the run fails with `RNL-REDSHIFT-DESTINATION-ROW-TOO-LARGE` before anything is published.
 5. **Empty refusal.** An `overwrite` run that read no record for a stream fails as described under [Write modes](#write-modes). Nothing has been changed in a stream table at that point.
 6. **Tables.** A stream table that does not exist is created, empty, with the columns of the run, and marked with its comment, in one batch. The batch has no `IF NOT EXISTS`: when another writer made the table first, the batch fails as a whole and that writer's mark is not replaced. Either way the table is read again, and it must pass the check of step 3.
@@ -98,7 +99,7 @@ The batch takes no parameter, so the pointer and the receipt travel as base64 te
 
 `runnel repair` works on the stream's table of this destination when its `write_mode` is `append`. A window is one
 Data API batch, which the service runs as one transaction: the control table is locked, the pointer row of the
-connection moves by the window's progress, the rows of the window replace or join the table's as `--dedup` says,
+pipeline moves by the window's progress, the rows of the window replace or join the table's as `--dedup` says,
 and the stream's staging table is emptied. The cursor column must be declared as a date, a `date-time` or a
 `date-time-local` for `--dedup none`; a primary key of top-level, declared columns is needed for `skip_existing`
 and `when_changed`. See [Repair on table destinations](../repair.md#repair-on-table-destinations-experimental).
@@ -114,16 +115,16 @@ tests cover the statements and how a window is composed, not how Redshift answer
 
 A cursor the source proposed is written by the publication batch and by nothing else. It therefore advances exactly when the rows it covers were published, and a run that failed leaves the cursor where it was: the next run reads that range again. `runnel state` and `runnel status` read the same control table.
 
-When two runs of one connection both hold the pointer at one generation, the first batch to commit moves it. The second batch finds the pointer moved, its guard fails, the service rolls the batch back, and the run fails without changing a row or the cursor of the first.
+When two runs of one pipeline both hold the pointer at one generation, the first batch to commit moves it. The second batch finds the pointer moved, its guard fails, the service rolls the batch back, and the run fails without changing a row or the cursor of the first.
 
 When the answer to the publication request is lost, or its poll fails, the outcome is unknown and the batch may still be running. The run asks the service: it describes the batch by its statement id and, when the batch is still running, cancels it and describes it again. A batch the service reports as finished committed, and the run reads its receipt on a new session and succeeds; a batch it reports as failed or aborted was rolled back, and only then is the run marked failed. When the service cannot say, because the request never returned a statement id or the Data API does not answer, the run is not marked failed: a failed outcome written for a batch that then commits would be false. The run reports `RNL-COMMIT-OUTCOME-UNKNOWN` and the pointer keeps it as the active run. Its lease runs out, the next run recovers it, and the batch, fenced by the generation of the pointer, cannot land once the pointer has moved. Whenever a receipt of the attempt is found, the batch committed, the run succeeded and the staging tables are dropped. The staging tables of a run whose outcome stayed unknown are left in place, because a batch that may still be running reads them. Running the same run again after its receipt exists replays the stored result and publishes nothing.
 
 ## Limits
 
-- One batch holds at most 40 statements, so one run publishes at most 17 streams with `overwrite` and 35 with `append`. A run of more streams is refused before the source is read, with `RNL-REDSHIFT-DESTINATION-BATCH-TOO-LARGE`, because it could not be published in one transaction. A statement of more than 100 KB is refused the same way; this bounds the size of the commit pointer. Split the streams across connections.
+- One batch holds at most 40 statements, so one run publishes at most 17 streams with `overwrite` and 35 with `append`. A run of more streams is refused before the source is read, with `RNL-REDSHIFT-DESTINATION-BATCH-TOO-LARGE`, because it could not be published in one transaction. A statement of more than 100 KB is refused the same way; this bounds the size of the commit pointer. Split the streams across pipelines.
 - The write modes are `overwrite` and `append`. There is no deduplicated mode and no change data capture.
 - A row whose staging statement is more than 100 KB cannot be staged, and the run fails with `RNL-REDSHIFT-DESTINATION-ROW-TOO-LARGE` before anything is published. A text with a backslash or a control character is sent as the hexadecimal digits of its bytes, so it takes twice its length. The payload is canonical JSON, in which a quotation mark or a line break is a backslash sequence, so a record with such text is refused once its payload is about 49,000 bytes. A declared text column repeats the text of the payload, so a long declared text halves the size a record can have. A record without such text fits up to the 65535 bytes of a `VARCHAR`.
-- The mark in the comment of a table is the only ownership the destination checks. It proves that this destination made the table for this connection and stream, not who may write to it: the grants of the table are the operator's.
+- The mark in the comment of a table is the only ownership the destination checks. It proves that this destination made the table for this pipeline and stream, not who may write to it: the grants of the table are the operator's.
 - A staging table stays behind when the process is stopped before the run drops it, and when the outcome of the publication was unknown and no receipt was found. It is named `_runnel_stage_<32 hex digits>` and can be dropped.
 - The table keeps its grants across a run, because it is never dropped or recreated.
 - The Parquet `COPY` path of the adapter (`commit_staged_run` and the planner behind it) is not wired to the runtime. `s3_bucket`, `s3_prefix` and `iam_role_arn` are required by the document and not used by a run.

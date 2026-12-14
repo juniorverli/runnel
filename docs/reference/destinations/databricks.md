@@ -4,7 +4,8 @@
 
 | Fact | databricks |
 |---|---|
-| Status | Experimental. Never run against a workspace. |
+| Evidence | Stand-ins only. Never run against a workspace. |
+| Stability | Experimental |
 | Cargo feature | `databricks` |
 | Full refresh write modes | `append`, `overwrite`, `overwrite_deduped` |
 | Incremental write modes | `append`, `append_deduped` |
@@ -23,9 +24,9 @@
 
 The `databricks` destination writes a Unity Catalog Delta table through a Databricks SQL warehouse. It stages Parquet files in a Cloud Storage bucket, loads them with `COPY INTO`, and publishes them with one SQL transaction or with journaled statements. The runtime exists only in a build with the `databricks` feature. A document with `type: databricks` in a build without it is refused with `RNL-TYPE-NOT-COMPILED`.
 
-## Connection settings
+## Pipeline settings
 
-The `destination` block of the Connection (`manifest: databricks`) holds the connection to the workspace. The record schema, `write_mode` and `table_prefix` belong to the `output` block of the Connection, as the [destination manifest schema](../../../schemas/runnel-destination-manifest.schema.json) states.
+The `destination` block of the Pipeline (`manifest: databricks`) holds the pipeline to the workspace. The record schema, `write_mode` and `table_prefix` belong to the `output` block of the Pipeline, as the [destination manifest schema](../../../schemas/runnel-destination-manifest.schema.json) states.
 
 | Field | Required | Meaning |
 | --- | --- | --- |
@@ -42,7 +43,7 @@ The `destination` block of the Connection (`manifest: databricks`) holds the con
 | `nested_type` | no | `string` (default): objects and arrays are JSON text. `variant`: they are `VARIANT`. |
 | `reject_empty_overwrite` | no | `true` makes a run that produced no records fail, so an overwrite never empties a table. Default `true`. Set `false` to allow an empty replacement. |
 
-The runtime also needs the connection's control bucket (`control_bucket`). A run without it is refused with `control_bucket_required`.
+The runtime also needs the pipeline's control bucket (`control_bucket`). A run without it is refused with `control_bucket_required`.
 
 Secrets are read through the secret port. Runnel never writes their values into a document, a log or a run record. A run records the version of each secret it used, so a recovery reads the same version.
 
@@ -53,11 +54,11 @@ Secrets are read through the secret port. Runnel never writes their values into 
 
 ## Target tables
 
-A stream writes to `<catalog>.<target_schema>.<table_prefix>_<stem>_<24 hex digits>`. The default `table_prefix` is `runnel`. The stem is the stream's namespace and name, with letters lowercased and every other character replaced by `_`, cut to 50 characters. The 24 hex digits are a digest of the connection and the stream, so two streams never share a table.
+A stream writes to `<catalog>.<target_schema>.<table_prefix>_<stem>_<24 hex digits>`. The default `table_prefix` is `runnel`. The stem is the stream's namespace and name, with letters lowercased and every other character replaced by `_`, cut to 50 characters. The 24 hex digits are a digest of the pipeline and the stream, so two streams never share a table.
 
-Runnel creates a target table only if it does not exist, with the owner property `runnel.owner`. It refuses a table that another connection owns, a table that is not Delta, and a table whose columns conflict with the record schema. It adds columns that are new to the record schema. It never drops, renames or retypes a column.
+Runnel creates a target table only if it does not exist, with the owner property `runnel.owner`. It refuses a table that another pipeline owns, a table that is not Delta, and a table whose columns conflict with the record schema. It adds columns that are new to the record schema. It never drops, renames or retypes a column.
 
-The control table of a connection is `_runnel_control_<32 hex digits>` in the same schema. It holds one row: the holder, the version, the run key and whether the publication committed.
+The control table of a pipeline is `_runnel_control_<32 hex digits>` in the same schema. It holds one row: the holder, the version, the run key and whether the publication committed.
 
 ### Columns of a target table
 
@@ -67,7 +68,7 @@ This conformance is code only: no run has loaded these columns into a Databricks
 
 ## Write modes
 
-`write_mode` must be one of the four below. The connection document chooses it. The default is `overwrite` for a `full_refresh` stream and `append` for an `incremental` stream.
+`write_mode` must be one of the four below. The pipeline document chooses it. The default is `overwrite` for a `full_refresh` stream and `append` for an `incremental` stream.
 
 | Source | `write_mode` | Effect |
 | --- | --- | --- |
@@ -99,9 +100,9 @@ The commit pointer, intents and terminal records live in the control bucket. The
 
 1. **Stage.** Runnel writes the Parquet files to the staging bucket. Files of a run that never commits are removed by the core garbage collection. A crash here leaves no warehouse effect.
 2. **Prepare.** Runnel creates the control row and the target tables, and adds new columns. A failure here ends the run before any row is written. A crash here leaves the run active, and a later run retries it.
-3. **Intent.** Runnel writes the intent (receipt, staged files, expected control row) create-only at `databricks-intents/<connection>/<run>/<attempt>.json` in the control bucket. A crash before this point leaves the run active, and a later run retries it.
+3. **Intent.** Runnel writes the intent (receipt, staged files, expected control row) create-only at `databricks-intents/<pipeline>/<run>/<attempt>.json` in the control bucket. A crash before this point leaves the run active, and a later run retries it.
 4. **Publish.** Runnel loads each stream's files into a stage table. In `atomic` mode, the statement is submitted and its id is written to `<path>.atomic` in the control bucket. A crash after submission is resolved by the control row: a recovery waits up to 5 seconds for the recorded statement, then reads the row. In `separate` mode, each step has a journal at `<path>.step-<n>`, and the journal version is written before each submission. A crash can leave stage tables behind. They are named `_runnel_stage_<uuid>` and can be removed by hand.
-5. **Terminal record.** The receipt is written create-only at `databricks-commits/<connection>/<run>/<attempt>.json`.
+5. **Terminal record.** The receipt is written create-only at `databricks-commits/<pipeline>/<run>/<attempt>.json`.
 6. **Commit pointer.** The pointer records the run as committed. A later run finishes a terminal record that is not yet in the pointer.
 
 ### Unknown outcomes

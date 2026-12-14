@@ -37,7 +37,7 @@ impl ExecutionPlan {
     /// The defaults of a repair of `stream` (`name`, or `namespace/name`).
     ///
     /// # Errors
-    /// `StreamNotSelected` when the connection does not select the stream, and `CursorUnsupported`
+    /// `StreamNotSelected` when the pipeline does not select the stream, and `CursorUnsupported`
     /// when it has no datetime cursor in incremental mode: a range needs both.
     pub fn repair_defaults(
         &self,
@@ -53,7 +53,7 @@ impl ExecutionPlan {
             .ok_or_else(|| {
                 RepairRefusal::new(
                     RepairRefusalCode::StreamNotSelected,
-                    "the connection does not select this stream",
+                    "the pipeline does not select this stream",
                 )
             })?;
         let index = self.selected[position];
@@ -68,7 +68,7 @@ impl ExecutionPlan {
             .ok_or_else(|| {
                 RepairRefusal::new(
                     RepairRefusalCode::CursorUnsupported,
-                    "the stream has no datetime cursor in incremental mode, so it has no range to repair; run the connection",
+                    "the stream has no datetime cursor in incremental mode, so it has no range to repair; run the pipeline",
                 )
             })?;
         let empty = Map::new();

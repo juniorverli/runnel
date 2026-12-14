@@ -1,6 +1,6 @@
 //! Schema drift (experimental) through the shipped binary against the object-store emulators.
 //!
-//! The same scenarios run for each store (`gcs`, `s3`, `azure_blob`), one fresh connection each:
+//! The same scenarios run for each store (`gcs`, `s3`, `azure_blob`), one fresh pipeline each:
 //! additive applied and refused, removal kept and refused, widening refused by default and then
 //! applied, and a breaking change refused under every policy. A refused run must write nothing and
 //! must not move the cursor: the committed part of the commit pointer (the stream views and the
@@ -74,14 +74,14 @@ streams:
 }
 
 /// One stream written to one store, one run at a time, each with the schema and the policy it is
-/// given. The connection and the prefix are its own, so scenarios do not share state.
+/// given. The pipeline and the prefix are its own, so scenarios do not share state.
 struct Scenario<S, F: FnMut(&str) -> S> {
     workspace: Workspace,
     source: LocalHttpSource,
     destination_yaml: String,
     envs: Vec<(String, String)>,
     make_store: F,
-    connection_id: String,
+    pipeline_id: String,
     prefix: String,
     runs: usize,
     rows: Vec<Value>,
@@ -111,14 +111,14 @@ impl<S: ProofStore + 'static, F: FnMut(&str) -> S> Scenario<S, F> {
                 .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
                 .collect(),
             make_store,
-            connection_id: format!("{label}-drift-{name}"),
+            pipeline_id: format!("{label}-drift-{name}"),
             prefix: format!("drift-{name}"),
             runs: 0,
             rows,
         }
     }
 
-    /// Run the connection with `schema`, the connection-wide `drift` policy and the stream's own
+    /// Run the pipeline with `schema`, the pipeline-wide `drift` policy and the stream's own
     /// `stream_drift` (YAML mappings, or empty). Each run first gives the source one new row, so a
     /// run that is applied has something to write.
     fn run(&mut self, schema: &str, drift: &str, stream_drift: &str) -> (Output, Value) {
@@ -140,12 +140,12 @@ impl<S: ProofStore + 'static, F: FnMut(&str) -> S> Scenario<S, F> {
         } else {
             format!("    schema_drift: {stream_drift}\n")
         };
-        let file = format!("connections/{}.yaml", self.connection_id);
-        let connection = self.workspace.write(
+        let file = format!("pipelines/{}.yaml", self.pipeline_id);
+        let pipeline = self.workspace.write(
             &file,
             &format!(
                 "api_version: runnel/v1
-kind: connection
+kind: pipeline
 id: {id}
 source:
   manifest: drift-items
@@ -162,7 +162,7 @@ source:
   write_mode: append
 {drift_line}  schema: {schema}
 ",
-                id = self.connection_id,
+                id = self.pipeline_id,
                 authority = self.source.authority,
                 destination = self.destination_yaml,
                 prefix = self.prefix,
@@ -180,8 +180,8 @@ source:
                 "--json",
                 "--idempotency-key",
                 &format!("drift-{}", self.runs),
-                "--connection",
-                connection.to_str().unwrap(),
+                "--pipeline",
+                pipeline.to_str().unwrap(),
             ],
             &envs,
         )
@@ -195,7 +195,7 @@ source:
     fn committed(&mut self) -> Value {
         let mut store = (self.make_store)(&self.prefix);
         let object = store
-            .read(&pointer_path(&self.connection_id), TIMEOUT)
+            .read(&pointer_path(&self.pipeline_id), TIMEOUT)
             .expect("read the commit pointer")
             .expect("the commit pointer exists");
         let pointer: Value = serde_json::from_slice(&object.bytes).expect("decode the pointer");
@@ -214,7 +214,7 @@ source:
     fn parts(&mut self) -> Vec<Vec<Value>> {
         let mut store = (self.make_store)(&self.prefix);
         let raw = store
-            .read(&pointer_path(&self.connection_id), TIMEOUT)
+            .read(&pointer_path(&self.pipeline_id), TIMEOUT)
             .expect("read the commit pointer")
             .expect("the commit pointer exists");
         let pointer = decode_pointer(&raw.bytes).expect("decode the commit pointer");
@@ -351,7 +351,7 @@ fn drift_battery<S, F>(
     }
 
     // additive, refused by policy; the stream continues when the schema is declared again, and the
-    // stream's own policy overrides the connection's.
+    // stream's own policy overrides the pipeline's.
     let mut s = scenario("additive-refuse");
     s.first_run();
     let found = s.is_refused(ADDED, "{additive: refuse}", "");

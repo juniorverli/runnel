@@ -271,7 +271,7 @@ impl Limits {
             .min(MAX_RETRIES_PER_REQUEST)
     }
 
-    /// The limits of a `runnel run` that neither its flags nor its connection set.
+    /// The limits of a `runnel run` that neither its flags nor its pipeline set.
     pub fn run_default() -> Self {
         Self {
             requests: 100,
@@ -322,10 +322,10 @@ pub enum Mode {
     Check,
 }
 
-/// The fields of a connection's `limits` block, each with the inclusive range it may take: within
+/// The fields of a pipeline's `limits` block, each with the inclusive range it may take: within
 /// the bounds [`Limits::validate`] enforces (a test holds them to it), at least one record, and at
 /// least the 20 s a run needs to commit.
-pub const CONNECTION_LIMIT_FIELDS: &[(&str, u64, u64)] = &[
+pub const PIPELINE_LIMIT_FIELDS: &[(&str, u64, u64)] = &[
     ("max_requests", 1, 10_000),
     ("max_pages", 1, 10_000),
     ("max_records", 1, 1_000_000),
@@ -337,10 +337,10 @@ pub const CONNECTION_LIMIT_FIELDS: &[(&str, u64, u64)] = &[
     ("deadline_seconds", 20, 86_400),
 ];
 
-/// The run limits a connection sets in its `limits` block; one it leaves out keeps the run's
+/// The run limits a pipeline sets in its `limits` block; one it leaves out keeps the run's
 /// default.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct ConnectionLimits {
+pub struct PipelineLimits {
     pub requests: Option<usize>,
     pub pages: Option<usize>,
     pub records: Option<usize>,
@@ -352,16 +352,16 @@ pub struct ConnectionLimits {
     pub deadline_seconds: Option<u64>,
 }
 
-impl ConnectionLimits {
-    /// Read a validated connection's `limits` block; a value outside its range is ignored here
+impl PipelineLimits {
+    /// Read a validated pipeline's `limits` block; a value outside its range is ignored here
     /// because validation already refused it.
-    pub fn from_connection(connection: &serde_json::Value) -> Self {
+    pub fn from_pipeline(pipeline: &serde_json::Value) -> Self {
         let read = |field: &str| -> Option<u64> {
-            let (_, low, high) = CONNECTION_LIMIT_FIELDS
+            let (_, low, high) = PIPELINE_LIMIT_FIELDS
                 .iter()
                 .find(|(name, _, _)| *name == field)?;
             // Validation refuses a value out of range; one read before validation is dropped.
-            connection
+            pipeline
                 .get("limits")?
                 .get(field)?
                 .as_u64()
@@ -385,15 +385,15 @@ impl ConnectionLimits {
 use crate::{Diagnostic, diagnostic};
 use serde_json::Value;
 
-/// A connection's `limits` block: known fields only, each a whole number in its range.
-pub(crate) fn validate_connection_limits(connection: &Value, errors: &mut Vec<Diagnostic>) {
-    let Some(limits) = connection.get("limits") else {
+/// A pipeline's `limits` block: known fields only, each a whole number in its range.
+pub(crate) fn validate_pipeline_limits(pipeline: &Value, errors: &mut Vec<Diagnostic>) {
+    let Some(limits) = pipeline.get("limits") else {
         return;
     };
     let invalid = |path: String| {
         diagnostic(
-            "RNL-CONNECTION-LIMITS-INVALID",
-            "connection",
+            "RNL-PIPELINE-LIMITS-INVALID",
+            "pipeline",
             path,
             "limits may set max_requests and max_pages (1 to 10000), max_records (1 to 1000000), max_response_bytes (up to 32 MiB), max_total_bytes (up to 16 GiB), max_partitions (1 to 10000), max_retries (0 to 1000), max_retry_delay_seconds (0 to 3600) and deadline_seconds (20 to 86400), each a whole number.",
         )
@@ -403,7 +403,7 @@ pub(crate) fn validate_connection_limits(connection: &Value, errors: &mut Vec<Di
         return;
     };
     for (name, value) in fields {
-        let in_range = CONNECTION_LIMIT_FIELDS
+        let in_range = PIPELINE_LIMIT_FIELDS
             .iter()
             .find(|(field, _, _)| field == name)
             .is_some_and(|(_, low, high)| {
@@ -420,14 +420,14 @@ pub(crate) fn validate_connection_limits(connection: &Value, errors: &mut Vec<Di
     }
 }
 
-pub(crate) fn validate_connection_resources(connection: &Value, errors: &mut Vec<Diagnostic>) {
-    let Some(resources) = connection.get("resources") else {
+pub(crate) fn validate_pipeline_resources(pipeline: &Value, errors: &mut Vec<Diagnostic>) {
+    let Some(resources) = pipeline.get("resources") else {
         return;
     };
     let invalid = |path: String| {
         diagnostic(
-            "RNL-CONNECTION-LIMITS-INVALID",
-            "connection",
+            "RNL-PIPELINE-LIMITS-INVALID",
+            "pipeline",
             path,
             "resources accepts integer batch_records from 1 to 100000, and positive batch_bytes, record_bytes and parent_cache_bytes up to 64 GiB.",
         )
@@ -439,10 +439,10 @@ pub(crate) fn validate_connection_resources(connection: &Value, errors: &mut Vec
     for (name, value) in fields {
         if name == "memory_limit_bytes" {
             errors.push(diagnostic(
-                "RNL-CONNECTION-LIMITS-INVALID",
-                "connection",
+                "RNL-PIPELINE-LIMITS-INVALID",
+                "pipeline",
                 "/resources/memory_limit_bytes",
-                "resources.memory_limit_bytes is not accepted in the Connection document; pass --memory-limit-bytes on the command line instead.",
+                "resources.memory_limit_bytes is not accepted in the Pipeline document; pass --memory-limit-bytes on the command line instead.",
             ));
             continue;
         }

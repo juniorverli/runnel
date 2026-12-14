@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn an_output_run_key_follows_the_window_the_table_and_the_failed_count() {
-    let key = |connection: &str, window: &str, n| output_run_id(connection, window, "d1", n);
+    let key = |pipeline: &str, window: &str, n| output_run_id(pipeline, window, "d1", n);
     assert_eq!(key("c--a", "w1", 0), key("c--a", "w1", 0));
     assert_ne!(key("c--a", "w1", 0), key("c--a", "w1", 1));
     assert_ne!(key("c--a", "w1", 0), key("c--a", "w2", 0));
@@ -29,24 +29,24 @@ fn an_output_run_gets_a_stream_of_its_table_written_append_deduped_on_the_block_
         "stream_overrides": {"other": {"write_mode": "append"}},
     });
     let documents = output_documents("conn--surveys", &destination, &output);
-    let connection: Value = serde_json::from_slice(&documents.connection).expect("json");
-    assert_eq!(connection["id"], "conn--surveys");
+    let pipeline: Value = serde_json::from_slice(&documents.pipeline).expect("json");
+    assert_eq!(pipeline["id"], "conn--surveys");
     assert_eq!(
-        connection["streams"],
+        pipeline["streams"],
         json!([{"name": "surveys", "sync_mode": "incremental"}])
     );
-    assert_eq!(connection["output"]["write_mode"], "append_deduped");
-    assert_eq!(connection["output"]["schema"], output.schema);
-    assert!(connection["output"].get("stream_schemas").is_none());
-    assert!(connection["output"].get("stream_overrides").is_none());
-    assert_eq!(connection["destination"]["manifest"], "gcs");
-    assert_eq!(connection["destination"]["config"]["bucket"], "b");
+    assert_eq!(pipeline["output"]["write_mode"], "append_deduped");
+    assert_eq!(pipeline["output"]["schema"], output.schema);
+    assert!(pipeline["output"].get("stream_schemas").is_none());
+    assert!(pipeline["output"].get("stream_overrides").is_none());
+    assert_eq!(pipeline["destination"]["manifest"], "gcs");
+    assert_eq!(pipeline["destination"]["config"]["bucket"], "b");
     assert!(
-        connection["destination"]["config"]
+        pipeline["destination"]["config"]
             .get("write_mode")
             .is_none()
     );
-    assert_eq!(connection["source"]["config"]["primary_key"], json!(["id"]));
+    assert_eq!(pipeline["source"]["config"]["primary_key"], json!(["id"]));
     let family: Value = serde_json::from_slice(&documents.family).expect("json");
     assert_eq!(family["config"]["primary_key"], json!(["id"]));
 }
@@ -67,9 +67,9 @@ fn an_order_column_changes_the_definition_and_reaches_the_output_source() {
     output.order_by = Some("updated_at".to_owned());
     assert_ne!(output.definition_digest(), plain);
     let documents = output_documents("conn--surveys", &json!({"type": "gcs"}), &output);
-    let connection: Value = serde_json::from_slice(&documents.connection).expect("json");
-    assert_eq!(connection["source"]["config"]["order_by"], "updated_at");
-    assert_eq!(connection["source"]["config"]["order_kind"], "date-time");
+    let pipeline: Value = serde_json::from_slice(&documents.pipeline).expect("json");
+    assert_eq!(pipeline["source"]["config"]["order_by"], "updated_at");
+    assert_eq!(pipeline["source"]["config"]["order_kind"], "date-time");
 }
 
 #[test]
@@ -90,14 +90,14 @@ fn several_iceberg_outputs_get_their_own_table() {
         schema: json!({"type": "object", "properties": {"id": {"type": "integer"}}}),
     };
     let one = output_documents_for("conn--a", &destination, &output("a"), false);
-    let one: Value = serde_json::from_slice(&one.connection).unwrap();
+    let one: Value = serde_json::from_slice(&one.pipeline).unwrap();
     assert_eq!(
         one["destination"]["config"]["iceberg"]["table"],
         "configured"
     );
 
     let several = output_documents_for("conn--b", &destination, &output("b"), true);
-    let several: Value = serde_json::from_slice(&several.connection).unwrap();
+    let several: Value = serde_json::from_slice(&several.pipeline).unwrap();
     assert_eq!(several["destination"]["config"]["iceberg"]["table"], "b");
     assert_eq!(
         several["destination"]["config"]["iceberg"]["namespace"],

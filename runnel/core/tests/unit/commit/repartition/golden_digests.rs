@@ -13,10 +13,10 @@ fn golden_identity(tag: char) -> OutputIdentity {
 fn golden_plan() -> RepartitionPlan {
     RepartitionPlan {
         version: 1,
-        connection_id: "conn".into(),
+        pipeline_id: "conn".into(),
         stream: "items".into(),
         source_semantic_sha256: "b".repeat(64),
-        connection_semantic_sha256: "d".repeat(64),
+        pipeline_semantic_sha256: "d".repeat(64),
         target_destination_semantic_sha256: "f".repeat(64),
         target_destination_type: "gcs".into(),
         target_bucket: "bucket".into(),
@@ -42,6 +42,6 @@ fn golden_plan() -> RepartitionPlan {
 fn repartition_plan_digest_matches_the_recorded_literal() {
     assert_eq!(
         digest(&golden_plan()).unwrap(),
-        "fa58a300bdf7239ba06f008e5b86d7155a39c2877c0ac249ad7a9130de1a6e68"
+        "77e3b0efc6a63da50c78d6050795c3a826f6d1bfbdde7b7f759b29197c51e2f2"
     );
 }

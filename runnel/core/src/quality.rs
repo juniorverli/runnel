@@ -1,6 +1,6 @@
 //! Data-quality checks on what a run is about to commit (see `docs/reference/quality-checks.md`).
 //!
-//! A stream declares up to three checks, in its Connection entry or as defaults in its source
+//! A stream declares up to three checks, in its Pipeline entry or as defaults in its source
 //! manifest: `min_records` (the least records the commit unit holds), `not_null` (field paths that
 //! no record may leave null) and `freshness` (the newest value of a timestamp field is no older
 //! than a duration). Each check says what a failure does: `on_fail: fail` (the default) stops the
@@ -24,7 +24,7 @@ pub use path::FieldPath;
 pub use record::{QualityRecord, record_path};
 pub use tracker::{CheckStatus, QualityReport, QualityResult, QualityRun, StreamTracker};
 
-/// The stream field of a Connection (and of a manifest stream) that declares the checks.
+/// The stream field of a Pipeline (and of a manifest stream) that declares the checks.
 pub const QUALITY_FIELD: &str = "quality";
 /// The key of the lowered source's `metadata` that holds the manifest streams' default checks, as a
 /// list of `{namespace, name, quality}`.
@@ -107,7 +107,7 @@ pub struct QualityConfig {
 }
 
 fn config_error(path: &str, message: &'static str) -> Diagnostic {
-    diagnostic(CODE_CONFIG, "connection", path, message)
+    diagnostic(CODE_CONFIG, "pipeline", path, message)
 }
 
 fn on_fail_of(
@@ -287,7 +287,7 @@ impl QualityConfig {
     }
 
     /// The checks of `self`, each replaced by the same check of `over` when `over` declares it: a
-    /// Connection's check replaces the manifest's default of the same name.
+    /// Pipeline's check replaces the manifest's default of the same name.
     #[must_use]
     pub fn overridden_by(self, over: Self) -> Self {
         Self {
@@ -330,7 +330,7 @@ impl QualityConfig {
     }
 }
 
-/// Validate the `quality` block of one Connection stream selection, appending diagnostics.
+/// Validate the `quality` block of one Pipeline stream selection, appending diagnostics.
 pub(crate) fn check_selection(selection: &Value, path: &str, errors: &mut Vec<Diagnostic>) {
     if let Some(block) = selection.get(QUALITY_FIELD)
         && let Err(found) = QualityConfig::parse(block, &format!("{path}/{QUALITY_FIELD}"))
@@ -342,13 +342,13 @@ pub(crate) fn check_selection(selection: &Value, path: &str, errors: &mut Vec<Di
 /// Refuse a `quality` block on a stream of a source family that has its own document format (a
 /// native source such as `files`): such a plan is built outside the loader step that binds checks
 /// to streams, and its columnar pages are not counted, so a block there would never run.
-pub(crate) fn refuse_for_family(connection: &Value, errors: &mut Vec<Diagnostic>) {
-    let streams = connection.get("streams").and_then(Value::as_array);
+pub(crate) fn refuse_for_family(pipeline: &Value, errors: &mut Vec<Diagnostic>) {
+    let streams = pipeline.get("streams").and_then(Value::as_array);
     for (index, stream) in streams.into_iter().flatten().enumerate() {
         if stream.get(QUALITY_FIELD).is_some() {
             errors.push(diagnostic(
                 CODE_SOURCE_UNSUPPORTED,
-                "connection",
+                "pipeline",
                 format!("/streams/{index}/{QUALITY_FIELD}"),
                 "A source with its own document format does not take quality checks.",
             ));

@@ -97,7 +97,7 @@ impl HttpPort for RefreshHttp {
 #[test]
 fn ordinary_data_refreshes_expired_tokens_after_capacity_and_api_budget_waits() {
     for expire_during in [ExpireDuring::Capacity, ExpireDuring::ApiBudget] {
-        let (mut source, mut connection) = documents();
+        let (mut source, mut pipeline) = documents();
         source["streams"][0]["retriever"]["requester"]["authenticator"] = json!({
             "type":"OAuthAuthenticator",
             "client_id":"{{ config['client_id'] }}",
@@ -105,7 +105,7 @@ fn ordinary_data_refreshes_expired_tokens_after_capacity_and_api_budget_waits() 
             "refresh_token":"{{ config['refresh_token'] }}",
             "token_refresh_endpoint":"https://auth.example.invalid/token",
         });
-        connection["secrets"] = json!({
+        pipeline["secrets"] = json!({
             "client_id":"projects/test/secrets/client-id/versions/1",
             "client_secret":"projects/test/secrets/client-secret/versions/1",
             "refresh_token":"projects/test/secrets/refresh-token/versions/1",
@@ -114,7 +114,7 @@ fn ordinary_data_refreshes_expired_tokens_after_capacity_and_api_budget_waits() 
             "type":"HTTPAPIBudget",
             "policies":[{"type":"FixedWindowCallRatePolicy","period":"PT90S","call_limit":1,"matchers":[]}]
         });
-        let plan = compile(&source, &connection).unwrap();
+        let plan = compile(&source, &pipeline).unwrap();
         let usage = Arc::new(RunUsage::default());
         let mut clock = RefreshClock {
             usage: Arc::clone(&usage),
@@ -710,12 +710,12 @@ fn data_and_auth_dispatch_refresh_bounds_after_a_capacity_grant() {
             grant_fixture(
                 transition,
                 |http, clock, cancellation, lease, usage, limits| {
-                    let (mut source, connection) = documents();
+                    let (mut source, pipeline) = documents();
                     source["api_budget"] = json!({
                         "type":"HTTPAPIBudget",
                         "policies":[{"type":"FixedWindowCallRatePolicy","period":"PT10S","call_limit":1,"matchers":[]}]
                     });
-                    let plan = compile(&source, &connection).unwrap();
+                    let plan = compile(&source, &pipeline).unwrap();
                     let stream = plan
                         .execution_stream(0, &BTreeMap::new(), clock.now())
                         .clone();

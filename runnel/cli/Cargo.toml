@@ -5,6 +5,9 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
+# Every test file is declared: `tests/integration.rs` holds the files that share one executable, and
+# each `[[test]]` table below is a file that stays its own executable (`tests/test_layout.rs` checks it).
+autotests = false
 
 [[bin]]
 name = "runnel"
@@ -29,8 +32,13 @@ local = ["http", "duckdb", "localfs"]
 airbyte-import = ["dep:runnel-airbyte", "runnel-core/airbyte-import"]
 # Declarative HTTP API sources.
 http = ["dep:runnel-http"]
-# gRPC server streams as a streaming source (experimental; docs/reference/streaming-grpc.md).
-grpc = ["http", "runnel-http/grpc"]
+# The `protobuf` response decoder of an HTTP stream: the body is one protobuf message, converted to
+# JSON from a descriptor (docs/reference/runnel-manifest.md). It adds prost-reflect and nothing of
+# the gRPC transport.
+protobuf = ["http", "runnel-core/protobuf"]
+# gRPC server streams as a streaming source (experimental; docs/reference/streaming-grpc.md). It
+# shares the protobuf-to-JSON conversion of `protobuf`.
+grpc = ["http", "protobuf", "runnel-http/grpc"]
 # The GCS destination: its Avro and Parquet writers.
 gcs = ["cloud-control", "dep:runnel-formats", "runnel-runtime/gcs", "runnel-destinations/gcs"]
 # The Amazon S3 and S3-compatible destination: the commit protocol over the S3 API, with AWS Signature
@@ -58,11 +66,20 @@ postgres-iam = ["postgres", "runnel-postgres/gcp-iam"]
 sheets = ["secrets", "dep:runnel-sheets", "runnel-destinations/sheets"]
 # Google Cloud Pub/Sub record destination (`type: pubsub`).
 pubsub = ["secrets", "dep:runnel-pubsub", "runnel-destinations/pubsub"]
-# Iceberg tables on a BigLake or generic REST catalog: publishes a committed run's snapshot after the commit.
-iceberg = ["gcs", "dep:runnel-gcp-auth", "runnel-iceberg/biglake", "runnel-iceberg/publish", "runnel-iceberg/rest", "runnel-runtime/iceberg"]
-# View source: the `runnel-view` family reads another connection's committed view, in a GCS
+# Kafka-compatible topic destination (`type: kafka`): Apache Kafka, Redpanda and similar brokers.
+kafka = ["dep:runnel-kafka", "runnel-destinations/kafka"]
+# Iceberg tables on a generic REST catalog (Polaris, Unity Catalog, Glue, Nessie, Lakekeeper and the
+# like): publishes a committed run's snapshot after the commit. No Google Cloud crate: with `s3` or
+# `azure` it publishes to a catalog of that cloud and compiles nothing of Google's.
+iceberg-rest = ["http", "runnel-runtime/iceberg-rest", "runnel-iceberg/publish", "runnel-iceberg/rest", "runnel-iceberg/sigv4"]
+# The BigLake REST catalog of Google Cloud, on top of `iceberg-rest`: Google's application default
+# credentials and Cloud Storage for the table's metadata objects.
+biglake = ["iceberg-rest", "gcs", "dep:runnel-gcp-auth", "runnel-iceberg/biglake", "runnel-runtime/biglake"]
+# Every Iceberg catalog: `iceberg-rest` and `biglake`.
+iceberg = ["iceberg-rest", "biglake"]
+# View source: the `runnel-view` family reads another pipeline's committed view, in a GCS
 # bucket (`gcs`) or a local directory (`localfs`). The `runnel` binary never transforms: a
-# connection with a `transform` block is run by `runnel-transform run`.
+# pipeline with a `transform` block is run by `runnel-transform run`.
 view = ["dep:runnel-view", "runnel-destinations/view"]
 # Multi-format files source (`kind: files`): reads Parquet, CSV, JSON, JSONL, Avro, ORC and
 # Microsoft Excel (`.xlsx`) from local `file:///` directories (and `gs://` when `gcs` is on).
@@ -106,6 +123,7 @@ runnel-databricks = { path = "../../adapters/databricks", optional = true }
 runnel-bigquery = { path = "../../providers/gcp/bigquery", optional = true }
 runnel-sheets = { path = "../../adapters/sheets", optional = true }
 runnel-pubsub = { path = "../../providers/gcp/pubsub", optional = true }
+runnel-kafka = { path = "../../adapters/kafka", optional = true }
 runnel-formats = { path = "../../common/formats", optional = true }
 runnel-iceberg = { path = "../../adapters/iceberg", default-features = false }
 runnel-postgres = { path = "../../adapters/postgres", optional = true }
@@ -129,7 +147,7 @@ opentelemetry_sdk = { version = "0.33.0", default-features = false, features = [
 
 [target.'cfg(unix)'.dependencies]
 # Hands a stopping `serve`'s SIGTERM to its `runnel run` children.
-nix = { version = "0.31", default-features = false, features = ["signal"] }
+nix = { version = "0.32", default-features = false, features = ["signal"] }
 
 [dev-dependencies]
 opentelemetry-proto = { version = "0.33.0", default-features = false, features = ["gen-tonic-messages", "trace", "metrics", "logs"] }
@@ -161,63 +179,187 @@ bytes = "1.11.1"
 prost = "0.14.6"
 prost-types = "0.14.6"
 
-# These tests convert a manifest or a state file with the Airbyte importer, which the default
-# build leaves out. `airbyte_import_refused` covers the build without it.
-[[test]]
-name = "manifest"
-required-features = ["airbyte-import"]
-
-[[test]]
-name = "native_manifest_e2e"
-required-features = ["airbyte-import"]
-
-[[test]]
-name = "exit_code_matrix"
-required-features = ["airbyte-import"]
-
-[[test]]
-name = "transform_block"
-required-features = ["airbyte-import"]
-
-[[test]]
-name = "operator_control_stores"
-required-features = ["airbyte-import"]
-
-[[test]]
-name = "destination_refusals"
-required-features = ["airbyte-import"]
-
 [lints]
 workspace = true
 
+# The one executable of the test files that share it: `tests/integration.rs` declares each of them. A new
+# test file goes there too (`tests/test_layout.rs` fails when a file is declared nowhere).
 [[test]]
-name = "schema_drift_local"
-required-features = ["airbyte-import"]
+name = "integration"
+path = "tests/integration.rs"
 
+# Files that stay their own executable. `autotests = false` leaves a file out unless a table names it.
+
+# standalone: it registers every destination in the process-wide destination registry
 [[test]]
-name = "serve_readiness"
-required-features = ["airbyte-import"]
+name = "architecture"
+path = "tests/architecture.rs"
 
+# standalone: gate.yml, dev/scripts/gate.sh and dev/scripts/test-gcs-emulator.sh run it with `--test audit_regression`
+[[test]]
+name = "audit_regression"
+path = "tests/audit_regression.rs"
+
+# standalone: it registers adapters and secret syntaxes in the process-wide registries, and includes tests/unit/tests.rs, which names the crate root (`crate::register_destinations`)
+[[test]]
+name = "baseline_then_incremental"
+path = "tests/baseline_then_incremental.rs"
+
+# standalone: it registers adapters, and one test registers a made-up type, in the process-wide destination registry
+[[test]]
+name = "destination_contracts"
+path = "tests/destination_contracts.rs"
+
+# standalone: it reads an environment variable, and a `Once` registers every adapter in the process-wide destination registry
+[[test]]
+name = "destination_manifests"
+path = "tests/destination_manifests.rs"
+
+# standalone: dev/scripts/measure-duckdb-pokeapi-rss.sh runs the built binary by this name, and it registers an adapter in the process-wide registry
+[[test]]
+name = "duckdb_pokeapi"
+path = "tests/duckdb_pokeapi.rs"
+
+# standalone: it asserts a time limit (the refusal returns in under five seconds)
 [[test]]
 name = "egress_refusal"
+path = "tests/egress_refusal.rs"
 required-features = ["airbyte-import"]
 
+# standalone: dev/scripts/test-{gcs,s3,azure}-emulator.sh run it with `--test emulator_repair`, and it reads environment variables
 [[test]]
-name = "raw_files_run"
-required-features = ["airbyte-import"]
+name = "emulator_repair"
+path = "tests/emulator_repair.rs"
 
+# standalone: .github/workflows/ci-platforms.yml runs it with `--test http_error_conformance`, and it reads environment variables and keeps a `OnceLock`
 [[test]]
-name = "serve_transform"
-required-features = ["airbyte-import"]
+name = "http_error_conformance"
+path = "tests/http_error_conformance.rs"
 
+# standalone: it registers adapters in the process-wide registries, and includes tests/unit/tests.rs, which names the crate root (`crate::register_destinations`)
 [[test]]
-name = "raw_files_destinations"
-required-features = ["airbyte-import"]
+name = "iceberg_rest"
+path = "tests/iceberg_rest.rs"
 
+# standalone: it reads an environment variable and builds the companion binary with cargo
 [[test]]
-name = "raw_files_orphans"
+name = "local_destination"
+path = "tests/local_destination.rs"
+
+# standalone: it reads environment variables (service-backed, ignored by default)
+[[test]]
+name = "mssql_destination"
+path = "tests/mssql_destination.rs"
+
+# standalone: dev/scripts/test-mysql-local.sh runs it with `--test mysql_destination`, and it reads environment variables
+[[test]]
+name = "mysql_destination"
+path = "tests/mysql_destination.rs"
+
+# standalone: dev/scripts/test-{gcs,s3,azure}-emulator.sh run it with `--test object_store_emulators`, and it reads environment variables
+[[test]]
+name = "object_store_emulators"
+path = "tests/object_store_emulators.rs"
+
+# standalone: it reads environment variables and registers adapters in the process-wide registries
+[[test]]
+name = "operator_control_stores"
+path = "tests/operator_control_stores.rs"
 required-features = ["airbyte-import"]
 
+# standalone: it registers adapters and secret syntaxes in the process-wide registries, and includes tests/unit/tests.rs, which names the crate root (`crate::register_destinations`)
+[[test]]
+name = "parent_child_retry"
+path = "tests/parent_child_retry.rs"
+
+# standalone: it registers adapters and secret syntaxes in the process-wide registries, and includes tests/unit/tests.rs, which names the crate root (`crate::register_destinations`)
 [[test]]
 name = "parent_inventory_batches"
+path = "tests/parent_inventory_batches.rs"
 required-features = ["airbyte-import"]
+
+# standalone: it registers adapters and secret syntaxes in the process-wide registries, and includes tests/unit/tests.rs, which names the crate root (`crate::register_destinations`)
+[[test]]
+name = "partition_retry_commit"
+path = "tests/partition_retry_commit.rs"
+
+# standalone: it registers a made-up destination type in the process-wide destination registry, behind a `Once`
+[[test]]
+name = "per_stream_destination_policies"
+path = "tests/per_stream_destination_policies.rs"
+
+# standalone: dev/scripts/test-postgres-local.sh runs it with `--test postgres_destination`, and it reads environment variables
+[[test]]
+name = "postgres_destination"
+path = "tests/postgres_destination.rs"
+
+# standalone: it reads environment variables
+[[test]]
+name = "readme_default_quickstart"
+path = "tests/readme_default_quickstart.rs"
+
+# standalone: it reads environment variables
+[[test]]
+name = "readme_quickstart"
+path = "tests/readme_quickstart.rs"
+
+# standalone: it reads an environment variable
+[[test]]
+name = "release_workflow"
+path = "tests/release_workflow.rs"
+
+# standalone: it reads environment variables
+[[test]]
+name = "run_locally_guide"
+path = "tests/run_locally_guide.rs"
+
+# standalone: it registers a source in the process-wide registries, behind a `Once`
+[[test]]
+name = "runnel_view_lease"
+path = "tests/runnel_view_lease.rs"
+
+# standalone: it registers a destination type and a source in the process-wide registries, behind a `Once`, and keeps a shared `Mutex` of stores
+[[test]]
+name = "runnel_view_replay"
+path = "tests/runnel_view_replay.rs"
+
+# standalone: it reads environment variables (service-backed, ignored by default)
+[[test]]
+name = "serve_every_destination"
+path = "tests/serve_every_destination.rs"
+
+# standalone: it reads an environment variable, builds the companion binary with cargo and asserts a time limit
+[[test]]
+name = "serve_transform"
+path = "tests/serve_transform.rs"
+required-features = ["airbyte-import"]
+
+# standalone: it asserts a time limit (the run ends in under thirty seconds)
+[[test]]
+name = "streaming_grpc_run"
+path = "tests/streaming_grpc_run.rs"
+
+# standalone: it asserts time limits and its batches depend on timed windows
+[[test]]
+name = "streaming_source_run"
+path = "tests/streaming_source_run.rs"
+
+# standalone: it asserts time limits (a refusal in under two seconds, a run in under 45)
+[[test]]
+name = "streaming_webhook_run"
+path = "tests/streaming_webhook_run.rs"
+
+# standalone: it reads environment variables (service-backed, ignored by default)
+[[test]]
+name = "table_repair"
+path = "tests/table_repair.rs"
+
+# standalone: it keeps a `Once` that registers every adapter in the process-wide destination registry
+[[test]]
+name = "type_pages"
+path = "tests/type_pages.rs"
+
+# standalone: it registers an adapter in the process-wide destination registry and includes dev/test-fixtures, whose temporary names the m2b change reworks
+[[test]]
+name = "validate"
+path = "tests/validate.rs"

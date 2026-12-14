@@ -99,6 +99,8 @@ check_provider_free() {
 check_provider_free "runnel-ops default build" runnel-ops
 check_provider_free "runnel-runtime --features gcs" runnel-runtime --no-default-features --features gcs
 check_provider_free "runnel-transform-cli default build" runnel-transform-cli
+check_provider_free "runnel-runtime --features iceberg-rest" runnel-runtime --no-default-features --features iceberg-rest
+check_provider_free "runnel-transform-cli --features iceberg-rest" runnel-transform-cli --features iceberg-rest
 check_provider_free "runnel-transform-cli --features iceberg" runnel-transform-cli --features iceberg
 
 runtime_events=$(tree_of runnel-runtime --no-default-features --features events)

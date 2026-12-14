@@ -6,11 +6,11 @@ use crate::commit::{
 #[derive(Default)]
 pub(super) struct Freshness(pub(super) Mutex<Vec<(String, String, Duration)>>);
 impl FreshnessObserver for Freshness {
-    fn freshness_lag(&self, connection_id: &str, stream: &str, lag: Duration) {
+    fn freshness_lag(&self, pipeline_id: &str, stream: &str, lag: Duration) {
         self.0
             .lock()
             .unwrap()
-            .push((connection_id.into(), stream.into(), lag));
+            .push((pipeline_id.into(), stream.into(), lag));
     }
 }
 
@@ -23,17 +23,18 @@ fn fixture(
     BTreeMap<usize, CursorCheckpoint>,
     Arc<Freshness>,
 ) {
-    let (mut source, mut connection) = documents();
+    let (mut source, mut pipeline) = documents();
     source["streams"][0]["incremental_sync"] = json!({
         "type":"DatetimeBasedCursor", "cursor_field":"date", "datetime_format":"%Y-%m-%d",
         "start_datetime":"2026-09-01"
     });
-    connection["streams"][0]["sync_mode"] = json!(mode);
-    let mut plan = compile(&source, &connection).unwrap();
+    pipeline["streams"][0]["sync_mode"] = json!(mode);
+    let mut plan = compile(&source, &pipeline).unwrap();
     let observer = Arc::new(Freshness::default());
     plan.set_freshness_observer(Some(observer.clone()));
     let checkpoint = CursorCheckpoint {
         boundary_records: Default::default(),
+        http_validators: None,
         schema_version: CURSOR_STATE_SCHEMA_VERSION,
         kind,
         identity: CursorIdentity {
@@ -54,11 +55,11 @@ fn freshness_uses_injected_clock_and_datetime_cursor_format() {
         CursorStateKind::Datetime,
         json!("2026-09-26"),
     );
-    plan.record_freshness("example-connection", &checkpoints, &Time::default());
+    plan.record_freshness("example-pipeline", &checkpoints, &Time::default());
     assert_eq!(
         *observer.0.lock().unwrap(),
         vec![(
-            "example-connection".into(),
+            "example-pipeline".into(),
             "items".into(),
             Duration::from_secs(86400)
         )]
@@ -72,7 +73,7 @@ fn freshness_full_refresh_has_no_sample() {
         CursorStateKind::Datetime,
         json!("2026-09-26"),
     );
-    plan.record_freshness("example-connection", &checkpoints, &Time::default());
+    plan.record_freshness("example-pipeline", &checkpoints, &Time::default());
     assert!(observer.0.lock().unwrap().is_empty());
 }
 
@@ -80,7 +81,7 @@ fn freshness_full_refresh_has_no_sample() {
 fn freshness_non_datetime_has_no_sample() {
     for kind in [CursorStateKind::Incrementing, CursorStateKind::SyncToken] {
         let (plan, checkpoints, observer) = fixture("incremental", kind, json!(123));
-        plan.record_freshness("example-connection", &checkpoints, &Time::default());
+        plan.record_freshness("example-pipeline", &checkpoints, &Time::default());
         assert!(observer.0.lock().unwrap().is_empty());
     }
 }
@@ -94,9 +95,9 @@ fn freshness_uses_newest_partition_and_clamps_future_cursor() {
     );
     checkpoints.get_mut(&0).unwrap().schema_version =
         crate::commit::PARTITIONED_CURSOR_STATE_SCHEMA_VERSION;
-    plan.record_freshness("example-connection", &checkpoints, &Time::default());
+    plan.record_freshness("example-pipeline", &checkpoints, &Time::default());
     assert_eq!(observer.0.lock().unwrap()[0].2, Duration::from_secs(86400));
     checkpoints.get_mut(&0).unwrap().value = json!({"a":"2026-09-28"});
-    plan.record_freshness("example-connection", &checkpoints, &Time::default());
+    plan.record_freshness("example-pipeline", &checkpoints, &Time::default());
     assert_eq!(observer.0.lock().unwrap()[1].2, Duration::ZERO);
 }

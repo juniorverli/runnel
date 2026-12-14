@@ -7,7 +7,7 @@ use runnel_runtime::exit::{EXIT_NOT_STARTED, EXIT_SUCCESS};
 
 #[derive(Args)]
 pub(crate) struct InspectArgs {
-    /// Path to a manifest, connection, or run record YAML/JSON file.
+    /// Path to a manifest, pipeline, or run record YAML/JSON file.
     #[arg(long, value_name = "PATH")]
     file: PathBuf,
 }
@@ -30,8 +30,8 @@ pub(crate) fn inspect(args: InspectArgs, global_json: bool) -> ExitCode {
             return ExitCode::from(EXIT_NOT_STARTED);
         }
     };
-    if value.get("kind").and_then(|v| v.as_str()) == Some("connection") {
-        return inspect_connection(&args.file, json);
+    if value.get("kind").and_then(|v| v.as_str()) == Some("pipeline") {
+        return inspect_pipeline(&args.file, json);
     }
     if json {
         println!(
@@ -56,20 +56,20 @@ pub(crate) fn inspect(args: InspectArgs, global_json: bool) -> ExitCode {
     ExitCode::from(EXIT_SUCCESS)
 }
 
-/// A Connection goes through the loader, which refuses a literal credential, and only a redacted
+/// A Pipeline goes through the loader, which refuses a literal credential, and only a redacted
 /// summary is printed: the document itself is never echoed.
-fn inspect_connection(file: &std::path::Path, json: bool) -> ExitCode {
-    match super::load_connection(Some(file)) {
+fn inspect_pipeline(file: &std::path::Path, json: bool) -> ExitCode {
+    match super::load_pipeline(Some(file)) {
         Ok(loaded) => {
             let selected = loaded.report.selected_streams;
             // The config the load checked and a run reads: the manifest's `config_normalization`
             // applied, every value its schema marks secret redacted. A secret itself is a
             // reference; only the names of the references are shown.
             let config = &loaded.normalized_config;
-            let secrets = secret_names(&loaded.connection_bytes);
+            let secrets = secret_names(&loaded.pipeline_bytes);
             if json {
                 let mut summary =
-                    serde_json::json!({"kind": "connection", "selected_streams": selected});
+                    serde_json::json!({"kind": "pipeline", "selected_streams": selected});
                 if !config.is_null() {
                     summary["config"] = config.clone();
                 }
@@ -81,7 +81,7 @@ fn inspect_connection(file: &std::path::Path, json: bool) -> ExitCode {
                 }
                 println!("{summary}");
             } else {
-                println!("kind: connection");
+                println!("kind: pipeline");
                 println!("streams: {selected}");
                 if !config.is_null() {
                     println!(
@@ -119,13 +119,13 @@ fn inspect_connection(file: &std::path::Path, json: bool) -> ExitCode {
     }
 }
 
-/// The names the Connection gives its secret references, never the references themselves.
-fn secret_names(connection_bytes: &[u8]) -> Vec<String> {
-    let text = String::from_utf8_lossy(connection_bytes);
+/// The names the Pipeline gives its secret references, never the references themselves.
+fn secret_names(pipeline_bytes: &[u8]) -> Vec<String> {
+    let text = String::from_utf8_lossy(pipeline_bytes);
     serde_saphyr::from_str::<serde_json::Value>(&text)
         .ok()
-        .and_then(|connection| {
-            connection
+        .and_then(|pipeline| {
+            pipeline
                 .get("secrets")
                 .and_then(serde_json::Value::as_object)
                 .map(|secrets| secrets.keys().cloned().collect())

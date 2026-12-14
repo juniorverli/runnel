@@ -21,7 +21,7 @@ fn many_object_terminal_reuse_survives_a_long_history_phase() {
         })
         .collect();
     commit_for_test(&mut store, stream, Duration::from_secs(1)).unwrap();
-    let pointer_before = store.objects["connections/conn/commit-pointer.json"].clone();
+    let pointer_before = store.objects["pipelines/conn/commit-pointer.json"].clone();
     let policy = object_run_lease_policy(60).unwrap();
     let cancellation = crate::execution::NeverCancelled;
     let mut history = object_run_history(policy, &cancellation);
@@ -46,7 +46,7 @@ fn many_object_terminal_reuse_survives_a_long_history_phase() {
         if manifest.status == crate::commit::TerminalStatus::Succeeded
             && manifest.counts.output_objects == 530
             && manifest.counts.records == 530));
-    let pointer_after = &store.objects["connections/conn/commit-pointer.json"];
+    let pointer_after = &store.objects["pipelines/conn/commit-pointer.json"];
     assert_eq!(pointer_after.generation, pointer_before.generation);
     assert_eq!(pointer_after.bytes, pointer_before.bytes);
 
@@ -98,8 +98,8 @@ fn a_redelivered_invocation_of_an_archived_run_returns_its_terminal_status() {
         schema_version: crate::commit::MANIFEST_INPUTS_SCHEMA_VERSION,
         source_sha256: "a".repeat(64),
         source_semantic_sha256: "b".repeat(64),
-        connection_sha256: "c".repeat(64),
-        connection_semantic_sha256: "d".repeat(64),
+        pipeline_sha256: "c".repeat(64),
+        pipeline_semantic_sha256: "d".repeat(64),
         destination_sha256: "e".repeat(64),
         destination_semantic_sha256: "f".repeat(64),
         source_type: Some(crate::sources::SourceType::API.as_str().into()),
@@ -140,7 +140,7 @@ fn a_redelivered_invocation_of_an_archived_run_returns_its_terminal_status() {
     }
     let pointer: crate::commit::CommitPointer = serde_json::from_slice(
         &store
-            .read("connections/conn/commit-pointer.json", timeout)
+            .read("pipelines/conn/commit-pointer.json", timeout)
             .unwrap()
             .unwrap()
             .bytes,

@@ -16,7 +16,7 @@ fresh run ID the proof reads the pointer and then every archive segment, one aft
 each segment names its parent (`archive.rs:427`). The claim has one 10-second budget; a chain that
 cannot be walked inside it fails every claim closed (`history_deadline_exceeded`).
 
-The [idle path](idle-run-note.md) stops runs with nothing new from adding history. A connection whose
+The [idle path](idle-run-note.md) stops runs with nothing new from adding history. A pipeline whose
 source has new data on most runs still adds one terminal outcome per run, so at 2,880 runs a day the
 chain still grows by about 22.5 segments a day and reaches the documented envelope (about 50
 segments, 6,000 runs) in about 2 days. The idle path removes the growth only for empty runs.
@@ -28,7 +28,7 @@ segments, 6,000 runs) in about 2 days. The idle path removes the growth only for
 | Pointer `terminal_outcomes` (inline) | every terminal run | 256 entries, archived down to 128 (`archive.rs:49-50`) | 7 pointer reads in a run with nothing new |
 | Pointer `history` (inline) | every stream of every commit | 512 entries, archived down to 256 (`archive.rs:47-48`), and a byte trigger: over 512 KiB the pointer archives until it projects under 256 KiB (`archive.rs:59-60`) | same reads |
 | Pointer `state_reset_audits` | every reset | 64, down to 32 | same reads |
-| Archive chain `connections/<id>/pointer-archive/` | one segment per about 128 terminal runs | nothing: no retention, no merge | S segments, twice per run with a fresh ID |
+| Archive chain `pipelines/<id>/pointer-archive/` | one segment per about 128 terminal runs | nothing: no retention, no merge | S segments, twice per run with a fresh ID |
 | View segments | one merged segment every 256 objects of a view | each segment 1 MiB; merged | only by readers of the view |
 | `commits/`, `outcomes/`, `manifests/` objects | one or two per run | nothing | one or two per run, by exact path |
 
@@ -63,7 +63,7 @@ it stops at the caps above.
   `covers_through_sequence` (the newest archive segment it covers).
 - The root lists `P` page references (`P` a power of two, 16 to start, chosen from the entry count).
   Page `k` holds the entries whose run-ID digest starts with prefix `k`: a 16-byte truncated SHA-256
-  of the connection and run ID, and the sequences of every segment holding an outcome of that ID.
+  of the pipeline and run ID, and the sequences of every segment holding an outcome of that ID.
 - Written by the archive writer in the same pointer CAS that adds a segment: it creates the segment,
   the pages the batch touched (with 128 entries over 16 pages, usually all 16), the root, and then
   CASes the pointer. All are create-if-absent and unreachable until the CAS lands, like segments today.
@@ -95,7 +95,7 @@ second step, not a fix.
 ### D. A time horizon for run IDs
 
 Treat run IDs older than a horizon (the Pub/Sub retention, 7 days) as fresh. It breaks invariant 2
-for manual and Dagster invocation keys, which may repeat at any age. Rejected, unless a per-connection
+for manual and Dagster invocation keys, which may repeat at any age. Rejected, unless a per-pipeline
 opt-in is wanted.
 
 ### E. Read the pointer once per phase
@@ -109,15 +109,15 @@ it on the same generation. Recommended in any case; it does not bound the walk.
 ## 5. Persisted-format implications of A
 
 - A new pointer field `run_index` and pointer schema version 9. Every binary that must run a
-  connection has to read version 9 before any writer emits it: ship the reader first (item 4a), the
+  pipeline has to read version 9 before any writer emits it: ship the reader first (item 4a), the
   writer later (item 4b).
-- New immutable objects under `connections/<id>/run-index/`. They follow the archive's retention
+- New immutable objects under `pipelines/<id>/run-index/`. They follow the archive's retention
   rule: no lifecycle rule may delete them while a pointer references them.
 - Rollback: a pointer at version 9 is refused by older binaries. An operator command
   (`runnel-ops history index --remove`) would write the pointer back without the field, as an
   explicit, fenced step.
 - Migration: `runnel-ops history index` walks the chain once, builds the index, and CASes the pointer
-  under a claimed lease. Until then a connection uses the walk.
+  under a claimed lease. Until then a pipeline uses the walk.
 
 ## 6. Recommendation
 
@@ -129,7 +129,7 @@ it on the same generation. Recommended in any case; it does not bound the walk.
    index the chain length no longer costs a claim, and the pointer is read several times per run.
    That is a writer-only change; any reader accepts shorter lists.
 4. Measure first (experiment E3 of the cadence document): the GCS round trip per segment decides how
-   urgent A is for a connection with data on most runs.
+   urgent A is for a pipeline with data on most runs.
 
 ## 7. As built (2026-11-20)
 
@@ -171,8 +171,8 @@ runs. Read counts below are control reads on the in-memory store, exact.
   directory**: chunks of 256 exact segment references. The note did not say how a listed segment is
   read: segments link only from newest to oldest, so without the directory reading segment `s`
   would mean walking to it. Page references carry their entry count. The digest is the first 16
-  bytes of the SHA-256 of `<connection>/<run>`; every reference of the shape
-  `<prefix>/<connection>/<run>/<attempt>.json` is indexed whatever its prefix, a superset of what
+  bytes of the SHA-256 of `<pipeline>/<run>`; every reference of the shape
+  `<prefix>/<pipeline>/<run>/<attempt>.json` is indexed whatever its prefix, a superset of what
   any run lookup matches. `P` starts at 16, doubles while the average page would exceed 4,096 run
   IDs (at most 1,024 pages), and never shrinks.
 - Reads: a fresh run ID costs the pointer, the root and one page, 3 reads at any chain length
@@ -191,8 +191,8 @@ runs. Read counts below are control reads on the in-memory store, exact.
   objects are collected, see "Collecting superseded objects" below: 2.3 GiB would be stored at
   100,000 runs without it (`measure_claim_growth`).
 - Differs from the note: `runnel-ops history index` does not claim a run lease. It refuses
-  (`connection_active`) while a run holds the lease and fences its one write with a CAS on the
-  pointer generation it read. A claim needs a run ID, manifest inputs and the connection's
+  (`pipeline_active`) while a run holds the lease and fences its one write with a CAS on the
+  pointer generation it read. A claim needs a run ID, manifest inputs and the pipeline's
   configuration, and a crashed repair would leave an expired attempt whose recovery records a
   terminal outcome for a run that never existed. When a run moves the pointer during the walk, the
   repair reads the pointer again and walks only the segments added since (at most 8 rounds).

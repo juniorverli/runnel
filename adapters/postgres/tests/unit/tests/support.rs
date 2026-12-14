@@ -71,13 +71,13 @@ pub(super) fn source(table: &str) -> Value {
     json!({"kind":"postgres","streams":[{"name":"items","schema":"public","table":table,"primary_key":["id"],"cursor_field":"id","json_schema":{"type":"object"}}]})
 }
 
-pub(super) fn connection() -> Value {
+pub(super) fn pipeline() -> Value {
     json!({"id":"postgres-json-test","streams":[{"name":"items","sync_mode":"incremental"}],"config":{"host":"127.0.0.1","port":port(),"database":"runnel_test","username":"runnel_test","ssl_mode":"disable"},"secrets":{"password":"local/disposable-postgres"}})
 }
 
 pub(super) fn plan(table: &str) -> SourceDocumentPlan {
     register().unwrap();
-    compile_document(&source(table), &connection()).unwrap()
+    compile_document(&source(table), &pipeline()).unwrap()
 }
 
 pub(super) fn execute_with(
@@ -87,12 +87,12 @@ pub(super) fn execute_with(
     limits: &Limits,
     sink: &mut impl RecordSink,
 ) -> Result<ExecutionOutcome, ExecutionError> {
-    let connection = connection();
+    let pipeline = pipeline();
     let mut secret = TestSecret;
     let mut http = NoHttp;
     let mut clock = SystemClock::default();
     PostgresSource.execute(SourceRunContext {
-        config: connection["config"].as_object().unwrap(),
+        config: pipeline["config"].as_object().unwrap(),
         secret_references: &BTreeMap::from([(
             "password".into(),
             SecretRef::from_backend("local/disposable-postgres".into()),

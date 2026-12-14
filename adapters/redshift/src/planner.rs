@@ -238,7 +238,7 @@ pub fn plan_schema_evolution(
 pub fn plan_commit_batch(
     schema: &str,
     control_table: &str,
-    connection_id: &str,
+    pipeline_id: &str,
     run_key: &str,
     prior_committed_run_key: Option<&str>,
     streams: &[StreamLoadPlan],
@@ -258,10 +258,10 @@ pub fn plan_commit_batch(
     let control_fq = qualified_table(schema, control_table);
     pre_batch_ddl.push(format!(
         "CREATE TABLE IF NOT EXISTS {control_fq} (\
-         \"connection_id\" VARCHAR(512) NOT NULL, \
+         \"pipeline_id\" VARCHAR(512) NOT NULL, \
          \"run_key\" VARCHAR(512), \
          \"committed_at\" TIMESTAMPTZ, \
-         PRIMARY KEY (\"connection_id\"))"
+         PRIMARY KEY (\"pipeline_id\"))"
     ));
 
     for (idx, stream) in streams.iter().enumerate() {
@@ -351,12 +351,12 @@ pub fn plan_commit_batch(
     }
 
     // 3. Control-row CAS update and lost-race divide-by-zero guard.
-    let conn_lit = quote_literal(connection_id);
+    let conn_lit = quote_literal(pipeline_id);
     let run_lit = quote_literal(run_key);
     batch_sqls.push(format!(
-        "INSERT INTO {control_fq} (\"connection_id\", \"run_key\", \"committed_at\") \
+        "INSERT INTO {control_fq} (\"pipeline_id\", \"run_key\", \"committed_at\") \
          SELECT {conn_lit}, NULL, NULL \
-         WHERE NOT EXISTS (SELECT 1 FROM {control_fq} WHERE \"connection_id\" = {conn_lit})"
+         WHERE NOT EXISTS (SELECT 1 FROM {control_fq} WHERE \"pipeline_id\" = {conn_lit})"
     ));
 
     let prior_cond = match prior_committed_run_key {
@@ -368,14 +368,14 @@ pub fn plan_commit_batch(
     };
     batch_sqls.push(format!(
         "UPDATE {control_fq} SET \"run_key\" = {run_lit}, \"committed_at\" = GETDATE() \
-         WHERE \"connection_id\" = {conn_lit} AND {prior_cond}"
+         WHERE \"pipeline_id\" = {conn_lit} AND {prior_cond}"
     ));
 
     // Redshift has no RAISE in plain SQL; divide by zero when the expected holder is absent
     // so BatchExecuteStatement fails and rolls back the entire transaction.
     batch_sqls.push(format!(
         "SELECT 1 / CASE WHEN EXISTS (\
-         SELECT 1 FROM {control_fq} WHERE \"connection_id\" = {conn_lit} AND \"run_key\" = {run_lit}\
+         SELECT 1 FROM {control_fq} WHERE \"pipeline_id\" = {conn_lit} AND \"run_key\" = {run_lit}\
          ) THEN 1 ELSE 0 END"
     ));
 

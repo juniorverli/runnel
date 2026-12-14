@@ -2,6 +2,7 @@ api_version: runnel/v1
 kind: destination_manifest
 id: duckdb
 destination_type: duckdb
+stability: stable
 dual_source: true
 cdc_supported: false
 repair:
@@ -13,7 +14,7 @@ schema_drift:
   typed_columns: true
   additive: ["apply", "refuse"]
   removal: ["keep", "refuse"]
-  widening: ["refuse"]
+  widening: ["refuse", "apply"]
 config_schema:
   type: object
   additionalProperties: false

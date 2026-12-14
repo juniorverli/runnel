@@ -1,10 +1,10 @@
 //! Publication following a checkpoint or final commit of a GCS destination with `layout: flat_parts`: the committed objects
-//! of each selected stream are copied inside the bucket to `<prefix>/raw/<connection>/<stream>/`,
+//! of each selected stream are copied inside the bucket to `<prefix>/raw/<pipeline>/<stream>/`,
 //! where a plain external table reads them (see `runnel_gcs::flat_parts`).
 //!
 //! The publication follows the commit and never changes the run's outcome. A publication that
 //! fails, or a process that dies between the commit and the publication, leaves the stream pending;
-//! the next run of the connection, idle or not, finishes it under the same names, and so does
+//! the next run of the pipeline, idle or not, finishes it under the same names, and so does
 //! `runnel-ops flat-parts`.
 use runnel_core::ValidatedConfiguration;
 use runnel_core::commit::{CommitControlPort, RunManifest, TerminalStatus};
@@ -22,7 +22,7 @@ use crate::budget::AfterRunBudget;
 /// time its run leaves, or the checkpoint's) shortens it further.
 const TIMEOUT: Duration = Duration::from_secs(120);
 /// The reason a publication names when its budget ran out before it started.
-pub const BUDGET_EXHAUSTED: &str = "deadline_exceeded";
+pub use crate::budget::BUDGET_EXHAUSTED;
 /// The test-only variable that makes a run stop dead at a named point, as a crash does.
 pub const ABORT_ENV: &str = "RUNNEL_TEST_ABORT_AT";
 /// The point after a run's first staged upload, before its commit.
@@ -147,7 +147,7 @@ pub fn selected_streams(
                 let bytes = runnel_formats::encode_empty_parquet(
                     destination.schema_of(source_index),
                     destination.compression,
-                    &loaded.connection_id,
+                    &loaded.pipeline_id,
                     source_index,
                 )?;
                 Some(EmptyPart {
@@ -217,7 +217,7 @@ pub fn outcome_line(publication: &StreamPublication) -> String {
             format!("flat parts {stream}: a newer publication owns the raw view")
         }
         Err(reason) => format!(
-            "flat parts {stream}: publication pending ({reason}); the next run of the connection finishes it"
+            "flat parts {stream}: publication pending ({reason}); the next run of the pipeline finishes it"
         ),
     }
 }
@@ -235,7 +235,7 @@ pub fn checkpoint_publication<D: PublishedObjectPort + 'static>(
     let destination = loaded.plan.destination()?;
     let prefix = destination.prefix.clone();
     let raw_path = loaded.raw_path();
-    let connection_id = loaded.connection_id.clone();
+    let pipeline_id = loaded.pipeline_id.clone();
     let run_id = run_id.to_owned();
     let streams = selected_streams(loaded);
     let mut data = None;
@@ -256,7 +256,7 @@ pub fn checkpoint_publication<D: PublishedObjectPort + 'static>(
         }
         let Some(data) = &mut data else { return };
         let target = FlatPartsTarget {
-            connection_id: &connection_id,
+            pipeline_id: &pipeline_id,
             prefix: &prefix,
             raw_path: &raw_path,
             streams,
@@ -369,7 +369,7 @@ pub fn publish_after_run_with_budget<C: CommitControlPort, D: PublishedObjectPor
     };
     let raw_path = loaded.raw_path();
     let target = FlatPartsTarget {
-        connection_id: &loaded.connection_id,
+        pipeline_id: &loaded.pipeline_id,
         prefix: &destination.prefix,
         raw_path: &raw_path,
         streams: &streams,

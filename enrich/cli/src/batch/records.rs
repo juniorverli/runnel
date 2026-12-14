@@ -1,5 +1,5 @@
 //! The records of batch mode, in the control area
-//! `[<prefix>/]_runnel/control/enrich/<connection>/batch/`:
+//! `[<prefix>/]_runnel/control/enrich/<pipeline>/batch/`:
 //!
 //! - `state.json`: when the last job was submitted, when the open jobs were last polled and since
 //!   when items have waited, so that a restart keeps the cadence;
@@ -83,6 +83,11 @@ pub struct JobRecord {
     /// The spend is in the stats of a run.
     #[serde(default)]
     pub accounted: bool,
+    /// The installation ledger's hold for this job: the handle `GlobalTokens::reserve_job` returned
+    /// (the period folder the hold is in). `None` when the job was submitted without an
+    /// installation total, or before holds existed.
+    #[serde(default)]
+    pub reservation: Option<String>,
 }
 
 /// One call of a job: where its answer is kept. An analysis call keeps one entry per unit, which the
@@ -143,37 +148,37 @@ struct Failure {
     code: String,
 }
 
-/// The records of one connection.
+/// The records of one pipeline.
 pub struct BatchStore {
     results: Arc<ResultStore<DestinationStore>>,
     blobs: Arc<dyn Blobs>,
-    connection: String,
-    /// `enrich/<connection>/batch`, as the engine names a path of the results store.
+    pipeline: String,
+    /// `enrich/<pipeline>/batch`, as the engine names a path of the results store.
     area: String,
     /// The same area as an object name in the blobs.
     blob_area: String,
 }
 
 impl BatchStore {
-    /// The records of `connection`, in the results store and in `blobs`. `hidden` is
+    /// The records of `pipeline`, in the results store and in `blobs`. `hidden` is
     /// `[<prefix>/]_runnel`, where the destination keeps its control area.
     pub fn new(
         results: Arc<ResultStore<DestinationStore>>,
         blobs: Arc<dyn Blobs>,
-        connection: &str,
+        pipeline: &str,
         hidden: &str,
     ) -> Self {
         Self {
             results,
             blobs,
-            connection: connection.to_owned(),
-            area: format!("enrich/{connection}/batch"),
-            blob_area: format!("{hidden}/control/enrich/{connection}/batch"),
+            pipeline: pipeline.to_owned(),
+            area: format!("enrich/{pipeline}/batch"),
+            blob_area: format!("{hidden}/control/enrich/{pipeline}/batch"),
         }
     }
 
-    pub fn connection(&self) -> &str {
-        &self.connection
+    pub fn pipeline(&self) -> &str {
+        &self.pipeline
     }
 
     pub fn blobs(&self) -> &dyn Blobs {
@@ -198,14 +203,7 @@ impl BatchStore {
     /// # Errors
     /// The store's failure, or a state that does not read.
     pub fn state(&self) -> Result<(BatchState, Option<u64>), String> {
-        let path = format!("{}/state.json", self.area);
-        match self.results.read_versioned(&path)? {
-            None => Ok((BatchState::default(), None)),
-            Some((text, generation)) => Ok((
-                serde_json::from_str(&text).map_err(|_| "the batch state does not read")?,
-                Some(generation),
-            )),
-        }
+        read_state(&self.results, &self.pipeline)
     }
 
     /// Writes the state at `generation`; returns the state's new generation.
@@ -231,21 +229,12 @@ impl BatchStore {
             .ok_or_else(|| "another writer changed a batch record".to_owned())
     }
 
-    /// Every job record of the connection, with the generation of each, in id order.
+    /// Every job record of the pipeline, with the generation of each, in id order.
     ///
     /// # Errors
     /// The store's failure, or a record that does not read.
     pub fn jobs(&self) -> Result<Vec<(JobRecord, u64)>, String> {
-        let mut jobs = Vec::new();
-        for path in self.results.list_objects(&format!("{}/jobs/", self.area))? {
-            let Some((text, generation)) = self.results.read_versioned(&path)? else {
-                continue;
-            };
-            let record = serde_json::from_str(&text)
-                .map_err(|_| format!("the batch record {path} does not read"))?;
-            jobs.push((record, generation));
-        }
-        Ok(jobs)
+        jobs_in(&self.results, &self.pipeline)
     }
 
     /// Writes a new record and returns its generation. A record of that id that exists is an error.
@@ -271,7 +260,7 @@ impl BatchStore {
         period: Option<runnel_enrich::Period>,
         at: chrono::NaiveDate,
     ) -> Result<(f64, u64), String> {
-        crate::spend::spent_in(&self.results, &self.connection, period, at)
+        crate::spend::spent_in(&self.results, &self.pipeline, period, at)
     }
 
     /// Records what the job cost, once. Returns the tokens this call recorded: zero when an earlier
@@ -293,7 +282,7 @@ impl BatchStore {
                 total
             });
         if (spend.tokens != 0 || spend.usd != 0.0)
-            && crate::spend::record_batch(&self.results, &self.connection, day, &job.id, spend)?
+            && crate::spend::record_batch(&self.results, &self.pipeline, day, &job.id, spend)?
         {
             return Ok(spend.tokens);
         }
@@ -376,6 +365,52 @@ impl BatchStore {
         // Create-only: a second writer of the same call holds the same failure.
         self.results.swap_object(&path, None, &text).map(|_| ())
     }
+}
+
+fn read_state(
+    results: &ResultStore<DestinationStore>,
+    pipeline: &str,
+) -> Result<(BatchState, Option<u64>), String> {
+    let path = format!("enrich/{pipeline}/batch/state.json");
+    match results.read_versioned(&path)? {
+        None => Ok((BatchState::default(), None)),
+        Some((text, generation)) => Ok((
+            serde_json::from_str(&text).map_err(|_| "the batch state does not read")?,
+            Some(generation),
+        )),
+    }
+}
+
+/// The cadence state of `pipeline`'s batch mode in the control store `results`, read only.
+///
+/// # Errors
+/// The store's failure, or a state that does not read.
+pub fn state_in(
+    results: &ResultStore<DestinationStore>,
+    pipeline: &str,
+) -> Result<BatchState, String> {
+    read_state(results, pipeline).map(|(state, _)| state)
+}
+
+/// Every job record of `pipeline` in the control store `results`, with the generation of each, in id
+/// order. Reads only: `runnel-enrich status` lists the jobs through it without opening the job files.
+///
+/// # Errors
+/// The store's failure, or a record that does not read.
+pub fn jobs_in(
+    results: &ResultStore<DestinationStore>,
+    pipeline: &str,
+) -> Result<Vec<(JobRecord, u64)>, String> {
+    let mut jobs = Vec::new();
+    for path in results.list_objects(&format!("enrich/{pipeline}/batch/jobs/"))? {
+        let Some((text, generation)) = results.read_versioned(&path)? else {
+            continue;
+        };
+        let record = serde_json::from_str(&text)
+            .map_err(|_| format!("the batch record {path} does not read"))?;
+        jobs.push((record, generation));
+    }
+    Ok(jobs)
 }
 
 fn json_of<T: Serialize>(value: &T) -> String {

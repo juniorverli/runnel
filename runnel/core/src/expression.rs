@@ -427,7 +427,7 @@ impl Expr {
         if page && let Some(expr) = Self::parse_page(s, depth)? {
             return Ok(expr);
         }
-        if let Some(expr) = Self::parse_pipeline(s, depth, page)? {
+        if let Some(expr) = Self::parse_filter_chain(s, depth, page)? {
             return Ok(expr);
         }
         if let Some(expr) = Self::parse_shift(s, depth, page)? {
@@ -750,7 +750,7 @@ impl Expr {
             | Self::IsType(..)
             | Self::JsonField(..)
             | Self::Get(..)
-            | Self::Filter(..) => self.eval_pipeline(ctx, page)?,
+            | Self::Filter(..) => self.eval_filter_chain(ctx, page)?,
             Self::Not(e) => (!truthy(&e.eval(ctx, page)?)).into(),
             Self::Join(e, separator) => {
                 let Value::Array(items) = e.eval(ctx, page)? else {

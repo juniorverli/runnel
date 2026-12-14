@@ -1,7 +1,8 @@
 //! The S3 runtime: one run through the core's commit protocol over an Amazon S3 bucket or an
 //! S3-compatible store. Its control records lie in the control bucket the caller selects, under the
-//! destination prefix's hidden root. The runtime lands no raw files and publishes no events and no
-//! Iceberg snapshot.
+//! destination prefix's hidden root. The runtime lands no raw files and publishes no events. A document
+//! with `table: iceberg` publishes an Iceberg snapshot after the commit through the runtime's own object
+//! store, in a build with the `iceberg-rest` feature.
 use std::time::Duration;
 
 use runnel_core::commit::{RunFailure, RunManifest, TerminalStatus};
@@ -9,7 +10,9 @@ use runnel_core::destinations::{
     DestinationRuntime, DestinationStore, DynCancellation, DynClock, DynHttp, DynSecrets, Prepared,
     RunInvocation, RunOutputs, RunResult, SecretSource, StoreRefusal, StoreRequest,
 };
-use runnel_runtime::object::{events_prepare_run, publish_after_run, run_with_ports};
+use runnel_runtime::object::{
+    events_prepare_run, publish_after_run, publish_after_run_with_objects, run_with_ports,
+};
 use runnel_s3::{
     ObjectStore, S3DestinationConfig, S3StorageClient, destination_prefix_of,
     remember_destination_prefix, s3_run_manifest_uri,
@@ -44,18 +47,27 @@ impl DestinationRuntime for S3Runtime {
             destination.bucket.clone(),
             client(&config, &destination.bucket)?,
         );
+        // The snapshot's manifests are written to, and read back from, the destination's own bucket
+        // with the same client settings as the run. The store is opened before the commit, so a
+        // client that cannot be built refuses the run and never leaves a committed run unpublished.
+        let mut publication_objects =
+            if runnel_iceberg::declares_iceberg_table(&loaded.destination_bytes) {
+                Some(ObjectStore::new(
+                    destination.bucket.clone(),
+                    client(&config, &destination.bucket)?,
+                ))
+            } else {
+                None
+            };
         // The control records lie under the destination prefix's hidden root.
         let mut control =
             ObjectStore::new(control_bucket.to_owned(), client(&config, control_bucket)?)
                 .in_prefix(&destination.prefix);
-        remember_destination_prefix(&loaded.connection_id, &destination.prefix);
+        remember_destination_prefix(&loaded.pipeline_id, &destination.prefix);
         #[allow(clippy::let_unit_value)]
-        let events_before = events_prepare_run(
-            &mut control,
-            &loaded.connection_id,
-            &loaded.destination_bytes,
-        )
-        .map_err(RunFailure::Execution)?;
+        let events_before =
+            events_prepare_run(&mut control, &loaded.pipeline_id, &loaded.destination_bytes)
+                .map_err(RunFailure::Execution)?;
         let mut manifest = run_with_ports(
             loaded,
             run_id,
@@ -70,12 +82,22 @@ impl DestinationRuntime for S3Runtime {
             &DynCancellation(cancellation),
             runnel_core::commit::object_run_lease_policy(deadline_seconds)?,
         )?;
-        publish_after_run(&mut control, loaded, &mut manifest.0, run_id, events_before);
+        match publication_objects.as_mut() {
+            Some(store) => publish_after_run_with_objects(
+                &mut control,
+                loaded,
+                &mut manifest.0,
+                run_id,
+                events_before,
+                store,
+            ),
+            None => publish_after_run(&mut control, loaded, &mut manifest.0, run_id, events_before),
+        }
         Ok(manifest)
     }
 
-    fn remember_prefix(&self, connection_id: &str, prefix: &str) {
-        remember_destination_prefix(connection_id, prefix);
+    fn remember_prefix(&self, pipeline_id: &str, prefix: &str) {
+        remember_destination_prefix(pipeline_id, prefix);
     }
 
     fn opens_store(&self) -> bool {
@@ -138,7 +160,7 @@ impl DestinationRuntime for S3Runtime {
                 "Run record: {}",
                 object_manifest_uri(
                     &manifest.configuration.destination_bucket,
-                    &manifest.connection_id,
+                    &manifest.pipeline_id,
                     &manifest.run_id,
                 )
             ))
@@ -162,14 +184,10 @@ impl DestinationRuntime for S3Runtime {
     fn manifest_uri(
         &self,
         destination_bucket: &str,
-        connection_id: &str,
+        pipeline_id: &str,
         run_id: &str,
     ) -> Option<String> {
-        Some(object_manifest_uri(
-            destination_bucket,
-            connection_id,
-            run_id,
-        ))
+        Some(object_manifest_uri(destination_bucket, pipeline_id, run_id))
     }
 }
 
@@ -183,6 +201,6 @@ fn client(config: &S3DestinationConfig, bucket: &str) -> Result<S3StorageClient,
 
 /// The URI of a run's manifest object in an S3 bucket. The URI is a plain projection, so `status`
 /// reports it without a client.
-fn object_manifest_uri(bucket: &str, connection: &str, run: &str) -> String {
-    s3_run_manifest_uri(bucket, &destination_prefix_of(connection), connection, run)
+fn object_manifest_uri(bucket: &str, pipeline: &str, run: &str) -> String {
+    s3_run_manifest_uri(bucket, &destination_prefix_of(pipeline), pipeline, run)
 }

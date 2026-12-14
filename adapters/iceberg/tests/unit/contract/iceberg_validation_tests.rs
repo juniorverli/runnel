@@ -209,6 +209,29 @@ fn iceberg_stream_count_validation_with_template() {
 }
 
 #[test]
+fn a_namespace_has_up_to_eight_levels_and_a_table_has_one() {
+    assert!(is_namespace("raw"));
+    assert!(is_namespace("area.sales.eu"));
+    assert!(is_namespace("l.l.l.l.l.l.l.l"));
+    for refused in ["", ".", "a.", ".a", "a..b", "a b", "l.l.l.l.l.l.l.l.l"] {
+        assert!(!is_namespace(refused), "{refused:?}");
+    }
+    let mut nested = iceberg_destination();
+    nested["iceberg"]["catalog"] = json!({
+        "type": "rest",
+        "uri": "https://catalog.example.com/api/catalog"
+    });
+    nested["iceberg"]["namespace"] = json!("area.sales");
+    assert!(codes(&nested).is_empty());
+    // The table name stays one identifier: a dot is refused there.
+    nested["iceberg"]["table"] = json!("sales.orders");
+    assert_eq!(
+        codes(&nested),
+        ["RNL-DESTINATION-ICEBERG-IDENTIFIER-INVALID"]
+    );
+}
+
+#[test]
 fn iceberg_names_are_identifiers_and_the_block_is_required() {
     let mut dotted = iceberg_destination();
     dotted["iceberg"]["table"] = json!("example.records");

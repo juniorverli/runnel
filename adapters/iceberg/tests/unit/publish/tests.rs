@@ -47,6 +47,8 @@ struct FakeCatalog {
     fail_next_commit: Option<(CatalogError, bool)>,
     /// What a reader sees from `load_table`, when it differs from the catalog's state.
     stale_read: Option<Option<i64>>,
+    /// Where a table created without a location lives, in place of the gs:// warehouse of the default.
+    default_location: Option<String>,
 }
 impl FakeCatalog {
     fn main(&self) -> Option<i64> {
@@ -135,10 +137,12 @@ impl IcebergCatalog for FakeCatalog {
         _: Duration,
     ) -> Result<LoadedTable, CatalogError> {
         self.created_specs.push(partition_spec.clone());
-        let location = location.map_or_else(
-            || format!("gs://warehouse-bucket/warehouse/{table}"),
-            str::to_string,
-        );
+        let default_location = self
+            .default_location
+            .clone()
+            .unwrap_or_else(|| "gs://warehouse-bucket/warehouse".to_owned());
+        let location =
+            location.map_or_else(|| format!("{default_location}/{table}"), str::to_string);
         let table = LoadedTable {
             metadata_location: format!("{location}/metadata/00000.metadata.json"),
             metadata: json!({"format-version": 2, "table-uuid": "7a0c5bd8", "location": location, "last-sequence-number": 0, "refs": {}, "snapshots": [], "current-schema-id": 0, "schemas": [schema.clone()], "partition-specs": [partition_spec.clone()], "default-spec-id": 0}),
@@ -207,7 +211,7 @@ fn publication<'a>(
         json_schema: schema,
         snapshot_id,
         run_id: RUN,
-        connection_id: CONNECTION,
+        pipeline_id: PIPELINE,
         timestamp_ms: 1_800_000_000_000,
         operation: "append",
         diff: false,
@@ -215,6 +219,7 @@ fn publication<'a>(
         attempt,
         partition_column: None,
         bucket: DESTINATION_BUCKET,
+        scheme: LocationScheme::Gs,
     }
 }
 
@@ -223,8 +228,8 @@ fn publication<'a>(
 const DESTINATION_BUCKET: &str = "warehouse-bucket";
 /// The run that committed the origin generation of every publication these tests make.
 const RUN: &str = "run-1";
-/// The connection whose pointer every publication of these tests reads.
-const CONNECTION: &str = "example-connection";
+/// The pipeline whose pointer every publication of these tests reads.
+const PIPELINE: &str = "example-pipeline";
 const TIMEOUT: Duration = Duration::from_secs(30);
 const PARTITION: &str = "_runnel_partition_date";
 
@@ -533,21 +538,21 @@ fn a_retry_of_a_published_snapshot_writes_and_commits_nothing() {
     assert_eq!(store.objects.len(), objects);
 }
 
-/// A connection ID the summary cannot hold as one printable token is refused before any effect.
+/// A pipeline ID the summary cannot hold as one printable token is refused before any effect.
 #[test]
-fn a_connection_id_that_is_not_printable_ascii_is_refused_before_any_effect() {
+fn a_pipeline_id_that_is_not_printable_ascii_is_refused_before_any_effect() {
     let (mut catalog, mut store) = (FakeCatalog::default(), FakeStore::default());
     let (files, schema) = (files(2), schema());
     let too_long = "c".repeat(257);
-    for connection_id in ["", "has space", too_long.as_str()] {
+    for pipeline_id in ["", "has space", too_long.as_str()] {
         let refused = Publication {
-            connection_id,
+            pipeline_id,
             ..publication(10, "a1", &files, &schema)
         };
         assert_eq!(
             publish_snapshot(&mut catalog, &mut store, &refused, TIMEOUT),
             Err(PublishError::Invalid),
-            "{connection_id:?}"
+            "{pipeline_id:?}"
         );
     }
     assert!(catalog.commits.is_empty());
@@ -947,7 +952,7 @@ fn a_snapshot_summary_records_the_origin_generation_the_run_and_the_view() {
     let snapshot = &catalog.table.as_ref().unwrap().metadata["snapshots"][0];
     assert_eq!(snapshot["summary"][ORIGIN_GENERATION_KEY], json!("10"));
     assert_eq!(snapshot["summary"][RUN_ID_KEY], json!(RUN));
-    assert_eq!(snapshot["summary"][CONNECTION_ID_KEY], json!(CONNECTION));
+    assert_eq!(snapshot["summary"][PIPELINE_ID_KEY], json!(PIPELINE));
     assert_eq!(snapshot["summary"][VIEW_FILES_KEY], json!("1"));
     assert_eq!(
         snapshot["summary"][VIEW_SHA256_KEY],
@@ -1338,7 +1343,7 @@ fn carried_entries(store: &FakeStore, catalog: &FakeCatalog, id: i64) -> usize {
         .as_str()
         .unwrap()
         .to_owned();
-    let (_, path) = split_location(&uri).unwrap();
+    let (_, path) = split_location(&uri, LocationScheme::Gs).unwrap();
     decode_manifest_list(&store.objects[path]).unwrap().len()
 }
 
@@ -1399,7 +1404,7 @@ fn each_full_listing_reports_the_reason_it_relisted() {
         .as_str()
         .unwrap()
         .to_owned();
-    let (_, path) = split_location(&uri).unwrap();
+    let (_, path) = split_location(&uri, LocationScheme::Gs).unwrap();
     store
         .objects
         .insert(path.to_owned(), vec![0; MAX_MANIFEST_LIST_BYTES + 1]);
@@ -1476,7 +1481,7 @@ fn a_manifest_list_over_the_read_cap_is_relisted_and_the_next_append_reuses_it()
         .as_str()
         .unwrap()
         .to_owned();
-    let (_, path) = split_location(&uri).unwrap();
+    let (_, path) = split_location(&uri, LocationScheme::Gs).unwrap();
     store
         .objects
         .insert(path.to_owned(), vec![0; MAX_MANIFEST_LIST_BYTES + 1]);
@@ -2104,4 +2109,121 @@ mod diff_publication {
         assert_eq!(s3["summary"]["total-data-files"], json!("3"));
         assert_eq!(s3["summary"]["total-records"], json!("14"));
     }
+}
+
+/// `publication` for an S3 destination.
+fn s3_publication<'a>(
+    snapshot_id: u64,
+    attempt: &'a str,
+    files: &'a [IcebergDataFile],
+    schema: &'a Value,
+) -> Publication<'a> {
+    Publication {
+        scheme: LocationScheme::S3,
+        ..publication(snapshot_id, attempt, files, schema)
+    }
+}
+
+/// A table in an S3 bucket takes the same publication as a gs:// one: the manifests are written under the
+/// table's prefix and name their files with the s3:// scheme the destination writes.
+#[test]
+fn an_s3_destination_publishes_to_a_table_in_its_bucket() {
+    let schema = schema();
+    let s3_files = vec![IcebergDataFile {
+        path: "s3://warehouse-bucket/data/part-00000.parquet".to_owned(),
+        record_count: 2,
+        file_size_in_bytes: 1024,
+        partition_day: None,
+    }];
+    let (mut catalog, mut store) = (
+        FakeCatalog {
+            default_location: Some("s3://warehouse-bucket/warehouse".to_owned()),
+            ..FakeCatalog::default()
+        },
+        FakeStore::default(),
+    );
+    assert!(matches!(
+        publish_snapshot(
+            &mut catalog,
+            &mut store,
+            &s3_publication(10, "a1", &s3_files, &schema),
+            TIMEOUT
+        ),
+        Ok(PublishOutcome::Published { .. })
+    ));
+    assert!(
+        store
+            .objects
+            .keys()
+            .all(|path| path.starts_with("warehouse/example_records/")),
+        "{:?}",
+        store.objects.keys().collect::<Vec<_>>()
+    );
+    let list = snapshot_record(&catalog, 10)["manifest-list"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(list.starts_with("s3://warehouse-bucket/warehouse/example_records/"));
+    // The next append reads the first snapshot's manifest list back through the same scheme.
+    let more = vec![
+        s3_files[0].clone(),
+        IcebergDataFile {
+            path: "s3://warehouse-bucket/data/part-00001.parquet".to_owned(),
+            ..s3_files[0].clone()
+        },
+    ];
+    let outcome = publish_snapshot(
+        &mut catalog,
+        &mut store,
+        &s3_publication(11, "a2", &more, &schema),
+        TIMEOUT,
+    );
+    assert!(
+        matches!(outcome, Ok(PublishOutcome::Published { relist: None, .. })),
+        "{outcome:?}"
+    );
+}
+
+/// A catalog may name an S3 location `s3a://`; the publication accepts it for an S3 destination only.
+#[test]
+fn locations_are_checked_against_the_destination_scheme() {
+    let table = |location: &str| LoadedTable {
+        metadata_location: String::new(),
+        metadata: json!({"location": location}),
+    };
+    assert_eq!(
+        check_table_bucket(&table("s3://b/t"), LocationScheme::S3, "b"),
+        Ok(())
+    );
+    assert_eq!(
+        check_table_bucket(&table("s3a://b/t"), LocationScheme::S3, "b"),
+        Ok(())
+    );
+    assert_eq!(
+        check_table_bucket(&table("s3://other/t"), LocationScheme::S3, "b"),
+        Err(PublishError::LocationBucket)
+    );
+    for (location, scheme) in [
+        ("gs://b/t", LocationScheme::S3),
+        ("s3://b/t", LocationScheme::Gs),
+        ("s3a://b/t", LocationScheme::Gs),
+        ("abfss://b/t", LocationScheme::S3),
+        ("b/t", LocationScheme::S3),
+        ("s3://b/../t", LocationScheme::S3),
+    ] {
+        assert_eq!(
+            check_table_bucket(&table(location), scheme, "b"),
+            Err(PublishError::Catalog(CatalogError::InvalidResponse)),
+            "{location} for {scheme:?}"
+        );
+    }
+    assert_eq!(
+        split_location("s3a://b/x/y", LocationScheme::S3),
+        Some(("b", "x/y"))
+    );
+    assert_eq!(
+        split_location("s3://b", LocationScheme::S3),
+        Some(("b", ""))
+    );
+    assert_eq!(split_location("gs://b/x", LocationScheme::S3), None);
 }

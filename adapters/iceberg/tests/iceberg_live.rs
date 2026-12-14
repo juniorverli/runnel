@@ -21,6 +21,7 @@ use runnel_formats::iceberg::{IcebergDataFile, encode_iceberg_parquet, iceberg_s
 use runnel_gcp_auth::GoogleAdcTokenProvider;
 use runnel_gcs::GcsObjectStore;
 use runnel_gcs_client::GoogleStorageClient;
+use runnel_iceberg::LocationScheme;
 use runnel_iceberg::biglake::{biglake_catalog, biglake_http};
 use runnel_iceberg::publish::{Publication, PublishOutcome, publish_snapshot};
 use serde_json::json;
@@ -342,13 +343,14 @@ fn publishes_snapshots_to_a_biglake_catalog() {
             json_schema: &schema,
             snapshot_id: 1,
             run_id: "live-run",
-            connection_id: "runnel-e2e-live",
+            pipeline_id: "runnel-e2e-live",
             timestamp_ms: run as i64 * 1000,
             operation: "append",
             diff: false,
             files: &files,
             partition_column: None,
             bucket: &bucket,
+            scheme: LocationScheme::Gs,
             attempt: "live-1",
         },
         TIMEOUT,
@@ -372,13 +374,14 @@ fn publishes_snapshots_to_a_biglake_catalog() {
             json_schema: &schema,
             snapshot_id: 2,
             run_id: "live-run",
-            connection_id: "runnel-e2e-live",
+            pipeline_id: "runnel-e2e-live",
             timestamp_ms: run as i64 * 1000 + 1,
             operation: "append",
             diff: false,
             files: &files,
             partition_column: None,
             bucket: &bucket,
+            scheme: LocationScheme::Gs,
             attempt: "live-2",
         },
         TIMEOUT,
@@ -402,13 +405,14 @@ fn publishes_snapshots_to_a_biglake_catalog() {
             json_schema: &schema,
             snapshot_id: 2,
             run_id: "live-run",
-            connection_id: "runnel-e2e-live",
+            pipeline_id: "runnel-e2e-live",
             timestamp_ms: run as i64 * 1000 + 1,
             operation: "append",
             diff: false,
             files: &files,
             partition_column: None,
             bucket: &bucket,
+            scheme: LocationScheme::Gs,
             attempt: "live-3",
         },
         TIMEOUT,

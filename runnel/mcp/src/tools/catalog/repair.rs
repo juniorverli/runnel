@@ -9,7 +9,7 @@ pub(super) const REPAIR_PLAN: Tool = command_tool!(
     None,
     ["repair", "plan"],
     [
-        required("connection", Kind::Connection(Use::Write), CONNECTION),
+        required("pipeline", Kind::Pipeline(Use::Write), PIPELINE),
         required(
             "stream",
             Kind::Text,
@@ -78,7 +78,7 @@ pub(super) const REPAIR_RUN: Tool = command_tool!(
     None,
     ["repair", "run"],
     [
-        required("connection", Kind::Connection(Use::Write), CONNECTION),
+        required("pipeline", Kind::Pipeline(Use::Write), PIPELINE),
         required(
             "stream",
             Kind::Text,
@@ -109,7 +109,7 @@ pub(super) const REPAIR_RUN: Tool = command_tool!(
         optional(
             "confirm",
             Kind::Confirm,
-            "Required for none and when_changed: <connection id>:repair_replace:<stream>."
+            "Required for none and when_changed: <pipeline id>:repair_replace:<stream>."
         ),
     ],
     [],
@@ -118,12 +118,12 @@ pub(super) const REPAIR_RUN: Tool = command_tool!(
 
 pub(super) const REPAIR_LIST: Tool = command_tool!(
     "repair_list",
-    "Run `runnel repair list --json`: the open and complete repairs of a connection, read from the commit pointer of its destination (kept in the control table of a table destination). Experimental. It writes nothing and reads no source.",
+    "Run `runnel repair list --json`: the open and complete repairs of a pipeline, read from the commit pointer of its destination (kept in the control table of a table destination). Experimental. It writes nothing and reads no source.",
     Class::Read,
     true,
     None,
     ["repair", "list"],
-    [DESTINATION_CONNECTION],
+    [DESTINATION_PIPELINE],
     [],
     ["--json"]
 );
@@ -136,7 +136,7 @@ pub(super) const REPAIR_ABANDON: Tool = command_tool!(
     None,
     ["repair", "abandon"],
     [
-        DESTINATION_CONNECTION,
+        DESTINATION_PIPELINE,
         required(
             "id",
             Kind::Text,

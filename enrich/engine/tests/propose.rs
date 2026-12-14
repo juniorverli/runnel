@@ -97,7 +97,7 @@ fn request(chunk_tokens: u64) -> ProposeRequest<'static> {
         reason: Reason::Initial,
         max_labels: 5,
         chunk_tokens,
-        connection: "example-connection",
+        pipeline: "example-pipeline",
         thinking_budget: 0,
         at: AT,
     }

@@ -85,7 +85,7 @@ fn an_invalid_events_block_is_refused_before_the_store_is_touched() {
     let mut store = CountingStore::default();
     let bytes = destination_bytes(serde_json::json!({
         "topic": "projects/example-project/topics/call-events",
-        "source": "urn:runnel:example-org:connections:example-connection",
+        "source": "urn:runnel:example-org:pipelines:example-pipeline",
         "key": "{{ record['id'] }}",
         "ordering": "yes"
     }));
@@ -101,14 +101,14 @@ fn a_valid_events_block_records_the_baseline_before_the_run() {
     let mut store = CountingStore::default();
     let bytes = destination_bytes(serde_json::json!({
         "topic": "projects/example-project/topics/call-events",
-        "source": "urn:runnel:example-org:connections:example-connection",
+        "source": "urn:runnel:example-org:pipelines:example-pipeline",
         "key": "{{ record['id'] }}"
     }));
 
     assert_eq!(
         prepare_run(&mut store, "herbarium-memos", &bytes),
         Ok(Some(runnel_core::events::CursorBefore::At(None))),
-        "a connection with no history starts at its beginning"
+        "a pipeline with no history starts at its beginning"
     );
     assert!(store.calls > 0, "the baseline is written");
 }

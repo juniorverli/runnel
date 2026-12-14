@@ -53,7 +53,7 @@ fn create_bucket(endpoint: &str, label: &str) -> String {
 }
 
 /// A fresh handle on the objects of `bucket`, each with its own client (and so its own runtime and
-/// connection), as separate processes would have.
+/// pipeline), as separate processes would have.
 fn store(endpoint: &str, bucket: &str) -> SharedStore<S3StorageClient> {
     SharedStore::new(ObjectStore::new(
         bucket.to_owned(),

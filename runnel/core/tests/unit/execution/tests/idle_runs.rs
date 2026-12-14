@@ -11,11 +11,11 @@
 use super::*;
 use crate::commit::{CasResult, CommitControlPort, CommitError, ObjectRef, VersionedObject};
 use crate::destinations::{DestinationFlags, DestinationRegistration, ObjectDestinationContract};
-use crate::fixture_connection;
+use crate::fixture_pipeline;
 use sha2::Digest;
 use std::sync::atomic::AtomicBool;
 
-const POINTER: &str = "connections/test/commit-pointer.json";
+const POINTER: &str = "pipelines/test/commit-pointer.json";
 
 /// Control operations, as a provider bills them: object reads, object writes (creates and
 /// conditional replaces) and reads of staged output objects.
@@ -272,7 +272,7 @@ fn loaded(name: &str) -> crate::ValidatedConfiguration {
 
 /// As [`loaded`], with one such stream for each name.
 fn loaded_streams(name: &str, streams: &[&str]) -> crate::ValidatedConfiguration {
-    let (mut source, mut connection) = documents();
+    let (mut source, mut pipeline) = documents();
     source["version"] = json!("7.28.0");
     source["streams"] = streams
         .iter()
@@ -287,11 +287,11 @@ fn loaded_streams(name: &str, streams: &[&str]) -> crate::ValidatedConfiguration
             stream
         })
         .collect();
-    connection["streams"] = streams
+    pipeline["streams"] = streams
         .iter()
         .map(|name| json!({"name": name, "sync_mode": "incremental"}))
         .collect();
-    load_documents(name, source, connection, streams.len())
+    load_documents(name, source, pipeline, streams.len())
 }
 
 /// As [`loaded`], for a Runnel manifest: one incremental `append` stream `items` with a date cursor.
@@ -311,16 +311,16 @@ fn loaded_native(name: &str) -> crate::ValidatedConfiguration {
             }
         }]
     });
-    let connection =
+    let pipeline =
         json!({"id": "test", "streams": [{"name": "items", "sync_mode": "incremental"}]});
-    load_documents(name, source, connection, 1)
+    load_documents(name, source, pipeline, 1)
 }
 
-/// Load a source and a connection document with the `memory-objects` destination, as the CLI does.
+/// Load a source and a pipeline document with the `memory-objects` destination, as the CLI does.
 fn load_documents(
     name: &str,
     source: Value,
-    connection: Value,
+    pipeline: Value,
     stream_count: usize,
 ) -> crate::ValidatedConfiguration {
     crate::destinations::register(DestinationRegistration {
@@ -343,14 +343,14 @@ fn load_documents(
     });
     for (file, value) in [
         ("source.json", source),
-        ("connection.json", connection),
+        ("pipeline.json", pipeline),
         ("destination.json", destination),
     ] {
         std::fs::write(directory.join(file), serde_json::to_vec(&value).unwrap()).unwrap();
     }
-    let loaded = fixture_connection::load(
+    let loaded = fixture_pipeline::load(
         &directory.join("source.json"),
-        &directory.join("connection.json"),
+        &directory.join("pipeline.json"),
         &directory.join("destination.json"),
     )
     .unwrap();
@@ -591,50 +591,52 @@ fn a_run_with_data_writes_what_it_wrote_before_the_idle_path() {
 
 /// The objects of `a_run_with_data_writes_what_it_wrote_before_the_idle_path`, recorded with per-stream
 /// `CursorIdentity` (`manifest_sha256` scoped to the stream's resolved definition), under mapping
-/// policy v8, with the source recorded as `source_type` and the connection document naming itself
+/// policy v8, with the source recorded as `source_type` and the pipeline document naming itself
 /// with `id`, and with the cursor of the second run carrying the count of the record at its
 /// value (`boundary_records`), as every incremental `append` cursor does. Recorded again when the
-/// fixture became a Connection with `source` and `destination` blocks: the records carry the digest
-/// of the Connection document's bytes and of the merged destination, which are other bytes by
+/// fixture became a Pipeline with `source` and `destination` blocks: the records carry the digest
+/// of the Pipeline document's bytes and of the merged destination, which are other bytes by
 /// construction (design 2026-12-05, section E), and the schema object, which carries neither, kept
 /// its digest. Recorded again when the fixture became a Runnel manifest (`loaded_native`): the
 /// commit, run and pointer records changed, and the object paths, the generations, the
-/// definition object and the schema object did not.
+/// definition object and the schema object did not. Recorded again when the control record field
+/// `connection_id` became `pipeline_id` and the object paths moved from `connections/` to
+/// `pipelines/`: the same two kinds of record changed, and the definition and schema objects did not.
 fn golden_digests() -> BTreeMap<String, (String, u64)> {
     [
         (
             "commits/test/first/first-attempt.json",
-            "e6dd65f0fee05321e30fb406705d86a325e88f608bd56b34ce2b4eead0bc3449",
+            "e8c03d34509dd10f80413471f46b0b0aa88a21f73917b1cba2cbd1c760d00f69",
             4,
         ),
         (
             "commits/test/second/second-attempt.json",
-            "11bdb5fc9e111f47f7d67640728949791e253828ad6cb20f7c76e85dcf625f6d",
+            "82f51cc5ee68185a424b69b2928a39eb2d5b3a23463e0649e240f0dbc7148b30",
             8,
         ),
         (
             POINTER,
-            "03865d9dc008a46d835f47a54361f298fdd9891bbdc1baed838c37e9e9c9b548",
+            "d39a4ee635570304735008629e9b50ab99878da49cff1aa366ae1125600b6ba4",
             9,
         ),
         (
-            "connections/test/definitions/ed02f73435070b85b4a166dd714ab679abd7f0f905f519300f44991cb4a3bbc6.json",
+            "pipelines/test/definitions/ed02f73435070b85b4a166dd714ab679abd7f0f905f519300f44991cb4a3bbc6.json",
             "6fe3d219a0310b2c44525021b589804477b6b76f14191f8f57200acff79126e6",
             3,
         ),
         (
-            "connections/test/schemas/3b1dee959efc05ed80b344e41722d66154f5e94881f78f57ddcbfb955064b0a4.json",
+            "pipelines/test/schemas/3b1dee959efc05ed80b344e41722d66154f5e94881f78f57ddcbfb955064b0a4.json",
             "3b1dee959efc05ed80b344e41722d66154f5e94881f78f57ddcbfb955064b0a4",
             2,
         ),
         (
             "runs/test/first.json",
-            "6bb263265323c4ff84a7d7e13f1ad5b18f1a3e06788140ee78eee3894cfe1187",
+            "3c7f672dcf32364b376850041618c734fd985829ec89765aa0c2ba4763dbb249",
             6,
         ),
         (
             "runs/test/second.json",
-            "b4dfe5cae859a0f9b71708b3e786e7c17a5f64710466237d3f03d4834b786d2f",
+            "a28d3ece8d323249db80c45ba55afbedbe17d31b11625df0e4a8c4df7f7874a2",
             10,
         ),
     ]
@@ -810,7 +812,7 @@ fn two_concurrent_runs_with_nothing_new_one_runs_and_the_other_is_refused() {
         &NeverCancelled,
     );
     let second = second.borrow_mut().take().unwrap();
-    assert_eq!(second.unwrap_err().safe_code(), "connection_active");
+    assert_eq!(second.unwrap_err().safe_code(), "pipeline_active");
     let (manifest, _) = first.unwrap();
     assert!(manifest.idle.is_some());
     let store = shared.0.lock().unwrap();
@@ -837,7 +839,7 @@ fn a_run_with_no_record_reserves_no_record_metadata_and_is_idle() {
         std::process::id()
     ));
     std::fs::create_dir_all(&dir).unwrap();
-    let (mut source, mut connection) = documents();
+    let (mut source, mut pipeline) = documents();
     source["version"] = json!("7.28.0");
     source["streams"][0]["schema_loader"]["schema"]["properties"]["date"] =
         json!({"type": "string"});
@@ -852,7 +854,7 @@ fn a_run_with_no_record_reserves_no_record_metadata_and_is_idle() {
             "field_name": "start"
         }
     });
-    connection["streams"][0]["sync_mode"] = json!("incremental");
+    pipeline["streams"][0]["sync_mode"] = json!("incremental");
     let destination = json!({
         "type": "memory-objects",
         "bucket": "memory://fixture/data",
@@ -865,14 +867,14 @@ fn a_run_with_no_record_reserves_no_record_metadata_and_is_idle() {
     });
     for (file, value) in [
         ("source.json", source),
-        ("connection.json", connection),
+        ("pipeline.json", pipeline),
         ("destination.json", destination),
     ] {
         std::fs::write(dir.join(file), serde_json::to_vec(&value).unwrap()).unwrap();
     }
-    let loaded = fixture_connection::load(
+    let loaded = fixture_pipeline::load(
         &dir.join("source.json"),
-        &dir.join("connection.json"),
+        &dir.join("pipeline.json"),
         &dir.join("destination.json"),
     )
     .unwrap();
@@ -970,7 +972,7 @@ fn record_sink_not_reserving_metadata_idles_when_empty_and_commits_on_cursor_cha
         fn compile_source_document(
             &self,
             _source_document: &Value,
-            _connection: &Value,
+            _pipeline: &Value,
         ) -> std::result::Result<crate::sources::SourceDocumentPlan, crate::Diagnostic> {
             Ok(crate::sources::SourceDocumentPlan {
                 streams: vec![crate::sources::SourceStreamDefinition {
@@ -1054,12 +1056,12 @@ fn record_sink_not_reserving_metadata_idles_when_empty_and_commits_on_cursor_cha
     .unwrap();
     let dir = std::env::temp_dir().join(format!("runnel-idle-nonreserving-{}", std::process::id()));
     std::fs::create_dir_all(dir.join("manifests/nonreserving")).unwrap();
-    std::fs::create_dir_all(dir.join("connections")).unwrap();
+    std::fs::create_dir_all(dir.join("pipelines")).unwrap();
     // The manifest's kind selects the registered family.
     let manifest = json!({"kind": "test-nonreserving-idle"});
-    let connection = json!({
+    let pipeline = json!({
         "api_version": "runnel/v1",
-        "kind": "connection",
+        "kind": "pipeline",
         "id": "test",
         "source": {"manifest": "nonreserving", "config": {}},
         "destination": {
@@ -1077,12 +1079,12 @@ fn record_sink_not_reserving_metadata_idles_when_empty_and_commits_on_cursor_cha
     });
     for (file, value) in [
         ("manifests/nonreserving/manifest.yaml", manifest),
-        ("connections/connection.json", connection),
+        ("pipelines/pipeline.json", pipeline),
     ] {
         std::fs::write(dir.join(file), serde_json::to_vec(&value).unwrap()).unwrap();
     }
-    let loaded = crate::load_connection(
-        &dir.join("connections/connection.json"),
+    let loaded = crate::load_pipeline(
+        &dir.join("pipelines/pipeline.json"),
         crate::LoadScope::All,
         None,
     )
@@ -1293,7 +1295,7 @@ fn freshness_committed_and_idle_runs_report_the_stored_cursor() {
     assert_eq!(
         samples[0],
         (
-            loaded.connection_id.clone(),
+            loaded.pipeline_id.clone(),
             "items".into(),
             Duration::from_secs(86400)
         )

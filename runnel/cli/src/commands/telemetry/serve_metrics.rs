@@ -1,5 +1,5 @@
-//! OpenTelemetry instruments of a `runnel serve` that hosts several connections. They carry the
-//! connection, its class and a closed outcome only.
+//! OpenTelemetry instruments of a `runnel serve` that hosts several pipelines. They carry the
+//! pipeline, its class and a closed outcome only.
 use opentelemetry::KeyValue;
 use opentelemetry::metrics::{Counter, Meter};
 
@@ -25,25 +25,25 @@ impl ServeMetrics {
                 .u64_counter("runnel.serve.starts")
                 .with_unit("{start}")
                 .with_description(
-                    "Ticks, requests and follow-ups of hosted connections, started, skipped or coalesced ({start})",
+                    "Ticks, requests and follow-ups of hosted pipelines, started, skipped or coalesced ({start})",
                 )
                 .build(),
             runs: meter
                 .u64_counter("runnel.serve.runs")
                 .with_unit("{run}")
-                .with_description("Runs of hosted connections that ended, by outcome ({run})")
+                .with_description("Runs of hosted pipelines that ended, by outcome ({run})")
                 .build(),
         }
     }
 
-    pub(super) fn record(&self, connection_id: &str, class: &str, event: &'static str) {
-        let connection = KeyValue::new("connection_id", connection_id.to_owned());
+    pub(super) fn record(&self, pipeline_id: &str, class: &str, event: &'static str) {
+        let pipeline = KeyValue::new("pipeline_id", pipeline_id.to_owned());
         let outcome = KeyValue::new("outcome", event);
         if START_EVENTS.contains(&event) {
             let class = KeyValue::new("class", class.to_owned());
-            self.starts.add(1, &[connection, class, outcome]);
+            self.starts.add(1, &[pipeline, class, outcome]);
         } else {
-            self.runs.add(1, &[connection, outcome]);
+            self.runs.add(1, &[pipeline, outcome]);
         }
     }
 }

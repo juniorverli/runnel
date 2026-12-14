@@ -42,7 +42,7 @@ fn metadata() -> OutputMetadata {
         .unwrap()
         .to_utc();
     let context = runnel_core::mapping::RecordContext {
-        connection_id: "connection".into(),
+        pipeline_id: "connection".into(),
         stream_key: "items".into(),
         record_offset: 0,
         generation_id: 3,

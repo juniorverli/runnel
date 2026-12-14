@@ -6,7 +6,7 @@ The names below were taken from the Airbyte connector catalog, which this reposi
 
 ## Sources
 
-Source adapters exist today for declarative HTTP API manifests, PostgreSQL, MySQL, SQL Server, BigQuery, DuckDB, Google Sheets, multi-format files and a connection's committed view.
+Source adapters exist today for declarative HTTP API manifests, PostgreSQL, MySQL, SQL Server, BigQuery, DuckDB, Google Sheets, multi-format files and a pipeline's committed view.
 
 | Family | Planned sources |
 |---|---|
@@ -35,7 +35,7 @@ Change data capture (reading a database's log or change history instead of query
 | **Wave 1** | PostgreSQL wire protocol | `runnel-postgres` writes `type: postgres` today (`COPY` staging, one transaction, the control table in the target schema). Tested in this repository against PostgreSQL 17 only (the test script starts one container); the other servers speak the protocol but are not exercised here | pgvector, YugabyteDB, Xata, Yellowbrick (SQL/DDL) | Atomic |
 | **Wave 1** | Document store | No Firestore code exists; needs a Firestore adapter and a control store | Google Firestore | Atomic batch / upsert |
 | **Wave 2** (cloud storage expansion) | Object storage | Pure-Rust HTTP PUT/multipart with SigV4. Azure Blob Storage is built as `azure_blob`, see its [destination page](reference/destinations/azure_blob.md). Amazon S3 is built as `s3`, not verified against Amazon | Cloudflare R2 and other S3-compatible stores | Atomic |
-| **Wave 2** (cloud storage expansion) | Table format on object storage | Extend `runnel-iceberg` to S3 + Iceberg REST catalog | S3 Data Lake, AWS Data Lake / S3 Glue (Iceberg REST) | Atomic |
+| **Wave 2** (cloud storage expansion) | Table format on object storage | `runnel-iceberg` publishes an Iceberg table from an `s3` destination through an Iceberg REST catalog, with Basic or body OAuth2 client authentication and SigV4 signing for the AWS Glue endpoint. Built, experimental: no run against a REST catalog or against Glue yet | S3 Data Lake, AWS Data Lake / S3 Glue (Iceberg REST) | Atomic |
 | **Wave 3** (SQL-staged HTTP warehouses) | Warehouse loaded from staged files with one SQL statement | `runnel-http` submitting staged `COPY`/SQL or HTTP bulk loads. Snowflake, Redshift and ClickHouse are built as destinations | Firebolt, Starburst Galaxy, Databend, Doris, SelectDB, Teradata Vantage (Query Service REST), Snowflake Cortex | Atomic (`COPY`/SQL txn); at-least-once append (ClickHouse parts) |
 | **Wave 4** (declarative HTTP sink) | Search, document/KV HTTP, HTTP streams, SaaS APIs, HTTP vector stores | One declarative `runnel-http` JSON/NDJSON/multipart batch runtime | Elasticsearch, Typesense, Meilisearch, DynamoDB, Astra DB, SurrealDB, Convex, KVdb, Couchbase (Data API), Amazon SQS, Amazon Kinesis, Timeplus, GlassFlow, HubSpot, Customer.io, Cumul.io, Keen, Pinecone, Qdrant, Weaviate, Milvus, Chroma, Vectara, Ragie, deepset | Idempotent upsert by key or atomic batch where supported; otherwise at-least-once append |
 | **Wave 5** (additional SQL wire drivers) | MySQL-compatible wire targets; MySQL and SQL Server are built | Pure-Rust wire drivers over TLS, with bulk loading still planned | TiDB, SingleStore, MariaDB ColumnStore | Atomic / idempotent upsert (at-least-once append for ColumnStore `cpimport`) |

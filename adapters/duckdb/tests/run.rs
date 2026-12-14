@@ -1,8 +1,8 @@
 //! Offline run-level proofs for the DuckDB destination: a fake HTTP transport
 //! stands in for the source and a side connection injects publication faults.
 
-#[path = "../../../dev/test-fixtures/src/connection.rs"]
-mod fixture_connection;
+#[path = "../../../dev/test-fixtures/src/pipeline.rs"]
+mod fixture_pipeline;
 
 use runnel_core::commit::TerminalStatus;
 use runnel_core::execution::{
@@ -145,12 +145,12 @@ fn load_with(
 ) -> runnel_core::ValidatedConfiguration {
     runnel_duckdb::register().unwrap();
     let source = workspace.dir.join("source.yaml");
-    let connection = workspace.dir.join("connection.yaml");
+    let pipeline = workspace.dir.join("pipeline.yaml");
     let destination = workspace.dir.join("destination.yaml");
     std::fs::write(&source, SOURCE).unwrap();
     std::fs::write(
-        &connection,
-        "id: items-connection\nstreams:\n  - name: items\n    sync_mode: full_refresh\nconfig: {}\n",
+        &pipeline,
+        "id: items-pipeline\nstreams:\n  - name: items\n    sync_mode: full_refresh\nconfig: {}\n",
     )
     .unwrap();
     std::fs::write(
@@ -161,7 +161,7 @@ fn load_with(
         ),
     )
     .unwrap();
-    fixture_connection::load(&source, &connection, &destination)
+    fixture_pipeline::load(&source, &pipeline, &destination)
         .unwrap_or_else(|failure| panic!("configuration invalid: {failure:?}"))
 }
 
@@ -343,7 +343,7 @@ impl HttpPort for DailyHttp {
                 .lock()
                 .unwrap()
                 .execute(
-                    "UPDATE runnel_control_objects SET generation = generation + 1 WHERE path = 'connections/events-connection/commit-pointer.json'",
+                    "UPDATE runnel_control_objects SET generation = generation + 1 WHERE path = 'pipelines/events-pipeline/commit-pointer.json'",
                     [],
                 )
                 .unwrap();
@@ -372,18 +372,18 @@ impl HttpPort for DailyHttp {
 fn load_incremental(
     workspace: &Workspace,
     database: &std::path::Path,
-    connection_extra: &str,
+    pipeline_extra: &str,
     sync_mode: &str,
 ) -> Result<runnel_core::ValidatedConfiguration, runnel_core::ValidationFailure> {
     runnel_duckdb::register().unwrap();
     let source = workspace.dir.join("events-source.yaml");
-    let connection = workspace.dir.join("events-connection.yaml");
+    let pipeline = workspace.dir.join("events-pipeline.yaml");
     let destination = workspace.dir.join("events-destination.yaml");
     std::fs::write(&source, INCREMENTAL_SOURCE).unwrap();
     std::fs::write(
-        &connection,
+        &pipeline,
         format!(
-            "id: events-connection\n{connection_extra}streams:\n  - name: events\n    sync_mode: {sync_mode}\nconfig: {{}}\n"
+            "id: events-pipeline\n{pipeline_extra}streams:\n  - name: events\n    sync_mode: {sync_mode}\nconfig: {{}}\n"
         ),
     )
     .unwrap();
@@ -395,7 +395,7 @@ fn load_incremental(
         ),
     )
     .unwrap();
-    fixture_connection::load(&source, &connection, &destination)
+    fixture_pipeline::load(&source, &pipeline, &destination)
 }
 
 fn run_events(
@@ -446,7 +446,7 @@ fn committed_cursor(control: &mut runnel_duckdb::DuckDbControlStore) -> Option<S
     use runnel_core::commit::CommitControlPort;
     let object = control
         .read(
-            "connections/events-connection/commit-pointer.json",
+            "pipelines/events-pipeline/commit-pointer.json",
             Duration::from_secs(1),
         )
         .unwrap()?;
@@ -520,12 +520,12 @@ fn plain_append_checkpoint_resume_does_not_repeat_inclusive_boundary_record() {
     let database = workspace.dir.join("out.duckdb");
     runnel_duckdb::register().unwrap();
     let source = workspace.dir.join("events-source.yaml");
-    let connection = workspace.dir.join("events-connection.yaml");
+    let pipeline = workspace.dir.join("events-pipeline.yaml");
     let destination = workspace.dir.join("events-destination.yaml");
     std::fs::write(&source, INCREMENTAL_SOURCE).unwrap();
     std::fs::write(
-        &connection,
-        "id: events-connection\ncommit_granularity: window\nstreams:\n  - name: events\n    sync_mode: incremental\nconfig: {}\n",
+        &pipeline,
+        "id: events-pipeline\ncommit_granularity: window\nstreams:\n  - name: events\n    sync_mode: incremental\nconfig: {}\n",
     )
     .unwrap();
     std::fs::write(
@@ -536,7 +536,7 @@ fn plain_append_checkpoint_resume_does_not_repeat_inclusive_boundary_record() {
         ),
     )
     .unwrap();
-    let loaded = fixture_connection::load(&source, &connection, &destination)
+    let loaded = fixture_pipeline::load(&source, &pipeline, &destination)
         .unwrap_or_else(|failure| panic!("configuration invalid: {failure:?}"));
     let mut control = runnel_duckdb::DuckDbControlStore::open(&database).unwrap();
     let requests = Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -1015,9 +1015,9 @@ fn a_backfill_without_an_end_bound_still_moves_on_over_runs_that_leave_windows()
     );
     assert_ne!(without_end, INCREMENTAL_SOURCE);
     std::fs::write(&source, without_end).unwrap();
-    let loaded = fixture_connection::load(
+    let loaded = fixture_pipeline::load(
         &source,
-        &workspace.dir.join("events-connection.yaml"),
+        &workspace.dir.join("events-pipeline.yaml"),
         &workspace.dir.join("events-destination.yaml"),
     )
     .unwrap();
@@ -1083,9 +1083,9 @@ fn windows_read_in_parallel_still_stop_the_cursor_at_the_last_window_read() {
         "{INCREMENTAL_SOURCE}concurrency_level:\n  type: ConcurrencyLevel\n  default_concurrency: 2\n"
     );
     std::fs::write(&source, parallel).unwrap();
-    let loaded = fixture_connection::load(
+    let loaded = fixture_pipeline::load(
         &source,
-        &workspace.dir.join("events-connection.yaml"),
+        &workspace.dir.join("events-pipeline.yaml"),
         &workspace.dir.join("events-destination.yaml"),
     )
     .unwrap();
@@ -1249,7 +1249,7 @@ fn an_empty_overwrite_replaces_the_table_when_explicitly_allowed() {
 }
 
 #[test]
-fn a_run_puts_the_destinations_resource_limits_in_force_on_the_writer_connection() {
+fn a_run_puts_the_destinations_resource_limits_in_force_on_the_writer_pipeline() {
     let workspace = Workspace::new("resources");
     let database = workspace.dir.join("runs.duckdb");
     let spill = workspace.dir.join("spill");
@@ -1296,7 +1296,7 @@ fn required_datetime_cursor_failures_after_a_valid_page_preserve_committed_rows_
     let database = workspace.dir.join("out.duckdb");
     runnel_duckdb::register().unwrap();
     let source_path = workspace.dir.join("source.json");
-    let connection_path = workspace.dir.join("connection.json");
+    let pipeline_path = workspace.dir.join("pipeline.json");
     let destination_path = workspace.dir.join("destination.json");
     let source = json!({"type":"DeclarativeSource","version":"7.32.0",
         "spec":{"type":"Spec","connection_specification":{"type":"object","properties":{}}},
@@ -1309,18 +1309,17 @@ fn required_datetime_cursor_failures_after_a_valid_page_preserve_committed_rows_
             "incremental_sync":{"type":"DatetimeBasedCursor","cursor_field":"updated_at","datetime_format":"%Y-%m-%dT%H:%M:%S.%fZ",
                 "cursor_datetime_formats":["%Y-%m-%dT%H:%M:%S%z","%Y-%m-%dT%H:%M:%S.%f%z"],"start_datetime":"2024-01-01T00:00:00Z"},
             "schema_loader":{"type":"InlineSchemaLoader","schema":{"type":"object","properties":{"id":{"type":"integer"},"updated_at":{"type":"string","format":"date-time"}},"additionalProperties":true}}}]});
-    let connection = json!({"id":"required-cursor","streams":[{"name":"events","sync_mode":"incremental"}],"config":{}});
+    let pipeline = json!({"id":"required-cursor","streams":[{"name":"events","sync_mode":"incremental"}],"config":{}});
     let destination = json!({"type":"duckdb","path":database,"table_prefix":"runnel","write_mode":"append_deduped",
         "schema":{"type":"object","required":["id","updated_at"],"properties":{"id":{"type":"integer"},"updated_at":{"type":"string","format":"date-time"}}}});
     for (path, value) in [
         (&source_path, source),
-        (&connection_path, connection),
+        (&pipeline_path, pipeline),
         (&destination_path, destination),
     ] {
         std::fs::write(path, serde_json::to_vec(&value).unwrap()).unwrap();
     }
-    let loaded =
-        fixture_connection::load(&source_path, &connection_path, &destination_path).unwrap();
+    let loaded = fixture_pipeline::load(&source_path, &pipeline_path, &destination_path).unwrap();
     let mut control = runnel_duckdb::DuckDbControlStore::open(&database).unwrap();
     let execute =
         |control: &mut runnel_duckdb::DuckDbControlStore, run_id: &str, pages: Vec<Value>| {
@@ -1438,7 +1437,7 @@ impl HttpPort for BodyHttp {
     }
 }
 
-/// The `items` stream written to `items-connection`, with the destination's schema block.
+/// The `items` stream written to `items-pipeline`, with the destination's schema block.
 fn load_items(
     workspace: &Workspace,
     database: &std::path::Path,
@@ -1447,12 +1446,12 @@ fn load_items(
 ) -> runnel_core::ValidatedConfiguration {
     runnel_duckdb::register().unwrap();
     let source = workspace.dir.join("items-source.yaml");
-    let connection = workspace.dir.join("items-connection.yaml");
+    let pipeline = workspace.dir.join("items-pipeline.yaml");
     let destination = workspace.dir.join("items-destination.yaml");
     std::fs::write(&source, SOURCE).unwrap();
     std::fs::write(
-        &connection,
-        "id: items-connection\nstreams:\n  - name: items\n    sync_mode: full_refresh\nconfig: {}\n",
+        &pipeline,
+        "id: items-pipeline\nstreams:\n  - name: items\n    sync_mode: full_refresh\nconfig: {}\n",
     )
     .unwrap();
     std::fs::write(
@@ -1463,11 +1462,11 @@ fn load_items(
         ),
     )
     .unwrap();
-    fixture_connection::load(&source, &connection, &destination)
+    fixture_pipeline::load(&source, &pipeline, &destination)
         .unwrap_or_else(|failure| panic!("configuration invalid: {failure:?}"))
 }
 
-/// The `events` stream written to `events-connection` by checkpoint commits.
+/// The `events` stream written to `events-pipeline` by checkpoint commits.
 fn load_events(
     workspace: &Workspace,
     database: &std::path::Path,
@@ -1475,12 +1474,12 @@ fn load_events(
 ) -> runnel_core::ValidatedConfiguration {
     runnel_duckdb::register().unwrap();
     let source = workspace.dir.join("events-source.yaml");
-    let connection = workspace.dir.join("events-connection.yaml");
+    let pipeline = workspace.dir.join("events-pipeline.yaml");
     let destination = workspace.dir.join("events-destination.yaml");
     std::fs::write(&source, INCREMENTAL_SOURCE).unwrap();
     std::fs::write(
-        &connection,
-        "id: events-connection\ncommit_granularity: window\nstreams:\n  - name: events\n    sync_mode: incremental\nconfig: {}\n",
+        &pipeline,
+        "id: events-pipeline\ncommit_granularity: window\nstreams:\n  - name: events\n    sync_mode: incremental\nconfig: {}\n",
     )
     .unwrap();
     std::fs::write(
@@ -1491,7 +1490,7 @@ fn load_events(
         ),
     )
     .unwrap();
-    fixture_connection::load(&source, &connection, &destination)
+    fixture_pipeline::load(&source, &pipeline, &destination)
         .unwrap_or_else(|failure| panic!("configuration invalid: {failure:?}"))
 }
 
@@ -1519,13 +1518,13 @@ fn run_items(
 /// The identity the pointer's external view of `stream` was written under.
 fn view_identity(
     control: &mut runnel_duckdb::DuckDbControlStore,
-    connection: &str,
+    pipeline: &str,
     stream: &str,
 ) -> runnel_core::mapping::OutputIdentity {
     use runnel_core::commit::CommitControlPort;
     let object = control
         .read(
-            &format!("connections/{connection}/commit-pointer.json"),
+            &format!("pipelines/{pipeline}/commit-pointer.json"),
             Duration::from_secs(1),
         )
         .unwrap()
@@ -1586,7 +1585,7 @@ fn duckdb_append_accepts_added_optional_columns() {
     .unwrap();
     assert_eq!(manifest.status, TerminalStatus::Succeeded);
     assert_eq!(count(&control, "runnel_items"), 3);
-    let first_view = view_identity(&mut control, "items-connection", "items");
+    let first_view = view_identity(&mut control, "items-pipeline", "items");
 
     // Run 2 adds one optional column: no DDL, its rows append to the same table.
     let second = load_items(&workspace, &database, "append", ITEMS_V2);
@@ -1622,7 +1621,7 @@ fn duckdb_append_accepts_added_optional_columns() {
     );
 
     // The pointer's view moved to run 2's identity, shown additive by the core rule.
-    let view = view_identity(&mut control, "items-connection", "items");
+    let view = view_identity(&mut control, "items-pipeline", "items");
     assert_ne!(view, first_view);
     assert_eq!(
         view.schema,
@@ -1631,7 +1630,7 @@ fn duckdb_append_accepts_added_optional_columns() {
     assert!(
         runnel_core::commit::external_evolution_proof(
             &mut control,
-            "items-connection",
+            "items-pipeline",
             &first_view,
             &view,
             Duration::from_secs(1),
@@ -1644,7 +1643,7 @@ fn duckdb_append_accepts_added_optional_columns() {
     for run_id in ["run-1", "run-2"] {
         match runnel_core::commit::inspect_run_status(
             &mut control,
-            "items-connection",
+            "items-pipeline",
             run_id,
             Duration::from_secs(1),
         ) {
@@ -1673,7 +1672,7 @@ fn duckdb_append_refuses_type_change_and_required_columns() {
     let (manifest, _) = run_items(&second, &mut control, "run-2", &mut fake()).unwrap();
     assert_eq!(manifest.status, TerminalStatus::Succeeded);
     assert_eq!(count(&control, "runnel_items"), 6);
-    let view = view_identity(&mut control, "items-connection", "items");
+    let view = view_identity(&mut control, "items-pipeline", "items");
 
     // A retyped and a new required column are breaking changes of the schema: the run is refused
     // with that registered diagnostic before any write, and the table keeps its rows.
@@ -1692,7 +1691,7 @@ fn duckdb_append_refuses_type_change_and_required_columns() {
         );
         assert_eq!(count(&control, "runnel_items"), 6, "{what}");
         assert_eq!(
-            view_identity(&mut control, "items-connection", "items"),
+            view_identity(&mut control, "items-pipeline", "items"),
             view,
             "{what}"
         );
@@ -1844,7 +1843,7 @@ fn duckdb_a_removed_column_is_kept_by_default_and_refused_when_the_policy_says()
 }
 
 #[test]
-fn duckdb_a_widening_is_refused_and_a_breaking_change_is_refused_under_every_policy() {
+fn duckdb_a_widening_is_refused_by_default_and_a_breaking_change_is_refused_under_every_policy() {
     let workspace = Workspace::new("drift-widening");
     let database = workspace.dir.join("out.duckdb");
     let mut control = runnel_duckdb::DuckDbControlStore::open(&database).unwrap();
@@ -1869,23 +1868,6 @@ fn duckdb_a_widening_is_refused_and_a_breaking_change_is_refused_under_every_pol
         vec![drift("RNL-SCHEMA-DRIFT-WIDENING", "note", "refused")]
     );
     assert_eq!(count(&control, "runnel_items"), 3);
-
-    // This destination does not retype a column: a policy that asks for it fails validation.
-    let apply = format!("{ITEMS_NUMBER}schema_drift: {{widening: apply}}\n");
-    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        load_items(&workspace, &database, "append", &apply)
-    }));
-    let Err(failure) = outcome else {
-        panic!("the document was accepted");
-    };
-    let message = failure
-        .downcast_ref::<String>()
-        .cloned()
-        .unwrap_or_default();
-    assert!(
-        message.contains("RNL-SCHEMA-DRIFT-POLICY-UNSUPPORTED"),
-        "{message}"
-    );
 
     // A string column that becomes an integer loses values: breaking, whatever the policy.
     let workspace = Workspace::new("drift-breaking");
@@ -1913,6 +1895,221 @@ fn duckdb_a_widening_is_refused_and_a_breaking_change_is_refused_under_every_pol
     assert_eq!(refused[0].old_type.as_deref(), Some("string"));
     assert_eq!(refused[0].new_type.as_deref(), Some("integer"));
     assert_eq!(count(&control, "runnel_items"), 3);
+}
+
+/// The type of a column of the items table, as DuckDB spells it.
+fn item_column_type(control: &runnel_duckdb::DuckDbControlStore, column: &str) -> String {
+    control
+        .connection()
+        .lock()
+        .unwrap()
+        .query_row(
+            "SELECT data_type FROM duckdb_columns() WHERE table_name = 'runnel_items' AND column_name = ?",
+            [column],
+            |row| row.get(0),
+        )
+        .unwrap()
+}
+
+/// The `id` and the `note` of every row of the items table, the note as text.
+fn id_notes(control: &runnel_duckdb::DuckDbControlStore) -> Vec<(i64, Option<String>)> {
+    let connection = control.connection();
+    let connection = connection.lock().unwrap();
+    let mut statement = connection
+        .prepare("SELECT id, CAST(note AS VARCHAR) FROM runnel_items ORDER BY id")
+        .unwrap();
+    statement
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+}
+
+fn notes(values: &[(i64, Option<&str>)]) -> Vec<(i64, Option<String>)> {
+    values
+        .iter()
+        .map(|(id, note)| (*id, note.map(str::to_owned)))
+        .collect()
+}
+
+const WITH_INTEGER_NOTES: &str =
+    r#"{"results":[{"id":1,"name":"one","note":7},{"id":2,"name":"two","note":9}]}"#;
+const WITH_FRACTION_NOTE: &str = r#"{"results":[{"id":3,"name":"three","note":2.5}]}"#;
+const WITH_TEXT_NOTE: &str = r#"{"results":[{"id":3,"name":"three","note":"high"}]}"#;
+
+/// Run the items pipeline once over a fixed body and say whether the run stopped without success.
+fn run_body(
+    workspace: &Workspace,
+    database: &std::path::Path,
+    control: &mut runnel_duckdb::DuckDbControlStore,
+    write_mode: &str,
+    run_id: &str,
+    schema: &str,
+    body: &'static str,
+) -> bool {
+    let loaded = load_items(workspace, database, write_mode, schema);
+    let requests = Arc::new(AtomicUsize::new(0));
+    // A destination that refuses the change ends the run with an error, not a failed manifest.
+    stopped(run_items(
+        &loaded,
+        control,
+        run_id,
+        &mut BodyHttp { requests, body },
+    ))
+}
+
+#[test]
+fn duckdb_a_widening_retypes_the_column_when_the_policy_allows_and_keeps_the_rows() {
+    let workspace = Workspace::new("drift-widen-apply");
+    let database = workspace.dir.join("out.duckdb");
+    let mut control = runnel_duckdb::DuckDbControlStore::open(&database).unwrap();
+    assert!(!run_body(
+        &workspace,
+        &database,
+        &mut control,
+        "append",
+        "run-1",
+        ITEMS_INTEGER,
+        WITH_INTEGER_NOTES
+    ));
+    let _ = noted_drift();
+    assert_eq!(item_column_type(&control, "note"), "BIGINT");
+
+    // Refused by default: the column and the rows stay as they were.
+    assert!(run_body(
+        &workspace,
+        &database,
+        &mut control,
+        "append",
+        "run-2",
+        ITEMS_NUMBER,
+        WITH_FRACTION_NOTE
+    ));
+    assert_eq!(
+        noted_drift(),
+        vec![drift("RNL-SCHEMA-DRIFT-WIDENING", "note", "refused")]
+    );
+    assert_eq!(item_column_type(&control, "note"), "BIGINT");
+    assert_eq!(id_notes(&control).len(), 2);
+
+    let apply = format!("{ITEMS_NUMBER}schema_drift: {{widening: apply}}\n");
+    assert!(!run_body(
+        &workspace,
+        &database,
+        &mut control,
+        "append",
+        "run-3",
+        &apply,
+        WITH_FRACTION_NOTE
+    ));
+    assert_eq!(
+        noted_drift(),
+        vec![drift("RNL-SCHEMA-DRIFT-WIDENING", "note", "applied")]
+    );
+    assert_eq!(item_column_type(&control, "note"), "DOUBLE");
+    assert_eq!(
+        id_notes(&control),
+        notes(&[(1, Some("7.0")), (2, Some("9.0")), (3, Some("2.5"))])
+    );
+}
+
+#[test]
+fn duckdb_an_integer_that_becomes_text_keeps_its_digits_and_the_rows_stay() {
+    let workspace = Workspace::new("drift-widen-text");
+    let database = workspace.dir.join("out.duckdb");
+    let mut control = runnel_duckdb::DuckDbControlStore::open(&database).unwrap();
+    assert!(!run_body(
+        &workspace,
+        &database,
+        &mut control,
+        "append",
+        "run-1",
+        ITEMS_INTEGER,
+        WITH_INTEGER_NOTES
+    ));
+    let _ = noted_drift();
+    let apply = format!("{ITEMS_V2}schema_drift: {{widening: apply}}\n");
+    assert!(!run_body(
+        &workspace,
+        &database,
+        &mut control,
+        "append",
+        "run-2",
+        &apply,
+        WITH_TEXT_NOTE
+    ));
+    assert_eq!(
+        noted_drift(),
+        vec![drift("RNL-SCHEMA-DRIFT-WIDENING", "note", "applied")]
+    );
+    assert_eq!(item_column_type(&control, "note"), "VARCHAR");
+    assert_eq!(
+        id_notes(&control),
+        notes(&[(1, Some("7")), (2, Some("9")), (3, Some("high"))])
+    );
+}
+
+#[test]
+fn duckdb_an_overwrite_takes_an_approved_widening_and_holds_only_the_last_run() {
+    let workspace = Workspace::new("drift-widen-overwrite");
+    let database = workspace.dir.join("out.duckdb");
+    let mut control = runnel_duckdb::DuckDbControlStore::open(&database).unwrap();
+    assert!(!run_body(
+        &workspace,
+        &database,
+        &mut control,
+        "overwrite",
+        "run-1",
+        ITEMS_INTEGER,
+        WITH_INTEGER_NOTES
+    ));
+    let _ = noted_drift();
+    let apply = format!("{ITEMS_NUMBER}schema_drift: {{widening: apply}}\n");
+    assert!(!run_body(
+        &workspace,
+        &database,
+        &mut control,
+        "overwrite",
+        "run-2",
+        &apply,
+        WITH_FRACTION_NOTE
+    ));
+    assert_eq!(item_column_type(&control, "note"), "DOUBLE");
+    assert_eq!(id_notes(&control), notes(&[(3, Some("2.5"))]));
+}
+
+#[test]
+fn duckdb_a_widening_that_would_change_how_values_read_fails_and_changes_nothing() {
+    let workspace = Workspace::new("drift-widen-conflict");
+    let database = workspace.dir.join("out.duckdb");
+    let mut control = runnel_duckdb::DuckDbControlStore::open(&database).unwrap();
+    let decimal = "  type: object\n  properties:\n    id: {type: integer}\n    name: {type: string}\n    note: {type: number, format: decimal, x-runnel-precision: 10, x-runnel-scale: 2}\n  required: [id, name]\n";
+    assert!(!run_body(
+        &workspace,
+        &database,
+        &mut control,
+        "append",
+        "run-1",
+        decimal,
+        r#"{"results":[{"id":1,"name":"one","note":7.5}]}"#
+    ));
+    let _ = noted_drift();
+    assert_eq!(item_column_type(&control, "note"), "DECIMAL(10,2)");
+
+    // The drift check approves a decimal that becomes text; the destination does not apply it,
+    // because the stored `7.50` would read differently from the `7.5` the source sends.
+    let apply = format!("{ITEMS_V2}schema_drift: {{widening: apply}}\n");
+    assert!(run_body(
+        &workspace,
+        &database,
+        &mut control,
+        "append",
+        "run-2",
+        &apply,
+        WITH_TEXT_NOTE
+    ));
+    assert_eq!(item_column_type(&control, "note"), "DECIMAL(10,2)");
+    assert_eq!(id_notes(&control), notes(&[(1, Some("7.50"))]));
 }
 
 #[test]
@@ -1951,7 +2148,7 @@ fn duckdb_evolved_run_recovers_after_a_crash() {
     )));
     assert_eq!(event_ids(&control), [1, 2]);
     assert_eq!(
-        view_identity(&mut control, "events-connection", "events").schema,
+        view_identity(&mut control, "events-pipeline", "events").schema,
         runnel_core::mapping::schema_document_identity(&events_v2_document()).unwrap()
     );
 
@@ -1984,7 +2181,7 @@ fn external_evolution_needs_a_recorded_document() {
         },
     )
     .unwrap();
-    let view = view_identity(&mut control, "items-connection", "items");
+    let view = view_identity(&mut control, "items-pipeline", "items");
 
     // A pointer written before schemas were recorded: the document of its view is absent.
     control
@@ -1992,7 +2189,7 @@ fn external_evolution_needs_a_recorded_document() {
         .lock()
         .unwrap()
         .execute_batch(&format!(
-            "DELETE FROM runnel_control_objects WHERE path = 'connections/items-connection/schemas/{}.json';",
+            "DELETE FROM runnel_control_objects WHERE path = 'pipelines/items-pipeline/schemas/{}.json';",
             view.schema
         ))
         .unwrap();
@@ -2011,10 +2208,7 @@ fn external_evolution_needs_a_recorded_document() {
     assert_eq!(manifest.status, TerminalStatus::Failed);
     assert_eq!(manifest.safe_error_code.as_deref(), Some("commit_failed"));
     assert_eq!(count(&control, "runnel_items"), 3);
-    assert_eq!(
-        view_identity(&mut control, "items-connection", "items"),
-        view
-    );
+    assert_eq!(view_identity(&mut control, "items-pipeline", "items"), view);
 }
 
 /// Serves the records every destination's conformance test uses.
@@ -2112,7 +2306,7 @@ fn conforms_to_output_contract() {
     let after = chrono::Utc::now().timestamp_micros();
     assert_eq!(manifest.status, TerminalStatus::Succeeded);
     let facts = conformance::RunFacts {
-        connection_id: "items-connection".to_owned(),
+        pipeline_id: "items-pipeline".to_owned(),
         run_id: "run-1".to_owned(),
         stream_key: loaded.plan.selected_stream_descriptors()[0]
             .stream_key

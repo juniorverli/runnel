@@ -31,11 +31,11 @@ const PAGE_ROWS: usize = 512;
 
 /// Compile a SQL Server source when `streams` is omitted from the source manifest.
 pub(crate) fn compile_dynamic_document(
-    connection: &Value,
+    pipeline: &Value,
     default_schema: &str,
     cdc_enabled: bool,
 ) -> Result<SourceDocumentPlan, runnel_core::Diagnostic> {
-    let Some(entries) = connection.get("streams").and_then(Value::as_array) else {
+    let Some(entries) = pipeline.get("streams").and_then(Value::as_array) else {
         let plan = SourceDocumentPlan {
             streams: Vec::new(),
             selected_streams: Vec::new(),
@@ -64,7 +64,7 @@ pub(crate) fn compile_dynamic_document(
         let raw_name = entry.get("name").and_then(Value::as_str).ok_or_else(|| {
             runnel_core::diagnostic(
                 "RNL-MSSQL-SELECTION-INVALID",
-                "connection",
+                "pipeline",
                 format!("{path}/name"),
                 "Each selected stream must have a string name.",
             )
@@ -82,7 +82,7 @@ pub(crate) fn compile_dynamic_document(
         if !valid_identifier(schema) || !valid_identifier(table) {
             return Err(runnel_core::diagnostic(
                 "RNL-MSSQL-IDENTIFIER-INVALID",
-                "connection",
+                "pipeline",
                 format!("{path}/name"),
                 "Schema and table names must be safe SQL Server identifiers.",
             ));
@@ -90,9 +90,9 @@ pub(crate) fn compile_dynamic_document(
         if !seen.insert((schema.to_owned(), table.to_owned())) {
             return Err(runnel_core::diagnostic(
                 "RNL-MSSQL-SELECTION-INVALID",
-                "connection",
+                "pipeline",
                 format!("{path}/name"),
-                "Duplicate selected stream in connection.",
+                "Duplicate selected stream in pipeline.",
             ));
         }
         let sync_mode = match entry.get("sync_mode").and_then(Value::as_str) {
@@ -101,7 +101,7 @@ pub(crate) fn compile_dynamic_document(
             Some(_) => {
                 return Err(runnel_core::diagnostic(
                     "RNL-MSSQL-SELECTION-INVALID",
-                    "connection",
+                    "pipeline",
                     format!("{path}/sync_mode"),
                     "sync_mode must be full_refresh or incremental.",
                 ));
@@ -117,7 +117,7 @@ pub(crate) fn compile_dynamic_document(
             if !valid_identifier(cf) {
                 return Err(runnel_core::diagnostic(
                     "RNL-MSSQL-CURSOR-INVALID",
-                    "connection",
+                    "pipeline",
                     format!("{path}/cursor_field"),
                     "cursor_field must be a safe SQL identifier.",
                 ));
@@ -165,6 +165,14 @@ pub(crate) fn compile_dynamic_document(
         }));
     }
 
+    runnel_core::sources::columns::apply_column_selections(
+        pipeline,
+        &selected_streams,
+        &mut streams,
+        &mut queries,
+        &valid_identifier,
+        cdc_enabled,
+    )?;
     let plan = SourceDocumentPlan {
         streams,
         selected_streams,
@@ -518,6 +526,11 @@ fn read_tracked_streams(
             quote(schema).map_err(|_| ExecutionError::Configuration)?,
             quote(table).map_err(|_| ExecutionError::Configuration)?
         );
+        // The columns the pipeline lists for the stream: the snapshot and the changed rows select
+        // only them, and what a change read returns beyond them is dropped.
+        let selected_columns = runnel_core::sources::columns::from_plan(query)?;
+        let snapshot_select = crate::source::select_sql(selected_columns.as_deref(), None)?;
+        let changed_select = crate::source::select_sql(selected_columns.as_deref(), Some("t"))?;
 
         let committed_version = context
             .committed_cursor_states
@@ -537,6 +550,13 @@ fn read_tracked_streams(
             // Look up PK columns for joining CHANGETABLE back to base table
             let pk_cols = fetch_primary_key_columns(session, schema, table)?;
             if pk_cols.is_empty() {
+                return Err(ExecutionError::Configuration);
+            }
+            // A deleted row is known only by its key: a list that leaves the key out cannot be read.
+            if selected_columns
+                .as_ref()
+                .is_some_and(|listed| pk_cols.iter().any(|pk| !listed.contains(pk)))
+            {
                 return Err(ExecutionError::Configuration);
             }
             let join_clause = pk_cols
@@ -562,7 +582,7 @@ fn read_tracked_streams(
 
             let sql = format!(
                 "SELECT ct.SYS_CHANGE_OPERATION AS __ct_op, ct.SYS_CHANGE_VERSION AS __ct_ver, \
-                        {ct_pk_select}, t.* \
+                        {ct_pk_select}, {changed_select} \
                  FROM CHANGETABLE(CHANGES {table_sql}, @P1) AS ct \
                  LEFT JOIN {table_sql} AS t ON {join_clause} \
                  ORDER BY ct.SYS_CHANGE_VERSION ASC"
@@ -595,6 +615,9 @@ fn read_tracked_streams(
                         {
                             obj.insert(pk.clone(), pk_val);
                         }
+                    }
+                    if let Some(listed) = &selected_columns {
+                        runnel_core::sources::columns::retain_record(obj, listed);
                     }
                     obj.insert(CDC_OP_COLUMN.to_owned(), json!(op));
                     obj.insert(CDC_CURSOR_COLUMN.to_owned(), json!(ver.to_string()));
@@ -632,7 +655,7 @@ fn read_tracked_streams(
             }
         } else {
             // Initial full snapshot pinned to current_version
-            let sql = format!("SELECT * FROM {table_sql}");
+            let sql = format!("SELECT {snapshot_select} FROM {table_sql}");
             let rows = session.rows(&sql, None)?;
             for row in rows {
                 if records_used >= context.limits.records {

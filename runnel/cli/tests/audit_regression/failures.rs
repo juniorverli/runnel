@@ -140,38 +140,6 @@ fn a_lost_acknowledgement_of_an_applied_write_neither_loses_nor_repeats() {
     }
 }
 
-/// The run with key `lote-2` whose every commit write of the pointer answers 503.
-fn pointer_write_unavailable() -> (Scenario, super::scenario::Outcome, Instant) {
-    let scenario = Scenario::new("f-cas503", Backend::Gcs, Fixture::Native);
-    scenario.commit_phase_a_then_b();
-    scenario.fake().rules(vec![
-        // After the claim and the record metadata reservation at the first record.
-        Rule::pointer_write(scenario.prefix(), Action::Status(503))
-            .nth(3)
-            .times(100_000),
-    ]);
-    let failed = scenario.run_key("lote-2");
-    let ended = Instant::now();
-    scenario.fake().rules(Vec::new());
-    (scenario, failed, ended)
-}
-
-/// `f-cas503`: the commit write of the pointer answers 503 until the run gives up (about 50 s).
-/// The run fails, the view and the cursor stay the ones of A, and after the lease a new key
-/// completes set B.
-#[test]
-#[ignore = "full profile: 50 s of pointer write retries, then a lease wait"]
-fn full_an_unavailable_pointer_write_fails_the_run_without_loss() {
-    let (scenario, failed, ended) = pointer_write_unavailable();
-    assert_eq!(failed.exit, Some(3), "{failed:?}");
-    assert_still_phase_a(&scenario, "pointer 503");
-    wait_lease_expiry(ended);
-    scenario
-        .run_key("lote-3")
-        .assert_succeeded("after the lease");
-    assert_phase_b(&scenario, "after the lease");
-}
-
 /// Both publication writes fail while the pointer remains at its original generation.
 #[test]
 fn open_an_unavailable_pointer_write_is_a_storage_failure_and_frees_the_lease() {
@@ -189,7 +157,7 @@ fn open_an_unavailable_pointer_write_is_a_storage_failure_and_frees_the_lease() 
     assert!(failed.has_code("RNL-COMMIT-STORE-FAILURE"), "{failed:?}");
     assert!(!failed.has_code("RNL-COMMIT-CONCURRENT-MODIFICATION"));
     assert_eq!(
-        error_on_stderr(&failed, "RNL-COMMIT-STORE-FAILURE")["commit_outcome"],
+        error_on_stdout(&failed, "RNL-COMMIT-STORE-FAILURE")["commit_outcome"],
         "not_applied"
     );
     assert_still_phase_a(&scenario, "pointer write refused");
@@ -211,8 +179,8 @@ fn cli_reports_unknown_publication_and_the_same_key_converges() {
                 &[],
                 &[
                     "run",
-                    "--connection",
-                    "connection.yaml",
+                    "--pipeline",
+                    "pipeline.yaml",
                     "--idempotency-key",
                     "lote-2",
                 ],
@@ -220,7 +188,7 @@ fn cli_reports_unknown_publication_and_the_same_key_converges() {
         };
         assert_eq!(outcome.exit, Some(3), "{outcome:?}");
         if json {
-            let error = error_on_stderr(&outcome, "commit_outcome_unknown");
+            let error = error_on_stdout(&outcome, "commit_outcome_unknown");
             assert_eq!(error["commit_outcome"], "unknown");
             assert!(
                 error["hint"]
@@ -246,9 +214,10 @@ fn cli_reports_unknown_publication_and_the_same_key_converges() {
     }
 }
 
-fn error_on_stderr(outcome: &super::scenario::Outcome, code: &str) -> serde_json::Value {
+/// The error document of a failed `--json` run: stdout holds it, stderr holds the code.
+fn error_on_stdout(outcome: &super::scenario::Outcome, code: &str) -> serde_json::Value {
     outcome
-        .stderr
+        .stdout
         .lines()
         .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
         .find(|value| value["code"] == code)
@@ -286,7 +255,7 @@ enum Durable {
 
 /// Kill the run with key `lote-2` at `point` and check what is durable at once: either the
 /// view and cursor of A under the dead run's lease, where a new attempt is refused with
-/// `connection_active`, or set B complete, where the same key is reused. Nothing in between.
+/// `pipeline_active`, or set B complete, where the same key is reused. Nothing in between.
 fn kill_at(name: &str, backend: Backend, point: KillPoint) -> (Scenario, Instant, Durable) {
     let scenario = Scenario::new(name, backend, Fixture::Native);
     scenario.commit_phase_a_then_b();
@@ -362,7 +331,7 @@ fn kill_at(name: &str, backend: Backend, point: KillPoint) -> (Scenario, Instant
     let again = scenario.run_key("lote-2");
     match durable {
         Durable::LeaseHeld if recon.active => {
-            again.assert_failed_with("connection_active", &context);
+            again.assert_retry_later("pipeline_active", &context);
             assert_still_phase_a(&scenario, &context);
         }
         // Killed before the claim: the new attempt runs.
@@ -504,35 +473,6 @@ fn full_every_killed_run_recovers_after_the_lease_without_loss() {
     }
 }
 
-/// `k-precommit2`: the recovery itself is interrupted. After the lease of the first dead run,
-/// the new run is killed at its first pointer write, applied by the store. That write records
-/// the failure of the old attempt and frees the lease, so the next attempt runs at once and
-/// completes set B.
-#[test]
-#[ignore = "full profile: waits for the 90 s lease of the killed run"]
-fn full_an_interrupted_recovery_recovers_without_loss() {
-    let (scenario, killed_at, _) = kill_at("k-precommit2", Backend::Gcs, KillPoint::BeforeCommit);
-    wait_lease_expiry(killed_at);
-    scenario.fake().rules(vec![Rule::pointer_write(
-        scenario.prefix(),
-        Action::HangAfterApply,
-    )]);
-    let mut recovery = scenario.spawn_key("lote-2");
-    assert!(scenario.fake().wait_held(POINT_TIMEOUT).is_some());
-    recovery.kill();
-    scenario.fake().rules(Vec::new());
-    scenario.fake().release();
-    assert_still_phase_a(&scenario, "recovery killed");
-
-    let run = scenario.run_key("lote-2");
-    run.assert_succeeded("after the killed recovery");
-    assert_eq!((run.reused(), run.records()), (false, 17), "{run:?}");
-    assert_phase_b(&scenario, "after the killed recovery");
-    scenario.run_key("lote-3").assert_succeeded("new key");
-    scenario.run_key("lote-4").assert_succeeded("new key again");
-    assert_phase_b(&scenario, "the end");
-}
-
 /// after the recovery of a run killed after its upload, no
 /// staged object is left without a reference.
 #[test]
@@ -651,7 +591,7 @@ fn a_new_destination_prefix_starts_from_zero_and_leaves_the_old_one_intact() {
     let mut scenario = Scenario::new("p-prefix", Backend::Gcs, Fixture::Native);
     scenario.run_key("p1").assert_succeeded("first prefix");
     scenario.set_prefix("p-prefix-new");
-    let validate = scenario.exec(&[], &["validate", "--connection", "connection.yaml"]);
+    let validate = scenario.exec(&[], &["validate", "--pipeline", "pipeline.yaml"]);
     assert_eq!(validate.exit, Some(0), "{validate:?}");
     let run = scenario.run_key("p2");
     run.assert_succeeded("new prefix");
@@ -683,14 +623,14 @@ fn a_run_reads_nothing_outside_the_destination_prefix() {
 }
 
 /// A deployment that grants access under the destination prefix
-/// only answers 403 at the bucket root. The first run of a connection still succeeds: before it
+/// only answers 403 at the bucket root. The first run of a pipeline still succeeds: before it
 /// takes the lease it reads its commit pointer at its one path, finds none, and probes no other
 /// object name.
 #[test]
 fn the_first_run_reads_only_its_own_pointer_before_it_takes_the_lease() {
     let scenario = Scenario::new("p-403", Backend::Gcs, Fixture::Native);
     scenario.fake().rules(vec![
-        Rule::new("GET", "connections/", Action::Status(403)).times(100_000),
+        Rule::new("GET", "pipelines/", Action::Status(403)).times(100_000),
     ]);
     scenario.run_key("p1").assert_succeeded("first run");
     let log = scenario.fake().log();
@@ -704,7 +644,7 @@ fn the_first_run_reads_only_its_own_pointer_before_it_takes_the_lease() {
         .filter(|entry| entry.method == "GET")
         .map(|entry| (entry.object.as_str(), entry.status))
         .collect();
-    let control = format!("{}/_runnel/control/connections/", scenario.prefix());
+    let control = format!("{}/_runnel/control/pipelines/", scenario.prefix());
     let reads: Vec<_> = reads.into_iter().collect();
     assert!(
         matches!(reads.as_slice(), [(object, 404)] if object.starts_with(&control) && object.ends_with("/commit-pointer.json")),

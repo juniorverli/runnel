@@ -10,10 +10,10 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-const CONNECTION: &str = "herbarium-memos";
+const PIPELINE: &str = "herbarium-memos";
 const STREAM: &str = "surveys";
 const TOPIC: &str = "projects/example-project/topics/call-events";
-const SOURCE: &str = "urn:runnel:example-org:connections:example-connection";
+const SOURCE: &str = "urn:runnel:example-org:pipelines:example-pipeline";
 
 #[derive(Default)]
 struct FakeControl {
@@ -43,19 +43,19 @@ impl FakeControl {
     fn cursor(&self) -> Value {
         let stored = self
             .objects
-            .get(&event_cursor_path(CONNECTION))
+            .get(&event_cursor_path(PIPELINE))
             .expect("the cursor is written");
         serde_json::from_slice(&stored.bytes).expect("the cursor is json")
     }
 
     fn has_cursor(&self) -> bool {
-        self.objects.contains_key(&event_cursor_path(CONNECTION))
+        self.objects.contains_key(&event_cursor_path(PIPELINE))
     }
 }
 
 impl CommitControlPort for FakeControl {
     fn read(&mut self, path: &str, _: Duration) -> Result<Option<VersionedObject>, CommitError> {
-        if self.fail_cursor_io && path == event_cursor_path(CONNECTION) {
+        if self.fail_cursor_io && path == event_cursor_path(PIPELINE) {
             return Err(CommitError::StoreFailure);
         }
         Ok(self.objects.get(path).cloned())
@@ -80,11 +80,10 @@ impl CommitControlPort for FakeControl {
         bytes: Vec<u8>,
         _: Duration,
     ) -> Result<CasResult, CommitError> {
-        if path == event_cursor_path(CONNECTION) && (self.fail_cursor_io || self.fail_cursor_writes)
-        {
+        if path == event_cursor_path(PIPELINE) && (self.fail_cursor_io || self.fail_cursor_writes) {
             return Err(CommitError::StoreFailure);
         }
-        if path == event_cursor_path(CONNECTION) && self.conflict_cursor_once {
+        if path == event_cursor_path(PIPELINE) && self.conflict_cursor_once {
             self.conflict_cursor_once = false;
             return Ok(CasResult::Conflict);
         }
@@ -235,7 +234,7 @@ impl EventPublisher for FakePublisher {
 /// One history entry of a test run: its stream, the schema its objects were written under, and the objects.
 type HistoryEntry<'a> = (&'a str, &'a str, &'a [(&'a str, Vec<Value>)]);
 
-/// The commit history and the stream view of one connection, written through the control store as
+/// The commit history and the stream view of one pipeline, written through the control store as
 /// the commit protocol writes them.
 struct Pointer {
     history: Vec<Value>,
@@ -321,7 +320,7 @@ impl Pointer {
             "history": self.history,
         });
         let bytes = serde_json::to_vec(&pointer).expect("pointer json");
-        let key = crate::commit::pointer_path(CONNECTION);
+        let key = crate::commit::pointer_path(PIPELINE);
         let expected = control.objects.get(&key).map(|object| object.generation);
         match control.compare_and_swap(&key, expected, bytes, Duration::from_secs(1)) {
             Ok(CasResult::Written { generation }) => self.generation = generation,
@@ -398,15 +397,15 @@ fn publish_through(
         publisher,
         decoder,
         &spec(),
-        CONNECTION,
+        PIPELINE,
         PublicationBudget::default(),
         through,
     )
 }
 
-/// Records the connection's baseline, as the run's preparation does before it commits.
+/// Records the pipeline's baseline, as the run's preparation does before it commits.
 fn prepare(control: &mut FakeControl) {
-    prepare_run(control, CONNECTION).expect("the baseline is recorded before the commit");
+    prepare_run(control, PIPELINE).expect("the baseline is recorded before the commit");
 }
 
 #[test]
@@ -824,7 +823,7 @@ fn a_row_that_cannot_become_an_event_is_skipped_counted_and_the_cursor_moves_pas
 
     let report = publish(&mut control, &mut decoder, &mut publisher, "run-1");
 
-    assert_eq!(report.error, None, "a bad row does not stop the connection");
+    assert_eq!(report.error, None, "a bad row does not stop the pipeline");
     assert_eq!(report.published, 2);
     assert_eq!(report.skipped, 2, "both bad rows are counted");
     assert_eq!(report.skip_reason, Some(EventError::RowInvalid));
@@ -879,14 +878,14 @@ fn a_row_whose_condition_cannot_be_evaluated_is_skipped_under_its_own_reason() {
         &mut publisher,
         &mut decoder,
         &ordered,
-        CONNECTION,
+        PIPELINE,
         PublicationBudget::default(),
         None,
     );
 
     assert_eq!(
         report.error, None,
-        "a row whose condition fails does not stop the connection"
+        "a row whose condition fails does not stop the pipeline"
     );
     assert_eq!(report.published, 2);
     assert_eq!(report.skipped, 1);
@@ -1075,15 +1074,7 @@ fn publish_within(
     publisher: &mut FakePublisher,
     budget: PublicationBudget,
 ) -> EventReport {
-    publish_after_commit(
-        control,
-        publisher,
-        decoder,
-        &spec(),
-        CONNECTION,
-        budget,
-        None,
-    )
+    publish_after_commit(control, publisher, decoder, &spec(), PIPELINE, budget, None)
 }
 
 #[test]
@@ -1245,14 +1236,14 @@ fn a_cursor_that_names_a_run_the_history_does_not_hold_is_refused() {
     );
     let bytes = serde_json::to_vec(&json!({
         "schema_version": CURSOR_SCHEMA_VERSION,
-        "connection_id": CONNECTION,
+        "pipeline_id": PIPELINE,
         "run_id": "run-gone",
         "pointer_generation": 1,
     }))
     .expect("json");
     control
         .compare_and_swap(
-            &event_cursor_path(CONNECTION),
+            &event_cursor_path(PIPELINE),
             None,
             bytes,
             Duration::from_secs(1),
@@ -1267,7 +1258,7 @@ fn a_cursor_that_names_a_run_the_history_does_not_hold_is_refused() {
 }
 
 #[test]
-fn a_cursor_of_another_connection_or_format_is_refused() {
+fn a_cursor_of_another_pipeline_or_format_is_refused() {
     let (mut control, mut decoder, mut pointer) = (
         FakeControl::default(),
         FakeDecoder::default(),
@@ -1281,13 +1272,13 @@ fn a_cursor_of_another_connection_or_format_is_refused() {
     );
     let bytes = serde_json::to_vec(&json!({
         "schema_version": CURSOR_SCHEMA_VERSION,
-        "connection_id": "someone-else",
+        "pipeline_id": "someone-else",
         "pointer_generation": 1,
     }))
     .expect("json");
     control
         .compare_and_swap(
-            &event_cursor_path(CONNECTION),
+            &event_cursor_path(PIPELINE),
             None,
             bytes,
             Duration::from_secs(1),
@@ -1455,14 +1446,14 @@ fn an_iceberg_pending_first_run_is_published_by_the_next_success() {
 }
 
 #[test]
-fn a_fresh_connection_is_prepared_at_the_beginning_of_its_history() {
+fn a_fresh_pipeline_is_prepared_at_the_beginning_of_its_history() {
     let mut control = FakeControl::default();
-    prepare_run(&mut control, CONNECTION).expect("prepared");
+    prepare_run(&mut control, PIPELINE).expect("prepared");
     assert_eq!(control.cursor()["run_id"], Value::Null);
 }
 
 #[test]
-fn a_connection_with_history_is_prepared_at_its_newest_run() {
+fn a_pipeline_with_history_is_prepared_at_its_newest_run() {
     let (mut control, mut decoder, mut pointer) = (
         FakeControl::default(),
         FakeDecoder::default(),
@@ -1471,7 +1462,7 @@ fn a_connection_with_history_is_prepared_at_its_newest_run() {
     pointer.commit(&mut control, &mut decoder, "run-a", &[]);
     pointer.commit(&mut control, &mut decoder, "run-b", &[]);
 
-    prepare_run(&mut control, CONNECTION).expect("prepared");
+    prepare_run(&mut control, PIPELINE).expect("prepared");
 
     assert_eq!(control.cursor()["run_id"], "run-b");
 }
@@ -1517,7 +1508,7 @@ fn a_cursor_the_store_cannot_be_read_or_created_refuses_the_run_as_transient() {
         ..FakeControl::default()
     };
     assert_eq!(
-        prepare_run(&mut control, CONNECTION),
+        prepare_run(&mut control, PIPELINE),
         Err(EventError::CursorUnavailable)
     );
     assert!(!control.has_cursor());
@@ -1659,7 +1650,7 @@ fn a_cursor_that_is_not_a_cursor_is_invalid_and_untouched() {
     );
     control
         .compare_and_swap(
-            &event_cursor_path(CONNECTION),
+            &event_cursor_path(PIPELINE),
             None,
             b"not json".to_vec(),
             Duration::from_secs(1),
@@ -1672,7 +1663,7 @@ fn a_cursor_that_is_not_a_cursor_is_invalid_and_untouched() {
     assert_eq!(report.error, Some(EventError::CursorInvalid));
     assert_eq!(publisher.calls, 0);
     assert_eq!(
-        control.objects[&event_cursor_path(CONNECTION)].bytes,
+        control.objects[&event_cursor_path(PIPELINE)].bytes,
         b"not json".to_vec(),
         "the corrupt cursor is left for an operator"
     );
@@ -1853,12 +1844,12 @@ fn preparing_says_where_the_cursor_stood_so_an_idle_run_knows_what_is_pending() 
     );
     pointer.commit(&mut control, &mut decoder, "run-a", &[]);
     // Created at the newest run: nothing waits.
-    let created = prepare_run(&mut control, CONNECTION).expect("prepared");
+    let created = prepare_run(&mut control, PIPELINE).expect("prepared");
     assert_eq!(created, CursorBefore::At(Some("run-a".into())));
     assert!(!created.pending(Some("run-a")));
     pointer.commit(&mut control, &mut decoder, "run-b", &[]);
     // Read where it is, without moving it: run-b's events wait.
-    let stood = prepare_run(&mut control, CONNECTION).expect("prepared");
+    let stood = prepare_run(&mut control, PIPELINE).expect("prepared");
     assert_eq!(stood, CursorBefore::At(Some("run-a".into())));
     assert!(stood.pending(Some("run-b")));
     assert!(
@@ -1866,8 +1857,8 @@ fn preparing_says_where_the_cursor_stood_so_an_idle_run_knows_what_is_pending() 
         "an unknown history is treated as pending"
     );
     // A cursor that does not decode is left to the publication, which reports it.
-    control.put(&event_cursor_path(CONNECTION), b"not json".to_vec());
-    let unknown = prepare_run(&mut control, CONNECTION).expect("prepared");
+    control.put(&event_cursor_path(PIPELINE), b"not json".to_vec());
+    let unknown = prepare_run(&mut control, PIPELINE).expect("prepared");
     assert_eq!(unknown, CursorBefore::Unknown);
     assert!(unknown.pending(Some("run-b")));
 }
@@ -1892,7 +1883,7 @@ fn an_idle_run_publishes_pending_events_once_and_then_finds_nothing_pending() {
     let report = publish(&mut control, &mut decoder, &mut failing, "run-1");
     assert_eq!(report.published, 0);
     // An idle run reads the cursor in its baseline and sees run-1 pending, so it publishes.
-    let before = prepare_run(&mut control, CONNECTION).expect("prepared");
+    let before = prepare_run(&mut control, PIPELINE).expect("prepared");
     assert_eq!(before, CursorBefore::At(None));
     assert!(before.pending(Some("run-1")));
     let mut publisher = FakePublisher::accepting();
@@ -1901,7 +1892,7 @@ fn an_idle_run_publishes_pending_events_once_and_then_finds_nothing_pending() {
     assert_eq!(report.cursor_run_id.as_deref(), Some("run-1"));
     // The next idle run finds the cursor at the newest committed run: nothing to publish, and it
     // makes no publication call.
-    let before = prepare_run(&mut control, CONNECTION).expect("prepared");
+    let before = prepare_run(&mut control, PIPELINE).expect("prepared");
     assert_eq!(before, CursorBefore::At(Some("run-1".into())));
     assert!(!before.pending(Some("run-1")));
     assert_eq!(publisher.accepted().len(), 1, "the event went out once");
@@ -1941,7 +1932,7 @@ fn opted_in_commit_notification_retries_after_rows_are_acknowledged() {
                 publisher,
                 decoder,
                 &spec,
-                CONNECTION,
+                PIPELINE,
                 PublicationBudget::default(),
                 None,
             )
@@ -1957,7 +1948,7 @@ fn opted_in_commit_notification_retries_after_rows_are_acknowledged() {
     let message = &publisher.attempts[2][0];
     assert_eq!(message.attributes["ce-type"], RUN_COMMITTED_EVENT_TYPE);
     let notification: CommitNotification = serde_json::from_slice(&message.payload).unwrap();
-    assert_eq!(notification.connection_id, CONNECTION);
+    assert_eq!(notification.pipeline_id, PIPELINE);
     assert_eq!(notification.run_id, "new-run");
     assert_eq!(notification.streams, vec![STREAM.to_owned()]);
     assert_eq!(
@@ -1987,7 +1978,7 @@ fn empty_run_notification_is_retried_before_cursor_advances() {
                 publisher,
                 decoder,
                 &spec,
-                CONNECTION,
+                PIPELINE,
                 PublicationBudget::default(),
                 None,
             )

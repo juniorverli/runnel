@@ -1,4 +1,4 @@
-//! One scenario of the battery: a directory with the documents of a connection, its own
+//! One scenario of the battery: a directory with the documents of a pipeline, its own
 //! loopback source, its own fake Cloud Storage when the destination is `gcs`, and the `runnel`
 //! binary run in it. It replaces the shell harness.
 //!
@@ -37,7 +37,7 @@ pub enum Backend {
 
 pub const BACKENDS: [Backend; 2] = [Backend::Local, Backend::Gcs];
 
-/// The documents of a connection, under `tests/fixtures/audit-battery/`.
+/// The documents of a pipeline, under `tests/fixtures/audit-battery/`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fixture {
     /// The native manifest: incremental, append.
@@ -107,8 +107,8 @@ impl Outcome {
         self.json()["outputs"].as_array().map_or(0, Vec::len)
     }
 
-    /// Every error code and diagnostic of the invocation: `error_code` of the result, and
-    /// `code`, `error_code` and `diagnostic` of each JSON line on stderr.
+    /// Every error code and diagnostic of the invocation: `error_code` and `code` of the result,
+    /// and `code`, `error_code` and `diagnostic` of each JSON line on stderr.
     pub fn codes(&self) -> Vec<String> {
         let mut codes = Vec::new();
         let mut push = |value: &Value| {
@@ -120,6 +120,12 @@ impl Outcome {
         };
         let result = self.json();
         push(&result["error_code"]);
+        // A failed `--json` run prints its error document on stdout: the code, and the codes of
+        // the diagnostics it carries.
+        push(&result["code"]);
+        for diagnostic in result["diagnostics"].as_array().into_iter().flatten() {
+            push(&diagnostic["code"]);
+        }
         for line in self.stderr.lines() {
             if let Ok(event) = serde_json::from_str::<Value>(line) {
                 push(&event["code"]);
@@ -139,6 +145,14 @@ impl Outcome {
     pub fn assert_succeeded(&self, context: &str) -> &Self {
         assert_eq!(self.exit, Some(0), "{context}: {self:?}");
         assert_eq!(self.status(), "succeeded", "{context}: {self:?}");
+        self
+    }
+
+    /// Assert the exit code of a run refused because another holds the pipeline (75) and its code.
+    #[track_caller]
+    pub fn assert_retry_later(&self, code: &str, context: &str) -> &Self {
+        assert_eq!(self.exit, Some(75), "{context}: {self:?}");
+        assert!(self.has_code(code), "{context}: no {code}: {self:?}");
         self
     }
 
@@ -172,6 +186,7 @@ impl Running {
     }
 
     /// Resume a suspended process (SIGCONT).
+    #[allow(dead_code)]
     pub fn resume(&self) {
         self.signal(nix::sys::signal::Signal::SIGCONT);
     }
@@ -211,7 +226,7 @@ pub struct Scenario {
     pub name: String,
     pub dir: PathBuf,
     pub backend: Backend,
-    pub connection: String,
+    pub pipeline: String,
     pub source: MockSource,
     pub gcs: Option<FakeGcs>,
     /// The loopback endpoint of an external Cloud Storage server (the floci-gcp emulator) that
@@ -224,7 +239,7 @@ pub struct Scenario {
     spawned: AtomicUsize,
 }
 
-/// The bundle of a fixture: `connections/connection.yaml` and `manifests/<id>/manifest.yaml`.
+/// The bundle of a fixture: `pipelines/pipeline.yaml` and `manifests/<id>/manifest.yaml`.
 fn fixture_bundle(fixture: Fixture) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/audit-battery")
@@ -282,7 +297,7 @@ impl Scenario {
             name: name.to_owned(),
             dir,
             backend,
-            connection: String::new(),
+            pipeline: String::new(),
             manifest: String::new(),
             source,
             gcs,
@@ -295,7 +310,7 @@ impl Scenario {
         scenario
     }
 
-    /// The manifest of the scenario's bundle, beside its `connections` folder.
+    /// The manifest of the scenario's bundle, beside its `pipelines` folder.
     pub fn manifest_path(&self) -> PathBuf {
         self.dir
             .join("../manifests")
@@ -303,8 +318,8 @@ impl Scenario {
             .join("manifest.yaml")
     }
 
-    /// Copy the manifest and the Connection of `fixture`, pointed at this scenario's source. The
-    /// fixture's Connection has no destination block: [`Scenario::write_destination`] adds it.
+    /// Copy the manifest and the Pipeline of `fixture`, pointed at this scenario's source. The
+    /// fixture's Pipeline has no destination block: [`Scenario::write_destination`] adds it.
     pub fn install(&mut self, fixture: Fixture) {
         let host = format!("127.0.0.1:{}", self.source.port());
         let bundle = fixture_bundle(fixture);
@@ -326,8 +341,8 @@ impl Scenario {
         };
         std::fs::write(&manifest, manifest_text).unwrap();
         let mut text =
-            read_text(&bundle.join("connections/connection.yaml")).replace(FIXTURE_HOST, &host);
-        // The prefix below the bucket is the connection's, in its `output` block.
+            read_text(&bundle.join("pipelines/pipeline.yaml")).replace(FIXTURE_HOST, &host);
+        // The prefix below the bucket is the pipeline's, in its `output` block.
         if self.backend == Backend::Gcs {
             assert!(
                 text.contains("output:\n"),
@@ -339,16 +354,16 @@ impl Scenario {
                 1,
             );
         }
-        self.connection = text
+        self.pipeline = text
             .lines()
             .find_map(|line| line.strip_prefix("id: "))
-            .expect("a connection id")
+            .expect("a pipeline id")
             .trim()
             .to_owned();
-        std::fs::write(self.dir.join("connection.yaml"), text).unwrap();
+        std::fs::write(self.dir.join("pipeline.yaml"), text).unwrap();
     }
 
-    /// Adds the destination block of the backend to the Connection; each line of `extra` is one
+    /// Adds the destination block of the backend to the Pipeline; each line of `extra` is one
     /// more value of its configuration.
     fn write_destination(&self, extra: &[&str]) {
         let mut text = String::from("destination:\n");
@@ -364,14 +379,10 @@ impl Scenario {
             text.push_str(line);
             text.push('\n');
         }
-        self.edit(
-            "connection.yaml",
-            "streams:\n",
-            &format!("{text}streams:\n"),
-        );
+        self.edit("pipeline.yaml", "streams:\n", &format!("{text}streams:\n"));
     }
 
-    /// Replace `from` by `to` in `document` (`connection.yaml`, or `manifest.yaml` for the
+    /// Replace `from` by `to` in `document` (`pipeline.yaml`, or `manifest.yaml` for the
     /// manifest of the bundle); panics when `from` is not there.
     pub fn edit(&self, document: &str, from: &str, to: &str) {
         let path = match document {
@@ -383,10 +394,10 @@ impl Scenario {
         std::fs::write(path, text.replacen(from, to, 1)).unwrap();
     }
 
-    /// Point the connection at another prefix of the `gcs` bucket.
+    /// Point the pipeline at another prefix of the `gcs` bucket.
     pub fn set_prefix(&mut self, prefix: &str) {
         self.edit(
-            "connection.yaml",
+            "pipeline.yaml",
             &format!("  prefix: {}\n", self.prefix),
             &format!("  prefix: {prefix}\n"),
         );
@@ -478,13 +489,13 @@ impl Scenario {
             }
             idx += 1;
         }
-        let connection_file = if limits.is_empty() && resources.is_empty() {
-            "connection.yaml".to_owned()
+        let pipeline_file = if limits.is_empty() && resources.is_empty() {
+            "pipeline.yaml".to_owned()
         } else {
             let n = self.spawned.fetch_add(1, Ordering::Relaxed);
-            let name = format!("connection-run-{n}.yaml");
-            let mut text = std::fs::read_to_string(self.dir.join("connection.yaml"))
-                .expect("read connection.yaml");
+            let name = format!("pipeline-run-{n}.yaml");
+            let mut text = std::fs::read_to_string(self.dir.join("pipeline.yaml"))
+                .expect("read pipeline.yaml");
             if !text.ends_with('\n') {
                 text.push('\n');
             }
@@ -500,20 +511,20 @@ impl Scenario {
                     text.push_str(&format!("  {k}: {v}\n"));
                 }
             }
-            std::fs::write(self.dir.join(&name), text).expect("write per-run connection");
+            std::fs::write(self.dir.join(&name), text).expect("write per-run pipeline");
             name
         };
         let mut all = vec![
             "run".to_owned(),
-            "--connection".to_owned(),
-            connection_file,
+            "--pipeline".to_owned(),
+            pipeline_file,
             "--json".to_owned(),
         ];
         all.extend(rest);
         all
     }
 
-    /// `runnel run --connection connection.yaml --json` plus `args`.
+    /// `runnel run --pipeline pipeline.yaml --json` plus `args`.
     pub fn run(&self, args: &[&str]) -> Outcome {
         let prepared = self.prepare_run_args(args);
         let refs: Vec<&str> = prepared.iter().map(String::as_str).collect();
@@ -576,7 +587,7 @@ impl Scenario {
 
     /// Reconcile the destination against the rows of `expected`.
     pub fn recon(&self, expected: Phase) -> Recon {
-        reconcile(&self.store(), &self.connection, expected)
+        reconcile(&self.store(), &self.pipeline, expected)
     }
 
     /// Prepare the common starting point of the failure scenarios: phase A committed with key
@@ -646,9 +657,9 @@ pub fn scenario_dir(name: &str) -> PathBuf {
         NEXT.fetch_add(1, Ordering::Relaxed)
     ));
     let _ = std::fs::remove_dir_all(&dir);
-    // The scenario directory is the `connections` folder of a bundle, so that the Connection
+    // The scenario directory is the `pipelines` folder of a bundle, so that the Pipeline
     // finds `manifests/<id>/manifest.yaml` beside it.
-    let dir = dir.join("connections");
+    let dir = dir.join("pipelines");
     std::fs::create_dir_all(dir.join("home")).unwrap();
     dir.canonicalize().unwrap()
 }

@@ -67,30 +67,30 @@ pub fn run_databricks<O: ObjectPort>(
     }
     let deadline = Duration::from_secs(deadline_seconds);
     let policy = databricks_run_lease_policy(deadline_seconds)?;
-    let connection = loaded.connection_id.as_str();
+    let pipeline = loaded.pipeline_id.as_str();
     let expired_before = policy.expired_before(clock.now());
 
     let mut history = HistoryReadContext::new(IO, Some(cancellation));
-    match prior_terminal_with_history(control, connection, run_id, expired_before, &mut history)? {
+    match prior_terminal_with_history(control, pipeline, run_id, expired_before, &mut history)? {
         // An attempt whose instance stopped before its end is run again, as a new attempt.
         Some(PriorRun::Terminal(manifest)) if !ended_by_expiry(&manifest) => {
             return Ok((*manifest, true));
         }
-        Some(PriorRun::Active) => return Err(RunFailure::Execution("connection_active")),
+        Some(PriorRun::Active) => return Err(RunFailure::Execution("pipeline_active")),
         Some(PriorRun::Terminal(_)) | None => {}
         // A prior-run state this build does not know: refuse the run rather than guess.
-        Some(_) => return Err(RunFailure::Execution("connection_active")),
+        Some(_) => return Err(RunFailure::Execution("pipeline_active")),
     }
 
     // An expired active run whose intent exists may have published. Finish its publication from
-    // the intent before the connection is free for a new run.
-    if let Some((_, pointer)) = read_pointer(control, connection)?
+    // the intent before the pipeline is free for a new run.
+    if let Some((_, pointer)) = read_pointer(control, pipeline)?
         && let Some(active) = pointer.active_run.as_ref()
     {
         if active.lease_deadline > expired_before {
-            return Err(RunFailure::Execution("connection_active"));
+            return Err(RunFailure::Execution("pipeline_active"));
         }
-        let path = receipt::intent_path(connection, &active.run_id, &active.attempt_id);
+        let path = receipt::intent_path(pipeline, &active.run_id, &active.attempt_id);
         if let Some((_, intent)) = receipt::read::<Intent>(control, &path)? {
             check_intent(&intent, active, loaded)?;
             let (mut client, _) =
@@ -113,7 +113,7 @@ pub fn run_databricks<O: ObjectPort>(
     }
 
     let mut history = HistoryReadContext::new(IO, Some(cancellation));
-    recover_before_run_with_history(control, connection, expired_before, &mut history)?;
+    recover_before_run_with_history(control, pipeline, expired_before, &mut history)?;
     let (mut client, pins) =
         connect(config, secrets, None, IO).map_err(|error| RunFailure::Execution(error.code()))?;
 
@@ -124,7 +124,7 @@ pub fn run_databricks<O: ObjectPort>(
             .write_mode(stream.source_mode)
             .map_err(|_| RunFailure::Execution("destination_invalid"))?;
         let (keys, cursor) = dedup_options(config, &stream, mode)?;
-        let table = config.target(connection, &stream.stream_key);
+        let table = config.target(pipeline, &stream.stream_key);
         loads.insert(
             stream.source_index,
             StreamLoad {
@@ -155,7 +155,7 @@ pub fn run_databricks<O: ObjectPort>(
     }
     record_external_output_schema(
         control,
-        connection,
+        pipeline,
         &config.output_identity(),
         config.record_schema(),
         IO,
@@ -176,7 +176,7 @@ pub fn run_databricks<O: ObjectPort>(
     let sink = staging::Sink::new(
         objects,
         config,
-        connection,
+        pipeline,
         run_id,
         attempt_id,
         primary_keys,
@@ -190,7 +190,7 @@ pub fn run_databricks<O: ObjectPort>(
         .plan
         .execute_or_resume_selected_streams_with_destination_pins(
             control,
-            connection,
+            pipeline,
             run_id.to_owned(),
             attempt_id.to_owned(),
             owner,
@@ -209,7 +209,7 @@ pub fn run_databricks<O: ObjectPort>(
                 control
                     .verify_ownership(context.clock.now(), IO)
                     .map_err(commit)?;
-                let (_, pointer) = read_pointer(control, connection)
+                let (_, pointer) = read_pointer(control, pipeline)
                     .map_err(commit)?
                     .ok_or_else(|| commit(CommitError::InvalidPointer))?;
                 let active = pointer
@@ -256,7 +256,7 @@ pub fn run_databricks<O: ObjectPort>(
                 }
 
                 let mut outputs: Vec<ExternalCommittedOutput> = outputs.into_values().collect();
-                receipt::additive(control, connection, &pointer, &mut outputs).map_err(commit)?;
+                receipt::additive(control, pipeline, &pointer, &mut outputs).map_err(commit)?;
                 let total_records = outputs
                     .iter()
                     .try_fold(0_u64, |sum, output| sum.checked_add(output.records))
@@ -291,7 +291,7 @@ pub fn run_databricks<O: ObjectPort>(
                     cancel,
                 };
                 // Nothing is written to the data before this point: a failure here ends the run.
-                let expected = match publisher.prepare(connection, &outputs) {
+                let expected = match publisher.prepare(pipeline, &outputs) {
                     Ok(row) => row,
                     Err(error) => {
                         failure = Some(error.code());
@@ -311,7 +311,7 @@ pub fn run_databricks<O: ObjectPort>(
                     .ok_or_else(|| commit(CommitError::InvalidPointer))?;
                 let terminal = Receipt {
                     schema_version: POINTER_SCHEMA_VERSION,
-                    connection_id: connection.to_owned(),
+                    pipeline_id: pipeline.to_owned(),
                     run_id: run_id.to_owned(),
                     attempt_id: attempt_id.to_owned(),
                     created_at,
@@ -333,7 +333,7 @@ pub fn run_databricks<O: ObjectPort>(
                     loads: loads.into_values().collect(),
                     expected,
                 };
-                let path = receipt::intent_path(connection, run_id, attempt_id);
+                let path = receipt::intent_path(pipeline, run_id, attempt_id);
                 control
                     .verify_ownership(context.clock.now(), IO)
                     .map_err(commit)?;
@@ -399,12 +399,12 @@ fn dedup_options(
     Ok((keys, cursor))
 }
 
-/// The pointer and its generation, when the connection has one. A malformed pointer is an error.
+/// The pointer and its generation, when the pipeline has one. A malformed pointer is an error.
 fn read_pointer(
     store: &mut impl CommitControlPort,
-    connection: &str,
+    pipeline: &str,
 ) -> Result<Option<(u64, CommitPointer)>, CommitError> {
-    let Some(object) = store.read(&pointer_path(connection), IO)? else {
+    let Some(object) = store.read(&pointer_path(pipeline), IO)? else {
         return Ok(None);
     };
     check_pointer_object(&object)?;
@@ -421,12 +421,12 @@ fn check_intent(
 ) -> Result<(), RunFailure> {
     if intent.receipt.run_id != active.run_id
         || intent.receipt.attempt_id != active.attempt_id
-        || intent.receipt.connection_id != loaded.connection_id
+        || intent.receipt.pipeline_id != loaded.pipeline_id
         || intent.receipt.inputs != active.manifest_inputs
         || intent.receipt.pins != active.resolved_secret_versions
         || intent.loads.len() != intent.receipt.outputs.len()
         || active.manifest_inputs.destination_sha256 != loaded.report.destination_sha256
-        || active.manifest_inputs.connection_sha256 != loaded.report.connection_sha256
+        || active.manifest_inputs.pipeline_sha256 != loaded.report.pipeline_sha256
     {
         return Err(RunFailure::Execution(
             "RNL-DATABRICKS-RECOVER-WITH-ORIGINAL-CONFIG",

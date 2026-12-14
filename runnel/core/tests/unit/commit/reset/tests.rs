@@ -33,7 +33,7 @@ fn reset_stream_state_clears_only_selected_cursor_and_references_audit() {
         }],
         prepared_record: None,
     });
-    let pointer_path = "connections/conn/commit-pointer.json";
+    let pointer_path = "pipelines/conn/commit-pointer.json";
     store.objects.insert(
         pointer_path.into(),
         VersionedObject {
@@ -141,7 +141,7 @@ fn reset_refuses_active_and_expired_run_without_writing_audit_or_pointer() {
         std::time::Duration::from_secs(1),
     )
     .unwrap();
-    let pointer_path = "connections/conn/commit-pointer.json";
+    let pointer_path = "pipelines/conn/commit-pointer.json";
     let mut pointer: CommitPointer =
         serde_json::from_slice(&store.objects[pointer_path].bytes).unwrap();
     let active = pointer.active_run.as_mut().unwrap();
@@ -173,7 +173,7 @@ fn reset_cannot_clear_state_when_a_run_claim_wins_the_pointer_race() {
         cursor_states: BTreeMap::from([(r#"[null,"items"]"#.into(), checkpoint(&"1".repeat(64)))]),
         ..CommitPointer::default()
     };
-    let pointer_path = "connections/conn/commit-pointer.json";
+    let pointer_path = "pipelines/conn/commit-pointer.json";
     store.objects.insert(
         pointer_path.into(),
         VersionedObject {
@@ -228,8 +228,7 @@ fn reset_retries_pointer_conflict_and_audits_repeated_resets() {
     )
     .unwrap();
     let before: CommitPointer =
-        serde_json::from_slice(&store.objects["connections/conn/commit-pointer.json"].bytes)
-            .unwrap();
+        serde_json::from_slice(&store.objects["pipelines/conn/commit-pointer.json"].bytes).unwrap();
     store.conflict_on_cas = Some(store.cas_calls + 1);
     reset_stream_state(
         &mut store,
@@ -250,8 +249,7 @@ fn reset_retries_pointer_conflict_and_audits_repeated_resets() {
     )
     .unwrap();
     let after: CommitPointer =
-        serde_json::from_slice(&store.objects["connections/conn/commit-pointer.json"].bytes)
-            .unwrap();
+        serde_json::from_slice(&store.objects["pipelines/conn/commit-pointer.json"].bytes).unwrap();
     assert_eq!(after.history, before.history);
     assert_eq!(after.terminal_outcomes, before.terminal_outcomes);
     assert_eq!(after.state_reset_audits.len(), 2);
@@ -274,15 +272,14 @@ fn reset_reconciles_a_lost_cas_response_without_duplicating_audit() {
     )
     .unwrap();
     let pointer: CommitPointer =
-        serde_json::from_slice(&store.objects["connections/conn/commit-pointer.json"].bytes)
-            .unwrap();
+        serde_json::from_slice(&store.objects["pipelines/conn/commit-pointer.json"].bytes).unwrap();
     assert_eq!(pointer.state_reset_audits, vec![receipt.audit]);
     assert_eq!(store.cas_calls, 1);
 }
 
 const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(1);
 const ITEMS: &str = "items";
-const POINTER: &str = "connections/conn/commit-pointer.json";
+const POINTER: &str = "pipelines/conn/commit-pointer.json";
 
 /// A partition-composed output identity: the columns and their policy (`base_output`), and the
 /// scope the stream reads (`composition`). A window backfill and its live continuation differ in

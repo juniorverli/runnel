@@ -54,7 +54,7 @@ A complete manifest, the `.proto` file and its compiled descriptor set are in `d
 | `method` | The fully qualified method, `package.Service/Method`. It must be server-streaming. |
 | `descriptor_file` | Path, relative to the manifest, of a compiled `FileDescriptorSet`. |
 | `reflection` | `true` to ask the server for its message types instead. Exactly one of `descriptor_file` and `reflection` is set. |
-| `request.message` | The request message as JSON, in the protobuf JSON field names. A string may be a template over the connection config. A string that is exactly one expression keeps the type of its value. |
+| `request.message` | The request message as JSON, in the protobuf JSON field names. A string may be a template over the pipeline config. A string that is exactly one expression keeps the type of its value. |
 | `request.position_field` | Path inside the request message where the position goes, as a string. Without it no position is sent, and `position.start` is refused because nothing would send it. |
 | `deadline_seconds` | Optional deadline for one call, 1 to 86400. When it passes the call ends as deadline exceeded and the feed reconnects. |
 | `connect_timeout_seconds` | Time allowed to connect, 1 to 300, default 10. |
@@ -71,7 +71,7 @@ The position is always carried as a string in the manifest. The request field ma
 
 ## Message types
 
-Messages are converted to JSON dynamically. No generated code is needed.
+Messages are converted to JSON dynamically. No generated code is needed. The conversion is the one the [`protobuf` response decoder](runnel-manifest.md#the-protobuf-decoder) of an HTTP stream uses, so the same message has the same record shape in both; the gRPC form depends on that decoder's `protobuf` feature.
 
 * **Descriptor file.** Build a descriptor set that contains the method's service and every message it names, with its imports:
 
@@ -112,9 +112,9 @@ Reconnecting follows `streaming.reconnect`: an initial delay, a maximum delay an
 
 ## TLS and host rules
 
-A `https` URL uses TLS with the platform's root certificates and the connection's `extra_ca_file`, if any. When the connection sets a client certificate (`network.client_certificate`), the call presents it, so a server that requires mutual TLS accepts it. There is no setting that turns certificate verification off. A certificate that does not verify fails with the certificate diagnostic, not as a transient error.
+A `https` URL uses TLS with the platform's root certificates and the pipeline's `extra_ca_file`, if any. When the pipeline sets a client certificate (`network.client_certificate`), the call presents it, so a server that requires mutual TLS accepts it. There is no setting that turns certificate verification off. A certificate that does not verify fails with the certificate diagnostic, not as a transient error.
 
-A `http` URL sends the call, and its credentials, in plain text. It is accepted only for a host listed in the connection's `insecure_http_hosts`; any other host is refused when the manifest is validated with `RNL-EGRESS-INSECURE-HTTP-HOST-NOT-LISTED`. The strict egress policy applies to the endpoint like it does to any request: the resolved addresses are checked and the connection goes to a checked address.
+A `http` URL sends the call, and its credentials, in plain text. It is accepted only for a host listed in the pipeline's `insecure_http_hosts`; any other host is refused when the manifest is validated with `RNL-EGRESS-INSECURE-HTTP-HOST-NOT-LISTED`. The strict egress policy applies to the endpoint like it does to any request: the resolved addresses are checked and the pipeline goes to a checked address.
 
 ## Diagnostics
 

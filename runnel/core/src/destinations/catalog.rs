@@ -1,6 +1,6 @@
 //! The destination catalog: the destination manifests compiled into this binary.
 //!
-//! A Connection's `destination.manifest` is an id of this catalog and of nothing else. A
+//! A Pipeline's `destination.manifest` is an id of this catalog and of nothing else. A
 //! destination manifest describes code that is part of the same binary, so it moves with the
 //! binary, and a bundle cannot hold one.
 use serde_json::Value;
@@ -10,7 +10,7 @@ include!(concat!(env!("OUT_DIR"), "/destination_catalog.rs"));
 /// One compiled destination manifest.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CatalogEntry {
-    /// The id the Connection names, the name of the manifest's directory.
+    /// The id the Pipeline names, the name of the manifest's directory.
     pub id: &'static str,
     /// The manifest as written.
     pub bytes: &'static [u8],
@@ -41,6 +41,21 @@ pub fn catalog_entry(id: &str) -> Option<CatalogEntry> {
         connector,
         manifest,
     })
+}
+
+/// The stability a destination manifest declares: `experimental` for a type that has no proof
+/// against a real service or an emulator and may change, `stable` otherwise. `None` for a type
+/// that has no manifest in the catalog, and for a manifest that names neither word.
+pub fn stability_declared(destination_type: &str) -> Option<&'static str> {
+    let entry = catalog_ids()
+        .into_iter()
+        .filter_map(catalog_entry)
+        .find(|entry| entry.connector == destination_type)?;
+    match entry.manifest.get("stability")?.as_str()? {
+        "stable" => Some("stable"),
+        "experimental" => Some("experimental"),
+        _ => None,
+    }
 }
 
 /// What the destination manifest of `destination_type` declares of a repair: the deduplication

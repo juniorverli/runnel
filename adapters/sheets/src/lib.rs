@@ -2,12 +2,12 @@
 //!
 //! Follows Airbyte's Google Sheets connector where Runnel's contract allows:
 //!
-//! - One spreadsheet per connection, given as its ID or URL. Each tab is a stream.
+//! - One spreadsheet per pipeline, given as its ID or URL. Each tab is a stream.
 //! - Full refresh only. A tab has no cursor, so `incremental` is refused.
 //! - Every value is a string. A short row yields null for its missing cells.
 //! - Access is read-only, through the process's Application Default Credentials, the same
 //!   provider every Google adapter shares (`runnel-gcp-auth`). A machine user (a service account) works without a key in
-//!   the connection; the spreadsheet must be shared with that account.
+//!   the pipeline; the spreadsheet must be shared with that account.
 //!
 //! Where Airbyte differs: compilation is offline, so the source document declares each tab's
 //! columns instead of discovering them. The first row of a tab must name exactly those columns, or
@@ -84,9 +84,9 @@ impl SourceAdapter for GoogleSheetsSource {
     fn compile_source_document(
         &self,
         source_document: &Value,
-        connection: &Value,
+        pipeline: &Value,
     ) -> Result<SourceDocumentPlan, Diagnostic> {
-        compile(source_document, connection)
+        compile(source_document, pipeline)
     }
 
     fn execute(&self, context: SourceRunContext<'_>) -> Result<ExecutionOutcome, ExecutionError> {
@@ -100,11 +100,11 @@ struct PlanSheet {
     columns: Vec<String>,
 }
 
-fn compile(document: &Value, connection: &Value) -> Result<SourceDocumentPlan, Diagnostic> {
-    let config = connection
+fn compile(document: &Value, pipeline: &Value) -> Result<SourceDocumentPlan, Diagnostic> {
+    let config = pipeline
         .get("config")
         .and_then(Value::as_object)
-        .ok_or_else(|| invalid("/config", "Connection requires a config object."))?;
+        .ok_or_else(|| invalid("/config", "Pipeline requires a config object."))?;
     reject_unknown(config, &["spreadsheet", "batch_size"], "/config")?;
     let spreadsheet = config
         .get("spreadsheet")
@@ -181,11 +181,11 @@ fn compile(document: &Value, connection: &Value) -> Result<SourceDocumentPlan, D
         declared.push(json!({"name": name, "columns": column_names}));
     }
 
-    let selections = connection
+    let selections = pipeline
         .get("streams")
         .and_then(Value::as_array)
         .filter(|selections| !selections.is_empty() && selections.len() <= MAX_SHEETS)
-        .ok_or_else(|| invalid("/streams", "Connection must select Google Sheets streams."))?;
+        .ok_or_else(|| invalid("/streams", "Pipeline must select Google Sheets streams."))?;
     let mut selected_streams = Vec::with_capacity(selections.len());
     let mut selected = BTreeSet::new();
     for (index, selection) in selections.iter().enumerate() {

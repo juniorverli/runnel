@@ -239,7 +239,7 @@ fn active_status_is_pending_and_preserves_only_a_safe_execution_reference() {
         inputs,
     )
     .unwrap();
-    let pointer_path = "connections/conn/commit-pointer.json";
+    let pointer_path = "pipelines/conn/commit-pointer.json";
     let pointer_object = store.objects.get_mut(pointer_path).unwrap();
     let mut pointer: CommitPointer = serde_json::from_slice(&pointer_object.bytes).unwrap();
     let active = pointer.active_run.as_mut().unwrap();
@@ -284,21 +284,18 @@ fn status_rejects_a_corrupt_pointer_and_does_not_mutate_it() {
 
     let mut store = MemoryStore::default();
     store.objects.insert(
-        "connections/conn/commit-pointer.json".into(),
+        "pipelines/conn/commit-pointer.json".into(),
         VersionedObject {
             bytes: b"not a pointer".to_vec(),
             generation: 1,
         },
     );
-    let before = store.objects["connections/conn/commit-pointer.json"].clone();
+    let before = store.objects["pipelines/conn/commit-pointer.json"].clone();
     assert_eq!(
         inspect_run_status(&mut store, "conn", "r1", std::time::Duration::from_secs(1)),
         Err(CommitError::InvalidPointer)
     );
-    assert_eq!(
-        store.objects["connections/conn/commit-pointer.json"],
-        before
-    );
+    assert_eq!(store.objects["pipelines/conn/commit-pointer.json"], before);
     assert_eq!(store.cas_calls, 0);
 }
 
@@ -313,8 +310,7 @@ fn status_rejects_a_corrupt_terminal_record_without_recovery_or_writes() {
     );
     commit_for_test(&mut store, prepared, std::time::Duration::from_secs(1)).unwrap();
     let pointer: CommitPointer =
-        serde_json::from_slice(&store.objects["connections/conn/commit-pointer.json"].bytes)
-            .unwrap();
+        serde_json::from_slice(&store.objects["pipelines/conn/commit-pointer.json"].bytes).unwrap();
     let reference = pointer.terminal_outcomes.last().unwrap();
     let record_path = reference.path.clone();
     let record_before = {
@@ -322,14 +318,14 @@ fn status_rejects_a_corrupt_terminal_record_without_recovery_or_writes() {
         record.bytes.push(b' ');
         record.clone()
     };
-    let pointer_before = store.objects["connections/conn/commit-pointer.json"].clone();
+    let pointer_before = store.objects["pipelines/conn/commit-pointer.json"].clone();
     let cas_calls_before = store.cas_calls;
     assert_eq!(
         inspect_run_status(&mut store, "conn", "r1", std::time::Duration::from_secs(1)),
         Err(CommitError::InvalidPointer)
     );
     assert_eq!(
-        store.objects["connections/conn/commit-pointer.json"],
+        store.objects["pipelines/conn/commit-pointer.json"],
         pointer_before
     );
     assert_eq!(store.objects[&record_path], record_before);
@@ -346,7 +342,7 @@ fn status_rejects_the_latest_malformed_terminal_instead_of_an_older_outcome() {
         "staging/conn/r1/attempt/part.avro",
     );
     commit_for_test(&mut store, prepared, std::time::Duration::from_secs(1)).unwrap();
-    let pointer_path = "connections/conn/commit-pointer.json";
+    let pointer_path = "pipelines/conn/commit-pointer.json";
     let mut pointer: CommitPointer =
         serde_json::from_slice(&store.objects[pointer_path].bytes).unwrap();
     let mut malformed = pointer.terminal_outcomes.last().unwrap().clone();
@@ -409,7 +405,7 @@ fn status_reports_failed_and_cancelled_outcomes_and_rejects_corruption() {
                     && status.safe_error_code.as_deref() == Some(error_code)
         ));
 
-        let pointer_path = "connections/conn/commit-pointer.json";
+        let pointer_path = "pipelines/conn/commit-pointer.json";
         let pointer: CommitPointer =
             serde_json::from_slice(&store.objects[pointer_path].bytes).unwrap();
         let record_path = pointer.terminal_outcomes.last().unwrap().path.clone();
@@ -456,12 +452,12 @@ fn manifest_rejects_output_refs_from_another_attempt() {
         memory_estimate: None,
         continuation: BTreeMap::new(),
         schema_version: POINTER_SCHEMA_VERSION,
-        connection_id: "conn".into(),
+        pipeline_id: "conn".into(),
         run_id: "r1".into(),
         attempt_id: "attempt".into(),
         streams: vec![PreparedStream {
             source_schema_observation: None,
-            connection_id: "conn".into(),
+            pipeline_id: "conn".into(),
             run_id: "r1".into(),
             attempt_id: "attempt".into(),
             stream: "items".into(),
@@ -502,7 +498,7 @@ fn manifest_rejects_output_refs_from_another_attempt() {
         records: 1,
     });
     store.objects.insert(
-        "connections/conn/commit-pointer.json".into(),
+        "pipelines/conn/commit-pointer.json".into(),
         VersionedObject {
             bytes: serde_json::to_vec(&pointer).unwrap(),
             generation: 2,
@@ -520,6 +516,7 @@ fn manifest_keeps_cursor_boundary_as_digest_and_never_serializes_checkpoint_valu
     let mut pointer = CommitPointer::empty();
     let lower_boundary = CursorCheckpoint {
         boundary_records: Default::default(),
+        http_validators: None,
         schema_version: CURSOR_STATE_SCHEMA_VERSION,
         kind: super::super::CursorStateKind::Datetime,
         identity: CursorIdentity {
@@ -535,7 +532,7 @@ fn manifest_keeps_cursor_boundary_as_digest_and_never_serializes_checkpoint_valu
         .insert("items".into(), lower_boundary.clone());
     store.next_generation = 1;
     store.objects.insert(
-        "connections/conn/commit-pointer.json".into(),
+        "pipelines/conn/commit-pointer.json".into(),
         VersionedObject {
             bytes: serde_json::to_vec(&pointer).unwrap(),
             generation: 1,
@@ -546,6 +543,7 @@ fn manifest_keeps_cursor_boundary_as_digest_and_never_serializes_checkpoint_valu
         "staging/conn/r3/attempt/part.avro",
         Some(CursorCheckpoint {
             boundary_records: Default::default(),
+            http_validators: None,
             schema_version: CURSOR_STATE_SCHEMA_VERSION,
             kind: super::super::CursorStateKind::Datetime,
             identity: CursorIdentity {
@@ -858,7 +856,7 @@ fn source_schema_active_snapshots_reject_unselected_keys_and_invalid_counts() {
         .unwrap();
         let object = store
             .objects
-            .get_mut("connections/conn/commit-pointer.json")
+            .get_mut("pipelines/conn/commit-pointer.json")
             .unwrap();
         let mut pointer: CommitPointer = serde_json::from_slice(&object.bytes).unwrap();
         pointer

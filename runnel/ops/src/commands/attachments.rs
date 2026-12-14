@@ -46,24 +46,24 @@ struct SyncArgs {
 
 #[derive(clap::Args, Clone)]
 struct InventoryArgs {
-    /// The Connection document. Its destination must be `gcs`: the bucket and the prefix are read
+    /// The Pipeline document. Its destination must be `gcs`: the bucket and the prefix are read
     /// from it, and any other type is refused before a client is built.
     #[arg(long)]
-    connection: PathBuf,
-    /// Filled from the connection's destination bucket.
+    pipeline: PathBuf,
+    /// Filled from the pipeline's destination bucket.
     #[arg(skip)]
     bucket: String,
-    /// The destination prefix of the connection: its commit pointer lies under
-    /// `<bucket>/<prefix>/_runnel/`. Filled from the connection's destination prefix.
+    /// The destination prefix of the pipeline: its commit pointer lies under
+    /// `<bucket>/<prefix>/_runnel/`. Filled from the pipeline's destination prefix.
     #[arg(skip)]
     prefix: String,
-    /// Filled from the connection's `id`.
+    /// Filled from the pipeline's `id`.
     #[arg(skip)]
-    connection_id: String,
+    pipeline_id: String,
     /// The stream: its name, or `namespace/name` for a stream with a namespace.
     #[arg(long)]
     stream: String,
-    /// Exact generation captured from the connection's commit pointer.
+    /// Exact generation captured from the pipeline's commit pointer.
     #[arg(long)]
     pointer_generation: u64,
     /// Local JSON attachment descriptor, containing paths and limits, never URLs.
@@ -119,11 +119,11 @@ fn inventory(_args: InventoryArgs) -> Result<ExitCode, Exit> {
     Err(fail("RNL-COMMAND-NOT-COMPILED"))
 }
 
-/// Fill the bucket and prefix from the connection's destination. The command constructs Cloud
+/// Fill the bucket and prefix from the pipeline's destination. The command constructs Cloud
 /// Storage clients, so a destination of any other type is refused first, before any client exists.
 #[cfg(feature = "gcs")]
-fn resolve_connection(args: &mut InventoryArgs) -> Result<(), Exit> {
-    let loaded = super::load_connection(Some(args.connection.as_path()))
+fn resolve_pipeline(args: &mut InventoryArgs) -> Result<(), Exit> {
+    let loaded = super::load_pipeline(Some(args.pipeline.as_path()))
         .map_err(|failure| fail(runnel_runtime::load::operator_configuration_code(&failure)))?;
     if loaded.destination_type != runnel_gcs::GCS_DESTINATION_TYPE {
         eprintln!(
@@ -139,34 +139,31 @@ fn resolve_connection(args: &mut InventoryArgs) -> Result<(), Exit> {
         .plan
         .destination()
         .ok_or_else(|| fail("RNL-CONFIGURATION-INVALID"))?;
-    args.connection_id = loaded.connection_id.clone();
+    args.pipeline_id = loaded.pipeline_id.clone();
     args.bucket = destination.bucket.clone();
     args.prefix = destination.prefix.clone();
     Ok(())
 }
 
-/// The connection must exist under the given prefix, or nothing is read.
+/// The pipeline must exist under the given prefix, or nothing is read.
 #[cfg(feature = "gcs")]
-fn require_existing(
-    store: &mut runnel_gcs::GcsObjectStore,
-    connection_id: &str,
-) -> Result<(), Exit> {
+fn require_existing(store: &mut runnel_gcs::GcsObjectStore, pipeline_id: &str) -> Result<(), Exit> {
     let location = store.control_location();
-    runnel_gcs::require_connection(
+    runnel_gcs::require_pipeline(
         store,
         &location,
-        connection_id,
+        pipeline_id,
         std::time::Duration::from_secs(30),
     )
     .map_err(|missing| {
         eprintln!("{missing}");
-        fail(runnel_gcs::CONNECTION_NOT_FOUND)
+        fail(runnel_gcs::PIPELINE_NOT_FOUND)
     })
 }
 
 #[cfg(feature = "gcs")]
 fn inventory(mut args: InventoryArgs) -> Result<ExitCode, Exit> {
-    resolve_connection(&mut args)?;
+    resolve_pipeline(&mut args)?;
     if !valid_inventory_args(&args) {
         return Err(fail("attachments_scope_invalid"));
     }
@@ -181,7 +178,7 @@ fn inventory(mut args: InventoryArgs) -> Result<ExitCode, Exit> {
         runnel_gcs_client::GoogleStorageClient::default(),
     )
     .in_prefix(&args.prefix);
-    require_existing(&mut store, &args.connection_id)?;
+    require_existing(&mut store, &args.pipeline_id)?;
     let report = inventory_with(&mut store, &args, &descriptor).map_err(fail)?;
     let pending = !report.inventory_complete;
     println!(
@@ -197,7 +194,7 @@ fn inventory(mut args: InventoryArgs) -> Result<ExitCode, Exit> {
 #[cfg(feature = "gcs")]
 fn valid_inventory_args(args: &InventoryArgs) -> bool {
     !(!runnel_gcs::valid_gcs_bucket_name(&args.bucket)
-        || !runnel_core::commit::valid_segment(&args.connection_id)
+        || !runnel_core::commit::valid_segment(&args.pipeline_id)
         // A stream is named `contacts`, or `namespace/contacts`.
         || args.stream.is_empty() || args.stream.len() > 512
         || args.stream.chars().any(char::is_control)
@@ -232,7 +229,7 @@ struct SyncReport {
 
 #[cfg(all(feature = "gcs", feature = "http", unix))]
 fn sync(mut args: SyncArgs) -> Result<ExitCode, Exit> {
-    resolve_connection(&mut args.inventory)?;
+    resolve_pipeline(&mut args.inventory)?;
     if !valid_inventory_args(&args.inventory)
         || !(1..=100_000).contains(&args.max_attempts)
         || !(1..=1_099_511_627_776).contains(&args.max_transfer_bytes)
@@ -263,7 +260,7 @@ fn sync(mut args: SyncArgs) -> Result<ExitCode, Exit> {
         runnel_gcs_client::GoogleStorageClient::default(),
     )
     .in_prefix(&args.inventory.prefix);
-    require_existing(&mut source, &args.inventory.connection_id)?;
+    require_existing(&mut source, &args.inventory.pipeline_id)?;
     // The backup's own records lie under the hidden root of the prefix it writes.
     let mut control = runnel_gcs::GcsObjectStore::new(
         args.target_bucket.clone(),
@@ -271,7 +268,7 @@ fn sync(mut args: SyncArgs) -> Result<ExitCode, Exit> {
     )
     .in_prefix(&args.target_prefix);
     let mut sink = runnel_gcs_client::GoogleStorageClient::default();
-    // Strict and without an allow list: the URLs come from recorded observations, not a connection.
+    // Strict and without an allow list: the URLs come from recorded observations, not a pipeline.
     let mut http =
         runnel_http::HttpsClient::new().map_err(|_| fail("attachments_transport_unavailable"))?;
     let attempt = uuid::Uuid::new_v4().to_string();
@@ -331,7 +328,7 @@ fn sync_with<
     use sha2::{Digest, Sha256};
     let source_scope = serde_json::to_vec(&(
         &args.inventory.bucket,
-        &args.inventory.connection_id,
+        &args.inventory.pipeline_id,
         &args.inventory.stream,
     ))
     .map_err(|_| "attachments_scope_invalid")?;
@@ -659,7 +656,7 @@ where
             .filter(|v| !v.is_zero())
             .ok_or("attachments_timeout")
     };
-    let pointer_path = runnel_core::commit::pointer_path(&args.connection_id);
+    let pointer_path = runnel_core::commit::pointer_path(&args.pipeline_id);
     let pointer = store
         .read(&pointer_path, remaining()?)
         .map_err(|_| "attachments_pointer_unavailable")?
@@ -701,7 +698,7 @@ where
     let mut failure = None;
     let result = runnel_core::commit::visit_stream_view_for_read(
         store,
-        &args.connection_id,
+        &args.pipeline_id,
         &args.stream,
         remaining()?,
         |store, identity, objects, history| {
@@ -710,7 +707,7 @@ where
                     schema = Some(
                         runnel_core::commit::read_schema_document(
                             store,
-                            &args.connection_id,
+                            &args.pipeline_id,
                             &identity.schema,
                             history
                                 .timeout(timeout)
@@ -808,7 +805,7 @@ where
                             row: row as u64,
                         };
                         let inventory = runnel_core::attachments::inventory_record(
-                            &args.connection_id,
+                            &args.pipeline_id,
                             descriptor,
                             provenance,
                             &payload,

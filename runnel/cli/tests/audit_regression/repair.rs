@@ -2,7 +2,7 @@
 //! destination (a repair of a local directory is a run that commits each window), and the
 //! refusals before the first request on both backends.
 //!
-//! The source serves the rows of phase C (45 ids from January to March 2026). The connection reads
+//! The source serves the rows of phase C (45 ids from January to March 2026). The pipeline reads
 //! from 2026-02-01 first, so the live run commits 22 rows and leaves the 23 rows of January
 //! behind its cursor; the repair of January then adds them.
 
@@ -10,7 +10,7 @@ use super::scenario::{Backend, Fixture, Outcome, Scenario};
 use super::source::{Fault, Phase};
 use serde_json::Value;
 
-/// The native connection with a window end parameter and ten-day windows, reading phase C from
+/// The native pipeline with a window end parameter and ten-day windows, reading phase C from
 /// 2026-02-01.
 fn scenario(name: &str, backend: Backend) -> Scenario {
     let scenario = Scenario::new(name, backend, Fixture::Native);
@@ -20,7 +20,7 @@ fn scenario(name: &str, backend: Backend) -> Scenario {
         "      start_param: updated_since\n      end_param: updated_until\n      step: P10D\n      granularity: P1D\n",
     );
     scenario.edit(
-        "connection.yaml",
+        "pipeline.yaml",
         "start_date: \"2026-01-01\"",
         "start_date: \"2026-02-01\"",
     );
@@ -33,7 +33,7 @@ fn with_january_missing(name: &str, backend: Backend) -> Scenario {
     let scenario = scenario(name, backend);
     scenario.run_key("live").assert_succeeded("the live run");
     scenario.edit(
-        "connection.yaml",
+        "pipeline.yaml",
         "start_date: \"2026-02-01\"",
         "start_date: \"2026-01-01\"",
     );
@@ -41,13 +41,7 @@ fn with_january_missing(name: &str, backend: Backend) -> Scenario {
 }
 
 fn repair(scenario: &Scenario, command: &str, args: &[&str]) -> Outcome {
-    let mut all = vec![
-        "repair",
-        command,
-        "--connection",
-        "connection.yaml",
-        "--json",
-    ];
+    let mut all = vec!["repair", command, "--pipeline", "pipeline.yaml", "--json"];
     all.extend_from_slice(args);
     scenario.exec(&[], &all)
 }
@@ -205,7 +199,7 @@ fn a_repair_fills_the_range_behind_the_live_cursor_and_moves_nothing_else() {
 fn a_repair_stopped_by_the_window_limit_continues_where_it_ended() {
     let scenario = with_january_missing("repair-limit", Backend::Local);
     scenario.edit(
-        "connection.yaml",
+        "pipeline.yaml",
         "streams:\n",
         "limits:\n  max_partitions: 2\nstreams:\n",
     );
@@ -262,7 +256,7 @@ fn a_repair_stopped_by_the_window_limit_continues_where_it_ended() {
 fn max_runs_chains_the_runs_of_one_repair() {
     let scenario = with_january_missing("repair-chain", Backend::Local);
     scenario.edit(
-        "connection.yaml",
+        "pipeline.yaml",
         "streams:\n",
         "limits:\n  max_partitions: 2\nstreams:\n",
     );
@@ -384,12 +378,12 @@ fn the_plan_refuses_what_the_run_would_refuse_before_it_asks_the_source_for_anyt
 }
 
 #[test]
-fn a_connection_that_never_ran_has_no_cursor_to_repair_behind() {
+fn a_pipeline_that_never_ran_has_no_cursor_to_repair_behind() {
     let scenario = scenario("repair-never-ran", Backend::Local);
     let plan = repair(&scenario, "plan", &["--stream", "items", "--dedup", "none"]);
     assert_eq!(plan.exit, Some(2), "{plan:?}");
     // The directory does not exist yet, so there is no commit pointer to read.
-    assert_eq!(refusal(&plan), "connection_not_found", "{plan:?}");
+    assert_eq!(refusal(&plan), "pipeline_not_found", "{plan:?}");
     assert!(
         !scenario.local_store().exists(),
         "a command that starts no run creates nothing"
@@ -397,7 +391,7 @@ fn a_connection_that_never_ran_has_no_cursor_to_repair_behind() {
     let list = repair(&scenario, "list", &[]);
     assert_eq!(
         (list.exit, refusal(&list).as_str()),
-        (Some(2), "connection_not_found")
+        (Some(2), "pipeline_not_found")
     );
     assert_eq!(scenario.source.request_count(), 0);
 }
@@ -411,14 +405,14 @@ fn a_connection_that_never_ran_has_no_cursor_to_repair_behind() {
 fn a_destination_without_repair_is_refused_by_every_command_naming_its_type() {
     let scenario = scenario("repair-no-destination", Backend::Local);
     scenario.edit(
-        "connection.yaml",
+        "pipeline.yaml",
         "  manifest: local\n  config:\n    path: data\n    format: parquet\n",
         "  manifest: devnull\n",
     );
-    // `devnull` keeps no cursor, so the connection is valid only as a full refresh: the repair's
+    // `devnull` keeps no cursor, so the pipeline is valid only as a full refresh: the repair's
     // refusal of the destination comes before any look at the stream's cursor.
     scenario.edit(
-        "connection.yaml",
+        "pipeline.yaml",
         "    sync_mode: incremental\n",
         "    sync_mode: full_refresh\n",
     );
@@ -455,21 +449,21 @@ fn the_commands_are_explicit_and_have_no_default_path() {
     let scenario = scenario("repair-usage", Backend::Local);
     for args in [
         &["repair"][..],
-        &["repair", "--connection", "connection.yaml"][..],
+        &["repair", "--pipeline", "pipeline.yaml"][..],
         // `run` takes every argument; none is resolved for it.
         &[
             "repair",
             "run",
-            "--connection",
-            "connection.yaml",
+            "--pipeline",
+            "pipeline.yaml",
             "--stream",
             "items",
         ][..],
         &[
             "repair",
             "run",
-            "--connection",
-            "connection.yaml",
+            "--pipeline",
+            "pipeline.yaml",
             "--stream",
             "items",
             "--from",
@@ -479,15 +473,9 @@ fn the_commands_are_explicit_and_have_no_default_path() {
             "--dedup",
             "none",
         ][..],
-        &[
-            "repair",
-            "run",
-            "--dry-run",
-            "--connection",
-            "connection.yaml",
-        ][..],
-        &["repair", "abandon", "--connection", "connection.yaml"][..],
-        &["repair", "backfill", "--connection", "connection.yaml"][..],
+        &["repair", "run", "--dry-run", "--pipeline", "pipeline.yaml"][..],
+        &["repair", "abandon", "--pipeline", "pipeline.yaml"][..],
+        &["repair", "backfill", "--pipeline", "pipeline.yaml"][..],
     ] {
         let outcome = scenario.exec(&[], args);
         assert_eq!(outcome.exit, Some(64), "{args:?}: {outcome:?}");
@@ -588,7 +576,7 @@ fn skip_existing_and_when_changed_deduplicate_against_committed_parquet_rows() {
 fn an_abandoned_repair_leaves_no_unreferenced_staged_object() {
     let scenario = with_january_missing("repair-abandon-clean", Backend::Local);
     scenario.edit(
-        "connection.yaml",
+        "pipeline.yaml",
         "streams:\n",
         "limits:\n  max_partitions: 2\nstreams:\n",
     );
@@ -601,10 +589,10 @@ fn an_abandoned_repair_leaves_no_unreferenced_staged_object() {
     assert_eq!(abandoned.json()["previous_status"], "open");
 
     let list = repair(&scenario, "list", &[]).json();
-    let connection_id = list["connection_id"].as_str().expect("connection_id");
+    let pipeline_id = list["pipeline_id"].as_str().expect("pipeline_id");
     // Inspect the local store: every staged object on disk is referenced by the commit pointer's view.
     let store = super::recon::Store::local(&scenario.local_store());
-    let (_, pointer) = store.pointer(connection_id).expect("commit pointer exists");
+    let (_, pointer) = store.pointer(pipeline_id).expect("commit pointer exists");
     let mut referenced = std::collections::BTreeSet::new();
     for view in pointer["streams"].as_object().unwrap().values() {
         for obj in view["objects"].as_array().unwrap() {
@@ -772,7 +760,7 @@ fn plan_count_data_and_source_report_daily_counts_and_partial_limits() {
 
     // A partition limit stops --count source with partial=true and counted_through.
     scenario.edit(
-        "connection.yaml",
+        "pipeline.yaml",
         "streams:\n",
         "limits:\n  max_partitions: 2\nstreams:\n",
     );
@@ -826,7 +814,7 @@ fn a_parquet_repair_passes_its_quality_checks_through_the_sink_wrapper_and_a_fai
  {
     let scenario = with_january_missing("repair-quality", Backend::Local);
     scenario.edit(
-        "connection.yaml",
+        "pipeline.yaml",
         "    sync_mode: incremental\n",
         &format!("{QUALITY_BLOCK}1000\n"),
     );
@@ -854,7 +842,7 @@ fn a_parquet_repair_passes_its_quality_checks_through_the_sink_wrapper_and_a_fai
     // With the check relaxed the same repair reads the committed rows through the wrapper, passes
     // every window and commits them.
     scenario.edit(
-        "connection.yaml",
+        "pipeline.yaml",
         "        count: 1000\n",
         "        count: 1\n",
     );
@@ -870,13 +858,13 @@ fn a_parquet_repair_passes_its_quality_checks_through_the_sink_wrapper_and_a_fai
 fn when_changed_reads_an_omitted_optional_column_as_the_null_the_storage_returns() {
     let scenario = scenario("repair-optional-column", Backend::Local);
     scenario.edit(
-        "connection.yaml",
+        "pipeline.yaml",
         "      updated_at: { type: string }\n",
         "      updated_at: { type: string }\n      region: { type: string }\n",
     );
     scenario.run_key("live").assert_succeeded("the live run");
     scenario.edit(
-        "connection.yaml",
+        "pipeline.yaml",
         "start_date: \"2026-02-01\"",
         "start_date: \"2026-01-01\"",
     );
@@ -904,7 +892,7 @@ fn repair_reads_a_view_that_mixes_the_schema_it_was_written_under_and_the_one_it
         "      start_param: updated_since\n      end_param: updated_until\n      step: P10D\n      granularity: P1D\n",
     );
     scenario.edit(
-        "connection.yaml",
+        "pipeline.yaml",
         "streams:\n",
         "commit_granularity: window\nstreams:\n",
     );
@@ -922,7 +910,7 @@ fn repair_reads_a_view_that_mixes_the_schema_it_was_written_under_and_the_one_it
     // The next live run adds one optional column: the view keeps the first run's object and adopts
     // the new identity for the objects after it.
     scenario.edit(
-        "connection.yaml",
+        "pipeline.yaml",
         "      updated_at: { type: string }\n",
         "      updated_at: { type: string }\n      region: { type: string }\n",
     );

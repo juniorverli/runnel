@@ -38,11 +38,11 @@ const PAGE_ROWS: usize = 512;
 
 /// Compile a MySQL source when `streams` is omitted from the source manifest.
 pub(crate) fn compile_dynamic_document(
-    connection: &Value,
+    pipeline: &Value,
     database: &str,
     cdc_enabled: bool,
 ) -> Result<SourceDocumentPlan, runnel_core::Diagnostic> {
-    let Some(entries) = connection.get("streams").and_then(Value::as_array) else {
+    let Some(entries) = pipeline.get("streams").and_then(Value::as_array) else {
         let plan = SourceDocumentPlan {
             streams: Vec::new(),
             selected_streams: Vec::new(),
@@ -71,7 +71,7 @@ pub(crate) fn compile_dynamic_document(
         let raw_name = entry.get("name").and_then(Value::as_str).ok_or_else(|| {
             runnel_core::diagnostic(
                 "RNL-MYSQL-SELECTION-INVALID",
-                "connection",
+                "pipeline",
                 format!("{path}/name"),
                 "Each selected stream must have a string name.",
             )
@@ -89,7 +89,7 @@ pub(crate) fn compile_dynamic_document(
         if !sql::valid_identifier(db) || !valid_identifier(table) {
             return Err(runnel_core::diagnostic(
                 "RNL-MYSQL-IDENTIFIER-INVALID",
-                "connection",
+                "pipeline",
                 format!("{path}/name"),
                 "Database and table names must be safe MySQL identifiers.",
             ));
@@ -97,9 +97,9 @@ pub(crate) fn compile_dynamic_document(
         if !seen.insert((db.to_owned(), table.to_owned())) {
             return Err(runnel_core::diagnostic(
                 "RNL-MYSQL-SELECTION-INVALID",
-                "connection",
+                "pipeline",
                 format!("{path}/name"),
-                "Duplicate selected stream in connection.",
+                "Duplicate selected stream in pipeline.",
             ));
         }
         let sync_mode = match entry.get("sync_mode").and_then(Value::as_str) {
@@ -108,7 +108,7 @@ pub(crate) fn compile_dynamic_document(
             Some(_) => {
                 return Err(runnel_core::diagnostic(
                     "RNL-MYSQL-SELECTION-INVALID",
-                    "connection",
+                    "pipeline",
                     format!("{path}/sync_mode"),
                     "sync_mode must be full_refresh or incremental.",
                 ));
@@ -124,7 +124,7 @@ pub(crate) fn compile_dynamic_document(
             if !valid_identifier(cf) {
                 return Err(runnel_core::diagnostic(
                     "RNL-MYSQL-CURSOR-INVALID",
-                    "connection",
+                    "pipeline",
                     format!("{path}/cursor_field"),
                     "cursor_field must be a safe SQL identifier.",
                 ));
@@ -172,6 +172,14 @@ pub(crate) fn compile_dynamic_document(
         }));
     }
 
+    runnel_core::sources::columns::apply_column_selections(
+        pipeline,
+        &selected_streams,
+        &mut streams,
+        &mut queries,
+        &valid_identifier,
+        cdc_enabled,
+    )?;
     let plan = SourceDocumentPlan {
         streams,
         selected_streams,
@@ -513,6 +521,7 @@ fn read_binlog_status(session: &mut dyn CaptureSession) -> Result<BinlogCoord, E
 fn snapshot_table(
     session: &mut dyn CaptureSession,
     table_sql: &str,
+    select_list: &str,
 ) -> Result<(BinlogCoord, Vec<Value>), ExecutionError> {
     session.execute(LOCK_SQL)?;
     let opened = open_snapshot(session);
@@ -520,7 +529,7 @@ fn snapshot_table(
     let unlocked = session.execute(UNLOCK_SQL);
     let read = opened.and_then(|coord| {
         unlocked?;
-        let rows = session.rows(&format!("SELECT * FROM {table_sql}"))?;
+        let rows = session.rows(&format!("SELECT {select_list} FROM {table_sql}"))?;
         Ok((coord, rows))
     });
     // The snapshot transaction ends in every case: the rows are read, or a failure must not leave
@@ -585,6 +594,11 @@ pub(crate) fn execute_cdc(
             .filter(|s| valid_identifier(s))
             .ok_or(ExecutionError::Configuration)?;
 
+        // The columns the pipeline lists for the stream. The snapshot selects only them; a binlog
+        // row image carries every column, so the others are dropped after decoding.
+        let selected_columns = runnel_core::sources::columns::from_plan(query)?;
+        let select_list =
+            runnel_core::sources::columns::select_list(selected_columns.as_deref(), &sql::quote);
         let committed = context
             .committed_cursor_states
             .get(&selected.source_index)
@@ -666,6 +680,9 @@ pub(crate) fn execute_cdc(
                                 return Err(ExecutionError::Budget);
                             }
                             let mut obj = binlog_row_to_map(row_img, &columns)?;
+                            if let Some(listed) = &selected_columns {
+                                runnel_core::sources::columns::retain_record(&mut obj, listed);
+                            }
                             obj.insert(CDC_OP_COLUMN.to_owned(), json!(op));
                             obj.insert(CDC_CURSOR_COLUMN.to_owned(), json!(cursor_str));
                             obj.insert(CDC_DELETED_AT_COLUMN.to_owned(), deleted_at.clone());
@@ -731,7 +748,7 @@ pub(crate) fn execute_cdc(
             let table_sql = format!("{}.{}", sql::quote(database), sql::quote(table));
             let mut session = ConnSession { runtime, conn };
             require_snapshot_engine(&mut session, database, table)?;
-            let (coord, rows) = snapshot_table(&mut session, &table_sql)?;
+            let (coord, rows) = snapshot_table(&mut session, &table_sql, &select_list)?;
             let cursor_str = format!("{}:{}", coord.file, coord.pos);
 
             let mut batch = Vec::with_capacity(PAGE_ROWS);
@@ -956,7 +973,7 @@ mod tests {
     #[test]
     fn snapshot_and_coordinate_are_taken_under_one_write_barrier() {
         let mut session = FakeSession::default();
-        let (coord, rows) = snapshot_table(&mut session, "`app`.`orders`").expect("snapshot");
+        let (coord, rows) = snapshot_table(&mut session, "`app`.`orders`", "*").expect("snapshot");
         assert_eq!(
             session.statements,
             vec![
@@ -979,7 +996,7 @@ mod tests {
             fail_on: Some("SHOW BINARY LOG STATUS"),
             ..FakeSession::default()
         };
-        snapshot_table(&mut session, "`app`.`orders`").expect("snapshot");
+        snapshot_table(&mut session, "`app`.`orders`", "*").expect("snapshot");
         assert_eq!(
             session.statements[3..6],
             [
@@ -996,7 +1013,7 @@ mod tests {
             fail_on: Some("START TRANSACTION WITH CONSISTENT SNAPSHOT"),
             ..FakeSession::default()
         };
-        assert!(snapshot_table(&mut session, "`app`.`orders`").is_err());
+        assert!(snapshot_table(&mut session, "`app`.`orders`", "*").is_err());
         assert_eq!(
             session.statements[session.statements.len() - 2..],
             ["UNLOCK TABLES", "ROLLBACK"]
@@ -1013,7 +1030,7 @@ mod tests {
         // Both status statements fail: the second one is the fallback.
         session.fail_on = Some("SHOW MASTER STATUS");
         let mut failing = FailBoth(session);
-        assert!(snapshot_table(&mut failing, "`app`.`orders`").is_err());
+        assert!(snapshot_table(&mut failing, "`app`.`orders`", "*").is_err());
         assert_eq!(
             failing.0.statements.last().map(String::as_str),
             Some("ROLLBACK"),
@@ -1106,7 +1123,7 @@ mod tests {
             fail_on: Some("FLUSH TABLES WITH READ LOCK"),
             ..FakeSession::default()
         };
-        assert!(snapshot_table(&mut session, "`app`.`orders`").is_err());
+        assert!(snapshot_table(&mut session, "`app`.`orders`", "*").is_err());
         assert_eq!(session.statements, vec!["FLUSH TABLES WITH READ LOCK"]);
     }
 

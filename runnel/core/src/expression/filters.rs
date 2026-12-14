@@ -380,7 +380,7 @@ fn text_join(s: &str, depth: usize, page: bool) -> Result<Option<Expr>> {
 
 impl Expr {
     /// `a ~ b`, `x | filter`, `x.split('sep')` and `[a, b]`, in that order of looseness.
-    pub(super) fn parse_pipeline(s: &str, depth: usize, page: bool) -> Result<Option<Self>> {
+    pub(super) fn parse_filter_chain(s: &str, depth: usize, page: bool) -> Result<Option<Self>> {
         let next = |text: &str| Self::parse_depth(text.trim(), depth + 1, page).map(Box::new);
         if let Some(at) = top_level_keyword(s, " ~ ") {
             return Ok(Some(Self::Concat(next(&s[..at])?, next(&s[at + 3..])?)));
@@ -498,7 +498,7 @@ impl Expr {
     }
 
     /// The evaluation of the forms above.
-    pub(super) fn eval_pipeline(
+    pub(super) fn eval_filter_chain(
         &self,
         ctx: &Context<'_>,
         page: Option<&Page<'_>>,

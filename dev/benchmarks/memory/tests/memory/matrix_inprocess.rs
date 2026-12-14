@@ -75,7 +75,7 @@ fn matrix_inprocess() {
     let origin = "https://matrix.invalid".to_owned();
     let source = matrix_source(&cell, &origin);
     let documents = write_documents(&cell, "matrix-inprocess", &source);
-    let mut loaded = fixture_connection::load(&documents[0], &documents[1], &documents[2])
+    let mut loaded = fixture_pipeline::load(&documents[0], &documents[1], &documents[2])
         .expect("the cell's configuration validates");
     let mib = cell.instance_mib.unwrap_or(512);
     let mut resources = gate_resources(&gate_profile_for_mib(mib));

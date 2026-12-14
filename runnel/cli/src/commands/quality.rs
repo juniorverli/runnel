@@ -16,7 +16,7 @@ pub(crate) fn last_report(loaded: &ValidatedConfiguration, reused: bool) -> Opti
 
 /// The structured event of a run's quality results. It holds counts, field paths and timestamps
 /// the checks read, never a record or a value of one.
-pub(crate) fn event(run_id: &str, connection_id: &str, report: &QualityReport) -> Value {
+pub(crate) fn event(run_id: &str, pipeline_id: &str, report: &QualityReport) -> Value {
     let failed = report.failed();
     let warnings = report
         .results
@@ -27,7 +27,7 @@ pub(crate) fn event(run_id: &str, connection_id: &str, report: &QualityReport) -
         "severity": if failed { "ERROR" } else if warnings > 0 { "WARNING" } else { "INFO" },
         "message": "runnel_quality_checks",
         "run_id": run_id,
-        "connection_id": connection_id,
+        "pipeline_id": pipeline_id,
         "failed": failed,
         "warnings": warnings,
         "quality": report,
@@ -70,12 +70,12 @@ pub(crate) fn print_lines(console: &mut dyn Console, report: &QualityReport) {
     console.out(&format!("Quality checks passed: {passed}"));
 }
 
-/// The checks a Connection declares, by stream key, as `inspect` and `status` show them.
+/// The checks a Pipeline declares, by stream key, as `inspect` and `status` show them.
 pub(crate) fn configured(loaded: &ValidatedConfiguration) -> Value {
     loaded.plan.quality().describe()
 }
 
-/// Add `quality` to a run's status: the checks the Connection configures now, and what the
+/// Add `quality` to a run's status: the checks the Pipeline configures now, and what the
 /// attempt that ended the run recorded (absent when it recorded none).
 pub(crate) fn add_to_status(
     control: &mut (impl runnel_core::commit::CommitControlPort + ?Sized),
@@ -90,7 +90,7 @@ pub(crate) fn add_to_status(
         .and_then(|(run_id, attempt_id)| {
             runnel_core::quality::QualityRecord::read(
                 control,
-                &loaded.connection_id,
+                &loaded.pipeline_id,
                 run_id,
                 attempt_id,
                 std::time::Duration::from_secs(10),

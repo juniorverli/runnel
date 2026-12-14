@@ -1,5 +1,5 @@
 //! The working directory given at start-up, and the rule that keeps the server inside it: a path
-//! a tool receives, and a document a connection links, must lie in that directory after symbolic
+//! a tool receives, and a document a pipeline links, must lie in that directory after symbolic
 //! links are followed.
 use std::path::{Component, Path, PathBuf};
 
@@ -29,7 +29,7 @@ pub(crate) const ARGUMENT_INVALID: &str = "RNL-MCP-ARGUMENT-INVALID";
 pub(crate) const SOURCE_TYPE_REFUSED: &str = "RNL-MCP-SOURCE-TYPE-REFUSED";
 pub(crate) const DESTINATION_TYPE_REFUSED: &str = "RNL-MCP-DESTINATION-TYPE-REFUSED";
 
-/// The source types Runnel Transform and Runnel Enrich read in this build: a `view` of another connection, `files`
+/// The source types Runnel Transform and Runnel Enrich read in this build: a `view` of another pipeline, `files`
 /// in Cloud Storage (`gs://` only, see [`Workdir::files`]), and the `derived` output of a run.
 const COMPANION_SOURCES: [&str; 3] = ["view", "files", "derived"];
 /// The destination types Runnel Transform and Runnel Enrich write in this build. Iceberg is left out: its catalog is
@@ -39,7 +39,7 @@ const COMPANION_DESTINATIONS: [&str; 2] = ["gcs", "local"];
 /// in the control bucket of a BigQuery destination.
 const STATUS_DESTINATIONS: [&str; 3] = ["gcs", "bigquery", "duckdb"];
 
-/// What a tool does with the connection it was given.
+/// What a tool does with the pipeline it was given.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Use {
     /// Checks the documents offline.
@@ -64,7 +64,7 @@ pub(crate) enum Use {
 const FILE_KEYS: [&str; 4] = ["path", "file", "prompt", "sql"];
 
 /// The key of a list whose strings name files a companion tool reads: the `instructions` of an
-/// Runnel Enrich operation, a list of paths that Runnel Enrich joins to the connection's directory and reads.
+/// Runnel Enrich operation, a list of paths that Runnel Enrich joins to the pipeline's directory and reads.
 const FILE_LIST_KEY: &str = "instructions";
 
 /// Whether `document` writes a `runnel-transform` or `enrich` key as a map of stages.
@@ -180,14 +180,14 @@ impl Workdir {
         &self.root
     }
 
-    /// The documents a Connection reads besides itself, resolved: the manifest its `source` block
+    /// The documents a Pipeline reads besides itself, resolved: the manifest its `source` block
     /// names by id. Only a file inside the working directory is listed. The guard keeps these to
     /// notice a document that changes between its check and the start of the child.
-    pub(crate) fn bundle_documents(&self, connection: &Path) -> Vec<PathBuf> {
-        let Ok(document) = runnel_core::read_document_value(connection, "connection") else {
+    pub(crate) fn bundle_documents(&self, pipeline: &Path) -> Vec<PathBuf> {
+        let Ok(document) = runnel_core::read_document_value(pipeline, "pipeline") else {
             return Vec::new();
         };
-        runnel_core::resolve_connection_blocks(connection, &document)
+        runnel_core::resolve_pipeline_blocks(pipeline, &document)
             .and_then(|blocks| blocks.source_manifest_path)
             .and_then(|manifest| {
                 self.inside(&self.root, manifest.to_str()?, "")
@@ -246,7 +246,7 @@ impl Workdir {
         }
     }
 
-    /// Follow what the Connection document at `connection` reads and refuse a path that leaves the
+    /// Follow what the Pipeline document at `pipeline` reads and refuse a path that leaves the
     /// working directory: the manifest its `source` block names, the files the blocks name, and,
     /// for a tool that writes, the `path` of the destination block. A tool that reads from the source
     /// also refuses a source type other than `api`, because the other types read a database, a
@@ -254,19 +254,19 @@ impl Workdir {
     ///
     /// A document that does not parse is left to `runnel`, which reads it with the same parser
     /// and reports the diagnostic.
-    pub(crate) fn connection(
+    pub(crate) fn pipeline(
         &self,
-        connection: &Path,
+        pipeline: &Path,
         argument: &str,
         usage: Use,
     ) -> Result<(), Refusal> {
-        let document = match runnel_core::read_document_value(connection, "connection") {
+        let document = match runnel_core::read_document_value(pipeline, "pipeline") {
             Ok(document) => document,
             // A companion reads the document itself, so a document this check cannot read is refused.
-            Err(_) if usage == Use::Companion => return Err(unreadable(argument, "connection")),
+            Err(_) if usage == Use::Companion => return Err(unreadable(argument, "pipeline")),
             Err(_) => return Ok(()),
         };
-        let directory = connection.parent().unwrap_or(&self.root);
+        let directory = pipeline.parent().unwrap_or(&self.root);
         let link =
             |document: &Value, field: &str, base: &Path| -> Result<Option<PathBuf>, Refusal> {
                 match document.get(field).and_then(Value::as_str) {
@@ -281,7 +281,7 @@ impl Workdir {
         if usage == Use::Companion {
             self.files(&document, directory, argument, false)?;
         }
-        if let Some(blocks) = runnel_core::resolve_connection_blocks(connection, &document) {
+        if let Some(blocks) = runnel_core::resolve_pipeline_blocks(pipeline, &document) {
             if let Some(source_block) = document.get("source").filter(|value| value.is_object()) {
                 self.extra_ca_file(source_block, directory, argument)?;
                 if let Some(manifest_path) = &blocks.source_manifest_path {
@@ -311,7 +311,7 @@ impl Workdir {
                                     ),
                                 ));
                             }
-                            // A Connection that holds stages is read by a companion through
+                            // A Pipeline that holds stages is read by a companion through
                             // its own committed view, at its destination: the source is not read.
                             Use::Companion
                                 if !COMPANION_SOURCES.contains(&source_type)
@@ -393,7 +393,7 @@ impl Workdir {
                 }
             }
         }
-        // A Connection without blocks is not a form `runnel` loads: it refuses the document with
+        // A Pipeline without blocks is not a form `runnel` loads: it refuses the document with
         // its own diagnostic, so nothing of it is read or written.
         Ok(())
     }
@@ -506,15 +506,15 @@ mod tests {
     #[test]
     fn a_path_inside_is_accepted_relative_or_absolute() {
         let (dir, workdir) = sandbox("inside");
-        std::fs::write(dir.join("work/nested/connection.yaml"), "id: a\n").unwrap();
-        let expected = dir.join("work/nested/connection.yaml");
+        std::fs::write(dir.join("work/nested/pipeline.yaml"), "id: a\n").unwrap();
+        let expected = dir.join("work/nested/pipeline.yaml");
         assert_eq!(
-            workdir.file("nested/connection.yaml", "/p").unwrap(),
+            workdir.file("nested/pipeline.yaml", "/p").unwrap(),
             expected
         );
         assert_eq!(
             workdir
-                .file("nested/../nested/./connection.yaml", "/p")
+                .file("nested/../nested/./pipeline.yaml", "/p")
                 .unwrap(),
             expected
         );
@@ -539,7 +539,7 @@ mod tests {
             "nested/../../outside/secret.yaml",
             "../../../../../../../../etc/hosts",
             absolute.to_str().unwrap(),
-            "gs://bucket/connection.yaml",
+            "gs://bucket/pipeline.yaml",
             "../outside/not-there.yaml",
         ] {
             assert_eq!(code(workdir.file(text, "/p")), PATH_OUTSIDE, "{text}");
@@ -567,24 +567,24 @@ mod tests {
         assert_eq!(code(workdir.file("new/../file.yaml", "/p")), PATH_OUTSIDE);
     }
 
-    /// Writes a bundle in the working directory and returns its Connection: `manifest` under
-    /// `manifests/m/manifest.yaml`, and `connections/connection.yaml` whose `source` block names
+    /// Writes a bundle in the working directory and returns its Pipeline: `manifest` under
+    /// `manifests/m/manifest.yaml`, and `pipelines/pipeline.yaml` whose `source` block names
     /// it and holds the lines of `source`, whose `destination` block is `destination`, and which
     /// ends with `rest`.
     fn bundle(dir: &Path, rest: &str, source: &str, manifest: &str, destination: &str) -> PathBuf {
         let work = dir.join("work");
         std::fs::create_dir_all(work.join("manifests/m")).unwrap();
-        std::fs::create_dir_all(work.join("connections")).unwrap();
+        std::fs::create_dir_all(work.join("pipelines")).unwrap();
         std::fs::write(work.join("manifests/m/manifest.yaml"), manifest).unwrap();
-        let connection = work.join("connections/connection.yaml");
+        let pipeline = work.join("pipelines/pipeline.yaml");
         std::fs::write(
-            &connection,
+            &pipeline,
             format!(
-                "kind: connection\nsource:\n  manifest: m\n{source}destination:\n{destination}{rest}"
+                "kind: pipeline\nsource:\n  manifest: m\n{source}destination:\n{destination}{rest}"
             ),
         )
         .unwrap();
-        connection
+        pipeline
     }
 
     /// A manifest of an `api` source.
@@ -596,7 +596,7 @@ mod tests {
 
     fn view(origin: &Path) -> String {
         format!(
-            "kind: runnel-view\norigin:\n  connection_id: a\n  path: {}\n  format: parquet\nstreams:\n  - name: items\n",
+            "kind: runnel-view\norigin:\n  pipeline_id: a\n  path: {}\n  format: parquet\nstreams:\n  - name: items\n",
             origin.display()
         )
     }
@@ -604,9 +604,9 @@ mod tests {
     #[test]
     fn a_bundle_inside_is_accepted_for_every_use() {
         let (dir, workdir) = sandbox("bundle");
-        let connection = bundle(&dir, "", "", API, LOCAL);
+        let pipeline = bundle(&dir, "", "", API, LOCAL);
         for usage in [Use::Validate, Use::Read, Use::Write] {
-            assert_eq!(workdir.connection(&connection, "/c", usage), Ok(()));
+            assert_eq!(workdir.pipeline(&pipeline, "/c", usage), Ok(()));
         }
     }
 
@@ -622,9 +622,9 @@ mod tests {
             "  manifest: local\n  config:\n    path: ../../outside/data\n",
         ] {
             let path = bundle(&dir, "", "", API, destination);
-            assert_eq!(workdir.connection(&path, "/c", Use::Read), Ok(()));
+            assert_eq!(workdir.pipeline(&path, "/c", Use::Read), Ok(()));
             assert_eq!(
-                code(workdir.connection(&path, "/c", Use::Write)),
+                code(workdir.pipeline(&path, "/c", Use::Write)),
                 PATH_OUTSIDE,
                 "{destination}"
             );
@@ -635,18 +635,18 @@ mod tests {
     fn a_source_of_another_type_is_validated_but_not_read() {
         let (dir, workdir) = sandbox("type");
         let path = bundle(&dir, "", "", FILES, LOCAL);
-        assert_eq!(workdir.connection(&path, "/c", Use::Validate), Ok(()));
+        assert_eq!(workdir.pipeline(&path, "/c", Use::Validate), Ok(()));
         assert_eq!(
-            code(workdir.connection(&path, "/c", Use::Read)),
+            code(workdir.pipeline(&path, "/c", Use::Read)),
             SOURCE_TYPE_REFUSED
         );
         assert_eq!(
-            code(workdir.connection(&path, "/c", Use::Write)),
+            code(workdir.pipeline(&path, "/c", Use::Write)),
             SOURCE_TYPE_REFUSED
         );
     }
 
-    /// The end of a Connection document whose `enrich` block names `skip` as the file of its skip
+    /// The end of a Pipeline document whose `enrich` block names `skip` as the file of its skip
     /// list.
     fn enrich_skip(skip: &str) -> String {
         format!("enrich:\n  skip:\n    path: {skip}\n")
@@ -655,11 +655,11 @@ mod tests {
     #[test]
     fn a_file_of_a_companion_document_must_be_inside_the_working_directory() {
         let (dir, workdir) = sandbox("companion-skip");
-        std::fs::create_dir_all(dir.join("work/connections")).unwrap();
-        std::fs::write(dir.join("work/connections/keys.csv"), "id\n1\n").unwrap();
+        std::fs::create_dir_all(dir.join("work/pipelines")).unwrap();
+        std::fs::write(dir.join("work/pipelines/keys.csv"), "id\n1\n").unwrap();
         std::fs::write(dir.join("outside/keys.csv"), "id\n1\n").unwrap();
         let inside = bundle(&dir, &enrich_skip("keys.csv"), "", FILES, LOCAL);
-        assert_eq!(workdir.connection(&inside, "/c", Use::Companion), Ok(()));
+        assert_eq!(workdir.pipeline(&inside, "/c", Use::Companion), Ok(()));
         let absolute = dir.join("outside/keys.csv");
         for skip in [
             "../../outside/keys.csv",
@@ -668,14 +668,14 @@ mod tests {
         ] {
             let path = bundle(&dir, &enrich_skip(skip), "", FILES, LOCAL);
             assert_eq!(
-                code(workdir.connection(&path, "/c", Use::Companion)),
+                code(workdir.pipeline(&path, "/c", Use::Companion)),
                 PATH_OUTSIDE,
                 "{skip}"
             );
         }
     }
 
-    /// The end of a Connection document whose enrich operation names `files` as its instruction
+    /// The end of a Pipeline document whose enrich operation names `files` as its instruction
     /// files.
     fn enrich_instructions(files: &str) -> String {
         format!(
@@ -686,12 +686,12 @@ mod tests {
     #[test]
     fn an_instruction_file_of_an_enrich_operation_must_be_inside_the_working_directory() {
         let (dir, workdir) = sandbox("companion-instructions");
-        std::fs::create_dir_all(dir.join("work/connections")).unwrap();
-        std::fs::write(dir.join("work/connections/notes.md"), "Be brief.\n").unwrap();
+        std::fs::create_dir_all(dir.join("work/pipelines")).unwrap();
+        std::fs::write(dir.join("work/pipelines/notes.md"), "Be brief.\n").unwrap();
         std::fs::write(dir.join("outside/secret.md"), "secret\n").unwrap();
         let inside = bundle(&dir, &enrich_instructions("notes.md"), "", FILES, LOCAL);
-        assert_eq!(workdir.connection(&inside, "/c", Use::Companion), Ok(()));
-        // Runnel Enrich reads each name from the connection's directory without a check of its own, so a
+        assert_eq!(workdir.pipeline(&inside, "/c", Use::Companion), Ok(()));
+        // Runnel Enrich reads each name from the pipeline's directory without a check of its own, so a
         // name with `..` would read a file outside the working directory if this check let it by.
         for files in [
             "../../outside/secret.md",
@@ -699,7 +699,7 @@ mod tests {
         ] {
             let path = bundle(&dir, &enrich_instructions(files), "", FILES, LOCAL);
             assert_eq!(
-                code(workdir.connection(&path, "/c", Use::Companion)),
+                code(workdir.pipeline(&path, "/c", Use::Companion)),
                 PATH_OUTSIDE,
                 "{files}"
             );
@@ -717,7 +717,7 @@ mod tests {
         for (rest, manifest) in [(prompt, FILES), (sql, FILES), ("", outside_view.as_str())] {
             let path = bundle(&dir, rest, "", manifest, LOCAL);
             assert_eq!(
-                code(workdir.connection(&path, "/c", Use::Companion)),
+                code(workdir.pipeline(&path, "/c", Use::Companion)),
                 PATH_OUTSIDE,
                 "{rest}{manifest}"
             );
@@ -733,7 +733,7 @@ mod tests {
         std::fs::remove_file(&manifest).unwrap();
         std::fs::create_dir(&manifest).unwrap();
         assert_eq!(
-            code(workdir.connection(&path, "/connection", Use::Status)),
+            code(workdir.pipeline(&path, "/pipeline", Use::Status)),
             ARGUMENT_INVALID
         );
     }
@@ -744,32 +744,32 @@ mod tests {
         std::fs::create_dir_all(dir.join("outside/origin")).unwrap();
         let path = bundle(&dir, "", "", &view(&dir.join("outside/origin")), LOCAL);
         assert_eq!(
-            code(workdir.connection(&path, "/c", Use::Companion)),
+            code(workdir.pipeline(&path, "/c", Use::Companion)),
             PATH_OUTSIDE
         );
         // Validation reads no origin, so the same documents pass it.
-        assert_eq!(workdir.connection(&path, "/c", Use::Validate), Ok(()));
+        assert_eq!(workdir.pipeline(&path, "/c", Use::Validate), Ok(()));
         std::fs::create_dir_all(dir.join("work/origin")).unwrap();
         let path = bundle(&dir, "", "", &view(&dir.join("work/origin")), LOCAL);
-        assert_eq!(workdir.connection(&path, "/c", Use::Companion), Ok(()));
+        assert_eq!(workdir.pipeline(&path, "/c", Use::Companion), Ok(()));
     }
 
     #[test]
     fn a_companion_refuses_a_document_it_cannot_read_and_others_pass_it() {
         let (dir, workdir) = sandbox("companion-unreadable");
         let path = bundle(&dir, "", "", FILES, LOCAL);
-        std::fs::write(&path, "kind: connection\nsource: [\n").unwrap();
+        std::fs::write(&path, "kind: pipeline\nsource: [\n").unwrap();
         assert_eq!(
-            code(workdir.connection(&path, "/c", Use::Companion)),
+            code(workdir.pipeline(&path, "/c", Use::Companion)),
             ARGUMENT_INVALID
         );
-        assert_eq!(workdir.connection(&path, "/c", Use::Validate), Ok(()));
+        assert_eq!(workdir.pipeline(&path, "/c", Use::Validate), Ok(()));
         let path = bundle(&dir, "", "", "kind: [\n", LOCAL);
         assert_eq!(
-            code(workdir.connection(&path, "/c", Use::Companion)),
+            code(workdir.pipeline(&path, "/c", Use::Companion)),
             ARGUMENT_INVALID
         );
-        assert_eq!(workdir.connection(&path, "/c", Use::Validate), Ok(()));
+        assert_eq!(workdir.pipeline(&path, "/c", Use::Validate), Ok(()));
     }
 
     #[test]
@@ -781,7 +781,7 @@ mod tests {
         for manifest in [inside_view.as_str(), files] {
             let path = bundle(&dir, "", "", manifest, LOCAL);
             assert_eq!(
-                workdir.connection(&path, "/c", Use::Companion),
+                workdir.pipeline(&path, "/c", Use::Companion),
                 Ok(()),
                 "{manifest}"
             );
@@ -789,7 +789,7 @@ mod tests {
         // A tool that reads only api sources still refuses the view.
         let path = bundle(&dir, "", "", &inside_view, LOCAL);
         assert_eq!(
-            code(workdir.connection(&path, "/c", Use::Read)),
+            code(workdir.pipeline(&path, "/c", Use::Read)),
             SOURCE_TYPE_REFUSED
         );
     }
@@ -800,7 +800,7 @@ mod tests {
         let rest = "enrich:\n  operations:\n    summary:\n      instructions: [gs://example/instructions.md]\n";
         let path = bundle(&dir, rest, "", FILES, LOCAL);
         assert_eq!(
-            code(workdir.connection(&path, "/c", Use::Companion)),
+            code(workdir.pipeline(&path, "/c", Use::Companion)),
             PATH_OUTSIDE
         );
     }
@@ -810,7 +810,7 @@ mod tests {
     fn local_companion_stores_refuse_links_in_their_internal_layout() {
         let (dir, workdir) = sandbox("local-store-internals");
         let work = dir.join("work");
-        std::fs::create_dir_all(work.join("connections/out")).unwrap();
+        std::fs::create_dir_all(work.join("pipelines/out")).unwrap();
         let path = bundle(
             &dir,
             "",
@@ -818,10 +818,10 @@ mod tests {
             FILES,
             "  manifest: local\n  config:\n    path: out\n",
         );
-        let objects = work.join("connections/out/objects");
+        let objects = work.join("pipelines/out/objects");
         std::os::unix::fs::symlink(dir.join("outside"), &objects).unwrap();
         assert_eq!(
-            code(workdir.connection(&path, "/c", Use::Companion)),
+            code(workdir.pipeline(&path, "/c", Use::Companion)),
             PATH_OUTSIDE
         );
 
@@ -829,7 +829,7 @@ mod tests {
         std::fs::create_dir(&objects).unwrap();
         std::os::unix::fs::symlink(dir.join("outside"), objects.join("entry")).unwrap();
         assert_eq!(
-            code(workdir.connection(&path, "/c", Use::Companion)),
+            code(workdir.pipeline(&path, "/c", Use::Companion)),
             PATH_OUTSIDE
         );
     }
@@ -845,7 +845,7 @@ mod tests {
             "  manifest: local\n  config:\n    path: ../../outside/data\n",
         );
         assert_eq!(
-            code(workdir.connection(&path, "/c", Use::Companion)),
+            code(workdir.pipeline(&path, "/c", Use::Companion)),
             PATH_OUTSIDE
         );
     }
@@ -856,7 +856,7 @@ mod tests {
         for manifest in [API, "kind: postgres\n"] {
             let path = bundle(&dir, "", "", manifest, LOCAL);
             assert_eq!(
-                code(workdir.connection(&path, "/c", Use::Companion)),
+                code(workdir.pipeline(&path, "/c", Use::Companion)),
                 SOURCE_TYPE_REFUSED,
                 "{manifest}"
             );
@@ -867,7 +867,7 @@ mod tests {
         ] {
             let path = bundle(&dir, "", "", FILES, destination);
             assert_eq!(
-                code(workdir.connection(&path, "/c", Use::Companion)),
+                code(workdir.pipeline(&path, "/c", Use::Companion)),
                 DESTINATION_TYPE_REFUSED,
                 "{destination}"
             );
@@ -879,7 +879,7 @@ mod tests {
             FILES,
             "  manifest: gcs\n  config:\n    bucket: b\n",
         );
-        assert_eq!(workdir.connection(&path, "/c", Use::Companion), Ok(()));
+        assert_eq!(workdir.pipeline(&path, "/c", Use::Companion), Ok(()));
     }
 
     #[test]
@@ -888,7 +888,7 @@ mod tests {
         for destination in [LOCAL, "  manifest: iceberg\n"] {
             let path = bundle(&dir, "", "", API, destination);
             assert_eq!(
-                code(workdir.connection(&path, "/c", Use::Status)),
+                code(workdir.pipeline(&path, "/c", Use::Status)),
                 DESTINATION_TYPE_REFUSED,
                 "{destination}"
             );
@@ -900,7 +900,7 @@ mod tests {
         ] {
             let path = bundle(&dir, "", "", API, destination);
             assert_eq!(
-                workdir.connection(&path, "/c", Use::Status),
+                workdir.pipeline(&path, "/c", Use::Status),
                 Ok(()),
                 "{destination}"
             );
@@ -910,9 +910,9 @@ mod tests {
     #[test]
     fn an_extra_ca_file_outside_the_working_directory_is_refused_for_every_use() {
         let (dir, workdir) = sandbox("ca-file");
-        std::fs::create_dir_all(dir.join("work/connections")).unwrap();
+        std::fs::create_dir_all(dir.join("work/pipelines")).unwrap();
         std::fs::write(dir.join("outside/ca.pem"), "x").unwrap();
-        std::fs::write(dir.join("work/connections/ca.pem"), "x").unwrap();
+        std::fs::write(dir.join("work/pipelines/ca.pem"), "x").unwrap();
         let absolute = format!(
             "  network:\n    extra_ca_file: {}\n",
             dir.join("outside/ca.pem").display()
@@ -935,7 +935,7 @@ mod tests {
                 Use::Companion,
             ] {
                 assert_eq!(
-                    code(workdir.connection(&path, "/c", usage)),
+                    code(workdir.pipeline(&path, "/c", usage)),
                     PATH_OUTSIDE,
                     "{source}"
                 );
@@ -943,110 +943,110 @@ mod tests {
         }
         let inside = "  network:\n    extra_ca_file: ca.pem\n";
         let path = bundle(&dir, "", inside, API, LOCAL);
-        assert_eq!(workdir.connection(&path, "/c", Use::Validate), Ok(()));
-        assert_eq!(workdir.connection(&path, "/c", Use::Read), Ok(()));
+        assert_eq!(workdir.pipeline(&path, "/c", Use::Validate), Ok(()));
+        assert_eq!(workdir.pipeline(&path, "/c", Use::Read), Ok(()));
     }
 
-    fn write_block_bundle(dir: &Path, connection_yaml: &str) -> PathBuf {
+    fn write_block_bundle(dir: &Path, pipeline_yaml: &str) -> PathBuf {
         let work = dir.join("work");
         std::fs::create_dir_all(work.join("manifests/pokeapi")).unwrap();
-        std::fs::create_dir_all(work.join("connections/p")).unwrap();
+        std::fs::create_dir_all(work.join("pipelines/p")).unwrap();
         std::fs::write(
             work.join("manifests/pokeapi/manifest.yaml"),
             "api_version: runnel/v1\nkind: manifest\nid: pokeapi\nversion: 0.1.0\nbase_url: https://example.invalid\nstreams: []\n",
         )
         .unwrap();
-        let connection = work.join("connections/p/connection.yaml");
-        std::fs::write(&connection, connection_yaml).unwrap();
-        connection
+        let pipeline = work.join("pipelines/p/pipeline.yaml");
+        std::fs::write(&pipeline, pipeline_yaml).unwrap();
+        pipeline
     }
 
     #[test]
-    fn block_connection_refuses_relative_parent_escape() {
+    fn block_pipeline_refuses_relative_parent_escape() {
         let (dir, workdir) = sandbox("block-relative");
         // Destination path relative `..` escape.
         let conn = write_block_bundle(
             &dir,
-            "api_version: runnel/v1\nkind: connection\nid: p\nsource:\n  manifest: pokeapi\ndestination:\n  manifest: local\n  config:\n    path: ../../../outside/escape\n",
+            "api_version: runnel/v1\nkind: pipeline\nid: p\nsource:\n  manifest: pokeapi\ndestination:\n  manifest: local\n  config:\n    path: ../../../outside/escape\n",
         );
         assert_eq!(
-            code(workdir.connection(&conn, "/c", Use::Write)),
+            code(workdir.pipeline(&conn, "/c", Use::Write)),
             PATH_OUTSIDE
         );
         // Source manifest relative `..` escape.
         let manifest_escape = write_block_bundle(
             &dir,
-            "api_version: runnel/v1\nkind: connection\nid: p\nsource:\n  manifest: ../../outside\ndestination:\n  manifest: local\n  config:\n    path: data\n",
+            "api_version: runnel/v1\nkind: pipeline\nid: p\nsource:\n  manifest: ../../outside\ndestination:\n  manifest: local\n  config:\n    path: data\n",
         );
         assert_eq!(
-            code(workdir.connection(&manifest_escape, "/c", Use::Validate)),
+            code(workdir.pipeline(&manifest_escape, "/c", Use::Validate)),
             PATH_OUTSIDE
         );
         // Source network extra_ca_file relative `..` escape.
         let ca_conn = write_block_bundle(
             &dir,
-            "api_version: runnel/v1\nkind: connection\nid: p\nsource:\n  manifest: pokeapi\n  network:\n    extra_ca_file: ../../../outside/ca.pem\ndestination:\n  manifest: local\n  config:\n    path: data\n",
+            "api_version: runnel/v1\nkind: pipeline\nid: p\nsource:\n  manifest: pokeapi\n  network:\n    extra_ca_file: ../../../outside/ca.pem\ndestination:\n  manifest: local\n  config:\n    path: data\n",
         );
         assert_eq!(
-            code(workdir.connection(&ca_conn, "/c", Use::Read)),
+            code(workdir.pipeline(&ca_conn, "/c", Use::Read)),
             PATH_OUTSIDE
         );
         // Destination secrets path relative `..` escape.
         let secret_path_conn = write_block_bundle(
             &dir,
-            "api_version: runnel/v1\nkind: connection\nid: p\nsource:\n  manifest: pokeapi\ndestination:\n  manifest: local\n  secrets:\n    path: ../../../outside/escape\n",
+            "api_version: runnel/v1\nkind: pipeline\nid: p\nsource:\n  manifest: pokeapi\ndestination:\n  manifest: local\n  secrets:\n    path: ../../../outside/escape\n",
         );
         assert_eq!(
-            code(workdir.connection(&secret_path_conn, "/c", Use::Write)),
+            code(workdir.pipeline(&secret_path_conn, "/c", Use::Write)),
             PATH_OUTSIDE
         );
     }
 
     #[test]
-    fn block_connection_refuses_absolute_path_escape() {
+    fn block_pipeline_refuses_absolute_path_escape() {
         let (dir, workdir) = sandbox("block-absolute");
         let outside = dir.join("outside/escape");
         // Destination path absolute escape (local).
         let conn = write_block_bundle(
             &dir,
             &format!(
-                "api_version: runnel/v1\nkind: connection\nid: p\nsource:\n  manifest: pokeapi\ndestination:\n  manifest: local\n  config:\n    path: {}\n",
+                "api_version: runnel/v1\nkind: pipeline\nid: p\nsource:\n  manifest: pokeapi\ndestination:\n  manifest: local\n  config:\n    path: {}\n",
                 outside.display()
             ),
         );
         assert_eq!(
-            code(workdir.connection(&conn, "/c", Use::Write)),
+            code(workdir.pipeline(&conn, "/c", Use::Write)),
             PATH_OUTSIDE
         );
         // Source manifest absolute escape.
         let manifest_escape = write_block_bundle(
             &dir,
             &format!(
-                "api_version: runnel/v1\nkind: connection\nid: p\nsource:\n  manifest: {}\ndestination:\n  manifest: local\n  config:\n    path: data\n",
+                "api_version: runnel/v1\nkind: pipeline\nid: p\nsource:\n  manifest: {}\ndestination:\n  manifest: local\n  config:\n    path: data\n",
                 dir.join("outside").display()
             ),
         );
         assert_eq!(
-            code(workdir.connection(&manifest_escape, "/c", Use::Validate)),
+            code(workdir.pipeline(&manifest_escape, "/c", Use::Validate)),
             PATH_OUTSIDE
         );
         // Destination path absolute escape (duckdb status).
         let duckdb_conn = write_block_bundle(
             &dir,
             &format!(
-                "api_version: runnel/v1\nkind: connection\nid: p\nsource:\n  manifest: pokeapi\ndestination:\n  manifest: duckdb\n  config:\n    path: {}\n",
+                "api_version: runnel/v1\nkind: pipeline\nid: p\nsource:\n  manifest: pokeapi\ndestination:\n  manifest: duckdb\n  config:\n    path: {}\n",
                 dir.join("outside/state.duckdb").display()
             ),
         );
         assert_eq!(
-            code(workdir.connection(&duckdb_conn, "/c", Use::Status)),
+            code(workdir.pipeline(&duckdb_conn, "/c", Use::Status)),
             PATH_OUTSIDE
         );
     }
 
     #[cfg(unix)]
     #[test]
-    fn block_connection_refuses_symbolic_link_escape() {
+    fn block_pipeline_refuses_symbolic_link_escape() {
         let (dir, workdir) = sandbox("block-symlink");
         std::fs::write(
             dir.join("outside/manifest.yaml"),
@@ -1055,26 +1055,26 @@ mod tests {
         .unwrap();
         let conn = write_block_bundle(
             &dir,
-            "api_version: runnel/v1\nkind: connection\nid: p\nsource:\n  manifest: pokeapi\ndestination:\n  manifest: local\n  config:\n    path: link-out/data\n",
+            "api_version: runnel/v1\nkind: pipeline\nid: p\nsource:\n  manifest: pokeapi\ndestination:\n  manifest: local\n  config:\n    path: link-out/data\n",
         );
-        std::os::unix::fs::symlink(dir.join("outside"), dir.join("work/connections/p/link-out"))
+        std::os::unix::fs::symlink(dir.join("outside"), dir.join("work/pipelines/p/link-out"))
             .unwrap();
         assert_eq!(
-            code(workdir.connection(&conn, "/c", Use::Write)),
+            code(workdir.pipeline(&conn, "/c", Use::Write)),
             PATH_OUTSIDE
         );
 
         let manifest_path = dir.join("work/manifests/pokeapi/manifest.yaml");
         std::fs::remove_file(&manifest_path).unwrap();
         std::os::unix::fs::symlink(dir.join("outside/manifest.yaml"), &manifest_path).unwrap();
-        let safe_dest_conn = dir.join("work/connections/p/connection.yaml");
+        let safe_dest_conn = dir.join("work/pipelines/p/pipeline.yaml");
         std::fs::write(
             &safe_dest_conn,
-            "api_version: runnel/v1\nkind: connection\nid: p\nsource:\n  manifest: pokeapi\ndestination:\n  manifest: local\n  config:\n    path: data\n",
+            "api_version: runnel/v1\nkind: pipeline\nid: p\nsource:\n  manifest: pokeapi\ndestination:\n  manifest: local\n  config:\n    path: data\n",
         )
         .unwrap();
         assert_eq!(
-            code(workdir.connection(&safe_dest_conn, "/c", Use::Validate)),
+            code(workdir.pipeline(&safe_dest_conn, "/c", Use::Validate)),
             PATH_OUTSIDE
         );
     }

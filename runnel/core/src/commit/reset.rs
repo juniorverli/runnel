@@ -40,16 +40,16 @@ pub struct StateResetCleared {
 /// that publication moves the identity forward and records the old one in `previous_identities`.
 pub fn reset_stream_state(
     store: &mut impl CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     stream_key: &str,
     reset_id: &str,
     reset_at: DateTime<Utc>,
     timeout: std::time::Duration,
 ) -> Result<StateResetReceipt, CommitError> {
-    if !valid_segment(connection_id) || !valid_segment(reset_id) || !valid_stream_key(stream_key) {
+    if !valid_segment(pipeline_id) || !valid_segment(reset_id) || !valid_stream_key(stream_key) {
         return Err(CommitError::InvalidPreparedOutput);
     }
-    let pointer_path = super::pointer_path(connection_id);
+    let pointer_path = super::pointer_path(pipeline_id);
     let mut pointer_object = store.read(&pointer_path, timeout)?;
     let mut pointer = match pointer_object.as_ref() {
         Some(object) if pointer_bytes_ok(object.generation, object.bytes.len()) => {
@@ -66,7 +66,7 @@ pub fn reset_stream_state(
     }
     let audit_record = StateResetAudit {
         schema_version: POINTER_SCHEMA_VERSION,
-        connection_id: connection_id.to_owned(),
+        pipeline_id: pipeline_id.to_owned(),
         stream_key: stream_key.to_owned(),
         reset_id: reset_id.to_owned(),
         reset_at,
@@ -74,7 +74,7 @@ pub fn reset_stream_state(
     for _ in 0..5 {
         super::object_revision::check_pointer_namespace(&pointer, store.object_namespace())?;
         if let Some(existing) =
-            find_state_reset_audit(store, connection_id, &pointer, reset_id, timeout)?
+            find_state_reset_audit(store, pipeline_id, &pointer, reset_id, timeout)?
         {
             if existing == audit_record
                 && !pointer.cursor_states.contains_key(stream_key)
@@ -101,7 +101,7 @@ pub fn reset_stream_state(
         };
         pointer.cursor_states.remove(stream_key);
         // Dropping the committed external table reference is the explicit
-        // adoption step: the next run re-syncs into the connection-scoped
+        // adoption step: the next run re-syncs into the pipeline-scoped
         // table instead of failing with a target mismatch. The table itself
         // is left untouched at the destination.
         pointer.external_streams.remove(stream_key);
@@ -109,7 +109,7 @@ pub fn reset_stream_state(
             view.identity_reset = true;
         }
         pointer.state_reset_audits.push(audit_record.clone());
-        archive::archive_overflow(store, connection_id, &mut pointer, timeout)?;
+        archive::archive_overflow(store, pipeline_id, &mut pointer, timeout)?;
         let bytes = serde_json::to_vec(&pointer).map_err(|_| CommitError::InvalidPointer)?;
         if bytes.len() > MAX_POINTER_BYTES {
             return Err(CommitError::PointerTooLarge);

@@ -282,7 +282,7 @@ fn stopped(run: Running, why: &str) -> ! {
     panic!("{why}\n{}", rendered(&output));
 }
 
-/// A bundle in a temporary directory with the example manifest and a connection to a destination.
+/// A bundle in a temporary directory with the example manifest and a pipeline to a destination.
 struct Bundle {
     root: PathBuf,
     store: PathBuf,
@@ -303,7 +303,7 @@ impl Bundle {
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
         let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(root.join("connections")).unwrap();
+        std::fs::create_dir_all(root.join("pipelines")).unwrap();
         std::fs::create_dir_all(root.join("manifests/webhook-feed")).unwrap();
         let mut manifest = EXAMPLE.to_owned();
         for (from, to) in webhook {
@@ -312,10 +312,10 @@ impl Bundle {
         }
         std::fs::write(root.join("manifests/webhook-feed/manifest.yaml"), manifest).unwrap();
         std::fs::write(
-            root.join("connections/connection.yaml"),
+            root.join("pipelines/pipeline.yaml"),
             format!(
                 "api_version: runnel/v1
-kind: connection
+kind: pipeline
 id: webhook-feed
 source:
   manifest: webhook-feed
@@ -399,10 +399,10 @@ streams:
     fn command(&self, args: &[&str]) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_runnel"));
         command
-            .current_dir(self.root.join("connections"))
+            .current_dir(self.root.join("pipelines"))
             .args(args)
             .env_remove("RUNNEL_CONTROL_BUCKET")
-            .env_remove("RUNNEL_CONNECTION_CONFIG_SHA256")
+            .env_remove("RUNNEL_PIPELINE_CONFIG_SHA256")
             .env_remove("RUNNEL_TEST_EGRESS_STRICT");
         for (key, value) in &self.env {
             command.env(key, value);
@@ -415,8 +415,8 @@ streams:
         self.command(&[
             "run",
             "--json",
-            "--connection",
-            "connection.yaml",
+            "--pipeline",
+            "pipeline.yaml",
             "--idempotency-key",
             key,
             "--webhook-port",
@@ -452,7 +452,7 @@ streams:
     }
 
     fn validate(&self) -> Output {
-        self.command(&["validate", "--json", "--connection", "connection.yaml"])
+        self.command(&["validate", "--json", "--pipeline", "pipeline.yaml"])
             .output()
             .expect("validate runnel")
     }
@@ -537,7 +537,7 @@ fn local_committed_token(store: &Path) -> Option<String> {
     if !objects_dir.is_dir() {
         return None;
     }
-    let marker = b"connections/webhook-feed/commit-pointer.json";
+    let marker = b"pipelines/webhook-feed/commit-pointer.json";
     // Superseded pointers can still be in the store while a newer one is, and a file can vanish
     // between the listing and the read, so every match counts and the largest token wins.
     let mut tokens = Vec::new();
@@ -965,10 +965,10 @@ fn a_failed_commit_is_not_acknowledged_and_the_resend_commits_after_recovery() {
 
 #[cfg(feature = "localfs")]
 #[test]
-fn a_webhook_connection_needs_a_port_and_a_declared_secret() {
+fn a_webhook_pipeline_needs_a_port_and_a_declared_secret() {
     let bundle = Bundle::local(&[]);
     let output = bundle
-        .command(&["run", "--json", "--connection", "connection.yaml"])
+        .command(&["run", "--json", "--pipeline", "pipeline.yaml"])
         .output()
         .unwrap();
     assert!(!output.status.success());
@@ -977,12 +977,12 @@ fn a_webhook_connection_needs_a_port_and_a_declared_secret() {
         "{}",
         rendered(&output)
     );
-    // A secret the connection does not supply is a start failure, never an open listener.
-    let manifest = bundle.root.join("connections/connection.yaml");
-    let connection = std::fs::read_to_string(&manifest).unwrap();
+    // A secret the pipeline does not supply is a start failure, never an open listener.
+    let manifest = bundle.root.join("pipelines/pipeline.yaml");
+    let pipeline = std::fs::read_to_string(&manifest).unwrap();
     std::fs::write(
         &manifest,
-        connection.replace(
+        pipeline.replace(
             &format!("  secrets:\n    signing_secret: env:{SECRET_ENV}\n"),
             "",
         ),
@@ -993,8 +993,8 @@ fn a_webhook_connection_needs_a_port_and_a_declared_secret() {
         .command(&[
             "run",
             "--json",
-            "--connection",
-            "connection.yaml",
+            "--pipeline",
+            "pipeline.yaml",
             "--webhook-port",
             &port,
         ])
@@ -1012,7 +1012,7 @@ fn a_public_looking_manifest_still_validates_without_network_access() {
     let _ = Path::new("");
 }
 
-/// `runnel serve` for the bundle's connection, on a free serve port.
+/// `runnel serve` for the bundle's pipeline, on a free serve port.
 #[cfg(feature = "localfs")]
 fn serve(bundle: &Bundle, extra: &[&str]) -> Running {
     serve_with(bundle, extra, &[])
@@ -1022,7 +1022,7 @@ fn serve(bundle: &Bundle, extra: &[&str]) -> Running {
 #[cfg(feature = "localfs")]
 fn serve_with(bundle: &Bundle, extra: &[&str], env: &[(&str, &str)]) -> Running {
     let port = free_port().to_string();
-    let mut args = vec!["serve", "--connection", "connection.yaml", "--port", &port];
+    let mut args = vec!["serve", "--pipeline", "pipeline.yaml", "--port", &port];
     args.extend_from_slice(extra);
     Running::new(
         bundle

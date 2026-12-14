@@ -12,6 +12,7 @@ api_version: runnel/v1
 kind: destination_manifest
 id: redshift
 destination_type: redshift
+stability: experimental
 dual_source: false
 cdc_supported: false
 repair:

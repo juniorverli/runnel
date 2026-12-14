@@ -10,8 +10,8 @@ pub(crate) fn test_manifest_inputs(streams: Vec<String>) -> ManifestInputs {
         schema_version: MANIFEST_INPUTS_SCHEMA_VERSION,
         source_sha256: "a".repeat(64),
         source_semantic_sha256: "b".repeat(64),
-        connection_sha256: "c".repeat(64),
-        connection_semantic_sha256: "d".repeat(64),
+        pipeline_sha256: "c".repeat(64),
+        pipeline_semantic_sha256: "d".repeat(64),
         destination_sha256: "e".repeat(64),
         destination_semantic_sha256: "f".repeat(64),
         source_type: Some(crate::sources::SourceType::API.as_str().into()),
@@ -26,7 +26,7 @@ pub(crate) fn test_manifest_inputs(streams: Vec<String>) -> ManifestInputs {
 #[allow(clippy::too_many_arguments)]
 pub(super) fn claim_run(
     store: &mut impl CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     run_id: &str,
     attempt_id: &str,
     owner: &str,
@@ -36,7 +36,7 @@ pub(super) fn claim_run(
 ) -> Result<(u64, u64), CommitError> {
     super::claim_run_with_manifest_inputs(
         store,
-        connection_id,
+        pipeline_id,
         run_id,
         attempt_id,
         owner,
@@ -349,11 +349,11 @@ pub(super) fn commit_for_test_with_inputs(
     timeout: std::time::Duration,
     manifest_inputs: ManifestInputs,
 ) -> Result<CommitReceipt, CommitError> {
-    let path = format!("connections/{}/commit-pointer.json", prepared.connection_id);
+    let path = format!("pipelines/{}/commit-pointer.json", prepared.pipeline_id);
     let before = store.read(&path, timeout)?.map(|object| object.generation);
     let (generation, fence) = claim_run_with_manifest_inputs(
         store,
-        &prepared.connection_id,
+        &prepared.pipeline_id,
         &prepared.run_id,
         &prepared.attempt_id,
         "test-owner",
@@ -378,7 +378,7 @@ pub(super) fn commit_for_test_with_inputs(
     if result.is_err() {
         let _ = finish_failed_run(
             store,
-            &prepared.connection_id,
+            &prepared.pipeline_id,
             &prepared.run_id,
             &prepared.attempt_id,
             "test-owner",
@@ -405,7 +405,7 @@ pub(super) fn object(path: &str, generation: u64) -> ObjectRef {
 pub(super) fn prepared(run: &str, stream: &str, mode: WriteMode, path: &str) -> PreparedStream {
     PreparedStream {
         source_schema_observation: None,
-        connection_id: "conn".into(),
+        pipeline_id: "conn".into(),
         run_id: run.into(),
         attempt_id: "attempt".into(),
         stream: stream.into(),
@@ -441,6 +441,7 @@ pub(super) fn incremental_prepared(
 pub(super) fn checkpoint(version: &str) -> CursorCheckpoint {
     CursorCheckpoint {
         boundary_records: Default::default(),
+        http_validators: None,
         schema_version: CURSOR_STATE_SCHEMA_VERSION,
         kind: super::CursorStateKind::Datetime,
         identity: CursorIdentity {
@@ -484,8 +485,7 @@ fn recovery_waits_out_the_tolerated_clock_skew_past_a_lease_deadline() {
         Err(CommitError::LeaseAlreadyHeld)
     );
     let pointer: CommitPointer =
-        serde_json::from_slice(&store.objects["connections/conn/commit-pointer.json"].bytes)
-            .unwrap();
+        serde_json::from_slice(&store.objects["pipelines/conn/commit-pointer.json"].bytes).unwrap();
     assert!(pointer.active_run.is_some());
     let past_skew = deadline + skew + ChronoDuration::seconds(1);
     recover_expired_run(
@@ -496,8 +496,7 @@ fn recovery_waits_out_the_tolerated_clock_skew_past_a_lease_deadline() {
     )
     .unwrap();
     let pointer: CommitPointer =
-        serde_json::from_slice(&store.objects["connections/conn/commit-pointer.json"].bytes)
-            .unwrap();
+        serde_json::from_slice(&store.objects["pipelines/conn/commit-pointer.json"].bytes).unwrap();
     assert!(pointer.active_run.is_none());
 }
 
@@ -532,8 +531,7 @@ fn a_failed_run_is_ended_through_a_transient_store_failure() {
     )
     .unwrap();
     let pointer: CommitPointer =
-        serde_json::from_slice(&store.objects["connections/conn/commit-pointer.json"].bytes)
-            .unwrap();
+        serde_json::from_slice(&store.objects["pipelines/conn/commit-pointer.json"].bytes).unwrap();
     assert!(pointer.active_run.is_none());
     assert_eq!(pointer.terminal_outcomes.len(), 1);
 }
@@ -553,7 +551,7 @@ fn a_rebase_refuses_a_deduplicated_view_that_changed_under_the_commit() {
         timeout,
     )
     .unwrap();
-    let before = store.objects["connections/conn/commit-pointer.json"].clone();
+    let before = store.objects["pipelines/conn/commit-pointer.json"].clone();
     // The next commit (a merged view) conflicts because the view was emptied under it.
     store.replace_view_on_cas = Some((store.cas_calls + 2, "items".into()));
     let result = commit_for_test(
@@ -568,8 +566,7 @@ fn a_rebase_refuses_a_deduplicated_view_that_changed_under_the_commit() {
     );
     assert_eq!(result, Err(CommitError::ConcurrentModification));
     let pointer: CommitPointer =
-        serde_json::from_slice(&store.objects["connections/conn/commit-pointer.json"].bytes)
-            .unwrap();
+        serde_json::from_slice(&store.objects["pipelines/conn/commit-pointer.json"].bytes).unwrap();
     assert!(
         pointer.streams["items"].objects.is_empty(),
         "the other writer's view stays: {:?}",
@@ -678,7 +675,7 @@ pub(super) fn synthetic_part(run: &str) -> String {
     format!("staging/conn/{run}/attempt/stream-00000/part-00000.avro")
 }
 
-/// A control store holding `runs` committed overwrite runs of one connection, its history
+/// A control store holding `runs` committed overwrite runs of one pipeline, its history
 /// archived exactly as the writer archives it. The first run is a real commit and the rest are
 /// appended to the pointer directly, so a large history costs no claim per run; their terminal
 /// records are not stored, which a lookup that stops at the chain never reads.
@@ -724,7 +721,7 @@ pub(super) fn synthetic_history_store_spaced(
         timeout,
     )
     .unwrap();
-    let path = "connections/conn/commit-pointer.json";
+    let path = "pipelines/conn/commit-pointer.json";
     let mut pointer: CommitPointer = serde_json::from_slice(&store.objects[path].bytes).unwrap();
     for index in 1..runs {
         let name = synthetic_run(index);

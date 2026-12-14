@@ -1,0 +1,11 @@
+# Example alert hook for runnel.service: systemd starts this template unit when runnel.service fails
+# (`OnFailure=runnel-failed@%n.service`), with `%i` set to the failed unit's name. Not tested in CI;
+# the statements about systemd here are unverified (written from memory).
+# Replace the ExecStart line with your own notification (a mail command, a webhook call). The line
+# below only writes one line to the journal so the failure is visible to a log alert.
+[Unit]
+Description=Report that %i failed
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/logger --priority daemon.err --tag runnel-alert "%i failed: see journalctl -u %i"

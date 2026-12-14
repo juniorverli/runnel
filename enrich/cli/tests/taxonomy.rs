@@ -1,6 +1,6 @@
 //! `runnel-enrich taxonomy propose` and `runnel-enrich taxonomy approve` through the binary, offline. A first run
 //! with the standard fake Vertex fills the result cache (transcripts and summaries); the smart
-//! connection that reads those summaries has no taxonomy yet;
+//! pipeline that reads those summaries has no taxonomy yet;
 //! a second fake answers the proposal calls, counts tokens by the characters of the text it is
 //! sent, and records what it saw.
 
@@ -114,11 +114,11 @@ fn cached(name: &str, on_version_change: &'static str) -> Cached {
     let (runner, _) = responder::start(Script::default());
     let mut settings = Settings::new("surveys-topic", &runner.endpoint);
     settings.ops = Ops::Summaries;
-    let connection = world.write_connection(&settings);
-    let (code, result, stderr) = world.run(&connection, "key-1");
+    let pipeline = world.write_pipeline(&settings);
+    let (code, result, stderr) = world.run(&pipeline, "key-1");
     assert_eq!(code, Some(0), "{result} {stderr}");
     assert_eq!(result["items"], MEMOS, "{result}");
-    // From here on the connection is the smart one: its transcripts and summaries are cached.
+    // From here on the pipeline is the smart one: its transcripts and summaries are cached.
     settings.ops = Ops::Smart;
     settings.on_version_change = on_version_change;
     Cached {
@@ -129,20 +129,20 @@ fn cached(name: &str, on_version_change: &'static str) -> Cached {
 }
 
 impl Cached {
-    /// The connection file, pointed at `endpoint`.
-    fn connection(&self, endpoint: &str) -> PathBuf {
+    /// The pipeline file, pointed at `endpoint`.
+    fn pipeline(&self, endpoint: &str) -> PathBuf {
         let mut settings = self.settings.clone();
         settings.endpoint = endpoint.to_owned();
-        self.world.write_connection(&settings)
+        self.world.write_pipeline(&settings)
     }
 
-    fn taxonomy(&self, connection: &Path, args: &[&str]) -> (Option<i32>, Value, String) {
+    fn taxonomy(&self, pipeline: &Path, args: &[&str]) -> (Option<i32>, Value, String) {
         let mut all = vec!["taxonomy"];
         all.extend_from_slice(args);
         all.push("--json");
         parsed(
             self.world
-                .enrich(&all, connection)
+                .enrich(&all, pipeline)
                 .output()
                 .expect("run runnel-enrich"),
         )
@@ -166,7 +166,7 @@ fn taxonomy_schema() -> jsonschema::Validator {
 }
 
 fn proposed(world: &Cached, fake: &FakeVertex, extra: &[&str]) -> (Option<i32>, Value, String) {
-    let connection = world.connection(&fake.endpoint);
+    let pipeline = world.pipeline(&fake.endpoint);
     let mut args = vec![
         "propose",
         "--sample-size",
@@ -175,7 +175,7 @@ fn proposed(world: &Cached, fake: &FakeVertex, extra: &[&str]) -> (Option<i32>, 
         CHUNK_TOKENS,
     ];
     args.extend_from_slice(extra);
-    world.taxonomy(&connection, &args)
+    world.taxonomy(&pipeline, &args)
 }
 
 #[test]
@@ -238,9 +238,9 @@ fn the_sample_is_the_same_for_the_same_seed_and_cache_and_differs_for_another_se
     let world = cached("tax-seed", "new_items_only");
     let (fake, _) = proposal_fake();
     let digest = |version: &str, seed: &str, size: &str| {
-        let connection = world.connection(&fake.endpoint);
+        let pipeline = world.pipeline(&fake.endpoint);
         let (code, result, stderr) = world.taxonomy(
-            &connection,
+            &pipeline,
             &[
                 "propose",
                 "--version",
@@ -267,10 +267,10 @@ fn nothing_cached_and_no_input_text_is_refused_before_any_call() {
     let (fake, _) = proposal_fake();
     let mut settings = Settings::new("surveys-topic", &fake.endpoint);
     settings.ops = Ops::Smart;
-    let connection = world.write_connection(&settings);
+    let pipeline = world.write_pipeline(&settings);
     let (code, _, stderr) = parsed(
         world
-            .enrich(&["taxonomy", "propose", "--json"], &connection)
+            .enrich(&["taxonomy", "propose", "--json"], &pipeline)
             .output()
             .unwrap(),
     );
@@ -291,11 +291,11 @@ fn approve_refuses_invalid_edits_and_changes_nothing() {
     let world = cached("tax-refuse", "new_items_only");
     let (fake, _) = proposal_fake();
     let draft = draft_of(&world, &fake);
-    let connection = world.connection(&fake.endpoint);
+    let pipeline = world.pipeline(&fake.endpoint);
     let target = world.world.dir.join("taxonomies/growth-topic.yaml");
     let approve = |file: &Path| {
         world.taxonomy(
-            &connection,
+            &pipeline,
             &[
                 "approve",
                 "--draft",
@@ -321,7 +321,7 @@ fn approve_refuses_invalid_edits_and_changes_nothing() {
 
     // A blank approver.
     let (code, _, stderr) = world.taxonomy(
-        &connection,
+        &pipeline,
         &[
             "approve",
             "--draft",
@@ -339,7 +339,7 @@ fn approve_stamps_and_writes_the_file_once_and_validate_then_accepts_it() {
     let world = cached("tax-approve", "new_items_only");
     let (fake, _) = proposal_fake();
     let draft = draft_of(&world, &fake);
-    let connection = world.connection(&fake.endpoint);
+    let pipeline = world.pipeline(&fake.endpoint);
     let target = world.world.dir.join("taxonomies/growth-topic.yaml");
     let args = [
         "approve",
@@ -349,7 +349,7 @@ fn approve_stamps_and_writes_the_file_once_and_validate_then_accepts_it() {
         "owner",
     ];
 
-    let (code, result, stderr) = world.taxonomy(&connection, &args);
+    let (code, result, stderr) = world.taxonomy(&pipeline, &args);
     assert_eq!(code, Some(0), "{result} {stderr}");
     assert_eq!(result["status"], "approved");
     assert!(
@@ -364,11 +364,11 @@ fn approve_stamps_and_writes_the_file_once_and_validate_then_accepts_it() {
     assert_eq!(approved["labels"], read_yaml(&draft)["labels"]);
     assert!(taxonomy_schema().is_valid(&approved));
 
-    // The connection validates with the approved file, and Runnel Enrich takes the labels from it.
+    // The pipeline validates with the approved file, and Runnel Enrich takes the labels from it.
     let (code, report, stderr) = parsed(
         world
             .world
-            .enrich(&["validate", "--json"], &connection)
+            .enrich(&["validate", "--json"], &pipeline)
             .output()
             .unwrap(),
     );
@@ -380,7 +380,7 @@ fn approve_stamps_and_writes_the_file_once_and_validate_then_accepts_it() {
 
     // The same version is approved once; an approved file is not a draft.
     let before = std::fs::read_to_string(&target).unwrap();
-    let (code, _, stderr) = world.taxonomy(&connection, &args);
+    let (code, _, stderr) = world.taxonomy(&pipeline, &args);
     assert_eq!(code, Some(2), "{stderr}");
     assert!(
         stderr.contains("ENR-TAXONOMY-VERSION-NOT-NEWER"),
@@ -393,7 +393,7 @@ fn approve_stamps_and_writes_the_file_once_and_validate_then_accepts_it() {
         "--by",
         "owner",
     ];
-    let (code, _, stderr) = world.taxonomy(&connection, &again);
+    let (code, _, stderr) = world.taxonomy(&pipeline, &again);
     assert_eq!(code, Some(2), "{stderr}");
     assert!(stderr.contains("ENR-TAXONOMY-ALREADY-APPROVED"), "{stderr}");
     assert_eq!(std::fs::read_to_string(&target).unwrap(), before);
@@ -410,9 +410,9 @@ fn approve_writes_the_backfill_stub_when_the_classification_reclassifies() {
     let world = cached("tax-backfill", "reclassify");
     let (fake, _) = proposal_fake();
     let draft = draft_of(&world, &fake);
-    let connection = world.connection(&fake.endpoint);
+    let pipeline = world.pipeline(&fake.endpoint);
     let (code, result, stderr) = world.taxonomy(
-        &connection,
+        &pipeline,
         &[
             "approve",
             "--draft",
@@ -423,7 +423,7 @@ fn approve_writes_the_backfill_stub_when_the_classification_reclassifies() {
     );
     assert_eq!(code, Some(0), "{result} {stderr}");
     let id = "surveys-topic-reclassify-growth_topic-v1";
-    assert_eq!(result["backfill"]["connection_id"], id, "{result}");
+    assert_eq!(result["backfill"]["pipeline_id"], id, "{result}");
     let manifest = world
         .world
         .dir
@@ -432,7 +432,7 @@ fn approve_writes_the_backfill_stub_when_the_classification_reclassifies() {
         .join("manifest.yaml");
     assert!(world.world.dir.join(format!("{id}.yaml")).exists());
     assert!(manifest.exists());
-    // The stub is a connection runnel-enrich accepts, over the main table's view, with its own table.
+    // The stub is a pipeline runnel-enrich accepts, over the main table's view, with its own table.
     let stub = world.world.dir.join(format!("{id}.yaml"));
     let (code, report, stderr) = parsed(
         world
@@ -447,7 +447,7 @@ fn approve_writes_the_backfill_stub_when_the_classification_reclassifies() {
     assert!(stub_text.contains("input.summary"), "{stub_text}");
     let view = read_yaml(&manifest);
     assert_eq!(
-        view["origin"]["connection_id"],
+        view["origin"]["pipeline_id"],
         "surveys-topic--memo_enrichment"
     );
 
@@ -459,7 +459,7 @@ fn approve_writes_the_backfill_stub_when_the_classification_reclassifies() {
         .replace("version: 1", "version: 2");
     std::fs::write(&again, text).unwrap();
     let (code, result, stderr) = world.taxonomy(
-        &connection,
+        &pipeline,
         &[
             "approve",
             "--draft",
@@ -470,7 +470,7 @@ fn approve_writes_the_backfill_stub_when_the_classification_reclassifies() {
     );
     assert_eq!(code, Some(0), "{result} {stderr}");
     assert_eq!(
-        result["backfill"]["connection_id"],
+        result["backfill"]["pipeline_id"],
         "surveys-topic-reclassify-growth_topic-v2"
     );
     assert_eq!(
@@ -542,7 +542,7 @@ fn a_proposal_counts_against_the_installation_total_in_the_ledger() {
     let ledger = world.world.dir.join("ledger");
     let ledger_text = ledger.display().to_string();
     let with = |limit: &str, fake: &FakeVertex| {
-        let connection = world.connection(&fake.endpoint);
+        let pipeline = world.pipeline(&fake.endpoint);
         let mut command = world.world.enrich(
             &[
                 "taxonomy",
@@ -553,7 +553,7 @@ fn a_proposal_counts_against_the_installation_total_in_the_ledger() {
                 CHUNK_TOKENS,
                 "--json",
             ],
-            &connection,
+            &pipeline,
         );
         command
             .env("RUNNEL_TOKEN_LIMIT", limit)

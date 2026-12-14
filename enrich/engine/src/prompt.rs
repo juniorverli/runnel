@@ -64,6 +64,9 @@ const CLASSIFICATION_PROMPT: &str = "Classify the input with the labels below. U
 pub(crate) struct Inputs<'a> {
     /// The input row's columns.
     pub columns: &'a Map<String, Value>,
+    /// The stage's allow-list of input columns and paths (`enrich.allow_input`): when set, only these
+    /// reach the prompt and the metadata template.
+    pub allow: Option<&'a [String]>,
     /// The text of the operation it reads, or of the input column: `None` for audio.
     pub text: Option<&'a str>,
 }
@@ -163,7 +166,10 @@ pub(crate) fn render_operation(
     audio: Option<AudioRef<'_>>,
 ) -> Result<Rendered, ItemError> {
     let operation = &plan.operation;
-    let input_row = Value::Object(inputs.columns.clone());
+    let input_row = Value::Object(match inputs.allow {
+        Some(allow) => crate::allow::project(inputs.columns, allow),
+        None => inputs.columns.clone(),
+    });
     let metadata = match &operation.metadata {
         Some(template) => Some(render(template, &input_row)?),
         None => None,
@@ -204,7 +210,7 @@ pub(crate) fn render_operation(
 pub(crate) fn request(
     plan: &PlannedOperation,
     rendered: Rendered,
-    connection: &str,
+    pipeline: &str,
     model: &crate::block::ModelConfig,
     max_output_tokens: u32,
 ) -> Result<ModelRequest, ItemError> {
@@ -216,7 +222,7 @@ pub(crate) fn request(
         seed: GENERATION_SEED,
         max_output_tokens,
         thinking_budget: model.thinking_budget.unwrap_or(0),
-        connection: connection.to_owned(),
+        pipeline: pipeline.to_owned(),
         operation: plan.operation.name.clone(),
     })
 }

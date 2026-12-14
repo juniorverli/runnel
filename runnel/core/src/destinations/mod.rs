@@ -7,7 +7,9 @@ mod capabilities;
 mod catalog;
 mod control;
 mod external_control;
-pub use catalog::{CatalogEntry, catalog_entry, catalog_ids, repair_dedup_declared};
+pub use catalog::{
+    CatalogEntry, catalog_entry, catalog_ids, repair_dedup_declared, stability_declared,
+};
 pub use external_control::{
     CONTROL_FIELD, CONTROL_SECRET_FIELD, ControlLocation, ControlReceipt, ControlReceiptReader,
     ControlledDestination, PublicationFacts, PublishFailure, PublishedStream, SharedHttp,
@@ -61,14 +63,14 @@ pub struct DestinationFlags {
     /// expired lease (see `TerminalOutcome::ended_by_expiry`); others keep that outcome final.
     pub retries_expired_runs: bool,
     /// The destination can land raw files beside its data (a stream's `files` block). Without it
-    /// the connection is refused with `files_unsupported_destination`.
+    /// the pipeline is refused with `files_unsupported_destination`.
     pub accepts_files: bool,
 }
 
-/// One selected connection stream, as offered to a destination contract during
+/// One selected pipeline stream, as offered to a destination contract during
 /// offline validation.
 pub struct StreamSelection {
-    /// Position of the selection in the connection's `streams` list.
+    /// Position of the selection in the pipeline's `streams` list.
     pub index: usize,
     /// Source stream name, for name-keyed object destination overrides.
     pub name: Option<String>,
@@ -158,7 +160,7 @@ pub trait DestinationContract: Send + Sync {
     }
 
     /// Validate the destination document against the selected streams. Called
-    /// only after the connection itself was checked; diagnostics are appended in
+    /// only after the pipeline itself was checked; diagnostics are appended in
     /// the returned order.
     fn validate(&self, destination: &Value, streams: &[StreamSelection]) -> Vec<Diagnostic>;
     /// Parse a destination document that already passed [`Self::validate`].

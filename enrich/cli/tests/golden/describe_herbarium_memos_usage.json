@@ -24,19 +24,19 @@
           "max_input_tokens_per_item": null,
           "max_output_tokens_per_item": 8192
         },
-        "connection": {
-          "key": "enrich.budget.max_tokens",
-          "max_tokens": 50000000,
-          "period": "day",
-          "remaining": 50000000,
-          "used": 0
-        },
         "global": {
           "key": "RUNNEL_TOKEN_LIMIT",
           "ledger": "<LEDGER>",
           "limit": 1000000,
           "period": "month",
           "remaining": 1000000,
+          "used": 0
+        },
+        "pipeline": {
+          "key": "enrich.budget.max_tokens",
+          "max_tokens": 50000000,
+          "period": "day",
+          "remaining": 50000000,
           "used": 0
         }
       },
@@ -55,9 +55,20 @@
       },
       "outputs": [
         {
-          "connection_id": "herbarium-memos-enriched--memo_enrichment",
           "operations": [
             {
+              "cost": {
+                "batch": null,
+                "mode": "online",
+                "model": "gemini-2.5-flash",
+                "model_overridden": false,
+                "online": {
+                  "input_audio_per_million": 1.0,
+                  "input_text_per_million": 0.3,
+                  "output_per_million": 2.5
+                },
+                "price_source": "enrich.model.pricing"
+              },
               "instructions": null,
               "kind": "transcription",
               "model": "gemini-2.5-flash",
@@ -66,6 +77,18 @@
               "reads": "audio"
             },
             {
+              "cost": {
+                "batch": null,
+                "mode": "online",
+                "model": "gemini-2.5-flash",
+                "model_overridden": false,
+                "online": {
+                  "input_audio_per_million": 1.0,
+                  "input_text_per_million": 0.3,
+                  "output_per_million": 2.5
+                },
+                "price_source": "enrich.model.pricing"
+              },
               "instructions": null,
               "kind": "sentiment",
               "model": "gemini-2.5-flash",
@@ -74,6 +97,18 @@
               "reads": "operation.transcript"
             },
             {
+              "cost": {
+                "batch": null,
+                "mode": "online",
+                "model": "gemini-2.5-flash",
+                "model_overridden": false,
+                "online": {
+                  "input_audio_per_million": 1.0,
+                  "input_text_per_million": 0.3,
+                  "output_per_million": 2.5
+                },
+                "price_source": "enrich.model.pricing"
+              },
               "instructions": null,
               "kind": "summary",
               "model": "gemini-2.5-flash",
@@ -82,6 +117,18 @@
               "reads": "operation.transcript"
             },
             {
+              "cost": {
+                "batch": null,
+                "mode": "online",
+                "model": "gemini-2.5-flash",
+                "model_overridden": false,
+                "online": {
+                  "input_audio_per_million": 1.0,
+                  "input_text_per_million": 0.3,
+                  "output_per_million": 2.5
+                },
+                "price_source": "enrich.model.pricing"
+              },
               "instructions": null,
               "kind": "classification",
               "model": "gemini-2.5-flash",
@@ -90,6 +137,18 @@
               "reads": "operation.summary"
             },
             {
+              "cost": {
+                "batch": null,
+                "mode": "online",
+                "model": "gemini-2.5-flash",
+                "model_overridden": false,
+                "online": {
+                  "input_audio_per_million": 1.0,
+                  "input_text_per_million": 0.3,
+                  "output_per_million": 2.5
+                },
+                "price_source": "enrich.model.pricing"
+              },
               "instructions": null,
               "kind": "classification",
               "model": "gemini-2.5-flash",
@@ -99,6 +158,7 @@
             }
           ],
           "order_by": "_runnel_enrich_enriched_at",
+          "pipeline_id": "herbarium-memos-enriched--memo_enrichment",
           "primary_key": [
             "survey_id",
             "memo_id"

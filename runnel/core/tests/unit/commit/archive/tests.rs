@@ -17,7 +17,7 @@ use std::time::Duration;
 // asserts that this budget expires.
 const T: Duration = Duration::from_secs(60);
 const CONN: &str = "conn";
-const POINTER: &str = "connections/conn/commit-pointer.json";
+const POINTER: &str = "pipelines/conn/commit-pointer.json";
 
 type Winner = Box<dyn FnOnce(&mut Store) + Send>;
 
@@ -151,8 +151,8 @@ fn inputs(streams: &[&str]) -> ManifestInputs {
         schema_version: MANIFEST_INPUTS_SCHEMA_VERSION,
         source_sha256: "a".repeat(64),
         source_semantic_sha256: "b".repeat(64),
-        connection_sha256: "c".repeat(64),
-        connection_semantic_sha256: "d".repeat(64),
+        pipeline_sha256: "c".repeat(64),
+        pipeline_semantic_sha256: "d".repeat(64),
         destination_sha256: "e".repeat(64),
         destination_semantic_sha256: "f".repeat(64),
         source_type: Some(crate::sources::SourceType::API.as_str().into()),
@@ -203,7 +203,7 @@ fn succeed_run(store: &mut Store, run: &str, streams: &[&str]) {
         .iter()
         .map(|stream| PreparedStream {
             source_schema_observation: None,
-            connection_id: CONN.into(),
+            pipeline_id: CONN.into(),
             run_id: run.into(),
             attempt_id: "attempt".into(),
             stream: (*stream).into(),
@@ -231,7 +231,7 @@ fn failed_outcome(store: &mut Store, run: &str) -> ObjectRef {
     let outcome = TerminalOutcome {
         source_schema_observations: Default::default(),
         schema_version: POINTER_SCHEMA_VERSION,
-        connection_id: CONN.into(),
+        pipeline_id: CONN.into(),
         run_id: run.into(),
         attempt_id: "attempt".into(),
         status: TerminalStatus::Failed,
@@ -281,7 +281,7 @@ fn history_entry(run: &str) -> CommittedRun {
 fn audit(reset: &str) -> StateResetAudit {
     StateResetAudit {
         schema_version: POINTER_SCHEMA_VERSION,
-        connection_id: CONN.into(),
+        pipeline_id: CONN.into(),
         stream_key: "items".into(),
         reset_id: reset.into(),
         reset_at: now(),
@@ -302,7 +302,7 @@ fn assert_within_window(pointer: &CommitPointer) {
 }
 
 #[test]
-fn small_connection_pointer_is_unchanged_and_writes_no_segment() {
+fn small_pipeline_pointer_is_unchanged_and_writes_no_segment() {
     let mut store = Store::default();
     for index in 0..40 {
         let run = format!("run-{index}");
@@ -587,7 +587,7 @@ fn a_missing_or_corrupt_segment_fails_closed() {
 }
 
 #[test]
-fn a_segment_from_another_connection_or_sequence_is_rejected() {
+fn a_segment_from_another_pipeline_or_sequence_is_rejected() {
     let mut store = archived_store();
     let pointer = store.pointer();
     let head = pointer.archive_head.clone().unwrap();
@@ -609,14 +609,14 @@ fn a_segment_from_another_connection_or_sequence_is_rejected() {
         });
         store.put_pointer(&forged);
     };
-    segment.connection_id = "other".into();
+    segment.pipeline_id = "other".into();
     forge(&mut store, &segment);
     assert_eq!(
         inspect_run_status(&mut store, CONN, "run-0", T),
         Err(CommitError::InvalidPointer)
     );
 
-    segment.connection_id = CONN.into();
+    segment.pipeline_id = CONN.into();
     segment.parent = Some(head.clone());
     forge(&mut store, &segment);
     assert_eq!(
@@ -1025,7 +1025,7 @@ fn realistic_object_lists_trigger_byte_archiving_through_real_writers() {
         let (generation, fence) = claim(&mut store, &run, &["items"]).unwrap();
         let prepared = PreparedStream {
             source_schema_observation: None,
-            connection_id: CONN.into(),
+            pipeline_id: CONN.into(),
             run_id: run.clone(),
             attempt_id: "attempt".into(),
             stream: "items".into(),
@@ -1183,7 +1183,7 @@ fn large_single_run_object_inventory_fails_closed_before_publication() {
     let (generation, fence) = claim(&mut store, "run-large", &["items"]).unwrap();
     let prepared = PreparedStream {
         source_schema_observation: None,
-        connection_id: CONN.into(),
+        pipeline_id: CONN.into(),
         run_id: "run-large".into(),
         attempt_id: "attempt".into(),
         stream: "items".into(),

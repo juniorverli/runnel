@@ -5,6 +5,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
+autotests = false
 description = "The Cloud Storage client port and its Google SDK implementation, shared by the GCS destination and the secret rotation guard."
 
 [dependencies]
@@ -30,3 +31,17 @@ url.workspace = true
 
 [lints]
 workspace = true
+
+[[test]]
+name = "integration"
+path = "tests/integration.rs"
+
+# standalone: ignored emulator test, named by .github/workflows/gate.yml and dev/scripts/test-gcs-emulator.sh (`--test emulator_gcs`); it reads the environment
+[[test]]
+name = "emulator_gcs"
+path = "tests/emulator_gcs.rs"
+
+# standalone: ignored emulator test, named by .github/workflows/gate.yml and dev/scripts/test-gcs-emulator.sh (`--test emulator_uploads`); it reads the environment
+[[test]]
+name = "emulator_uploads"
+path = "tests/emulator_uploads.rs"

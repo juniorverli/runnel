@@ -1,3 +1,5 @@
 # Tracked files that may contain a denied term for good. One entry per line: `<path> | <reason>`.
 # A path is a file, a folder ending in `/`, or a prefix and a suffix around one `*`.
 # An entry that matches no offending file fails the test, so this list cannot rot. Keep it short.
+docs/reference/source-conformance.md | names the `recordings` folder of the record and replay feature: stored HTTP exchanges of an API, not audio
+runnel/cli/tests/source_conformance.rs | reads the `recordings` folder of each source: stored HTTP exchanges of an API, not audio

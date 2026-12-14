@@ -46,7 +46,7 @@ impl<O: ObjectPort> MixedRecordSink<O> {
     pub(super) fn new(
         object_store: O,
         destination: &DestinationConfig,
-        connection_id: String,
+        pipeline_id: String,
         run_id: String,
         attempt_id: String,
         limits: BatchLimits,
@@ -54,7 +54,7 @@ impl<O: ObjectPort> MixedRecordSink<O> {
         let deduplicating = DeduplicatingRecordSink::new(
             BufferOnly,
             destination,
-            connection_id.clone(),
+            pipeline_id.clone(),
             run_id.clone(),
             attempt_id.clone(),
             limits,
@@ -62,7 +62,7 @@ impl<O: ObjectPort> MixedRecordSink<O> {
         let regular = ConfiguredRecordSink::new_regular(
             object_store,
             destination,
-            connection_id,
+            pipeline_id,
             run_id,
             attempt_id,
             limits,

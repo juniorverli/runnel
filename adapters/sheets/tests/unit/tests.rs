@@ -88,12 +88,12 @@ fn status(code: u16) -> HttpResponse {
 
 fn compiled(tab: &str, columns: &[&str], batch: u64) -> Value {
     let document = json!({"sheets": [{"name": tab, "columns": columns}]});
-    let connection = json!({
+    let pipeline = json!({
         "config": {"spreadsheet": SHEET_ID, "batch_size": batch},
         "streams": [{"name": tab, "sync_mode": "full_refresh"}],
     });
     GoogleSheetsSource
-        .compile_source_document(&document, &connection)
+        .compile_source_document(&document, &pipeline)
         .unwrap()
         .adapter_plan
 }
@@ -126,14 +126,14 @@ fn drive(plan: &Value, responses: Vec<HttpResponse>) -> Run {
 }
 
 #[test]
-fn compiles_a_declared_tab_with_the_connection_selection() {
+fn compiles_a_declared_tab_with_the_pipeline_selection() {
     let document = json!({"sheets": [{"name": "Orders", "columns": ["id", "name"]}]});
-    let connection = json!({
+    let pipeline = json!({
         "config": {"spreadsheet": format!("https://docs.google.com/spreadsheets/d/{SHEET_ID}/edit#gid=0")},
         "streams": [{"name": "Orders", "sync_mode": "full_refresh"}],
     });
     let plan = GoogleSheetsSource
-        .compile_source_document(&document, &connection)
+        .compile_source_document(&document, &pipeline)
         .unwrap();
     assert_eq!(plan.streams[0].name, "Orders");
     assert_eq!(
@@ -148,7 +148,7 @@ fn compiles_a_declared_tab_with_the_connection_selection() {
 #[test]
 fn refuses_incremental_unknown_fields_and_malformed_ids() {
     let good_document = json!({"sheets": [{"name": "Orders", "columns": ["id"]}]});
-    let good_connection = json!({
+    let good_pipeline = json!({
         "config": {"spreadsheet": SHEET_ID},
         "streams": [{"name": "Orders", "sync_mode": "full_refresh"}],
     });
@@ -169,14 +169,14 @@ fn refuses_incremental_unknown_fields_and_malformed_ids() {
         ),
         (
             json!({"sheets": [{"name": "Orders", "columns": ["id"], "range": "A:B"}]}),
-            good_connection.clone(),
+            good_pipeline.clone(),
         ),
         (
             json!({"sheets": [
                 {"name": "Orders", "columns": ["id"]},
                 {"name": "Orders", "columns": ["id"]},
             ]}),
-            good_connection.clone(),
+            good_pipeline.clone(),
         ),
         (
             good_document.clone(),
@@ -186,12 +186,12 @@ fn refuses_incremental_unknown_fields_and_malformed_ids() {
             }),
         ),
     ];
-    for (document, connection) in cases {
+    for (document, pipeline) in cases {
         assert!(
             GoogleSheetsSource
-                .compile_source_document(&document, &connection)
+                .compile_source_document(&document, &pipeline)
                 .is_err(),
-            "case should be refused: {document} {connection}"
+            "case should be refused: {document} {pipeline}"
         );
     }
 }

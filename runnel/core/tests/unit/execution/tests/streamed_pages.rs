@@ -200,12 +200,12 @@ impl CancellationPort for Flag {
 }
 
 fn plan_with(decoder: Value, path: Value, extra: impl FnOnce(&mut Value)) -> ExecutionPlan {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     let retriever = &mut source["streams"][0]["retriever"];
     retriever["decoder"] = decoder;
     retriever["record_selector"]["extractor"]["field_path"] = path;
     extra(&mut source);
-    let mut plan = compile(&source, &connection).unwrap();
+    let mut plan = compile(&source, &pipeline).unwrap();
     plan.set_resources(ResourceLimits {
         batch_records: 50,
         ..ResourceLimits::default()
@@ -247,7 +247,7 @@ fn run_lazy(plan: &ExecutionPlan, http: &mut Lazy, sink: &mut Batches) -> Result
 
 #[test]
 fn data_feed_streamed_pages_continue_through_future_records_to_the_clock_bound() {
-    let (mut source, connection) = client_side_source();
+    let (mut source, pipeline) = client_side_source();
     let cursor = source["streams"][0]["incremental_sync"]
         .as_object_mut()
         .unwrap();
@@ -262,7 +262,7 @@ fn data_feed_streamed_pages_continue_through_future_records_to_the_clock_bound()
         "pagination_strategy":{"type":"OffsetIncrement","page_size":2,"inject_on_first_request":true},
         "page_token_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"offset"}
     });
-    let mut plan = compile(&source, &connection).unwrap();
+    let mut plan = compile(&source, &pipeline).unwrap();
     plan.set_cursor_identity(crate::commit::CursorIdentity {
         manifest_version: "test".into(),
         manifest_sha256: "a".repeat(64),
@@ -736,7 +736,7 @@ fn incremental_checkpoint_plan() -> ExecutionPlan {
 
 /// The windowed incremental stream; `decoder` is the manifest's own, or none for the default.
 fn incremental_checkpoint_plan_of(decoder: Option<Value>, path: Value) -> ExecutionPlan {
-    let (mut source, mut connection) = documents();
+    let (mut source, mut pipeline) = documents();
     let retriever = &mut source["streams"][0]["retriever"];
     if let Some(decoder) = decoder {
         retriever["decoder"] = decoder;
@@ -750,8 +750,8 @@ fn incremental_checkpoint_plan_of(decoder: Option<Value>, path: Value) -> Execut
         "start_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"start"},
         "end_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"end"}
     });
-    connection["streams"][0]["sync_mode"] = json!("incremental");
-    let mut plan = compile(&source, &connection).unwrap();
+    pipeline["streams"][0]["sync_mode"] = json!("incremental");
+    let mut plan = compile(&source, &pipeline).unwrap();
     plan.set_cursor_identity(crate::commit::CursorIdentity {
         manifest_version: "test".into(),
         manifest_sha256: "a".repeat(64),

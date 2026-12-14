@@ -200,7 +200,7 @@ fn u12_t20_golden_help_json() {
     assert_eq!(actual["binary"], "runnel");
     assert_eq!(actual["version"], env!("CARGO_PKG_VERSION"));
 
-    #[cfg(not(feature = "iceberg"))]
+    #[cfg(not(feature = "iceberg-rest"))]
     {
         let mut actual_commands = actual.clone();
         actual_commands
@@ -249,20 +249,20 @@ fn u12_t20_golden_help_json() {
             .unwrap_or_else(|| panic!("missing command {path:?} in help --json"))
     };
 
-    let create = find(&["connection", "create"]);
+    let create = find(&["pipeline", "create"]);
     assert_eq!(create["effect"], "writes_files");
     let create_conflicts = create["conflicts"]
         .as_array()
-        .expect("connection create has conflicts");
+        .expect("pipeline create has conflicts");
     assert!(
         create_conflicts.contains(&serde_json::json!(["--interactive", "--yes"])),
-        "connection create conflicts should include [--interactive, --yes]: {create_conflicts:?}"
+        "pipeline create conflicts should include [--interactive, --yes]: {create_conflicts:?}"
     );
     let create_args = create["arguments"].as_array().unwrap();
     let mode = create_args
         .iter()
         .find(|a| a["long"] == "--mode")
-        .expect("connection create --mode");
+        .expect("pipeline create --mode");
     assert_eq!(mode["value_type"], "string");
     assert_eq!(mode["default"], "full_refresh");
     assert_eq!(
@@ -272,7 +272,7 @@ fn u12_t20_golden_help_json() {
     let value = create_args
         .iter()
         .find(|a| a["long"] == "--source-value")
-        .expect("connection create --source-value");
+        .expect("pipeline create --source-value");
     assert_eq!(value["value_name"], "NAME=VALUE");
     assert_eq!(value["value_type"], "key_value");
     assert_eq!(value["repeatable"], true);
@@ -285,7 +285,7 @@ fn u12_t20_golden_help_json() {
     assert_eq!(run["effect"], "writes_destination");
     assert_eq!(
         run["takes_documents"],
-        serde_json::json!(["connection:reads"])
+        serde_json::json!(["pipeline:reads"])
     );
 
     let state_reset = find(&["state", "reset"]);
@@ -297,7 +297,7 @@ fn u12_t20_golden_help_json() {
         validate["conflicts"]
             .as_array()
             .unwrap()
-            .contains(&serde_json::json!(["--connection", "--serve-project"]))
+            .contains(&serde_json::json!(["--pipeline", "--serve-project"]))
     );
 }
 
@@ -373,7 +373,7 @@ fn u12_t21_missing_argument_unknown_argument_and_missing_verb_name_the_help_path
             "manifest",
             &["import", "infer-schema", "detect-pagination"][..],
         ),
-        ("state", &["reset", "import"][..]),
+        ("state", &["show", "reset", "import"][..]),
     ] {
         let out = runnel(&[group]);
         assert_eq!(out.status.code(), Some(64), "group `{group}`");
@@ -492,7 +492,7 @@ fn u14_companions_section_lists_found_commands_and_missing_install_hint() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-#[cfg(not(feature = "iceberg"))]
+#[cfg(not(feature = "iceberg-rest"))]
 #[test]
 fn u14_t26_iceberg_maintain_without_feature_refuses_naming_the_feature() {
     let out = runnel(&["iceberg", "maintain"]);
@@ -557,7 +557,7 @@ fn exported_argument_ranges_match_the_parser_boundaries() {
         }
     }
     assert!(checked.contains(&(vec!["serve"], "--max-active-runs")));
-    #[cfg(feature = "iceberg")]
+    #[cfg(feature = "iceberg-rest")]
     assert!(
         checked
             .iter()

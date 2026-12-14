@@ -3,14 +3,14 @@
 //! A spreadsheet cannot fence a cursor, so the cursor, the run lease and the receipt of every run
 //! live in the control location of the destination document (a directory here). These runs prove
 //! what that gives: a second run reads from the cursor the first committed, a write whose
-//! acknowledgement was lost is sent again by the retry, two runs of one connection cannot both
+//! acknowledgement was lost is sent again by the retry, two runs of one pipeline cannot both
 //! write, and a pointer write that fails after the tab took the rows leaves the cursor where it
 //! was, so the retry writes them again (the delivery is at-least-once).
 
 #[path = "../../../dev/test-fixtures/src/buffered_run.rs"]
 mod buffered_run;
-#[path = "../../../dev/test-fixtures/src/connection.rs"]
-mod fixture_connection;
+#[path = "../../../dev/test-fixtures/src/pipeline.rs"]
+mod fixture_pipeline;
 #[path = "../../../dev/test-fixtures/src/incremental_run.rs"]
 mod incremental_run;
 
@@ -221,7 +221,7 @@ fn a_retry_after_a_lost_acknowledgement_writes_the_same_rows_again() {
     );
 }
 
-/// While one run writes, a second run of the same connection is refused: the lease is held, so
+/// While one run writes, a second run of the same pipeline is refused: the lease is held, so
 /// only one run at a time reaches the spreadsheet.
 #[test]
 fn two_competing_runs_do_not_both_write() {
@@ -267,7 +267,7 @@ fn two_competing_runs_do_not_both_write() {
         .unwrap()
         .take()
         .expect("the rival run happened");
-    assert_eq!(failure_code(&rival.result), "connection_active");
+    assert_eq!(failure_code(&rival.result), "pipeline_active");
     assert!(rival.writes().is_empty());
 }
 
@@ -354,7 +354,7 @@ fn an_incremental_selection_without_a_control_location_names_the_setting() {
 
 /// The write phase has the time the lease leaves, and no more. A spreadsheet that takes an hour
 /// to list its tabs has used it all: the write of the rows is never sent, so it cannot outlive the
-/// lease and overlap the next run of the connection.
+/// lease and overlap the next run of the pipeline.
 #[test]
 fn a_slow_spreadsheet_does_not_write_past_the_lease() {
     let (_documents, _, loaded) = setup("sheets-slow");

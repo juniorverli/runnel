@@ -1,14 +1,15 @@
 # Run status and Cloud Run logs
 
-`runnel status` is a read-only lookup scoped to the connection's commit pointer. It
-requires the Connection document (`--connection`) and logical Run ID (`--run-id`).
-The connection ID and control location (GCS bucket and prefix, BigQuery control bucket,
-or local DuckDB database path) are read from the Connection document. A connection with no commit
-pointer there is refused with `connection_not_found` (exit 2), never reported as an unknown run:
+`runnel status` is a read-only lookup scoped to the pipeline's commit pointer. It
+requires the Pipeline document (`--pipeline`) and, to look up one run, its logical Run ID (`--run-id`).
+Without `--run-id` it lists the newest runs instead (see [the list](#listing-the-newest-runs)).
+The pipeline ID and control location (GCS bucket and prefix, BigQuery control bucket,
+or local DuckDB database path) are read from the Pipeline document. A pipeline with no commit
+pointer there is refused with `pipeline_not_found` (exit 2), never reported as an unknown run:
 
 ```sh
 cargo run --locked -p runnel -- status \
-  --connection CONNECTION_FILE \
+  --pipeline PIPELINE_FILE \
   --run-id 00000000-0000-5000-8000-000000000000 \
   --json
 ```
@@ -35,13 +36,13 @@ published; the retried attempt's manifest lists only its own objects.
 A missing Run ID returns `RNL-STATUS-RUN-NOT-FOUND` (`404 run_not_found` over HTTP); malformed or inconsistent pointer state
 returns a safe error. Status never starts a run, recovers an expired lease, writes a
 manifest, or scans bucket prefixes. It does not require the source or destination
-configuration and does not access Secret Manager. It reads the connection pointer
+configuration and does not access Secret Manager. It reads the pipeline pointer
 and its exact referenced terminal record, without reading outputs or materializing a
-manifest. For GCS, the caller needs read access to the connection's `connections`,
+manifest. For GCS, the caller needs read access to the pipeline's `pipelines`,
 `commits`, and `outcomes` folders; provision `roles/storage.objectViewer` on those
 managed folders out of band when the operator does not already have that access. Do not grant operators Secret Manager access for status lookup.
 Older terminal outcomes and reset audits move out of the pointer into immutable
-segments under `connections/<connection_id>/pointer-archive/`, and status follows
+segments under `pipelines/<pipeline_id>/pointer-archive/`, and status follows
 them from the pointer. See [commit pointer archive](commit-pointer-archive.md) for
 the format, limits, rollback impact, and retention rules.
 
@@ -53,7 +54,7 @@ control-store paths or stored values. Use `runnel-ops history audit` for a read-
 pointer/archive-chain check, as described in the archive runbook. That command ships in the separate `runnel-ops` binary, which the `ops` image target builds.
 
 Run lifecycle events are emitted as one-line JSON on stderr with fields
-`run_id`, `invocation_id`, optional committed `attempt_id`, `connection_id`,
+`run_id`, `invocation_id`, optional committed `attempt_id`, `pipeline_id`,
 `source_sha256`, `stream_sha256`, `phase`, `state`,
 `error_code`, and `execution_reference`. The stream field is a SHA-256 fingerprint of the selected stream key, so arbitrary
 stream names never enter logs. Other values are safe identifiers or allowlisted
@@ -72,7 +73,7 @@ jsonPayload.run_id="00000000-0000-5000-8000-000000000000"
 ```
 
 While a GCS run extracts, a `runnel_run_progress` event per stream reports how far
-it got: `run_id`, `connection_id`, `stream_sha256`, `records` and `pages` handed to
+it got: `run_id`, `pipeline_id`, `stream_sha256`, `records` and `pages` handed to
 the destination so far, `checkpoints` committed (`commit_granularity:
 window`), and `elapsed_seconds`. It is emitted at each checkpoint, at most
 once a minute otherwise, and when the stream's output is finished. A stream that
@@ -84,7 +85,7 @@ serve` forwards these events with the lifecycle events.
 
 A run stopped by a budget (its outcome code is `execution_failed`, as for any failure of the
 extraction) emits one `runnel_run_budget_refused` event at `ERROR` severity before it ends. It carries
-`code: RNL-RUN-BUDGET`, `run_id`, `connection_id`, `stream_sha256` and `stream_index`, and the `limit`
+`code: RNL-RUN-BUDGET`, `run_id`, `pipeline_id`, `stream_sha256` and `stream_index`, and the `limit`
 that stopped the run: `memory` (the run's retained-memory budget refused an admission), `record` (one
 record is larger than `resources.record_bytes`, or a page passed the record or response limit while it was read),
 `records`, `pages`, `requests` or `partitions` (a quota at its ceiling). `remedy` names the setting that
@@ -115,7 +116,7 @@ prints a safe warning.
 GCS progress emits a warning event after extraction. `runnel serve` preserves the
 count and fixed warning in progress logs and successful run responses. No partition identifier or
 cursor value is included. These counts describe eviction operations, not unique
-partitions over the connection's lifetime.
+partitions over the pipeline's lifetime.
 
 An evicted partition starts again from the configured start date when it returns.
 Plain `append` can therefore contain repeated records; use `append_deduped` and
@@ -141,6 +142,21 @@ safe historical hashes remain unchanged. The guard does not repair previously
 collided state or reset it automatically. See
 [numeric partition and job identifiers](async-source-jobs.md#numeric-partition-and-job-identifiers)
 for the compatibility and replay guidance.
+
+## Listing the newest runs
+
+```sh
+runnel status --pipeline PIPELINE_FILE --limit 20 --json
+```
+
+The list holds up to `--limit` runs (1 to 100, default 10), newest first, each with `run_id`,
+`attempt_id`, `state`, `started_at`, `finished_at`, `rows`, `error_code` and `exit_code`; `more` says
+older runs exist and `active_run` names the run that holds the lease. It reads the pointer, then the
+terminal record of each listed run, and the archive segments only when the pointer's own history
+holds fewer runs than asked for. A run that found nothing new stores no record, so it is not listed.
+`exit_code` is derived from the stored outcome (`succeeded` 0, `failed` 3, `cancelled` 4) and is not
+a stored field. For the committed state of each stream (the last run, the output schema and the
+cursor) use `runnel state show --pipeline PIPELINE_FILE`; see [the CLI reference](../reference/cli.md#status-and-state-read-only).
 
 ## Runs with nothing new
 
@@ -214,7 +230,7 @@ the service's level, and it forwards only the lifecycle, progress, Iceberg full-
 publication events, not this one.
 
 When the Source lists `network.insecure_http_hosts`, each run also writes one `WARNING` event named
-`runnel_insecure_transport` before its first lifecycle event: `run_id`, `connection_id`,
+`runnel_insecure_transport` before its first lifecycle event: `run_id`, `pipeline_id`,
 `insecure_http_hosts` (the entries as written, no URL, path, query or secret) and
 `insecure_transport_warning`, the sentence that says credentials and data travel unencrypted, the
 server's identity is not verified and anyone on the network path can read or change them. `runnel serve`
@@ -244,8 +260,8 @@ stopped, or the snapshot is pending, to alert on, and `INFO` otherwise. See [des
 Events that describe the service or the process, not a run, carry no `run_id`:
 `runnel_serve_shutdown` (`NOTICE`) and `runnel_serve_shutdown_incomplete` (`WARNING`), both
 written by `runnel serve` when it stops, `runnel_serve_interval_skipped` (`INFO`), written with
-`connection_id` and `start_index` each time a scheduled `interval_seconds` start is skipped because the
-service's previous run still holds the run slot, `runnel_serve_backoff_skipped` (`WARNING`), written with `connection_id`, `start_index`, `failure_streak` and `backoff_seconds` each time a scheduled start falls inside the failure backoff that follows failed runs, and `runnel_serve_pubsub_run_failed` (`WARNING`),
+`pipeline_id` and `start_index` each time a scheduled `interval_seconds` start is skipped because the
+service's previous run still holds the run slot, `runnel_serve_backoff_skipped` (`WARNING`), written with `pipeline_id`, `start_index`, `failure_streak` and `backoff_seconds` each time a scheduled start falls inside the failure backoff that follows failed runs, and `runnel_serve_pubsub_run_failed` (`WARNING`),
 written each time `POST /pubsub` answers a redelivery of a failed or cancelled run with
 `run_already_failed`. The failed run's own lifecycle events carry its `run_id`. `runnel_serve_unauthorized` (`WARNING`)
 is written when a request fails the token check and is answered `401`. It carries `method` and `route` (`/run`, `/pubsub`,
@@ -256,14 +272,14 @@ event as `transform_serve_unauthorized`, with the route `/commit` or `other`.
 Probe configuration for Cloud Run: set the startup probe on `GET /readyz` and the liveness probe on
 `GET /healthz` (see [Cloud Run scheduling](cloud-run-scheduling.md#health-probes) for the values). `/readyz` answers
 `200 {"ready":true,"checks":{...}}` only when the configuration loads and validates, the secret backend serves every
-secret reference of the connection, and the control store answers a read of the connection's commit pointer path;
+secret reference of the pipeline, and the control store answers a read of the pipeline's commit pointer path;
 otherwise it answers `503 {"ready":false,"checks":{...}}` and each failing check is `"fail"` (`configuration`,
 `secrets`, `control_store`). The check logs nothing: a failing `/readyz` is read from the probe's own status, and the
 answer names no reference, path or error text. Results are cached for 5 s. `/healthz` is liveness only. A client that
 holds a connection without finishing its request is answered `408` after 10 s (head) or 30 s (body); see
 [server timeouts](cloud-run-scheduling.md#server-timeouts-and-limits).
 
-When a Connection configures `interval_seconds`, a scheduled `POST /run` request answers after the
+When a Pipeline configures `interval_seconds`, a scheduled `POST /run` request answers after the
 loop completes (and every slot is released) with `200` if every started run succeeded (idle counts
 as success) or `502` if any started run failed. The JSON body lists all started runs in order and
 the skipped count:
@@ -272,7 +288,7 @@ the skipped count:
 {"runs":[{"run_id":"...","status":"succeeded","idle":false,"reused":false}],"skipped":0}
 ```
 
-A run refused with `connection_active` adds to `skipped` and does not mark the response `502`.
+A run refused with `pipeline_active` adds to `skipped` and does not mark the response `502`.
 
 A stored failure of a Pub/Sub run is acknowledged, and its objects reach the view on the next notification that
 the service accepts. See [Cloud Run scheduling](cloud-run-scheduling.md) for the staleness bound and the dead-letter topic.
@@ -287,6 +303,7 @@ the service accepts. See [Cloud Run scheduling](cloud-run-scheduling.md) for the
 | `2` | The run could not start from its input (configuration, idempotency key). |
 | `3` | The run started and failed. A stored failure returned again also exits `3`. |
 | `4` | The run was cancelled by SIGTERM or SIGINT. |
+| `75` | The run was refused because another run holds the pipeline (`pipeline_active`). Nothing started; retry later with the same idempotency key. The value is `EX_TEMPFAIL` of the BSD `sysexits.h` convention. |
 | `101` | A panic reached the top of the process on its main thread. |
 
 Exit code `101` is Rust's status for an uncaught panic. The process writes no run outcome for it.
@@ -303,13 +320,13 @@ event at severity `ERROR`, and it is written at every level, even `error`:
 | `panic_payload` | `static` for a string literal, `formatted` for run-time text, `other` for a payload that is not text |
 | `location` | The `file:line` of the panic |
 | `run_id` | The run ID, when the panic happened inside a run after the run ID was chosen |
-| `connection_id` | The connection ID, when the panic happened inside a run |
+| `pipeline_id` | The pipeline ID, when the panic happened inside a run |
 
 `runnel serve` forwards `runnel_panic` with those fields, so a child's panic appears in the
 service log. A stack overflow, an abort or a signal writes no such line; expiry recovers those
 runs in the same way.
 
-A panic does not advance the run. It writes no outcome and no pointer, so the connection's
+A panic does not advance the run. It writes no outcome and no pointer, so the pipeline's
 lease stays held until it expires. Nothing releases a lease on a panic: the only releases are a
 commit, the release of an idle run and expiry, and a release that runs while the stack unwinds would write to the control
 store from a failing process and would skip the expiry count. Expiry is the recovery path.
@@ -418,12 +435,12 @@ is not kept. Those need a persisted-record change, which is deferred.
 Use `runnel state reset` only when you intend to replay an incremental stream, or to let it continue under a
 new identity (see [Continuing under a new identity](#continuing-under-a-new-identity)). The stored key is the
 JSON tuple `[namespace-or-null, stream-name]`; the confirmation value must exactly match that serialized key.
-Reset refuses any connection with an active run, including one whose lease deadline has passed.
+Reset refuses any pipeline with an active run, including one whose lease deadline has passed.
 
 For the one stream, a reset:
 
 - clears its cursor checkpoint;
-- for BigQuery, drops its committed table reference, so the next run re-syncs into the connection-scoped
+- for BigQuery, drops its committed table reference, so the next run re-syncs into the pipeline-scoped
   table;
 - releases the output identity of its committed GCS view, so the next publication may continue that view
   under another identity (below).
@@ -435,7 +452,7 @@ value.
 
 ```sh
 cargo run --locked -p runnel -- state reset \
-  --connection CONNECTION_FILE \
+  --pipeline PIPELINE_FILE \
   --stream-key items \
   --confirm items
 ```
@@ -455,7 +472,7 @@ longer shows what that attempt cleared.
 
 Source data may replay from its configured start after reset. For an append stream, rows already in the folder
 replay as duplicates unless they are removed or ignored first. State remains absent until a complete
-selected-stream incremental commit advances it. Run `runnel status` and inspect the connection pointer's
+selected-stream incremental commit advances it. Run `runnel status` and inspect the pipeline pointer's
 `state_reset_audits` for the durable audit history. Older audits move into the
 [commit pointer archive](commit-pointer-archive.md).
 
@@ -463,7 +480,7 @@ selected-stream incremental commit advances it. Run `runnel status` and inspect 
 
 A committed GCS view is written under one output identity. For a date-partitioned stream with a transformation
 outside the partition-composition-safe set, the identity also hashes the configuration keys the stream's
-definition references, its resolved definition, and its partition composition. A connection whose config sets
+definition references, its resolved definition, and its partition composition. A pipeline whose config sets
 a window bound (for example `end_date` on a backfill) and its live continuation without it therefore have
 different identities, even when the rows have the same columns. Without a reset, an append under the other
 identity is refused with the `AppendIdentityMismatch` commit error, and the refusal stays.
@@ -478,7 +495,7 @@ hold:
 So the columns must be unchanged, and only the partition composition may differ.
 
 The accepted append then goes to the same view and the same raw folder. The folder comes from `raw_path` and
-`raw_name`, not from the identity, so its owner marker still names the same connection and stream. The parts
+`raw_name`, not from the identity, so its owner marker still names the same pipeline and stream. The parts
 committed before the reset stay in the view in their order, the view takes the new identity, and the identity
 it held is kept in the view's `previous_identities` list. The view does not tag each part with an identity, so
 that list is the record of when the identity changed.
@@ -488,18 +505,18 @@ old identity ends the release too, so a later append under the new identity is r
 replaces the view and its `previous_identities` list.
 
 A reset does not release a column change. An added, removed or retyped column, or a changed format, still
-refuses the append. Such a stream needs an overwrite run for its folder, or a new connection and a new raw
+refuses the append. Such a stream needs an overwrite run for its folder, or a new pipeline and a new raw
 folder, as described in [Binding an incremental cursor to a source](source-identity.md). A reset also does not
 drop a live full-refresh continuation, which keeps refusing a different identity.
 
 ## Validate an Airbyte cursor import
 
-Before migrating an incremental connection, inspect an exported Airbyte cursor
+Before migrating an incremental pipeline, inspect an exported Airbyte cursor
 state without contacting a cloud provider or changing Runnel state:
 
 ```sh
 cargo run --locked -p runnel -- state import --from airbyte --dry-run \
-  --connection connection.yaml \
+  --pipeline pipeline.yaml \
   --state-file airbyte-state.json \
   --json
 ```
@@ -514,8 +531,8 @@ resolved parent set fails without changing Runnel state. `ListPartitionRouter`
 membership is checked locally against its configured values.
 
 After reviewing the dry run, omit `--dry-run` to import the state into the control
-bucket named by the Connection's destination. Use `--replace` only when replacing an existing cursor checkpoint is
-intentional. Recover any expired run first; import refuses an active connection
+bucket named by the Pipeline's destination. Use `--replace` only when replacing an existing cursor checkpoint is
+intentional. Recover any expired run first; import refuses an active pipeline
 run. Its immutable audit event contains cursor hashes, while raw cursor values
 are published only in the versioned commit-pointer state.
 
@@ -549,7 +566,7 @@ schema-only Parquet part for an empty replacement.
 ## Source schema observations
 
 Source-schema observations report `examined`, `matching`, and `mismatching`
-counts per stream. They observe rows after source normalization, before connection
+counts per stream. They observe rows after source normalization, before pipeline
 filtering or destination mapping, and count only successful page handoffs.
 `schemas_validated` retains its existing meaning: matching source rows. A stream
 without a usable source validator has no observations; it does not accumulate

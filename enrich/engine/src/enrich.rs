@@ -1,4 +1,4 @@
-//! Parses and checks the `enrich` block of a Connection document. Every refusal is collected, so
+//! Parses and checks the `enrich` block of a Pipeline document. Every refusal is collected, so
 //! one run reports them all, each with its JSON pointer and a registered `ENR-*` code.
 
 use std::collections::BTreeSet;
@@ -7,7 +7,7 @@ use serde_json::{Map, Value};
 
 use crate::block::{
     AudioConfig, AudioPick, BatchConfig, BudgetConfig, EnrichBlock, LimitsConfig, Mode,
-    ModelConfig, OutputSpec, Period, Pricing, Provider, RateConfig, Recency, SkipConfig,
+    ModelConfig, OutputSpec, Period, Pricing, Provider, RateConfig, Recency, SkipConfig, Source,
 };
 use crate::diagnostics::Diagnostic;
 use crate::operations::read_operations;
@@ -21,7 +21,7 @@ pub(crate) const MAX_OPERATIONS: usize = 32;
 const MAX_KEY_COLUMNS: usize = 16;
 pub(crate) const MAX_NAME_BYTES: usize = 64;
 
-/// The default names of the columns Runnel puts on a record row of a raw-file connection.
+/// The default names of the columns Runnel puts on a record row of a raw-file pipeline.
 const DEFAULT_PATH: &str = "_runnel_file_path";
 const DEFAULT_SHA256: &str = "_runnel_file_sha256";
 const DEFAULT_CONTENT_TYPE: &str = "_runnel_file_content_type";
@@ -56,21 +56,21 @@ const ONLY_CODES: ListCodes = ListCodes {
     stream: "ENR-ONLY-LIST-INVALID",
 };
 
-/// Parses `block` (the value of `enrich`) against its Connection document. `input_columns` are the
+/// Parses `block` (the value of `enrich`) against its Pipeline document. `input_columns` are the
 /// columns the input rows are known to have, when the caller knows them (a `files` source that
 /// declares its columns). They are the names an operation may not take and the columns `from:
 /// input.<column>` may read. `None` means unknown: those two checks are skipped.
 pub fn parse(
     block: &Value,
-    connection: &Value,
+    pipeline: &Value,
     input_columns: Option<&BTreeSet<String>>,
 ) -> Result<EnrichBlock, Vec<Diagnostic>> {
-    let mut reader = Reader::new("connection");
-    if connection.get("transform").is_some() {
+    let mut reader = Reader::new("pipeline");
+    if pipeline.get("transform").is_some() {
         reader.push(
             "ENR-TRANSFORM-BLOCK-PRESENT",
             "/transform",
-            "A connection holds a transform block or an enrich block, not both: run the transform on the connection that reads this one's output.",
+            "A pipeline holds a transform block or an enrich block, not both: run the transform on the pipeline that reads this one's output.",
         );
     }
     let Some(map) = reader.object(block, "/enrich") else {
@@ -79,8 +79,19 @@ pub fn parse(
     reader.only(
         map,
         &[
-            "stream", "skip", "only", "recency", "mode", "batch", "audio", "model", "rate",
-            "budget", "limits", "outputs",
+            "stream",
+            "skip",
+            "only",
+            "recency",
+            "allow_input",
+            "mode",
+            "batch",
+            "audio",
+            "model",
+            "rate",
+            "budget",
+            "limits",
+            "outputs",
         ],
         "/enrich",
     );
@@ -102,7 +113,7 @@ pub fn parse(
         "a stream name",
     );
     if let Some(stream) = &stream {
-        let streams: Vec<&str> = connection
+        let streams: Vec<&str> = pipeline
             .get("streams")
             .and_then(Value::as_array)
             .into_iter()
@@ -113,7 +124,7 @@ pub fn parse(
             reader.push(
                 "ENR-STREAM-UNKNOWN",
                 "/enrich/stream",
-                "The stream is not one of the connection's streams.",
+                "The stream is not one of the pipeline's streams.",
             );
         }
     }
@@ -122,7 +133,7 @@ pub fn parse(
         &mut reader,
         skip.as_ref(),
         stream.as_ref(),
-        connection,
+        pipeline,
         "/enrich/skip/stream",
         SKIP_CODES,
     );
@@ -131,11 +142,12 @@ pub fn parse(
         &mut reader,
         only.as_ref(),
         stream.as_ref(),
-        connection,
+        pipeline,
         "/enrich/only/stream",
         ONLY_CODES,
     );
     let recency = read_recency(&mut reader, map.get("recency"), input_columns);
+    let allow_input = read_allow_input(&mut reader, map.get("allow_input"), input_columns);
     let batch = read_batch(&mut reader, map.get("batch"), mode);
     let audio = read_audio(&mut reader, map.get("audio"));
     let model = read_model(&mut reader, map.get("model"));
@@ -151,6 +163,9 @@ pub fn parse(
         declared: input_columns,
     };
     let outputs = read_outputs(&mut reader, map.get("outputs"), &inputs);
+    if let Some(allow) = &allow_input {
+        check_reads_allowed(&mut reader, &outputs, allow);
+    }
     if !reader.errors.is_empty() {
         return Err(reader.errors);
     }
@@ -162,6 +177,7 @@ pub fn parse(
         skip,
         only,
         recency,
+        allow_input,
         mode,
         batch,
         audio,
@@ -181,7 +197,7 @@ pub(crate) struct Inputs<'a> {
     pub(crate) declared: Option<&'a BTreeSet<String>>,
 }
 
-/// A key list: a file or a stream of the connection that holds the keys, and the input column and the
+/// A key list: a file or a stream of the pipeline that holds the keys, and the input column and the
 /// list column they are matched on.
 fn read_list(
     reader: &mut Reader,
@@ -227,20 +243,20 @@ fn read_list(
     })
 }
 
-/// A list that reads a stream must read a stream of the connection that is not the input stream and
+/// A list that reads a stream must read a stream of the pipeline that is not the input stream and
 /// is selected with `full_refresh`, so that every run reads every key.
 fn check_list_stream(
     reader: &mut Reader,
     list: Option<&SkipConfig>,
     input: Option<&String>,
-    connection: &Value,
+    pipeline: &Value,
     at: &str,
     codes: ListCodes,
 ) {
     let Some(list_stream) = list.and_then(|list| list.stream.as_ref()) else {
         return;
     };
-    let selected = connection
+    let selected = pipeline
         .get("streams")
         .and_then(Value::as_array)
         .and_then(|streams| {
@@ -294,6 +310,77 @@ fn read_recency(
         column: column?,
         max_age_days: days? as u32,
     })
+}
+
+/// The allow-list of input fields: columns, or paths into a JSON column. Each entry is a name or
+/// names joined by dots; its first name must be an input column when the caller declares them.
+fn read_allow_input(
+    reader: &mut Reader,
+    value: Option<&Value>,
+    input_columns: Option<&BTreeSet<String>>,
+) -> Option<Vec<String>> {
+    let at = "/enrich/allow_input";
+    let value = value?;
+    let Some(items) = value.as_array() else {
+        reader.invalid(at, "a list of input columns or paths");
+        return None;
+    };
+    if items.is_empty() || items.len() > crate::allow::MAX_ENTRIES {
+        reader.invalid(at, "1 to 64 entries");
+        return None;
+    }
+    let mut found: Vec<String> = Vec::new();
+    for (index, item) in items.iter().enumerate() {
+        let here = format!("{at}/{index}");
+        let Some(text) = item
+            .as_str()
+            .filter(|text| crate::allow::segments(text).is_some())
+        else {
+            reader.invalid(
+                &here,
+                "a column name, or names joined by dots (`column.key.key`, at most 8 names)",
+            );
+            continue;
+        };
+        if found.iter().any(|entry| entry == text) {
+            reader.invalid(&here, "an entry that is not repeated");
+            continue;
+        }
+        let column = text.split('.').next().unwrap_or(text);
+        if input_columns.is_some_and(|declared| !declared.contains(column)) {
+            reader.push_detail(
+                "ENR-ALLOW-PATH-UNKNOWN",
+                &here,
+                "An allow_input entry starts with a name that is not an input column.",
+                format!("`{text}`"),
+            );
+            continue;
+        }
+        found.push(text.to_owned());
+    }
+    Some(found)
+}
+
+/// An operation that reads `input.<column>` reads a whole column, so the list must name it.
+fn check_reads_allowed(reader: &mut Reader, outputs: &[OutputSpec], allow: &[String]) {
+    for output in outputs {
+        for operation in &output.operations {
+            if let Source::Input(column) = &operation.from
+                && !allow.iter().any(|entry| entry == column)
+            {
+                reader.push_detail(
+                    "ENR-INPUT-NOT-ALLOWED",
+                    &format!(
+                        "/enrich/outputs/{}/operations/{}/from",
+                        segment(&output.table),
+                        segment(&operation.name)
+                    ),
+                    "An operation reads an input column that enrich.allow_input does not list.",
+                    format!("`input.{column}`"),
+                );
+            }
+        }
+    }
 }
 
 /// The `batch` block: valid only with `mode: batch`, where the defaults fill what it leaves out.

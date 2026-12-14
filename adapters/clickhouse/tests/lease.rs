@@ -84,7 +84,7 @@ impl HttpPort for Server {
 
 fn lease(run: &str) -> Lease {
     Lease {
-        connection_id: "conn".to_owned(),
+        pipeline_id: "conn".to_owned(),
         run_id: run.to_owned(),
         attempt_id: "a1".to_owned(),
         owner: format!("owner-{run}"),

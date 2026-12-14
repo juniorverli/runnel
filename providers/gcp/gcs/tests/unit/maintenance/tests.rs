@@ -39,7 +39,7 @@ fn written_at(control: &Store, path: &str, at: DateTime<Utc>) {
         .insert(path.to_owned(), at);
 }
 
-/// Mark `run` as the connection's active run, its lease running until tomorrow.
+/// Mark `run` as the pipeline's active run, its lease running until tomorrow.
 fn hold_lease(control: &mut Store, run: &str) {
     let path = pointer_path(CONN);
     let stored = CommitControlPort::read(control, &path, T).unwrap().unwrap();
@@ -76,7 +76,7 @@ fn pass(
     let mut data = data_of(control);
     let streams = streams();
     let target = MaintenanceTarget {
-        connection_id: CONN,
+        pipeline_id: CONN,
         prefix: PREFIX,
         flat_parts: flat.then(|| target(&streams)),
         files: None,
@@ -194,7 +194,7 @@ fn raw_files_a_committed_view_references_are_never_removed() {
 fn unreachable_run_index_objects_go_and_a_pointer_without_an_index_is_no_error() {
     let (mut control, _) = committed_store(0);
     let stray = format!(
-        "{PREFIX}/_runnel/control/connections/{CONN}/run-index/root-{}.json",
+        "{PREFIX}/_runnel/control/pipelines/{CONN}/run-index/root-{}.json",
         "a".repeat(64)
     );
     ObjectPort::put(&mut control, &stray, b"{}".to_vec(), T).unwrap();
@@ -363,7 +363,7 @@ fn lines(_: &str, bytes: &[u8]) -> Result<Vec<String>, ()> {
 }
 
 #[test]
-fn a_pass_collects_orphan_files_only_for_a_connection_that_lands_files() {
+fn a_pass_collects_orphan_files_only_for_a_pipeline_that_lands_files() {
     let (mut control, _) = committed_store(0);
     let orphan = format!("{PREFIX}/raw/{CONN}/_files/items/orphan.opus");
     ObjectPort::put(&mut control, &orphan, b"x".to_vec(), T).unwrap();
@@ -375,7 +375,7 @@ fn a_pass_collects_orphan_files_only_for_a_connection_that_lands_files() {
     let selected = vec![KEY.to_owned()];
     let files = MaintenanceFiles {
         target: FilesTarget {
-            connection_id: CONN,
+            pipeline_id: CONN,
             prefix: PREFIX,
             raw_path: CONN,
             file_streams: &file_streams,
@@ -385,7 +385,7 @@ fn a_pass_collects_orphan_files_only_for_a_connection_that_lands_files() {
     };
     let mut data = data_of(&control);
     let mut target = MaintenanceTarget {
-        connection_id: CONN,
+        pipeline_id: CONN,
         prefix: PREFIX,
         flat_parts: None,
         files: None,

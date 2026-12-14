@@ -15,6 +15,7 @@ api_version: runnel/v1
 kind: destination_manifest
 id: snowflake
 destination_type: snowflake
+stability: experimental
 dual_source: false
 cdc_supported: false
 repair:

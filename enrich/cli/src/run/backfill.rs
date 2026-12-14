@@ -3,11 +3,11 @@ use std::time::Duration;
 
 use runnel_core::destinations::DestinationStore;
 
-/// Control port for `runnel-enrich run --backfill`: keeps the input connection's control records in an
+/// Control port for `runnel-enrich run --backfill`: keeps the input pipeline's control records in an
 /// in-memory overlay so its cursor is neither read nor moved, while routing output-table commits,
 /// output verification, view reads and `flat_parts` cleanup to the real destination store.
 pub(super) struct BackfillControl {
-    pub(super) input_connection: String,
+    pub(super) input_pipeline: String,
     pub(super) memory: crate::plan::Overlay,
     pub(super) real: DestinationStore,
 }
@@ -15,7 +15,7 @@ pub(super) struct BackfillControl {
 impl BackfillControl {
     fn is_input_path(&self, path: &str) -> bool {
         [
-            "connections/",
+            "pipelines/",
             "runs/",
             "commits/",
             "outcomes/",
@@ -24,7 +24,7 @@ impl BackfillControl {
         .iter()
         .any(|root| {
             path.strip_prefix(root)
-                .and_then(|rest| rest.strip_prefix(self.input_connection.as_str()))
+                .and_then(|rest| rest.strip_prefix(self.input_pipeline.as_str()))
                 .is_some_and(|rest| rest.starts_with('/'))
         })
     }

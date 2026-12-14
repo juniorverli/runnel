@@ -32,7 +32,7 @@ fn committed_bigquery_run() -> Store {
     };
     store
         .create_immutable(
-            "connections/conn/commit-pointer.json",
+            "pipelines/conn/commit-pointer.json",
             serde_json::to_vec(&pointer).unwrap(),
             timeout,
         )
@@ -164,7 +164,7 @@ fn status_projection_reports_pending_and_terminal_manifest_reference() {
 #[test]
 fn status_projection_reports_the_estimate_a_run_recorded() {
     let value = status_value(
-        "connection",
+        "pipeline",
         "run",
         runnel_core::commit::RunInspection::Terminal(Box::new(
             runnel_core::commit::TerminalRunStatus {
@@ -192,7 +192,7 @@ fn status_projection_reports_the_estimate_a_run_recorded() {
 #[test]
 fn status_projection_preserves_failed_http_evidence() {
     let value = status_value(
-        "connection",
+        "pipeline",
         "run",
         runnel_core::commit::RunInspection::Terminal(Box::new(
             runnel_core::commit::TerminalRunStatus {
@@ -290,24 +290,24 @@ fn golden_status_manifest_is_the_gcs_uri_and_null_for_the_other_types() {
 }
 
 #[test]
-fn status_refuses_a_connection_with_no_pointer_under_the_given_prefix() {
+fn status_refuses_a_pipeline_with_no_pointer_under_the_given_prefix() {
     let mut store = committed_bigquery_run();
     let (exit_code, value) = status_of_existing(
         &mut store,
         "gs://example-bucket/other-prefix/_runnel/",
-        "missing-connection",
+        "missing-pipeline",
         "run-1",
         &runnel_core::execution::NeverCancelled,
     );
     assert_eq!(exit_code, 2, "{value}");
-    assert_eq!(value["code"], "connection_not_found");
+    assert_eq!(value["code"], "pipeline_not_found");
     assert!(
         value["message"]
             .as_str()
             .unwrap()
             .contains("gs://example-bucket/other-prefix/_runnel/")
     );
-    // The connection that exists is read as before.
+    // The pipeline that exists is read as before.
     let (exit_code, value) = status_of_existing(
         &mut store,
         "gs://example-bucket/_runnel/",
@@ -315,5 +315,72 @@ fn status_refuses_a_connection_with_no_pointer_under_the_given_prefix() {
         "run-unknown",
         &runnel_core::execution::NeverCancelled,
     );
-    assert_ne!(value["code"], "connection_not_found", "{exit_code} {value}");
+    assert_ne!(value["code"], "pipeline_not_found", "{exit_code} {value}");
+}
+
+fn listed_runs() -> serde_json::Value {
+    let run = |state: &'static str, id: &str, rows: u64, error: Option<&str>| {
+        serde_json::json!({
+            "run_id": id,
+            "attempt_id": "attempt-1",
+            "state": state,
+            "started_at": "2026-12-01T10:00:00Z",
+            "finished_at": "2026-12-01T10:05:00Z",
+            "rows": rows,
+            "error_code": error,
+        })
+    };
+    serde_json::json!({
+        "pipeline_id": "orders",
+        "pointer_generation": 4,
+        "active_run": null,
+        "more": true,
+        "runs": [
+            run("succeeded", "run-3", 120, None),
+            run("failed", "run-2", 0, Some("execution_failed")),
+            run("cancelled", "run-1", 0, None),
+        ],
+    })
+}
+
+#[test]
+fn the_run_list_text_has_one_line_per_run_and_says_when_older_runs_exist() {
+    let lines = run_list_lines(&listed_runs());
+    assert_eq!(lines.len(), 4, "{lines:#?}");
+    assert!(lines[0].contains("3 shown"), "{lines:#?}");
+    assert!(lines[0].contains("raise --limit"), "{lines:#?}");
+    assert!(
+        lines[1].starts_with("run-3  2026-12-01T10:00:00Z"),
+        "{lines:#?}"
+    );
+    assert!(
+        lines[2].contains("failed") && lines[2].contains("execution_failed"),
+        "{lines:#?}"
+    );
+}
+
+#[test]
+fn the_run_list_gives_each_run_the_exit_code_of_its_outcome() {
+    let list = runnel_core::commit::RunList {
+        pipeline_id: "orders".to_owned(),
+        pointer_generation: 4,
+        active_run: None,
+        runs: vec![runnel_core::commit::RunSummary {
+            run_id: "run-2".to_owned(),
+            attempt_id: "attempt-1".to_owned(),
+            state: "failed",
+            started_at: DateTime::parse_from_rfc3339("2026-12-01T10:00:00Z")
+                .unwrap()
+                .into(),
+            finished_at: DateTime::parse_from_rfc3339("2026-12-01T10:05:00Z")
+                .unwrap()
+                .into(),
+            rows: 0,
+            error_code: Some("execution_failed".to_owned()),
+        }],
+        more: false,
+    };
+    let value = runs_value(&list);
+    assert_eq!(value["runs"][0]["exit_code"], 3);
+    assert_eq!(value["runs"][0]["state"], "failed");
 }

@@ -1,0 +1,20 @@
+{
+  "name": "refused_usage",
+  "recorded": false,
+  "source": "written by hand from common/runtime/src/result.rs and runnel/cli/src/commands/run.rs; not recorded from a binary",
+  "exit_code": 64,
+  "stdout": "",
+  "stderr": "error: unexpected argument '--bogus' found\n\nRun 'runnel help run' for its arguments.\n",
+  "expected": {
+    "kind": "refused",
+    "retryable": false,
+    "next_key": "none",
+    "run_id": null,
+    "error_code": null,
+    "reused": false,
+    "idle": false,
+    "records": 0,
+    "windows_remaining": false,
+    "exit_code": 64
+  }
+}

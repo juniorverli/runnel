@@ -1,4 +1,4 @@
-//! Bounded source connection configuration normalization.
+//! Bounded source pipeline configuration normalization.
 use super::*;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -512,16 +512,16 @@ fn apply_property_defaults(
 
 /// Apply supported `ConfigNormalizationRules` before the offline manifest
 /// preflight and before dynamic streams are expanded.
-pub(crate) fn normalize_source_config(source: &Value, connection: &mut Value) -> Result<()> {
+pub(crate) fn normalize_source_config(source: &Value, pipeline: &mut Value) -> Result<()> {
     if source.pointer("/metadata/runnel_manifest_id").is_some()
         && let Some(schema) = source.pointer("/spec/connection_specification")
     {
-        let mut config = connection
+        let mut config = pipeline
             .get_mut("config")
             .map(Value::take)
             .unwrap_or_else(|| Value::Object(Map::new()));
-        apply_property_defaults(schema, &mut config, "", connection["secrets"].as_object());
-        connection["config"] = config;
+        apply_property_defaults(schema, &mut config, "", pipeline["secrets"].as_object());
+        pipeline["config"] = config;
     }
     let Some(rules) = source.pointer("/spec/config_normalization_rules") else {
         return Ok(());
@@ -576,7 +576,7 @@ pub(crate) fn normalize_source_config(source: &Value, connection: &mut Value) ->
     if transformations.is_empty() {
         return Ok(());
     }
-    let mut config = match connection.get("config") {
+    let mut config = match pipeline.get("config") {
         None => Value::Object(Map::new()),
         Some(Value::Object(config)) => Value::Object(config.clone()),
         Some(_) => return Err(ExecutionError::Configuration),
@@ -591,7 +591,7 @@ pub(crate) fn normalize_source_config(source: &Value, connection: &mut Value) ->
             return Err(ExecutionError::Budget);
         }
     }
-    connection["config"] = config;
+    pipeline["config"] = config;
     Ok(())
 }
 

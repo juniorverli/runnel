@@ -96,7 +96,7 @@ impl<O: ObjectPort> Sink<O> {
     pub(crate) fn new(
         store: O,
         config: &Config,
-        connection: &str,
+        pipeline: &str,
         run: &str,
         attempt: &str,
         primary_keys: BTreeMap<usize, Vec<String>>,
@@ -106,7 +106,7 @@ impl<O: ObjectPort> Sink<O> {
         let inner = ParquetRecordSink::new(
             store,
             config.prefix.clone(),
-            connection.into(),
+            pipeline.into(),
             run.into(),
             attempt.into(),
             &stage_schema(&table_columns(&config.columns)),

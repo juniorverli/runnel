@@ -497,6 +497,14 @@ pub enum ExecutionError {
     /// set, the request does not fit the method's request message, or a response message does not
     /// decode as the method's response message.
     StreamGrpcDescriptor,
+    /// A `protobuf` response decoder's descriptor is empty or is not a valid descriptor set.
+    ProtobufDescriptor,
+    /// A `protobuf` response decoder names a message the descriptor does not define.
+    ProtobufMessage,
+    /// A response body does not decode as the `protobuf` decoder's message.
+    ProtobufBody,
+    /// A response body is larger than the response limit a `protobuf` decoder may read.
+    ProtobufBodyTooLarge,
     /// A worker task panicked while executing a bounded concurrent run.
     Concurrency,
     /// A cursor pagination token repeated within one stream partition.
@@ -548,11 +556,11 @@ pub enum ExecutionError {
     /// outlasting its token is refused rather than sent unauthenticated.
     AsyncTokenExpired,
     /// An asynchronous job's download request carries a credential and the provider's download
-    /// target is not at the configured download origin or one the connection names
+    /// target is not at the configured download origin or one the pipeline names
     /// (`async_download_origins`): refused before the request is built, so no credential or
     /// request goes there.
     DownloadOriginRefused,
-    /// A request used plain `http://` for a host the connection's `insecure_http_hosts` does not
+    /// A request used plain `http://` for a host the pipeline's `insecure_http_hosts` does not
     /// list, or a scheme other than `http` and `https`: refused before it is sent, so no
     /// credential or data goes there. Waiting cannot fix it, so no retry path takes it.
     InsecureHttpRefused,
@@ -733,6 +741,10 @@ impl ExecutionError {
             Self::StreamReconnectsExhausted => "RNL-EXECUTION-STREAM-RECONNECTS-EXHAUSTED",
             Self::StreamGrpcMethod => "RNL-EXECUTION-STREAM-GRPC-METHOD",
             Self::StreamGrpcDescriptor => "RNL-EXECUTION-STREAM-GRPC-DESCRIPTOR",
+            Self::ProtobufDescriptor => "RNL-EXECUTION-PROTOBUF-DESCRIPTOR",
+            Self::ProtobufMessage => "RNL-EXECUTION-PROTOBUF-MESSAGE",
+            Self::ProtobufBody => "RNL-EXECUTION-PROTOBUF-BODY",
+            Self::ProtobufBodyTooLarge => "RNL-EXECUTION-PROTOBUF-BODY-TOO-LARGE",
             Self::Concurrency => "RNL-EXECUTION-CONCURRENCY",
             Self::PageTokenRepeated => "RNL-EXECUTION-PAGE-TOKEN-REPEATED",
             Self::PaginationResetRequested => "RNL-EXECUTION-PAGINATION-RESET-REQUESTED",
@@ -836,7 +848,7 @@ impl std::fmt::Display for ExecutionError {
             }
             Self::RequestWindowSplitAfterDelivery => write!(
                 f,
-                "{}: the source refused a request window after a page of it was delivered, and splitting it now would deliver that page twice. Narrow the request window in the manifest (`incremental.step`) or in the connection's start and end; the run fails again on every retry until the window is narrower.",
+                "{}: the source refused a request window after a page of it was delivered, and splitting it now would deliver that page twice. Narrow the request window in the manifest (`incremental.step`) or in the pipeline's start and end; the run fails again on every retry until the window is narrower.",
                 self.code()
             ),
             Self::RepairDedupMemory(folder) => write!(

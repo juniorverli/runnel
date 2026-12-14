@@ -10,17 +10,17 @@ not a production-support claim.
 
 ## Configure a project
 
-Start from `runnel connection create --connection pokeapi-bigquery-example --source pokeapi
+Start from `runnel pipeline create --pipeline pokeapi-bigquery-example --source pokeapi
 --destination bigquery` with `--destination-value` for `project_id`, `dataset_id` and `location`
-(see [`runnel connection create`](../reference/cli.md#runnel-connection-create)), then set the write
-mode and `output.table_prefix` in the generated `connection.yaml` to the intended BigQuery resources.
-The Connection below holds the same values. The PokeAPI example
+(see [`runnel pipeline create`](../reference/cli.md#runnel-pipeline-create)), then set the write
+mode and `output.table_prefix` in the generated `pipeline.yaml` to the intended BigQuery resources.
+The Pipeline below holds the same values. The PokeAPI example
 writes the `name` and `url` fields returned by the list endpoint.
 
 ```yaml
-# connections/pokeapi-bigquery-example/connection.yaml
+# pipelines/pokeapi-bigquery-example/pipeline.yaml
 api_version: runnel/v1
-kind: connection
+kind: pipeline
 id: pokeapi-bigquery-example
 source:
   manifest: pokeapi
@@ -53,7 +53,7 @@ and poll query jobs, and use the configured GCS control bucket.
 ## Choose a mode
 
 Set the source sync mode under `streams` and the destination write mode in
-`output.write_mode` in the Connection document. Only these pairs are supported by the adapter:
+`output.write_mode` in the Pipeline document. Only these pairs are supported by the adapter:
 
 | Source mode | Destination `write_mode` | Result |
 |---|---|---|
@@ -70,7 +70,7 @@ the partition timestamp occupies the fourth BigQuery clustering column.
 
 ## Schema and control columns
 
-The Connection document’s `output.schema` defines the output record fields.
+The Pipeline document’s `output.schema` defines the output record fields.
 Nested objects and arrays map to native BigQuery `JSON`; strings, integers,
 booleans, dates, times, datetimes, and timestamps map to their corresponding
 BigQuery types. JSON numbers map to `NUMERIC`, their fraction rounded half away
@@ -100,13 +100,13 @@ the patch (see the deployment contract).
 
 ## Table ownership
 
-Target table names derive from the control bucket, connection ID, and stream
+Target table names derive from the control bucket, pipeline ID, and stream
 key: `<table_prefix>_<32 hex characters>`. `output.table_prefix` is optional and
 defaults to `runnel`. Deployments that share a dataset
 and `table_prefix` but use separate control buckets therefore write different
-tables, even when they reuse a connection ID. Runnel labels every table it
-creates with `runnel-connection=<hex digest of the control bucket and
-connection ID>`. The control bucket is the `RUNNEL_CONTROL_BUCKET` selected for
+tables, even when they reuse a pipeline ID. Runnel labels every table it
+creates with `runnel-pipeline=<hex digest of the control bucket and
+pipeline ID>`. The control bucket is the `RUNNEL_CONTROL_BUCKET` selected for
 the run. Runnel refuses an existing table that lacks this deployment's label, reporting
 `RNL-BIGQUERY-TABLE-NOT-OWNED` before staging rows or running any DML. Every
 publication query also asserts the label before it changes data. Before a new
@@ -126,14 +126,14 @@ destination project different from the deployment project. The runtime still
 needs its separately provisioned table-write permissions.
 
 If a stream's committed table differs in any way (project, dataset, or table
-name) from its deployment-and-connection-scoped target, the run fails before
+name) from its deployment-and-pipeline-scoped target, the run fails before
 any provider effect with `RNL-BIGQUERY-TABLE-ADOPTION-REQUIRED`. This covers a table
 written under an earlier naming scheme and a changed `project_id`,
 `dataset_id`, or `table_prefix`. Runnel never renames, migrates, or silently
 re-points such a stream: keeping its cursor would move it onto an empty table
 and lose history. The only adoption step is `runnel state reset` for the
 stream. It clears the cursor and the committed table reference together, and
-the next run re-syncs into the deployment-and-connection-scoped table. The old
+the next run re-syncs into the deployment-and-pipeline-scoped table. The old
 table is left untouched.
 
 ## Recovery and cleanup
@@ -151,7 +151,7 @@ ID. Only after that claim succeeds does it record the attempt as failed.
 BigQuery then rejects a delayed submission of the real query as a duplicate.
 If the claim reports that a job already exists, recovery reconciles that job
 instead: it publishes on success, records failure on terminal failure, and
-keeps the connection active while the job is still running.
+keeps the pipeline active while the job is still running.
 
 Attempt staging tables are assigned a seven-day expiration from the durable
 run claim, in addition to best-effort deletion after terminal handling.
@@ -159,7 +159,7 @@ run claim, in addition to best-effort deletion after terminal handling.
 Rows reach a stream's staging table by streaming inserts (`insertAll`) by
 default. `staging_method: load_job` stages them with one load job per stream
 instead: the run writes the stream's rows as newline-delimited JSON to
-`_runnel/staging/<connection_id>/<run>/<attempt>/bigquery/<staging table>.ndjson` in the
+`_runnel/staging/<pipeline_id>/<run>/<attempt>/bigquery/<staging table>.ndjson` in the
 control bucket and loads that object (`WRITE_APPEND`, no bad records allowed),
 so there is no streaming-insert cost or quota, and the job ID (derived from the
 run, attempt and staging table) makes a retry find the job it already submitted

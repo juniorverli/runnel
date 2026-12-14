@@ -1,8 +1,9 @@
 name: Gate
 # The checks a change must pass: formatting, Clippy, the workspace tests and the pinned corpus, all
 # through dev/scripts/gate.sh, which CONTRIBUTING.md names for local runs. The feature matrix and
-# the PostgreSQL container checks and the Cloud Storage emulator checks run beside it. Dependency
-# checks are in supply-chain.yml.
+# the PostgreSQL container checks and the Cloud Storage emulator checks run beside it. The feature
+# matrix is the parallel jobs `feature-group`, joined by the one check `feature-matrix`. Dependency
+# checks are in supply-chain.yml. The full release sweep is the manual workflow full-sweep.yml.
 on:
   workflow_dispatch:
   pull_request:
@@ -70,14 +71,31 @@ jobs:
             target/in-repository-five-conformance.json
             target/ci/gate
             target/ci/date-partition-routing
-  feature-matrix:
+  feature-group:
+    # One group of dev/scripts/check-features.sh per job, in parallel: the matrix took about three
+    # hours as one job. The group names are the ones `dev/scripts/check-features.sh list` prints;
+    # the test every_feature_group_runs_in_the_gate_matrix in runnel/cli/tests/workflow_policy.rs
+    # fails when the two lists differ. Each job has 60 minutes; the timings behind that estimate
+    # are in docs/operations/build-features.md and are partly unmeasured.
+    name: feature-group (${{ matrix.group }})
     runs-on: ubuntu-24.04
-    # The whole matrix takes about three hours on the hosted runner: it was cut at 90 minutes with
-    # every finished combination green. Splitting it into parallel jobs is the follow-up.
-    timeout-minutes: 240
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        group:
+          - profiles
+          - cloud-crates
+          - databases
+          - adapters
+          - every-feature
+          - single-adapters
+          - transform
+          - enrich-runtime-core
     env:
       DUCKDB_LIB_DIR: ${{ github.workspace }}/target/native-duckdb
       LD_LIBRARY_PATH: ${{ github.workspace }}/target/native-duckdb
+      FEATURE_GROUP: ${{ matrix.group }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Free disk space
@@ -87,13 +105,33 @@ jobs:
       - run: rustup show active-toolchain || rustup toolchain install
       - run: dev/scripts/install-ci-duckdb.sh "$DUCKDB_LIB_DIR"
       - run: dev/scripts/record-ci-environment.sh target/ci/features
-      - run: dev/scripts/check-features.sh 2>&1 | tee target/ci/features/matrix.log
+      - name: Check the feature group
+        run: dev/scripts/check-features.sh "$FEATURE_GROUP" 2>&1 | tee "target/ci/features/matrix-$FEATURE_GROUP.log"
       - name: Retain feature matrix evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: feature-matrix
+          name: feature-matrix-${{ matrix.group }}
           path: target/ci/features
+  feature-matrix:
+    # The one check the branch rule of the public repository requires, under exactly this name. It
+    # passes when every group of `feature-group` passed and fails when one failed, was cancelled or
+    # did not run. `always()` makes it report even when a group failed, so the rule never waits on
+    # a check that was skipped.
+    needs: feature-group
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require every feature group
+        env:
+          GROUP_RESULT: ${{ needs.feature-group.result }}
+        run: |
+          echo "feature-group result: $GROUP_RESULT"
+          if [ "$GROUP_RESULT" != success ]; then
+            echo 'the feature matrix did not pass: a group failed, was cancelled or did not run' >&2
+            exit 1
+          fi
   postgres:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -236,6 +274,8 @@ jobs:
             echo 'an emulator test skipped itself' >&2
             exit 1
           fi
+          # How many tests ran, were ignored or filtered out; fails when none ran.
+          dev/scripts/count-executed-tests.sh 'Cloud Storage emulator (gate subset)' target/ci/gcs-emulator/tests.log
       - name: Retain emulator evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

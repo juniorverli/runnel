@@ -4,7 +4,8 @@
 
 | Fact | sheets |
 |---|---|
-| Status | Experimental. |
+| Evidence | Stand-ins only. Not run against the live service. |
+| Stability | Experimental |
 | Cargo feature | `sheets` |
 | Full refresh write modes | `append`, `overwrite` |
 | Incremental write modes | `append` (needs a `control` location) |
@@ -46,15 +47,15 @@ The `sheets` destination (`runnel-sheets`, Cargo feature `sheets`) writes each s
 
 ## Incremental streams and the control location
 
-The control location is an object store or a directory of another destination type: `gcs`, `s3`, `azure_blob` or `local`, the types whose store has a conditional write. It holds what a run needs to read from where the last one stopped and to keep two runs of one connection apart:
+The control location is an object store or a directory of another destination type: `gcs`, `s3`, `azure_blob` or `local`, the types whose store has a conditional write. It holds what a run needs to read from where the last one stopped and to keep two runs of one pipeline apart:
 
 - the commit pointer, which carries the committed cursor of every incremental stream;
-- the run lease, which only one run of the connection holds at a time and which a competing run finds held (the run ends with `connection_active`);
+- the run lease, which only one run of the pipeline holds at a time and which a competing run finds held (the run ends with `pipeline_active`);
 - one receipt for each attempt of a run, named for this destination, which tells a later reader what the run wrote.
 
 ```yaml
 api_version: runnel/v1
-kind: connection
+kind: pipeline
 id: orders-sheet
 source:
   manifest: orders-api
@@ -83,7 +84,7 @@ A run that finds a cursor reads the source from it. A run with no new records mo
 
 ## Control column values
 
-The destination keeps no state of a stream, so the control values come from the run. `_runnel_generation_id` is the start instant of the run in Unix milliseconds (high bits) joined to 20 bits of a digest of the connection and run identifiers (low bits): every row of a run has one generation, and a later run has a greater one on a clock that does not step back. `_runnel_extracted_at` is the reading of the run's clock when the run starts. `_runnel_loaded_at` is the reading when the load begins, after the destination is configured and before the first record is encoded, and never earlier than `_runnel_extracted_at`. The position of a row in the extraction seeds `_runnel_raw_id`. A retry of a run is a new load: it writes the same record IDs, and a new generation and load timestamp. Timestamps in cells have millisecond precision. The rule is in the [output contract](../output-contract.md#destinations-without-a-commit-pointer).
+The destination keeps no state of a stream, so the control values come from the run. `_runnel_generation_id` is the start instant of the run in Unix milliseconds (high bits) joined to 20 bits of a digest of the pipeline and run identifiers (low bits): every row of a run has one generation, and a later run has a greater one on a clock that does not step back. `_runnel_extracted_at` is the reading of the run's clock when the run starts. `_runnel_loaded_at` is the reading when the load begins, after the destination is configured and before the first record is encoded, and never earlier than `_runnel_extracted_at`. The position of a row in the extraction seeds `_runnel_raw_id`. A retry of a run is a new load: it writes the same record IDs, and a new generation and load timestamp. Timestamps in cells have millisecond precision. The rule is in the [output contract](../output-contract.md#destinations-without-a-commit-pointer).
 
 ## Schema drift
 
@@ -110,6 +111,6 @@ A tab receives appended rows only after its layout is known:
 
 The rows go out in requests of at most 1000 rows and about 2 MiB of row text (a row over that size is sent alone); the rest of a tab's rows follow the first request through `values:append`, in order. A request that fails part-way leaves the earlier requests' rows in the tab. Overwrite is the exception and stays one request.
 
-Appending is at-least-once. Each tab is appended by its own requests, so a run over several tabs is not atomic, and a run that is retried after a failure appends again the rows that an earlier attempt already appended. Each row carries its record ID in `_runnel_raw_id`. The ID is derived from the connection, the run, the stream and the position of the row in the stream, so a retry of the same run writes the same IDs for the same rows and a reader of the tab can drop the repeats. A new run has new IDs.
+Appending is at-least-once. Each tab is appended by its own requests, so a run over several tabs is not atomic, and a run that is retried after a failure appends again the rows that an earlier attempt already appended. Each row carries its record ID in `_runnel_raw_id`. The ID is derived from the pipeline, the run, the stream and the position of the row in the stream, so a retry of the same run writes the same IDs for the same rows and a reader of the tab can drop the repeats. A new run has new IDs.
 
 With a `control` location, a run that wrote its tabs and then failed to write the pointer leaves the rows in the tabs and the cursor where it was. A retry of that run (the same run identifier) reads the same range and appends the same rows a second time, under the same record IDs. A run that ends failed (the service refused a write) is final: the cursor stays, and the next run is a new run that appends the same range under new record IDs, because the record ID is scoped to the run. The control location bounds the repeat to the run that did not finish; it does not remove it.

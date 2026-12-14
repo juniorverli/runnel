@@ -6,14 +6,19 @@
 #
 # Prerequisites in the target namespace:
 # - ServiceAccount `runnel-workload-identity` (see `deploy/gcp/gke-cronjob.yaml`).
-# - ConfigMap `runnel-connection-config` holding `connection.yaml` and `manifest.yaml` (see `docs/operations/kubernetes.md`).
+# - ConfigMap `runnel-pipeline-config` holding `pipeline.yaml` and `manifest.yaml` (see `docs/operations/kubernetes.md`).
 # - Pod label `app: runnel-sync` so `deploy/gcp/gke-networkpolicy.yaml` selects this Pod.
 #
-# Idempotency and retry contract:
+# Idempotency and retry contract (docs/operations/orchestrators.md, "Keys and retries"):
 # - A terminal failure (`exit 3`) is final for its `--idempotency-key`, so Airflow retries use
-#   `-try-{{ ti.try_number }}` to get a fresh key.
-# - Use `{{ ts_nodash }}` (alphanumeric) rather than `{{ run_id }}` (which may contain `+`,
-#   refused by `--idempotency-key`).
+#   `-try-{{ ti.try_number }}` to get a fresh key. A pod returns an exit status and no JSON, so this
+#   DAG cannot tell a failed run from `pipeline_active`: one key per try, safe for an incremental
+#   stream with a cursor and NOT for `full_refresh` with `append`.
+# - The key is `airflow-<dag_id, first 40 characters>-<run_id with + as p>-try-<n>`: `run_id` may
+#   contain `+`, which `--idempotency-key` refuses, and the key must stay within 128 characters.
+#   Whether `ti.try_number` is 1 in the first try differs between Airflow versions (unverified):
+#   render the key for tries 1 and 2 before relying on it.
+# - `execution_timeout` bounds the task; `active_deadline_seconds` bounds the pod.
 # - Matches `deploy/gcp/gke-cronjob.yaml` security settings: UID/GID 65532, non-root,
 #   readOnlyRootFilesystem, dropped capabilities, RuntimeDefault seccomp, and `/tmp` emptyDir.
 
@@ -38,6 +43,7 @@ with DAG(
     default_args={
         "retries": 1,
         "retry_delay": timedelta(minutes=2),
+        "execution_timeout": timedelta(minutes=20),
     },
     tags=["runnel", "kubernetes", "example"],
 ) as dag:
@@ -50,10 +56,10 @@ with DAG(
         image=RUNNEL_IMAGE,
         arguments=[
             "run",
-            "--connection",
-            "/etc/runnel/config/connections/example-connection/connection.yaml",
+            "--pipeline",
+            "/etc/runnel/config/pipelines/example-pipeline/pipeline.yaml",
             "--idempotency-key",
-            "airflow-{{ dag.dag_id }}-{{ ts_nodash }}-try-{{ ti.try_number }}",
+            "airflow-{{ dag.dag_id[:40] }}-{{ run_id | replace('+', 'p') }}-try-{{ ti.try_number }}",
             "--json",
         ],
         env_vars=[
@@ -61,8 +67,8 @@ with DAG(
                 name="RUNNEL_INSTANCE_MEMORY_BYTES",
                 value="536870912",
             ),
-            # Optional pin: sha256 of connection.yaml.
-            # k8s.V1EnvVar(name="RUNNEL_CONNECTION_CONFIG_SHA256", value="<sha256>"),
+            # Optional pin: sha256 of pipeline.yaml.
+            # k8s.V1EnvVar(name="RUNNEL_PIPELINE_CONFIG_SHA256", value="<sha256>"),
             # Required for BigQuery destinations; ignored by GCS destinations.
             # k8s.V1EnvVar(name="RUNNEL_CONTROL_BUCKET", value="example-control-bucket"),
         ],
@@ -86,11 +92,11 @@ with DAG(
             k8s.V1Volume(
                 name="runnel-config",
                 config_map=k8s.V1ConfigMapVolumeSource(
-                    name="runnel-connection-config",
+                    name="runnel-pipeline-config",
                     items=[
                         k8s.V1KeyToPath(
-                            key="connection.yaml",
-                            path="connections/example-connection/connection.yaml",
+                            key="pipeline.yaml",
+                            path="pipelines/example-pipeline/pipeline.yaml",
                         ),
                         k8s.V1KeyToPath(
                             key="manifest.yaml",

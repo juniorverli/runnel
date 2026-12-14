@@ -249,11 +249,11 @@ const OBJECT_FIELDS: &[&str] = runnel_core::destinations::OBJECT_DESTINATION_FIE
 /// The URI of a run's manifest object: a `file://` URI of the object's name under the store
 /// directory. The store keeps each object under a hashed file name, so the URI identifies the
 /// object and is not a path to open.
-pub fn local_run_manifest_uri(path: &str, connection_id: &str, run_id: &str) -> String {
+pub fn local_run_manifest_uri(path: &str, pipeline_id: &str, run_id: &str) -> String {
     OBJECT
         .object_uri(
             path,
-            &runnel_core::commit::run_manifest_path(connection_id, run_id),
+            &runnel_core::commit::run_manifest_path(pipeline_id, run_id),
         )
         .expect("the object contract always represents a namespace and relative path")
 }

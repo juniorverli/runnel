@@ -39,13 +39,13 @@ streams:
 ```
 
 A manifest of this type is saved as `manifests/<id>/manifest.yaml` of the bundle, with `api_version: runnel/v1`
-above its `kind: postgres`. The `source` block of the Connection names it by id and supplies non-secret `config`,
+above its `kind: postgres`. The `source` block of the Pipeline names it by id and supplies non-secret `config`,
 its secret reference and its host policy, and the `destination` block names where the rows go:
 
 ```yaml
-# connections/orders-prod/connection.yaml
+# pipelines/orders-prod/pipeline.yaml
 api_version: runnel/v1
-kind: connection
+kind: pipeline
 id: orders-prod
 source:
   manifest: orders-db
@@ -120,6 +120,36 @@ Offline loading rejects unknown document fields and unsafe identifiers before
 opening a connection. Check performs a bounded connection probe; discover uses
 the declared schemas and does not connect; read/run stream from PostgreSQL and
 publish through the existing shared fenced commit path.
+
+## Column selection
+
+A stream of the Pipeline can list the columns to read, with `columns: [id, updated_at, email]` in
+its `streams` entry (1 to 1000 distinct names). The list is validated before any connection is
+opened, against the schema the source document declares for the stream:
+
+- a name the schema does not hold is refused with `RNL-COLUMNS-UNKNOWN`;
+- a list that leaves out a primary-key column or the cursor column is refused with
+  `RNL-COLUMNS-KEY-OMITTED` (with change capture the key is always needed, because a delete is known
+  only by its key);
+- an empty list, a repeated name, a name that is not a plain identifier or a list over 1000 names is
+  refused with `RNL-COLUMNS-INVALID`.
+
+Without `columns` the stream reads every column, as before. With it, snapshot and cursor reads
+select only the listed columns, the declared output schema carries only them, and the record JSON
+lacks the others; the output contract (the `_runnel_*` control columns) is unchanged. In change
+capture the database still sends the whole row image of a change (PostgreSQL logical decoding, the
+MySQL binlog, SQL Server change tracking joins the listed columns only, BigQuery `CHANGES()`), and
+Runnel drops the unlisted columns once it has decoded them; this narrows the output, not the work
+the server does for a change.
+
+Selecting is not erasing. A table that already exists in the destination keeps a column that is no
+longer listed: new rows carry null there, under the destination's schema-drift `removal` policy
+(default `keep`; see [schema drift](../schema-drift.md)). Adding a column to the list later is a
+column addition under the same policy.
+
+When the source document omits `streams` (dynamic catalog), there is no declared schema, so the
+offline check cannot see an unknown column or a missing key: the live `check` and the run find it and
+refuse with a configuration error, which has no registered code of its own.
 
 ## JSON and JSONB values
 
@@ -199,10 +229,10 @@ of the `test_decoding` output plugin. The server needs `wal_level = logical`, an
 must be allowed to create and read replication slots; `check` verifies the first and that each selected table
 is readable.
 
-Each connection owns one slot. `replication_slot` is a prefix (default `runnel_cdc`, lower-case
-letters, digits and underscores), and the connection completes it with a digest of its id, so two
-connections of the same database never advance each other's slot. A slot holds write-ahead log
-until it is advanced: drop the slot of a connection you remove.
+Each pipeline owns one slot. `replication_slot` is a prefix (default `runnel_cdc`, lower-case
+letters, digits and underscores), and the pipeline completes it with a digest of its id, so two
+pipelines of the same database never advance each other's slot. A slot holds write-ahead log
+until it is advanced: drop the slot of a pipeline you remove.
 
 The first read of a table is a snapshot. It waits, for up to 60 seconds, until every transaction
 that was open when the read started has ended, and the token records which transactions the
@@ -240,7 +270,7 @@ verification. The original A4 report retains its earlier failed attempts.
 
 The database tests execute fixture SQL, so they require both
 `RUNNEL_TEST_POSTGRES_DISPOSABLE=1` and an explicit nonzero u16
-`RUNNEL_TEST_POSTGRES_PORT`. Connections stay on `127.0.0.1`; missing or malformed
+`RUNNEL_TEST_POSTGRES_PORT`. Pipelines stay on `127.0.0.1`; missing or malformed
 selection refuses before opening the connection. The marker acknowledges that
 the selected database is an owned disposable fixture. It does not discover or
 authorize an ambient database. The shared hosted gate uses the same five exact

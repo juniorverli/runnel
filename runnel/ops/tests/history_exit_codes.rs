@@ -63,28 +63,22 @@ fn compare(
 fn history_audit_scope_refusal_matches_the_runnel_matrix_rows() {
     let rows: [(&[&str], &str, &str); 4] = [
         (
-            &["history", "audit", "--connection", "missing.yaml", "--json"],
-            "{\"code\":\"RNL-CONFIGURATION-INVALID\",\"hint\":\"Run runnel validate against the same connection and fix the diagnostics.\"}\n",
-            "",
+            &["history", "audit", "--pipeline", "missing.yaml", "--json"],
+            "{\"code\":\"RNL-CONFIGURATION-INVALID\",\"hint\":\"Run runnel validate against the same pipeline and fix the diagnostics.\"}\n",
+            "History audit failed: RNL-CONFIGURATION-INVALID\n",
         ),
         (
-            &["history", "audit", "--connection", "missing.yaml"],
+            &["history", "audit", "--pipeline", "missing.yaml"],
             "",
             "History audit failed: RNL-CONFIGURATION-INVALID\n",
         ),
         (
-            &["history", "index", "--connection", "missing.yaml", "--json"],
-            "{\"code\":\"RNL-CONFIGURATION-INVALID\",\"hint\":\"Run runnel validate against the same connection and fix the diagnostics.\"}\n",
-            "",
+            &["history", "index", "--pipeline", "missing.yaml", "--json"],
+            "{\"code\":\"RNL-CONFIGURATION-INVALID\",\"hint\":\"Run runnel validate against the same pipeline and fix the diagnostics.\"}\n",
+            "History index failed: RNL-CONFIGURATION-INVALID\n",
         ),
         (
-            &[
-                "history",
-                "index",
-                "--connection",
-                "missing.yaml",
-                "--remove",
-            ],
+            &["history", "index", "--pipeline", "missing.yaml", "--remove"],
             "",
             "History index failed: RNL-CONFIGURATION-INVALID\n",
         ),
@@ -97,7 +91,7 @@ fn history_audit_scope_refusal_matches_the_runnel_matrix_rows() {
     assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
 }
 
-/// The DuckDB row of the matrix: DuckDB opens read-only through `--connection`, so a missing file
+/// The DuckDB row of the matrix: DuckDB opens read-only through `--pipeline`, so a missing file
 /// is refused as unavailable; a build without DuckDB refuses the destination as not compiled.
 #[test]
 fn history_audit_database_refusal_matches_the_runnel_matrix_row() {
@@ -105,23 +99,23 @@ fn history_audit_database_refusal_matches_the_runnel_matrix_row() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::create_dir_all(dir.join("manifests/pokeapi")).unwrap();
-    std::fs::create_dir(dir.join("connections")).unwrap();
+    std::fs::create_dir(dir.join("pipelines")).unwrap();
     std::fs::write(
         dir.join("manifests/pokeapi/manifest.yaml"),
         include_str!("../../../sources/pokeapi/manifest.yaml"),
     )
     .unwrap();
-    let connection = dir.join("connections/connection.yaml");
+    let pipeline = dir.join("pipelines/pipeline.yaml");
     std::fs::write(
-        &connection,
-        "api_version: runnel/v1\nkind: connection\nid: c\nsource:\n  manifest: pokeapi\ndestination:\n  manifest: duckdb\n  config:\n    path: missing.duckdb\nstreams:\n  - name: pokemon\n    sync_mode: full_refresh\noutput:\n  write_mode: append\n  table_prefix: runnel\n",
+        &pipeline,
+        "api_version: runnel/v1\nkind: pipeline\nid: c\nsource:\n  manifest: pokeapi\ndestination:\n  manifest: duckdb\n  config:\n    path: missing.duckdb\nstreams:\n  - name: pokemon\n    sync_mode: full_refresh\noutput:\n  write_mode: append\n  table_prefix: runnel\n",
     )
     .unwrap();
     let args: &[&str] = &[
         "history",
         "audit",
-        "--connection",
-        connection.to_str().unwrap(),
+        "--pipeline",
+        pipeline.to_str().unwrap(),
         "--json",
     ];
     let stdout = if duckdb_compiled() {
@@ -132,6 +126,12 @@ fn history_audit_database_refusal_matches_the_runnel_matrix_row() {
     let output = run_in("database", args);
     let _ = std::fs::remove_dir_all(&dir);
     let mut mismatches = Vec::new();
-    compare(&mut mismatches, args, &output, 2, stdout, "");
+    // A refused `--json` command prints its document on stdout and the failing code on stderr.
+    let stderr = if duckdb_compiled() {
+        "History audit failed: history_unavailable\n"
+    } else {
+        ""
+    };
+    compare(&mut mismatches, args, &output, 2, stdout, stderr);
     assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
 }

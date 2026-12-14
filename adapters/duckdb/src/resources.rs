@@ -27,7 +27,7 @@ const MAX_THREADS: u64 = 256;
 const MIN_TEMP_DIRECTORY_BYTES: u64 = 1024 * 1024;
 
 /// Memory the engine allocates beyond its buffer manager's limit, per thread: scratch for
-/// vectors, hash tables of one pipeline and the appender's chunk. Measured loosely; an
+/// vectors, hash tables of one query stage and the appender's chunk. Measured loosely; an
 /// allowance, not a bound.
 const OUTSIDE_ENGINE_BYTES_PER_THREAD: u64 = 32 * 1024 * 1024;
 /// The engine's own fixed allocations outside its buffer manager (catalog, parser, ART
@@ -168,7 +168,7 @@ impl Resources {
 
     /// A connection configuration that opens with these settings in force, so nothing runs
     /// under the engine defaults first.
-    pub(crate) fn connection_config(&self) -> Result<Config, Error> {
+    pub(crate) fn pipeline_config(&self) -> Result<Config, Error> {
         self.settings()
             .into_iter()
             .try_fold(Config::default(), |config, (option, value)| {
@@ -177,7 +177,7 @@ impl Resources {
     }
 
     /// Put the settings in force on an open connection. Used for a connection the caller
-    /// opened itself; idempotent for one opened with [`Self::connection_config`].
+    /// opened itself; idempotent for one opened with [`Self::pipeline_config`].
     pub fn apply(&self, connection: &Connection) -> Result<(), Error> {
         for (option, value) in self.settings() {
             connection.execute_batch(&format!("SET {option} = '{}';", sql_literal(&value)))?;

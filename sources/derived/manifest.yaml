@@ -1,4 +1,4 @@
-# Derived source type reference: the connection config that the derived family reads
+# Derived source type reference: the pipeline config that the derived family reads
 # (common/runtime/src/derived/family.rs, compile_source_document and specification). The family takes
 # table, primary_key and slot from this object, which are required. order_by and order_kind are
 # optional and are used together. The family does not read the source document body, so this file

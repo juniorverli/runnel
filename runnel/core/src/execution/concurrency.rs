@@ -194,7 +194,7 @@ pub(crate) fn resolve_async_job_cap(
     Ok(count)
 }
 
-/// Resolve Airbyte's `ConcurrencyLevel` against non-secret connection config.
+/// Resolve Airbyte's `ConcurrencyLevel` against non-secret pipeline config.
 /// The hard Runnel cap applies even when the manifest declares a larger max.
 pub(crate) fn resolve_concurrency_level(
     value: &Value,

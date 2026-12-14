@@ -4,7 +4,8 @@
 
 | Fact | postgres |
 |---|---|
-| Status | Tested against PostgreSQL 17. |
+| Evidence | Tested against PostgreSQL 17. |
+| Stability | Stable |
 | Cargo feature | `postgres-destination` |
 | Full refresh write modes | `append`, `overwrite`, `overwrite_deduped` |
 | Incremental write modes | `append`, `append_deduped` |
@@ -32,7 +33,7 @@ does not link a writer, and the reverse holds: build with `postgres-destination`
 
 ## Settings
 
-The `destination` block of the Connection holds the server, the target and what is written:
+The `destination` block of the Pipeline holds the server, the target and what is written:
 `manifest: postgres` selects the type, `config` holds the values below, and the password is a reference in `secrets`.
 
 | Field | Required | Meaning |
@@ -74,8 +75,8 @@ All tables live in `target_schema`.
   would exceed 63 bytes are refused rather than truncated, because PostgreSQL would silently merge
   two streams whose names share a prefix.
 
-A table the destination creates carries the comment `runnel:v1:<connection id>`. A table that
-exists without that comment, or with another connection's, is never written to and never changed:
+A table the destination creates carries the comment `runnel:v1:<pipeline id>`. A table that
+exists without that comment, or with another pipeline's, is never written to and never changed:
 the run fails with `RNL-POSTGRES-DESTINATION-TABLE-NOT-OWNED` and the table and its rows are
 untouched. The destination never drops or truncates a table and never alters a table it does not
 own.
@@ -149,8 +150,8 @@ are not supported.
 The lease is the pointer's `active_run` record: attempt, owner, fence and deadline. Claiming,
 renewing and releasing it are compare-and-swap updates (`UPDATE ... WHERE path = $1 AND
 generation = $2`) that PostgreSQL enforces with the row lock; at most one of any number of
-concurrent claims is applied. No advisory lock is involved. A second run of the same connection
-fails with `connection_active` while the first holds the lease, and it fails before it changes any
+concurrent claims is applied. No advisory lock is involved. A second run of the same pipeline
+fails with `pipeline_active` while the first holds the lease, and it fails before it changes any
 data. The publication transaction starts by locking the pointer row with `SELECT ... FOR UPDATE`
 and checking that its own attempt, owner and fence still hold the lease and that the lease has not
 expired. A holder whose lease was taken over fails with `lease_lost` and writes nothing.
@@ -181,12 +182,12 @@ exist or neither does. The destination opens a new connection, waits for the old
 the pointer row to clear, and reads the terminal record by the run key. When it is there the run
 reports success without writing anything again; when it is not, the transaction did not commit and
 the run fails. When even this cannot be read, the run ends with `commit_outcome_unknown` and the
-next run of the connection decides from the pointer. Running the same run key again returns the
+next run of the pipeline decides from the pointer. Running the same run key again returns the
 committed outcome and publishes nothing a second time.
 
 ## Schema evolution
 
-The destination creates tables and adds columns. It retypes a column only for a widening that the connection's `schema_drift` policy allows, and it never drops a column. See [Schema drift](../schema-drift.md) for the classes and the policy.
+The destination creates tables and adds columns. It retypes a column only for a widening that the pipeline's `schema_drift` policy allows, and it never drops a column. See [Schema drift](../schema-drift.md) for the classes and the policy.
 
 * A column the schema declares and the table lacks is added, nullable. Old rows read null.
 * A column whose `NOT NULL` the schema no longer asks for is relaxed.
@@ -213,7 +214,7 @@ these.
 
 | Diagnostic | Meaning |
 | --- | --- |
-| `RNL-POSTGRES-DESTINATION-TABLE-NOT-OWNED` | A table of that name exists that this connection did not create. |
+| `RNL-POSTGRES-DESTINATION-TABLE-NOT-OWNED` | A table of that name exists that this pipeline did not create. |
 | `RNL-POSTGRES-DESTINATION-TYPE-CONFLICT` | A column has another type than the schema declares. |
 | `RNL-POSTGRES-DESTINATION-COLUMN-UNFILLABLE` | The table has a `NOT NULL` column the schema does not declare. |
 | `RNL-POSTGRES-DESTINATION-KEY-CONFLICT` | The unique index of a deduplicating mode cannot be created. |
@@ -225,7 +226,7 @@ these.
 | `RNL-POSTGRES-DESTINATION-CONTROL-STATE-INVALID` | The control table, the lease or the run record does not match this run. |
 
 A missing or null primary key is reported with the core's own diagnostic for it, with the position
-of the record. `empty_overwrite_rejected`, `connection_active`, `lease_lost` and
+of the record. `empty_overwrite_rejected`, `pipeline_active`, `lease_lost` and
 `commit_outcome_unknown` are outcomes the core defines; the [diagnostics reference](../diagnostics.md)
 lists the codes above.
 
@@ -235,12 +236,17 @@ Run against one disposable `postgres:17` container, by `dev/scripts/test-postgre
 --local-podman` (or `--external` with a server you provide):
 
 * the control table against the store contract, and racing pointer updates with one winner;
-* thirty runs of one connection started together, and two runs started together in each of thirty
+* thirty runs of one pipeline started together, and two runs started together in each of thirty
   rounds, with exactly one committing each time;
 * a connection cut before the `COMMIT` reaches the server (no rows, no table, no cursor, no
   record), a connection cut after it was sent (the run recovers by its run key), and a cut that
   leaves the server unreachable (the run says `commit_outcome_unknown`, the next attempt of the
   same run key writes nothing again, a new run key appends once);
+* a second run after a first has committed, failed in three ways: its writer killed before the
+  `COMMIT` (the first run's rows stay whole, the retry of the same run key adds its rows once), the
+  answer to its `COMMIT` lost (the same run key reads no source and writes nothing again), and a
+  changed schema (a breaking change is refused before any write and the first run's rows and record
+  stay as they were); these ran in no hosted job yet and are unrun on this revision;
 * every write mode with exact row contents, overlapping keys in a second run, and a null or
   missing key;
 * every column type with nulls and undeclared fields, hostile column names, additive schema
@@ -256,7 +262,7 @@ a few thousand rows.
 
 `runnel repair` works on the stream's table of this destination when its `write_mode` is `append`: a window is
 one PostgreSQL transaction that replaces or adds the window's rows and records the repair's progress in the
-`runnel_control_objects` row of the connection. See [Repair on table destinations](../repair.md#repair-on-table-destinations-experimental)
+`runnel_control_objects` row of the pipeline. See [Repair on table destinations](../repair.md#repair-on-table-destinations-experimental)
 for what each `--dedup` does and what a failure leaves behind. The account needs `DELETE` on the stream's table besides
 the privileges above. Repair ran end to end against a disposable local PostgreSQL 17 server in this repository's tests (a window, repetition, each `--dedup`, a failure, `repair abandon`, a killed process and a lost connection); it was not run against a managed service.
 
@@ -265,7 +271,7 @@ the privileges above. Repair ran end to end against a disposable local PostgreSQ
 The destination holds one source page, which the core already counts against the run's memory
 budget, plus one 64 KiB `COPY` chunk and one encoded row. Staging, ranking and deduplication run
 in the server, so the peak does not depend on the size of a stream. The staging tables are
-temporary tables of the connection and use the server's `temp_buffers` and temporary file space.
+temporary tables of the pipeline and use the server's `temp_buffers` and temporary file space.
 A deduplicating mode ranks the staged rows with a window function in the server, which can spill
 to temporary files.
 

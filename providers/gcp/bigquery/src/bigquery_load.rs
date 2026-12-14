@@ -26,12 +26,12 @@ pub(crate) struct LoadTarget<'a> {
 }
 
 /// The control-bucket object one batch of a stream's rows is staged in for its load job, under
-/// the connection's staging namespace in the hidden area: `_runnel/staging/<connection>/...`.
+/// the pipeline's staging namespace in the hidden area: `_runnel/staging/<pipeline>/...`.
 pub(crate) fn load_object_path(ids: &StageIds, staging_table: &str, batch: u64) -> String {
     format!(
         "{}/{}/{}/{}/bigquery/{staging_table}.{batch:06}.ndjson",
         runnel_core::commit::hidden_area::staging_root(""),
-        ids.connection_id,
+        ids.pipeline_id,
         ids.run_id,
         ids.attempt_id
     )

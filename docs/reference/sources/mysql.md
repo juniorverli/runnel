@@ -17,3 +17,11 @@ The `mysql` source type reads tables of a MySQL database. A stream with a `curso
 | What a stream is | One table. |
 | Required settings | `host`, `database`, `username`. |
 | Against a real server | One live test against a real MySQL server. The rest is tested against stand-ins. |
+
+## Column selection
+
+A stream of the Pipeline can list the columns to read with `columns: [...]`. The list is checked
+against the declared schema (`RNL-COLUMNS-UNKNOWN`, `RNL-COLUMNS-KEY-OMITTED`,
+`RNL-COLUMNS-INVALID`), the output carries only the listed columns, and the output contract is
+unchanged. See [Column selection](postgres.md#column-selection) for the rules and for what the
+destination does with a column that is no longer listed.

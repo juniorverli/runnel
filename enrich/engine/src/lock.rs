@@ -74,11 +74,11 @@ impl std::fmt::Display for LockError {
 
 impl std::error::Error for LockError {}
 
-/// Where the lock of `name@version` lives for `connection`.
-pub fn lock_path(connection: &str, name: &str, version: u32) -> String {
+/// Where the lock of `name@version` lives for `pipeline`.
+pub fn lock_path(pipeline: &str, name: &str, version: u32) -> String {
     format!(
         "{}v{version}.lock.json",
-        crate::paths::taxonomy_dir(connection, name)
+        crate::paths::taxonomy_dir(pipeline, name)
     )
 }
 
@@ -133,15 +133,15 @@ fn compare(text: &str, path: &str, identity: &TaxonomyIdentity) -> Result<LockOu
     ))
 }
 
-/// Writes the lock of `identity` for `connection` if there is none, or compares it with the one
+/// Writes the lock of `identity` for `pipeline` if there is none, or compares it with the one
 /// there. `at` is the RFC 3339 time recorded in a new lock. The lock is never rewritten.
 pub fn ensure_lock(
     store: &dyn TaxonomyLockStore,
-    connection: &str,
+    pipeline: &str,
     identity: &TaxonomyIdentity,
     at: &str,
 ) -> Result<LockOutcome, LockError> {
-    let path = lock_path(connection, &identity.name, identity.version);
+    let path = lock_path(pipeline, &identity.name, identity.version);
     if let Some(text) = store.read(&path).map_err(LockError::Store)? {
         return compare(&text, &path, identity);
     }

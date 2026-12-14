@@ -1,0 +1,8 @@
+{
+  "api_version": "runnel/v1",
+  "manifests": {
+    "manifests/pokeapi/manifest.yaml": "1fd0adfc76845f8077179b32e2655295b117c50beffb4123a9e05ecd79872de5"
+  },
+  "runnel_version": "0.1.0-rc.3",
+  "schemas_sha256": "d8f4f5668eb5f7f8a9ce8079293cc44656e44eef14400f5fb481e6dfac3d719f"
+}

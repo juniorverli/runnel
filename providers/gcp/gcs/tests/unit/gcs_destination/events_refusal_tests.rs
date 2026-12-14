@@ -5,7 +5,7 @@ use serde_json::json;
 fn a_build_without_the_events_feature_refuses_the_block_with_its_own_code() {
     let destination = json!({"type":"gcs","bucket":"fixture-bucket","format":"parquet",
         "write_mode":"append","schema":{"type":"object"},
-        "events":{"topic":"projects/example-project/topics/call-events","source":"urn:runnel:example-org:connections:example-connection","key":"{{ record['id'] }}"}});
+        "events":{"topic":"projects/example-project/topics/call-events","source":"urn:runnel:example-org:pipelines:example-pipeline","key":"{{ record['id'] }}"}});
     let codes: Vec<&str> = GcsDestinationContract
         .validate(&destination, &[])
         .iter()

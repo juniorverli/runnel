@@ -13,7 +13,7 @@ fn the_run_event_names_the_hosts_and_the_meaning_and_nothing_else() {
     assert_eq!(event["severity"], "WARNING");
     assert_eq!(event["message"], "runnel_insecure_transport");
     assert_eq!(event["run_id"], "run-1");
-    assert_eq!(event["connection_id"], "assets");
+    assert_eq!(event["pipeline_id"], "assets");
     assert_eq!(
         event["insecure_http_hosts"],
         serde_json::json!(["10.0.0.5", "assets.example.internal:8080"])
@@ -38,10 +38,10 @@ fn the_run_event_names_the_hosts_and_the_meaning_and_nothing_else() {
     assert_eq!(
         keys,
         [
-            "connection_id",
             "insecure_http_hosts",
             "insecure_transport_warning",
             "message",
+            "pipeline_id",
             "run_id",
             "severity"
         ]

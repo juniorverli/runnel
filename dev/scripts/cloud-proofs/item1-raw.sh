@@ -14,7 +14,7 @@ cloud_proof_require_work
 cloud_proof_require_binary
 cloud_proof_require_cloud
 
-CONNECTION=runnel-e2e-pokemon
+PIPELINE=runnel-e2e-pokemon
 OUT="$CLOUD_PROOF_WORK/item1"
 mkdir -p -- "$OUT"
 
@@ -24,10 +24,10 @@ if [[ "${CLOUD_PROOF_CHECK_ONLY:-0}" == 1 ]]; then
     echo "proof: check-only: the run output of the earlier attempt in $OUT is checked" >&2
     run_status=0
 else
-    cloud_proof_require_fresh "$CONNECTION"
-    echo "proof: item 1 run of $CONNECTION" >&2
+    cloud_proof_require_fresh "$PIPELINE"
+    echo "proof: item 1 run of $PIPELINE" >&2
     set +e
-    "$CLOUD_PROOF_BIN" run --connection "$CLOUD_PROOF_WORK/configs/origin/connection.yaml" --json \
+    "$CLOUD_PROOF_BIN" run --pipeline "$CLOUD_PROOF_WORK/configs/origin/pipeline.yaml" --json \
         >"$OUT/run.stdout" 2>"$OUT/run.stderr"
     run_status=$?
     set -e
@@ -44,7 +44,7 @@ cloud_proof_check "run reports succeeded" "$(echo "$run_answer" | jq -e '.status
 run_objects="$(echo "$run_answer" | jq '.outputs | length')"
 run_records="$(echo "$run_answer" | jq '[.outputs[].records] | add // 0')"
 
-cloud_proof_fetch_pointer "$CONNECTION" "$OUT/pointer.json"
+cloud_proof_fetch_pointer "$PIPELINE" "$OUT/pointer.json"
 python3 -I "$CLOUD_PROOF_SCRIPT_DIR/helpers/pointer.py" shape "$OUT/pointer.json" >"$OUT/pointer-shape.json"
 echo "proof: pointer shape written to $OUT/pointer-shape.json" >&2
 

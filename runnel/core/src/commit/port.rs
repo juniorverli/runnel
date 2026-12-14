@@ -22,7 +22,7 @@ pub enum CommitError {
     PointerTooLarge,
     /// The compatibility view reader would exceed its documented materialization bound.
     ViewMaterializationLimitExceeded,
-    InvalidConnectionId,
+    InvalidPipelineId,
     StoreFailure,
     /// Readback saw the generation targeted by the failed write still current.
     PointerWriteNotApplied,
@@ -64,14 +64,14 @@ pub enum CommitError {
     /// A local store holds a write whose directory entry could not be confirmed on disk, and this
     /// read-only handle cannot recover it, so it returns no object. A writable run is needed.
     DurabilityUnconfirmed,
-    /// The connection holds as many repairs as the pointer may carry; a repair is created only
+    /// The pipeline holds as many repairs as the pointer may carry; a repair is created only
     /// after an existing one is abandoned.
     RepairLimit,
     /// A new repair's range overlaps an open repair of the same stream.
     RepairOverlap,
-    /// No repair of the connection has the ID.
+    /// No repair of the pipeline has the ID.
     RepairNotFound,
-    /// The repair's run holds the connection's lease.
+    /// The repair's run holds the pipeline's lease.
     RepairRunning,
 }
 
@@ -98,7 +98,7 @@ impl CommitError {
             Self::ViewMaterializationLimitExceeded => {
                 "RNL-COMMIT-VIEW-MATERIALIZATION-LIMIT-EXCEEDED"
             }
-            Self::InvalidConnectionId => "RNL-COMMIT-INVALID-CONNECTION-ID",
+            Self::InvalidPipelineId => "RNL-COMMIT-INVALID-PIPELINE-ID",
             Self::OutcomeUnknown => "RNL-COMMIT-OUTCOME-UNKNOWN",
             Self::StoreFailure | Self::PointerWriteNotApplied => "RNL-COMMIT-STORE-FAILURE",
             Self::ConcurrentModification => "RNL-COMMIT-CONCURRENT-MODIFICATION",
@@ -177,7 +177,7 @@ pub trait CommitControlPort: Send {
     }
 
     /// Layout-aware stores must refuse a pointer found only in a retired layout. An absent
-    /// pointer permits the lease protocol to initialize a connection.
+    /// pointer permits the lease protocol to initialize a pipeline.
     fn read(
         &mut self,
         path: &str,

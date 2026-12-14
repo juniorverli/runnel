@@ -11,7 +11,7 @@
 #   gcloud builds submit . --project example-project --region us-central1 \
 #     --config dev/scripts/cloud-build-release-image/cloudbuild.yaml \
 #     --gcs-source-staging-dir gs://example-bucket/_cloudbuild-source \
-#     --substitutions _IMAGE=us-central1-docker.pkg.dev/example-project/example-repo/runnel:0.1.0-rc.1,_VERSION=0.1.0-rc.1,_BINARIES=gs://example-bucket/releases
+#     --substitutions _IMAGE=us-central1-docker.pkg.dev/example-project/example-repo/runnel:0.1.0-rc.3,_VERSION=0.1.0-rc.3,_BINARIES=gs://example-bucket/releases
 #
 # Deploy the image by the digest that Cloud Build records, never by the tag. See
 # docs/operations/release-image.md for the layout of the published objects.

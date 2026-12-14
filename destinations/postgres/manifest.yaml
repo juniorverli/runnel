@@ -2,6 +2,7 @@ api_version: runnel/v1
 kind: destination_manifest
 id: postgres
 destination_type: postgres
+stability: stable
 dual_source: true
 cdc_supported: true
 repair:

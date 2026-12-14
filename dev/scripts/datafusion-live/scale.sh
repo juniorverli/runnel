@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # One scale point of the DataFusion live proof: grows the bulk origin (the repository's PokeAPI example
 # manifest, page size 1000, so one extract adds about 1,351 rows with two requests) to SIZE objects, then
-# runs the scale transform of a fresh derived connection over the whole view, measured, and compares its
+# runs the scale transform of a fresh derived pipeline over the whole view, measured, and compares its
 # three outputs with the oracles.
 #
 #   CLOUD_PROOF_WORK=$HOME/runnel-proof-work/df ./scale.sh 1      # about 1,351 rows
@@ -9,7 +9,7 @@
 #   CLOUD_PROOF_WORK=$HOME/runnel-proof-work/df ./scale.sh 100    # about 135,100 rows
 #
 # Run the sizes in this order: each one resumes the bulk origin where the last stopped, and the origin
-# must not hold more than SIZE objects when its derived connection runs. The first HTTP 429 stops the
+# must not hold more than SIZE objects when its derived pipeline runs. The first HTTP 429 stops the
 # script; extracts are two seconds apart at the very least.
 set -euo pipefail
 
@@ -41,7 +41,7 @@ echo "proof: bulk origin holds $objects objects, target $SIZE" >&2
 while [[ "$objects" -lt "$SIZE" ]]; do
     df_spend 2 "bulk extract $((objects + 1))"
     sleep 2
-    status="$(df_run "bulk-$((objects + 1))" --connection "$CLOUD_PROOF_WORK/configs/bulk/connection.yaml")"
+    status="$(df_run "bulk-$((objects + 1))" --pipeline "$CLOUD_PROOF_WORK/configs/bulk/pipeline.yaml")"
     df_stop_on_429 "$OUT/bulk-$((objects + 1)).stderr"
     if [[ "$status" -ne 0 ]]; then
         tail -n 2 "$OUT/bulk-$((objects + 1)).stderr" >&2

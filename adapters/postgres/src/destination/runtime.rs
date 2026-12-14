@@ -31,7 +31,7 @@ impl DestinationRuntime for PostgresRuntime {
         let document = runnel_core::destinations::destination_document(request.destination_bytes)
             .ok_or(invalid)?;
         // Only where the server is and who connects are read here: the tables of a stage are no
-        // setting of the store, so the fields of the connection's output block take a default.
+        // setting of the store, so the fields of the pipeline's output block take a default.
         let mut settings = document.as_object().cloned().ok_or(invalid)?;
         settings.retain(|key, _| super::config::SUPPORTED_FIELDS.contains(&key.as_str()));
         settings

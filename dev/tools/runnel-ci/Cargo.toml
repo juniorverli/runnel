@@ -5,6 +5,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
+autotests = false
 
 [dependencies]
 clap.workspace = true
@@ -16,7 +17,7 @@ hex.workspace = true
 rustls.workspace = true
 
 [target.'cfg(unix)'.dependencies]
-nix = { version = "0.31", features = ["fs", "process", "signal"] }
+nix = { version = "0.32", features = ["fs", "process", "signal"] }
 rustix = { version = "1.1.5", features = ["process"] }
 
 [lints]
@@ -29,3 +30,23 @@ test-fixtures = []
 name = "runnel-ci-fixture"
 path = "tests/support/fake_command.rs"
 required-features = ["test-fixtures"]
+
+# One integration test executable for the crate: see `tests/integration.rs`.
+[[test]]
+name = "integration"
+path = "tests/integration.rs"
+
+# standalone: the loopback HTTPS fixture test asserts a minimum duration (the slow reply must take at least 8 s) and waits on a 5 s deadline for the fixture to listen, so it measures time.
+[[test]]
+name = "helpers"
+path = "tests/helpers.rs"
+
+# standalone: `.github/workflows/memory-gate.yml` names it with `--test memory_gate`; it also reads the repository (the workload table, the memory benchmark sources).
+[[test]]
+name = "memory_gate"
+path = "tests/memory_gate.rs"
+
+# standalone: it reads and sets environment variables (`PATH`, `RUNNEL_CI_BIN`), runs the scripts of `dev/scripts` and reads the repository; it needs the `test-fixtures` feature.
+[[test]]
+name = "script_safety"
+path = "tests/script_safety.rs"

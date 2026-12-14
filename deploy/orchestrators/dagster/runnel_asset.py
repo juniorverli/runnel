@@ -7,21 +7,33 @@
 # - Exit `0`: JSON result is on stdout (`run_id`, `status`, `reused`, `run_record`, `outputs`,
 #   `bigquery_outputs`, `duckdb_outputs`, `error_code`, optional `idle`, `windows_remaining`).
 # - Exit `3` or `4` when `reused: true`: the stored outcome JSON is printed on stdout.
-# - Exit `2` (refused before start), `3` (fresh run failure or `connection_active`), or `4`
+# - Exit `2` (refused before start), `3` (fresh run failure or `pipeline_active`), or `4`
 #   (cancelled): the JSON error object (`code`, optional `run_id`) is printed on stderr alongside
 #   one-line JSON lifecycle events (`runnel_run_lifecycle`, `runnel_run_terminal`, which carry
 #   `severity` and `message` rather than `code`).
 # - Exit `101`: uncaught panic on main thread (`runnel_panic` JSON line on stderr).
-# - Idempotency & Dagster `RetryPolicy`: a step `RetryPolicy` reuses the same `context.run_id`
-#   and increments `context.retry_number`. Because terminal failures (`exit 3`) are final for their
-#   key, include `context.retry_number` in `--idempotency-key` so each retry gets a fresh key.
+#
+# Key policy (docs/operations/orchestrators.md, "Keys and retries"):
+# - The first try uses the stable key `dagster-<run_id>`. A step retry (`context.retry_number` > 0)
+#   follows a failure, which is final for its key, so it uses `dagster-<run_id>-r<n>`.
+# - `pipeline_active` (exit 3) means nothing started: wait and keep the same key.
+# - Exit `2` and `64` mean the input must change first: the step fails without a retry.
+#
+# Statements about Dagster below are unverified (written from memory, not checked against a pinned
+# version): that `Failure(allow_retries=False)` skips the step `RetryPolicy`, that a `RetryPolicy`
+# reuses `context.run_id` and increments `context.retry_number`, and that an interrupted step
+# raises an exception inside the step function. Check each against the Dagster version you pin.
+#
+# Termination: `subprocess.run` ends a child with SIGKILL when the step is interrupted (unverified,
+# from memory of the CPython source), which would skip Runnel's cooperative `cancelled` path.
+# This example uses `Popen`, forwards SIGTERM, waits for the grace period, and only then kills.
 
 from __future__ import annotations
 
-import json
 import os
+import signal
 import subprocess
-from typing import Any
+import time
 
 from dagster import (
     AssetExecutionContext,
@@ -33,130 +45,127 @@ from dagster import (
     asset,
 )
 
+# Copy deploy/orchestrators/lib/runnel_result.py beside this file (the tested classifier).
+from runnel_result import classify, next_idempotency_key, result_object
 
-class RunnelConnectionConfig(Config):
-    connection_path: str = "/etc/runnel/config/connections/example-connection/connection.yaml"
+# Runnel stops at the next checkpoint after SIGTERM; give it time to record `cancelled`.
+TERMINATION_GRACE_SECONDS = 30
+# `pipeline_active`: wait this long between tries, at most this many times, keeping the key.
+BUSY_WAIT_SECONDS = 30
+BUSY_ATTEMPTS = 5
+
+
+class RunnelPipelineConfig(Config):
+    pipeline_path: str = "/etc/runnel/config/pipelines/example-pipeline/pipeline.yaml"
     runnel_bin: str = "runnel"
 
 
-def _last_json_object(text: str) -> dict[str, Any] | None:
-    """Return the last JSON object line from stdout, if present."""
-    for line in reversed(text.splitlines()):
-        line = line.strip()
-        if not line:
-            continue
+def _run_runnel(cmd: list[str]) -> tuple[int, str, str]:
+    """Run the command; on an interrupt, send SIGTERM first and kill only after the grace period."""
+    proc = subprocess.Popen(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        env=os.environ.copy(),
+    )
+    try:
+        stdout, stderr = proc.communicate()
+    except BaseException:
+        proc.send_signal(signal.SIGTERM)
         try:
-            parsed = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if isinstance(parsed, dict):
-            return parsed
-    return None
+            proc.wait(timeout=TERMINATION_GRACE_SECONDS)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+        raise
+    return proc.returncode, stdout, stderr
 
 
-def _stderr_error_object(text: str) -> dict[str, Any] | None:
-    """Pick Runnel's structured error JSON (has `code`, no `severity`) or `runnel_panic` on stderr."""
-    panic_obj: dict[str, Any] | None = None
-    for line in reversed(text.splitlines()):
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            parsed = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if not isinstance(parsed, dict):
-            continue
-        if "code" in parsed and "severity" not in parsed:
-            return parsed
-        if panic_obj is None and parsed.get("message") == "runnel_panic":
-            panic_obj = parsed
-    return panic_obj
+def _idempotency_key(context: AssetExecutionContext) -> str:
+    try:
+        return next_idempotency_key(f"dagster-{context.run_id}", context.retry_number)
+    except ValueError as error:
+        raise Failure(description=str(error), allow_retries=False) from error
 
 
 @asset(
     description="Example Dagster asset executing `runnel run --json` (not run in CI).",
     retry_policy=RetryPolicy(max_retries=2, delay=60),
 )
-def runnel_connection_extract(
+def runnel_pipeline_extract(
     context: AssetExecutionContext,
-    config: RunnelConnectionConfig,
+    config: RunnelPipelineConfig,
 ) -> MaterializeResult:
-    # Dagster `RetryPolicy` reuses `context.run_id` across retries and increments
-    # `context.retry_number`; including `retry_number` avoids `reused: true` on terminal failures.
-    idempotency_key = f"dagster-{context.run_id}-retry-{context.retry_number}"
+    idempotency_key = _idempotency_key(context)
     cmd = [
         config.runnel_bin,
         "run",
-        "--connection",
-        config.connection_path,
+        "--pipeline",
+        config.pipeline_path,
         "--idempotency-key",
         idempotency_key,
         "--json",
     ]
-    completed = subprocess.run(
-        cmd,
-        capture_output=True,
-        text=True,
-        env=os.environ.copy(),
-        check=False,
-    )
 
-    for line in completed.stderr.splitlines():
-        line = line.strip()
-        if line:
-            context.log.info(line)
+    returncode, stdout, stderr = _run_runnel(cmd)
+    outcome = classify(returncode, stdout, stderr)
+    for attempt in range(BUSY_ATTEMPTS):
+        for line in stderr.splitlines():
+            if line.strip():
+                context.log.info(line.strip())
+        if outcome.kind != "busy" or attempt == BUSY_ATTEMPTS - 1:
+            break
+        # Nothing started: wait and keep the same key.
+        time.sleep(BUSY_WAIT_SECONDS)
+        returncode, stdout, stderr = _run_runnel(cmd)
+        outcome = classify(returncode, stdout, stderr)
 
-    result = _last_json_object(completed.stdout)
-    error_payload = _stderr_error_object(completed.stderr)
-
-    if completed.returncode != 0:
-        payload = result if result is not None else (error_payload or {})
-        code = (
-            payload.get("code")
-            or payload.get("error_code")
-            or payload.get("message")
-            or "unknown"
-        )
-        run_id = payload.get("run_id")
-        if completed.returncode == 2:
-            raise Failure(
-                description=(
-                    f"Runnel refused configuration before starting (exit 2, code={code}). "
-                    "Fix the connection or environment before retrying."
-                ),
-                metadata={
-                    "exit_code": completed.returncode,
-                    "code": MetadataValue.text(str(code)),
-                },
-            )
-        if completed.returncode == 3 and code == "connection_active":
-            raise Failure(
-                description="Another run is currently active on this connection (`connection_active`); retry later.",
-                metadata={
-                    "exit_code": completed.returncode,
-                    "code": MetadataValue.text(str(code)),
-                    "run_id": MetadataValue.text(str(run_id or "")),
-                },
-            )
+    metadata = {
+        "exit_code": returncode,
+        "kind": MetadataValue.text(outcome.kind),
+        "code": MetadataValue.text(str(outcome.error_code or "")),
+        "run_id": MetadataValue.text(str(outcome.run_id or "")),
+        "idempotency_key": MetadataValue.text(idempotency_key),
+    }
+    if outcome.kind == "refused":
         raise Failure(
             description=(
-                f"Runnel failed with exit code {completed.returncode} "
-                f"(code={code}, run_id={run_id})."
+                f"Runnel refused the input before starting (exit {returncode}, "
+                f"code={outcome.error_code}). Fix the pipeline, the key or the environment; "
+                "a retry would fail the same way."
             ),
-            metadata={
-                "exit_code": completed.returncode,
-                "code": MetadataValue.text(str(code)),
-                "run_id": MetadataValue.text(str(run_id or "")),
-                "reused": bool(payload.get("reused", False)),
-            },
+            metadata=metadata,
+            allow_retries=False,
         )
-
-    if result is None:
+    if outcome.kind == "busy":
         raise Failure(
-            description="Runnel exited 0 without a JSON result on stdout.",
+            description=(
+                "Another run still holds the pipeline (`pipeline_active`) after "
+                f"{BUSY_ATTEMPTS} tries. Nothing ran under this key. A step retry numbers the "
+                "key anew, which is safe for an incremental stream with a cursor."
+            ),
+            metadata=metadata,
+        )
+    if outcome.kind == "unknown_outcome":
+        raise Failure(
+            description=(
+                "The outcome is unknown (no result, a killed process, or `commit_outcome_unknown`). "
+                "Check `runnel status --run-id` before retrying."
+            ),
+            metadata=metadata,
+            allow_retries=False,
+        )
+    if outcome.kind != "succeeded" and outcome.kind != "idle" and outcome.kind != "reused_success":
+        raise Failure(
+            description=(
+                f"Runnel ended as {outcome.kind} (exit {returncode}, code={outcome.error_code}, "
+                f"run_id={outcome.run_id})."
+            ),
+            metadata={**metadata, "reused": outcome.reused},
         )
 
+    result = result_object(stdout) or {}
     outputs = (
         result.get("outputs")
         or result.get("bigquery_outputs")
@@ -173,6 +182,7 @@ def runnel_connection_extract(
             "idle": bool(result.get("idle", False)),
             "windows_remaining": bool(result.get("windows_remaining", False)),
             "run_record": MetadataValue.text(str(result.get("run_record") or "")),
+            "idempotency_key": MetadataValue.text(idempotency_key),
             "output_count": len(outputs),
             "records": total_records,
         }

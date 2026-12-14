@@ -23,7 +23,7 @@ pub(in crate::commit) struct MaintenanceBegun {
 /// An abandoned generation may be replaced only when its durable record proves it cannot resume.
 pub(in crate::commit) fn maintenance_abandonable<S: CommitControlPort + ?Sized>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     stream: &str,
     entry: &ContinuationRef,
     now: DateTime<Utc>,
@@ -33,12 +33,12 @@ pub(in crate::commit) fn maintenance_abandonable<S: CommitControlPort + ?Sized>(
         return Err(CommitError::InvalidPointer);
     }
     let stored = store
-        .read(&record_path(connection_id, &entry.key), timeout)?
+        .read(&record_path(pipeline_id, &entry.key), timeout)?
         .ok_or(CommitError::InvalidPointer)?;
     let record = decode_record(&stored.bytes, &entry.key).ok_or(CommitError::InvalidPointer)?;
     if record.generation_id != entry.generation_id
         || !record.attempts.starts_with(&entry.attempts)
-        || record.identity.connection_id != connection_id
+        || record.identity.pipeline_id != pipeline_id
         || record.identity.stream != stream
     {
         return Err(CommitError::InvalidPointer);
@@ -51,7 +51,7 @@ pub(in crate::commit) fn maintenance_abandonable<S: CommitControlPort + ?Sized>(
 
 pub(in crate::commit) fn maintenance_for_run<S: CommitControlPort + ?Sized>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     pointer: &CommitPointer,
     run_id: &str,
     timeout: Duration,
@@ -63,14 +63,14 @@ pub(in crate::commit) fn maintenance_for_run<S: CommitControlPort + ?Sized>(
         }
         let stored = history
             .complete(store.read(
-                &record_path(connection_id, &entry.key),
+                &record_path(pipeline_id, &entry.key),
                 history.timeout(timeout)?,
             ))?
             .ok_or(CommitError::InvalidPointer)?;
         let record = decode_record(&stored.bytes, &entry.key).ok_or(CommitError::InvalidPointer)?;
         if record.generation_id != entry.generation_id
             || !record.attempts.starts_with(&entry.attempts)
-            || record.identity.connection_id != connection_id
+            || record.identity.pipeline_id != pipeline_id
             || record.identity.stream != *stream
         {
             return Err(CommitError::InvalidPointer);
@@ -95,7 +95,7 @@ pub(in crate::commit) fn begin_maintenance<S: CommitControlPort + ?Sized>(
 ) -> Result<MaintenanceBegun, CommitError> {
     let started = Instant::now();
     if !identity.is_valid()
-        || identity.connection_id != holder.connection_id
+        || identity.pipeline_id != holder.pipeline_id
         || identity.maintenance_sha256.is_none()
     {
         return Err(CommitError::InvalidPreparedOutput);
@@ -107,7 +107,7 @@ pub(in crate::commit) fn begin_maintenance<S: CommitControlPort + ?Sized>(
         clock,
         maintenance_remaining(started, timeout)?,
     )?;
-    let path = record_path(holder.connection_id, &key);
+    let path = record_path(holder.pipeline_id, &key);
     let bounded = store.supervise_lease(clock(), maintenance_remaining(started, timeout)?)?;
     let stored = store.read(&path, bounded)?;
     let expected = stored.as_ref().map(|object| object.generation);
@@ -117,7 +117,7 @@ pub(in crate::commit) fn begin_maintenance<S: CommitControlPort + ?Sized>(
         let bounded = store.supervise_lease(clock(), maintenance_remaining(started, timeout)?)?;
         maintenance_abandonable(
             store,
-            holder.connection_id,
+            holder.pipeline_id,
             &identity.stream,
             entry,
             clock(),
@@ -162,7 +162,7 @@ pub(in crate::commit) fn begin_maintenance<S: CommitControlPort + ?Sized>(
             },
             |store, objects| {
                 for object in objects {
-                    let scope = path_scope(&object.path, holder.connection_id)
+                    let scope = path_scope(&object.path, holder.pipeline_id)
                         .ok_or(CommitError::InvalidPointer)?;
                     if !record.attempts.contains(&scope)
                         || object.generation == 0
@@ -245,7 +245,7 @@ const OUTPUT_SEGMENT_BUDGET: usize = MAX_POINTER_BYTES - 4096;
 
 /// Reject inventories which cannot fit even under the smallest possible encoding.
 pub(in crate::commit) fn maintenance_output_capacity(
-    connection_id: &str,
+    pipeline_id: &str,
 ) -> Result<u64, CommitError> {
     let minimum_object = ObjectRef {
         path: String::new(),
@@ -255,7 +255,7 @@ pub(in crate::commit) fn maintenance_output_capacity(
         records: 0,
     };
     let minimum_segment = ViewSegmentRef {
-        path: crate::commit::view_segment_path(connection_id, &"0".repeat(64)),
+        path: crate::commit::view_segment_path(pipeline_id, &"0".repeat(64)),
         generation: 1,
         sha256: "0".repeat(64),
         bytes: 1,
@@ -293,7 +293,7 @@ fn write_packed_segment<S: CommitControlPort + ?Sized>(
     let count = objects.len() as u64;
     let segment = crate::commit::ViewSegment {
         schema_version: crate::commit::VIEW_SEGMENT_SCHEMA_VERSION,
-        connection_id: holder.connection_id.to_owned(),
+        pipeline_id: holder.pipeline_id.to_owned(),
         stream: stream.to_owned(),
         objects: std::mem::take(objects),
     };
@@ -302,7 +302,7 @@ fn write_packed_segment<S: CommitControlPort + ?Sized>(
         return Err(CommitError::ArchiveEntryTooLarge);
     }
     let sha256 = hex::encode(sha2::Sha256::digest(&bytes));
-    let path = crate::commit::view_segment_path(holder.connection_id, &sha256);
+    let path = crate::commit::view_segment_path(holder.pipeline_id, &sha256);
     let bounded = store.supervise_lease(clock(), maintenance_remaining(started, timeout)?)?;
     let generation = match store.create_immutable(&path, bytes.clone(), bounded) {
         Ok(generation) if generation > 0 => generation,
@@ -363,7 +363,7 @@ pub(in crate::commit) fn maintenance_segments<S: CommitControlPort + ?Sized>(
     }
     let bounded = store.supervise_lease(clock(), maintenance_remaining(started, timeout)?)?;
     let stored = store
-        .read(&record_path(holder.connection_id, &handle.key), bounded)?
+        .read(&record_path(holder.pipeline_id, &handle.key), bounded)?
         .ok_or(CommitError::InvalidPointer)?;
     if stored.generation != handle.record_generation
         || decode_record(&stored.bytes, &handle.key).as_ref() != Some(&handle.record)
@@ -388,7 +388,7 @@ pub(in crate::commit) fn maintenance_segments<S: CommitControlPort + ?Sized>(
                 return Ok(false);
             }
             for object in objects {
-                let scope = path_scope(&object.path, holder.connection_id)
+                let scope = path_scope(&object.path, holder.pipeline_id)
                     .ok_or(CommitError::InvalidPreparedOutput)?;
                 if !entry.attempts.contains(&scope) {
                     return Err(CommitError::InvalidPreparedOutput);
@@ -515,7 +515,7 @@ pub fn confirm_repartition_input<S: CommitControlPort + ?Sized>(
         .ok_or(CommitError::InvalidPointer)?;
     let expected_prefix = paths::attempt_staging_prefix(
         &plan.target_prefix,
-        &plan.connection_id,
+        &plan.pipeline_id,
         &scope.run_id,
         &scope.attempt_id,
     );
@@ -579,7 +579,7 @@ pub fn confirm_repartition_input<S: CommitControlPort + ?Sized>(
         for chunk in moved.chunks(MAX_SEGMENT_OBJECTS) {
             let segment = ContinuationSegment {
                 version: CONTINUATION_SCHEMA_VERSION,
-                connection_id: record.identity.connection_id.clone(),
+                pipeline_id: record.identity.pipeline_id.clone(),
                 key: handle.key.clone(),
                 objects: chunk.to_vec(),
                 previous: record.spilled.take(),
@@ -590,7 +590,7 @@ pub fn confirm_repartition_input<S: CommitControlPort + ?Sized>(
                 return Err(CommitError::ArchiveEntryTooLarge);
             }
             let sha256 = hex::encode(sha2::Sha256::digest(&bytes));
-            let path = segment_path(&record.identity.connection_id, &sha256);
+            let path = segment_path(&record.identity.pipeline_id, &sha256);
             let bounded =
                 store.supervise_lease(clock(), maintenance_remaining(started, timeout)?)?;
             let generation = match store.create_immutable(&path, bytes.clone(), bounded) {
@@ -618,7 +618,7 @@ pub fn confirm_repartition_input<S: CommitControlPort + ?Sized>(
     let bounded = store.supervise_lease(clock(), maintenance_remaining(started, timeout)?)?;
     let generation = swap(
         store,
-        &record_path(&record.identity.connection_id, &handle.key),
+        &record_path(&record.identity.pipeline_id, &handle.key),
         Some(handle.record_generation),
         encode_record(&record)?,
         bounded,
@@ -654,7 +654,7 @@ pub(in crate::commit) fn drop_closed_maintenance<S: CommitControlPort + ?Sized>(
     }
     let bounded = store.supervise_lease(clock(), maintenance_remaining(started, timeout)?)?;
     let stored = store
-        .read(&record_path(holder.connection_id, &key), bounded)?
+        .read(&record_path(holder.pipeline_id, &key), bounded)?
         .ok_or(CommitError::InvalidPointer)?;
     let record = decode_record(&stored.bytes, &key).ok_or(CommitError::InvalidPointer)?;
     if record.identity != *identity
@@ -669,7 +669,7 @@ pub(in crate::commit) fn drop_closed_maintenance<S: CommitControlPort + ?Sized>(
     let bounded = store.supervise_lease(clock(), maintenance_remaining(started, timeout)?)?;
     swap(
         store,
-        &pointer_path(holder.connection_id),
+        &pointer_path(holder.pipeline_id),
         Some(generation),
         bytes,
         bounded,

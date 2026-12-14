@@ -33,7 +33,7 @@ const INVALID_PARAMS: i64 = -32602;
 /// The code the protocol gives a resource that does not exist.
 const RESOURCE_NOT_FOUND: i64 = -32002;
 
-const INSTRUCTIONS: &str = "Use tools/list to find the commands this server offers. All tool paths are confined to the working directory. Credentials are supplied as references, with their values configured by the operator. Tools with effects require the operator to start the server with --allow-effects and an audit log. Tools that delete or reset require typed confirmation. Use help to read the Runnel command tree and explain to describe a diagnostic code. To set up a new API, work in this order: manifest_create, or manifest_import when the API publishes an OpenAPI 3 document; write the returned manifest into the working directory; connection_create; manifest_detect_pagination; manifest_infer_schema; validate; check; discover; read; then run when effects are allowed. The prompt create_connector starts from documentation of the API; the server fetches nothing, so you read the documentation yourself.";
+const INSTRUCTIONS: &str = "Use tools/list to find the commands this server offers. All tool paths are confined to the working directory. Credentials are supplied as references, with their values configured by the operator. Tools with effects require the operator to start the server with --allow-effects and an audit log. Tools that delete or reset require typed confirmation. Use help to read the Runnel command tree and explain to describe a diagnostic code. To set up a new API, work in this order: manifest_create, or manifest_import when the API publishes an OpenAPI 3 document; write the returned manifest into the working directory; pipeline_create; manifest_detect_pagination; manifest_infer_schema; validate; check; discover; read; then run when effects are allowed. The prompt create_connector starts from documentation of the API; the server fetches nothing, so you read the documentation yourself.";
 
 enum Incoming {
     Message(Value),
@@ -120,14 +120,22 @@ fn result(id: Value, result: Value) -> Value {
 struct Session {
     /// `initialize` was answered.
     initialized: bool,
+    /// The revision `initialize` answered with: the client's own when the server speaks it, the newest
+    /// otherwise. Empty before `initialize`.
+    revision: &'static str,
 }
 
-fn initialize(params: &Value) -> Value {
+/// The revision the session speaks: the client's when it is one of [`PROTOCOL_VERSIONS`], the newest
+/// otherwise.
+fn negotiate(params: &Value) -> &'static str {
     let requested = params.get("protocolVersion").and_then(Value::as_str);
-    let version = PROTOCOL_VERSIONS
+    PROTOCOL_VERSIONS
         .iter()
         .find(|version| Some(**version) == requested)
-        .unwrap_or(&PROTOCOL_VERSIONS[0]);
+        .unwrap_or(&PROTOCOL_VERSIONS[0])
+}
+
+fn initialize(version: &'static str) -> Value {
     json!({
         "protocolVersion": version,
         "capabilities": {
@@ -205,7 +213,8 @@ fn answer(server: &Server, session: &mut Session, message: &Value) -> Option<Val
     match method {
         "initialize" => {
             session.initialized = true;
-            Some(result(id, initialize(params)))
+            session.revision = negotiate(params);
+            Some(result(id, initialize(session.revision)))
         }
         "ping" => Some(result(id, json!({}))),
         _ if !session.initialized => Some(error(
@@ -213,7 +222,10 @@ fn answer(server: &Server, session: &mut Session, message: &Value) -> Option<Val
             INVALID_REQUEST,
             "The session is not initialized: send `initialize` first.",
         )),
-        "tools/list" => Some(result(id, tools::list(server))),
+        "tools/list" => Some(result(
+            id,
+            tools::list(server, tools::output_schemas_offered(session.revision)),
+        )),
         "tools/call" => {
             let Some(name) = params.get("name").and_then(Value::as_str) else {
                 return Some(error(id, INVALID_PARAMS, "`name` is required."));
@@ -448,11 +460,11 @@ mod tests {
                         ![
                             "run",
                             "state_reset",
-                            "connection_add",
+                            "pipeline_add",
                             "transform_run",
                             "enrich_run",
                             "destination_check",
-                            "connection_create",
+                            "pipeline_create",
                             "state_import",
                             "repair_run",
                             "repair_abandon",
@@ -472,7 +484,7 @@ mod tests {
         for writing in [
             "run",
             "state_reset",
-            "connection_add",
+            "pipeline_add",
             "transform_run",
             "enrich_run",
         ] {
@@ -491,7 +503,7 @@ mod tests {
         lines.push(request(
             3,
             "tools/call",
-            json!({"name": "enrich_run", "arguments": {"connection": "connection.yaml", "max_runs": 1}}),
+            json!({"name": "enrich_run", "arguments": {"pipeline": "pipeline.yaml", "max_runs": 1}}),
         ));
         let responses = exchange(&server(true, &[]), &lines);
         let offered: Vec<&str> = responses[1]["result"]["tools"]
@@ -516,7 +528,7 @@ mod tests {
         lines.push(request(
             2,
             "tools/call",
-            json!({"name": "run", "arguments": {"connection": "connection.yaml"}}),
+            json!({"name": "run", "arguments": {"pipeline": "pipeline.yaml"}}),
         ));
         lines.push(request(
             3,
@@ -672,14 +684,14 @@ mod tests {
     fn a_missing_executable_is_a_tool_error_with_its_code() {
         let dir = std::env::temp_dir().join(format!("runnel-mcp-protocol-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("connection.yaml"), "kind: connection\n").unwrap();
+        std::fs::write(dir.join("pipeline.yaml"), "kind: pipeline\n").unwrap();
         let mut server = server(false, &[]);
         server.workdir = Workdir::open(&dir).unwrap();
         let mut lines = handshake();
         lines.push(request(
             2,
             "tools/call",
-            json!({"name": "validate", "arguments": {"connection": "connection.yaml"}}),
+            json!({"name": "validate", "arguments": {"pipeline": "pipeline.yaml"}}),
         ));
         let responses = exchange(&server, &lines);
         let result = &responses[1]["result"];

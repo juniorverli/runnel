@@ -340,6 +340,50 @@ pub fn create_with_ordinal(
     )
 }
 
+/// The precision and the scale of a `decimal(p,s)` column type as `information_schema` spells it.
+fn decimal_of(column_type: &str) -> Option<(u8, u8)> {
+    let inner = column_type.strip_prefix("decimal(")?.strip_suffix(')')?;
+    let (precision, scale) = inner.split_once(',')?;
+    Some((precision.trim().parse().ok()?, scale.trim().parse().ok()?))
+}
+
+/// Whether a column that holds `existing` (its `COLUMN_TYPE`) may be changed to `to` by a widening
+/// without changing a stored value or its text form. Only the schema drift policy asks for a
+/// widening, and only these pairs are applied; every other pair is a type conflict.
+///
+/// * `bigint` to a decimal with at least 19 digits before the point (this is also the type of a
+///   `number`, `decimal(65,30)`), and to text: an integer reads the same as text.
+/// * a decimal to a decimal with at least as many digits before and after the point.
+/// * `date` to a timestamp (midnight), and to text: a date reads the same as text.
+///
+/// A boolean, a timestamp or a decimal changed to text would change how existing values read
+/// (`1`, `2024-01-01 00:00:00.000000`, a scale padded with zeros), so the destination refuses it.
+pub fn widens(existing: &str, to: Kind) -> bool {
+    match (existing, to) {
+        ("bigint", Kind::Decimal { precision, scale }) => precision.saturating_sub(scale) >= 19,
+        ("bigint" | "date", Kind::Text) => true,
+        ("date", Kind::Timestamp | Kind::LocalTimestamp) => true,
+        (existing, Kind::Decimal { precision, scale }) => {
+            decimal_of(existing).is_some_and(|(old_precision, old_scale)| {
+                scale >= old_scale
+                    && precision.saturating_sub(scale) >= old_precision.saturating_sub(old_scale)
+            })
+        }
+        _ => false,
+    }
+}
+
+/// Widen a column in place: the server converts every stored value to the wider type. MySQL
+/// copies the table for this and commits at once.
+pub fn modify_column(table: &str, column: &Column) -> String {
+    format!(
+        "ALTER TABLE {} MODIFY COLUMN {} {} NULL",
+        quote(table),
+        quote(&column.name),
+        column.kind.sql()
+    )
+}
+
 pub fn insert_batch(stage: &str, columns: &[Column], keyed: bool, count: usize) -> String {
     let names = names(columns, keyed);
     let entry = format!("({})", vec!["?"; names.len()].join(", "));

@@ -4,6 +4,7 @@ use duckdb::Connection;
 use runnel_core::commit::WriteMode;
 use runnel_core::mapping::RecordContext;
 use runnel_core::output_contract::{Cell, ControlValues, PAYLOAD_COLUMN, RAW_ID_COLUMN, RowInput};
+use runnel_core::schema_drift::{Change, DriftClass};
 use std::collections::BTreeMap;
 
 use crate::columns::{self, Column};
@@ -316,13 +317,72 @@ pub(crate) fn existing_columns(
     Ok(names)
 }
 
+/// The column types of the table of a stream, by lower-case column name, as DuckDB spells them.
+fn existing_types(
+    connection: &Connection,
+    table: &str,
+) -> Result<std::collections::BTreeMap<String, String>, String> {
+    let mut statement = connection
+        .prepare("SELECT lower(column_name), data_type FROM duckdb_columns() WHERE database_name = current_database() AND schema_name = 'main' AND lower(table_name) = lower(?)")
+        .map_err(|_| "database_read_failed".to_owned())?;
+    let types = statement
+        .query_map(duckdb::params![table], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })
+        .map_err(|_| "database_read_failed".to_owned())?
+        .collect::<Result<_, _>>()
+        .map_err(|_| "database_read_failed".to_owned())?;
+    Ok(types)
+}
+
+/// The columns a widening the schema drift policy approved (`changes`) must retype: a column
+/// the table holds with another type than the schema declares. A pair [`columns::Kind::widens_from`]
+/// does not allow is a type conflict, and nothing is changed. A column the table lacks is added
+/// with its new type and is not listed.
+fn widened_columns<'a>(
+    connection: &Connection,
+    table: &str,
+    all: &'a [Column],
+    changes: &[Change],
+) -> Result<Vec<&'a Column>, String> {
+    let approved: Vec<&Column> = all
+        .iter()
+        .filter(|column| {
+            changes
+                .iter()
+                .any(|change| change.class == DriftClass::Widening && change.field == column.name)
+        })
+        .collect();
+    if approved.is_empty() {
+        return Ok(Vec::new());
+    }
+    let types = existing_types(connection, table)?;
+    let mut retyped = Vec::new();
+    for column in approved {
+        let Some(found) = types.get(&column.name.to_lowercase()) else {
+            continue;
+        };
+        let found = columns::canonical_type(found);
+        if found == columns::canonical_type(&column.kind.sql()) {
+            continue;
+        }
+        if !column.kind.widens_from(&found) {
+            return Err("schema_type_conflict".to_owned());
+        }
+        retyped.push(column);
+    }
+    Ok(retyped)
+}
+
 /// Whether the table holds rows in the layout of an earlier release: one JSON column named `data`
 /// and no contract columns. Such a table is refused, never altered.
 pub(crate) fn has_legacy_layout(connection: &Connection, table: &str) -> Result<bool, String> {
     Ok(has_column(connection, table, "data")? && !has_column(connection, table, RAW_ID_COLUMN)?)
 }
 
-/// Create the output table of a stream, or add the columns it lacks.
+/// Create the output table of a stream, or add the columns it lacks. A column whose type a
+/// widening the schema drift policy approved (`changes`) makes wider is changed in place, and
+/// DuckDB converts every stored value. No other column is retyped or dropped.
 pub(crate) fn ensure_output_table(
     transaction: &Connection,
     durable: &str,
@@ -330,6 +390,7 @@ pub(crate) fn ensure_output_table(
     table: &str,
     config: &DestinationConfig,
     stream: &str,
+    changes: &[Change],
 ) -> Result<(), String> {
     if has_legacy_layout(transaction, table)? {
         return Err("table_layout_outdated".to_owned());
@@ -350,16 +411,26 @@ pub(crate) fn ensure_output_table(
         .iter()
         .filter(|column| !existing.contains(&column.name.to_lowercase()))
         .collect();
-    if missing.is_empty() {
+    let retyped = widened_columns(transaction, table, &all, changes)?;
+    if missing.is_empty() && retyped.is_empty() {
         return Ok(());
     }
-    // DuckDB refuses any ALTER on a table that has an index.
+    // DuckDB refuses any ALTER on a table that has an index. A deduplicating run builds it again.
     transaction
         .execute_batch(&format!(
             "DROP INDEX IF EXISTS {durable}.{};",
             key_index(config, stream)
         ))
         .map_err(|_| "database_schema_failed".to_owned())?;
+    for column in retyped {
+        let name = quote_identifier(&column.name);
+        let kind = column.kind.sql();
+        transaction
+            .execute_batch(&format!(
+                "ALTER TABLE {output_table} ALTER COLUMN {name} SET DATA TYPE {kind} USING CAST({name} AS {kind});"
+            ))
+            .map_err(|_| "database_schema_failed".to_owned())?;
+    }
     for column in missing {
         transaction
             .execute_batch(&format!(

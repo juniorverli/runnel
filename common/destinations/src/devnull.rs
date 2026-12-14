@@ -1,7 +1,7 @@
 //! Zero-I/O `/dev/null` destination (`type: devnull`, Airbyte `destination-dev-null` equivalent).
 //!
 //! Exercises full source extraction and output-contract v2 derivation while discarding records.
-//! Useful for throughput benchmarking, pipeline dry-runs, and source/contract verification.
+//! Useful for throughput benchmarking, dry runs of a whole flow, and source/contract verification.
 
 use std::any::Any;
 use std::collections::BTreeMap;
@@ -328,7 +328,7 @@ impl DestinationRuntime for DevNullRuntime {
         // The load begins here, after the configuration is read and before the first record.
         let mut sink = DevNullSink {
             load: RunLoad::new(
-                &loaded.connection_id,
+                &loaded.pipeline_id,
                 run_id,
                 attempt_id,
                 started_at,
@@ -370,7 +370,7 @@ impl DestinationRuntime for DevNullRuntime {
         let manifest = RunManifest {
             source_schema_observations: BTreeMap::new(),
             schema_version: 1,
-            connection_id: loaded.connection_id.clone(),
+            pipeline_id: loaded.pipeline_id.clone(),
             run_id: run_id.to_owned(),
             attempt_id: attempt_id.to_owned(),
             status: TerminalStatus::Succeeded,
@@ -379,7 +379,7 @@ impl DestinationRuntime for DevNullRuntime {
             configuration: ManifestInputs {
                 schema_version: 1,
                 source_sha256: loaded.report.source_sha256.clone(),
-                connection_sha256: loaded.report.connection_sha256.clone(),
+                pipeline_sha256: loaded.report.pipeline_sha256.clone(),
                 destination_sha256: loaded.report.destination_sha256.clone(),
                 source_type: Some(loaded.source_type.clone()),
                 destination_type: DESTINATION_TYPE.to_owned(),

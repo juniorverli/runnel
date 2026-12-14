@@ -19,10 +19,10 @@ fn run_with_secrets(fixture: &Fixture, key: &str, secrets: Option<&std::path::Pa
             .join("source.json")
             .to_string_lossy()
             .into_owned(),
-        "--connection".to_owned(),
+        "--pipeline".to_owned(),
         fixture
             .dir
-            .join("connection.json")
+            .join("pipeline.json")
             .to_string_lossy()
             .into_owned(),
         "--destination".to_owned(),
@@ -79,10 +79,10 @@ fn local_cli_persists_output_reuses_run_and_inspects_control_without_cloud() {
     drop(database);
     let status = bounded_output(
         Command::new(env!("CARGO_BIN_EXE_runnel"))
-            .args(["status", "--connection"])
+            .args(["status", "--pipeline"])
             .arg(
                 super::legacy_args::last_documents()
-                    .expect("the run composed a connection")
+                    .expect("the run composed a pipeline")
                     .1,
             )
             .args(["--run-id", second["run_id"].as_str().unwrap(), "--json"]),
@@ -97,7 +97,7 @@ fn local_cli_persists_output_reuses_run_and_inspects_control_without_cloud() {
             .args([
                 "history",
                 "audit",
-                "--connection-id",
+                "--pipeline-id",
                 "postman-hardening",
                 "--database",
             ])
@@ -120,8 +120,8 @@ fn local_cli_rejects_cloud_control_and_missing_secrets_before_effects() {
         (
             vec![
                 "status",
-                "--connection",
-                "connection.yaml",
+                "--pipeline",
+                "pipeline.yaml",
                 "--run-id",
                 "00000000-0000-4000-8000-000000000001",
                 "--json",
@@ -130,21 +130,15 @@ fn local_cli_rejects_cloud_control_and_missing_secrets_before_effects() {
         ),
         // `history` and `gc` left the runtime binary: it refuses them before any effect.
         (
-            vec![
-                "history",
-                "audit",
-                "--connection",
-                "connection.yaml",
-                "--json",
-            ],
+            vec!["history", "audit", "--pipeline", "pipeline.yaml", "--json"],
             "RNL-COMMAND-MOVED",
         ),
         (
             vec![
                 "state",
                 "reset",
-                "--connection",
-                "connection.yaml",
+                "--pipeline",
+                "pipeline.yaml",
                 "--stream-key",
                 "items",
                 "--confirm",
@@ -169,16 +163,16 @@ fn local_cli_rejects_cloud_control_and_missing_secrets_before_effects() {
     }
     let fixture = Fixture::new(vec![Reply::new(200, RECORDS)]);
     let _ = fixture.native_command(json!(["items"]), 0, "read");
-    // The connection below names a secret `token`; the manifest declares it.
+    // The pipeline below names a secret `token`; the manifest declares it.
     let path = fixture.dir.join("source.json");
     let mut source: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     source["config_schema"]["properties"]["token"] = json!({"type": "string", "secret": true});
     std::fs::write(&path, serde_json::to_vec(&source).unwrap()).unwrap();
-    let connection = json!({"id":"local","streams":[{"name":"items","sync_mode":"full_refresh"}],
+    let pipeline = json!({"id":"local","streams":[{"name":"items","sync_mode":"full_refresh"}],
         "secrets":{"token":"projects/local/secrets/token/versions/latest"}});
     std::fs::write(
-        fixture.dir.join("connection.json"),
-        serde_json::to_vec(&connection).unwrap(),
+        fixture.dir.join("pipeline.json"),
+        serde_json::to_vec(&pipeline).unwrap(),
     )
     .unwrap();
     std::fs::write(fixture.dir.join("destination.json"), serde_json::to_vec(&json!({"type":"duckdb","path":fixture.dir.join("data.duckdb"),"table_prefix":"runnel","write_mode":"overwrite","schema":{"type":"object"}})).unwrap()).unwrap();
@@ -197,10 +191,10 @@ fn local_cli_rejects_cloud_control_and_missing_secrets_before_effects() {
     );
 }
 
-fn prepare(fixture: &Fixture, source: Value, connection: Value, mode: &str) {
+fn prepare(fixture: &Fixture, source: Value, pipeline: Value, mode: &str) {
     for (name, document) in [
         ("source.json", super::native::native_value(source)),
-        ("connection.json", connection),
+        ("pipeline.json", pipeline),
         (
             "destination.json",
             json!({"type":"duckdb","path":fixture.dir.join("data.duckdb"),"table_prefix":"runnel","write_mode":mode,"schema":{"type":"object","properties":{"id":{"type":"integer"},"date":{"type":"string"}}}}),
@@ -247,7 +241,7 @@ fn local_cli_two_incremental_reads_restore_the_committed_cursor() {
         runnel_duckdb::DuckDbControlStore::open_read_only(fixture.dir.join("data.duckdb")).unwrap();
     let pointer = control
         .read(
-            "connections/local/commit-pointer.json",
+            "pipelines/local/commit-pointer.json",
             Duration::from_secs(2),
         )
         .unwrap()

@@ -409,7 +409,7 @@ fn login_url(
     Ok(joined.into())
 }
 
-/// A user name that is a plain config value the connection sets: the sole config read of `field`,
+/// A user name that is a plain config value the pipeline sets: the sole config read of `field`,
 /// present in `config`. The name names the account; the password is the credential.
 fn plain_user_name(
     a: &Value,
@@ -445,7 +445,7 @@ fn login_auth(
                 .filter(|p| !p.is_empty())
                 .map(|_| credential(a, "password", is_secret))
                 .transpose()?;
-            // The user name may be a plain config value the connection sets, as some providers allow:
+            // The user name may be a plain config value the pipeline sets, as some providers allow:
             // it names the account, the password is the credential.
             let username = credential(a, "username", is_secret)
                 .or_else(|_| plain_user_name(a, "username", config))?;
@@ -784,7 +784,7 @@ pub(in crate::execution) fn check_legacy(
     let session_token = filled("session_token")
         .then(|| credential(a, "session_token", is_secret))
         .transpose()?;
-    // The user name follows the Basic login: a plain config value the connection sets is enough,
+    // The user name follows the Basic login: a plain config value the pipeline sets is enough,
     // the password stays a secret reference.
     let credentials = (filled("username") || filled("password"))
         .then(|| {

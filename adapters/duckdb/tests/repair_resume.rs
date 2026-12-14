@@ -4,8 +4,8 @@
 //! A side fault on the destination fails the commit of one window after the earlier ones went
 //! through: either the transaction commits and its answer is lost, or it is rolled back.
 
-#[path = "../../../dev/test-fixtures/src/connection.rs"]
-mod fixture_connection;
+#[path = "../../../dev/test-fixtures/src/pipeline.rs"]
+mod fixture_pipeline;
 
 use runnel_core::commit::{CommitControlPort, CommitPointer, RepairDedup, TerminalStatus};
 use runnel_core::execution::{
@@ -20,7 +20,7 @@ use std::{
     time::Duration,
 };
 
-const CONNECTION: &str = "events-connection";
+const PIPELINE: &str = "events-pipeline";
 
 const SOURCE: &str = r#"type: DeclarativeSource
 version: 0.1.0
@@ -205,13 +205,13 @@ fn limits() -> Limits {
 fn load(workspace: &Workspace, database: &std::path::Path) -> runnel_core::ValidatedConfiguration {
     runnel_duckdb::register().unwrap();
     let source = workspace.dir.join("source.yaml");
-    let connection = workspace.dir.join("connection.yaml");
+    let pipeline = workspace.dir.join("pipeline.yaml");
     let destination = workspace.dir.join("destination.yaml");
     std::fs::write(&source, SOURCE).unwrap();
     std::fs::write(
-        &connection,
+        &pipeline,
         format!(
-            "id: {CONNECTION}\ncommit_granularity: window\nstreams:\n  - name: events\n    sync_mode: incremental\nconfig: {{}}\n"
+            "id: {PIPELINE}\ncommit_granularity: window\nstreams:\n  - name: events\n    sync_mode: incremental\nconfig: {{}}\n"
         ),
     )
     .unwrap();
@@ -223,7 +223,7 @@ fn load(workspace: &Workspace, database: &std::path::Path) -> runnel_core::Valid
         ),
     )
     .unwrap();
-    fixture_connection::load(&source, &connection, &destination)
+    fixture_pipeline::load(&source, &pipeline, &destination)
         .unwrap_or_else(|failure| panic!("configuration invalid: {failure:?}"))
 }
 
@@ -260,10 +260,10 @@ fn repair_invocation(
     ahead: chrono::Duration,
 ) -> (Vec<String>, Outcome) {
     let pointer =
-        runnel_core::commit::read_pointer_snapshot(control, CONNECTION, Duration::from_secs(10))
+        runnel_core::commit::read_pointer_snapshot(control, PIPELINE, Duration::from_secs(10))
             .unwrap();
     let request = RepairRequest {
-        connection_id: CONNECTION,
+        pipeline_id: PIPELINE,
         stream: "events",
         from: "2024-01-02",
         to: "2024-01-05",
@@ -306,7 +306,7 @@ fn repair_invocation(
 fn pointer(control: &mut runnel_duckdb::DuckDbControlStore) -> CommitPointer {
     let object = control
         .read(
-            &format!("connections/{CONNECTION}/commit-pointer.json"),
+            &format!("pipelines/{PIPELINE}/commit-pointer.json"),
             Duration::from_secs(1),
         )
         .unwrap()

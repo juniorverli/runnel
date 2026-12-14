@@ -5,7 +5,7 @@ This is the conformance map for the five manifests written in this repository
 test is `in_repository_airbyte_format_corpus_validates_and_runs_against_offline_fixtures`
 in `runnel/core/tests/airbyte_corpus.rs`. It runs with the ordinary test suite,
 validates the complete manifest graph with the
-separate connection and destination example, then samples only the explicitly
+separate pipeline and destination example, then samples only the explicitly
 selected stream using local HTTP, secret, and clock ports. A passing gate
 exercises validation for every graph below and asserts request construction,
 secret access, one extracted/schema-validated record, and bounded work for the
@@ -64,7 +64,7 @@ The first command runs the content and state assertions. The second also runs
 [`in-repository-five-strict.json`](../../dev/tools/manifest-conformance/baselines/in-repository-five-strict.json).
 Both read only files in this repository; nothing is fetched. The tests assert controlled
 requests, exact emitted record content and cursor state. Source-schema observations occur
-before connection/destination mapping: a source field preserved in `_runnel_data_json` still counts
+before pipeline/destination mapping: a source field preserved in `_runnel_data_json` still counts
 as a valid source record. This evidence covers the selected paths, not every stream of
-every source or any live provider. The connection and GCS destination examples under
+every source or any live provider. The pipeline and GCS destination examples under
 `dev/corpus/airbyte-format/examples/<source>/` are synthetic and hold secret references only.

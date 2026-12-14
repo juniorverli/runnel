@@ -6,8 +6,8 @@
 
 #[path = "../../../dev/test-fixtures/src/buffered_run.rs"]
 mod buffered_run;
-#[path = "../../../dev/test-fixtures/src/connection.rs"]
-mod fixture_connection;
+#[path = "../../../dev/test-fixtures/src/pipeline.rs"]
+mod fixture_pipeline;
 
 use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, Mutex};
@@ -122,7 +122,7 @@ fn conforms_to_output_contract() {
     );
     let rows = written_rows(&sent.lock().unwrap());
     let facts = conformance::RunFacts {
-        connection_id: "items-connection".to_owned(),
+        pipeline_id: "items-pipeline".to_owned(),
         run_id: "run-1".to_owned(),
         stream_key: "[null,\"items\"]".to_owned(),
         records: conformance::records(),

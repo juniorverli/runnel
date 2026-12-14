@@ -6,7 +6,7 @@ use crate::commit::WriteMode;
 
 /// A one-stream plan whose window is split on a later page, writing `mode` to the destination.
 fn plan_with(mode: WriteMode, mutate: impl FnOnce(&mut Value, &mut Value)) -> ExecutionPlan {
-    let (mut source, mut connection) = documents();
+    let (mut source, mut pipeline) = documents();
     source["streams"][0]["incremental_sync"] = json!({
         "type":"DatetimeBasedCursor",
         "cursor_field":"date",
@@ -28,7 +28,7 @@ fn plan_with(mode: WriteMode, mutate: impl FnOnce(&mut Value, &mut Value)) -> Ex
         "max_retries":0,
         "response_filters":[{"type":"HttpResponseFilter","http_codes":[400],"action":"SPLIT_REQUEST_WINDOW"}]
     });
-    mutate(&mut source, &mut connection);
+    mutate(&mut source, &mut pipeline);
     let schema = json!({
         "type":"object",
         "required":["id"],
@@ -37,7 +37,7 @@ fn plan_with(mode: WriteMode, mutate: impl FnOnce(&mut Value, &mut Value)) -> Ex
     let mapper = crate::mapping::Mapper::compile(&schema, "avro").unwrap();
     compile_with_mapper(
         &source,
-        &connection,
+        &pipeline,
         Some(mapper),
         Some(DestinationConfig {
             date_partitioning: None,
@@ -162,7 +162,7 @@ fn a_run_level_window_split_before_any_page_was_delivered_reads_each_record_once
 
 /// A hidden parent whose window is split on its second page, read by a full-refresh child.
 fn parent_split_plan(mode: WriteMode) -> ExecutionPlan {
-    plan_with(mode, |source, connection| {
+    plan_with(mode, |source, pipeline| {
         let mut parent = source["streams"][0].clone();
         parent["name"] = json!("parents");
         parent["retriever"]["requester"]["path"] = json!("parents");
@@ -178,7 +178,7 @@ fn parent_split_plan(mode: WriteMode) -> ExecutionPlan {
             }]
         });
         source["streams"] = json!([source["streams"][0].clone(), child]);
-        connection["streams"] = json!([{"name":"child","sync_mode":"full_refresh"}]);
+        pipeline["streams"] = json!([{"name":"child","sync_mode":"full_refresh"}]);
     })
 }
 
@@ -242,7 +242,7 @@ impl RecordSink for Checkpointing {
 #[test]
 fn a_checkpointed_childs_parent_window_split_after_a_delivered_page_gives_each_parent_one_child_read()
  {
-    let mut plan = plan_with(WriteMode::Append, |source, connection| {
+    let mut plan = plan_with(WriteMode::Append, |source, pipeline| {
         let mut parent = source["streams"][0].clone();
         parent["name"] = json!("parents");
         parent["retriever"]["requester"]["path"] = json!("parents");
@@ -261,7 +261,7 @@ fn a_checkpointed_childs_parent_window_split_after_a_delivered_page_gives_each_p
             }]
         });
         source["streams"] = json!([source["streams"][0].clone(), child]);
-        connection["streams"] = json!([{"name":"child","sync_mode":"incremental"}]);
+        pipeline["streams"] = json!([{"name":"child","sync_mode":"incremental"}]);
     });
     plan.set_cursor_identity(crate::commit::CursorIdentity {
         manifest_version: "test".into(),

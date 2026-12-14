@@ -7,14 +7,14 @@
 #   project   example-project (never the gcloud default project)
 #   bucket    example-bucket
 #   data      e2e-datafusion/
-#   control   {connections,runs,commits,outcomes,derived-outputs}/runnel-e2e-df-*
+#   control   {pipelines,runs,commits,outcomes,derived-outputs}/runnel-e2e-df-*
 
 DF_SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=../cloud-proofs/lib.sh
 source "$DF_SCRIPT_DIR/../cloud-proofs/lib.sh"
 
 CLOUD_PROOF_DATA_PREFIX="e2e-datafusion/"
-CLOUD_PROOF_CONNECTION_PREFIX="runnel-e2e-df-"
+CLOUD_PROOF_PIPELINE_PREFIX="runnel-e2e-df-"
 DF_ORIGIN=runnel-e2e-df-origin
 DF_BULK=runnel-e2e-df-bulk
 DF_DERIVED=runnel-e2e-df-derived
@@ -22,39 +22,39 @@ DF_SCALE_IDS="runnel-e2e-df-scale1 runnel-e2e-df-scale10 runnel-e2e-df-scale100"
 # The tables of the correctness transform and of the scale transform.
 DF_CORR_TABLES="ability_holder type_membership type_summary"
 DF_SCALE_TABLES="pokemon_by_initial pokemon_rows pokemon_segments"
-# The derived connection of the changed-SQL pass and its tables.
+# The derived pipeline of the changed-SQL pass and its tables.
 DF_LIVE=runnel-e2e-df-live
 DF_LIVE_TABLES="hash_names pokemon_type"
-# Every connection id this proof can create, output connections included. Cleanup works from this
+# Every pipeline id this proof can create, output pipelines included. Cleanup works from this
 # list and never from a pattern.
-DF_OWN_CONNECTIONS="$DF_ORIGIN $DF_BULK $DF_DERIVED"
-for _id in $DF_SCALE_IDS; do DF_OWN_CONNECTIONS="$DF_OWN_CONNECTIONS $_id"; done
-DF_OWN_CONNECTIONS="$DF_OWN_CONNECTIONS $DF_LIVE"
-for _table in $DF_LIVE_TABLES; do DF_OWN_CONNECTIONS="$DF_OWN_CONNECTIONS ${DF_LIVE}--${_table}"; done
+DF_OWN_PIPELINES="$DF_ORIGIN $DF_BULK $DF_DERIVED"
+for _id in $DF_SCALE_IDS; do DF_OWN_PIPELINES="$DF_OWN_PIPELINES $_id"; done
+DF_OWN_PIPELINES="$DF_OWN_PIPELINES $DF_LIVE"
+for _table in $DF_LIVE_TABLES; do DF_OWN_PIPELINES="$DF_OWN_PIPELINES ${DF_LIVE}--${_table}"; done
 for _id in $DF_DERIVED $DF_SCALE_IDS; do
     case "$_id" in
         "$DF_DERIVED") _tables="$DF_CORR_TABLES" ;;
         *) _tables="$DF_SCALE_TABLES" ;;
     esac
-    for _table in $_tables; do DF_OWN_CONNECTIONS="$DF_OWN_CONNECTIONS ${_id}--${_table}"; done
+    for _table in $_tables; do DF_OWN_PIPELINES="$DF_OWN_PIPELINES ${_id}--${_table}"; done
 done
 unset _id _table _tables
-CLOUD_PROOF_OWN_CONNECTIONS="$DF_OWN_CONNECTIONS"
+CLOUD_PROOF_OWN_PIPELINES="$DF_OWN_PIPELINES"
 # The stream key of a PokeAPI stream in a commit pointer.
 df_stream_key() { printf '[null,"%s"]' "$1"; }
 
-# A connection id this proof may use: the df prefix, then lowercase letters, digits, hyphens and the
-# `--` that joins an input connection and an output table.
-cloud_proof_require_connection_id() {
+# A pipeline id this proof may use: the df prefix, then lowercase letters, digits, hyphens and the
+# `--` that joins an input pipeline and an output table.
+cloud_proof_require_pipeline_id() {
     local id="$1"
     [[ "$id" =~ ^runnel-e2e-df-[a-z0-9_-]{1,80}$ ]] ||
-        cloud_proof_die "connection id outside the approved names: $id"
+        cloud_proof_die "pipeline id outside the approved names: $id"
 }
 
 cloud_proof_in_scope() {
     case "$1" in
         "$CLOUD_PROOF_DATA_PREFIX"*) return 0 ;;
-        connections/runnel-e2e-df-*) return 0 ;;
+        pipelines/runnel-e2e-df-*) return 0 ;;
         runs/runnel-e2e-df-*) return 0 ;;
         commits/runnel-e2e-df-*) return 0 ;;
         outcomes/runnel-e2e-df-*) return 0 ;;
@@ -63,15 +63,15 @@ cloud_proof_in_scope() {
     esac
 }
 
-# The control and data prefixes of the connections named in $@. A connection's data lives under
+# The control and data prefixes of the pipelines named in $@. A pipeline's data lives under
 # e2e-datafusion/<short name>/, the convention of gen-configs.sh; the transform's output
-# connections write under their input connection's destination prefix.
+# pipelines write under their input pipeline's destination prefix.
 cloud_proof_prefixes_for() {
     local id short
     for id in "$@"; do
-        cloud_proof_require_connection_id "$id"
-        short="${id#"$CLOUD_PROOF_CONNECTION_PREFIX"}"
-        echo "connections/$id/"
+        cloud_proof_require_pipeline_id "$id"
+        short="${id#"$CLOUD_PROOF_PIPELINE_PREFIX"}"
+        echo "pipelines/$id/"
         echo "runs/$id/"
         echo "commits/$id/"
         echo "outcomes/$id/"
@@ -89,7 +89,7 @@ CLOUD_PROOF_BIN="${CLOUD_PROOF_BIN:-$DF_BIN_DEFAULT}"
 # The stderr marker the transform stage prints when an output run commits.
 df_commit_marker() { printf 'transform output %s: committed by run' "$1"; }
 
-# Runs the connection once. Usage: df_run LABEL KIND PATH, KIND is --connection or --project. The
+# Runs the pipeline once. Usage: df_run LABEL KIND PATH, KIND is --pipeline or --project. The
 # answer goes to $OUT/LABEL.stdout, the log to $OUT/LABEL.stderr, the exit status is printed.
 df_run() {
     local label="$1" kind="$2" path="$3" status
@@ -100,11 +100,11 @@ df_run() {
     echo "$status"
 }
 
-# Downloads the whole view of one stream of a connection into $3 and checks every object against
+# Downloads the whole view of one stream of a pipeline into $3 and checks every object against
 # its pointer reference. The pointer is saved at $4.
 df_fetch_view() {
-    local connection="$1" stream="$2" dir="$3" pointer="$4"
-    cloud_proof_fetch_pointer "$connection" "$pointer"
+    local pipeline="$1" stream="$2" dir="$3" pointer="$4"
+    cloud_proof_fetch_pointer "$pipeline" "$pointer"
     cloud_proof_download_view "$pointer" "$stream" "$dir"
 }
 
@@ -133,22 +133,22 @@ df_stop_on_429() {
     fi
 }
 
-# Downloads the views of the origin streams $2.. of connection $1 into $OUT/origin-view/<stream>.
+# Downloads the views of the origin streams $2.. of pipeline $1 into $OUT/origin-view/<stream>.
 df_download_origin() {
-    local connection="$1" stream
+    local pipeline="$1" stream
     shift
     for stream in "$@"; do
-        df_fetch_view "$connection" "$stream" "$OUT/origin-view/$stream" "$OUT/origin-pointer-$stream.json"
+        df_fetch_view "$pipeline" "$stream" "$OUT/origin-view/$stream" "$OUT/origin-pointer-$stream.json"
     done
 }
 
-# Downloads the views of the output tables $2.. of transform connection $1 into $OUT/derived-view/<table>.
+# Downloads the views of the output tables $2.. of transform pipeline $1 into $OUT/derived-view/<table>.
 # A table with no pointer yet has an empty file list.
 df_download_outputs() {
-    local connection="$1" table
+    local pipeline="$1" table
     shift
     for table in "$@"; do
-        if cloud_proof_fetch_pointer "${connection}--${table}" "$OUT/derived-pointer-$table.json"; then
+        if cloud_proof_fetch_pointer "${pipeline}--${table}" "$OUT/derived-pointer-$table.json"; then
             cloud_proof_download_view "$OUT/derived-pointer-$table.json" "$table" "$OUT/derived-view/$table"
         else
             rm -rf -- "$OUT/derived-view/$table"

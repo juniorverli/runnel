@@ -1,4 +1,4 @@
-//! `runnel-ops export`: read-only export of the committed parts or decoded rows a connection's
+//! `runnel-ops export`: read-only export of the committed parts or decoded rows a pipeline's
 //! commit pointer references. Takes no lease, lists no staging prefixes, and changes no state
 //! in the destination store.
 use runnel_runtime::exit::operator_commit_error;
@@ -36,15 +36,15 @@ const READ_TIMEOUT: Duration = Duration::from_secs(60);
 #[cfg(any(feature = "local", feature = "gcs"))]
 const EXPORT_MEMORY_BUDGET_BYTES: usize = 128 * 1024 * 1024;
 #[cfg(any(feature = "local", feature = "gcs"))]
-const CONNECTION_NOT_FOUND: &str = "connection_not_found";
+const PIPELINE_NOT_FOUND: &str = "pipeline_not_found";
 #[cfg(any(feature = "local", feature = "gcs"))]
 const JSONL_BATCH_SIZE: usize = 256;
 
 #[derive(clap::Args)]
 pub(crate) struct ExportArgs {
-    /// The Connection document, as `run` takes it.
+    /// The Pipeline document, as `run` takes it.
     #[arg(long, value_name = "PATH")]
-    connection: PathBuf,
+    pipeline: PathBuf,
     /// Limit the export to one committed stream: its name, `namespace/name`, or raw stream key.
     #[arg(long, value_name = "STREAM")]
     stream: Option<String>,
@@ -81,6 +81,8 @@ fn emit_error(
         payload["message"] = serde_json::Value::String(message.to_owned());
     }
     if json && !args.jsonl {
+        // The document is the result on stdout; the diagnostic and its code are on stderr.
+        eprintln!("Export failed: {code}");
         println!("{}", with_hint(payload));
     } else if json && args.jsonl {
         eprintln!("{}", with_hint(payload));
@@ -116,6 +118,7 @@ fn fail_with_diagnostics(
         if args.jsonl {
             eprintln!("{payload}");
         } else {
+            eprintln!("Export failed: {code}");
             println!("{payload}");
         }
     } else {
@@ -150,7 +153,7 @@ fn supported_destination_types() -> &'static [&'static str] {
 
 #[cfg(any(feature = "local", feature = "gcs"))]
 fn run_export(args: &ExportArgs, json: bool) -> Result<ExitCode, Exit> {
-    let loaded = super::load_connection(Some(&args.connection)).map_err(|failure| {
+    let loaded = super::load_pipeline(Some(&args.pipeline)).map_err(|failure| {
         let code = runnel_runtime::load::operator_configuration_code(&failure);
         fail_with_diagnostics(args, json, code, &failure.0)
     })?;
@@ -169,15 +172,15 @@ fn run_export(args: &ExportArgs, json: bool) -> Result<ExitCode, Exit> {
         let root = PathBuf::from(&destination.bucket);
         if !root.exists() {
             let message = format!(
-                "No commit found for connection '{}' (store directory {} does not exist yet).",
-                loaded.connection_id,
+                "No commit found for pipeline '{}' (store directory {} does not exist yet).",
+                loaded.pipeline_id,
                 root.display()
             );
             return Err(emit_error(
                 args,
                 json,
                 EXIT_FAILURE,
-                CONNECTION_NOT_FOUND,
+                PIPELINE_NOT_FOUND,
                 Some(&message),
             ));
         }
@@ -264,7 +267,7 @@ fn export_from_store<S: CommitControlPort>(
     json: bool,
 ) -> Result<ExitCode, Exit> {
     let pointer_object = store
-        .read(&pointer_path(&loaded.connection_id), READ_TIMEOUT)
+        .read(&pointer_path(&loaded.pipeline_id), READ_TIMEOUT)
         .map_err(|error| {
             emit_error(
                 args,
@@ -275,14 +278,8 @@ fn export_from_store<S: CommitControlPort>(
             )
         })?
         .ok_or_else(|| {
-            let message = format!("No commit found for connection '{}'.", loaded.connection_id);
-            emit_error(
-                args,
-                json,
-                EXIT_FAILURE,
-                CONNECTION_NOT_FOUND,
-                Some(&message),
-            )
+            let message = format!("No commit found for pipeline '{}'.", loaded.pipeline_id);
+            emit_error(args, json, EXIT_FAILURE, PIPELINE_NOT_FOUND, Some(&message))
         })?;
     let pointer = parse_pointer_object(&pointer_object).map_err(|error| {
         emit_error(
@@ -294,12 +291,12 @@ fn export_from_store<S: CommitControlPort>(
         )
     })?;
     if pointer.streams.is_empty() {
-        let message = format!("No commit found for connection '{}'.", loaded.connection_id);
+        let message = format!("No commit found for pipeline '{}'.", loaded.pipeline_id);
         return Err(emit_error(
             args,
             json,
             EXIT_FAILURE,
-            CONNECTION_NOT_FOUND,
+            PIPELINE_NOT_FOUND,
             Some(&message),
         ));
     }
@@ -359,8 +356,8 @@ fn export_from_store<S: CommitControlPort>(
                 Some("Committed stream view carries an invalid output identity."),
             ));
         }
-        let objects = view_objects(store, &loaded.connection_id, &key, &view, READ_TIMEOUT)
-            .map_err(|error| {
+        let objects = view_objects(store, &loaded.pipeline_id, &key, &view, READ_TIMEOUT).map_err(
+            |error| {
                 emit_error(
                     args,
                     json,
@@ -368,7 +365,8 @@ fn export_from_store<S: CommitControlPort>(
                     operator_commit_error(&error),
                     None,
                 )
-            })?;
+            },
+        )?;
         for object in &objects {
             if object.generation == 0
                 || !valid_digest(&object.sha256)
@@ -790,7 +788,7 @@ fn resolve_schema_document<S: CommitControlPort>(
 ) -> Result<serde_json::Value, Exit> {
     if let Some(document) = read_schema_document(
         store,
-        &loaded.connection_id,
+        &loaded.pipeline_id,
         &stream.view.identity.schema,
         READ_TIMEOUT,
     )

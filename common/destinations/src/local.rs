@@ -126,7 +126,7 @@ impl DestinationRuntime for LocalRuntime {
                 "Run record: {}",
                 local_run_manifest_uri(
                     &manifest.configuration.destination_bucket,
-                    &manifest.connection_id,
+                    &manifest.pipeline_id,
                     &manifest.run_id,
                 )
             ))
@@ -149,12 +149,12 @@ impl DestinationRuntime for LocalRuntime {
     fn manifest_uri(
         &self,
         destination_path: &str,
-        connection_id: &str,
+        pipeline_id: &str,
         run_id: &str,
     ) -> Option<String> {
         Some(local_run_manifest_uri(
             destination_path,
-            connection_id,
+            pipeline_id,
             run_id,
         ))
     }

@@ -151,7 +151,7 @@ impl HostProbe {
         let storage = HostClient::default();
         let ledger = Arc::new(Mutex::new(Ledger::new(
             "fixture-bucket",
-            "fixture-connection",
+            "fixture-pipeline",
             "runnel-conformance/0123456789abcdef",
             512,
             512 * 1024 * 1024,
@@ -215,7 +215,7 @@ impl CommitControlPort for HostProbe {
     }
     fn verify_output(&mut self, object: &ObjectRef, timeout: Duration) -> Result<(), CommitError> {
         let target = object.path.starts_with(
-            "runnel-conformance/0123456789abcdef/_runnel/staging/fixture-connection/invalid/attempt/",
+            "runnel-conformance/0123456789abcdef/_runnel/staging/fixture-pipeline/invalid/attempt/",
         );
         let armed = {
             let mut hook = self.hook.lock().unwrap();
@@ -239,7 +239,7 @@ impl CommitControlPort for HostProbe {
                 _ => {}
             }
             let expected_path = candidate.0.starts_with(
-                "runnel-conformance/0123456789abcdef/_runnel/staging/fixture-connection/invalid/attempt/",
+                "runnel-conformance/0123456789abcdef/_runnel/staging/fixture-pipeline/invalid/attempt/",
             );
             let owned = self.ledger.lock().unwrap().confirmed.contains(&candidate);
             let current = storage
@@ -288,7 +288,7 @@ fn missing_owned_staged_generation_preserves_visible_rows_and_cursor() {
         probe,
         "gcs",
         "fixture-bucket",
-        "fixture-connection",
+        "fixture-pipeline",
         "runnel-conformance/0123456789abcdef",
         |probe| probe.hook.lock().unwrap().armed = true,
         CommitError::InvalidPreparedOutput,
@@ -323,7 +323,7 @@ fn unknown_or_unowned_outcome_refuses_without_deletion() {
             probe,
             "gcs",
             "fixture-bucket",
-            "fixture-connection",
+            "fixture-pipeline",
             "runnel-conformance/0123456789abcdef",
             |probe| probe.hook.lock().unwrap().armed = true,
             CommitError::StoreFailure,
@@ -343,7 +343,7 @@ fn bounded_ledger_refuses_wrong_scope_budget_and_unknown_write_ownership() {
     let client = HostClient::default();
     let ledger = Arc::new(Mutex::new(Ledger::new(
         "fixture-bucket",
-        "fixture-connection",
+        "fixture-pipeline",
         "runnel-conformance/0123456789abcdef",
         8,
         8,
@@ -355,9 +355,9 @@ fn bounded_ledger_refuses_wrong_scope_budget_and_unknown_write_ownership() {
     };
     let timeout = Duration::from_secs(1);
     for path in [
-        "_runnel/control/connections/foreign/file",
+        "_runnel/control/pipelines/foreign/file",
         "_runnel/control/runs/foreign/first.json",
-        "_runnel/control/connections/fixture-connection/../escape",
+        "_runnel/control/pipelines/fixture-pipeline/../escape",
         "runnel-conformance/0123456789abcdef/_runnel/staging/foreign/file",
     ] {
         assert!(
@@ -370,7 +370,7 @@ fn bounded_ledger_refuses_wrong_scope_budget_and_unknown_write_ownership() {
         bounded
             .put(
                 "foreign-bucket",
-                "_runnel/control/connections/fixture-connection/pointer",
+                "_runnel/control/pipelines/fixture-pipeline/pointer",
                 vec![1],
                 timeout
             )
@@ -380,14 +380,14 @@ fn bounded_ledger_refuses_wrong_scope_budget_and_unknown_write_ownership() {
         bounded
             .put(
                 "fixture-bucket",
-                "_runnel/control/connections/fixture-connection/pointer",
+                "_runnel/control/pipelines/fixture-pipeline/pointer",
                 vec![0; 9],
                 timeout
             )
             .is_err()
     );
     assert!(client.0.lock().unwrap().objects.is_empty());
-    let path = "_runnel/control/connections/fixture-connection/pointer";
+    let path = "_runnel/control/pipelines/fixture-pipeline/pointer";
     client.0.lock().unwrap().fail_after_write = true;
     assert!(
         bounded
@@ -406,7 +406,7 @@ fn bounded_ledger_refuses_wrong_scope_budget_and_unknown_write_ownership() {
         bounded
             .put(
                 "fixture-bucket",
-                "_runnel/control/connections/fixture-connection/second",
+                "_runnel/control/pipelines/fixture-pipeline/second",
                 vec![1],
                 timeout
             )
@@ -418,7 +418,7 @@ fn bounded_ledger_refuses_wrong_scope_budget_and_unknown_write_ownership() {
             .lock()
             .unwrap()
             .objects
-            .contains_key("_runnel/control/connections/fixture-connection/second")
+            .contains_key("_runnel/control/pipelines/fixture-pipeline/second")
     );
 }
 
@@ -427,7 +427,7 @@ fn bounded_ledger_requires_confirmed_exact_generation_for_reads() {
     let client = HostClient::default();
     let ledger = Arc::new(Mutex::new(Ledger::new(
         "fixture-bucket",
-        "fixture-connection",
+        "fixture-pipeline",
         "runnel-conformance/0123456789abcdef",
         8,
         1024,
@@ -438,7 +438,7 @@ fn bounded_ledger_requires_confirmed_exact_generation_for_reads() {
         ledger: ledger.clone(),
     };
     let path =
-        "runnel-conformance/0123456789abcdef/_runnel/staging/fixture-connection/run/attempt/part";
+        "runnel-conformance/0123456789abcdef/_runnel/staging/fixture-pipeline/run/attempt/part";
     let generation = bounded
         .put(
             "fixture-bucket",
@@ -471,7 +471,7 @@ fn bounded_ledger_requires_confirmed_exact_generation_for_reads() {
 fn ledger_enforces_five_prefixes_operation_limit_and_deadline() {
     let mut ledger = Ledger::new(
         "fixture-bucket",
-        "fixture-connection",
+        "fixture-pipeline",
         "runnel-conformance/0123456789abcdef",
         5,
         5,
@@ -479,11 +479,11 @@ fn ledger_enforces_five_prefixes_operation_limit_and_deadline() {
     );
     let timeout = Duration::from_secs(1);
     for path in [
-        "_runnel/control/connections/fixture-connection/pointer",
-        "_runnel/control/commits/fixture-connection/first/attempt.json",
-        "_runnel/control/outcomes/fixture-connection/invalid/attempt.json",
-        "_runnel/control/runs/fixture-connection/first.json",
-        "runnel-conformance/0123456789abcdef/_runnel/staging/fixture-connection/first/attempt/part",
+        "_runnel/control/pipelines/fixture-pipeline/pointer",
+        "_runnel/control/commits/fixture-pipeline/first/attempt.json",
+        "_runnel/control/outcomes/fixture-pipeline/invalid/attempt.json",
+        "_runnel/control/runs/fixture-pipeline/first.json",
+        "runnel-conformance/0123456789abcdef/_runnel/staging/fixture-pipeline/first/attempt/part",
     ] {
         assert!(
             ledger
@@ -495,7 +495,7 @@ fn ledger_enforces_five_prefixes_operation_limit_and_deadline() {
         ledger
             .reserve(
                 "fixture-bucket",
-                "_runnel/control/connections/fixture-connection/pointer",
+                "_runnel/control/pipelines/fixture-pipeline/pointer",
                 0,
                 false,
                 timeout
@@ -508,7 +508,7 @@ fn ledger_enforces_five_prefixes_operation_limit_and_deadline() {
         ledger
             .reserve(
                 "fixture-bucket",
-                "_runnel/control/connections/fixture-connection/pointer",
+                "_runnel/control/pipelines/fixture-pipeline/pointer",
                 0,
                 false,
                 timeout
@@ -904,11 +904,11 @@ fn native_gcs_failed_verification_preserves_visible_state() {
         .reserve(DirectCall::Bucket)
         .expect("bucket metadata cap");
     let (runtime, control) = prerequisites::checked_bucket(&approved, started, work_limit);
-    let connection = format!("runnel-{}", approved.run_id);
+    let pipeline = format!("runnel-{}", approved.run_id);
     let prefix = format!("runnel-conformance/{}", approved.run_id);
     let ledger = Arc::new(Mutex::new(Ledger::new(
         &approved.bucket,
-        &connection,
+        &pipeline,
         &prefix,
         512,
         approved.max_bytes,
@@ -941,14 +941,14 @@ fn native_gcs_failed_verification_preserves_visible_state() {
         ledger: ledger.clone(),
         io: io.clone(),
         hook: hook.clone(),
-        target_prefix: format!("{prefix}/staging/{connection}/invalid/attempt/"),
+        target_prefix: format!("{prefix}/staging/{pipeline}/invalid/attempt/"),
     };
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         contract::assert_failed_verification_preserves_visible(
             probe,
             "gcs",
             &approved.bucket,
-            &connection,
+            &pipeline,
             &prefix,
             |probe| probe.hook.lock().unwrap().armed = true,
             CommitError::InvalidPreparedOutput,
@@ -1001,7 +1001,7 @@ fn native_gcs_failed_verification_preserves_visible_state() {
 #[test]
 fn bounded_control_refuses_unowned_generation_after_freshness_race() {
     let bucket = "runnel-conformance-fixture";
-    let path = "connections/probe/commit-pointer.json";
+    let path = "pipelines/probe/commit-pointer.json";
     let mut inner = HostClient::default();
     let generation = inner
         .put(bucket, path, b"competitor".to_vec(), Duration::from_secs(1))

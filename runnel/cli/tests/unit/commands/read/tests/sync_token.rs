@@ -26,8 +26,8 @@ fn sync_token_state_round_trips_across_two_reads_without_a_record_cursor() {
     }
     let fixture = FixtureDir::new();
     let source = fixture.write("manifest.json", r#"{"type":"DeclarativeSource","version":"7.45.0","check":{"type":"CheckStream","stream_names":["items"]},"streams":[{"type":"DeclarativeStream","name":"items","retriever":{"type":"SimpleRetriever","requester":{"type":"HttpRequester","url":"https://example.invalid/items"},"record_selector":{"type":"RecordSelector","extractor":{"type":"DpathExtractor","field_path":["items"]}}},"incremental_sync":{"type":"SyncTokenCursor","token_path":["sync"],"initial_token":"*","token_option":{"type":"RequestOption","inject_into":"header","field_name":"x-sync"}},"schema_loader":{"type":"InlineSchemaLoader","schema":{"type":"object","properties":{"id":{"type":"integer"}}}}}]}"#);
-    let connection = fixture.write(
-        "connection.json",
+    let pipeline = fixture.write(
+        "pipeline.json",
         r#"{"id":"read-sync-token","streams":[{"name":"items","sync_mode":"incremental"}]}"#,
     );
     let destination = fixture.write("destination.json", if cfg!(feature = "gcs") {
@@ -35,7 +35,7 @@ fn sync_token_state_round_trips_across_two_reads_without_a_record_cursor() {
     } else {
         r#"{"type":"bigquery","project_id":"demo-project","dataset_id":"analytics","location":"US","table_prefix":"runnel","write_mode":"append","schema":{"type":"object","properties":{"id":{"type":"integer"}}}}"#
     });
-    let loaded = load_files(&source, &connection, &destination).unwrap();
+    let loaded = load_files(&source, &pipeline, &destination).unwrap();
     let mut http = TokenReplies { seen: Vec::new() };
     let selected = loaded.plan.selected_stream_descriptors();
     assert_eq!(selected[0].cursor_field, None);

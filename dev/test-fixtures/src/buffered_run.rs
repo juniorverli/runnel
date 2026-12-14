@@ -3,7 +3,7 @@
 //! the run wrote, so a wrong value in the wiring of the runtime (not only in an encoding
 //! function) fails it.
 //!
-//! The including test declares `mod fixture_connection;` (the sibling file `connection.rs`)
+//! The including test declares `mod fixture_pipeline;` (the sibling file `pipeline.rs`)
 //! and then `mod buffered_run;`.
 #![allow(dead_code)]
 
@@ -193,28 +193,29 @@ static NEXT: AtomicUsize = AtomicUsize::new(0);
 impl Documents {
     pub(crate) fn new(label: &str) -> Self {
         let dir = std::env::temp_dir().join(format!(
-            "runnel-run-{label}-{}-{}",
+            "runnel-run-{label}-{}-{}-{}",
             std::process::id(),
+            module_path!().replace("::", "-"),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
         std::fs::create_dir_all(&dir).unwrap();
         Self { dir }
     }
 
-    /// Load the source, a full-refresh connection of its one stream, and `destination` (the text
+    /// Load the source, a full-refresh pipeline of its one stream, and `destination` (the text
     /// of the destination document).
     pub(crate) fn load(&self, destination: &str) -> runnel_core::ValidatedConfiguration {
         let source = self.dir.join("source.yaml");
-        let connection = self.dir.join("connection.yaml");
+        let pipeline = self.dir.join("pipeline.yaml");
         let destination_path = self.dir.join("destination.yaml");
         std::fs::write(&source, source_yaml()).unwrap();
         std::fs::write(
-            &connection,
-            "id: items-connection\nstreams:\n  - name: items\n    sync_mode: full_refresh\nconfig: {}\n",
+            &pipeline,
+            "id: items-pipeline\nstreams:\n  - name: items\n    sync_mode: full_refresh\nconfig: {}\n",
         )
         .unwrap();
         std::fs::write(&destination_path, destination).unwrap();
-        super::fixture_connection::load(&source, &connection, &destination_path)
+        super::fixture_pipeline::load(&source, &pipeline, &destination_path)
             .unwrap_or_else(|failure| panic!("configuration invalid: {failure:?}"))
     }
 }
@@ -277,7 +278,7 @@ pub(crate) fn at(second: i64) -> DateTime<Utc> {
 /// of the stand-in stream.
 pub(crate) fn raw_id(run_id: &str, offset: usize) -> String {
     let context = runnel_core::mapping::RecordContext {
-        connection_id: "items-connection".to_owned(),
+        pipeline_id: "items-pipeline".to_owned(),
         stream_key: "[null,\"items\"]".to_owned(),
         record_offset: 0,
         generation_id: 1,

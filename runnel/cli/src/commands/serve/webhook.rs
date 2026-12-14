@@ -1,6 +1,6 @@
-//! The webhook listener of a `runnel serve` that hosts one connection (experimental).
+//! The webhook listener of a `runnel serve` that hosts one pipeline (experimental).
 //!
-//! The listener belongs to a `runnel run` child, which owns the connection's plan, its feed and
+//! The listener belongs to a `runnel run` child, which owns the pipeline's plan, its feed and
 //! its commit: records arrive at the child's socket, and the child answers a request after the
 //! batch that holds its records is committed. The service starts that child when it starts,
 //! gives it the address and port it was configured with, and starts it again whenever it ends
@@ -79,8 +79,8 @@ impl WebhookStatus {
     }
 }
 
-/// The status of the listener this service must run, or `None` for a connection that declares no
-/// webhook stream. A connection that declares one and has no port is refused.
+/// The status of the listener this service must run, or `None` for a pipeline that declares no
+/// webhook stream. A pipeline that declares one and has no port is refused.
 pub(super) fn prepare(
     loaded: &runnel_core::ValidatedConfiguration,
     args: &ServeArgs,
@@ -91,7 +91,7 @@ pub(super) fn prepare(
     }
     let Some(port) = args.webhook.webhook_port else {
         return Err(
-            "RNL-SERVE-WEBHOOK-PORT-REQUIRED: this connection declares a webhook stream; pass --webhook-port (and --webhook-bind to listen beyond loopback)"
+            "RNL-SERVE-WEBHOOK-PORT-REQUIRED: this pipeline declares a webhook stream; pass --webhook-port (and --webhook-bind to listen beyond loopback)"
                 .to_owned(),
         );
     };
@@ -103,7 +103,7 @@ pub(super) fn prepare(
     }
     if args.max_active_runs > 1 {
         return Err(
-            "RNL-SERVE-WEBHOOK-ACTIVE-RUNS: a connection with a webhook stream needs --max-active-runs 1, because a second run would try to bind the listener's port"
+            "RNL-SERVE-WEBHOOK-ACTIVE-RUNS: a pipeline with a webhook stream needs --max-active-runs 1, because a second run would try to bind the listener's port"
                 .to_owned(),
         );
     }

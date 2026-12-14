@@ -427,7 +427,7 @@ mod tests {
         let mut sink = OrcRecordSink::new(
             store.clone(),
             "base".into(),
-            "connection".into(),
+            "pipeline".into(),
             "run".into(),
             "attempt".into(),
             &schema,

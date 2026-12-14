@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::{connection, edited, yaml_file};
+use common::{edited, pipeline, yaml_file};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 
@@ -24,9 +24,9 @@ fn validator(name: &str) -> jsonschema::Validator {
 #[test]
 fn the_enrich_schema_accepts_the_example_block() {
     let validator = validator("enrich.schema.json");
-    let connection = connection();
+    let pipeline = pipeline();
     let errors: Vec<String> = validator
-        .iter_errors(&connection["enrich"])
+        .iter_errors(&pipeline["enrich"])
         .map(|e| e.to_string())
         .collect();
     assert!(errors.is_empty(), "{errors:?}");
@@ -45,29 +45,29 @@ fn the_enrich_schema_rejects_an_unknown_key_at_each_level() {
         "/enrich/outputs/memo_enrichment/operations/transcript/zzz",
     ] {
         let (parent, key) = pointer.rsplit_once('/').unwrap();
-        let connection = edited(|c| {
+        let pipeline = edited(|c| {
             c.pointer_mut(parent).unwrap()[key] = json!(1);
         });
-        assert!(!validator.is_valid(&connection["enrich"]), "{pointer}");
+        assert!(!validator.is_valid(&pipeline["enrich"]), "{pointer}");
     }
 }
 
 #[test]
 fn the_enrich_schema_rejects_a_bad_kind_and_a_bad_operation_name() {
     let validator = validator("enrich.schema.json");
-    let connection = edited(|c| {
+    let pipeline = edited(|c| {
         c["enrich"]["outputs"]["memo_enrichment"]["operations"]["sentiment"]["kind"] =
             json!("translation");
     });
-    assert!(!validator.is_valid(&connection["enrich"]));
-    let connection = edited(|c| {
+    assert!(!validator.is_valid(&pipeline["enrich"]));
+    let pipeline = edited(|c| {
         let operations = c["enrich"]["outputs"]["memo_enrichment"]["operations"]
             .as_object_mut()
             .unwrap();
         let sentiment = operations.remove("sentiment").unwrap();
         operations.insert("Sentiment".to_owned(), sentiment);
     });
-    assert!(!validator.is_valid(&connection["enrich"]));
+    assert!(!validator.is_valid(&pipeline["enrich"]));
 }
 
 #[test]
@@ -92,7 +92,7 @@ fn the_taxonomy_schema_accepts_the_example_and_rejects_bad_ones() {
 #[test]
 fn the_enrich_schema_takes_mode_and_the_token_limits() {
     let validator = validator("enrich.schema.json");
-    let connection = edited(|c| {
+    let pipeline = edited(|c| {
         c["enrich"]["mode"] = json!("batch");
         c["enrich"]["budget"]["max_input_tokens_per_item"] = json!(200000);
         c["enrich"]["budget"]["max_output_tokens_per_item"] = json!(8192);
@@ -100,7 +100,7 @@ fn the_enrich_schema_takes_mode_and_the_token_limits() {
         c["enrich"]["budget"]["period"] = json!("day");
         c["enrich"]["limits"] = json!({"max_calls_per_run": 500});
     });
-    assert!(validator.is_valid(&connection["enrich"]));
+    assert!(validator.is_valid(&pipeline["enrich"]));
     let bad = edited(|c| c["enrich"]["mode"] = json!("turbo"));
     assert!(!validator.is_valid(&bad["enrich"]));
     let bad = edited(|c| c["enrich"]["budget"]["max_tokens"] = json!(0));

@@ -76,11 +76,17 @@ impl PerStream {
     }
 }
 
+/// The budget of the parallel run below. The run draws from a budget the test holds, so the
+/// slow consumer can see the pressure as it arises instead of hoping that timing produces it.
+const PARALLEL_BUDGET_BYTES: usize = 4 * 1024 * 1024;
+
 #[test]
 fn parallel_streams_under_a_small_budget_finish_in_order_without_starving_the_head() {
+    let budget = MemoryBudget::new(PARALLEL_BUDGET_BYTES);
+    let shared = Arc::clone(&budget);
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let (mut source, mut connection) = documents();
+        let (mut source, mut pipeline) = documents();
         let names = ["items0", "items1", "items2", "items3"];
         source["streams"] = json!(names.map(stream));
         source["check"]["stream_names"] = json!(["items0"]);
@@ -90,39 +96,40 @@ fn parallel_streams_under_a_small_budget_finish_in_order_without_starving_the_he
             retriever["record_selector"]["extractor"]["field_path"] = json!([]);
             let _ = name;
         }
-        connection["streams"] =
+        pipeline["streams"] =
             json!(names.map(|name| json!({"name":name,"sync_mode":"full_refresh"})));
         source["concurrency_level"] = json!({"type":"ConcurrencyLevel","default_concurrency":4});
-        let mut plan = compile(&source, &connection).unwrap();
-        // The run draws from a budget the sink can read, so the sink can tell when it is pressed.
-        let budget = MemoryBudget::new(4 * 1024 * 1024);
-        plan.share_memory_budget(Arc::clone(&budget));
+        let mut plan = compile(&source, &pipeline).unwrap();
         plan.set_resources(ResourceLimits {
-            memory_bytes: 4 * 1024 * 1024,
+            memory_bytes: PARALLEL_BUDGET_BYTES,
             batch_records: 200,
             batch_bytes: 128 * 1024,
             record_bytes: 128 * 1024,
-            parent_cache_bytes: 4 * 1024 * 1024,
+            parent_cache_bytes: PARALLEL_BUDGET_BYTES,
         })
         .unwrap();
+        plan.share_memory_budget(Arc::clone(&shared));
+        // Collects the delivered rows. Its first page is held until the budget reports pressure,
+        // so the other three workers fill the budget behind the head: four streams of about
+        // 1.3 MB of queued records and four working sets of 192 KiB need about 6 MB, more than the
+        // 4 MiB budget holds, so a worker must wait whatever the speed of the machine.
         struct Collect {
             rows: Vec<(usize, u64)>,
             budget: Arc<MemoryBudget>,
             held: bool,
+            pressure_before_release: bool,
         }
         impl RecordSink for Collect {
             fn page(&mut self, index: usize, records: &[Value]) -> Result<()> {
                 if !self.held {
-                    // The consumer takes nothing past the first page until the budget has been
-                    // pressed: the four streams hold about 5.4 MB of queued output, the budget
-                    // 4 MiB, so the workers behind the head must wait (or the head be forced)
-                    // however the threads are scheduled, even on one core. A run that never gets
-                    // there leaves the loop at the deadline and fails the pressure assertion.
                     self.held = true;
-                    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+                    // Far below the run's 60 s limit: when no pressure ever arises, the pressure
+                    // assertion of the test fails with the metrics instead of the run timing out.
+                    let deadline = std::time::Instant::now() + Duration::from_secs(20);
                     while std::time::Instant::now() < deadline {
-                        let metrics = self.budget.metrics();
-                        if metrics.waits + metrics.forced_admissions > 0 {
+                        let seen = self.budget.metrics();
+                        if seen.waits + seen.forced_admissions > 0 {
+                            self.pressure_before_release = true;
                             break;
                         }
                         std::thread::sleep(Duration::from_millis(1));
@@ -140,8 +147,9 @@ fn parallel_streams_under_a_small_budget_finish_in_order_without_starving_the_he
         }
         let mut sink = Collect {
             rows: Vec::new(),
-            budget,
+            budget: Arc::clone(&shared),
             held: false,
+            pressure_before_release: false,
         };
         let outcome = plan.execute_from_state(
             &mut PerStream { records: 6_000 },
@@ -152,9 +160,13 @@ fn parallel_streams_under_a_small_budget_finish_in_order_without_starving_the_he
             &Limits::default(),
             BTreeMap::new(),
         );
-        let _ = tx.send((outcome.map(|outcome| outcome.report.memory), sink.rows));
+        let _ = tx.send((
+            outcome.map(|outcome| outcome.report.memory),
+            sink.rows,
+            sink.pressure_before_release,
+        ));
     });
-    let (outcome, rows) = rx
+    let (outcome, rows, pressure_before_release) = rx
         .recv_timeout(Duration::from_secs(120))
         .expect("the run finished: a worker waiting on memory never starved the head");
     let memory = outcome.unwrap();
@@ -165,10 +177,24 @@ fn parallel_streams_under_a_small_budget_finish_in_order_without_starving_the_he
         .collect();
     assert_eq!(rows, expected);
     assert_eq!(memory.streamed_pages, 4);
+    // The budget was under pressure, and it was while the head's first page was held: the other
+    // workers filled the budget and had to wait for room or use the forced allowance.
+    assert!(
+        pressure_before_release,
+        "no worker waited for memory while the head was held: {memory:?}"
+    );
     assert!(
         memory.waits + memory.forced_admissions > 0,
         "the budget was under pressure: {memory:?}"
     );
+    // Pressure never took the run past the budget and its one forced allowance, and nothing is
+    // left held once the run is over.
+    assert_eq!(memory.limit_bytes, PARALLEL_BUDGET_BYTES);
+    assert!(
+        memory.peak_bytes <= PARALLEL_BUDGET_BYTES + budget.forced_allowance(),
+        "{memory:?}"
+    );
+    assert_eq!(budget.used(), 0);
 }
 
 fn ids_only(records: usize) -> Parts {
@@ -194,7 +220,7 @@ fn two_stream_overwrite_jsonl_plan() -> ExecutionPlan {
         retriever["decoder"] = json!({"type":"JsonlDecoder"});
         retriever["record_selector"]["extractor"]["field_path"] = json!([]);
     }
-    let connection = json!({
+    let pipeline = json!({
         "id":"test",
         "streams":[
             {"name":"items","sync_mode":"full_refresh"},
@@ -205,7 +231,7 @@ fn two_stream_overwrite_jsonl_plan() -> ExecutionPlan {
     let mapper = crate::mapping::Mapper::compile(&schema, "avro").unwrap();
     let mut plan = compile_with_mapper(
         &source,
-        &connection,
+        &pipeline,
         Some(mapper),
         Some(DestinationConfig {
             date_partitioning: None,
@@ -261,7 +287,7 @@ fn a_replacement_that_fails_part_way_leaves_the_previous_generation_visible() {
         &BTreeMap::new(),
     )
     .unwrap();
-    let pointer_path = "connections/test/commit-pointer.json";
+    let pointer_path = "pipelines/test/commit-pointer.json";
     let before: crate::commit::CommitPointer =
         serde_json::from_slice(&control.objects[pointer_path].bytes).unwrap();
     assert_eq!(before.streams.len(), 2);

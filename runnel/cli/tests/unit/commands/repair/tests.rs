@@ -16,7 +16,7 @@ fn day(number: u32) -> DateTime<Utc> {
 
 fn arguments() -> RunArguments {
     RunArguments {
-        connection: "connections/example items/connection.yaml".into(),
+        pipeline: "pipelines/example items/pipeline.yaml".into(),
         stream: "items".into(),
         from: day(1),
         to: day(31),
@@ -112,8 +112,8 @@ fn keys(value: &Value) -> Vec<&str> {
 
 #[test]
 fn a_word_is_quoted_only_when_the_shell_needs_it() {
-    assert_eq!(quote("connections/a-b_c.yaml"), "connections/a-b_c.yaml");
-    assert_eq!(quote("my connection.yaml"), "'my connection.yaml'");
+    assert_eq!(quote("pipelines/a-b_c.yaml"), "pipelines/a-b_c.yaml");
+    assert_eq!(quote("my pipeline.yaml"), "'my pipeline.yaml'");
     assert_eq!(quote("it's"), "'it'\\''s'");
     assert_eq!(quote(""), "''");
 }
@@ -123,7 +123,7 @@ fn the_command_repeats_the_arguments_exactly() {
     let mut arguments = arguments();
     assert_eq!(
         arguments.command(),
-        "runnel repair run --connection 'connections/example items/connection.yaml' --stream items \\\n    --from 2026-01-01T00:00:00Z --to 2026-01-31T00:00:00Z --dedup none --step P10D"
+        "runnel repair run --pipeline 'pipelines/example items/pipeline.yaml' --stream items \\\n    --from 2026-01-01T00:00:00Z --to 2026-01-31T00:00:00Z --dedup none --step P10D"
     );
     arguments.allow_before_start_date = true;
     assert!(
@@ -134,7 +134,7 @@ fn the_command_repeats_the_arguments_exactly() {
     assert_eq!(
         arguments.value(),
         json!({
-            "connection": "connections/example items/connection.yaml",
+            "pipeline": "pipelines/example items/pipeline.yaml",
             "stream": "items",
             "from": "2026-01-01T00:00:00Z",
             "to": "2026-01-31T00:00:00Z",
@@ -362,7 +362,7 @@ fn plan_with<'a>(
     count: CountReport,
 ) -> PlanReport<'a> {
     PlanReport {
-        connection_id: "example-items".into(),
+        pipeline_id: "example-items".into(),
         stream: "items".into(),
         from: day(1),
         to: day(31),
@@ -392,7 +392,6 @@ fn the_plan_json_has_the_resolved_fields_and_run_arguments_that_run_unchanged() 
     assert_eq!(
         keys(&value),
         [
-            "connection_id",
             "count",
             "cursor_field",
             "days",
@@ -403,6 +402,7 @@ fn the_plan_json_has_the_resolved_fields_and_run_arguments_that_run_unchanged() 
             "live_cursor",
             "median_rows",
             "overlapping_repairs",
+            "pipeline_id",
             "range",
             "repair_id",
             "rows_before_start_date",
@@ -465,7 +465,7 @@ fn the_plan_says_which_repair_its_arguments_continue() {
             "Windows: 3 windows of P10D (the manifest's step), on cursor field updated_at"
         )
     );
-    assert!(text.contains("Run this repair with:\n  runnel repair run --connection"));
+    assert!(text.contains("Run this repair with:\n  runnel repair run --pipeline"));
 }
 
 #[test]
@@ -615,6 +615,7 @@ fn a_destination_that_declares_no_repair_is_refused_with_its_own_reason() {
         ("databricks", "staged files"),
         ("clickhouse", "no commit pointer"),
         ("pubsub", "no table of rows"),
+        ("kafka", "no table of rows"),
         ("sheets", "no table of rows"),
         ("devnull", "no table of rows"),
     ];

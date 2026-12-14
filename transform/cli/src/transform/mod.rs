@@ -396,7 +396,7 @@ fn mismatch(table: &str, message: &'static str) -> Diagnostic {
 pub fn diagnostic(code: &'static str, path: String, message: &'static str) -> Diagnostic {
     Diagnostic {
         code,
-        document: "connection",
+        document: "pipeline",
         path,
         message,
         http_error: None,

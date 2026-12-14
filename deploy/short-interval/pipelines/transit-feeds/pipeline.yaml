@@ -1,0 +1,42 @@
+# A Pipeline that pulls the gtfs-realtime source every 20 seconds. The feed is a snapshot the
+# publisher replaces, so each pull reads the whole snapshot; a pull that finds the snapshot it
+# already committed writes no record, and on an object destination the run is idle (it claims and
+# releases its lease and writes nothing else).
+#
+# `interval_seconds` must divide the period of `schedule`: 20 divides the 60 seconds of
+# `* * * * *`. `runnel serve --serve-project` starts a run on its own timer at that interval, so
+# no Cloud Scheduler or cron job is needed (see README.md).
+#
+# Replace the three URLs with the publisher's and the bucket with your own. The manifest
+# `gtfs-realtime` is `sources/gtfs-realtime/` of this repository, placed at
+# `manifests/gtfs-realtime/` of the bundle with its `gtfs-realtime.pb`, so that this file is
+# `pipelines/transit-feeds/pipeline.yaml` beside `manifests/`.
+api_version: runnel/v1
+kind: pipeline
+id: transit-feeds
+schedule: "* * * * *"
+interval_seconds: 20
+source:
+  manifest: gtfs-realtime
+  config:
+    vehicle_positions_url: https://feeds.example.com/vehicle-positions
+    trip_updates_url: https://feeds.example.com/trip-updates
+    alerts_url: https://feeds.example.com/alerts
+    # A publisher that asks for a key: set `auth_mode: api_key` and give `api_key` as a secret
+    # reference under `source.secrets`, never as a value.
+    auth_mode: none
+destination:
+  manifest: gcs
+  config:
+    bucket: example-bucket
+    format: parquet
+streams:
+  - name: vehicle_positions
+    sync_mode: incremental
+  - name: trip_updates
+    sync_mode: incremental
+  - name: alerts
+    sync_mode: incremental
+output:
+  prefix: transit/
+  write_mode: append

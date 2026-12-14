@@ -33,8 +33,8 @@ pub use storage::{
     BinaryObjectReceipt, BinaryObjectSink, transfer_binary, transfer_binary_content_addressed,
 };
 pub use storage::{
-    CONNECTION_NOT_FOUND, ConnectionLookup, GcsObjectStore, StagingGarbage, StagingGcOptions,
-    require_connection,
+    GcsObjectStore, PIPELINE_NOT_FOUND, PipelineLookup, StagingGarbage, StagingGcOptions,
+    require_pipeline,
 };
 
 pub use gcs_destination::{

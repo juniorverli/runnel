@@ -1,6 +1,6 @@
 //! The stage that commits a derived output: the input run, the output runs and the commit protocol.
 //!
-//! A connection that derives tables reads the committed view of another connection (a `runnel-view`
+//! A pipeline that derives tables reads the committed view of another pipeline (a `runnel-view`
 //! source) or the Parquet objects under a storage prefix (a `files` source). That read is the *input
 //! run*. Its sink ([`super::sink`]) captures every page and writes nothing. When the source has read
 //! everything, the sink's finish runs [`finish_derived`]: an [`OutputProducer`] (the caller's closure
@@ -22,7 +22,7 @@
 //! `append_deduped` on it, so a retry over a larger window does not duplicate rows. The key of an
 //! output run, `H(window, table, n)`, is what makes the retry safe for a run that already
 //! succeeded: it returns its stored manifest and is not committed twice. A terminal failure is
-//! final for its key (see `docs/operations/dagster-orchestration.md`), so `n` counts the failed
+//! final for its key (see `docs/operations/orchestrators.md`), so `n` counts the failed
 //! runs the window already has, and the retry runs under the next one.
 
 use std::cell::OnceCell;
@@ -255,7 +255,7 @@ pub type OutputRetry<C> = Box<
 
 /// Everything the input run's finish needs, besides what the source read.
 pub struct Stage<C> {
-    /// The block of the connection document the stage runs for. Its refusals point at it.
+    /// The block of the pipeline document the stage runs for. Its refusals point at it.
     pub block: Block,
     /// Outputs in table order.
     pub specs: Vec<OutputSpec>,
@@ -273,7 +273,7 @@ pub struct Stage<C> {
     pub memory_bytes: u64,
 }
 
-/// Runs the input run of a connection with derived outputs, then its outputs, and returns the
+/// Runs the input run of a pipeline with derived outputs, then its outputs, and returns the
 /// input run's manifest. `control` becomes the one store of the input run and every output run.
 #[allow(clippy::too_many_arguments)]
 pub fn run_derived<C: CommitControlPort + 'static>(
@@ -313,11 +313,11 @@ pub fn run_derived<C: CommitControlPort + 'static>(
         budget,
         invocation_clock,
         cancellation: nested_cancellation,
-        input_connection: loaded.connection_id.clone(),
+        input_pipeline: loaded.pipeline_id.clone(),
     };
     // The input and the outputs wait in spool files. Without a usable directory they wait in
     // memory, against the stage's memory budget.
-    let spool = open_spool(&loaded.connection_id, run_id, attempt_id);
+    let spool = open_spool(&loaded.pipeline_id, run_id, attempt_id);
     let stage_spool = spool.clone();
     let finisher: Finisher = Box::new(move |captured, progress| {
         finish_spooled(stage, captured, progress, shared, &context, stage_spool)
@@ -347,9 +347,9 @@ pub fn run_derived<C: CommitControlPort + 'static>(
 
 /// The spool of one run, in the directory the environment gives. `None`, with one line that says
 /// so, when there is no directory or it cannot be written: the run then holds its rows in memory.
-fn open_spool(connection_id: &str, run_id: &str, attempt_id: &str) -> Option<Arc<SpoolSession>> {
+fn open_spool(pipeline_id: &str, run_id: &str, attempt_id: &str) -> Option<Arc<SpoolSession>> {
     let config = SpoolConfig::from_environment()?;
-    let identity = format!("{connection_id}\n{run_id}\n{attempt_id}");
+    let identity = format!("{pipeline_id}\n{run_id}\n{attempt_id}");
     match SpoolSession::create(&config, &identity) {
         Ok(session) => Some(session),
         Err(error) => {
@@ -398,8 +398,8 @@ pub struct StageContext {
     pub invocation_clock: Box<dyn Clock + Send>,
     /// The invocation's cancellation, as a worker view for the output runs.
     pub cancellation: Box<dyn CancellationPort + Send>,
-    /// The input connection's ID, which owns the output connection IDs.
-    pub input_connection: String,
+    /// The input pipeline's ID, which owns the output pipeline IDs.
+    pub input_pipeline: String,
 }
 
 impl StageContext {
@@ -424,7 +424,7 @@ pub mod step {
     pub const OUTPUT_CHECK: &str = "output_check";
     /// The conversion of an output's Arrow batches to the rows its run writes.
     pub const CONVERT: &str = "convert";
-    /// The claim of the output connection IDs.
+    /// The claim of the output pipeline IDs.
     pub const CLAIM: &str = "claim";
     /// The lookup of each output's run for this window, and its merge budget.
     pub const OUTPUT_PLAN: &str = "output_plan";
@@ -482,7 +482,7 @@ fn finish_steps<C: CommitControlPort + 'static>(
         attempt_id,
         owner,
         lease,
-        input_connection,
+        input_pipeline,
         ..
     } = context;
     let lease_ttl = lease.ttl;
@@ -565,7 +565,7 @@ fn finish_steps<C: CommitControlPort + 'static>(
     // The input is read; the output runs below need none of it.
     drop(inputs);
     at.set(step::CLAIM);
-    claim_output_ids(&mut control, block, input_connection, &stage.outputs)?;
+    claim_output_ids(&mut control, block, input_pipeline, &stage.outputs)?;
     at.set(step::OUTPUT_PLAN);
     let max_view_bytes = limits.total_bytes.min(runnel_core::dedup::MAX_DEDUP_BYTES) as u64;
     let mut keys = Vec::with_capacity(stage.outputs.len());
@@ -574,7 +574,7 @@ fn finish_steps<C: CommitControlPort + 'static>(
             &mut control,
             &*stage.now,
             context.lease,
-            &output.connection_id,
+            &output.pipeline_id,
             &captured.window,
             &spec.definition_digest(),
         )?;
@@ -642,7 +642,7 @@ fn finish_steps<C: CommitControlPort + 'static>(
             Some(spooled) => staged_rows(&spooled),
             None => family::Staged::from_rows(Vec::new()),
         };
-        family::stage(&output.connection_id, staged);
+        family::stage(&output.pipeline_id, staged);
         let result = (stage.runner)(NestedRun {
             control: &mut control,
             output,
@@ -654,7 +654,7 @@ fn finish_steps<C: CommitControlPort + 'static>(
             cancellation: &*context.cancellation,
             publication,
         });
-        family::clear_rows(&output.connection_id);
+        family::clear_rows(&output.pipeline_id);
         let output = &stage.outputs[index];
         match result {
             Ok(manifest) if manifest.status == TerminalStatus::Succeeded => {
@@ -725,31 +725,31 @@ fn staged_rows(spooled: &Spooled) -> family::Staged {
     family::Staged::new(spooled.rows(), Box::new(pages))
 }
 
-/// Marks each output connection ID as this transform's, in the control store, before anything
-/// commits. An ID that a plain connection already uses (its pointer exists with no mark), or that
-/// another transform marked, is refused: the nested run would write into that connection's view.
+/// Marks each output pipeline ID as this transform's, in the control store, before anything
+/// commits. An ID that a plain pipeline already uses (its pointer exists with no mark), or that
+/// another transform marked, is refused: the nested run would write into that pipeline's view.
 fn claim_output_ids<C: CommitControlPort>(
     control: &mut SharedControl<C>,
     block: Block,
-    input_connection: &str,
+    input_pipeline: &str,
     outputs: &[OutputConfig],
 ) -> Result<(), ExecutionError> {
     let timeout = Duration::from_secs(10);
     let in_use = |output: &OutputConfig| {
         refused(Diagnostic {
-            code: "RNL-TRANSFORM-OUTPUT-CONNECTION-IN-USE",
-            document: "connection",
+            code: "RNL-TRANSFORM-OUTPUT-PIPELINE-IN-USE",
+            document: "pipeline",
             path: block.output_path(&output.table),
-            message: "The connection ID of an output run is used by another connection or another transform, so the run would write into its view.",
+            message: "The pipeline ID of an output run is used by another pipeline or another transform, so the run would write into its view.",
             http_error: None,
         })
     };
-    let mark = serde_json::to_vec(&json!({"input_connection": input_connection}))
+    let mark = serde_json::to_vec(&json!({"input_pipeline": input_pipeline}))
         .map_err(|_| ExecutionError::Sink)?;
     for output in outputs {
-        let path = owner_marker_path(&output.connection_id);
+        let path = owner_marker_path(&output.pipeline_id);
         // A lost race for the mark is read again once; the input lease keeps another run of this
-        // connection out, so the second read settles it.
+        // pipeline out, so the second read settles it.
         for _ in 0..2 {
             match control
                 .read(&path, timeout)
@@ -757,13 +757,13 @@ fn claim_output_ids<C: CommitControlPort>(
             {
                 Some(marker) => {
                     let owner: Value = serde_json::from_slice(&marker.bytes).unwrap_or(Value::Null);
-                    if owner["input_connection"] == input_connection {
+                    if owner["input_pipeline"] == input_pipeline {
                         break;
                     }
                     return Err(in_use(output));
                 }
                 None => {
-                    let pointer = runnel_core::commit::pointer_path(&output.connection_id);
+                    let pointer = runnel_core::commit::pointer_path(&output.pipeline_id);
                     if control
                         .read(&pointer, timeout)
                         .map_err(|_| ExecutionError::Sink)?
@@ -783,15 +783,15 @@ fn claim_output_ids<C: CommitControlPort>(
     Ok(())
 }
 
-/// The refusal of an output run that found its raw folder owned by another connection. A new
-/// connection ID gives every output a new ID (`connection--table`), so an older connection's marker
+/// The refusal of an output run that found its raw folder owned by another pipeline. A new
+/// pipeline ID gives every output a new ID (`pipeline--table`), so an older pipeline's marker
 /// on the same `raw_path` and stream refuses the new one before it writes anything.
 fn raw_folder_owned(table: &str) -> ExecutionError {
     refused(Diagnostic {
         code: "RNL-TRANSFORM-OUTPUT-RAW-FOLDER-OWNED",
         document: "destination",
         path: format!("/raw_path (output {table})"),
-        message: "The raw folder of this output belongs to another connection, so its run stopped before writing. A new connection ID gives the output a new ID, which cannot publish into the folder an older connection owns. Set a raw_path of its own in the connection's output block, or keep the old connection ID.",
+        message: "The raw folder of this output belongs to another pipeline, so its run stopped before writing. A new pipeline ID gives the output a new ID, which cannot publish into the folder an older pipeline owns. Set a raw_path of its own in the pipeline's output block, or keep the old pipeline ID.",
         http_error: None,
     })
 }
@@ -810,7 +810,7 @@ pub fn refused(diagnostic: Diagnostic) -> ExecutionError {
 fn deadline_exceeded(path: String) -> ExecutionError {
     refused(Diagnostic {
         code: "RNL-TRANSFORM-DEADLINE-EXCEEDED",
-        document: "connection",
+        document: "pipeline",
         path,
         message: "The run deadline left too little time for the next output table, so the run stopped without committing it.",
         http_error: None,
@@ -822,7 +822,7 @@ fn deadline_exceeded(path: String) -> ExecutionError {
 fn worker_unavailable(block: Block) -> RunFailure {
     let diagnostic = Diagnostic {
         code: "RNL-TRANSFORM-WORKER-UNAVAILABLE",
-        document: "connection",
+        document: "pipeline",
         path: block.path(),
         message: "The run's clock or cancellation signal has no worker view, so the output runs could not share its deadline or its cancellation. Nothing is committed.",
         http_error: None,
@@ -871,7 +871,7 @@ fn committed_view<C: CommitControlPort>(
     let stream_key = runnel_core::commit::stream_key(None, &output.table);
     let view = runnel_core::commit::resolve_stream_view(
         control,
-        &output.connection_id,
+        &output.pipeline_id,
         &stream_key,
         Duration::from_secs(10),
     )

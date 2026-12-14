@@ -125,8 +125,8 @@ impl Store {
         })))
     }
 
-    fn visible(&mut self, connection_id: &str, stream: &str, format: &str) -> Vec<Value> {
-        let view = commit::resolve_stream_view(self, connection_id, stream, Duration::from_secs(5))
+    fn visible(&mut self, pipeline_id: &str, stream: &str, format: &str) -> Vec<Value> {
+        let view = commit::resolve_stream_view(self, pipeline_id, stream, Duration::from_secs(5))
             .unwrap()
             .unwrap();
         let mut records = Vec::new();
@@ -167,7 +167,7 @@ fn run(
             runnel_formats::ConfiguredRecordSink::new(
                 objects,
                 destination,
-                loaded.connection_id.clone(),
+                loaded.pipeline_id.clone(),
                 run_id.into(),
                 "attempt".into(),
                 runnel_formats::BatchLimits {
@@ -344,18 +344,18 @@ fn local_postgres_json_committed_reads_and_retry() {
         let directory =
             std::env::temp_dir().join(format!("runnel-a4-{}-{format}", std::process::id()));
         std::fs::create_dir_all(&directory).unwrap();
-        // The bundle the loader reads: the manifest by id, and one Connection document that holds
+        // The bundle the loader reads: the manifest by id, and one Pipeline document that holds
         // the source's config and secrets, the destination block and the output block.
-        let settings = connection();
+        let settings = pipeline();
         let manifests = directory.join("manifests").join("items");
-        let connections = directory
-            .join("connections")
+        let pipelines = directory
+            .join("pipelines")
             .join(format!("postgres-json-{format}"));
         std::fs::create_dir_all(&manifests).unwrap();
-        std::fs::create_dir_all(&connections).unwrap();
-        let connection_document = json!({
+        std::fs::create_dir_all(&pipelines).unwrap();
+        let pipeline_document = json!({
             "api_version": "runnel/v1",
-            "kind": "connection",
+            "kind": "pipeline",
             "id": format!("postgres-json-{format}"),
             "source": {
                 "manifest": "items",
@@ -375,12 +375,12 @@ fn local_postgres_json_committed_reads_and_retry() {
         )
         .unwrap();
         std::fs::write(
-            connections.join("connection.json"),
-            serde_json::to_vec(&connection_document).unwrap(),
+            pipelines.join("pipeline.json"),
+            serde_json::to_vec(&pipeline_document).unwrap(),
         )
         .unwrap();
-        let loaded = runnel_core::load_connection(
-            &connections.join("connection.json"),
+        let loaded = runnel_core::load_pipeline(
+            &pipelines.join("pipeline.json"),
             runnel_core::LoadScope::All,
             None,
         )
@@ -399,7 +399,7 @@ fn local_postgres_json_committed_reads_and_retry() {
             initial.safe_error_code
         );
         assert_eq!(store.pointer().cursor_states[&stream].value, json!(3));
-        let mut visible = store.visible(&loaded.connection_id, &stream, format);
+        let mut visible = store.visible(&loaded.pipeline_id, &stream, format);
         visible.sort_by_key(|r| r["id"].as_i64().unwrap());
         assert_eq!(visible, snapshot);
         for (run_id, start, end) in [("increment-one", 4, 5), ("increment-two", 6, 7)] {
@@ -450,7 +450,7 @@ fn local_postgres_json_committed_reads_and_retry() {
         assert!(!reused);
         assert_eq!(retry.status, commit::TerminalStatus::Succeeded);
         assert_eq!(store.pointer().cursor_states[&stream].value, json!(16));
-        let visible = store.visible(&loaded.connection_id, &stream, format);
+        let visible = store.visible(&loaded.pipeline_id, &stream, format);
         let ids: BTreeSet<_> = visible.iter().map(|r| r["id"].as_i64().unwrap()).collect();
         assert_eq!(ids, (1..=16).collect());
         assert_eq!(

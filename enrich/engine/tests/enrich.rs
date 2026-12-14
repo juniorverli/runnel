@@ -1,36 +1,36 @@
-//! The `enrich` block of a Connection document: the example validates, and each refusal is a
+//! The `enrich` block of a Pipeline document: the example validates, and each refusal is a
 //! registered `ENR-*` code at a JSON pointer.
 
 mod common;
 
 use std::collections::BTreeSet;
 
-use common::{connection, edited, enrich_of, found};
+use common::{edited, enrich_of, found, pipeline};
 use runnel_enrich::{EnrichBlock, OperationKind, Source, check_stream_schemas, parse_enrich};
 use serde_json::{Value, json};
 
-fn parse(connection: &Value) -> Result<EnrichBlock, Vec<runnel_enrich::Diagnostic>> {
-    parse_enrich(enrich_of(connection), connection, None)
+fn parse(pipeline: &Value) -> Result<EnrichBlock, Vec<runnel_enrich::Diagnostic>> {
+    parse_enrich(enrich_of(pipeline), pipeline, None)
 }
 
 fn parse_with_inputs(
-    connection: &Value,
+    pipeline: &Value,
     inputs: &[&str],
 ) -> Result<EnrichBlock, Vec<runnel_enrich::Diagnostic>> {
     let columns: BTreeSet<String> = inputs.iter().map(|c| (*c).to_owned()).collect();
-    parse_enrich(enrich_of(connection), connection, Some(&columns))
+    parse_enrich(enrich_of(pipeline), pipeline, Some(&columns))
 }
 
-fn refused(connection: &Value) -> Vec<(&'static str, String)> {
-    found(&parse(connection).expect_err("the block must be refused"))
+fn refused(pipeline: &Value) -> Vec<(&'static str, String)> {
+    found(&parse(pipeline).expect_err("the block must be refused"))
 }
 
 const OPS: &str = "/enrich/outputs/memo_enrichment/operations";
 
 #[test]
 fn the_example_validates() {
-    let connection = connection();
-    let block = parse(&connection).expect("the example is valid");
+    let pipeline = pipeline();
+    let block = parse(&pipeline).expect("the example is valid");
     assert_eq!(block.stream, "survey_memos");
     assert_eq!(block.audio.path, "_runnel_file_path");
     assert_eq!(block.audio.status_in, ["stored", "reused"]);
@@ -41,17 +41,17 @@ fn the_example_validates() {
     assert_eq!(output.table, "memo_enrichment");
     assert_eq!(output.primary_key, ["survey_id", "memo_id"]);
     assert_eq!(output.operations.len(), 5);
-    assert!(check_stream_schemas(&block, &connection, None).is_empty());
+    assert!(check_stream_schemas(&block, &pipeline, None).is_empty());
 }
 
 #[test]
 fn defaults_fill_what_the_example_leaves_out() {
-    let connection = edited(|c| {
+    let pipeline = edited(|c| {
         c["enrich"].as_object_mut().unwrap().remove("audio");
         c["enrich"].as_object_mut().unwrap().remove("rate");
         c["enrich"].as_object_mut().unwrap().remove("budget");
     });
-    let block = parse(&connection).expect("valid");
+    let block = parse(&pipeline).expect("valid");
     assert_eq!(block.audio.sha256, "_runnel_file_sha256");
     assert_eq!(block.audio.content_type, "_runnel_file_content_type");
     assert_eq!(block.audio.size, "_runnel_file_bytes");
@@ -64,7 +64,7 @@ fn defaults_fill_what_the_example_leaves_out() {
 
 #[test]
 fn operations_are_ordered_by_their_data_dependencies() {
-    let block = parse(&connection()).unwrap();
+    let block = parse(&pipeline()).unwrap();
     let order = &block.outputs[0].order;
     let at = |name: &str| order.iter().position(|n| n == name).unwrap();
     assert!(at("transcript") < at("summary"));
@@ -76,13 +76,13 @@ fn operations_are_ordered_by_their_data_dependencies() {
 
 #[test]
 fn sources_resolve_to_audio_an_operation_or_an_input_column() {
-    let connection = edited(|c| {
+    let pipeline = edited(|c| {
         c["enrich"]["outputs"]["memo_enrichment"]["operations"]["sentiment"]["from"] =
             json!("audio");
         c["enrich"]["outputs"]["memo_enrichment"]["operations"]["summary"]["from"] =
             json!("input.notes");
     });
-    let block = parse_with_inputs(&connection, &["notes"]).expect("valid");
+    let block = parse_with_inputs(&pipeline, &["notes"]).expect("valid");
     let op = |name: &str| {
         block.outputs[0]
             .operations
@@ -104,13 +104,13 @@ fn sources_resolve_to_audio_an_operation_or_an_input_column() {
 
 #[test]
 fn a_missing_from_defaults_to_the_one_transcription() {
-    let connection = edited(|c| {
+    let pipeline = edited(|c| {
         c["enrich"]["outputs"]["memo_enrichment"]["operations"]["sentiment"]
             .as_object_mut()
             .unwrap()
             .remove("from");
     });
-    let block = parse(&connection).expect("valid");
+    let block = parse(&pipeline).expect("valid");
     let sentiment = block.outputs[0]
         .operations
         .iter()
@@ -138,11 +138,11 @@ fn an_unknown_key_is_refused_at_its_pointer() {
         ),
     ] {
         let (parent, key) = pointer.rsplit_once('/').unwrap();
-        let connection = edited(|c| {
+        let pipeline = edited(|c| {
             c.pointer_mut(parent).unwrap()[key] = json!(1);
         });
         assert_eq!(
-            refused(&connection),
+            refused(&pipeline),
             [("ENR-UNKNOWN-KEY", expected.to_owned())],
             "{pointer}"
         );
@@ -151,12 +151,12 @@ fn an_unknown_key_is_refused_at_its_pointer() {
 
 #[test]
 fn a_taxonomy_block_with_an_unknown_key_is_refused() {
-    let connection = edited(|c| {
+    let pipeline = edited(|c| {
         c["enrich"]["outputs"]["memo_enrichment"]["operations"]["visit_reason"]["taxonomy"]["zzz"] =
             json!(1);
     });
     assert_eq!(
-        refused(&connection),
+        refused(&pipeline),
         [(
             "ENR-UNKNOWN-KEY",
             format!("{OPS}/visit_reason/taxonomy/zzz")
@@ -166,9 +166,9 @@ fn a_taxonomy_block_with_an_unknown_key_is_refused() {
 
 #[test]
 fn an_operation_name_that_is_an_input_column_is_refused() {
-    let connection = connection();
-    let diagnostics = parse_with_inputs(&connection, &["survey_id", "memo_id", "sentiment"])
-        .expect_err("collides");
+    let pipeline = pipeline();
+    let diagnostics =
+        parse_with_inputs(&pipeline, &["survey_id", "memo_id", "sentiment"]).expect_err("collides");
     assert_eq!(
         found(&diagnostics),
         [("ENR-OPERATION-NAME-COLLIDES", format!("{OPS}/sentiment"))]
@@ -208,7 +208,7 @@ fn an_operation_name_cannot_collide_with_a_row_column() {
 
 #[test]
 fn an_operation_name_must_be_a_lower_case_identifier() {
-    let connection = edited(|c| {
+    let pipeline = edited(|c| {
         let operations = c["enrich"]["outputs"]["memo_enrichment"]["operations"]
             .as_object_mut()
             .unwrap();
@@ -216,7 +216,7 @@ fn an_operation_name_must_be_a_lower_case_identifier() {
         operations.insert("Sentiment".to_owned(), sentiment);
     });
     assert_eq!(
-        refused(&connection),
+        refused(&pipeline),
         [("ENR-OPERATION-NAME-INVALID", format!("{OPS}/Sentiment"))]
     );
 }
@@ -224,7 +224,7 @@ fn an_operation_name_must_be_a_lower_case_identifier() {
 #[test]
 fn two_operations_may_not_produce_the_same_column() {
     // `transcript` produces `transcript_language`, so a summary of that name collides.
-    let connection = edited(|c| {
+    let pipeline = edited(|c| {
         let operations = c["enrich"]["outputs"]["memo_enrichment"]["operations"]
             .as_object_mut()
             .unwrap();
@@ -234,7 +234,7 @@ fn two_operations_may_not_produce_the_same_column() {
         );
     });
     assert_eq!(
-        refused(&connection),
+        refused(&pipeline),
         [(
             "ENR-OPERATION-COLUMN-COLLISION",
             format!("{OPS}/transcript_language")
@@ -244,31 +244,31 @@ fn two_operations_may_not_produce_the_same_column() {
 
 #[test]
 fn from_naming_an_unknown_operation_is_refused() {
-    let connection = edited(|c| {
+    let pipeline = edited(|c| {
         c["enrich"]["outputs"]["memo_enrichment"]["operations"]["summary"]["from"] =
             json!("missing");
     });
     assert_eq!(
-        refused(&connection),
+        refused(&pipeline),
         [("ENR-FROM-UNKNOWN-OPERATION", format!("{OPS}/summary/from"))]
     );
 }
 
 #[test]
 fn from_naming_an_operation_without_text_is_refused() {
-    let connection = edited(|c| {
+    let pipeline = edited(|c| {
         c["enrich"]["outputs"]["memo_enrichment"]["operations"]["summary"]["from"] =
             json!("sentiment");
     });
     assert_eq!(
-        refused(&connection),
+        refused(&pipeline),
         [("ENR-FROM-NOT-TEXT", format!("{OPS}/summary/from"))]
     );
 }
 
 #[test]
 fn from_with_a_cycle_is_refused_at_each_operation_of_the_cycle() {
-    let connection = edited(|c| {
+    let pipeline = edited(|c| {
         let operations = c["enrich"]["outputs"]["memo_enrichment"]["operations"]
             .as_object_mut()
             .unwrap();
@@ -278,7 +278,7 @@ fn from_with_a_cycle_is_refused_at_each_operation_of_the_cycle() {
         );
         operations["summary"]["from"] = json!("summary_b");
     });
-    let diagnostics = refused(&connection);
+    let diagnostics = refused(&pipeline);
     assert_eq!(
         diagnostics,
         [
@@ -290,45 +290,109 @@ fn from_with_a_cycle_is_refused_at_each_operation_of_the_cycle() {
 
 #[test]
 fn an_operation_reading_itself_is_a_cycle() {
-    let connection = edited(|c| {
+    let pipeline = edited(|c| {
         c["enrich"]["outputs"]["memo_enrichment"]["operations"]["summary"]["from"] =
             json!("summary");
     });
     assert_eq!(
-        refused(&connection),
+        refused(&pipeline),
         [("ENR-FROM-CYCLE", format!("{OPS}/summary/from"))]
     );
 }
 
 #[test]
 fn from_naming_an_unknown_input_column_is_refused_when_the_columns_are_known() {
-    let connection = edited(|c| {
+    let pipeline = edited(|c| {
         c["enrich"]["outputs"]["memo_enrichment"]["operations"]["summary"]["from"] =
             json!("input.notes");
     });
-    let diagnostics = parse_with_inputs(&connection, &["survey_id", "memo_id"]).unwrap_err();
+    let diagnostics = parse_with_inputs(&pipeline, &["survey_id", "memo_id"]).unwrap_err();
     assert_eq!(
         found(&diagnostics),
         [("ENR-FROM-UNKNOWN-INPUT", format!("{OPS}/summary/from"))]
     );
     // Unknown columns are not checked.
-    parse(&connection).expect("valid without known input columns");
+    parse(&pipeline).expect("valid without known input columns");
+}
+
+#[test]
+fn allow_input_lists_the_columns_and_paths_the_model_may_see() {
+    let listed = edited(|c| {
+        c["enrich"]["allow_input"] = json!(["survey_id", "payload.customer.note"]);
+    });
+    let block = parse(&listed).expect("valid");
+    assert_eq!(
+        block.allow_input.as_deref(),
+        Some(&["survey_id".to_owned(), "payload.customer.note".to_owned()][..])
+    );
+    assert!(parse(&pipeline()).unwrap().allow_input.is_none());
+}
+
+#[test]
+fn an_allow_input_entry_that_is_not_an_input_column_is_refused_when_the_columns_are_known() {
+    let pipeline = edited(|c| {
+        c["enrich"]["allow_input"] = json!(["survey_id", "nope.deep"]);
+    });
+    let diagnostics = parse_with_inputs(&pipeline, &["survey_id", "memo_id"]).unwrap_err();
+    assert_eq!(
+        found(&diagnostics),
+        [("ENR-ALLOW-PATH-UNKNOWN", "/enrich/allow_input/1".to_owned())]
+    );
+    // Unknown columns are not checked.
+    parse(&pipeline).expect("valid without known input columns");
+}
+
+#[test]
+fn a_malformed_allow_input_is_refused_at_its_pointer() {
+    for value in [
+        json!("survey_id"),
+        json!([]),
+        json!([3]),
+        json!(["a..b"]),
+        json!(["a", "a"]),
+    ] {
+        let pipeline = edited(|c| c["enrich"]["allow_input"] = value.clone());
+        let diagnostics = refused(&pipeline);
+        assert!(
+            diagnostics
+                .iter()
+                .all(|(_, pointer)| pointer.starts_with("/enrich/allow_input")),
+            "{value}: {diagnostics:?}"
+        );
+    }
+}
+
+#[test]
+fn an_operation_may_read_only_a_whole_column_that_allow_input_names() {
+    let reading = |allowed: Value| {
+        edited(|c| {
+            c["enrich"]["allow_input"] = allowed.clone();
+            c["enrich"]["outputs"]["memo_enrichment"]["operations"]["summary"]["from"] =
+                json!("input.notes");
+        })
+    };
+    parse(&reading(json!(["notes"]))).expect("the column is listed");
+    let diagnostics = parse(&reading(json!(["survey_id"]))).unwrap_err();
+    assert_eq!(
+        found(&diagnostics),
+        [("ENR-INPUT-NOT-ALLOWED", format!("{OPS}/summary/from"))]
+    );
 }
 
 #[test]
 fn a_text_operation_may_not_read_the_audio() {
-    let connection = edited(|c| {
+    let pipeline = edited(|c| {
         c["enrich"]["outputs"]["memo_enrichment"]["operations"]["summary"]["from"] = json!("audio");
     });
     assert_eq!(
-        refused(&connection),
+        refused(&pipeline),
         [("ENR-FROM-INVALID", format!("{OPS}/summary/from"))]
     );
 }
 
 #[test]
 fn a_missing_from_with_two_transcriptions_is_refused() {
-    let connection = edited(|c| {
+    let pipeline = edited(|c| {
         let operations = c["enrich"]["outputs"]["memo_enrichment"]["operations"]
             .as_object_mut()
             .unwrap();
@@ -339,7 +403,7 @@ fn a_missing_from_with_two_transcriptions_is_refused() {
             .remove("from");
     });
     assert_eq!(
-        refused(&connection),
+        refused(&pipeline),
         [("ENR-FROM-REQUIRED", format!("{OPS}/sentiment/from"))]
     );
 }
@@ -347,38 +411,38 @@ fn a_missing_from_with_two_transcriptions_is_refused() {
 #[test]
 fn classification_needs_exactly_one_mode() {
     // Manual mode without labels.
-    let connection = edited(|c| {
+    let pipeline = edited(|c| {
         c["enrich"]["outputs"]["memo_enrichment"]["operations"]["visit_reason"]
             .as_object_mut()
             .unwrap()
             .remove("labels");
     });
     assert_eq!(
-        refused(&connection),
+        refused(&pipeline),
         [(
             "ENR-CLASSIFICATION-MODE-INVALID",
             format!("{OPS}/visit_reason/labels")
         )]
     );
     // Smart mode with labels.
-    let connection = edited(|c| {
+    let pipeline = edited(|c| {
         c["enrich"]["outputs"]["memo_enrichment"]["operations"]["growth_topic"]["labels"] =
             json!([{"id": "a", "description": "A"}]);
     });
     assert_eq!(
-        refused(&connection),
+        refused(&pipeline),
         [(
             "ENR-CLASSIFICATION-MODE-INVALID",
             format!("{OPS}/growth_topic/labels")
         )]
     );
     // A taxonomy that is both.
-    let connection = edited(|c| {
+    let pipeline = edited(|c| {
         c["enrich"]["outputs"]["memo_enrichment"]["operations"]["visit_reason"]["taxonomy"] =
             json!({"name": "survey-reason", "version": 2, "file": "../t.yaml"});
     });
     assert_eq!(
-        refused(&connection),
+        refused(&pipeline),
         [(
             "ENR-CLASSIFICATION-MODE-INVALID",
             format!("{OPS}/visit_reason/taxonomy")
@@ -400,19 +464,19 @@ fn labels_are_checked() {
         (json!({"id": "fine"}), "ENR-FIELD-REQUIRED"),
     ];
     for (label, code) in cases {
-        let connection = edited(|c| {
+        let pipeline = edited(|c| {
             c["enrich"]["outputs"]["memo_enrichment"]["operations"]["visit_reason"]["labels"] =
                 json!([label.clone()]);
         });
-        let codes: Vec<&str> = refused(&connection).iter().map(|(c, _)| *c).collect();
+        let codes: Vec<&str> = refused(&pipeline).iter().map(|(c, _)| *c).collect();
         assert_eq!(codes, [code], "{label}");
     }
-    let connection = edited(|c| {
+    let pipeline = edited(|c| {
         c["enrich"]["outputs"]["memo_enrichment"]["operations"]["visit_reason"]["labels"] =
             json!([{"id": "a", "description": "x"}, {"id": "a", "description": "y"}]);
     });
     assert_eq!(
-        refused(&connection),
+        refused(&pipeline),
         [(
             "ENR-LABEL-INVALID",
             format!("{OPS}/visit_reason/labels/1/id")
@@ -422,12 +486,12 @@ fn labels_are_checked() {
 
 #[test]
 fn proposal_and_drift_belong_to_smart_mode() {
-    let connection = edited(|c| {
+    let pipeline = edited(|c| {
         c["enrich"]["outputs"]["memo_enrichment"]["operations"]["visit_reason"]["drift"] =
             json!({"other_threshold": 0.1, "window_days": 7, "min_items": 10});
     });
     assert_eq!(
-        refused(&connection),
+        refused(&pipeline),
         [(
             "ENR-CLASSIFICATION-MODE-INVALID",
             format!("{OPS}/visit_reason/drift")
@@ -437,33 +501,33 @@ fn proposal_and_drift_belong_to_smart_mode() {
 
 #[test]
 fn a_stage_without_prices_is_valid_because_no_limit_is_in_usd() {
-    let connection = edited(|c| {
+    let pipeline = edited(|c| {
         c["enrich"]["model"]
             .as_object_mut()
             .unwrap()
             .remove("pricing");
     });
-    assert!(parse(&connection).is_ok());
+    assert!(parse(&pipeline).is_ok());
 }
 
 #[test]
-fn the_stream_must_be_one_of_the_connections() {
-    let connection = edited(|c| {
+fn the_stream_must_be_one_of_the_pipelines() {
+    let pipeline = edited(|c| {
         c["enrich"]["stream"] = json!("other");
     });
     assert_eq!(
-        refused(&connection),
+        refused(&pipeline),
         [("ENR-STREAM-UNKNOWN", "/enrich/stream".to_owned())]
     );
 }
 
 #[test]
 fn transform_may_not_appear_with_enrich() {
-    let connection = edited(|c| {
+    let pipeline = edited(|c| {
         c["transform"] = json!({"outputs": {"t": {"sql": "t.sql", "primary_key": ["a"]}}});
     });
     assert_eq!(
-        refused(&connection),
+        refused(&pipeline),
         [("ENR-TRANSFORM-BLOCK-PRESENT", "/transform".to_owned())]
     );
 }
@@ -493,9 +557,9 @@ fn bad_values_are_refused_at_their_pointer() {
             "ENR-FIELD-INVALID",
         ),
     ] {
-        let connection = edited(|c| *c.pointer_mut(pointer).unwrap() = value.clone());
+        let pipeline = edited(|c| *c.pointer_mut(pointer).unwrap() = value.clone());
         assert_eq!(
-            refused(&connection),
+            refused(&pipeline),
             [(code, pointer.to_owned())],
             "{pointer}"
         );
@@ -513,7 +577,7 @@ fn bad_values_are_refused_at_their_pointer() {
         ),
     ] {
         let (parent, key) = pointer.rsplit_once('/').unwrap();
-        let connection = edited(|c| {
+        let pipeline = edited(|c| {
             c.pointer_mut(parent)
                 .unwrap()
                 .as_object_mut()
@@ -521,7 +585,7 @@ fn bad_values_are_refused_at_their_pointer() {
                 .remove(key);
         });
         assert_eq!(
-            refused(&connection),
+            refused(&pipeline),
             [(code, pointer.to_owned())],
             "{pointer}"
         );
@@ -530,12 +594,12 @@ fn bad_values_are_refused_at_their_pointer() {
 
 #[test]
 fn an_unknown_kind_is_refused() {
-    let connection = edited(|c| {
+    let pipeline = edited(|c| {
         c["enrich"]["outputs"]["memo_enrichment"]["operations"]["sentiment"]["kind"] =
             json!("translation");
     });
     assert_eq!(
-        refused(&connection),
+        refused(&pipeline),
         [(
             "ENR-OPERATION-KIND-INVALID",
             format!("{OPS}/sentiment/kind")
@@ -554,18 +618,18 @@ fn on_version_change_takes_the_documented_forms() {
         (json!({"reclassify": "since", "since": "yesterday"}), false),
         (json!("sometimes"), false),
     ] {
-        let connection = edited(|c| {
+        let pipeline = edited(|c| {
             c["enrich"]["outputs"]["memo_enrichment"]["operations"]["growth_topic"]["on_version_change"] =
                 value.clone();
         });
-        assert_eq!(parse(&connection).is_ok(), ok, "{value}");
+        assert_eq!(parse(&pipeline).is_ok(), ok, "{value}");
     }
 }
 
 #[test]
 fn mode_is_online_by_default_and_may_be_batch() {
     assert_eq!(
-        parse(&connection()).unwrap().mode,
+        parse(&pipeline()).unwrap().mode,
         runnel_enrich::Mode::Online
     );
     let batch = edited(|c| c["enrich"]["mode"] = json!("batch"));
@@ -580,7 +644,7 @@ fn mode_is_online_by_default_and_may_be_batch() {
 
 #[test]
 fn batch_cadence_defaults_apply_with_batch_mode_only() {
-    assert!(parse(&connection()).unwrap().batch.is_none());
+    assert!(parse(&pipeline()).unwrap().batch.is_none());
     let batch = edited(|c| c["enrich"]["mode"] = json!("batch"));
     let config = parse(&batch)
         .unwrap()
@@ -592,7 +656,7 @@ fn batch_cadence_defaults_apply_with_batch_mode_only() {
 
 #[test]
 fn the_batch_block_sets_the_cadence() {
-    let connection = edited(|c| {
+    let pipeline = edited(|c| {
         c["enrich"]["mode"] = json!("batch");
         c["enrich"]["batch"] = json!({
             "submit_interval_seconds": 900,
@@ -602,7 +666,7 @@ fn the_batch_block_sets_the_cadence() {
             "max_open_jobs": 3
         });
     });
-    let config = parse(&connection).unwrap().batch.unwrap();
+    let config = parse(&pipeline).unwrap().batch.unwrap();
     assert_eq!(
         (
             config.submit_interval_seconds,
@@ -618,14 +682,14 @@ fn the_batch_block_sets_the_cadence() {
 #[test]
 fn a_batch_block_needs_batch_mode() {
     for mode in [None, Some("online")] {
-        let connection = edited(|c| {
+        let pipeline = edited(|c| {
             if let Some(mode) = mode {
                 c["enrich"]["mode"] = json!(mode);
             }
             c["enrich"]["batch"] = json!({"poll_interval_seconds": 30});
         });
         assert_eq!(
-            refused(&connection),
+            refused(&pipeline),
             [("ENR-BATCH-REQUIRES-BATCH-MODE", "/enrich/batch".to_owned())]
         );
     }
@@ -642,11 +706,11 @@ fn the_batch_intervals_have_minimums() {
         ("max_open_jobs", 0, false),
         ("max_wait_seconds", 59, false),
     ] {
-        let connection = edited(|c| {
+        let pipeline = edited(|c| {
             c["enrich"]["mode"] = json!("batch");
             c["enrich"]["batch"] = json!({ key: value });
         });
-        match parse(&connection) {
+        match parse(&pipeline) {
             Ok(_) => assert!(ok, "{key} = {value}"),
             Err(errors) => {
                 assert!(!ok, "{key} = {value}");
@@ -669,7 +733,7 @@ fn the_batch_intervals_have_minimums() {
 
 #[test]
 fn the_three_levels_of_limits_parse() {
-    let connection = edited(|c| {
+    let pipeline = edited(|c| {
         c["enrich"]["budget"] = json!({
             "max_input_tokens_per_item": 200000,
             "max_output_tokens_per_item": 8192,
@@ -678,7 +742,7 @@ fn the_three_levels_of_limits_parse() {
         });
         c["enrich"]["limits"] = json!({"max_calls_per_run": 500, "max_items_per_run": 1000});
     });
-    let block = parse(&connection).unwrap();
+    let block = parse(&pipeline).unwrap();
     let budget = block.budget.unwrap();
     assert_eq!(budget.max_input_tokens_per_item, Some(200_000));
     assert_eq!(budget.max_output_tokens_per_item, Some(8192));
@@ -707,8 +771,8 @@ fn a_removed_cap_is_refused_and_names_where_it_went() {
             "enrich.limits.max_items_per_run",
         ),
     ] {
-        let connection = edited(|c| c["enrich"]["budget"][key] = value.clone());
-        let found = parse_enrich(enrich_of(&connection), &connection, None).unwrap_err();
+        let pipeline = edited(|c| c["enrich"]["budget"][key] = value.clone());
+        let found = parse_enrich(enrich_of(&pipeline), &pipeline, None).unwrap_err();
         let removed: Vec<_> = found
             .iter()
             .filter(|d| d.path == format!("/enrich/budget/{key}"))
@@ -725,11 +789,11 @@ fn a_removed_cap_is_refused_and_names_where_it_went() {
 
 #[test]
 fn a_period_needs_a_total_to_restart() {
-    let connection = edited(|c| {
+    let pipeline = edited(|c| {
         c["enrich"]["budget"] = json!({"max_output_tokens_per_item": 100, "period": "day"});
     });
     assert_eq!(
-        refused(&connection),
+        refused(&pipeline),
         [("ENR-FIELD-INVALID", "/enrich/budget/period".to_owned())]
     );
 }
@@ -752,18 +816,18 @@ fn a_budget_needs_a_limit_and_a_total_is_a_positive_integer() {
 
 const SCHEMA: &str = "/output/stream_schemas/memo_enrichment";
 
-fn schema_diagnostics(connection: &Value, inputs: Option<&[&str]>) -> Vec<(&'static str, String)> {
+fn schema_diagnostics(pipeline: &Value, inputs: Option<&[&str]>) -> Vec<(&'static str, String)> {
     let columns: Option<BTreeSet<String>> =
         inputs.map(|i| i.iter().map(|c| (*c).to_owned()).collect());
-    let block = parse_enrich(enrich_of(connection), connection, columns.as_ref()).unwrap();
-    found(&check_stream_schemas(&block, connection, columns.as_ref()))
+    let block = parse_enrich(enrich_of(pipeline), pipeline, columns.as_ref()).unwrap();
+    found(&check_stream_schemas(&block, pipeline, columns.as_ref()))
 }
 
 const INPUTS: &[&str] = &["survey_id", "memo_id", "_runnel_file_path"];
 
 #[test]
 fn a_classification_must_require_its_taxonomy_version() {
-    let connection = edited(|c| {
+    let pipeline = edited(|c| {
         c["output"]["stream_schemas"]["memo_enrichment"]["required"] = json!([
             "survey_id",
             "memo_id",
@@ -772,14 +836,14 @@ fn a_classification_must_require_its_taxonomy_version() {
         ]);
     });
     assert_eq!(
-        schema_diagnostics(&connection, None),
+        schema_diagnostics(&pipeline, None),
         [("ENR-REQUIRED-COLUMN-MISSING", format!("{SCHEMA}/required"))]
     );
 }
 
 #[test]
 fn the_enrich_status_column_and_the_primary_key_are_required_too() {
-    let connection = edited(|c| {
+    let pipeline = edited(|c| {
         c["output"]["stream_schemas"]["memo_enrichment"]["required"] = json!([
             "survey_id",
             "visit_reason_taxonomy_version",
@@ -788,7 +852,7 @@ fn the_enrich_status_column_and_the_primary_key_are_required_too() {
     });
     // One diagnostic per missing column, in a fixed order.
     assert_eq!(
-        schema_diagnostics(&connection, None),
+        schema_diagnostics(&pipeline, None),
         [
             ("ENR-REQUIRED-COLUMN-MISSING", format!("{SCHEMA}/required")),
             ("ENR-REQUIRED-COLUMN-MISSING", format!("{SCHEMA}/required")),
@@ -798,14 +862,14 @@ fn the_enrich_status_column_and_the_primary_key_are_required_too() {
 
 #[test]
 fn a_required_column_must_be_a_declared_property() {
-    let connection = edited(|c| {
+    let pipeline = edited(|c| {
         c["output"]["stream_schemas"]["memo_enrichment"]["properties"]
             .as_object_mut()
             .unwrap()
             .remove("_runnel_enrich_status");
     });
     assert_eq!(
-        schema_diagnostics(&connection, None),
+        schema_diagnostics(&pipeline, None),
         [(
             "ENR-REQUIRED-COLUMN-MISSING",
             format!("{SCHEMA}/properties")
@@ -815,7 +879,7 @@ fn a_required_column_must_be_a_declared_property() {
 
 #[test]
 fn a_property_that_is_neither_an_input_nor_an_operation_column_is_refused() {
-    let connection = edited(|c| {
+    let pipeline = edited(|c| {
         let properties = &mut c["output"]["stream_schemas"]["memo_enrichment"]["properties"];
         properties["bogus"] = json!({"type": "string"});
         // `visit_reason` is not a multi-label classification.
@@ -825,7 +889,7 @@ fn a_property_that_is_neither_an_input_nor_an_operation_column_is_refused() {
         // The diagnostics follow the order of the property names.
     });
     assert_eq!(
-        schema_diagnostics(&connection, Some(INPUTS)),
+        schema_diagnostics(&pipeline, Some(INPUTS)),
         [
             (
                 "ENR-STREAM-SCHEMA-PROPERTY-UNKNOWN",
@@ -845,21 +909,21 @@ fn a_property_that_is_neither_an_input_nor_an_operation_column_is_refused() {
 
 #[test]
 fn an_unknown_property_is_presumed_an_input_when_the_columns_are_not_known() {
-    let connection = edited(|c| {
+    let pipeline = edited(|c| {
         c["output"]["stream_schemas"]["memo_enrichment"]["properties"]["bogus"] =
             json!({"type": "string"});
     });
-    assert!(schema_diagnostics(&connection, None).is_empty());
+    assert!(schema_diagnostics(&pipeline, None).is_empty());
 }
 
 #[test]
 fn a_reserved_name_is_never_an_input() {
-    let connection = edited(|c| {
+    let pipeline = edited(|c| {
         c["output"]["stream_schemas"]["memo_enrichment"]["properties"]["_runnel_enrich_bogus"] =
             json!({"type": "string"});
     });
     assert_eq!(
-        schema_diagnostics(&connection, None),
+        schema_diagnostics(&pipeline, None),
         [(
             "ENR-STREAM-SCHEMA-PROPERTY-UNKNOWN",
             format!("{SCHEMA}/properties/_runnel_enrich_bogus")
@@ -869,24 +933,24 @@ fn a_reserved_name_is_never_an_input() {
 
 #[test]
 fn a_multi_label_classification_has_a_labels_column() {
-    let connection = edited(|c| {
+    let pipeline = edited(|c| {
         c["enrich"]["outputs"]["memo_enrichment"]["operations"]["visit_reason"]["multi_label"] =
             json!(true);
         c["output"]["stream_schemas"]["memo_enrichment"]["properties"]["visit_reason_labels_json"] =
             json!({"type": "string"});
     });
-    assert!(schema_diagnostics(&connection, Some(INPUTS)).is_empty());
+    assert!(schema_diagnostics(&pipeline, Some(INPUTS)).is_empty());
 }
 
 #[test]
 fn every_output_needs_a_declared_schema_and_no_schema_is_for_an_unknown_table() {
-    let connection = edited(|c| {
+    let pipeline = edited(|c| {
         let schemas = c["output"]["stream_schemas"].as_object_mut().unwrap();
         let schema = schemas.remove("memo_enrichment").unwrap();
         schemas.insert("elsewhere".to_owned(), schema);
     });
     assert_eq!(
-        schema_diagnostics(&connection, None),
+        schema_diagnostics(&pipeline, None),
         [
             (
                 "ENR-STREAM-SCHEMA-MISSING",
@@ -902,14 +966,14 @@ fn every_output_needs_a_declared_schema_and_no_schema_is_for_an_unknown_table() 
 
 #[test]
 fn the_primary_key_and_order_by_columns_must_be_declared_properties() {
-    let connection = edited(|c| {
+    let pipeline = edited(|c| {
         let properties = c["output"]["stream_schemas"]["memo_enrichment"]["properties"]
             .as_object_mut()
             .unwrap();
         properties.remove("memo_id");
         properties.remove("_runnel_enrich_enriched_at");
     });
-    let diagnostics = schema_diagnostics(&connection, None);
+    let diagnostics = schema_diagnostics(&pipeline, None);
     assert!(diagnostics.contains(&(
         "ENR-REQUIRED-COLUMN-MISSING",
         format!("{SCHEMA}/properties")
@@ -922,11 +986,11 @@ fn the_primary_key_and_order_by_columns_must_be_declared_properties() {
 
 #[test]
 fn every_diagnostic_is_registered_and_carries_its_document() {
-    let connection = edited(|c| {
+    let pipeline = edited(|c| {
         c["enrich"]["zzz"] = json!(1);
         c["transform"] = json!({});
     });
-    let diagnostics = parse(&connection).unwrap_err();
+    let diagnostics = parse(&pipeline).unwrap_err();
     assert!(diagnostics.len() >= 2);
     for diagnostic in &diagnostics {
         assert!(
@@ -934,7 +998,7 @@ fn every_diagnostic_is_registered_and_carries_its_document() {
             "{} is not registered",
             diagnostic.code
         );
-        assert_eq!(diagnostic.document, "connection");
+        assert_eq!(diagnostic.document, "pipeline");
     }
 }
 
@@ -944,7 +1008,7 @@ fn with_endpoint(endpoint: Value) -> Value {
 
 #[test]
 fn a_model_endpoint_is_absent_by_default() {
-    let block = parse(&connection()).expect("valid");
+    let block = parse(&pipeline()).expect("valid");
     assert_eq!(block.model.endpoint, None);
 }
 
@@ -994,7 +1058,7 @@ fn a_plain_http_model_endpoint_must_be_loopback() {
 
 #[test]
 fn the_model_endpoint_does_not_change_an_operation_digest() {
-    let plain = parse(&connection()).unwrap();
+    let plain = parse(&pipeline()).unwrap();
     let local = parse(&with_endpoint(json!("http://127.0.0.1:8080"))).unwrap();
     let operation = &plain.outputs[0].operations[0];
     assert_eq!(
@@ -1005,26 +1069,26 @@ fn the_model_endpoint_does_not_change_an_operation_digest() {
 
 #[test]
 fn legacy_exclusion_list_configuration_is_accepted() {
-    let connection = edited(|c| {
+    let pipeline = edited(|c| {
         c["enrich"]["skip"] = json!({
             "path": "legacy.csv",
             "input_key": "memo_id",
             "list_key": "memo_id"
         });
     });
-    parse(&connection).expect("a legacy exclusion list is supported");
+    parse(&pipeline).expect("a legacy exclusion list is supported");
 }
 
 #[test]
 fn audio_list_and_pick_read_one_file_of_the_list_column() {
-    let connection = edited(|c| {
+    let pipeline = edited(|c| {
         c["enrich"]["audio"] = json!({
             "list": "_runnel_files",
             "pick": {"content_type_prefix": "audio/"},
             "max_bytes": 1000,
         });
     });
-    let block = parse(&connection).expect("a list and a pick are valid");
+    let block = parse(&pipeline).expect("a list and a pick are valid");
     assert_eq!(block.audio.list.as_deref(), Some("_runnel_files"));
     assert_eq!(
         block
@@ -1036,13 +1100,13 @@ fn audio_list_and_pick_read_one_file_of_the_list_column() {
     );
     assert_eq!(block.audio.columns(), ["_runnel_files"]);
     // A stage without a list keeps the single-file columns and no pick.
-    let plain = parse(&connection_of_example()).expect("the example is valid");
+    let plain = parse(&pipeline_of_example()).expect("the example is valid");
     assert!(plain.audio.list.is_none() && plain.audio.pick.is_none());
     assert_eq!(plain.audio.columns().len(), 5);
 }
 
-fn connection_of_example() -> Value {
-    connection()
+fn pipeline_of_example() -> Value {
+    pipeline()
 }
 
 #[test]
@@ -1070,8 +1134,8 @@ fn a_list_excludes_the_single_file_columns_and_goes_with_a_pick() {
             "/enrich/audio/list",
         ),
     ] {
-        let connection = edited(|c| c["enrich"]["audio"] = edit.clone());
-        let refusals = refused(&connection);
+        let pipeline = edited(|c| c["enrich"]["audio"] = edit.clone());
+        let refusals = refused(&pipeline);
         assert!(
             refusals
                 .iter()

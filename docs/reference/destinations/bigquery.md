@@ -6,7 +6,8 @@ Loads staged files into BigQuery tables with load jobs and one transaction scrip
 
 | Fact | bigquery |
 |---|---|
-| Status | Tested. A live proof ran through an operator-run smoke script. |
+| Evidence | Tested. A live proof ran through an operator-run smoke script. |
+| Stability | Stable |
 | Cargo feature | `bigquery` |
 | Full refresh write modes | `append`, `overwrite`, `overwrite_deduped` |
 | Incremental write modes | `append`, `append_deduped` |

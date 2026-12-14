@@ -147,7 +147,7 @@ fn limited(max_tokens: u64) -> EnrichBlock {
 }
 
 #[test]
-fn the_connection_limit_stops_the_run_before_the_call_that_would_pass_it() {
+fn the_pipeline_limit_stops_the_run_before_the_call_that_would_pass_it() {
     let fake = Fake::new();
     let block = limited(4500);
     let harness = Harness::new();
@@ -156,7 +156,7 @@ fn the_connection_limit_stops_the_run_before_the_call_that_would_pass_it() {
     let Some(StopReason::TokenLimit(reached)) = &outcome.stop else {
         panic!("{:?}", outcome.stop);
     };
-    assert_eq!(reached.level, Level::Connection);
+    assert_eq!(reached.level, Level::Pipeline);
     assert_eq!(reached.key, "enrich.budget.max_tokens");
     assert_eq!(reached.pointer, "/enrich/budget/max_tokens");
     assert_eq!(reached.limit, 4500);

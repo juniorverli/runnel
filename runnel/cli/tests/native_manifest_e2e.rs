@@ -14,10 +14,10 @@ impl Drop for Workspace {
 fn validates_imported_native_manifest() {
     const MANIFEST_ID: &str = "creatures";
     let root = std::env::temp_dir().join(format!("runnel-native-{}", uuid::Uuid::new_v4()));
-    // The working directory is the `connections` folder of a bundle, beside its `manifests`.
-    fs::create_dir_all(root.join("connections")).unwrap();
+    // The working directory is the `pipelines` folder of a bundle, beside its `manifests`.
+    fs::create_dir_all(root.join("pipelines")).unwrap();
     fs::create_dir_all(root.join("manifests").join(MANIFEST_ID)).unwrap();
-    let workspace = Workspace(root.join("connections"));
+    let workspace = Workspace(root.join("pipelines"));
     let store = std::path::absolute(workspace.0.join("raw")).unwrap();
     let store_yaml = serde_json::to_string(store.to_str().unwrap()).unwrap();
 
@@ -36,10 +36,10 @@ fn validates_imported_native_manifest() {
         String::from_utf8_lossy(&output.stderr)
     );
     fs::write(
-        workspace.0.join("connection.yaml"),
+        workspace.0.join("pipeline.yaml"),
         format!(
             "api_version: runnel/v1
-kind: connection
+kind: pipeline
 id: creatures
 source:
   manifest: creatures
@@ -61,7 +61,7 @@ streams:
 
     let output = Command::new(env!("CARGO_BIN_EXE_runnel"))
         .current_dir(&workspace.0)
-        .args(["validate", "--connection", "connection.yaml"])
+        .args(["validate", "--pipeline", "pipeline.yaml"])
         .output()
         .unwrap();
     assert_eq!(
@@ -77,10 +77,10 @@ streams:
 fn validates_and_inspects_native_manifest_with_a_local_destination() {
     const MANIFEST_ID: &str = "native-items";
     let root = std::env::temp_dir().join(format!("runnel-native-{}", uuid::Uuid::new_v4()));
-    // The working directory is the `connections` folder of a bundle, beside its `manifests`.
-    fs::create_dir_all(root.join("connections")).unwrap();
+    // The working directory is the `pipelines` folder of a bundle, beside its `manifests`.
+    fs::create_dir_all(root.join("pipelines")).unwrap();
     fs::create_dir_all(root.join("manifests").join(MANIFEST_ID)).unwrap();
-    let workspace = Workspace(root.join("connections"));
+    let workspace = Workspace(root.join("pipelines"));
     let store = std::path::absolute(workspace.0.join("raw")).unwrap();
     let store_yaml = serde_json::to_string(store.to_str().unwrap()).unwrap();
 
@@ -101,10 +101,10 @@ streams:
     )
     .unwrap();
     fs::write(
-        workspace.0.join("connection.yaml"),
+        workspace.0.join("pipeline.yaml"),
         format!(
             "api_version: runnel/v1
-kind: connection
+kind: pipeline
 id: native-items
 source:
   manifest: native-items
@@ -126,8 +126,8 @@ streams:
 
     for (args, expected) in [
         (
-            ["validate", "--connection", "connection.yaml"],
-            "Connection is valid (1 selected stream(s)).",
+            ["validate", "--pipeline", "pipeline.yaml"],
+            "Pipeline is valid (1 selected stream(s)).",
         ),
         (
             [

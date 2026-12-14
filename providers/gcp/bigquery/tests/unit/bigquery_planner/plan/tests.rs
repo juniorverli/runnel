@@ -79,7 +79,7 @@ fn dedup_plans_rank_by_the_typed_cursor_then_origin_then_position() {
 #[test]
 fn every_publication_script_asserts_target_ownership_before_dml() {
     let config = DestinationConfig::parse(&destination_config("append_deduped")).unwrap();
-    let label = connection_label_value("conn").unwrap();
+    let label = pipeline_label_value("conn").unwrap();
     let first = config
         .plan_stream(
             "conn",
@@ -102,7 +102,7 @@ fn every_publication_script_asserts_target_ownership_before_dml() {
         .unwrap();
     let expected = |target: &TableRef| {
         format!(
-            "ASSERT (SELECT COUNT(*) FROM `runnel-test-1`.`analytics`.INFORMATION_SCHEMA.TABLE_OPTIONS WHERE table_name = '{}' AND option_name = 'labels' AND option_value LIKE '%STRUCT(\"runnel-connection\", \"{label}\")%') = 1 AS 'RNL-BIGQUERY-TABLE-NOT-OWNED';",
+            "ASSERT (SELECT COUNT(*) FROM `runnel-test-1`.`analytics`.INFORMATION_SCHEMA.TABLE_OPTIONS WHERE table_name = '{}' AND option_name = 'labels' AND option_value LIKE '%STRUCT(\"runnel-pipeline\", \"{label}\")%') = 1 AS 'RNL-BIGQUERY-TABLE-NOT-OWNED';",
             target.table
         )
     };

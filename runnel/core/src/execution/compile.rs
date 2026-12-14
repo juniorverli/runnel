@@ -1,4 +1,4 @@
-//! The offline compiler from Airbyte source and connection documents to an
+//! The offline compiler from Airbyte source and pipeline documents to an
 //! execution plan. Component branches dispatch to their concern modules.
 use super::auth;
 use super::cursor::{CursorKind, Partition};
@@ -31,31 +31,31 @@ use super::compile_router::{MAX_PRODUCT_ROUTERS, compile_router};
 use helpers::{client_certificate, synthesize_manifest_inputs};
 
 #[cfg(test)]
-pub(crate) fn compile(source: &Value, connection: &Value) -> Result<ExecutionPlan> {
-    compile_with_mapper(source, connection, None, None)
+pub(crate) fn compile(source: &Value, pipeline: &Value) -> Result<ExecutionPlan> {
+    compile_with_mapper(source, pipeline, None, None)
 }
 
 pub(crate) fn compile_with_mapper(
     source: &Value,
-    connection: &Value,
+    pipeline: &Value,
     mapper: Option<Mapper>,
     destination: Option<DestinationConfig>,
 ) -> Result<ExecutionPlan> {
-    compile_locating_stream(source, connection, mapper, destination, &mut None)
+    compile_locating_stream(source, pipeline, mapper, destination, &mut None)
 }
 
 /// Compile, and when a stream's declaration is what fails, leave that stream's
 /// index in `failed_stream` so the caller can point at `/streams/<index>`.
 pub(crate) fn compile_locating_stream(
     source: &Value,
-    connection: &Value,
+    pipeline: &Value,
     mapper: Option<Mapper>,
     destination: Option<DestinationConfig>,
     failed_stream: &mut Option<usize>,
 ) -> Result<ExecutionPlan> {
     compile_with_declarations(
         source,
-        connection,
+        pipeline,
         mapper,
         destination,
         failed_stream,
@@ -75,7 +75,7 @@ pub(super) struct StreamCompilation<'a> {
 /// registry. Their stream objects are executed by that plan's token cache.
 pub(super) fn compile_with_declarations(
     source: &Value,
-    connection: &Value,
+    pipeline: &Value,
     mapper: Option<Mapper>,
     destination: Option<DestinationConfig>,
     failed_stream: &mut Option<usize>,
@@ -89,14 +89,14 @@ pub(super) fn compile_with_declarations(
     let normalized = super::hidden_parents::with_hidden_parents(source)?;
     let source = normalized.as_ref();
     fields_of(source, "DeclarativeSource")?;
-    let config = connection
+    let config = pipeline
         .get("config")
         .map(|c| c.as_object().cloned().ok_or(ExecutionError::Configuration))
         .transpose()?
         .unwrap_or_default();
-    let secrets = super::secret_refs::SecretRefs::from_connection(connection, &config)?;
-    let client_certificate = client_certificate(connection, &secrets)?;
-    let insecure_http_hosts = crate::insecure_http::InsecureHttpHosts::from_connection(connection)
+    let secrets = super::secret_refs::SecretRefs::from_pipeline(pipeline, &config)?;
+    let client_certificate = client_certificate(pipeline, &secrets)?;
+    let insecure_http_hosts = crate::insecure_http::InsecureHttpHosts::from_pipeline(pipeline)
         .map_err(|()| ExecutionError::Configuration)?;
     let is_secret = |key: &str| secrets.contains_key(key);
     let concurrency_level = if let Some(level) = source.get("concurrency_level") {
@@ -122,7 +122,7 @@ pub(super) fn compile_with_declarations(
         .get("api_budget")
         .map(|b| super::budget::api_budget(b, &config, &is_secret))
         .transpose()?;
-    let budget_group = super::budget::budget_group(connection, budget.as_ref())?;
+    let budget_group = super::budget::budget_group(pipeline, budget.as_ref())?;
     let check = source.get("check").ok_or(ExecutionError::Configuration)?;
     let check_type = check
         .get("type")
@@ -217,16 +217,11 @@ pub(super) fn compile_with_declarations(
         now: DateTime::from_timestamp(0, 0).unwrap(),
     };
     if let Some(audit) = audited.as_mut() {
-        audit.discard_required(declarations, &descriptors, connection)?;
+        audit.discard_required(declarations, &descriptors, pipeline)?;
     }
     let required = selected_probes
         .map(|probes| {
-            super::compile_selection::required_streams(
-                declarations,
-                &descriptors,
-                connection,
-                probes,
-            )
+            super::compile_selection::required_streams(declarations, &descriptors, pipeline, probes)
         })
         .transpose()?;
     let mut streams = super::plan::StreamSlots::new(declarations.len());
@@ -290,7 +285,7 @@ pub(super) fn compile_with_declarations(
                 .transpose()?;
             let incremental_stream = super::compile_async::compile_delegate_branch(
                 source,
-                connection,
+                pipeline,
                 stream_index,
                 incremental,
                 descriptor,
@@ -327,7 +322,7 @@ pub(super) fn compile_with_declarations(
                 let (plan, download_requester) = super::compile_async::compile_async_retriever(
                     async_definition,
                     source,
-                    connection,
+                    pipeline,
                     v,
                     token_declarations,
                 )?;
@@ -545,7 +540,7 @@ pub(super) fn compile_with_declarations(
                 config: &stand_in,
                 ..context
             })?)?;
-            // Plain HTTP is accepted only for a host the connection lists. The run checks every
+            // Plain HTTP is accepted only for a host the pipeline lists. The run checks every
             // URL again when it is sent; this refusal comes before any request exists.
             if !insecure_http_hosts.permits(&rendered) {
                 return Err(ExecutionError::InsecureHttpRefused);
@@ -573,7 +568,7 @@ pub(super) fn compile_with_declarations(
                                     v,
                                     &context,
                                     source,
-                                    connection,
+                                    pipeline,
                                     stream_index,
                                 )?
                             } else {
@@ -744,7 +739,7 @@ pub(super) fn compile_with_declarations(
                         Some(Box::new(super::compile_properties::dynamic_schema_loader(
                             loader,
                             source,
-                            connection,
+                            pipeline,
                             stream_index,
                         )?));
                     Ok(None)
@@ -928,6 +923,7 @@ pub(super) fn compile_with_declarations(
             rules,
             pagination_reset,
             request_window_splitting,
+            conditional_get: super::conditional_get::declared(r)?,
             partition,
             cursor,
             legacy_partition_state_migration,
@@ -963,6 +959,7 @@ pub(super) fn compile_with_declarations(
             &stream,
             delegated_incremental.contains_key(&stream_index),
         )?;
+        super::conditional_get::validate_stream(&stream)?;
         stream.collisions()?;
         if let Some(delegation) = delegated_incremental.get(&stream_index) {
             let full_cursor = stream.cursor.as_ref().ok_or(ExecutionError::Unsupported)?;
@@ -982,7 +979,7 @@ pub(super) fn compile_with_declarations(
         streams.insert(stream_index, stream);
     }
     *failed_stream = None;
-    let selected_settings: Vec<(usize, SyncMode, String)> = connection["streams"]
+    let selected_settings: Vec<(usize, SyncMode, String)> = pipeline["streams"]
         .as_array()
         .ok_or(ExecutionError::Configuration)?
         .iter()
@@ -1118,7 +1115,7 @@ pub(super) fn compile_with_declarations(
     // compilation. Only the standalone compiler needs to synthesize them here.
     let manifest_inputs = synthesize_manifest_inputs(
         source,
-        connection,
+        pipeline,
         destination.as_ref(),
         selected_probes,
         &selected_stream_keys,

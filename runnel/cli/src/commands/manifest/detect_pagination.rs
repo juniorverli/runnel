@@ -13,9 +13,9 @@ const MAX_REQUESTS_CAP: usize = 3;
 
 #[derive(clap::Args)]
 pub(crate) struct DetectPaginationArgs {
-    /// The Connection document: the manifest it names, under `manifests/<id>/manifest.yaml` of its bundle, is read and annotated.
+    /// The Pipeline document: the manifest it names, under `manifests/<id>/manifest.yaml` of its bundle, is read and annotated.
     #[arg(long)]
-    connection: PathBuf,
+    pipeline: PathBuf,
     /// Target stream to probe and annotate: its name, or `NAMESPACE/NAME` when streams of several
     /// namespaces share the name.
     #[arg(long)]
@@ -23,7 +23,7 @@ pub(crate) struct DetectPaginationArgs {
     /// Maximum GET requests allowed (default 2, max 3).
     #[arg(long, default_value_t = 2)]
     max_requests: usize,
-    /// Update the Connection's manifest in place.
+    /// Update the Pipeline's manifest in place.
     #[arg(long, conflicts_with = "output")]
     write: bool,
     /// Write the updated manifest to this path instead of stdout.
@@ -38,8 +38,8 @@ pub(super) fn run(args: DetectPaginationArgs) -> Result<(), String> {
         ));
     }
 
-    let (source, selected) = super::connection_manifest(&args.connection)?;
-    let mut connection = selected.clone();
+    let (source, selected) = super::pipeline_manifest(&args.pipeline)?;
+    let mut pipeline = selected.clone();
     let mut manifest =
         read_document_value(&source, "source").map_err(|failure| failure.to_string())?;
     runnel_core::adapters::require_runnel_manifest(&manifest).map_err(|error| {
@@ -59,10 +59,9 @@ pub(super) fn run(args: DetectPaginationArgs) -> Result<(), String> {
         ..Limits::default()
     };
 
-    let inner_http = crate::commands::source_client(runnel_core::read_connection_transport(Some(
-        &args.connection,
-    )))
-    .map_err(|error| error.to_string())?;
+    let inner_http =
+        crate::commands::source_client(runnel_core::read_pipeline_transport(Some(&args.pipeline)))
+            .map_err(|error| error.to_string())?;
     let mut http = GetProbeHttpPort::new(inner_http, args.max_requests);
     let mut secrets = crate::commands::composition::secrets().map_err(|error| error.to_string())?;
     let mut clock = runnel_core::execution::SystemClock::default();
@@ -71,11 +70,11 @@ pub(super) fn run(args: DetectPaginationArgs) -> Result<(), String> {
     if let Some(namespace) = &namespace {
         selection["namespace"] = json!(namespace);
     }
-    connection["streams"] = json!([selection]);
+    pipeline["streams"] = json!([selection]);
 
     let loaded = runnel_core::load_source_execution_with_ports(
         &source,
-        connection,
+        pipeline,
         &mut http,
         &mut secrets,
         &mut clock,

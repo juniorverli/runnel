@@ -28,9 +28,9 @@ fn substream_manifest(child_handler: Option<Value>) -> (Value, Value) {
     let source = json!({"type":"DeclarativeSource","version":"0.1.0",
         "check":{"type":"CheckStream","stream_names":["children"]},
         "streams":[child, parent]});
-    let connection = json!({"id":"test",
+    let pipeline = json!({"id":"test",
         "streams":[{"name":"children","sync_mode":"full_refresh"}],"config":{}});
-    (source, connection)
+    (source, pipeline)
 }
 
 fn ignoring_404() -> Value {

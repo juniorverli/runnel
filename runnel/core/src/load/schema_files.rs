@@ -158,5 +158,6 @@ pub(crate) fn hydrate_json_file_schemas(
         )])
     })?;
     hydrate(source, &bundle, "")?;
-    super::grpc_descriptors::hydrate(source, &bundle)
+    super::grpc_descriptors::hydrate(source, &bundle)?;
+    super::grpc_descriptors::hydrate_decoders(source, &bundle, "")
 }

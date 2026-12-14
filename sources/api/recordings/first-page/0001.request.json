@@ -1,0 +1,8 @@
+{
+  "method": "GET",
+  "url": "https://api.example.com/v1/items?limit=100&offset=0",
+  "headers": {
+    "accept": "application/json"
+  },
+  "body": null
+}

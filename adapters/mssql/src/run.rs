@@ -94,7 +94,7 @@ pub fn run(
     let mut history = commit::HistoryReadContext::new(TIMEOUT, Some(cancellation));
     match commit::prior_terminal_with_history(
         &mut store,
-        &loaded.connection_id,
+        &loaded.pipeline_id,
         run_id,
         expired,
         &mut history,
@@ -102,13 +102,13 @@ pub fn run(
         Some(PriorRun::Terminal(manifest)) if !commit::ended_by_expiry(&manifest) => {
             return Ok((*manifest, true));
         }
-        Some(PriorRun::Active) => return Err(RunFailure::Execution("connection_active")),
+        Some(PriorRun::Active) => return Err(RunFailure::Execution("pipeline_active")),
         Some(PriorRun::Terminal(_)) | None => {}
         Some(_) => return Err(RunFailure::Execution("control_state_invalid")),
     }
     commit::recover_before_run_with_history(
         &mut store,
-        &loaded.connection_id,
+        &loaded.pipeline_id,
         expired,
         &mut history,
     )?;
@@ -117,14 +117,14 @@ pub fn run(
         .map_err(|_| CommitError::InvalidPreparedOutput)?;
     commit::record_external_output_schema(
         &mut store,
-        &loaded.connection_id,
+        &loaded.pipeline_id,
         &identity,
         &settings.schema,
         TIMEOUT,
     )?;
     commit::record_output_contract_version(
         &mut store,
-        &loaded.connection_id,
+        &loaded.pipeline_id,
         runnel_core::output_contract::CONTRACT_VERSION,
         TIMEOUT,
     )?;
@@ -145,7 +145,7 @@ pub fn run(
     if let Some(repair) = loaded.plan.repair() {
         sink = sink.with_repair(
             settings,
-            &loaded.connection_id,
+            &loaded.pipeline_id,
             repair.dedup != commit::RepairDedup::None,
             &streams,
         );
@@ -154,7 +154,7 @@ pub fn run(
         .plan
         .execute_or_resume_selected_streams_with_destination_pins(
             &mut store,
-            &loaded.connection_id,
+            &loaded.pipeline_id,
             run_id.to_owned(),
             attempt_id.to_owned(),
             owner,
@@ -192,11 +192,11 @@ pub fn run(
         );
     match result {
         Ok(()) => Ok((
-            commit::materialize_run_manifest(&mut store, &loaded.connection_id, run_id, TIMEOUT)?,
+            commit::materialize_run_manifest(&mut store, &loaded.pipeline_id, run_id, TIMEOUT)?,
             false,
         )),
         Err(error) => {
-            let terminal = read_terminal(&mut store, &loaded.connection_id, run_id, attempt_id);
+            let terminal = read_terminal(&mut store, &loaded.pipeline_id, run_id, attempt_id);
             let decision = recovery(terminal, attempt_id);
             match decision {
                 Recovery::Committed(manifest) => return Ok((*manifest, false)),
@@ -213,7 +213,7 @@ pub fn run(
             if matches!(decision, Recovery::Absent) {
                 let released = reconcile_failure(
                     &mut store,
-                    &loaded.connection_id,
+                    &loaded.pipeline_id,
                     run_id,
                     attempt_id,
                     owner,
@@ -240,19 +240,19 @@ pub fn run(
     }
 }
 
-fn receipt_path(connection: &str, run: &str, attempt: &str) -> String {
-    format!("{MSSQL_COMMIT_PREFIX}/{connection}/{run}/{attempt}.json")
+fn receipt_path(pipeline: &str, run: &str, attempt: &str) -> String {
+    format!("{MSSQL_COMMIT_PREFIX}/{pipeline}/{run}/{attempt}.json")
 }
 
 fn read_terminal(
     store: &mut Control,
-    connection: &str,
+    pipeline: &str,
     run: &str,
     attempt: &str,
 ) -> Result<Option<PriorRun>, CommitError> {
     use runnel_core::commit::TerminalRecordReader;
 
-    let path = receipt_path(connection, run, attempt);
+    let path = receipt_path(pipeline, run, attempt);
     let Some(object) = store.read(&path, TIMEOUT)? else {
         return Ok(None);
     };
@@ -260,7 +260,7 @@ fn read_terminal(
     let manifest = crate::receipt::MssqlTerminalRecords.run_manifest(
         &reference,
         &object.bytes,
-        connection,
+        pipeline,
         run,
     )?;
     if manifest.attempt_id != attempt {
@@ -288,14 +288,14 @@ fn recovery(observed: Result<Option<PriorRun>, CommitError>, attempt_id: &str) -
 #[allow(clippy::too_many_arguments)]
 fn reconcile_failure(
     store: &mut Control,
-    connection: &str,
+    pipeline: &str,
     run_id: &str,
     attempt_id: &str,
     owner: &str,
     clock: &dyn Clock,
     error: &CommittedExecutionError,
 ) -> Result<bool, CommitError> {
-    let Some(current) = store.read(&commit::pointer_path(connection), TIMEOUT)? else {
+    let Some(current) = store.read(&commit::pointer_path(pipeline), TIMEOUT)? else {
         return Ok(false);
     };
     commit::check_pointer_object(&current)?;
@@ -317,7 +317,7 @@ fn reconcile_failure(
         ) => {
             commit::release_run_for_retry(
                 store,
-                connection,
+                pipeline,
                 run_id,
                 attempt_id,
                 owner,
@@ -345,7 +345,7 @@ fn reconcile_failure(
             };
             commit::finish_failed_run(
                 store,
-                connection,
+                pipeline,
                 run_id,
                 attempt_id,
                 owner,
@@ -383,7 +383,7 @@ fn publish(
     )?;
     // Taking the update lock in the staging session is essential. The pointer CAS,
     // receipt and table changes must all use its transaction descriptor.
-    let path = commit::pointer_path(&context.connection_id);
+    let path = commit::pointer_path(&context.pipeline_id);
     let current = tx
         .read(&path, TIMEOUT)?
         .ok_or(CommitError::InvalidPointer)?;
@@ -437,7 +437,7 @@ fn publish(
             if previous.identity != identity {
                 evolution = commit::external_evolution_proof(
                     &mut tx,
-                    &context.connection_id,
+                    &context.pipeline_id,
                     &previous.identity,
                     &identity,
                     TIMEOUT,
@@ -447,7 +447,7 @@ fn publish(
                 }
             }
         }
-        let records = stage.publish(&mut tx.session, settings, &context.connection_id)?;
+        let records = stage.publish(&mut tx.session, settings, &context.pipeline_id)?;
         outputs.push(ExternalCommittedOutput {
             stream: stream.stream_key.clone(),
             source_mode: stream.source_mode,
@@ -488,7 +488,7 @@ fn publish(
             })
             .collect(),
         schema_version: commit::POINTER_SCHEMA_VERSION,
-        connection_id: context.connection_id.clone(),
+        pipeline_id: context.pipeline_id.clone(),
         run_id: context.run_id.clone(),
         attempt_id: context.attempt_id.clone(),
         destination_identity: settings
@@ -508,11 +508,11 @@ fn publish(
         windows_remaining: report.windows_remaining,
         partition_states_evicted: report.partition_states_evicted,
     };
-    let receipt_path = receipt_path(&context.connection_id, &context.run_id, &context.attempt_id);
+    let receipt_path = receipt_path(&context.pipeline_id, &context.run_id, &context.attempt_id);
     let bytes = serde_json::to_vec(&record).map_err(|_| CommitError::InvalidManifest)?;
     let generation = tx.create_immutable(&receipt_path, bytes.clone(), TIMEOUT)?;
     let reference = object_ref(&receipt_path, generation, &bytes)?;
-    validate_commit_record(&record, &reference, &context.connection_id, &context.run_id)?;
+    validate_commit_record(&record, &reference, &context.pipeline_id, &context.run_id)?;
     check()?;
     let lease_deadline = active.lease_deadline;
     commit::compare_and_swap_external_publication(
@@ -550,7 +550,7 @@ mod tests {
         let manifest = commit::external_run_manifest(
             &commit::ExternalRecordFacts {
                 schema_version: commit::POINTER_SCHEMA_VERSION,
-                connection_id: "connection",
+                pipeline_id: "pipeline",
                 run_id: "run",
                 attempt_id: "attempt",
                 created_at: now,

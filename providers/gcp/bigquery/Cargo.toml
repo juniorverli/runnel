@@ -5,6 +5,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
+autotests = false
 description = "The BigQuery destination: REST client, planner, publication and control records."
 
 [features]
@@ -33,3 +34,7 @@ runnel-test-fixtures = { path = "../../../dev/test-fixtures" }
 
 [lints]
 workspace = true
+
+[[test]]
+name = "integration"
+path = "tests/integration.rs"

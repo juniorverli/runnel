@@ -80,8 +80,9 @@ impl Documents {
     pub fn new() -> Self {
         super::register_objects();
         let directory = std::env::temp_dir().join(format!(
-            "runnel-core-scripted-{}-{}",
+            "runnel-core-scripted-{}-{}-{}",
             std::process::id(),
+            module_path!().replace("::", "-"),
             NEXT_DIRECTORY.fetch_add(1, Ordering::Relaxed)
         ));
         std::fs::create_dir_all(&directory).unwrap();

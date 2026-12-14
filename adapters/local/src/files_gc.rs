@@ -40,13 +40,13 @@ pub struct LocalFileStream {
     pub dir: String,
 }
 
-/// Where a connection lands files.
+/// Where a pipeline lands files.
 #[derive(Clone, Copy, Debug)]
 pub struct LocalFilesTarget<'a> {
-    pub connection_id: &'a str,
+    pub pipeline_id: &'a str,
     pub raw_path: &'a str,
     pub file_streams: &'a [LocalFileStream],
-    /// Every selected stream key of the connection; a pointer stream in neither list is unknown
+    /// Every selected stream key of the pipeline; a pointer stream in neither list is unknown
     /// and read too.
     pub selected_keys: &'a [String],
 }
@@ -139,7 +139,7 @@ fn unchanged(file: &LocalFile) -> bool {
 }
 
 impl LocalObjectStore {
-    /// The connection's landed files that no committed row references and that were last modified
+    /// The pipeline's landed files that no committed row references and that were last modified
     /// before `now - max(min_age, 7 days)`; with `delete`, each is removed. See the module
     /// documentation for what is never deleted.
     pub fn collect_file_garbage(
@@ -148,8 +148,8 @@ impl LocalObjectStore {
         now: DateTime<Utc>,
         options: &LocalFilesGcOptions<'_>,
     ) -> Result<LocalFilesGarbage, CommitError> {
-        if !runnel_core::commit::valid_segment(target.connection_id) {
-            return Err(CommitError::InvalidConnectionId);
+        if !runnel_core::commit::valid_segment(target.pipeline_id) {
+            return Err(CommitError::InvalidPipelineId);
         }
         let cutoff = chrono::Duration::from_std(files_min_age(options.min_age))
             .ok()
@@ -190,7 +190,7 @@ impl LocalObjectStore {
         };
         let known = strike_file_references(
             self,
-            target.connection_id,
+            target.pipeline_id,
             &selected,
             &mut candidates,
             &references,

@@ -12,7 +12,7 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 const T: Duration = Duration::from_secs(60);
-const POINTER: &str = "connections/conn/commit-pointer.json";
+const POINTER: &str = "pipelines/conn/commit-pointer.json";
 const LEASE_TTL: Duration = Duration::from_secs(30);
 const RUNS: usize = 3_000;
 
@@ -371,7 +371,7 @@ fn objects_that_are_not_the_indexs_own_are_kept_and_a_failed_delete_does_not_sto
     let mut store = history_store();
     let keep = reachable(&mut store);
     let at = store.clock + ChronoDuration::days(7);
-    let stray = "connections/conn/run-index/notes.txt".to_owned();
+    let stray = "pipelines/conn/run-index/notes.txt".to_owned();
     store.objects.insert(
         stray.clone(),
         VersionedObject {

@@ -6,8 +6,8 @@
 //! named parameters. They do not prove how Amazon Redshift answers them: the one test that does is
 //! ignored and needs a workgroup.
 
-#[path = "../../../dev/test-fixtures/src/connection.rs"]
-mod fixture_connection;
+#[path = "../../../dev/test-fixtures/src/pipeline.rs"]
+mod fixture_pipeline;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -178,7 +178,7 @@ struct State {
     actions: Vec<String>,
     fault: Fault,
     /// Runs once, against the warehouse, just before the next publication batch is applied: what
-    /// another run of the same connection did meanwhile.
+    /// another run of the same pipeline did meanwhile.
     before_publication: Option<Hook>,
     /// Another transaction that commits while the next write to the control table runs. A write
     /// that holds the table's lock is not overtaken: the other transaction waits and commits
@@ -1079,7 +1079,7 @@ impl World {
         extra: &str,
     ) -> Result<runnel_core::ValidatedConfiguration, runnel_core::ValidationFailure> {
         let source = self.dir.join("source.yaml");
-        let connection = self.dir.join("connection.yaml");
+        let pipeline = self.dir.join("pipeline.yaml");
         let destination = self.dir.join("destination.yaml");
         std::fs::write(
             &source,
@@ -1092,9 +1092,9 @@ impl World {
             "full_refresh"
         };
         std::fs::write(
-            &connection,
+            &pipeline,
             format!(
-                "id: items-connection\nstreams:\n  - name: items\n    sync_mode: {sync_mode}\nconfig: {{}}\n"
+                "id: items-pipeline\nstreams:\n  - name: items\n    sync_mode: {sync_mode}\nconfig: {{}}\n"
             ),
         )
         .unwrap();
@@ -1110,7 +1110,7 @@ impl World {
             ),
         )
         .unwrap();
-        fixture_connection::load(&source, &connection, &destination)
+        fixture_pipeline::load(&source, &pipeline, &destination)
     }
 
     fn runtime(&self) -> RedshiftRuntime {
@@ -1515,7 +1515,7 @@ fn a_lost_acknowledgement_is_settled_by_the_receipt_and_the_retry_publishes_noth
     assert!(World::publications(&world.statements_from(before)).is_empty());
 }
 
-/// Two runs of one connection that both leased the pointer at one generation: the one that
+/// Two runs of one pipeline that both leased the pointer at one generation: the one that
 /// publishes second finds the pointer moved, its guard fails, the service rolls the batch back,
 /// and it changes neither the rows nor the pointer of the one that won.
 #[test]
@@ -1523,7 +1523,7 @@ fn two_competing_runs_cannot_both_commit() {
     let world = World::new("competing");
     let loaded = world.load(false);
     succeeded(world.run(&loaded, "run-1", vec![record(1, "one", "2024-01-01")]));
-    let pointer = runnel_core::commit::pointer_path("items-connection");
+    let pointer = runnel_core::commit::pointer_path("items-pipeline");
     assert!(
         world
             .state
@@ -1667,7 +1667,7 @@ fn two_runs_carry_their_own_generation_load_instant_and_offsets() {
     by_id.sort();
     for (offset, (_, raw_id)) in by_id.iter().enumerate() {
         let context = runnel_core::mapping::RecordContext {
-            connection_id: "items-connection".to_owned(),
+            pipeline_id: "items-pipeline".to_owned(),
             stream_key: "[null,\"items\"]".to_owned(),
             record_offset: 0,
             generation_id: 1,
@@ -1737,7 +1737,7 @@ fn conforms_to_output_contract() {
         })
         .collect();
     let facts = conformance::RunFacts {
-        connection_id: "items-connection".to_owned(),
+        pipeline_id: "items-pipeline".to_owned(),
         run_id: "run-1".to_owned(),
         stream_key: loaded.plan.selected_stream_descriptors()[0]
             .stream_key
@@ -1768,7 +1768,7 @@ fn an_empty_full_refresh_is_refused_and_the_table_keeps_its_rows() {
         "a refused run publishes nothing and removes nothing"
     );
 
-    // The connection is not left claimed: the next run with records replaces the table.
+    // The pipeline is not left claimed: the next run with records replaces the table.
     succeeded(world.run(&loaded, "run-3", vec![record(2, "two", "2024-01-02")]));
     assert_eq!(world.items(), vec![("2".to_owned(), "two".to_owned())]);
 }
@@ -1862,7 +1862,7 @@ fn a_competing_first_write_of_one_path_leaves_one_row() {
     let world = World::new("insert-race");
     let _ = world.load(false);
     let mut store = world.store();
-    let path = "connections/race/commit-pointer.json";
+    let path = "pipelines/race/commit-pointer.json";
     // The other writer's `INSERT ... WHERE NOT EXISTS`, committing while this one runs.
     world.state.lock().unwrap().concurrent = Some(Box::new(move |warehouse| {
         warehouse.control.insert_if_absent(path, "b3RoZXI=");
@@ -1889,7 +1889,7 @@ fn a_swap_that_took_effect_is_reported_although_the_row_moves_again_right_after(
     let world = World::new("swap-race");
     let _ = world.load(false);
     let mut store = world.store();
-    let path = "connections/race/commit-pointer.json";
+    let path = "pipelines/race/commit-pointer.json";
     let timeout = Duration::from_secs(5);
     store
         .compare_and_swap(path, None, b"first".to_vec(), timeout)
@@ -1923,7 +1923,7 @@ fn a_delete_reports_the_row_it_removed_and_nothing_else() {
     let world = World::new("delete-race");
     let _ = world.load(false);
     let mut store = world.store();
-    let path = "connections/race/commit-pointer.json";
+    let path = "pipelines/race/commit-pointer.json";
     let timeout = Duration::from_secs(5);
     store
         .compare_and_swap(path, None, b"first".to_vec(), timeout)
@@ -1941,7 +1941,7 @@ fn a_delete_reports_the_row_it_removed_and_nothing_else() {
     assert!(!store.delete_object_generation(path, 1, timeout).unwrap());
 }
 
-/// The first run of a pair: an incremental connection that committed once, so a second run has a
+/// The first run of a pair: an incremental pipeline that committed once, so a second run has a
 /// pointer to publish against.
 fn committed_once(label: &str) -> (World, runnel_core::ValidatedConfiguration) {
     let world = World::new(label);
@@ -1951,7 +1951,7 @@ fn committed_once(label: &str) -> (World, runnel_core::ValidatedConfiguration) {
 }
 
 fn pointer_has_active_run(world: &World) -> bool {
-    let path = runnel_core::commit::pointer_path("items-connection");
+    let path = runnel_core::commit::pointer_path("items-pipeline");
     let state = world.state.lock().unwrap();
     let bytes = state
         .warehouse
@@ -2044,7 +2044,7 @@ fn a_publication_the_service_cannot_describe_leaves_the_run_active_and_unfailed(
             .warehouse
             .control
             .keys()
-            .all(|path| !path.starts_with("outcomes/items-connection/run-2")),
+            .all(|path| !path.starts_with("outcomes/items-pipeline/run-2")),
         "nothing says the run failed"
     );
     assert_eq!(world.items().len(), 1);
@@ -2082,14 +2082,14 @@ fn a_table_whose_columns_hold_other_types_is_refused_before_the_source_is_read()
     }
 }
 
-/// A table that exists under the name of a stream but carries no mark of this connection and
+/// A table that exists under the name of a stream but carries no mark of this pipeline and
 /// stream, or the mark of another, was not made by this destination for this stream: it is
 /// neither appended to nor replaced.
 #[test]
 fn a_table_that_another_writer_owns_is_refused_before_the_source_is_read() {
     for comment in [
         None,
-        Some("runnel-redshift-v1-of-another-connection".to_owned()),
+        Some("runnel-redshift-v1-of-another-pipeline".to_owned()),
     ] {
         let (world, loaded) = committed_once("owner");
         world
@@ -2449,12 +2449,12 @@ fn redshift_serverless_incremental_round_trip() {
     let schema = format!("runnel_it_{}", uuid::Uuid::new_v4().simple());
     let world = World::new("live");
     let source = world.dir.join("source.yaml");
-    let connection = world.dir.join("connection.yaml");
+    let pipeline = world.dir.join("pipeline.yaml");
     let destination = world.dir.join("destination.yaml");
     std::fs::write(&source, source_yaml(true, &properties())).unwrap();
     std::fs::write(
-        &connection,
-        "id: items-connection\nstreams:\n  - name: items\n    sync_mode: incremental\nconfig: {}\n",
+        &pipeline,
+        "id: items-pipeline\nstreams:\n  - name: items\n    sync_mode: incremental\nconfig: {}\n",
     )
     .unwrap();
     std::fs::write(
@@ -2465,7 +2465,7 @@ fn redshift_serverless_incremental_round_trip() {
         ),
     )
     .unwrap();
-    let loaded = fixture_connection::load(&source, &connection, &destination).unwrap();
+    let loaded = fixture_pipeline::load(&source, &pipeline, &destination).unwrap();
 
     let mut http = FakeHttp {
         records: vec![record(1, "a'b\\c\nd", "2024-01-02")],

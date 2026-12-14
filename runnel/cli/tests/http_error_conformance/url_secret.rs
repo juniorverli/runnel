@@ -60,7 +60,7 @@ fn assert_no_secret(label: &str, text: &str) {
 }
 
 /// The URL of the requester: the origin, then the path secret, then the query secret, both read
-/// from the connection's configuration as a manifest reads a token.
+/// from the pipeline's configuration as a manifest reads a token.
 fn secret_url(origin: &str) -> String {
     format!("{origin}/items/{{{{ config['path_secret'] }}}}?token={{{{ config['query_secret'] }}}}")
 }
@@ -93,7 +93,7 @@ fn run_against(
     )
     .unwrap();
     std::fs::write(
-        fixture.dir.join("connection.json"),
+        fixture.dir.join("pipeline.json"),
         serde_json::to_vec(&json!({
             "id":"url-secret-matrix",
             "streams":[{"name":"items", "sync_mode":"full_refresh"}],
@@ -112,10 +112,10 @@ fn run_against(
     let mut command_args: Vec<String> = Vec::new();
     command_args.extend([
         operation.to_owned(),
-        "--connection".to_owned(),
+        "--pipeline".to_owned(),
         fixture
             .dir
-            .join("connection.json")
+            .join("pipeline.json")
             .to_string_lossy()
             .into_owned(),
     ]);

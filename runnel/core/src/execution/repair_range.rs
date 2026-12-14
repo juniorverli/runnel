@@ -111,7 +111,7 @@ type Refusal<T> = std::result::Result<T, RepairRefusal>;
 /// What a caller asks for. Every field is explicit: defaults belong to `repair plan`.
 #[derive(Clone, Debug)]
 pub struct RepairRequest<'a> {
-    pub connection_id: &'a str,
+    pub pipeline_id: &'a str,
     /// The stream as a person types it: `items`, or `namespace/items`.
     pub stream: &'a str,
     /// RFC 3339 or a date.
@@ -121,7 +121,7 @@ pub struct RepairRequest<'a> {
     pub step: &'a str,
     pub dedup: RepairDedup,
     pub allow_before_start_date: bool,
-    /// Whether the connection's destination takes part in a repair: an object destination whose
+    /// Whether the pipeline's destination takes part in a repair: an object destination whose
     /// layout a repair can extend. The caller knows the destination; the plan does not.
     pub destination_supported: bool,
     /// The clock the stream's start bound is resolved with.
@@ -326,7 +326,7 @@ pub enum RepairDataCountError {
 /// cannot be read, or [`RepairDataCountError::Decode`] if an object cannot be decoded.
 pub fn count_view_by_data(
     store: &mut (impl crate::commit::CommitControlPort + ?Sized),
-    connection_id: &str,
+    pipeline_id: &str,
     resolution: &RepairResolution,
     pointer: &CommitPointer,
     format: super::DestinationFormat,
@@ -337,13 +337,13 @@ pub fn count_view_by_data(
         return Ok(None);
     };
     let objects =
-        crate::commit::view_objects(store, connection_id, &resolution.stream, view, timeout)
+        crate::commit::view_objects(store, pipeline_id, &resolution.stream, view, timeout)
             .map_err(RepairDataCountError::Commit)?;
     if objects.is_empty() {
         return Ok(Some(crate::commit::ViewCounts::default()));
     }
     let document =
-        crate::commit::read_schema_document(store, connection_id, &view.identity.schema, timeout)
+        crate::commit::read_schema_document(store, pipeline_id, &view.identity.schema, timeout)
             .map_err(RepairDataCountError::Commit)?
             .ok_or(RepairDataCountError::Commit(
                 crate::commit::CommitError::InvalidPointer,
@@ -724,7 +724,7 @@ impl ExecutionPlan {
         else {
             return refuse(
                 Code::StreamNotSelected,
-                "the connection does not select this stream",
+                "the pipeline does not select this stream",
             );
         };
         let index = self.selected[position];
@@ -771,7 +771,7 @@ impl ExecutionPlan {
             _ => {
                 return refuse(
                     Code::CursorUnsupported,
-                    "the stream has no datetime cursor in incremental mode, so it has no range to repair; run the connection",
+                    "the stream has no datetime cursor in incremental mode, so it has no range to repair; run the pipeline",
                 );
             }
         };
@@ -823,7 +823,7 @@ impl ExecutionPlan {
         let Some(output_identity) = self.output_identity_of(index) else {
             return refuse(
                 Code::DestinationUnsupported,
-                "the connection has no destination a repair can write to",
+                "the pipeline has no destination a repair can write to",
             );
         };
         if !request.destination_supported {
@@ -837,13 +837,13 @@ impl ExecutionPlan {
             Some(WriteMode::AppendDeduped) => {
                 return refuse(
                     Code::WriteModeUnsupported,
-                    "append_deduped is not repaired in this release; run the connection",
+                    "append_deduped is not repaired in this release; run the pipeline",
                 );
             }
             _ => {
                 return refuse(
                     Code::WriteModeUnsupported,
-                    "the folder of an overwrite stream holds one complete view, which the next run replaces; run the connection",
+                    "the folder of an overwrite stream holds one complete view, which the next run replaces; run the pipeline",
                 );
             }
         }
@@ -898,7 +898,7 @@ impl ExecutionPlan {
             .clone();
         let output_identity = output_identity.clone();
         let key = RepairKey {
-            connection_id: request.connection_id,
+            pipeline_id: request.pipeline_id,
             stream: &stream,
             from,
             to,
@@ -950,7 +950,7 @@ impl ExecutionPlan {
         let Some((live_cursor, checkpoint)) = live else {
             return refuse(
                 Code::NoLiveCursor,
-                "the stream has no committed cursor; run the connection first, a repair only fills behind the live cursor",
+                "the stream has no committed cursor; run the pipeline first, a repair only fills behind the live cursor",
             );
         };
         if to > live_cursor {

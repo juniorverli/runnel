@@ -1,6 +1,6 @@
 # Native Runnel manifest (`api_version: runnel/v1`, `kind: manifest`)
 
-Runnel's native HTTP source manifest format uses the same `api_version: runnel/v1` envelope, `snake_case` keys, and published JSON Schema conventions as the rest of Runnel's configuration documents (`connection`, `source`, `destination`, `serve`). Its schema lives at `schemas/runnel-manifest.schema.json`, and its field reference is [Runnel manifest reference](../reference/runnel-manifest.md).
+Runnel's native HTTP source manifest format uses the same `api_version: runnel/v1` envelope, `snake_case` keys, and published JSON Schema conventions as the rest of Runnel's configuration documents (`pipeline`, `source`, `destination`, `serve`). Its schema lives at `schemas/runnel-manifest.schema.json`, and its field reference is [Runnel manifest reference](../reference/runnel-manifest.md).
 
 ## Format overview
 
@@ -45,7 +45,7 @@ streams:
 
 ## Loading and auto-detection
 
-A Connection document's `source` block names a manifest by ID (resolved under `<bundle>/manifests/<id>/manifest.yaml`) or path, and the loader auto-detects whether the file is a native `api_version: runnel/v1` + `kind: manifest` document or a declarative Airbyte manifest (`type: DeclarativeSource`). First-party HTTP source manifests under `sources/` (such as `sources/pokeapi/manifest.yaml`) are authored in `kind: manifest`.
+A Pipeline document's `source` block names a manifest by ID (resolved under `<bundle>/manifests/<id>/manifest.yaml`) or path, and the loader auto-detects whether the file is a native `api_version: runnel/v1` + `kind: manifest` document or a declarative Airbyte manifest (`type: DeclarativeSource`). First-party HTTP source manifests under `sources/` (such as `sources/pokeapi/manifest.yaml`) are authored in `kind: manifest`.
 
 ## Compiler seam (M3)
 
@@ -59,7 +59,7 @@ Native manifests compile through a two-stage strategy (see also [ADR-36](../deci
 - `runnel manifest import --from airbyte <in.yaml> [-o <out.yaml>]` converts an Airbyte declarative manifest into a `kind: manifest` YAML document and emits structured diagnostics for unsupported or custom components.
 - `runnel manifest infer-schema` infers stream JSON Schemas from a bounded sample read and writes them to the manifest.
 - `runnel manifest detect-pagination` probes pagination with bounded `GET`-only requests and writes the detected configuration to the manifest.
-- `runnel connection create` generates a Connection document referencing a source manifest and destination manifest by ID.
+- `runnel pipeline create` generates a Pipeline document referencing a source manifest and destination manifest by ID.
 
 ## Compatibility and limits
 

@@ -1,4 +1,4 @@
-//! The stats of the runs of a connection, kept in its store (slice S8).
+//! The stats of the runs of a pipeline, kept in its store (slice S8).
 //!
 //! `runnel-enrich run` writes them after output commit ([`write_run`]). The drift check reads a window's
 //! stats ([`read_days`]). The daily caps use the separate spend records.
@@ -16,13 +16,13 @@ use crate::store::ResultStore;
 /// The store's failure. Objects before it were written.
 pub fn write_run<C: CommitControlPort>(
     store: &ResultStore<C>,
-    connection: &str,
+    pipeline: &str,
     stats: &[OperationRunStats],
 ) -> Result<usize, String> {
     let mut written = 0;
     for stat in stats {
         let path = stats_path(
-            connection,
+            pipeline,
             &stat.day,
             &stat.table,
             &stat.operation,
@@ -41,12 +41,12 @@ pub fn write_run<C: CommitControlPort>(
 /// The store's failure.
 pub fn read_days<C: CommitControlPort>(
     store: &ResultStore<C>,
-    connection: &str,
+    pipeline: &str,
     days: &[String],
 ) -> Result<Vec<OperationRunStats>, String> {
     let mut found = Vec::new();
     for day in days {
-        for path in store.list_objects(&day_prefix(connection, day))? {
+        for path in store.list_objects(&day_prefix(pipeline, day))? {
             if let Some(stat) = store
                 .read_object(&path)?
                 .and_then(|text| OperationRunStats::from_json(&text))

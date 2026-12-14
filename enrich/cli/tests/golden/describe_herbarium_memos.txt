@@ -6,14 +6,19 @@ Stage herbarium-memos-enriched
     Per call: input not limited, output at most 8,192 tokens a call.
     Stage (enrich.budget.max_tokens): 50,000,000 tokens, period day.
     Installation: no total set (RUNNEL_TOKEN_LIMIT is not set).
-  Output memo_enrichment -> connection herbarium-memos-enriched--memo_enrichment
+  Output memo_enrichment -> pipeline herbarium-memos-enriched--memo_enrichment
     Primary key: survey_id, memo_id
     Order by: _runnel_enrich_enriched_at
     Operation transcript (transcription) reads audio
+      Model and cost: gemini-2.5-flash, online USD 0.3 text in, 1 audio in, 2.5 out per million tokens; batch no price declared
     Operation sentiment (sentiment) reads operation.transcript
+      Model and cost: gemini-2.5-flash, online USD 0.3 text in, 1 audio in, 2.5 out per million tokens; batch no price declared
     Operation summary (summary) reads operation.transcript
+      Model and cost: gemini-2.5-flash, online USD 0.3 text in, 1 audio in, 2.5 out per million tokens; batch no price declared
     Operation growth_topic (classification) reads operation.summary
+      Model and cost: gemini-2.5-flash, online USD 0.3 text in, 1 audio in, 2.5 out per million tokens; batch no price declared
     Operation visit_reason (classification) reads operation.transcript
+      Model and cost: gemini-2.5-flash, online USD 0.3 text in, 1 audio in, 2.5 out per million tokens; batch no price declared
     Schema:
       {
         "additionalProperties": false,

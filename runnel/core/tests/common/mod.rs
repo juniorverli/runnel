@@ -10,7 +10,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 /// Reads a schema of the `schemas/` directory by file name, so that a `$ref` from one schema to a
-/// sibling file (`runnel-connection.schema.json` names `enrich.schema.json`) resolves offline.
+/// sibling file (`runnel-pipeline.schema.json` names `enrich.schema.json`) resolves offline.
 struct SchemasDirectory;
 
 impl jsonschema::Retrieve for SchemasDirectory {
@@ -73,3 +73,7 @@ pub fn register_objects() {
 
 /// Scripted ports and a temporary document directory for the neutral execution tests.
 pub mod scripted;
+
+/// A descriptor set built in code, and bodies encoded through it, for the protobuf tests.
+#[cfg(feature = "protobuf")]
+pub mod protobuf_descriptor;

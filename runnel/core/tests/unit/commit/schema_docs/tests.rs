@@ -88,8 +88,7 @@ fn legacy_output_remains_readable_and_cannot_append_into_lossless_policy() {
         Err(CommitError::AppendIdentityMismatch)
     );
     let pointer: CommitPointer =
-        serde_json::from_slice(&store.objects["connections/conn/commit-pointer.json"].bytes)
-            .unwrap();
+        serde_json::from_slice(&store.objects["pipelines/conn/commit-pointer.json"].bytes).unwrap();
     assert_eq!(pointer.streams["items"].objects.len(), 1);
 }
 
@@ -162,10 +161,10 @@ fn an_unrecorded_or_tampered_schema_keeps_the_view_strict() {
         &mut store,
         &mapper(json!({"id":{"type":"integer"},"note":{"type":"string"}})),
     );
-    // The earlier schema was never recorded (a connection from before this change).
+    // The earlier schema was never recorded (a pipeline from before this change).
     assert!(!evolution_allowed(&mut store, "conn", &old.identity(), &new, T).unwrap());
     // A document whose content does not hash to its name is refused.
-    let path = format!("connections/conn/schemas/{}.json", old.identity().schema);
+    let path = format!("pipelines/conn/schemas/{}.json", old.identity().schema);
     store
         .create_immutable(&path, br#"{"schema":{}}"#.to_vec(), T)
         .unwrap();
@@ -218,8 +217,7 @@ fn a_checkpoint_continues_an_evolved_view_and_a_callers_own_claim_is_ignored() {
         .unwrap()
         .unwrap();
     let pointer: CommitPointer =
-        serde_json::from_slice(&store.objects["connections/conn/commit-pointer.json"].bytes)
-            .unwrap();
+        serde_json::from_slice(&store.objects["pipelines/conn/commit-pointer.json"].bytes).unwrap();
     assert_eq!(pointer.streams["items"].identity, added);
     assert_eq!(pointer.streams["items"].objects.len(), 2);
     // A retyped schema claiming to evolve from the view is still refused.

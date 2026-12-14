@@ -3,7 +3,7 @@ use std::{path::Path, time::Instant};
 
 fn main() {
     let args: Vec<_> = std::env::args().skip(1).collect();
-    assert_eq!(args.len(), 1, "expected connection");
+    assert_eq!(args.len(), 1, "expected pipeline");
     use runnel_core::destinations::{
         DestinationFlags, DestinationRegistration, ObjectDestinationContract, register,
     };
@@ -32,9 +32,8 @@ fn main() {
     })
     .unwrap();
     let start = Instant::now();
-    let loaded =
-        runnel_core::load_connection(Path::new(&args[0]), runnel_core::LoadScope::All, None)
-            .unwrap_or_else(|error| panic!("{error}"));
+    let loaded = runnel_core::load_pipeline(Path::new(&args[0]), runnel_core::LoadScope::All, None)
+        .unwrap_or_else(|error| panic!("{error}"));
     println!("{:.6}", start.elapsed().as_secs_f64() * 1000.0);
     std::hint::black_box(loaded);
 }

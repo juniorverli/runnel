@@ -272,10 +272,10 @@ pub(crate) fn write_routed_page(
 }
 
 /// The staging path of one part of one stream's output, under the stream's directory in the
-/// hidden area: `[<prefix>/]_runnel/staging/<connection>/<run>/<attempt>/<stream>/part-NNNNN.<ext>`.
+/// hidden area: `[<prefix>/]_runnel/staging/<pipeline>/<run>/<attempt>/<stream>/part-NNNNN.<ext>`.
 pub(crate) fn part_path(
     prefix: &str,
-    connection_id: &str,
+    pipeline_id: &str,
     run_id: &str,
     attempt_id: &str,
     stream_dir: &str,
@@ -286,7 +286,7 @@ pub(crate) fn part_path(
         prefix,
         runnel_core::commit::hidden_area::HIDDEN_AREA,
         runnel_core::commit::hidden_area::STAGING_DIR,
-        connection_id,
+        pipeline_id,
         run_id,
         attempt_id,
         stream_dir,

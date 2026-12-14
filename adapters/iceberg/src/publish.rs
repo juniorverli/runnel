@@ -12,14 +12,14 @@
 //! snapshot's view digest, so a view that was rewritten, or a base that cannot be read, falls back to
 //! the full listing. Each snapshot records the origin pointer generation and the run ID in its summary.
 //! The snapshot ID is the generation, so a `main` already at this generation is the same origin commit:
-//! the publication reports `AlreadyPublished` and writes nothing. The run ID and the connection ID are
+//! the publication reports `AlreadyPublished` and writes nothing. The run ID and the pipeline ID are
 //! recorded for lineage.
 //!
 //! An append carries at most `MAX_CARRIED_MANIFESTS` manifests. The append that would carry more lists
 //! every live file in one manifest instead (a regroup), so the manifest list stays far below the read
 //! cap. `expire_snapshots` removes old snapshot references by a metadata commit that asserts `main`
 //! and keeps every snapshot a ref names. It deletes no object.
-use crate::catalog::{CatalogError, IcebergCatalog, LoadedTable, TableObjectRead};
+use crate::catalog::{CatalogError, IcebergCatalog, LoadedTable, LocationScheme, TableObjectRead};
 use runnel_core::digest::sha256_hex;
 use runnel_core::execution::{ExecutionError, ObjectPort};
 use runnel_formats::iceberg::{
@@ -35,9 +35,9 @@ use std::time::Duration;
 pub const ORIGIN_GENERATION_KEY: &str = "runnel.origin-generation";
 /// The snapshot summary property that holds the ID of the run that committed the origin generation.
 pub const RUN_ID_KEY: &str = "runnel.run-id";
-/// The snapshot summary property that holds the connection whose commit pointer the snapshot shows. With
+/// The snapshot summary property that holds the pipeline whose commit pointer the snapshot shows. With
 /// the run ID it locates the run's manifest, so a reader of the table can trace a snapshot to its run.
-pub const CONNECTION_ID_KEY: &str = "runnel.connection-id";
+pub const PIPELINE_ID_KEY: &str = "runnel.pipeline-id";
 /// The snapshot summary property that holds the number of data files in the view the snapshot lists.
 pub const VIEW_FILES_KEY: &str = "runnel.view-files";
 /// The snapshot summary property that holds the view digest of those files, in view order.
@@ -62,9 +62,9 @@ pub struct Publication<'a> {
     /// The run that committed the origin pointer generation. With `snapshot_id` it is the snapshot's
     /// idempotency key: a publication whose key the current snapshot holds publishes nothing.
     pub run_id: &'a str,
-    /// The connection whose commit pointer holds the view. The summary records it for lineage; it is not
+    /// The pipeline whose commit pointer holds the view. The summary records it for lineage; it is not
     /// part of the idempotency key. 1 to 256 printable ASCII characters without spaces.
-    pub connection_id: &'a str,
+    pub pipeline_id: &'a str,
     pub timestamp_ms: i64,
     /// `append` when the view only grew, `overwrite` when it was replaced. An append lists only the
     /// files that are new since the current snapshot, when the current snapshot's view is a prefix.
@@ -82,6 +82,8 @@ pub struct Publication<'a> {
     /// The destination's bucket. The table's location must lie in it: the publication writes its metadata
     /// objects there, and reads them back from there.
     pub bucket: &'a str,
+    /// The object store the bucket belongs to. The table's location must use this store's scheme.
+    pub scheme: LocationScheme,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -140,16 +142,20 @@ impl PublishError {
 /// metadata object.
 ///
 /// # Errors
-/// `LocationBucket` for another bucket, and `Catalog(InvalidResponse)` for a location that is not a
-/// `gs://` URI with a safe path.
-pub fn check_table_bucket(table: &LoadedTable, bucket: &str) -> Result<(), PublishError> {
+/// `LocationBucket` for another bucket, and `Catalog(InvalidResponse)` for a location that is not a URI of
+/// the destination's scheme with a safe path.
+pub fn check_table_bucket(
+    table: &LoadedTable,
+    scheme: LocationScheme,
+    bucket: &str,
+) -> Result<(), PublishError> {
     let location = table
         .metadata
         .get("location")
         .and_then(Value::as_str)
         .ok_or(PublishError::Catalog(CatalogError::InvalidResponse))?;
-    let (table_bucket, _) =
-        split_location(location).ok_or(PublishError::Catalog(CatalogError::InvalidResponse))?;
+    let (table_bucket, _) = split_location(location, scheme)
+        .ok_or(PublishError::Catalog(CatalogError::InvalidResponse))?;
     if table_bucket == bucket {
         Ok(())
     } else {
@@ -172,7 +178,7 @@ pub fn publish_snapshot<C: IcebergCatalog, S: ObjectPort + TableObjectRead>(
         iceberg_schema(publication.json_schema).map_err(|_| PublishError::Invalid)?;
     if !valid_attempt(publication.attempt)
         || !valid_run_id(publication.run_id)
-        || !valid_run_id(publication.connection_id)
+        || !valid_run_id(publication.pipeline_id)
         || !matches!(publication.operation, "append" | "overwrite")
         || (publication.diff && publication.partition_column.is_some())
     {
@@ -197,7 +203,7 @@ pub fn publish_snapshot<C: IcebergCatalog, S: ObjectPort + TableObjectRead>(
         publication.partition_column,
         timeout,
     )?;
-    check_table_bucket(&loaded, publication.bucket)?;
+    check_table_bucket(&loaded, publication.scheme, publication.bucket)?;
     // Checked before anything is written: this publication writes format version 2 metadata only.
     if loaded
         .metadata
@@ -213,9 +219,13 @@ pub fn publish_snapshot<C: IcebergCatalog, S: ObjectPort + TableObjectRead>(
         .get("location")
         .and_then(Value::as_str)
         .ok_or(PublishError::Catalog(CatalogError::InvalidResponse))?;
-    let (bucket, prefix) = split_location(table_location)
+    let (bucket, prefix) = split_location(table_location, publication.scheme)
         .ok_or(PublishError::Catalog(CatalogError::InvalidResponse))?;
-    let root = TableLocation { bucket, prefix };
+    let root = TableLocation {
+        scheme: publication.scheme,
+        bucket,
+        prefix,
+    };
     let current_schema_id = loaded
         .metadata
         .get("current-schema-id")
@@ -285,8 +295,8 @@ pub fn publish_snapshot<C: IcebergCatalog, S: ObjectPort + TableObjectRead>(
         (ORIGIN_GENERATION_KEY.to_owned(), snapshot_id.to_string()),
         (RUN_ID_KEY.to_owned(), publication.run_id.to_owned()),
         (
-            CONNECTION_ID_KEY.to_owned(),
-            publication.connection_id.to_owned(),
+            PIPELINE_ID_KEY.to_owned(),
+            publication.pipeline_id.to_owned(),
         ),
         (
             VIEW_FILES_KEY.to_owned(),
@@ -585,8 +595,9 @@ fn expired_snapshots(metadata: &Value, retain: usize) -> Result<Vec<i64>, Publis
         .collect())
 }
 
-/// The table's location in its bucket: the bucket, and the object prefix of its files.
+/// The table's location in its bucket: the store's scheme, the bucket, and the object prefix of its files.
 struct TableLocation<'a> {
+    scheme: LocationScheme,
     bucket: &'a str,
     prefix: &'a str,
 }
@@ -751,7 +762,8 @@ fn plan_diff<S: TableObjectRead>(
         Vec::with_capacity(base_manifests.len());
     let mut all_base_files: Vec<IcebergDataFile> = Vec::new();
     for list_entry in &base_manifests {
-        let (bucket, path) = split_location(&list_entry.manifest_path).ok_or(unreadable)?;
+        let (bucket, path) =
+            split_location(&list_entry.manifest_path, table.scheme).ok_or(unreadable)?;
         let under_table =
             table.prefix.is_empty() || path.starts_with(&format!("{}/", table.prefix));
         if bucket != table.bucket || !under_table {
@@ -867,7 +879,7 @@ fn read_manifest_list<S: TableObjectRead>(
         .get("manifest-list")
         .and_then(Value::as_str)
         .ok_or(unreadable)?;
-    let (bucket, path) = split_location(uri).ok_or(unreadable)?;
+    let (bucket, path) = split_location(uri, table.scheme).ok_or(unreadable)?;
     let under_table = table.prefix.is_empty() || path.starts_with(&format!("{}/", table.prefix));
     if bucket != table.bucket || !under_table {
         return Err(unreadable);
@@ -941,7 +953,7 @@ fn view_digest(files: &[IcebergDataFile]) -> String {
     sha256_hex(bytes)
 }
 
-/// A run ID, or a connection ID, is 1 to 256 printable ASCII characters without spaces. The snapshot
+/// A run ID, or a pipeline ID, is 1 to 256 printable ASCII characters without spaces. The snapshot
 /// summary records both.
 fn valid_run_id(run_id: &str) -> bool {
     (1..=256).contains(&run_id.len()) && run_id.bytes().all(|byte| byte.is_ascii_graphic())
@@ -1126,10 +1138,14 @@ fn current_main(metadata: &Value) -> Result<Option<i64>, PublishError> {
     }
 }
 
-/// Splits `gs://BUCKET/PREFIX` into the bucket and the object prefix (empty for a bucket root).
+/// Splits `SCHEME://BUCKET/PREFIX` into the bucket and the object prefix (empty for a bucket root).
+/// The scheme must be one `scheme` accepts: `gs` for Google Cloud Storage, `s3` or `s3a` for S3.
 /// Refuses empty segments and dot-segments, so no object name escapes the table.
-fn split_location(location: &str) -> Option<(&str, &str)> {
-    let rest = location.strip_prefix("gs://")?;
+fn split_location(location: &str, scheme: LocationScheme) -> Option<(&str, &str)> {
+    let (written, rest) = location.split_once("://")?;
+    if !scheme.accepts(written) {
+        return None;
+    }
     let (bucket, prefix) = rest.split_once('/').unwrap_or((rest, ""));
     let safe_prefix = prefix.is_empty()
         || prefix

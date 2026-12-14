@@ -643,13 +643,16 @@ impl Template {
     }
     fn context_ok(&self, parameters: bool) -> bool {
         if let Some(engine) = self.engine() {
-            // What the CDK gives a record filter: no response, no page.
+            // What the CDK gives a record filter: no response, no page; the stream's state is
+            // there (`stream_state`, the committed cursor of the window), so a filter can keep
+            // only what is newer than the last run.
             let mut allowed = vec![
                 "record",
                 "config",
                 "stream_partition",
                 "stream_slice",
                 "stream_interval",
+                "stream_state",
             ];
             if parameters {
                 allowed.push("parameters");

@@ -1,7 +1,7 @@
 //! Pin upgrades must not silently admit executable behavior the runtime ignores.
 #![cfg_attr(not(feature = "airbyte-import"), allow(dead_code, unused_imports))]
-#[path = "../../../dev/test-fixtures/src/connection.rs"]
-mod fixture_connection;
+#[path = "../../../dev/test-fixtures/src/pipeline.rs"]
+mod fixture_pipeline;
 
 mod common;
 
@@ -39,7 +39,7 @@ impl Documents {
         sync_mode: &str,
     ) -> Result<ValidatedConfiguration, ValidationFailure> {
         common::register_objects();
-        let mut connection = json!({
+        let mut pipeline = json!({
             "id":"cdk-baseline", "streams":[{"name":"items","sync_mode":sync_mode}],
             "secrets":{
                 "client_id":"projects/runnel-test/secrets/client-id/versions/1",
@@ -47,15 +47,15 @@ impl Documents {
             }
         });
         if config.as_object().is_some_and(|config| !config.is_empty()) {
-            connection["config"] = config;
+            pipeline["config"] = config;
         }
-        connection["secrets"]
+        pipeline["secrets"]
             .as_object_mut()
             .unwrap()
             .extend(extra_secrets.as_object().unwrap().clone());
         for (name, value) in [
             ("source.json", source.clone()),
-            ("connection.json", connection),
+            ("pipeline.json", pipeline),
             (
                 "destination.json",
                 json!({
@@ -70,9 +70,9 @@ impl Documents {
         #[cfg(feature = "airbyte-import")]
         common::scripted::convert_source(&self.0.join("source.json"));
         // This offline entry point has no HTTP or secret-access ports.
-        fixture_connection::load(
+        fixture_pipeline::load(
             &self.0.join("source.json"),
-            &self.0.join("connection.json"),
+            &self.0.join("pipeline.json"),
             &self.0.join("destination.json"),
         )
     }

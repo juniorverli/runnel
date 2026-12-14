@@ -11,7 +11,7 @@
   ],
   "context": {
     "attempt_id": "attempt-1",
-    "connection_id": "connection",
+    "pipeline_id": "connection",
     "extracted_at": "2026-10-01T10:00:00Z",
     "generation_id": 3,
     "loaded_at": "2026-10-01T10:00:07Z",

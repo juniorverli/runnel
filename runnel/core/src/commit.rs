@@ -25,6 +25,8 @@
 //! - `hidden_area`: the `_runnel/` names of staged output and control records.
 //! - `recovery`: failed, cancelled, and expired-run terminalization.
 //! - `reset`: operator state reset and its audit.
+//! - `inspection`: read-only views of a pipeline's committed state per stream and of its recent
+//!   runs.
 //! - `run_manifest`: terminal records projected into the run record and run
 //!   status.
 //! - `schema_docs`: recorded output schemas, and when a view may evolve additively.
@@ -52,6 +54,7 @@ mod gc;
 pub mod hidden_area;
 mod history_audit;
 mod history_read;
+mod inspection;
 mod lease;
 mod metadata;
 pub mod object_revision;
@@ -107,6 +110,7 @@ mod view_cursor;
 mod view_segments;
 
 pub(crate) use cursor_state::MAX_SYNC_TOKEN_BYTES;
+pub(crate) use cursor_state::http_validators_are_valid;
 pub use cursor_state::sync_token_state_is_valid;
 
 #[cfg(test)]
@@ -167,6 +171,10 @@ pub use gc::{
 pub use history_audit::{HistoryAuditReport, audit_history};
 pub use history_read::compatibility_error as history_compatibility_error;
 pub use history_read::{HistoryReadContext, HistoryReadDiagnostic, HistoryReadFailure};
+pub use inspection::{
+    ActiveRunSummary, CursorSummary, LastCommit, MAX_RECENT_RUNS, OutputSummary, RunList,
+    RunSummary, StateView, StreamState, inspect_pipeline_state, list_recent_runs,
+};
 pub(crate) use lease::claim_run_from_observed_with_history;
 #[cfg(test)]
 pub(crate) use lease::claim_run_with_initial_secret_versions_with_history;
@@ -177,7 +185,7 @@ pub use lease::{
 pub(crate) use pointer::default_destination_type;
 pub use pointer::{
     ActiveRun, CURSOR_STATE_SCHEMA_VERSION, CommitPointer, CommittedRun, CursorCheckpoint,
-    CursorIdentity, CursorStateKind, ExternalStreamView, ExternalTableRef,
+    CursorIdentity, CursorStateKind, ExternalStreamView, ExternalTableRef, HttpValidators,
     LEGACY_CURSOR_STATE_SCHEMA_VERSION, MANIFEST_INPUTS_SCHEMA_VERSION, MAX_CONTROL_SEGMENT_BYTES,
     MAX_CURSOR_STATE_BYTES, MAX_POINTER_BYTES, MAX_SELECTED_STREAMS, ManifestInputs, ObjectRef,
     PARTITIONED_CURSOR_STATE_SCHEMA_VERSION, POINTER_SCHEMA_VERSION, PreparedCommitRecord,

@@ -170,7 +170,7 @@ fn the_key_changes_with_any_part_of_the_request() {
     changed.max_output_tokens += 1;
     assert_ne!(call_key(&base), call_key(&changed));
     let mut changed = base.clone();
-    changed.connection.push('x');
+    changed.pipeline.push('x');
     assert_ne!(call_key(&base), call_key(&changed));
     assert_eq!(call_key(&base), call_key(&base.clone()));
 }

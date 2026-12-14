@@ -11,7 +11,7 @@ const FULL_REFRESH: &str = "    sync_mode: full_refresh\n";
 const INCREMENTAL: &str = "    sync_mode: incremental\n";
 const FAILED: &str = "RNL-QUALITY-CHECK-FAILED";
 
-/// The `quality` block of the stream, indented for the Connection fixtures.
+/// The `quality` block of the stream, indented for the Pipeline fixtures.
 fn block(checks: &str) -> String {
     let mut text = String::from("    quality:\n");
     for line in checks.lines() {
@@ -24,7 +24,7 @@ fn block(checks: &str) -> String {
 
 fn declare(scenario: &Scenario, sync_mode: &str, checks: &str) {
     scenario.edit(
-        "connection.yaml",
+        "pipeline.yaml",
         sync_mode,
         &format!("{sync_mode}{}", block(checks)),
     );
@@ -190,7 +190,7 @@ fn a_failed_check_leaves_the_cursor_and_the_previous_result_untouched() {
             "{context}: {after:?}"
         );
 
-        scenario.edit("connection.yaml", &block("min_records:\n  count: 100"), "");
+        scenario.edit("pipeline.yaml", &block("min_records:\n  count: 100"), "");
         scenario.run_key("lote-3").assert_succeeded(&context);
         let moved = scenario.recon(Phase::B);
         moved.assert_no_loss(&context);
@@ -207,7 +207,7 @@ fn inspect_and_status_show_the_checks_and_the_last_result() {
         FULL_REFRESH,
         "min_records:\n  count: 26\nnot_null:\n  fields: [id]",
     );
-    let inspect = scenario.exec(&[], &["inspect", "--file", "connection.yaml", "--json"]);
+    let inspect = scenario.exec(&[], &["inspect", "--file", "pipeline.yaml", "--json"]);
     assert_eq!(inspect.exit, Some(0), "{inspect:?}");
     let quality: Value = inspect.json()["quality"].clone();
     assert_eq!(
@@ -227,8 +227,8 @@ fn inspect_and_status_show_the_checks_and_the_last_result() {
         &SECRET,
         &[
             "status",
-            "--connection",
-            "connection.yaml",
+            "--pipeline",
+            "pipeline.yaml",
             "--run-id",
             &run_id,
             "--json",
@@ -245,10 +245,10 @@ fn inspect_and_status_show_the_checks_and_the_last_result() {
     );
 }
 
-/// A check of the manifest's stream is the default of every Connection that selects it, and a
-/// check of the Connection replaces the default of the same name.
+/// A check of the manifest's stream is the default of every Pipeline that selects it, and a
+/// check of the Pipeline replaces the default of the same name.
 #[test]
-fn a_manifest_default_applies_until_the_connection_replaces_it() {
+fn a_manifest_default_applies_until_the_pipeline_replaces_it() {
     for backend in BACKENDS {
         let scenario = Scenario::new("q-default", backend, Fixture::Native);
         let context = format!("{backend:?}");

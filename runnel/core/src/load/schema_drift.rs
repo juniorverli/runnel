@@ -1,5 +1,5 @@
-//! The `schema_drift` policy of a connection and of its streams: read from the merged
-//! destination, checked against the connection schema's vocabulary and against what the
+//! The `schema_drift` policy of a pipeline and of its streams: read from the merged
+//! destination, checked against the pipeline schema's vocabulary and against what the
 //! destination type declares it supports, and bound to the plan by stream index.
 //!
 //! The policy is not a destination value: it is taken out of the destination before any adapter
@@ -10,16 +10,16 @@ use crate::schema_drift::{
     POLICY_FIELD, REMOVAL_VALUES, WIDENING_VALUES,
 };
 
-/// The policy values of a connection, taken out of the merged destination.
+/// The policy values of a pipeline, taken out of the merged destination.
 #[derive(Clone, Debug, Default)]
 pub(super) struct DriftSettings {
-    connection: Option<Value>,
+    pipeline: Option<Value>,
     streams: Map<String, Value>,
 }
 
 impl DriftSettings {
     pub(super) fn is_empty(&self) -> bool {
-        self.connection.is_none() && self.streams.is_empty()
+        self.pipeline.is_none() && self.streams.is_empty()
     }
 }
 
@@ -29,7 +29,7 @@ pub(super) fn take(destination: &mut Value) -> DriftSettings {
         return DriftSettings::default();
     };
     DriftSettings {
-        connection: object.remove(POLICY_FIELD),
+        pipeline: object.remove(POLICY_FIELD),
         streams: match object.remove("stream_schema_drift") {
             Some(Value::Object(streams)) => streams,
             _ => Map::new(),
@@ -40,7 +40,7 @@ pub(super) fn take(destination: &mut Value) -> DriftSettings {
 fn invalid(path: String) -> ValidationFailure {
     ValidationFailure(vec![diagnostic(
         CODE_POLICY_INVALID,
-        "connection",
+        "pipeline",
         path,
         "schema_drift is a mapping of additive (apply or refuse), removal (keep or refuse) and widening (refuse or apply). A change of a primary key, a cursor or a type that loses data is always refused and has no setting.",
     )])
@@ -79,7 +79,7 @@ fn check(value: &Value, path: &str, support: Option<&Value>) -> Result<(), Valid
         if !honoured {
             return Err(ValidationFailure(vec![diagnostic(
                 CODE_POLICY_UNSUPPORTED,
-                "connection",
+                "pipeline",
                 format!("{path}/{key}"),
                 "The destination type does not support this schema_drift value. docs/reference/schema-drift.md lists the values each destination supports.",
             )]));
@@ -88,17 +88,17 @@ fn check(value: &Value, path: &str, support: Option<&Value>) -> Result<(), Valid
     Ok(())
 }
 
-/// Check the policy and bind it to the plan: the connection's policy for every stream, and each
+/// Check the policy and bind it to the plan: the pipeline's policy for every stream, and each
 /// stream's own over it.
 pub(super) fn bind(
     plan: &mut execution::ExecutionPlan,
     stream_names: &[Option<String>],
-    connection: &Value,
+    pipeline: &Value,
     destination_type: &str,
     settings: &DriftSettings,
 ) -> Result<(), ValidationFailure> {
     let support = declared_support(destination_type);
-    // What a connection that names no policy gets: the engine default where the destination
+    // What a pipeline that names no policy gets: the engine default where the destination
     // honours it, and a refusal where it does not.
     let base = support
         .as_ref()
@@ -113,16 +113,16 @@ pub(super) fn bind(
         return Ok(());
     }
     let mut policies = DriftPolicies {
-        connection: base,
+        pipeline: base,
         unchecked,
         ..DriftPolicies::default()
     };
-    if let Some(value) = &settings.connection {
+    if let Some(value) = &settings.pipeline {
         check(value, "/output/schema_drift", support.as_ref())?;
-        policies.connection = DriftPolicy::overlay(base, value)
+        policies.pipeline = DriftPolicy::overlay(base, value)
             .map_err(|error| invalid(format!("/output/schema_drift/{}", error.key)))?;
     }
-    let selected = connection
+    let selected = pipeline
         .get("streams")
         .and_then(Value::as_array)
         .cloned()
@@ -137,7 +137,7 @@ pub(super) fn bind(
             &format!("/streams/{position}/schema_drift"),
             support.as_ref(),
         )?;
-        let policy = DriftPolicy::overlay(policies.connection, value)
+        let policy = DriftPolicy::overlay(policies.pipeline, value)
             .map_err(|error| invalid(format!("/streams/{position}/schema_drift/{}", error.key)))?;
         for (index, stream) in stream_names.iter().enumerate() {
             if stream.as_deref() == Some(name.as_str()) {

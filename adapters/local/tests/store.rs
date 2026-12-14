@@ -627,20 +627,20 @@ fn the_port_lists_with_sizes_and_deletes_one_exact_generation() {
     let mut store = dir.store();
     assert!(store.collects_objects());
     let first = store
-        .create_immutable("connections/c/run-index/root-1-a.json", vec![0; 7], TIMEOUT)
+        .create_immutable("pipelines/c/run-index/root-1-a.json", vec![0; 7], TIMEOUT)
         .unwrap();
     store
         .create_immutable(
-            "connections/c/run-index/page-16-0-b.json",
+            "pipelines/c/run-index/page-16-0-b.json",
             vec![0; 3],
             TIMEOUT,
         )
         .unwrap();
     store
-        .create_immutable("connections/d/run-index/root-1-c.json", vec![0; 1], TIMEOUT)
+        .create_immutable("pipelines/d/run-index/root-1-c.json", vec![0; 1], TIMEOUT)
         .unwrap();
     let listed = store
-        .list_objects("connections/c/run-index/", 10, TIMEOUT)
+        .list_objects("pipelines/c/run-index/", 10, TIMEOUT)
         .unwrap();
     assert_eq!(
         listed
@@ -648,15 +648,15 @@ fn the_port_lists_with_sizes_and_deletes_one_exact_generation() {
             .map(|object| (object.path.as_str(), object.bytes))
             .collect::<Vec<_>>(),
         vec![
-            ("connections/c/run-index/page-16-0-b.json", 3),
-            ("connections/c/run-index/root-1-a.json", 7)
+            ("pipelines/c/run-index/page-16-0-b.json", 3),
+            ("pipelines/c/run-index/root-1-a.json", 7)
         ]
     );
     assert_eq!(
-        store.list_objects("connections/c/run-index/", 1, TIMEOUT),
+        store.list_objects("pipelines/c/run-index/", 1, TIMEOUT),
         Err(CommitError::StagingLimitExceeded)
     );
-    let path = "connections/c/run-index/root-1-a.json";
+    let path = "pipelines/c/run-index/root-1-a.json";
     assert_eq!(
         store.delete_object_generation(path, first + 100, TIMEOUT),
         Ok(false)
@@ -671,7 +671,7 @@ fn the_port_lists_with_sizes_and_deletes_one_exact_generation() {
     );
     assert_eq!(
         store
-            .list_objects("connections/c/run-index/", 10, TIMEOUT)
+            .list_objects("pipelines/c/run-index/", 10, TIMEOUT)
             .unwrap()
             .len(),
         1

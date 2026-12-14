@@ -6,7 +6,7 @@ An incremental child stream driven by a parent stream (`SubstreamPartitionRouter
 
 ## Scope and eligibility
 
-`partition_retry` is configured per stream on a Connection document (`schemas/runnel-connection.schema.json`, `runnel/core/src/partition_retry.rs`):
+`partition_retry` is configured per stream on a Pipeline document (`schemas/runnel-pipeline.schema.json`, `runnel/core/src/partition_retry.rs`):
 
 ```yaml
 streams:
@@ -40,20 +40,20 @@ Validation rejects `partition_retry` with `RNL-PARTITION-RETRY-UNSUPPORTED` unle
 
 The owed set (`OWED_STATE_VERSION = 1`) is stored inside the child stream's per-partition `CursorCheckpoint` under the reserved 64-hex key `sha256("runnel-partition-retry:" + stream_key)`. No commit pointer schema change is required.
 
-- Rows and the updated owed set publish in the same conditional commit pointer update under the connection's lease. A run that fails, crashes, or loses its lease publishes neither, so the next run resumes from the last committed owed set.
+- Rows and the updated owed set publish in the same conditional commit pointer update under the pipeline's lease. A run that fails, crashes, or loses its lease publishes neither, so the next run resumes from the last committed owed set.
 - A file uploaded by an interrupted run before commit is recognized as `reused` on the next attempt.
-- Because the lease permits at most one active committer per connection, two runs do not retry and commit the same owed set concurrently.
+- Because the lease permits at most one active committer per pipeline, two runs do not retry and commit the same owed set concurrently.
 
 ## Lifecycle of an owed partition
 
 1. **Entering the owed set.** A partition becomes owed (`owed`) when its read returns no rows and was not ignored by an error handler (for example, an ignored `404` treats the resource as absent rather than late), or when one of its rows has a landed file status of `deferred`, `failed`, `expired`, or `skipped` with reason `no_url`.
-2. **Retry pass.** After reading normal parent partitions, the run processes due owed entries oldest-first up to `max_retries_per_run`. The retry pass stops early — preserving remaining due entries as `postponed` — when the run's request or time budget runs low. Retry requests count against all connection and shared request budgets.
+2. **Retry pass.** After reading normal parent partitions, the run processes due owed entries oldest-first up to `max_retries_per_run`. The retry pass stops early — preserving remaining due entries as `postponed` — when the run's request or time budget runs low. Retry requests count against all pipeline and shared request budgets.
 3. **Backoff schedule.** Wait durations stay at `initial_backoff` for the first `fast_attempts` (default `1`) retries, then double on each subsequent attempt up to `max_backoff`. Because retries run on scheduled ticks, actual wait time includes up to one polling interval.
 4. **Settling or dropping.**
    - A retry that produces rows whose files (if any) are all settled removes the partition as `landed_late`.
    - An ignored terminal response (such as `404`) removes it as `dropped_gone`.
    - Exceeding `retention` removes it as `dropped_retention`; reaching `max_attempts` removes it as `dropped_attempts`.
-   - Removing `partition_retry` from the connection drops the stored set on the next run (`dropped_disabled`).
+   - Removing `partition_retry` from the pipeline drops the stored set on the next run (`dropped_disabled`).
 
 ## State bounds and failure behavior
 
@@ -68,6 +68,6 @@ With `otel-otlp` enabled, the `runnel.partition_retries` counter exports each ou
 
 ## Limits
 
-- The owed set stores the partition identifier value (not only a digest) inside the connection's control store so later runs can re-issue the request; enable `partition_retry` only when storing that parent key in control state is acceptable.
+- The owed set stores the partition identifier value (not only a digest) inside the pipeline's control store so later runs can re-issue the request; enable `partition_retry` only when storing that parent key in control state is acceptable.
 - If a single parent partition can yield multiple child records and one record is ready while another is still preparing, the partition is considered settled once at least one settled row lands; partial child-list readiness is not tracked per child item.
 - Setting `max_attempts` is recommended for sources where some parent items permanently lack media or child data, so permanently unsettled partitions do not occupy owed-set capacity until `retention` expires.

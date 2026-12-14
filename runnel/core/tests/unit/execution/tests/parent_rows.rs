@@ -49,8 +49,8 @@ fn plan_of(children: Vec<Value>, parents: &[&str], budget: usize) -> ExecutionPl
         "check":{"type":"CheckStream","stream_names":[streams[0]["name"]]},
         "streams":streams
     });
-    let connection = json!({"id":"test","streams":selected});
-    let mut plan = compile(&source, &connection).unwrap();
+    let pipeline = json!({"id":"test","streams":selected});
+    let mut plan = compile(&source, &pipeline).unwrap();
     plan.parent_cache_bytes = budget;
     plan
 }
@@ -349,8 +349,8 @@ fn diamond_plan(layers: usize) -> ExecutionPlan {
         "check":{"type":"CheckStream","stream_names":[top]},
         "streams":streams
     });
-    let connection = json!({"id":"test","streams":[{"name":top,"sync_mode":"full_refresh"}]});
-    compile(&source, &connection).unwrap()
+    let pipeline = json!({"id":"test","streams":[{"name":top,"sync_mode":"full_refresh"}]});
+    compile(&source, &pipeline).unwrap()
 }
 
 fn index_of(plan: &ExecutionPlan, name: &str) -> usize {
@@ -498,8 +498,8 @@ fn paged_parent_fields_can_exceed_the_derived_partition_memory_budget() {
     });
     let source = json!({"type":"DeclarativeSource","version":"original-version",
         "check":{"type":"CheckStream","stream_names":["c1"]},"streams":[child]});
-    let connection = json!({"id":"test","streams":[{"name":"c1","sync_mode":"full_refresh"}]});
-    let mut plan = compile(&source, &connection).unwrap();
+    let pipeline = json!({"id":"test","streams":[{"name":"c1","sync_mode":"full_refresh"}]});
+    let mut plan = compile(&source, &pipeline).unwrap();
     plan.set_resources(ResourceLimits {
         memory_bytes: 4 * 1024 * 1024,
         batch_records: 50,
@@ -561,8 +561,8 @@ fn incremental_child_plan(budget: usize) -> ExecutionPlan {
         "check":{"type":"CheckStream","stream_names":["c1"]},
         "streams":[child, parent]
     });
-    let connection = json!({"id":"test","streams":[{"name":"c1","sync_mode":"incremental"}]});
-    let mut plan = compile(&source, &connection).unwrap();
+    let pipeline = json!({"id":"test","streams":[{"name":"c1","sync_mode":"incremental"}]});
+    let mut plan = compile(&source, &pipeline).unwrap();
     plan.parent_cache_bytes = budget;
     plan
 }

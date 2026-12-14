@@ -13,7 +13,7 @@ const MAX_NAME_BYTES: usize = 128;
 const MAX_VALUE_BYTES: usize = 65_536;
 
 /// Variables that hold a serve bearer token or its digest. A document must never read them
-/// through `env:`: the one who writes a Connection, Source or Destination is not the one who holds
+/// through `env:`: the one who writes a Pipeline, Source or Destination is not the one who holds
 /// the token.
 pub const RESERVED_VARIABLES: [&str; 8] = [
     "RUNNEL_SERVE_AUTH_TOKEN",

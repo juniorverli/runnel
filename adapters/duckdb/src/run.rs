@@ -65,7 +65,7 @@ pub fn run_duckdb_with_ports(
         runnel_core::commit::HistoryReadContext::new(Duration::from_secs(10), Some(cancellation));
     match runnel_core::commit::prior_terminal_with_history(
         control,
-        &loaded.connection_id,
+        &loaded.pipeline_id,
         run_id,
         expired_before,
         &mut history,
@@ -75,13 +75,13 @@ pub fn run_duckdb_with_ports(
             return Ok((*manifest, true));
         }
         Some(PriorRun::Terminal(_)) => {}
-        Some(PriorRun::Active) => return Err(RunFailure::Execution("connection_active")),
+        Some(PriorRun::Active) => return Err(RunFailure::Execution("pipeline_active")),
         Some(_) => return Err(RunFailure::Execution("control_state_invalid")),
         None => {}
     }
     runnel_core::commit::recover_before_run_with_history(
         control,
-        &loaded.connection_id,
+        &loaded.pipeline_id,
         expired_before,
         &mut history,
     )?;
@@ -110,7 +110,7 @@ pub fn run_duckdb_with_ports(
         .map_err(|_| RunFailure::Execution("destination_invalid"))?;
     record_external_output_schema(
         control,
-        &loaded.connection_id,
+        &loaded.pipeline_id,
         &identity,
         &config.schema,
         Duration::from_secs(10),
@@ -126,7 +126,7 @@ pub fn run_duckdb_with_ports(
     // across runs and reads no checkpoint of its own.
     let repair = loaded.plan.repair().cloned();
     if let Some(repair) = &repair {
-        sink = sink.with_repair_commits(config.clone(), &loaded.connection_id);
+        sink = sink.with_repair_commits(config.clone(), &loaded.pipeline_id);
         if repair.dedup != runnel_core::commit::RepairDedup::None {
             sink = sink.with_required_primary_keys(true);
         }
@@ -135,13 +135,13 @@ pub fn run_duckdb_with_ports(
         // read here, from the pointer as the run starts.
         let proofs = pointer_continuation_proofs(
             control,
-            &loaded.connection_id,
+            &loaded.pipeline_id,
             &config,
             &loaded.plan.selected_stream_descriptors(),
         )?;
         sink = sink
             .with_evolutions(proofs)
-            .with_checkpoint_commits(config.clone(), &loaded.connection_id);
+            .with_checkpoint_commits(config.clone(), &loaded.pipeline_id);
     }
     // A completed extraction of this run_id whose publication failed is reused
     // when its digest verifies; otherwise the run extracts again.
@@ -166,7 +166,7 @@ pub fn run_duckdb_with_ports(
         repair.is_some() || loaded.commit_granularity == runnel_core::CommitGranularity::Window;
     let execution = loaded.plan.execute_or_resume_selected_streams(
         control,
-        &loaded.connection_id,
+        &loaded.pipeline_id,
         run_id.to_owned(),
         attempt_id.to_owned(),
         owner,
@@ -196,7 +196,7 @@ pub fn run_duckdb_with_ports(
             let publication_timeout = control
                 .supervise_lease(context.source_completed_at, context.publisher_budget)
                 .map_err(CommittedExecutionError::Commit)?;
-            let pointer_path = runnel_core::commit::pointer_path(&context.connection_id);
+            let pointer_path = runnel_core::commit::pointer_path(&context.pipeline_id);
             let pointer_object = control
                 .read(&pointer_path, Duration::from_secs(10))
                 .map_err(CommittedExecutionError::Commit)?
@@ -223,7 +223,7 @@ pub fn run_duckdb_with_ports(
                 })
                 .cloned()
                 .ok_or(CommittedExecutionError::Commit(CommitError::FencedOwner))?;
-            let connection_id = context.connection_id.clone();
+            let pipeline_id = context.pipeline_id.clone();
             let run_id = context.run_id.clone();
             let attempt_id = context.attempt_id.clone();
             let owner = context.owner.clone();
@@ -234,10 +234,12 @@ pub fn run_duckdb_with_ports(
                 .destination_input
                 .with_memory_estimate(context.outcome.report.memory);
             let streams = loaded.plan.selected_stream_descriptors();
-            let proofs = continuation_proofs(control, &connection_id, &pointer, &config, &streams)
+            let proofs = continuation_proofs(control, &pipeline_id, &pointer, &config, &streams)
                 .map_err(CommittedExecutionError::Commit)?;
             validate_append_targets(&pointer, &config, &streams, &proofs)
                 .map_err(CommittedExecutionError::Commit)?;
+            // The publication retypes the columns of a widening the policy approved.
+            let staged = staged.with_evolutions(proofs.clone());
             // A table written before the output contract has another layout and another
             // identity: it is refused with the same diagnostic as a changed identity.
             if staged
@@ -278,7 +280,7 @@ pub fn run_duckdb_with_ports(
             let mut receipt = staged
                 .publish(
                     &config,
-                    &connection_id,
+                    &pipeline_id,
                     &active,
                     &checkpoints,
                     limits,
@@ -297,7 +299,7 @@ pub fn run_duckdb_with_ports(
             attach_proofs(&mut receipt, &proofs);
             publish_receipt(
                 control,
-                &connection_id,
+                &pipeline_id,
                 &run_id,
                 &attempt_id,
                 &owner,
@@ -313,7 +315,7 @@ pub fn run_duckdb_with_ports(
         Ok(_) => {
             let manifest = materialize_run_manifest(
                 control,
-                &loaded.connection_id,
+                &loaded.pipeline_id,
                 run_id,
                 Duration::from_secs(10),
             )?;
@@ -327,7 +329,7 @@ pub fn run_duckdb_with_ports(
         }
         Err(error) => {
             if let Ok(Some(PriorRun::Terminal(manifest))) =
-                runnel_core::commit::prior_terminal_snapshot(control, &loaded.connection_id, run_id)
+                runnel_core::commit::prior_terminal_snapshot(control, &loaded.pipeline_id, run_id)
                 // An earlier attempt's expired outcome is not this attempt's result.
                 && !(runnel_core::commit::ended_by_expiry(&manifest)
                     && manifest.attempt_id != attempt_id)
@@ -336,12 +338,12 @@ pub fn run_duckdb_with_ports(
             }
             if let Some(mut receipt) = crate::read_durable_receipt(
                 control,
-                &loaded.connection_id,
+                &loaded.pipeline_id,
                 run_id,
                 attempt_id,
                 Duration::from_secs(10),
             )? {
-                let pointer_path = runnel_core::commit::pointer_path(&loaded.connection_id);
+                let pointer_path = runnel_core::commit::pointer_path(&loaded.pipeline_id);
                 if let Some(pointer_object) =
                     control.read(&pointer_path, Duration::from_secs(10))?
                 {
@@ -386,7 +388,7 @@ pub fn run_duckdb_with_ports(
                         // The receipt's proofs are re-derived from the pointer as it stands now.
                         let proofs = continuation_proofs(
                             control,
-                            &loaded.connection_id,
+                            &loaded.pipeline_id,
                             &pointer,
                             &config,
                             &loaded.plan.selected_stream_descriptors(),
@@ -394,7 +396,7 @@ pub fn run_duckdb_with_ports(
                         attach_proofs(&mut receipt, &proofs);
                         publish_receipt(
                             control,
-                            &loaded.connection_id,
+                            &loaded.pipeline_id,
                             run_id,
                             attempt_id,
                             owner,
@@ -415,7 +417,7 @@ pub fn run_duckdb_with_ports(
                         })?;
                         let manifest = materialize_run_manifest(
                             control,
-                            &loaded.connection_id,
+                            &loaded.pipeline_id,
                             run_id,
                             Duration::from_secs(10),
                         )?;
@@ -439,7 +441,7 @@ pub fn run_duckdb_with_ports(
                 ) => Some((TerminalStatus::Failed, "commit_failed")),
                 CommittedExecutionError::Commit(_) => None,
             } {
-                let pointer_path = runnel_core::commit::pointer_path(&loaded.connection_id);
+                let pointer_path = runnel_core::commit::pointer_path(&loaded.pipeline_id);
                 if let Some(pointer_object) =
                     control.read(&pointer_path, Duration::from_secs(10))?
                     && runnel_core::commit::pointer_bytes_ok(
@@ -463,7 +465,7 @@ pub fn run_duckdb_with_ports(
                     {
                         release_run_for_retry(
                             control,
-                            &loaded.connection_id,
+                            &loaded.pipeline_id,
                             run_id,
                             attempt_id,
                             owner,
@@ -474,7 +476,7 @@ pub fn run_duckdb_with_ports(
                     } else {
                         finish_failed_run(
                             control,
-                            &loaded.connection_id,
+                            &loaded.pipeline_id,
                             run_id,
                             attempt_id,
                             owner,
@@ -507,12 +509,13 @@ fn appends(
     Ok(matches!(mode, WriteMode::Append | WriteMode::AppendDeduped))
 }
 
-/// The proof, per append stream, that this run's identity continues the view the pointer
-/// holds under another identity. A change the core cannot show additive gets no proof, and
-/// [`validate_append_targets`] refuses it.
+/// The proof, per stream, that this run's identity continues the view the pointer holds under
+/// another identity. A table outlives an overwrite, so a change of its columns (an added column,
+/// a widening the policy approved) is carried in every mode. A change the core cannot show
+/// continues the view gets no proof, and [`validate_append_targets`] refuses it for an append.
 fn continuation_proofs(
     control: &mut impl CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     pointer: &CommitPointer,
     config: &crate::DestinationConfig,
     streams: &[runnel_core::execution::SelectedStreamDescriptor],
@@ -522,9 +525,6 @@ fn continuation_proofs(
         .map_err(|_| CommitError::InvalidPreparedOutput)?;
     let mut proofs = BTreeMap::new();
     for stream in streams {
-        if !appends(config, stream)? {
-            continue;
-        }
         let Some(view) = pointer.external_streams.get(&stream.stream_key) else {
             continue;
         };
@@ -533,7 +533,7 @@ fn continuation_proofs(
         }
         if let Some(proof) = external_evolution_proof(
             control,
-            connection_id,
+            pipeline_id,
             &view.identity,
             &identity,
             Duration::from_secs(10),
@@ -548,11 +548,11 @@ fn continuation_proofs(
 /// unreadable pointer continues nothing; the publication refuses what it cannot continue.
 fn pointer_continuation_proofs(
     control: &mut impl CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     config: &crate::DestinationConfig,
     streams: &[runnel_core::execution::SelectedStreamDescriptor],
 ) -> Result<BTreeMap<String, EvolutionProof>, CommitError> {
-    let pointer_path = runnel_core::commit::pointer_path(connection_id);
+    let pointer_path = runnel_core::commit::pointer_path(pipeline_id);
     let Some(object) = control.read(&pointer_path, Duration::from_secs(10))? else {
         return Ok(BTreeMap::new());
     };
@@ -565,7 +565,7 @@ fn pointer_continuation_proofs(
     if !pointer.has_valid_schema_version() {
         return Ok(BTreeMap::new());
     }
-    continuation_proofs(control, connection_id, &pointer, config, streams)
+    continuation_proofs(control, pipeline_id, &pointer, config, streams)
 }
 
 /// Carry the proofs on the receipt's records, which hold the outputs the pointer publishes.
@@ -618,7 +618,7 @@ fn validate_append_targets(
 #[allow(clippy::too_many_arguments)]
 fn publish_receipt(
     control: &mut impl CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     run_id: &str,
     attempt_id: &str,
     owner: &str,
@@ -626,7 +626,7 @@ fn publish_receipt(
     clock: &dyn Clock,
     receipt: &DuckDbPublishReceipt,
 ) -> Result<(), CommittedExecutionError> {
-    let pointer_path = runnel_core::commit::pointer_path(connection_id);
+    let pointer_path = runnel_core::commit::pointer_path(pipeline_id);
     for _ in 0..8 {
         let now = clock.now();
         let current = control

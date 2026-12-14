@@ -2,7 +2,7 @@
 
 //! `partition_retry` through the object commit path: the owed set rides in the child's committed
 //! cursor state, so it is published by the same pointer CAS as the rows. A run that fails publishes
-//! neither, and only the run that holds the connection's lease reads an owed partition: a second run
+//! neither, and only the run that holds the pipeline's lease reads an owed partition: a second run
 //! that starts meanwhile is refused before any request.
 
 #[path = "unit/tests.rs"]
@@ -28,7 +28,7 @@ use support::{FixtureDir, Store};
 #[allow(dead_code)]
 const BIGQUERY_COMMIT_PREFIX: &str = "bigquery-commits";
 
-const CONNECTION: &str = "survey-memos-retry-commit";
+const PIPELINE: &str = "survey-memos-retry-commit";
 const STREAM: &str = "[null,\"survey_memos\"]";
 const START: &str = "2026-11-21T12:00:00Z";
 const TIMEOUT: Duration = Duration::from_secs(5);
@@ -137,7 +137,7 @@ fn load_configuration_with(
         manifest["config_schema"]["properties"]["parent_step"] = json!({"type":"string"});
         manifest["config_schema"]["properties"]["end_date"] = json!({"type":"string"});
         // The rate is a number in the manifest: a native `api_budget` rate is not a template over
-        // the connection's config, so a slower pace is a different literal.
+        // the pipeline's config, so a slower pace is a different literal.
         manifest["api_budget"] = json!({
             "policies": [{"type": "moving_window", "matchers": [],
                 "rates": [{"limit": pace, "window": "PT1M"}]}]
@@ -157,12 +157,12 @@ fn load_configuration_with(
     } else {
         ""
     };
-    let mut connection = format!(
-        "id: {CONNECTION}\n{output}streams:\n- name: survey_memos\n  sync_mode: incremental\n  partition_retry: {{retention: PT24H, max_retries_per_run: 10}}\nconfig:\n  start_date: '2026-11-21T00:00:00Z'\n{tuning}"
+    let mut pipeline = format!(
+        "id: {PIPELINE}\n{output}streams:\n- name: survey_memos\n  sync_mode: incremental\n  partition_retry: {{retention: PT24H, max_retries_per_run: 10}}\nconfig:\n  start_date: '2026-11-21T00:00:00Z'\n{tuning}"
     );
-    customize(&mut manifest, &mut connection);
+    customize(&mut manifest, &mut pipeline);
     let source = dir.write("source.json", &manifest.to_string());
-    let connection = dir.write("connection.yaml", &connection);
+    let pipeline = dir.write("pipeline.yaml", &pipeline);
     let destination = dir.write(
         "destination.yaml",
         &format!(
@@ -183,7 +183,7 @@ write_mode: append
 "#
         ),
     );
-    support::load_files(&source, &connection, &destination)
+    support::load_files(&source, &pipeline, &destination)
 }
 
 struct Time(DateTime<Utc>, Duration);
@@ -393,7 +393,7 @@ fn run_with_requests(
             ConfiguredRecordSink::new_for_selection(
                 objects,
                 destination,
-                CONNECTION.into(),
+                PIPELINE.into(),
                 run_id.into(),
                 "attempt".into(),
                 BatchLimits {
@@ -433,7 +433,7 @@ fn succeeded(
 fn pointer(store: &mut Store) -> commit::CommitPointer {
     let object = store
         .read(
-            &format!("connections/{CONNECTION}/commit-pointer.json"),
+            &format!("pipelines/{PIPELINE}/commit-pointer.json"),
             TIMEOUT,
         )
         .unwrap()
@@ -459,8 +459,7 @@ fn owed(store: &mut Store) -> Vec<String> {
 
 /// The ids of the committed rows, in order of commit.
 fn rows(store: &mut Store) -> Vec<String> {
-    let Some(view) = commit::resolve_stream_view(store, CONNECTION, STREAM, TIMEOUT).unwrap()
-    else {
+    let Some(view) = commit::resolve_stream_view(store, PIPELINE, STREAM, TIMEOUT).unwrap() else {
         return Vec::new();
     };
     let mut ids = Vec::new();
@@ -550,7 +549,7 @@ fn a_run_that_overlaps_the_retry_is_refused_before_any_request() {
     retrying.nested = Some((&loaded, store.clone(), 2));
     succeeded(run(&loaded, &mut store, "retrying", &mut retrying, 2));
     let (code, requests) = retrying.nested_result.expect("the overlapping run ran");
-    assert_eq!(code, "connection_active");
+    assert_eq!(code, "pipeline_active");
     assert!(requests.is_empty(), "the overlapping run sent {requests:?}");
     assert_eq!(rows(&mut store), ["r1", "r2"]);
     assert!(owed(&mut store).is_empty());
@@ -576,7 +575,7 @@ fn child_checkpoint_keeps_completed_date_parts_and_owed_state_on_failure_and_res
             .any(|value| value == "2026-11-21T03:59:59Z")
     );
 
-    // The same connection resumes under a lower rate, then switches to reading only new data.
+    // The same pipeline resumes under a lower rate, then switches to reading only new data.
     let slower = load_configuration(&dir, true, 60);
     assert_eq!(loaded.plan.output_identity(), slower.plan.output_identity());
     let mut api = Api::new(Answer::Ready);
@@ -644,11 +643,11 @@ fn an_incomplete_parent_response_cannot_advance_the_child_checkpoint() {
 #[test]
 fn data_integrity_multi_stream_window_commit_is_refused_before_extraction() {
     let dir = FixtureDir::new();
-    let result = load_configuration_with(&dir, true, 100, |manifest, connection| {
+    let result = load_configuration_with(&dir, true, 100, |manifest, pipeline| {
         let mut other = manifest["streams"][0].clone();
         other["name"] = json!("other");
         manifest["streams"].as_array_mut().unwrap().insert(0, other);
-        *connection = connection.replace(
+        *pipeline = pipeline.replace(
             "streams:\n",
             "streams:\n- name: other\n  sync_mode: incremental\n",
         );
@@ -667,11 +666,11 @@ fn data_integrity_multi_stream_window_commit_is_refused_before_extraction() {
 #[test]
 fn data_integrity_ignored_child_page_cannot_advance_parent_floor() {
     let dir = FixtureDir::new();
-    let loaded = load_configuration_with(&dir, true, 100, |manifest, connection| {
+    let loaded = load_configuration_with(&dir, true, 100, |manifest, pipeline| {
         manifest["streams"][0]["pagination"] = json!({
             "type": "page_number", "page_size": 1, "page_param": "page", "start_page": 1
         });
-        *connection = connection
+        *pipeline = pipeline
             .lines()
             .filter(|line| !line.contains("partition_retry"))
             .collect::<Vec<_>>()

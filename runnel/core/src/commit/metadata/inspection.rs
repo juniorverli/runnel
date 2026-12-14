@@ -77,12 +77,12 @@ fn reference(
 fn terminals(
     allocations: &mut BTreeMap<String, RecordMetadataAllocationInspection>,
     entries: &[ObjectRef],
-    connection_id: &str,
+    pipeline_id: &str,
     reason: RecordMetadataReference,
 ) {
     for entry in entries {
         if let Some(run) = entry.path.split('/').nth(2)
-            && archive::run_terminal_ref(entry, connection_id, run)
+            && archive::run_terminal_ref(entry, pipeline_id, run)
         {
             reference(allocations, run, reason);
         }
@@ -106,14 +106,14 @@ fn terminals(
 /// cancellation with any surrounding listing; `timeout` caps each individual read.
 pub fn inspect_record_metadata_allocations(
     store: &mut impl CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     run_ids: &[String],
     timeout: Duration,
     history: &mut HistoryReadContext<'_>,
 ) -> Result<RecordMetadataInspection, CommitError> {
     history.check()?;
-    if !valid_segment(connection_id) {
-        return Err(CommitError::InvalidConnectionId);
+    if !valid_segment(pipeline_id) {
+        return Err(CommitError::InvalidPipelineId);
     }
     if run_ids.iter().any(|run| !valid_segment(run)) {
         return Err(CommitError::InvalidPreparedOutput);
@@ -133,7 +133,7 @@ pub fn inspect_record_metadata_allocations(
         .collect();
     let before_segments = history.segments_verified();
     let observed =
-        history.complete(store.read(&pointer_path(connection_id), history.timeout(timeout)?))?;
+        history.complete(store.read(&pointer_path(pipeline_id), history.timeout(timeout)?))?;
     let pointer_generation = observed.as_ref().map(|object| object.generation);
     if let Some(observed) = observed {
         check_pointer_object(&observed).map_err(|error| history.segment_error(error))?;
@@ -172,12 +172,12 @@ pub fn inspect_record_metadata_allocations(
         terminals(
             &mut allocations,
             &pointer.terminal_outcomes,
-            connection_id,
+            pipeline_id,
             RecordMetadataReference::InlineTerminal,
         );
         archive::walk_with_history(
             store,
-            connection_id,
+            pipeline_id,
             pointer.archive_head.as_ref(),
             timeout,
             history,
@@ -192,7 +192,7 @@ pub fn inspect_record_metadata_allocations(
                 terminals(
                     &mut allocations,
                     &segment.terminal_outcomes,
-                    connection_id,
+                    pipeline_id,
                     RecordMetadataReference::ArchivedTerminal,
                 );
                 Ok(None::<()>)
@@ -202,7 +202,7 @@ pub fn inspect_record_metadata_allocations(
     let mut allocation_bytes = 0_u64;
     for (run, allocation) in &mut allocations {
         let observed = history.complete(store.read(
-            &super::allocation_path(connection_id, run),
+            &super::allocation_path(pipeline_id, run),
             history.timeout(timeout)?,
         ))?;
         if let Some(observed) = observed {
@@ -212,7 +212,7 @@ pub fn inspect_record_metadata_allocations(
             };
             let decoded =
                 read_allocation(observed).map_err(|error| history.segment_error(error))?;
-            if decoded.connection_id != connection_id || decoded.run_id != *run {
+            if decoded.pipeline_id != pipeline_id || decoded.run_id != *run {
                 return Err(history.segment_error(CommitError::InvalidPointer));
             }
             allocation_bytes = allocation_bytes.saturating_add(object.bytes);

@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Item 3 of the cloud proof: a runnel-view derived connection reads the origin's committed
+# Item 3 of the cloud proof: a runnel-view derived pipeline reads the origin's committed
 # view from GCS, in append_deduped mode (the M3 rule: rows keyed on _runnel_raw_id). Steps: first
 # read, incremental read after a second origin extract, replay after a state reset, and a read while
 # the origin commits. After each step the derived output is compared with the origin's Parquet: the
 # row counts, and the sets of _runnel_raw_id in both directions.
 #
-# The derived connection must start with no control state: cleanup.sh with CLOUD_PROOF_ONLY, or a fresh
+# The derived pipeline must start with no control state: cleanup.sh with CLOUD_PROOF_ONLY, or a fresh
 # name, before the first step.
 #
 #   CLOUD_PROOF_WORK=$HOME/runnel-proof-work/run2 CLOUD_PROOF_BIN=$HOME/runnel-proof-bin/integration/runnel ./item3-view.sh
@@ -18,7 +18,7 @@ cloud_proof_require_cloud
 
 ORIGIN=runnel-e2e-pokemon
 DERIVED=runnel-e2e-derived
-ORIGIN_CONFIG="$CLOUD_PROOF_WORK/configs/origin/connection.yaml"
+ORIGIN_CONFIG="$CLOUD_PROOF_WORK/configs/origin/pipeline.yaml"
 DERIVED_PROJECT="$CLOUD_PROOF_WORK/configs/derived/runnel.yaml"
 OUT="$CLOUD_PROOF_WORK/item3"
 mkdir -p -- "$OUT"
@@ -30,7 +30,7 @@ cloud_proof_require_fresh "$DERIVED"
 run_origin() {
     local label="$1" status
     set +e
-    "$CLOUD_PROOF_BIN" run --connection "$ORIGIN_CONFIG" --json >"$OUT/$label.stdout" 2>"$OUT/$label.stderr"
+    "$CLOUD_PROOF_BIN" run --pipeline "$ORIGIN_CONFIG" --json >"$OUT/$label.stdout" 2>"$OUT/$label.stderr"
     status=$?
     set -e
     if [[ $status -ne 0 ]]; then
@@ -39,7 +39,7 @@ run_origin() {
     fi
 }
 
-# Runs the derived connection once and prints its exit status.
+# Runs the derived pipeline once and prints its exit status.
 run_derived() {
     local label="$1" status
     set +e
@@ -99,7 +99,7 @@ cloud_proof_check "step 2 derived gains exactly the newest origin object's rows"
 
 echo "proof: step 3 replay after a state reset (M3 dedup)" >&2
 set +e
-"$CLOUD_PROOF_BIN" state reset --connection "$CLOUD_PROOF_WORK/configs/derived/connection.yaml" \
+"$CLOUD_PROOF_BIN" state reset --pipeline "$CLOUD_PROOF_WORK/configs/derived/pipeline.yaml" \
     --stream-key "$CLOUD_PROOF_STREAM_KEY" --confirm-stream "$CLOUD_PROOF_STREAM_KEY" >"$OUT/reset.stdout" 2>"$OUT/reset.stderr"
 reset_status=$?
 set -e

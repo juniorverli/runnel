@@ -1,15 +1,15 @@
 //! The polling deadline of an `AsyncRetriever` comes from `polling_job_timeout`, which may read
-//! the connection's config.
+//! the pipeline's config.
 use super::*;
 
 fn never_finishing_job(
     timeout: Value,
     config: Value,
 ) -> (Result<ExecutionOutcome>, AsyncHttp, Time) {
-    let (mut source, mut connection) = async_documents();
+    let (mut source, mut pipeline) = async_documents();
     source["streams"][0]["retriever"]["polling_job_timeout"] = timeout;
-    connection["config"] = config;
-    let plan = compile(&source, &connection).expect("the timeout compiles");
+    pipeline["config"] = config;
+    let plan = compile(&source, &pipeline).expect("the timeout compiles");
     let mut control = AsyncControl {
         run_id: "run-1".into(),
         ..Default::default()
@@ -73,9 +73,9 @@ fn a_timeout_template_that_is_not_a_whole_number_of_minutes_is_refused() {
         ("{{ config['job_minutes'] }}", json!({"job_minutes": 0})),
         ("{{ config['job_minutes'] }}", json!({"job_minutes": 1441})),
     ] {
-        let (mut source, mut connection) = async_documents();
+        let (mut source, mut pipeline) = async_documents();
         source["streams"][0]["retriever"]["polling_job_timeout"] = json!(template);
-        connection["config"] = config;
-        assert!(compile(&source, &connection).is_err(), "{template}");
+        pipeline["config"] = config;
+        assert!(compile(&source, &pipeline).is_err(), "{template}");
     }
 }

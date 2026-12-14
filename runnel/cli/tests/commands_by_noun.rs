@@ -305,6 +305,10 @@ fn u7_t16_destination_list_and_describe() {
     for entry in listed["destinations"].as_array().unwrap() {
         assert!(entry["available"].is_boolean(), "{entry}");
         assert!(entry["destination_type"].is_string(), "{entry}");
+        assert!(
+            ["stable", "experimental"].contains(&entry["stability"].as_str().unwrap()),
+            "{entry}"
+        );
         if entry["available"] == json!(false) {
             assert!(
                 entry["feature"].is_string() || entry.get("feature").is_none(),
@@ -314,10 +318,16 @@ fn u7_t16_destination_list_and_describe() {
     }
     let text = runnel(&empty.0, &["destination", "list"]);
     assert!(
-        stdout(&text).starts_with("ID\tDESTINATION TYPE\tAVAILABLE\n"),
+        stdout(&text).starts_with("ID\tDESTINATION TYPE\tAVAILABLE\tSTABILITY\n"),
         "{}",
         stdout(&text)
     );
+    assert!(
+        stdout(&text).contains("\tpubsub\t") && stdout(&text).contains("\texperimental\n"),
+        "{}",
+        stdout(&text)
+    );
+    assert!(stdout(&text).contains("\tstable\n"), "{}", stdout(&text));
 
     let output = runnel(&empty.0, &["--json", "destination", "describe", "local"]);
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
@@ -325,6 +335,7 @@ fn u7_t16_destination_list_and_describe() {
     assert_eq!(described["role"], "destination");
     assert_eq!(described["id"], "local");
     assert_eq!(described["destination_type"], "local");
+    assert_eq!(described["stability"], "stable");
     assert_eq!(
         described["write_modes"],
         json!(["append", "overwrite", "append_deduped", "overwrite_deduped"])
@@ -406,23 +417,23 @@ fn u7_t17_removed_commands_leave_a_stub_that_names_the_new_path() {
         ),
         (
             &["init", "--source", "pokeapi", "--destination", "local"],
-            "RNL-COMMAND-MOVED: init moved to runnel connection create (runnel source list for --list-sources, runnel manifest import for --manifest and --openapi)\n",
+            "RNL-COMMAND-MOVED: init moved to runnel pipeline create (runnel source list for --list-sources, runnel manifest import for --manifest and --openapi)\n",
         ),
         (
             &["read", "--source", "manifest.yaml", "--stream", "items"],
-            "RNL-COMMAND-MOVED: read --source moved to runnel connection create, then runnel read --connection <file>\n",
+            "RNL-COMMAND-MOVED: read --source moved to runnel pipeline create, then runnel read --pipeline <file>\n",
         ),
         (
             &["read", "--source", "official:pokeapi"],
-            "RNL-COMMAND-MOVED: read --source moved to runnel connection create, then runnel read --connection <file>\n",
+            "RNL-COMMAND-MOVED: read --source moved to runnel pipeline create, then runnel read --pipeline <file>\n",
         ),
         (
             &["destination", "check", "--destination", "destination.yaml"],
-            "RNL-COMMAND-MOVED: destination check --destination moved to runnel destination check --connection <file>\n",
+            "RNL-COMMAND-MOVED: destination check --destination moved to runnel destination check --pipeline <file>\n",
         ),
         (
             &["init", "--list-sources"],
-            "RNL-COMMAND-MOVED: init moved to runnel connection create (runnel source list for --list-sources, runnel manifest import for --manifest and --openapi)\n",
+            "RNL-COMMAND-MOVED: init moved to runnel pipeline create (runnel source list for --list-sources, runnel manifest import for --manifest and --openapi)\n",
         ),
     ];
     for (args, message) in cases {
@@ -433,82 +444,78 @@ fn u7_t17_removed_commands_leave_a_stub_that_names_the_new_path() {
     }
 }
 
-/// A bundle with one Connection that parses and one that does not.
-fn connections_bundle() -> Scratch {
-    let scratch = Scratch::new("connections");
+/// A bundle with one Pipeline that parses and one that does not.
+fn pipelines_bundle() -> Scratch {
+    let scratch = Scratch::new("pipelines");
     write(
         &scratch.0,
-        "connections/pokemon/connection.yaml",
-        "api_version: runnel/v1\nkind: connection\nid: pokemon\nsource: {\"manifest\":\"pokeapi\"}\ndestination: {\"manifest\":\"local\"}\nstreams: [{\"name\":\"pokemon\",\"sync_mode\":\"full_refresh\"}]\n",
+        "pipelines/pokemon/pipeline.yaml",
+        "api_version: runnel/v1\nkind: pipeline\nid: pokemon\nsource: {\"manifest\":\"pokeapi\"}\ndestination: {\"manifest\":\"local\"}\nstreams: [{\"name\":\"pokemon\",\"sync_mode\":\"full_refresh\"}]\n",
     );
     write(
         &scratch.0,
-        "connections/broken/connection.yaml",
+        "pipelines/broken/pipeline.yaml",
         "api_version: [\n",
     );
-    write(
-        &scratch.0,
-        "connections/notes/readme.txt",
-        "not a connection\n",
-    );
+    write(&scratch.0, "pipelines/notes/readme.txt", "not a pipeline\n");
     scratch
 }
 
 #[test]
-fn u7_t16_connection_list_text_and_json() {
-    let empty = Scratch::new("no-connections");
-    let output = runnel(&empty.0, &["connection", "list"]);
+fn u7_t16_pipeline_list_text_and_json() {
+    let empty = Scratch::new("no-pipelines");
+    let output = runnel(&empty.0, &["pipeline", "list"]);
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     assert_eq!(stdout(&output), "ID\tSOURCE\tDESTINATION\tSTREAMS\tPATH\n");
 
-    let scratch = connections_bundle();
-    let output = runnel(&scratch.0, &["connection", "list"]);
+    let scratch = pipelines_bundle();
+    let output = runnel(&scratch.0, &["pipeline", "list"]);
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     let text = stdout(&output);
     let lines: Vec<&str> = text.lines().collect();
     assert_eq!(lines[0], "ID\tSOURCE\tDESTINATION\tSTREAMS\tPATH");
     assert!(
-        lines[1].starts_with("broken\t-\t-\t-\tconnections/broken/connection.yaml\tRNL-"),
+        lines[1].starts_with("broken\t-\t-\t-\tpipelines/broken/pipeline.yaml\tRNL-"),
         "{text}"
     );
     assert_eq!(
         lines[2],
-        "pokemon\tpokeapi\tlocal\tpokemon\tconnections/pokemon/connection.yaml"
+        "pokemon\tpokeapi\tlocal\tpokemon\tpipelines/pokemon/pipeline.yaml"
     );
     assert_eq!(
         lines.len(),
         3,
-        "a folder with no connection.yaml is not listed: {text}"
+        "a folder with no pipeline.yaml is not listed: {text}"
     );
 
-    let output = runnel(&scratch.0, &["--json", "connection", "list"]);
+    let output = runnel(&scratch.0, &["--json", "pipeline", "list"]);
     let listed = json_of(&output);
     assert_eq!(listed["schema_version"], 1);
-    let connections = listed["connections"].as_array().unwrap();
-    assert_eq!(connections.len(), 2);
-    assert_eq!(connections[0]["id"], "broken");
+    let pipelines = listed["pipelines"].as_array().unwrap();
+    assert_eq!(pipelines.len(), 2);
+    assert_eq!(pipelines[0]["id"], "broken");
     assert!(
-        connections[0]["problem"]
+        pipelines[0]["problem"]
             .as_str()
             .unwrap()
             .starts_with("RNL-")
     );
     assert_eq!(
-        connections[1],
+        pipelines[1],
         json!({
             "id": "pokemon", "source": "pokeapi", "destination": "local",
-            "streams": ["pokemon"], "path": "connections/pokemon/connection.yaml",
+            "streams": ["pokemon"], "path": "pipelines/pokemon/pipeline.yaml",
             "problem": null
         })
     );
 }
 
 #[test]
-fn u7_t16_connection_list_reads_the_bundle_that_dir_names() {
-    let scratch = connections_bundle();
+fn u7_t16_pipeline_list_reads_the_bundle_that_dir_names() {
+    let scratch = pipelines_bundle();
     let elsewhere = Scratch::new("elsewhere");
     let dir = scratch.0.to_str().unwrap();
-    let output = runnel(&elsewhere.0, &["connection", "list", "--dir", dir]);
+    let output = runnel(&elsewhere.0, &["pipeline", "list", "--dir", dir]);
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     assert!(stdout(&output).contains("pokemon\tpokeapi\tlocal"));
 }

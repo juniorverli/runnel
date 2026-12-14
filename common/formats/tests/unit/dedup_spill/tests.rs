@@ -418,7 +418,7 @@ fn committed_object(format: DestinationFormat, schema: &Value, rows: &[Value]) -
     };
     let names = (
         "base".into(),
-        "connection".into(),
+        "pipeline".into(),
         "run".into(),
         "attempt".into(),
     );

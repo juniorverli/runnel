@@ -17,13 +17,13 @@ fn native_manifest(streams: Vec<Value>, check: &[&str]) -> Value {
 #[ignore = "FINDING: the native manifest has no connect_timeout, read_timeout or tcp keepalive field, so the requester transport literals (connect_timeout_in_seconds, read_timeout_in_seconds, use_tcp_keepalive) cannot be written into the manifest this smoke run loads; only the rest of the stream is ported"]
 fn manifest_with_requester_transport_literals_executes_in_synthetic_smoke() {
     let source = native_manifest(vec![native_stream("items", "/items")], &["items"]);
-    let connection = json!({"id":"synthetic-transport", "streams":[{"name":"items","sync_mode":"full_refresh"}], "config":{}, "secrets":{}});
+    let pipeline = json!({"id":"synthetic-transport", "streams":[{"name":"items","sync_mode":"full_refresh"}], "config":{}, "secrets":{}});
     let file = std::env::temp_dir().join(format!(
         "manifest-conformance-transport-{}.json",
         std::process::id()
     ));
     std::fs::write(&file, serde_json::to_vec(&source).unwrap()).unwrap();
-    let observed = smoke(&file, &source, &connection);
+    let observed = smoke(&file, &source, &pipeline);
     std::fs::remove_file(file).unwrap();
     assert_eq!(observed.status, "ok", "{:?}", observed.error);
     assert!(observed.transport_requests > 0);
@@ -44,7 +44,7 @@ fn every_supported_stream_of_a_partial_manifest_runs_and_the_others_are_not_aske
         ],
         &["one"],
     );
-    let connection = json!({"id":"partial-smoke", "config":{}, "secrets":{}});
+    let pipeline = json!({"id":"partial-smoke", "config":{}, "secrets":{}});
     let file = std::env::temp_dir().join(format!(
         "manifest-conformance-partial-{}.json",
         std::process::id()
@@ -54,7 +54,7 @@ fn every_supported_stream_of_a_partial_manifest_runs_and_the_others_are_not_aske
         name: name.to_owned(),
         incremental,
     });
-    let observed = smoke_streams(&file, &source, &connection, &plan);
+    let observed = smoke_streams(&file, &source, &pipeline, &plan);
     std::fs::remove_file(file).unwrap();
     assert_eq!(observed.status, "ok", "{:?}", observed.error);
     assert_eq!(observed.streams_run, Some(2));

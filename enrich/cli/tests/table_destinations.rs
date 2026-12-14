@@ -44,25 +44,25 @@ fn the_stage_enriches_into_its_own_table(
     settings.ops = Ops::Summaries;
     // The fixture writes a local directory: this test replaces it with the table destination.
     settings.destination = Some(destination(&world));
-    let connection = world.write_connection(&settings);
+    let pipeline = world.write_pipeline(&settings);
 
-    let (code, result, stderr) = world.run(&connection, "tables-1");
+    let (code, result, stderr) = world.run(&pipeline, "tables-1");
     assert_eq!(code, Some(0), "{result} {stderr}");
     assert_eq!(result["items"], 2, "{result}");
     // The one table of the run is the stage's: the origin's stream has none.
     assert_eq!(result[key], tables(2), "{result} {stderr}");
 
     // The same key again is the same run, and a new key over the same origin enriches nothing.
-    let (code, replay, stderr) = world.run(&connection, "tables-1");
+    let (code, replay, stderr) = world.run(&pipeline, "tables-1");
     assert_eq!(code, Some(0), "{replay} {stderr}");
     assert_eq!(replay["reused"], true, "{replay}");
-    let (code, idle, stderr) = world.run(&connection, "tables-2");
+    let (code, idle, stderr) = world.run(&pipeline, "tables-2");
     assert_eq!(code, Some(0), "{idle} {stderr}");
     assert!(no_table(&idle[key]), "{idle}");
 
     // One more memo: the table holds three rows, one per memo.
     world.publish_origin("origin-2", &[Memo::stored("r3")]);
-    let (code, second, stderr) = world.run(&connection, "tables-3");
+    let (code, second, stderr) = world.run(&pipeline, "tables-3");
     assert_eq!(code, Some(0), "{second} {stderr}");
     assert_eq!(second["items"], 1, "{second}");
     assert_eq!(second[key], tables(second_count), "{second} {stderr}");

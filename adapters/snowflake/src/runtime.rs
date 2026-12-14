@@ -325,7 +325,7 @@ fn run(invocation: RunInvocation<'_>, transport: &TransportFactory) -> RunResult
     let mut history = commit::HistoryReadContext::new(IO, Some(cancellation));
     match commit::prior_terminal_with_history(
         &mut store,
-        &loaded.connection_id,
+        &loaded.pipeline_id,
         run_id,
         expired,
         &mut history,
@@ -334,26 +334,26 @@ fn run(invocation: RunInvocation<'_>, transport: &TransportFactory) -> RunResult
             return Ok((*manifest, true));
         }
         Some(PriorRun::Terminal(_)) | None => {}
-        Some(PriorRun::Active) => return Err(RunFailure::Execution("connection_active")),
+        Some(PriorRun::Active) => return Err(RunFailure::Execution("pipeline_active")),
         Some(_) => return Err(RunFailure::Execution("control_state_invalid")),
     }
     commit::recover_before_run_with_history(
         &mut store,
-        &loaded.connection_id,
+        &loaded.pipeline_id,
         expired,
         &mut history,
     )?;
     let identity = config.identity()?;
     commit::record_external_output_schema(
         &mut store,
-        &loaded.connection_id,
+        &loaded.pipeline_id,
         &identity,
         &config.schema,
         IO,
     )?;
     commit::record_output_contract_version(
         &mut store,
-        &loaded.connection_id,
+        &loaded.pipeline_id,
         runnel_core::output_contract::CONTRACT_VERSION,
         IO,
     )?;
@@ -362,7 +362,7 @@ fn run(invocation: RunInvocation<'_>, transport: &TransportFactory) -> RunResult
         db.clone(),
         config,
         &loaded.plan,
-        &loaded.connection_id,
+        &loaded.pipeline_id,
         attempt_id,
         loaded.plan.repair().is_some(),
     )?;
@@ -370,7 +370,7 @@ fn run(invocation: RunInvocation<'_>, transport: &TransportFactory) -> RunResult
         .plan
         .execute_or_resume_selected_streams_with_destination_pins(
             &mut store,
-            &loaded.connection_id,
+            &loaded.pipeline_id,
             run_id.into(),
             attempt_id.into(),
             owner,
@@ -426,7 +426,7 @@ fn run(invocation: RunInvocation<'_>, transport: &TransportFactory) -> RunResult
     drop(publisher);
     match result {
         Ok(()) => Ok((
-            commit::materialize_run_manifest(&mut store, &loaded.connection_id, run_id, IO)?,
+            commit::materialize_run_manifest(&mut store, &loaded.pipeline_id, run_id, IO)?,
             false,
         )),
         Err(CommittedExecutionError::Commit(
@@ -439,7 +439,7 @@ fn run(invocation: RunInvocation<'_>, transport: &TransportFactory) -> RunResult
             let mut store =
                 Control::open(db).map_err(|_| RunFailure::from(CommitError::OutcomeUnknown))?;
             if let Some(PriorRun::Terminal(manifest)) =
-                commit::prior_terminal_snapshot(&mut store, &loaded.connection_id, run_id)?
+                commit::prior_terminal_snapshot(&mut store, &loaded.pipeline_id, run_id)?
                 && manifest.attempt_id == attempt_id
                 && manifest.status == TerminalStatus::Succeeded
             {
@@ -455,7 +455,7 @@ fn run(invocation: RunInvocation<'_>, transport: &TransportFactory) -> RunResult
                 // reason.
                 return Err(CommitError::OutcomeUnknown.into());
             }
-            let path = commit::pointer_path(&loaded.connection_id);
+            let path = commit::pointer_path(&loaded.pipeline_id);
             if let Some(object) = store.read(&path, IO)?
                 && let Ok(pointer) = serde_json::from_slice::<CommitPointer>(&object.bytes)
                 && let Some(active) = pointer.active_run
@@ -465,7 +465,7 @@ fn run(invocation: RunInvocation<'_>, transport: &TransportFactory) -> RunResult
             {
                 commit::finish_failed_run(
                     &mut store,
-                    &loaded.connection_id,
+                    &loaded.pipeline_id,
                     run_id,
                     attempt_id,
                     owner,
@@ -507,7 +507,7 @@ fn publish(
         sink.drop_stages();
         return Err(Execution(ExecutionError::EmptyOverwriteRejected));
     }
-    let path = commit::pointer_path(&context.connection_id);
+    let path = commit::pointer_path(&context.pipeline_id);
     let current = store
         .read(&path, remaining().map_err(Commit)?)
         .map_err(Commit)?
@@ -556,7 +556,7 @@ fn publish(
                     evolution = Some(
                         commit::external_evolution_proof(
                             store,
-                            &context.connection_id,
+                            &context.pipeline_id,
                             &previous.identity,
                             &identity,
                             remaining().map_err(Commit)?,
@@ -612,7 +612,7 @@ fn publish(
             })
             .collect(),
         schema_version: commit::POINTER_SCHEMA_VERSION,
-        connection_id: context.connection_id,
+        pipeline_id: context.pipeline_id,
         run_id: context.run_id,
         attempt_id: context.attempt_id,
         created_at: active

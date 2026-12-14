@@ -56,7 +56,7 @@
 //!
 //! A manifest stream with a `streaming` block is read, in a run, by one micro-batch (see
 //! `execution::streaming_read`): the run asks the plan's [`Committer`] for the next batch, hands
-//! the batch's records to the ordinary record pipeline (record selection, transformations,
+//! the batch's records to the ordinary record path (record selection, transformations,
 //! schema checks, mapping, the sink) as one page, and the resumption position becomes the
 //! stream's cursor candidate. The cursor is a sync token (the `SyncTokenCursor` component), so
 //! the commit protocol, the destination capability checks and the state format are the ones

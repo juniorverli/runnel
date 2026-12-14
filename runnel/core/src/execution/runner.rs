@@ -1,4 +1,4 @@
-//! Running a plan: secret resolution, then the per-stream record pipeline
+//! Running a plan: secret resolution, then the per-stream record path
 //! (partitions and intervals, request, retry, decode, record selection,
 //! schema validation, mapping hand-off, and the sink).
 use super::auth::{TokenCache, validate_pin};
@@ -387,6 +387,7 @@ impl ExecutionPlan {
                             report.partitions += output.report.partitions;
                             report.retries += output.report.retries;
                             report.merge_credentials(&output.report);
+                            report.merge_conditional(&output.report);
                             report.incomplete_sampling |= output.report.incomplete_sampling;
                             report.checked_streams += output.report.checked_streams;
                             report.schemas_validated += output.report.schemas_validated;
@@ -616,7 +617,7 @@ impl ExecutionPlan {
     #[allow(clippy::too_many_arguments)]
     pub fn count_repair_from_source(
         &self,
-        connection_id: &str,
+        pipeline_id: &str,
         store: Option<&mut dyn crate::commit::CommitControlPort>,
         decode: &mut super::CommittedRowsVisitor<'_>,
         http: &mut dyn HttpPort,
@@ -643,7 +644,7 @@ impl ExecutionPlan {
         }
         let mut sink = CountSink(decode);
         let mut count_state = repair_dedup::RepairSourceCountState {
-            connection_id: connection_id.to_owned(),
+            pipeline_id: pipeline_id.to_owned(),
             store,
             days: BTreeMap::new(),
             partial: false,
@@ -734,7 +735,7 @@ impl ExecutionPlan {
             if cancellation.is_some_and(|cancel| cancel.is_cancelled()) {
                 return Err(ExecutionError::Cancelled);
             }
-            // Every request of the run, and of each worker forked from it, passes the connection's
+            // Every request of the run, and of each worker forked from it, passes the pipeline's
             // `insecure_http_hosts` first, whatever transport the caller supplied.
             let mut guarded =
                 super::insecure_guard::GuardedHttp::new(http, self.insecure_http_hosts.clone());
@@ -770,7 +771,7 @@ impl ExecutionPlan {
             };
             self.validate_cursor_states(&cursor_states, now)?;
             // A delegating stream that chooses its full-refresh branch (state past
-            // the retention period, unparseable, or a full-refresh connection) rereads
+            // the retention period, unparseable, or a full-refresh pipeline) rereads
             // from its configured start, not from the state it just ruled out.
             let mut cursor_states = cursor_states;
             for index in self.delegated_incremental.keys() {
@@ -1033,7 +1034,7 @@ impl ExecutionPlan {
                     repair_dedup,
                     repair_source_count: repair_source_count.as_mut().map(|state| {
                         repair_dedup::RepairSourceCountState {
-                            connection_id: state.connection_id.clone(),
+                            pipeline_id: state.pipeline_id.clone(),
                             store: state.store.take(),
                             days: BTreeMap::new(),
                             partial: false,
@@ -1148,6 +1149,7 @@ impl ExecutionPlan {
                 .first()
                 .and_then(|index| next_cursor_states.get(index).cloned());
             let mut report = report;
+            super::conditional_get::note_not_modified(&report.not_modified);
             report.memory = usage.memory().metrics();
             sink.source_schema_observations(&report.source_schema_observations);
             for (index, count) in &report.partition_states_evicted_by_stream {

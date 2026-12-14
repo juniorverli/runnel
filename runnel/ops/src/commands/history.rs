@@ -1,4 +1,4 @@
-//! Operator inspection of a connection's pointer and archive chain (`history audit`, read-only),
+//! Operator inspection of a pipeline's pointer and archive chain (`history audit`, read-only),
 //! the repair of its run index (`history index`, a fenced pointer write) and the collection of the
 //! run index objects no pointer reaches (`history index --collect`, a dry run unless `--apply`).
 use runnel_runtime::exit::operator_commit_error;
@@ -31,18 +31,18 @@ enum HistoryCommand {
     Audit(HistoryAuditArgs),
     /// Build the run index of the archive chain in one walk and swap the pointer to it; with
     /// --remove, write the pointer back without the index (both refused while a run holds the
-    /// lease); with --collect, list the objects under the connection's run-index/ prefix that the
+    /// lease); with --collect, list the objects under the pipeline's run-index/ prefix that the
     /// pointer's index does not reach and, with --apply, delete those older than a safety age.
     Index(HistoryIndexArgs),
 }
 
 #[derive(clap::Args)]
 struct HistoryIndexArgs {
-    /// The Connection whose destination holds the run history.
+    /// The Pipeline whose destination holds the run history.
     #[arg(long)]
-    connection: PathBuf,
+    pipeline: PathBuf,
     /// Write the pointer back without its run index, at pointer version 8, so the release before
-    /// the index can run the connection; lookups then walk the archive chain.
+    /// the index can run the pipeline; lookups then walk the archive chain.
     #[arg(long)]
     remove: bool,
     /// Find the run index objects the pointer's index does not reach (superseded by later archive
@@ -58,7 +58,7 @@ struct HistoryIndexArgs {
     /// 8760). Never less than twice the claim deadline (10 s) plus --lease-ttl-seconds.
     #[arg(long, default_value_t = RUN_INDEX_DEFAULT_COLLECT_AGE.as_secs() / 3600, requires = "collect")]
     min_age_hours: u64,
-    /// With --collect, the longest lease any run of the connection can hold (1 to 604800
+    /// With --collect, the longest lease any run of the pipeline can hold (1 to 604800
     /// seconds): a DuckDB or BigQuery run holds its run deadline plus a minute, an object run
     /// 90 seconds. Set it to the longest in use.
     #[arg(long, default_value_t = 3600, requires = "collect")]
@@ -79,9 +79,9 @@ struct HistoryIndexArgs {
 
 #[derive(clap::Args)]
 struct HistoryAuditArgs {
-    /// The Connection whose destination holds the run history.
+    /// The Pipeline whose destination holds the run history.
     #[arg(long)]
-    connection: PathBuf,
+    pipeline: PathBuf,
     /// Total audit deadline, including every archive read (1 to 86400 seconds).
     #[arg(long, default_value_t = 60)]
     timeout_seconds: u64,
@@ -89,24 +89,24 @@ struct HistoryAuditArgs {
     json: bool,
 }
 
-/// The code of a connection with no commit pointer in the destination's control store.
-const CONNECTION_NOT_FOUND: &str = "connection_not_found";
+/// The code of a pipeline with no commit pointer in the destination's control store.
+const PIPELINE_NOT_FOUND: &str = "pipeline_not_found";
 
-/// Require that the connection already has a commit pointer in `control`. A missing pointer is a
+/// Require that the pipeline already has a commit pointer in `control`. A missing pointer is a
 /// refusal naming the store's location, never an empty history.
 fn require_existing_pointer(
     control: &mut runnel_core::destinations::ControlHandle,
-    connection_id: &str,
+    pipeline_id: &str,
 ) -> Result<(), (u8, serde_json::Value)> {
-    let pointer = runnel_core::commit::pointer_path(connection_id);
+    let pointer = runnel_core::commit::pointer_path(pipeline_id);
     match control.read(&pointer, Duration::from_secs(30)) {
         Ok(Some(_)) => Ok(()),
         Ok(None) => Err((
             EXIT_NOT_STARTED,
             serde_json::json!({
-                "code": CONNECTION_NOT_FOUND,
+                "code": PIPELINE_NOT_FOUND,
                 "message": format!(
-                    "no commit pointer for connection {connection_id} under {}",
+                    "no commit pointer for pipeline {pipeline_id} under {}",
                     control.location()
                 ),
             }),
@@ -120,9 +120,11 @@ fn require_existing_pointer(
 
 fn finish_missing(json: bool, message: &str) -> ExitCode {
     if json {
+        // The diagnostic and its code are on stderr; stdout holds the document.
+        eprintln!("{message}");
         println!(
             "{}",
-            with_hint(serde_json::json!({"code": CONNECTION_NOT_FOUND, "message": message}))
+            with_hint(serde_json::json!({"code": PIPELINE_NOT_FOUND, "message": message}))
         );
     } else {
         eprintln!("{message}");
@@ -166,6 +168,10 @@ fn open_history_control(
 /// Print a refusal before any history walk runs. The text names the destination type when present.
 fn refuse(json: bool, value: serde_json::Value, verb: &str) -> ExitCode {
     if json {
+        eprintln!(
+            "History {verb} failed: {}",
+            value["code"].as_str().unwrap_or_default()
+        );
         println!("{}", with_hint(value));
     } else {
         let code = value["code"].as_str().unwrap_or_default();
@@ -185,7 +191,7 @@ fn refuse(json: bool, value: serde_json::Value, verb: &str) -> ExitCode {
 }
 
 fn audit(args: HistoryAuditArgs) -> ExitCode {
-    let loaded = match super::load_connection(Some(&args.connection)) {
+    let loaded = match super::load_pipeline(Some(&args.pipeline)) {
         Ok(loaded) => loaded,
         Err(failure) => {
             return refuse(
@@ -195,7 +201,7 @@ fn audit(args: HistoryAuditArgs) -> ExitCode {
             );
         }
     };
-    let (exit_code, value) = if !runnel_core::commit::valid_segment(&loaded.connection_id)
+    let (exit_code, value) = if !runnel_core::commit::valid_segment(&loaded.pipeline_id)
         || !(1..=86400).contains(&args.timeout_seconds)
     {
         (
@@ -211,7 +217,7 @@ fn audit(args: HistoryAuditArgs) -> ExitCode {
         match open_history_control(&loaded, runnel_core::destinations::ControlAccess::ReadOnly) {
             Ok(Some(mut control)) => audit_with(
                 &mut control,
-                &loaded.connection_id,
+                &loaded.pipeline_id,
                 Duration::from_secs(args.timeout_seconds),
                 &HistoryCancellation,
             ),
@@ -223,6 +229,12 @@ fn audit(args: HistoryAuditArgs) -> ExitCode {
         }
     };
     if args.json {
+        if exit_code != EXIT_SUCCESS {
+            eprintln!(
+                "History audit failed: {}",
+                value["code"].as_str().unwrap_or("history_unavailable")
+            );
+        }
         println!("{}", with_hint(value));
     } else if exit_code == EXIT_SUCCESS {
         println!(
@@ -254,21 +266,21 @@ fn audit(args: HistoryAuditArgs) -> ExitCode {
 
 fn audit_with(
     control: &mut impl CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     timeout: Duration,
     cancellation: &impl CancellationPort,
 ) -> (u8, serde_json::Value) {
     let mut history = HistoryReadContext::new(timeout, Some(cancellation));
     match audit_history(
         control,
-        connection_id,
+        pipeline_id,
         timeout.min(Duration::from_secs(10)),
         &mut history,
     ) {
         Ok(Some(report)) => (EXIT_SUCCESS, serde_json::json!(report)),
         Ok(None) => (
             EXIT_FAILURE,
-            serde_json::json!({"code":"connection_not_found"}),
+            serde_json::json!({"code":"pipeline_not_found"}),
         ),
         Err(error) => {
             let mut value = serde_json::json!({"code":operator_commit_error(&error)});
@@ -280,7 +292,7 @@ fn audit_with(
     }
 }
 
-/// What `history index` does with the connection.
+/// What `history index` does with the pipeline.
 enum IndexMode {
     Build,
     Remove,
@@ -312,7 +324,7 @@ fn collect_options(args: &HistoryIndexArgs) -> Result<CollectOptions, &'static s
 }
 
 fn index(args: HistoryIndexArgs) -> ExitCode {
-    let loaded = match super::load_connection(Some(&args.connection)) {
+    let loaded = match super::load_pipeline(Some(&args.pipeline)) {
         Ok(loaded) => loaded,
         Err(failure) => {
             return refuse(
@@ -335,7 +347,7 @@ fn index(args: HistoryIndexArgs) -> ExitCode {
             EXIT_NOT_STARTED,
             serde_json::json!({"code":"history_scope_invalid","message":message}),
         )
-    } else if !runnel_core::commit::valid_segment(&loaded.connection_id)
+    } else if !runnel_core::commit::valid_segment(&loaded.pipeline_id)
         || !(1..=86400).contains(&args.timeout_seconds)
     {
         (
@@ -358,19 +370,19 @@ fn index(args: HistoryIndexArgs) -> ExitCode {
         match open_history_control(&loaded, access) {
             Ok(Some(mut control)) => {
                 if let Err((code, value)) =
-                    require_existing_pointer(&mut control, &loaded.connection_id)
+                    require_existing_pointer(&mut control, &loaded.pipeline_id)
                 {
-                    if value["code"] == CONNECTION_NOT_FOUND {
+                    if value["code"] == PIPELINE_NOT_FOUND {
                         return finish_missing(
                             args.json,
-                            value["message"].as_str().unwrap_or(CONNECTION_NOT_FOUND),
+                            value["message"].as_str().unwrap_or(PIPELINE_NOT_FOUND),
                         );
                     }
                     (code, value)
                 } else {
                     index_with(
                         &mut control,
-                        &loaded.connection_id,
+                        &loaded.pipeline_id,
                         mode,
                         timeout,
                         &HistoryCancellation,
@@ -381,8 +393,8 @@ fn index(args: HistoryIndexArgs) -> ExitCode {
                 return finish_missing(
                     args.json,
                     &format!(
-                        "no commit pointer for connection {}: the destination control store has not been initialized yet",
-                        loaded.connection_id
+                        "no commit pointer for pipeline {}: the destination control store has not been initialized yet",
+                        loaded.pipeline_id
                     ),
                 );
             }
@@ -390,6 +402,12 @@ fn index(args: HistoryIndexArgs) -> ExitCode {
         }
     };
     if args.json {
+        if exit_code != EXIT_SUCCESS {
+            eprintln!(
+                "History index failed: {}",
+                value["code"].as_str().unwrap_or("history_unavailable")
+            );
+        }
         println!("{}", with_hint(value));
     } else if exit_code == EXIT_SUCCESS {
         println!("{}", index_summary(&value));
@@ -427,9 +445,7 @@ fn index_summary(report: &serde_json::Value) -> String {
             "Run index already covers archive segments 1 to {covers}; nothing was written ({pointer})."
         ),
         "not_archived" => {
-            format!(
-                "The connection has no archive chain to index; nothing was written ({pointer})."
-            )
+            format!("The pipeline has no archive chain to index; nothing was written ({pointer}).")
         }
         "removed" => format!(
             "Run index removed; lookups walk the archive chain until it is built again ({pointer})."
@@ -474,7 +490,7 @@ fn collect_summary(report: &serde_json::Value) -> String {
 
 fn index_with(
     control: &mut impl CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     mode: IndexMode,
     timeout: Duration,
     cancellation: &impl CancellationPort,
@@ -482,9 +498,9 @@ fn index_with(
     let mut history = HistoryReadContext::new(timeout, Some(cancellation));
     let per_read = timeout.min(Duration::from_secs(10));
     let result = match mode {
-        IndexMode::Remove => remove_run_index(control, connection_id, per_read, &mut history)
+        IndexMode::Remove => remove_run_index(control, pipeline_id, per_read, &mut history)
             .map(|report| report.map(|report| serde_json::json!(report))),
-        IndexMode::Build => index_run_history(control, connection_id, per_read, &mut history)
+        IndexMode::Build => index_run_history(control, pipeline_id, per_read, &mut history)
             .map(|report| report.map(|report| serde_json::json!(report))),
         IndexMode::Collect(options) => {
             if !control.collects_objects() {
@@ -492,13 +508,13 @@ fn index_with(
                     EXIT_NOT_STARTED,
                     serde_json::json!({
                         "code":"collection_unsupported",
-                        "message":"This store cannot list objects with the time they were written; use --connection with a gcs destination."
+                        "message":"This store cannot list objects with the time they were written; use --pipeline with a gcs destination."
                     }),
                 );
             }
             collect_run_index(
                 control,
-                connection_id,
+                pipeline_id,
                 &options,
                 chrono::Utc::now(),
                 per_read,
@@ -511,7 +527,7 @@ fn index_with(
         Ok(Some(report)) => (EXIT_SUCCESS, report),
         Ok(None) => (
             EXIT_FAILURE,
-            serde_json::json!({"code":"connection_not_found"}),
+            serde_json::json!({"code":"pipeline_not_found"}),
         ),
         Err(error) => {
             let mut value = serde_json::json!({"code":operator_commit_error(&error)});

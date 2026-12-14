@@ -1,6 +1,6 @@
 //! End-to-end Runnel Enrich stage tests against the three real object-store emulators (`floci-gcp`,
 //! `floci` S3, and `floci-az`): each stage enriches memos from a local origin and writes its
-//! output table as Parquet objects under the stage's own connection in the emulator bucket or
+//! output table as Parquet objects under the stage's own pipeline in the emulator bucket or
 //! container.
 
 #[path = "support/fake_vertex.rs"]
@@ -70,10 +70,10 @@ fn run_stage(name: &str, destination: &str, environment: &[(&str, &str)]) {
     let (fake, _) = responder::start(Script::default());
     let mut settings = Settings::new("surveys-objects", &fake.endpoint);
     settings.destination = Some(destination.to_owned());
-    let connection = world.write_connection(&settings);
+    let pipeline = world.write_pipeline(&settings);
     let mut command = world.enrich(
         &["run", "--json", "--idempotency-key", "emu-objects-1"],
-        &connection,
+        &pipeline,
     );
     command
         .env_remove("RUNNEL_GCS_LOOPBACK_ENDPOINT")

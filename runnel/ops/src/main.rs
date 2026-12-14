@@ -48,11 +48,11 @@ enum Command {
     Attachments(AttachmentsArgs),
     /// Export committed parts to a directory, or decode committed rows as JSON Lines.
     Export(ExportArgs),
-    /// Finish the flat parts publication of a `layout: flat_parts` connection; --prune deletes stray names.
+    /// Finish the flat parts publication of a `layout: flat_parts` pipeline; --prune deletes stray names.
     FlatParts(FlatPartsArgs),
     /// List, or delete with --delete, staged GCS objects no commit references.
     Gc(GcArgs),
-    /// Verify a connection's pointer and archive chain, or repair its run index.
+    /// Verify a pipeline's pointer and archive chain, or repair its run index.
     History(HistoryArgs),
     /// Plan or apply a source-independent rewrite of a committed object stream.
     Repartition(RepartitionArgs),
@@ -76,7 +76,7 @@ const COMMAND_ANNOTATIONS: &[runnel_runtime::help::CommandAnnotation] = {
     &[
         Ann {
             path: &["attachments", "inventory"],
-            takes_documents: &["connection:reads"],
+            takes_documents: &["pipeline:reads"],
             effect: Effect::None,
             effect_flags: &[],
             reaches: &[Reach::Destination],
@@ -84,7 +84,7 @@ const COMMAND_ANNOTATIONS: &[runnel_runtime::help::CommandAnnotation] = {
         },
         Ann {
             path: &["attachments", "sync"],
-            takes_documents: &["connection:reads"],
+            takes_documents: &["pipeline:reads"],
             effect: Effect::WritesDestination,
             effect_flags: &[],
             reaches: &[Reach::Source, Reach::Destination],
@@ -98,7 +98,7 @@ const COMMAND_ANNOTATIONS: &[runnel_runtime::help::CommandAnnotation] = {
         },
         Ann {
             path: &["export"],
-            takes_documents: &["connection:reads"],
+            takes_documents: &["pipeline:reads"],
             effect: Effect::None,
             effect_flags: &[("--out", Effect::WritesFiles)],
             reaches: &[Reach::Destination],
@@ -106,7 +106,7 @@ const COMMAND_ANNOTATIONS: &[runnel_runtime::help::CommandAnnotation] = {
         },
         Ann {
             path: &["flat-parts"],
-            takes_documents: &["connection:reads"],
+            takes_documents: &["pipeline:reads"],
             effect: Effect::WritesDestination,
             effect_flags: &[("--prune", Effect::Deletes)],
             reaches: &[Reach::Destination],
@@ -114,7 +114,7 @@ const COMMAND_ANNOTATIONS: &[runnel_runtime::help::CommandAnnotation] = {
         },
         Ann {
             path: &["gc"],
-            takes_documents: &["connection:reads"],
+            takes_documents: &["pipeline:reads"],
             effect: Effect::None,
             effect_flags: &[("--delete", Effect::Deletes)],
             reaches: &[Reach::Destination],
@@ -122,7 +122,7 @@ const COMMAND_ANNOTATIONS: &[runnel_runtime::help::CommandAnnotation] = {
         },
         Ann {
             path: &["history", "audit"],
-            takes_documents: &["connection:reads"],
+            takes_documents: &["pipeline:reads"],
             effect: Effect::None,
             effect_flags: &[],
             reaches: &[Reach::Destination],
@@ -130,7 +130,7 @@ const COMMAND_ANNOTATIONS: &[runnel_runtime::help::CommandAnnotation] = {
         },
         Ann {
             path: &["history", "index"],
-            takes_documents: &["connection:reads"],
+            takes_documents: &["pipeline:reads"],
             effect: Effect::None,
             effect_flags: &[
                 ("--remove", Effect::ChangesState),
@@ -141,7 +141,7 @@ const COMMAND_ANNOTATIONS: &[runnel_runtime::help::CommandAnnotation] = {
         },
         Ann {
             path: &["repartition", "plan"],
-            takes_documents: &["connection:reads"],
+            takes_documents: &["pipeline:reads"],
             effect: Effect::WritesFiles,
             effect_flags: &[],
             reaches: &[Reach::Destination],
@@ -149,7 +149,7 @@ const COMMAND_ANNOTATIONS: &[runnel_runtime::help::CommandAnnotation] = {
         },
         Ann {
             path: &["repartition", "apply"],
-            takes_documents: &["connection:reads"],
+            takes_documents: &["pipeline:reads"],
             effect: Effect::ChangesState,
             effect_flags: &[],
             reaches: &[Reach::Destination],
@@ -204,7 +204,7 @@ fn command_path_from_args(args: impl IntoIterator<Item = String>) -> Vec<String>
 }
 
 /// If `error` is a removed location flag, return a diagnostic that names the flag, its
-/// replacement (`--connection`), and the command's help path.
+/// replacement (`--pipeline`), and the command's help path.
 fn removed_flag_diagnostic(error: &clap::Error) -> Option<String> {
     if error.kind() != clap::error::ErrorKind::UnknownArgument {
         return None;
@@ -220,34 +220,34 @@ fn removed_flag_diagnostic(error: &clap::Error) -> Option<String> {
         path.get(1).map(String::as_str),
         flag,
     ) {
-        (Some("history"), Some("audit"), "--connection-id") => (
+        (Some("history"), Some("audit"), "--pipeline-id") => (
             "runnel-ops history audit --help",
-            "the connection id is read from the Connection document",
+            "the pipeline id is read from the Pipeline document",
         ),
         (Some("history"), Some("audit"), "--database") => (
             "runnel-ops history audit --help",
-            "the DuckDB path is read from the Connection document",
+            "the DuckDB path is read from the Pipeline document",
         ),
-        (Some("history"), Some("index"), "--connection-id") => (
+        (Some("history"), Some("index"), "--pipeline-id") => (
             "runnel-ops history index --help",
-            "the connection id is read from the Connection document",
+            "the pipeline id is read from the Pipeline document",
         ),
         (Some("history"), Some("index"), "--database") => (
             "runnel-ops history index --help",
-            "the DuckDB path is read from the Connection document",
+            "the DuckDB path is read from the Pipeline document",
         ),
-        (Some("attachments"), Some("inventory"), "--connection-id") => (
+        (Some("attachments"), Some("inventory"), "--pipeline-id") => (
             "runnel-ops attachments inventory --help",
-            "the connection id is read from the Connection document",
+            "the pipeline id is read from the Pipeline document",
         ),
-        (Some("attachments"), Some("sync"), "--connection-id") => (
+        (Some("attachments"), Some("sync"), "--pipeline-id") => (
             "runnel-ops attachments sync --help",
-            "the connection id is read from the Connection document",
+            "the pipeline id is read from the Pipeline document",
         ),
         _ => return None,
     };
     Some(format!(
-        "error: `{flag}` was removed; pass `--connection` ({reason}). See `{help_path}`."
+        "error: `{flag}` was removed; pass `--pipeline` ({reason}). See `{help_path}`."
     ))
 }
 

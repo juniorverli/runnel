@@ -63,24 +63,24 @@ impl CommitControlPort for Store {
 const WINDOW: &str = "window-1";
 const DEFINITION: &str = "definition-1";
 
-/// A nested output run holds its connection's lease, claimed at `claimed_at`: the run the probe
+/// A nested output run holds its pipeline's lease, claimed at `claimed_at`: the run the probe
 /// of the first key of `WINDOW` finds live. Returns the store, the run, the policy and the lease's
 /// deadline.
-fn claimed_nested_run(connection: &str) -> (Store, String, LeasePolicy, DateTime<Utc>) {
+fn claimed_nested_run(pipeline: &str) -> (Store, String, LeasePolicy, DateTime<Utc>) {
     REGISTER.call_once(|| runnel_gcs::register_gcs().expect("the GCS destination registers"));
     let mut store = Store::default();
     let lease = object_run_lease_policy(300).expect("a valid lease policy");
     let claimed_at = DateTime::parse_from_rfc3339("2026-11-18T10:00:00Z")
         .expect("a timestamp")
         .with_timezone(&Utc);
-    let run_id = output_run_id(connection, WINDOW, DEFINITION, 0);
+    let run_id = output_run_id(pipeline, WINDOW, DEFINITION, 0);
     let digest = "0".repeat(64);
     let inputs = ManifestInputs {
         schema_version: MANIFEST_INPUTS_SCHEMA_VERSION,
         source_sha256: digest.clone(),
         source_semantic_sha256: digest.clone(),
-        connection_sha256: digest.clone(),
-        connection_semantic_sha256: digest.clone(),
+        pipeline_sha256: digest.clone(),
+        pipeline_semantic_sha256: digest.clone(),
         destination_sha256: digest.clone(),
         destination_semantic_sha256: digest,
         source_type: None,
@@ -92,7 +92,7 @@ fn claimed_nested_run(connection: &str) -> (Store, String, LeasePolicy, DateTime
     };
     claim_run_with_manifest_inputs(
         &mut store,
-        connection,
+        pipeline,
         &run_id,
         "attempt-a",
         "owner-a",
@@ -101,19 +101,19 @@ fn claimed_nested_run(connection: &str) -> (Store, String, LeasePolicy, DateTime
         std::time::Duration::from_secs(5),
         inputs,
     )
-    .expect("the nested run claims its connection");
+    .expect("the nested run claims its pipeline");
     let deadline = lease.lease_deadline(claimed_at).expect("a deadline");
     (store, run_id, lease, deadline)
 }
 
-/// The run the pointer of `connection` holds active, if any.
-fn active_run_of(store: &Store, connection: &str) -> Option<String> {
+/// The run the pointer of `pipeline` holds active, if any.
+fn active_run_of(store: &Store, pipeline: &str) -> Option<String> {
     let stored = store
         .0
         .lock()
         .unwrap()
         .0
-        .get(&pointer_path(connection))
+        .get(&pointer_path(pipeline))
         .cloned()?;
     parse_pointer_object(&stored)
         .expect("the pointer parses")
@@ -125,42 +125,42 @@ fn active_run_of(store: &Store, connection: &str) -> Option<String> {
 fn probe_at(
     store: &Store,
     lease: LeasePolicy,
-    connection: &str,
+    pipeline: &str,
     now: DateTime<Utc>,
 ) -> Result<Key, ExecutionError> {
     let mut control = store.clone();
     let clock = move || now;
-    probe_key(&mut control, &clock, lease, connection, WINDOW, DEFINITION)
+    probe_key(&mut control, &clock, lease, pipeline, WINDOW, DEFINITION)
 }
 
 #[test]
 fn a_window_without_prior_runs_uses_its_first_key() {
     let (store, _, lease, deadline) = claimed_nested_run("conn--other");
-    let connection = "conn--calls";
-    let expected = output_run_id(connection, WINDOW, DEFINITION, 0);
+    let pipeline = "conn--calls";
+    let expected = output_run_id(pipeline, WINDOW, DEFINITION, 0);
     assert!(matches!(
-        probe_at(&store, lease, connection, deadline),
+        probe_at(&store, lease, pipeline, deadline),
         Ok(Key::Free(key)) if key == expected
     ));
 }
 
 #[test]
 fn a_probe_whose_clock_is_within_the_skew_allowance_leaves_a_live_nested_lease_alone() {
-    let connection = "conn--calls";
-    let (store, run_id, lease, deadline) = claimed_nested_run(connection);
+    let pipeline = "conn--calls";
+    let (store, run_id, lease, deadline) = claimed_nested_run(pipeline);
     // The probing instance reads a clock one second short of the skew allowance past the
     // deadline: the holder may still see its lease as live, so the probe must not take it over.
     let skew = ChronoDuration::from_std(lease.tolerated_clock_skew).expect("a skew");
     let now = deadline + skew - ChronoDuration::seconds(1);
 
-    let outcome = probe_at(&store, lease, connection, now);
+    let outcome = probe_at(&store, lease, pipeline, now);
 
     assert!(
         matches!(outcome, Err(ExecutionError::Lease)),
         "a live nested lease is a lease error, not a key to run"
     );
     assert_eq!(
-        active_run_of(&store, connection),
+        active_run_of(&store, pipeline),
         Some(run_id),
         "the holder's lease is still active"
     );
@@ -168,14 +168,14 @@ fn a_probe_whose_clock_is_within_the_skew_allowance_leaves_a_live_nested_lease_a
 
 #[test]
 fn a_probe_past_the_skew_allowance_recovers_the_expired_nested_lease() {
-    let connection = "conn--calls";
-    let (store, run_id, lease, deadline) = claimed_nested_run(connection);
+    let pipeline = "conn--calls";
+    let (store, run_id, lease, deadline) = claimed_nested_run(pipeline);
     let skew = ChronoDuration::from_std(lease.tolerated_clock_skew).expect("a skew");
     let now = deadline + skew + ChronoDuration::seconds(1);
 
-    match probe_at(&store, lease, connection, now) {
+    match probe_at(&store, lease, pipeline, now) {
         Ok(Key::Free(free)) => assert_eq!(free, run_id, "the expired run's key is free again"),
         Ok(Key::Done(_)) | Err(_) => panic!("an expired nested lease must be recovered"),
     }
-    assert_eq!(active_run_of(&store, connection), None);
+    assert_eq!(active_run_of(&store, pipeline), None);
 }

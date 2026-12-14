@@ -13,7 +13,7 @@ fn parquet_writer_properties_pin_default_codec_and_column_dictionaries() {
         ParquetCodec::SNAPPY
     );
     let identity = PartIdentity {
-        connection_id: "conn",
+        pipeline_id: "conn",
         run_id: "run",
         attempt_id: "attempt",
     };

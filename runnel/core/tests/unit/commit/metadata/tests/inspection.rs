@@ -263,7 +263,7 @@ fn malformed_allocation_or_identity_mismatch_fails_the_entire_inspection() {
     for field in [
         "version",
         "run_id",
-        "connection_id",
+        "pipeline_id",
         "generation",
         "ordinal",
         "base",
@@ -277,7 +277,7 @@ fn malformed_allocation_or_identity_mismatch_fails_the_entire_inspection() {
         match field {
             "version" => value["version"] = 2.into(),
             "run_id" => value["run_id"] = "other".into(),
-            "connection_id" => value["connection_id"] = "other".into(),
+            "pipeline_id" => value["pipeline_id"] = "other".into(),
             "generation" => value["streams"]["items"]["generation_id"] = 0.into(),
             "ordinal" => value["streams"]["items"]["next_ordinal"] = 1.into(),
             "base" => value["based_on"]["items"] = (-1).into(),
@@ -544,7 +544,7 @@ fn invalid_inventory_ids_are_rejected_before_storage_access() {
             &mut HistoryReadContext::new(TIMEOUT, None)
         )
         .unwrap_err(),
-        CommitError::InvalidConnectionId
+        CommitError::InvalidPipelineId
     );
     assert_eq!(store.read_calls, 0);
 }

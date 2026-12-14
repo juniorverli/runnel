@@ -57,7 +57,7 @@ where
     // copies them, so every name in the listing that a publisher running beside this prune created
     // is in a record read afterwards; read before, the record would not hold it and the prune would
     // delete a part that is being published.
-    let (state, generation) = read_state(control, target.connection_id, stream, timeout)?;
+    let (state, generation) = read_state(control, target.pipeline_id, stream, timeout)?;
     let mut pruned = PruneOutcome {
         listed: listed.len() as u64,
         ..PruneOutcome::default()

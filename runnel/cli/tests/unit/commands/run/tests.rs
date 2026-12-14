@@ -5,9 +5,9 @@
 use super::*;
 use chrono::DateTime;
 use runnel_core::commit::{safe_commit_error, safe_execution_error};
-use runnel_core::execution::ConnectionLimits;
 #[cfg(all(feature = "http", any(feature = "gcs", feature = "bigquery")))]
 use runnel_core::execution::Limits;
+use runnel_core::execution::PipelineLimits;
 use sha2::Digest;
 use std::time::Duration;
 #[cfg(all(feature = "gcs", feature = "http"))]
@@ -39,15 +39,15 @@ impl CancellationPort for CancelOnCheck {
 }
 
 #[test]
-fn idempotency_keys_are_validated_and_logical_ids_follow_connection_identity() {
+fn idempotency_keys_are_validated_and_logical_ids_follow_pipeline_identity() {
     assert!(valid_idempotency_key("manual:2026-09-28"));
     assert!(!valid_idempotency_key(""));
     assert!(!valid_idempotency_key("contains space"));
     assert!(!valid_idempotency_key(&"x".repeat(129)));
-    let first = logical_run_id("connection-a", "retry-1");
-    assert_eq!(first, logical_run_id("connection-a", "retry-1"));
-    assert_ne!(first, logical_run_id("connection-a", "retry-2"));
-    assert_ne!(first, logical_run_id("connection-b", "retry-1"));
+    let first = logical_run_id("pipeline-a", "retry-1");
+    assert_eq!(first, logical_run_id("pipeline-a", "retry-1"));
+    assert_ne!(first, logical_run_id("pipeline-a", "retry-2"));
+    assert_ne!(first, logical_run_id("pipeline-b", "retry-1"));
     assert!(Uuid::parse_str(&first).is_ok());
 }
 
@@ -55,20 +55,20 @@ fn idempotency_keys_are_validated_and_logical_ids_follow_connection_identity() {
 fn a_run_chain_continues_only_while_each_run_succeeds_leaving_windows() {
     // The first run keeps the idempotency key's ID; the next ones derive theirs from it.
     assert_eq!(
-        chained_run_id("connection-a", "backfill", 1),
-        logical_run_id("connection-a", "backfill")
+        chained_run_id("pipeline-a", "backfill", 1),
+        logical_run_id("pipeline-a", "backfill")
     );
-    let second = chained_run_id("connection-a", "backfill", 2);
-    assert_eq!(second, chained_run_id("connection-a", "backfill", 2));
-    assert_ne!(second, chained_run_id("connection-a", "backfill", 1));
-    assert_ne!(second, chained_run_id("connection-a", "backfill", 3));
+    let second = chained_run_id("pipeline-a", "backfill", 2);
+    assert_eq!(second, chained_run_id("pipeline-a", "backfill", 2));
+    assert_ne!(second, chained_run_id("pipeline-a", "backfill", 1));
+    assert_ne!(second, chained_run_id("pipeline-a", "backfill", 3));
     let manifest = |status, windows_remaining| runnel_core::commit::RunManifest {
         destination_buffer_peak_bytes: None,
         memory_estimate: None,
         continuation: Default::default(),
         source_schema_observations: Default::default(),
         schema_version: runnel_core::commit::POINTER_SCHEMA_VERSION,
-        connection_id: "connection-a".into(),
+        pipeline_id: "pipeline-a".into(),
         run_id: second.clone(),
         attempt_id: "attempt".into(),
         status,
@@ -112,7 +112,7 @@ fn a_stored_failure_answers_with_its_registered_code() {
         continuation: Default::default(),
         source_schema_observations: Default::default(),
         schema_version: runnel_core::commit::POINTER_SCHEMA_VERSION,
-        connection_id: "connection-a".into(),
+        pipeline_id: "pipeline-a".into(),
         run_id: "run-1".into(),
         attempt_id: "attempt-1".into(),
         status: runnel_core::commit::TerminalStatus::Failed,
@@ -153,7 +153,7 @@ fn an_idle_run_answers_succeeded_and_idle_with_no_manifest() {
         continuation: Default::default(),
         source_schema_observations: Default::default(),
         schema_version: runnel_core::commit::POINTER_SCHEMA_VERSION,
-        connection_id: "connection-a".into(),
+        pipeline_id: "pipeline-a".into(),
         run_id: Uuid::new_v4().to_string(),
         attempt_id: "attempt".into(),
         status: runnel_core::commit::TerminalStatus::Succeeded,
@@ -220,6 +220,67 @@ fn an_idle_run_answers_succeeded_and_idle_with_no_manifest() {
 }
 
 #[test]
+fn a_run_names_the_streams_that_answered_not_modified_and_an_idle_one_still_does() {
+    // The streams are noted by the core, taken by `runnel run` and added to the result of a
+    // succeeded run, which is idle when nothing else was read.
+    let manifest = runnel_core::commit::RunManifest {
+        destination_buffer_peak_bytes: None,
+        memory_estimate: None,
+        continuation: Default::default(),
+        source_schema_observations: Default::default(),
+        schema_version: runnel_core::commit::POINTER_SCHEMA_VERSION,
+        pipeline_id: "pipeline-a".into(),
+        run_id: Uuid::new_v4().to_string(),
+        attempt_id: "attempt".into(),
+        status: runnel_core::commit::TerminalStatus::Succeeded,
+        created_at: chrono::DateTime::UNIX_EPOCH,
+        finished_at: chrono::DateTime::UNIX_EPOCH,
+        configuration: runnel_core::commit::ManifestInputs {
+            destination_type: "gcs".into(),
+            destination_bucket: "safe-bucket".into(),
+            ..Default::default()
+        },
+        counts: Default::default(),
+        outputs: Vec::new(),
+        external_outputs: Vec::new(),
+        cursor_boundaries: Default::default(),
+        safe_error_code: None,
+        http_error: None,
+        execution_failure: None,
+        ended_by_expiry: false,
+        windows_remaining: false,
+        partition_states_evicted: 0,
+        checkpoint_outputs: Vec::new(),
+        dedup_deltas: false,
+        idle: Some(Default::default()),
+        publication_warnings: Vec::new(),
+        partition_retries: Default::default(),
+        repair_stop: None,
+        step_failure: None,
+        transport_kind: None,
+    };
+    let streams = vec!["vehicle_positions".to_owned(), "alerts".to_owned()];
+    let mut value = run_result_value(&manifest, false, None);
+    assert!(value.get("not_modified").is_none());
+    mark_not_modified(&mut value, &manifest, &streams);
+    assert_eq!(value["idle"], true);
+    assert_eq!(
+        value["not_modified"],
+        serde_json::json!(["vehicle_positions", "alerts"])
+    );
+    // No stream answered `304`: nothing is added.
+    let mut value = run_result_value(&manifest, false, None);
+    mark_not_modified(&mut value, &manifest, &[]);
+    assert!(value.get("not_modified").is_none());
+    // A run that did not succeed reports no stream as not modified.
+    let mut failed = manifest.clone();
+    failed.status = runnel_core::commit::TerminalStatus::Failed;
+    let mut value = run_result_value(&failed, false, None);
+    mark_not_modified(&mut value, &failed, &streams);
+    assert!(value.get("not_modified").is_none());
+}
+
+#[test]
 fn signal_cancellation_adapter_observes_the_installed_handler_callback() {
     cancellation::reset();
     assert!(!SignalCancellation.is_cancelled());
@@ -236,7 +297,7 @@ fn cli_failure_projection_never_advertises_partial_outputs() {
         continuation: Default::default(),
         source_schema_observations: Default::default(),
         schema_version: runnel_core::commit::POINTER_SCHEMA_VERSION,
-        connection_id: "safe-connection".into(),
+        pipeline_id: "safe-pipeline".into(),
         run_id: Uuid::new_v4().to_string(),
         attempt_id: Uuid::new_v4().to_string(),
         status: runnel_core::commit::TerminalStatus::Failed,
@@ -410,7 +471,7 @@ fn lifecycle_logs_correlate_safe_run_fields_without_configuration_values() {
     );
     assert_eq!(event["http_error"], serde_json::json!(diagnostic));
     assert_eq!(event["severity"], "ERROR");
-    assert_eq!(event["connection_id"], "orders-prod");
+    assert_eq!(event["pipeline_id"], "orders-prod");
     assert_eq!(
         event["stream_sha256"],
         hex::encode(sha2::Sha256::digest(private_stream.as_bytes()))
@@ -655,7 +716,7 @@ impl runnel_bigquery::BigQueryHttpPort for BigQueryReplies {
                         status: 200,
                         body: serde_json::json!({
                             "schema":{"fields":[]},
-                            "labels":{"runnel-connection":label}
+                            "labels":{"runnel-pipeline":label}
                         })
                         .to_string()
                         .into_bytes(),
@@ -878,15 +939,15 @@ fn bigquery_cli_composes_source_cursor_publication_and_terminal_manifest() {
                 "schema_loader":{"type":"InlineSchemaLoader","schema":{"type":"object","required":["id","date"],"properties":{"id":{"type":"integer"},"date":{"type":"string","format":"date"}}}}}]
             }"#,
         );
-    let connection = fixture.write(
-        "connection.yaml",
+    let pipeline = fixture.write(
+        "pipeline.yaml",
         "id: bq-cli-test\nstreams:\n  - name: items\n    sync_mode: incremental\n",
     );
     let destination = fixture.write(
             "destination.yaml",
             "type: bigquery\nproject_id: test-project\ndataset_id: test_dataset\nlocation: US\ntable_prefix: runnel\nwrite_mode: append\nschema:\n  type: object\n  required: [id, date]\n  properties:\n    id: {type: integer}\n    date: {type: string, format: date}\n",
         );
-    let loaded = load_files(&source, &connection, &destination).unwrap();
+    let loaded = load_files(&source, &pipeline, &destination).unwrap();
     let mut invalid_control = Store::default();
     let invalid_requests = Arc::new(std::sync::Mutex::new(Vec::new()));
     let mut invalid_bigquery = runnel_bigquery::BigQueryRestClient::new(
@@ -978,8 +1039,7 @@ fn bigquery_cli_composes_source_cursor_publication_and_terminal_manifest() {
         }
     );
     let pointer: runnel_core::commit::CommitPointer = serde_json::from_slice(
-        &control.control.lock().unwrap().objects["connections/bq-cli-test/commit-pointer.json"]
-            .bytes,
+        &control.control.lock().unwrap().objects["pipelines/bq-cli-test/commit-pointer.json"].bytes,
     )
     .unwrap();
     assert!(pointer.active_run.is_none());
@@ -1019,7 +1079,7 @@ fn bigquery_cli_composes_source_cursor_publication_and_terminal_manifest() {
     let expected = runnel_bigquery::bigquery_planner::OutputMetadata::from_context(
         &runnel_core::mapping::RecordContext {
             record_offset: 0,
-            connection_id: "bq-cli-test".into(),
+            pipeline_id: "bq-cli-test".into(),
             stream_key: stream_key.clone(),
             generation_id: 1,
             extracted_at: FixedClock.now(),
@@ -1063,22 +1123,22 @@ fn bigquery_load_jobs_stage_rows_from_the_control_bucket_without_streaming_inser
             "schema_loader":{"type":"InlineSchemaLoader","schema":{"type":"object","required":["id","date"],"properties":{"id":{"type":"integer"},"date":{"type":"string","format":"date"}}}}}]
         }"#,
     );
-    let connection = fixture.write(
-        "connection.yaml",
+    let pipeline = fixture.write(
+        "pipeline.yaml",
         "id: bq-load-test\nstreams:\n  - name: items\n    sync_mode: incremental\n",
     );
     let destination = fixture.write(
         "destination.yaml",
         "type: bigquery\nproject_id: test-project\ndataset_id: test_dataset\nlocation: US\ntable_prefix: runnel\nwrite_mode: append\nstaging_method: load_job\nschema:\n  type: object\n  required: [id, date]\n  properties:\n    id: {type: integer}\n    date: {type: string, format: date}\n",
     );
-    let loaded = load_files(&source, &connection, &destination).unwrap();
+    let loaded = load_files(&source, &pipeline, &destination).unwrap();
     let invalid = fixture.write(
         "invalid.yaml",
         &std::fs::read_to_string(&destination)
             .unwrap()
             .replace("load_job", "bulk"),
     );
-    assert!(load_files(&source, &connection, &invalid).is_err());
+    assert!(load_files(&source, &pipeline, &invalid).is_err());
     let mut control = Store::default();
     let requests = Arc::new(std::sync::Mutex::new(Vec::new()));
     // The load job's submission response is lost: the run finds the job by its ID instead
@@ -1191,15 +1251,15 @@ fn bigquery_cli_recovers_expired_intent_after_query_success_evidence_write_fails
                 "schema_loader":{"type":"InlineSchemaLoader","schema":{"type":"object","required":["id","date"],"properties":{"id":{"type":"integer"},"date":{"type":"string","format":"date"}}}}}]
             }"#,
         );
-    let connection = fixture.write(
-        "connection.yaml",
+    let pipeline = fixture.write(
+        "pipeline.yaml",
         "id: bq-recovery-test\nstreams:\n  - name: items\n    sync_mode: incremental\n",
     );
     let destination = fixture.write(
             "destination.yaml",
             "type: bigquery\nproject_id: test-project\ndataset_id: test_dataset\nlocation: US\ntable_prefix: runnel\nwrite_mode: append\nschema:\n  type: object\n  required: [id, date]\n  properties:\n    id: {type: integer}\n    date: {type: string, format: date}\n",
         );
-    let loaded = load_files(&source, &connection, &destination).unwrap();
+    let loaded = load_files(&source, &pipeline, &destination).unwrap();
     let initial_time = DateTime::from_timestamp(1_700_000_000, 0).unwrap();
     let run_id = "bq-recovery-run";
     let attempt_id = "bq-recovery-attempt";
@@ -1241,7 +1301,7 @@ fn bigquery_cli_recovers_expired_intent_after_query_success_evidence_write_fails
         &mut bigquery,
     );
     assert!(matches!(first, Err(RunFailure::Execution(_))));
-    let pointer_path = "connections/bq-recovery-test/commit-pointer.json";
+    let pointer_path = "pipelines/bq-recovery-test/commit-pointer.json";
     let pointer: runnel_core::commit::CommitPointer =
         serde_json::from_slice(&control.control.lock().unwrap().objects[pointer_path].bytes)
             .unwrap();
@@ -1333,15 +1393,15 @@ fn bigquery_cli_recovers_cancelled_intent_without_resubmitting_provider_job() {
                 "schema_loader":{"type":"InlineSchemaLoader","schema":{"type":"object","required":["id","date"],"properties":{"id":{"type":"integer"},"date":{"type":"string","format":"date"}}}}}]
             }"#,
         );
-    let connection = fixture.write(
-            "connection.yaml",
+    let pipeline = fixture.write(
+            "pipeline.yaml",
             "id: bq-cancel-recovery-test\nstreams:\n  - name: items\n    sync_mode: incremental\n  - name: metrics\n    sync_mode: incremental\n",
         );
     let destination = fixture.write(
             "destination.yaml",
             "type: bigquery\nproject_id: test-project\ndataset_id: test_dataset\nlocation: US\ntable_prefix: runnel\nwrite_mode: append\nschema:\n  type: object\n  required: [id, date]\n  properties:\n    id: {type: integer}\n    date: {type: string, format: date}\n",
         );
-    let loaded = load_files(&source, &connection, &destination).unwrap();
+    let loaded = load_files(&source, &pipeline, &destination).unwrap();
     let initial_time = DateTime::from_timestamp(1_700_000_000, 0).unwrap();
     let run_id = "bq-cancel-recovery-run";
     let attempt_id = "bq-cancel-recovery-attempt";
@@ -1384,7 +1444,7 @@ fn bigquery_cli_recovers_cancelled_intent_without_resubmitting_provider_job() {
     );
     assert!(matches!(first, Err(RunFailure::Execution("cancelled"))));
     assert_eq!(source_http.calls, 2);
-    let pointer_path = "connections/bq-cancel-recovery-test/commit-pointer.json";
+    let pointer_path = "pipelines/bq-cancel-recovery-test/commit-pointer.json";
     let pointer: runnel_core::commit::CommitPointer =
         serde_json::from_slice(&control.control.lock().unwrap().objects[pointer_path].bytes)
             .unwrap();
@@ -1454,15 +1514,15 @@ const JOB_ID_CLAIM_SQL: &str = "SELECT 1 AS runnel_job_id_claim";
 #[cfg(all(feature = "bigquery", feature = "http"))]
 fn bigquery_incremental_fixture(
     fixture: &FixtureDir,
-    connection_id: &str,
+    pipeline_id: &str,
 ) -> runnel_core::ValidatedConfiguration {
-    bigquery_incremental_fixture_in_project(fixture, connection_id, "test-project")
+    bigquery_incremental_fixture_in_project(fixture, pipeline_id, "test-project")
 }
 
 #[cfg(all(feature = "bigquery", feature = "http"))]
 fn bigquery_incremental_fixture_in_project(
     fixture: &FixtureDir,
-    connection_id: &str,
+    pipeline_id: &str,
     project_id: &str,
 ) -> runnel_core::ValidatedConfiguration {
     let source = fixture.write(
@@ -1478,15 +1538,15 @@ fn bigquery_incremental_fixture_in_project(
                 "schema_loader":{"type":"InlineSchemaLoader","schema":{"type":"object","required":["id","date"],"properties":{"id":{"type":"integer"},"date":{"type":"string","format":"date"}}}}}]
             }"#,
         );
-    let connection = fixture.write(
-        "connection.yaml",
-        &format!("id: {connection_id}\nstreams:\n  - name: items\n    sync_mode: incremental\n"),
+    let pipeline = fixture.write(
+        "pipeline.yaml",
+        &format!("id: {pipeline_id}\nstreams:\n  - name: items\n    sync_mode: incremental\n"),
     );
     let destination = fixture.write(
             "destination.yaml",
             &format!("type: bigquery\nproject_id: {project_id}\ndataset_id: test_dataset\nlocation: US\ntable_prefix: runnel\nwrite_mode: append\nschema:\n  type: object\n  required: [id, date]\n  properties:\n    id: {{type: integer}}\n    date: {{type: string, format: date}}\n"),
         );
-    load_files(&source, &connection, &destination).unwrap()
+    load_files(&source, &pipeline, &destination).unwrap()
 }
 
 #[cfg(all(feature = "bigquery", feature = "http"))]
@@ -1527,7 +1587,7 @@ fn job_inserts(requests: &CapturedBigQueryRequests) -> Vec<(String, String)> {
 #[cfg(all(feature = "bigquery", feature = "http"))]
 fn read_bq_failure<S: runnel_core::commit::CommitControlPort + ?Sized>(
     store: &mut S,
-    connection: &str,
+    pipeline: &str,
     run: &str,
     attempt: &str,
 ) -> Result<
@@ -1537,7 +1597,7 @@ fn read_bq_failure<S: runnel_core::commit::CommitControlPort + ?Sized>(
     let mut history = runnel_core::commit::HistoryReadContext::new(Duration::from_secs(1), None);
     runnel_bigquery::bigquery_control::read_bigquery_query_failure_with_history(
         store,
-        connection,
+        pipeline,
         run,
         attempt,
         Duration::from_secs(1),
@@ -1671,7 +1731,7 @@ fn bigquery_cli_claims_not_found_job_id_before_failing_and_rejects_late_submissi
         manifest.status,
         runnel_core::commit::TerminalStatus::Succeeded
     );
-    let pointer_path = "connections/bq-claim-test/commit-pointer.json";
+    let pointer_path = "pipelines/bq-claim-test/commit-pointer.json";
     let committed = control.control.lock().unwrap().objects[pointer_path]
         .bytes
         .clone();
@@ -1735,7 +1795,7 @@ fn bigquery_cli_reconciles_real_job_when_job_id_claim_is_a_duplicate() {
         &mut bigquery,
     );
     assert!(matches!(first, Err(RunFailure::Execution(_))));
-    let pointer_path = "connections/bq-claim-duplicate-test/commit-pointer.json";
+    let pointer_path = "pipelines/bq-claim-duplicate-test/commit-pointer.json";
     let pointer: runnel_core::commit::CommitPointer =
         serde_json::from_slice(&control.control.lock().unwrap().objects[pointer_path].bytes)
             .unwrap();
@@ -1831,10 +1891,10 @@ fn bigquery_cli_keeps_run_active_when_duplicate_claim_reveals_a_running_job() {
         Err(RunFailure::Execution(_))
     ));
     // The claim is a duplicate and the real job is still running: no
-    // failure is recorded and the connection stays active.
+    // failure is recorded and the pipeline stays active.
     assert!(matches!(
         run(&mut control, &mut bigquery, 61),
-        Err(RunFailure::Execution("connection_active"))
+        Err(RunFailure::Execution("pipeline_active"))
     ));
     assert!(
         read_bq_failure(
@@ -1906,7 +1966,7 @@ fn bigquery_cli_keeps_run_active_when_job_id_claim_fails() {
         )
         .unwrap()
     };
-    let pointer_path = "connections/bq-claim-fails-test/commit-pointer.json";
+    let pointer_path = "pipelines/bq-claim-fails-test/commit-pointer.json";
     assert!(matches!(
         run(&mut control, &mut bigquery, 0),
         Err(RunFailure::Execution(_))
@@ -1916,7 +1976,7 @@ fn bigquery_cli_keeps_run_active_when_job_id_claim_fails() {
     // the ID is burned, so no failure is recorded and the run stays.
     assert!(matches!(
         run(&mut control, &mut bigquery, 61),
-        Err(RunFailure::Execution("connection_active"))
+        Err(RunFailure::Execution("pipeline_active"))
     ));
     assert!(failure_record(&mut control).is_none());
     let pointer: runnel_core::commit::CommitPointer =
@@ -2043,7 +2103,7 @@ fn bigquery_cli_reports_unowned_target_table_before_any_dml() {
     let mut bigquery = runnel_bigquery::BigQueryRestClient::new(
         BigQueryReplies {
             requests: Arc::clone(&requests),
-            // Another connection's 128-bit hex ownership label.
+            // Another pipeline's 128-bit hex ownership label.
             existing_table_label: Some("f".repeat(32)),
             ..BigQueryReplies::default()
         },
@@ -2074,7 +2134,7 @@ fn bigquery_cli_reports_unowned_target_table_before_any_dml() {
             && (url.ends_with("/tables") || url.contains("/insertAll"))
     }));
     let pointer: runnel_core::commit::CommitPointer = serde_json::from_slice(
-        &control.control.lock().unwrap().objects["connections/bq-owner-test/commit-pointer.json"]
+        &control.control.lock().unwrap().objects["pipelines/bq-owner-test/commit-pointer.json"]
             .bytes,
     )
     .unwrap();
@@ -2123,12 +2183,12 @@ fn extract_stages_bounded_avro_while_dry_run_and_check_never_write() {
                 "record_selector":{"type":"RecordSelector","extractor":{"type":"DpathExtractor","field_path":["items"]}}},
               "schema_loader":{"type":"InlineSchemaLoader","schema":{"type":"object","required":["id"],"properties":{"id":{"type":"integer"}}}}}]}
 "#);
-    let connection = fixture.write(
-        "connection.yaml",
+    let pipeline = fixture.write(
+        "pipeline.yaml",
         "id: synthetic\nstreams:\n  - name: items\n    sync_mode: full_refresh\n",
     );
     let destination = fixture.write("destination.yaml", "type: gcs\nbucket: example-bucket\nprefix: staged\nformat: avro\nwrite_mode: append\nschema:\n  type: object\n  required: [id]\n  properties:\n    id: {type: integer}\n");
-    let mut loaded = load_files(&source, &connection, &destination).unwrap();
+    let mut loaded = load_files(&source, &pipeline, &destination).unwrap();
     let execution_reference = "job:runnel-job/execution:runnel-job-abc";
     attach_cloud_run_execution(&mut loaded, Some(execution_reference.into()));
     let store = Store::default();
@@ -2211,7 +2271,7 @@ fn extract_stages_bounded_avro_while_dry_run_and_check_never_write() {
         ));
     }
     let control_objects = store.control.lock().unwrap();
-    let pointer_bytes = &control_objects.objects["connections/synthetic/commit-pointer.json"].bytes;
+    let pointer_bytes = &control_objects.objects["pipelines/synthetic/commit-pointer.json"].bytes;
     let pointer: runnel_core::commit::CommitPointer =
         serde_json::from_slice(pointer_bytes).unwrap();
     drop(control_objects);
@@ -2233,8 +2293,8 @@ fn extract_stages_bounded_avro_while_dry_run_and_check_never_write() {
         loaded.report.source_semantic_sha256
     );
     assert_eq!(
-        prepared.manifest_inputs.connection_sha256,
-        loaded.report.connection_sha256
+        prepared.manifest_inputs.pipeline_sha256,
+        loaded.report.pipeline_sha256
     );
     assert_eq!(
         prepared.manifest_inputs.destination_sha256,
@@ -2300,7 +2360,7 @@ fn extract_stages_bounded_avro_while_dry_run_and_check_never_write() {
     );
     let active_pointer = control_store
         .read(
-            "connections/synthetic/commit-pointer.json",
+            "pipelines/synthetic/commit-pointer.json",
             Duration::from_secs(5),
         )
         .unwrap()
@@ -2312,7 +2372,7 @@ fn extract_stages_bounded_avro_while_dry_run_and_check_never_write() {
     active.lease_deadline = FixedClock.now() - chrono::Duration::seconds(1);
     control_store
         .compare_and_swap(
-            "connections/synthetic/commit-pointer.json",
+            "pipelines/synthetic/commit-pointer.json",
             Some(active_pointer.generation),
             serde_json::to_vec(&pointer).unwrap(),
             Duration::from_secs(5),
@@ -2415,7 +2475,7 @@ fn extract_stages_bounded_avro_while_dry_run_and_check_never_write() {
     assert_eq!(fenced_http.calls, 1);
     assert_eq!(store.objects.lock().unwrap().len(), 2); // staged but unreachable
     let pointer_bytes =
-        store.control.lock().unwrap().objects["connections/synthetic/commit-pointer.json"]
+        store.control.lock().unwrap().objects["pipelines/synthetic/commit-pointer.json"]
             .bytes
             .clone();
     let final_pointer: runnel_core::commit::CommitPointer =
@@ -2487,15 +2547,15 @@ fn full_refresh_overwrite_deduped_publishes_only_compacted_rows() {
                 "schema_loader":{"type":"InlineSchemaLoader","schema":{"type":"object","required":["id"],"properties":{"id":{"type":"integer"},"value":{"type":"string"}}}}}]
             }"#,
         );
-            let connection = fixture.write(
-                "connection.yaml",
+            let pipeline = fixture.write(
+                "pipeline.yaml",
                 "id: synthetic\nstreams:\n  - name: items\n    sync_mode: full_refresh\n",
             );
             let destination = fixture.write(
             "destination.yaml",
             &format!("type: gcs\nbucket: example-bucket\nformat: {output_format}\nwrite_mode: overwrite_deduped\nschema:\n  type: object\n  required: [id]\n  properties:\n    id: {{type: integer}}\n    value: {{type: string}}\n"),
         );
-            let loaded = load_files(&source, &connection, &destination).unwrap();
+            let loaded = load_files(&source, &pipeline, &destination).unwrap();
             let store = Store::default();
             let mut control = store.clone();
             let lease = runnel_core::commit::LeasePolicy::new(
@@ -2530,7 +2590,7 @@ fn full_refresh_overwrite_deduped_publishes_only_compacted_rows() {
             let pointer: runnel_core::commit::CommitPointer = serde_json::from_slice(
                 &control
                     .read(
-                        "connections/synthetic/commit-pointer.json",
+                        "pipelines/synthetic/commit-pointer.json",
                         Duration::from_secs(5),
                     )
                     .unwrap()
@@ -2653,8 +2713,8 @@ fn gcs_dedup_keeps_the_highest_cursor_row_and_fails_closed_on_bad_cursors() {
     ] {
         let fixture = FixtureDir::new();
         let source = fixture.write("manifest.json", source_text);
-        let connection = fixture.write(
-            "connection.yaml",
+        let pipeline = fixture.write(
+            "pipeline.yaml",
             &format!("id: winner\nstreams:\n  - name: items\n    sync_mode: {sync_mode}\n"),
         );
         let destination = |date: &str| {
@@ -2663,7 +2723,7 @@ fn gcs_dedup_keeps_the_highest_cursor_row_and_fails_closed_on_bad_cursors() {
             )
         };
         let untyped = fixture.write("untyped.yaml", &destination("{type: string}"));
-        let failure = match load_files(&source, &connection, &untyped) {
+        let failure = match load_files(&source, &pipeline, &untyped) {
             Ok(_) => panic!("{write_mode}: an untyped cursor must fail validation"),
             Err(failure) => failure,
         };
@@ -2681,7 +2741,7 @@ fn gcs_dedup_keeps_the_highest_cursor_row_and_fails_closed_on_bad_cursors() {
             "destination.yaml",
             &destination("{type: string, format: date}"),
         );
-        let loaded = load_files(&source, &connection, &typed).unwrap();
+        let loaded = load_files(&source, &pipeline, &typed).unwrap();
         let store = Store::default();
         let mut control = store.clone();
         let (manifest, _) = run_with_ports(
@@ -2708,7 +2768,7 @@ fn gcs_dedup_keeps_the_highest_cursor_row_and_fails_closed_on_bad_cursors() {
             serde_json::from_slice(
                 &control
                     .read(
-                        "connections/winner/commit-pointer.json",
+                        "pipelines/winner/commit-pointer.json",
                         Duration::from_secs(5),
                     )
                     .unwrap()
@@ -2742,7 +2802,7 @@ fn gcs_dedup_keeps_the_highest_cursor_row_and_fails_closed_on_bad_cursors() {
             inner: runnel_formats::ConfiguredRecordSink::new(
                 store.clone(),
                 loaded.plan.destination().unwrap(),
-                loaded.connection_id.clone(),
+                loaded.pipeline_id.clone(),
                 "bad-cursor-run".into(),
                 "bad-cursor-attempt".into(),
                 runnel_formats::BatchLimits::run_default(),
@@ -2752,7 +2812,7 @@ fn gcs_dedup_keeps_the_highest_cursor_row_and_fails_closed_on_bad_cursors() {
         };
         let outcome = loaded.plan.execute_and_commit_selected_streams(
             &mut control,
-            &loaded.connection_id,
+            &loaded.pipeline_id,
             "bad-cursor-run".into(),
             "bad-cursor-attempt".into(),
             "test-worker",
@@ -2823,8 +2883,8 @@ fn gcs_mode_matrix_publishes_the_control_columns_for_non_dedup_modes() {
                         "schema_loader":{"type":"InlineSchemaLoader","schema":{"type":"object","required":["id","date"],"properties":{"id":{"type":"integer"},"date":{"type":"string","format":"date"}}}}}]
                     }"#,
                 );
-            let connection = fixture.write(
-                "connection.yaml",
+            let pipeline = fixture.write(
+                "pipeline.yaml",
                 &format!("id: matrix\nstreams:\n  - name: items\n    sync_mode: {source_mode}\n"),
             );
             let destination = fixture.write(
@@ -2833,7 +2893,7 @@ fn gcs_mode_matrix_publishes_the_control_columns_for_non_dedup_modes() {
                         "type: gcs\nbucket: example-bucket\nformat: {output_format}\nwrite_mode: {write_mode}\nschema:\n  type: object\n  required: [id, date]\n  properties:\n    id: {{type: integer}}\n    date: {{type: string, format: date}}\n"
                     ),
                 );
-            let loaded = load_files(&source, &connection, &destination).unwrap();
+            let loaded = load_files(&source, &pipeline, &destination).unwrap();
             let store = Store::default();
             let mut control = store.clone();
             let lease = runnel_core::commit::LeasePolicy::new(
@@ -2868,7 +2928,7 @@ fn gcs_mode_matrix_publishes_the_control_columns_for_non_dedup_modes() {
             let pointer: runnel_core::commit::CommitPointer = serde_json::from_slice(
                 &control
                     .read(
-                        "connections/matrix/commit-pointer.json",
+                        "pipelines/matrix/commit-pointer.json",
                         Duration::from_secs(5),
                     )
                     .unwrap()
@@ -2934,7 +2994,7 @@ fn deduplicated_gcs_failures_never_publish_staged_replacement() {
             "primary_key":"id",
             "schema_loader":{"type":"InlineSchemaLoader","schema":{"type":"object","required":["id"],"properties":{"id":{"type":"integer"},"value":{"type":"string"}}}}}]
         }"#;
-    let connection_text =
+    let pipeline_text =
         "id: failure-matrix\nstreams:\n  - name: items\n    sync_mode: full_refresh\n";
     let destination_text = "type: gcs\nbucket: example-bucket\nformat: avro\nwrite_mode: overwrite_deduped\nschema:\n  type: object\n  required: [id]\n  properties:\n    id: {type: integer}\n    value: {type: string}\n";
     let lease = runnel_core::commit::LeasePolicy::new(
@@ -2949,9 +3009,9 @@ fn deduplicated_gcs_failures_never_publish_staged_replacement() {
     for failure in ["output_verification", "cancellation_after_compaction"] {
         let fixture = FixtureDir::new();
         let source = fixture.write("manifest.json", source_text);
-        let connection = fixture.write("connection.yaml", connection_text);
+        let pipeline = fixture.write("pipeline.yaml", pipeline_text);
         let destination = fixture.write("destination.yaml", destination_text);
-        let loaded = load_files(&source, &connection, &destination).unwrap();
+        let loaded = load_files(&source, &pipeline, &destination).unwrap();
         let store = Store {
             fail_verify_output: failure == "output_verification",
             ..Store::default()
@@ -3000,7 +3060,7 @@ fn deduplicated_gcs_failures_never_publish_staged_replacement() {
         let pointer: runnel_core::commit::CommitPointer = serde_json::from_slice(
             &control
                 .read(
-                    "connections/failure-matrix/commit-pointer.json",
+                    "pipelines/failure-matrix/commit-pointer.json",
                     Duration::from_secs(5),
                 )
                 .unwrap()
@@ -3041,15 +3101,15 @@ fn incremental_append_deduped_reads_exact_prior_view_and_advances_cursor_with_re
             }"#,
         );
             let destination_schema = "schema:\n  type: object\n  required: [id]\n  properties:\n    id: {type: integer}\n    date: {type: string, format: date}\n    value: {type: string}\n";
-            let full_connection = fixture.write(
-                "full-connection.yaml",
+            let full_pipeline = fixture.write(
+                "full-pipeline.yaml",
                 "id: synthetic\nstreams:\n  - name: items\n    sync_mode: full_refresh\n",
             );
             let full_destination_yaml = format!(
                 "type: gcs\nbucket: example-bucket\nformat: {output_format}\nwrite_mode: append\n{destination_schema}"
             );
             let full_destination = fixture.write("full-destination.yaml", &full_destination_yaml);
-            let full_loaded = load_files(&source, &full_connection, &full_destination).unwrap();
+            let full_loaded = load_files(&source, &full_pipeline, &full_destination).unwrap();
             let store = Store::default();
             let mut control = store.clone();
             let lease = runnel_core::commit::LeasePolicy::new(
@@ -3076,8 +3136,8 @@ fn incremental_append_deduped_reads_exact_prior_view_and_advances_cursor_with_re
             )
             .unwrap();
 
-            let incremental_connection = fixture.write(
-                "incremental-connection.yaml",
+            let incremental_pipeline = fixture.write(
+                "incremental-pipeline.yaml",
                 "id: synthetic\nstreams:\n  - name: items\n    sync_mode: incremental\n",
             );
             let incremental_destination_yaml = format!(
@@ -3088,11 +3148,11 @@ fn incremental_append_deduped_reads_exact_prior_view_and_advances_cursor_with_re
                 &incremental_destination_yaml,
             );
             let incremental_loaded =
-                load_files(&source, &incremental_connection, &incremental_destination).unwrap();
+                load_files(&source, &incremental_pipeline, &incremental_destination).unwrap();
             let original_pointer: runnel_core::commit::CommitPointer = serde_json::from_slice(
                 &control
                     .read(
-                        "connections/synthetic/commit-pointer.json",
+                        "pipelines/synthetic/commit-pointer.json",
                         Duration::from_secs(5),
                     )
                     .unwrap()
@@ -3128,7 +3188,7 @@ fn incremental_append_deduped_reads_exact_prior_view_and_advances_cursor_with_re
                 serde_json::from_slice(
                     &control
                         .read(
-                            "connections/synthetic/commit-pointer.json",
+                            "pipelines/synthetic/commit-pointer.json",
                             Duration::from_secs(5),
                         )
                         .unwrap()
@@ -3169,7 +3229,7 @@ fn incremental_append_deduped_reads_exact_prior_view_and_advances_cursor_with_re
             let pointer: runnel_core::commit::CommitPointer = serde_json::from_slice(
                 &control
                     .read(
-                        "connections/synthetic/commit-pointer.json",
+                        "pipelines/synthetic/commit-pointer.json",
                         Duration::from_secs(5),
                     )
                     .unwrap()
@@ -3279,15 +3339,15 @@ fn a_split_after_a_delivered_page_is_refused_by_a_real_deduplicating_sink_and_pu
             "schema_loader":{"type":"InlineSchemaLoader","schema":{"type":"object","required":["id"],"properties":{"id":{"type":"integer"},"date":{"type":"string","format":"date"},"value":{"type":"string"}}}}}]
         }"#,
     );
-    let connection = fixture.write(
-        "connection.yaml",
+    let pipeline = fixture.write(
+        "pipeline.yaml",
         "id: synthetic\nstreams:\n  - name: items\n    sync_mode: incremental\n",
     );
     let destination = fixture.write(
         "destination.yaml",
         "type: gcs\nbucket: example-bucket\nformat: avro\nwrite_mode: append_deduped\nschema:\n  type: object\n  required: [id]\n  properties:\n    id: {type: integer}\n    date: {type: string, format: date}\n    value: {type: string}\n",
     );
-    let loaded = load_files(&source, &connection, &destination).unwrap();
+    let loaded = load_files(&source, &pipeline, &destination).unwrap();
     let store = Store::default();
     let mut control = store.clone();
     let lease = runnel_core::commit::LeasePolicy::new(
@@ -3328,7 +3388,7 @@ fn a_split_after_a_delivered_page_is_refused_by_a_real_deduplicating_sink_and_pu
     assert!(manifest.outputs.is_empty());
     let pointer = control
         .read(
-            "connections/synthetic/commit-pointer.json",
+            "pipelines/synthetic/commit-pointer.json",
             Duration::from_secs(5),
         )
         .unwrap();
@@ -3410,8 +3470,8 @@ fn an_append_deduped_view_merges_every_n_runs_and_appends_deltas_between() {
             "schema_loader":{"type":"InlineSchemaLoader","schema":{"type":"object","required":["id"],"properties":{"id":{"type":"integer"},"date":{"type":"string","format":"date"},"value":{"type":"string"}}}}}]
         }"#,
     );
-    let connection = fixture.write(
-        "connection.yaml",
+    let pipeline = fixture.write(
+        "pipeline.yaml",
         "id: synthetic\nstreams:\n  - name: items\n    sync_mode: incremental\n",
     );
     let destination = |name: &str, extra: &str| {
@@ -3422,7 +3482,7 @@ fn an_append_deduped_view_merges_every_n_runs_and_appends_deltas_between() {
     };
     let loaded = load_files(
         &source,
-        &connection,
+        &pipeline,
         &destination("every-three.yaml", "compact_every_runs: 3\n"),
     )
     .unwrap();
@@ -3431,7 +3491,7 @@ fn an_append_deduped_view_merges_every_n_runs_and_appends_deltas_between() {
         ("text.yaml", "compact_every_runs: often\n"),
     ] {
         assert!(
-            load_files(&source, &connection, &destination(name, extra)).is_err(),
+            load_files(&source, &pipeline, &destination(name, extra)).is_err(),
             "{name}"
         );
     }
@@ -3439,7 +3499,7 @@ fn an_append_deduped_view_merges_every_n_runs_and_appends_deltas_between() {
         "append.yaml",
         "type: gcs\nbucket: example-bucket\nformat: avro\nwrite_mode: append\ncompact_every_runs: 3\nschema:\n  type: object\n",
     );
-    assert!(load_files(&source, &connection, &appending).is_err());
+    assert!(load_files(&source, &pipeline, &appending).is_err());
     // Without an incremental stream nothing appends between merges.
     let full_refresh = fixture.write(
         "full-refresh.yaml",
@@ -3459,7 +3519,7 @@ fn an_append_deduped_view_merges_every_n_runs_and_appends_deltas_between() {
         let pointer: runnel_core::commit::CommitPointer = serde_json::from_slice(
             &control
                 .read(
-                    "connections/synthetic/commit-pointer.json",
+                    "pipelines/synthetic/commit-pointer.json",
                     Duration::from_secs(5),
                 )
                 .unwrap()
@@ -3574,7 +3634,7 @@ fn an_append_deduped_view_merges_every_n_runs_and_appends_deltas_between() {
         let pointer: runnel_core::commit::CommitPointer = serde_json::from_slice(
             &control
                 .read(
-                    "connections/synthetic/commit-pointer.json",
+                    "pipelines/synthetic/commit-pointer.json",
                     Duration::from_secs(5),
                 )
                 .unwrap()
@@ -3622,15 +3682,15 @@ fn committed_read_lease_run(
             }"#,
         );
     let destination_schema = "schema:\n  type: object\n  required: [id]\n  properties:\n    id: {type: integer}\n    date: {type: string, format: date}\n    value: {type: string}\n";
-    let full_connection = fixture.write(
-        "full-connection.yaml",
+    let full_pipeline = fixture.write(
+        "full-pipeline.yaml",
         "id: synthetic\nstreams:\n  - name: items\n    sync_mode: full_refresh\n",
     );
     let full_destination = fixture.write(
             "full-destination.yaml",
             &format!("type: gcs\nbucket: example-bucket\nformat: avro\nwrite_mode: append\n{destination_schema}"),
         );
-    let full_loaded = load_files(&source, &full_connection, &full_destination).unwrap();
+    let full_loaded = load_files(&source, &full_pipeline, &full_destination).unwrap();
     let store = Store::default();
     let mut control = store.clone();
     // The run deadline covers the slowest scenario (two reads of 40 s): a renewal never extends
@@ -3662,7 +3722,7 @@ fn committed_read_lease_run(
         )
         .unwrap();
     }
-    let pointer_path = "connections/synthetic/commit-pointer.json";
+    let pointer_path = "pipelines/synthetic/commit-pointer.json";
     let read_pointer = |control: &mut Store| -> runnel_core::commit::CommitPointer {
         serde_json::from_slice(
             &control
@@ -3676,8 +3736,8 @@ fn committed_read_lease_run(
     let prior = read_pointer(&mut control);
     assert_eq!(prior.streams["[null,\"items\"]"].objects.len(), 2);
 
-    let incremental_connection = fixture.write(
-        "incremental-connection.yaml",
+    let incremental_pipeline = fixture.write(
+        "incremental-pipeline.yaml",
         "id: synthetic\nstreams:\n  - name: items\n    sync_mode: incremental\n",
     );
     let incremental_destination = fixture.write(
@@ -3685,7 +3745,7 @@ fn committed_read_lease_run(
             &format!("type: gcs\nbucket: example-bucket\nformat: avro\nwrite_mode: append_deduped\n{destination_schema}"),
         );
     let incremental_loaded =
-        load_files(&source, &incremental_connection, &incremental_destination).unwrap();
+        load_files(&source, &incremental_pipeline, &incremental_destination).unwrap();
     let time: SharedTime = std::sync::Arc::new(std::sync::Mutex::new(
         FixedClock.now() + chrono::Duration::hours(1),
     ));
@@ -3764,15 +3824,15 @@ fn verification_lease_run(
             "schema_loader":{"type":"InlineSchemaLoader","schema":{"type":"object","properties":{"id":{"type":"integer"}}}}}]
         }"#,
     );
-    let connection = fixture.write(
-        "connection.yaml",
+    let pipeline = fixture.write(
+        "pipeline.yaml",
         "id: synthetic\nstreams:\n  - name: items\n    sync_mode: full_refresh\n",
     );
     let destination = fixture.write(
         "destination.yaml",
         "type: gcs\nbucket: example-bucket\nformat: avro\nwrite_mode: append\nschema:\n  type: object\n  properties:\n    id: {type: integer}\n",
     );
-    let loaded = load_files(&source, &connection, &destination).unwrap();
+    let loaded = load_files(&source, &pipeline, &destination).unwrap();
     let store = Store::default();
     let mut control = store.clone();
     let time: SharedTime = std::sync::Arc::new(std::sync::Mutex::new(FixedClock.now()));
@@ -3813,7 +3873,7 @@ fn committed_pointer(control: &mut Store) -> runnel_core::commit::CommitPointer 
     serde_json::from_slice(
         &control
             .read(
-                "connections/synthetic/commit-pointer.json",
+                "pipelines/synthetic/commit-pointer.json",
                 Duration::from_secs(5),
             )
             .unwrap()
@@ -4018,18 +4078,19 @@ fn fresh_run_recovers_expired_owner_then_resumes_committed_incremental_cursor() 
                 "schema_loader":{"type":"InlineSchemaLoader","schema":{"type":"object","properties":{"id":{"type":"integer"},"date":{"type":"string"}}}}}]
             }"#,
         );
-    let connection = fixture.write(
-        "connection.yaml",
+    let pipeline = fixture.write(
+        "pipeline.yaml",
         "id: synthetic\nstreams:\n  - name: items\n    sync_mode: incremental\n",
     );
     let destination = fixture.write("destination.yaml", "type: gcs\nbucket: example-bucket\nformat: avro\nwrite_mode: append\nschema:\n  type: object\n  properties:\n    id: {type: integer}\n");
-    let loaded = load_files(&source, &connection, &destination).unwrap();
+    let loaded = load_files(&source, &pipeline, &destination).unwrap();
     let destination_config = loaded.plan.destination().unwrap().clone();
     let mut store = Store::default();
     let stream_key = "[null,\"items\"]".to_owned();
     let cursor_identity = loaded.plan.cursor_identity_of(0).unwrap().clone();
     let checkpoint = runnel_core::commit::CursorCheckpoint {
         boundary_records: Default::default(),
+        http_validators: None,
         schema_version: runnel_core::commit::CURSOR_STATE_SCHEMA_VERSION,
         identity: cursor_identity,
         sync_mode: runnel_core::commit::SourceSyncMode::Incremental,
@@ -4043,7 +4104,7 @@ fn fresh_run_recovers_expired_owner_then_resumes_committed_incremental_cursor() 
     pointer
         .cursor_states
         .insert(stream_key.clone(), checkpoint.clone());
-    let pointer_path = "connections/synthetic/commit-pointer.json";
+    let pointer_path = "pipelines/synthetic/commit-pointer.json";
     store
         .compare_and_swap(
             pointer_path,
@@ -4060,8 +4121,8 @@ fn fresh_run_recovers_expired_owner_then_resumes_committed_incremental_cursor() 
         schema_version: runnel_core::commit::MANIFEST_INPUTS_SCHEMA_VERSION,
         source_sha256: loaded.report.source_sha256.clone(),
         source_semantic_sha256: loaded.report.source_semantic_sha256.clone(),
-        connection_sha256: loaded.report.connection_sha256.clone(),
-        connection_semantic_sha256: loaded.report.connection_semantic_sha256.clone(),
+        pipeline_sha256: loaded.report.pipeline_sha256.clone(),
+        pipeline_semantic_sha256: loaded.report.pipeline_semantic_sha256.clone(),
         destination_sha256: loaded.report.destination_sha256.clone(),
         destination_semantic_sha256: loaded.report.destination_semantic_sha256.clone(),
         source_type: Some(loaded.source_type.clone()),
@@ -4131,7 +4192,7 @@ fn fresh_run_recovers_expired_owner_then_resumes_committed_incremental_cursor() 
     let sink = runnel_formats::ConfiguredRecordSink::new(
         store.clone(),
         &destination_config,
-        loaded.connection_id.clone(),
+        loaded.pipeline_id.clone(),
         fresh_run.clone(),
         attempt.clone(),
         runnel_formats::BatchLimits {
@@ -4198,12 +4259,12 @@ fn extract_selects_configured_parquet_while_dry_run_and_check_never_write() {
                 "record_selector":{"type":"RecordSelector","extractor":{"type":"DpathExtractor","field_path":["items"]}}},
               "schema_loader":{"type":"InlineSchemaLoader","schema":{"type":"object","required":["id"],"properties":{"id":{"type":"integer"}}}}}]}
 "#);
-    let connection = fixture.write(
-        "connection.yaml",
+    let pipeline = fixture.write(
+        "pipeline.yaml",
         "id: synthetic\nstreams:\n  - name: items\n    sync_mode: full_refresh\n",
     );
     let destination_file = fixture.write("destination.yaml", "type: gcs\nbucket: example-bucket\nprefix: staged\nformat: parquet\nwrite_mode: append\nschema:\n  type: object\n  required: [id]\n  properties:\n    id: {type: integer}\n");
-    let loaded = load_files(&source, &connection, &destination_file).unwrap();
+    let loaded = load_files(&source, &pipeline, &destination_file).unwrap();
     let destination = loaded
         .plan
         .destination()
@@ -4282,29 +4343,29 @@ fn extract_selects_configured_parquet_while_dry_run_and_check_never_write() {
 }
 
 #[test]
-fn a_run_limit_is_its_flag_else_the_connections_else_the_default() {
+fn a_run_limit_is_its_flag_else_the_pipelines_else_the_default() {
     #[derive(clap::Parser)]
     struct Cli {
         #[command(flatten)]
         run: RunArgs,
     }
-    let connection = ConnectionLimits {
+    let pipeline = PipelineLimits {
         requests: Some(5000),
         deadline_seconds: Some(3300),
-        ..ConnectionLimits::default()
+        ..PipelineLimits::default()
     };
-    let limits = runnel_runtime::limits::run_limits(&connection);
+    let limits = runnel_runtime::limits::run_limits(&pipeline);
     assert_eq!(limits.requests, 5000);
     assert_eq!(limits.elapsed, Duration::from_secs(3300));
     assert_eq!(
         limits.pages, 100,
-        "a limit the connection leaves out keeps its default"
+        "a limit the pipeline leaves out keeps its default"
     );
     assert!(<Cli as clap::Parser>::try_parse_from(["runnel", "--max-requests", "7"]).is_err());
     assert!(
         <Cli as clap::Parser>::try_parse_from(["runnel", "--deadline-seconds", "120"]).is_err()
     );
-    let defaults = runnel_runtime::limits::run_limits(&ConnectionLimits::default());
+    let defaults = runnel_runtime::limits::run_limits(&PipelineLimits::default());
     assert_eq!(
         (defaults.requests, defaults.records, defaults.elapsed),
         (100, 100_000, Duration::from_secs(600))
@@ -4312,14 +4373,14 @@ fn a_run_limit_is_its_flag_else_the_connections_else_the_default() {
 }
 
 #[test]
-fn run_limit_connection_block_and_run_defaults_fill_all_nine_fields() {
+fn run_limit_pipeline_block_and_run_defaults_fill_all_nine_fields() {
     #[derive(clap::Parser)]
     struct Cli {
         #[command(flatten)]
         run: RunArgs,
     }
 
-    let defaults = runnel_runtime::limits::run_limits(&ConnectionLimits::default());
+    let defaults = runnel_runtime::limits::run_limits(&PipelineLimits::default());
     assert_eq!(defaults.requests, 100);
     assert_eq!(defaults.pages, 100);
     assert_eq!(defaults.records, 100_000);
@@ -4330,7 +4391,7 @@ fn run_limit_connection_block_and_run_defaults_fill_all_nine_fields() {
     assert_eq!(defaults.retry_delay, Duration::from_secs(30));
     assert_eq!(defaults.elapsed, Duration::from_secs(600));
 
-    let connection = ConnectionLimits {
+    let pipeline = PipelineLimits {
         requests: Some(1),
         pages: Some(2),
         records: Some(3),
@@ -4341,16 +4402,16 @@ fn run_limit_connection_block_and_run_defaults_fill_all_nine_fields() {
         retry_delay_seconds: Some(8),
         deadline_seconds: Some(9),
     };
-    let from_connection = runnel_runtime::limits::run_limits(&connection);
-    assert_eq!(from_connection.requests, 1);
-    assert_eq!(from_connection.pages, 2);
-    assert_eq!(from_connection.records, 3);
-    assert_eq!(from_connection.response_bytes, 4);
-    assert_eq!(from_connection.total_bytes, 5);
-    assert_eq!(from_connection.partitions, 6);
-    assert_eq!(from_connection.retries, 7);
-    assert_eq!(from_connection.retry_delay, Duration::from_secs(8));
-    assert_eq!(from_connection.elapsed, Duration::from_secs(9));
+    let from_pipeline = runnel_runtime::limits::run_limits(&pipeline);
+    assert_eq!(from_pipeline.requests, 1);
+    assert_eq!(from_pipeline.pages, 2);
+    assert_eq!(from_pipeline.records, 3);
+    assert_eq!(from_pipeline.response_bytes, 4);
+    assert_eq!(from_pipeline.total_bytes, 5);
+    assert_eq!(from_pipeline.partitions, 6);
+    assert_eq!(from_pipeline.retries, 7);
+    assert_eq!(from_pipeline.retry_delay, Duration::from_secs(8));
+    assert_eq!(from_pipeline.elapsed, Duration::from_secs(9));
 
     for (flag, _) in runnel_runtime::limits::REMOVED_LIMIT_FLAGS {
         assert!(
@@ -4423,7 +4484,7 @@ fn a_bigquery_backfill_longer_than_one_run_finishes_over_runs_that_each_succeed(
             "schema_loader":{"type":"InlineSchemaLoader","schema":{"type":"object","required":["id"],"properties":{"id":{"type":"integer"},"date":{"type":"string","format":"date"}}}}}]
         }"#,
     );
-    let connection = |name: &str, granularity: &str| {
+    let pipeline = |name: &str, granularity: &str| {
         fixture.write(
             name,
             &format!("id: bq-backfill\n{granularity}streams:\n  - name: items\n    sync_mode: incremental\n"),
@@ -4433,8 +4494,8 @@ fn a_bigquery_backfill_longer_than_one_run_finishes_over_runs_that_each_succeed(
         "destination.yaml",
         "type: bigquery\nproject_id: test-project\ndataset_id: test_dataset\nlocation: US\ntable_prefix: runnel\nwrite_mode: append\nschema:\n  type: object\n  required: [id]\n  properties:\n    id: {type: integer}\n    date: {type: string, format: date}\n",
     );
-    let checkpointed = connection("checkpoint.yaml", "commit_granularity: window\n");
-    let per_run = connection("run.yaml", "");
+    let checkpointed = pipeline("checkpoint.yaml", "commit_granularity: window\n");
+    let per_run = pipeline("run.yaml", "");
     let mut control = Store::default();
     let mut bigquery =
         runnel_bigquery::BigQueryRestClient::new(BigQueryReplies::default(), BigQueryTestAuth);
@@ -4461,7 +4522,7 @@ fn a_bigquery_backfill_longer_than_one_run_finishes_over_runs_that_each_succeed(
     };
     let cursor = |control: &Store| {
         let pointer: runnel_core::commit::CommitPointer = serde_json::from_slice(
-            &control.control.lock().unwrap().objects["connections/bq-backfill/commit-pointer.json"]
+            &control.control.lock().unwrap().objects["pipelines/bq-backfill/commit-pointer.json"]
                 .bytes,
         )
         .unwrap();
@@ -4598,15 +4659,15 @@ fn a_gcs_backfill_longer_than_one_run_succeeds_run_by_run_and_says_windows_remai
             "schema_loader":{"type":"InlineSchemaLoader","schema":{"type":"object","required":["id"],"properties":{"id":{"type":"integer"},"date":{"type":"string","format":"date"}}}}}]
         }"#,
     );
-    let connection = fixture.write(
-        "connection.yaml",
+    let pipeline = fixture.write(
+        "pipeline.yaml",
         "id: synthetic\ncommit_granularity: window\nstreams:\n  - name: items\n    sync_mode: incremental\n",
     );
     let destination = fixture.write(
         "destination.yaml",
         "type: gcs\nbucket: example-bucket\nformat: avro\nwrite_mode: append\nschema:\n  type: object\n  required: [id]\n  properties:\n    id: {type: integer}\n    date: {type: string, format: date}\n",
     );
-    let loaded = load_files(&source, &connection, &destination).unwrap();
+    let loaded = load_files(&source, &pipeline, &destination).unwrap();
     let store = Store::default();
     let mut control = store.clone();
     let mut http = DailyRecords {
@@ -4655,7 +4716,7 @@ fn a_gcs_backfill_longer_than_one_run_succeeds_run_by_run_and_says_windows_remai
     let pointer: runnel_core::commit::CommitPointer = serde_json::from_slice(
         &control
             .read(
-                "connections/synthetic/commit-pointer.json",
+                "pipelines/synthetic/commit-pointer.json",
                 Duration::from_secs(5),
             )
             .unwrap()
@@ -4716,15 +4777,15 @@ fn a_checkpoint_the_commit_protocol_refuses_ends_the_run_as_a_commit_failure() {
             "schema_loader":{"type":"InlineSchemaLoader","schema":{"type":"object","required":["id"],"properties":{"id":{"type":"integer"},"date":{"type":"string","format":"date"}}}}}]
         }"#,
     );
-    let connection = fixture.write(
-        "connection.yaml",
+    let pipeline = fixture.write(
+        "pipeline.yaml",
         "id: synthetic\ncommit_granularity: window\nstreams:\n  - name: items\n    sync_mode: incremental\n",
     );
     let destination = fixture.write(
         "destination.yaml",
         "type: gcs\nbucket: example-bucket\nformat: avro\nwrite_mode: append\nschema:\n  type: object\n  required: [id]\n  properties:\n    id: {type: integer}\n    date: {type: string, format: date}\n",
     );
-    let loaded = load_files(&source, &connection, &destination).unwrap();
+    let loaded = load_files(&source, &pipeline, &destination).unwrap();
     // A stream that can never checkpoint (no step: one window) is refused, not run per run.
     let unstepped = fixture.write(
         "unstepped.json",
@@ -4732,7 +4793,7 @@ fn a_checkpoint_the_commit_protocol_refuses_ends_the_run_as_a_commit_failure() {
             .unwrap()
             .replace(r#""cursor_granularity":"P1D","step":"P1D","#, ""),
     );
-    let Err(refused) = load_files(&unstepped, &connection, &destination) else {
+    let Err(refused) = load_files(&unstepped, &pipeline, &destination) else {
         panic!("a checkpointed stream without a step loaded");
     };
     assert!(
@@ -4798,15 +4859,15 @@ fn a_gcs_append_backfill_keeps_its_checkpointed_windows_when_a_later_window_fail
             "schema_loader":{"type":"InlineSchemaLoader","schema":{"type":"object","required":["id"],"properties":{"id":{"type":"integer"},"date":{"type":"string","format":"date"}}}}}]
         }"#,
     );
-    let connection = fixture.write(
-        "connection.yaml",
+    let pipeline = fixture.write(
+        "pipeline.yaml",
         "id: synthetic\ncommit_granularity: window\nstreams:\n  - name: items\n    sync_mode: incremental\n",
     );
     let destination = fixture.write(
         "destination.yaml",
         "type: gcs\nbucket: example-bucket\nformat: avro\nwrite_mode: append\nschema:\n  type: object\n  required: [id]\n  properties:\n    id: {type: integer}\n    date: {type: string, format: date}\n",
     );
-    let loaded = load_files(&source, &connection, &destination).unwrap();
+    let loaded = load_files(&source, &pipeline, &destination).unwrap();
     // A deduplicated GCS view is merged once per run, so it cannot checkpoint.
     let deduped = fixture.write(
         "deduped.yaml",
@@ -4814,7 +4875,7 @@ fn a_gcs_append_backfill_keeps_its_checkpointed_windows_when_a_later_window_fail
             .unwrap()
             .replace("write_mode: append", "write_mode: append_deduped"),
     );
-    assert!(load_files(&source, &connection, &deduped).is_err());
+    assert!(load_files(&source, &pipeline, &deduped).is_err());
     let store = Store::default();
     let mut control = store.clone();
     let run = |control: &mut Store, run_id: &str, http: &mut DailyRecords| {
@@ -4841,7 +4902,7 @@ fn a_gcs_append_backfill_keeps_its_checkpointed_windows_when_a_later_window_fail
         let pointer: runnel_core::commit::CommitPointer = serde_json::from_slice(
             &control
                 .read(
-                    "connections/synthetic/commit-pointer.json",
+                    "pipelines/synthetic/commit-pointer.json",
                     Duration::from_secs(5),
                 )
                 .unwrap()
@@ -4977,15 +5038,15 @@ fn parallel_windows_stage_the_same_gcs_output_as_one_window_at_a_time() {
             }"#
             .replace("WORKERS", &workers.to_string()),
         );
-        let connection = fixture.write(
-            "connection.yaml",
+        let pipeline = fixture.write(
+            "pipeline.yaml",
             "id: synthetic\ncommit_granularity: window\nstreams:\n  - name: items\n    sync_mode: incremental\n",
         );
         let destination = fixture.write(
             "destination.yaml",
             "type: gcs\nbucket: example-bucket\nformat: avro\nwrite_mode: append\nschema:\n  type: object\n  required: [id]\n  properties:\n    id: {type: integer}\n    date: {type: string, format: date}\n",
         );
-        let loaded = load_files(&source, &connection, &destination).unwrap();
+        let loaded = load_files(&source, &pipeline, &destination).unwrap();
         let store = Store::default();
         let mut control = store.clone();
         let (manifest, _) = run_with_ports(
@@ -5015,7 +5076,7 @@ fn parallel_windows_stage_the_same_gcs_output_as_one_window_at_a_time() {
         let pointer: runnel_core::commit::CommitPointer = serde_json::from_slice(
             &control
                 .read(
-                    "connections/synthetic/commit-pointer.json",
+                    "pipelines/synthetic/commit-pointer.json",
                     Duration::from_secs(5),
                 )
                 .unwrap()
@@ -5072,10 +5133,10 @@ fn a_gcs_append_view_takes_a_new_optional_column_and_refuses_a_retyped_one() {
             "schema_loader":{"type":"InlineSchemaLoader","schema":{"type":"object","required":["id"],"properties":{"id":{"type":"integer"}}}}}]
         }"#,
     );
-    // The manifest declares no `note`: its type is the connection's to choose, so a retyped one
+    // The manifest declares no `note`: its type is the pipeline's to choose, so a retyped one
     // loads and is refused where it meets the committed objects.
-    let connection = fixture.write(
-        "connection.yaml",
+    let pipeline = fixture.write(
+        "pipeline.yaml",
         "id: synthetic\nstreams:\n  - name: items\n    sync_mode: full_refresh\n",
     );
     let destination = |name: &str, properties: &str| {
@@ -5087,7 +5148,7 @@ fn a_gcs_append_view_takes_a_new_optional_column_and_refuses_a_retyped_one() {
     let store = Store::default();
     let mut control = store.clone();
     let run = |control: &mut Store, destination: &std::path::Path, run_id: &str| {
-        let loaded = load_files(&source, &connection, destination).unwrap();
+        let loaded = load_files(&source, &pipeline, destination).unwrap();
         run_with_ports(
             &loaded,
             run_id,
@@ -5123,7 +5184,7 @@ fn a_gcs_append_view_takes_a_new_optional_column_and_refuses_a_retyped_one() {
     let pointer: runnel_core::commit::CommitPointer = serde_json::from_slice(
         &control
             .read(
-                "connections/synthetic/commit-pointer.json",
+                "pipelines/synthetic/commit-pointer.json",
                 Duration::from_secs(5),
             )
             .unwrap()
@@ -5144,7 +5205,7 @@ fn a_gcs_append_view_takes_a_new_optional_column_and_refuses_a_retyped_one() {
     let after: runnel_core::commit::CommitPointer = serde_json::from_slice(
         &control
             .read(
-                "connections/synthetic/commit-pointer.json",
+                "pipelines/synthetic/commit-pointer.json",
                 Duration::from_secs(5),
             )
             .unwrap()
@@ -5185,21 +5246,21 @@ fn a_gcs_stream_given_its_own_schema_is_written_and_committed_under_it() {
             stream("notes")
         ),
     );
-    let connection = fixture.write(
-        "connection.yaml",
+    let pipeline = fixture.write(
+        "pipeline.yaml",
         "id: synthetic\nstreams:\n  - name: items\n    sync_mode: full_refresh\n  - name: notes\n    sync_mode: full_refresh\n",
     );
-    // `notes` writes a column of its own; `items` keeps the connection's schema.
-    let own_connection = fixture.write(
-        "own-connection.yaml",
+    // `notes` writes a column of its own; `items` keeps the pipeline's schema.
+    let own_pipeline = fixture.write(
+        "own-pipeline.yaml",
         "id: synthetic\nstreams:\n  - name: items\n    sync_mode: full_refresh\n  - name: notes\n    sync_mode: full_refresh\n    schema:\n      type: object\n      properties:\n        id: {type: integer}\n        text: {type: string}\n",
     );
     let destination = fixture.write(
         "destination.yaml",
         "type: gcs\nbucket: example-bucket\nformat: avro\nwrite_mode: append\nschema:\n  type: object\n  required: [id]\n  properties:\n    id: {type: integer}\n",
     );
-    let shared = load_files(&source, &connection, &destination).unwrap();
-    let loaded = load_files(&source, &own_connection, &destination).unwrap();
+    let shared = load_files(&source, &pipeline, &destination).unwrap();
+    let loaded = load_files(&source, &own_pipeline, &destination).unwrap();
     // `items` keeps the destination's identity; `notes` has its own.
     assert_eq!(loaded.output_identity, shared.output_identity);
     assert_eq!(
@@ -5249,7 +5310,7 @@ fn a_gcs_stream_given_its_own_schema_is_written_and_committed_under_it() {
     let pointer: runnel_core::commit::CommitPointer = serde_json::from_slice(
         &control
             .read(
-                "connections/synthetic/commit-pointer.json",
+                "pipelines/synthetic/commit-pointer.json",
                 Duration::from_secs(5),
             )
             .unwrap()
@@ -5300,7 +5361,7 @@ fn a_gcs_stream_given_its_own_schema_is_written_and_committed_under_it() {
     assert_eq!(dropped.status, runnel_core::commit::TerminalStatus::Failed);
     // A stream's schema that is not a schema is refused.
     let invalid = fixture.write(
-        "invalid-connection.yaml",
+        "invalid-pipeline.yaml",
         "id: synthetic\nstreams:\n  - name: items\n    sync_mode: full_refresh\n  - name: notes\n    sync_mode: full_refresh\n    schema: 42\n",
     );
     let Err(failure) = load_files(&source, &invalid, &destination) else {
@@ -5310,7 +5371,7 @@ fn a_gcs_stream_given_its_own_schema_is_written_and_committed_under_it() {
         failure
             .0
             .iter()
-            .any(|diagnostic| diagnostic.code == "RNL-CONNECTION-STREAM-SCHEMA-INVALID"),
+            .any(|diagnostic| diagnostic.code == "RNL-PIPELINE-STREAM-SCHEMA-INVALID"),
         "{:?}",
         failure.0
     );
@@ -5333,15 +5394,15 @@ fn a_run_whose_instance_stopped_runs_again_under_the_same_run_id() {
             "schema_loader":{"type":"InlineSchemaLoader","schema":{"type":"object","required":["id"],"properties":{"id":{"type":"integer"}}}}}]
         }"#,
     );
-    let connection = fixture.write(
-        "connection.yaml",
+    let pipeline = fixture.write(
+        "pipeline.yaml",
         "id: synthetic\nstreams:\n  - name: items\n    sync_mode: full_refresh\n",
     );
     let destination = fixture.write(
         "destination.yaml",
         "type: gcs\nbucket: example-bucket\nformat: avro\nwrite_mode: append\nschema:\n  type: object\n  required: [id]\n  properties:\n    id: {type: integer}\n",
     );
-    let loaded = load_files(&source, &connection, &destination).unwrap();
+    let loaded = load_files(&source, &pipeline, &destination).unwrap();
     let store = Store::default();
     let mut control = store.clone();
     let policy = runnel_core::commit::gcs_run_lease_policy(60).unwrap();
@@ -5419,15 +5480,15 @@ fn a_retry_that_loses_the_run_to_another_attempt_does_not_report_the_expired_one
             "schema_loader":{"type":"InlineSchemaLoader","schema":{"type":"object","required":["id"],"properties":{"id":{"type":"integer"}}}}}]
         }"#,
     );
-    let connection = fixture.write(
-        "connection.yaml",
+    let pipeline = fixture.write(
+        "pipeline.yaml",
         "id: synthetic\nstreams:\n  - name: items\n    sync_mode: full_refresh\n",
     );
     let destination = fixture.write(
         "destination.yaml",
         "type: gcs\nbucket: example-bucket\nformat: avro\nwrite_mode: append\nschema:\n  type: object\n  required: [id]\n  properties:\n    id: {type: integer}\n",
     );
-    let loaded = load_files(&source, &connection, &destination).unwrap();
+    let loaded = load_files(&source, &pipeline, &destination).unwrap();
     let store = Store::default();
     let mut control = store.clone();
     let policy = runnel_core::commit::gcs_run_lease_policy(60).unwrap();
@@ -5489,7 +5550,7 @@ fn a_retry_that_loses_the_run_to_another_attempt_does_not_report_the_expired_one
         policy,
     );
     match duplicate {
-        Err(failure) => assert_eq!(failure.safe_code(), "connection_active"),
+        Err(failure) => assert_eq!(failure.safe_code(), "pipeline_active"),
         Ok((manifest, _)) => panic!("returned {} {:?}", manifest.attempt_id, manifest.status),
     }
 }
@@ -5509,6 +5570,10 @@ mod empty_overwrite;
 #[cfg(all(feature = "gcs", feature = "http"))]
 #[path = "checkpoint_partitions.rs"]
 mod checkpoint_partitions;
+
+#[cfg(all(feature = "gcs", feature = "http"))]
+#[path = "lease_clock.rs"]
+mod lease_clock;
 
 #[test]
 fn history_failure_json_preserves_only_safe_progress_metadata() {
@@ -5565,7 +5630,7 @@ fn succeeded_external_manifest(destination_type: &str) -> runnel_core::commit::R
         continuation: Default::default(),
         source_schema_observations: Default::default(),
         schema_version: runnel_core::commit::POINTER_SCHEMA_VERSION,
-        connection_id: "connection-a".into(),
+        pipeline_id: "pipeline-a".into(),
         run_id: "run-1".into(),
         attempt_id: "attempt-1".into(),
         status: runnel_core::commit::TerminalStatus::Succeeded,
@@ -5674,7 +5739,7 @@ fn succeeded_object_manifest(
         continuation: Default::default(),
         source_schema_observations: Default::default(),
         schema_version: runnel_core::commit::POINTER_SCHEMA_VERSION,
-        connection_id: "connection-a".into(),
+        pipeline_id: "pipeline-a".into(),
         run_id: "run-1".into(),
         attempt_id: "attempt-1".into(),
         status: runnel_core::commit::TerminalStatus::Succeeded,
@@ -5733,7 +5798,7 @@ fn runtime_describes_gcs_outputs_as_the_cli_prints_and_returns_them() {
     assert_eq!(
         described.lines,
         [
-            "Run record: gs://bucket-a/_runnel/control/runs/connection-a/run-1.json",
+            "Run record: gs://bucket-a/_runnel/control/runs/pipeline-a/run-1.json",
             "Committed output: gs://bucket-a/items/part-1.parquet",
             "Committed output: gs://bucket-a/items/part-2.parquet",
         ]
@@ -5746,7 +5811,7 @@ fn runtime_describes_gcs_outputs_as_the_cli_prints_and_returns_them() {
     failed.status = runnel_core::commit::TerminalStatus::Failed;
     assert!(runtime.describe_outputs(&failed).lines.is_empty());
     assert_eq!(
-        runtime.manifest_uri("bucket-a", "connection-a", "run-1"),
+        runtime.manifest_uri("bucket-a", "pipeline-a", "run-1"),
         run_result_value(&manifest, false, None)["run_record"]
             .as_str()
             .map(str::to_owned)
@@ -5772,7 +5837,7 @@ fn golden_result_value_of_a_succeeded_gcs_run() {
             "run_id": "run-1",
             "status": "succeeded",
             "reused": false,
-            "run_record": "gs://bucket-a/_runnel/control/runs/connection-a/run-1.json",
+            "run_record": "gs://bucket-a/_runnel/control/runs/pipeline-a/run-1.json",
             "outputs": [
                 {"stream": "items", "uri": "gs://bucket-a/items/part-1.parquet", "generation": 1, "sha256": "3".repeat(64), "bytes": 10, "records": 3},
                 {"stream": "items", "uri": "gs://bucket-a/items/part-2.parquet", "generation": 1, "sha256": "3".repeat(64), "bytes": 10, "records": 3}
@@ -5787,7 +5852,7 @@ fn golden_result_value_of_a_succeeded_gcs_run() {
             .describe_outputs(&manifest)
             .lines,
         [
-            "Run record: gs://bucket-a/_runnel/control/runs/connection-a/run-1.json",
+            "Run record: gs://bucket-a/_runnel/control/runs/pipeline-a/run-1.json",
             "Committed output: gs://bucket-a/items/part-1.parquet",
             "Committed output: gs://bucket-a/items/part-2.parquet",
         ]
@@ -5884,15 +5949,15 @@ fn iceberg_table_collision_refuses_before_effects() {
             stream("a_b")
         ),
     );
-    let connection = fixture.write(
-        "connection.yaml",
+    let pipeline = fixture.write(
+        "pipeline.yaml",
         "id: collide\nstreams:\n  - name: a-b\n    sync_mode: full_refresh\n  - name: a_b\n    sync_mode: full_refresh\n",
     );
     let destination = fixture.write(
         "destination.yaml",
         "type: gcs\nbucket: example-bucket\nformat: parquet\nwrite_mode: append\ntable: iceberg\niceberg:\n  catalog: {type: rest, uri: 'https://catalog.example.com/api/catalog'}\n  namespace: raw\n  table: 'ice_{stream}'\nschema:\n  type: object\n  properties:\n    id: {type: integer}\n",
     );
-    let loaded = load_files(&source, &connection, &destination).expect("the document validates");
+    let loaded = load_files(&source, &pipeline, &destination).expect("the document validates");
     let store = Store::default();
     let mut http = Replies { calls: 0 };
     let mut control_store = store.clone();
@@ -5951,12 +6016,12 @@ fn a_redelivered_pubsub_message_gets_the_stored_failure_and_is_acknowledged() {
                 "record_selector":{"type":"RecordSelector","extractor":{"type":"DpathExtractor","field_path":["items"]}}},
               "schema_loader":{"type":"InlineSchemaLoader","schema":{"type":"object","required":["id"],"properties":{"id":{"type":"integer"}}}}}]}
 "#);
-    let connection = fixture.write(
-        "connection.yaml",
+    let pipeline = fixture.write(
+        "pipeline.yaml",
         "id: synthetic\nstreams:\n  - name: items\n    sync_mode: full_refresh\n",
     );
     let destination = fixture.write("destination.yaml", "type: gcs\nbucket: example-bucket\nprefix: staged\nformat: avro\nwrite_mode: append\nschema:\n  type: object\n  required: [id]\n  properties:\n    id: {type: integer}\n");
-    let loaded = load_files(&source, &connection, &destination).unwrap();
+    let loaded = load_files(&source, &pipeline, &destination).unwrap();
     let store = Store::default();
     let mut control_store = store.clone();
     let lease = runnel_core::commit::LeasePolicy::new(

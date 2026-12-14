@@ -58,7 +58,7 @@ fn read(
 fn scan(store: &mut MemoryStore, cursor: Option<&ViewCursor>) -> Option<ViewScan> {
     let mut history = HistoryReadContext::new(TIMEOUT, None);
     let at = ViewRef {
-        connection_id: "conn",
+        pipeline_id: "conn",
         stream: "items",
         timeout: TIMEOUT,
     };
@@ -85,7 +85,7 @@ fn publish_segmented(store: &mut MemoryStore, objects: &[ObjectRef], per_segment
     for chunk in objects.chunks(per_segment) {
         let bytes = serde_json::to_vec(&ViewSegment {
             schema_version: VIEW_SEGMENT_SCHEMA_VERSION,
-            connection_id: "conn".into(),
+            pipeline_id: "conn".into(),
             stream: "items".into(),
             objects: chunk.to_vec(),
         })

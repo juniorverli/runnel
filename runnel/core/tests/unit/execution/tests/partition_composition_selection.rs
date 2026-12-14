@@ -29,14 +29,14 @@ fn unsafe_transform() -> Value {
     }])
 }
 
-fn compile_partitioned(source: &Value, connection: &Value) -> Result<ExecutionPlan> {
-    compile_with_mapper(source, connection, None, Some(partitioned_destination()))
+fn compile_partitioned(source: &Value, pipeline: &Value) -> Result<ExecutionPlan> {
+    compile_with_mapper(source, pipeline, None, Some(partitioned_destination()))
 }
 
 #[test]
 fn unrelated_and_hidden_parent_transformations_do_not_block_partitioned_output() {
-    let (mut source, mut connection) = documents();
-    connection["config"] = json!({"scope":"fixture"});
+    let (mut source, mut pipeline) = documents();
+    pipeline["config"] = json!({"scope":"fixture"});
     let mut parent = stream("parents");
     parent["transformations"] = unsafe_transform();
     let mut child = stream("other");
@@ -49,22 +49,22 @@ fn unrelated_and_hidden_parent_transformations_do_not_block_partitioned_output()
     });
     source["streams"] = json!([stream("items"), child]);
 
-    compile_partitioned(&source, &connection).expect("an unrelated hidden parent is not output");
-    connection["streams"] = json!([{"name":"other", "sync_mode":"full_refresh"}]);
-    compile_partitioned(&source, &connection)
+    compile_partitioned(&source, &pipeline).expect("an unrelated hidden parent is not output");
+    pipeline["streams"] = json!([{"name":"other", "sync_mode":"full_refresh"}]);
+    compile_partitioned(&source, &pipeline)
         .expect("a traversal parent still does not transform the selected child output");
 
     source["streams"][1]["transformations"] = unsafe_transform();
     assert!(matches!(
-        compile_partitioned(&source, &connection),
+        compile_partitioned(&source, &pipeline),
         Err(ExecutionError::Configuration)
     ));
 }
 
 #[test]
 fn partitioned_output_checks_both_branches_only_when_the_delegate_is_selected() {
-    let (mut source, mut connection) = documents();
-    connection["config"] = json!({"scope":"fixture"});
+    let (mut source, mut pipeline) = documents();
+    pipeline["config"] = json!({"scope":"fixture"});
     let mut full = stream("other");
     full["incremental_sync"] = json!({
         "type":"DatetimeBasedCursor", "cursor_field":"updated_at",
@@ -77,11 +77,11 @@ fn partitioned_output_checks_both_branches_only_when_the_delegate_is_selected() 
         "full_refresh_stream":full, "incremental_stream":incremental
     }]);
 
-    compile_partitioned(&source, &connection)
+    compile_partitioned(&source, &pipeline)
         .expect("an unselected delegate's branch does not determine output admission");
-    connection["streams"] = json!([{"name":"other", "sync_mode":"full_refresh"}]);
+    pipeline["streams"] = json!([{"name":"other", "sync_mode":"full_refresh"}]);
     assert!(matches!(
-        compile_partitioned(&source, &connection),
+        compile_partitioned(&source, &pipeline),
         Err(ExecutionError::Configuration)
     ));
     source["streams"][1]["incremental_stream"]
@@ -90,14 +90,14 @@ fn partitioned_output_checks_both_branches_only_when_the_delegate_is_selected() 
         .remove("transformations");
     source["streams"][1]["full_refresh_stream"]["transformations"] = unsafe_transform();
     assert!(matches!(
-        compile_partitioned(&source, &connection),
+        compile_partitioned(&source, &pipeline),
         Err(ExecutionError::Configuration)
     ));
 }
 
 #[test]
 fn scoped_composition_binds_parent_routing_config_and_immutable_versions() {
-    let (mut source, mut connection) = documents();
+    let (mut source, mut pipeline) = documents();
     let parent = stream("parents");
     source["streams"][0]["retriever"]["partition_router"] = json!({
         "type":"SubstreamPartitionRouter",
@@ -119,9 +119,9 @@ fn scoped_composition_binds_parent_routing_config_and_immutable_versions() {
         "X-Account": "{{ config['account'] }}",
         "Authorization": "Bearer {{ config['token'] }}"
     });
-    connection["config"] = json!({"account":"one", "unused":"ignored"});
-    connection["secrets"] = json!({"token":"projects/p/secrets/s/versions/1"});
-    let bind = |source: &Value, connection: &Value, dynamic: bool| {
+    pipeline["config"] = json!({"account":"one", "unused":"ignored"});
+    pipeline["secrets"] = json!({"token":"projects/p/secrets/s/versions/1"});
+    let bind = |source: &Value, pipeline: &Value, dynamic: bool| {
         let mapper = crate::mapping::Mapper::compile(
             &json!({"type":"object","properties":{"id":{"type":"integer"}}}),
             "avro",
@@ -129,40 +129,40 @@ fn scoped_composition_binds_parent_routing_config_and_immutable_versions() {
         .unwrap();
         let mut plan = compile_with_mapper(
             source,
-            connection,
+            pipeline,
             Some(mapper),
             Some(partitioned_destination()),
         )?;
-        plan.bind_partition_composition(source, connection, dynamic)?;
+        plan.bind_partition_composition(source, pipeline, dynamic)?;
         Ok::<_, ExecutionError>(plan.output_identity_of(0).unwrap().clone())
     };
-    let original = bind(&source, &connection, false).unwrap();
-    assert_eq!(original, bind(&source, &connection, false).unwrap());
-    let mut unchanged = connection.clone();
+    let original = bind(&source, &pipeline, false).unwrap();
+    assert_eq!(original, bind(&source, &pipeline, false).unwrap());
+    let mut unchanged = pipeline.clone();
     unchanged["config"]["unused"] = json!("still-ignored");
     assert_eq!(original, bind(&source, &unchanged, false).unwrap());
-    let mut changed = connection.clone();
+    let mut changed = pipeline.clone();
     changed["config"]["account"] = json!("two");
     assert_ne!(original, bind(&source, &changed, false).unwrap());
-    changed = connection.clone();
+    changed = pipeline.clone();
     changed["secrets"]["token"] = json!("projects/p/secrets/s/versions/2");
     assert_ne!(original, bind(&source, &changed, false).unwrap());
     changed["secrets"]["token"] = json!("projects/p/secrets/s/versions/latest");
     assert!(bind(&source, &changed, false).is_err());
-    assert!(bind(&source, &connection, true).is_err());
+    assert!(bind(&source, &pipeline, true).is_err());
     let mut changed_source = source.clone();
     changed_source["streams"][0]["retriever"]["partition_router"]["parent_stream_configs"][0]["extra_fields"] =
         json!([["name"]]);
-    assert_ne!(original, bind(&changed_source, &connection, false).unwrap());
+    assert_ne!(original, bind(&changed_source, &pipeline, false).unwrap());
     changed_source["streams"][0]["retriever"]["partition_router"]["parent_stream_configs"][0]["stream"]
         ["transformations"] = unsafe_transform();
-    assert!(bind(&changed_source, &connection, false).is_err());
+    assert!(bind(&changed_source, &pipeline, false).is_err());
     let mut parent_only = source.clone();
     parent_only["streams"][0]
         .as_object_mut()
         .unwrap()
         .remove("transformations");
-    let legacy_identity = bind(&parent_only, &connection, false).unwrap();
+    let legacy_identity = bind(&parent_only, &pipeline, false).unwrap();
     parent_only["streams"][0]["retriever"]["partition_router"]["parent_stream_configs"][0]["stream"]
         ["transformations"] = json!([{
         "type":"AddFields", "fields":[{"type":"AddedFieldDefinition", "path":["copy"], "value":"{{ record }}"}]
@@ -171,6 +171,6 @@ fn scoped_composition_binds_parent_routing_config_and_immutable_versions() {
     // binds parent routing only for newly admitted selected transformations.
     assert_eq!(
         legacy_identity,
-        bind(&parent_only, &connection, false).unwrap()
+        bind(&parent_only, &pipeline, false).unwrap()
     );
 }

@@ -1,5 +1,5 @@
-//! The world of a run test: an origin connection committed to a local directory (its rows carry the
-//! landed audio's columns), an enrich connection over it with a local destination, and the `runnel-enrich`
+//! The world of a run test: an origin pipeline committed to a local directory (its rows carry the
+//! landed audio's columns), an enrich pipeline over it with a local destination, and the `runnel-enrich`
 //! binary. Everything is a file in a directory of the test; the model is the fake Vertex.
 #![allow(dead_code)]
 
@@ -19,7 +19,7 @@ use runnel_local::LocalObjectStore;
 use runnel_runtime::derived::run::NoSecrets;
 use serde_json::{Value, json};
 
-pub const ORIGIN_CONNECTION: &str = "origin-survey_memos";
+pub const ORIGIN_PIPELINE: &str = "origin-survey_memos";
 const MAX_BYTES: usize = 2 * 1024 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -63,7 +63,7 @@ impl Memo {
     }
 }
 
-/// Which operations the connection has.
+/// Which operations the pipeline has.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Ops {
     /// Transcription, summary, sentiment and a manual classification: four calls a row.
@@ -73,7 +73,7 @@ pub enum Ops {
     /// Transcription, summary, sentiment and a smart classification whose taxonomy file does not
     /// exist: the run waits for a taxonomy.
     SmartWaiting,
-    /// Transcription and a summary: the calls a smart connection reads its texts from.
+    /// Transcription and a summary: the calls a smart pipeline reads its texts from.
     Summaries,
     /// Transcription, a summary and a smart classification of the summary: the taxonomy is the file
     /// `taxonomies/growth-topic.yaml`, which does not exist until one is approved.
@@ -91,10 +91,10 @@ pub enum VersionColumn {
     Union,
 }
 
-/// The settings a test changes in the connection.
+/// The settings a test changes in the pipeline.
 #[derive(Clone)]
 pub struct Settings {
-    pub connection_id: String,
+    pub pipeline_id: String,
     pub endpoint: String,
     pub ops: Ops,
     /// `budget.max_tokens` with `period: day`. Every stage declares one, as `runnel-enrich validate`
@@ -118,15 +118,15 @@ pub struct Settings {
     /// Lines of the `enrich` block that set the mode and the `batch` cadence, as YAML (two-space
     /// indent, each line ending in a newline).
     pub mode: &'static str,
-    /// The `destination:` block of the connection, as YAML ending in a newline, in place of the
+    /// The `destination:` block of the pipeline, as YAML ending in a newline, in place of the
     /// local directory the fixture writes by default.
     pub destination: Option<String>,
 }
 
 impl Settings {
-    pub fn new(connection_id: &str, endpoint: &str) -> Self {
+    pub fn new(pipeline_id: &str, endpoint: &str) -> Self {
         Self {
-            connection_id: connection_id.to_owned(),
+            pipeline_id: pipeline_id.to_owned(),
             endpoint: endpoint.to_owned(),
             ops: Ops::Full,
             max_tokens: Some(1_000_000_000),
@@ -151,11 +151,16 @@ pub struct World {
 
 impl World {
     pub fn new(name: &str) -> Self {
-        let bundle = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("enrich-run-{name}"));
+        // The module path keeps two test files that name a world alike apart: each of them
+        // includes this file as a module of its own in the one test process.
+        let bundle = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
+            "enrich-run-{}-{name}",
+            module_path!().replace("::", "-")
+        ));
         let _ = std::fs::remove_dir_all(&bundle);
-        // The directory of the test is the `connections` folder of a bundle, so that a Connection
+        // The directory of the test is the `pipelines` folder of a bundle, so that a Pipeline
         // in it finds `manifests/<id>/manifest.yaml` beside the folder.
-        let dir = bundle.join("connections");
+        let dir = bundle.join("pipelines");
         std::fs::create_dir_all(dir.join("audio")).expect("create the test directory");
         Self { dir }
     }
@@ -175,7 +180,7 @@ impl World {
         self.dir.join("derived")
     }
 
-    pub fn connection_file(&self, id: &str) -> PathBuf {
+    pub fn pipeline_file(&self, id: &str) -> PathBuf {
         self.dir.join(format!("{id}.yaml"))
     }
 
@@ -236,11 +241,11 @@ impl World {
             .to_string(),
         );
         let documents = [(
-            "connection.json",
+            "pipeline.json",
             json!({
                 "api_version": "runnel/v1",
-                "kind": "connection",
-                "id": ORIGIN_CONNECTION,
+                "kind": "pipeline",
+                "id": ORIGIN_PIPELINE,
                 "source": {"manifest": "origin-source"},
                 "destination": {
                     "manifest": "local",
@@ -259,8 +264,8 @@ impl World {
         for (file, document) in &documents {
             std::fs::write(dir.join(file), document.to_string()).expect("write the document");
         }
-        let origin = runnel_core::load_connection(
-            &dir.join("connection.json"),
+        let origin = runnel_core::load_pipeline(
+            &dir.join("pipeline.json"),
             runnel_core::LoadScope::All,
             None,
         )
@@ -288,7 +293,7 @@ impl World {
                 ConfiguredRecordSink::new_for_selection(
                     output,
                     destination,
-                    ORIGIN_CONNECTION.to_owned(),
+                    ORIGIN_PIPELINE.to_owned(),
                     run_id.clone(),
                     "attempt".to_owned(),
                     BatchLimits {
@@ -310,13 +315,13 @@ impl World {
         assert_eq!(manifest.status, TerminalStatus::Succeeded, "{manifest:?}");
     }
 
-    /// Writes the documents of an enrich connection over the origin and returns its file.
-    pub fn write_connection(&self, settings: &Settings) -> PathBuf {
-        let id = &settings.connection_id;
+    /// Writes the documents of an enrich pipeline over the origin and returns its file.
+    pub fn write_pipeline(&self, settings: &Settings) -> PathBuf {
+        let id = &settings.pipeline_id;
         self.write_manifest(
             "origin-view",
             &format!(
-                "api_version: runnel/v1\nkind: runnel-view\norigin:\n  connection_id: {ORIGIN_CONNECTION}\n  path: {}\n  format: parquet\nstreams:\n  - name: survey_memos\n",
+                "api_version: runnel/v1\nkind: runnel-view\norigin:\n  pipeline_id: {ORIGIN_PIPELINE}\n  path: {}\n  format: parquet\nstreams:\n  - name: survey_memos\n",
                 self.origin().display()
             ),
         );
@@ -408,7 +413,7 @@ impl World {
         });
         let text = format!(
             "api_version: runnel/v1
-kind: connection
+kind: pipeline
 id: {id}
 source:
   manifest: origin-view
@@ -449,19 +454,19 @@ enrich:
             concurrency = settings.max_concurrency,
             attempts = settings.max_attempts,
         );
-        let file = self.connection_file(id);
-        std::fs::write(&file, text).expect("write the connection");
+        let file = self.pipeline_file(id);
+        std::fs::write(&file, text).expect("write the pipeline");
         file
     }
 
-    /// `runnel-enrich <args> --connection <file>` in this world.
-    pub fn enrich(&self, args: &[&str], connection: &Path) -> Command {
+    /// `runnel-enrich <args> --pipeline <file>` in this world.
+    pub fn enrich(&self, args: &[&str], pipeline: &Path) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_runnel-enrich"));
         command
             .args(args)
-            .arg("--connection")
-            .arg(connection)
-            .env_remove("RUNNEL_CONNECTION_CONFIG_SHA256")
+            .arg("--pipeline")
+            .arg(pipeline)
+            .env_remove("RUNNEL_PIPELINE_CONFIG_SHA256")
             .env_remove("RUNNEL_ENRICH_LOG_LEVEL")
             .current_dir(&self.dir)
             .stdin(Stdio::null());
@@ -469,9 +474,9 @@ enrich:
     }
 
     /// Runs `runnel-enrich run --json` and returns its result with the exit code.
-    pub fn run(&self, connection: &Path, key: &str) -> (Option<i32>, Value, String) {
+    pub fn run(&self, pipeline: &Path, key: &str) -> (Option<i32>, Value, String) {
         let output = self
-            .enrich(&["run", "--json", "--idempotency-key", key], connection)
+            .enrich(&["run", "--json", "--idempotency-key", key], pipeline)
             .output()
             .expect("run runnel-enrich");
         parsed(output)
@@ -584,7 +589,7 @@ const FULL_OPERATIONS: &str = "        transcript:
               description: Cabinet or drawer breakdown.
 ";
 
-fn origin_schema() -> Value {
+pub fn origin_schema() -> Value {
     json!({"type": "object", "properties": {
         "survey_id": {"type": "string"},
         "memo_id": {"type": "string"},
@@ -696,7 +701,7 @@ pub fn sibling_binary(package: &str, name: &str) -> PathBuf {
 
 /// Every row of the stream's committed view in the local directory `root`, as `runnel-view` decodes
 /// it.
-pub fn view_rows(root: &Path, connection: &str, stream: &str) -> Vec<Value> {
+pub fn view_rows(root: &Path, pipeline: &str, stream: &str) -> Vec<Value> {
     use runnel_core::commit::{CommitControlPort, ObjectRef, ViewCursor, read_view_increment};
     use runnel_core::execution::DestinationFormat;
     let mut store = LocalObjectStore::open_existing(root.to_owned()).expect("open the store");
@@ -704,14 +709,14 @@ pub fn view_rows(root: &Path, connection: &str, stream: &str) -> Vec<Value> {
     let mut rows = Vec::new();
     let _: Option<_> = read_view_increment(
         &mut store,
-        connection,
+        pipeline,
         &key,
         TIMEOUT,
         None::<&ViewCursor>,
         |store, identity, batch: &[ObjectRef]| {
             let schema = runnel_core::commit::read_schema_document(
                 store,
-                connection,
+                pipeline,
                 &identity.schema,
                 TIMEOUT,
             )

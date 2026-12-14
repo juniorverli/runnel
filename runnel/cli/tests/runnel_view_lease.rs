@@ -5,8 +5,8 @@
 //! share one in-memory control store, and every HTTP and object operation is in memory.
 #![cfg(all(feature = "view", any(feature = "gcs", feature = "localfs")))]
 
-#[path = "../../../dev/test-fixtures/src/connection.rs"]
-mod fixture_connection;
+#[path = "../../../dev/test-fixtures/src/pipeline.rs"]
+mod fixture_pipeline;
 
 use chrono::{DateTime, Utc};
 use runnel_core::{
@@ -239,7 +239,7 @@ fn origin_source() -> Value {
     })
 }
 
-fn origin_connection() -> Value {
+fn origin_pipeline() -> Value {
     json!({"id": ORIGIN, "streams": [{"name": STREAM, "sync_mode": "full_refresh"}]})
 }
 
@@ -255,12 +255,12 @@ fn origin_destination() -> Value {
 fn derived_source() -> Value {
     json!({
         "api_version": "runnel/v1", "kind": "runnel-view",
-        "origin": {"connection_id": ORIGIN, "bucket": "memory", "format": "parquet"},
+        "origin": {"pipeline_id": ORIGIN, "bucket": "memory", "format": "parquet"},
         "streams": [{"name": STREAM}]
     })
 }
 
-fn derived_connection() -> Value {
+fn derived_pipeline() -> Value {
     json!({"id": DERIVED, "streams": [{"name": STREAM, "sync_mode": "incremental"}]})
 }
 
@@ -304,7 +304,7 @@ fn run<C: Clock>(
     clock: &mut C,
 ) -> Result<(commit::RunManifest, bool), commit::RunFailure> {
     let output = control.clone();
-    let connection = loaded.connection_id.clone();
+    let pipeline = loaded.pipeline_id.clone();
     commit::run_object_with_ports(
         loaded,
         run_id,
@@ -329,7 +329,7 @@ fn run<C: Clock>(
             ConfiguredRecordSink::new_for_selection(
                 output,
                 destination,
-                connection.clone(),
+                pipeline.clone(),
                 run_id.into(),
                 "attempt".into(),
                 BatchLimits {
@@ -356,8 +356,8 @@ fn succeeded(result: Result<(commit::RunManifest, bool), commit::RunFailure>) {
 }
 
 /// Every row of the stream's committed view, decoded from its parquet objects.
-fn rows(store: &mut Memory, connection: &str) -> Vec<Value> {
-    let view = commit::resolve_stream_view(store, connection, STREAM_KEY, TIMEOUT)
+fn rows(store: &mut Memory, pipeline: &str) -> Vec<Value> {
+    let view = commit::resolve_stream_view(store, pipeline, STREAM_KEY, TIMEOUT)
         .unwrap()
         .expect("the stream has a view");
     view.objects
@@ -413,13 +413,13 @@ fn a_failed_dedup_finish_names_its_step_and_kind() {
         "origin-finish",
         &[
             ("source.json", origin_source()),
-            ("connection.json", origin_connection()),
+            ("pipeline.json", origin_pipeline()),
             ("destination.json", origin_destination()),
         ],
     );
-    let origin = fixture_connection::load(
+    let origin = fixture_pipeline::load(
         &origin_dir.join("source.json"),
-        &origin_dir.join("connection.json"),
+        &origin_dir.join("pipeline.json"),
         &origin_dir.join("destination.json"),
     )
     .unwrap_or_else(|error| panic!("origin admission failed: {error:?}"));
@@ -431,13 +431,13 @@ fn a_failed_dedup_finish_names_its_step_and_kind() {
         "derived-finish",
         &[
             ("origin.json", derived_source()),
-            ("connection.json", derived_connection()),
+            ("pipeline.json", derived_pipeline()),
             ("destination.json", derived_destination()),
         ],
     );
-    let derived = fixture_connection::load(
+    let derived = fixture_pipeline::load(
         &derived_dir.join("origin.json"),
-        &derived_dir.join("connection.json"),
+        &derived_dir.join("pipeline.json"),
         &derived_dir.join("destination.json"),
     )
     .unwrap_or_else(|error| panic!("derived admission failed: {error:?}"));
@@ -473,13 +473,13 @@ fn a_view_read_longer_than_its_lease_keeps_the_lease_alive() {
         "origin",
         &[
             ("source.json", origin_source()),
-            ("connection.json", origin_connection()),
+            ("pipeline.json", origin_pipeline()),
             ("destination.json", origin_destination()),
         ],
     );
-    let origin = fixture_connection::load(
+    let origin = fixture_pipeline::load(
         &origin_dir.join("source.json"),
-        &origin_dir.join("connection.json"),
+        &origin_dir.join("pipeline.json"),
         &origin_dir.join("destination.json"),
     )
     .unwrap_or_else(|error| panic!("origin admission failed: {error:?}"));
@@ -508,13 +508,13 @@ fn a_view_read_longer_than_its_lease_keeps_the_lease_alive() {
         "derived",
         &[
             ("origin.json", derived_source()),
-            ("connection.json", derived_connection()),
+            ("pipeline.json", derived_pipeline()),
             ("destination.json", derived_destination()),
         ],
     );
-    let derived = fixture_connection::load(
+    let derived = fixture_pipeline::load(
         &derived_dir.join("origin.json"),
-        &derived_dir.join("connection.json"),
+        &derived_dir.join("pipeline.json"),
         &derived_dir.join("destination.json"),
     )
     .unwrap_or_else(|error| panic!("derived admission failed: {error:?}"));

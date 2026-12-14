@@ -1,7 +1,7 @@
 //! Config normalization: the `config_normalization` rules of a native manifest, and their
 //! translation to and from the `ConfigNormalizationRules` transformations the engine applies.
 //!
-//! The rules run once, in order, when a Connection loads, before its config is checked against
+//! The rules run once, in order, when a Pipeline loads, before its config is checked against
 //! `config_schema`. A rule is one transformation: `add_fields` (the CDK's `ConfigAddFields`),
 //! `remap` (`ConfigRemapField`) or `remove_fields` (`ConfigRemoveFields`). Every rule keeps the
 //! engine's bounds: at most 64 rules, 256 fields, 64 path segments of 256 bytes each.

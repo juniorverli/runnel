@@ -8,8 +8,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
-use base64::Engine;
-use chrono::{Duration as ChronoDuration, FixedOffset, NaiveDate, NaiveDateTime, NaiveTime};
 use runnel_core::commit::{CursorStateKind, SourceSyncMode};
 use runnel_core::execution::{ExecutionError, ExecutionOutcome, Mode, SyncMode};
 use runnel_core::postgres_contract::{CursorKind, CursorValue, parse_datetime, valid_identifier};
@@ -18,11 +16,14 @@ use runnel_core::sources::{
     SourceRunContext, SourceStreamDefinition,
 };
 use serde_json::{Map, Value, json};
-use tiberius::{AuthMethod, Client, ColumnData, Config, EncryptionLevel, Row};
+use tiberius::{AuthMethod, Client, Config, EncryptionLevel, Row};
 use tokio::net::TcpStream;
 use tokio_util::compat::TokioAsyncWriteCompatExt;
 
 use crate::quote;
+
+mod values;
+pub(crate) use values::{mssql_type_to_json_schema, row_to_json};
 
 const SOURCE_TYPE: &str = "mssql";
 const PAGE_ROWS: usize = 512;
@@ -87,9 +88,9 @@ impl SourceAdapter for MssqlSource {
     fn compile_source_document(
         &self,
         source_document: &Value,
-        connection: &Value,
+        pipeline: &Value,
     ) -> Result<SourceDocumentPlan, runnel_core::Diagnostic> {
-        compile_document(source_document, connection)
+        compile_document(source_document, pipeline)
     }
 
     fn execute(&self, context: SourceRunContext<'_>) -> Result<ExecutionOutcome, ExecutionError> {
@@ -131,18 +132,18 @@ fn reject_unknown(
 
 fn compile_document(
     document: &Value,
-    connection: &Value,
+    pipeline: &Value,
 ) -> Result<SourceDocumentPlan, runnel_core::Diagnostic> {
-    let config = connection
+    let config = pipeline
         .get("config")
         .and_then(Value::as_object)
         .cloned()
         .ok_or_else(|| {
             diag(
                 "RNL-MSSQL-CONFIG-INVALID",
-                "connection",
+                "pipeline",
                 "/config",
-                "Connection requires a SQL Server config object.",
+                "Pipeline requires a SQL Server config object.",
             )
         })?;
     if let Some(error) =
@@ -159,7 +160,7 @@ fn compile_document(
     if !matches!(ssl_mode, "verify-full" | "disable") {
         return Err(diag(
             "RNL-MSSQL-SSL-MODE-INVALID",
-            "connection",
+            "pipeline",
             "/config/ssl_mode",
             "ssl_mode must be verify-full or disable.",
         ));
@@ -169,7 +170,7 @@ fn compile_document(
         .and_then(Value::as_str)
         .is_some_and(|u| !u.trim().is_empty());
     let has_secret = |key: &str| {
-        connection
+        pipeline
             .get("secrets")
             .and_then(Value::as_object)
             .and_then(|refs| refs.get(key))
@@ -183,7 +184,7 @@ fn compile_document(
     if !valid_auth {
         return Err(diag(
             "RNL-MSSQL-AUTH-INVALID",
-            "connection",
+            "pipeline",
             "/secrets",
             "SQL Server source requires either username + secrets.password or secrets.access_token.",
         ));
@@ -195,7 +196,7 @@ fn compile_document(
     if !valid_identifier(default_schema) {
         return Err(diag(
             "RNL-MSSQL-IDENTIFIER-INVALID",
-            "connection",
+            "pipeline",
             "/config/schema",
             "SQL Server default schema must be a safe SQL identifier.",
         ));
@@ -228,7 +229,7 @@ fn compile_document(
     }
     let cdc_enabled = config.get("replication_method").and_then(Value::as_str) == Some("cdc");
     if document.get("streams").is_none() {
-        return crate::cdc::compile_dynamic_document(connection, default_schema, cdc_enabled);
+        return crate::cdc::compile_dynamic_document(pipeline, default_schema, cdc_enabled);
     }
     let definitions = document
         .get("streams")
@@ -375,7 +376,15 @@ fn compile_document(
         }));
     }
 
-    let selected_streams = parse_selection(connection, &streams)?;
+    let selected_streams = parse_selection(pipeline, &streams)?;
+    runnel_core::sources::columns::apply_column_selections(
+        pipeline,
+        &selected_streams,
+        &mut streams,
+        &mut query_plans,
+        &valid_identifier,
+        cdc_enabled,
+    )?;
     let plan = SourceDocumentPlan {
         streams,
         selected_streams,
@@ -383,6 +392,27 @@ fn compile_document(
     };
     plan.validate()?;
     Ok(plan)
+}
+
+/// The select list of a read: every listed column quoted (each with the `alias.` prefix when one is
+/// given), or `*` (`alias.*`) for a stream that reads them all.
+pub(crate) fn select_sql(
+    columns: Option<&[String]>,
+    alias: Option<&str>,
+) -> Result<String, ExecutionError> {
+    let prefix = alias.map(|alias| format!("{alias}.")).unwrap_or_default();
+    match columns {
+        None => Ok(format!("{prefix}*")),
+        Some(columns) => Ok(columns
+            .iter()
+            .map(|column| {
+                quote(column)
+                    .map(|quoted| format!("{prefix}{quoted}"))
+                    .map_err(|_| ExecutionError::Configuration)
+            })
+            .collect::<Result<Vec<_>, _>>()?
+            .join(", ")),
+    }
 }
 
 fn parse_primary_key(
@@ -471,10 +501,10 @@ fn parse_cursor_kind(
 }
 
 fn parse_selection(
-    connection: &Value,
+    pipeline: &Value,
     streams: &[SourceStreamDefinition],
 ) -> Result<Vec<SelectedSourceStream>, runnel_core::Diagnostic> {
-    let Some(entries) = connection.get("streams").and_then(Value::as_array) else {
+    let Some(entries) = pipeline.get("streams").and_then(Value::as_array) else {
         return Ok((0..streams.len())
             .map(|source_index| SelectedSourceStream {
                 source_index,
@@ -485,9 +515,9 @@ fn parse_selection(
     if entries.is_empty() {
         return Err(diag(
             "RNL-MSSQL-SELECTION-INVALID",
-            "connection",
+            "pipeline",
             "/streams",
-            "Connection must select at least one stream.",
+            "Pipeline must select at least one stream.",
         ));
     }
     let mut seen = BTreeSet::new();
@@ -497,7 +527,7 @@ fn parse_selection(
         let name = entry.get("name").and_then(Value::as_str).ok_or_else(|| {
             diag(
                 "RNL-MSSQL-SELECTION-INVALID",
-                "connection",
+                "pipeline",
                 format!("{path}/name"),
                 "Selected stream must have a string name.",
             )
@@ -505,7 +535,7 @@ fn parse_selection(
         let source_index = streams.iter().position(|s| s.name == name).ok_or_else(|| {
             diag(
                 "RNL-MSSQL-SELECTION-INVALID",
-                "connection",
+                "pipeline",
                 format!("{path}/name"),
                 "Selected stream is not declared in the SQL Server source document.",
             )
@@ -513,9 +543,9 @@ fn parse_selection(
         if !seen.insert(source_index) {
             return Err(diag(
                 "RNL-MSSQL-SELECTION-INVALID",
-                "connection",
+                "pipeline",
                 format!("{path}/name"),
-                "Duplicate selected stream in connection.",
+                "Duplicate selected stream in pipeline.",
             ));
         }
         let sync_mode = match entry.get("sync_mode").and_then(Value::as_str) {
@@ -524,7 +554,7 @@ fn parse_selection(
                 if streams[source_index].cursor_field.is_none() {
                     return Err(diag(
                         "RNL-MSSQL-SELECTION-INVALID",
-                        "connection",
+                        "pipeline",
                         format!("{path}/sync_mode"),
                         "Incremental sync_mode requires cursor_field on the stream.",
                     ));
@@ -534,7 +564,7 @@ fn parse_selection(
             Some(_) => {
                 return Err(diag(
                     "RNL-MSSQL-SELECTION-INVALID",
-                    "connection",
+                    "pipeline",
                     format!("{path}/sync_mode"),
                     "sync_mode must be full_refresh or incremental.",
                 ));
@@ -826,13 +856,16 @@ fn execute(mut context: SourceRunContext<'_>) -> Result<ExecutionOutcome, Execut
             quote(schema).map_err(|_| ExecutionError::Configuration)?,
             quote(table).map_err(|_| ExecutionError::Configuration)?
         );
+        // Only the columns the pipeline lists are selected; none listed reads them all.
+        let selected_columns = runnel_core::sources::columns::from_plan(query)?;
+        let select_list = select_sql(selected_columns.as_deref(), None)?;
         let rows: Vec<Row> = if incremental {
             let cursor_col = quote(cursor_field.ok_or(ExecutionError::Configuration)?)
                 .map_err(|_| ExecutionError::Configuration)?;
             match &committed_cursor {
                 Some(CursorValue::Integer(n)) => {
                     let sql = format!(
-                        "SELECT * FROM {table_sql} WHERE {cursor_col} > @P1 ORDER BY {cursor_col} ASC"
+                        "SELECT {select_list} FROM {table_sql} WHERE {cursor_col} > @P1 ORDER BY {cursor_col} ASC"
                     );
                     runtime.block_on(async {
                         client
@@ -847,7 +880,7 @@ fn execute(mut context: SourceRunContext<'_>) -> Result<ExecutionOutcome, Execut
                 Some(CursorValue::Datetime(dt)) => {
                     let iso = dt.to_rfc3339_opts(chrono::SecondsFormat::Micros, true);
                     let sql = format!(
-                        "SELECT * FROM {table_sql} WHERE {cursor_col} > TRY_CONVERT(DATETIMEOFFSET(6), @P1) ORDER BY {cursor_col} ASC"
+                        "SELECT {select_list} FROM {table_sql} WHERE {cursor_col} > TRY_CONVERT(DATETIMEOFFSET(6), @P1) ORDER BY {cursor_col} ASC"
                     );
                     runtime.block_on(async {
                         client
@@ -860,7 +893,8 @@ fn execute(mut context: SourceRunContext<'_>) -> Result<ExecutionOutcome, Execut
                     })?
                 }
                 None => {
-                    let sql = format!("SELECT * FROM {table_sql} ORDER BY {cursor_col} ASC");
+                    let sql =
+                        format!("SELECT {select_list} FROM {table_sql} ORDER BY {cursor_col} ASC");
                     runtime.block_on(async {
                         client
                             .query(&sql, &[])
@@ -873,7 +907,7 @@ fn execute(mut context: SourceRunContext<'_>) -> Result<ExecutionOutcome, Execut
                 }
             }
         } else {
-            let sql = format!("SELECT * FROM {table_sql}");
+            let sql = format!("SELECT {select_list} FROM {table_sql}");
             runtime.block_on(async {
                 client
                     .query(&sql, &[])
@@ -1045,132 +1079,6 @@ fn discover_table_schema(
     Ok(out)
 }
 
-pub(crate) fn mssql_type_to_json_schema(data_type: &str) -> (&'static str, Option<&'static str>) {
-    match data_type.to_ascii_lowercase().as_str() {
-        "bit" => ("boolean", None),
-        "tinyint" | "smallint" | "int" | "bigint" => ("integer", None),
-        "float" | "real" | "decimal" | "numeric" | "money" | "smallmoney" => ("number", None),
-        "date" => ("string", Some("date")),
-        "datetime" | "datetime2" | "smalldatetime" | "datetimeoffset" => {
-            ("string", Some("date-time"))
-        }
-        _ => ("string", None),
-    }
-}
-
-pub(crate) fn row_to_json(row: Row) -> Value {
-    let names: Vec<String> = row.columns().iter().map(|c| c.name().to_owned()).collect();
-    let mut obj = Map::with_capacity(names.len());
-    for (name, cell) in names.into_iter().zip(row) {
-        obj.insert(name, column_data_to_json(cell));
-    }
-    Value::Object(obj)
-}
-
-fn column_data_to_json(cell: ColumnData<'_>) -> Value {
-    match cell {
-        ColumnData::U8(v) => v.map_or(Value::Null, |n| json!(n)),
-        ColumnData::I16(v) => v.map_or(Value::Null, |n| json!(n)),
-        ColumnData::I32(v) => v.map_or(Value::Null, |n| json!(n)),
-        ColumnData::I64(v) => v.map_or(Value::Null, |n| json!(n)),
-        ColumnData::F32(v) => v
-            .and_then(|f| serde_json::Number::from_f64(f64::from(f)))
-            .map_or(Value::Null, Value::Number),
-        ColumnData::F64(v) => v
-            .and_then(serde_json::Number::from_f64)
-            .map_or(Value::Null, Value::Number),
-        ColumnData::Bit(v) => v.map_or(Value::Null, Value::Bool),
-        ColumnData::String(v) => v.map_or(Value::Null, |s| Value::String(s.into_owned())),
-        ColumnData::Guid(v) => v.map_or(Value::Null, |g| Value::String(g.to_string())),
-        ColumnData::Binary(v) => v.map_or(Value::Null, |b| {
-            Value::String(base64::engine::general_purpose::STANDARD.encode(b.as_ref()))
-        }),
-        ColumnData::Numeric(v) => v.map_or(Value::Null, |n| {
-            let s = n.to_string();
-            s.parse::<f64>()
-                .ok()
-                .and_then(serde_json::Number::from_f64)
-                .map_or_else(|| Value::String(s), Value::Number)
-        }),
-        ColumnData::Xml(v) => v.map_or(Value::Null, |x| Value::String(x.as_ref().to_string())),
-        ColumnData::Date(v) => v.and_then(tds_date_to_naive).map_or(Value::Null, |d| {
-            Value::String(d.format("%Y-%m-%d").to_string())
-        }),
-        ColumnData::Time(v) => v.and_then(tds_time_to_naive).map_or(Value::Null, |t| {
-            Value::String(t.format("%H:%M:%S%.f").to_string())
-        }),
-        ColumnData::DateTime(v) => v.and_then(tds_datetime_to_naive).map_or(Value::Null, |dt| {
-            Value::String(
-                dt.and_utc()
-                    .to_rfc3339_opts(chrono::SecondsFormat::Micros, true),
-            )
-        }),
-        ColumnData::SmallDateTime(v) => {
-            v.and_then(tds_smalldatetime_to_naive)
-                .map_or(Value::Null, |dt| {
-                    Value::String(
-                        dt.and_utc()
-                            .to_rfc3339_opts(chrono::SecondsFormat::Micros, true),
-                    )
-                })
-        }
-        ColumnData::DateTime2(v) => v
-            .and_then(tds_datetime2_to_naive)
-            .map_or(Value::Null, |dt| {
-                Value::String(
-                    dt.and_utc()
-                        .to_rfc3339_opts(chrono::SecondsFormat::Micros, true),
-                )
-            }),
-        ColumnData::DateTimeOffset(v) => v
-            .and_then(|dto| {
-                let naive = tds_datetime2_to_naive(dto.datetime2())?;
-                let offset = FixedOffset::east_opt(i32::from(dto.offset()) * 60)?;
-                let local = naive + ChronoDuration::minutes(i64::from(dto.offset()));
-                let dt = chrono::DateTime::<FixedOffset>::from_naive_utc_and_offset(naive, offset);
-                let _ = local;
-                Some(Value::String(
-                    dt.to_utc()
-                        .to_rfc3339_opts(chrono::SecondsFormat::Micros, true),
-                ))
-            })
-            .unwrap_or(Value::Null),
-    }
-}
-
-fn tds_date_to_naive(date: tiberius::time::Date) -> Option<NaiveDate> {
-    NaiveDate::from_ymd_opt(1, 1, 1)?
-        .checked_add_signed(ChronoDuration::days(i64::from(date.days())))
-}
-
-fn tds_time_to_naive(time: tiberius::time::Time) -> Option<NaiveTime> {
-    let nanos = time.increments() * 10_u64.pow(9_u32.saturating_sub(u32::from(time.scale())));
-    let secs = (nanos / 1_000_000_000) as u32;
-    let sub_nanos = (nanos % 1_000_000_000) as u32;
-    NaiveTime::from_num_seconds_from_midnight_opt(secs, sub_nanos)
-}
-
-fn tds_datetime_to_naive(dt: tiberius::time::DateTime) -> Option<NaiveDateTime> {
-    let base = NaiveDate::from_ymd_opt(1900, 1, 1)?
-        .checked_add_signed(ChronoDuration::days(i64::from(dt.days())))?;
-    let millis = (i64::from(dt.seconds_fragments()) * 1000) / 300;
-    base.and_hms_opt(0, 0, 0)?
-        .checked_add_signed(ChronoDuration::milliseconds(millis))
-}
-
-fn tds_smalldatetime_to_naive(dt: tiberius::time::SmallDateTime) -> Option<NaiveDateTime> {
-    let base = NaiveDate::from_ymd_opt(1900, 1, 1)?
-        .checked_add_signed(ChronoDuration::days(i64::from(dt.days())))?;
-    base.and_hms_opt(0, 0, 0)?
-        .checked_add_signed(ChronoDuration::minutes(i64::from(dt.seconds_fragments())))
-}
-
-fn tds_datetime2_to_naive(dt: tiberius::time::DateTime2) -> Option<NaiveDateTime> {
-    let date = tds_date_to_naive(dt.date())?;
-    let time = tds_time_to_naive(dt.time())?;
-    Some(NaiveDateTime::new(date, time))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1220,5 +1128,57 @@ mod tests {
             "streams": [{ "name": "orders", "sync_mode": "full_refresh" }]
         });
         assert!(compile_document(&doc, &valid_token).is_ok());
+    }
+
+    #[test]
+    fn listed_columns_are_validated_offline_and_reach_the_plan() {
+        let _ = register_source();
+        let doc = json!({
+            "api_version": "runnel/v1",
+            "kind": "mssql",
+            "streams": [{
+                "name": "orders",
+                "schema": "sales",
+                "primary_key": ["id"],
+                "cursor_field": "updated_at",
+                "cursor_kind": "datetime",
+                "json_schema": {"type": "object", "properties": {
+                    "id": {"type": "integer"},
+                    "updated_at": {"type": "string"},
+                    "email": {"type": "string"}
+                }}
+            }]
+        });
+        let pipeline = |columns: Value| {
+            json!({
+                "config": {
+                    "host": "127.0.0.1", "port": 1433, "database": "app",
+                    "username": "sa", "ssl_mode": "disable"
+                },
+                "secrets": { "password": "env:MSSQL_PASSWORD" },
+                "streams": [{ "name": "orders", "sync_mode": "incremental", "columns": columns }]
+            })
+        };
+        let plan = compile_document(&doc, &pipeline(json!(["id", "updated_at"]))).unwrap();
+        assert_eq!(
+            plan.adapter_plan["queries"][0]["columns"],
+            json!(["id", "updated_at"])
+        );
+        for (columns, code) in [
+            (json!(["id", "updated_at", "nope"]), "RNL-COLUMNS-UNKNOWN"),
+            (json!(["updated_at"]), "RNL-COLUMNS-KEY-OMITTED"),
+            (json!([]), "RNL-COLUMNS-INVALID"),
+        ] {
+            assert_eq!(
+                compile_document(&doc, &pipeline(columns)).unwrap_err().code,
+                code
+            );
+        }
+        assert_eq!(select_sql(None, None).unwrap(), "*");
+        assert_eq!(select_sql(None, Some("t")).unwrap(), "t.*");
+        assert_eq!(
+            select_sql(Some(&["id".to_owned(), "name".to_owned()]), Some("t")).unwrap(),
+            "t.[id], t.[name]"
+        );
     }
 }

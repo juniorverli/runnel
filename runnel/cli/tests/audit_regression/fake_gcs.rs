@@ -63,11 +63,11 @@ impl Rule {
         }
     }
 
-    /// Writes of the commit pointer of any connection under destination prefix `prefix`.
+    /// Writes of the commit pointer of any pipeline under destination prefix `prefix`.
     pub fn pointer_write(prefix: &str, action: Action) -> Self {
         Self::new(
             "POST",
-            format!("{prefix}/_runnel/control/connections/"),
+            format!("{prefix}/_runnel/control/pipelines/"),
             action,
         )
         .suffix("/commit-pointer.json")
@@ -100,8 +100,16 @@ pub struct Logged {
     pub object: String,
     /// The status answered; 0 while a held request has no answer yet.
     pub status: u16,
+    #[allow(
+        dead_code,
+        reason = "logged for the cases that wait in wall time; none reads it now"
+    )]
     pub if_generation_match: Option<i64>,
     /// Seconds since the server started.
+    #[allow(
+        dead_code,
+        reason = "logged for the cases that wait in wall time; none reads it now"
+    )]
     pub at: f64,
 }
 

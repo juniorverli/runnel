@@ -399,7 +399,7 @@ fn the_committed_cursor_is_a_valid_sync_token_that_round_trips() {
 fn valid_document() -> Value {
     json!({
         "api_version": "runnel/v1", "kind": "runnel-view",
-        "origin": {"connection_id": "herbarium-memos", "bucket": "raw-bucket", "format": "parquet"},
+        "origin": {"pipeline_id": "herbarium-memos", "bucket": "raw-bucket", "format": "parquet"},
         "streams": [{"name": "surveys"}, {"name": "curators"}],
     })
 }
@@ -417,7 +417,7 @@ fn a_source_document_names_the_origin_and_its_streams() {
     assert_eq!(plan.selected_streams.len(), 2);
     plan.validate().unwrap();
     let origin = origin_plan(&plan.adapter_plan).unwrap();
-    assert_eq!(origin.connection_id, "herbarium-memos");
+    assert_eq!(origin.pipeline_id, "herbarium-memos");
     assert_eq!(
         origin.location,
         OriginLocation::Bucket {
@@ -442,7 +442,7 @@ fn a_csv_origin_is_read_as_csv() {
 fn local_document() -> Value {
     json!({
         "api_version": "runnel/v1", "kind": "runnel-view",
-        "origin": {"connection_id": "herbarium-memos", "path": "/var/lib/runnel/raw", "format": "parquet"},
+        "origin": {"pipeline_id": "herbarium-memos", "path": "/var/lib/runnel/raw", "format": "parquet"},
         "streams": [{"name": "surveys"}],
     })
 }
@@ -471,7 +471,7 @@ fn an_origin_names_exactly_one_valid_location() {
         compile_document(&document).expect_err("refused")
     };
     let base = |extra: Value| {
-        let mut origin = json!({"connection_id": "herbarium-memos", "format": "parquet"});
+        let mut origin = json!({"pipeline_id": "herbarium-memos", "format": "parquet"});
         for (key, value) in extra.as_object().unwrap() {
             origin[key] = value.clone();
         }
@@ -508,7 +508,7 @@ fn an_origin_names_exactly_one_valid_location() {
     let not_text = with(base(json!({"path": 7})));
     assert_eq!(not_text.path, "/origin/path");
     // A plan holding both, or neither, is not a plan this family compiled.
-    let plan = json!({"origin": {"connection_id": "c", "format": "avro", "bucket": "b", "path": "/p"}, "streams": ["s"]});
+    let plan = json!({"origin": {"pipeline_id": "c", "format": "avro", "bucket": "b", "path": "/p"}, "streams": ["s"]});
     assert!(matches!(
         origin_plan(&plan),
         Err(ExecutionError::Configuration)
@@ -524,9 +524,9 @@ fn an_invalid_source_document_is_refused_with_a_stable_code_and_path() {
     let mut extra_field = valid_document();
     extra_field["transform"] = json!("select 1");
     cases.push(("/transform", extra_field));
-    let mut bad_connection = valid_document();
-    bad_connection["origin"]["connection_id"] = json!("bad id");
-    cases.push(("/origin/connection_id", bad_connection));
+    let mut bad_pipeline = valid_document();
+    bad_pipeline["origin"]["pipeline_id"] = json!("bad id");
+    cases.push(("/origin/pipeline_id", bad_pipeline));
     let mut bad_bucket = valid_document();
     bad_bucket["origin"]["bucket"] = json!("Raw_Bucket!");
     cases.push(("/origin/bucket", bad_bucket));
@@ -564,7 +564,7 @@ fn an_invalid_source_document_is_refused_with_a_stable_code_and_path() {
 
 #[test]
 fn an_origin_plan_must_be_complete() {
-    let plan = json!({"origin": {"connection_id": "herbarium-memos"}, "streams": ["surveys"]});
+    let plan = json!({"origin": {"pipeline_id": "herbarium-memos"}, "streams": ["surveys"]});
     assert!(matches!(
         origin_plan(&plan),
         Err(ExecutionError::Configuration)
@@ -579,7 +579,7 @@ fn publish_view(origin: &mut Origin, segments: Vec<Vec<ObjectRef>>, inline: &[Ob
         let count = chunk.len() as u64;
         let bytes = serde_json::to_vec(&json!({
             "schema_version": 1,
-            "connection_id": ORIGIN,
+            "pipeline_id": ORIGIN,
             "stream": r#"[null,"surveys"]"#,
             "objects": chunk,
         }))
@@ -974,7 +974,7 @@ fn a_bucket_origin_names_the_prefix_its_commit_pointer_lies_under() {
         assert!(compile_document(&wrong).is_err());
     }
     let mut local = valid_document();
-    local["origin"] = json!({"connection_id": "c", "path": "/var/lib/runnel/raw", "prefix": "x", "format": "parquet"});
+    local["origin"] = json!({"pipeline_id": "c", "path": "/var/lib/runnel/raw", "prefix": "x", "format": "parquet"});
     assert!(compile_document(&local).is_err());
 }
 
@@ -1040,14 +1040,14 @@ fn wrapped_decode_cancellation_keeps_its_classification_and_cause() {
 }
 
 #[test]
-fn origin_takes_only_an_explicit_address_with_no_destination_type_or_connection() {
+fn origin_takes_only_an_explicit_address_with_no_destination_type_or_pipeline() {
     // `runnel-view` names an origin by an explicit bucket or directory path; it never reads an
-    // origin Connection or Destination document, so it has no destination type to refuse with
+    // origin Pipeline or Destination document, so it has no destination type to refuse with
     // `RNL-DESTINATION-OPERATION-UNSUPPORTED`.
     for (field, value) in [
         ("type", json!("s3")),
         ("destination_type", json!("azure_blob")),
-        ("connection", json!("origin-connection.yaml")),
+        ("pipeline", json!("origin-pipeline.yaml")),
     ] {
         let mut document = valid_document();
         document["origin"][field] = value;
@@ -1056,7 +1056,7 @@ fn origin_takes_only_an_explicit_address_with_no_destination_type_or_connection(
         assert_eq!(error.path, format!("/origin/{field}"));
     }
 
-    // Even when `compile_source_document` receives a connection document, the compiled adapter
+    // Even when `compile_source_document` receives a pipeline document, the compiled adapter
     // plan records only the explicit address (`bucket` + optional `prefix`, or `path`) and passes
     // that `OriginLocation` to `OriginOpener` with no destination type attached.
     let adapter = RunnelViewSource {
@@ -1095,7 +1095,7 @@ fn t46_a_document_of_one_origin_keeps_its_plan() {
     assert_eq!(
         plan.adapter_plan,
         json!({
-            "origin": {"connection_id": "herbarium-memos", "bucket": "raw-bucket", "format": "parquet"},
+            "origin": {"pipeline_id": "herbarium-memos", "bucket": "raw-bucket", "format": "parquet"},
             "streams": ["surveys", "curators"],
         })
     );
@@ -1104,11 +1104,11 @@ fn t46_a_document_of_one_origin_keeps_its_plan() {
 }
 
 #[test]
-fn t45_a_stream_may_be_read_from_another_connection_of_the_store() {
+fn t45_a_stream_may_be_read_from_another_pipeline_of_the_store() {
     let mut document = valid_document();
     document["streams"] = json!([
         {"name": "surveys"},
-        {"name": "keepers", "origin": {"connection_id": "herbarium-staff", "stream": "curators"}},
+        {"name": "keepers", "origin": {"pipeline_id": "herbarium-staff", "stream": "curators"}},
         {"name": "visits", "origin": {"stream": "survey_visits"}},
     ]);
     let plan = compile_document(&document).unwrap();
@@ -1124,7 +1124,7 @@ fn t45_a_stream_may_be_read_from_another_connection_of_the_store() {
     for (origin, path) in [
         (json!({}), "/streams/0/origin"),
         (json!("herbarium-staff"), "/streams/0/origin"),
-        (json!({"connection_id": "Not An Id"}), "/streams/0/origin"),
+        (json!({"pipeline_id": "Not An Id"}), "/streams/0/origin"),
         (json!({"stream": ""}), "/streams/0/origin"),
         (
             json!({"bucket": "another-bucket"}),
@@ -1139,9 +1139,9 @@ fn t45_a_stream_may_be_read_from_another_connection_of_the_store() {
 }
 
 #[test]
-fn t45_a_stream_of_another_connection_is_read_under_that_connection_id() {
-    // One connection committed to the store. The stream read under its id gives its rows; the
-    // same stream name read under another connection id finds no commit, so nothing is read.
+fn t45_a_stream_of_another_pipeline_is_read_under_that_pipeline_id() {
+    // One pipeline committed to the store. The stream read under its id gives its rows; the
+    // same stream name read under another pipeline id finds no commit, so nothing is read.
     let mut origin = Origin::default();
     let mut rows = BTreeMap::new();
     publish(&mut origin, &[object("run-1", 1, &[1, 2], &mut rows)]);
@@ -1149,11 +1149,11 @@ fn t45_a_stream_of_another_connection_is_read_under_that_connection_id() {
     assert_eq!(raw_ids(&emitted), [1, 2]);
     let next = read_new_records(
         &mut origin,
-        "another-connection",
+        "another-pipeline",
         "surveys",
         None,
         |_, _, object| rows_of(&rows, object),
-        |_| unreachable!("another connection committed nothing"),
+        |_| unreachable!("another pipeline committed nothing"),
         |_, _| Ok(()),
     )
     .unwrap();

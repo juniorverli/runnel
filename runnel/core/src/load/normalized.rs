@@ -1,4 +1,4 @@
-//! The Connection's config after normalization, as `inspect` shows it.
+//! The Pipeline's config after normalization, as `inspect` shows it.
 
 use serde_json::{Map, Value, json};
 
@@ -7,12 +7,12 @@ use crate::secret_paths::SECRET_MARKER;
 /// What replaces a value the config schema marks secret.
 pub(super) const REDACTED: &str = "[redacted]";
 
-/// The normalized `config` of `connection`, with every value its source's config schema marks
+/// The normalized `config` of `pipeline`, with every value its source's config schema marks
 /// secret replaced by [`REDACTED`]. A config holds no secret value after the load (a secret is a
 /// reference in `secrets`, and a literal one is refused), so this is the second guard: the
 /// printed form cannot carry one even if a rule copied it.
-pub(super) fn redacted_config(source: &Value, connection: &Value) -> Value {
-    let Some(config) = connection.get("config").and_then(Value::as_object) else {
+pub(super) fn redacted_config(source: &Value, pipeline: &Value) -> Value {
+    let Some(config) = pipeline.get("config").and_then(Value::as_object) else {
         return Value::Null;
     };
     let mut config = config.clone();
@@ -22,7 +22,7 @@ pub(super) fn redacted_config(source: &Value, connection: &Value) -> Value {
     Value::Object(config)
 }
 
-/// The `config` of a Connection's source block after the native manifest's `config_normalization`
+/// The `config` of a Pipeline's source block after the native manifest's `config_normalization`
 /// ran on it, or `None` when the manifest does not lower or a rule cannot be applied (the load
 /// that applies the rules reports that).
 pub(super) fn normalize_block(
@@ -80,11 +80,11 @@ mod tests {
             "auth": {"type": "object", "properties": {"key": {"secret": true}}},
             "region": {"type": "string"}
         }}}});
-        let connection = json!({"config": {
+        let pipeline = json!({"config": {
             "token": "t-1", "auth": {"key": "k-1", "name": "n"}, "region": "eu"
         }});
         assert_eq!(
-            redacted_config(&source, &connection),
+            redacted_config(&source, &pipeline),
             json!({"token": "[redacted]", "auth": {"key": "[redacted]", "name": "n"}, "region": "eu"})
         );
     }
@@ -98,15 +98,15 @@ mod tests {
             "key": {"type": "string", "airbyte_secret": true},
             "region": {"type": "string"}
         }}}});
-        let connection = json!({"config": {"key": "k-1", "region": "eu"}});
+        let pipeline = json!({"config": {"key": "k-1", "region": "eu"}});
         assert_eq!(
-            redacted_config(&source, &connection),
+            redacted_config(&source, &pipeline),
             json!({"key": "[redacted]", "region": "eu"})
         );
     }
 
     #[test]
-    fn a_connection_without_config_has_none() {
+    fn a_pipeline_without_config_has_none() {
         assert_eq!(redacted_config(&json!({}), &json!({})), Value::Null);
     }
 }

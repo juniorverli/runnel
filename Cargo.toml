@@ -1,10 +1,10 @@
 [workspace]
-members = ["runnel/airbyte", "runnel/core", "common/runtime", "common/destinations", "runnel/cli", "runnel/ops", "runnel/mcp", "common/http", "common/object-store", "providers/azure/blob-client", "providers/azure/blob", "providers/aws/s3-client", "providers/aws/s3", "providers/gcp/gcp-auth", "providers/gcp/gcs-client", "providers/gcp/secret-manager", "providers/gcp/pubsub", "providers/gcp/gcs", "providers/gcp/bigquery", "adapters/sheets", "adapters/local", "common/formats", "adapters/iceberg", "adapters/postgres", "adapters/duckdb", "adapters/clickhouse", "adapters/databricks", "adapters/mssql", "adapters/mysql", "adapters/redshift", "adapters/snowflake", "dev/benchmarks/cloud-run", "dev/benchmarks/reference-run", "dev/benchmarks/memory", "dev/tools/airbyte-usage", "dev/tools/airbyte-catalog", "dev/tools/manifest-conformance", "dev/tools/openapi-streams", "dev/tools/runnel-ci", "dev/test-fixtures", "adapters/runnel-view", "transform/engine", "transform/cli", "adapters/files", "enrich/engine", "enrich/cli"]
+members = ["runnel/airbyte", "runnel/core", "common/runtime", "common/destinations", "runnel/cli", "runnel/ops", "runnel/mcp", "common/http", "common/object-store", "providers/azure/blob-client", "providers/azure/blob", "providers/aws/s3-client", "providers/aws/s3", "providers/gcp/gcp-auth", "providers/gcp/gcs-client", "providers/gcp/secret-manager", "providers/gcp/pubsub", "providers/gcp/gcs", "providers/gcp/bigquery", "adapters/sheets", "adapters/local", "common/formats", "adapters/iceberg", "adapters/postgres", "adapters/duckdb", "adapters/clickhouse", "adapters/databricks", "adapters/mssql", "adapters/mysql", "adapters/kafka", "adapters/redshift", "adapters/snowflake", "dev/benchmarks/cloud-run", "dev/benchmarks/reference-run", "dev/benchmarks/memory", "dev/tools/airbyte-usage", "dev/tools/airbyte-catalog", "dev/tools/manifest-conformance", "dev/tools/openapi-streams", "dev/tools/runnel-ci", "dev/test-fixtures", "adapters/runnel-view", "transform/engine", "transform/cli", "adapters/files", "enrich/engine", "enrich/cli"]
 exclude = ["dev/fuzz"]
 resolver = "3"
 
 [workspace.package]
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.3"
 edition = "2024"
 # Licence: Apache-2.0, the LICENSE file at the repository root.
 license = "Apache-2.0"
@@ -58,6 +58,10 @@ tiny_http = "0.12.0"
 hyper = { version = "1.12.0", default-features = false, features = ["http1", "server"] }
 hyper-util = { version = "0.1.21", default-features = false, features = ["tokio"] }
 http-body-util = "0.1.5"
+# Exact pin. duckdb 1.10506 has a required dependency on arrow 58, with no feature that turns it off
+# (checked 2026-12-13), and nothing in adapters/duckdb uses its Arrow API. duckdb 1.20000 and later
+# require arrow 60; no release requires arrow 59, which parquet and DataFusion use here. A build with
+# DuckDB therefore compiles Arrow twice, until every Arrow crate of ours can move to one version.
 duckdb = "=1.10506.1"
 # The one engine for the template forms the native grammar does not read (docs/architecture/minijinja-replacement-note.md).
 # Release 3.0.5 is the newest one at least two weeks old on 2026-11-18. No default features: no

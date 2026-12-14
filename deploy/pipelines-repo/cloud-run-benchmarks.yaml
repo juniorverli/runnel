@@ -1,0 +1,27 @@
+# Workload for the Cloud Run benchmark planner and reporter.
+# Replace the region and sample IDs with an approved development workload.
+schema_version: 1
+region: europe-west2
+cadence_default_minutes: 15
+grouping: grouped
+pipelines:
+  - {pipeline_id: extractor-01, group: runtime-group-a}
+  - {pipeline_id: extractor-02, group: runtime-group-a}
+  - {pipeline_id: extractor-03, group: runtime-group-a}
+  - {pipeline_id: extractor-04, group: runtime-group-a}
+  - {pipeline_id: extractor-05, group: runtime-group-a}
+  - {pipeline_id: extractor-06, group: runtime-group-a}
+  - {pipeline_id: extractor-07, group: runtime-group-a}
+  - {pipeline_id: extractor-08, group: runtime-group-a}
+  - {pipeline_id: extractor-09, group: runtime-group-a}
+  - {pipeline_id: extractor-10, group: runtime-group-a}
+  - {pipeline_id: extractor-11, group: runtime-group-a}
+  - {pipeline_id: extractor-12, group: runtime-group-a}
+  - {pipeline_id: extractor-13, group: runtime-group-a}
+  - {pipeline_id: extractor-14, group: runtime-group-a}
+  - {pipeline_id: extractor-15, group: runtime-group-a}
+  - {pipeline_id: extractor-16, group: runtime-group-a}
+  - {pipeline_id: extractor-17, group: runtime-group-a}
+  - {pipeline_id: extractor-18, group: runtime-group-a}
+  - {pipeline_id: extractor-19, group: runtime-group-a}
+  - {pipeline_id: extractor-20, group: runtime-group-a, cadence_minutes: 30}

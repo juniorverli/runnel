@@ -20,7 +20,7 @@ fn control_paths_move_under_the_control_directory_and_object_names_stay() {
     for name in [
         "pre/_runnel/staging/conn/run/attempt/stream=items/part-00000.parquet",
         "pre/raw/conn/items/part-00000000.parquet",
-        "connectionsx/conn/x.json",
+        "pipelinesx/conn/x.json",
     ] {
         assert_eq!(control_object_name(&root, name), name);
         assert_eq!(logical_control_path(&root, name), None);
@@ -31,7 +31,7 @@ fn control_paths_move_under_the_control_directory_and_object_names_stay() {
     );
     // A control root spelled outside `control/` is not a control path.
     assert_eq!(
-        logical_control_path(&root, "pre/_runnel/connections/conn/x"),
+        logical_control_path(&root, "pre/_runnel/pipelines/conn/x"),
         None
     );
 }
@@ -57,14 +57,14 @@ fn a_prefix_that_starts_with_the_hidden_area_is_refused() {
     for prefix in [
         "",
         "pokeapi",
-        "data/connections",
+        "data/pipelines",
         "raw",
         "runnel",
         "raw-owners",
         "staging",
         "control",
         "config",
-        "connections",
+        "pipelines",
         "runs/a",
         "commits/",
         "owners",
@@ -90,11 +90,11 @@ fn control_names_round_trip_without_moving_output_objects() {
     }
     // A control root spelled outside `control/` is not a control path.
     assert_eq!(
-        logical_control_path(&root, "herbarium/_runnel/connections/conn/x"),
+        logical_control_path(&root, "herbarium/_runnel/pipelines/conn/x"),
         None
     );
     assert_eq!(
-        logical_control_path(&root, "herbarium/_runnel/control/connection-state/x"),
+        logical_control_path(&root, "herbarium/_runnel/control/pipeline-state/x"),
         None
     );
     let stage = "herbarium/_runnel/staging/conn/run/attempt/data.parquet";

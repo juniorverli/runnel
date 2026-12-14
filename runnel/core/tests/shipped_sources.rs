@@ -72,7 +72,7 @@ fn is_family_document(name: &str, doc: &serde_json::Value) -> bool {
                         .all(|key| key == "sheets" || key == "config_schema")
                 })
         }
-        // The derived source family reads the config of its connection (common/runtime/src/derived).
+        // The derived source family reads the config of its pipeline (common/runtime/src/derived).
         "derived" => {
             doc["config"]["table"].is_string()
                 && doc["config"]["primary_key"].is_array()
@@ -87,7 +87,7 @@ fn is_family_document(name: &str, doc: &serde_json::Value) -> bool {
 #[test]
 fn every_shipped_source_directory_holds_a_manifest_an_adapter_reads() {
     let (native, other) = read_references();
-    assert_eq!(native, ["api", "pokeapi"]);
+    assert_eq!(native, ["api", "gtfs-realtime", "pokeapi"]);
     assert_eq!(
         other,
         [

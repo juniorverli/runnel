@@ -49,7 +49,7 @@ pub(crate) fn supervise_control_timeout<S: CommitControlPort + ?Sized>(
     Ok(bounded)
 }
 
-/// Read the connection pointer held by this run's active lease, at the generation and fence
+/// Read the pipeline pointer held by this run's active lease, at the generation and fence
 /// the coordinator last saw.
 fn active_run_pointer(
     store: &mut impl CommitControlPort,
@@ -58,7 +58,7 @@ fn active_run_pointer(
 ) -> Result<runnel_core::commit::CommitPointer, BigQueryApiError> {
     let (generation, pointer) = read_active_pointer(
         store,
-        identity.connection_id,
+        identity.pipeline_id,
         (identity.run_id, identity.attempt_id, identity.owner),
         timeout,
     )?;
@@ -93,10 +93,10 @@ fn additive_target_flags<S: CommitControlPort>(
         .output_schema()
         .map_err(|_| BigQueryApiError::InvalidRequest)?;
     // Best effort, as on the object path: a document that does not hash to the identity is not
-    // recorded, and the views of this connection then stay strict.
+    // recorded, and the views of this pipeline then stay strict.
     let _ = runnel_core::commit::record_external_output_schema(
         store,
-        identity.connection_id,
+        identity.pipeline_id,
         &output,
         &document,
         timeout,
@@ -106,7 +106,7 @@ fn additive_target_flags<S: CommitControlPort>(
         .map(|stage| {
             crate::bigquery_control::stream_evolution_proof(
                 store,
-                identity.connection_id,
+                identity.pipeline_id,
                 pointer,
                 &stage.stream_key,
                 &output,
@@ -156,7 +156,7 @@ impl<H, A> BigQueryRestClient<H, A> {
     pub fn submit_query_with_cursor_states(
         &mut self,
         store: &mut impl CommitControlPort,
-        connection_id: &str,
+        pipeline_id: &str,
         run_id: &str,
         attempt_id: &str,
         owner: &str,
@@ -176,7 +176,7 @@ impl<H, A> BigQueryRestClient<H, A> {
     {
         self.submit_query_with_publication(
             store,
-            connection_id,
+            pipeline_id,
             run_id,
             attempt_id,
             owner,
@@ -200,7 +200,7 @@ impl<H, A> BigQueryRestClient<H, A> {
     pub fn submit_query_with_publication(
         &mut self,
         store: &mut impl CommitControlPort,
-        connection_id: &str,
+        pipeline_id: &str,
         run_id: &str,
         attempt_id: &str,
         owner: &str,
@@ -221,7 +221,7 @@ impl<H, A> BigQueryRestClient<H, A> {
     {
         self.submit_query_with_publication_cancellable(
             store,
-            connection_id,
+            pipeline_id,
             run_id,
             attempt_id,
             owner,
@@ -243,7 +243,7 @@ impl<H, A> BigQueryRestClient<H, A> {
     pub fn submit_query_with_publication_cancellable<C>(
         &mut self,
         store: &mut impl CommitControlPort,
-        connection_id: &str,
+        pipeline_id: &str,
         run_id: &str,
         attempt_id: &str,
         owner: &str,
@@ -275,7 +275,7 @@ impl<H, A> BigQueryRestClient<H, A> {
         let query_sha256 = hex::encode(Sha256::digest(query.as_bytes()));
         let intent = record_bigquery_query_intent_for_job(
             store,
-            connection_id,
+            pipeline_id,
             run_id,
             attempt_id,
             owner,
@@ -409,7 +409,7 @@ impl<H, A> BigQueryRestClient<H, A> {
         C: Fn() -> bool,
     {
         let started = std::time::Instant::now();
-        let connection_id = execution.connection_id.to_owned();
+        let pipeline_id = execution.pipeline_id.to_owned();
         let run_id = execution.run_id.to_owned();
         let attempt_id = execution.attempt_id.to_owned();
         let owner = execution.owner.to_owned();
@@ -437,7 +437,7 @@ impl<H, A> BigQueryRestClient<H, A> {
         let remaining = supervise_control_timeout(store, commit_at, started, remaining)?;
         let commit = commit_bigquery_query_success(
             store,
-            &connection_id,
+            &pipeline_id,
             &run_id,
             &attempt_id,
             &owner,
@@ -527,7 +527,7 @@ impl<H, A> BigQueryRestClient<H, A> {
         let ids = StageIds::of(&identity);
         let prior_intent = crate::bigquery_control::read_bigquery_query_intent(
             store,
-            identity.connection_id,
+            identity.pipeline_id,
             identity.run_id,
             identity.attempt_id,
             timeout
@@ -617,7 +617,7 @@ impl<H, A> BigQueryRestClient<H, A> {
         let ids = StageIds::of(&identity);
         let prior_intent = crate::bigquery_control::read_bigquery_query_intent(
             store,
-            identity.connection_id,
+            identity.pipeline_id,
             identity.run_id,
             identity.attempt_id,
             timeout
@@ -730,9 +730,9 @@ impl<H, A> BigQueryRestClient<H, A> {
                 return Err(error);
             }
         };
-        let owner_label = crate::bigquery_planner::scoped_connection_label_value(
+        let owner_label = crate::bigquery_planner::scoped_pipeline_label_value(
             identity.control_scope,
-            identity.connection_id,
+            identity.pipeline_id,
         )
         .map_err(|_| BigQueryApiError::InvalidRequest)?;
         if !progress.prechecked
@@ -865,7 +865,7 @@ impl<H, A> BigQueryRestClient<H, A> {
         self.execute_staged_query_and_commit_cancellable(
             store,
             BigQueryQueryExecution {
-                connection_id: identity.connection_id,
+                pipeline_id: identity.pipeline_id,
                 run_id: identity.run_id,
                 attempt_id: identity.attempt_id,
                 owner: identity.owner,
@@ -909,7 +909,7 @@ impl<H, A> BigQueryRestClient<H, A> {
         let started = std::time::Instant::now();
         let intent = match self.submit_query_with_publication_cancellable(
             store,
-            execution.connection_id,
+            execution.pipeline_id,
             execution.run_id,
             execution.attempt_id,
             execution.owner,
@@ -932,7 +932,7 @@ impl<H, A> BigQueryRestClient<H, A> {
                         && matches!(
                             crate::bigquery_control::read_bigquery_query_intent(
                                 store,
-                                execution.connection_id,
+                                execution.pipeline_id,
                                 execution.run_id,
                                 execution.attempt_id,
                                 timeout.saturating_sub(started.elapsed()),
@@ -990,7 +990,7 @@ impl<H, A> BigQueryRestClient<H, A> {
             supervise_control_timeout(store, execution.now, started, success_timeout)?;
         let success = record_bigquery_query_success(
             store,
-            execution.connection_id,
+            execution.pipeline_id,
             execution.run_id,
             execution.attempt_id,
             execution.job_id,

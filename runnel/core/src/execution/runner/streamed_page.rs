@@ -8,7 +8,7 @@
 //! * its body is one ordinary JSON document and its extractor is a static path (no wildcard,
 //!   no combination), so the records are what the path addresses and the rest of the document
 //!   is only validated (see `strict_json::select`);
-//! * and no retry rule, record template, filter, transformation or connection mapping reads the
+//! * and no retry rule, record template, filter, transformation or pipeline mapping reads the
 //!   response document, the last record or the page size, and the transport reads lazily;
 //! * and the paginator reads no part of the response, or only object keys of it that the
 //!   selection does not address (see `paginator_allows_streaming`). Those keys are captured as

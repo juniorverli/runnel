@@ -122,7 +122,7 @@ fn the_run_block_has_the_commands_the_tests_run() {
         .filter(|line| line.starts_with("runnel "))
         .map(|line| line.split_whitespace().nth(1).unwrap())
         .collect();
-    assert_eq!(commands, ["connection", "validate", "dry-run", "run"]);
+    assert_eq!(commands, ["pipeline", "validate", "dry-run", "run"]);
     let network = script
         .find(FIRST_NETWORK_STEP)
         .expect("step 3 opens the commands that send requests");
@@ -137,18 +137,18 @@ fn the_run_block_works_as_written_up_to_the_first_request() {
     let offline = &script[..script.find(FIRST_NETWORK_STEP).unwrap()];
     let stdout = succeeded(&scratch.run(offline));
     assert!(
-        stdout.contains("Connection is valid (1 selected stream(s))."),
+        stdout.contains("Pipeline is valid (1 selected stream(s))."),
         "{stdout}"
     );
     let bundle = scratch.0.join("target/quickstart");
     for document in [
         "manifests/pokeapi/manifest.yaml",
-        "connections/pokeapi-local/connection.yaml",
+        "pipelines/pokeapi-local/pipeline.yaml",
     ] {
         assert!(bundle.join(document).is_file(), "{document}");
     }
     assert!(
-        !bundle.join("connections/pokeapi-local/data").exists(),
+        !bundle.join("pipelines/pokeapi-local/data").exists(),
         "validate writes nothing"
     );
 }

@@ -4,7 +4,7 @@
 //! Layout, in the order a run uses it:
 //!
 //! * [`config`]: the destination document, its validation, and the registration;
-//! * `control`: the connection, the control table and the transaction-bound control port;
+//! * `control`: the pipeline, the control table and the transaction-bound control port;
 //! * `sink`: page-bounded staging with `COPY` into session-local tables;
 //! * `ddl`: creating and widening the stream tables;
 //! * `publish`: the publication transaction and the decision after a lost commit answer;

@@ -90,27 +90,27 @@ fn a_long_literal_is_cut_to_the_limit_on_a_character_boundary() {
 }
 
 #[test]
-fn the_event_names_the_connection_and_run_once_they_are_known() {
+fn the_event_names_the_pipeline_and_run_once_they_are_known() {
     let _serial = HOOK.lock().unwrap_or_else(PoisonError::into_inner);
     reset_context();
-    set_connection("orders-prod");
+    set_pipeline("orders-prod");
     set_run("run-7");
     let text = line_for_locked(|| panic!("context literal"));
     reset_context();
     let events = own_events(&text);
     assert_eq!(events.len(), 1, "{text}");
-    assert_eq!(events[0]["connection_id"], "orders-prod");
+    assert_eq!(events[0]["pipeline_id"], "orders-prod");
     assert_eq!(events[0]["run_id"], "run-7");
 }
 
 #[test]
-fn a_panic_outside_a_run_carries_no_connection_or_run() {
+fn a_panic_outside_a_run_carries_no_pipeline_or_run() {
     let _serial = HOOK.lock().unwrap_or_else(PoisonError::into_inner);
     reset_context();
     let text = line_for_locked(|| panic!("no context literal"));
     let events = own_events(&text);
     assert_eq!(events.len(), 1, "{text}");
-    assert!(events[0]["connection_id"].is_null());
+    assert!(events[0]["pipeline_id"].is_null());
     assert!(events[0]["run_id"].is_null());
 }
 

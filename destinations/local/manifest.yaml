@@ -2,6 +2,7 @@ api_version: runnel/v1
 kind: destination_manifest
 id: local
 destination_type: local
+stability: stable
 dual_source: true
 cdc_supported: false
 repair:

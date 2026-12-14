@@ -54,12 +54,9 @@ impl Store {
         }
     }
 
-    /// The parsed commit pointer of `connection`, when there is one.
-    pub fn pointer(&self, connection: &str) -> Option<(i64, Value)> {
-        let name = format!(
-            "{}connections/{connection}/commit-pointer.json",
-            self.control
-        );
+    /// The parsed commit pointer of `pipeline`, when there is one.
+    pub fn pointer(&self, pipeline: &str) -> Option<(i64, Value)> {
+        let name = format!("{}pipelines/{pipeline}/commit-pointer.json", self.control);
         let (generation, body) = self.objects.get(&name)?;
         Some((
             *generation,
@@ -161,11 +158,11 @@ fn sha256(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }
 
-/// Reconcile stream `items` of `connection` in `store` against the rows of `expected`.
-pub fn reconcile(store: &Store, connection: &str, expected: Phase) -> Recon {
+/// Reconcile stream `items` of `pipeline` in `store` against the rows of `expected`.
+pub fn reconcile(store: &Store, pipeline: &str, expected: Phase) -> Recon {
     let stream_key = "[null,\"items\"]";
     let mut out = Recon::default();
-    let pointer = match store.pointer(connection) {
+    let pointer = match store.pointer(pipeline) {
         Some((_, pointer)) => {
             out.pointer_exists = true;
             out.fencing_epoch = pointer["fencing_epoch"].as_i64();
@@ -308,7 +305,7 @@ pub fn reconcile(store: &Store, connection: &str, expected: Phase) -> Recon {
             segment["parent"].clone()
         };
     }
-    let marker = format!("_runnel/staging/{connection}/");
+    let marker = format!("_runnel/staging/{pipeline}/");
     let staged: Vec<&String> = store
         .objects
         .keys()

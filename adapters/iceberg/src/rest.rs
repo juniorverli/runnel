@@ -6,12 +6,15 @@
 //!
 //! Secrets (client id, client secret, bearer tokens) never reach an error, a `Debug` output or a
 //! URL. Errors are the value-free variants of `CatalogError`.
-use crate::catalog::{CatalogError, CommitOutcome, IcebergCatalog, LoadedTable};
+use crate::catalog::{CatalogError, ClientAuth, CommitOutcome, IcebergCatalog, LoadedTable};
 use reqwest::header::{CONTENT_TYPE, HeaderName, HeaderValue};
 use runnel_http::{HardenedOptions, hardened_blocking_client};
 use serde_json::{Value, json};
 use std::fmt;
 use std::time::{Duration, Instant};
+
+mod names;
+use names::{NAMESPACE_SEPARATOR, namespace_levels, namespace_segment, prefix_from};
 
 const MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 const MAX_REQUEST_BYTES: usize = 8 * 1024 * 1024;
@@ -101,6 +104,43 @@ impl fmt::Debug for CatalogSecret {
     }
 }
 
+/// A client id and secret for HTTP Basic authentication at a token endpoint. Its `Debug` output is
+/// redacted. The values are sent as given, not form-encoded first.
+#[derive(Clone)]
+pub struct BasicCredentials {
+    id: CatalogSecret,
+    secret: CatalogSecret,
+}
+
+impl BasicCredentials {
+    /// The id and the secret are printable ASCII, non-empty, and the id holds no colon (a colon in
+    /// the user name would end it early).
+    pub fn new(id: impl Into<String>, secret: impl Into<String>) -> Result<Self, CatalogError> {
+        let id = id.into();
+        if id.contains(':') {
+            return Err(CatalogError::Credentials);
+        }
+        Ok(Self {
+            id: CatalogSecret::new(id)?,
+            secret: CatalogSecret::new(secret)?,
+        })
+    }
+
+    pub fn expose_id(&self) -> &str {
+        self.id.expose()
+    }
+
+    pub fn expose_secret(&self) -> &str {
+        self.secret.expose()
+    }
+}
+
+impl fmt::Debug for BasicCredentials {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("BasicCredentials([redacted])")
+    }
+}
+
 /// Injectable HTTP boundary for the catalog. Production sends through reqwest; tests script it.
 /// The token is optional, so a catalog without authentication sends no `Authorization` header.
 pub trait CatalogHttpPort {
@@ -113,6 +153,20 @@ pub trait CatalogHttpPort {
         content_type: &str,
         timeout: Duration,
     ) -> Result<CatalogHttpResponse, CatalogError>;
+
+    /// A POST authenticated with HTTP Basic, for a token endpoint that wants the client's id and
+    /// secret that way. It carries no bearer. A port that cannot do it refuses with `Credentials`, so
+    /// only a transport that implements it serves a catalog with `client_auth: basic`.
+    fn send_basic(
+        &mut self,
+        _url: &str,
+        _credentials: &BasicCredentials,
+        _body: Vec<u8>,
+        _content_type: &str,
+        _timeout: Duration,
+    ) -> Result<CatalogHttpResponse, CatalogError> {
+        Err(CatalogError::Credentials)
+    }
 }
 
 /// The form exchange an authentication may need, such as an OAuth2 token request. It sends
@@ -123,6 +177,14 @@ pub trait CatalogExchange {
         &mut self,
         url: &str,
         form: &str,
+        timeout: Duration,
+    ) -> Result<CatalogHttpResponse, CatalogError>;
+    /// [`CatalogExchange::post_form`] with the client authenticated by HTTP Basic.
+    fn post_form_basic(
+        &mut self,
+        url: &str,
+        form: &str,
+        credentials: &BasicCredentials,
         timeout: Duration,
     ) -> Result<CatalogHttpResponse, CatalogError>;
 }
@@ -190,6 +252,7 @@ pub struct OAuth2ClientCredentials {
     client_secret: CatalogSecret,
     scope: Option<String>,
     token_uri: Option<String>,
+    client_auth: ClientAuth,
     clock: Box<dyn Fn() -> Instant + Send>,
     cached: Option<(BearerToken, Instant)>,
 }
@@ -203,22 +266,53 @@ impl OAuth2ClientCredentials {
         scope: Option<String>,
         token_uri: Option<String>,
     ) -> Result<Self, CatalogError> {
+        Self::build(client_id, client_secret, scope, token_uri, false)
+    }
+
+    /// [`OAuth2ClientCredentials::new`] that also takes a plain `http://` token URL on a loopback
+    /// address (`127.0.0.1`, `localhost` or `[::1]`, on a port other than 80). For a catalog the
+    /// document marks `allow_insecure_loopback`, such as a container on the same machine; never for a
+    /// remote host.
+    pub fn new_allowing_loopback(
+        client_id: impl Into<String>,
+        client_secret: impl Into<String>,
+        scope: Option<String>,
+        token_uri: Option<String>,
+    ) -> Result<Self, CatalogError> {
+        Self::build(client_id, client_secret, scope, token_uri, true)
+    }
+
+    fn build(
+        client_id: impl Into<String>,
+        client_secret: impl Into<String>,
+        scope: Option<String>,
+        token_uri: Option<String>,
+        allow_loopback: bool,
+    ) -> Result<Self, CatalogError> {
         if let Some(scope) = &scope
             && !printable(scope, MAX_SECRET_BYTES)
         {
             return Err(CatalogError::InvalidResponse);
         }
         if let Some(uri) = &token_uri {
-            validate_https(uri)?;
+            validate_endpoint(uri, allow_loopback)?;
         }
         Ok(Self {
             client_id: CatalogSecret::new(client_id)?,
             client_secret: CatalogSecret::new(client_secret)?,
             scope,
             token_uri,
+            client_auth: ClientAuth::Body,
             clock: Box::new(Instant::now),
             cached: None,
         })
+    }
+
+    /// How the client proves itself at the token endpoint: in the form (the default) or by HTTP
+    /// Basic authentication, which also leaves the id and secret out of the form.
+    pub fn with_client_auth(mut self, client_auth: ClientAuth) -> Self {
+        self.client_auth = client_auth;
+        self
     }
 
     /// Replaces the clock that decides when a cached token expires. Production keeps `Instant::now`.
@@ -228,11 +322,14 @@ impl OAuth2ClientCredentials {
     }
 
     fn form(&self) -> String {
-        let mut form = format!(
-            "grant_type=client_credentials&client_id={}&client_secret={}",
-            percent_encode(self.client_id.expose()),
-            percent_encode(self.client_secret.expose()),
-        );
+        let mut form = match self.client_auth {
+            ClientAuth::Body => format!(
+                "grant_type=client_credentials&client_id={}&client_secret={}",
+                percent_encode(self.client_id.expose()),
+                percent_encode(self.client_secret.expose()),
+            ),
+            ClientAuth::Basic => "grant_type=client_credentials".to_owned(),
+        };
         if let Some(scope) = &self.scope {
             form.push_str("&scope=");
             form.push_str(&percent_encode(scope));
@@ -249,6 +346,7 @@ impl fmt::Debug for OAuth2ClientCredentials {
             .field("client_secret", &self.client_secret)
             .field("scope", &self.scope)
             .field("token_uri", &self.token_uri)
+            .field("client_auth", &self.client_auth)
             .field("cached", &self.cached.is_some())
             .finish()
     }
@@ -271,13 +369,19 @@ impl CatalogAuth for OAuth2ClientCredentials {
             Some(uri) => uri.clone(),
             None => format!("{}/v1/oauth/tokens", exchange.base_uri()),
         };
-        let response =
-            exchange
-                .post_form(&url, &self.form(), timeout)
-                .map_err(|error| match error {
-                    CatalogError::Deadline => CatalogError::Deadline,
-                    _ => CatalogError::Credentials,
-                })?;
+        let form = self.form();
+        let sent = match self.client_auth {
+            ClientAuth::Body => exchange.post_form(&url, &form, timeout),
+            ClientAuth::Basic => {
+                let credentials =
+                    BasicCredentials::new(self.client_id.expose(), self.client_secret.expose())?;
+                exchange.post_form_basic(&url, &form, &credentials, timeout)
+            }
+        };
+        let response = sent.map_err(|error| match error {
+            CatalogError::Deadline => CatalogError::Deadline,
+            _ => CatalogError::Credentials,
+        })?;
         if !(200..=299).contains(&response.status) {
             return Err(CatalogError::Credentials);
         }
@@ -299,15 +403,89 @@ impl CatalogAuth for OAuth2ClientCredentials {
     }
 }
 
+/// Signs a request after its body is final, for a catalog that authenticates each request with a
+/// signature instead of a bearer token (AWS Signature Version 4). It returns the headers to add:
+/// name and value. Its `Debug` output must hold no credential, and a failure must name no value.
+pub trait RequestSigner: Send + fmt::Debug {
+    fn sign(
+        &mut self,
+        method: CatalogMethod,
+        url: &str,
+        body: &[u8],
+    ) -> Result<Vec<(String, String)>, CatalogError>;
+}
+
 /// The blocking reqwest port. Every request goes through the hardened builder in `runnel-http`:
 /// HTTPS only, no redirects, no proxy, no implicit decoding.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct ReqwestCatalogHttp {
     client: Option<reqwest::blocking::Client>,
     headers: Vec<(HeaderName, HeaderValue)>,
+    allow_loopback: bool,
+    signer: Option<Box<dyn RequestSigner>>,
+}
+
+/// The port prints no signature and no header value: a signer is only reported as set.
+impl fmt::Debug for ReqwestCatalogHttp {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ReqwestCatalogHttp")
+            .field("client", &self.client.is_some())
+            .field(
+                "headers",
+                &self
+                    .headers
+                    .iter()
+                    .map(|(name, _)| name)
+                    .collect::<Vec<_>>(),
+            )
+            .field("allow_loopback", &self.allow_loopback)
+            .field("signer", &self.signer.is_some())
+            .finish()
+    }
 }
 
 impl ReqwestCatalogHttp {
+    /// The same port, with plain `http://` allowed for a loopback address (`127.0.0.1`, `localhost` or
+    /// `[::1]`, on a port other than 80) and for nothing else: any other `http://` URL is refused
+    /// before a connection is made, as the S3 client refuses it. For a catalog on the same machine,
+    /// such as a container used to test a pipeline; never for a remote catalog.
+    pub fn with_loopback(mut self) -> Self {
+        self.allow_loopback = true;
+        self
+    }
+
+    /// Signs every request with `signer` after its body is final. The signature headers are marked
+    /// sensitive, so no log prints them. A catalog that is signed takes no bearer token.
+    pub fn with_signer(mut self, signer: impl RequestSigner + 'static) -> Self {
+        self.signer = Some(Box::new(signer));
+        self
+    }
+
+    /// The headers the signer adds to this request, none without a signer. A header the signer returns
+    /// that is not a valid header is a `Credentials` failure, which names no value.
+    fn signature_headers(
+        &mut self,
+        method: CatalogMethod,
+        url: &str,
+        body: Option<&[u8]>,
+    ) -> Result<Vec<(HeaderName, HeaderValue)>, CatalogError> {
+        let Some(signer) = self.signer.as_mut() else {
+            return Ok(Vec::new());
+        };
+        signer
+            .sign(method, url, body.unwrap_or_default())?
+            .into_iter()
+            .map(|(name, value)| {
+                let name = HeaderName::from_bytes(name.as_bytes())
+                    .map_err(|_| CatalogError::Credentials)?;
+                let mut value =
+                    HeaderValue::from_str(&value).map_err(|_| CatalogError::Credentials)?;
+                value.set_sensitive(true);
+                Ok((name, value))
+            })
+            .collect()
+    }
+
     /// Adds a constant header to every request, such as a quota project. Authentication headers
     /// and framing headers are refused, and so is a name that names a credential.
     pub fn with_header(mut self, name: &str, value: &str) -> Result<Self, CatalogError> {
@@ -372,6 +550,43 @@ impl CatalogHttpPort for ReqwestCatalogHttp {
         content_type: &str,
         timeout: Duration,
     ) -> Result<CatalogHttpResponse, CatalogError> {
+        self.dispatch(method, url, token, None, body, content_type, timeout)
+    }
+
+    fn send_basic(
+        &mut self,
+        url: &str,
+        credentials: &BasicCredentials,
+        body: Vec<u8>,
+        content_type: &str,
+        timeout: Duration,
+    ) -> Result<CatalogHttpResponse, CatalogError> {
+        self.dispatch(
+            CatalogMethod::Post,
+            url,
+            None,
+            Some(credentials),
+            Some(body),
+            content_type,
+            timeout,
+        )
+    }
+}
+
+impl ReqwestCatalogHttp {
+    /// One request through the hardened client: the bearer or the Basic credentials, when given, the
+    /// constant headers, the signature when a signer is set, and the bounded reply.
+    #[allow(clippy::too_many_arguments)]
+    fn dispatch(
+        &mut self,
+        method: CatalogMethod,
+        url: &str,
+        token: Option<&BearerToken>,
+        basic: Option<&BasicCredentials>,
+        body: Option<Vec<u8>>,
+        content_type: &str,
+        timeout: Duration,
+    ) -> Result<CatalogHttpResponse, CatalogError> {
         use std::io::Read;
         if timeout.is_zero() {
             return Err(CatalogError::Deadline);
@@ -382,24 +597,34 @@ impl CatalogHttpPort for ReqwestCatalogHttp {
         {
             return Err(CatalogError::InvalidResponse);
         }
+        if self.allow_loopback && !scheme_allowed(url) {
+            return Err(CatalogError::Transport);
+        }
         if self.client.is_none() {
-            self.client = Some(
-                hardened_blocking_client(&HardenedOptions::https())
-                    .map_err(|_| CatalogError::Transport)?,
-            );
+            let options = HardenedOptions {
+                https_only: !self.allow_loopback,
+                ..HardenedOptions::https()
+            };
+            self.client =
+                Some(hardened_blocking_client(&options).map_err(|_| CatalogError::Transport)?);
         }
         let client = self.client.as_ref().ok_or(CatalogError::Transport)?.clone();
-        let mut response = self
-            .build_request(&client, method, url, token, body, content_type)
-            .timeout(timeout)
-            .send()
-            .map_err(|error| {
-                if error.is_timeout() {
-                    CatalogError::Deadline
-                } else {
-                    CatalogError::Transport
-                }
-            })?;
+        // Signed last, from the final body: the signature covers exactly the bytes that are sent.
+        let signature = self.signature_headers(method, url, body.as_deref())?;
+        let mut request = self.build_request(&client, method, url, token, body, content_type);
+        if let Some(basic) = basic {
+            request = request.basic_auth(basic.expose_id(), Some(basic.expose_secret()));
+        }
+        for (name, value) in signature {
+            request = request.header(name, value);
+        }
+        let mut response = request.timeout(timeout).send().map_err(|error| {
+            if error.is_timeout() {
+                CatalogError::Deadline
+            } else {
+                CatalogError::Transport
+            }
+        })?;
         let status = response.status().as_u16();
         let mut bytes = Vec::new();
         response
@@ -436,7 +661,29 @@ impl<H: CatalogHttpPort, A: CatalogAuth> RestCatalog<H, A> {
         http: H,
         auth: A,
     ) -> Result<Self, CatalogError> {
-        validate_https(base_uri)?;
+        Self::build(base_uri, warehouse, http, auth, false)
+    }
+
+    /// [`RestCatalog::new`] that also takes a plain `http://` endpoint on a loopback address
+    /// (`127.0.0.1`, `localhost` or `[::1]`, on a port other than 80). The transport must refuse
+    /// every other `http://` URL as well, as `ReqwestCatalogHttp::with_loopback` does.
+    pub fn new_allowing_loopback(
+        base_uri: &str,
+        warehouse: Option<&str>,
+        http: H,
+        auth: A,
+    ) -> Result<Self, CatalogError> {
+        Self::build(base_uri, warehouse, http, auth, true)
+    }
+
+    fn build(
+        base_uri: &str,
+        warehouse: Option<&str>,
+        http: H,
+        auth: A,
+        allow_loopback: bool,
+    ) -> Result<Self, CatalogError> {
+        validate_endpoint(base_uri, allow_loopback)?;
         if let Some(warehouse) = warehouse
             && (warehouse.is_empty() || warehouse.len() > MAX_WAREHOUSE_BYTES)
         {
@@ -482,12 +729,18 @@ impl<H: CatalogHttpPort, A: CatalogAuth> RestCatalog<H, A> {
         timeout: Duration,
     ) -> Result<(), CatalogError> {
         let within = Within::new(timeout);
+        let levels = namespace_levels(namespace)?;
         let url = self.url(&["namespaces"], within)?;
-        let body = json!({"namespace": [namespace], "properties": {}});
-        match self.request(CatalogMethod::Post, &url, Some(body), within) {
-            Ok(_) | Err(CatalogError::Conflict) => Ok(()),
-            Err(error) => Err(error),
+        // A nested namespace is created level by level, outermost first: a catalog refuses a child
+        // whose parent does not exist. A level that exists already is success.
+        for depth in 1..=levels.len() {
+            let body = json!({"namespace": &levels[..depth], "properties": {}});
+            match self.request(CatalogMethod::Post, &url, Some(body), within) {
+                Ok(_) | Err(CatalogError::Conflict) => {}
+                Err(error) => return Err(error),
+            }
         }
+        Ok(())
     }
 
     /// `GET /v1/{prefix}/namespaces/{namespace}/tables/{table}`; a missing table is `None`.
@@ -498,7 +751,8 @@ impl<H: CatalogHttpPort, A: CatalogAuth> RestCatalog<H, A> {
         timeout: Duration,
     ) -> Result<Option<LoadedTable>, CatalogError> {
         let within = Within::new(timeout);
-        let url = self.url(&["namespaces", namespace, "tables", table], within)?;
+        let namespace = namespace_segment(namespace)?;
+        let url = self.url(&["namespaces", &namespace, "tables", table], within)?;
         match self.request(CatalogMethod::Get, &url, None, within) {
             Ok(response) => {
                 let body = parse_object(&response.body)?;
@@ -533,7 +787,8 @@ impl<H: CatalogHttpPort, A: CatalogAuth> RestCatalog<H, A> {
         timeout: Duration,
     ) -> Result<LoadedTable, CatalogError> {
         let within = Within::new(timeout);
-        let url = self.url(&["namespaces", namespace, "tables"], within)?;
+        let namespace = namespace_segment(namespace)?;
+        let url = self.url(&["namespaces", &namespace, "tables"], within)?;
         let mut body = json!({
             "name": table,
             "schema": schema,
@@ -572,9 +827,11 @@ impl<H: CatalogHttpPort, A: CatalogAuth> RestCatalog<H, A> {
         timeout: Duration,
     ) -> Result<CommitOutcome, CatalogError> {
         let within = Within::new(timeout);
-        let url = self.url(&["namespaces", namespace, "tables", table], within)?;
+        let levels = namespace_levels(namespace)?;
+        let namespace = namespace_segment(namespace)?;
+        let url = self.url(&["namespaces", &namespace, "tables", table], within)?;
         let body = json!({
-            "identifier": {"namespace": [namespace], "name": table},
+            "identifier": {"namespace": levels, "name": table},
             "requirements": requirements,
             "updates": updates,
         });
@@ -596,15 +853,17 @@ impl<H: CatalogHttpPort, A: CatalogAuth> RestCatalog<H, A> {
             url.push_str(&prefix);
         }
         for segment in segments {
+            // The levels of a nested namespace are joined by the unit separator, which the path
+            // carries as `%1F`. Every other byte of a segment is a letter, a digit, `-` or `_`.
             if segment.is_empty()
-                || !segment
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
+                || !segment.bytes().all(|b| {
+                    b.is_ascii_alphanumeric() || b"-_".contains(&b) || b == NAMESPACE_SEPARATOR
+                })
             {
                 return Err(CatalogError::InvalidResponse);
             }
             url.push('/');
-            url.push_str(segment);
+            url.push_str(&segment.replace(char::from(NAMESPACE_SEPARATOR), "%1F"));
         }
         Ok(url)
     }
@@ -762,6 +1021,22 @@ impl<H: CatalogHttpPort> CatalogExchange for HttpExchange<'_, H> {
             timeout,
         )
     }
+
+    fn post_form_basic(
+        &mut self,
+        url: &str,
+        form: &str,
+        credentials: &BasicCredentials,
+        timeout: Duration,
+    ) -> Result<CatalogHttpResponse, CatalogError> {
+        self.http.send_basic(
+            url,
+            credentials,
+            form.as_bytes().to_vec(),
+            "application/x-www-form-urlencoded",
+            timeout,
+        )
+    }
 }
 
 /// The token and its lifetime from an OAuth2 token response. The body is never echoed in an error.
@@ -788,32 +1063,6 @@ fn parse_token_response(body: &[u8]) -> Result<(BearerToken, Duration), CatalogE
     Ok((BearerToken::new(access_token)?, lifetime))
 }
 
-/// The prefix from a config reply: `overrides.prefix`, else `defaults.prefix`, else empty.
-fn prefix_from(config: &Value) -> Result<String, CatalogError> {
-    let prefix = match prefix_section(config, "overrides")? {
-        Some(prefix) => prefix,
-        None => prefix_section(config, "defaults")?.unwrap_or_default(),
-    };
-    if !prefix
-        .bytes()
-        .all(|byte| byte.is_ascii_alphanumeric() || b"-_./".contains(&byte))
-    {
-        return Err(CatalogError::InvalidResponse);
-    }
-    Ok(prefix.to_owned())
-}
-
-fn prefix_section<'a>(config: &'a Value, section: &str) -> Result<Option<&'a str>, CatalogError> {
-    match config
-        .get(section)
-        .and_then(|section| section.get("prefix"))
-    {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::String(prefix)) => Ok(Some(prefix.as_str())),
-        Some(_) => Err(CatalogError::InvalidResponse),
-    }
-}
-
 fn parse_object(body: &[u8]) -> Result<Value, CatalogError> {
     let value: Value = serde_json::from_slice(body).map_err(|_| CatalogError::InvalidResponse)?;
     value
@@ -822,21 +1071,48 @@ fn parse_object(body: &[u8]) -> Result<Value, CatalogError> {
         .ok_or(CatalogError::InvalidResponse)
 }
 
-/// An https URL with a host, and no userinfo, query, fragment, space or control byte.
-fn validate_https(uri: &str) -> Result<(), CatalogError> {
-    let authority = uri
-        .strip_prefix("https://")
-        .and_then(|rest| rest.split('/').next())
-        .ok_or(CatalogError::InvalidResponse)?;
+/// An https URL with a host, and no userinfo, query, fragment, space or control byte. With
+/// `allow_loopback`, a plain `http://` URL on a loopback address is accepted as well.
+fn validate_endpoint(uri: &str, allow_loopback: bool) -> Result<(), CatalogError> {
+    let (secure, rest) = match uri.strip_prefix("https://") {
+        Some(rest) => (true, rest),
+        None if allow_loopback => (
+            false,
+            uri.strip_prefix("http://")
+                .ok_or(CatalogError::InvalidResponse)?,
+        ),
+        None => return Err(CatalogError::InvalidResponse),
+    };
+    let authority = rest.split('/').next().unwrap_or_default();
     let valid = !authority.is_empty()
         && !authority.contains('@')
         && !uri.contains(['?', '#'])
-        && uri.bytes().all(|byte| byte > 0x20 && byte < 0x7f);
+        && uri.bytes().all(|byte| byte > 0x20 && byte < 0x7f)
+        && (secure || is_loopback_authority(authority));
     if valid {
         Ok(())
     } else {
         Err(CatalogError::InvalidResponse)
     }
+}
+
+/// Whether a request URL is https, or plain http on a loopback address.
+fn scheme_allowed(url: &str) -> bool {
+    match url.strip_prefix("http://") {
+        Some(rest) => is_loopback_authority(rest.split(['/', '?', '#']).next().unwrap_or_default()),
+        None => url.starts_with("https://"),
+    }
+}
+
+/// A loopback host (`127.0.0.1`, `localhost` or `[::1]`) with an explicit port other than 80.
+fn is_loopback_authority(authority: &str) -> bool {
+    let Some((host, port)) = authority.rsplit_once(':') else {
+        return false;
+    };
+    matches!(host, "127.0.0.1" | "localhost" | "[::1]")
+        && port
+            .parse::<u16>()
+            .is_ok_and(|port| port != 0 && port != 80)
 }
 
 /// Printable ASCII (space included), non-empty, at most `max` bytes.

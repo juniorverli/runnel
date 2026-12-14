@@ -98,7 +98,7 @@ fn statement_generation_and_schema_evolution() {
 }
 
 #[test]
-fn dedup_token_is_stable_per_connection_run_and_stream() {
+fn dedup_token_is_stable_per_pipeline_run_and_stream() {
     let t1 = deduplication_token("conn1", "run1", "users");
     let t2 = deduplication_token("conn1", "run1", "users");
     let t3 = deduplication_token("conn1", "run2", "users");
@@ -209,7 +209,7 @@ fn integration_write_modes_and_recovery_against_clickhouse() {
             control: &control,
             write_mode: mode,
             columns: &columns,
-            connection_id: "conn",
+            pipeline_id: "conn",
             run_id,
             attempt_id: attempt,
             version: 1,

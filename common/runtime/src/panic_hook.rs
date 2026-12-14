@@ -9,15 +9,15 @@ use std::sync::{Mutex, PoisonError, TryLockError};
 /// The longest panic text an event carries, in bytes.
 pub const PANIC_MESSAGE_LIMIT: usize = 512;
 
-/// The connection and the run the process is working on, once they are known.
+/// The pipeline and the run the process is working on, once they are known.
 #[derive(Default)]
 struct Context {
-    connection_id: Option<String>,
+    pipeline_id: Option<String>,
     run_id: Option<String>,
 }
 
 static CONTEXT: Mutex<Context> = Mutex::new(Context {
-    connection_id: None,
+    pipeline_id: None,
     run_id: None,
 });
 
@@ -29,12 +29,12 @@ pub fn install() {
     }));
 }
 
-/// Names the connection of the run the process is working on.
-pub fn set_connection(connection_id: &str) {
+/// Names the pipeline of the run the process is working on.
+pub fn set_pipeline(pipeline_id: &str) {
     CONTEXT
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .connection_id = Some(connection_id.to_owned());
+        .pipeline_id = Some(pipeline_id.to_owned());
 }
 
 /// Names the run the process is working on.
@@ -51,13 +51,13 @@ fn write_panic_line(info: &PanicHookInfo<'_>, out: &mut impl Write) -> std::io::
 }
 
 /// The event for one panic. The context is read without waiting: a panic while the context is
-/// being set reports no connection or run rather than blocking the hook.
+/// being set reports no pipeline or run rather than blocking the hook.
 fn panic_event(info: &PanicHookInfo<'_>) -> serde_json::Value {
-    let (connection_id, run_id) = match CONTEXT.try_lock() {
-        Ok(context) => (context.connection_id.clone(), context.run_id.clone()),
+    let (pipeline_id, run_id) = match CONTEXT.try_lock() {
+        Ok(context) => (context.pipeline_id.clone(), context.run_id.clone()),
         Err(TryLockError::Poisoned(poisoned)) => {
             let context = poisoned.into_inner();
-            (context.connection_id.clone(), context.run_id.clone())
+            (context.pipeline_id.clone(), context.run_id.clone())
         }
         Err(TryLockError::WouldBlock) => (None, None),
     };
@@ -71,7 +71,7 @@ fn panic_event(info: &PanicHookInfo<'_>) -> serde_json::Value {
             .location()
             .map(|location| format!("{}:{}", location.file(), location.line())),
         "run_id": run_id,
-        "connection_id": connection_id,
+        "pipeline_id": pipeline_id,
     })
 }
 

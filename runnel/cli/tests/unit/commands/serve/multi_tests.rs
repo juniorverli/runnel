@@ -1,4 +1,4 @@
-//! The loops of a serve project on a virtual wall clock, with a fake runner: each connection on its
+//! The loops of a serve project on a virtual wall clock, with a fake runner: each pipeline on its
 //! own cadence and jitter, skip if running, the process and class caps, failure isolation, the
 //! stop, and the `after` chains (follow-ups of committed runs only, coalescing, isolation, slots).
 //! No socket, no child process and no real run.
@@ -85,7 +85,7 @@ enum Behavior {
     Script(&'static [Answer], Duration),
     /// Answers `502 failed` at once.
     Fail,
-    /// Refused at once: another process holds the connection's lease.
+    /// Refused at once: another process holds the pipeline's lease.
     Refused,
     /// Panics at once.
     Panic,
@@ -100,7 +100,7 @@ struct FakeRunner {
     stopping: Arc<AtomicBool>,
     behaviors: BTreeMap<String, Behavior>,
     keys: Mutex<BTreeMap<String, Vec<String>>>,
-    /// The run IDs of the committed runs, by connection.
+    /// The run IDs of the committed runs, by pipeline.
     committed: Mutex<BTreeMap<String, Vec<String>>>,
     sequence: AtomicUsize,
     running: AtomicUsize,
@@ -168,16 +168,16 @@ impl FakeRunner {
 }
 
 impl HostedRunner for FakeRunner {
-    fn run(&self, connection: &HostedConnection, idempotency_key: &str) -> (u16, Vec<u8>) {
+    fn run(&self, pipeline: &HostedPipeline, idempotency_key: &str) -> (u16, Vec<u8>) {
         let index = {
             let mut keys = self.keys.lock().unwrap();
-            let keys = keys.entry(connection.id.clone()).or_default();
+            let keys = keys.entry(pipeline.id.clone()).or_default();
             keys.push(idempotency_key.to_owned());
             keys.len() - 1
         };
         let now = self.running.fetch_add(1, Ordering::SeqCst) + 1;
         self.peak.fetch_max(now, Ordering::SeqCst);
-        let answer = match self.behaviors[&connection.id] {
+        let answer = match self.behaviors[&pipeline.id] {
             Behavior::Succeed(duration) => {
                 if !duration.is_zero() {
                     self.clock
@@ -190,12 +190,12 @@ impl HostedRunner for FakeRunner {
                     self.clock
                         .sleep_until(self.clock.now() + duration, &self.stopping);
                 }
-                (200, self.scripted(&connection.id, script, index))
+                (200, self.scripted(&pipeline.id, script, index))
             }
             Behavior::Fail => (502, br#"{"code":"execution_failed"}"#.to_vec()),
             Behavior::Refused => (
                 502,
-                br#"{"code":"connection_active","run_id":"held-by-peer"}"#.to_vec(),
+                br#"{"code":"pipeline_active","run_id":"held-by-peer"}"#.to_vec(),
             ),
             Behavior::Panic => {
                 self.running.fetch_sub(1, Ordering::SeqCst);
@@ -223,23 +223,23 @@ struct Rig {
     loops: Vec<thread::JoinHandle<()>>,
 }
 
-/// `connections` are `(id, class, cadence seconds, behavior)`.
+/// `pipelines` are `(id, class, cadence seconds, behavior)`.
 fn rig(
-    connections: &[(&str, &str, u64, Behavior)],
+    pipelines: &[(&str, &str, u64, Behavior)],
     classes: &[(&str, u32)],
     max_concurrent_runs: u32,
 ) -> Rig {
-    chained_rig(connections, &[], classes, max_concurrent_runs)
+    chained_rig(pipelines, &[], classes, max_concurrent_runs)
 }
 
-/// A rig with chained connections too: `chained` are `(id, class, after, behavior)`.
+/// A rig with chained pipelines too: `chained` are `(id, class, after, behavior)`.
 fn chained_rig(
-    connections: &[(&str, &str, u64, Behavior)],
+    pipelines: &[(&str, &str, u64, Behavior)],
     chained: &[(&str, &str, &str, Behavior)],
     classes: &[(&str, u32)],
     max_concurrent_runs: u32,
 ) -> Rig {
-    let behaviors = connections
+    let behaviors = pipelines
         .iter()
         .map(|(id, _, _, behavior)| ((*id).to_owned(), *behavior))
         .chain(
@@ -248,25 +248,25 @@ fn chained_rig(
                 .map(|(id, _, _, behavior)| ((*id).to_owned(), *behavior)),
         )
         .collect();
-    let hosted = connections
+    let hosted = pipelines
         .iter()
         .map(|(id, class, cadence, _)| {
-            HostedConnection::new(
+            HostedPipeline::new(
                 (*id).to_owned(),
                 (*class).to_owned(),
                 Duration::from_secs(*cadence),
             )
         })
         .chain(chained.iter().map(|(id, class, after, _)| {
-            HostedConnection::chained((*id).to_owned(), (*class).to_owned(), (*after).to_owned())
+            HostedPipeline::chained((*id).to_owned(), (*class).to_owned(), (*after).to_owned())
         }))
         .collect();
     started_rig(hosted, behaviors, classes, max_concurrent_runs)
 }
 
-/// A rig over `hosted` connections whose runs take `behaviors`, with its loops started and settled.
+/// A rig over `hosted` pipelines whose runs take `behaviors`, with its loops started and settled.
 fn started_rig(
-    hosted: Vec<HostedConnection>,
+    hosted: Vec<HostedPipeline>,
     behaviors: BTreeMap<String, Behavior>,
     classes: &[(&str, u32)],
     max_concurrent_runs: u32,
@@ -294,11 +294,10 @@ fn started_rig(
     rig
 }
 
-/// One connection on a one-second cadence whose runs take `behavior`, with `backoff` after failures.
+/// One pipeline on a one-second cadence whose runs take `behavior`, with `backoff` after failures.
 fn one_second_rig(behavior: Behavior, backoff: Option<FailureBackoffPolicy>) -> Rig {
     let hosted = vec![
-        HostedConnection::new("fails".into(), "default".into(), SECOND)
-            .with_failure_backoff(backoff),
+        HostedPipeline::new("fails".into(), "default".into(), SECOND).with_failure_backoff(backoff),
     ];
     started_rig(
         hosted,
@@ -308,9 +307,9 @@ fn one_second_rig(behavior: Behavior, backoff: Option<FailureBackoffPolicy>) -> 
     )
 }
 
-/// A host over `connections`, with no loop started.
+/// A host over `pipelines`, with no loop started.
 fn host(
-    connections: Vec<HostedConnection>,
+    pipelines: Vec<HostedPipeline>,
     classes: &[(&str, u32)],
     max_concurrent_runs: u32,
     runner: &Arc<FakeRunner>,
@@ -323,7 +322,7 @@ fn host(
         caps.insert((*name).to_owned(), *cap);
     }
     Arc::new(Host::new(
-        connections,
+        pipelines,
         &caps,
         max_concurrent_runs,
         Arc::clone(runner) as Arc<dyn HostedRunner>,
@@ -389,7 +388,7 @@ fn next_tick_is_the_first_boundary_at_or_after_now_and_keys_name_the_tick() {
 }
 
 #[test]
-fn each_connection_runs_on_its_own_cadence_with_its_jitter_and_tick_keys() {
+fn each_pipeline_runs_on_its_own_cadence_with_its_jitter_and_tick_keys() {
     let quick = Behavior::Succeed(Duration::ZERO);
     let rig = rig(
         &[
@@ -415,9 +414,9 @@ fn each_connection_runs_on_its_own_cadence_with_its_jitter_and_tick_keys() {
             interval_key(Duration::from_secs(START + 30)),
         ]
     );
-    // The jitter is fixed per connection and below a quarter of the cadence.
-    let fast = rig.host.connection("fast").unwrap();
-    assert_eq!(fast.jitter, connection_jitter("fast", 10));
+    // The jitter is fixed per pipeline and below a quarter of the cadence.
+    let fast = rig.host.pipeline("fast").unwrap();
+    assert_eq!(fast.jitter, pipeline_jitter("fast", 10));
     assert!(fast.jitter < Duration::from_millis(2_500));
     rig.stop();
 }
@@ -501,7 +500,7 @@ fn a_class_cap_keeps_the_other_slots_for_a_frequent_loop() {
 }
 
 #[test]
-fn a_failing_or_panicking_connection_never_stops_the_others() {
+fn a_failing_or_panicking_pipeline_never_stops_the_others() {
     let rig = rig(
         &[
             ("panics", "default", 10, Behavior::Panic),
@@ -516,7 +515,7 @@ fn a_failing_or_panicking_connection_never_stops_the_others() {
     assert_eq!(rig.counts("panics")["panicked"], 6);
     assert_eq!(rig.counts("fails")["failed"], 6);
     assert_eq!(rig.counts("works")["succeeded"], 6);
-    // A panicked run gave its slots back: the connection still starts.
+    // A panicked run gave its slots back: the pipeline still starts.
     assert_eq!(rig.counts("panics")["skipped_running"], 0);
     rig.stop();
 }
@@ -526,8 +525,8 @@ fn a_request_takes_the_same_admission_as_a_tick() {
     let rig = rig(&[("busy", "default", 10, Behavior::UntilStopped)], &[], 4);
     // Past the jitter, which is under 2.5 s at this cadence.
     rig.run_for(3);
-    let connection = Arc::clone(rig.host.connection("busy").unwrap());
-    assert_eq!(rig.host.try_start(&connection).err(), Some(Skip::Running));
+    let pipeline = Arc::clone(rig.host.pipeline("busy").unwrap());
+    assert_eq!(rig.host.try_start(&pipeline).err(), Some(Skip::Running));
     assert_eq!(rig.counts("busy")["skipped_running"], 1);
     rig.stop();
 }
@@ -590,18 +589,18 @@ fn a_run_that_ignores_the_stop_is_left_after_the_deadline() {
 }
 
 #[test]
-fn a_phased_connection_ticks_where_its_schedule_fires() {
+fn a_phased_pipeline_ticks_where_its_schedule_fires() {
     // `17 */6 * * *`: every six hours, 17 minutes past the hour.
     let six_hours = Duration::from_secs(21_600);
-    let connection = HostedConnection::new("dimensions".into(), "default".into(), six_hours)
+    let pipeline = HostedPipeline::new("dimensions".into(), "default".into(), six_hours)
         .with_phase(Duration::from_secs(1_020));
     let midnight = Duration::from_secs(START - START % 86_400);
     assert_eq!(
-        connection.next_tick(midnight),
+        pipeline.next_tick(midnight),
         midnight + Duration::from_secs(1_020)
     );
     assert_eq!(
-        connection.next_tick(midnight + Duration::from_secs(1_021)),
+        pipeline.next_tick(midnight + Duration::from_secs(1_021)),
         midnight + six_hours + Duration::from_secs(1_020)
     );
 }
@@ -609,7 +608,7 @@ fn a_phased_connection_ticks_where_its_schedule_fires() {
 const COMMIT: &[Answer] = &[Answer::Commit];
 
 #[test]
-fn a_chained_connection_runs_after_each_committed_run_and_never_after_an_idle_or_reused_one() {
+fn a_chained_pipeline_runs_after_each_committed_run_and_never_after_an_idle_or_reused_one() {
     let quick = Duration::ZERO;
     let rig = chained_rig(
         &[(
@@ -647,7 +646,7 @@ fn a_chained_connection_runs_after_each_committed_run_and_never_after_an_idle_or
         .collect();
     assert_eq!(expected.len(), 3);
     assert_eq!(rig.runner.keys("derived"), expected);
-    assert!(rig.host.connection("derived").unwrap().after.is_some());
+    assert!(rig.host.pipeline("derived").unwrap().after.is_some());
     rig.stop();
 }
 
@@ -730,9 +729,9 @@ fn a_follower_holds_a_slot_like_any_run_and_starts_when_one_frees() {
     let minute = Duration::from_secs(60);
     let host = host(
         vec![
-            HostedConnection::new("raw".into(), "default".into(), minute),
-            HostedConnection::new("blocker".into(), "transform".into(), minute),
-            HostedConnection::chained("derived".into(), "transform".into(), "raw".into()),
+            HostedPipeline::new("raw".into(), "default".into(), minute),
+            HostedPipeline::new("blocker".into(), "transform".into(), minute),
+            HostedPipeline::chained("derived".into(), "transform".into(), "raw".into()),
         ],
         &[("transform", 1)],
         2,
@@ -740,10 +739,10 @@ fn a_follower_holds_a_slot_like_any_run_and_starts_when_one_frees() {
         &clock,
         &stopping,
     );
-    let connection = |id: &str| Arc::clone(host.connection(id).unwrap());
+    let pipeline = |id: &str| Arc::clone(host.pipeline(id).unwrap());
     // The blocker holds the only slot of the class the follower runs in.
-    let blocker = host.try_start(&connection("blocker")).unwrap();
-    let raw = host.try_start(&connection("raw")).unwrap();
+    let blocker = host.try_start(&pipeline("blocker")).unwrap();
+    let raw = host.try_start(&pipeline("raw")).unwrap();
     assert_eq!(host.run(raw, "raw-1").0, 200);
     let derived = host.counts()["derived"].clone();
     assert_eq!(derived["started"], 0, "{derived}");
@@ -779,8 +778,8 @@ fn a_stopping_host_starts_no_follow_up() {
     );
     let host = host(
         vec![
-            HostedConnection::new("raw".into(), "default".into(), Duration::from_secs(60)),
-            HostedConnection::chained("derived".into(), "default".into(), "raw".into()),
+            HostedPipeline::new("raw".into(), "default".into(), Duration::from_secs(60)),
+            HostedPipeline::chained("derived".into(), "default".into(), "raw".into()),
         ],
         &[],
         2,
@@ -788,7 +787,7 @@ fn a_stopping_host_starts_no_follow_up() {
         &clock,
         &stopping,
     );
-    let raw = host.try_start(host.connection("raw").unwrap()).unwrap();
+    let raw = host.try_start(host.pipeline("raw").unwrap()).unwrap();
     stopping.store(true, Ordering::SeqCst);
     host.run(raw, "raw-1");
     assert_eq!(host.counts()["derived"]["started"], 0);

@@ -136,7 +136,7 @@ fn encode(columns: &[Column], record: &Value) -> Result<String, ()> {
         .unwrap()
         .into();
     let context = RecordContext {
-        connection_id: "connection".to_owned(),
+        pipeline_id: "pipeline".to_owned(),
         stream_key: "[null,\"events\"]".to_owned(),
         record_offset: 0,
         generation_id: 3,
@@ -288,7 +288,7 @@ fn an_incremental_stream_appends_and_a_full_refresh_overwrites_or_appends() {
     );
 }
 
-/// Finding 22: `schema` is the record schema of the connection, as for every table destination,
+/// Finding 22: `schema` is the record schema of the pipeline, as for every table destination,
 /// and the database schema has a field of its own.
 #[test]
 fn the_document_takes_a_record_schema_and_a_target_schema() {

@@ -58,8 +58,8 @@ const KEY_MAX_INPUT: &str = "max_input_tokens_per_item";
 /// Knobs of one run that are not in the `enrich` block.
 #[derive(Clone, Debug)]
 pub struct RunOptions {
-    /// The connection id, sent as a billing label.
-    pub connection: String,
+    /// The pipeline id, sent as a billing label.
+    pub pipeline: String,
     /// The value of the `_runnel_enrich_enriched_at` column of every row of the run.
     pub enriched_at: String,
     /// The failures in a row that open the circuit breaker.
@@ -69,8 +69,8 @@ pub struct RunOptions {
     pub period_tokens: u64,
     /// The installation's total, when `RUNNEL_TOKEN_LIMIT` is set.
     pub global: Option<Arc<dyn GlobalTokens>>,
-    /// Where the stage sits in the Connection document, which its limits name in a refusal. A
-    /// stage id goes here when Connections hold stages.
+    /// Where the stage sits in the Pipeline document, which its limits name in a refusal. A
+    /// stage id goes here when Pipelines hold stages.
     pub limit_pointer: String,
     /// Generation attempts used by earlier output tables in this invocation.
     pub prior_run_calls: u64,
@@ -80,9 +80,9 @@ pub struct RunOptions {
 }
 
 impl RunOptions {
-    pub fn new(connection: impl Into<String>, enriched_at: impl Into<String>) -> Self {
+    pub fn new(pipeline: impl Into<String>, enriched_at: impl Into<String>) -> Self {
         Self {
-            connection: connection.into(),
+            pipeline: pipeline.into(),
             enriched_at: enriched_at.into(),
             breaker_threshold: DEFAULT_BREAKER_THRESHOLD,
             period_tokens: 0,
@@ -839,6 +839,7 @@ impl Shared<'_, '_> {
             plan,
             &Inputs {
                 columns: &item.columns,
+                allow: exec.block.allow_input.as_deref(),
                 text: task.text.as_deref(),
             },
             audio.map(|a| AudioRef {
@@ -902,7 +903,7 @@ impl Shared<'_, '_> {
         let request = match prompt::request(
             plan,
             rendered,
-            &exec.options.connection,
+            &exec.options.pipeline,
             &exec.block.model,
             u32::try_from(max_output).unwrap_or(u32::MAX),
         ) {
@@ -986,7 +987,7 @@ impl Shared<'_, '_> {
             units,
             &asked,
             rendered.parts,
-            &exec.options.connection,
+            &exec.options.pipeline,
             &plan.operation,
             &exec.block.model,
             u32::try_from(max_output).unwrap_or(u32::MAX),

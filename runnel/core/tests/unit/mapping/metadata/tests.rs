@@ -7,7 +7,7 @@ fn meta_has_exactly_the_contract_fields() {
         .unwrap()
         .to_utc();
     let context = RecordContext {
-        connection_id: "connection".into(),
+        pipeline_id: "pipeline".into(),
         stream_key: "items".into(),
         record_offset: 0,
         generation_id: 1,

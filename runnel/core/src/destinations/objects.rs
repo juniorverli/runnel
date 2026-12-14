@@ -180,7 +180,7 @@ impl DestinationContract for ObjectDestinationContract {
             })
         {
             errors.push(diagnostic(
-                "RNL-CONNECTION-STREAM-POLICY-INVALID",
+                "RNL-PIPELINE-STREAM-POLICY-INVALID",
                 "destination",
                 "/stream_overrides",
                 "A stream's own write_mode and date_partitioning must be valid settings.",
@@ -283,7 +283,7 @@ impl DestinationContract for ObjectDestinationContract {
             "RNL-DESTINATION-SCHEMA-REQUIRED",
             "destination",
             "/schema",
-            "A selected stream has no schema: neither the source nor the connection declares one.",
+            "A selected stream has no schema: neither the source nor the pipeline declares one.",
         )),
     }
         if destination
@@ -379,7 +379,7 @@ impl DestinationContract for ObjectDestinationContract {
             })
         }) {
             errors.push(diagnostic(
-                "RNL-CONNECTION-STREAM-SCHEMA-INVALID",
+                "RNL-PIPELINE-STREAM-SCHEMA-INVALID",
                 "destination",
                 "/stream_schemas",
                 "A stream's schema must be a valid self-contained JSON Schema object.",
@@ -413,7 +413,7 @@ impl DestinationContract for ObjectDestinationContract {
                     .is_some_and(|source| !declared.supports_pair(source, mode))
             {
                 errors.push(diagnostic("RNL-SYNC-DESTINATION-INCOMPATIBLE", "destination",
-                    format!("/write_mode (connection /streams/{})", stream.index),
+                    format!("/write_mode (pipeline /streams/{})", stream.index),
                     "The selected source sync mode is incompatible with this object destination operation."));
             }
             if effective.get("date_partitioning").is_some()
@@ -761,15 +761,19 @@ pub fn object_specification(destination_type: &str) -> Value {
                                 "auth": {"type":"object", "additionalProperties":false,
                                     "description":"rest only. Omitted means none.",
                                     "properties": {
-                                        "type": {"type":"string", "enum":["none", "bearer", "oauth2"], "default":"none"},
+                                        "type": {"type":"string", "enum":["none", "bearer", "oauth2", "sigv4"], "default":"none"},
+                                        "region": {"type":"string", "pattern":"^[a-z][a-z0-9-]{0,31}$", "description":"sigv4 only: the AWS region, such as us-east-1. The uri must be https://SERVICE.REGION.amazonaws.com/iceberg, on the host of the service."},
+                                        "service": {"type":"string", "enum":["glue", "s3tables"], "description":"sigv4 only: the AWS service the requests are signed for: glue or s3tables."},
                                         "scope": {"type":"string", "maxLength":256, "description":"oauth2 only."},
-                                        "token_uri": {"type":"string", "maxLength":2048, "description":"oauth2 only: https token endpoint. Default is the catalog's /v1/oauth/tokens."}
+                                        "token_uri": {"type":"string", "maxLength":2048, "description":"oauth2 only: https token endpoint. Default is the catalog's /v1/oauth/tokens."},
+                                        "client_auth": {"type":"string", "enum":["body","basic"], "description":"oauth2 only: how the client proves itself at the token endpoint. body (default) puts client_id and client_secret in the form; basic sends them as HTTP Basic authentication and leaves them out of the form."}
                                     }},
-                                "credentials_ref": {"type":"string", "maxLength":512, "description":"Secret reference for bearer and oauth2 auth; forbidden for none and biglake."}
+                                "credentials_ref": {"type":"string", "maxLength":512, "description":"Secret reference for bearer and oauth2 auth, and optional for sigv4 (without it the AWS credential chain signs); forbidden for none and biglake."},
+                                "allow_insecure_loopback": {"type":"boolean", "default":false, "description":"rest only: allow plain http for a catalog on a loopback address (127.0.0.1, localhost or [::1], port other than 80). Only for a catalog on this machine, as a local container; it is off when absent."}
                             }},
-                        "namespace": {"type":"string", "minLength":1, "maxLength":128},
+                        "namespace": {"type":"string", "minLength":1, "maxLength":1031, "description":"One name of 1-128 letters, digits, underscores or hyphens, or up to 8 such levels separated by dots for a rest catalog that nests namespaces; the other catalogs take one level."},
                         "table": {"type":"string", "minLength":1, "maxLength":128},
-                        "table_location": {"type":"string", "maxLength":2048, "description":"Optional table location: gs://BUCKET/PREFIX, under this destination's bucket."}
+                        "table_location": {"type":"string", "maxLength":2048, "description":"Optional table location under this destination's own store: gs://BUCKET/PREFIX for a gcs destination, s3://BUCKET/PREFIX for an s3 destination, or abfss://CONTAINER@ACCOUNT.dfs.core.windows.net/PREFIX for an azure_blob destination."}
                     }},
                 "write_mode": {"type":"string"},
                 "schema": {"type":"object"},
@@ -777,7 +781,7 @@ pub fn object_specification(destination_type: &str) -> Value {
                     "description":"Exact decimal for every JSON Schema number property: stored as a fixed-point decimal of this precision and scale, never rounded (a value needing rounding fails the run). Integers are unchanged. Not combined with stream_schemas or stream_overrides.",
                     "properties":{"precision":{"type":"integer", "minimum":1, "maximum":38}, "scale":{"type":"integer", "minimum":0, "maximum":38}}},
                 "date_partitioning": {"type":"object", "additionalProperties":false,
-                    "required":["source_path","source_type"], "description":"Opt-in native daily partitions using the original emitted source field, with durable UTC extraction-day fallback when absent and optionally when null or invalid. Run-level publication, no connection field mappings, continuation or deferred compaction. Reader pruning is not implied.",
+                    "required":["source_path","source_type"], "description":"Opt-in native daily partitions using the original emitted source field, with durable UTC extraction-day fallback when absent and optionally when null or invalid. Run-level publication, no pipeline field mappings, continuation or deferred compaction. Reader pruning is not implied.",
                     "properties":{"source_path":{"type":"array","minItems":1,"items":{"type":"string","minLength":1}},"source_type":{"type":"string","enum":["date","date-time"]},"fallback_invalid":{"type":"boolean","default":false}}},
                 "compact_every_runs": {"type":"integer", "minimum":1, "maximum":1000, "default":1, "description":"append_deduped: merge the view every this many runs; the runs between append their own deduplicated rows, so a key may appear once per such run until the next merge. Not accepted for sources compiled by a registered source family."},
                 "incremental_merge": {"type":"boolean", "default":false, "description":"append_deduped: merge by key while keeping committed objects whose keys did not change by reference instead of rewriting the whole view. Applies to unpartitioned incremental streams with compact_every_runs 1."},
@@ -787,7 +791,7 @@ pub fn object_specification(destination_type: &str) -> Value {
                 "resume_full_refresh": {"type":"boolean", "default":false, "description":"Keep each complete page of a full-refresh stream so an interrupted run (a crash, an expired lease, a transient source failure) continues after its last page instead of starting over; the pages of every attempt publish in one commit. One selected unpartitioned stream paginated by a cursor token, with write_mode append or overwrite."},
                 "resume_max_age_seconds": {"type":"integer", "minimum":60, "maximum":604800, "default":3600, "description":"With resume_full_refresh: a saved position older than this restarts the stream from its first page."},
                 "stream_schemas": {"type":"object", "additionalProperties": {"type":"object"}, "description":"A stream's own JSON Schema, by stream name; the other streams use schema."},
-                "raw_path": {"type":"string", "minLength":1, "maxLength":128, "pattern":"^[A-Za-z0-9][A-Za-z0-9._-]*$", "description":"The folder below raw/ this connection publishes under (layout: flat_parts) and lands raw files under (raw/<raw_path>/_files/). Default: the connection ID."}
+                "raw_path": {"type":"string", "minLength":1, "maxLength":128, "pattern":"^[A-Za-z0-9][A-Za-z0-9._-]*$", "description":"The folder below raw/ this pipeline publishes under (layout: flat_parts) and lands raw files under (raw/<raw_path>/_files/). Default: the pipeline ID."}
             }
         }
     });

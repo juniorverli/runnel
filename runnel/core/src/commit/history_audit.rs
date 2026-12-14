@@ -23,14 +23,14 @@ pub struct HistoryAuditReport {
 /// Terminal payloads, output objects and append-view segments are outside this audit.
 pub fn audit_history(
     store: &mut impl CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     timeout: std::time::Duration,
     history: &mut HistoryReadContext<'_>,
 ) -> Result<Option<HistoryAuditReport>, CommitError> {
-    if !super::valid_segment(connection_id) {
-        return Err(CommitError::InvalidConnectionId);
+    if !super::valid_segment(pipeline_id) {
+        return Err(CommitError::InvalidPipelineId);
     }
-    let observed = store.read(&pointer_path(connection_id), history.timeout(timeout)?);
+    let observed = store.read(&pointer_path(pipeline_id), history.timeout(timeout)?);
     history.check()?;
     let observed = observed.map_err(|error| history.segment_error(error))?;
     let Some(observed) = observed else {
@@ -51,7 +51,7 @@ pub fn audit_history(
     };
     archive::walk_with_history(
         store,
-        connection_id,
+        pipeline_id,
         pointer.archive_head.as_ref(),
         timeout,
         history,

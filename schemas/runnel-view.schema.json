@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Runnel view document",
-  "description": "The document of a view source (kind: runnel-view), which a Source document with type: view names in manifest: it reads another connection's committed view. The origin names its store with exactly one of bucket (a GCS bucket) and path (the absolute directory of a local destination). This schema checks shape only; runnel validate stays authoritative.",
+  "description": "The document of a view source (kind: runnel-view), which a Source document with type: view names in manifest: it reads another pipeline's committed view. The origin names its store with exactly one of bucket (a GCS bucket) and path (the absolute directory of a local destination). This schema checks shape only; runnel validate stays authoritative.",
   "type": "object",
   "required": [
     "api_version",
@@ -22,7 +22,7 @@
     "origin": {
       "type": "object",
       "required": [
-        "connection_id",
+        "pipeline_id",
         "format"
       ],
       "additionalProperties": false,
@@ -39,8 +39,8 @@
         }
       ],
       "properties": {
-        "connection_id": {
-          "description": "The origin connection whose commit pointer is read.",
+        "pipeline_id": {
+          "description": "The origin pipeline whose commit pointer is read.",
           "type": "string",
           "pattern": "^[A-Za-z0-9_-]{1,128}$"
         },
@@ -91,18 +91,18 @@
             "maxLength": 512
           },
           "origin": {
-            "description": "Optional. Where this stream was committed, when it is not the document's origin under the same name: another connection of the same store (connection_id), another stream name there (stream), or both. The store and the format are the document's origin's.",
+            "description": "Optional. Where this stream was committed, when it is not the document's origin under the same name: another pipeline of the same store (pipeline_id), another stream name there (stream), or both. The store and the format are the document's origin's.",
             "type": "object",
             "additionalProperties": false,
             "minProperties": 1,
             "properties": {
-              "connection_id": {
-                "description": "The connection that committed the stream, in the store of the document's origin.",
+              "pipeline_id": {
+                "description": "The pipeline that committed the stream, in the store of the document's origin.",
                 "type": "string",
                 "pattern": "^[A-Za-z0-9_-]{1,128}$"
               },
               "stream": {
-                "description": "The stream's name in that connection's commits.",
+                "description": "The stream's name in that pipeline's commits.",
                 "type": "string",
                 "minLength": 1,
                 "maxLength": 512

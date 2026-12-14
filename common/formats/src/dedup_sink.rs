@@ -67,7 +67,7 @@ const MAX_DEDUP_BUFFER_BYTES: usize = runnel_core::dedup::MAX_DEDUP_BYTES;
 pub struct DeduplicatingRecordSink<O: ObjectPort> {
     object_store: O,
     destination: DestinationConfig,
-    connection_id: String,
+    pipeline_id: String,
     run_id: String,
     attempt_id: String,
     limits: BatchLimits,
@@ -111,7 +111,7 @@ impl<O: ObjectPort> DeduplicatingRecordSink<O> {
     pub(crate) fn new(
         object_store: O,
         destination: &DestinationConfig,
-        connection_id: String,
+        pipeline_id: String,
         run_id: String,
         attempt_id: String,
         limits: BatchLimits,
@@ -119,7 +119,7 @@ impl<O: ObjectPort> DeduplicatingRecordSink<O> {
         Self {
             object_store,
             destination: destination.clone(),
-            connection_id,
+            pipeline_id,
             run_id,
             attempt_id,
             limits,
@@ -153,10 +153,7 @@ impl<O: ObjectPort> DeduplicatingRecordSink<O> {
         if self.record_count > 0 || self.spill.is_some() {
             return Err(ExecutionError::Configuration);
         }
-        let identity = format!(
-            "{}\n{}\n{}",
-            self.connection_id, self.run_id, self.attempt_id
-        );
+        let identity = format!("{}\n{}\n{}", self.pipeline_id, self.run_id, self.attempt_id);
         self.spill = Some(Box::new(SpillState::new(SpillSession::create(
             config, &identity,
         )?)));
@@ -229,7 +226,7 @@ impl<O: ObjectPort> DeduplicatingRecordSink<O> {
         DeduplicatingRecordSink {
             object_store,
             destination: self.destination,
-            connection_id: self.connection_id,
+            pipeline_id: self.pipeline_id,
             run_id: self.run_id,
             attempt_id: self.attempt_id,
             limits: self.limits,
@@ -392,7 +389,7 @@ impl<O: ObjectPort> DeduplicatingRecordSink<O> {
                 progress: progress.clone(),
             },
             &self.destination,
-            self.connection_id,
+            self.pipeline_id,
             self.run_id,
             self.attempt_id,
             self.limits,
@@ -519,7 +516,7 @@ impl<O: ObjectPort> DeduplicatingRecordSink<O> {
                 progress: progress.clone(),
             },
             &self.destination,
-            self.connection_id,
+            self.pipeline_id,
             self.run_id,
             self.attempt_id,
             self.limits,

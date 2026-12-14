@@ -1,11 +1,11 @@
-# Automatic maintenance of a connection's storage
+# Automatic maintenance of a pipeline's storage
 
-`runnel serve` can clean up after its connection on its own. Three collectors used to run only when
+`runnel serve` can clean up after its pipeline on its own. Three collectors used to run only when
 someone called them; with the `maintenance` block they run inside the service, on a tick.
 
 | Collector | Removes | By hand |
 | --- | --- | --- |
-| Staging | Staged objects under `[<prefix>/]_runnel/staging/<connection>/` that no committed view or history references, older than `min_age_seconds` | `runnel-ops gc --delete` |
+| Staging | Staged objects under `[<prefix>/]_runnel/staging/<pipeline>/` that no committed view or history references, older than `min_age_seconds` | `runnel-ops gc --delete` |
 | Run index | Run index objects no commit pointer reaches, older than `min_age_seconds` | `runnel-ops history index --collect --apply` |
 | Flat parts | For `layout: flat_parts`, published names under `[<prefix>/]raw/<raw_path>/<raw_name>/` outside each stream's current list, after finishing any publication a crashed run left pending | `runnel-ops flat-parts --prune` |
 
@@ -17,8 +17,8 @@ references it.
 
 ## Configuration
 
-An optional `maintenance` block in the Connection document. Its shape is in
-[`schemas/runnel-connection.schema.json`](../../schemas/runnel-connection.schema.json), and
+An optional `maintenance` block in the Pipeline document. Its shape is in
+[`schemas/runnel-pipeline.schema.json`](../../schemas/runnel-pipeline.schema.json), and
 `runnel validate` checks it offline (diagnostic `RNL-MAINTENANCE-INVALID`).
 
 ```yaml
@@ -37,13 +37,13 @@ floor is 30 minutes. A run's staged objects are always younger than that, so an 
 delete cannot belong to a run that still holds its lease. `runnel validate` refuses a smaller value.
 
 The service refuses to start with an enabled block when the destination is not `gcs` or the binary
-was built without the `gcs` feature, so a connection never believes it is being collected when it is
+was built without the `gcs` feature, so a pipeline never believes it is being collected when it is
 not.
 
 ## What a tick does
 
 - **Timing.** The first tick comes one `interval_seconds` after the service starts, plus the same
-  deterministic per-connection jitter the run loop uses, so a fleet restarted together does not list its buckets
+  deterministic per-pipeline jitter the run loop uses, so a fleet restarted together does not list its buckets
   together. Later ticks follow at the interval. A pass that outlasts its interval makes the next tick due one
   interval after it ended.
 - **Skipped while a run is active.** If a run of this service holds a run slot when the tick is due,
@@ -55,13 +55,13 @@ not.
   deletion names the exact object generation listed, so an object rewritten since is kept.
 - **Order.** Staging, then the run index, then flat parts, then landed files. One collector failing does not
   stop the next.
-- **Landed files.** When a selected stream of the connection declares a `files` block, the tick also collects
+- **Landed files.** When a selected stream of the pipeline declares a `files` block, the tick also collects
   orphan raw files: objects under `raw/<raw_path>/_files/<raw_name>/` that no committed row names in
   `_runnel_file_path`. The collector reads the file column of the committed parts (by projection, one part at a
   time) before it deletes anything, and a deadline, a stop or an unreadable part ends it with nothing deleted. A
   file is collected only when it was last updated at least seven days ago, whatever `min_age_seconds` says: a
   rerun that reuses a file refreshes its update time, so a file a run in progress holds is always younger. The
-  deletion names the generation listed. A connection without a `files` block never lists these folders.
+  deletion names the generation listed. A pipeline without a `files` block never lists these folders.
 
 Cloud Run throttles the CPU of an instance outside requests unless it is configured for always-on
 CPU (instance-based billing) or a minimum instance. A throttled instance only ticks while it serves a
@@ -69,13 +69,13 @@ request, so use one of those settings if the tick must run on schedule.
 
 ## Logs and metrics
 
-Each tick writes one structured line to stderr. Fields are counts and the connection ID only; no object
+Each tick writes one structured line to stderr. Fields are counts and the pipeline ID only; no object
 name, path or URL.
 
 | `message` | Severity | Fields |
 | --- | --- | --- |
-| `runnel_maintenance_pass` | `INFO`, or `WARNING` when `errors` is above zero or `stopped` is true | `connection_id`, `objects_listed`, `objects_deleted`, `bytes_deleted`, `errors`, `stopped`, `duration_ms` |
-| `runnel_maintenance_skipped` | `INFO` | `connection_id`, `reason` (`run_active`) |
+| `runnel_maintenance_pass` | `INFO`, or `WARNING` when `errors` is above zero or `stopped` is true | `pipeline_id`, `objects_listed`, `objects_deleted`, `bytes_deleted`, `errors`, `stopped`, `duration_ms` |
+| `runnel_maintenance_skipped` | `INFO` | `pipeline_id`, `reason` (`run_active`) |
 
 With the `otel` feature and an exporter (see [observability](observability.md)) the service exports
 `runnel.maintenance.passes`, `runnel.maintenance.objects.listed`, `runnel.maintenance.objects.deleted`,
@@ -83,7 +83,7 @@ With the `otel` feature and an exporter (see [observability](observability.md)) 
 
 ## When to still run the commands by hand
 
-The tick lists at most 200000 objects per collector; a connection with more fails that collector before
+The tick lists at most 200000 objects per collector; a pipeline with more fails that collector before
 any deletion, reported in `errors`. Run `runnel-ops gc --max-objects` for a larger one. Compaction
 (`runnel-ops flat-parts --compact`) is not part of the tick.
 

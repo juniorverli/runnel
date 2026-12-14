@@ -56,7 +56,7 @@ const PROCESS_SCOPED_EVENTS: [(&str, &str); 22] = [
     ),
     (
         "runnel_maintenance_pass",
-        "describes a maintenance pass over a connection's control and raw areas, not a run",
+        "describes a maintenance pass over a pipeline's control and raw areas, not a run",
     ),
     (
         "runnel_maintenance_skipped",
@@ -72,7 +72,7 @@ const PROCESS_SCOPED_EVENTS: [(&str, &str); 22] = [
     ),
     (
         "runnel_serve_summary",
-        "describes the counts of every hosted connection when the process stops, not one run",
+        "describes the counts of every hosted pipeline when the process stops, not one run",
     ),
     (
         "runnel_serve_after_finished",
@@ -254,7 +254,7 @@ fn format_event_adds_level_event_and_readable_summary_for_all_severities() {
         "severity": "INFO",
         "message": "runnel_run_progress",
         "run_id": "7a1b2c3d-1111-2222-3333-444455556666",
-        "connection_id": "orders-sync",
+        "pipeline_id": "orders-sync",
         "stream": "orders",
         "records": 420,
         "pages": 5,
@@ -285,7 +285,7 @@ fn format_event_adds_level_event_and_readable_summary_for_all_severities() {
         "severity": "ERROR",
         "message": "runnel_run_lifecycle",
         "run_id": "7a1b2c3d-1111-2222-3333-444455556666",
-        "connection_id": "orders-sync",
+        "pipeline_id": "orders-sync",
         "phase": "run",
         "state": "failed",
         "error_code": "execution_failed",
@@ -335,7 +335,7 @@ fn format_event_adds_level_event_and_readable_summary_for_all_severities() {
         "severity": "ERROR",
         "message": "runnel_run_terminal",
         "run_id": "7a1b2c3d-1111",
-        "connection_id": "orders-sync",
+        "pipeline_id": "orders-sync",
         "state": "failed",
         "error_code": "execution_failed",
         "component": "http",
@@ -360,7 +360,7 @@ fn format_event_adds_level_event_and_readable_summary_for_all_severities() {
     let backoff = format_event(&serde_json::json!({
         "severity": "WARNING",
         "message": "runnel_serve_backoff_skipped",
-        "connection_id": "orders-sync",
+        "pipeline_id": "orders-sync",
         "start_index": 3,
         "failure_streak": 2,
         "backoff_seconds": 60

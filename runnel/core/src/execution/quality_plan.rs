@@ -1,5 +1,5 @@
 //! The plan's side of the quality checks (see [`crate::quality`]): reading each selected stream's
-//! effective checks from its Connection entry and the defaults of its manifest stream, and keeping
+//! effective checks from its Pipeline entry and the defaults of its manifest stream, and keeping
 //! what a run evaluated.
 use super::ExecutionPlan;
 use crate::diagnostics::{ValidationFailure, diagnostic};
@@ -30,20 +30,20 @@ impl ExecutionPlan {
     }
 
     /// Install the checks of the selected streams: the manifest stream's `quality` block is the
-    /// default, and a check the Connection entry declares replaces the default of the same name.
+    /// default, and a check the Pipeline entry declares replaces the default of the same name.
     /// The loader calls this after compilation.
     ///
     /// # Errors
-    /// A block of the Connection or the manifest is malformed.
+    /// A block of the Pipeline or the manifest is malformed.
     pub(crate) fn attach_quality(
         &mut self,
         source: &Value,
-        connection: &Value,
+        pipeline: &Value,
     ) -> std::result::Result<(), ValidationFailure> {
         let discovered = self.discover_streams_by_index();
         let descriptors = self.selected_stream_descriptors();
         let mut plan = QualityPlan::default();
-        let selections = connection.get("streams").and_then(Value::as_array);
+        let selections = pipeline.get("streams").and_then(Value::as_array);
         for (position, selection) in selections.into_iter().flatten().enumerate() {
             let Some(wanted) = stream_descriptor(selection) else {
                 continue;
@@ -98,14 +98,14 @@ impl ExecutionPlan {
     pub(super) fn record_quality(
         &self,
         store: &mut (impl crate::commit::CommitControlPort + ?Sized),
-        (connection_id, run_id, attempt_id): (&str, &str, &str),
+        (pipeline_id, run_id, attempt_id): (&str, &str, &str),
         outcome: &str,
         timeout: std::time::Duration,
     ) {
         if let Some(report) = self.quality.last_report() {
             let _ = QualityRecord::write(
                 store,
-                connection_id,
+                pipeline_id,
                 run_id,
                 attempt_id,
                 outcome,
@@ -129,7 +129,7 @@ pub fn quality_failure(plan: &ExecutionPlan) -> Option<ValidationFailure> {
                 .map(|code| {
                     diagnostic(
                         code,
-                        "connection",
+                        "pipeline",
                         "/streams",
                         "A data-quality check of the run did not pass, so the run did not commit. The runnel_quality_checks event and runnel status list each check with what it observed.",
                     )

@@ -18,10 +18,10 @@ mod config_add_fields_tests {
                 ]
             }}
         });
-        let mut connection = json!({"config":{"name":"Pikachu","enabled":true}});
-        normalize_source_config(&source, &mut connection).unwrap();
-        assert_eq!(connection["config"]["derived"]["name"], "Pikachu");
-        assert_eq!(connection["config"]["copy"], "Pikachu");
+        let mut pipeline = json!({"config":{"name":"Pikachu","enabled":true}});
+        normalize_source_config(&source, &mut pipeline).unwrap();
+        assert_eq!(pipeline["config"]["derived"]["name"], "Pikachu");
+        assert_eq!(pipeline["config"]["copy"], "Pikachu");
     }
 
     #[test]
@@ -43,12 +43,12 @@ mod config_add_fields_tests {
                 ]}]
             }}
         });
-        let mut connection = json!({"config":{"auth_type":"oauth2.0"}});
-        normalize_source_config(&source, &mut connection).unwrap();
-        assert_eq!(connection["config"], json!({"auth_type":"oauth2.0"}));
-        let mut connection = json!({"config":{}});
-        normalize_source_config(&source, &mut connection).unwrap();
-        assert_eq!(connection["config"], json!({"auth_type":"oauth2.0"}));
+        let mut pipeline = json!({"config":{"auth_type":"oauth2.0"}});
+        normalize_source_config(&source, &mut pipeline).unwrap();
+        assert_eq!(pipeline["config"], json!({"auth_type":"oauth2.0"}));
+        let mut pipeline = json!({"config":{}});
+        normalize_source_config(&source, &mut pipeline).unwrap();
+        assert_eq!(pipeline["config"], json!({"auth_type":"oauth2.0"}));
     }
 
     #[test]
@@ -105,10 +105,10 @@ mod config_migration_tests {
             {"type":"ConfigRemapField","field_path":["plan"],"map":{"old":"new"}},
             {"type":"ConfigRemoveFields","field_pointers":[["legacy"]]},
         ]));
-        let mut connection = json!({"config":{"plan":"old","legacy":1}});
-        normalize_source_config(&source, &mut connection).unwrap();
+        let mut pipeline = json!({"config":{"plan":"old","legacy":1}});
+        normalize_source_config(&source, &mut pipeline).unwrap();
         assert_eq!(
-            connection["config"],
+            pipeline["config"],
             json!({"plan":"new","seen":"new"}),
             "the normalization step must see the migrated value"
         );
@@ -154,9 +154,9 @@ mod config_migration_tests {
                 "transformations":[{"type":"ConfigAddFields","condition":condition,"fields":[
                     {"type":"AddedFieldDefinition","path":["added"],"value":"yes"}]}]
             }}});
-            let mut connection = json!({"config":config});
-            normalize_source_config(&source, &mut connection)
-                .map(|()| connection["config"].get("added").is_some())
+            let mut pipeline = json!({"config":config});
+            normalize_source_config(&source, &mut pipeline)
+                .map(|()| pipeline["config"].get("added").is_some())
         };
         let get = "{{ config.get('key', False) }}";
         assert_eq!(add(get, json!({"key":"secret"})), Ok(true));
@@ -194,9 +194,9 @@ mod config_migration_tests {
                 "condition":"{{ config.get('flag') }}"}]
         }}});
         for config in [json!({"gone":1}), json!({"flag":null,"gone":1})] {
-            let mut connection = json!({"config":config.clone()});
-            normalize_source_config(&source, &mut connection).unwrap();
-            assert_eq!(connection["config"], config);
+            let mut pipeline = json!({"config":config.clone()});
+            normalize_source_config(&source, &mut pipeline).unwrap();
+            assert_eq!(pipeline["config"], config);
         }
         let mut on = json!({"config":{"flag":"yes","gone":1}});
         normalize_source_config(&source, &mut on).unwrap();
@@ -279,12 +279,12 @@ mod config_remove_fields_tests {
                 ]
             }]
         }}});
-        let mut connection = json!({"config":{"nested":{"items":[
+        let mut pipeline = json!({"config":{"nested":{"items":[
         {"private":"secret","keep":true},"remove-me"
     ]},"other":1}});
-        normalize_source_config(&source, &mut connection).unwrap();
+        normalize_source_config(&source, &mut pipeline).unwrap();
         assert_eq!(
-            connection["config"],
+            pipeline["config"],
             json!({"nested":{"items":[{"keep":true},null]},"other":1})
         );
     }
@@ -297,13 +297,13 @@ mod config_remove_fields_tests {
                 "condition":"{{ config['remove_private'] == true }}"
             }]
         }}});
-        let mut connection = json!({"config":{"remove_private":false,"private":"keep"}});
-        normalize_source_config(&source, &mut connection).unwrap();
-        assert_eq!(connection["config"]["private"], "keep");
+        let mut pipeline = json!({"config":{"remove_private":false,"private":"keep"}});
+        normalize_source_config(&source, &mut pipeline).unwrap();
+        assert_eq!(pipeline["config"]["private"], "keep");
 
-        connection["config"]["remove_private"] = json!(true);
-        normalize_source_config(&source, &mut connection).unwrap();
-        assert!(connection["config"].get("private").is_none());
+        pipeline["config"]["remove_private"] = json!(true);
+        normalize_source_config(&source, &mut pipeline).unwrap();
+        assert!(pipeline["config"].get("private").is_none());
     }
 
     #[test]
@@ -365,13 +365,13 @@ mod config_remap_field_tests {
                  "map":"{{ config['region_mapping'] }}"}
             ]
         }}});
-        let mut connection = json!({"config":{
+        let mut pipeline = json!({"config":{
             "job":{"status":"queued","region":"eu"},
             "region_mapping":{"eu":"europe-west"}
         }});
-        normalize_source_config(&source, &mut connection).unwrap();
-        assert_eq!(connection["config"]["job"]["status"], "pending");
-        assert_eq!(connection["config"]["job"]["region"], "europe-west");
+        normalize_source_config(&source, &mut pipeline).unwrap();
+        assert_eq!(pipeline["config"]["job"]["status"], "pending");
+        assert_eq!(pipeline["config"]["job"]["region"], "europe-west");
     }
 
     #[test]
@@ -381,10 +381,10 @@ mod config_remap_field_tests {
                 "type":"ConfigRemapField","field_path":["status"],"map":{"done":"complete"}
             }]
         }}});
-        let mut connection = json!({"config":{"status":"other","nested":{}}});
-        normalize_source_config(&source, &mut connection).unwrap();
-        assert_eq!(connection["config"]["status"], "other");
-        assert_eq!(connection["config"]["nested"], json!({}));
+        let mut pipeline = json!({"config":{"status":"other","nested":{}}});
+        normalize_source_config(&source, &mut pipeline).unwrap();
+        assert_eq!(pipeline["config"]["status"], "other");
+        assert_eq!(pipeline["config"]["nested"], json!({}));
     }
 
     #[test]

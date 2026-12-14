@@ -193,7 +193,7 @@ fn a_stream_reports_its_counts_at_each_checkpoint_and_at_the_end() {
         events[0]["stream_sha256"],
         hex::encode(sha2::Sha256::digest(b"[null,\"items\"]"))
     );
-    assert_eq!(events[0]["connection_id"], "conn");
+    assert_eq!(events[0]["pipeline_id"], "conn");
     assert_eq!(events[0]["stream"], "items");
     assert_eq!(events[0]["raw_path"], "source");
     assert_eq!(events[0]["raw_name"], "raw_items");

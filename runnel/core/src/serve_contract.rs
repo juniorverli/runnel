@@ -13,7 +13,7 @@ pub enum MaintenanceAction {
 /// Provider-neutral HTTP trigger request for `runnel serve`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ServeTriggerRequest {
-    pub connection_id: String,
+    pub pipeline_id: String,
     #[serde(default)]
     pub idempotency_key: Option<String>,
     #[serde(default)]
@@ -21,10 +21,10 @@ pub struct ServeTriggerRequest {
 }
 
 impl ServeTriggerRequest {
-    /// Validate that `connection_id` is non-empty.
+    /// Validate that `pipeline_id` is non-empty.
     pub fn validate(&self) -> Result<(), String> {
-        if self.connection_id.trim().is_empty() {
-            return Err("connection_id must not be empty".to_string());
+        if self.pipeline_id.trim().is_empty() {
+            return Err("pipeline_id must not be empty".to_string());
         }
         Ok(())
     }
@@ -44,7 +44,7 @@ mod tests {
     #[test]
     fn validates_and_round_trips_serve_contract() {
         let req = ServeTriggerRequest {
-            connection_id: "pokeapi".to_string(),
+            pipeline_id: "pokeapi".to_string(),
             idempotency_key: Some("k1".to_string()),
             maintenance: Some(MaintenanceAction::Compact),
         };
@@ -55,7 +55,7 @@ mod tests {
 
         assert!(
             ServeTriggerRequest {
-                connection_id: "  ".to_string(),
+                pipeline_id: "  ".to_string(),
                 idempotency_key: None,
                 maintenance: None
             }

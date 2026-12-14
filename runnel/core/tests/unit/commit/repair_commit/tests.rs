@@ -14,7 +14,7 @@ use crate::commit::{
 };
 use chrono::Duration as Days;
 
-const POINTER: &str = "connections/conn/commit-pointer.json";
+const POINTER: &str = "pipelines/conn/commit-pointer.json";
 const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(1);
 const LIVE_CURSOR: &str = "2026-09-27";
 /// The stream key as the pointer stores it.
@@ -37,7 +37,7 @@ fn day(offset: i64) -> DateTime<Utc> {
     "2026-03-01T00:00:00Z".parse::<DateTime<Utc>>().unwrap() + Days::days(offset)
 }
 
-/// A connection whose live run committed one part and the cursor `2026-09-27`.
+/// A pipeline whose live run committed one part and the cursor `2026-09-27`.
 fn seeded() -> MemoryStore {
     let mut store = MemoryStore::default();
     let (generation, fence) = claim_run(
@@ -63,7 +63,7 @@ fn seeded() -> MemoryStore {
     store
 }
 
-/// What a repair of days 0 to 3 of March names on that connection.
+/// What a repair of days 0 to 3 of March names on that pipeline.
 struct World {
     cursor_identity: CursorIdentity,
     output_identity: OutputIdentity,
@@ -99,7 +99,7 @@ impl World {
 
     fn request(&self) -> RepairClaimRequest<'_> {
         RepairClaimRequest {
-            connection_id: "conn",
+            pipeline_id: "conn",
             attempt_id: "attempt",
             owner: "repair-owner",
             now: now(),
@@ -414,7 +414,7 @@ fn entry_at(world: &World, id: &str, key: &str) -> RepairEntry {
 }
 
 #[test]
-fn a_claim_refuses_a_connection_a_run_holds() {
+fn a_claim_refuses_a_pipeline_a_run_holds() {
     let mut store = seeded();
     let world = World::new();
     claimed(&world, &mut store);
@@ -632,7 +632,7 @@ fn the_terminal_commit_of_a_repair_run_takes_no_row_and_no_cursor() {
 }
 
 #[test]
-fn a_run_that_committed_no_window_releases_the_connection_with_no_terminal_record() {
+fn a_run_that_committed_no_window_releases_the_pipeline_with_no_terminal_record() {
     let mut store = seeded();
     let world = World::new();
     let (run, fence, _, _) = claimed(&world, &mut store);
@@ -973,7 +973,7 @@ fn abandon_refuses_an_unknown_repair_and_one_a_run_holds() {
     };
     claimed(&second, &mut store);
     let held = store.objects[POINTER].clone();
-    // r2's run holds the lease: r2 is running, and r1 cannot be changed while the connection is
+    // r2's run holds the lease: r2 is running, and r1 cannot be changed while the pipeline is
     // active.
     assert_eq!(
         abandon_repair(&mut store, "conn", "r2", TIMEOUT),
@@ -1122,7 +1122,7 @@ fn a_request_is_satisfied_by_a_live_run_that_holds_the_lease_and_started_after_i
     end_run(&mut store, &run_id, fence);
     let request = |at| YieldRequest {
         schema_version: REPAIR_YIELD_SCHEMA_VERSION,
-        connection_id: "conn".into(),
+        pipeline_id: "conn".into(),
         repair_id: "r1".into(),
         requested_at: at,
     };
@@ -1200,7 +1200,7 @@ fn a_request_is_satisfied_by_the_outcome_of_a_live_run_that_has_ended() {
     assert!(snapshot.active_run.is_none());
     let request = |at| YieldRequest {
         schema_version: REPAIR_YIELD_SCHEMA_VERSION,
-        connection_id: "conn".into(),
+        pipeline_id: "conn".into(),
         repair_id: "r1".into(),
         requested_at: at,
     };

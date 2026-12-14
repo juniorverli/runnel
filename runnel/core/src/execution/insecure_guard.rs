@@ -1,5 +1,5 @@
 //! The request-time half of `insecure_http_hosts`: a transport wrapper that sends only the
-//! requests whose URL the connection's list permits.
+//! requests whose URL the pipeline's list permits.
 //!
 //! Validation and compilation check the URLs a manifest writes. A URL that is rendered only when
 //! a request is built (a template over the partition, a next-page link, an asynchronous

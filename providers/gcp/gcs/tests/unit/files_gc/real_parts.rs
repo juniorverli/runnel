@@ -1,5 +1,5 @@
 //! The files collector over REAL committed parts. The parts are written by the production record
-//! sink (`ConfiguredRecordSink`) from the output schema a loaded Connection document gives a
+//! sink (`ConfiguredRecordSink`) from the output schema a loaded Pipeline document gives a
 //! `files` stream, in both formats, and the references are read by the production column readers
 //! (`runnel_formats::string_column_values`), as `runnel-ops gc --files` reads them. Cloud Storage is
 //! the in-memory fake; the clock is the `now` argument and the update time the fake stores.
@@ -17,11 +17,11 @@ use serde_json::{Value, json};
 use sha2::Digest;
 use std::path::PathBuf;
 
-const CONNECTION: &str = "survey-memos-example";
+const PIPELINE: &str = "survey-memos-example";
 const FIXTURE: &str = "../../../runnel/core/tests/fixtures/raw-files";
 const FIXTURE_FILES: [&str; 2] = [
     "manifests/memos/manifest.yaml",
-    "connections/survey-memos-example/connection.yaml",
+    "pipelines/survey-memos-example/pipeline.yaml",
 ];
 const FILE_PATH: &str = runnel_core::mapping::file_columns::FILE_PATH_COLUMN;
 const FILE_SHA256: &str = runnel_core::mapping::file_columns::FILE_SHA256_COLUMN;
@@ -31,7 +31,7 @@ const FLOOR_DAYS: i64 = 7;
 
 static CASE: AtomicUsize = AtomicUsize::new(0);
 
-/// The loaded documents of the fixture connection with a GCS destination in `format`, and the
+/// The loaded documents of the fixture pipeline with a GCS destination in `format`, and the
 /// directory they were copied to.
 struct Documents {
     loaded: ValidatedConfiguration,
@@ -59,17 +59,17 @@ fn documents(format: &str) -> Documents {
         std::fs::copy(source.join(name), target).unwrap();
     }
     // The manifest of the fixture is in the Airbyte format: the importer converts it to the
-    // Runnel manifest the connection names.
+    // Runnel manifest the pipeline names.
     crate::fixture_native::nativize_as(&directory.join(FIXTURE_FILES[0]), "memos");
     // The destination block names the bucket and the format of the case, and the prefix below the
-    // bucket is the connection's.
+    // bucket is the pipeline's.
     let path = directory.join(FIXTURE_FILES[1]);
-    let connection = std::fs::read_to_string(&path).unwrap();
-    assert!(connection.contains("    bucket: replace-with-your-bucket\n    format: parquet\n"));
-    assert!(connection.contains("  prefix: survey_memos/\n"));
+    let pipeline = std::fs::read_to_string(&path).unwrap();
+    assert!(pipeline.contains("    bucket: replace-with-your-bucket\n    format: parquet\n"));
+    assert!(pipeline.contains("  prefix: survey_memos/\n"));
     std::fs::write(
         &path,
-        connection
+        pipeline
             .replace(
                 "    bucket: replace-with-your-bucket\n    format: parquet\n",
                 &format!("    bucket: {BUCKET}\n    format: {format}\n"),
@@ -77,7 +77,7 @@ fn documents(format: &str) -> Documents {
             .replace("  prefix: survey_memos/\n", "  prefix: pre/\n"),
     )
     .unwrap();
-    let loaded = runnel_core::load_connection(&path, runnel_core::LoadScope::All, None)
+    let loaded = runnel_core::load_pipeline(&path, runnel_core::LoadScope::All, None)
         .unwrap_or_else(|failure| panic!("the fixture must load: {failure:?}"));
     Documents { loaded, directory }
 }
@@ -193,7 +193,7 @@ impl World {
         let mut sink = ConfiguredRecordSink::new(
             data,
             self.destination(),
-            CONNECTION.to_owned(),
+            PIPELINE.to_owned(),
             run.to_owned(),
             "a".to_owned(),
             BatchLimits {
@@ -213,7 +213,7 @@ impl World {
     fn commit(&mut self, run: &str, rows: &[Value]) {
         let part = self.stage(run, rows);
         let key = self.pointer_key();
-        commit_as(&mut self.store, CONNECTION, &key, run, vec![part], false);
+        commit_as(&mut self.store, PIPELINE, &key, run, vec![part], false);
     }
 
     fn collect(&mut self, now_days: i64, delete: bool) -> FilesGarbage {
@@ -232,7 +232,7 @@ impl World {
         let reader =
             |name: &str, bytes: &[u8]| string_column_values(name, bytes, FILE_PATH).map_err(|_| ());
         let target = FilesTarget {
-            connection_id: CONNECTION,
+            pipeline_id: PIPELINE,
             prefix: "pre",
             raw_path: &raw_path,
             file_streams: &streams,
@@ -253,7 +253,7 @@ impl World {
 
     /// Every row of the committed view as `(path, sha256)`, read with the production readers.
     fn committed_rows(&mut self) -> Vec<(String, String)> {
-        let observed = CommitControlPort::read(&mut self.store, &pointer_path(CONNECTION), T)
+        let observed = CommitControlPort::read(&mut self.store, &pointer_path(PIPELINE), T)
             .unwrap()
             .unwrap();
         let pointer = parse_pointer_object(&observed).unwrap();

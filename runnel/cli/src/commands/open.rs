@@ -1,4 +1,4 @@
-//! The load that `runnel run` and `runnel repair` share: from a connection file to a validated
+//! The load that `runnel run` and `runnel repair` share: from a pipeline file to a validated
 //! configuration with its destination runtime, prepared state, source client, secrets, limits and
 //! control selection, before any run opens anything. One path, so a repair is refused for the same
 //! reasons a run is, in the same order.
@@ -13,22 +13,22 @@ use runnel_runtime::composition::Secrets;
 use super::limits;
 use super::resources::ResourceArgs;
 use super::{
-    ControlBucketInvalid, connection_digest_matches, destination_control_bucket,
-    load_executable_stream_with_ports, source_client,
+    ControlBucketInvalid, destination_control_bucket, load_executable_stream_with_ports,
+    pipeline_digest_matches, source_client,
 };
 
 /// What the load needs from its caller.
 pub(crate) struct Open<'a> {
-    pub(crate) connection: Option<&'a Path>,
+    pub(crate) pipeline: Option<&'a Path>,
     pub(crate) control_database: Option<&'a Path>,
     pub(crate) resources: &'a ResourceArgs,
-    /// Narrow the connection's stream selection to this stream (`name`, or `namespace/name`).
+    /// Narrow the pipeline's stream selection to this stream (`name`, or `namespace/name`).
     pub(crate) stream: Option<&'a str>,
     /// The command is a repair: the destination must take part in one, checked before anything is
     /// prepared.
     pub(crate) repair: bool,
-    /// The SHA-256 the Connection document must have, when one is pinned.
-    pub(crate) connection_pin: Option<&'a str>,
+    /// The SHA-256 the Pipeline document must have, when one is pinned.
+    pub(crate) pipeline_pin: Option<&'a str>,
     /// The runs that share the process's memory budget.
     pub(crate) runs_sharing: u32,
 }
@@ -51,7 +51,7 @@ pub(crate) fn repair_refusal_detail(code: &str, destination_type: &str) -> Strin
         "clickhouse" => {
             "it keeps no commit pointer, so a repair has no state to record its progress in"
         }
-        "pubsub" | "sheets" | "devnull" => {
+        "pubsub" | "kafka" | "sheets" | "devnull" => {
             "it keeps no table of rows that a range could be replaced in"
         }
         _ => "this release repairs the destinations that name a repair in their manifest",
@@ -94,16 +94,17 @@ pub(crate) struct Opened<'a> {
     pub(crate) control_bucket: String,
 }
 
-/// Load the connection, checking its pins, resources and control selection as `runnel run` does.
-pub(crate) fn open_connection<'a>(open: &Open<'a>) -> Result<Opened<'a>, OpenFailure> {
+/// Load the pipeline, checking its pins, resources and control selection as `runnel run` does.
+pub(crate) fn open_pipeline<'a>(open: &Open<'a>) -> Result<Opened<'a>, OpenFailure> {
     // Validate the selected files before building effect ports. The destination type selects
     // the runtime, which owns the local control rules and the prepared credential.
-    let offline = super::load_selected_connection_stream(open.connection, open.stream).map_err(
-        |failure| OpenFailure::Start {
-            code: "configuration_invalid".to_owned(),
-            details: Some(failure),
-        },
-    )?;
+    let offline =
+        super::load_selected_pipeline_stream(open.pipeline, open.stream).map_err(|failure| {
+            OpenFailure::Start {
+                code: "configuration_invalid".to_owned(),
+                details: Some(failure),
+            }
+        })?;
     // A repair is refused for a destination that takes no part in one before anything else is
     // read or prepared: a database destination would otherwise ask for its control database first.
     if open.repair
@@ -115,31 +116,31 @@ pub(crate) fn open_connection<'a>(open: &Open<'a>) -> Result<Opened<'a>, OpenFai
             detail: repair_refusal_detail(code, &offline.destination_type),
         });
     }
-    // Dynamic stream resolution can read the source and must use the connection's limits.
-    let limits = limits::run_limits(&runnel_core::read_connection_limits(open.connection));
-    // The client settings are read from the Source document the connection file links. When a pin
-    // is set, the connection bytes are checked against it before the client exists, so a file
+    // Dynamic stream resolution can read the source and must use the pipeline's limits.
+    let limits = limits::run_limits(&runnel_core::read_pipeline_limits(open.pipeline));
+    // The client settings are read from the Source document the pipeline file links. When a pin
+    // is set, the pipeline bytes are checked against it before the client exists, so a file
     // that is not the pinned one never selects the source that configures the transport.
-    let transport = runnel_core::read_connection_transport(open.connection);
-    if let Some(digest) = &transport.connection_sha256
-        && !connection_digest_matches(digest, open.connection_pin)
+    let transport = runnel_core::read_pipeline_transport(open.pipeline);
+    if let Some(digest) = &transport.pipeline_sha256
+        && !pipeline_digest_matches(digest, open.pipeline_pin)
     {
-        return Err(start("RNL-RUN-CONNECTION-CONFIG-MISMATCH"));
+        return Err(start("RNL-RUN-PIPELINE-CONFIG-MISMATCH"));
     }
     let mut http = source_client(transport).map_err(|error| start(&error.to_string()))?;
     let mut secrets =
         super::composition::secrets().map_err(|_| start("RNL-SECRET-BACKEND-UNAVAILABLE"))?;
     // The load below may send requests (dynamic resolvers), so the pin is checked on the offline
     // read first; the check after the load stays, and covers the load's own read.
-    if !connection_digest_matches(&offline.report.connection_sha256, open.connection_pin) {
-        return Err(start("RNL-RUN-CONNECTION-CONFIG-MISMATCH"));
+    if !pipeline_digest_matches(&offline.report.pipeline_sha256, open.pipeline_pin) {
+        return Err(start("RNL-RUN-PIPELINE-CONFIG-MISMATCH"));
     }
     if !super::config_snapshot::local_manifest_pin_matches(&offline.source_bytes) {
         return Err(start("manifest_config_mismatch"));
     }
-    let connection =
-        runnel_core::transform::connection_document(&offline.connection_bytes).unwrap_or_default();
-    let resources = open.resources.clone().with_connection_defaults(&connection);
+    let pipeline =
+        runnel_core::transform::pipeline_document(&offline.pipeline_bytes).unwrap_or_default();
+    let resources = open.resources.clone().with_pipeline_defaults(&pipeline);
     if resources.validate(open.runs_sharing).is_err() {
         return Err(OpenFailure::Resources(resources));
     }
@@ -196,7 +197,7 @@ pub(crate) fn open_connection<'a>(open: &Open<'a>) -> Result<Opened<'a>, OpenFai
     // or select different source and destination documents.
     let mut loaded = if offline.plan.requires_dynamic_resolution() {
         load_executable_stream_with_ports(
-            open.connection,
+            open.pipeline,
             open.stream,
             runnel_core::LoadScope::Selected,
             &mut http,
@@ -224,8 +225,8 @@ pub(crate) fn open_connection<'a>(open: &Open<'a>) -> Result<Opened<'a>, OpenFai
         return Err(OpenFailure::Resources(resources));
     }
     let control_bucket = control_bucket_of(&loaded, control_database.is_some()).map_err(start)?;
-    if !connection_digest_matches(&loaded.report.connection_sha256, open.connection_pin) {
-        return Err(start("RNL-RUN-CONNECTION-CONFIG-MISMATCH"));
+    if !pipeline_digest_matches(&loaded.report.pipeline_sha256, open.pipeline_pin) {
+        return Err(start("RNL-RUN-PIPELINE-CONFIG-MISMATCH"));
     }
     if !super::config_snapshot::local_manifest_pin_matches(&loaded.source_bytes) {
         return Err(start("manifest_config_mismatch"));

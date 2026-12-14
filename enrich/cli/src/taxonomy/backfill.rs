@@ -1,12 +1,12 @@
-//! The backfill connection stub that `runnel-enrich taxonomy approve` writes for a classification whose
+//! The backfill pipeline stub that `runnel-enrich taxonomy approve` writes for a classification whose
 //! `on_version_change` is `reclassify`.
 //!
-//! The stub is a one-shot connection, `<connection>-reclassify-<operation>-v<N>`, that reads the
-//! committed view of the connection's own output table (a `runnel-view` source) and runs only that
+//! The stub is a one-shot pipeline, `<pipeline>-reclassify-<operation>-v<N>`, that reads the
+//! committed view of the pipeline's own output table (a `runnel-view` source) and runs only that
 //! classification over it, from the same text. It writes its own table, `<operation>_v<N>`, keyed
 //! by the input's primary key and the taxonomy version, so the main table is never rewritten: a
 //! Runnel Transform model picks the newest version per key. Two documents are written, create-only: the
-//! Connection, beside the connection it backfills, with the same destination block, and the view
+//! Pipeline, beside the pipeline it backfills, with the same destination block, and the view
 //! manifest its source block names, in the `manifests` directory of the bundle.
 //!
 //! The stub is built as a value and checked with the engine's own parser, so what is written is a
@@ -18,7 +18,7 @@ use runnel_enrich::{Diagnostic, OperationKind, Source, Taxonomy, VersionChange, 
 use serde_json::{Map, Value, json};
 
 use super::Target;
-use crate::validate::{Valid, connection_value};
+use crate::validate::{Valid, pipeline_value};
 
 /// The default `write_mode` of the stub's table: the greatest `_runnel_enrich_enriched_at` wins a key.
 const WRITE_MODE: &str = "append_deduped";
@@ -26,10 +26,10 @@ const DEFAULT_FORMAT: &str = "parquet";
 
 /// The documents of the stub.
 pub(crate) struct Stub {
-    pub connection_id: String,
-    /// The Connection document, to write as `<connection_id>.yaml` beside the connection.
-    pub connection: String,
-    /// The view manifest, to write as `manifests/<connection_id>/manifest.yaml` of the bundle.
+    pub pipeline_id: String,
+    /// The Pipeline document, to write as `<pipeline_id>.yaml` beside the pipeline.
+    pub pipeline: String,
+    /// The view manifest, to write as `manifests/<pipeline_id>/manifest.yaml` of the bundle.
     pub manifest: String,
 }
 
@@ -49,8 +49,8 @@ fn copy(from: &Value, key: &str, into: &mut Map<String, Value>) {
     }
 }
 
-/// Where the origin of the view is: the destination of the connection.
-fn origin(valid: &Valid, output_connection: &str) -> Result<Value, Diagnostic> {
+/// Where the origin of the view is: the destination of the pipeline.
+fn origin(valid: &Valid, output_pipeline: &str) -> Result<Value, Diagnostic> {
     let loaded = &valid.loaded;
     let destination = loaded.plan.destination();
     let (bucket, prefix) = destination
@@ -63,7 +63,7 @@ fn origin(valid: &Valid, output_connection: &str) -> Result<Value, Diagnostic> {
         .and_then(Value::as_str)
         .unwrap_or(DEFAULT_FORMAT);
     let mut origin = Map::new();
-    origin.insert("connection_id".to_owned(), json!(output_connection));
+    origin.insert("pipeline_id".to_owned(), json!(output_pipeline));
     if loaded.destination_type == crate::documents::LOCAL {
         let path = Path::new(&bucket);
         let absolute = if path.is_absolute() {
@@ -91,14 +91,14 @@ pub(crate) fn stub(
     taxonomy: &Taxonomy,
     destination: Option<&Value>,
 ) -> Result<Stub, Diagnostic> {
-    let connection = connection_value(&valid.loaded);
-    let main = connection
+    let pipeline = pipeline_value(&valid.loaded);
+    let main = pipeline
         .get("enrich")
-        .ok_or_else(|| problem("the connection has no enrich block"))?;
+        .ok_or_else(|| problem("the pipeline has no enrich block"))?;
     let operation = target.operation;
     let id = format!(
         "{}-reclassify-{}-v{}",
-        valid.loaded.connection_id, operation.name, taxonomy.version
+        valid.loaded.pipeline_id, operation.name, taxonomy.version
     );
     let table = format!("{}_v{}", operation.name, taxonomy.version);
     let stream = target.table;
@@ -157,7 +157,7 @@ pub(crate) fn stub(
     let mut schema = runnel_enrich::output_schema(&block, &table)
         .ok_or_else(|| problem("the stub has no schema for its table"))?;
     // The key columns are the input's: they keep the types the main table declares.
-    let declared = main_schema(&connection, stream);
+    let declared = main_schema(&pipeline, stream);
     for column in &output.primary_key {
         if let Some(property) = declared.and_then(|s| s.pointer(&format!("/properties/{column}"))) {
             schema["properties"][column] = property.clone();
@@ -165,7 +165,7 @@ pub(crate) fn stub(
     }
 
     runnable(&mut schema);
-    let settings = connection.get("output").cloned().unwrap_or(Value::Null);
+    let settings = pipeline.get("output").cloned().unwrap_or(Value::Null);
     let setting = |name: &str, default: &str| {
         settings
             .get(name)
@@ -174,14 +174,14 @@ pub(crate) fn stub(
     };
     let mut entries = vec![
         ("api_version".to_owned(), YamlNode::text("runnel/v1")),
-        ("kind".to_owned(), YamlNode::text("connection")),
+        ("kind".to_owned(), YamlNode::text("pipeline")),
         ("id".to_owned(), YamlNode::text(&id)),
         (
             "source".to_owned(),
             YamlNode::Map(vec![("manifest".to_owned(), YamlNode::text(&id))]),
         ),
     ];
-    // The stub writes where the connection writes: it repeats the destination block.
+    // The stub writes where the pipeline writes: it repeats the destination block.
     if let Some(destination) = destination {
         entries.push(("destination".to_owned(), YamlNode::of(destination)));
     }
@@ -205,26 +205,26 @@ pub(crate) fn stub(
         ]),
     ));
     let mut header = format!(
-        "# One-shot backfill written by `runnel-enrich taxonomy approve` for {}@{}.\n# It reclassifies the rows of {} with the approved taxonomy and writes them to the table {table},\n# keyed by the input key and the taxonomy version. The main table is not rewritten.\n# Run it once: runnel-enrich run --connection {id}.yaml --idempotency-key reclassify-{}-v{}\n",
+        "# One-shot backfill written by `runnel-enrich taxonomy approve` for {}@{}.\n# It reclassifies the rows of {} with the approved taxonomy and writes them to the table {table},\n# keyed by the input key and the taxonomy version. The main table is not rewritten.\n# Run it once: runnel-enrich run --pipeline {id}.yaml --idempotency-key reclassify-{}-v{}\n",
         taxonomy.name, taxonomy.version, stream, operation.name, taxonomy.version
     );
     if let VersionChange::ReclassifySince(date) = &target.classification.on_version_change {
         header.push_str(&format!(
-            "# The connection asks to reclassify only the rows since {date}. This stub reads the whole view,\n# because the enrich block has no row filter yet: take the rows since {date} when you read the table.\n"
+            "# The pipeline asks to reclassify only the rows since {date}. This stub reads the whole view,\n# because the enrich block has no row filter yet: take the rows since {date} when you read the table.\n"
         ));
     }
     if destination.is_none() {
-        header.push_str("# TODO: add the `destination` block (the connection has none).\n");
+        header.push_str("# TODO: add the `destination` block (the pipeline has none).\n");
     }
-    let connection_text = format!("{header}{}", YamlNode::Map(entries).emit());
+    let pipeline_text = format!("{header}{}", YamlNode::Map(entries).emit());
 
-    let output_connection = format!("{}--{stream}", valid.loaded.connection_id);
+    let output_pipeline = format!("{}--{stream}", valid.loaded.pipeline_id);
     let view = YamlNode::Map(vec![
         ("api_version".to_owned(), YamlNode::text("runnel/v1")),
         ("kind".to_owned(), YamlNode::text("runnel-view")),
         (
             "origin".to_owned(),
-            YamlNode::of(&origin(valid, &output_connection)?),
+            YamlNode::of(&origin(valid, &output_pipeline)?),
         ),
         (
             "streams".to_owned(),
@@ -236,14 +236,14 @@ pub(crate) fn stub(
     ])
     .emit();
     Ok(Stub {
-        connection_id: id,
-        connection: connection_text,
+        pipeline_id: id,
+        pipeline: pipeline_text,
         manifest: view,
     })
 }
 
-fn main_schema<'a>(connection: &'a Value, table: &str) -> Option<&'a Value> {
-    connection.pointer(&format!("/output/stream_schemas/{table}"))
+fn main_schema<'a>(pipeline: &'a Value, table: &str) -> Option<&'a Value> {
+    pipeline.pointer(&format!("/output/stream_schemas/{table}"))
 }
 
 /// Rewrites the engine's schema into the form the output writer reads: a column that may be null

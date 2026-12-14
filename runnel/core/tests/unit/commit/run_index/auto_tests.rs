@@ -130,7 +130,7 @@ fn a_deletion_that_fails_is_logged_and_never_fails_the_write() {
     for event in &warnings {
         assert_eq!(event["severity"], "WARNING");
         assert_eq!(event["message"], "runnel_run_index_collection");
-        assert_eq!(event["connection_id"], "conn");
+        assert_eq!(event["pipeline_id"], "conn");
         assert_eq!(event["deleted"], 0);
         assert!(event["failed"].as_u64().unwrap() > 0);
         assert!(

@@ -2,7 +2,7 @@
 //! 1. Execute pre-transaction DDL (`CREATE SCHEMA/TABLE IF NOT EXISTS`, `ALTER TABLE ADD COLUMN`).
 //! 2. Execute the multi-statement transaction (`BEGIN` ... `COPY INTO` ... DML ... CAS `MERGE` ... `COMMIT`)
 //!    with a stable `requestId` (UUID v4).
-//! 3. On transport/5xx unknown-outcome failure, query the control row by `connection_id` and apply
+//! 3. On transport/5xx unknown-outcome failure, query the control row by `pipeline_id` and apply
 //!    `decide_recovery` before either returning success (`AlreadyCommitted`), retrying with
 //!    `retry=true`, or failing with `LostRace`.
 
@@ -53,7 +53,7 @@ impl std::error::Error for CommitError {}
 /// Execute pre-transaction DDL and the transactional commit for `streams`.
 ///
 /// On an unknown-outcome error (`Transport` or 5xx/429 `ExecutionFailed`), this queries
-/// `_runnel_commits` for `connection_id` and either:
+/// `_runnel_commits` for `pipeline_id` and either:
 /// - returns `RecoveredAlreadyCommitted` if `run_key` is already present,
 /// - retries the same `request_id` with `retry=true` if `SafeToRetry`, or
 /// - returns `LostRace` if another writer committed.
@@ -61,7 +61,7 @@ impl std::error::Error for CommitError {}
 pub fn commit_staged_run(
     http: &mut dyn SnowflakeHttpPort,
     cfg: &SqlApiConfig,
-    connection_id: &str,
+    pipeline_id: &str,
     run_key: &str,
     prior_committed_run_key: Option<&str>,
     streams: &[StreamLoadPlan],
@@ -72,7 +72,7 @@ pub fn commit_staged_run(
         &cfg.database,
         &cfg.schema,
         DEFAULT_CONTROL_TABLE,
-        connection_id,
+        pipeline_id,
         run_key,
         streams,
     )?;
@@ -98,7 +98,7 @@ pub fn commit_staged_run(
             request_id: request_id.to_owned(),
         }),
         Err(err) if is_unknown_outcome(&err) => {
-            let observed = query_control_run_key(http, cfg, connection_id, now_secs)?;
+            let observed = query_control_run_key(http, cfg, pipeline_id, now_secs)?;
             match decide_recovery(observed.as_deref(), run_key, prior_committed_run_key) {
                 RecoveryDecision::AlreadyCommitted => {
                     Ok(CommitOutcome::RecoveredAlreadyCommitted {
@@ -144,13 +144,13 @@ fn is_unknown_outcome(err: &SqlApiError) -> bool {
 fn query_control_run_key(
     http: &mut dyn SnowflakeHttpPort,
     cfg: &SqlApiConfig,
-    connection_id: &str,
+    pipeline_id: &str,
     now_secs: i64,
 ) -> Result<Option<String>, CommitError> {
     let q_control = qualified_table(&cfg.database, &cfg.schema, DEFAULT_CONTROL_TABLE)?;
-    let sql = format!("SELECT \"run_key\" FROM {q_control} WHERE \"connection_id\" = ? LIMIT 1");
+    let sql = format!("SELECT \"run_key\" FROM {q_control} WHERE \"pipeline_id\" = ? LIMIT 1");
     let mut bindings = BTreeMap::new();
-    bindings.insert("1".to_owned(), BindParam::text(connection_id));
+    bindings.insert("1".to_owned(), BindParam::text(pipeline_id));
     let req_id = uuid::Uuid::new_v4().to_string();
     let data = execute_statement(
         http,

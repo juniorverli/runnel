@@ -32,23 +32,23 @@ fn real_loader_identity_controls_import_and_incremental_preflight() {
         }]
     });
     std::fs::write(&source, serde_json::to_vec(&manifest).unwrap()).unwrap();
-    let mut connection =
+    let mut pipeline =
         serde_json::json!({"id":"conn","streams":[{"name":"items","sync_mode":"incremental"}]});
-    let old = crate::load_source_execution(&source, connection.clone())
+    let old = crate::load_source_execution(&source, pipeline.clone())
         .unwrap()
         .plan
         .cursor_identity()
         .unwrap()
         .clone();
-    connection["source_identity"] = "tenant-a/usw2".into();
-    let bound = crate::load_source_execution(&source, connection.clone())
+    pipeline["source_identity"] = "tenant-a/usw2".into();
+    let bound = crate::load_source_execution(&source, pipeline.clone())
         .unwrap()
         .plan
         .cursor_identity()
         .unwrap()
         .clone();
-    connection["source_identity"] = "tenant-b/usw2".into();
-    let changed = crate::load_source_execution(&source, connection)
+    pipeline["source_identity"] = "tenant-b/usw2".into();
+    let changed = crate::load_source_execution(&source, pipeline)
         .unwrap()
         .plan
         .cursor_identity()
@@ -138,8 +138,7 @@ fn import_publishes_all_cursors_and_references_a_redacted_immutable_event() {
     .unwrap();
 
     let pointer: CommitPointer =
-        serde_json::from_slice(&store.objects["connections/conn/commit-pointer.json"].bytes)
-            .unwrap();
+        serde_json::from_slice(&store.objects["pipelines/conn/commit-pointer.json"].bytes).unwrap();
     let checkpoint = &pointer.cursor_states[r#"[null,"items"]"#];
     assert_eq!(&checkpoint.value, values.get(r#"[null,"items"]"#).unwrap());
     assert_eq!(checkpoint.sync_mode, SourceSyncMode::Incremental);
@@ -189,8 +188,7 @@ fn partitioned_import_uses_versioned_checkpoint_and_one_fenced_pointer_cas() {
     .unwrap();
 
     let pointer: CommitPointer =
-        serde_json::from_slice(&store.objects["connections/conn/commit-pointer.json"].bytes)
-            .unwrap();
+        serde_json::from_slice(&store.objects["pipelines/conn/commit-pointer.json"].bytes).unwrap();
     assert_eq!(store.cas_calls, 1);
     let partitioned = &pointer.cursor_states[r#"[null,"items"]"#];
     assert_eq!(
@@ -246,8 +244,7 @@ fn existing_state_requires_replace_and_replacement_changes_only_imported_cursors
     )
     .unwrap();
     let pointer: CommitPointer =
-        serde_json::from_slice(&store.objects["connections/conn/commit-pointer.json"].bytes)
-            .unwrap();
+        serde_json::from_slice(&store.objects["pipelines/conn/commit-pointer.json"].bytes).unwrap();
     let checkpoint: &CursorCheckpoint = pointer.cursor_states.get(r#"[null,"items"]"#).unwrap();
     let expected = Value::String("2026-09-28".into());
     assert_eq!(checkpoint.value, expected);
@@ -290,7 +287,7 @@ fn active_run_is_rejected_before_creating_an_import_event() {
 fn an_import_keeps_the_repairs_of_the_pointer_it_writes() {
     let mut store = MemoryStore::default();
     let timeout = std::time::Duration::from_secs(1);
-    let path = "connections/conn/commit-pointer.json";
+    let path = "pipelines/conn/commit-pointer.json";
     let entry = crate::commit::RepairEntry {
         schema_version: crate::commit::REPAIR_ENTRY_SCHEMA_VERSION,
         id: "r1".into(),

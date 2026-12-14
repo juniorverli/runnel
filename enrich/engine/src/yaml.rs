@@ -1,4 +1,4 @@
-//! The YAML Runnel Enrich writes: taxonomy drafts, approved taxonomies and the backfill connection stub.
+//! The YAML Runnel Enrich writes: taxonomy drafts, approved taxonomies and the backfill pipeline stub.
 //!
 //! A person edits these files, so the writer keeps the order of the keys it is given and leaves
 //! plain words unquoted. Every other string is written as a JSON string, which is a valid YAML

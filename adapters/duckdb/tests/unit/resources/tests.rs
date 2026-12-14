@@ -115,7 +115,7 @@ fn an_enormous_limit_saturates_the_estimate_instead_of_overflowing() {
 }
 
 #[test]
-fn a_connection_opened_with_resources_runs_under_them() {
+fn a_pipeline_opened_with_resources_runs_under_them() {
     let dir = std::env::temp_dir().join(format!(
         "runnel-duckdb-resources-{}",
         std::time::SystemTime::now()
@@ -230,7 +230,7 @@ fn a_fully_set_document_is_returned_unchanged_by_the_profile() {
 }
 
 #[test]
-fn a_connection_opened_with_the_derived_resources_of_a_512_mib_instance_runs_under_them() {
+fn a_pipeline_opened_with_the_derived_resources_of_a_512_mib_instance_runs_under_them() {
     let dir = std::env::temp_dir().join(format!(
         "runnel-duckdb-derived-resources-{}",
         std::time::SystemTime::now()
@@ -250,7 +250,7 @@ fn a_connection_opened_with_the_derived_resources_of_a_512_mib_instance_runs_und
 }
 
 #[test]
-fn resources_apply_to_a_connection_the_caller_opened() {
+fn resources_apply_to_a_pipeline_the_caller_opened() {
     let store = DuckDbControlStore::in_memory().unwrap();
     let before = store.effective_resources().unwrap();
     let resources = Resources {

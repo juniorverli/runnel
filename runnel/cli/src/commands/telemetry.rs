@@ -31,7 +31,7 @@ use super::resources;
 /// name `runnel_core::partition_retry`.
 pub(crate) fn partition_retry_event(
     run_id: &str,
-    connection_id: &str,
+    pipeline_id: &str,
     stream_key: &str,
     report: &PartitionRetryReport,
 ) -> serde_json::Value {
@@ -39,18 +39,18 @@ pub(crate) fn partition_retry_event(
         "severity": "INFO",
         "message": "runnel_partition_retries",
         "run_id": run_id,
-        "connection_id": connection_id,
+        "pipeline_id": pipeline_id,
         "stream_sha256": runnel_core::digest::sha256_hex(stream_key.as_bytes()),
         "partition_retries": report,
     })
 }
 
 /// What the end of a run reports, as the signals read it. Holds identifiers and numbers only:
-/// never a secret, a URL, a record value or a connection document.
+/// never a secret, a URL, a record value or a pipeline document.
 #[cfg_attr(not(feature = "otel"), allow(dead_code))]
 pub(crate) struct RunSummary<'a> {
     pub run_id: &'a str,
-    pub connection_id: &'a str,
+    pub pipeline_id: &'a str,
     pub destination_type: &'a str,
     /// `succeeded`, `failed`, `cancelled` or `reused`.
     pub outcome: &'static str,
@@ -65,11 +65,11 @@ pub(crate) struct RunSummary<'a> {
     pub process_peak_rss_kib: Option<u64>,
 }
 
-/// What one maintenance tick of `runnel serve` reports. Holds the connection and numbers only:
+/// What one maintenance tick of `runnel serve` reports. Holds the pipeline and numbers only:
 /// never an object name, a path or a URL.
 #[cfg_attr(not(feature = "otel"), allow(dead_code))]
 pub(crate) struct MaintenanceSummary<'a> {
-    pub connection_id: &'a str,
+    pub pipeline_id: &'a str,
     /// `completed`, `stopped` (the budget or a shutdown ended the pass early) or `skipped`
     /// (a run was active).
     pub outcome: &'static str,
@@ -222,15 +222,15 @@ impl Telemetry {
         let _ = summary;
     }
 
-    /// Records one start, skip or outcome of a connection a serve project hosts. Nothing without
+    /// Records one start, skip or outcome of a pipeline a serve project hosts. Nothing without
     /// the feature or an exporter.
-    pub(crate) fn record_serve(&self, connection_id: &str, class: &str, event: &'static str) {
+    pub(crate) fn record_serve(&self, pipeline_id: &str, class: &str, event: &'static str) {
         #[cfg(feature = "otel")]
         if let Some(active) = &self.active {
-            active.serve.record(connection_id, class, event);
+            active.serve.record(pipeline_id, class, event);
         }
         #[cfg(not(feature = "otel"))]
-        let _ = (connection_id, class, event);
+        let _ = (pipeline_id, class, event);
     }
 
     pub(crate) fn request_observer(
@@ -268,14 +268,14 @@ impl Telemetry {
     /// Start the root before execution so the publisher can propagate this exact span.
     pub(crate) fn begin_run(
         &self,
-        connection_id: &str,
+        pipeline_id: &str,
         idempotency_key: &str,
         started: SystemTime,
     ) -> RunTrace {
         #[cfg(feature = "otel")]
         {
             self.begin_run_with_parent(
-                connection_id,
+                pipeline_id,
                 idempotency_key,
                 started,
                 &trace_context::child_parent(),
@@ -283,7 +283,7 @@ impl Telemetry {
         }
         #[cfg(not(feature = "otel"))]
         {
-            let _ = (connection_id, idempotency_key, started);
+            let _ = (pipeline_id, idempotency_key, started);
             RunTrace {}
         }
     }
@@ -291,7 +291,7 @@ impl Telemetry {
     #[cfg(feature = "otel")]
     pub(crate) fn begin_run_with_parent(
         &self,
-        connection_id: &str,
+        pipeline_id: &str,
         idempotency_key: &str,
         started: SystemTime,
         parent: &opentelemetry::Context,
@@ -304,10 +304,7 @@ impl Telemetry {
                     .span_builder("runnel.run")
                     .with_start_time(started)
                     .with_attributes([
-                        opentelemetry::KeyValue::new(
-                            "runnel.connection_id",
-                            connection_id.to_owned(),
-                        ),
+                        opentelemetry::KeyValue::new("runnel.pipeline_id", pipeline_id.to_owned()),
                         opentelemetry::KeyValue::new(
                             "runnel.idempotency_key",
                             runnel_core::digest::sha256_hex(idempotency_key.as_bytes())[..16]
@@ -355,7 +352,7 @@ impl Telemetry {
             for (stream, report) in &manifest.partition_retries {
                 log::emit(&partition_retry_event(
                     run_id,
-                    &loaded.connection_id,
+                    &loaded.pipeline_id,
                     stream,
                     report,
                 ));
@@ -363,11 +360,7 @@ impl Telemetry {
         }
         // What the checks found is observable whatever the run ended as, a stopped run included.
         if let Some(report) = super::quality::last_report(loaded, matches!(result, Ok((_, true)))) {
-            log::emit(&super::quality::event(
-                run_id,
-                &loaded.connection_id,
-                &report,
-            ));
+            log::emit(&super::quality::event(run_id, &loaded.pipeline_id, &report));
         }
         let finished = SystemTime::now();
         if let Some(summary) = Self::summary_from_result(
@@ -403,7 +396,7 @@ impl Telemetry {
         };
         Some(RunSummary {
             run_id,
-            connection_id: &loaded.connection_id,
+            pipeline_id: &loaded.pipeline_id,
             destination_type: &loaded.destination_type,
             outcome,
             error_code,
@@ -583,8 +576,8 @@ impl Active {
                 .span_builder("runnel.run")
                 .with_start_time(summary.started)
                 .with_attributes([opentelemetry::KeyValue::new(
-                    "runnel.connection_id",
-                    summary.connection_id.to_owned(),
+                    "runnel.pipeline_id",
+                    summary.pipeline_id.to_owned(),
                 )]),
             &opentelemetry::Context::new(),
         );
@@ -621,17 +614,17 @@ impl Active {
         root.end_with_timestamp(summary.finished);
     }
 
-    /// Metrics carry the destination, the outcome where it matters and the connection, whose
+    /// Metrics carry the destination, the outcome where it matters and the pipeline, whose
     /// number is bounded. They never carry the run ID, which would grow without bound.
     fn record_metrics(&self, summary: &RunSummary<'_>) {
         use opentelemetry::KeyValue;
         let destination = || KeyValue::new("destination", summary.destination_type.to_owned());
-        let connection = || KeyValue::new("connection_id", summary.connection_id.to_owned());
-        let by_destination = [destination(), connection()];
+        let pipeline = || KeyValue::new("pipeline_id", summary.pipeline_id.to_owned());
+        let by_destination = [destination(), pipeline()];
         let by_outcome = [
             KeyValue::new("outcome", summary.outcome),
             destination(),
-            connection(),
+            pipeline(),
         ];
         self.runs.add(1, &by_outcome);
         self.records.add(summary.records, &by_destination);

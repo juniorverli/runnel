@@ -45,7 +45,7 @@ impl DestinationRuntime for MysqlRuntime {
         let document = runnel_core::destinations::destination_document(request.destination_bytes)
             .ok_or(invalid)?;
         // Only where the server is and who connects are read here: the tables of a stage are no
-        // setting of the store, so the fields of the connection's output block take a default.
+        // setting of the store, so the fields of the pipeline's output block take a default.
         let mut settings = document.as_object().cloned().ok_or(invalid)?;
         settings.retain(|key, _| crate::config::FIELDS.contains(&key.as_str()));
         settings
@@ -266,7 +266,7 @@ fn run(invocation: RunInvocation<'_>) -> RunResult {
     let mut history = commit::HistoryReadContext::new(IO, Some(cancellation));
     match commit::prior_terminal_with_history(
         &mut store,
-        &loaded.connection_id,
+        &loaded.pipeline_id,
         run_id,
         expired,
         &mut history,
@@ -275,41 +275,36 @@ fn run(invocation: RunInvocation<'_>) -> RunResult {
             return Ok((*manifest, true));
         }
         Some(PriorRun::Terminal(_)) | None => {}
-        Some(PriorRun::Active) => return Err(RunFailure::Execution("connection_active")),
+        Some(PriorRun::Active) => return Err(RunFailure::Execution("pipeline_active")),
         Some(_) => return Err(RunFailure::Execution("control_state_invalid")),
     }
     commit::recover_before_run_with_history(
         &mut store,
-        &loaded.connection_id,
+        &loaded.pipeline_id,
         expired,
         &mut history,
     )?;
     let identity = config.identity()?;
     commit::record_external_output_schema(
         &mut store,
-        &loaded.connection_id,
+        &loaded.pipeline_id,
         &identity,
         &config.schema,
         IO,
     )?;
     commit::record_output_contract_version(
         &mut store,
-        &loaded.connection_id,
+        &loaded.pipeline_id,
         runnel_core::output_contract::CONTRACT_VERSION,
         IO,
     )?;
     let mut publisher = store.publisher();
-    let sink = Sink::new(
-        store.db.clone(),
-        config,
-        &loaded.plan,
-        &loaded.connection_id,
-    )?;
+    let sink = Sink::new(store.db.clone(), config, &loaded.plan, &loaded.pipeline_id)?;
     let result = loaded
         .plan
         .execute_or_resume_selected_streams_with_destination_pins(
             &mut store,
-            &loaded.connection_id,
+            &loaded.pipeline_id,
             run_id.into(),
             attempt_id.into(),
             owner,
@@ -365,7 +360,7 @@ fn run(invocation: RunInvocation<'_>) -> RunResult {
     drop(publisher);
     match result {
         Ok(()) => Ok((
-            commit::materialize_run_manifest(&mut store, &loaded.connection_id, run_id, IO)?,
+            commit::materialize_run_manifest(&mut store, &loaded.pipeline_id, run_id, IO)?,
             false,
         )),
         Err(CommittedExecutionError::Commit(
@@ -375,13 +370,13 @@ fn run(invocation: RunInvocation<'_>) -> RunResult {
             let mut store = Control::open(options)
                 .map_err(|_| RunFailure::from(CommitError::OutcomeUnknown))?;
             if let Some(PriorRun::Terminal(manifest)) =
-                commit::prior_terminal_snapshot(&mut store, &loaded.connection_id, run_id)?
+                commit::prior_terminal_snapshot(&mut store, &loaded.pipeline_id, run_id)?
                 && manifest.attempt_id == attempt_id
                 && manifest.status == TerminalStatus::Succeeded
             {
                 return Ok((*manifest, false));
             }
-            let path = commit::pointer_path(&loaded.connection_id);
+            let path = commit::pointer_path(&loaded.pipeline_id);
             if let Some(object) = store.read(&path, IO)?
                 && let Ok(pointer) = serde_json::from_slice::<CommitPointer>(&object.bytes)
                 && let Some(active) = pointer.active_run
@@ -391,7 +386,7 @@ fn run(invocation: RunInvocation<'_>) -> RunResult {
             {
                 commit::finish_failed_run(
                     &mut store,
-                    &loaded.connection_id,
+                    &loaded.pipeline_id,
                     run_id,
                     attempt_id,
                     owner,
@@ -427,7 +422,7 @@ fn publish(
             .filter(|time| !time.is_zero())
             .ok_or(CommitError::LeaseExpired)
     };
-    let path = commit::pointer_path(&context.connection_id);
+    let path = commit::pointer_path(&context.pipeline_id);
     let current = store
         .read(&path, remaining().map_err(Commit)?)
         .map_err(Commit)?
@@ -453,6 +448,9 @@ fn publish(
     let identity = config.identity().map_err(Commit)?;
     let mut outputs = Vec::new();
     let mut checkpoints = BTreeMap::new();
+    // The column changes the schema drift policy approved, by stream index: a table that outlives
+    // an overwrite takes a widening too, so the proof is read in every mode.
+    let mut approved_changes = BTreeMap::new();
     for (index, stream) in &sink.streams {
         let stream_key = &stream.descriptor.stream_key;
         let target = ExternalTableRef {
@@ -470,7 +468,7 @@ fn publish(
                     evolution = Some(
                         commit::external_evolution_proof(
                             store,
-                            &context.connection_id,
+                            &context.pipeline_id,
                             &previous.identity,
                             &identity,
                             remaining().map_err(Commit)?,
@@ -487,6 +485,26 @@ fn publish(
             {
                 return Err(Commit(CommitError::AppendIdentityMismatch));
             }
+        }
+        if overwrites(config.mode) {
+            // An overwrite does not need the change to be additive, so a view that cannot be shown
+            // to continue is no refusal here: the table check below finds the type difference.
+            if let Some(previous) = pointer.external_streams.get(stream_key)
+                && previous.target == target
+                && previous.identity != identity
+            {
+                evolution = commit::external_evolution_proof(
+                    store,
+                    &context.pipeline_id,
+                    &previous.identity,
+                    &identity,
+                    remaining().map_err(Commit)?,
+                )
+                .map_err(Commit)?;
+            }
+        }
+        if let Some(proof) = &evolution {
+            approved_changes.insert(*index, proof.changes().to_vec());
         }
         if let Some(checkpoint) = context.cursor_checkpoints.get(index) {
             checkpoints.insert(stream_key.clone(), checkpoint.clone());
@@ -507,7 +525,7 @@ fn publish(
         refusal::note("empty_overwrite_rejected");
         return Err(Execution(ExecutionError::EmptyOverwriteRejected));
     }
-    sink.prepare_tables(remaining().map_err(Commit)?)
+    sink.prepare_tables(&approved_changes, remaining().map_err(Commit)?)
         .map_err(Commit)?;
     store
         .execute("START TRANSACTION", remaining().map_err(Commit)?)
@@ -537,7 +555,7 @@ fn publish(
                 })
                 .collect(),
             schema_version: commit::POINTER_SCHEMA_VERSION,
-            connection_id: context.connection_id,
+            pipeline_id: context.pipeline_id,
             run_id: context.run_id,
             attempt_id: context.attempt_id,
             created_at: active

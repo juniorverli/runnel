@@ -204,7 +204,7 @@ fn capture_refuses_bad_output_without_running_query() {
     store.replace_for_test(&reference.path, Some(corrupt));
     assert!(with_capture(&mut store, identity, MAX_OBJECTS, |_| queries += 1).is_err());
     store.replace_for_test(&reference.path, Some(original));
-    let pointer_path = "connections/conn/commit-pointer.json";
+    let pointer_path = "pipelines/conn/commit-pointer.json";
     let original_pointer = store.replace_for_test(pointer_path, None).unwrap();
     let mut pointer = decode_pointer(&original_pointer.bytes).unwrap();
     pointer.schema_version = pointer
@@ -230,7 +230,7 @@ fn capture_refuses_bad_output_without_running_query() {
 
     let segment = ViewSegment {
         schema_version: VIEW_SEGMENT_SCHEMA_VERSION,
-        connection_id: "conn".into(),
+        pipeline_id: "conn".into(),
         stream: STREAM.into(),
         objects: vec![visible.objects[0].clone()],
     };

@@ -24,7 +24,7 @@ auth:
 streams:
   - name: readings
     # Scheme, host and port only: https is TLS, and http (plain text) needs the host in the
-    # connection's insecure_http_hosts. The credentials above travel as request metadata.
+    # pipeline's insecure_http_hosts. The credentials above travel as request metadata.
     url: https://feed.example.com:443
     streaming:
       form: grpc

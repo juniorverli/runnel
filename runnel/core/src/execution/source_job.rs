@@ -186,8 +186,8 @@ pub(super) fn record_async_job_locator<C: Clock + ?Sized>(
     Ok(())
 }
 
-/// Stable identity for one export request in one configured connection.
-/// The control-store adapter adds the connection namespace separately.
+/// Stable identity for one export request in one configured pipeline.
+/// The control-store adapter adds the pipeline namespace separately.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SourceJobIdentity {
     /// The fenced logical run ID: retries share records, later runs do not.

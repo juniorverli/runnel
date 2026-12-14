@@ -2,7 +2,7 @@ use super::*;
 use crate::commit::tests::*;
 use crate::commit::*;
 
-const POINTER: &str = "connections/conn/commit-pointer.json";
+const POINTER: &str = "pipelines/conn/commit-pointer.json";
 /// The budget of every control read in these tests. A history budget is monotonic wall time, so a
 /// budget a loaded machine can spend makes the tests flaky; this one is long enough that no test
 /// spends it. Deadlines are tested in `history_read.rs` and `run/tests.rs`, by a clock that jumps.
@@ -77,9 +77,9 @@ fn only_old_unreferenced_staging_outside_the_active_attempt_is_garbage() {
         listing(&part("r3", 1), 1),
         // The active attempt's part.
         listing(&part("r4", 0), 48),
-        // Another connection's part.
+        // Another pipeline's part.
         listing("staging/other/r9/attempt/stream-00000/part-00000.avro", 48),
-        // Another connection whose destination prefix nests this one's staging path.
+        // Another pipeline whose destination prefix nests this one's staging path.
         listing(
             "staging/conn/staging/other/r9/attempt/stream-00000/part-00000.avro",
             48,
@@ -252,7 +252,7 @@ fn partitioned_parts_obey_history_active_attempt_and_age_protection() {
 }
 
 #[test]
-fn malformed_partition_paths_and_other_connections_never_become_candidates() {
+fn malformed_partition_paths_and_other_pipelines_never_become_candidates() {
     let base = "staging/conn/run/attempt/stream=items";
     for suffix in [
         "partition_date=2023-02-29/part-00000.avro",
@@ -529,7 +529,7 @@ fn segmented_store(segments: usize) -> MemoryStore {
         let count = objects.len() as u64;
         let bytes = serde_json::to_vec(&ViewSegment {
             schema_version: 1,
-            connection_id: "conn".into(),
+            pipeline_id: "conn".into(),
             stream: "events".into(),
             objects,
         })

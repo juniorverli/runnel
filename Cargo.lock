@@ -45,7 +45,7 @@ dependencies = [
 
 [[package]]
 name = "airbyte-catalog"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.3"
 dependencies = [
  "chrono",
  "clap",
@@ -58,7 +58,7 @@ dependencies = [
 
 [[package]]
 name = "airbyte-usage"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.3"
 dependencies = [
  "chrono",
  "clap",
@@ -1341,7 +1341,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "11247e6c4f83c2b15748f4873805483deaa2bbc855e773817c07a9f987f55c62"
 dependencies = [
  "dispatch2",
- "nix 0.32.0",
+ "nix",
  "windows-sys 0.61.2",
 ]
 
@@ -2550,7 +2550,7 @@ dependencies = [
  "bytes",
  "google-cloud-gax",
  "hex",
- "hmac",
+ "hmac 0.13.0",
  "http",
  "jiff 0.2.46",
  "jsonwebtoken 11.1.0",
@@ -2900,6 +2900,15 @@ checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
 
 [[package]]
 name = "hmac"
+version = "0.12.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6c49c37c09c17a53d937dfbb742eb3a961d65a994e6bcdcf37e7399d0cc8ab5e"
+dependencies = [
+ "digest 0.10.7",
+]
+
+[[package]]
+name = "hmac"
 version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6303bc9732ae41b04cb554b844a762b4115a61bfaa81e3e83050991eeb56863f"
@@ -3207,6 +3216,12 @@ dependencies = [
  "block-padding",
  "hybrid-array",
 ]
+
+[[package]]
+name = "integer-encoding"
+version = "4.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "14c00403deb17c3221a1fe4fb571b9ed0370b3dcd116553c77fa294a3d918699"
 
 [[package]]
 name = "ipnet"
@@ -3706,7 +3721,7 @@ dependencies = [
 
 [[package]]
 name = "manifest-conformance"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.3"
 dependencies = [
  "chrono",
  "clap",
@@ -3867,18 +3882,6 @@ dependencies = [
  "thiserror 2.0.21",
  "uuid",
  "zstd 0.13.6",
-]
-
-[[package]]
-name = "nix"
-version = "0.31.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2bc81ce8148d3b4f3274da811f11cdd824ae661ee4ef732cdb229825cf5be7f7"
-dependencies = [
- "bitflags",
- "cfg-if",
- "cfg_aliases",
- "libc",
 ]
 
 [[package]]
@@ -4087,7 +4090,7 @@ checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 
 [[package]]
 name = "openapi-streams"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.3"
 dependencies = [
  "clap",
  "hex",
@@ -4305,6 +4308,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "57c0d7b74b563b49d38dae00a0c37d4d6de9b432382b2892f0574ddcae73fd0a"
 
 [[package]]
+name = "pbkdf2"
+version = "0.12.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f8ed6a7761f76e3b9f92dfb0a60a6a6477c61024b775147ff0973a02653abaf2"
+dependencies = [
+ "digest 0.10.7",
+]
+
+[[package]]
 name = "pem"
 version = "4.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4440,7 +4452,7 @@ dependencies = [
  "byteorder",
  "bytes",
  "fallible-iterator 0.2.0",
- "hmac",
+ "hmac 0.13.0",
  "md-5",
  "memchr",
  "rand 0.10.4",
@@ -4768,11 +4780,22 @@ checksum = "dc33ff2d4973d518d823d61aa239014831e521c75da58e3df4840d3f47749d09"
 
 [[package]]
 name = "rand"
+version = "0.8.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e058c7de0b26af77780c769414d6257830bb240f3c38477dbc2c16e5f54d6d4c"
+dependencies = [
+ "libc",
+ "rand_chacha 0.3.1",
+ "rand_core 0.6.4",
+]
+
+[[package]]
+name = "rand"
 version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b9ef1d0d795eb7d84685bca4f72f3649f064e6641543d3a8c415898726a57b41"
 dependencies = [
- "rand_chacha",
+ "rand_chacha 0.9.0",
  "rand_core 0.9.5",
 ]
 
@@ -4785,6 +4808,16 @@ dependencies = [
  "chacha20",
  "getrandom 0.4.3",
  "rand_core 0.10.1",
+]
+
+[[package]]
+name = "rand_chacha"
+version = "0.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e6c10a63a0fa32252be49d21e7709d4d4baf8d231c2dbce1eaa8141b9b127d88"
+dependencies = [
+ "ppv-lite86",
+ "rand_core 0.6.4",
 ]
 
 [[package]]
@@ -4992,8 +5025,49 @@ dependencies = [
 ]
 
 [[package]]
+name = "rsasl"
+version = "2.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ed828a88913fd477c73bc3768b05d4b335ee775e29f2397bb59b9a4dd69ffb83"
+dependencies = [
+ "base64 0.22.1",
+ "digest 0.10.7",
+ "hmac 0.12.1",
+ "pbkdf2",
+ "rand 0.8.8",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "stringprep",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "rskafka"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "849b87417a191e37e16b8893eba8928bbd10e1989e6b57c4f8531549eaa29bdc"
+dependencies = [
+ "bytes",
+ "chrono",
+ "crc32c",
+ "flate2",
+ "futures",
+ "integer-encoding",
+ "parking_lot",
+ "rand 0.8.8",
+ "rsasl",
+ "rustls",
+ "snap",
+ "thiserror 1.0.69",
+ "tokio",
+ "tokio-rustls",
+ "tracing",
+]
+
+[[package]]
 name = "runnel"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.3"
 dependencies = [
  "apache-avro",
  "base64 0.23.1",
@@ -5011,7 +5085,7 @@ dependencies = [
  "jsonschema",
  "md5",
  "mysql_async",
- "nix 0.31.4",
+ "nix",
  "opentelemetry",
  "opentelemetry-proto",
  "opentelemetry_sdk",
@@ -5033,6 +5107,7 @@ dependencies = [
  "runnel-gcs-client",
  "runnel-http",
  "runnel-iceberg",
+ "runnel-kafka",
  "runnel-local",
  "runnel-mssql",
  "runnel-mysql",
@@ -5058,7 +5133,7 @@ dependencies = [
 
 [[package]]
 name = "runnel-airbyte"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.3"
 dependencies = [
  "chrono",
  "runnel-core",
@@ -5068,7 +5143,7 @@ dependencies = [
 
 [[package]]
 name = "runnel-azure-blob"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.3"
 dependencies = [
  "chrono",
  "jsonschema",
@@ -5083,11 +5158,11 @@ dependencies = [
 
 [[package]]
 name = "runnel-azure-blob-client"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.3"
 dependencies = [
  "base64 0.23.1",
  "chrono",
- "hmac",
+ "hmac 0.13.0",
  "reqwest",
  "runnel-core",
  "runnel-http",
@@ -5099,7 +5174,7 @@ dependencies = [
 
 [[package]]
 name = "runnel-bigquery"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.3"
 dependencies = [
  "chrono",
  "hex",
@@ -5121,11 +5196,11 @@ dependencies = [
 
 [[package]]
 name = "runnel-ci"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.3"
 dependencies = [
  "clap",
  "hex",
- "nix 0.31.4",
+ "nix",
  "regex",
  "rustix 1.1.6",
  "rustls",
@@ -5136,7 +5211,7 @@ dependencies = [
 
 [[package]]
 name = "runnel-clickhouse"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.3"
 dependencies = [
  "chrono",
  "hex",
@@ -5153,7 +5228,7 @@ dependencies = [
 
 [[package]]
 name = "runnel-cloud-run-benchmark"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.3"
 dependencies = [
  "chrono",
  "clap",
@@ -5165,7 +5240,7 @@ dependencies = [
 
 [[package]]
 name = "runnel-core"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.3"
 dependencies = [
  "aes",
  "base64 0.23.1",
@@ -5182,6 +5257,7 @@ dependencies = [
  "opentelemetry",
  "opentelemetry_sdk",
  "proptest",
+ "prost-reflect",
  "quick-xml",
  "regex",
  "serde",
@@ -5196,7 +5272,7 @@ dependencies = [
 
 [[package]]
 name = "runnel-databricks"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.3"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -5216,7 +5292,7 @@ dependencies = [
 
 [[package]]
 name = "runnel-destinations"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.3"
 dependencies = [
  "chrono",
  "jsonschema",
@@ -5231,6 +5307,7 @@ dependencies = [
  "runnel-gcs-client",
  "runnel-http",
  "runnel-iceberg",
+ "runnel-kafka",
  "runnel-local",
  "runnel-mssql",
  "runnel-mysql",
@@ -5247,7 +5324,7 @@ dependencies = [
 
 [[package]]
 name = "runnel-duckdb"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.3"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -5265,10 +5342,10 @@ dependencies = [
 
 [[package]]
 name = "runnel-enrich-cli"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.3"
 dependencies = [
  "arrow 59.3.3",
- "base64 0.22.1",
+ "base64 0.23.1",
  "chrono",
  "clap",
  "crc32c",
@@ -5308,7 +5385,7 @@ dependencies = [
 
 [[package]]
 name = "runnel-enrich-engine"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.3"
 dependencies = [
  "chrono",
  "hex",
@@ -5323,7 +5400,7 @@ dependencies = [
 
 [[package]]
 name = "runnel-files"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.3"
 dependencies = [
  "apache-avro",
  "arrow 59.3.3",
@@ -5342,7 +5419,7 @@ dependencies = [
 
 [[package]]
 name = "runnel-formats"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.3"
 dependencies = [
  "apache-avro",
  "arrow-array 59.3.3",
@@ -5356,14 +5433,14 @@ dependencies = [
  "parquet",
  "runnel-core",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.3",
  "snap",
  "zstd 0.13.6",
 ]
 
 [[package]]
 name = "runnel-gcp-auth"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.3"
 dependencies = [
  "google-cloud-auth",
  "rustls",
@@ -5373,7 +5450,7 @@ dependencies = [
 
 [[package]]
 name = "runnel-gcs"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.3"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -5400,7 +5477,7 @@ dependencies = [
 
 [[package]]
 name = "runnel-gcs-client"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.3"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -5423,7 +5500,7 @@ dependencies = [
 
 [[package]]
 name = "runnel-http"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.3"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -5449,8 +5526,9 @@ dependencies = [
 
 [[package]]
 name = "runnel-iceberg"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.3"
 dependencies = [
+ "chrono",
  "reqwest",
  "runnel-core",
  "runnel-formats",
@@ -5458,12 +5536,29 @@ dependencies = [
  "runnel-gcs",
  "runnel-gcs-client",
  "runnel-http",
+ "runnel-object-store",
+ "runnel-s3-client",
  "serde_json",
 ]
 
 [[package]]
+name = "runnel-kafka"
+version = "0.1.0-rc.3"
+dependencies = [
+ "chrono",
+ "jsonschema",
+ "rskafka",
+ "runnel-core",
+ "runnel-local",
+ "rustls",
+ "rustls-platform-verifier",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "runnel-local"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.3"
 dependencies = [
  "chrono",
  "hex",
@@ -5475,7 +5570,7 @@ dependencies = [
 
 [[package]]
 name = "runnel-mcp"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.3"
 dependencies = [
  "base64 0.23.1",
  "clap",
@@ -5490,7 +5585,7 @@ dependencies = [
 
 [[package]]
 name = "runnel-memory-benchmark"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.3"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -5520,7 +5615,7 @@ dependencies = [
 
 [[package]]
 name = "runnel-mssql"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.3"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -5540,7 +5635,7 @@ dependencies = [
 
 [[package]]
 name = "runnel-mysql"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.3"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -5556,7 +5651,7 @@ dependencies = [
 
 [[package]]
 name = "runnel-object-store"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.3"
 dependencies = [
  "chrono",
  "hex",
@@ -5566,7 +5661,7 @@ dependencies = [
 
 [[package]]
 name = "runnel-ops"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.3"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -5604,7 +5699,7 @@ dependencies = [
 
 [[package]]
 name = "runnel-postgres"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.3"
 dependencies = [
  "chrono",
  "fallible-iterator 0.2.0",
@@ -5627,7 +5722,7 @@ dependencies = [
 
 [[package]]
 name = "runnel-pubsub"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.3"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -5644,7 +5739,7 @@ dependencies = [
 
 [[package]]
 name = "runnel-redshift"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.3"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -5662,7 +5757,7 @@ dependencies = [
 
 [[package]]
 name = "runnel-reference-reconcile"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.3"
 dependencies = [
  "apache-avro",
  "clap",
@@ -5672,7 +5767,7 @@ dependencies = [
 
 [[package]]
 name = "runnel-runtime"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.3"
 dependencies = [
  "arrow 59.3.3",
  "base64 0.23.1",
@@ -5707,7 +5802,7 @@ dependencies = [
 
 [[package]]
 name = "runnel-s3"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.3"
 dependencies = [
  "chrono",
  "jsonschema",
@@ -5722,7 +5817,7 @@ dependencies = [
 
 [[package]]
 name = "runnel-s3-client"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.3"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -5739,7 +5834,7 @@ dependencies = [
 
 [[package]]
 name = "runnel-secret-manager"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.3"
 dependencies = [
  "chrono",
  "crc32c",
@@ -5758,7 +5853,7 @@ dependencies = [
 
 [[package]]
 name = "runnel-sheets"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.3"
 dependencies = [
  "chrono",
  "jsonschema",
@@ -5770,7 +5865,7 @@ dependencies = [
 
 [[package]]
 name = "runnel-snowflake"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.3"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -5788,11 +5883,11 @@ dependencies = [
 
 [[package]]
 name = "runnel-test-fixtures"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.3"
 
 [[package]]
 name = "runnel-transform"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.3"
 dependencies = [
  "arrow 59.3.3",
  "datafusion",
@@ -5804,7 +5899,7 @@ dependencies = [
 
 [[package]]
 name = "runnel-transform-cli"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.3"
 dependencies = [
  "arrow 59.3.3",
  "base64 0.23.1",
@@ -5833,7 +5928,7 @@ dependencies = [
 
 [[package]]
 name = "runnel-view"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.3"
 dependencies = [
  "runnel-core",
  "runnel-formats",
@@ -7767,7 +7862,7 @@ dependencies = [
  "indexmap 2.14.2",
  "libc",
  "memchr",
- "nix 0.32.0",
+ "nix",
  "typed-path",
  "windows-sys 0.61.2",
  "zeroize",

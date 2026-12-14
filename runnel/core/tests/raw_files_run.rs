@@ -1,4 +1,4 @@
-//! Raw-file landing in a run (slice 4 of the raw-files design): a Connection document with a
+//! Raw-file landing in a run (slice 4 of the raw-files design): a Pipeline document with a
 //! `files` block runs against a fake API and a fake file host, and every record's row carries the
 //! outcome of its file. The destination is a directory shared by the runs of a test, so a second
 //! run meets what the first one left.
@@ -27,15 +27,15 @@ const FILE_ORIGIN: &str = "https://media.example.com";
 const CDN_ORIGIN: &str = "https://cdn.example.com";
 const TOKEN_URL: &str = "https://auth.example.com/token";
 /// The files of the fixture bundle and where each lands in a copy: the manifest keeps its place
-/// under `manifests/`, and the Connection document is written as `connections/connection.yaml`.
+/// under `manifests/`, and the Pipeline document is written as `pipelines/pipeline.yaml`.
 const FIXTURE_FILES: [(&str, &str); 2] = [
     (
         "manifests/memos/manifest.yaml",
         "manifests/memos/manifest.yaml",
     ),
     (
-        "connections/survey-memos-example/connection.yaml",
-        "connections/connection.yaml",
+        "pipelines/survey-memos-example/pipeline.yaml",
+        "pipelines/pipeline.yaml",
     ),
 ];
 static NEXT: AtomicUsize = AtomicUsize::new(0);
@@ -44,8 +44,8 @@ fn fixture_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/raw-files")
 }
 
-/// A copy of the fixture with the `files` block of the connection edited.
-fn connection(edits: &[(&str, &str)]) -> PathBuf {
+/// A copy of the fixture with the `files` block of the pipeline edited.
+fn pipeline(edits: &[(&str, &str)]) -> PathBuf {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
         "raw-files-run-{}-{}",
         std::process::id(),
@@ -53,7 +53,7 @@ fn connection(edits: &[(&str, &str)]) -> PathBuf {
     ));
     for (from_fixture, to_copy) in FIXTURE_FILES {
         let mut text = std::fs::read_to_string(fixture_dir().join(from_fixture)).unwrap();
-        if to_copy.ends_with("connection.yaml") {
+        if to_copy.ends_with("pipeline.yaml") {
             for (from, to) in edits {
                 assert!(text.contains(from), "no `{from}` in the fixture");
                 text = text.replacen(from, to, 1);
@@ -65,7 +65,7 @@ fn connection(edits: &[(&str, &str)]) -> PathBuf {
         // The fixture manifest is in the Airbyte declarative format: Runnel runs its conversion.
         native::nativize(&target);
     }
-    dir.join("connections/connection.yaml")
+    dir.join("pipelines/pipeline.yaml")
 }
 
 /// The API returns one page of records; the file host returns what `files` maps the path to.
@@ -392,7 +392,7 @@ fn run(
     fail_page: bool,
 ) -> Result<Outcome, ExecutionError> {
     common::register_objects();
-    let loaded = runnel_core::load_connection(path, runnel_core::LoadScope::All, None)
+    let loaded = runnel_core::load_pipeline(path, runnel_core::LoadScope::All, None)
         .unwrap_or_else(|error| panic!("{error}"));
     let mut destination = Destination {
         rows: Rows::default(),
@@ -419,9 +419,9 @@ fn status(row: &Value) -> &str {
 
 #[test]
 fn native_files_land_only_from_allowed_origins() {
-    let path = connection(&[]);
+    let path = pipeline(&[]);
     let dir = path.parent().unwrap();
-    // `manifest.yaml` is the manifest the Connection names; any other name is beside the Connection.
+    // `manifest.yaml` is the manifest the Pipeline names; any other name is beside the Pipeline.
     let write = |name: &str, value: Value| {
         let target = match name {
             "manifest.yaml" => dir.join("../manifests/memos/manifest.yaml"),
@@ -442,9 +442,9 @@ fn native_files_land_only_from_allowed_origins() {
         }),
     );
     write(
-        "connection.yaml",
+        "pipeline.yaml",
         json!({
-            "api_version": "runnel/v1", "kind": "connection", "id": "artifacts",
+            "api_version": "runnel/v1", "kind": "pipeline", "id": "artifacts",
             "source": {"manifest": "memos"},
             "destination": {"manifest": "gcs", "config": {"bucket": "replace-with-your-bucket", "format": "parquet"}},
             "streams": [{
@@ -479,7 +479,7 @@ fn native_files_land_only_from_allowed_origins() {
 #[test]
 fn a_run_lands_each_file_and_its_row_carries_the_outcome() {
     let (world, files) = (World::new(&["r1", "r2", "r3"]), Directory::new("lands"));
-    let outcome = run(&connection(&[]), &world, &files, false).unwrap();
+    let outcome = run(&pipeline(&[]), &world, &files, false).unwrap();
     assert_eq!(outcome.rows.len(), 3);
     for (row, id) in outcome.rows.iter().zip(["r1", "r2", "r3"]) {
         assert_eq!(row["id"], id, "record order is kept");
@@ -531,7 +531,7 @@ fn a_run_lands_each_file_and_its_row_carries_the_outcome() {
 #[test]
 fn a_run_killed_between_the_upload_and_the_commit_finds_its_files_reused() {
     let (world, files) = (World::new(&["r1", "r2"]), Directory::new("killed"));
-    let path = connection(&[]);
+    let path = pipeline(&[]);
     // Every file is uploaded and sealed, then the page fails before it reaches the destination: the
     // pointer never moves.
     let error = run(&path, &world, &files, true)
@@ -562,7 +562,7 @@ fn a_run_killed_between_the_upload_and_the_commit_finds_its_files_reused() {
 #[test]
 fn a_file_without_a_digest_after_a_crash_is_hashed_and_reused_without_a_source_call() {
     let (world, files) = (World::new(&["r1"]), Directory::new("unsealed"));
-    let path = connection(&[]);
+    let path = pipeline(&[]);
     *files.fail_seals.lock().unwrap() = 1;
     let error = run(&path, &world, &files, false)
         .err()
@@ -585,7 +585,7 @@ fn a_file_without_a_digest_after_a_crash_is_hashed_and_reused_without_a_source_c
 fn a_missing_file_is_a_status_in_its_row_and_the_run_still_succeeds() {
     let (world, files) = (World::new(&["r1", "r2"]), Directory::new("missing"));
     world.serve("r2", 404, b"");
-    let outcome = run(&connection(&[]), &world, &files, false).unwrap();
+    let outcome = run(&pipeline(&[]), &world, &files, false).unwrap();
     assert_eq!(status(&outcome.rows[0]), "stored");
     assert_eq!(status(&outcome.rows[1]), "missing");
     assert_eq!(outcome.rows[1]["_runnel_file_reason"], "not_found");
@@ -596,9 +596,9 @@ fn a_missing_file_is_a_status_in_its_row_and_the_run_still_succeeds() {
 
 #[cfg(feature = "airbyte-import")]
 #[test]
-fn the_caps_of_the_connection_defer_the_files_past_them() {
+fn the_caps_of_the_pipeline_defer_the_files_past_them() {
     let (world, files) = (World::new(&["r1", "r2", "r3"]), Directory::new("caps"));
-    let path = connection(&[
+    let path = pipeline(&[
         ("max_files_per_run: 2000", "max_files_per_run: 2"),
         ("concurrency: 2", "concurrency: 1"),
     ]);
@@ -609,7 +609,7 @@ fn the_caps_of_the_connection_defer_the_files_past_them() {
     );
     assert_eq!(outcome.rows[2]["_runnel_file_reason"], "file_count");
     let (world, files) = (World::new(&["r1", "r2"]), Directory::new("run-bytes"));
-    let path = connection(&[
+    let path = pipeline(&[
         ("max_file_bytes: 268435456", "max_file_bytes: 14"),
         ("max_run_bytes: 4294967296", "max_run_bytes: 14"),
         ("concurrency: 2", "concurrency: 1"),
@@ -634,7 +634,7 @@ fn a_destination_that_cannot_hold_files_fails_the_run_before_any_download() {
     common::register_objects();
     let world = World::new(&["r1"]);
     let loaded =
-        runnel_core::load_connection(&connection(&[]), runnel_core::LoadScope::All, None).unwrap();
+        runnel_core::load_pipeline(&pipeline(&[]), runnel_core::LoadScope::All, None).unwrap();
     let error = loaded
         .plan
         .execute_from_state(
@@ -656,7 +656,7 @@ fn a_destination_that_cannot_hold_files_fails_the_run_before_any_download() {
 fn the_stage_adds_the_file_columns_to_the_output_schema_of_its_stream_only() {
     common::register_objects();
     let loaded =
-        runnel_core::load_connection(&connection(&[]), runnel_core::LoadScope::All, None).unwrap();
+        runnel_core::load_pipeline(&pipeline(&[]), runnel_core::LoadScope::All, None).unwrap();
     let mapper = loaded.plan.mapper_of(0).expect("a mapper");
     let schema = mapper.format_schema();
     for column in runnel_core::mapping::file_columns::FILE_COLUMNS {
@@ -665,12 +665,12 @@ fn the_stage_adds_the_file_columns_to_the_output_schema_of_its_stream_only() {
     assert!(schema["properties"]["id"].is_object());
 }
 
-/// A connection whose manifest signs in with OAuth client credentials, and whose files take the
-/// stream's own token (`auth: inherit`). Returns the connection and the world that serves it.
-fn inheriting_connection(case: &str) -> (PathBuf, Arc<World>, Arc<Directory>) {
-    let path = connection(&[]);
+/// A pipeline whose manifest signs in with OAuth client credentials, and whose files take the
+/// stream's own token (`auth: inherit`). Returns the pipeline and the world that serves it.
+fn inheriting_pipeline(case: &str) -> (PathBuf, Arc<World>, Arc<Directory>) {
+    let path = pipeline(&[]);
     let dir = path.parent().unwrap();
-    // `manifest.yaml` is the manifest the Connection names; any other name is beside the Connection.
+    // `manifest.yaml` is the manifest the Pipeline names; any other name is beside the Pipeline.
     let write = |name: &str, value: Value| {
         let target = match name {
             "manifest.yaml" => dir.join("../manifests/memos/manifest.yaml"),
@@ -707,9 +707,9 @@ fn inheriting_connection(case: &str) -> (PathBuf, Arc<World>, Arc<Directory>) {
         }),
     );
     write(
-        "connection.yaml",
+        "pipeline.yaml",
         json!({
-            "api_version": "runnel/v1", "kind": "connection", "id": "artifacts",
+            "api_version": "runnel/v1", "kind": "pipeline", "id": "artifacts",
             "source": {
                 "manifest": "memos",
                 "config": {"client_id": "client-1"},
@@ -736,7 +736,7 @@ fn inheriting_connection(case: &str) -> (PathBuf, Arc<World>, Arc<Directory>) {
 
 #[test]
 fn an_inherited_token_is_the_one_the_requester_already_holds() {
-    let (path, world, files) = inheriting_connection("inherited-token");
+    let (path, world, files) = inheriting_pipeline("inherited-token");
     let outcome = run(&path, &world, &files, false).unwrap();
     assert_eq!(status(&outcome.rows[0]), "stored");
     // One grant serves the page request and the download: the run's token cache answers the
@@ -759,7 +759,7 @@ fn an_inherited_token_is_the_one_the_requester_already_holds() {
 
 #[test]
 fn a_401_on_the_inherited_token_gets_one_new_grant_and_one_retry() {
-    let (path, world, files) = inheriting_connection("inherited-refresh");
+    let (path, world, files) = inheriting_pipeline("inherited-refresh");
     *world.stale_token.lock().unwrap() = Some("Bearer token-1".to_owned());
     let outcome = run(&path, &world, &files, false).unwrap();
     assert_eq!(status(&outcome.rows[0]), "stored");
@@ -777,7 +777,7 @@ fn a_401_on_the_inherited_token_gets_one_new_grant_and_one_retry() {
 
 #[test]
 fn a_401_from_a_hop_that_carried_no_token_does_not_refresh_the_token() {
-    let (path, world, files) = inheriting_connection("anonymous-401");
+    let (path, world, files) = inheriting_pipeline("anonymous-401");
     world.redirect_to_cdn.store(true, Ordering::Relaxed);
     let outcome = run(&path, &world, &files, false).unwrap();
     assert_eq!(

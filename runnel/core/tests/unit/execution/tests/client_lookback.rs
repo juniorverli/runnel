@@ -7,14 +7,14 @@ use super::*;
 const MODES: [&str; 2] = ["is_client_side_incremental", "is_data_feed"];
 
 fn documents_for(mode: &str, lookback: &str) -> (Value, Value) {
-    let (mut source, connection) = client_side_source();
+    let (mut source, pipeline) = client_side_source();
     let cursor = source["streams"][0]["incremental_sync"]
         .as_object_mut()
         .unwrap();
     cursor.remove("is_client_side_incremental");
     cursor.insert(mode.into(), json!(true));
     cursor.insert("lookback_window".into(), json!(lookback));
-    (source, connection)
+    (source, pipeline)
 }
 
 fn paginate(source: &mut Value) {
@@ -48,8 +48,8 @@ fn tenant_key(tenant: &str) -> String {
 #[test]
 fn client_lookback_recovers_late_records_without_lowering_the_cursor() {
     for mode in MODES {
-        let (source, connection) = documents_for(mode, "P2D");
-        let plan = compile(&source, &connection).unwrap();
+        let (source, pipeline) = documents_for(mode, "P2D");
+        let plan = compile(&source, &pipeline).unwrap();
         let mut http = Http::new(vec![(
             200,
             json!({"items":[
@@ -94,9 +94,9 @@ fn client_lookback_respects_start_end_missing_state_and_zero_duration() {
             (Some("2026-09-21"), "P7D", vec![25, 21, 20]),
             (Some("2026-09-21"), "P0D", vec![25, 21]),
         ] {
-            let (mut source, connection) = documents_for(mode, lookback);
+            let (mut source, pipeline) = documents_for(mode, lookback);
             source["streams"][0]["incremental_sync"]["end_datetime"] = json!("2026-09-25");
-            let plan = compile(&source, &connection).unwrap();
+            let plan = compile(&source, &pipeline).unwrap();
             let mut http = Http::new(vec![(
                 200,
                 json!({"items":[
@@ -119,9 +119,9 @@ fn client_lookback_uses_calendar_months_before_fixed_days() {
             ("P1M1D", "2026-03-31", "2026-02-27", "2026-02-26"),
             ("P1Y", "2024-02-29", "2023-02-28", "2023-02-27"),
         ] {
-            let (mut source, connection) = documents_for(mode, lookback);
+            let (mut source, pipeline) = documents_for(mode, lookback);
             source["streams"][0]["incremental_sync"]["start_datetime"] = json!("2020-01-01");
-            let plan = compile(&source, &connection).unwrap();
+            let plan = compile(&source, &pipeline).unwrap();
             let mut http = Http::new(vec![(
                 200,
                 json!({"items":[
@@ -138,7 +138,7 @@ fn client_lookback_uses_calendar_months_before_fixed_days() {
 #[test]
 fn client_window_pagination_resets_reject_incompatible_limits_and_descending_splits() {
     for mode in MODES {
-        let (mut source, connection) = documents_for(mode, "P2D");
+        let (mut source, pipeline) = documents_for(mode, "P2D");
         paginate(&mut source);
         source["streams"][0]["incremental_sync"]["start_time_option"] = json!({
             "type":"RequestOption","inject_into":"request_parameter","field_name":"start"
@@ -150,7 +150,7 @@ fn client_window_pagination_resets_reject_incompatible_limits_and_descending_spl
             });
             assert!(
                 matches!(
-                    compile(&source, &connection),
+                    compile(&source, &pipeline),
                     Err(ExecutionError::Unsupported)
                 ),
                 "{mode}, {action}: a limit must not count filtered records"
@@ -158,16 +158,16 @@ fn client_window_pagination_resets_reject_incompatible_limits_and_descending_spl
         }
         source["streams"][0]["retriever"]["pagination_reset"] =
             json!({"type":"PaginationReset","action":"RESET"});
-        assert!(compile(&source, &connection).is_ok(), "{mode}: plain RESET");
+        assert!(compile(&source, &pipeline).is_ok(), "{mode}: plain RESET");
         source["streams"][0]["retriever"]["pagination_reset"]["action"] =
             json!("SPLIT_USING_CURSOR");
         if mode == "is_data_feed" {
             assert!(matches!(
-                compile(&source, &connection),
+                compile(&source, &pipeline),
                 Err(ExecutionError::Unsupported)
             ));
         } else {
-            assert!(compile(&source, &connection).is_ok());
+            assert!(compile(&source, &pipeline).is_ok());
         }
         source["streams"][0]["incremental_sync"]
             .as_object_mut()
@@ -176,7 +176,7 @@ fn client_window_pagination_resets_reject_incompatible_limits_and_descending_spl
         source["streams"][0]["retriever"]["pagination_reset"]["limits"] =
             json!({"type":"PaginationResetLimits","number_of_records":2});
         assert!(
-            compile(&source, &connection).is_ok(),
+            compile(&source, &pipeline).is_ok(),
             "ordinary ascending cursor"
         );
     }
@@ -184,9 +184,9 @@ fn client_window_pagination_resets_reject_incompatible_limits_and_descending_spl
 
 #[test]
 fn data_feed_lookback_pages_through_the_inclusive_lower_boundary() {
-    let (mut source, connection) = documents_for("is_data_feed", "P2D");
+    let (mut source, pipeline) = documents_for("is_data_feed", "P2D");
     paginate(&mut source);
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![
         (
             200,
@@ -214,10 +214,10 @@ fn data_feed_lookback_pages_through_the_inclusive_lower_boundary() {
 
 #[test]
 fn data_feed_continues_through_future_pages_with_a_configured_end() {
-    let (mut source, connection) = documents_for("is_data_feed", "P2D");
+    let (mut source, pipeline) = documents_for("is_data_feed", "P2D");
     source["streams"][0]["incremental_sync"]["end_datetime"] = json!("2026-09-26");
     paginate(&mut source);
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![
         (
             200,
@@ -271,9 +271,9 @@ fn data_feed_continues_through_future_pages_with_a_configured_end() {
 
 #[test]
 fn data_feed_future_page_respects_the_paginator_and_page_budget() {
-    let (mut source, connection) = documents_for("is_data_feed", "P2D");
+    let (mut source, pipeline) = documents_for("is_data_feed", "P2D");
     paginate(&mut source);
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
 
     let mut http = Http::new(vec![(
         200,
@@ -293,7 +293,7 @@ fn data_feed_future_page_respects_the_paginator_and_page_budget() {
 
     source["streams"][0]["retriever"]["paginator"]["pagination_strategy"]["stop_condition"] =
         json!("{{ response.get('stop', False) }}");
-    let stopped_plan = compile(&source, &connection).unwrap();
+    let stopped_plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![
         (
             200,
@@ -339,9 +339,9 @@ fn data_feed_future_page_respects_the_paginator_and_page_budget() {
 
 #[test]
 fn data_feed_keeps_paging_when_the_last_cursor_is_unreadable() {
-    let (mut source, connection) = documents_for("is_data_feed", "P2D");
+    let (mut source, pipeline) = documents_for("is_data_feed", "P2D");
     paginate(&mut source);
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![
         (
             200,
@@ -370,13 +370,13 @@ fn data_feed_keeps_paging_when_the_last_cursor_is_unreadable() {
 #[test]
 fn client_lookback_uses_each_partition_state_and_start_for_a_new_partition() {
     for mode in MODES {
-        let (mut source, connection) = documents_for(mode, "P2D");
+        let (mut source, pipeline) = documents_for(mode, "P2D");
         partition_by_tenant(&mut source, &["a", "b", "c"]);
         let saved = Value::Object(serde_json::Map::from_iter([
             (tenant_key("a"), json!("2026-09-25")),
             (tenant_key("b"), json!("2026-09-22")),
         ]));
-        let plan = compile(&source, &connection).unwrap();
+        let plan = compile(&source, &pipeline).unwrap();
         let page = json!({"items":[
             {"id":26,"date":"2026-09-26"}, {"id":24,"date":"2026-09-24"},
             {"id":23,"date":"2026-09-23"}, {"id":21,"date":"2026-09-21"},
@@ -402,14 +402,14 @@ fn client_lookback_uses_each_partition_state_and_start_for_a_new_partition() {
 
 #[test]
 fn data_feed_lookback_stops_and_resets_pagination_for_each_partition() {
-    let (mut source, connection) = documents_for("is_data_feed", "P2D");
+    let (mut source, pipeline) = documents_for("is_data_feed", "P2D");
     paginate(&mut source);
     partition_by_tenant(&mut source, &["a", "b", "c"]);
     let saved = Value::Object(serde_json::Map::from_iter([
         (tenant_key("a"), json!("2026-09-25")),
         (tenant_key("b"), json!("2026-09-22")),
     ]));
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![
         (
             200,
@@ -491,13 +491,12 @@ fn data_feed_lookback_stops_and_resets_pagination_for_each_partition() {
 #[test]
 fn client_lookback_failure_keeps_the_published_cursor_and_retry_recovers_late_data() {
     for mode in MODES {
-        let (mut source, connection) = documents_for(mode, "P2D");
+        let (mut source, pipeline) = documents_for(mode, "P2D");
         paginate(&mut source);
         // Reuse the shared synthetic destination and fenced control-store fixtures.
         let template = two_stream_plan();
         let mut plan =
-            compile_with_mapper(&source, &connection, template.mapper, template.destination)
-                .unwrap();
+            compile_with_mapper(&source, &pipeline, template.mapper, template.destination).unwrap();
         plan.set_cursor_identity(crate::commit::CursorIdentity {
             manifest_version: "7.45.0".into(),
             manifest_sha256: "a".repeat(64),
@@ -535,7 +534,7 @@ fn client_lookback_failure_keeps_the_published_cursor_and_retry_recovers_late_da
             )
         };
         let pointer = |control: &CommitStore| -> crate::commit::CommitPointer {
-            serde_json::from_slice(&control.objects["connections/test/commit-pointer.json"].bytes)
+            serde_json::from_slice(&control.objects["pipelines/test/commit-pointer.json"].bytes)
                 .unwrap()
         };
         execute(
@@ -629,9 +628,9 @@ fn client_lookback_failure_keeps_the_published_cursor_and_retry_recovers_late_da
 
 #[test]
 fn data_integrity_unordered_data_feed_can_place_a_row_after_the_stop_boundary() {
-    let (mut source, connection) = documents_for("is_data_feed", "P0D");
+    let (mut source, pipeline) = documents_for("is_data_feed", "P0D");
     paginate(&mut source);
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![
         (
             200,

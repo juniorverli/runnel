@@ -1,5 +1,5 @@
 //! The `runnel-enrich` binary: the enrichment tool. `runnel-enrich run` enriches what Runnel committed, `runnel-enrich plan`
-//! estimates a run, and `runnel-enrich validate` checks a connection's `enrich` block offline.
+//! estimates a run, and `runnel-enrich validate` checks a pipeline's `enrich` block offline.
 
 use runnel_runtime::exit::EXIT_NOT_STARTED;
 use std::process::ExitCode;
@@ -7,9 +7,11 @@ use std::process::ExitCode;
 use clap::{CommandFactory, Parser, Subcommand};
 use runnel_enrich_cli::cache_prune::{CacheCommand, cache};
 use runnel_enrich_cli::describe::{DescribeArgs, describe};
+use runnel_enrich_cli::eval::{EvalArgs, eval};
 use runnel_enrich_cli::ledger::{LedgerCommand, ledger};
 use runnel_enrich_cli::plan::{PlanArgs, plan};
 use runnel_enrich_cli::run::{RunArgs, run};
+use runnel_enrich_cli::status::{StatusArgs, status};
 use runnel_enrich_cli::taxonomy::{TaxonomyCommand, taxonomy};
 use runnel_enrich_cli::validate::{ValidateArgs, validate};
 use runnel_runtime::{log, panic_hook};
@@ -40,20 +42,28 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Enrich what Runnel committed: call the model for each input row and write each output table
-    /// to the connection's GCS or local destination. Exit codes: 0 succeeded, 2 could not start, 3
+    /// to the pipeline's GCS or local destination. Exit codes: 0 succeeded, 2 could not start, 3
     /// failed (budget, breaker, credentials), 4 cancelled.
     Run(Box<RunArgs>),
     /// Print what a run would call and cost: items, model calls, cache hits, tokens and USD. Nothing
     /// is paid and nothing is written.
     Plan(Box<PlanArgs>),
-    /// Check a connection's enrich block, its taxonomy and prompt files and its output table
+    /// Print what a stage holds in its control area, read only: its batch jobs and their phase, the
+    /// installation ledger's holds for batch jobs and running runs, and the tokens used in
+    /// the period at each level. No model is called and nothing is written or released.
+    Status(StatusArgs),
+    /// Check a pipeline's enrich block, its taxonomy and prompt files and its output table
     /// schemas without network, store or lease: exit code 0 when valid, 2 when not.
     Validate(ValidateArgs),
-    /// Print what a connection's enrich stage reads, calls and writes, offline: the input stream,
+    /// Print what a pipeline's enrich stage reads, calls and writes, offline: the input stream,
     /// what each operation reads, the model, the three token limits and, per output table, its complete
-    /// schema and output connection id.
+    /// schema and output pipeline id.
     Describe(DescribeArgs),
-    /// Manage the result cache of the analysis fields: `prune` lists the entries that no connection
+    /// Run one operation of a stage over a small labelled set for two or more models, and print each
+    /// model's agreement with the labels and what it cost. This calls the models and counts against the
+    /// token limits; it writes no output table.
+    Eval(Box<EvalArgs>),
+    /// Manage the result cache of the analysis fields: `prune` lists the entries that no pipeline
     /// references and, with `--delete`, removes the old ones. Nothing is deleted without the flag.
     #[command(disable_help_subcommand = true, arg_required_else_help = true)]
     Cache {
@@ -94,7 +104,7 @@ const COMMAND_ANNOTATIONS: &[runnel_runtime::help::CommandAnnotation] = {
     &[
         Ann {
             path: &["run"],
-            takes_documents: &["connection:reads"],
+            takes_documents: &["pipeline:reads"],
             effect: Effect::Spends,
             effect_flags: &[],
             reaches: &[Reach::Destination, Reach::Model],
@@ -102,7 +112,15 @@ const COMMAND_ANNOTATIONS: &[runnel_runtime::help::CommandAnnotation] = {
         },
         Ann {
             path: &["plan"],
-            takes_documents: &["connection:reads"],
+            takes_documents: &["pipeline:reads"],
+            effect: Effect::None,
+            effect_flags: &[],
+            reaches: &[Reach::Destination],
+            unavailable_feature: None,
+        },
+        Ann {
+            path: &["status"],
+            takes_documents: &["pipeline:reads"],
             effect: Effect::None,
             effect_flags: &[],
             reaches: &[Reach::Destination],
@@ -110,7 +128,7 @@ const COMMAND_ANNOTATIONS: &[runnel_runtime::help::CommandAnnotation] = {
         },
         Ann {
             path: &["validate"],
-            takes_documents: &["connection:reads"],
+            takes_documents: &["pipeline:reads"],
             effect: Effect::None,
             effect_flags: &[],
             reaches: &[],
@@ -118,15 +136,23 @@ const COMMAND_ANNOTATIONS: &[runnel_runtime::help::CommandAnnotation] = {
         },
         Ann {
             path: &["describe"],
-            takes_documents: &["connection:reads"],
+            takes_documents: &["pipeline:reads"],
             effect: Effect::None,
             effect_flags: &[],
             reaches: &[Reach::Destination],
             unavailable_feature: None,
         },
         Ann {
+            path: &["eval"],
+            takes_documents: &["pipeline:reads"],
+            effect: Effect::Spends,
+            effect_flags: &[],
+            reaches: &[Reach::Destination, Reach::Model],
+            unavailable_feature: None,
+        },
+        Ann {
             path: &["cache", "prune"],
-            takes_documents: &["connection:reads"],
+            takes_documents: &["pipeline:reads"],
             effect: Effect::None,
             effect_flags: &[("--delete", Effect::Deletes)],
             reaches: &[Reach::Destination],
@@ -142,7 +168,7 @@ const COMMAND_ANNOTATIONS: &[runnel_runtime::help::CommandAnnotation] = {
         },
         Ann {
             path: &["taxonomy", "propose"],
-            takes_documents: &["connection:reads"],
+            takes_documents: &["pipeline:reads"],
             effect: Effect::Spends,
             effect_flags: &[],
             reaches: &[Reach::Destination, Reach::Model],
@@ -150,7 +176,7 @@ const COMMAND_ANNOTATIONS: &[runnel_runtime::help::CommandAnnotation] = {
         },
         Ann {
             path: &["taxonomy", "approve"],
-            takes_documents: &["connection:reads"],
+            takes_documents: &["pipeline:reads"],
             effect: Effect::WritesFiles,
             effect_flags: &[],
             reaches: &[Reach::Destination],
@@ -158,7 +184,7 @@ const COMMAND_ANNOTATIONS: &[runnel_runtime::help::CommandAnnotation] = {
         },
         Ann {
             path: &["taxonomy", "drift"],
-            takes_documents: &["connection:reads"],
+            takes_documents: &["pipeline:reads"],
             effect: Effect::Spends,
             effect_flags: &[],
             reaches: &[Reach::Destination, Reach::Model],
@@ -228,6 +254,8 @@ fn main() -> ExitCode {
     match cli.command {
         Command::Run(args) => runnel_runtime::telemetry::command("enrich.run", || run(&args)),
         Command::Plan(args) => runnel_runtime::telemetry::command("enrich.plan", || plan(&args)),
+        Command::Eval(args) => runnel_runtime::telemetry::command("enrich.eval", || eval(&args)),
+        Command::Status(args) => status(&args),
         Command::Validate(args) => validate(&args),
         Command::Describe(args) => describe(&args),
         Command::Taxonomy { command } => taxonomy(&command),

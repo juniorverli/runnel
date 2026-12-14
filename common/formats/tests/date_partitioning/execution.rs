@@ -1,6 +1,6 @@
 //! Host-only configured execution harness. HTTP is an injected port, not a live client.
-#[path = "../../../../dev/test-fixtures/src/connection.rs"]
-mod fixture_connection;
+#[path = "../../../../dev/test-fixtures/src/pipeline.rs"]
+mod fixture_pipeline;
 
 use super::*;
 use runnel_core::execution::{
@@ -18,7 +18,7 @@ use std::{
 
 pub struct Project {
     pub source: Value,
-    pub connection: Value,
+    pub pipeline: Value,
     pub destination: Value,
     dir: PathBuf,
 }
@@ -41,20 +41,21 @@ impl Project {
                 "schema":schema(false)
             }]
         });
-        let connection = json!({"id":"conn","streams":[{"name":"items","sync_mode":if incremental {"incremental"} else {"full_refresh"}}]});
+        let pipeline = json!({"id":"conn","streams":[{"name":"items","sync_mode":if incremental {"incremental"} else {"full_refresh"}}]});
         let destination = json!({"type":"date-fixture","bucket":"disposable-memory","prefix":"fixture",
             "format":format,"write_mode":mode,"schema":schema(false),
             "date_partitioning":{"source_path":["modified"],"source_type":"date-time"}});
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let dir = std::env::temp_dir().join(format!(
-            "runnel-date-routing-{}-{label}-{}",
+            "runnel-date-routing-{}-{}-{label}-{}",
             std::process::id(),
+            module_path!().replace("::", "-"),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
         std::fs::create_dir_all(&dir).unwrap();
         Self {
             source,
-            connection,
+            pipeline,
             destination,
             dir,
         }
@@ -64,7 +65,7 @@ impl Project {
     ) -> Result<runnel_core::ValidatedConfiguration, runnel_core::ValidationFailure> {
         for (name, value) in [
             ("source", &self.source),
-            ("connection", &self.connection),
+            ("pipeline", &self.pipeline),
             ("destination", &self.destination),
         ] {
             std::fs::write(
@@ -73,9 +74,9 @@ impl Project {
             )
             .unwrap();
         }
-        fixture_connection::load(
+        fixture_pipeline::load(
             &self.dir.join("source.json"),
-            &self.dir.join("connection.json"),
+            &self.dir.join("pipeline.json"),
             &self.dir.join("destination.json"),
         )
     }
@@ -193,7 +194,7 @@ pub fn run_parts<S: Clone + ObjectPort + CommitControlPort>(
             ConfiguredRecordSink::new(
                 output,
                 destination,
-                loaded.connection_id.clone(),
+                loaded.pipeline_id.clone(),
                 run.into(),
                 attempt.into(),
                 BatchLimits {
@@ -267,7 +268,7 @@ fn committed_execution_keeps_destination_reservation_through_final_upload() {
             ConfiguredRecordSink::new(
                 output,
                 destination,
-                loaded.connection_id.clone(),
+                loaded.pipeline_id.clone(),
                 "run".into(),
                 "attempt".into(),
                 BatchLimits {
@@ -358,7 +359,7 @@ fn destination_admission_refuses_before_claim_under_pressure_and_accepts_a_small
         ConfiguredRecordSink::new(
             store.clone(),
             loaded.plan.destination().unwrap(),
-            loaded.connection_id.clone(),
+            loaded.pipeline_id.clone(),
             "run".into(),
             "attempt".into(),
             BatchLimits {
@@ -375,7 +376,7 @@ fn destination_admission_refuses_before_claim_under_pressure_and_accepts_a_small
     let too_large = make_sink(4 * 1024 * 1024);
     let result = loaded.plan.execute_and_commit_selected_streams(
         &mut store.clone(),
-        &loaded.connection_id,
+        &loaded.pipeline_id,
         "run".into(),
         "attempt".into(),
         "worker",
@@ -401,7 +402,7 @@ fn destination_admission_refuses_before_claim_under_pressure_and_accepts_a_small
         .unwrap();
     let result = loaded.plan.execute_and_commit_selected_streams(
         &mut store.clone(),
-        &loaded.connection_id,
+        &loaded.pipeline_id,
         "run".into(),
         "attempt".into(),
         "worker",
@@ -430,7 +431,7 @@ fn destination_admission_refuses_before_claim_under_pressure_and_accepts_a_small
     }
     let result = loaded.plan.execute_and_commit_selected_streams(
         &mut store.clone(),
-        &loaded.connection_id,
+        &loaded.pipeline_id,
         "run".into(),
         "attempt".into(),
         "worker",
@@ -455,7 +456,7 @@ fn destination_admission_refuses_before_claim_under_pressure_and_accepts_a_small
 
     let result = loaded.plan.execute_and_commit_selected_streams(
         &mut store.clone(),
-        &loaded.connection_id,
+        &loaded.pipeline_id,
         "run".into(),
         "attempt".into(),
         "worker",

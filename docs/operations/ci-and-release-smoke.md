@@ -48,9 +48,9 @@ Scenarios (each recorded in `OUTPUT_DIR/evidence.json`; `complete: true` only if
 | --- | --- |
 | `gcs-publish-and-reuse` | a published run is reused for the same `--idempotency-key`; no new source request |
 | `gcs-status-after-publication` | `runnel status` reads the published run |
-| `gcs-concurrent-conflict` | a second run on a connection with an active run is refused (`connection_active`) |
+| `gcs-concurrent-conflict` | a second run on a pipeline with an active run is refused (`pipeline_active`) |
 | `bigquery-publish-and-reuse` | rows land once; reuse adds none |
-| `bigquery-foreign-table-refused` | after removing the `runnel-connection` label, a run fails with `RNL-BIGQUERY-TABLE-NOT-OWNED` and rows are unchanged |
+| `bigquery-foreign-table-refused` | after removing the `runnel-pipeline` label, a run fails with `RNL-BIGQUERY-TABLE-NOT-OWNED` and rows are unchanged |
 | `bigquery-metadata-permission-denied` | a restricted identity fails with `RNL-BIGQUERY-TABLE-METADATA-PERMISSION-DENIED`; the discovered target and owned staging-table identities remain unchanged |
 
 Cleanup runs on exit, success or failure, but only after the preflight verified the
@@ -58,8 +58,8 @@ disposable labels of both the bucket and the dataset: a refused target is never
 mutated, whatever its name looks like. It touches only resources carrying the run's
 random token (`smoke-<12 hex>`): bucket objects with a path component equal to the
 token or `<token>-<suffix>`, tables named `smoke_<12 hex>_*`, and attempt tables named
-`stage_<32 hex>` whose current `runnel-connection` label matches this control bucket
-and either smoke connection (`-bq` or `-iam`). A staging name alone never authorizes
+`stage_<32 hex>` whose current `runnel-pipeline` label matches this control bucket
+and either smoke pipeline (`-bq` or `-iam`). A staging name alone never authorizes
 deletion. Discovery uses the operator's credentials, including around the restricted
 IAM invocation. A failed list/metadata read or a listing that reaches the CLI's
 1,000-table cap makes discovery incomplete and cleanup fails; use a smaller disposable
@@ -77,7 +77,7 @@ and `runnel`): refusal without opt-in or targets, name and identifier checks,
 dry-run (in any argument position) makes no call, an unlabelled bucket or an
 unlabelled dataset stops the run with zero `run`, `rm`, `update` or `query` calls,
 cleanup after a valid preflight deletes only owned objects and tables (including
-leftover stages for both smoke connections), foreign stages are preserved, incomplete
+leftover stages for both smoke pipelines), foreign stages are preserved, incomplete
 discovery and failed or ineffective deletion fail cleanup, and a denied IAM invocation
 that creates an owned stage fails its scenario. Evidence reports `complete: false`
 with `not-run` scenarios when the run stops early.

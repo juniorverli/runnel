@@ -1,5 +1,5 @@
-//! `config_normalization` of a native manifest: rules over the Connection's config that run once
-//! when the Connection loads, before the config is checked, and that `inspect` shows.
+//! `config_normalization` of a native manifest: rules over the Pipeline's config that run once
+//! when the Pipeline loads, before the config is checked, and that `inspect` shows.
 //! The feature is experimental.
 mod common;
 
@@ -37,15 +37,15 @@ fn stage(tag: &str, manifest: &Value, config: &Value) -> PathBuf {
         .join(tag);
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("manifests/normalizing")).unwrap();
-    std::fs::create_dir_all(dir.join("connections")).unwrap();
+    std::fs::create_dir_all(dir.join("pipelines")).unwrap();
     let write = |name: &str, value: &Value| {
         std::fs::write(dir.join(name), serde_json::to_vec_pretty(value).unwrap()).unwrap();
     };
     write("manifests/normalizing/manifest.yaml", manifest);
     write(
-        "connections/connection.json",
+        "pipelines/pipeline.json",
         &json!({
-            "api_version": "runnel/v1", "kind": "connection", "id": "normalizing",
+            "api_version": "runnel/v1", "kind": "pipeline", "id": "normalizing",
             "source": {"manifest": "normalizing", "config": config},
             "destination": {
                 "manifest": "gcs", "config": {"bucket": "example-bucket", "format": "parquet"}
@@ -54,7 +54,7 @@ fn stage(tag: &str, manifest: &Value, config: &Value) -> PathBuf {
             "output": {"write_mode": "append"}
         }),
     );
-    dir.join("connections/connection.json")
+    dir.join("pipelines/pipeline.json")
 }
 
 fn load(
@@ -64,7 +64,7 @@ fn load(
 ) -> Result<runnel_core::ValidatedConfiguration, runnel_core::ValidationFailure> {
     common::register_objects();
     let path = stage(tag, &manifest(rules), &config);
-    runnel_core::load_connection(&path, runnel_core::LoadScope::All, None)
+    runnel_core::load_pipeline(&path, runnel_core::LoadScope::All, None)
 }
 
 fn codes(failure: &runnel_core::ValidationFailure) -> Vec<(String, String)> {
@@ -77,7 +77,7 @@ fn codes(failure: &runnel_core::ValidationFailure) -> Vec<(String, String)> {
 
 #[test]
 fn a_default_derived_from_another_field_is_added_and_the_config_validates() {
-    // `region` is required: the old Connections wrote `location`.
+    // `region` is required: the old Pipelines wrote `location`.
     let rules = json!([
         {"add_fields": {"region": "{{ config.get('location') }}"},
             "when": "{{ config.get('region') is none and value is not none }}"},
@@ -176,11 +176,11 @@ fn a_secret_is_a_reference_and_never_appears_in_the_normalized_config() {
     common::register_objects();
     let rules = json!([{"remove_fields": ["environment"]}]);
     let path = stage("secret", &manifest(rules), &json!({"region": "eu"}));
-    let mut connection: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-    connection["source"]["secrets"] =
+    let mut pipeline: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    pipeline["source"]["secrets"] =
         json!({"token": "projects/12345/secrets/token-canary/versions/latest"});
-    std::fs::write(&path, serde_json::to_vec(&connection).unwrap()).unwrap();
-    let loaded = runnel_core::load_connection(&path, runnel_core::LoadScope::All, None).unwrap();
+    std::fs::write(&path, serde_json::to_vec(&pipeline).unwrap()).unwrap();
+    let loaded = runnel_core::load_pipeline(&path, runnel_core::LoadScope::All, None).unwrap();
     let text = loaded.normalized_config.to_string();
     assert!(
         !text.contains("canary") && !text.contains("token"),
@@ -248,7 +248,7 @@ fn rules_without_a_config_schema_are_refused() {
     let mut document = manifest(json!([{"remove_fields": ["a"]}]));
     document.as_object_mut().unwrap().remove("config_schema");
     let path = stage("no-schema", &document, &json!({}));
-    let failure = runnel_core::load_connection(&path, runnel_core::LoadScope::All, None)
+    let failure = runnel_core::load_pipeline(&path, runnel_core::LoadScope::All, None)
         .err()
         .expect("refused");
     assert!(

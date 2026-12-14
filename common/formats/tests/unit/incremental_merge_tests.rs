@@ -67,7 +67,7 @@ fn encode(rows: &[Value]) -> Vec<u8> {
     let mut sink = AvroRecordSink::new(
         store.clone(),
         "base".into(),
-        "connection".into(),
+        "pipeline".into(),
         "run".into(),
         "attempt".into(),
         &schema(),
@@ -286,7 +286,7 @@ fn encode_csv(rows: &[Value]) -> Vec<u8> {
     let mut sink = CsvRecordSink::new(
         store.clone(),
         "base".into(),
-        "connection".into(),
+        "pipeline".into(),
         "run".into(),
         "attempt".into(),
         &schema(),

@@ -1,4 +1,4 @@
-//! What plain HTTP means, said every time it is in use. A connection that lists hosts in
+//! What plain HTTP means, said every time it is in use. A pipeline that lists hosts in
 //! `insecure_http_hosts` gets this warning from `runnel validate` and, on stderr, from `read`,
 //! `check`, `discover`, `dry-run` and the protocol commands. A run emits one
 //! `runnel_insecure_transport` event (forwarded by `serve`) and sets `insecure_transport: true`
@@ -46,12 +46,12 @@ pub(crate) fn report(hosts: &[String]) -> Value {
 
 /// The event a run emits once, before its first lifecycle event. WARNING severity, so it shows at
 /// the default level and at `warn`.
-pub(crate) fn run_event(run_id: &str, connection_id: &str, hosts: &[String]) -> Value {
+pub(crate) fn run_event(run_id: &str, pipeline_id: &str, hosts: &[String]) -> Value {
     json!({
         "severity": "WARNING",
         "message": "runnel_insecure_transport",
         "run_id": run_id,
-        "connection_id": connection_id,
+        "pipeline_id": pipeline_id,
         "insecure_http_hosts": hosts,
         "insecure_transport_warning": WARNING,
     })

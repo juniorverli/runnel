@@ -66,7 +66,7 @@ pub fn object_day(path: &str) -> Option<NaiveDate> {
 /// segment that is missing or corrupt.
 pub fn count_view_by_day(
     store: &mut impl CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     stream: &str,
     pointer: &CommitPointer,
     timeout: Duration,
@@ -75,7 +75,7 @@ pub fn count_view_by_day(
         return Ok(None);
     };
     let mut counts = ViewCounts::default();
-    for object in view_objects(store, connection_id, stream, view, timeout)? {
+    for object in view_objects(store, pipeline_id, stream, view, timeout)? {
         match object_day(&object.path) {
             Some(day) => counts.days.entry(day).or_default().add(&object),
             None => counts.undated.add(&object),

@@ -1,0 +1,84 @@
+# Example Argo Workflows CronWorkflow that runs `runnel run` once per schedule tick.
+# Example only: not run in CI or against a cluster. Every statement about Argo below is
+# unverified (written from memory of the Argo documentation, not checked against a pinned version).
+#
+# Key       : `{{workflow.name}}` is `<cron name>-<unix time of the tick>`, stable for one tick and
+#             made of characters `--idempotency-key` accepts. The retry key appends `-r{{retries}}`
+#             (unverified: that `{{retries}}` is available in container args).
+# Retry     : the container exit code is all Argo sees. Exit 2 (refused input) and 64 (usage) are not
+#             retried (unverified: `retryStrategy.expression` with `lastRetry.exitCode`). Exit 3 is
+#             retried with a new key, which is safe for an incremental stream with a cursor and NOT
+#             for `full_refresh` with `append`. Exit 75 (another run holds the pipeline; nothing
+#             started) is retried the same way, with the key numbered by `{{retries}}` (see the
+#             orchestrators page, "Keys and retries").
+# Cancel    : deleting the pod sends SIGTERM; `terminationGracePeriodSeconds` below gives Runnel time to
+#             record `cancelled` (exit 4).
+# Logs      : one-line JSON events on the container's stderr; filter `message=runnel_run_terminal`.
+# Result    : the JSON result is on stdout for a success. A fresh failure prints its error object on
+#             stderr.
+# Check     : `argo lint deploy/orchestrators/argo/runnel-cronworkflow.yaml` (unverified: the command
+#             exists in the Argo CLI you pin).
+apiVersion: argoproj.io/v1alpha1
+kind: CronWorkflow
+metadata:
+  name: runnel-sync
+spec:
+  schedule: "*/15 * * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 60
+  workflowSpec:
+    entrypoint: runnel-run
+    # Bounds the whole workflow; below the schedule period.
+    activeDeadlineSeconds: 840
+    templates:
+      - name: runnel-run
+        retryStrategy:
+          limit: "2"
+          retryPolicy: Always
+          expression: "asInt(lastRetry.exitCode) != 2 && asInt(lastRetry.exitCode) != 64"
+        podSpecPatch: |
+          terminationGracePeriodSeconds: 30
+        container:
+          # Replace `<version>@sha256:<image-digest>` with the release image tag and digest.
+          image: "ghcr.io/juniorverli/runnel:<version>@sha256:<image-digest>"
+          args:
+            - "run"
+            - "--pipeline"
+            - "/etc/runnel/config/pipelines/example-pipeline/pipeline.yaml"
+            - "--idempotency-key"
+            - "{{workflow.name}}-r{{retries}}"
+            - "--json"
+          resources:
+            requests:
+              cpu: "250m"
+              memory: "256Mi"
+            limits:
+              cpu: "1"
+              memory: "512Mi"
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: runnel-config
+              mountPath: /etc/runnel/config
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+    volumes:
+      - name: runnel-config
+        configMap:
+          name: runnel-pipeline-config
+          items:
+            - key: pipeline.yaml
+              path: pipelines/example-pipeline/pipeline.yaml
+            - key: manifest.yaml
+              path: manifests/example-source/manifest.yaml
+      - name: tmp
+        emptyDir:
+          sizeLimit: 256Mi

@@ -30,7 +30,7 @@ rustls-pki-types = "1"
 fallible-iterator = "0.2.0"
 uuid.workspace = true
 # Used by the destination only: canonical schema text, and the validation of the record schema a
-# connection declares. Digests come from the core's one owner of them.
+# pipeline declares. Digests come from the core's one owner of them.
 serde_json_canonicalizer = { workspace = true, optional = true }
 jsonschema = { workspace = true, optional = true }
 

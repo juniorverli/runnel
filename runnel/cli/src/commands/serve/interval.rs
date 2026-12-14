@@ -1,6 +1,6 @@
 //! Sub-minute / sub-schedule interval loop inside a scheduled `runnel serve` request.
 //!
-//! When a Connection configures `interval_seconds`, a scheduled `POST /run` loops across start
+//! When a Pipeline configures `interval_seconds`, a scheduled `POST /run` loops across start
 //! offsets `request_start + jitter + k * interval`, skips a start when its previous run still holds
 //! a run slot, stops on deadline or SIGTERM, and answers with every started run's summary and the
 //! skipped count.
@@ -78,10 +78,10 @@ pub(super) fn backoff_for_streak(
     interval.saturating_mul(factor).min(max_backoff)
 }
 
-/// Validated interval policy attached to `serve` for a connection with `interval_seconds`.
+/// Validated interval policy attached to `serve` for a pipeline with `interval_seconds`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct IntervalPolicy {
-    pub connection_id: String,
+    pub pipeline_id: String,
     pub interval_seconds: u64,
     pub period_seconds: u64,
     pub request_deadline: Duration,
@@ -89,9 +89,9 @@ pub(super) struct IntervalPolicy {
 }
 
 impl IntervalPolicy {
-    pub(super) fn new(connection_id: String, interval_seconds: u64, period_seconds: u64) -> Self {
+    pub(super) fn new(pipeline_id: String, interval_seconds: u64, period_seconds: u64) -> Self {
         Self {
-            connection_id,
+            pipeline_id,
             interval_seconds,
             period_seconds,
             request_deadline: DEFAULT_REQUEST_DEADLINE,
@@ -161,33 +161,33 @@ impl ServeClock for SystemServeClock {
     }
 }
 
-/// Deterministic per-connection start offset: `hash(connection_id) mod min(5 s, interval / 4)`.
-pub(super) fn connection_jitter(connection_id: &str, interval_seconds: u64) -> Duration {
+/// Deterministic per-pipeline start offset: `hash(pipeline_id) mod min(5 s, interval / 4)`.
+pub(super) fn pipeline_jitter(pipeline_id: &str, interval_seconds: u64) -> Duration {
     let cap_ms = MAX_JITTER_MS.min(interval_seconds.saturating_mul(1_000) / 4);
     if cap_ms <= 1 {
         return Duration::ZERO;
     }
-    let digest = runnel_core::digest::sha256_hex(connection_id.as_bytes());
+    let digest = runnel_core::digest::sha256_hex(pipeline_id.as_bytes());
     let sample = u64::from_str_radix(&digest[..16], 16).unwrap_or(0);
     Duration::from_millis(sample % cap_ms)
 }
 
 /// Process-scoped event emitted when a scheduled interval start is skipped.
-pub(super) fn interval_skipped_event(connection_id: &str, start_index: u64) -> Value {
+pub(super) fn interval_skipped_event(pipeline_id: &str, start_index: u64) -> Value {
     json!({
         "severity": "INFO",
         "message": "runnel_serve_interval_skipped",
-        "connection_id": connection_id,
+        "pipeline_id": pipeline_id,
         "start_index": start_index,
     })
 }
 
 fn emit_interval_skipped(
-    connection_id: &str,
+    pipeline_id: &str,
     start_index: u64,
     on_event: Option<&(dyn Fn(&Value) + Send + Sync)>,
 ) {
-    let event = interval_skipped_event(connection_id, start_index);
+    let event = interval_skipped_event(pipeline_id, start_index);
     log::emit(&event);
     if let Some(observer) = on_event {
         observer(&event);
@@ -196,7 +196,7 @@ fn emit_interval_skipped(
 
 /// Process-scoped warning emitted when an interval start is skipped due to failure-streak backoff.
 pub(super) fn interval_backoff_skipped_event(
-    connection_id: &str,
+    pipeline_id: &str,
     start_index: u64,
     failure_streak: u32,
     backoff_seconds: u64,
@@ -204,7 +204,7 @@ pub(super) fn interval_backoff_skipped_event(
     json!({
         "severity": "WARNING",
         "message": "runnel_serve_backoff_skipped",
-        "connection_id": connection_id,
+        "pipeline_id": pipeline_id,
         "start_index": start_index,
         "failure_streak": failure_streak,
         "backoff_seconds": backoff_seconds,
@@ -212,14 +212,14 @@ pub(super) fn interval_backoff_skipped_event(
 }
 
 fn emit_interval_backoff_skipped(
-    connection_id: &str,
+    pipeline_id: &str,
     start_index: u64,
     failure_streak: u32,
     backoff_seconds: u64,
     on_event: Option<&(dyn Fn(&Value) + Send + Sync)>,
 ) {
     let event =
-        interval_backoff_skipped_event(connection_id, start_index, failure_streak, backoff_seconds);
+        interval_backoff_skipped_event(pipeline_id, start_index, failure_streak, backoff_seconds);
     log::emit(&event);
     if let Some(observer) = on_event {
         observer(&event);
@@ -286,7 +286,7 @@ fn interpret_run_outcome(status: u16, body: &[u8]) -> InterpretedRun {
         .get("code")
         .and_then(Value::as_str)
         .or_else(|| value.get("error_code").and_then(Value::as_str));
-    if status != 200 && matches!(code, Some("connection_active")) {
+    if status != 200 && matches!(code, Some("pipeline_active")) {
         return InterpretedRun {
             skipped: true,
             failed: false,
@@ -328,7 +328,7 @@ pub(super) fn run_interval_loop(
     clock: &dyn ServeClock,
     on_event: Option<&(dyn Fn(&Value) + Send + Sync)>,
 ) -> (u16, Vec<u8>) {
-    let jitter = connection_jitter(&policy.connection_id, policy.interval_seconds);
+    let jitter = pipeline_jitter(&policy.pipeline_id, policy.interval_seconds);
     let request_start = clock.elapsed();
     let max_starts = policy.max_starts();
     let state = Arc::new(Mutex::new(LoopRunState {
@@ -361,7 +361,7 @@ pub(super) fn run_interval_loop(
                 if guard.in_flight {
                     drop(guard);
                     skipped += 1;
-                    emit_interval_skipped(&policy.connection_id, start_index, on_event);
+                    emit_interval_skipped(&policy.pipeline_id, start_index, on_event);
                     clock.on_tick_handled();
                     continue;
                 }
@@ -379,7 +379,7 @@ pub(super) fn run_interval_loop(
                     drop(guard);
                     skipped += 1;
                     emit_interval_backoff_skipped(
-                        &policy.connection_id,
+                        &policy.pipeline_id,
                         start_index,
                         streak,
                         backoff_secs,
@@ -395,7 +395,7 @@ pub(super) fn run_interval_loop(
                     return true;
                 }
                 skipped += 1;
-                emit_interval_skipped(&policy.connection_id, start_index, on_event);
+                emit_interval_skipped(&policy.pipeline_id, start_index, on_event);
                 clock.on_tick_handled();
                 continue;
             };
@@ -408,7 +408,7 @@ pub(super) fn run_interval_loop(
             if !valid_idempotency_key(&idempotency_key) {
                 drop(slot);
                 skipped += 1;
-                emit_interval_skipped(&policy.connection_id, start_index, on_event);
+                emit_interval_skipped(&policy.pipeline_id, start_index, on_event);
                 clock.on_tick_handled();
                 continue;
             }

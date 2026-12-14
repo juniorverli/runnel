@@ -5,7 +5,7 @@ use super::super::{DestinationConfig, DestinationFormat, ExecutionError, Result}
 
 pub(super) fn synthesize_manifest_inputs(
     source: &Value,
-    connection: &Value,
+    pipeline: &Value,
     destination: Option<&DestinationConfig>,
     selected_probes: Option<&[crate::validation::StreamDescriptor]>,
     selected_stream_keys: &[String],
@@ -14,7 +14,7 @@ pub(super) fn synthesize_manifest_inputs(
         return Ok(crate::commit::ManifestInputs::default());
     };
     let source_digest = canonical_config_digest(source)?;
-    let connection_digest = canonical_config_digest(connection)?;
+    let pipeline_digest = canonical_config_digest(pipeline)?;
     let destination_value = serde_json::json!({
         "bucket": destination.bucket,
         "prefix": destination.prefix,
@@ -32,8 +32,8 @@ pub(super) fn synthesize_manifest_inputs(
         schema_version: crate::commit::MANIFEST_INPUTS_SCHEMA_VERSION,
         source_sha256: source_digest.clone(),
         source_semantic_sha256: source_digest,
-        connection_sha256: connection_digest.clone(),
-        connection_semantic_sha256: connection_digest,
+        pipeline_sha256: pipeline_digest.clone(),
+        pipeline_semantic_sha256: pipeline_digest,
         destination_sha256: destination_digest.clone(),
         destination_semantic_sha256: destination_digest,
         source_type: Some(crate::sources::SourceType::API.as_str().to_owned()),
@@ -51,11 +51,11 @@ pub(super) fn synthesize_manifest_inputs(
 /// The source's `network.client_certificate`: the name of one of its `secrets` keys. A
 /// literal value is refused here as well, because only a reference can name the secret.
 pub(super) fn client_certificate(
-    connection: &Value,
+    pipeline: &Value,
     secrets: &super::super::secret_refs::SecretRefs,
 ) -> Result<Option<String>> {
     let Some(field) =
-        crate::egress::network_field(connection, crate::egress::CLIENT_CERTIFICATE_FIELD)
+        crate::egress::network_field(pipeline, crate::egress::CLIENT_CERTIFICATE_FIELD)
     else {
         return Ok(None);
     };

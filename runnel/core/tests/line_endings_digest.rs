@@ -21,8 +21,8 @@ streams:
         - id
 "#;
 
-const CONNECTION_LF: &str = r#"api_version: runnel/v1
-kind: connection
+const PIPELINE_LF: &str = r#"api_version: runnel/v1
+kind: pipeline
 id: lf-crlf-check
 source:
   manifest: lf-crlf-source
@@ -60,12 +60,11 @@ fn load_variant(label: &str, crlf: bool) -> runnel_core::ValidatedConfiguration 
     };
     let manifests = dir.join("manifests/lf-crlf-source");
     std::fs::create_dir_all(&manifests).unwrap();
-    std::fs::create_dir_all(dir.join("connections")).unwrap();
-    let connection = dir.join("connections/connection.yaml");
+    std::fs::create_dir_all(dir.join("pipelines")).unwrap();
+    let pipeline = dir.join("pipelines/pipeline.yaml");
     std::fs::write(manifests.join("manifest.yaml"), convert(SOURCE_LF)).unwrap();
-    std::fs::write(&connection, convert(CONNECTION_LF)).unwrap();
-    let loaded =
-        runnel_core::load_connection(&connection, runnel_core::LoadScope::All, None).unwrap();
+    std::fs::write(&pipeline, convert(PIPELINE_LF)).unwrap();
+    let loaded = runnel_core::load_pipeline(&pipeline, runnel_core::LoadScope::All, None).unwrap();
     let _ = std::fs::remove_dir_all(&dir);
     loaded
 }
@@ -95,16 +94,16 @@ fn gitattributes_pins_lf_and_semantic_digests_ignore_line_endings() {
         "raw-byte source_sha256 differs between LF and CRLF"
     );
     assert_ne!(
-        lf.report.connection_sha256, crlf.report.connection_sha256,
-        "raw-byte connection_sha256 differs between LF and CRLF"
+        lf.report.pipeline_sha256, crlf.report.pipeline_sha256,
+        "raw-byte pipeline_sha256 differs between LF and CRLF"
     );
     assert_eq!(
         lf.report.source_semantic_sha256, crlf.report.source_semantic_sha256,
         "semantic source digest must be invariant to LF vs CRLF"
     );
     assert_eq!(
-        lf.report.connection_semantic_sha256, crlf.report.connection_semantic_sha256,
-        "semantic connection digest must be invariant to LF vs CRLF"
+        lf.report.pipeline_semantic_sha256, crlf.report.pipeline_semantic_sha256,
+        "semantic pipeline digest must be invariant to LF vs CRLF"
     );
     assert_eq!(
         lf.report.cursor_definition_sha256, crlf.report.cursor_definition_sha256,

@@ -93,9 +93,9 @@ impl ObjectPort for Memory {
 
 static REGISTER: Once = Once::new();
 
-/// The output run of table `surveys` of `connection`, keyed on `id`, to a GCS destination of
-/// in-memory ports. Each test names its own connection: the staged rows are held by connection.
-fn output(connection: &str) -> OutputConfig {
+/// The output run of table `surveys` of `pipeline`, keyed on `id`, to a GCS destination of
+/// in-memory ports. Each test names its own pipeline: the staged rows are held by pipeline.
+fn output(pipeline: &str) -> OutputConfig {
     REGISTER.call_once(|| {
         runnel_gcs::register_gcs().expect("the GCS destination registers");
         runnel_iceberg::register();
@@ -115,11 +115,11 @@ fn output(connection: &str) -> OutputConfig {
         "type": "gcs", "bucket": "runner-test", "prefix": "derived", "format": "parquet",
         "write_mode": "append_deduped", "schema": schema,
     });
-    let connection_id = format!("{connection}--surveys");
-    let documents = output_documents(&connection_id, &destination, &spec);
-    let loaded = runnel_core::load_connection_with_family(
-        &documents.connection,
-        std::path::Path::new("connection.json"),
+    let pipeline_id = format!("{pipeline}--surveys");
+    let documents = output_documents(&pipeline_id, &destination, &spec);
+    let loaded = runnel_core::load_pipeline_with_family(
+        &documents.pipeline,
+        std::path::Path::new("pipeline.json"),
         &documents.family,
         std::path::Path::new("source.json"),
         runnel_runtime::derived::family::SOURCE_TYPE,
@@ -127,7 +127,7 @@ fn output(connection: &str) -> OutputConfig {
     .unwrap_or_else(|failure| panic!("the output loads: {failure:?}"));
     OutputConfig {
         table: "surveys".to_owned(),
-        connection_id,
+        pipeline_id,
         loaded,
     }
 }
@@ -150,7 +150,7 @@ fn run_once(
     run_id: &str,
     rows: Vec<Value>,
 ) -> commit::RunManifest {
-    family::stage_rows(&output.connection_id, rows);
+    family::stage_rows(&output.pipeline_id, rows);
     let mut control = SharedControl::new(memory.clone());
     let manifest = runner(NestedRun {
         control: &mut control,
@@ -168,7 +168,7 @@ fn run_once(
         publication: runnel_runtime::budget::AfterRunBudget::unbounded(),
     })
     .expect("the output run starts");
-    family::clear_rows(&output.connection_id);
+    family::clear_rows(&output.pipeline_id);
     manifest
 }
 
@@ -202,7 +202,7 @@ fn the_production_runner_writes_an_output_deduplicated_on_its_key() {
     let mut store = memory.clone();
     let view = commit::resolve_stream_view(
         &mut store,
-        &output.connection_id,
+        &output.pipeline_id,
         r#"[null,"surveys"]"#,
         TIMEOUT,
     )
@@ -228,7 +228,7 @@ fn an_object_port_that_cannot_be_built_fails_the_output_run_to_start() {
     let memory = Memory::default();
     let mut runner: OutputRunner<Memory> =
         output_runner(|| Err::<Memory, _>("gcs_client_unavailable"));
-    family::stage_rows(&output.connection_id, vec![json!({"id": 1, "name": "a"})]);
+    family::stage_rows(&output.pipeline_id, vec![json!({"id": 1, "name": "a"})]);
     let mut control = SharedControl::new(memory);
     let failure = runner(NestedRun {
         control: &mut control,
@@ -242,6 +242,6 @@ fn an_object_port_that_cannot_be_built_fails_the_output_run_to_start() {
         publication: runnel_runtime::budget::AfterRunBudget::unbounded(),
     })
     .expect_err("no object port");
-    family::clear_rows(&output.connection_id);
+    family::clear_rows(&output.pipeline_id);
     assert_eq!(failure.safe_code(), "gcs_client_unavailable");
 }

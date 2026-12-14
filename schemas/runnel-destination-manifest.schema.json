@@ -1,13 +1,14 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Runnel destination type file",
-  "description": "The manifest of one destination type (kind: destination_manifest): what the destination type accepts, binds and offers. It is embedded in the binary, and the type's own specification agrees with it. config_schema lists only the values of the destination; the fields a Connection owns (write_mode, schema, stream_schemas, stream_overrides, date_partitioning, events, prefix, table_prefix, raw_path, schema_drift, stream_schema_drift) and the selector `type` are not in it. runnel validate stays authoritative.",
+  "description": "The manifest of one destination type (kind: destination_manifest): what the destination type accepts, binds and offers. It is embedded in the binary, and the type's own specification agrees with it. config_schema lists only the values of the destination; the fields a Pipeline owns (write_mode, schema, stream_schemas, stream_overrides, date_partitioning, events, prefix, table_prefix, raw_path, schema_drift, stream_schema_drift) and the selector `type` are not in it. runnel validate stays authoritative.",
   "type": "object",
   "required": [
     "api_version",
     "kind",
     "id",
     "destination_type",
+    "stability",
     "dual_source",
     "cdc_supported",
     "write_modes",
@@ -31,6 +32,13 @@
       "type": "string",
       "pattern": "^[a-z][a-z0-9_]{0,63}$",
       "description": "The code that executes the destination type."
+    },
+    "stability": {
+      "enum": [
+        "stable",
+        "experimental"
+      ],
+      "description": "Whether the destination type may change without notice. experimental: the type has no proof against a real service or an emulator in this repository's tests (only stand-ins such as recording transports), or its behaviour is still moving; runnel destination list shows it and runnel validate prints a notice for a pipeline that uses it. stable: the type has such a proof. Stability is one fact and the evidence behind it, stated on the destination's page, is another."
     },
     "status": {
       "const": "unavailable",
@@ -107,7 +115,7 @@
     },
     "schema_drift": {
       "type": "object",
-      "description": "Experimental. What the destination type does when the schema of a stream changes between runs. Each key lists the schema_drift values of the connection that the destination honours; an empty list means the destination does not compare schemas for that class, so runnel validate refuses any value written for it. A change of a primary key, a cursor or a type that loses data is always refused and is not a key here. See docs/reference/schema-drift.md.",
+      "description": "Experimental. What the destination type does when the schema of a stream changes between runs. Each key lists the schema_drift values of the pipeline that the destination honours; an empty list means the destination does not compare schemas for that class, so runnel validate refuses any value written for it. A change of a primary key, a cursor or a type that loses data is always refused and is not a key here. See docs/reference/schema-drift.md.",
       "required": [
         "typed_columns",
         "additive",
@@ -288,7 +296,7 @@
         "additionalProperties",
         "properties"
       ],
-      "description": "The values of the destination, closed at every object. Fields the Connection owns are not listed.",
+      "description": "The values of the destination, closed at every object. Fields the Pipeline owns are not listed.",
       "additionalProperties": false,
       "properties": {
         "type": {

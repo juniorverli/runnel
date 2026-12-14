@@ -275,7 +275,7 @@ pub(in crate::execution) struct Sigv4 {
     access_key_id: String,
     /// The config key of the secret access key: a secret reference.
     secret_access_key: String,
-    /// The config key of the session token, a secret reference, when the connection has one.
+    /// The config key of the session token, a secret reference, when the pipeline has one.
     session_token: Option<String>,
     /// The region, rendered once at compile.
     region: String,

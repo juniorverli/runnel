@@ -17,8 +17,8 @@ use super::readiness::Readiness;
 use super::server::{ConnTimers, Pool, ReplyBody, ServerLimits};
 use super::{
     PUBSUB_BODY_TIMEOUT, PUBSUB_ENVELOPE_LIMIT, RunRunner, RunSlots, ServeArgs, execute_run_http,
-    execute_service_status, interval, pubsub_answer, pubsub_idempotency_key,
-    resolve_run_idempotency_key, status_run_id,
+    execute_service_status, execute_service_status_list, interval, pubsub_answer,
+    pubsub_idempotency_key, resolve_run_idempotency_key, status_list_limit, status_run_id,
 };
 
 /// What the service answers.
@@ -120,14 +120,14 @@ pub(super) struct Service {
     pub(super) runner: Arc<RunRunner>,
     pub(super) interval_policy: Option<interval::IntervalPolicy>,
     pub(super) stopping: Arc<AtomicBool>,
-    /// The readiness of the one connection; `None` for a serve project, whose `hosted` answers.
+    /// The readiness of the one pipeline; `None` for a serve project, whose `hosted` answers.
     pub(super) readiness: Option<Arc<Readiness>>,
     pub(super) limits: ServerLimits,
     pub(super) pools: Pools,
-    /// The connections of a serve project; `None` for a service of one connection.
+    /// The pipelines of a serve project; `None` for a service of one pipeline.
     pub(super) hosted: Option<Arc<Hosted>>,
     pub(super) auth: Option<ServeAuth>,
-    /// The webhook listener of the one connection, when it declares a webhook stream.
+    /// The webhook listener of the one pipeline, when it declares a webhook stream.
     pub(super) webhook: Option<Arc<super::webhook::WebhookStatus>>,
 }
 
@@ -154,7 +154,7 @@ impl Service {
         }
     }
 
-    /// The service of a serve project: its routes take a connection selector and its runs belong to
+    /// The service of a serve project: its routes take a pipeline selector and its runs belong to
     /// `hosted`.
     pub(super) fn hosted(
         args: Arc<ServeArgs>,
@@ -367,6 +367,17 @@ pub(super) async fn probe_reply(service: &Arc<Service>, target: &str) -> Reply {
 
 async fn status_reply(service: &Arc<Service>, target: &str) -> Reply {
     let Some(run_id) = status_run_id(target) else {
+        // Without a `run_id`, the request lists the newest runs.
+        if let Some(limit) = status_list_limit(target) {
+            let args = Arc::clone(&service.args);
+            return match blocking(move || execute_service_status_list(limit, &args)).await {
+                Some((status, body)) => Reply::json(status, body),
+                None => runtime_unavailable(),
+            };
+        }
+        if target.starts_with("/status?limit=") {
+            return Reply::json(400, br#"{"code":"limit_invalid"}"#.as_slice());
+        }
         return Reply::json(400, br#"{"code":"run_id_invalid"}"#.as_slice());
     };
     let args = Arc::clone(&service.args);

@@ -46,10 +46,10 @@ fn dense_unused(objects: usize) -> Parts {
 }
 
 fn ordinary_json_plan(path: Value, extra: impl FnOnce(&mut Value)) -> ExecutionPlan {
-    let (mut source, connection) = documents();
+    let (mut source, pipeline) = documents();
     source["streams"][0]["retriever"]["record_selector"]["extractor"]["field_path"] = path;
     extra(&mut source);
-    let mut plan = compile(&source, &connection).unwrap();
+    let mut plan = compile(&source, &pipeline).unwrap();
     plan.set_resources(ResourceLimits {
         batch_records: 50,
         ..ResourceLimits::default()
@@ -129,7 +129,7 @@ fn streamed_retry_bodies_consume_the_total_byte_allowance() {
 
 #[test]
 fn streamed_ignored_bodies_consume_the_next_streams_byte_allowance() {
-    let (mut source, mut connection) = documents();
+    let (mut source, mut pipeline) = documents();
     source["streams"][0]["retriever"]["requester"]["error_handler"] = json!({
         "type":"DefaultErrorHandler",
         "response_filters":[{"type":"HttpResponseFilter","http_codes":[404],"action":"IGNORE"}]
@@ -138,11 +138,11 @@ fn streamed_ignored_bodies_consume_the_next_streams_byte_allowance() {
         .as_array_mut()
         .unwrap()
         .push(stream("other"));
-    connection["streams"] = json!([
+    pipeline["streams"] = json!([
         {"name":"items","sync_mode":"full_refresh"},
         {"name":"other","sync_mode":"full_refresh"}
     ]);
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     for total in [90, 100] {
         let mut http = Lazy::new(vec![
             body_bytes(vec![b'x'; 80]),
@@ -763,8 +763,8 @@ fn an_ordinary_json_parent_streams_its_rows_to_the_children_that_read_them() {
         "check":{"type":"CheckStream","stream_names":["child"]},
         "streams":[child, stream("parent_a")]
     });
-    let connection = json!({"id":"test","streams":[{"name":"child","sync_mode":"full_refresh"}]});
-    let plan = compile(&source, &connection).unwrap();
+    let pipeline = json!({"id":"test","streams":[{"name":"child","sync_mode":"full_refresh"}]});
+    let plan = compile(&source, &pipeline).unwrap();
     let mut http = Lazy::new(vec![
         items_document(1, 3, ",\"ignored\":{\"a\":[1,2]}"),
         items_document(11, 1, ""),

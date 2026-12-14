@@ -87,9 +87,9 @@ impl SourceAdapter for MysqlSource {
     fn compile_source_document(
         &self,
         source_document: &Value,
-        connection: &Value,
+        pipeline: &Value,
     ) -> Result<SourceDocumentPlan, runnel_core::Diagnostic> {
-        compile_document(source_document, connection)
+        compile_document(source_document, pipeline)
     }
 
     fn execute(&self, context: SourceRunContext<'_>) -> Result<ExecutionOutcome, ExecutionError> {
@@ -131,18 +131,18 @@ fn reject_unknown(
 
 fn compile_document(
     document: &Value,
-    connection: &Value,
+    pipeline: &Value,
 ) -> Result<SourceDocumentPlan, runnel_core::Diagnostic> {
-    let config = connection
+    let config = pipeline
         .get("config")
         .and_then(Value::as_object)
         .cloned()
         .ok_or_else(|| {
             diag(
                 "RNL-MYSQL-CONFIG-INVALID",
-                "connection",
+                "pipeline",
                 "/config",
-                "Connection requires a MySQL config object.",
+                "Pipeline requires a MySQL config object.",
             )
         })?;
     if let Some(error) =
@@ -159,12 +159,12 @@ fn compile_document(
     if !matches!(ssl_mode, "verify-full" | "disable") {
         return Err(diag(
             "RNL-MYSQL-SSL-MODE-INVALID",
-            "connection",
+            "pipeline",
             "/config/ssl_mode",
             "ssl_mode must be verify-full or disable.",
         ));
     }
-    let has_password_ref = connection
+    let has_password_ref = pipeline
         .get("secrets")
         .and_then(Value::as_object)
         .and_then(|refs| refs.get("password"))
@@ -173,7 +173,7 @@ fn compile_document(
     if !has_password_ref {
         return Err(diag(
             "RNL-MYSQL-PASSWORD-REFERENCE-MISSING",
-            "connection",
+            "pipeline",
             "/secrets/password",
             "MySQL password must be supplied through source.secrets.password.",
         ));
@@ -185,7 +185,7 @@ fn compile_document(
         .ok_or_else(|| {
             diag(
                 "RNL-MYSQL-IDENTIFIER-INVALID",
-                "connection",
+                "pipeline",
                 "/config/database",
                 "MySQL database name must be a valid identifier.",
             )
@@ -218,7 +218,7 @@ fn compile_document(
     }
     let cdc_enabled = config.get("replication_method").and_then(Value::as_str) == Some("cdc");
     if document.get("streams").is_none() {
-        return crate::cdc::compile_dynamic_document(connection, database, cdc_enabled);
+        return crate::cdc::compile_dynamic_document(pipeline, database, cdc_enabled);
     }
     let definitions = document
         .get("streams")
@@ -345,7 +345,15 @@ fn compile_document(
         }));
     }
 
-    let selected_streams = parse_selection(connection, &streams)?;
+    let selected_streams = parse_selection(pipeline, &streams)?;
+    runnel_core::sources::columns::apply_column_selections(
+        pipeline,
+        &selected_streams,
+        &mut streams,
+        &mut query_plans,
+        &valid_identifier,
+        cdc_enabled,
+    )?;
     let plan = SourceDocumentPlan {
         streams,
         selected_streams,
@@ -441,10 +449,10 @@ fn parse_cursor_kind(
 }
 
 fn parse_selection(
-    connection: &Value,
+    pipeline: &Value,
     streams: &[SourceStreamDefinition],
 ) -> Result<Vec<SelectedSourceStream>, runnel_core::Diagnostic> {
-    let Some(entries) = connection.get("streams").and_then(Value::as_array) else {
+    let Some(entries) = pipeline.get("streams").and_then(Value::as_array) else {
         return Ok((0..streams.len())
             .map(|source_index| SelectedSourceStream {
                 source_index,
@@ -455,9 +463,9 @@ fn parse_selection(
     if entries.is_empty() {
         return Err(diag(
             "RNL-MYSQL-SELECTION-INVALID",
-            "connection",
+            "pipeline",
             "/streams",
-            "Connection must select at least one stream.",
+            "Pipeline must select at least one stream.",
         ));
     }
     let mut seen = BTreeSet::new();
@@ -467,7 +475,7 @@ fn parse_selection(
         let name = entry.get("name").and_then(Value::as_str).ok_or_else(|| {
             diag(
                 "RNL-MYSQL-SELECTION-INVALID",
-                "connection",
+                "pipeline",
                 format!("{path}/name"),
                 "Selected stream must have a string name.",
             )
@@ -475,7 +483,7 @@ fn parse_selection(
         let source_index = streams.iter().position(|s| s.name == name).ok_or_else(|| {
             diag(
                 "RNL-MYSQL-SELECTION-INVALID",
-                "connection",
+                "pipeline",
                 format!("{path}/name"),
                 "Selected stream is not declared in the MySQL source document.",
             )
@@ -483,9 +491,9 @@ fn parse_selection(
         if !seen.insert(source_index) {
             return Err(diag(
                 "RNL-MYSQL-SELECTION-INVALID",
-                "connection",
+                "pipeline",
                 format!("{path}/name"),
-                "Duplicate selected stream in connection.",
+                "Duplicate selected stream in pipeline.",
             ));
         }
         let sync_mode = match entry.get("sync_mode").and_then(Value::as_str) {
@@ -494,7 +502,7 @@ fn parse_selection(
                 if streams[source_index].cursor_field.is_none() {
                     return Err(diag(
                         "RNL-MYSQL-SELECTION-INVALID",
-                        "connection",
+                        "pipeline",
                         format!("{path}/sync_mode"),
                         "Incremental sync_mode requires cursor_field on the stream.",
                     ));
@@ -504,7 +512,7 @@ fn parse_selection(
             Some(_) => {
                 return Err(diag(
                     "RNL-MYSQL-SELECTION-INVALID",
-                    "connection",
+                    "pipeline",
                     format!("{path}/sync_mode"),
                     "sync_mode must be full_refresh or incremental.",
                 ));
@@ -776,18 +784,22 @@ fn execute(mut context: SourceRunContext<'_>) -> Result<ExecutionOutcome, Execut
         };
 
         let table_sql = format!("{}.{}", sql::quote(database), sql::quote(table));
+        // Only the columns the pipeline lists are selected; none listed reads them all.
+        let selected_columns = runnel_core::sources::columns::from_plan(query)?;
+        let select_list =
+            runnel_core::sources::columns::select_list(selected_columns.as_deref(), &sql::quote);
         let (query_sql, params): (String, Vec<MysqlValue>) = if incremental {
             let cursor_col = sql::quote(cursor_field.ok_or(ExecutionError::Configuration)?);
             match &committed_cursor {
                 Some(CursorValue::Integer(n)) => (
                     format!(
-                        "SELECT * FROM {table_sql} WHERE {cursor_col} > ? ORDER BY {cursor_col} ASC"
+                        "SELECT {select_list} FROM {table_sql} WHERE {cursor_col} > ? ORDER BY {cursor_col} ASC"
                     ),
                     vec![MysqlValue::Int(*n)],
                 ),
                 Some(CursorValue::Datetime(dt)) => (
                     format!(
-                        "SELECT * FROM {table_sql} WHERE {cursor_col} > ? ORDER BY {cursor_col} ASC"
+                        "SELECT {select_list} FROM {table_sql} WHERE {cursor_col} > ? ORDER BY {cursor_col} ASC"
                     ),
                     vec![MysqlValue::Bytes(
                         dt.naive_utc()
@@ -797,12 +809,12 @@ fn execute(mut context: SourceRunContext<'_>) -> Result<ExecutionOutcome, Execut
                     )],
                 ),
                 None => (
-                    format!("SELECT * FROM {table_sql} ORDER BY {cursor_col} ASC"),
+                    format!("SELECT {select_list} FROM {table_sql} ORDER BY {cursor_col} ASC"),
                     Vec::new(),
                 ),
             }
         } else {
-            (format!("SELECT * FROM {table_sql}"), Vec::new())
+            (format!("SELECT {select_list} FROM {table_sql}"), Vec::new())
         };
 
         let rows: Vec<Row> = runtime
@@ -1140,6 +1152,55 @@ mod tests {
             plan.streams[0].cursor_kind,
             Some(SourceCursorKind::Datetime)
         );
+    }
+
+    #[test]
+    fn listed_columns_are_validated_offline_and_reach_the_plan() {
+        let _ = register_source();
+        let doc = json!({
+            "api_version": "runnel/v1",
+            "kind": "mysql",
+            "streams": [{
+                "name": "orders",
+                "primary_key": ["id"],
+                "cursor_field": "updated_at",
+                "cursor_kind": "datetime",
+                "json_schema": {"type": "object", "properties": {
+                    "id": {"type": "integer"},
+                    "updated_at": {"type": "string"},
+                    "email": {"type": "string"}
+                }}
+            }]
+        });
+        let pipeline = |columns: Value| {
+            json!({
+                "config": {
+                    "host": "127.0.0.1", "port": 3306, "database": "app",
+                    "username": "reader", "ssl_mode": "disable"
+                },
+                "secrets": { "password": "env:MYSQL_PASSWORD" },
+                "streams": [{ "name": "orders", "sync_mode": "incremental", "columns": columns }]
+            })
+        };
+        let plan = compile_document(&doc, &pipeline(json!(["id", "updated_at"]))).unwrap();
+        assert_eq!(
+            plan.adapter_plan["queries"][0]["columns"],
+            json!(["id", "updated_at"])
+        );
+        assert!(
+            plan.streams[0].json_schema.as_ref().unwrap()["properties"]
+                .get("email")
+                .is_none()
+        );
+        for (columns, code) in [
+            (json!(["id", "updated_at", "nope"]), "RNL-COLUMNS-UNKNOWN"),
+            (json!(["updated_at"]), "RNL-COLUMNS-KEY-OMITTED"),
+            (json!(["id"]), "RNL-COLUMNS-KEY-OMITTED"),
+            (json!([]), "RNL-COLUMNS-INVALID"),
+        ] {
+            let error = compile_document(&doc, &pipeline(columns)).unwrap_err();
+            assert_eq!(error.code, code);
+        }
     }
 
     #[test]

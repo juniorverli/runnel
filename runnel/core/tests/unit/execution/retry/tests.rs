@@ -120,10 +120,10 @@ fn documents(strategies: Value) -> (Value, Value) {
                     "response_filters":[{"type":"HttpResponseFilter","http_codes":[429,503],"action":"RETRY"}],
                     "backoff_strategies":strategies}},
             "record_selector":{"type":"RecordSelector","extractor":{"type":"DpathExtractor","field_path":["items"]}}}}]});
-    let connection = json!({"id":"test","streams":[{"name":"items","sync_mode":"full_refresh"}],
+    let pipeline = json!({"id":"test","streams":[{"name":"items","sync_mode":"full_refresh"}],
         "config":{"factor":"2","max_wait":"30","calls":"2"},
         "secrets":{"secret_wait":"projects/test/secrets/wait/versions/1"}});
-    (source, connection)
+    (source, pipeline)
 }
 
 /// `documents` with one page per record, so each page is one more request.
@@ -136,7 +136,7 @@ fn paged(mut source: Value) -> Value {
 
 #[test]
 fn long_pagination_can_use_an_explicit_larger_run_retry_budget() {
-    let (source, connection) =
+    let (source, pipeline) =
         documents(json!([{"type":"ConstantBackoffStrategy","backoff_time_in_seconds":1}]));
     let source = paged(source);
     let replies = || {
@@ -153,12 +153,12 @@ fn long_pagination_can_use_an_explicit_larger_run_retry_budget() {
         retry_delay: Duration::from_secs(60),
         ..Limits::default()
     };
-    let (outcome, http, _) = run_with(&source, &connection, replies(), &limits);
+    let (outcome, http, _) = run_with(&source, &pipeline, replies(), &limits);
     assert!(outcome.is_ok());
     assert_eq!(http.sent.len(), 23);
     let (outcome, http, _) = run_with(
         &source,
-        &connection,
+        &pipeline,
         replies(),
         &Limits {
             retries: 10,
@@ -171,11 +171,11 @@ fn long_pagination_can_use_an_explicit_larger_run_retry_budget() {
 
 fn run_with(
     source: &Value,
-    connection: &Value,
+    pipeline: &Value,
     replies: Vec<Reply>,
     limits: &Limits,
 ) -> (Result<ExecutionOutcome>, Http, TestClock) {
-    let plan = compile(source, connection).unwrap();
+    let plan = compile(source, pipeline).unwrap();
     let clock = TestClock::default();
     let mut http = Http::new(&clock, replies);
     let outcome = plan.execute(
@@ -194,13 +194,13 @@ fn run_with(
 }
 
 fn run(strategies: Value, replies: Vec<Reply>) -> (Result<ExecutionOutcome>, Http, TestClock) {
-    let (source, connection) = documents(strategies);
-    run_with(&source, &connection, replies, &Limits::default())
+    let (source, pipeline) = documents(strategies);
+    run_with(&source, &pipeline, replies, &Limits::default())
 }
 
 /// The validation codes semantics reports for `source`.
-fn validate(source: &Value, connection: &Value) -> Vec<&'static str> {
-    let references = connection["secrets"]
+fn validate(source: &Value, pipeline: &Value) -> Vec<&'static str> {
+    let references = pipeline["secrets"]
         .as_object()
         .unwrap()
         .keys()
@@ -211,16 +211,16 @@ fn validate(source: &Value, connection: &Value) -> Vec<&'static str> {
         source,
         "",
         &references,
-        connection["config"].as_object().unwrap(),
+        pipeline["config"].as_object().unwrap(),
         &mut errors,
     );
     errors.into_iter().map(|e| e.code).collect()
 }
 
 /// Validation and compilation agree; a rejected source names `code`.
-fn assert_agreement(source: &Value, connection: &Value, code: Option<&str>) {
-    let compiled = compile(source, connection);
-    let codes = validate(source, connection);
+fn assert_agreement(source: &Value, pipeline: &Value, code: Option<&str>) {
+    let compiled = compile(source, pipeline);
+    let codes = validate(source, pipeline);
     assert_eq!(compiled.is_ok(), code.is_none(), "compile: {source}");
     assert_eq!(codes.is_empty(), code.is_none(), "validate: {codes:?}");
     if let Some(code) = code {
@@ -276,12 +276,12 @@ fn wait_time_from_header_reads_seconds_regex_matches_and_http_dates() {
     );
     assert_eq!(http.times(), vec![0.0, 12.0]);
     // A config template may name the header.
-    let (source, mut connection) =
+    let (source, mut pipeline) =
         documents(json!([{"type":"WaitTimeFromHeader","header":"{{ config['wait_header'] }}"}]));
-    connection["config"]["wait_header"] = json!("X-Backoff");
+    pipeline["config"]["wait_header"] = json!("X-Backoff");
     let (_, http, _) = run_with(
         &source,
-        &connection,
+        &pipeline,
         vec![status(429, vec![("x-backoff", "3")]), ok()],
         &Limits::default(),
     );
@@ -359,12 +359,12 @@ fn wait_until_time_from_header_waits_for_the_epoch_time_with_min_wait() {
     assert_eq!(case(strategy(None), Some(epoch(-100))), 1.0);
     assert_eq!(case(strategy(None), Some("CANARY".into())), 1.0);
     // An interpolated regex extracts the time.
-    let (source, mut connection) = documents(json!([{"type":"WaitUntilTimeFromHeader",
+    let (source, mut pipeline) = documents(json!([{"type":"WaitUntilTimeFromHeader",
         "header":"X-Reset","regex":"{{ config['reset_regex'] }}"}]));
-    connection["config"]["reset_regex"] = json!("[0-9]+");
+    pipeline["config"]["reset_regex"] = json!("[0-9]+");
     let (_, http, _) = run_with(
         &source,
-        &connection,
+        &pipeline,
         vec![
             (
                 429,
@@ -427,14 +427,14 @@ fn a_wait_that_does_not_fit_the_remaining_budget_fails_before_waiting() {
     );
     assert_eq!((http.sent.len(), clock.elapsed_secs()), (1, 0.0));
     // The total retry delay budget.
-    let (source, connection) = documents(strategy);
+    let (source, pipeline) = documents(strategy);
     let limits = Limits {
         retry_delay: Duration::from_secs(10),
         ..Limits::default()
     };
     let (outcome, http, clock) = run_with(
         &source,
-        &connection,
+        &pipeline,
         vec![
             status(429, vec![("retry-after", "6")]),
             status(429, vec![("retry-after", "6")]),
@@ -487,8 +487,8 @@ fn backoff_validation_and_compilation_agree() {
             {"type":"ExponentialBackoffStrategy"},{"type":"ConstantBackoffStrategy","backoff_time_in_seconds":1}]),
     ];
     for strategies in accepted {
-        let (source, connection) = documents(strategies);
-        assert_agreement(&source, &connection, None);
+        let (source, pipeline) = documents(strategies);
+        assert_agreement(&source, &pipeline, None);
     }
     let unsupported = "RNL-RETRY-BACKOFF-UNSUPPORTED";
     let template = "RNL-RETRY-BACKOFF-TEMPLATE-UNSUPPORTED";
@@ -551,8 +551,8 @@ fn backoff_validation_and_compilation_agree() {
         ),
     ];
     for (strategies, code) in rejected {
-        let (source, connection) = documents(strategies);
-        assert_agreement(&source, &connection, Some(code));
+        let (source, pipeline) = documents(strategies);
+        assert_agreement(&source, &pipeline, Some(code));
     }
 }
 
@@ -563,11 +563,11 @@ fn budget(policies: Value) -> Value {
 }
 
 fn with_budget(budget: Value) -> (Value, Value) {
-    let (source, connection) =
+    let (source, pipeline) =
         documents(json!([{"type":"ConstantBackoffStrategy","backoff_time_in_seconds":1}]));
     let mut source = paged(source);
     source["api_budget"] = budget;
-    (source, connection)
+    (source, pipeline)
 }
 
 fn pages(n: u64) -> Vec<Reply> {
@@ -592,8 +592,8 @@ fn budget_limits() -> Limits {
 }
 
 fn budget_times(budget: Value, replies: Vec<Reply>) -> (Result<ExecutionOutcome>, Vec<f64>) {
-    let (source, connection) = with_budget(budget);
-    let (outcome, http, _) = run_with(&source, &connection, replies, &budget_limits());
+    let (source, pipeline) = with_budget(budget);
+    let (outcome, http, _) = run_with(&source, &pipeline, replies, &budget_limits());
     (outcome, http.times())
 }
 
@@ -655,11 +655,11 @@ fn the_first_matching_policy_governs_and_unmatched_requests_are_unlimited() {
     );
     assert_eq!(times, vec![0.0, 0.0, 0.0]);
     // Request headers match case-insensitively by name.
-    let (mut source, connection) = with_budget(budget(json!([fixed(
+    let (mut source, pipeline) = with_budget(budget(json!([fixed(
         json!([{"headers":{"X-Tenant":"a"}}])
     )])));
     source["streams"][0]["retriever"]["requester"]["request_headers"] = json!({"x-tenant":"a"});
-    let (_, http, _) = run_with(&source, &connection, pages(2), &Limits::default());
+    let (_, http, _) = run_with(&source, &pipeline, pages(2), &Limits::default());
     assert_eq!(http.times(), vec![0.0, 30.0]);
     // An earlier unlimited policy shadows a later limit.
     let (_, times) = budget_times(
@@ -759,8 +759,8 @@ fn api_budget_validation_and_compilation_agree() {
             "ratelimit_reset_header":"X-Reset","ratelimit_remaining_header":"X-Left","status_codes_for_ratelimit_hit":[429,503]}),
     ];
     for b in accepted {
-        let (source, connection) = with_budget(b);
-        assert_agreement(&source, &connection, None);
+        let (source, pipeline) = with_budget(b);
+        assert_agreement(&source, &pipeline, None);
     }
     let policy = "RNL-API-BUDGET-POLICY-INVALID";
     let matcher = "RNL-API-BUDGET-MATCHER-UNSUPPORTED";
@@ -822,8 +822,8 @@ fn api_budget_validation_and_compilation_agree() {
         ),
     ];
     for (b, code) in rejected {
-        let (source, connection) = with_budget(b);
-        assert_agreement(&source, &connection, Some(code));
+        let (source, pipeline) = with_budget(b);
+        assert_agreement(&source, &pipeline, Some(code));
     }
 }
 
@@ -856,14 +856,14 @@ fn token_endpoint_retries_keep_their_constant_one_second_backoff() {
 
 #[test]
 fn a_retry_filter_without_strategies_uses_the_cdk_default_backoff() {
-    let (mut source, connection) = documents(json!([]));
+    let (mut source, pipeline) = documents(json!([]));
     source["streams"][0]["retriever"]["requester"]["error_handler"]
         .as_object_mut()
         .unwrap()
         .remove("backoff_strategies");
     let (outcome, http, _) = run_with(
         &source,
-        &connection,
+        &pipeline,
         vec![status(503, vec![]), status(503, vec![]), ok()],
         &Limits::default(),
     );
@@ -968,8 +968,8 @@ fn backoff_and_budget_waits_stop_on_cancellation() {
     let response = documents(
         json!([{"type":"WaitTimeFromResponse", "wait_time_in_seconds":"{{ headers.get('Wait', '20') }}"}]),
     );
-    for (source, connection) in [backoff, budgeted, response] {
-        let plan = compile(&source, &connection).unwrap();
+    for (source, pipeline) in [backoff, budgeted, response] {
+        let plan = compile(&source, &pipeline).unwrap();
         let clock = TestClock::default();
         let mut http = Http::new(&clock, vec![status(503, vec![]), ok(), ok()]);
         let outcome = plan.execute_with_cursor_state(
@@ -992,7 +992,7 @@ fn backoff_and_budget_waits_stop_on_cancellation() {
 
 #[test]
 fn source_failures_retain_status_category_action_and_attempts() {
-    let (mut source, connection) = documents(json!([
+    let (mut source, pipeline) = documents(json!([
         {"type":"ConstantBackoffStrategy","backoff_time_in_seconds":0}
     ]));
     source["streams"][0]["retriever"]["requester"]["error_handler"]["response_filters"] = json!([]);
@@ -1063,7 +1063,7 @@ fn source_failures_retain_status_category_action_and_attempts() {
             ..Limits::default()
         };
         let replies = vec![status(code, vec![("authorization", "CANARY-header")]); 2];
-        let (result, http, _) = run_with(&source, &connection, replies, &limits);
+        let (result, http, _) = run_with(&source, &pipeline, replies, &limits);
         let error = result.err().unwrap();
         let diagnostic = error.source_http_diagnostic().unwrap();
         let exhausted = action != SourceHttpAction::Fail;
@@ -1097,7 +1097,7 @@ fn configured_failure_type_only_overrides_fail_and_messages_never_escape() {
         ("RETRY", SourceHttpFailureCategory::TransientError),
         ("RATE_LIMITED", SourceHttpFailureCategory::TransientError),
     ] {
-        let (mut source, connection) = documents(json!([
+        let (mut source, pipeline) = documents(json!([
             {"type":"ConstantBackoffStrategy","backoff_time_in_seconds":0}
         ]));
         let handler = &mut source["streams"][0]["retriever"]["requester"]["error_handler"];
@@ -1108,7 +1108,7 @@ fn configured_failure_type_only_overrides_fail_and_messages_never_escape() {
         }]);
         let (result, _, _) = run_with(
             &source,
-            &connection,
+            &pipeline,
             vec![(429, vec![], json!({"token":"CANARY-body"}))],
             &Limits::default(),
         );
@@ -1225,7 +1225,7 @@ fn source_diagnostic_rejects_unbounded_persisted_evidence() {
 
 #[test]
 fn the_shared_retry_attempt_cap_retains_the_current_page_failure() {
-    let (source, connection) = documents(json!([
+    let (source, pipeline) = documents(json!([
         {"type":"ConstantBackoffStrategy","backoff_time_in_seconds":0}
     ]));
     let limits = Limits {
@@ -1234,7 +1234,7 @@ fn the_shared_retry_attempt_cap_retains_the_current_page_failure() {
     };
     let (result, http, _) = run_with(
         &paged(source),
-        &connection,
+        &pipeline,
         vec![status(503, vec![]), ok(), status(429, vec![])],
         &limits,
     );
@@ -1256,7 +1256,7 @@ fn the_shared_retry_attempt_cap_retains_the_current_page_failure() {
 
 #[test]
 fn a_request_limit_remains_distinct_from_retry_attempt_exhaustion() {
-    let (source, connection) = documents(json!([
+    let (source, pipeline) = documents(json!([
         {"type":"ConstantBackoffStrategy","backoff_time_in_seconds":0}
     ]));
     let limits = Limits {
@@ -1264,12 +1264,7 @@ fn a_request_limit_remains_distinct_from_retry_attempt_exhaustion() {
         retries: 1,
         ..Limits::default()
     };
-    let (result, http, _) = run_with(
-        &source,
-        &connection,
-        vec![status(503, vec![]), ok()],
-        &limits,
-    );
+    let (result, http, _) = run_with(&source, &pipeline, vec![status(503, vec![]), ok()], &limits);
     assert!(
         result
             .as_ref()
@@ -1364,14 +1359,14 @@ fn default_and_composite_filters_share_one_ordered_backoff_allocation() {
 
 #[test]
 fn extension_statuses_retry_and_retain_valid_bounded_diagnostics() {
-    let (mut source, connection) = documents(json!([
+    let (mut source, pipeline) = documents(json!([
         {"type":"ConstantBackoffStrategy","backoff_time_in_seconds":0}
     ]));
     source["streams"][0]["retriever"]["requester"]["error_handler"]["response_filters"] = json!([]);
     for code in [600, 999] {
         let (result, http, _) = run_with(
             &source,
-            &connection,
+            &pipeline,
             vec![status(code, vec![]), ok()],
             &Limits::default(),
         );
@@ -1379,7 +1374,7 @@ fn extension_statuses_retry_and_retain_valid_bounded_diagnostics() {
         assert_eq!(http.sent.len(), 2);
         let (result, http, _) = run_with(
             &source,
-            &connection,
+            &pipeline,
             vec![status(code, vec![])],
             &Limits {
                 retries: 0,
@@ -1445,10 +1440,10 @@ fn bounded_retry_stops_keep_http_context_without_another_effect() {
             ExecutionError::WaitExceedsMaximum,
         ),
     ] {
-        let (source, connection) = documents(json!([strategy]));
+        let (source, pipeline) = documents(json!([strategy]));
         let (result, http, clock) = run_with(
             &source,
-            &connection,
+            &pipeline,
             vec![
                 status(
                     429,
@@ -1483,7 +1478,7 @@ fn bounded_retry_stops_keep_http_context_without_another_effect() {
 
 #[test]
 fn a_completed_retry_wait_preserves_context_at_request_and_byte_bounds() {
-    let (source, connection) = documents(json!([
+    let (source, pipeline) = documents(json!([
         {"type":"ConstantBackoffStrategy","backoff_time_in_seconds":1}
     ]));
     for limits in [
@@ -1496,12 +1491,8 @@ fn a_completed_retry_wait_preserves_context_at_request_and_byte_bounds() {
             ..Limits::default()
         },
     ] {
-        let (result, http, clock) = run_with(
-            &source,
-            &connection,
-            vec![status(503, vec![]), ok()],
-            &limits,
-        );
+        let (result, http, clock) =
+            run_with(&source, &pipeline, vec![status(503, vec![]), ok()], &limits);
         let error = result.err().unwrap();
         assert_eq!(error.primary_error(), &ExecutionError::Budget);
         let diagnostic = error.source_http_diagnostic().unwrap();
@@ -1527,10 +1518,10 @@ fn a_completed_retry_wait_preserves_context_when_the_clock_reaches_the_deadline(
             self.0.sleep(wait + Duration::from_secs(1));
         }
     }
-    let (source, connection) = documents(json!([
+    let (source, pipeline) = documents(json!([
         {"type":"ConstantBackoffStrategy","backoff_time_in_seconds":1}
     ]));
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     let clock = TestClock::default();
     let mut http = Http::new(&clock, vec![status(503, vec![]), ok()]);
     let error = plan
@@ -1559,12 +1550,12 @@ fn a_completed_retry_wait_preserves_context_when_the_clock_reaches_the_deadline(
 
 #[test]
 fn a_successful_page_discards_retry_context_before_later_budget_stops() {
-    let (source, connection) = documents(json!([
+    let (source, pipeline) = documents(json!([
         {"type":"ConstantBackoffStrategy","backoff_time_in_seconds":0}
     ]));
     let (result, http, _) = run_with(
         &paged(source),
-        &connection,
+        &pipeline,
         vec![status(503, vec![]), ok(), ok()],
         &Limits {
             requests: 2,
@@ -1579,12 +1570,12 @@ fn a_successful_page_discards_retry_context_before_later_budget_stops() {
 
 #[test]
 fn a_bound_before_any_http_attempt_has_no_context() {
-    let (source, connection) = documents(json!([
+    let (source, pipeline) = documents(json!([
         {"type":"ConstantBackoffStrategy","backoff_time_in_seconds":0}
     ]));
     let (result, http, clock) = run_with(
         &source,
-        &connection,
+        &pipeline,
         vec![ok()],
         &Limits {
             elapsed: Duration::ZERO,
@@ -1598,7 +1589,7 @@ fn a_bound_before_any_http_attempt_has_no_context() {
 
 #[test]
 fn an_oversized_success_replaces_stale_failure_before_predicates_are_evaluated() {
-    let (mut source, connection) = documents(json!([
+    let (mut source, pipeline) = documents(json!([
         {"type":"ConstantBackoffStrategy","backoff_time_in_seconds":0}
     ]));
     source["streams"][0]["retriever"]["requester"]["error_handler"]["response_filters"] = json!([
@@ -1607,7 +1598,7 @@ fn an_oversized_success_replaces_stale_failure_before_predicates_are_evaluated()
     ]);
     let (result, http, _) = run_with(
         &source,
-        &connection,
+        &pipeline,
         vec![status(503, vec![]), ok()],
         &Limits {
             response_bytes: 2,
@@ -1628,12 +1619,12 @@ fn an_oversized_success_replaces_stale_failure_before_predicates_are_evaluated()
 
 #[test]
 fn a_transport_retry_wait_stop_retains_absent_status_and_actual_attempts() {
-    let (source, connection) = documents(json!([
+    let (source, pipeline) = documents(json!([
         {"type":"ConstantBackoffStrategy","backoff_time_in_seconds":3}
     ]));
     let (result, http, clock) = run_with(
         &source,
-        &connection,
+        &pipeline,
         vec![],
         &Limits {
             retry_delay: Duration::from_secs(2),
@@ -1670,10 +1661,10 @@ fn response_budget_metadata_uses_current_status_and_actual_attempts() {
             }
         }
     }
-    let (source, connection) = documents(json!([
+    let (source, pipeline) = documents(json!([
         {"type":"ConstantBackoffStrategy","backoff_time_in_seconds":0}
     ]));
-    let plan = compile(&source, &connection).unwrap();
+    let plan = compile(&source, &pipeline).unwrap();
     for current_status in [200, 503] {
         for earlier_failure in [false, true] {
             let clock = TestClock::default();

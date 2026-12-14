@@ -1,4 +1,4 @@
-//! Bounded inline run history for the connection commit pointer (AD-4).
+//! Bounded inline run history for the pipeline commit pointer (AD-4).
 //!
 //! The pointer keeps only a recent window of `history`, `terminal_outcomes`,
 //! and `state_reset_audits` inline. When any of those lists grows past its
@@ -29,7 +29,7 @@
 //!
 //! Readers that look up a run, an outcome, or a reset by ID check the inline
 //! window first and then walk the chain from the head. Each hop verifies the
-//! segment's exact path, generation, size, digest, schema version, connection,
+//! segment's exact path, generation, size, digest, schema version, pipeline,
 //! and sequence; the sequence strictly decreases to 1, so the walk is bounded
 //! by the head's sequence. Any missing or corrupt segment fails closed.
 use super::{
@@ -77,7 +77,7 @@ pub struct ArchiveRef {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ArchiveSegment {
     pub schema_version: u32,
-    pub connection_id: String,
+    pub pipeline_id: String,
     pub sequence: u64,
     pub parent: Option<ArchiveRef>,
     #[serde(default)]
@@ -88,11 +88,11 @@ pub struct ArchiveSegment {
     pub state_reset_audits: Vec<StateResetAudit>,
 }
 
-/// Deterministic, content-addressed segment path under the connection prefix.
+/// Deterministic, content-addressed segment path under the pipeline prefix.
 /// Identical content always lands on the same path, so a retry after a crash
 /// reuses the orphan; different content never collides with it.
-pub fn archive_segment_path(connection_id: &str, sequence: u64, sha256: &str) -> String {
-    format!("connections/{connection_id}/pointer-archive/{sequence}-{sha256}.json")
+pub fn archive_segment_path(pipeline_id: &str, sequence: u64, sha256: &str) -> String {
+    format!("pipelines/{pipeline_id}/pointer-archive/{sequence}-{sha256}.json")
 }
 
 impl CommitPointer {
@@ -197,7 +197,7 @@ fn json_len<T: Serialize + ?Sized>(value: &T) -> Result<usize, CommitError> {
         .map_err(|_| CommitError::InvalidPointer)
 }
 
-/// The largest ref a head can serialize to: longest connection ID and
+/// The largest ref a head can serialize to: longest pipeline ID and
 /// sequence, widest numbers.
 fn placeholder_head() -> ArchiveRef {
     ArchiveRef {
@@ -344,25 +344,25 @@ fn segment_batches(overflow: Overflow) -> Result<Vec<Overflow>, CommitError> {
 /// cannot be stored.
 pub fn archive_overflow<S: CommitControlPort + ?Sized>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     pointer: &mut CommitPointer,
     timeout: std::time::Duration,
 ) -> Result<(), CommitError> {
     let mut history = super::HistoryReadContext::new(timeout, None);
-    archive_overflow_with_history(store, connection_id, pointer, timeout, &mut history)
+    archive_overflow_with_history(store, pipeline_id, pointer, timeout, &mut history)
         .map_err(super::history_read::compatibility_error)
 }
 
 pub fn archive_overflow_with_history<S: CommitControlPort + ?Sized>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     pointer: &mut CommitPointer,
     timeout: std::time::Duration,
     history: &mut super::HistoryReadContext<'_>,
 ) -> Result<(), CommitError> {
     history.check()?;
-    if !valid_segment(connection_id) {
-        return Err(CommitError::InvalidConnectionId);
+    if !valid_segment(pipeline_id) {
+        return Err(CommitError::InvalidPipelineId);
     }
     let Some(overflow) = split_overflow(pointer)? else {
         return Ok(());
@@ -377,7 +377,7 @@ pub fn archive_overflow_with_history<S: CommitControlPort + ?Sized>(
             .ok_or(CommitError::InvalidPointer)?;
         let segment = ArchiveSegment {
             schema_version: ARCHIVE_SCHEMA_VERSION,
-            connection_id: connection_id.to_owned(),
+            pipeline_id: pipeline_id.to_owned(),
             sequence,
             parent: head.take(),
             history: history_entries,
@@ -389,7 +389,7 @@ pub fn archive_overflow_with_history<S: CommitControlPort + ?Sized>(
             return Err(CommitError::ArchiveEntryTooLarge);
         }
         let sha256 = hex::encode(sha2::Sha256::digest(&bytes));
-        let path = archive_segment_path(connection_id, sequence, &sha256);
+        let path = archive_segment_path(pipeline_id, sequence, &sha256);
         let generation = match history.complete(store.create_immutable(
             &path,
             bytes.clone(),
@@ -410,13 +410,13 @@ pub fn archive_overflow_with_history<S: CommitControlPort + ?Sized>(
             bytes: bytes.len() as u64,
             sequence,
         };
-        additions.add_segment(connection_id, reference.clone(), &segment.terminal_outcomes);
+        additions.add_segment(pipeline_id, reference.clone(), &segment.terminal_outcomes);
         head = Some(reference);
     }
     // The run index covering the new head, written before the same CAS (see `run_index`).
     let index = super::run_index::extend_for_archive(
         store,
-        connection_id,
+        pipeline_id,
         pointer.archive_head.as_ref(),
         pointer.run_index.clone(),
         additions,
@@ -437,23 +437,23 @@ pub fn archive_overflow_with_history<S: CommitControlPort + ?Sized>(
 }
 
 /// Read one segment and verify it against its exact ref: path, generation,
-/// size, digest, schema version, connection identity, and parent sequence.
+/// size, digest, schema version, pipeline identity, and parent sequence.
 ///
 /// # Errors
 /// `InvalidPointer` when the segment is missing, corrupt, or mismatched.
 pub fn read_archive_segment<S: CommitControlPort + ?Sized>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     reference: &ArchiveRef,
     timeout: std::time::Duration,
 ) -> Result<ArchiveSegment, CommitError> {
-    if !valid_segment(connection_id)
+    if !valid_segment(pipeline_id)
         || reference.sequence == 0
         || reference.generation == 0
         || !valid_digest(&reference.sha256)
         || reference.bytes > MAX_ARCHIVE_SEGMENT_BYTES as u64
         || reference.path
-            != archive_segment_path(connection_id, reference.sequence, &reference.sha256)
+            != archive_segment_path(pipeline_id, reference.sequence, &reference.sha256)
     {
         return Err(CommitError::InvalidPointer);
     }
@@ -469,7 +469,7 @@ pub fn read_archive_segment<S: CommitControlPort + ?Sized>(
         serde_json::from_slice(&bytes).map_err(|_| CommitError::InvalidPointer)?;
     let expected_parent = Some(reference.sequence - 1).filter(|sequence| *sequence > 0);
     if segment.schema_version != ARCHIVE_SCHEMA_VERSION
-        || segment.connection_id != connection_id
+        || segment.pipeline_id != pipeline_id
         || segment.sequence != reference.sequence
         || segment.parent.as_ref().map(|parent| parent.sequence) != expected_parent
         || (segment.history.is_empty()
@@ -484,7 +484,7 @@ pub fn read_archive_segment<S: CommitControlPort + ?Sized>(
 /// Visit segments newest to oldest until `visit` returns a value.
 pub(super) fn walk_with_history<S, T>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     head: Option<&ArchiveRef>,
     timeout: std::time::Duration,
     history: &mut super::HistoryReadContext<'_>,
@@ -495,7 +495,7 @@ where
 {
     walk_with_history_store(
         store,
-        connection_id,
+        pipeline_id,
         head,
         timeout,
         history,
@@ -506,7 +506,7 @@ where
 /// Store-aware traversal for nested record verification without retaining whole history.
 pub(super) fn walk_with_history_store<S, T>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     head: Option<&ArchiveRef>,
     timeout: std::time::Duration,
     history: &mut super::HistoryReadContext<'_>,
@@ -524,7 +524,7 @@ where
     while let Some(reference) = next {
         history.start_segment(reference.sequence)?;
         let read_timeout = history.timeout(timeout)?;
-        let segment = read_archive_segment(store, connection_id, &reference, read_timeout);
+        let segment = read_archive_segment(store, pipeline_id, &reference, read_timeout);
         // A late completed read must never lead to a claim or an early-match success.
         history.check()?;
         let mut segment = segment.map_err(|error| history.segment_error(error))?;
@@ -548,27 +548,20 @@ where
 /// segment read and verification errors.
 pub fn find_terminal_outcome<S: CommitControlPort + ?Sized>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     pointer: &CommitPointer,
     timeout: std::time::Duration,
     matches: impl FnMut(&ObjectRef) -> bool,
 ) -> Result<Option<ObjectRef>, CommitError> {
     let mut history = super::HistoryReadContext::new(timeout, None);
-    find_terminal_outcome_with_history(
-        store,
-        connection_id,
-        pointer,
-        timeout,
-        &mut history,
-        matches,
-    )
-    .map_err(super::history_read::compatibility_error)
+    find_terminal_outcome_with_history(store, pipeline_id, pointer, timeout, &mut history, matches)
+        .map_err(super::history_read::compatibility_error)
 }
 
 /// The context-taking form shares a deadline and cancellation across nested lookups.
 pub fn find_terminal_outcome_with_history<S: CommitControlPort + ?Sized>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     pointer: &CommitPointer,
     timeout: std::time::Duration,
     history: &mut super::HistoryReadContext<'_>,
@@ -581,7 +574,7 @@ pub fn find_terminal_outcome_with_history<S: CommitControlPort + ?Sized>(
     }
     walk_with_history(
         store,
-        connection_id,
+        pipeline_id,
         pointer.archive_head.as_ref(),
         timeout,
         history,
@@ -607,7 +600,7 @@ fn newest_match(
 /// against its exact ref and counted like a walk's.
 pub(super) fn visit_listed<S, T>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     segments: &[ArchiveRef],
     timeout: std::time::Duration,
     history: &mut super::HistoryReadContext<'_>,
@@ -623,7 +616,7 @@ where
     for reference in segments {
         history.start_segment(reference.sequence)?;
         let read_timeout = history.timeout(timeout)?;
-        let segment = read_archive_segment(store, connection_id, reference, read_timeout);
+        let segment = read_archive_segment(store, pipeline_id, reference, read_timeout);
         history.check()?;
         let segment = segment.map_err(|error| history.segment_error(error))?;
         history.verified_segment();
@@ -645,7 +638,7 @@ where
 /// As [`find_terminal_outcome`].
 pub(crate) fn find_run_outcome_with_history<S: CommitControlPort + ?Sized>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     pointer: &CommitPointer,
     run_id: &str,
     timeout: std::time::Duration,
@@ -657,19 +650,13 @@ pub(crate) fn find_run_outcome_with_history<S: CommitControlPort + ?Sized>(
         history.check()?;
         return Ok(Some(found.clone()));
     }
-    match super::run_index::listed_segments(
-        store,
-        connection_id,
-        pointer,
-        run_id,
-        timeout,
-        history,
-    )? {
+    match super::run_index::listed_segments(store, pipeline_id, pointer, run_id, timeout, history)?
+    {
         Some(super::run_index::Listed::Absent) => return Ok(None),
         Some(super::run_index::Listed::Segments(segments)) => {
             match visit_listed(
                 store,
-                connection_id,
+                pipeline_id,
                 &segments,
                 timeout,
                 history,
@@ -684,7 +671,7 @@ pub(crate) fn find_run_outcome_with_history<S: CommitControlPort + ?Sized>(
     }
     walk_with_history(
         store,
-        connection_id,
+        pipeline_id,
         pointer.archive_head.as_ref(),
         timeout,
         history,
@@ -698,7 +685,7 @@ pub(crate) fn find_run_outcome_with_history<S: CommitControlPort + ?Sized>(
 /// As [`find_terminal_outcome`].
 pub fn find_run_terminal_outcome<S: CommitControlPort + ?Sized>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     pointer: &CommitPointer,
     run_id: &str,
     timeout: std::time::Duration,
@@ -706,7 +693,7 @@ pub fn find_run_terminal_outcome<S: CommitControlPort + ?Sized>(
     let mut history = super::HistoryReadContext::new(timeout, None);
     find_run_terminal_outcome_with_history(
         store,
-        connection_id,
+        pipeline_id,
         pointer,
         run_id,
         timeout,
@@ -718,7 +705,7 @@ pub fn find_run_terminal_outcome<S: CommitControlPort + ?Sized>(
 /// The context-taking form shares a deadline and cancellation across nested lookups.
 pub fn find_run_terminal_outcome_with_history<S: CommitControlPort + ?Sized>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     pointer: &CommitPointer,
     run_id: &str,
     timeout: std::time::Duration,
@@ -727,21 +714,21 @@ pub fn find_run_terminal_outcome_with_history<S: CommitControlPort + ?Sized>(
     history.check()?;
     find_run_outcome_with_history(
         store,
-        connection_id,
+        pipeline_id,
         pointer,
         run_id,
         timeout,
         history,
-        |reference| run_terminal_ref(reference, connection_id, run_id),
+        |reference| run_terminal_ref(reference, pipeline_id, run_id),
     )
 }
 
 /// Whether a ref is a terminal record of `run_id` under a known prefix.
-pub(crate) fn run_terminal_ref(reference: &ObjectRef, connection_id: &str, run_id: &str) -> bool {
+pub(crate) fn run_terminal_ref(reference: &ObjectRef, pipeline_id: &str, run_id: &str) -> bool {
     let parts: Vec<_> = reference.path.split('/').collect();
     parts.len() == 4
         && super::is_terminal_record_prefix(parts[0])
-        && parts[1] == connection_id
+        && parts[1] == pipeline_id
         && parts[2] == run_id
 }
 
@@ -751,7 +738,7 @@ pub(crate) fn run_terminal_ref(reference: &ObjectRef, connection_id: &str, run_i
 /// Segment read and verification errors.
 pub fn find_state_reset_audit<S: CommitControlPort + ?Sized>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     pointer: &CommitPointer,
     reset_id: &str,
     timeout: std::time::Duration,
@@ -759,7 +746,7 @@ pub fn find_state_reset_audit<S: CommitControlPort + ?Sized>(
     let mut history = super::HistoryReadContext::new(timeout, None);
     find_state_reset_audit_with_history(
         store,
-        connection_id,
+        pipeline_id,
         pointer,
         reset_id,
         timeout,
@@ -771,7 +758,7 @@ pub fn find_state_reset_audit<S: CommitControlPort + ?Sized>(
 /// The context-taking form shares a deadline and cancellation across nested lookups.
 pub fn find_state_reset_audit_with_history<S: CommitControlPort + ?Sized>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     pointer: &CommitPointer,
     reset_id: &str,
     timeout: std::time::Duration,
@@ -791,7 +778,7 @@ pub fn find_state_reset_audit_with_history<S: CommitControlPort + ?Sized>(
     }
     walk_with_history(
         store,
-        connection_id,
+        pipeline_id,
         pointer.archive_head.as_ref(),
         timeout,
         history,
@@ -808,20 +795,20 @@ pub fn find_state_reset_audit_with_history<S: CommitControlPort + ?Sized>(
 /// Segment read and verification errors.
 pub fn find_committed_runs<S: CommitControlPort + ?Sized>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     pointer: &CommitPointer,
     run_id: &str,
     timeout: std::time::Duration,
 ) -> Result<Vec<CommittedRun>, CommitError> {
     let mut history = super::HistoryReadContext::new(timeout, None);
-    find_committed_runs_with_history(store, connection_id, pointer, run_id, timeout, &mut history)
+    find_committed_runs_with_history(store, pipeline_id, pointer, run_id, timeout, &mut history)
         .map_err(super::history_read::compatibility_error)
 }
 
 /// The context-taking form shares a deadline and cancellation across nested lookups.
 pub fn find_committed_runs_with_history<S: CommitControlPort + ?Sized>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     pointer: &CommitPointer,
     run_id: &str,
     timeout: std::time::Duration,
@@ -844,7 +831,7 @@ pub fn find_committed_runs_with_history<S: CommitControlPort + ?Sized>(
     }
     walk_with_history(
         store,
-        connection_id,
+        pipeline_id,
         pointer.archive_head.as_ref(),
         timeout,
         history,

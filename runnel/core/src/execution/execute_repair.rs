@@ -16,7 +16,7 @@ use std::collections::BTreeMap;
 pub enum RepairRunOutcome {
     /// The repair is complete: nothing was claimed, requested or written.
     AlreadyComplete { id: String },
-    /// A run held the connection for the repair and committed what it read. Its report says how
+    /// A run held the pipeline for the repair and committed what it read. Its report says how
     /// many windows it read and how many rows each of the counts holds.
     Ran(Box<CommittedExecution>),
 }
@@ -40,7 +40,7 @@ impl ExecutionPlan {
             && self.destination_write_modes.first() == Some(&WriteMode::Append)
     }
 
-    /// Run the repair this plan was given: claim the connection with the repair's entry, read the
+    /// Run the repair this plan was given: claim the pipeline with the repair's entry, read the
     /// windows the entry has not committed from the first of them, commit each with its progress,
     /// and end the run with an ordinary commit that carries no object and no cursor.
     ///
@@ -57,7 +57,7 @@ impl ExecutionPlan {
     pub fn execute_repair_and_commit<S: CompletingRecordSink>(
         &self,
         store: &mut impl CommitControlPort,
-        connection_id: &str,
+        pipeline_id: &str,
         attempt_id: String,
         owner: &str,
         lease_policy: LeasePolicy,
@@ -87,7 +87,7 @@ impl ExecutionPlan {
             ))?;
         self.execute_and_commit(
             store,
-            connection_id,
+            pipeline_id,
             run_id,
             attempt_id,
             owner,
@@ -107,13 +107,13 @@ impl ExecutionPlan {
     }
 }
 
-/// Claim the connection for the next run of `resolution`'s repair, with the lease timing every
+/// Claim the pipeline for the next run of `resolution`'s repair, with the lease timing every
 /// executor needs and what the windows start from.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn claim_repair<S: CommitControlPort>(
     resolution: &RepairResolution,
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     attempt_id: &str,
     owner: &str,
     lease_policy: LeasePolicy,
@@ -130,7 +130,7 @@ pub(super) fn claim_repair<S: CommitControlPort>(
         .lease_deadline(claimed_at)
         .map_err(CommittedExecutionError::Commit)?;
     let request = RepairClaimRequest {
-        connection_id,
+        pipeline_id,
         attempt_id,
         owner,
         now: claimed_at,

@@ -41,7 +41,7 @@ if a streaming mode stops being flat or a dedup mode exceeds its budget.
   binary uses the counting allocator, so other test binaries are unaffected.
 - Each scenario resets the peak before its run. A reported peak is the highest live
   heap during the run minus the live heap at its start. The window runs from sink
-  construction to the connection-pointer commit.
+  construction to the pipeline-pointer commit.
 - The input is deterministic: 12-field rows of about 380 bytes of JSON each, served
   1,000 rows per HTTP page. The `date` cursor column is declared `format: date`,
   because dedup modes require a typed cursor column, so it is written
@@ -150,7 +150,7 @@ waiting for later windows. A failed current window may have staged pages, as in
 sequential execution, but it never publishes a checkpoint. Cancellation, deadline
 expiry, lease loss, and sink failure close queues and wake blocked producers.
 These queue bounds are asserted by Rust stress tests; they are not a new RSS or
-allocator measurement of the complete parallel pipeline.
+allocator measurement of the complete parallel path.
 
 HTTP response capacity is reserved separately before dispatch. A worker waits
 when a peer's unsettled reservation temporarily leaves less than its requested
@@ -175,7 +175,7 @@ above, and from `max_partitions` (the count of partitions).
 - **The budget.** 64 MiB by default across the run. Each row is charged before it is
   retained. A row that would pass the budget fails the run with a budget error before
   any child request or page, so no partial publication follows. It is a fixed bound,
-  not a connection option. Streams with a parent run serially:
+  not a pipeline option. Streams with a parent run serially:
   `parallel_streams_supported` (`runnel/core/src/execution/runner.rs`) refuses
   the parallel path for any stream that resolves a parent, so one run never holds two
   copies of a parent for concurrent children. A number is charged for its retained digits too (the
@@ -378,7 +378,7 @@ shows, and that a sizing decision must keep in mind:
   rows include the harness's copy of the response; over the production client (the gate rows
   below) the same pages take 0.94 MiB of heap and the response never exists whole.
 - **The estimate now tracks the heap on the buffered path** (heap / estimate between 0.85 and 1.6
-  is asserted; it was 3x to 8x). Size a connection that must buffer by the budget: a page of tiny
+  is asserted; it was 3x to 8x). Size a pipeline that must buffer by the budget: a page of tiny
   objects costs about 700 bytes of heap per object, so a 4 MiB page of them needs about 230 MiB. A
   page that reads the response and outgrows `--memory-limit-bytes` fails with a budget error and
   `memory_estimate.rejections >= 1`; raise `--memory-limit-bytes`, `resources.batch_bytes` and
@@ -395,7 +395,7 @@ budget. Measured through the gate (40,000 wide rows, about 13 MiB of JSON lines)
 against a 124 MiB estimate (1.6x), 263 MiB of cgroup memory. At four times the rows the budget
 refuses the report (budget error, 237 MiB of heap reached first), so the default budget stops a
 report before it takes a 512 MiB instance. The estimate still undercounts this path by about 1.6x,
-and a connection that raised `--memory-limit-bytes` for its reports has to leave that much room.
+and a pipeline that raised `--memory-limit-bytes` for its reports has to leave that much room.
 
 What helps without a code change: a provider page size that keeps responses small,
 JSON lines or CSV when the provider offers them, a cursor in a header or a count paginator
@@ -589,7 +589,7 @@ read.
 (16 MiB or more), `threads` (1 to 256), `temp_directory` and
 `max_temp_directory_bytes` (1 MiB or more). They are validated offline and applied to
 the writer connection before its first statement. They are not part of the commit
-identity, but the digest of the Connection's `destination` block covers every field, so adding one
+identity, but the digest of the Pipeline's `destination` block covers every field, so adding one
 changes `destination_sha256` like any other edit (apply Terraform again for a
 digest-pinned deployment). An unset field takes the instance-derived value of the table above:
 the memory limit, the threads and the temp cap. The derivation applies only when an instance limit
@@ -726,7 +726,7 @@ move it.
 Three rows are not flat and say why. The buffered fallback and the async report hold their input
 whole, so their memory is the input's, bounded by the budget: **the refusals reach 277.7 and 280.6 MiB
 of cgroup memory before the budget stops them**. That is inside the 350 MiB margin of the 512 MiB profile
-by about 70 MiB, which is the room the default 256 MiB budget leaves. A connection that raises
+by about 70 MiB, which is the room the default 256 MiB budget leaves. A pipeline that raises
 `--memory-limit-bytes` toward the instance size removes that room.
 
 **What the gate does not cover.** Read this before treating a pass as a certificate.
@@ -971,7 +971,7 @@ use the container's memory:
 
 1. **A mounted volume** (Cloud Run volume mount on Filestore or GCS FUSE): no code change, `RUNNEL_DEDUP_SPILL_DIR` on the
    mount and a cap set explicitly. GCS FUSE is slow for the many small sequential files of a merge, and Filestore is
-   infrastructure per connection.
+   infrastructure per pipeline.
 2. **Sorted runs in the object store.** Write each sorted run as an object under the attempt's staging path (the commit
    protocol already accepts only attempt-scoped objects, and garbage collection removes an abandoned attempt), and merge
    them by reading blocks back with ranged reads. This needs a ranged read on `ObjectPort` (today `read_output` returns a
@@ -1021,21 +1021,21 @@ modes do not hold it in memory. An async job's report (an Ads or Bing export) is
 one file, held whole while it is decoded. Its cap is 128 MiB (or
 `max_response_bytes`, if larger), but never more than the bytes the run's
 `max_total_bytes` has left: with the default 64 MiB total, a report cannot reach
-128 MiB. A connection that downloads large reports must raise `max_total_bytes`
+128 MiB. A pipeline that downloads large reports must raise `max_total_bytes`
 as well, and then needs headroom for the report downloaded and again decoded, about
 512 MiB above the table below at the full 128 MiB. That figure is an estimate; no
 128 MiB report has been measured.
 
 | Mode | Predicted peak heap | Smallest size with headroom |
 | --- | --- | --- |
-| `append`, `overwrite` (either format) | about 8 MiB at 1,000-row pages of the measured shape. It scales with page size and JSON shape, not run length. A page the runtime reads as it arrives (static `DpathExtractor` over ordinary JSON, JSON lines, CSV) adds only its batches; a page it must hold whole (a cursor that reads an index or the whole response, ZIP, XML, an async report) costs about its decoded tree, up to the 256 MiB budget (see [One response, many bytes](#one-response-many-bytes)). | **512 MiB** for streamed pages (gate: 27 to 49 MiB of cgroup memory); a connection that buffers up to the default budget reaches 280 MiB of cgroup memory before it is refused, so give it 1 GiB or lower `--memory-limit-bytes` |
+| `append`, `overwrite` (either format) | about 8 MiB at 1,000-row pages of the measured shape. It scales with page size and JSON shape, not run length. A page the runtime reads as it arrives (static `DpathExtractor` over ordinary JSON, JSON lines, CSV) adds only its batches; a page it must hold whole (a cursor that reads an index or the whole response, ZIP, XML, an async report) costs about its decoded tree, up to the 256 MiB budget (see [One response, many bytes](#one-response-many-bytes)). | **512 MiB** for streamed pages (gate: 27 to 49 MiB of cgroup memory); a pipeline that buffers up to the default budget reaches 280 MiB of cgroup memory before it is refused, so give it 1 GiB or lower `--memory-limit-bytes` |
 | Dedup modes, default 64 MiB byte budget | Planning estimate with the test's 16x factor: 16 x 64 MiB + 16 MiB fixed overhead = 1.02 GiB, plus committed input bytes for `append_deduped`. Measured ratios are 6.6 to 7.5x. | **2 GiB** |
 | Same, rows capped by 100,000 records at 380 B or less of JSON per row | Same estimate: 16 x 36.2 MiB + 16 MiB ≈ 596 MiB | 1 GiB |
 | Dedup modes at the validated maximum byte budget (256 MiB) | Same estimate: 16 x 256 MiB + 16 MiB ≈ 4.02 GiB, plus committed input bytes | **8 GiB** (2 vCPU) |
 
 The Terraform candidates default to 1 GiB (`job_memory`, `service_memory`). That is
-enough for the streaming modes and for dedup connections whose row-count budget
-keeps predicted heap near 596 MiB. A dedup connection that can use the full
+enough for the streaming modes and for dedup pipelines whose row-count budget
+keeps predicted heap near 596 MiB. A dedup pipeline that can use the full
 default 64 MiB byte budget should be configured at 2 GiB or more.
 
 The dedup sizes are extrapolated; they were not measured at those volumes. The
@@ -1059,7 +1059,7 @@ runtime limit or default. The options are:
 
 1. **Lower the default dedup budget.** Cap `MAX_DEDUP_BUFFER_BYTES` and the default
    `Limits::total_bytes` for dedup runs so the worst case fits a chosen size. For
-   example, a 32 MiB budget is about 420 MiB of heap and fits 1 GiB. Connections
+   example, a 32 MiB budget is about 420 MiB of heap and fits 1 GiB. Pipelines
    that need more then fail with a budget error rather than running out of memory.
 2. **Spill the merge to disk.** Sort buffered and committed rows into bounded runs
    on local storage, then merge by primary key. This makes dedup memory flat like
@@ -1070,7 +1070,7 @@ runtime limit or default. The options are:
    which stays in memory unless `RUNNEL_DEDUP_SPILL_DIR` is set). Options 1 and 3 apply when a run
    uses the in-memory merge.
 3. **Keep the current ceiling and size instances for it.** Use 8 GiB and 2 vCPU for
-   dedup connections that can reach the maximum budget.
+   dedup pipelines that can reach the maximum budget.
 
 The removed input clones lower peak memory during compaction. The choices above
 remain relevant because dedup still buffers the bounded input and winner rows.

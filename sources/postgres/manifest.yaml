@@ -39,7 +39,7 @@ config_schema:
       type: string
       minLength: 1
       maxLength: 63
-      description: Prefix of the logical replication slot name used when replication_method is cdc (lower-case letters, digits and underscores; default runnel_cdc). Each connection completes it with a digest of its id, so two connections never share a slot.
+      description: Prefix of the logical replication slot name used when replication_method is cdc (lower-case letters, digits and underscores; default runnel_cdc). Each pipeline completes it with a digest of its id, so two pipelines never share a slot.
     schemas:
       type: array
       items: { type: string, minLength: 1, maxLength: 63 }

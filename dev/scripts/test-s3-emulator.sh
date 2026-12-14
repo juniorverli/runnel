@@ -43,11 +43,17 @@ for _ in $(seq 1 60); do
 done
 [[ $ready == true ]] || { echo "The floci AWS emulator did not answer at $endpoint." >&2; exit 1; }
 export RUNNEL_TEST_FLOCI_AWS=1 FLOCI_AWS_ENDPOINT=$endpoint
-cargo test --locked -p runnel-s3-client --test emulator_s3 -- --ignored --nocapture
-cargo test --locked -p runnel-s3 --test emulator_conformance -- --ignored --nocapture
-cargo test --locked -p runnel --features s3 --test object_store_emulators -- --ignored s3_proof:: --nocapture
-cargo test --locked -p runnel --features s3 --test emulator_repair -- --ignored s3_emulator_repair --nocapture
-cargo test --locked -p runnel --features s3 --test object_store_emulators -- --ignored drift::s3 --nocapture
-cargo test --locked -p runnel-ops --features gcs,s3,airbyte-import --test emulator_object_stores -- --ignored s3:: --nocapture
-cargo test --locked -p runnel-transform-cli --features s3 --test emulator_object_stores -- --ignored s3_emulator_stage --nocapture
-cargo test --locked -p runnel-enrich-cli --features s3 --test emulator_object_stores -- --ignored s3_emulator_stage --nocapture
+test_log=$(mktemp)
+trap 'rm -f "$test_log"; cleanup' EXIT
+{
+  cargo test --locked -p runnel-s3-client --test emulator_s3 -- --ignored --nocapture
+  cargo test --locked -p runnel-s3 --test emulator_conformance -- --ignored --nocapture
+  cargo test --locked -p runnel --features s3 --test object_store_emulators -- --ignored s3_proof:: --nocapture
+  cargo test --locked -p runnel --features s3 --test emulator_repair -- --ignored s3_emulator_repair --nocapture
+  cargo test --locked -p runnel --features s3 --test object_store_emulators -- --ignored drift::s3 --nocapture
+  cargo test --locked -p runnel-ops --features gcs,s3,airbyte-import --test emulator_object_stores -- --ignored s3:: --nocapture
+  cargo test --locked -p runnel-transform-cli --features s3 --test emulator_object_stores -- --ignored s3_emulator_stage --nocapture
+  cargo test --locked -p runnel-enrich-cli --features s3 --test emulator_object_stores -- --ignored s3_emulator_stage --nocapture
+} 2>&1 | tee "$test_log"
+# A test that finds no emulator returns early and counts as passed: a skip, or a run of no test, fails the script.
+dev/scripts/count-executed-tests.sh 'Amazon S3 emulator' "$test_log"

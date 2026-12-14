@@ -33,7 +33,7 @@ fn the_encoded_row_has_the_contract_columns_in_order() {
         .unwrap()
         .with_timezone(&chrono::Utc);
     let context = RecordContext {
-        connection_id: "conn-rs".to_owned(),
+        pipeline_id: "conn-rs".to_owned(),
         stream_key: "[null,\"events\"]".to_owned(),
         record_offset: 0,
         generation_id: 7,

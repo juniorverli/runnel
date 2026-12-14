@@ -12,7 +12,7 @@ use serde::ser::SerializeStruct;
 const HEADER: &str = "code\tfamily\tcrate\tsummary\taction";
 const SOURCE: &str = include_str!("../registry/diagnostics.tsv");
 
-/// One finding: a registered code, the document it is in (`connection` or `taxonomy`), the JSON
+/// One finding: a registered code, the document it is in (`pipeline` or `taxonomy`), the JSON
 /// pointer of the value, a fixed message and, where it helps, a bounded line that names the value
 /// that failed. The detail never holds a secret: the documents hold none.
 #[derive(Clone, Debug, PartialEq, Eq)]

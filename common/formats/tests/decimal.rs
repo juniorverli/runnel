@@ -212,7 +212,7 @@ fn write(config: &DestinationConfig, records: &[Value]) -> StoredObjects {
     let mut sink = ConfiguredRecordSink::new(
         store,
         config,
-        "connection".into(),
+        "pipeline".into(),
         "run".into(),
         "attempt".into(),
         limits(),
@@ -265,8 +265,8 @@ fn default_number_columns_are_unchanged() {
     assert_eq!(
         digests,
         [
-            "aa5372c3f4172c2d44944ca3b686d3ffd5ef4dcccb086af9560277080584d449",
-            "d1386b19b81789dc9bf084c973d57fa6d8f08d004046ebffff3ac7176655e1c1",
+            "d734bc05c9747daf3cb4cd820dd814b8101ab0d3da30aefcf7cdc3a53770f034",
+            "eb4cb7a5d56dbbc482eb44dcb1f480ef1750fbb52d6f4b725ad6f44973d24bb4",
         ]
     );
     // The float reader is the default: no exact text is promised for these columns.
@@ -354,7 +354,7 @@ fn avro_decimal_refuses_a_value_that_needs_rounding() {
     let mut sink = ConfiguredRecordSink::new(
         store,
         &config,
-        "connection".into(),
+        "pipeline".into(),
         "run".into(),
         "attempt".into(),
         limits(),
@@ -421,7 +421,7 @@ fn deduplicated_decimal_column_survives_compaction() {
         let mut sink = ConfiguredRecordSink::new(
             store,
             &dedup,
-            "connection".into(),
+            "pipeline".into(),
             "run".into(),
             "attempt".into(),
             limits(),

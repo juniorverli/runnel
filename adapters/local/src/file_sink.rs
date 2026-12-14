@@ -1,5 +1,5 @@
 //! The local-directory [`FileSink`]: raw files as plain, browsable files at
-//! `<root>/raw/<connection>/_files/<stream>/<name>`.
+//! `<root>/raw/<pipeline>/_files/<stream>/<name>`.
 //!
 //! A file is written to an fsynced temporary file in its own directory and hard-linked into place.
 //! The link is create-only, so a name that exists is never replaced (`Exists`), and a reader or a

@@ -32,7 +32,7 @@ const SCHEMA_TIMEOUT: Duration = Duration::from_secs(60);
 /// The memory one object's decode may use. The events of a run are built one object at a time.
 const DECODE_MEMORY_BYTES: usize = 128 * 1024 * 1024;
 
-/// Before the run commits: records the connection's event cursor when it has none, anchored at the
+/// Before the run commits: records the pipeline's event cursor when it has none, anchored at the
 /// newest committed run. Every event of this run is then covered by a later publication, even when
 /// this run's publication never happens. Returns where the cursor stood, so a run that commits
 /// nothing can tell whether earlier events wait. A destination without an `events` block does
@@ -43,7 +43,7 @@ const DECODE_MEMORY_BYTES: usize = 128 * 1024 * 1024;
 /// because its events could not be covered; nothing was committed.
 pub fn prepare_run<C: CommitControlPort>(
     control: &mut C,
-    connection_id: &str,
+    pipeline_id: &str,
     destination_bytes: &[u8],
 ) -> Result<Option<runnel_core::events::CursorBefore>, &'static str> {
     let Some(destination) = runnel_core::destinations::destination_document(destination_bytes)
@@ -59,7 +59,7 @@ pub fn prepare_run<C: CommitControlPort>(
             .first()
             .map_or("RNL-DESTINATION-EVENTS-INVALID", |error| error.code));
     }
-    runnel_core::events::prepare_run(control, connection_id)
+    runnel_core::events::prepare_run(control, pipeline_id)
         .map(Some)
         .map_err(runnel_core::events::EventError::code)
 }
@@ -98,7 +98,7 @@ pub fn publish_after_commit_within<C: CommitControlPort>(
     budget: AfterRunBudget,
 ) -> u64 {
     if budget.is_exhausted() {
-        log::emit(&pending_event(run_id, crate::flat_parts::BUDGET_EXHAUSTED));
+        log::emit(&pending_event(run_id, crate::budget::BUDGET_EXHAUSTED));
         return 0;
     }
     let mut publisher = PubSubPublisher::production();
@@ -151,7 +151,7 @@ pub fn publish_after_commit_with<C: CommitControlPort, P: EventPublisher>(
         }
     };
     let mut rows = CommittedRows {
-        connection_id: loaded.connection_id.clone(),
+        pipeline_id: loaded.pipeline_id.clone(),
         format,
         schemas: BTreeMap::new(),
     };
@@ -160,12 +160,12 @@ pub fn publish_after_commit_with<C: CommitControlPort, P: EventPublisher>(
         publisher,
         &mut rows,
         &spec,
-        &loaded.connection_id,
+        &loaded.pipeline_id,
         PublicationBudget::default(),
         durable_through,
     );
     let mut event = publication_event(run_id, &report);
-    event["connection_id"] = serde_json::json!(loaded.connection_id);
+    event["pipeline_id"] = serde_json::json!(loaded.pipeline_id);
     log::emit(&event);
     report.published
 }
@@ -214,7 +214,7 @@ pub fn announce_with<P: EventPublisher>(
     log::emit(&serde_json::json!({
         "severity": if outcome.is_ok() { "INFO" } else { "WARNING" },
         "message": "runnel_domain_event",
-        "connection_id": loaded.connection_id,
+        "pipeline_id": loaded.pipeline_id,
         "event_type": event_type,
         "published": outcome.is_ok(),
         "error_code": outcome.as_ref().err().map(|error| error.code()),
@@ -314,7 +314,7 @@ fn failure_note(error: EventError) -> &'static str {
             "Restore the schema the named run committed with, or move the event cursor past that run to skip its events. Nothing at or after that run is published until then."
         }
         EventError::StreamRemoved => {
-            "Restore the stream to the connection, or move the event cursor past the named run to skip its events. Nothing at or after that run is published until then."
+            "Restore the stream to the pipeline, or move the event cursor past the named run to skip its events. Nothing at or after that run is published until then."
         }
         EventError::CursorPositionStale => {
             "The cursor's position no longer matches the named run. Remove the position from the event cursor to publish the run again, or move run_id to the named run to skip its events. Nothing is published until then."
@@ -323,10 +323,10 @@ fn failure_note(error: EventError) -> &'static str {
     }
 }
 
-/// Decodes each committed object of the connection with the destination's format. A stream's schema
+/// Decodes each committed object of the pipeline with the destination's format. A stream's schema
 /// is read from the control store once, under the identity its view names.
 struct CommittedRows {
-    connection_id: String,
+    pipeline_id: String,
     format: DestinationFormat,
     schemas: BTreeMap<String, Value>,
 }
@@ -340,14 +340,10 @@ impl CommittedRows {
         identity: &OutputIdentity,
     ) -> Result<(), EventError> {
         if !self.schemas.contains_key(&identity.schema) {
-            let schema = read_schema_document(
-                control,
-                &self.connection_id,
-                &identity.schema,
-                SCHEMA_TIMEOUT,
-            )
-            .map_err(|_| EventError::ReadFailed)?
-            .ok_or(EventError::DecodeFailed)?;
+            let schema =
+                read_schema_document(control, &self.pipeline_id, &identity.schema, SCHEMA_TIMEOUT)
+                    .map_err(|_| EventError::ReadFailed)?
+                    .ok_or(EventError::DecodeFailed)?;
             self.schemas.insert(identity.schema.clone(), schema);
         }
         Ok(())

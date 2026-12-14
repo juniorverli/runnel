@@ -64,7 +64,7 @@ struct Args {
     /// so it goes to the terminal and never into the report.
     #[arg(long)]
     explain: bool,
-    /// Keep the generated bundle (manifests and Connection documents) and print where it is,
+    /// Keep the generated bundle (manifests and Pipeline documents) and print where it is,
     /// to reduce a refused manifest by hand.
     #[arg(long)]
     keep: bool,
@@ -315,10 +315,10 @@ fn validate(
     native: &Converted,
 ) -> Outcome {
     // The streams that run, and the ones the loader leaves out (a Custom component, a validation
-    // failure or a compile failure). The connection fixture over every stream supplies the config
+    // failure or a compile failure). The pipeline fixture over every stream supplies the config
     // that picks a selective authenticator and that the passes read.
     let every = generate::documents_for(name, manifest, text, None);
-    let support = runnel_core::stream_support(&native.manifest, &every.connection).ok();
+    let support = runnel_core::stream_support(&native.manifest, &every.pipeline).ok();
     let counts = support.as_ref().map(|support| StreamCounts {
         supported: if support.shared.is_some() {
             0
@@ -340,15 +340,15 @@ fn validate(
         Some(allowed) => generate::documents_for(name, manifest, text, Some(allowed)),
         None => every,
     };
-    let config_sha256 = sha256_hex(serde_json::to_vec(&documents.connection).expect("serializes"));
+    let config_sha256 = sha256_hex(serde_json::to_vec(&documents.pipeline).expect("serializes"));
     let selected_stream = documents
-        .connection
+        .pipeline
         .pointer("/streams/0/name")
         .and_then(Value::as_str)
         .map(str::to_owned);
-    // A connection the manifest's own spec refuses is a problem of the generated fixture, not a
+    // A pipeline the manifest's own spec refuses is a problem of the generated fixture, not a
     // refusal by Runnel: it is reported on its own, with the option's pointer and no value.
-    if let Some(pointer) = generate::config_problem(manifest, &documents.connection) {
+    if let Some(pointer) = generate::config_problem(manifest, &documents.pipeline) {
         let mut outcome = Outcome::failed(name, "FIXTURE-CONFIG-INVALID");
         outcome.message = format!("FIXTURE-CONFIG-INVALID at {pointer}");
         outcome.config_sha256 = Some(config_sha256);
@@ -364,17 +364,17 @@ fn validate(
         );
     }
     // The CLI resolves `source.manifest` to `<bundle>/manifests/<id>/manifest.yaml`, where the
-    // bundle is the parent of the nearest `connections` directory above the Connection file.
+    // bundle is the parent of the nearest `pipelines` directory above the Pipeline file.
     let manifest_dir = scratch.join("manifests").join(name);
-    let connection_dir = scratch.join("connections").join(name);
-    let connection = connection_dir.join("connection.json");
-    let document = generate::connection_document(name, &documents);
+    let pipeline_dir = scratch.join("pipelines").join(name);
+    let pipeline = pipeline_dir.join("pipeline.json");
+    let document = generate::pipeline_document(name, &documents);
     if std::fs::create_dir_all(&manifest_dir)
-        .and_then(|()| std::fs::create_dir_all(&connection_dir))
+        .and_then(|()| std::fs::create_dir_all(&pipeline_dir))
         .and_then(|()| std::fs::copy(&native.path, manifest_dir.join("manifest.yaml")).map(|_| ()))
         .and_then(|()| {
             std::fs::write(
-                &connection,
+                &pipeline,
                 serde_json::to_vec(&document).expect("serializes"),
             )
         })
@@ -386,7 +386,7 @@ fn validate(
         // Only this process has the supplied overlays. Compile the original input here so
         // the loader can apply the patch after checking it against the original digest.
         runnel_secret_manager::register_secret_syntax();
-        runnel_core::load_source_execution(&native.original, documents.connection.clone())
+        runnel_core::load_source_execution(&native.original, documents.pipeline.clone())
             .map_err(|error| {
                 let diagnostic = error.0.first();
                 let code = diagnostic.map_or("UNKNOWN", |diagnostic| diagnostic.code);
@@ -399,7 +399,7 @@ fn validate(
             })
             .map(|_| ())
     } else {
-        validate_with_cli(&args.runnel, &connection)
+        validate_with_cli(&args.runnel, &pipeline)
     };
     let Err((code, path, message)) = validation else {
         let mut outcome = Outcome::accepted(name);
@@ -415,9 +415,9 @@ fn validate(
                         .filter(|(stream, _)| allowed.contains(stream))
                         .map(|(name, incremental)| execute::StreamPlan { name, incremental })
                         .collect();
-                    execute::smoke_streams(&native.path, manifest, &documents.connection, &plan)
+                    execute::smoke_streams(&native.path, manifest, &documents.pipeline, &plan)
                 }
-                None => execute::smoke(&native.path, manifest, &documents.connection),
+                None => execute::smoke(&native.path, manifest, &documents.pipeline),
             });
         }
         return outcome;
@@ -434,10 +434,10 @@ fn validate(
     }
 }
 
-fn validate_with_cli(runnel: &Path, connection: &Path) -> Result<(), (String, String, String)> {
+fn validate_with_cli(runnel: &Path, pipeline: &Path) -> Result<(), (String, String, String)> {
     let output = Command::new(runnel)
-        .args(["validate", "--connection"])
-        .arg(connection)
+        .args(["validate", "--pipeline"])
+        .arg(pipeline)
         .output()
         .map_err(|_| ("TOOL-SPAWN".into(), String::new(), "TOOL-SPAWN".into()))?;
     let all = format!(
@@ -448,7 +448,7 @@ fn validate_with_cli(runnel: &Path, connection: &Path) -> Result<(), (String, St
     if output.status.success()
         && all
             .lines()
-            .any(|line| line.starts_with("Connection is valid"))
+            .any(|line| line.starts_with("Pipeline is valid"))
     {
         return Ok(());
     }
@@ -644,7 +644,7 @@ fn main() -> ExitCode {
         let mut applied_overlay = None;
         let (outcome, component) = match parse(&text) {
             Ok(mut manifest) => {
-                // The connection is generated from the manifest as Runnel reads it.
+                // The pipeline is generated from the manifest as Runnel reads it.
                 let published = manifest.clone();
                 match runnel_core::apply_manifest_overlay(
                     &bytes,
@@ -726,7 +726,7 @@ fn main() -> ExitCode {
             }
         }
         let ok = ran.get("ok").map_or(0, Vec::len);
-        println!("ran {ok} of {accepted} accepted manifests through a request pipeline");
+        println!("ran {ok} of {accepted} accepted manifests through a request chain");
         let (mut supported, mut ignored, mut partial_manifests) = (0, 0, 0);
         let (mut run, mut run_ok) = (0, 0);
         for (outcome, ..) in &rows {

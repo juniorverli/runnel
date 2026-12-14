@@ -63,6 +63,8 @@ fn register_compiled() -> Vec<&'static str> {
         runnel_redshift::register().expect("redshift");
         #[cfg(feature = "clickhouse")]
         runnel_clickhouse::register().expect("clickhouse");
+        #[cfg(feature = "kafka")]
+        runnel_kafka::register().expect("kafka");
     });
     types.push("devnull");
     #[cfg(feature = "sheets")]
@@ -95,6 +97,8 @@ fn register_compiled() -> Vec<&'static str> {
     types.push("redshift");
     #[cfg(feature = "clickhouse")]
     types.push("clickhouse");
+    #[cfg(feature = "kafka")]
+    types.push("kafka");
     types
 }
 
@@ -122,7 +126,7 @@ fn destination_types() -> Vec<String> {
 }
 
 /// A directory of `sources/` is a source type, except `derived` (the family a runnel-transform or runnel-enrich
-/// connection reads through) and `pokeapi` (a shipped example manifest of the `api` type).
+/// pipeline reads through) and `pokeapi` (a shipped example manifest of the `api` type).
 fn source_types() -> Vec<String> {
     let mut types: Vec<String> = std::fs::read_dir(root().join("sources"))
         .unwrap()
@@ -275,6 +279,123 @@ fn the_write_modes_of_each_page_are_the_pairs_validation_accepts() {
             assert_eq!(
                 stated, accepted,
                 "{id}: {label} on the page and in validation differ"
+            );
+        }
+    }
+}
+
+/// The cells of the row of the index table that starts with the link of `id`, and the cells of the
+/// header row, so a column is found by its name.
+fn index_row_and_header(index: &str, id: &str) -> (Vec<String>, Vec<String>) {
+    let cells = |line: &str| -> Vec<String> {
+        line.trim()
+            .trim_matches('|')
+            .split('|')
+            .map(|cell| cell.trim().to_owned())
+            .collect()
+    };
+    let header = index
+        .lines()
+        .find(|line| line.starts_with("| Type |"))
+        .expect("the index table has a header");
+    let row = index
+        .lines()
+        .find(|line| line.starts_with(&format!("| [`{id}`]({id}.md) |")))
+        .unwrap_or_else(|| panic!("the index has no row for {id}"));
+    (cells(row), cells(header))
+}
+
+#[test]
+fn the_stability_of_each_page_and_of_the_index_is_the_one_the_manifest_declares() {
+    let index = read("docs/reference/destinations/README.md");
+    let column = |header: &[String], name: &str| -> usize {
+        header
+            .iter()
+            .position(|cell| cell == name)
+            .unwrap_or_else(|| panic!("the index table has no {name} column"))
+    };
+    for id in destination_types() {
+        let declared = catalog_entry(&id).expect("catalog entry").manifest["stability"]
+            .as_str()
+            .expect("stability")
+            .to_owned();
+        let page = read(&format!("docs/reference/destinations/{id}.md"));
+        assert_eq!(
+            fact_row(&page, "Stability").to_lowercase(),
+            declared,
+            "{id}: the page and destinations/{id}/manifest.yaml differ in stability"
+        );
+        let (row, header) = index_row_and_header(&index, &id);
+        assert_eq!(
+            row[column(&header, "Stability")].to_lowercase(),
+            declared,
+            "{id}: the index and destinations/{id}/manifest.yaml differ in stability"
+        );
+        // Evidence is a second fact: the column exists next to stability and is never a stability word.
+        let evidence = &row[column(&header, "Evidence")];
+        assert!(
+            !evidence.is_empty() && !evidence.eq_ignore_ascii_case("experimental"),
+            "{id}: the Evidence cell says {evidence:?}"
+        );
+    }
+    // Iceberg is an option of `gcs`, has no manifest of its own, and is experimental.
+    let page = read("docs/reference/destinations/iceberg.md");
+    assert_eq!(fact_row(&page, "Stability"), "Experimental");
+    let (row, header) = index_row_and_header(&index, "iceberg");
+    assert_eq!(row[column(&header, "Stability")], "Experimental");
+}
+
+/// The members of each feature of `runnel/cli/Cargo.toml`.
+fn feature_members() -> std::collections::BTreeMap<String, Vec<String>> {
+    let cargo = read("runnel/cli/Cargo.toml");
+    let section = cargo.split("[features]").nth(1).expect("[features]");
+    section
+        .lines()
+        .take_while(|line| !line.starts_with("[dependencies") && !line.starts_with("[dev-dep"))
+        .filter(|line| !line.starts_with('#'))
+        .filter_map(|line| line.split_once(" = "))
+        .map(|(name, list)| {
+            let members = list
+                .trim()
+                .trim_start_matches('[')
+                .trim_end_matches(']')
+                .split(',')
+                .map(|member| member.trim().trim_matches('"').to_owned())
+                .filter(|member| !member.is_empty())
+                .collect();
+            (name.trim().to_owned(), members)
+        })
+        .collect()
+}
+
+#[test]
+fn no_experimental_destination_is_in_the_default_build() {
+    let members = feature_members();
+    let mut enabled = BTreeSet::new();
+    let mut pending = vec!["default".to_owned()];
+    while let Some(name) = pending.pop() {
+        if !enabled.insert(name.clone()) {
+            continue;
+        }
+        for member in members.get(&name).into_iter().flatten() {
+            if !member.starts_with("dep:") && !member.contains('/') {
+                pending.push(member.clone());
+            }
+        }
+    }
+    assert!(
+        enabled.contains("gcs") && enabled.contains("localfs"),
+        "{enabled:?}"
+    );
+    for id in destination_types() {
+        if catalog_entry(&id).expect("catalog entry").manifest["stability"] != "experimental" {
+            continue;
+        }
+        let page = read(&format!("docs/reference/destinations/{id}.md"));
+        for feature in quoted(&fact_row(&page, "Cargo feature")) {
+            assert!(
+                !enabled.contains(&feature),
+                "{id} is experimental and its feature {feature} is in the default build"
             );
         }
     }

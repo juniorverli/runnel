@@ -332,7 +332,7 @@ fn rewrite_async_templates(
 
 fn compile_aux_requester(
     source: &Value,
-    connection: &Value,
+    pipeline: &Value,
     declaration: &Value,
     requester: &Value,
     polling_paths: &BTreeSet<Vec<String>>,
@@ -394,15 +394,15 @@ fn compile_aux_requester(
     source_map.insert("streams".into(), Value::Array(vec![auxiliary_declaration]));
     let auxiliary_source = Value::Object(source_map);
 
-    let mut connection_map = serde_json::Map::new();
-    if let Some(fields) = connection.as_object() {
+    let mut pipeline_map = serde_json::Map::new();
+    if let Some(fields) = pipeline.as_object() {
         for (key, value) in fields {
             if key != "streams" && key != "config" {
-                connection_map.insert(key.clone(), value.clone());
+                pipeline_map.insert(key.clone(), value.clone());
             }
         }
     }
-    let mut config_map = connection
+    let mut config_map = pipeline
         .get("config")
         .and_then(Value::as_object)
         .cloned()
@@ -419,7 +419,7 @@ fn compile_aux_requester(
         let key = polling_response_config_key(path)?;
         config_map.insert(key, Value::String("target-placeholder".into()));
     }
-    connection_map.insert("config".into(), Value::Object(config_map));
+    pipeline_map.insert("config".into(), Value::Object(config_map));
     let mut selection = serde_json::json!({
         "name":declaration["name"],
         "sync_mode":"full_refresh"
@@ -427,11 +427,11 @@ fn compile_aux_requester(
     if let Some(namespace) = declaration.get("namespace") {
         selection["namespace"] = namespace.clone();
     }
-    connection_map.insert("streams".into(), Value::Array(vec![selection]));
-    let auxiliary_connection = Value::Object(connection_map);
+    pipeline_map.insert("streams".into(), Value::Array(vec![selection]));
+    let auxiliary_pipeline = Value::Object(pipeline_map);
     let mut plan = compile_with_declarations(
         &auxiliary_source,
-        &auxiliary_connection,
+        &auxiliary_pipeline,
         None,
         None,
         &mut None,
@@ -579,7 +579,7 @@ fn composes_download_url(requester: &Value) -> bool {
 pub(super) fn compile_async_retriever(
     definition: &Value,
     source: &Value,
-    connection: &Value,
+    pipeline: &Value,
     declaration: &Value,
     token_declarations: &mut Vec<Value>,
 ) -> Result<(AsyncRetrieverPlan, Value)> {
@@ -677,10 +677,10 @@ pub(super) fn compile_async_retriever(
         Some(Value::String(value)) => match value.parse() {
             Ok(minutes) => minutes,
             // The schema lets the timeout read the config: it is rendered here, from the
-            // connection's non-secret values, so a run needs no further lookup.
+            // pipeline's non-secret values, so a run needs no further lookup.
             Err(_) if value.contains("{{") => {
                 let empty = serde_json::Map::new();
-                let config = connection
+                let config = pipeline
                     .get("config")
                     .and_then(Value::as_object)
                     .unwrap_or(&empty);
@@ -854,8 +854,8 @@ pub(super) fn compile_async_retriever(
     // creation request only starts (or names) it, and the polling templates read the partition
     // (a provider's `analyticsReportSegments/{{ stream_partition.segment_id }}`).
     let creation_id_path = creation_path.unwrap_or_default();
-    let secrets = connection.get("secrets").and_then(Value::as_object);
-    if connection
+    let secrets = pipeline.get("secrets").and_then(Value::as_object);
+    if pipeline
         .get("config")
         .and_then(Value::as_object)
         .is_some_and(|config| {
@@ -879,7 +879,7 @@ pub(super) fn compile_async_retriever(
     }
     let create = compile_aux_requester(
         source,
-        connection,
+        pipeline,
         declaration,
         &create_requester,
         &BTreeSet::new(),
@@ -888,7 +888,7 @@ pub(super) fn compile_async_retriever(
     )?;
     let polling = compile_aux_requester(
         source,
-        connection,
+        pipeline,
         declaration,
         &poll_requester,
         &BTreeSet::new(),
@@ -900,7 +900,7 @@ pub(super) fn compile_async_retriever(
         .map(|requester| {
             compile_aux_requester(
                 source,
-                connection,
+                pipeline,
                 declaration,
                 requester,
                 &polling_paths,
@@ -914,7 +914,7 @@ pub(super) fn compile_async_retriever(
         .map(|requester| {
             compile_aux_requester(
                 source,
-                connection,
+                pipeline,
                 declaration,
                 requester,
                 &BTreeSet::new(),
@@ -928,7 +928,7 @@ pub(super) fn compile_async_retriever(
         .map(|requester| {
             compile_aux_requester(
                 source,
-                connection,
+                pipeline,
                 declaration,
                 requester,
                 &BTreeSet::new(),
@@ -941,7 +941,7 @@ pub(super) fn compile_async_retriever(
     // target without composing a provider URL with a configured path.
     let download = compile_aux_requester(
         source,
-        connection,
+        pipeline,
         declaration,
         &download_requester,
         &BTreeSet::new(),
@@ -966,7 +966,7 @@ pub(super) fn compile_async_retriever(
             .or_else(|| download_requester.get("url_base"))
             .and_then(Value::as_str)
             .unwrap_or_default(),
-        connection,
+        pipeline,
         &secrets.map_or_else(BTreeSet::new, crate::secret_paths::key_set_of),
     )?;
     if download_by_id && let Some(object) = download_requester.as_object_mut() {
@@ -1013,7 +1013,7 @@ pub(super) fn compile_async_retriever(
 #[allow(clippy::too_many_arguments)]
 pub(super) fn compile_delegate_branch(
     source: &Value,
-    connection: &Value,
+    pipeline: &Value,
     branch_index: usize,
     branch: &Value,
     descriptor: &crate::validation::StreamDescriptor,
@@ -1045,17 +1045,17 @@ pub(super) fn compile_delegate_branch(
             *declaration = branch.clone();
         }
     }
-    let mut branch_connection = connection.clone();
+    let mut branch_pipeline = pipeline.clone();
     let mut selection = serde_json::Map::new();
     selection.insert("name".into(), Value::String(descriptor.name.clone()));
     if let Some(namespace) = &descriptor.namespace {
         selection.insert("namespace".into(), Value::String(namespace.clone()));
     }
     selection.insert("sync_mode".into(), Value::String("incremental".into()));
-    branch_connection["streams"] = Value::Array(vec![Value::Object(selection)]);
+    branch_pipeline["streams"] = Value::Array(vec![Value::Object(selection)]);
     let plan = compile_with_declarations(
         &branch_source,
-        &branch_connection,
+        &branch_pipeline,
         mapper,
         destination,
         &mut None,

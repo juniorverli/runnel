@@ -155,7 +155,7 @@ fn parquet_fields(schema: &Value) -> Result<Vec<ParquetField>, ExecutionError> {
             if name == runnel_core::output_contract::PAYLOAD_COLUMN {
                 return Err(ExecutionError::Configuration);
             }
-            // The mapper's rule for a scalar and for null, so that the schema a connection
+            // The mapper's rule for a scalar and for null, so that the schema a pipeline
             // declares and the format schema the mapper compiles give the same columns.
             let (scalar, nullable) = runnel_core::mapping::declared_scalar(schema, property)
                 .ok_or(ExecutionError::Configuration)?;
@@ -199,7 +199,7 @@ fn parquet_data_type(kind: ParquetType) -> DataType {
     }
 }
 
-/// The columns a connection declares for one table, as Arrow fields: the scalar columns of its
+/// The columns a pipeline declares for one table, as Arrow fields: the scalar columns of its
 /// JSON schema in declared order, without the `_runnel_data_json` column the writer adds. With
 /// `iceberg`, each field carries the positional Iceberg field ID the Iceberg writer starts from.
 pub fn declared_table_schema(
@@ -228,11 +228,11 @@ pub fn physical_records_batch(
 }
 
 /// Encode a zero-row Parquet file with the physical schema `format_schema` and `compression`,
-/// carrying deterministic connection and stream metadata.
+/// carrying deterministic pipeline and stream metadata.
 pub fn encode_empty_parquet(
     format_schema: &Value,
     compression: runnel_core::execution::Compression,
-    connection_id: &str,
+    pipeline_id: &str,
     stream_index: usize,
 ) -> Result<Vec<u8>, ExecutionError> {
     let columns = parquet_columns(format_schema)?;
@@ -241,8 +241,8 @@ pub fn encode_empty_parquet(
         .set_compression(codec)
         .set_key_value_metadata(Some(vec![
             parquet::file::metadata::KeyValue::new(
-                "runnel.connection_id".into(),
-                connection_id.to_owned(),
+                "runnel.pipeline_id".into(),
+                pipeline_id.to_owned(),
             ),
             parquet::file::metadata::KeyValue::new(
                 "runnel.stream_index".into(),

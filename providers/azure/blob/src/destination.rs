@@ -82,7 +82,7 @@ impl DestinationContract for AzureBlobDestinationContract {
             .map_err(|_| ControlOpenError::Unavailable)?;
         let store = crate::ObjectStore::new(destination.bucket.clone(), client)
             .in_prefix(&destination.prefix);
-        remember_destination_prefix(&request.loaded.connection_id, &destination.prefix);
+        remember_destination_prefix(&request.loaded.pipeline_id, &destination.prefix);
         let location = store.control_location();
         Ok(Some(ControlHandle::new(store, location)))
     }
@@ -165,8 +165,8 @@ impl DestinationContract for AzureBlobDestinationContract {
         }
         Some(spec)
     }
-    /// The object fields without `bucket`, `table`, `iceberg` and `raw_path`, plus this destination's
-    /// own fields. The container replaces the bucket as the namespace.
+    /// The object fields without `bucket` and `raw_path`, plus this destination's own fields. The
+    /// container replaces the bucket as the namespace.
     fn allowed_fields(&self) -> &'static [&'static str] {
         static FIELDS: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
         FIELDS
@@ -209,25 +209,25 @@ impl DestinationContract for AzureBlobDestinationContract {
     }
 }
 
-/// The destination prefix of each connection this process ran or read, by connection ID. A run
+/// The destination prefix of each pipeline this process ran or read, by pipeline ID. A run
 /// manifest records the container, not its prefix; the manifest URI a run or `status` prints is
 /// under the prefix's hidden root, so the process that knows the prefix records it here.
 static PREFIXES: std::sync::Mutex<std::collections::BTreeMap<String, String>> =
     std::sync::Mutex::new(std::collections::BTreeMap::new());
 
-/// Record the destination prefix of `connection_id` for the manifest URIs this process prints.
-pub fn remember_destination_prefix(connection_id: &str, prefix: &str) {
+/// Record the destination prefix of `pipeline_id` for the manifest URIs this process prints.
+pub fn remember_destination_prefix(pipeline_id: &str, prefix: &str) {
     if let Ok(mut prefixes) = PREFIXES.lock() {
-        prefixes.insert(connection_id.to_owned(), prefix.to_owned());
+        prefixes.insert(pipeline_id.to_owned(), prefix.to_owned());
     }
 }
 
-/// The destination prefix recorded for `connection_id`, or none.
-pub fn destination_prefix_of(connection_id: &str) -> String {
+/// The destination prefix recorded for `pipeline_id`, or none.
+pub fn destination_prefix_of(pipeline_id: &str) -> String {
     PREFIXES
         .lock()
         .ok()
-        .and_then(|prefixes| prefixes.get(connection_id).cloned())
+        .and_then(|prefixes| prefixes.get(pipeline_id).cloned())
         .unwrap_or_default()
 }
 
@@ -236,7 +236,7 @@ pub fn destination_prefix_of(connection_id: &str) -> String {
 pub fn azure_blob_run_manifest_uri(
     container: &str,
     prefix: &str,
-    connection_id: &str,
+    pipeline_id: &str,
     run_id: &str,
 ) -> String {
     let root = runnel_core::commit::hidden_area::hidden_root(prefix);
@@ -245,7 +245,7 @@ pub fn azure_blob_run_manifest_uri(
             container,
             &runnel_core::commit::hidden_area::control_object_name(
                 &root,
-                &runnel_core::commit::run_manifest_path(connection_id, run_id),
+                &runnel_core::commit::run_manifest_path(pipeline_id, run_id),
             ),
         )
         .expect("the object contract always represents a namespace and relative path")

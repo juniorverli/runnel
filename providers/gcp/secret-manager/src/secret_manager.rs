@@ -147,7 +147,7 @@ impl SecretWritePort for SecretManager {
             .ok_or(ExecutionError::Secret)?
             .claim(secret, left(timeout, start)?)?;
         let read = (|| {
-            // Earlier loader/run reads can be stale after another connection rotates.
+            // Earlier loader/run reads can be stale after another pipeline rotates.
             let prefix = format!("{secret}/versions/");
             self.cache
                 .retain(|resource, _| !resource.starts_with(&prefix));

@@ -1,0 +1,14 @@
+{
+  "format": "runnel-recording/v1",
+  "command": "dry-run",
+  "sample_pages": 1,
+  "note": "Written by hand from the public documentation of the API; no request was observed. Unverified until recorded against the live source with --record.",
+  "exchanges": [
+    {
+      "request": "0001.request.json",
+      "response": "0001.response.json",
+      "request_sha256": "134a08e21711d690249d94a394644118f50d02520448978a5d87de8ab1327475",
+      "response_sha256": "3d5c649f9d405e79190e4e3c6b294f537cd9620bbd299c6b855cc76bfe8b57e9"
+    }
+  ]
+}

@@ -82,12 +82,12 @@ impl StorageClient for SharedClient {
 #[derive(Clone)]
 struct GcsStore {
     inner: Arc<Mutex<GcsObjectStore<BoundedClient<SharedClient>>>>,
-    connection: String,
+    pipeline: String,
     namespace: Option<String>,
 }
 impl GcsStore {
     fn pointer(&self) -> CommitPointer {
-        let path = format!("connections/{}/commit-pointer.json", self.connection);
+        let path = format!("pipelines/{}/commit-pointer.json", self.pipeline);
         decode_pointer(&self.clone().read(&path, TIMEOUT).unwrap().unwrap().bytes).unwrap()
     }
 }
@@ -189,7 +189,7 @@ fn extract(
             ConfiguredRecordSink::new(
                 output,
                 destination,
-                loaded.connection_id.clone(),
+                loaded.pipeline_id.clone(),
                 run.into(),
                 "attempt".into(),
                 BatchLimits {
@@ -214,10 +214,10 @@ fn plan(store: &mut GcsStore, target: &runnel_core::ValidatedConfiguration) -> R
     let d = target.plan.destination().unwrap();
     plan_repartition(
         store,
-        &target.connection_id,
+        &target.pipeline_id,
         STREAM,
         &inputs.source_semantic_sha256,
-        &inputs.connection_semantic_sha256,
+        &inputs.pipeline_semantic_sha256,
         &inputs.destination_semantic_sha256,
         &target.destination_type,
         &d.bucket,
@@ -245,7 +245,7 @@ fn rewrite(
 ) -> Result<RepartitionOutcome, CommitError> {
     let source = read_schema_document(
         store,
-        &target.connection_id,
+        &target.pipeline_id,
         &plan.source_identity.schema,
         TIMEOUT,
     )?
@@ -253,7 +253,7 @@ fn rewrite(
     let mapper = target.plan.mapper_of(0).unwrap();
     record_output_schema(
         store,
-        &target.connection_id,
+        &target.pipeline_id,
         &plan.target_identity,
         mapper.identity_document(),
         TIMEOUT,
@@ -288,7 +288,7 @@ fn rewrite(
                 mapping,
                 output,
                 d,
-                target.connection_id.clone(),
+                target.pipeline_id.clone(),
                 run.into(),
                 "rewrite".into(),
                 BatchLimits {
@@ -320,8 +320,8 @@ fn rewrite(
     )
 }
 fn rows(store: &mut GcsStore, format: DestinationFormat) -> Vec<Value> {
-    let connection = store.connection.clone();
-    let view = resolve_stream_view_for_read(store, &connection, STREAM, TIMEOUT)
+    let pipeline = store.pipeline.clone();
+    let view = resolve_stream_view_for_read(store, &pipeline, STREAM, TIMEOUT)
         .unwrap()
         .unwrap();
     view.objects
@@ -351,7 +351,7 @@ fn without_date(mut rows: Vec<Value>) -> Vec<Value> {
 fn scenario(scope: &auth::Scope, store: &mut GcsStore, format: &str) -> Value {
     let mut project = Project::new("native-maintenance", format, "append", true, true);
     project.source["version"] = json!("7.45.0");
-    project.connection["connection_id"] = json!(store.connection);
+    project.pipeline["pipeline_id"] = json!(store.pipeline);
     project.destination["type"] = json!("gcs");
     project.destination["bucket"] = json!(scope.bucket);
     project.destination["prefix"] = json!(scope.prefix);
@@ -425,7 +425,7 @@ fn scenario(scope: &auth::Scope, store: &mut GcsStore, format: &str) -> Value {
             .unwrap()
             .reused
     );
-    let published_path = format!("connections/{}/commit-pointer.json", store.connection);
+    let published_path = format!("pipelines/{}/commit-pointer.json", store.pipeline);
     let published = store.read(&published_path, TIMEOUT).unwrap().unwrap();
     extract(
         &target,
@@ -481,16 +481,16 @@ fn native_gcs_repartition_qualification() {
     let started = Instant::now();
     let mut outcomes = Vec::new();
     for format in ["avro", "parquet"] {
-        let connection = format!("{}-{format}", scope.connection);
+        let pipeline = format!("{}-{format}", scope.pipeline);
         let mut ledger = Ledger::new(
             &scope.bucket,
-            &connection,
+            &pipeline,
             &scope.prefix,
             1000,
             512 * 1024 * 1024,
             started + Duration::from_secs(600),
         );
-        ledger.prefixes.push(format!("maintenance/{connection}/"));
+        ledger.prefixes.push(format!("maintenance/{pipeline}/"));
         for prefix in &ledger.prefixes {
             let listed = raw
                 .0
@@ -511,7 +511,7 @@ fn native_gcs_repartition_qualification() {
         let namespace = adapter.object_namespace().map(str::to_owned);
         let mut store = GcsStore {
             inner: Arc::new(Mutex::new(adapter)),
-            connection,
+            pipeline,
             namespace,
         };
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -565,7 +565,7 @@ fn native_gcs_repartition_qualification() {
             }
         }
         let ledger = ledger.lock().unwrap();
-        let evidence = json!({"format":format,"connection":store.connection,"logical_operations":ledger.operations,"logical_charged_bytes":ledger.charged,"confirmed_generations":entries,"deleted":removed,"already_absent":absent,"empty_scopes":empty_scopes,"cleanup_errors":cleanup_errors,"ambiguous_write":ledger.ambiguous_write});
+        let evidence = json!({"format":format,"pipeline":store.pipeline,"logical_operations":ledger.operations,"logical_charged_bytes":ledger.charged,"confirmed_generations":entries,"deleted":removed,"already_absent":absent,"empty_scopes":empty_scopes,"cleanup_errors":cleanup_errors,"ambiguous_write":ledger.ambiguous_write});
         println!("native-maintenance-cleanup {evidence}");
         assert_eq!(cleanup_errors, 0, "exact-generation cleanup incomplete");
         match result {

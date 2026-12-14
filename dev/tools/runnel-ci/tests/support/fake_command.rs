@@ -102,6 +102,10 @@ fn main() {
                     ("runnel", Some("http,gcs,sheets")) => {
                         println!("runnel-gcs v0.1.0\nrunnel-sheets v0.1.0")
                     }
+                    ("runnel", Some("s3,iceberg-rest")) => {
+                        println!("runnel-s3 v0.1.0\nrunnel-iceberg v0.1.0")
+                    }
+                    ("runnel-runtime", Some("iceberg-rest")) => println!("runnel-iceberg v0.1.0"),
                     ("runnel-transform-cli", _) => println!(
                         "runnel-transform v0.1.0\ndatafusion v1.0.0\nrunnel-runtime v0.1.0\nclap v1.0.0\nparquet v1.0.0"
                     ),
@@ -156,7 +160,7 @@ fn main() {
                 println!("{}", env::var("FAKE_BUCKET_LABELS").unwrap());
             } else if args.get(1).map(String::as_str) == Some("ls") {
                 println!(
-                    "gs://runnel-smoke-t/connections/smoke-0123456789ab-gcs/commit-pointer.json\ngs://runnel-smoke-t/connections/someone-else/commit-pointer.json"
+                    "gs://runnel-smoke-t/pipelines/smoke-0123456789ab-gcs/commit-pointer.json\ngs://runnel-smoke-t/pipelines/someone-else/commit-pointer.json"
                 );
             } else if args.get(1).map(String::as_str) == Some("rm")
                 && flag("FAKE_OBJECT_DELETE_FAILURE")
@@ -226,7 +230,7 @@ fn main() {
                             && let Some(labels) =
                                 row.get_mut("labels").and_then(Value::as_object_mut)
                         {
-                            labels.remove("runnel-connection");
+                            labels.remove("runnel-pipeline");
                         }
                     }
                     save(&rows);
@@ -266,13 +270,11 @@ fn main() {
                     thread::sleep(Duration::from_millis(500));
                 }
                 "g2b" => {
-                    eprintln!(
-                        "{{\"event\":\"run_finished\",\"error_code\":\"connection_active\"}}"
-                    );
+                    eprintln!("{{\"event\":\"run_finished\",\"error_code\":\"pipeline_active\"}}");
                     if flag("FAKE_OBSOLETE_RUN_ERROR_ENVELOPE") {
-                        println!("{{\"error_code\":\"connection_active\"}}");
+                        println!("{{\"error_code\":\"pipeline_active\"}}");
                     } else if !flag("FAKE_LIFECYCLE_ERROR_ONLY") {
-                        eprintln!("{{\"code\":\"connection_active\",\"run_id\":\"fake-run\"}}");
+                        eprintln!("{{\"code\":\"pipeline_active\",\"run_id\":\"fake-run\"}}");
                     }
                     process::exit(3);
                 }
@@ -283,7 +285,7 @@ fn main() {
                 "i1" => {
                     if flag("FAKE_IAM_CREATES_STAGE") {
                         let mut rows = tables();
-                        rows.as_array_mut().unwrap().push(json!({"tableReference":{"projectId":"disposable-proj-1","datasetId":"runnel_smoke_t","tableId":format!("stage_{}","e".repeat(32))},"labels":{"runnel-connection":"5181189d0b3deed8ed390f671a9c228e"}}));
+                        rows.as_array_mut().unwrap().push(json!({"tableReference":{"projectId":"disposable-proj-1","datasetId":"runnel_smoke_t","tableId":format!("stage_{}","e".repeat(32))},"labels":{"runnel-pipeline":"5181189d0b3deed8ed390f671a9c228e"}}));
                         save(&rows);
                     }
                     eprintln!("{{\"code\":\"RNL-BIGQUERY-TABLE-METADATA-PERMISSION-DENIED\"}}");

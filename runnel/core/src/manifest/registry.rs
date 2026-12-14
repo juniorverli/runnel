@@ -253,6 +253,7 @@ pub(crate) fn component_fields(
             "pagination_reset",
             "request_window_splitting",
             "page_size_reduction",
+            "conditional_get",
         ]),
         Some("HttpRequester") => Some(&[
             "url",
@@ -438,6 +439,9 @@ pub(crate) fn component_fields(
         // `compile_properties.rs`, `compile_async.rs`).
         Some("JsonlDecoder" | "XmlDecoder" | "IterableDecoder") => Some(&[]),
         Some("JsonItemsDecoder") => Some(&["items_path"]),
+        // Runnel's own: a response body that is one protobuf message. `descriptor_file` is the
+        // path the manifest names; the loader replaces it with `descriptor`, the bytes in base64.
+        Some("ProtobufDecoder") => Some(&["descriptor_file", "descriptor", "message", "carry"]),
         Some("CsvDecoder") => Some(&["encoding", "delimiter", "set_values_to_none"]),
         Some("GzipDecoder" | "ZipfileDecoder") => Some(&["decoder"]),
         Some("CombinedExtractor") => Some(&["extractors", "mode", "skip_empty_records"]),

@@ -2,8 +2,8 @@
 //! refuses only the streams that do; so does a stream that fails a validation pass or does not
 //! compile. Every manifest here is a hand-written Runnel manifest; the API is a scripted
 //! `HttpPort`.
-#[path = "../../../dev/test-fixtures/src/connection.rs"]
-mod fixture_connection;
+#[path = "../../../dev/test-fixtures/src/pipeline.rs"]
+mod fixture_pipeline;
 
 mod common;
 
@@ -138,22 +138,22 @@ impl Fixture {
         }
     }
 
-    /// The connection's `config`.
+    /// The pipeline's `config`.
     fn with_config(mut self, config: Value) -> Self {
         self.config = config;
         self
     }
 
-    fn connection(&self, selected: &[&str]) -> Value {
+    fn pipeline(&self, selected: &[&str]) -> Value {
         let streams: Vec<Value> = selected
             .iter()
             .map(|name| json!({"name":name,"sync_mode":"full_refresh"}))
             .collect();
-        let mut connection = json!({"id":"partial","config":self.config});
+        let mut pipeline = json!({"id":"partial","config":self.config});
         if !streams.is_empty() {
-            connection["streams"] = Value::Array(streams);
+            pipeline["streams"] = Value::Array(streams);
         }
-        connection
+        pipeline
     }
 
     /// The source-only loader, as the smoke and the protocol commands use it.
@@ -163,7 +163,7 @@ impl Fixture {
     ) -> Result<SourceExecutionConfiguration, ValidationFailure> {
         load_source_execution_with_ports(
             &self.dir.join("source.json"),
-            self.connection(selected),
+            self.pipeline(selected),
             &mut Api { seen: Vec::new() },
             &mut NoSecrets,
             &mut Step::default(),
@@ -177,13 +177,13 @@ impl Fixture {
         selected: &[&str],
     ) -> Result<runnel_core::ValidationReport, ValidationFailure> {
         std::fs::write(
-            self.dir.join("connection.json"),
-            serde_json::to_vec(&self.connection(selected)).unwrap(),
+            self.dir.join("pipeline.json"),
+            serde_json::to_vec(&self.pipeline(selected)).unwrap(),
         )
         .unwrap();
-        fixture_connection::load(
+        fixture_pipeline::load(
             &self.dir.join("source.json"),
-            &self.dir.join("connection.json"),
+            &self.dir.join("pipeline.json"),
             &self.dir.join("destination.json"),
         )
         .map(|loaded| loaded.report)

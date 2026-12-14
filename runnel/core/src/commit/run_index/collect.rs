@@ -2,7 +2,7 @@
 //!
 //! Every archive batch writes a new root, new pages and new directory chunks and leaves the
 //! previous ones unreachable. The writer deletes the generation two back as it goes (`auto.rs`);
-//! this collector lists everything under `connections/<id>/run-index/`, keeps whatever the
+//! this collector lists everything under `pipelines/<id>/run-index/`, keeps whatever the
 //! pointer's `run_index` reaches (the root, its pages, its directory chunks) and deletes the rest
 //! once it is older than a safety age.
 //!
@@ -51,7 +51,7 @@ pub fn run_index_min_collect_age(lease_ttl: Duration) -> Duration {
 pub struct CollectOptions {
     /// Only unreachable objects last written at least this long ago are deleted.
     pub min_age: Duration,
-    /// The longest lease any run of the connection can hold; with the claim deadline it sets the
+    /// The longest lease any run of the pipeline can hold; with the claim deadline it sets the
     /// least `min_age` allowed.
     pub lease_ttl: Duration,
     /// Delete the objects found; without it they are only counted.
@@ -154,12 +154,12 @@ struct Observed {
 /// Read the pointer and refuse one that predates the index or cannot be read.
 fn observe<S: CommitControlPort + ?Sized>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     timeout: Duration,
     history: &mut HistoryReadContext<'_>,
 ) -> Result<Option<Observed>, CommitError> {
     let Some(object) =
-        history.complete(store.read(&pointer_path(connection_id), history.timeout(timeout)?))?
+        history.complete(store.read(&pointer_path(pipeline_id), history.timeout(timeout)?))?
     else {
         return Ok(None);
     };
@@ -179,7 +179,7 @@ fn observe<S: CommitControlPort + ?Sized>(
 /// unknown, so nothing is deleted: the error stops the collection.
 fn reachable<S: CommitControlPort + ?Sized>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     index: Option<&RunIndexRef>,
     timeout: Duration,
     history: &mut HistoryReadContext<'_>,
@@ -187,14 +187,14 @@ fn reachable<S: CommitControlPort + ?Sized>(
     let Some(index) = index else {
         return Ok(BTreeMap::new());
     };
-    let root = read_root(store, connection_id, index, timeout, history)?;
+    let root = read_root(store, pipeline_id, index, timeout, history)?;
     Ok(objects_of(index, &root)
         .into_iter()
         .map(|object| (object.path, object.bytes))
         .collect())
 }
 
-/// Collect the connection's superseded run-index objects. `None` when the connection has no
+/// Collect the pipeline's superseded run-index objects. `None` when the pipeline has no
 /// pointer.
 ///
 /// # Errors
@@ -205,14 +205,14 @@ fn reachable<S: CommitControlPort + ?Sized>(
 /// precedes the first deletion.
 pub fn collect_run_index<S: CommitControlPort + ?Sized>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     options: &CollectOptions,
     now: DateTime<Utc>,
     timeout: Duration,
     history: &mut HistoryReadContext<'_>,
 ) -> Result<Option<CollectReport>, CommitError> {
-    if !valid_segment(connection_id) {
-        return Err(CommitError::InvalidConnectionId);
+    if !valid_segment(pipeline_id) {
+        return Err(CommitError::InvalidPipelineId);
     }
     options.validate()?;
     if !store.collects_objects() {
@@ -222,12 +222,12 @@ pub fn collect_run_index<S: CommitControlPort + ?Sized>(
         .ok()
         .and_then(|age| now.checked_sub_signed(age))
         .ok_or(CommitError::InvalidLeasePolicy)?;
-    let Some(first) = observe(store, connection_id, timeout, history)? else {
+    let Some(first) = observe(store, pipeline_id, timeout, history)? else {
         return Ok(None);
     };
     let mut keeping = first.index.clone();
-    let mut keep = reachable(store, connection_id, keeping.as_ref(), timeout, history)?;
-    let prefix = run_index_prefix(connection_id);
+    let mut keep = reachable(store, pipeline_id, keeping.as_ref(), timeout, history)?;
+    let prefix = run_index_prefix(pipeline_id);
     let listed = history.complete(store.list_objects(
         &prefix,
         options.max_listed,
@@ -246,7 +246,7 @@ pub fn collect_run_index<S: CommitControlPort + ?Sized>(
     for attempt in 0.. {
         let (changed, generation) = refresh(
             store,
-            connection_id,
+            pipeline_id,
             &mut keeping,
             &mut keep,
             timeout,
@@ -290,7 +290,7 @@ pub fn collect_run_index<S: CommitControlPort + ?Sized>(
         // Fence: the reference the batch is checked against is read right before it.
         match refresh(
             store,
-            connection_id,
+            pipeline_id,
             &mut keeping,
             &mut keep,
             timeout,
@@ -344,24 +344,18 @@ pub fn collect_run_index<S: CommitControlPort + ?Sized>(
 /// reference that is current now. Returns whether it changed and the pointer's generation.
 fn refresh<S: CommitControlPort + ?Sized>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     keeping: &mut Option<RunIndexRef>,
     keep: &mut BTreeMap<String, u64>,
     timeout: Duration,
     history: &mut HistoryReadContext<'_>,
 ) -> Result<(bool, u64), CommitError> {
     let current =
-        observe(store, connection_id, timeout, history)?.ok_or(CommitError::InvalidPointer)?;
+        observe(store, pipeline_id, timeout, history)?.ok_or(CommitError::InvalidPointer)?;
     if current.index == *keeping {
         return Ok((false, current.generation));
     }
-    *keep = reachable(
-        store,
-        connection_id,
-        current.index.as_ref(),
-        timeout,
-        history,
-    )?;
+    *keep = reachable(store, pipeline_id, current.index.as_ref(), timeout, history)?;
     *keeping = current.index;
     Ok((true, current.generation))
 }

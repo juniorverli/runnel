@@ -5,7 +5,7 @@ use crate::{mapping::Mapper, validation::StreamDescriptor};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Owned results from the immediately preceding audit of this source and connection.
+/// Owned results from the immediately preceding audit of this source and pipeline.
 /// Keep declaration indices and token IDs intact: both participate in execution state.
 pub(crate) struct CompiledStreams {
     streams: StreamSlots,
@@ -18,9 +18,9 @@ impl CompiledStreams {
         &mut self,
         declarations: &[Value],
         descriptors: &[StreamDescriptor],
-        connection: &Value,
+        pipeline: &Value,
     ) -> Result<()> {
-        for index in required_streams(declarations, descriptors, connection, &[])? {
+        for index in required_streams(declarations, descriptors, pipeline, &[])? {
             self.streams.take(index);
             self.delegated_incremental.remove(&index);
         }
@@ -35,13 +35,13 @@ impl CompiledStreams {
 
 pub(crate) fn compile_for_audit(
     source: &Value,
-    connection: &Value,
+    pipeline: &Value,
     failed_stream: &mut Option<usize>,
 ) -> Result<CompiledStreams> {
     let mut token_declarations = Vec::new();
     let plan = super::compile::compile_with_declarations(
         source,
-        connection,
+        pipeline,
         None,
         None,
         failed_stream,
@@ -60,7 +60,7 @@ pub(crate) fn compile_for_audit(
 /// compile with the final bindings. Shared validation and preflight still run.
 pub(crate) fn compile_audited(
     source: &Value,
-    connection: &Value,
+    pipeline: &Value,
     mapper: Option<Mapper>,
     destination: Option<DestinationConfig>,
     failed_stream: &mut Option<usize>,
@@ -73,7 +73,7 @@ pub(crate) fn compile_audited(
         .unwrap_or_default();
     super::compile::compile_with_declarations(
         source,
-        connection,
+        pipeline,
         mapper,
         destination,
         failed_stream,
@@ -89,7 +89,7 @@ pub(crate) fn compile_audited(
 /// Compile only the streams this operation can execute and their transitively required parents.
 pub(crate) fn compile_selected(
     source: &Value,
-    connection: &Value,
+    pipeline: &Value,
     mapper: Option<Mapper>,
     destination: Option<DestinationConfig>,
     failed_stream: &mut Option<usize>,
@@ -98,7 +98,7 @@ pub(crate) fn compile_selected(
 ) -> Result<ExecutionPlan> {
     super::compile::compile_with_declarations(
         source,
-        connection,
+        pipeline,
         mapper,
         destination,
         failed_stream,
@@ -114,11 +114,11 @@ pub(crate) fn compile_selected(
 pub(super) fn required_streams(
     declarations: &[Value],
     descriptors: &[StreamDescriptor],
-    connection: &Value,
+    pipeline: &Value,
     probes: &[StreamDescriptor],
 ) -> Result<BTreeSet<usize>> {
     let mut required = BTreeSet::new();
-    let mut pending = connection["streams"]
+    let mut pending = pipeline["streams"]
         .as_array()
         .ok_or(super::ExecutionError::Configuration)?
         .iter()

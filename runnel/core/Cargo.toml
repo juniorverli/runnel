@@ -4,6 +4,7 @@ publish = false
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+autotests = false
 rust-version.workspace = true
 
 [dependencies]
@@ -32,6 +33,9 @@ cbc = { workspace = true, features = ["block-padding"] }
 flate2 = "1.1.10"
 quick-xml = { version = "0.41", features = ["serialize"] }
 zip = { version = "9.0.5", default-features = false, features = ["deflate"] }
+# Protobuf messages as JSON from a descriptor (the `protobuf` feature). The version `runnel-http`'s
+# `grpc` feature already locks, so the feature adds no crate to Cargo.lock.
+prost-reflect = { version = "0.16.5", features = ["serde"], optional = true }
 
 [dev-dependencies]
 opentelemetry_sdk = { version = "0.33.0", default-features = false, features = ["trace", "metrics", "testing"] }
@@ -47,54 +51,52 @@ events = []
 # The importer of manifests written in Airbyte's declarative format (`runnel manifest import
 # --from airbyte`). Off, no conversion code is compiled and the command path is refused.
 airbyte-import = []
+# The `protobuf` response decoder of an HTTP stream, and the one protobuf-to-JSON conversion the gRPC
+# streaming form shares (`runnel-http`'s `grpc` feature turns this on). Off, a manifest with a
+# `protobuf` decoder loads and validates, and a run fails with `RNL-EXECUTION-UNSUPPORTED`.
+protobuf = ["dep:prost-reflect"]
 # Exposes the parsers to the fuzz harness; never enabled by a product build.
 fuzzing = []
 
-# The corpus test converts manifests with the importer.
+# One integration test executable: the test files of `tests/` that are not standalone are modules of
+# `tests/integration.rs`, which gates each one on the features its old entry required.
 [[test]]
-name = "import_corpus"
-required-features = ["airbyte-import"]
+name = "integration"
+path = "tests/integration.rs"
 
-# These tests read a manifest written in the Airbyte declarative format, which a build without
-# the `airbyte-import` feature refuses.
+# The corpus test converts manifests with the importer.
+# standalone: dev/scripts/gate.sh runs it with `--test airbyte_corpus`
 [[test]]
 name = "airbyte_corpus"
+path = "tests/airbyte_corpus.rs"
 required-features = ["airbyte-import"]
 
+# standalone: its regeneration command is quoted by the generated docs/reference/diagnostics.md and
+# by src/diagnostic_registry.rs, which the test compares byte for byte
 [[test]]
-name = "archived_scope"
+name = "diagnostic_registry"
+path = "tests/diagnostic_registry.rs"
+
+# standalone: reads RUNNEL_CORPUS_DUMP
+[[test]]
+name = "import_corpus"
+path = "tests/import_corpus.rs"
 required-features = ["airbyte-import"]
 
+# standalone: reads RUNNEL_WRITE_GOLDEN
 [[test]]
-name = "incremental_overlap"
-required-features = ["airbyte-import"]
+name = "no_field_mappings_golden"
+path = "tests/no_field_mappings_golden.rs"
 
+# standalone: reads BLESS_OUTPUT_CONTRACT
 [[test]]
-name = "line_endings_digest"
+name = "output_contract_version"
+path = "tests/output_contract_version.rs"
 
+# standalone: needs a process in which no secret syntax is registered, so it never shares one
 [[test]]
-name = "multi_resource_run"
-required-features = ["airbyte-import"]
-
-[[test]]
-name = "object_stream_overrides"
-required-features = ["airbyte-import"]
-
-[[test]]
-name = "partition_retry_run"
-required-features = ["airbyte-import"]
-
-[[test]]
-name = "scoped_date_partition"
-required-features = ["airbyte-import"]
-
-[[test]]
-name = "source_identity"
-required-features = ["airbyte-import"]
-
-[[test]]
-name = "semantic_replays"
-required-features = ["airbyte-import"]
+name = "secret_registry_empty"
+path = "tests/secret_registry_empty.rs"
 
 [lints]
 workspace = true

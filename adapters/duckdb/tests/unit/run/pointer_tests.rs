@@ -30,7 +30,7 @@ fn receipt() -> DuckDbPublishReceipt {
             memory_estimate: None,
             source_schema_observations: Default::default(),
             schema_version: POINTER_SCHEMA_VERSION,
-            connection_id: "conn".to_owned(),
+            pipeline_id: "conn".to_owned(),
             run_id: "run".to_owned(),
             attempt_id: "attempt".to_owned(),
             destination_identity: "dest".to_owned(),

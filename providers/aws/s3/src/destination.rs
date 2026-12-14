@@ -20,8 +20,9 @@ const FLAGS: DestinationFlags = DestinationFlags {
     skip_previous_object_reads: false,
     accepts_files: false,
 };
-/// The object fields that name a table or a raw path, which this destination does not use.
-const EXCLUDED_OBJECT_FIELDS: &[&str] = &["table", "iceberg", "raw_path"];
+/// The object field that names a raw path, which this destination does not use: it lands no raw files.
+/// The `table` and `iceberg` fields are accepted, so a run can publish an Iceberg table.
+const EXCLUDED_OBJECT_FIELDS: &[&str] = &["raw_path"];
 const OBJECT: ObjectDestinationContract =
     ObjectDestinationContract::new(S3_DESTINATION_TYPE).with_uri_prefix("s3://");
 
@@ -71,7 +72,7 @@ impl DestinationContract for S3DestinationContract {
             .map_err(|_| ControlOpenError::Unavailable)?;
         let store = crate::ObjectStore::new(destination.bucket.clone(), client)
             .in_prefix(&destination.prefix);
-        remember_destination_prefix(&request.loaded.connection_id, &destination.prefix);
+        remember_destination_prefix(&request.loaded.pipeline_id, &destination.prefix);
         let location = store.control_location();
         Ok(Some(ControlHandle::new(store, location)))
     }
@@ -125,8 +126,8 @@ impl DestinationContract for S3DestinationContract {
         });
         Some(spec)
     }
-    /// The object fields without `table`, `iceberg` and `raw_path`, plus this destination's own
-    /// fields. The bucket stays the namespace.
+    /// The object fields without `raw_path`, plus this destination's own fields. The bucket stays
+    /// the namespace.
     fn allowed_fields(&self) -> &'static [&'static str] {
         static FIELDS: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
         FIELDS
@@ -168,43 +169,38 @@ impl DestinationContract for S3DestinationContract {
     }
 }
 
-/// The destination prefix of each connection this process ran or read, by connection ID. A run
+/// The destination prefix of each pipeline this process ran or read, by pipeline ID. A run
 /// manifest records the bucket, not its prefix; the manifest URI a run or `status` prints is under
 /// the prefix's hidden root, so the process that knows the prefix records it here.
 static PREFIXES: std::sync::Mutex<std::collections::BTreeMap<String, String>> =
     std::sync::Mutex::new(std::collections::BTreeMap::new());
 
-/// Record the destination prefix of `connection_id` for the manifest URIs this process prints.
-pub fn remember_destination_prefix(connection_id: &str, prefix: &str) {
+/// Record the destination prefix of `pipeline_id` for the manifest URIs this process prints.
+pub fn remember_destination_prefix(pipeline_id: &str, prefix: &str) {
     if let Ok(mut prefixes) = PREFIXES.lock() {
-        prefixes.insert(connection_id.to_owned(), prefix.to_owned());
+        prefixes.insert(pipeline_id.to_owned(), prefix.to_owned());
     }
 }
 
-/// The destination prefix recorded for `connection_id`, or none.
-pub fn destination_prefix_of(connection_id: &str) -> String {
+/// The destination prefix recorded for `pipeline_id`, or none.
+pub fn destination_prefix_of(pipeline_id: &str) -> String {
     PREFIXES
         .lock()
         .ok()
-        .and_then(|prefixes| prefixes.get(connection_id).cloned())
+        .and_then(|prefixes| prefixes.get(pipeline_id).cloned())
         .unwrap_or_default()
 }
 
 /// The URI of a run's manifest object in a bucket: `s3://<bucket>/...`. It is a plain projection, so
 /// `status` can print it without a client.
-pub fn s3_run_manifest_uri(
-    bucket: &str,
-    prefix: &str,
-    connection_id: &str,
-    run_id: &str,
-) -> String {
+pub fn s3_run_manifest_uri(bucket: &str, prefix: &str, pipeline_id: &str, run_id: &str) -> String {
     let root = runnel_core::commit::hidden_area::hidden_root(prefix);
     OBJECT
         .object_uri(
             bucket,
             &runnel_core::commit::hidden_area::control_object_name(
                 &root,
-                &runnel_core::commit::run_manifest_path(connection_id, run_id),
+                &runnel_core::commit::run_manifest_path(pipeline_id, run_id),
             ),
         )
         .expect("the object contract always represents a namespace and relative path")

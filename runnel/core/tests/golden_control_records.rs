@@ -73,6 +73,7 @@ fn identity() -> OutputIdentity {
 fn checkpoint() -> CursorCheckpoint {
     CursorCheckpoint {
         boundary_records: Default::default(),
+        http_validators: None,
         schema_version: CURSOR_STATE_SCHEMA_VERSION,
         identity: CursorIdentity {
             manifest_version: "7.28.0".into(),
@@ -90,8 +91,8 @@ fn manifest_inputs(destination_type: &str, bucket: &str) -> ManifestInputs {
         schema_version: MANIFEST_INPUTS_SCHEMA_VERSION,
         source_sha256: "a".repeat(64),
         source_semantic_sha256: "b".repeat(64),
-        connection_sha256: "c".repeat(64),
-        connection_semantic_sha256: "d".repeat(64),
+        pipeline_sha256: "c".repeat(64),
+        pipeline_semantic_sha256: "d".repeat(64),
         destination_sha256: "e".repeat(64),
         destination_semantic_sha256: "f".repeat(64),
         source_type: Some(runnel_core::sources::SourceType::API.as_str().into()),
@@ -169,7 +170,7 @@ fn gcs_pointer_with_an_empty_external_stream_map_is_pinned() {
         terminal_outcomes: vec![record_ref("commits/conn/run-1/attempt-1.json", 3)],
         state_reset_audits: vec![StateResetAudit {
             schema_version: POINTER_SCHEMA_VERSION,
-            connection_id: "conn".into(),
+            pipeline_id: "conn".into(),
             stream_key: r#"[null,"other"]"#.into(),
             reset_id: "reset-1".into(),
             reset_at: at("2026-09-29T08:00:00Z"),
@@ -234,7 +235,7 @@ fn run_manifest_with_external_table_outputs_is_pinned() {
         continuation: BTreeMap::new(),
         source_schema_observations: Default::default(),
         schema_version: POINTER_SCHEMA_VERSION,
-        connection_id: "conn".into(),
+        pipeline_id: "conn".into(),
         run_id: "run-1".into(),
         attempt_id: "attempt-1".into(),
         status: TerminalStatus::Succeeded,
@@ -428,7 +429,7 @@ fn archive_ref(sequence: u64, digit: &str) -> ArchiveRef {
 fn reset_audit(reset_id: &str) -> StateResetAudit {
     StateResetAudit {
         schema_version: POINTER_SCHEMA_VERSION,
-        connection_id: "conn".into(),
+        pipeline_id: "conn".into(),
         stream_key: r#"[null,"items"]"#.into(),
         reset_id: reset_id.into(),
         reset_at: at("2026-09-29T08:00:00Z"),
@@ -480,7 +481,7 @@ fn indexed_pointer_and_run_index_objects_are_pinned() {
         "run-index-root.json",
         &RunIndexRoot {
             schema_version: RUN_INDEX_SCHEMA_VERSION,
-            connection_id: "conn".into(),
+            pipeline_id: "conn".into(),
             covers_through_sequence: 2,
             head: archive_ref(2, "8"),
             pages: vec![RunIndexPageRef {
@@ -503,7 +504,7 @@ fn indexed_pointer_and_run_index_objects_are_pinned() {
         "run-index-page.json",
         &RunIndexPage {
             schema_version: RUN_INDEX_SCHEMA_VERSION,
-            connection_id: "conn".into(),
+            pipeline_id: "conn".into(),
             page_count: 16,
             page: 0,
             entries: vec![RunIndexEntry {
@@ -516,7 +517,7 @@ fn indexed_pointer_and_run_index_objects_are_pinned() {
         "run-index-directory.json",
         &RunIndexDirectory {
             schema_version: RUN_INDEX_SCHEMA_VERSION,
-            connection_id: "conn".into(),
+            pipeline_id: "conn".into(),
             chunk: 0,
             segments: vec![archive_ref(1, "7"), archive_ref(2, "8")],
         },
@@ -608,7 +609,7 @@ fn repair_pointer_with_an_open_repair_is_pinned() {
 fn root_archive_segment_without_a_parent_is_pinned() {
     let segment = ArchiveSegment {
         schema_version: ARCHIVE_SCHEMA_VERSION,
-        connection_id: "conn".into(),
+        pipeline_id: "conn".into(),
         sequence: 1,
         parent: None,
         history: vec![CommittedRun {
@@ -638,7 +639,7 @@ fn root_archive_segment_without_a_parent_is_pinned() {
 fn chained_archive_segment_with_a_parent_is_pinned() {
     let segment = ArchiveSegment {
         schema_version: ARCHIVE_SCHEMA_VERSION,
-        connection_id: "conn".into(),
+        pipeline_id: "conn".into(),
         sequence: 2,
         parent: Some(archive_ref(1, "9")),
         history: Vec::new(),
@@ -676,7 +677,7 @@ fn store_with_pointer(name: &str) -> MemoryStore {
     let bytes = std::fs::read(fixture_path(name)).unwrap();
     let mut store = MemoryStore::default();
     store.objects.insert(
-        "connections/conn/commit-pointer.json".into(),
+        "pipelines/conn/commit-pointer.json".into(),
         VersionedObject {
             bytes: bytes.trim_ascii_end().to_vec(),
             generation: 7,

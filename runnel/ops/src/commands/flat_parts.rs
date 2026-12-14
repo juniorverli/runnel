@@ -1,4 +1,4 @@
-//! `runnel-ops flat-parts`: finish the flat parts publication of a connection whose destination has
+//! `runnel-ops flat-parts`: finish the flat parts publication of a pipeline whose destination has
 //! `layout: flat_parts`, as its next run would, without running it. With `--prune`, it also deletes
 //! published names outside each stream's current list, which only a publisher that crashed or lost
 //! to another one between two lists can leave. With `--compact`, it merges each closed day of each
@@ -10,9 +10,9 @@ use runnel_core::diagnostic_registry::with_hint;
 
 #[derive(clap::Args)]
 pub(crate) struct FlatPartsArgs {
-    /// The Connection document, as `run` takes it.
+    /// The Pipeline document, as `run` takes it.
     #[arg(long)]
-    connection: Option<PathBuf>,
+    pipeline: Option<PathBuf>,
     /// Also delete published names outside each stream's current list.
     #[arg(long)]
     prune: bool,
@@ -128,7 +128,7 @@ fn backend(args: FlatPartsArgs) -> Result<ExitCode, Exit> {
     if !MAX_DAY_BYTES_RANGE.contains(&args.max_day_bytes) {
         return Err(fail(args.json, "max_day_bytes_invalid"));
     }
-    let loaded = super::load_connection(args.connection.as_deref()).map_err(|failure| {
+    let loaded = super::load_pipeline(args.pipeline.as_deref()).map_err(|failure| {
         fail_with_diagnostics(
             args.json,
             runnel_runtime::load::operator_configuration_code(&failure),
@@ -184,7 +184,7 @@ fn backend(args: FlatPartsArgs) -> Result<ExitCode, Exit> {
                 let bytes = runnel_formats::encode_empty_parquet(
                     destination.schema_of(source_index),
                     destination.compression,
-                    &loaded.connection_id,
+                    &loaded.pipeline_id,
                     source_index,
                 )
                 .map_err(|_| fail(args.json, "RNL-CONFIGURATION-INVALID"))?;
@@ -204,7 +204,7 @@ fn backend(args: FlatPartsArgs) -> Result<ExitCode, Exit> {
         .collect::<Result<Vec<_>, Exit>>()?;
     let raw_path = loaded.raw_path();
     let target = FlatPartsTarget {
-        connection_id: &loaded.connection_id,
+        pipeline_id: &loaded.pipeline_id,
         prefix: &destination.prefix,
         raw_path: &raw_path,
         streams: &streams,
@@ -217,10 +217,10 @@ fn backend(args: FlatPartsArgs) -> Result<ExitCode, Exit> {
     .in_prefix(&destination.prefix);
     {
         let location = control.control_location();
-        runnel_gcs::require_connection(&mut control, &location, &loaded.connection_id, TIMEOUT)
+        runnel_gcs::require_pipeline(&mut control, &location, &loaded.pipeline_id, TIMEOUT)
             .map_err(|missing| {
                 eprintln!("{missing}");
-                fail(args.json, runnel_gcs::CONNECTION_NOT_FOUND)
+                fail(args.json, runnel_gcs::PIPELINE_NOT_FOUND)
             })?;
     }
     let mut data = runnel_gcs::GcsObjectStore::new(

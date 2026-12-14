@@ -288,15 +288,15 @@ fn a_breaking_change_is_refused_under_every_policy() {
 }
 
 #[test]
-fn a_policy_value_is_read_over_the_connection_policy() {
-    let connection = DriftPolicy::overlay(
+fn a_policy_value_is_read_over_the_pipeline_policy() {
+    let pipeline = DriftPolicy::overlay(
         DriftPolicy::default(),
         &json!({"widening": "apply", "additive": "refuse"}),
     )
     .unwrap();
-    assert_eq!(connection.widening, WideningPolicy::Apply);
-    assert_eq!(connection.additive, AdditivePolicy::Refuse);
-    let stream = DriftPolicy::overlay(connection, &json!({"additive": "apply"})).unwrap();
+    assert_eq!(pipeline.widening, WideningPolicy::Apply);
+    assert_eq!(pipeline.additive, AdditivePolicy::Refuse);
+    let stream = DriftPolicy::overlay(pipeline, &json!({"additive": "apply"})).unwrap();
     assert_eq!(stream.additive, AdditivePolicy::Apply);
     assert_eq!(stream.widening, WideningPolicy::Apply);
 }

@@ -1,7 +1,7 @@
 //! Runs the commands and checks the documents of `docs/operations/run-locally.md` (the local
 //! directory sections) as they are written, on the default build, offline.
 //!
-//! The guide teaches one bundle, `target/local-guide`, with one Connection, `pokeapi-raw`, that has
+//! The guide teaches one bundle, `target/local-guide`, with one Pipeline, `pokeapi-raw`, that has
 //! a `local` destination block, and then a Runnel Transform stage added to it. The test runs the `sh` blocks
 //! that need no network in a scratch directory with `sh -e`, and checks that each YAML and SQL block
 //! the guide shows is the file the command wrote. The blocks that send requests (`runnel run`) or
@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 const BUNDLE: &str = "target/local-guide";
-const CONNECTION: &str = "connections/pokeapi-raw/connection.yaml";
+const PIPELINE: &str = "pipelines/pokeapi-raw/pipeline.yaml";
 
 const DESTINATION: &str = "\n## The destination block\n";
 const RAW: &str = "\n## Raw: Runnel writes a directory\n";
@@ -149,19 +149,19 @@ fn the_guide_teaches_only_the_documents_the_loader_accepts() {
 }
 
 #[test]
-fn every_command_of_the_local_sections_names_the_one_connection() {
+fn every_command_of_the_local_sections_names_the_one_pipeline() {
     let guide = guide();
     let mut seen = 0;
     for heading in [DESTINATION, RAW, EXPORT, DERIVED] {
         for block in blocks(section(&guide, heading), "sh") {
             for program in ["runnel", "runnel-ops", "runnel-transform"] {
                 for command in commands(block, program) {
-                    if command.starts_with("runnel connection create") {
+                    if command.starts_with("runnel pipeline create") {
                         continue;
                     }
                     seen += 1;
                     assert!(
-                        command.contains(&format!("--connection {CONNECTION}")),
+                        command.contains(&format!("--pipeline {PIPELINE}")),
                         "{command}"
                     );
                 }
@@ -181,15 +181,15 @@ fn the_destination_block_commands_work_as_written_and_write_the_document_shown()
             .iter()
             .map(|line| line.split_whitespace().nth(1).unwrap())
             .collect::<Vec<_>>(),
-        ["connection", "validate"]
+        ["pipeline", "validate"]
     );
     let scratch = Scratch::new();
     let stdout = succeeded(&scratch.run_in(&scratch.0, script));
     assert!(
-        stdout.contains("Connection is valid (1 selected stream(s))."),
+        stdout.contains("Pipeline is valid (1 selected stream(s))."),
         "{stdout}"
     );
-    assert_eq!(scratch.document(CONNECTION), blocks(section, "yaml")[0]);
+    assert_eq!(scratch.document(PIPELINE), blocks(section, "yaml")[0]);
     assert!(
         scratch
             .bundle()
@@ -197,10 +197,7 @@ fn the_destination_block_commands_work_as_written_and_write_the_document_shown()
             .is_file()
     );
     assert!(
-        !scratch
-            .bundle()
-            .join("connections/pokeapi-raw/data")
-            .exists(),
+        !scratch.bundle().join("pipelines/pokeapi-raw/data").exists(),
         "validate writes nothing"
     );
 }
@@ -218,17 +215,17 @@ fn the_path_codes_of_the_table_are_the_codes_validate_gives() {
 
     let scratch = Scratch::new();
     succeed_with_the_first_block(&scratch, section);
-    let original = scratch.document(CONNECTION);
+    let original = scratch.document(PIPELINE);
     let mut given = BTreeSet::new();
     for changed in [
         original.replace(",\"path\":\"data/raw\"", ""),
         original.replace("\"path\":\"data/raw\"", "\"path\":\"../raw\""),
     ] {
         assert_ne!(changed, original);
-        let path = scratch.bundle().join(CONNECTION);
+        let path = scratch.bundle().join(PIPELINE);
         fs::write(&path, changed).unwrap();
         let output = Command::new(env!("CARGO_BIN_EXE_runnel"))
-            .args(["--json", "validate", "--connection"])
+            .args(["--json", "validate", "--pipeline"])
             .arg(&path)
             .current_dir(scratch.bundle())
             .output()
@@ -288,32 +285,32 @@ fn the_stage_commands_work_as_written_and_write_the_documents_shown() {
     let add = blocks(derived, "sh")[0];
     assert_eq!(
         commands(add, "runnel"),
-        [format!("runnel connection add --connection {CONNECTION} --with transform").as_str()]
+        [format!("runnel pipeline add --pipeline {PIPELINE} --with transform").as_str()]
     );
     succeeded(&scratch.run_in(&scratch.bundle(), add));
 
     let stage = blocks(derived, "yaml")[0];
-    let connection = scratch.document(CONNECTION);
+    let pipeline = scratch.document(PIPELINE);
     assert!(
-        connection.contains(stage),
-        "the stage the guide shows is not in the file:\n{connection}"
+        pipeline.contains(stage),
+        "the stage the guide shows is not in the file:\n{pipeline}"
     );
     assert_eq!(
-        scratch.document("connections/pokeapi-raw/sql/pokemon.sql"),
+        scratch.document("pipelines/pokeapi-raw/sql/pokemon.sql"),
         blocks(derived, "sql")[0]
     );
 
-    // The whole Connection, stage included, validates offline.
+    // The whole Pipeline, stage included, validates offline.
     let stdout = succeeded(&scratch.run_in(
         &scratch.bundle(),
-        &format!("runnel validate --connection {CONNECTION}\n"),
+        &format!("runnel validate --pipeline {PIPELINE}\n"),
     ));
     assert!(
-        stdout.contains("Connection is valid (1 selected stream(s))."),
+        stdout.contains("Pipeline is valid (1 selected stream(s))."),
         "{stdout}"
     );
 
-    // The companion command is the last block of the section, and it names the stage's Connection.
+    // The companion command is the last block of the section, and it names the stage's Pipeline.
     let companion = blocks(derived, "sh")[1];
     assert_eq!(
         commands(companion, "runnel-transform").len(),
@@ -329,10 +326,7 @@ fn the_raw_run_is_the_one_command_that_sends_requests() {
     assert_eq!(raw.len(), 1);
     assert_eq!(
         commands(raw[0], "runnel"),
-        [
-            format!("runnel run --connection {CONNECTION} --idempotency-key pokeapi-raw-1")
-                .as_str()
-        ]
+        [format!("runnel run --pipeline {PIPELINE} --idempotency-key pokeapi-raw-1").as_str()]
     );
 }
 
@@ -357,7 +351,7 @@ fn the_raw_run_commits_to_the_directory_the_guide_names() {
     assert!(
         scratch
             .bundle()
-            .join("connections/pokeapi-raw/data/raw")
+            .join("pipelines/pokeapi-raw/data/raw")
             .is_dir()
     );
 }

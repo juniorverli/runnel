@@ -36,10 +36,10 @@ fn control_file(destination: &Path, path: &str) -> std::path::PathBuf {
         .join(runnel_core::digest::sha256_hex(path))
 }
 
-fn committed(world: &World, connection: &str) -> bool {
+fn committed(world: &World, pipeline: &str) -> bool {
     control_file(
         &world.destination(),
-        &runnel_core::commit::pointer_path(&format!("{connection}--{TABLE}")),
+        &runnel_core::commit::pointer_path(&format!("{pipeline}--{TABLE}")),
     )
     .exists()
 }
@@ -113,9 +113,9 @@ fn the_first_run_submits_one_job_and_ends_waiting_committing_nothing() {
     let world = World::new("batch-wait");
     world.publish_origin("origin-1", &survey_memos(3));
     let (fake, generated) = responder::start(script(0));
-    let connection = world.write_connection(&batch_settings("surveys-batch", &fake.endpoint));
+    let pipeline = world.write_pipeline(&batch_settings("surveys-batch", &fake.endpoint));
 
-    let (code, result, stderr) = world.run(&connection, "key-1");
+    let (code, result, stderr) = world.run(&pipeline, "key-1");
     assert_eq!(code, Some(0), "{result} {stderr}");
     assert_eq!(result["status"], "waiting_for_batch", "{result}");
     assert_eq!(result["outputs"], serde_json::json!([]));
@@ -148,15 +148,15 @@ fn the_first_run_submits_one_job_and_ends_waiting_committing_nothing() {
 
 #[test]
 fn the_next_run_collects_the_answers_and_commits_the_same_rows_as_online() {
-    // The online connection, in a world of its own.
+    // The online pipeline, in a world of its own.
     let online = World::new("batch-online");
     online.publish_origin("origin-1", &survey_memos(3));
     let (online_fake, _) = responder::start(Script::default());
     let mut settings = Settings::new("surveys-online", &online_fake.endpoint);
     settings.ops = Ops::TranscriptOnly;
     settings.stream_schema = Some(metrics_schema());
-    let connection = online.write_connection(&settings);
-    let (code, result, stderr) = online.run(&connection, "key-1");
+    let pipeline = online.write_pipeline(&settings);
+    let (code, result, stderr) = online.run(&pipeline, "key-1");
     assert_eq!(code, Some(0), "{result} {stderr}");
 
     let world = World::new("batch-chain");
@@ -164,13 +164,13 @@ fn the_next_run_collects_the_answers_and_commits_the_same_rows_as_online() {
     let (fake, _) = responder::start(script(0));
     let mut settings = batch_settings("surveys-batch", &fake.endpoint);
     settings.stream_schema = Some(metrics_schema());
-    let connection = world.write_connection(&settings);
-    let (code, first, stderr) = world.run(&connection, "key-1");
+    let pipeline = world.write_pipeline(&settings);
+    let (code, first, stderr) = world.run(&pipeline, "key-1");
     assert_eq!(code, Some(0), "{first} {stderr}");
     assert_eq!(first["status"], "waiting_for_batch");
 
     // The job has succeeded: the run collects, and the normal commit writes the rows.
-    let (code, second, stderr) = world.run(&connection, "key-2");
+    let (code, second, stderr) = world.run(&pipeline, "key-2");
     assert_eq!(code, Some(0), "{second} {stderr}");
     assert_eq!(second["status"], "succeeded", "{second}");
     assert_eq!(second["items"], 3, "{second}");
@@ -226,7 +226,7 @@ fn the_next_run_collects_the_answers_and_commits_the_same_rows_as_online() {
     }
 
     // A rerun with a new key is idle: the window is consumed.
-    let (code, idle, _) = world.run(&connection, "key-3");
+    let (code, idle, _) = world.run(&pipeline, "key-3");
     assert_eq!(code, Some(0));
     assert_eq!(idle["idle"], true, "{idle}");
 }
@@ -237,9 +237,9 @@ fn a_later_run_does_not_send_the_calls_an_open_job_holds_and_polls_only_when_due
     world.publish_origin("origin-1", &survey_memos(2));
     // The job keeps running.
     let (fake, _) = responder::start(script(1000));
-    let connection = world.write_connection(&batch_settings("surveys-held", &fake.endpoint));
+    let pipeline = world.write_pipeline(&batch_settings("surveys-held", &fake.endpoint));
 
-    let (_, first, _) = world.run(&connection, "key-1");
+    let (_, first, _) = world.run(&pipeline, "key-1");
     assert_eq!(first["status"], "waiting_for_batch", "{first}");
     assert_eq!(
         job_calls(&fake, "GET"),
@@ -248,7 +248,7 @@ fn a_later_run_does_not_send_the_calls_an_open_job_holds_and_polls_only_when_due
     );
 
     // The input cursor did not move: the window is read again, and its calls are held.
-    let (code, second, stderr) = world.run(&connection, "key-2");
+    let (code, second, stderr) = world.run(&pipeline, "key-2");
     assert_eq!(code, Some(0), "{second} {stderr}");
     assert_eq!(second["status"], "waiting_for_batch", "{second}");
     assert_eq!(second["batch"]["submitted_job"], Value::Null, "{second}");
@@ -262,7 +262,7 @@ fn a_later_run_does_not_send_the_calls_an_open_job_holds_and_polls_only_when_due
     assert_eq!(job_calls(&fake, "GET"), 1, "the first poll was due");
 
     // A third run, at once: the poll interval has not passed, so the provider is not asked.
-    let (_, third, _) = world.run(&connection, "key-3");
+    let (_, third, _) = world.run(&pipeline, "key-3");
     assert_eq!(third["status"], "waiting_for_batch", "{third}");
     assert_eq!(
         job_calls(&fake, "GET"),
@@ -280,11 +280,11 @@ fn a_call_the_job_could_not_answer_is_a_failed_row_and_the_window_commits() {
     let script = script(0);
     script.batch.lock().unwrap().error_operations = vec!["transcript".to_owned()];
     let (fake, _) = responder::start(script);
-    let connection = world.write_connection(&batch_settings("surveys-failed", &fake.endpoint));
-    let (_, first, _) = world.run(&connection, "key-1");
+    let pipeline = world.write_pipeline(&batch_settings("surveys-failed", &fake.endpoint));
+    let (_, first, _) = world.run(&pipeline, "key-1");
     assert_eq!(first["status"], "waiting_for_batch", "{first}");
 
-    let (code, second, stderr) = world.run(&connection, "key-2");
+    let (code, second, stderr) = world.run(&pipeline, "key-2");
     assert_eq!(code, Some(0), "{second} {stderr}");
     assert_eq!(second["status"], "succeeded", "{second}");
     assert_eq!(
@@ -314,9 +314,9 @@ fn a_call_a_succeeded_job_left_out_of_its_output_fails_without_an_online_call() 
     let script = script(0);
     script.batch.lock().unwrap().omit_operations = vec!["transcript".to_owned()];
     let (fake, _) = responder::start(script);
-    let connection = world.write_connection(&batch_settings("surveys-missing", &fake.endpoint));
-    world.run(&connection, "key-1");
-    let (code, second, stderr) = world.run(&connection, "key-2");
+    let pipeline = world.write_pipeline(&batch_settings("surveys-missing", &fake.endpoint));
+    world.run(&pipeline, "key-1");
+    let (code, second, stderr) = world.run(&pipeline, "key-2");
     // The job left no line at all, so the file is empty of answers: every call failed.
     assert_eq!(code, Some(0), "{second} {stderr}");
     assert_eq!(generate_calls(&fake), 0);
@@ -339,12 +339,12 @@ fn a_total_that_the_job_would_pass_stops_the_run_before_the_submission() {
     let (fake, _) = responder::start(script(0));
     let mut settings = batch_settings("surveys-capped", &fake.endpoint);
     settings.max_tokens = Some(100);
-    let connection = world.write_connection(&settings);
-    let (code, result, stderr) = world.run(&connection, "key-1");
+    let pipeline = world.write_pipeline(&settings);
+    let (code, result, stderr) = world.run(&pipeline, "key-1");
     // A batch stopped by a limit ends as every other path does: exit 0 and the `limit` object.
     assert_eq!(code, Some(0), "{result} {stderr}");
     assert_eq!(result["status"], "limit_reached", "{result}");
-    assert_eq!(result["limit"]["level"], "connection", "{result}");
+    assert_eq!(result["limit"]["level"], "pipeline", "{result}");
     assert_eq!(
         result["limit"]["key"], "enrich.budget.max_tokens",
         "{result}"
@@ -367,8 +367,8 @@ fn a_provider_that_refuses_the_job_stops_the_run() {
         body: "{}".to_owned(),
         headers: Vec::new(),
     }]);
-    let connection = world.write_connection(&batch_settings("surveys-refused", &fake.endpoint));
-    let (code, result, stderr) = world.run(&connection, "key-1");
+    let pipeline = world.write_pipeline(&batch_settings("surveys-refused", &fake.endpoint));
+    let (code, result, stderr) = world.run(&pipeline, "key-1");
     assert_eq!(code, Some(3), "{result} {stderr}");
     assert!(stderr.contains("ENR-BATCH-SUBMIT-FAILED"), "{stderr}");
     assert!(!committed(&world, "surveys-refused"));
@@ -386,12 +386,12 @@ fn transform_reads_the_batch_view_as_it_reads_the_online_one() {
         if batch {
             settings.mode = BATCH_MODE;
         }
-        let connection = world.write_connection(&settings);
-        let (code, first, stderr) = world.run(&connection, "key-1");
+        let pipeline = world.write_pipeline(&settings);
+        let (code, first, stderr) = world.run(&pipeline, "key-1");
         assert_eq!(code, Some(0), "{first} {stderr}");
         if batch {
             assert_eq!(first["status"], "waiting_for_batch");
-            let (code, second, stderr) = world.run(&connection, "key-2");
+            let (code, second, stderr) = world.run(&pipeline, "key-2");
             assert_eq!(code, Some(0), "{second} {stderr}");
             assert_eq!(second["status"], "succeeded", "{second}");
         }
@@ -432,7 +432,7 @@ fn transform_facts(world: &World, enriched: &str) -> Vec<Value> {
     world.write_manifest(
         "enriched-view",
         &format!(
-            "api_version: runnel/v1\nkind: runnel-view\norigin:\n  connection_id: {enriched}--memo_enrichment\n  path: {}\n  format: parquet\nstreams:\n  - name: memo_enrichment\n",
+            "api_version: runnel/v1\nkind: runnel-view\norigin:\n  pipeline_id: {enriched}--memo_enrichment\n  path: {}\n  format: parquet\nstreams:\n  - name: memo_enrichment\n",
             world.destination().display()
         ),
     );
@@ -441,12 +441,12 @@ fn transform_facts(world: &World, enriched: &str) -> Vec<Value> {
         "SELECT survey_id, memo_id, transcript, _runnel_enrich_enriched_at FROM memo_enrichment WHERE _runnel_enrich_status <> 'failed'\n",
     )
     .unwrap();
-    let connection = world.dir.join("survey-facts.yaml");
+    let pipeline = world.dir.join("survey-facts.yaml");
     std::fs::write(
-        &connection,
+        &pipeline,
         format!(
             "api_version: runnel/v1
-kind: connection
+kind: pipeline
 id: survey-facts
 source:
   manifest: enriched-view
@@ -488,10 +488,10 @@ output:
                 "--json",
                 "--idempotency-key",
                 "facts-1",
-                "--connection",
+                "--pipeline",
             ])
-            .arg(&connection)
-            .env_remove("RUNNEL_CONNECTION_CONFIG_SHA256")
+            .arg(&pipeline)
+            .env_remove("RUNNEL_PIPELINE_CONFIG_SHA256")
             .env_remove("RUNNEL_ENRICH_LOG_LEVEL")
             .current_dir(&world.dir)
             .output()
@@ -507,14 +507,14 @@ fn legacy_list_prevents_batch_submission() {
     let world = World::new("batch-memo-skip");
     world.publish_origin("origin-1", &[Memo::stored("r1")]);
     let (fake, _) = responder::start(Script::default());
-    let connection = world.write_connection(&batch_settings("batch-legacy", &fake.endpoint));
-    let text = std::fs::read_to_string(&connection).unwrap().replace(
+    let pipeline = world.write_pipeline(&batch_settings("batch-legacy", &fake.endpoint));
+    let text = std::fs::read_to_string(&pipeline).unwrap().replace(
         "  stream: survey_memos\n",
         "  stream: survey_memos\n  skip:\n    path: legacy.csv\n    input_key: memo_id\n    list_key: memo_id\n",
     );
-    std::fs::write(&connection, text).unwrap();
+    std::fs::write(&pipeline, text).unwrap();
     std::fs::write(world.dir.join("legacy.csv"), "memo_id\nr1\n").unwrap();
-    let (code, result, stderr) = world.run(&connection, "batch-legacy");
+    let (code, result, stderr) = world.run(&pipeline, "batch-legacy");
     assert_eq!(code, Some(0), "{result} {stderr}");
     assert_eq!(result["skipped_reasons"]["skip_list"], 1);
     assert_eq!(job_calls(&fake, "POST"), 0);
@@ -525,15 +525,14 @@ fn a_run_cap_puts_at_most_that_many_calls_in_a_job_and_the_rest_wait_for_the_nex
     let world = World::new("batch-run-cap");
     world.publish_origin("origin-1", &survey_memos(3));
     let (fake, generated) = responder::start(script(0));
-    let connection =
-        world.write_connection(&batch_settings("surveys-batch-capped", &fake.endpoint));
-    let text = std::fs::read_to_string(&connection).unwrap().replace(
+    let pipeline = world.write_pipeline(&batch_settings("surveys-batch-capped", &fake.endpoint));
+    let text = std::fs::read_to_string(&pipeline).unwrap().replace(
         "  outputs:\n",
         "  limits:\n    max_calls_per_run: 2\n  outputs:\n",
     );
-    std::fs::write(&connection, text).unwrap();
+    std::fs::write(&pipeline, text).unwrap();
 
-    let (code, result, stderr) = world.run(&connection, "key-1");
+    let (code, result, stderr) = world.run(&pipeline, "key-1");
     assert_eq!(code, Some(0), "{result} {stderr}");
     assert_eq!(result["status"], "waiting_for_batch", "{result}");
     assert_eq!(result["batch"]["queued_calls"], 1, "{result}");

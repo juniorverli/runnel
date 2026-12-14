@@ -72,12 +72,12 @@ fn report(
 /// Read the pointer for a repair step: `None` when it does not exist; a held lease refuses.
 fn read_idle_pointer<S: CommitControlPort + ?Sized>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     timeout: std::time::Duration,
     history: &mut HistoryReadContext<'_>,
 ) -> Result<Option<(u64, CommitPointer)>, CommitError> {
     let Some(object) =
-        history.complete(store.read(&pointer_path(connection_id), history.timeout(timeout)?))?
+        history.complete(store.read(&pointer_path(pipeline_id), history.timeout(timeout)?))?
     else {
         return Ok(None);
     };
@@ -93,7 +93,7 @@ fn read_idle_pointer<S: CommitControlPort + ?Sized>(
 /// writer moved it first. An ambiguous write is settled by reading the pointer back.
 fn swap<S: CommitControlPort + ?Sized>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     generation: u64,
     pointer: &CommitPointer,
     timeout: std::time::Duration,
@@ -103,7 +103,7 @@ fn swap<S: CommitControlPort + ?Sized>(
     if bytes.len() > MAX_POINTER_BYTES {
         return Err(CommitError::PointerTooLarge);
     }
-    let path = pointer_path(connection_id);
+    let path = pointer_path(pipeline_id);
     match history.complete(store.compare_and_swap(
         &path,
         Some(generation),
@@ -124,7 +124,7 @@ fn swap<S: CommitControlPort + ?Sized>(
 /// index every segment. `false` when the chain does not reach `base` exactly.
 fn collect<S: CommitControlPort + ?Sized>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     head: &ArchiveRef,
     base: Option<&ArchiveRef>,
     timeout: std::time::Duration,
@@ -139,12 +139,12 @@ fn collect<S: CommitControlPort + ?Sized>(
         }
         history.start_segment(reference.sequence)?;
         let read_timeout = history.timeout(timeout)?;
-        let segment = read_archive_segment(store, connection_id, &reference, read_timeout);
+        let segment = read_archive_segment(store, pipeline_id, &reference, read_timeout);
         history.check()?;
         let mut segment = segment.map_err(|error| history.segment_error(error))?;
         history.verified_segment();
         next = segment.parent.take();
-        additions.add_segment(connection_id, reference, &segment.terminal_outcomes);
+        additions.add_segment(pipeline_id, reference, &segment.terminal_outcomes);
     }
     Ok(base.is_none())
 }
@@ -153,7 +153,7 @@ fn collect<S: CommitControlPort + ?Sized>(
 /// with the segments added since, or, when the chain does not continue it, one from nothing.
 fn index_for<S: CommitControlPort + ?Sized>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     head: &ArchiveRef,
     built: Option<(ArchiveRef, RunIndexRef)>,
     timeout: std::time::Duration,
@@ -163,11 +163,11 @@ fn index_for<S: CommitControlPort + ?Sized>(
         if built_head == *head {
             return Ok(index);
         }
-        let root = read_root(store, connection_id, &index, timeout, history)?;
+        let root = read_root(store, pipeline_id, &index, timeout, history)?;
         let mut additions = IndexAdditions::default();
         if collect(
             store,
-            connection_id,
+            pipeline_id,
             head,
             Some(&built_head),
             timeout,
@@ -176,7 +176,7 @@ fn index_for<S: CommitControlPort + ?Sized>(
         )? {
             return encode_run_index(
                 store,
-                connection_id,
+                pipeline_id,
                 Some(&root),
                 Some(index),
                 additions,
@@ -189,44 +189,36 @@ fn index_for<S: CommitControlPort + ?Sized>(
     let mut additions = IndexAdditions::default();
     collect(
         store,
-        connection_id,
+        pipeline_id,
         head,
         None,
         timeout,
         history,
         &mut additions,
     )?;
-    encode_run_index(
-        store,
-        connection_id,
-        None,
-        None,
-        additions,
-        timeout,
-        history,
-    )
-    .map(|(reference, _)| reference)
+    encode_run_index(store, pipeline_id, None, None, additions, timeout, history)
+        .map(|(reference, _)| reference)
 }
 
-/// Build the run index of a connection's whole archive chain, walking it once, and swap the pointer
-/// to reference it. `None` when the connection has no pointer.
+/// Build the run index of a pipeline's whole archive chain, walking it once, and swap the pointer
+/// to reference it. `None` when the pipeline has no pointer.
 ///
 /// # Errors
-/// `LeaseAlreadyHeld` while a run holds the connection, `ConcurrentModification` when the pointer
+/// `LeaseAlreadyHeld` while a run holds the pipeline, `ConcurrentModification` when the pointer
 /// kept moving, and segment, index and store errors.
 pub fn index_run_history<S: CommitControlPort + ?Sized>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     timeout: std::time::Duration,
     history: &mut HistoryReadContext<'_>,
 ) -> Result<Option<RunIndexReport>, CommitError> {
-    if !crate::commit::valid_segment(connection_id) {
-        return Err(CommitError::InvalidConnectionId);
+    if !crate::commit::valid_segment(pipeline_id) {
+        return Err(CommitError::InvalidPipelineId);
     }
     let mut built = None;
     for _ in 0..REPAIR_ATTEMPTS {
         let Some((generation, mut pointer)) =
-            read_idle_pointer(store, connection_id, timeout, history)?
+            read_idle_pointer(store, pipeline_id, timeout, history)?
         else {
             return Ok(None);
         };
@@ -243,7 +235,7 @@ pub fn index_run_history<S: CommitControlPort + ?Sized>(
             .as_ref()
             .filter(|index| index.covers_through_sequence == head.sequence)
         {
-            match read_root(store, connection_id, index, timeout, history) {
+            match read_root(store, pipeline_id, index, timeout, history) {
                 Ok(root) if root.head == head => {
                     return Ok(Some(report(
                         RunIndexStatus::Current,
@@ -256,11 +248,11 @@ pub fn index_run_history<S: CommitControlPort + ?Sized>(
                 _ => {}
             }
         }
-        let index = index_for(store, connection_id, &head, built.take(), timeout, history)?;
+        let index = index_for(store, pipeline_id, &head, built.take(), timeout, history)?;
         built = Some((head, index.clone()));
         pointer.run_index = Some(index);
         pointer.schema_version = pointer.schema_version.max(POINTER_SCHEMA_VERSION_RUN_INDEX);
-        if let Some(written) = swap(store, connection_id, generation, &pointer, timeout, history)? {
+        if let Some(written) = swap(store, pipeline_id, generation, &pointer, timeout, history)? {
             return Ok(Some(report(
                 RunIndexStatus::Indexed,
                 &pointer,
@@ -274,24 +266,24 @@ pub fn index_run_history<S: CommitControlPort + ?Sized>(
 
 /// Write the pointer back without its run index, at the newest version the release before the
 /// index reads ([`POINTER_SCHEMA_VERSION_RESUMABLE_MAINTENANCE`]), so that release can run the
-/// connection again. The index objects stay, unreachable. `None` when the connection has no
+/// pipeline again. The index objects stay, unreachable. `None` when the pipeline has no
 /// pointer.
 ///
 /// # Errors
-/// `LeaseAlreadyHeld` while a run holds the connection, `ConcurrentModification` when the pointer
+/// `LeaseAlreadyHeld` while a run holds the pipeline, `ConcurrentModification` when the pointer
 /// kept moving, and store errors.
 pub fn remove_run_index<S: CommitControlPort + ?Sized>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
     timeout: std::time::Duration,
     history: &mut HistoryReadContext<'_>,
 ) -> Result<Option<RunIndexReport>, CommitError> {
-    if !crate::commit::valid_segment(connection_id) {
-        return Err(CommitError::InvalidConnectionId);
+    if !crate::commit::valid_segment(pipeline_id) {
+        return Err(CommitError::InvalidPipelineId);
     }
     for _ in 0..REPAIR_ATTEMPTS {
         let Some((generation, mut pointer)) =
-            read_idle_pointer(store, connection_id, timeout, history)?
+            read_idle_pointer(store, pipeline_id, timeout, history)?
         else {
             return Ok(None);
         };
@@ -308,7 +300,7 @@ pub fn remove_run_index<S: CommitControlPort + ?Sized>(
         pointer.schema_version = pointer
             .schema_version
             .min(POINTER_SCHEMA_VERSION_RESUMABLE_MAINTENANCE);
-        if let Some(written) = swap(store, connection_id, generation, &pointer, timeout, history)? {
+        if let Some(written) = swap(store, pipeline_id, generation, &pointer, timeout, history)? {
             return Ok(Some(report(
                 RunIndexStatus::Removed,
                 &pointer,

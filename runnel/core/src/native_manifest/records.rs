@@ -90,6 +90,37 @@ pub(super) fn lower_decoder(
             );
             Ok(Some(lowered))
         }
+        Some("protobuf") => {
+            allow_fields(decoder, path, &["type", "descriptor", "message", "carry"])?;
+            require_fields(decoder, path, &["descriptor", "message"])?;
+            // The descriptor is a path beside the manifest: the loader reads it and replaces
+            // `descriptor_file` with `descriptor`, the bytes in base64.
+            if !object["descriptor"]
+                .as_str()
+                .is_some_and(|file| !file.is_empty())
+            {
+                return Err(invalid(
+                    format!("{path}/descriptor"),
+                    "The protobuf descriptor must be a non-empty path beside the manifest.",
+                ));
+            }
+            if !object["message"]
+                .as_str()
+                .is_some_and(|name| !name.is_empty())
+            {
+                return Err(invalid(
+                    format!("{path}/message"),
+                    "The protobuf message must be a non-empty full message name.",
+                ));
+            }
+            let mut lowered = json!({
+                "type": "ProtobufDecoder",
+                "descriptor_file": object["descriptor"],
+                "message": object["message"],
+            });
+            copy_fields(decoder, &mut lowered, &[("carry", "carry")]);
+            Ok(Some(lowered))
+        }
         Some(kind @ ("gzip" | "zip")) => {
             allow_fields(decoder, path, &["type", "decoder"])?;
             require_fields(decoder, path, &["decoder"])?;
@@ -102,7 +133,7 @@ pub(super) fn lower_decoder(
         }
         _ => Err(invalid(
             path,
-            "Decoder object must have type 'json_items', 'csv', 'gzip' or 'zip'.",
+            "Decoder object must have type 'json_items', 'csv', 'protobuf', 'gzip' or 'zip'.",
         )),
     }
 }

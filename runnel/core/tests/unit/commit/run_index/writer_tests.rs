@@ -139,7 +139,7 @@ fn an_archive_batch_writes_its_segment_the_pages_it_touched_the_directory_and_th
 fn a_crash_between_writing_the_index_and_the_cas_leaves_the_old_pointer_working() {
     let mut store = MemoryStore::default();
     fail_runs(&mut store, "old", 300);
-    let before = store.objects["connections/conn/commit-pointer.json"].clone();
+    let before = store.objects["pipelines/conn/commit-pointer.json"].clone();
     let mut candidate = pointer_of(&store);
     for index in 0..200 {
         candidate.terminal_outcomes.push(ObjectRef {
@@ -156,7 +156,7 @@ fn a_crash_between_writing_the_index_and_the_cas_leaves_the_old_pointer_working(
     let crashed = candidate.run_index.clone().unwrap();
     assert!(store.objects.contains_key(&crashed.path));
     assert_eq!(
-        store.objects["connections/conn/commit-pointer.json"], before,
+        store.objects["pipelines/conn/commit-pointer.json"], before,
         "nothing reachable changed"
     );
     // The old pointer and its index still answer: the new objects are unreachable orphans.
@@ -175,7 +175,7 @@ fn a_crash_between_writing_the_index_and_the_cas_leaves_the_old_pointer_working(
     };
     store
         .objects
-        .insert("connections/conn/commit-pointer.json".into(), before);
+        .insert("pipelines/conn/commit-pointer.json".into(), before);
     let objects = store.objects.len();
     let mut retried = retry;
     archive_overflow(&mut store, "conn", &mut retried, T).unwrap();
@@ -292,7 +292,7 @@ fn the_repair_indexes_a_chain_written_before_the_index_in_one_walk() {
     let repaired = pointer_of(&store).run_index.unwrap();
     assert_same_index(&mut store, &repaired, &indexed);
     assert_eq!(
-        store.objects["connections/conn/commit-pointer.json"].generation,
+        store.objects["pipelines/conn/commit-pointer.json"].generation,
         report.pointer_generation
     );
     // Run again, it finds the index current and writes nothing.
@@ -340,7 +340,7 @@ fn the_repair_that_loses_its_swap_reads_only_the_segments_added_since() {
 }
 
 #[test]
-fn the_repair_and_the_removal_refuse_a_connection_a_run_holds() {
+fn the_repair_and_the_removal_refuse_a_pipeline_a_run_holds() {
     let mut store = synthetic_history_store(1_000);
     strip_index(&mut store);
     claim_run(
@@ -354,7 +354,7 @@ fn the_repair_and_the_removal_refuse_a_connection_a_run_holds() {
         T,
     )
     .unwrap();
-    let before = store.objects["connections/conn/commit-pointer.json"].clone();
+    let before = store.objects["pipelines/conn/commit-pointer.json"].clone();
     let mut history = HistoryReadContext::new(T, None);
     assert_eq!(
         index_run_history(&mut store, "conn", T, &mut history),
@@ -364,10 +364,7 @@ fn the_repair_and_the_removal_refuse_a_connection_a_run_holds() {
         remove_run_index(&mut store, "conn", T, &mut history),
         Err(CommitError::LeaseAlreadyHeld)
     );
-    assert_eq!(
-        store.objects["connections/conn/commit-pointer.json"],
-        before
-    );
+    assert_eq!(store.objects["pipelines/conn/commit-pointer.json"], before);
     let mut empty = MemoryStore::default();
     assert_eq!(
         index_run_history(&mut empty, "conn", T, &mut history),

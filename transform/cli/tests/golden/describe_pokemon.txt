@@ -1,6 +1,6 @@
 Stage pokemon-transform
-  Input pokemon <- stream pokemon of connection pokemon
-  Output pokemon -> connection pokemon-transform--pokemon
+  Input pokemon <- stream pokemon of pipeline pokemon
+  Output pokemon -> pipeline pokemon-transform--pokemon
     SQL: sql/pokemon.sql
     Primary key: name, url
     Schema:

@@ -3,7 +3,7 @@
 //!
 //! A child stream read once per parent record (`incremental_dependency`) moves its parent floor past
 //! a partition that gave no row, so a memo that answered 202 is never asked for again. A
-//! connection stream entry that declares `partition_retry` keeps such partitions in an owed set, and
+//! pipeline stream entry that declares `partition_retry` keeps such partitions in an owed set, and
 //! later runs read them again until they land or their `retention` ends.
 //!
 //! The owed set lives in the child's committed per-partition cursor state, under the reserved key
@@ -16,7 +16,7 @@ use chrono::{DateTime, TimeDelta, Utc};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// The stream field of a connection that turns the retry on.
+/// The stream field of a pipeline that turns the retry on.
 pub const PARTITION_RETRY_FIELD: &str = "partition_retry";
 /// The fields of a `partition_retry` block, in the order the schema lists them.
 pub const PARTITION_RETRY_FIELDS: &[&str] = &[
@@ -97,7 +97,7 @@ impl Default for PartitionRetryConfig {
 }
 
 fn config_error(path: &str, message: &'static str) -> Diagnostic {
-    diagnostic(CODE_CONFIG, "connection", path, message)
+    diagnostic(CODE_CONFIG, "pipeline", path, message)
 }
 
 /// An ISO 8601 span in `low..=high`, or `default` when the field is absent.
@@ -292,7 +292,7 @@ impl PartitionRetryConfig {
     }
 }
 
-/// Validate the `partition_retry` block of one connection stream selection, appending diagnostics.
+/// Validate the `partition_retry` block of one pipeline stream selection, appending diagnostics.
 pub(crate) fn check_selection(selection: &Value, path: &str, errors: &mut Vec<Diagnostic>) {
     if let Some(block) = selection.get(PARTITION_RETRY_FIELD)
         && let Err(found) =

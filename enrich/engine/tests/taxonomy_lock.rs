@@ -27,7 +27,7 @@ fn identity(version: u32, labels: &[Label]) -> TaxonomyIdentity {
 }
 
 #[test]
-fn the_path_is_per_connection_name_and_version() {
+fn the_path_is_per_pipeline_name_and_version() {
     assert_eq!(
         lock_path("example-conn", "growth-topic", 3),
         "enrich/example-conn/taxonomies/growth-topic/v3.lock.json"
@@ -83,7 +83,7 @@ fn a_different_digest_under_the_same_version_is_refused() {
 }
 
 #[test]
-fn a_new_version_or_another_connection_gets_its_own_lock() {
+fn a_new_version_or_another_pipeline_gets_its_own_lock() {
     let store = InMemoryLockStore::default();
     let a = identity(3, &[label("a", "A.")]);
     let b = identity(4, &[label("a", "A, reworded.")]);

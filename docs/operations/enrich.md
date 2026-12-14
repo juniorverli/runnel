@@ -1,8 +1,8 @@
 # Runnel Enrich: enrich what Runnel committed
 
-Runnel Enrich is the enrichment tool. It reads the committed rows of a Runnel connection (a `view` source) or
+Runnel Enrich is the enrichment tool. It reads the committed rows of a Runnel pipeline (a `view` source) or
 Parquet under a storage prefix (a `files` source), calls a model for each row, and writes each output table to a GCS
-or local destination. The `enrich` block of a Connection document says what runs and which columns come out; see
+or local destination. The `enrich` block of a Pipeline document says what runs and which columns come out; see
 `enrich/examples/herbarium-memos` for a complete project and `runnel-enrich validate` for the offline check.
 
 ## Commands
@@ -10,23 +10,25 @@ or local destination. The `enrich` block of a Connection document says what runs
 | Command | What it does |
 | --- | --- |
 | `runnel-enrich validate` | Checks the documents, the `enrich` block, the prompt and taxonomy files and the output table schemas. Exit code 0 or 2. |
-| `runnel-enrich plan` | Prints what the next run would call and cost: items, model calls, results already in the cache, input tokens, an upper bound in tokens and the USD figure of the price list. Nothing is paid and nothing is written. |
-| `runnel-enrich run` | Enriches the window and commits each output table as the connection `<connection>--<table>`. `--backfill <field>[,<field>]` fills named analysis fields for the rows that lack them, from the start of the input. |
-| `runnel-enrich cache prune` | Lists the analysis field entries that no connection references and, with `--delete`, removes the unreferenced ones older than `--retention-days` (30). See [Analysis](#analysis-fields-cached-one-by-one). |
+| `runnel-enrich plan` | Prints what the next run would call and cost: items, model calls, results already in the cache, input tokens, an upper bound in tokens and the USD figure of the price list, and for each operation the model it calls and its cost line (see [The model](#the-model)). Nothing is paid and nothing is written. |
+| `runnel-enrich status` | Read only. Lists the batch jobs of a stage and their phase, the holds of the installation ledger (one for each open batch job and one for each running invocation) and the tokens used in the period at each level. No model is called and nothing is written or released. Exit code 0 or 2. See [Token limits](#token-limits). |
+| `runnel-enrich eval` | Runs one operation over a small labelled set for two or more models and prints each model's agreement with the labels and its cost. It calls the models. Unverified: see [Evaluating models on a labelled set](#evaluating-models-on-a-labelled-set). |
+| `runnel-enrich run` | Enriches the window and commits each output table as the pipeline `<pipeline>--<table>`. `--backfill <field>[,<field>]` fills named analysis fields for the rows that lack them, from the start of the input. |
+| `runnel-enrich cache prune` | Lists the analysis field entries that no pipeline references and, with `--delete`, removes the unreferenced ones older than `--retention-days` (30). See [Analysis](#analysis-fields-cached-one-by-one). |
 | `runnel-enrich ledger release` | Takes back the reservations of a `runnel-enrich run` that died, by the ledger entry it printed (`--entry ID`). See [Token limits](#token-limits). |
 | `runnel-enrich taxonomy propose` | Drafts a taxonomy for a smart classification from a sample of the texts it reads. See below. |
 | `runnel-enrich taxonomy approve` | Checks an edited draft, stamps it approved and writes the approved taxonomy file. See below. |
 | `runnel-enrich taxonomy drift` | Sums the stats of the committed runs over a window and drafts the next taxonomy version when the share of `other` passes the threshold. See below. |
 | `runnel enrich <args>` | Does not start `runnel-enrich`: it refuses with `RNL-COMMAND-MOVED` and exit code 2, and the message names the command to run (`runnel-enrich run <args>`, or `runnel-enrich plan` or `runnel-enrich validate` for those). Run `runnel-enrich` itself. |
 
-`runnel-enrich run` takes the flags of `runnel-transform run` (`--connection`, `--idempotency-key`, `--max-runs`, `--json` and the limit
+`runnel-enrich run` takes the flags of `runnel-transform run` (`--pipeline`, `--idempotency-key`, `--max-runs`, `--json` and the limit
 flags) and has its exit codes: `0` succeeded, `2` the run could not start, `3` the run failed, `4` it was cancelled by
 SIGINT or SIGTERM. The JSON result is the one of `runnel-transform run` with `provider_calls`, `cache_hits`, `cost_usd`,
 `skipped`, `items`, `input_tokens` and `output_tokens`.
 
-## Stages in the Connection
+## Stages in the Pipeline
 
-A Connection that extracts may hold its Runnel Enrich work as named stages under `enrich`, a map from a stage id to a stage.
+A Pipeline that extracts may hold its Runnel Enrich work as named stages under `enrich`, a map from a stage id to a stage.
 A stage holds the keys of the block described below, with two differences: the stream it reads is `input:
 {stream: <name>}` in place of `stream`, and each output carries its table's JSON schema in `outputs.<table>.schema`.
 
@@ -45,27 +47,34 @@ enrich:
             from: input.body
             taxonomy: {file: taxonomies/tickets-raw-enrich-topic.yaml}
             propose: {sample_size: 300, max_labels: 20, seed: 0}
-        schema: {type: object}   # the complete schema is what `connection add` writes
+        schema: {type: object}   # the complete schema is what `pipeline add` writes
 ```
 
-The stage reads the committed view of its Connection (its own `id`, destination store, `output.prefix` and format), so
-`runnel run` must have committed first; `input` may also name a stream of another Connection of the bundle in the same
-store and prefix (`{connection: <id>, stream: <name>}`). It writes its own tables through the output connections
+The stage reads the committed view of its Pipeline (its own `id`, destination store, `output.prefix` and format), so
+`runnel run` must have committed first; `input` may also name a stream of another Pipeline of the bundle in the same
+store and prefix (`{pipeline: <id>, stream: <name>}`). It writes its own tables through the output pipelines
 `<stage>--<table>`, never the table of the stream it reads. The stage id names its state, its spend records and its
 token limit, so each stage has a limit of its own, and editing a stage does not change what identifies the extraction.
-The rules of stage ids, inputs and placement are the ones of [Runnel Transform stages](transform.md#stages-in-the-connection).
+The rules of stage ids, inputs and placement are the ones of [Runnel Transform stages](transform.md#stages-in-the-pipeline).
+
+A stage can read the output of a Runnel Transform stage: name the output id `<transform stage>--<table>` as the
+pipeline and the table as the stream, `input: {pipeline: <transform stage>--<table>, stream: <table>}`. The check of
+the bundle accepts that input when the transform stage writes to this Pipeline's store and prefix, and refuses an output no stage
+writes or a stream that is not the output's table with `RNL-STAGE-INPUT-ELSEWHERE`; the
+test `an_output_of_a_stage_is_an_input_by_its_output_id` in `runnel/core/tests/unit/transform/stage/tests.rs` covers it.
+No test runs `runnel-enrich` over rows that `runnel-transform` committed, so that run is untested.
 
 `runnel-enrich run`, `runnel-enrich validate`, `runnel-enrich plan` and the `runnel-enrich taxonomy` commands take `--stage ID`, needed when the
-Connection holds more than one Runnel Enrich stage (`RNL-STAGE-REQUIRED`) and refused when it names none
-(`RNL-STAGE-NOT-FOUND`). `runnel connection add --connection FILE --with enrich` adds a stage from flags: the stream,
+Pipeline holds more than one Runnel Enrich stage (`RNL-STAGE-REQUIRED`) and refused when it names none
+(`RNL-STAGE-NOT-FOUND`). `runnel pipeline add --pipeline FILE --with enrich` adds a stage from flags: the stream,
 what the model reads (`--enrich-input text:COLUMN`, `file` or `files:CONTENT_TYPE_PREFIX`), the taxonomy or the default
 one to propose and approve, the model and `--enrich-max-tokens`. `runnel-enrich taxonomy approve` still writes its backfill as
-three files beside the Connection, described below, for a Connection in either form.
+three files beside the Pipeline, described below, for a Pipeline in either form.
 
 ## What a run commits, and what stops it
 
 The input run reads the origin rows and writes nothing. When it has read them, each output table is enriched and
-written by a nested run of the connection `<connection>--<table>`, deduplicated on the table's primary key (the
+written by a nested run of the pipeline `<pipeline>--<table>`, deduplicated on the table's primary key (the
 greatest `order_by` wins; `_runnel_enrich_enriched_at` by default). The origin cursor moves only after every table has committed.
 
 - Rows whose audio status (`audio.status`, `_runnel_file_status` by default) is not in `audio.status_in` are skipped
@@ -115,9 +124,9 @@ concurrent answers and their billed usage in durable checkpoints under its hidde
 directory. A worker waits for its answer to be checkpointed before making it available to dependent work.
 A retry can recover a checkpoint whose index was only partly published. The `result_id` is the SHA-256 of
 the audio's own SHA-256 (or the input text), the operation's name and its digest, so a rerun, a relanded or
-moved audio file, and a new connection over the same input reuse paid results. A change of model, prompt
+moved audio file, and a new pipeline over the same input reuse paid results. A change of model, prompt
 or taxonomy changes the digest. `runnel-enrich plan` shows the effect before a run. The version lock of a taxonomy is written to
-`[<prefix>/]_runnel/control/enrich/<connection>/taxonomies/<name>/v<N>.lock.json` before the run, and a version whose labels
+`[<prefix>/]_runnel/control/enrich/<pipeline>/taxonomies/<name>/v<N>.lock.json` before the run, and a version whose labels
 changed is refused with `ENR-TAXONOMY-EDITED-WITHOUT-VERSION` (exit code 2).
 
 ## Batch mode: `enrich.mode: batch`
@@ -167,7 +176,7 @@ cursor where it was, so the next run reads the same window. It skips the calls a
 twice. The JSON result adds `batch` with `open_jobs`, `queued_calls` and `submitted_job` (the job this run submitted,
 or null).
 
-**Prices and caps.** Set `enrich.model.pricing` to the batch prices for a batch connection. Each
+**Prices and caps.** Set `enrich.model.pricing` to the batch prices for a batch pipeline. Each
 answer is priced from it, and `_runnel_enrich_input_tokens`, `_runnel_enrich_output_tokens` (thoughts included), `_runnel_enrich_cost_usd` and
 `_runnel_enrich_model_version` are per row as online. The spend of the jobs a run collected is counted as that run's spend: in
 its `provider_calls`, `cost_usd` and token totals, in its OpenTelemetry totals and in its stats objects. The daily
@@ -178,12 +187,12 @@ object of [Token limits](#token-limits). The cost of a job is added to the ledge
 Each job uses one model and can submit at most `limits.max_calls_per_run` generation requests when that cap is set.
 
 **State.** Everything lives in the destination's control area, under
-`[<prefix>/]_runnel/control/enrich/<connection>/batch/`, so a restart, or another process, keeps the cadence:
+`[<prefix>/]_runnel/control/enrich/<pipeline>/batch/`, so a restart, or another process, keeps the cadence:
 
 | Object | Holds |
 | --- | --- |
 | `state.json` | last submit time, last poll time, and since when calls have waited |
-| `jobs/<id>.json` | one job: its fixed name (`enrich-<connection>-<id>`), attempt, phase (`created`, `open`, `succeeded`, `failed`), the provider's job name, the spend of its answers |
+| `jobs/<id>.json` | one job: its fixed name (`enrich-<pipeline>-<id>`), attempt, phase (`created`, `open`, `succeeded`, `failed`), the provider's job name, the spend of its answers |
 | `keys/<id>.json` | every call of the job: call key, operation and result id. Written, with the record, before the job is created |
 | `input/<id>.jsonl` | the requests, one `{"request": ...}` line each |
 | `output/<id>/` | the folder the provider writes its `predictions*.jsonl` in |
@@ -219,6 +228,15 @@ placeholder token. Runnel Enrich sends a `file://` audio path inline only to a l
 The price list in `enrich.model.pricing` applies to all models in the block. It feeds the USD figures of reports and
 plans only: no limit is stated in USD. Runnel Enrich warns with `ENR-PRICING-MISSING` and reports zero USD when prices are
 absent.
+**Cost per operation.** `runnel-enrich plan` and `runnel-enrich describe` print, for every operation, the model it will
+call and its cost line, and `--json` carries the same as `model` and `cost` (`model`, `model_overridden`, `mode`,
+`online`, `batch`, `price_source`). The only price data is `enrich.model.pricing`: no price is stored anywhere else and
+none is invented. The list belongs to the mode of the block, so an online block has an online rate and a batch block has a
+batch rate, and the rate of the other mode reads `no price declared`. A block without a list reads `<model>, online price unknown;
+batch no price declared`. An operation with a `model` of its own is marked as overridden, because the block's list is then
+applied to a model it may not have been written for. For example:
+`gemini-2.5-flash, online USD 0.3 text in, 1 audio in, 2.5 out per million tokens; batch no price declared`.
+
 Online request and token rate buckets are local to each output-table execution in the Runnel Enrich process.
 Separate invocations have independent buckets. `limits.max_calls_per_run` counts generation attempts
 across all tables, including retries. Cache hits and token-counting requests use no generation slots.
@@ -226,12 +244,193 @@ across all tables, including retries. Cache hits and token-counting requests use
 A Gemini 3 model takes a thinking level. `thinking_budget: 0` sends `thinkingLevel: MINIMAL`, and a budget above
 zero is refused. Set `enrich.model.location: global` for a model that requires the global endpoint.
 
+### One model per task
+
+A stage names one model in `enrich.model.name`. An operation that sets `model:` uses that name instead, for generation, token counting and batch submission; an operation that sets none uses the stage's. The name is a Vertex model name of up to 128 letters, digits, `.`, `-` and `_`. The project, location, endpoint and credentials stay those of the block, so every model of a stage must be served there. A single explicit model remains the right default for a small job: add an override only when two tasks of one stage justify two models.
+
+The names below are examples of operator-chosen pins, not a statement about the quality or the price of any model. Check that each is offered in your project and location before a run. This recipe has not been run.
+
+```yaml
+enrich:
+  tickets-enrich:
+    input: {stream: tickets}
+    model:
+      provider: vertex
+      project: example-project
+      location: us-central1
+      name: gemini-2.5-flash        # used by every operation that sets no model
+      thinking_budget: 0
+      pricing:                      # one list for the whole stage, see below
+        input_text: 0.30
+        input_audio: 1.00
+        output: 2.50
+    budget: {max_tokens: 50000000, period: day}
+    outputs:
+      tickets_enriched:
+        primary_key: [id]
+        operations:
+          topic:
+            kind: classification
+            from: input.body
+            model: gemini-2.5-flash-lite    # the task with a closed label set
+            taxonomy: {name: ticket-topic, version: 1}
+            labels:
+              - id: billing
+                description: Charges, invoices and refunds.
+              - id: access
+                description: Sign-in, permissions and account recovery.
+            on_version_change: new_items_only
+          summary:
+            kind: summary
+            from: input.body
+            model: gemini-2.5-flash         # the task that writes free text
+        schema: {type: object}   # the complete schema is what `pipeline add` writes
+```
+
+Pick the model for each task from your own labelled sample, not from its name. A reasonable order of work is: a classification must meet the recall you need on the rare labels of a sample you labelled; a summary must pass a person's check that it states nothing the text does not. Choose the cheapest pin that passes each check. Runnel Enrich does not choose or switch models on its own: the model of an operation changes only when the document changes.
+
+**What changes when an override changes.** The model is part of the operation's digest ([The result cache](#the-result-cache)), so editing one operation's `model:` makes new calls for that operation, and for any operation that reads its answer. The results of an operation that does not read it stay cached. Run `runnel-enrich plan --stage tickets-enrich` before the run to see the calls and the cache hits per operation. In batch mode each job uses one model, so operations with different models are submitted in separate jobs.
+
+**What `describe --with-usage` prints.** The text form names the stage's model and does not name the operations' models; the JSON form (`--json`) names the model each operation resolves to, so use it to check an override. The lines below follow the golden files of the herbarium example (`enrich/cli/tests/golden/describe_herbarium_memos_usage.txt` and `.json`). Their figures are those of a stage with nothing spent yet and `<LEDGER>` stands for the ledger directory, as in the golden. They are not measurements of this recipe, and the order of the `Operation` lines is the order the tool prints, which may differ from the document's.
+
+```text
+Stage tickets-enrich
+  Input stream: tickets
+  Mode: online
+  Model: vertex gemini-2.5-flash (example-project, us-central1)
+  Limits:
+    Per call: input not limited, output at most 8,192 tokens a call.
+    Stage (enrich.budget.max_tokens): 50,000,000 tokens, period day; used 0, remaining 50,000,000.
+    Installation (RUNNEL_TOKEN_LIMIT): 1,000,000 tokens, period month, ledger <LEDGER>; used 0, remaining 1,000,000.
+  Output tickets_enriched -> pipeline tickets-enrich--tickets_enriched
+    Primary key: id
+    Order by: _runnel_enrich_enriched_at
+    Operation topic (classification) reads input.body
+    Operation summary (summary) reads input.body
+    Schema:
+      ...
+```
+
+```json
+{
+  "kind": "classification",
+  "model": "gemini-2.5-flash-lite",
+  "name": "topic",
+  "reads": "input.body"
+}
+```
+
+The JSON object above is one entry of `stages[].outputs[].operations`, with the keys `instructions` and `prompt` left out (both `null` here); the `summary` entry has the same keys with `"model": "gemini-2.5-flash"`, the stage's model, because it sets none.
+
+**What `plan` prints.** `plan` does not print a model name. It prints the stage's totals, then one line per operation, in the format of `enrich/cli/src/plan.rs` (no golden file holds a plan, so the numbers below are placeholders, not results):
+
+```text
+Plan for <pipeline id>:
+  <items> item(s) to enrich, <skipped> skipped.
+  <calls> model call(s), <hits> result(s) already in the cache.
+  <input tokens> input token(s), at most <output tokens> output token(s).
+  Estimated cost: at most $<usd>.
+  tickets_enriched.topic: <calls> call(s), <hits> cache hit(s), $<usd>
+  tickets_enriched.summary: <calls> call(s), <hits> cache hit(s), $<usd>
+```
+
+`plan --json` carries the same per operation as `calls`, `cache_hits`, `input_tokens`, `audio_tokens`, `max_output_tokens` and `usd`, under `tables[].operations[]`, and no model field either.
+
+**Prices with two models.** `enrich.model.pricing` is one list for the whole block ([above](#the-model)), so the USD figures of `plan` and of the reports price every operation with the same three rates, whichever model it ran. With two models they are therefore not the cost of either. The token counts are what the model reported and are not affected. To keep the dollar figure an upper bound, put in `pricing` the highest of the rates of the models you use for each of the three prices, and take the real bill from your provider's invoice. A separate price per model is not yet a feature.
+
+The column `_runnel_enrich_model` of each row lists the distinct model names that produced its results, in alphabetical order separated by commas (here `gemini-2.5-flash,gemini-2.5-flash-lite`); `_runnel_enrich_model_version` holds only the first reported version.
+
+## Sending less to the model: `allow_input`
+
+By default an operation sees every column of the input row through its `metadata` template and the instruction.
+`enrich.allow_input` (in the block, or in a stage) is a list that narrows that to what the model needs:
+
+```yaml
+enrich:
+  tickets-raw-enrich:
+    input: {stream: tickets}
+    allow_input: [body, payload.customer.note, channel]
+```
+
+An entry is an input column (`body`) or a path of names joined by dots into a JSON column
+(`payload.customer.note`, at most 8 names; a path reaches objects, not array elements). At most 64 entries. The list is applied where a
+prompt is rendered, before anything is counted, hashed, cached, batched or sent: the `input` the instruction and the
+`metadata` template see holds the allowed fields and nothing else, so a template that names another column renders it
+empty. Without `allow_input` nothing changes.
+
+- `runnel-enrich validate` refuses an entry whose first name is not an input column (`ENR-ALLOW-PATH-UNKNOWN`), and an operation that reads a
+  whole column with `from: input.<column>` that the list does not name (`ENR-INPUT-NOT-ALLOWED`).
+  When the input rows are read, an entry that names a column the rows do not have is refused the same way.
+- A path that one row lacks is absent from that row's input; it is not an error.
+- An entry that names a column allows the whole column, nested paths included. List a path to allow part of a JSON column.
+
+**Masking before enrich.** `allow_input` removes fields; it does not rewrite values. To mask the text itself (an email address,
+a number, a name) before it leaves, add a [Runnel Transform stage](transform.md#stages-in-the-pipeline) that reads the table and writes
+the masked table, and point the Runnel Enrich stage at that output:
+
+```yaml
+transform:
+  tickets-mask:
+    inputs: [{stream: tickets}]
+    outputs:
+      tickets_masked:
+        sql: sql/tickets_masked.sql
+        primary_key: [id]
+        schema: {type: object, required: [id]}
+enrich:
+  tickets-enrich:
+    input: {pipeline: tickets-mask--tickets_masked, stream: tickets_masked}
+    allow_input: [body]
+```
+
+```sql
+-- sql/tickets_masked.sql: keep the key, mask the text, drop the rest
+SELECT
+  id,
+  regexp_replace(
+    regexp_replace(body, '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+', '[email]', 'g'),
+    '[0-9]{6,}', '[number]', 'g') AS body
+FROM tickets
+```
+
+The masking is the SQL's, and a pattern misses what it does not describe: review the output table before a run, and keep
+`allow_input` to the columns the masked table holds. The two stages are separate commits, so the Runnel Enrich stage reads only
+what the Runnel Transform stage committed. This recipe is documentation: no test runs `runnel-enrich` over rows that
+`runnel-transform` committed (see [Stages in the Pipeline](#stages-in-the-pipeline)).
+
+## Evaluating models on a labelled set
+
+`runnel-enrich eval --pipeline FILE [--stage ID] --operation NAME --set FILE --models A,B[,C...] [--table T] [--column C] [--json]`
+runs one operation of a stage over a small labelled set once for each model and prints, for each model, how many items it
+answered and agreed with the labels, how many failed, the agreement, the calls and tokens, and the cost at the block's price list
+(`unknown`, never zero, without one). It makes no judgement between models; it prints the figures.
+
+The set is a JSON Lines file, at most 10 000 lines and 16 MiB. Each line has exactly these keys:
+
+```json
+{"id": "t-001", "input": {"body": "The invoice total is wrong."}, "label": "billing"}
+```
+
+- `id`: a unique text, at most 128 bytes.
+- `input`: an object, the input row's columns as the operation reads them (`from: input.<column>` and `metadata`).
+- `label`: the answer a person judged right, any JSON value but `null`, compared with the operation's column by JSON equality: for a
+  classification the label id, for a sentiment its `sentiment` text.
+
+The stage's block is used as it is; only the model changes. Each model replaces the model of the operation and of the operations
+it reads, and runs with an empty cache of its own, so each is really asked. Every call counts against the three token limits and
+its usage joins the stage's spend records, as a run's does, and `allow_input` applies to the set's input. Nothing is committed and no
+output table is written. An operation that reads audio is refused. Exit codes: `0` a report, `2` it could not start (`ENR-EVAL-SET-INVALID`,
+`ENR-EVAL-SELECTION-INVALID`), `3` stopped by a limit or a failure (`ENR-EVAL-STOPPED`).
+
+Agreement is a count over a small set: it says nothing about items outside it, and a set that a person labelled once carries that person's
+view. **Unverified.** The command calls a model; it has been written and has not been run against one, and no test runs it.
+
 ## Analysis: fields cached one by one
 
 `kind: analysis` answers a set of fields in one call per row. The fields are the built-in `summary` and `sentiment`
 (`automatic:`), and manual JSON-schema properties (`fields:`). `groups:` lists fields that are asked and cached
 together. The full design is `docs/architecture/enrich-analysis-operation-2026-11-21.md`; the example is
-`examples/herbarium-memos/connections/growth-cause-analysis.yaml` (31 fields in six groups).
+`examples/herbarium-memos/pipelines/growth-cause-analysis.yaml` (31 fields in six groups).
 
 ```yaml
 cx:
@@ -254,12 +453,12 @@ cx:
 - Adding a field asks it for the rows the run visits from then on. Old rows keep their values, and their new field
   stays null until a backfill.
 - Changing a field's instructions or schema asks that field again. A group is asked as a unit.
-- Removing a field keeps its cache entries. `runnel-enrich cache prune --connection <path>` reports the entries no
-  connection references. `--delete --retention-days 30` removes the old ones; nothing is deleted without `--delete`.
+- Removing a field keeps its cache entries. `runnel-enrich cache prune --pipeline <path>` reports the entries no
+  pipeline references. `--delete --retention-days 30` removes the old ones; nothing is deleted without `--delete`.
   On a local destination, pruning removes the cache entry from the index. A checkpoint can still hold
   its bytes while the checkpoint is referenced by other results or billed usage.
 - `runnel-enrich run --backfill tone` fills a field for the rows that lack it: one call per such row, with only the missing
-  named fields. It reads the input from its start and does not move the connection's cursor. A row that has the
+  named fields. It reads the input from its start and does not move the pipeline's cursor. A row that has the
   fields makes no call and produces no row. `runnel-enrich plan --backfill tone` gives the rows affected, the calls, the input
   tokens and an upper bound in USD before any spend; the token limits stop a backfill like a run, and the next run
   resumes from the cache.
@@ -273,22 +472,22 @@ keys, columns and digests do not move, and an upgrade re-asks nothing.
 
 A smart classification (`taxonomy: {file: taxonomies/x.yaml}`) has no labels until a person approves a taxonomy.
 `runnel-enrich validate` warns `ENR-TAXONOMY-NOT-APPROVED-YET` while the file is missing, and refuses a file that is still a
-draft (`ENR-TAXONOMY-DRAFT`). Both commands load the connection offline like `runnel-enrich validate`, take `--operation` when
-the connection has several smart classifications, and exit with `0` done, `2` refused before anything changed (invalid
+draft (`ENR-TAXONOMY-DRAFT`). Both commands load the pipeline offline like `runnel-enrich validate`, take `--operation` when
+the pipeline has several smart classifications, and exit with `0` done, `2` refused before anything changed (invalid
 documents, an invalid draft, nothing to sample, a version that is not newer) and `3` failed after the work began (the
 model or a store). `--json` prints the result as JSON; a refusal prints its diagnostics as `runnel-enrich validate` does.
 
 ### `runnel-enrich taxonomy propose`
 
 ```sh
-runnel-enrich taxonomy propose --connection enrich/connections/herbarium-memos-enriched.yaml \
+runnel-enrich taxonomy propose --pipeline enrich/pipelines/herbarium-memos-enriched.yaml \
   --seed 7 --sample-size 300 --out-dir /tmp/drafts
 ```
 
-1. The connection's input is read from the start (the connection's cursor neither limits nor moves). For each row the
+1. The pipeline's input is read from the start (the pipeline's cursor neither limits nor moves). For each row the
    text is what the classification reads: an input column (`from: input.<column>`) or the result of the operation
    before it, taken from the result cache. A result that is not cached is not there, and proposing makes no call
-   to produce one, so run the connection first, with the taxonomy still missing, to fill the cache.
+   to produce one, so run the pipeline first, with the taxonomy still missing, to fill the cache.
 2. The sample is deterministic: the texts whose row key ranks lowest under the SHA-256 of the seed and the key, at
    most `--sample-size` of them. The same seed over the same cache gives the same sample whatever the order of the
    rows. The defaults come from the `propose:` block (`sample_size`, `max_labels`, `seed`), and the flags override
@@ -301,7 +500,7 @@ runnel-enrich taxonomy propose --connection enrich/connections/herbarium-memos-e
 4. The draft is made valid before it is written: label ids are normalized to lower-case identifiers, made unique,
    `other` is dropped, texts are cut to their schema limits, and the result is parsed as a taxonomy.
 5. The draft is written create-only to
-   `[<prefix>/]_runnel/control/enrich/<connection>/taxonomies/<name>/v<N>.draft.yaml` in the destination's store, as
+   `[<prefix>/]_runnel/control/enrich/<pipeline>/taxonomies/<name>/v<N>.draft.yaml` in the destination's store, as
    `status: draft` with `proposed: {reason: initial, model, sample_digest, cost_usd, at}` and `parent_version` when an
    approved file exists. `--out-dir` also writes `v<N>.draft.yaml` there, unless the file is there, and is how to get a
    file to edit (a local store names its objects by digest).
@@ -314,23 +513,23 @@ check writes `reason: drift`.
 ### `runnel-enrich taxonomy approve`
 
 ```sh
-runnel-enrich taxonomy approve --connection enrich/connections/herbarium-memos-enriched.yaml \
+runnel-enrich taxonomy approve --pipeline enrich/pipelines/herbarium-memos-enriched.yaml \
   --draft /tmp/drafts/v1.draft.yaml --by owner
 ```
 
 The draft is the file a person edited. `approve` refuses it, with the diagnostics of `runnel-enrich validate`, when it does not
 parse as a taxonomy (label rules, `ENR-LABEL-INVALID`), when it is already approved
 (`ENR-TAXONOMY-ALREADY-APPROVED`) or when `--by` is blank. The file it writes is `--out`, by default the taxonomy
-file the connection names (relative to the connection document). If that file exists it must be the same taxonomy,
+file the pipeline names (relative to the pipeline document). If that file exists it must be the same taxonomy,
 under an older version (`ENR-TAXONOMY-NAME-MISMATCH`, `ENR-TAXONOMY-VERSION-NOT-NEWER`), so a version is approved
 once and an approve repeated for it changes nothing. The approved file has `status: approved` and
 `approved: {by, at}`, keeps the labels and the provenance, and is written atomically. Comments of the draft are not
 kept. Review of the file is a pull request in the configuration repository.
 
 When the classification has `on_version_change: reclassify` (or `{reclassify: since, ...}`), `approve` also writes the
-backfill connection stub beside the connection document, create-only (a file that is there is kept):
-`<connection>-reclassify-<operation>-v<N>.yaml`, and the view manifest it names, `manifests/<connection>-reclassify-<operation>-v<N>/manifest.yaml`. The stub reads the committed
-view of `<connection>--<table>` (a `view` source over the same destination) and runs only that classification
+backfill pipeline stub beside the pipeline document, create-only (a file that is there is kept):
+`<pipeline>-reclassify-<operation>-v<N>.yaml`, and the view manifest it names, `manifests/<pipeline>-reclassify-<operation>-v<N>/manifest.yaml`. The stub reads the committed
+view of `<pipeline>--<table>` (a `view` source over the same destination) and runs only that classification
 over the same text (`from: input.<column>`), keyed by the input key and `<operation>_taxonomy_version`, into the table
 `<operation>_v<N>`. The main table is never rewritten. A `since:` date is recorded as a comment: the enrich block has
 no row filter yet. The stub passes `runnel-enrich validate`; run it once with its own idempotency key.
@@ -346,7 +545,7 @@ reservation against what the call cost. A limit therefore stops the run before t
 | --- | --- | --- |
 | Per call | `budget.max_input_tokens_per_item`, `budget.max_output_tokens_per_item` | One item's input and the output it may return. An item over it is skipped as `too_large`, and the skip names the key. |
 | Per stage | `budget.max_tokens`, with an optional `period: day` or `month` (UTC) | Everything the stage spends. Without a `period` the total never restarts. `runnel-enrich validate` refuses a stage without `max_tokens` (`ENR-TOKEN-LIMIT-REQUIRED`). |
-| Per installation | `RUNNEL_TOKEN_LIMIT`, `RUNNEL_TOKEN_LIMIT_PERIOD`, `RUNNEL_TOKEN_LEDGER` | Everything every Connection of the installation spends. Optional. |
+| Per installation | `RUNNEL_TOKEN_LIMIT`, `RUNNEL_TOKEN_LIMIT_PERIOD`, `RUNNEL_TOKEN_LEDGER` | Everything every Pipeline of the installation spends. Optional. |
 
 The per-run caps (`max_tokens_per_run`) and every USD cap are gone, because one run is not a bound and a price list is
 not a unit of account: the old keys are refused with a message that says where each one went. `limits.max_calls_per_run`
@@ -354,7 +553,7 @@ and `limits.max_items_per_run` stay, as `limits`, and stop the run as before.
 
 **What a stop does.** When the stage or the installation total would be passed, the window publishes nothing, the input
 cursor stays, results already paid for stay in the cache and are not paid again, and the run ends with exit code 0,
-the status `limit_reached` and a `limit` object: `level` (`connection` or `global`), `key` (the key to change,
+the status `limit_reached` and a `limit` object: `level` (`pipeline` or `global`), `key` (the key to change,
 `enrich.budget.max_tokens` or `RUNNEL_TOKEN_LIMIT`), `used`, `limit`, `needed`, `remaining`, `period`, `reached`,
 `items_done` and `items_remaining`. The message says that nothing of the window is published yet, how many items
 are done and cached, and how many remain. Raise the limit, or wait for the period to restart, and run again: a window
@@ -363,17 +562,17 @@ larger than one period's total completes over several periods and publishes once
 **The cache a stop leaves.** A paid answer is kept, create-only, at
 `[<prefix>/]_runnel/control/enrich/shared/cache/<operation>/<result id>.json` in the destination; for a local
 destination the same entries live in the checkpoint directory `.enrich-paid-<digest>` beside it. Nothing expires
-them: only `runnel-enrich cache prune --delete` removes entries, and only the analysis-field entries that no connection
+them: only `runnel-enrich cache prune --delete` removes entries, and only the analysis-field entries that no pipeline
 references any more and that are older than `--retention-days` (30); an entry of any other operation stays until
 someone deletes it. A cached answer costs no tokens against any of the three limits when a later run reuses it:
 its tokens were counted once, when it was paid. If an entry is lost between runs (deleted, or the store was
 replaced), the next run pays that answer again, one call for each lost entry, and counts its tokens again against
 the totals, because the spend record of the first payment stays.
 
-**The installation total.** `RUNNEL_TOKEN_LIMIT` is the total, in tokens, of every Connection that shares the
+**The installation total.** `RUNNEL_TOKEN_LIMIT` is the total, in tokens, of every Pipeline that shares the
 ledger. `RUNNEL_TOKEN_LIMIT_PERIOD` (`day` or `month`, UTC) restarts it; without it the total never restarts.
 `RUNNEL_TOKEN_LEDGER`, required with the limit, is an absolute directory or a `gs://<bucket>[/<prefix>]`
-location, the same one for every Connection that shares the limit. Each `runnel-enrich run` process writes one record,
+location, the same one for every Pipeline that shares the limit. Each `runnel-enrich run` process writes one record,
 `enrich/shared/tokens/<period>/<entry>.json` in the ledger's control area, with the tokens it has reserved and the
 tokens it has used; it prints the entry on standard error when it starts.
 
@@ -384,9 +583,15 @@ tokens it has used; it prints the entry on standard error when it starts.
   that leaves the other out. After the call the reservation becomes the tokens the call used.
 - **Overshoot bound.** Output never passes the reserved maximum, so the total can pass the limit only by the estimation
   error of the input: for each call in flight at the same moment, the amount by which its real input exceeds the
-  estimate. For a batch job the bound is weaker: a job is checked against the total when it is submitted, with no
-  reservation, and its cost is recorded when its results are collected, so jobs submitted by several invocations
-  at the same moment can together pass the limit by their estimates.
+  estimate. A batch job holds its upper bound
+  (the input it will send plus `max_output_tokens` for each call, the estimate that `plan` prints) in the ledger before
+  it is sent, and settles the hold when its results are collected or when it fails. The hold is an entry of its own,
+  `job-<job id>`, written before the total is read, so two jobs submitted at the same moment see one another's holds and
+  together cannot pass the limit: the later one stops with `ENR-TOKEN-LIMIT-REACHED` and nothing is sent. When
+  the results are collected the hold becomes the tokens the job used; a job that fails gives its hold back. A job
+  holds against the installation total only: the stage total (`budget.max_tokens`) is still checked against the stage's
+  spend records when the job is submitted, with no hold. A hold that a dead invocation left is released with
+  `runnel-enrich ledger release --entry job-<job id>`. `runnel-enrich status` lists the holds.
 - **A crash** leaves the reservation of the dead invocation counted at its estimate: the ledger over-counts a crashed
   call and never loses it. `runnel-enrich ledger release --entry ID` sets the reserved tokens of that invocation to zero
   in every period; the tokens it used stay counted.
@@ -396,6 +601,13 @@ tokens it has used; it prints the entry on standard error when it starts.
 - A period is the UTC day or month in which the invocation started. One invocation that runs across midnight
   keeps writing to the record of the period in which it started.
 
+**Reading the state.** `runnel-enrich status --pipeline FILE [--stage ID] [--json]` prints, for one stage, the limits and the
+tokens used in the period at the stage and installation levels, the batch state (open jobs, the last poll and submit,
+the failed calls), each batch job (id, table, model, phase, attempt, calls, the estimate it held and the ledger entry that
+holds it) and every record of the installation ledger for the period, told apart as `batch_job` or `invocation`. It
+reads and writes nothing, calls no model, and an unreachable store or ledger is a refusal (`ENR-SPEND-STORE-FAILED`,
+`ENR-TOKEN-LEDGER-UNREACHABLE`, exit code 2). The MCP tool `enrich_status` runs the same command.
+
 **Taxonomy commands.** `runnel-enrich taxonomy propose` counts against all three limits like a run: before each model call
 it measures the input, reserves the call's worst case, and refuses the call with `ENR-TOKEN-LIMIT-REACHED` (or
 `ENR-TOKEN-LEDGER-UNREACHABLE`) when a limit would be passed; nothing is written then. What it pays joins the stage's
@@ -403,14 +615,14 @@ spend records, so the next run counts it. `runnel-enrich taxonomy drift` drafts 
 calls no model, so it spends no tokens and no limit stops it.
 
 **Where the stage total moves with stages.** The `enrich` block is still one block. Its limit key and pointer come
-from one value, the pointer of the stage in the Connection document (`/enrich` today), and the spend records and ledger
-records are keyed by the Connection id; when the block moves under a stage id, the pointer becomes `/enrich/<stage>` and
+from one value, the pointer of the stage in the Pipeline document (`/enrich` today), and the spend records and ledger
+records are keyed by the Pipeline id; when the block moves under a stage id, the pointer becomes `/enrich/<stage>` and
 the key `enrich.<stage>.budget.max_tokens`, and nothing else in the limits changes.
 
 ## Run stats, the spend records and the drift check
 
 After a run's output commit, `runnel-enrich run` writes one stats object for each operation of each output table, create-only,
-to `[<prefix>/]_runnel/control/enrich/<connection>/stats/dt=<day>/<table>/<operation>/<run_id>.json` in the destination (`<day>`
+to `[<prefix>/]_runnel/control/enrich/<pipeline>/stats/dt=<day>/<table>/<operation>/<run_id>.json` in the destination (`<day>`
 is the UTC date of the run's start). These records describe committed rows and feed the drift check.
 
 Each object holds what the operation paid in that run, not what cached results once cost: `provider_calls`,
@@ -420,10 +632,10 @@ rows got a label, the rows per label (a multi-label row counts once for each lab
 most frequent `other_suggestion` texts with their counts (at most 100; the item texts and the audio are never kept) and
 `other_suggestions_digest`, the SHA-256 over every suggestion and its count.
 
-**Spend records.** The token totals of [Token limits](#token-limits) read the connection's spend records.
+**Spend records.** The token totals of [Token limits](#token-limits) read the pipeline's spend records.
 The day is the UTC date the online invocation started or the batch job was submitted. Local online runs
 write usage in the same durable checkpoints as the answers. GCS online runs update the invocation's record
-after each billed answer under `[<prefix>/]_runnel/control/enrich/<connection>/spend/dt=<day>/`.
+after each billed answer under `[<prefix>/]_runnel/control/enrich/<pipeline>/spend/dt=<day>/`.
 Batch collection writes a create-only record per job in that control namespace. Both include billed usage from discarded answers when the
 provider reports it. A total includes the period's recorded spend and the invocation's reservations or outstanding
 batch estimates. Independently leased backfills can share the same snapshot of the period's spend.
@@ -435,7 +647,7 @@ cover the items. The check adds the stats of the classification's active taxonom
 left out. It acts only when at least `min_items` items were classified and the share labelled `other` is greater than
 `other_threshold`; below `min_items`, or at or under the threshold, it does nothing and says so.
 
-When it acts, it writes `v<N+1>.draft.yaml` beside the other drafts of the connection (the same create-only name
+When it acts, it writes `v<N+1>.draft.yaml` beside the other drafts of the pipeline (the same create-only name
 `propose` uses), with `status: draft`, `parent_version: <N>` and `proposed: {reason: drift, other_rate,
 sample_digest, cost_usd: 0, at}`. The draft is seeded with the current labels, then a label for each distinct `other`
 suggestion, the most frequent first, until `propose.max_labels` (default 20) labels are held; a suggestion whose
@@ -444,11 +656,11 @@ activated: the approved file in the configuration repository stays version `<N>`
 `<operation>_taxonomy_version` as `name@N`. A person edits the draft and runs `runnel-enrich taxonomy approve`. A second check
 finds the draft and does nothing.
 
-When the Connection's `output` has an `events` block (a GCS destination, in a build with the `events` feature), a draft that
+When the Pipeline's `output` has an `events` block (a GCS destination, in a build with the `events` feature), a draft that
 this call wrote is announced with one `taxonomy.proposed` CloudEvent through the same topic, `source` and publisher as
-the rows' events. The data is `event_type`, `connection`, `table`, `operation`, `taxonomy`, `version`,
+the rows' events. The data is `event_type`, `pipeline`, `table`, `operation`, `taxonomy`, `version`,
 `parent_version`, `reason`, `other_rate`, `items`, `window_days`, `draft` (the object's name under the hidden area)
-and `proposed_at`; the identity `ce-id` derives from the type, the connection, the taxonomy and the version, so a
+and `proposed_at`; the identity `ce-id` derives from the type, the pipeline, the taxonomy and the version, so a
 repeat carries the same one. The event carries no text of any item. A check that finds the draft already there sends
 nothing, so an event that failed is not resent: the command exits `3` with `event: failed` so that an operator sees it,
 and the draft stays.
@@ -457,7 +669,7 @@ and the draft stays.
 failure on stderr. `runnel-enrich taxonomy drift` is the same check by hand:
 
 ```sh
-runnel-enrich taxonomy drift --connection enrich/connections/herbarium-memos-enriched.yaml --json
+runnel-enrich taxonomy drift --pipeline enrich/pipelines/herbarium-memos-enriched.yaml --json
 ```
 
 Flags override the block (`--threshold` 0 to 1, `--min-items`, `--window-days`, `--max-labels`), and without a block
@@ -475,8 +687,8 @@ To avoid reprocessing transcripts already analyzed by the legacy `enrich` servic
 - **Exact key to use:** the recording column of the input stream, `input_key: id` for the raw survey_memos stream (`raw/herbarium/survey_memos/`, columns `id` and `surveyId`), matched against the list's `list_key: memo_id`. Never the survey column: `surveyId` is not the recording. For the legacy Herbarium pipelines (`herbarium_growth_cause`, `herbarium_pollination_check`), `enrich.analyses.unit_id` is the Herbarium `memo_uid`, and a single survey can have multiple survey_memos.
 - **List schema:** the exported legacy Parquet file (`legacy_herbarium_analyses.parquet`) has columns `pipeline` (string), `unit_id` (string), `survey_date` (date), `survey_id` (string), and `memo_id` (string).
 - **Source type that reads the list file:**
-  - **GCS Parquet prefix (`files` source):** declare the skip list as a stream in a [`files`](../reference/sources/files.md) source (`kind: files`, `format: parquet`, `path: gs://<bucket>/<prefix>/`), select that stream with `sync_mode: full_refresh` in the connection's `streams:` list, and reference it with `enrich.skip.stream`. (A `view` source also works if another Runnel connection already committed the list.) In the production layout (one bucket, empty prefix) the list sits under `raw/legacy/analyzed_survey_memos/`, for example `gs://<bucket>/raw/legacy/analyzed_survey_memos/part-00000000.parquet`, and the `files` source reads the plain Parquet object: upload the file only, with no Runnel commit and no `_runnel/` record. See `enrich/examples/herbarium-memos/manifests/survey-memos-files/manifest.yaml` and `enrich/examples/herbarium-memos/connections/herbarium-memos-memo-skip.yaml`.
-  - **Local CSV or Parquet file:** set `enrich.skip.path` relative to the connection document (no separate source stream required).
+  - **GCS Parquet prefix (`files` source):** declare the skip list as a stream in a [`files`](../reference/sources/files.md) source (`kind: files`, `format: parquet`, `path: gs://<bucket>/<prefix>/`), select that stream with `sync_mode: full_refresh` in the pipeline's `streams:` list, and reference it with `enrich.skip.stream`. (A `view` source also works if another Runnel pipeline already committed the list.) In the production layout (one bucket, empty prefix) the list sits under `raw/legacy/analyzed_survey_memos/`, for example `gs://<bucket>/raw/legacy/analyzed_survey_memos/part-00000000.parquet`, and the `files` source reads the plain Parquet object: upload the file only, with no Runnel commit and no `_runnel/` record. See `enrich/examples/herbarium-memos/manifests/survey-memos-files/manifest.yaml` and `enrich/examples/herbarium-memos/pipelines/herbarium-memos-memo-skip.yaml`.
+  - **Local CSV or Parquet file:** set `enrich.skip.path` relative to the pipeline document (no separate source stream required).
 
 ```yaml
 # With a `files` source (GCS Parquet prefix):
@@ -492,7 +704,7 @@ enrich:
     input_key: id
     list_key: memo_id
 
-# Or with a local file beside the connection document (input rows from a stream with raw names):
+# Or with a local file beside the pipeline document (input rows from a stream with raw names):
 enrich:
   stream: survey_memos
   skip:

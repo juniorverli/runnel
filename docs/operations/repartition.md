@@ -6,26 +6,26 @@ The initial implementation supports the existing GCS destination with Avro or Pa
 
 ## Plan and apply
 
-Prepare a Connection document whose `output` block holds the desired `date_partitioning`, retaining the original `source` and `destination` blocks and the rest of the connection. The commands use offline configuration loading; they do not resolve source secrets or call the source API. They do read GCS control records, and apply writes GCS objects. Use the normal destination credentials for those storage operations.
+Prepare a Pipeline document whose `output` block holds the desired `date_partitioning`, retaining the original `source` and `destination` blocks and the rest of the pipeline. The commands use offline configuration loading; they do not resolve source secrets or call the source API. They do read GCS control records, and apply writes GCS objects. Use the normal destination credentials for those storage operations.
 
 ```sh
 runnel-ops repartition plan \
-  --connection connection-with-date-policy.yaml \
+  --pipeline pipeline-with-date-policy.yaml \
   --stream vehicles \
   --plan repartition.json --json
 
 runnel-ops repartition apply \
-  --connection connection-with-date-policy.yaml \
+  --pipeline pipeline-with-date-policy.yaml \
   --plan repartition.json --json
 ```
 
-`--connection` names the Connection document, which holds its `source` and `destination` blocks. Each operation handles one eligible stream. Use `--stream` with the stream's name, or `namespace/name` for a stream with a namespace; it may be omitted when the connection selects exactly one stream. Keep the original connection selection intact, because its semantic digest is part of the provenance proof. Apply obtains the stream from the saved plan.
+`--pipeline` names the Pipeline document, which holds its `source` and `destination` blocks. Each operation handles one eligible stream. Use `--stream` with the stream's name, or `namespace/name` for a stream with a namespace; it may be omitted when the pipeline selects exactly one stream. Keep the original pipeline selection intact, because its semantic digest is part of the provenance proof. Apply obtains the stream from the saved plan.
 
 The local plan is create-only and stores configuration and state digests, output identities, a compact committed-view snapshot, limits and an operation ID. The snapshot identifies exact input objects through verified view segments; legacy plans store their references directly. It contains neither row data nor cursor values nor source credentials. Apply reloads the target configuration and revalidates the snapshot after acquiring its lease and before publication. A changed view or extraction state requires a fresh plan.
 
 After publication, configure subsequent extraction jobs with the same target date policy and schema. The preserved checkpoint allows a compatible incremental run to continue. A job using the former output identity is refused; it cannot silently append files with incompatible partition semantics. Keep a copy of the plan: repeating a successful operation can recover its durable result without rewriting its output again.
 
-For a connection with multiple selected streams, keep scheduled extraction paused while migrating each stream with its own plan. The destination date policy applies to all selected streams, so migrate every incompatible view before resuming the all-stream job with the target configuration. Each maintenance publication preserves the other streams and their state.
+For a pipeline with multiple selected streams, keep scheduled extraction paused while migrating each stream with its own plan. The destination date policy applies to all selected streams, so migrate every incompatible view before resuming the all-stream job with the target configuration. Each maintenance publication preserves the other streams and their state.
 
 ## What is preserved
 
@@ -41,7 +41,7 @@ Plan limits cover input object count, encoded bytes per object and in total, rec
 
 The memory limit is a conservative retained-buffer estimate, not a hard process-RSS ceiling. Accounting includes encoded input/copies, decoded blocks/pages/rows, Arrow batches, payload parsing allowance, writer buffers and output references. Existing encoder conversion and codec scratch can temporarily exceed their retained-buffer share. Size the process with headroom; neither the configured encoded-byte ceiling nor the total-view ceiling guarantees that an individual object fits its decoding budget.
 
-New plans use version 2, storing a compact snapshot of the committed view and binding the operation ID, configuration and limits. Repeating `apply` with the same saved plan creates a new attempt and resumes after the last completely confirmed input object. Confirmation flushes its output and durably records exact references before advancing; a partially processed input is rewritten. Progress uses the existing `connections/<connection>/continuations/` registry and record protocol, with immutable chunks in `continuation-segments/`. Extraction checkpoints and metadata allocations remain unchanged.
+New plans use version 2, storing a compact snapshot of the committed view and binding the operation ID, configuration and limits. Repeating `apply` with the same saved plan creates a new attempt and resumes after the last completely confirmed input object. Confirmation flushes its output and durably records exact references before advancing; a partially processed input is rewritten. Progress uses the existing `pipelines/<pipeline>/continuations/` registry and record protocol, with immutable chunks in `continuation-segments/`. Extraction checkpoints and metadata allocations remain unchanged.
 
 An interruption or lost lease leaves the old view authoritative. Confirmed output from earlier attempts remains protected by the shared continuation and GC protocol; unconfirmed output remains invisible and eligible for staging cleanup. Only the final pointer CAS publishes the replacement. A lost final acknowledgement is recovered from the maintenance terminal record. Deterministic invalid-output or capacity errors, including final-publication capacity failures, close the owned generation and allow a corrected new plan after ruling out an already published result. Transient failures or ambiguous reconciliation preserve progress. A stale binding or corrupt evidence is refused, never silently adopted.
 
@@ -59,7 +59,7 @@ The separate November 3 qualification records actual disposable GCS execution an
 
 ## Reading a committed date range
 
-Applications using Runnel's Rust crates can call `runnel_formats::scan_visible_dates` with the connection and stream, the published output identity and its schema document, an inclusive date range, and explicit object, byte, row, memory and time limits. The reader currently supports Avro or Parquet output with date partitioning. It captures the pointer once and visits each verified view segment in order, reads each referenced exact generation under a byte cap, checks its digest and physical schema, and filters the native `_runnel_partition_date` values in decoded rows. The callback receives matching rows in committed order, including duplicates. A callback can run before a later object fails, so retain its results only if the scan returns success. A missing stream returns `None`.
+Applications using Runnel's Rust crates can call `runnel_formats::scan_visible_dates` with the pipeline and stream, the published output identity and its schema document, an inclusive date range, and explicit object, byte, row, memory and time limits. The reader currently supports Avro or Parquet output with date partitioning. It captures the pointer once and visits each verified view segment in order, reads each referenced exact generation under a byte cap, checks its digest and physical schema, and filters the native `_runnel_partition_date` values in decoded rows. The callback receives matching rows in committed order, including duplicates. A callback can run before a later object fails, so retain its results only if the scan returns success. A missing stream returns `None`.
 
 The returned metrics report objects and bytes read, rows read and matched, the largest reference batch and an estimated peak of decoder buffers. The estimate is not process RSS. The scan reads every visible object; it never infers dates from path names, lists a bucket, or claims object pruning. The core `visit_stream_view_for_read` API exposes the same bounded segment traversal to other consumers, which must use `read_output` on every object they consume and honor its shared history deadline.
 

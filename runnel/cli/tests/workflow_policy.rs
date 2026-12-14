@@ -29,7 +29,7 @@ const RUNNERS: &[&str] = &["ubuntu-24.04", "ubuntu-24.04-arm", "macos-15"];
 /// Permissions that may ever be `write`.
 const WRITABLE: &[&str] = &["id-token", "packages", "contents"];
 
-/// `write` grants allowed: `(workflow file, job id, permission)`. Only the release pipeline
+/// `write` grants allowed: `(workflow file, job id, permission)`. Only the release workflow
 /// needs them: the image push, the keyless signature and the GitHub release.
 const WRITE_ALLOWED: &[(&str, &str, &str)] = &[
     ("release.yml", "build", "packages"),
@@ -930,6 +930,247 @@ fn the_workflows_and_the_contributing_guide_call_the_same_gate_script() {
         assert!(
             script.contains(&format!("step_{step}() {{")),
             "{SCRIPT} has no {step} step"
+        );
+    }
+}
+
+/// One workflow as a parsed document.
+fn workflow_document(file: &str) -> Value {
+    workflow_documents()
+        .into_iter()
+        .find(|(name, _)| name == file)
+        .unwrap_or_else(|| panic!("no workflow {file}"))
+        .1
+}
+
+/// The group names `dev/scripts/check-features.sh list` prints, in order.
+fn script_feature_groups() -> Vec<String> {
+    let output = std::process::Command::new("bash")
+        .arg(workspace_root().join("dev/scripts/check-features.sh"))
+        .arg("list")
+        .output()
+        .expect("bash runs");
+    assert!(
+        output.status.success(),
+        "check-features.sh list failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The feature matrix is split into groups that run as parallel jobs, and the jobs are the groups
+/// of the script: a group the workflow leaves out would never run in CI, and a group the script
+/// does not know would fail.
+#[test]
+fn every_feature_group_runs_in_the_gate_matrix() {
+    let gate = workflow_document("gate.yml");
+    let job = &gate["jobs"]["feature-group"];
+    let in_workflow: Vec<String> = job["strategy"]["matrix"]["group"]
+        .as_array()
+        .expect("feature-group has a matrix of groups")
+        .iter()
+        .map(|group| group.as_str().expect("a group name").to_owned())
+        .collect();
+    assert_eq!(in_workflow, script_feature_groups());
+    assert_eq!(
+        job["strategy"]["fail-fast"],
+        Value::Bool(false),
+        "one failed group must not hide the others"
+    );
+    assert!(
+        job["timeout-minutes"].as_u64().is_some_and(|m| m <= 60),
+        "each group has at most 60 minutes"
+    );
+    let runs = run_scripts(&gate);
+    assert!(
+        runs.iter()
+            .any(|run| run.contains("dev/scripts/check-features.sh \"$FEATURE_GROUP\"")),
+        "the group job runs the script with its group"
+    );
+    assert!(
+        !runs
+            .iter()
+            .any(|run| run.trim() == "dev/scripts/check-features.sh"),
+        "no job runs the whole matrix in one process"
+    );
+}
+
+/// The branch rule of the public repository requires a check named `feature-matrix`. That job
+/// needs every group and fails unless every group passed, also when a group failed or was skipped.
+#[test]
+fn the_feature_matrix_check_fails_unless_every_group_passed() {
+    let gate = workflow_document("gate.yml");
+    let job = &gate["jobs"]["feature-matrix"];
+    assert!(job.is_object(), "gate.yml has no job feature-matrix");
+    assert!(
+        job.get("name").is_none(),
+        "a job name would change the check name `feature-matrix`"
+    );
+    assert!(
+        job.get("strategy").is_none(),
+        "the required check is one job"
+    );
+    assert_eq!(job["needs"].as_str(), Some("feature-group"));
+    assert!(
+        job["if"]
+            .as_str()
+            .is_some_and(|text| text.contains("always()")),
+        "the check must report when a group failed"
+    );
+    let script = job["steps"]
+        .as_array()
+        .expect("steps")
+        .iter()
+        .filter_map(|step| step["run"].as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        job["steps"]
+            .to_string()
+            .contains("needs.feature-group.result"),
+        "the check reads the result of the group jobs"
+    );
+    assert!(script.contains("!= success"), "{script}");
+    assert!(script.contains("exit 1"), "{script}");
+    // No other job takes the name of the required check.
+    let named: Vec<&str> = gate["jobs"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .filter(|(_, other)| other["name"].as_str() == Some("feature-matrix"))
+        .map(|(id, _)| id.as_str())
+        .collect();
+    assert!(named.is_empty(), "{named:?}");
+}
+
+/// A reusable workflow runs in the group of its caller's context. The memory gate is called by the
+/// release and the full sweep and also starts on a push to the same ref, so its group names the
+/// workflow that started it and the callers' own groups never begin with its prefix.
+#[test]
+fn a_called_memory_gate_does_not_share_a_concurrency_group_with_its_push_run() {
+    let gate = workflow_document("memory-gate.yml");
+    let group = gate["concurrency"]["group"].as_str().expect("a group");
+    assert!(
+        group.contains("github.workflow") && group.contains("github.ref"),
+        "{group}"
+    );
+    assert_eq!(gate["concurrency"]["cancel-in-progress"], Value::Bool(true));
+    let mut callers = 0;
+    for (name, document) in workflow_documents() {
+        let calls = document["jobs"]
+            .as_object()
+            .unwrap()
+            .values()
+            .any(|job| job["uses"].as_str() == Some("./.github/workflows/memory-gate.yml"));
+        if !calls {
+            continue;
+        }
+        callers += 1;
+        let own = document["concurrency"]["group"]
+            .as_str()
+            .unwrap_or_default();
+        assert!(
+            !own.starts_with("memory-gate"),
+            "{name}: its group {own:?} would be the gate's"
+        );
+    }
+    assert_eq!(callers, 2, "the release and the full sweep call the gate");
+}
+
+/// The full sweep starts by hand only: no event starts it and no workflow calls it. It reads
+/// the repository and writes nothing, and its result is one job that needs the others.
+#[test]
+fn the_full_sweep_runs_by_hand_and_needs_every_one_of_its_jobs() {
+    let sweep = workflow_document("full-sweep.yml");
+    let on = sweep["on"].as_object().expect("on is a mapping");
+    assert_eq!(on.keys().collect::<Vec<_>>(), ["workflow_dispatch"]);
+    assert_eq!(
+        sweep["permissions"],
+        serde_json::json!({ "contents": "read" })
+    );
+    for (name, document) in workflow_documents() {
+        let calls_sweep = document["jobs"].as_object().unwrap().values().any(|job| {
+            job["uses"]
+                .as_str()
+                .is_some_and(|uses| uses.contains("full-sweep"))
+        });
+        assert!(!calls_sweep, "{name} calls the full sweep");
+    }
+    let jobs = sweep["jobs"].as_object().expect("jobs");
+    let mut others: Vec<&str> = jobs
+        .keys()
+        .map(String::as_str)
+        .filter(|id| *id != "sweep")
+        .collect();
+    others.sort_unstable();
+    let mut needed: Vec<&str> = jobs["sweep"]["needs"]
+        .as_array()
+        .expect("sweep needs a list")
+        .iter()
+        .map(|id| id.as_str().unwrap())
+        .collect();
+    needed.sort_unstable();
+    assert_eq!(needed, others, "sweep must need every other job");
+    assert!(
+        jobs["sweep"]["if"]
+            .as_str()
+            .is_some_and(|text| text.contains("always()"))
+    );
+    assert_eq!(
+        jobs["memory-gate"]["uses"].as_str(),
+        Some("./.github/workflows/memory-gate.yml")
+    );
+    // Every emulator job names a script that exists, and the sweep runs each store's emulator.
+    let root = workspace_root();
+    let stores: Vec<&str> = jobs["emulators"]["strategy"]["matrix"]["include"]
+        .as_array()
+        .expect("the emulator matrix")
+        .iter()
+        .map(|entry| {
+            let script = entry["script"].as_str().unwrap();
+            assert!(root.join(script).is_file(), "{script} does not exist");
+            entry["store"].as_str().unwrap()
+        })
+        .collect();
+    assert_eq!(stores, ["gcs", "s3", "azure"]);
+}
+
+/// The release needs the Gate's success, so the check names it queries exist as jobs of gate.yml.
+#[test]
+fn the_release_gate_check_names_jobs_of_the_gate_workflow() {
+    let release = workflow_document("release.yml");
+    let script = release["jobs"]["require-gate"]["steps"]
+        .as_array()
+        .expect("steps")
+        .iter()
+        .filter_map(|step| step["run"].as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let gate = workflow_document("gate.yml");
+    let jobs = gate["jobs"].as_object().unwrap();
+    let line = script
+        .lines()
+        .find(|line| line.trim_start().starts_with("for check in "))
+        .expect("the loop over the checks");
+    let names: Vec<&str> = line
+        .trim_start()
+        .trim_start_matches("for check in ")
+        .trim_end_matches("; do")
+        .split_whitespace()
+        .collect();
+    assert!(!names.is_empty());
+    for name in names {
+        assert!(
+            jobs.contains_key(name) && jobs[name].get("name").is_none(),
+            "the release queries a check `{name}` that gate.yml does not produce under that name"
+        );
+        assert!(
+            jobs[name].get("continue-on-error").is_none(),
+            "`{name}` does not gate, so a release must not wait on it"
         );
     }
 }

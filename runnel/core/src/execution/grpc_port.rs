@@ -90,7 +90,7 @@ pub enum GrpcFailure {
 /// An open call.
 pub trait GrpcMessages: Send {
     /// The next response message, waiting up to `wait` for one. Backpressure: a transport reads
-    /// ahead a bounded number of messages and stops reading the connection when it is full, so a
+    /// ahead a bounded number of messages and stops reading the pipeline when it is full, so a
     /// caller that does not call `next` slows the server down.
     fn next(&mut self, wait: Duration) -> Result<GrpcPoll, GrpcFailure>;
 }

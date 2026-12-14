@@ -2,7 +2,7 @@
 # Offline self-test of the cloud scripts. It makes no cloud call and no PokeAPI request: the
 # download is replaced by a local copy, and the binary is not needed. It checks the scope of object
 # names, the stream key of commit pointers, the shared view download and statistics (including two
-# objects with the same base name), the digest check, the envelope builder, the generated connection
+# objects with the same base name), the digest check, the envelope builder, the generated pipeline
 # names and the prefix mapping that cleanup uses.
 #
 #   dev/scripts/cloud-proofs/selftest.sh
@@ -121,35 +121,35 @@ in_scope() {
     if cloud_proof_in_scope "$1"; then echo 0; else echo 1; fi
 }
 cloud_proof_check "data object in scope" "$(in_scope "e2e-view/derived/x.parquet")"
-cloud_proof_check "own control pointer in scope" "$(in_scope "connections/runnel-e2e-derived/commit-pointer.json")"
+cloud_proof_check "own control pointer in scope" "$(in_scope "pipelines/runnel-e2e-derived/commit-pointer.json")"
 cloud_proof_check "another proof's data prefix out of scope" "$([[ "$(in_scope "e2e-iceberg/pointer/x.parquet")" -eq 1 ]] && echo 0 || echo 1)"
-cloud_proof_check "the example connection's control prefix out of scope" "$([[ "$(in_scope "connections/pokeapi-example/commit-pointer.json")" -eq 1 ]] && echo 0 || echo 1)"
-# The Iceberg proof's connection matches the approved name pattern, so the scope check passes it. It is
-# not this proof's connection, and cleanup never deletes it: cleanup works from the own-connection list.
+cloud_proof_check "the example pipeline's control prefix out of scope" "$([[ "$(in_scope "pipelines/pokeapi-example/commit-pointer.json")" -eq 1 ]] && echo 0 || echo 1)"
+# The Iceberg proof's pipeline matches the approved name pattern, so the scope check passes it. It is
+# not this proof's pipeline, and cleanup never deletes it: cleanup works from the own-pipeline list.
 own_list_has() {
-    case " $CLOUD_PROOF_OWN_CONNECTIONS " in
+    case " $CLOUD_PROOF_OWN_PIPELINES " in
         *" $1 "*) echo 0 ;;
         *) echo 1 ;;
     esac
 }
-cloud_proof_check "another proof's connection is not in this proof's own list" "$([[ "$(own_list_has runnel-e2e-pokeapi)" -eq 1 ]] && echo 0 || echo 1)"
-cloud_proof_check "every own connection is in the own list" "$([[ "$(own_list_has runnel-e2e-derived)" -eq 0 ]] && echo 0 || echo 1)"
+cloud_proof_check "another proof's pipeline is not in this proof's own list" "$([[ "$(own_list_has runnel-e2e-pokeapi)" -eq 1 ]] && echo 0 || echo 1)"
+cloud_proof_check "every own pipeline is in the own list" "$([[ "$(own_list_has runnel-e2e-derived)" -eq 0 ]] && echo 0 || echo 1)"
 
-# 7. Connection ids: the approved prefix only.
-if ( cloud_proof_require_connection_id pokeapi-example ) >/dev/null 2>&1; then
-    cloud_proof_check "the example's connection id is refused" 1
+# 7. Pipeline ids: the approved prefix only.
+if ( cloud_proof_require_pipeline_id pokeapi-example ) >/dev/null 2>&1; then
+    cloud_proof_check "the example's pipeline id is refused" 1
 else
-    cloud_proof_check "the example's connection id is refused" 0
+    cloud_proof_check "the example's pipeline id is refused" 0
 fi
-if ( cloud_proof_require_connection_id runnel-e2e-derived-rss ) >/dev/null 2>&1; then
-    cloud_proof_check "an approved connection id is accepted" 0
+if ( cloud_proof_require_pipeline_id runnel-e2e-derived-rss ) >/dev/null 2>&1; then
+    cloud_proof_check "an approved pipeline id is accepted" 0
 else
-    cloud_proof_check "an approved connection id is accepted" 1
+    cloud_proof_check "an approved pipeline id is accepted" 1
 fi
 
-# 8. Cleanup prefixes: the control prefix and the data prefix of each named connection.
+# 8. Cleanup prefixes: the control prefix and the data prefix of each named pipeline.
 prefixes="$(cloud_proof_prefixes_for runnel-e2e-derived-rss | tr '\n' ' ')"
-cloud_proof_check "cleanup prefixes of one connection" "$([[ "$prefixes" == "connections/runnel-e2e-derived-rss/ e2e-view/derived-rss/ " ]] && echo 0 || echo 1)" "prefixes=$prefixes"
+cloud_proof_check "cleanup prefixes of one pipeline" "$([[ "$prefixes" == "pipelines/runnel-e2e-derived-rss/ e2e-view/derived-rss/ " ]] && echo 0 || echo 1)" "prefixes=$prefixes"
 
 # 9. Envelopes: a body of exact size, and a push envelope that decodes to its message.
 body="$(python3 -I "$CLOUD_PROOF_SCRIPT_DIR/helpers/envelope.py" --oversize 65537 | wc -c | tr -d ' ')"
@@ -157,21 +157,21 @@ cloud_proof_check "oversize body is exactly 65537 bytes" "$([[ "$body" -eq 65537
 decoded="$(python3 -I "$CLOUD_PROOF_SCRIPT_DIR/helpers/envelope.py" e2e-test-1 --data '{"x":1}' | python3 -I -c 'import base64,json,sys; e=json.load(sys.stdin); print(e["message"]["messageId"], base64.b64decode(e["message"]["data"]).decode())')"
 cloud_proof_check "push envelope carries its message id and data" "$([[ "$decoded" == 'e2e-test-1 {"x":1}' ]] && echo 0 || echo 1)" "decoded=$decoded"
 
-# 10. Generated configs: every connection id in every document is an approved name.
+# 10. Generated configs: every pipeline id in every document is an approved name.
 "$CLOUD_PROOF_SCRIPT_DIR/gen-configs.sh" >/dev/null
-bad_ids="$(find "$CLOUD_PROOF_WORK/configs" -name connection.yaml -exec grep -h '^id:' {} + | { grep -v 'id: runnel-e2e-' || true; } | wc -l | tr -d ' ')"
-cloud_proof_check "generated connection ids all use the approved prefix" "$([[ "$bad_ids" -eq 0 ]] && echo 0 || echo 1)" "bad=$bad_ids"
-# A connection names itself with `id`; a view origin names the connection it reads with `connection_id`.
+bad_ids="$(find "$CLOUD_PROOF_WORK/configs" -name pipeline.yaml -exec grep -h '^id:' {} + | { grep -v 'id: runnel-e2e-' || true; } | wc -l | tr -d ' ')"
+cloud_proof_check "generated pipeline ids all use the approved prefix" "$([[ "$bad_ids" -eq 0 ]] && echo 0 || echo 1)" "bad=$bad_ids"
+# A pipeline names itself with `id`; a view origin names the pipeline it reads with `pipeline_id`.
 {
-    find "$CLOUD_PROOF_WORK/configs" -name connection.yaml -exec grep -h '^id: ' {} +
-    grep -rh '^ *connection_id: ' "$CLOUD_PROOF_WORK/configs" || true
-} | sed -E 's/^ *(connection_)?id: //' | sort -u >"$TMP/generated-ids.txt"
-# The own-connection list is space-separated, split on purpose.
+    find "$CLOUD_PROOF_WORK/configs" -name pipeline.yaml -exec grep -h '^id: ' {} +
+    grep -rh '^ *pipeline_id: ' "$CLOUD_PROOF_WORK/configs" || true
+} | sed -E 's/^ *(pipeline_)?id: //' | sort -u >"$TMP/generated-ids.txt"
+# The own-pipeline list is space-separated, split on purpose.
 # shellcheck disable=SC2086
-printf '%s\n' $CLOUD_PROOF_OWN_CONNECTIONS | sort -u >"$TMP/own-ids.txt"
+printf '%s\n' $CLOUD_PROOF_OWN_PIPELINES | sort -u >"$TMP/own-ids.txt"
 not_own="$(comm -23 "$TMP/generated-ids.txt" "$TMP/own-ids.txt" | wc -l | tr -d ' ')"
-cloud_proof_check "generated connection ids were found" "$([[ "$(wc -l <"$TMP/generated-ids.txt" | tr -d ' ')" -ge 6 ]] && echo 0 || echo 1)"
-cloud_proof_check "generated connection ids are all in the own list" "$([[ "$not_own" -eq 0 ]] && echo 0 || echo 1)" "not-own=$not_own"
+cloud_proof_check "generated pipeline ids were found" "$([[ "$(wc -l <"$TMP/generated-ids.txt" | tr -d ' ')" -ge 6 ]] && echo 0 || echo 1)"
+cloud_proof_check "generated pipeline ids are all in the own list" "$([[ "$not_own" -eq 0 ]] && echo 0 || echo 1)" "not-own=$not_own"
 bad_buckets="$(grep -rh -E '^bucket:|bucket: ' "$CLOUD_PROOF_WORK/configs" | { grep -v "bucket: $CLOUD_PROOF_BUCKET" || true; } | wc -l | tr -d ' ')"
 cloud_proof_check "generated configs all name the approved bucket" "$([[ "$bad_buckets" -eq 0 ]] && echo 0 || echo 1)" "bad=$bad_buckets"
 bad_prefixes="$(grep -rh '^prefix: ' "$CLOUD_PROOF_WORK/configs" | { grep -v 'prefix: e2e-view/' || true; } | wc -l | tr -d ' ')"

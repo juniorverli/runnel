@@ -6,7 +6,8 @@ Writes the same objects and commit pointer as `gcs` to a directory on the machin
 
 | Fact | local |
 |---|---|
-| Status | Tested. |
+| Evidence | Tested. |
+| Stability | Stable |
 | Cargo feature | `localfs` (default build) |
 | Full refresh write modes | `append`, `overwrite`, `overwrite_deduped` |
 | Incremental write modes | `append`, `append_deduped` |

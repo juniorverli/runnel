@@ -36,7 +36,7 @@ compatibility.
 
 ## The contract in one table
 
-The table and file destinations write the typed columns of the stream's schema, then the columns below. Google Sheets, Pub/Sub and devnull store them differently, as the [native types](#native-types) notes say. Every
+The table and file destinations write the typed columns of the stream's schema, then the columns below. Google Sheets, Pub/Sub, Kafka and devnull store them differently, as the [native types](#native-types) notes say. Every
 contract column is nullable in the database destinations and in BigQuery, because a reader finds a
 null in the rows written before a column existed. The Parquet and Avro files declare
 `_runnel_raw_id`, `_runnel_extracted_at`, `_runnel_loaded_at` and `_runnel_metadata_json` as
@@ -51,7 +51,7 @@ a reader takes both from the stream's schema.
 | `_runnel_loaded_at` | always | timestamp | The load timestamp of the run in a database, the instant the commit unit began in an object store. See [`_runnel_loaded_at`](#_runnel_loaded_at). |
 | `_runnel_generation_id` | always | integer | The generation counter of the stream. |
 | `_runnel_metadata_json` | always | JSON | The object described in [The metadata object](#the-metadata-object). |
-| `_runnel_file_path`, `_runnel_file_generation`, `_runnel_file_bytes`, `_runnel_file_sha256`, `_runnel_file_content_type`, `_runnel_file_status`, `_runnel_file_reason`, `_runnel_file_http_status` | file landing | text, integer | The file a record owns. Present only on a stream whose connection declares `files`. |
+| `_runnel_file_path`, `_runnel_file_generation`, `_runnel_file_bytes`, `_runnel_file_sha256`, `_runnel_file_content_type`, `_runnel_file_status`, `_runnel_file_reason`, `_runnel_file_http_status` | file landing | text, integer | The file a record owns. Present only on a stream whose pipeline declares `files`. |
 | `_runnel_files` | file landing | text | The files of a record that lists several (`list_path`): a JSON array as text, in place of the eight single-file columns. A schema column cannot take the name. |
 | `_runnel_cdc_op`, `_runnel_cdc_cursor`, `_runnel_cdc_deleted_at` | change capture streams | text | The change fields of a record from a `replication_method: cdc` stream. See [Change capture fields](#change-capture-fields). |
 | `_runnel_cdc_` prefix | reserved | | A schema column cannot take the prefix. |
@@ -85,9 +85,9 @@ cannot take source data for destination data.
 | Redshift | `VARCHAR(65535)` | `TIMESTAMPTZ` | `BIGINT` | `VARCHAR(65535)`, JSON text | `VARCHAR(65535)`, JSON text |
 | ClickHouse | `String` | `DateTime64(6, 'UTC')` | `Int64` | `String`, or `JSON` with `use_json_type` | `String`, or `JSON` with `use_json_type` |
 
-Google Sheets writes the declared properties, then `_runnel_data_json` and the control columns, as the cells of each tab. Pub/Sub sends the record's JSON text as the message data, and its attributes carry the output contract version 2 columns. devnull writes no record.
+Google Sheets writes the declared properties, then `_runnel_data_json` and the control columns, as the cells of each tab. Pub/Sub sends the record's JSON text as the message data, and its attributes carry the output contract version 2 columns. Kafka sends one JSON object as the message value, with every control column under its own name and the record in `_runnel_data_json`. devnull writes no record.
 
-The values of the generation, the load timestamp and the attempt are not the same kind of value in every destination. Snowflake and Redshift take them from the commit pointer in their control table, as PostgreSQL, MySQL, SQL Server, DuckDB, BigQuery and Databricks do. ClickHouse takes the generation from its control table and the load timestamp from the run. Google Sheets, Pub/Sub and devnull hold no state of a stream, and the rule for them is in [Destinations without a commit pointer](#destinations-without-a-commit-pointer).
+The values of the generation, the load timestamp and the attempt are not the same kind of value in every destination. Snowflake and Redshift take them from the commit pointer in their control table, as PostgreSQL, MySQL, SQL Server, DuckDB, BigQuery and Databricks do. ClickHouse takes the generation from its control table and the load timestamp from the run. Google Sheets, Pub/Sub, Kafka and devnull hold no state of a stream, and the rule for them is in [Destinations without a commit pointer](#destinations-without-a-commit-pointer).
 
 MySQL's `json` and BigQuery's `JSON` keep a number as a double, which would change the record, so
 `_runnel_data_json` is text there. PostgreSQL's `jsonb` keeps numbers exactly but not the key
@@ -158,10 +158,10 @@ One function, `ControlValues::derive`, derives every value for every destination
 stores the cells it returns by logical type, never by column name, so a column added to the contract
 reaches every destination without a change to it.
 
-* `_runnel_raw_id` is a UUID version 5. Its seed is the connection, the run id, the stream key and
+* `_runnel_raw_id` is a UUID version 5. Its seed is the pipeline, the run id, the stream key and
   the row's absolute position in the stream's extraction, so a retried attempt of the same run that
   reads the same rows writes the same ids. The attempt id, the generation and the clocks are not in
-  the seed. A mode that identifies a row by its content seeds with the connection, the stream and
+  the seed. A mode that identifies a row by its content seeds with the pipeline, the stream and
   the canonical record, so the same row has the same id in every run.
 * `_runnel_extracted_at` is the instant the run reserved for the stream on the commit pointer,
   before the source was read. It is the same for every row of the stream in the run and for every
@@ -231,7 +231,7 @@ value it has read and next ask for rows above it, and misses no unit.
 A reader of a GCS raw prefix (`layout: flat_parts`) sees each copied part as soon as it exists, so
 a part of a unit, or the success of its run, does not show that the rest of the unit is visible.
 Such a reader advances its cursor only to the values of a completed flat-parts publication: the
-stream's record `connections/<connection>/flat-parts/<stream>.json` whose verified count equals its
+stream's record `pipelines/<pipeline>/flat-parts/<stream>.json` whose verified count equals its
 part count. Every part that record lists is in the prefix. Rows of parts outside a completed
 publication do not move the cursor. If that boundary cannot be read, use the commit pointer or an
 Iceberg snapshot for timestamp-based incremental reads.
@@ -245,27 +245,27 @@ value and where it comes from.
 
 | Destination | `_runnel_generation_id` | `_runnel_loaded_at` | `_runnel_extracted_at` |
 | --- | --- | --- | --- |
-| ClickHouse | One more than the number of other runs of the connection whose publication of the stream the control table `<table_prefix>_control` confirmed (a marker with the status `published`). A retry of the same run counts the same runs and takes the same generation. | The reading of the run's clock when the load begins: after the control table was read, before the source is read. | The reading of the run's clock when the run starts. |
-| Google Sheets, Pub/Sub, devnull | The start instant of the run in Unix milliseconds in the high bits, and 20 bits of a digest of the connection and run identifiers in the low bits, so runs that start in one millisecond differ. | The reading of the run's clock when the load begins: after the destination is configured, before the first record is encoded. | The reading of the run's clock when the run starts. |
+| ClickHouse | One more than the number of other runs of the pipeline whose publication of the stream the control table `<table_prefix>_control` confirmed (a marker with the status `published`). A retry of the same run counts the same runs and takes the same generation. | The reading of the run's clock when the load begins: after the control table was read, before the source is read. | The reading of the run's clock when the run starts. |
+| Google Sheets, Pub/Sub, Kafka, devnull | The start instant of the run in Unix milliseconds in the high bits, and 20 bits of a digest of the pipeline and run identifiers in the low bits, so runs that start in one millisecond differ. | The reading of the run's clock when the load begins: after the destination is configured, before the first record is encoded. | The reading of the run's clock when the run starts. |
 
 What follows for a reader:
 
 * One run writes one generation and one load timestamp for every row of every stream it writes. A
   load timestamp is never earlier than the extraction instant: a clock that stepped back raises the
   value to it.
-* Each run of Google Sheets, Pub/Sub and devnull is a full refresh of its streams, and none keeps
+* Each run of Google Sheets, Pub/Sub, Kafka and devnull is a full refresh of its streams, and none keeps
   state, so the generation of a later run is greater than the generation of an earlier one on a clock
   that does not step back; a clock that steps back gives a later run a lower generation, because no durable counter exists to correct it. It is not a consecutive counter and says nothing about a missing run.
 * These destinations have no commit pointer, and only ClickHouse has a run lease, which is best
   effort and not fenced ([ClickHouse](destinations/clickhouse.md#guarantees-and-limits)). So the
   guarantees of the database and object store families do not hold for them: two runs can overlap,
-  a retry of a run is a new load with a new generation (Google Sheets, Pub/Sub, devnull) or a new
+  a retry of a run is a new load with a new generation (Google Sheets, Pub/Sub, Kafka, devnull) or a new
   load timestamp (ClickHouse), and a reader must not take the highest load timestamp as a cursor that
   misses no row. The record id does not change on a retry, so a reader drops repeats by
   `_runnel_raw_id`.
 * The attempt is the attempt identifier of the invocation. It is not a column.
 * The load timestamp of a run in ClickHouse is the sink's load timestamp, as for the other
-  databases. Google Sheets and Pub/Sub put the load timestamp of the run in every row or message;
+  databases. Google Sheets, Pub/Sub and Kafka put the load timestamp of the run in every row or message;
   they do not stamp a batch or a request with an instant of its own.
 
 ## The metadata object
@@ -344,9 +344,9 @@ with the same code before any statement changes the table. A file destination do
 continue a view written under version 1: the commit protocol compares the identity of the output
 (the schema document and the format) with the view's, the identity includes the control column
 names, and the check is not weakened. A stream that appended under version 1 needs a new
-generation: reset the stream's state (`runnel state reset`), or use a new connection or destination
+generation: reset the stream's state (`runnel state reset`), or use a new pipeline or destination
 location. `runnel state reset` works on every destination type that has a commit control store, and
-the other types refuse it. For those types, and for the DuckDB table above, use a new connection id,
+the other types refuse it. For those types, and for the DuckDB table above, use a new pipeline id,
 a new destination location or a new table prefix.
 Old files stay in place and readable.
 
@@ -400,7 +400,7 @@ stream to a new table.
 
 Each destination type either conforms or is on `EXEMPT_DESTINATIONS` in the architecture test with
 its reason, and that test fails when a registered type is on neither list. This release exempts no
-destination type: the list is empty. ClickHouse, Redshift, Snowflake, Google Sheets, Pub/Sub and
+destination type: the list is empty. ClickHouse, Redshift, Snowflake, Google Sheets, Pub/Sub, Kafka and
 devnull are registered and write their rows. The differences from this page that remain are the
 ones named under [Native types](#native-types) and in
 [Destinations without a commit pointer](#destinations-without-a-commit-pointer).
@@ -420,9 +420,9 @@ Within a major version of Runnel:
 * The version is in the control store of every destination that has one, so a reader can tell what it
   has. A Parquet or Avro file carries it under `runnel.output_contract_version` in its metadata, and an
   ORC file carries none (see [ORC files](#orc-files)). A destination with a commit control store records
-  it as one immutable object per version, `connections/<connection id>/output-contract/v<version>.json`,
+  it as one immutable object per version, `pipelines/<pipeline id>/output-contract/v<version>.json`,
   created by the first run of a build that writes the version (in a database destination, a row of its
-  control table). ClickHouse, Google Sheets, Pub/Sub and devnull have no such store and record
+  control table). ClickHouse, Google Sheets, Pub/Sub, Kafka and devnull have no such store and record
   no version.
 
 A reader must:

@@ -1,0 +1,143 @@
+# GTFS Realtime feeds: vehicle positions, trip updates and service alerts. The body of each feed
+# is one protobuf message, `transit_realtime.FeedMessage`, which the publisher replaces with a new
+# snapshot every few seconds; Runnel reads it by pulling at short intervals. The message is read
+# through gtfs-realtime.pb, the descriptor built from gtfs-realtime.proto (see the README and
+# build-descriptor.sh), and its `entity` list is the records.
+#
+# Every record carries `snapshot_time`, the timestamp of the feed header, which is not part of the
+# entity. It is the cursor: the filter keeps a record only when its snapshot is newer than the one
+# the last run committed, so a snapshot the publisher has not replaced yet writes nothing.
+#
+# Each stream sets `conditional_get`: the first request of a run sends the ETag and the
+# Last-Modified of the response the last run committed (If-None-Match and If-Modified-Since), and a
+# publisher that answers 304 Not Modified ends the read before any body is downloaded or decoded.
+# A publisher that sends no validator, or answers 200 whatever it is sent, costs the download and
+# nothing else: the filter below still keeps an unchanged snapshot from writing records.
+#
+# The three feed URLs are the publisher's (nothing here names one), and an API key, when the
+# publisher asks for one, is a secret reference of the Pipeline.
+api_version: runnel/v1
+kind: manifest
+id: gtfs-realtime
+version: 0.1.0
+config_schema:
+  type: object
+  additionalProperties: false
+  properties:
+    vehicle_positions_url:
+      description: The https URL of the publisher's vehicle positions feed.
+      type: string
+      minLength: 1
+    trip_updates_url:
+      description: The https URL of the publisher's trip updates feed.
+      type: string
+      minLength: 1
+    alerts_url:
+      description: The https URL of the publisher's service alerts feed.
+      type: string
+      minLength: 1
+    auth_mode:
+      description: "`api_key` sends `api_key` in the x-api-key header of every request; `none` sends nothing."
+      type: string
+      enum: [none, api_key]
+      default: none
+    api_key:
+      description: The publisher's API key, read when auth_mode is api_key. Give it as a secret reference.
+      type: string
+      secret: true
+  required: [vehicle_positions_url, trip_updates_url, alerts_url]
+auth:
+  type: selective
+  selection_path: [auth_mode]
+  authenticators:
+    none:
+      type: none
+    api_key:
+      type: api_key
+      header: x-api-key
+      token: "{{ config.api_key }}"
+streams:
+  - name: vehicle_positions
+    url: "{{ config.vehicle_positions_url }}"
+    method: GET
+    conditional_get: true
+    decoder:
+      type: protobuf
+      descriptor: gtfs-realtime.pb
+      message: transit_realtime.FeedMessage
+      carry:
+        - {from: [header, timestamp], into: [entity], as: snapshot_time}
+    records_path: [entity]
+    primary_key: [[id], [vehicle, timestamp]]
+    incremental:
+      type: incrementing_count
+      cursor_field: snapshot_time
+      start: 0
+    transformations:
+      filter: "{{ not record.get('snapshot_time') or record.snapshot_time > stream_state.get('snapshot_time', 0) }}"
+    schema:
+      type: object
+      properties:
+        id: {type: string}
+        is_deleted: {type: boolean}
+        snapshot_time: {type: integer}
+        vehicle:
+          type: object
+          properties:
+            timestamp: {type: integer}
+      required: [id]
+  - name: trip_updates
+    url: "{{ config.trip_updates_url }}"
+    method: GET
+    conditional_get: true
+    decoder:
+      type: protobuf
+      descriptor: gtfs-realtime.pb
+      message: transit_realtime.FeedMessage
+      carry:
+        - {from: [header, timestamp], into: [entity], as: snapshot_time}
+    records_path: [entity]
+    primary_key: [[id], [trip_update, timestamp]]
+    incremental:
+      type: incrementing_count
+      cursor_field: snapshot_time
+      start: 0
+    transformations:
+      filter: "{{ not record.get('snapshot_time') or record.snapshot_time > stream_state.get('snapshot_time', 0) }}"
+    schema:
+      type: object
+      properties:
+        id: {type: string}
+        is_deleted: {type: boolean}
+        snapshot_time: {type: integer}
+        trip_update:
+          type: object
+          properties:
+            timestamp: {type: integer}
+      required: [id]
+  - name: alerts
+    url: "{{ config.alerts_url }}"
+    method: GET
+    conditional_get: true
+    decoder:
+      type: protobuf
+      descriptor: gtfs-realtime.pb
+      message: transit_realtime.FeedMessage
+      carry:
+        - {from: [header, timestamp], into: [entity], as: snapshot_time}
+    records_path: [entity]
+    primary_key: [id]
+    incremental:
+      type: incrementing_count
+      cursor_field: snapshot_time
+      start: 0
+    transformations:
+      filter: "{{ not record.get('snapshot_time') or record.snapshot_time > stream_state.get('snapshot_time', 0) }}"
+    schema:
+      type: object
+      properties:
+        id: {type: string}
+        is_deleted: {type: boolean}
+        snapshot_time: {type: integer}
+        alert: {type: object}
+      required: [id]

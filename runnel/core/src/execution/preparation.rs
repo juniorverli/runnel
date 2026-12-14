@@ -17,7 +17,7 @@ use std::{collections::BTreeMap, time::Duration};
 #[allow(clippy::too_many_arguments)]
 pub fn prepare_record_metadata<'a>(
     store: &mut impl CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     run_id: &str,
     attempt_id: &str,
     owner: &str,
@@ -36,7 +36,7 @@ pub fn prepare_record_metadata<'a>(
     }
     crate::commit::reserve_record_metadata(
         store,
-        connection_id,
+        pipeline_id,
         run_id,
         attempt_id,
         owner,
@@ -66,7 +66,7 @@ impl ExecutionPlan {
     pub(super) fn prepare_selected_streams(
         &self,
         store: &mut impl CommitControlPort,
-        connection_id: &str,
+        pipeline_id: &str,
         run_id: &str,
         attempt_id: &str,
         owner: &str,
@@ -82,7 +82,7 @@ impl ExecutionPlan {
         let _ = crate::schema_drift::take_refused();
         let prepared = crate::sources::failure::with_commit_step("commit", "preflight", |at| {
             let preflights =
-                self.preflight_selected_streams(store, connection_id, limits, timeout)?;
+                self.preflight_selected_streams(store, pipeline_id, limits, timeout)?;
             at.set("record_metadata");
             let selected = self.selected_stream_descriptors();
             let streams = selected
@@ -110,7 +110,7 @@ impl ExecutionPlan {
             }
             let (pointer_generation, contexts) = prepare_record_metadata(
                 store,
-                connection_id,
+                pipeline_id,
                 run_id,
                 attempt_id,
                 owner,
@@ -133,7 +133,7 @@ impl ExecutionPlan {
                 let _ = crate::commit::finish_schema_drift_refusal(
                     store,
                     crate::commit::Holder {
-                        connection_id,
+                        pipeline_id,
                         run_id,
                         attempt_id,
                         owner,
@@ -148,7 +148,7 @@ impl ExecutionPlan {
             }
             let _ = crate::commit::finish_failed_run(
                 store,
-                connection_id,
+                pipeline_id,
                 run_id,
                 attempt_id,
                 owner,

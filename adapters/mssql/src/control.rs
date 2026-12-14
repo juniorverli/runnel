@@ -197,7 +197,7 @@ impl Control {
     }
 
     /// Use a control table that a run already made. Nothing is created: without the schema or the
-    /// table the result is `None`, so the operator commands report an unknown connection and never
+    /// table the result is `None`, so the operator commands report an unknown pipeline and never
     /// make a store.
     pub(crate) fn open_existing(
         session: Session,

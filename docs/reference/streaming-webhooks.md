@@ -106,7 +106,7 @@ forms that hold a connection and are refused with `webhook`.
 Every request must be authenticated; a webhook block without `auth` is refused when the manifest
 is read. A secret is never written in the manifest. `secret` names a field of `config_schema` with
 `secret: true`, in the template form every manifest uses (`"{{ config.signing_secret }}"`), and the
-connection supplies its value by reference in `source.secrets`:
+pipeline supplies its value by reference in `source.secrets`:
 
 ```yaml
 source:
@@ -208,13 +208,13 @@ A refusal for size or authentication closes the connection.
 
 ## The listener
 
-The listener is part of `runnel run`: it starts before the first run of a connection that declares a
+The listener is part of `runnel run`: it starts before the first run of a pipeline that declares a
 webhook stream, serves for as long as the chain of runs lasts, and stops when the chain ends. Under
 `runnel serve` the service starts that `runnel run` and starts it again whenever it ends.
 
 | Setting | Meaning |
 | --- | --- |
-| `--webhook-port <port>` | The port. Required for a connection with a webhook stream; without it the start fails with `RNL-RUN-WEBHOOK-NOT-CONFIGURED` (`runnel serve` says `RNL-SERVE-WEBHOOK-PORT-REQUIRED`). `0` lets the system choose; the port in use is in the `runnel_webhook_listening` event. `runnel serve` refuses `0` with `RNL-SERVE-WEBHOOK-PORT-REQUIRED`: it starts the listener again after every end, and each start would pick another port. |
+| `--webhook-port <port>` | The port. Required for a pipeline with a webhook stream; without it the start fails with `RNL-RUN-WEBHOOK-NOT-CONFIGURED` (`runnel serve` says `RNL-SERVE-WEBHOOK-PORT-REQUIRED`). `0` lets the system choose; the port in use is in the `runnel_webhook_listening` event. `runnel serve` refuses `0` with `RNL-SERVE-WEBHOOK-PORT-REQUIRED`: it starts the listener again after every end, and each start would pick another port. |
 | `--webhook-bind <address>` | The address. Defaults to `127.0.0.1`, so nothing outside the host can reach it. Any other address is a deliberate act: `0.0.0.0` or a public interface exposes the listener to the network. |
 
 Both flags are accepted by `runnel serve` and `runnel run`; `runnel serve` hands them to its child.
@@ -261,19 +261,19 @@ hop private.
   not implemented.
 
 The MCP server has no tool that opens a listener. Its `run` tool never passes `--webhook-port`, so a
-webhook connection run through it fails with `RNL-RUN-WEBHOOK-NOT-CONFIGURED`.
+webhook pipeline run through it fails with `RNL-RUN-WEBHOOK-NOT-CONFIGURED`.
 
 ## Under `runnel serve`
 
 ```sh
-runnel serve --connection connection.yaml --port 8080 \
+runnel serve --pipeline pipeline.yaml --port 8080 \
   --webhook-bind 127.0.0.1 --webhook-port 9000
 ```
 
-The service starts one `runnel run` for the connection and keeps it running. That run owns the
+The service starts one `runnel run` for the pipeline and keeps it running. That run owns the
 listener and commits the batches, and holds one of the service's run slots (`--max-active-runs`)
 for as long as it lives, so `POST /run` to a service with one slot answers `503 service_busy`
-while the listener is up. A webhook connection needs `--max-active-runs 1` (the default): with
+while the listener is up. A webhook pipeline needs `--max-active-runs 1` (the default): with
 more slots a scheduled or requested run would start next to the listener's run and try to bind
 its port, so `runnel serve` refuses to start with `RNL-SERVE-WEBHOOK-ACTIVE-RUNS`. When the run
 ends (its `max_duration_seconds` passed, a run failed, the process was stopped) the service starts
@@ -292,19 +292,19 @@ takes nothing.
 A stopping service hands its SIGTERM to that run, which answers the requests it owes with the retry
 status, commits no half batch and exits.
 
-A serve project (`--serve-project`) does not host webhook connections: a connection with a webhook
+A serve project (`--serve-project`) does not host webhook pipelines: a pipeline with a webhook
 stream in a project fails its runs with `RNL-RUN-WEBHOOK-NOT-CONFIGURED`. Run one `runnel serve` per
-webhook connection.
+webhook pipeline.
 
 ## Diagnostics
 
 | Code | Meaning |
 | --- | --- |
-| `RNL-RUN-WEBHOOK-NOT-CONFIGURED` | The connection declares a webhook stream and `--webhook-port` was not given. |
+| `RNL-RUN-WEBHOOK-NOT-CONFIGURED` | The pipeline declares a webhook stream and `--webhook-port` was not given. |
 | `RNL-RUN-WEBHOOK-SECRET-UNAVAILABLE` | A secret the webhook block names is not in `source.secrets`, could not be read, or is empty. |
 | `RNL-RUN-WEBHOOK-LISTENER-FAILED` | `--webhook-bind` is not an IP address, the port is taken, or two streams declare the same path. |
-| `RNL-SERVE-WEBHOOK-PORT-REQUIRED` | `runnel serve` was started for a connection with a webhook stream without `--webhook-port`, or with `--webhook-port 0`. |
-| `RNL-SERVE-WEBHOOK-ACTIVE-RUNS` | `runnel serve` was started for a connection with a webhook stream and `--max-active-runs` above 1. |
+| `RNL-SERVE-WEBHOOK-PORT-REQUIRED` | `runnel serve` was started for a pipeline with a webhook stream without `--webhook-port`, or with `--webhook-port 0`. |
+| `RNL-SERVE-WEBHOOK-ACTIVE-RUNS` | `runnel serve` was started for a pipeline with a webhook stream and `--max-active-runs` above 1. |
 | `RNL-SERVE-WEBHOOK-STOPPED` | The listener's run could not start, or failed 10 times in a row, so the service stopped instead of restarting it for ever. |
 | `RNL-EXECUTION-STREAM-EVENT-TOO-MANY-RECORDS` | One request holds more records than `limits.max_records`. The sender gets the retry status and the run fails; raise `limits.max_records`. |
 
@@ -312,7 +312,7 @@ An invalid `streaming` block is reported by `runnel validate` at the stream's `s
 
 ## Not done
 
-* Several webhook connections in one serve project.
+* Several webhook pipelines in one serve project.
 * OpenTelemetry instruments for the listener's counters.
 * Server-side TLS in the listener.
 * Replay protection inside the timestamp tolerance (deduplicate by key).

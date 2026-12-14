@@ -45,8 +45,8 @@ pub struct ModelRequest {
     pub seed: u32,
     pub max_output_tokens: u32,
     pub thinking_budget: u32,
-    /// Billing labels: the connection and the operation that make the call.
-    pub connection: String,
+    /// Billing labels: the pipeline and the operation that make the call.
+    pub pipeline: String,
     pub operation: String,
 }
 
@@ -74,7 +74,7 @@ pub fn call_key(request: &ModelRequest) -> String {
         "seed": request.seed,
         "max_output_tokens": request.max_output_tokens,
         "thinking_budget": request.thinking_budget,
-        "connection": request.connection,
+        "pipeline": request.pipeline,
         "operation": request.operation,
     });
     let mut key = hex::encode(Sha256::digest(canonical_json(&document).as_bytes()));

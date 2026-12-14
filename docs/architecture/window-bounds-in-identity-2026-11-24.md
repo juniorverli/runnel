@@ -16,21 +16,21 @@ The output identity of a date-partitioned stream is the schema-document identity
 
 | Policy | When | `declarations_sha256` hashes |
 | --- | --- | --- |
-| `partition-record-composition-v1` | the stream has composition, but no transformation outside the safe set | the fragment only: transformations, record filter condition, normalization flags and source schema, `transform_before_filtering`, `connection_operations: null` |
+| `partition-record-composition-v1` | the stream has composition, but no transformation outside the safe set | the fragment only: transformations, record filter condition, normalization flags and source schema, `transform_before_filtering`, `pipeline_operations: null` |
 | `partition-scope-composition-v3` | some transformation is not partition-composition-safe (`transform.rs`, `partition_composition_safe`) | the stream's resolved definition (with the `#/` definitions it references), the config keys that definition reads, the secret references for those same keys, the stream name and namespace, and the fragment |
 
 Under v3, "the config keys that definition reads" means the top-level keys that its `{{ }}` and `{% %}` templates
 and selective-authenticator path reference (`source_identity.rs`, `stream_referenced_config_keys`). The config
 subset keeps only the keys that are present, so a key that is absent hashes differently from a key that is set.
 
-Connection `config` values are therefore in the output identity only through v3, and only for the keys the stream
+Pipeline `config` values are therefore in the output identity only through v3, and only for the keys the stream
 reads. The fragment and the resolved definition are the same for a backfill and its live continuation.
 
 ## Why the window pair differs
 
-A backfill with `end_date` set and a live connection without it have the same resolved definition, the same
+A backfill with `end_date` set and a live pipeline without it have the same resolved definition, the same
 columns and the same fragment. The v3 config subset differs: the backfill holds `end_date` (and `start_date`, if
-the definition references it) and the live connection does not. The declarations digest therefore differs, and
+the definition references it) and the live pipeline does not. The declarations digest therefore differs, and
 so does the schema identity. The append is refused with `AppendIdentityMismatch` (publish, and the preflight in
 `view.rs`).
 
@@ -46,7 +46,7 @@ The cursor identity is separate, and it does not hash config values. For declara
   `source_identity` label, when set).
 
 The same resolved definition and cursor fields give the same cursor identity, so for the window pair the backfill
-checkpoint would pass the cursor preflight of the live connection. The refusal is on the output identity alone.
+checkpoint would pass the cursor preflight of the live pipeline. The refusal is on the output identity alone.
 This is consistent with `docs/operations/source-identity.md`, which says a config change alone reuses the
 previous cursor.
 
@@ -74,14 +74,14 @@ and its live continuation with no operator action. Costs and risks:
 **C. Keep the identity; release it without clearing the cursor (follow-up, not implemented).** An operator action
 that releases the view identity under the same column rule, but keeps the cursor. The cursor preflight still
 checks the cursor identity, so a changed definition or source label still refuses. For the window pair the cursor
-identity matches, so the backfill cursor could carry into the live connection without a replay. No migration of
+identity matches, so the backfill cursor could carry into the live pipeline without a replay. No migration of
 other streams is needed. This is the smallest change that avoids replay for the window pair.
 
 ## Migration needed for B
 
 If B is chosen, the migration has to cover the committed views, not only new runs:
 
-1. Enumerate, per connection, the scope-bound streams whose resolved definition references `start_date` or
+1. Enumerate, per pipeline, the scope-bound streams whose resolved definition references `start_date` or
    `end_date`. Compute each stream's old and new identity with the offline harness in
    `runnel/core/tests/stream_identity_isolation.rs`, from the committed revisions and the working tree.
 2. Accept each old identity as the same view as its new one. Either record an alias per stream in the pointer

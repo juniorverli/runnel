@@ -55,23 +55,23 @@ fn golden_declarations_sha256_is_fixed_for_record_and_scope_composition() {
             .to_owned()
     };
     // A record-only transformation is composed without scope binding (policy v1).
-    let (mut source, connection) = super::super::tests::documents();
+    let (mut source, pipeline) = super::super::tests::documents();
     source["streams"][0]["transformations"] = json!([{
         "type":"AddFields",
         "fields":[{"type":"AddedFieldDefinition", "path":["original"], "value":"{{ record }}"}]
     }]);
     let mut record_plan = super::super::compile::compile_with_mapper(
         &source,
-        &connection,
+        &pipeline,
         Some(mapper()),
         Some(destination()),
     )
     .unwrap();
     record_plan
-        .bind_partition_composition(&source, &connection, false)
+        .bind_partition_composition(&source, &pipeline, false)
         .unwrap();
     // Parent routing and scope-bound values bind the stream's resolved definition and used config (policy v3).
-    let (mut source, mut connection) = super::super::tests::documents();
+    let (mut source, mut pipeline) = super::super::tests::documents();
     let mut parent = source["streams"][0].clone();
     parent["name"] = json!("parents");
     parent["retriever"]["requester"]["path"] = json!("parents");
@@ -91,17 +91,17 @@ fn golden_declarations_sha256_is_fixed_for_record_and_scope_composition() {
             {"type":"AddedFieldDefinition", "path":["scope", "extra"], "value":"{{ stream_slice.extra_fields['id'] }}"}
         ]
     }]);
-    connection["config"] = json!({"account":"one"});
-    connection["secrets"] = json!({"token":"projects/p/secrets/s/versions/1"});
+    pipeline["config"] = json!({"account":"one"});
+    pipeline["secrets"] = json!({"token":"projects/p/secrets/s/versions/1"});
     let mut scope_plan = super::super::compile::compile_with_mapper(
         &source,
-        &connection,
+        &pipeline,
         Some(mapper()),
         Some(destination()),
     )
     .unwrap();
     scope_plan
-        .bind_partition_composition(&source, &connection, false)
+        .bind_partition_composition(&source, &pipeline, false)
         .unwrap();
     assert_eq!(
         composition(&record_plan)["policy"],
@@ -115,8 +115,8 @@ fn golden_declarations_sha256_is_fixed_for_record_and_scope_composition() {
     assert_eq!(
         got,
         [
-            "018425a2a62883483348ff230f702c1c5c8f145101b5a5c2abb3b188984ecde9",
-            "9eef83971d37ad9673f59ed9d0a6513b338747d18d36a953cba80d4d28fa6786",
+            "cd686180da6dfecba31d881c44e97bd9b5b6c48b6cea5dcfac90605bc2720583",
+            "527f5779779db23ab36561e62e9f2357b10ba7078cbdd1d1d418cbc1113ae913",
         ]
     );
 }

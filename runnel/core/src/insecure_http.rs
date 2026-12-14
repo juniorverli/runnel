@@ -20,7 +20,7 @@ pub const INSECURE_HTTP_HOSTS_FIELD: &str = "insecure_http_hosts";
 /// The `network` field that names a PEM bundle of extra trust roots for HTTPS.
 pub const EXTRA_CA_FILE_FIELD: &str = "extra_ca_file";
 
-/// The most entries one connection's `insecure_http_hosts` may hold.
+/// The most entries one pipeline's `insecure_http_hosts` may hold.
 pub const MAX_INSECURE_HTTP_HOSTS: usize = 16;
 
 const HOSTS_INVALID: &str = "RNL-EGRESS-INSECURE-HTTP-HOSTS-INVALID";
@@ -98,7 +98,7 @@ impl Entry {
     }
 }
 
-/// The hosts a connection accepts plain `http://` for. The default is empty: no plain HTTP.
+/// The hosts a pipeline accepts plain `http://` for. The default is empty: no plain HTTP.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct InsecureHttpHosts(Vec<Entry>);
 
@@ -122,10 +122,10 @@ impl InsecureHttpHosts {
         Ok(Self(parsed.into_iter().collect()))
     }
 
-    /// The list of a connection document. An absent field gives the empty list.
+    /// The list of a pipeline document. An absent field gives the empty list.
     #[allow(clippy::result_unit_err)]
-    pub fn from_connection(connection: &Value) -> Result<Self, ()> {
-        let Some(entries) = network_field(connection, INSECURE_HTTP_HOSTS_FIELD) else {
+    pub fn from_pipeline(pipeline: &Value) -> Result<Self, ()> {
+        let Some(entries) = network_field(pipeline, INSECURE_HTTP_HOSTS_FIELD) else {
             return Ok(Self::none());
         };
         let entries = entries
@@ -166,8 +166,8 @@ impl InsecureHttpHosts {
     }
 }
 
-/// The transport settings of a connection: what the source client is built from before the
-/// connection loads.
+/// The transport settings of a pipeline: what the source client is built from before the
+/// pipeline loads.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TransportSettings {
     /// `network.allow_hosts`: private hosts the source may reach.
@@ -176,32 +176,32 @@ pub struct TransportSettings {
     pub insecure_http_hosts: InsecureHttpHosts,
     /// `network.extra_ca_file`: a PEM bundle of trust roots added to the platform's.
     pub extra_ca_file: Option<PathBuf>,
-    /// The SHA-256 of the connection file whose Source link these settings were read through,
-    /// set only by [`read_connection_transport`]. A caller that holds a configuration pin checks
-    /// it against this digest before it builds a client, so a connection file that is not the
+    /// The SHA-256 of the pipeline file whose Source link these settings were read through,
+    /// set only by [`read_pipeline_transport`]. A caller that holds a configuration pin checks
+    /// it against this digest before it builds a client, so a pipeline file that is not the
     /// pinned one never selects the source. The pin does not cover the Source document itself.
-    pub connection_sha256: Option<String>,
+    pub pipeline_sha256: Option<String>,
 }
 
 impl TransportSettings {
-    /// The settings of a Source document, or of the merged connection that carries its `network`
+    /// The settings of a Source document, or of the merged pipeline that carries its `network`
     /// block, each field read on its own: an absent or invalid
     /// field gives the strict default for that field (no host, no plain HTTP, no extra root),
     /// and loading then reports why.
-    pub fn from_connection(connection: &Value) -> Self {
+    pub fn from_pipeline(pipeline: &Value) -> Self {
         Self {
-            egress_allow_hosts: crate::egress::connection_egress_allow_hosts(connection)
+            egress_allow_hosts: crate::egress::pipeline_egress_allow_hosts(pipeline)
                 .unwrap_or_default(),
-            insecure_http_hosts: InsecureHttpHosts::from_connection(connection).unwrap_or_default(),
-            extra_ca_file: connection_extra_ca_file(connection),
-            connection_sha256: None,
+            insecure_http_hosts: InsecureHttpHosts::from_pipeline(pipeline).unwrap_or_default(),
+            extra_ca_file: pipeline_extra_ca_file(pipeline),
+            pipeline_sha256: None,
         }
     }
 }
 
-/// The valid `extra_ca_file` of a connection, if it has one.
-fn connection_extra_ca_file(connection: &Value) -> Option<PathBuf> {
-    network_field(connection, EXTRA_CA_FILE_FIELD)
+/// The valid `extra_ca_file` of a pipeline, if it has one.
+fn pipeline_extra_ca_file(pipeline: &Value) -> Option<PathBuf> {
+    network_field(pipeline, EXTRA_CA_FILE_FIELD)
         .and_then(Value::as_str)
         .filter(|path| valid_ca_path(path))
         .map(PathBuf::from)
@@ -215,28 +215,28 @@ fn valid_ca_path(path: &str) -> bool {
 }
 
 /// The transport settings of the source a run will load, read before loading through the
-/// Connection document's link, the way [`crate::read_connection_egress_allow_hosts`] reads the
+/// Pipeline document's link, the way [`crate::read_pipeline_egress_allow_hosts`] reads the
 /// allow list. A document that cannot be read or parsed gives the strict default.
-pub fn read_connection_transport(connection: Option<&Path>) -> TransportSettings {
-    let Some(path) = connection else {
+pub fn read_pipeline_transport(pipeline: Option<&Path>) -> TransportSettings {
+    let Some(path) = pipeline else {
         return TransportSettings::default();
     };
-    let Ok(bytes) = read_config_file(path, "connection") else {
+    let Ok(bytes) = read_config_file(path, "pipeline") else {
         return TransportSettings::default();
     };
     let mut settings = crate::egress::read_source_block(path, &bytes)
-        .map(|source| TransportSettings::from_connection(&source))
+        .map(|source| TransportSettings::from_pipeline(&source))
         .unwrap_or_default();
-    settings.connection_sha256 = Some(crate::document::sha256(&bytes));
+    settings.pipeline_sha256 = Some(crate::document::sha256(&bytes));
     settings
 }
 
 /// Reports a malformed `network.insecure_http_hosts`: the list itself, or one entry by its index.
-pub(crate) fn validate_insecure_http_hosts(connection: &Value, errors: &mut Vec<Diagnostic>) {
-    let Some(field) = network_field(connection, INSECURE_HTTP_HOSTS_FIELD) else {
+pub(crate) fn validate_insecure_http_hosts(pipeline: &Value, errors: &mut Vec<Diagnostic>) {
+    let Some(field) = network_field(pipeline, INSECURE_HTTP_HOSTS_FIELD) else {
         return;
     };
-    let at = |path: String| diagnostic(HOSTS_INVALID, "connection", path, HOSTS_MESSAGE);
+    let at = |path: String| diagnostic(HOSTS_INVALID, "pipeline", path, HOSTS_MESSAGE);
     let Some(entries) = field
         .as_array()
         .filter(|entries| entries.len() <= MAX_INSECURE_HTTP_HOSTS)
@@ -254,14 +254,14 @@ pub(crate) fn validate_insecure_http_hosts(connection: &Value, errors: &mut Vec<
 }
 
 /// Reports a malformed `network.extra_ca_file`.
-pub(crate) fn validate_extra_ca_file(connection: &Value, errors: &mut Vec<Diagnostic>) {
-    let Some(field) = network_field(connection, EXTRA_CA_FILE_FIELD) else {
+pub(crate) fn validate_extra_ca_file(pipeline: &Value, errors: &mut Vec<Diagnostic>) {
+    let Some(field) = network_field(pipeline, EXTRA_CA_FILE_FIELD) else {
         return;
     };
     if !field.as_str().is_some_and(valid_ca_path) {
         errors.push(diagnostic(
             CA_INVALID,
-            "connection",
+            "pipeline",
             format!("/{NETWORK_FIELD}/{EXTRA_CA_FILE_FIELD}"),
             CA_MESSAGE,
         ));
@@ -291,24 +291,24 @@ const DATA_KEYS: [&str; 13] = [
     "refresh_request_body",
 ];
 
-/// Reports every request URL of the manifest that is plain `http://` for a host the connection
+/// Reports every request URL of the manifest that is plain `http://` for a host the pipeline
 /// does not list. This is the validation-time half of the rule; the run checks every URL again
 /// when it is sent, which also covers a URL that only exists at request time.
 pub(crate) fn validate_insecure_http_urls(
     source: &Value,
-    connection: &Value,
+    pipeline: &Value,
     errors: &mut Vec<Diagnostic>,
 ) {
-    for path in unlisted_http_urls(source, connection) {
+    for path in unlisted_http_urls(source, pipeline) {
         errors.push(diagnostic(NOT_LISTED, "source", path, NOT_LISTED_MESSAGE));
     }
 }
 
-/// The paths of the manifest's request URLs that are plain `http://` for a host the connection
+/// The paths of the manifest's request URLs that are plain `http://` for a host the pipeline
 /// does not list. Validation reports each; the compiler refuses a manifest that has one.
-pub(crate) fn unlisted_http_urls(source: &Value, connection: &Value) -> Vec<String> {
-    let hosts = InsecureHttpHosts::from_connection(connection).unwrap_or_default();
-    let config = connection
+pub(crate) fn unlisted_http_urls(source: &Value, pipeline: &Value) -> Vec<String> {
+    let hosts = InsecureHttpHosts::from_pipeline(pipeline).unwrap_or_default();
+    let config = pipeline
         .get("config")
         .and_then(Value::as_object)
         .cloned()
@@ -349,7 +349,7 @@ fn scan_urls(value: &Value, path: String, found: &mut impl FnMut(String, &str)) 
 }
 
 /// The URL a manifest string names before any request: the text itself, or a template over
-/// non-secret connection config rendered with it. `None` when the URL depends on anything only a
+/// non-secret pipeline config rendered with it. `None` when the URL depends on anything only a
 /// request knows (a secret, a partition, the clock); the run checks that URL when it is sent.
 fn static_url(text: &str, config: &Map<String, Value>) -> Option<url::Url> {
     let rendered = if text.contains("{{") {

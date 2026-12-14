@@ -70,12 +70,12 @@ fn extension_class_through_an_overlay_compiles() {
     std::fs::create_dir_all(&root).unwrap();
     let source = root.join("source.json");
     std::fs::write(&source, bytes).unwrap();
-    let connection = json!({
+    let pipeline = json!({
         "id":"extension-fixture",
         "streams":[{"name":"items","sync_mode":"full_refresh"}]
     });
     // Strict policy never applies the overlay, so the custom class stays refused.
-    let refused = load_source_execution(&source, connection.clone())
+    let refused = load_source_execution(&source, pipeline.clone())
         .err()
         .expect("strict source load must refuse the custom extractor");
     assert!(
@@ -86,7 +86,7 @@ fn extension_class_through_an_overlay_compiles() {
         "{refused}"
     );
     let loaded = runnel_core::ManifestPolicy::AllowAdaptations
-        .scoped(|| load_source_execution(&source, connection))
+        .scoped(|| load_source_execution(&source, pipeline))
         .unwrap();
     assert_eq!(loaded.applied_overlay.as_ref(), Some(&candidate));
     let mut http = FixturePorts::default();

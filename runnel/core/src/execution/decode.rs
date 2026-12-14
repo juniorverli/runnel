@@ -2,7 +2,9 @@
 use super::compile::fields_of;
 use super::response_probe::ProbeSink;
 use super::{ExecutionError, MemoryBudget, MemoryPermit, Result};
+use crate::protobuf::{Carry, MessageSchema, ProtobufFailure};
 use crate::strict_json::{ParseFailure, RetainedGuard};
+use base64::Engine as _;
 use serde_json::Value;
 use std::{
     cell::Cell,
@@ -14,6 +16,9 @@ mod csv;
 #[cfg(test)]
 #[path = "../../tests/unit/execution/decode/empty_response_tests.rs"]
 mod empty_response_tests;
+#[cfg(test)]
+#[path = "../../tests/unit/execution/decode/protobuf_tests.rs"]
+mod protobuf_tests;
 #[cfg(test)]
 #[path = "../../tests/unit/execution/decode/selection_tests.rs"]
 mod selection_tests;
@@ -35,6 +40,12 @@ pub(super) enum Decoder {
         null_empty_cells: bool,
         default_na_tokens: bool,
     },
+    /// The body is one protobuf message, read through its descriptor and handed on as one JSON
+    /// document: the extractor then selects the records as it does for ordinary JSON.
+    Protobuf {
+        schema: MessageSchema,
+        carry: Vec<Carry>,
+    },
     Gzip(Box<Self>),
     Zip(Box<Self>),
 }
@@ -44,7 +55,7 @@ impl Decoder {
         match self {
             Self::JsonLines | Self::JsonItems(_) | Self::Iterable | Self::Csv { .. } => true,
             Self::Gzip(inner) | Self::Zip(inner) => inner.streaming(),
-            Self::Json | Self::Xml => false,
+            Self::Json | Self::Xml | Self::Protobuf { .. } => false,
         }
     }
 
@@ -55,7 +66,7 @@ impl Decoder {
         match self {
             Self::JsonLines | Self::JsonItems(_) | Self::Iterable | Self::Csv { .. } => true,
             Self::Gzip(inner) => inner.incremental(),
-            Self::Json | Self::Xml | Self::Zip(_) => false,
+            Self::Json | Self::Xml | Self::Protobuf { .. } | Self::Zip(_) => false,
         }
     }
 
@@ -149,6 +160,22 @@ impl Decoder {
             .map_err(items_error),
             Self::Xml => {
                 let value = decode_xml(body)?;
+                guard.charge_value(&value)?;
+                Ok(value)
+            }
+            Self::Protobuf { schema, carry } => {
+                // The body is read whole, as an XML document is: it is one message. It may not
+                // be larger than the response limit, and the JSON built from it is charged to
+                // the run's budget as it is built, as the XML tree is.
+                if body.len() > max_bytes {
+                    return Err(ExecutionError::ProtobufBodyTooLarge);
+                }
+                let mut value = schema.decode(body).map_err(protobuf_error)?;
+                for copy in carry {
+                    if !copy.apply(&mut value) {
+                        return Err(ExecutionError::Collision);
+                    }
+                }
                 guard.charge_value(&value)?;
                 Ok(value)
             }
@@ -405,7 +432,7 @@ impl Decoder {
                 )
                 .map_err(items_error)
             }
-            Self::Xml | Self::Zip(_) => Err(ExecutionError::Unsupported),
+            Self::Xml | Self::Protobuf { .. } | Self::Zip(_) => Err(ExecutionError::Unsupported),
         }
     }
 }
@@ -517,6 +544,71 @@ impl StreamLimits<'_> {
     }
 }
 
+/// What a failed protobuf read is, as an execution error. A build without the feature fails the
+/// run as unsupported, as a build without `grpc` does for a gRPC stream.
+fn protobuf_error(failure: ProtobufFailure) -> ExecutionError {
+    match failure {
+        ProtobufFailure::Descriptor => ExecutionError::ProtobufDescriptor,
+        ProtobufFailure::Message => ExecutionError::ProtobufMessage,
+        ProtobufFailure::Body => ExecutionError::ProtobufBody,
+        ProtobufFailure::NotCompiled => ExecutionError::Unsupported,
+    }
+}
+
+/// The `carry` list of a `protobuf` decoder: the copies of a message value into the elements of one
+/// of its repeated fields, each with a source path, a target path and a field name.
+fn protobuf_carry(decoder: &Value) -> Result<Vec<Carry>> {
+    let Some(list) = decoder.get("carry") else {
+        return Ok(Vec::new());
+    };
+    let list = list.as_array().ok_or(ExecutionError::Configuration)?;
+    if list.len() > MAX_CARRY {
+        return Err(ExecutionError::Configuration);
+    }
+    let path = |value: Option<&Value>| -> Result<Vec<String>> {
+        let segments = value
+            .and_then(Value::as_array)
+            .ok_or(ExecutionError::Configuration)?;
+        if segments.is_empty() {
+            return Err(ExecutionError::Configuration);
+        }
+        segments
+            .iter()
+            .map(|segment| {
+                segment
+                    .as_str()
+                    .filter(|name| !name.is_empty())
+                    .map(str::to_owned)
+                    .ok_or(ExecutionError::Configuration)
+            })
+            .collect()
+    };
+    list.iter()
+        .map(|entry| {
+            let object = entry.as_object().ok_or(ExecutionError::Configuration)?;
+            if object
+                .keys()
+                .any(|key| !["from", "into", "as"].contains(&key.as_str()))
+            {
+                return Err(ExecutionError::Configuration);
+            }
+            Ok(Carry {
+                from: path(object.get("from"))?,
+                into: path(object.get("into"))?,
+                name: object
+                    .get("as")
+                    .and_then(Value::as_str)
+                    .filter(|name| !name.is_empty())
+                    .map(str::to_owned)
+                    .ok_or(ExecutionError::Configuration)?,
+            })
+        })
+        .collect()
+}
+
+/// The most copies a `protobuf` decoder may make.
+const MAX_CARRY: usize = 8;
+
 fn items_error(error: crate::strict_json::JsonItemsDecodeError) -> ExecutionError {
     use crate::strict_json::JsonItemsDecodeError as Failure;
     match error {
@@ -610,6 +702,28 @@ pub(super) fn json_decoder(v: &Value) -> Result<Decoder> {
         "IterableDecoder" => {
             fields_of(decoder, "IterableDecoder")?;
             Ok(Decoder::Iterable)
+        }
+        "ProtobufDecoder" => {
+            fields_of(decoder, "ProtobufDecoder")?;
+            // The loader has replaced `descriptor_file` with `descriptor`, the file's bytes in
+            // base64, so a plan carries what it needs and nothing here reads a path.
+            let descriptor = decoder
+                .get("descriptor")
+                .and_then(Value::as_str)
+                .ok_or(ExecutionError::Configuration)?;
+            let descriptor = base64::engine::general_purpose::STANDARD
+                .decode(descriptor)
+                .map_err(|_| ExecutionError::ProtobufDescriptor)?;
+            let message = decoder
+                .get("message")
+                .and_then(Value::as_str)
+                .filter(|name| !name.is_empty())
+                .ok_or(ExecutionError::Configuration)?;
+            let schema = MessageSchema::new(&descriptor, message).map_err(protobuf_error)?;
+            Ok(Decoder::Protobuf {
+                schema,
+                carry: protobuf_carry(decoder)?,
+            })
         }
         "CsvDecoder" => {
             fields_of(decoder, "CsvDecoder")?;

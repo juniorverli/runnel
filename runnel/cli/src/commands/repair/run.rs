@@ -1,8 +1,8 @@
 //! `runnel repair run`: extract the range of one repair and commit it window by window.
 //!
 //! The arguments are explicit: copy them from `repair plan`. The same arguments name the same
-//! repair, so the same command continues it. A repair is a run of the connection (it takes the
-//! connection's lease, has a run ID and a run record), so it goes through the destination's
+//! repair, so the same command continues it. A repair is a run of the pipeline (it takes the
+//! pipeline's lease, has a run ID and a run record), so it goes through the destination's
 //! runtime like `runnel run`, with the repair set on the plan.
 use std::process::ExitCode;
 
@@ -14,7 +14,7 @@ use runnel_core::execution::{
     CancellationPort, RepairDisposition, RepairRequest, RepairResolution, RepairStop,
 };
 use runnel_runtime::cancellation::{self, SignalCancellation};
-use runnel_runtime::exit::{EXIT_RUN_FAILED, EXIT_SUCCESS, failed_exit_code};
+use runnel_runtime::exit::{EXIT_SUCCESS, failed_exit_code, run_failure_exit_code};
 use runnel_runtime::resources::ResourceArgs;
 use runnel_runtime::result::{
     self, Console, Process, RunLogEvent, RunTerminalEvent, committed_attempt, emit_run_log_events,
@@ -25,16 +25,16 @@ use uuid::Uuid;
 use super::report::{Outcome, RunSummary};
 use super::shared::{
     READ_TIMEOUT, RunArguments, YIELD_POLL, dedup_refusal_detail, open_failed, open_refusal_detail,
-    open_store, refuse, snapshot_connection,
+    open_store, refuse, snapshot_pipeline,
 };
-use super::{ConnectionArgs, DedupArg};
-use crate::commands::open::{Open, Opened, open_connection};
+use super::{DedupArg, PipelineArgs};
+use crate::commands::open::{Open, Opened, open_pipeline};
 use runnel_core::destinations::ControlAccess;
 
 #[derive(clap::Args)]
 pub(crate) struct RunArgs {
     #[command(flatten)]
-    target: ConnectionArgs,
+    target: PipelineArgs,
     /// The stream: its name, or `namespace/name`.
     #[arg(long)]
     stream: String,
@@ -81,8 +81,8 @@ pub(crate) fn run(args: RunArgs) -> ExitCode {
 
 fn execute(mut args: RunArgs, console: &mut dyn Console, cancelled: &dyn CancellationPort) -> u8 {
     let json = args.json;
-    let given = args.target.connection.clone();
-    let _snapshot = match snapshot_connection(&mut args.target.connection) {
+    let given = args.target.pipeline.clone();
+    let _snapshot = match snapshot_pipeline(&mut args.target.pipeline) {
         Ok(snapshot) => snapshot,
         Err(error) => {
             console.err(&format!("runnel repair run configuration: {error}"));
@@ -92,7 +92,7 @@ fn execute(mut args: RunArgs, console: &mut dyn Console, cancelled: &dyn Cancell
     if !(1..=1000).contains(&args.max_runs) {
         return refuse(console, json, "max_runs_invalid", "");
     }
-    let pin = runnel_runtime::invocation::configured_connection_digest();
+    let pin = runnel_runtime::invocation::configured_pipeline_digest();
     let Opened {
         mut loaded,
         runtime,
@@ -103,13 +103,13 @@ fn execute(mut args: RunArgs, console: &mut dyn Console, cancelled: &dyn Cancell
         limits,
         control_database,
         control_bucket,
-    } = match open_connection(&Open {
-        connection: args.target.connection.as_deref(),
+    } = match open_pipeline(&Open {
+        pipeline: args.target.pipeline.as_deref(),
         control_database: None,
         resources: &args.resources,
         stream: Some(&args.stream),
         repair: true,
-        connection_pin: pin.as_deref(),
+        pipeline_pin: pin.as_deref(),
         runs_sharing: 1,
     }) {
         Ok(opened) => opened,
@@ -130,7 +130,7 @@ fn execute(mut args: RunArgs, console: &mut dyn Console, cancelled: &dyn Cancell
         }
     };
     let run_arguments = |resolution: &RepairResolution| RunArguments {
-        connection: given
+        pipeline: given
             .as_deref()
             .map(|path| path.to_string_lossy().into_owned())
             .unwrap_or_default(),
@@ -141,27 +141,25 @@ fn execute(mut args: RunArgs, console: &mut dyn Console, cancelled: &dyn Cancell
         step: resolution.step.clone(),
         allow_before_start_date: args.allow_before_start_date,
     };
-    super::super::panic_hook::set_connection(&loaded.connection_id);
+    super::super::panic_hook::set_pipeline(&loaded.pipeline_id);
     let mut runs = 0u32;
     loop {
         let pointer = match store.as_mut() {
-            Some(store) => {
-                match read_pointer_snapshot(store, &loaded.connection_id, READ_TIMEOUT) {
-                    Ok(pointer) => pointer,
-                    Err(error) => {
-                        return refuse(
-                            console,
-                            json,
-                            runnel_core::commit::safe_commit_error(&error),
-                            "",
-                        );
-                    }
+            Some(store) => match read_pointer_snapshot(store, &loaded.pipeline_id, READ_TIMEOUT) {
+                Ok(pointer) => pointer,
+                Err(error) => {
+                    return refuse(
+                        console,
+                        json,
+                        runnel_core::commit::safe_commit_error(&error),
+                        "",
+                    );
                 }
-            }
+            },
             None => None,
         };
         let request = RepairRequest {
-            connection_id: &loaded.connection_id,
+            pipeline_id: &loaded.pipeline_id,
             stream: &args.stream,
             from: &args.from,
             to: &args.to,
@@ -320,7 +318,7 @@ fn execute(mut args: RunArgs, console: &mut dyn Console, cancelled: &dyn Cancell
             },
         );
         let after_pointer = store.as_mut().and_then(|store| {
-            read_pointer_snapshot(store, &loaded.connection_id, READ_TIMEOUT)
+            read_pointer_snapshot(store, &loaded.pipeline_id, READ_TIMEOUT)
                 .ok()
                 .flatten()
         });
@@ -375,7 +373,7 @@ fn execute(mut args: RunArgs, console: &mut dyn Console, cancelled: &dyn Cancell
                 let begun = std::time::Instant::now();
                 let _ = wait_for_yield_satisfied(
                     store,
-                    &loaded.connection_id,
+                    &loaded.pipeline_id,
                     READ_TIMEOUT,
                     std::time::Duration::from_secs(deadline_seconds),
                     YIELD_POLL,
@@ -396,7 +394,7 @@ fn execute(mut args: RunArgs, console: &mut dyn Console, cancelled: &dyn Cancell
                 };
                 failed_exit_code(state).unwrap_or(EXIT_SUCCESS)
             }
-            Err(_) => failed_exit_code(state).unwrap_or(EXIT_RUN_FAILED),
+            Err(_) => run_failure_exit_code(state, error_code),
         };
     }
 }

@@ -129,7 +129,7 @@ fn all_modes_with_hostile_identifiers_and_exact_rows() {
             stage.page(0, &rows).unwrap();
             stage.session.batch("BEGIN TRANSACTION", TIMEOUT).unwrap();
             stage.tables[&0]
-                .publish(&mut stage.session, &config, "connection")
+                .publish(&mut stage.session, &config, "pipeline")
                 .unwrap();
             stage.session.batch("COMMIT TRANSACTION", TIMEOUT).unwrap();
         }
@@ -208,7 +208,7 @@ fn killed_before_commit_and_after_commit_before_batch_reply() {
             .batch("BEGIN TRANSACTION", TIMEOUT)
             .unwrap();
         stage.tables[&0]
-            .publish(&mut transaction.session, &config, "connection")
+            .publish(&mut transaction.session, &config, "pipeline")
             .unwrap();
         transaction
             .create_immutable("terminal/run", b"receipt".to_vec(), TIMEOUT)
@@ -334,7 +334,7 @@ fn two_concurrent_publications_only_one_wins() {
                 }
                 CasResult::Written { .. } => {
                     tables[&0]
-                        .publish(&mut tx.session, &config, "connection")
+                        .publish(&mut tx.session, &config, "pipeline")
                         .unwrap();
                     tx.session.batch("COMMIT TRANSACTION", TIMEOUT).unwrap();
                     true

@@ -4,7 +4,7 @@
 //!   primary-key constraints so a PostgreSQL source never requires pre-fixed tables.
 //! - Native CDC uses PostgreSQL's built-in logical replication slot (`test_decoding`)
 //!   with `pg_logical_slot_peek_changes` and post-commit `pg_replication_slot_advance`.
-//!   Each connection owns one slot, positions are commit positions, and a run stops when
+//!   Each pipeline owns one slot, positions are commit positions, and a run stops when
 //!   the slot no longer holds the changes after a committed position.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -20,18 +20,24 @@ use runnel_core::sources::{
 };
 use serde_json::{Map, Value, json};
 
+mod decoding;
+use decoding::{
+    format_lsn, parse_commit_timestamp, parse_lsn_u64, parse_test_decoding_change,
+    strip_table_prefix, truncate_change,
+};
+
 const PAGE_ROWS: usize = 512;
 
 /// Compile a PostgreSQL source when `streams` is omitted from the source manifest:
-/// - If `connection.streams` specifies tables directly (`"table"` or `"schema.table"`),
+/// - If `pipeline.streams` specifies tables directly (`"table"` or `"schema.table"`),
 ///   synthesize their stream definitions directly without pre-declaring anything in the source.
-/// - If `connection.streams` is also omitted (e.g. `runnel discover`), return a `dynamic_catalog`
+/// - If `pipeline.streams` is also omitted (e.g. `runnel discover`), return a `dynamic_catalog`
 ///   plan so `Mode::Discover` inspects `information_schema` for all user tables.
 pub(crate) fn compile_dynamic_document(
-    connection: &Value,
+    pipeline: &Value,
     cdc_enabled: bool,
 ) -> Result<SourceDocumentPlan, runnel_core::Diagnostic> {
-    let Some(entries) = connection.get("streams").and_then(Value::as_array) else {
+    let Some(entries) = pipeline.get("streams").and_then(Value::as_array) else {
         let plan = SourceDocumentPlan {
             streams: Vec::new(),
             selected_streams: Vec::new(),
@@ -58,7 +64,7 @@ pub(crate) fn compile_dynamic_document(
         let raw_name = entry.get("name").and_then(Value::as_str).ok_or_else(|| {
             runnel_core::diagnostic(
                 "RNL-POSTGRES-SELECTION-INVALID",
-                "connection",
+                "pipeline",
                 format!("{path}/name"),
                 "Each selected stream must have a string name.",
             )
@@ -76,7 +82,7 @@ pub(crate) fn compile_dynamic_document(
         if !valid_identifier(schema) || !valid_identifier(table) {
             return Err(runnel_core::diagnostic(
                 "RNL-POSTGRES-IDENTIFIER-INVALID",
-                "connection",
+                "pipeline",
                 format!("{path}/name"),
                 "Table and schema names must be safe PostgreSQL identifiers.",
             ));
@@ -84,9 +90,9 @@ pub(crate) fn compile_dynamic_document(
         if !seen.insert((schema.to_owned(), table.to_owned())) {
             return Err(runnel_core::diagnostic(
                 "RNL-POSTGRES-SELECTION-INVALID",
-                "connection",
+                "pipeline",
                 format!("{path}/name"),
-                "Duplicate selected stream in connection.",
+                "Duplicate selected stream in pipeline.",
             ));
         }
         let sync_mode = match entry.get("sync_mode").and_then(Value::as_str) {
@@ -95,7 +101,7 @@ pub(crate) fn compile_dynamic_document(
             Some(_) => {
                 return Err(runnel_core::diagnostic(
                     "RNL-POSTGRES-SELECTION-INVALID",
-                    "connection",
+                    "pipeline",
                     format!("{path}/sync_mode"),
                     "sync_mode must be full_refresh or incremental.",
                 ));
@@ -111,7 +117,7 @@ pub(crate) fn compile_dynamic_document(
             if !valid_identifier(cf) {
                 return Err(runnel_core::diagnostic(
                     "RNL-POSTGRES-CURSOR-INVALID",
-                    "connection",
+                    "pipeline",
                     format!("{path}/cursor_field"),
                     "cursor_field must be a safe PostgreSQL column identifier.",
                 ));
@@ -144,7 +150,7 @@ pub(crate) fn compile_dynamic_document(
                 .ok_or_else(|| {
                     runnel_core::diagnostic(
                         "RNL-POSTGRES-PRIMARY-KEY-INVALID",
-                        "connection",
+                        "pipeline",
                         format!("{path}/primary_key"),
                         "primary_key must be an array of column names of 1 to 63 bytes without control characters.",
                     )
@@ -174,9 +180,17 @@ pub(crate) fn compile_dynamic_document(
             "json_schema": { "type": "object" },
         }));
     }
+    runnel_core::sources::columns::apply_column_selections(
+        pipeline,
+        &selected_streams,
+        &mut streams,
+        &mut queries,
+        &crate::quotable_identifier,
+        cdc_enabled,
+    )?;
     let mut adapter_plan = json!({ "dynamic_catalog": true, "queries": queries });
     if cdc_enabled {
-        adapter_plan["cdc_slot"] = json!(connection_slot_name(connection)?);
+        adapter_plan["cdc_slot"] = json!(pipeline_slot_name(pipeline)?);
     }
     let plan = SourceDocumentPlan {
         streams,
@@ -398,11 +412,11 @@ pub(crate) const SNAPSHOT_STATE_SQL: &str =
     "SELECT pg_current_snapshot()::text, pg_current_wal_insert_lsn()::text";
 pub(crate) const WAL_LEVEL_SQL: &str = "SELECT current_setting('wal_level')";
 
-/// The replication slot of one connection. Two connections never share a slot, because advancing
+/// The replication slot of one pipeline. Two pipelines never share a slot, because advancing
 /// it for one would discard the changes the other has not read yet: the configured name (or the
-/// default) is a prefix, and a stable digest of the connection id completes it.
-pub(crate) fn connection_slot_name(connection: &Value) -> Result<String, runnel_core::Diagnostic> {
-    let base = connection
+/// default) is a prefix, and a stable digest of the pipeline id completes it.
+pub(crate) fn pipeline_slot_name(pipeline: &Value) -> Result<String, runnel_core::Diagnostic> {
+    let base = pipeline
         .get("config")
         .and_then(|config| config.get("replication_slot"))
         .and_then(Value::as_str)
@@ -414,12 +428,12 @@ pub(crate) fn connection_slot_name(connection: &Value) -> Result<String, runnel_
     {
         return Err(runnel_core::diagnostic(
             "RNL-POSTGRES-CONFIG-INVALID",
-            "connection",
+            "pipeline",
             "/config/replication_slot",
             "replication_slot may contain only lower-case letters, digits and underscores.",
         ));
     }
-    let id = connection.get("id").and_then(Value::as_str).unwrap_or("");
+    let id = pipeline.get("id").and_then(Value::as_str).unwrap_or("");
     // FNV-1a, 64 bits: stable across builds, which a slot name stored on the server needs.
     let digest = id.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
         (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
@@ -742,6 +756,7 @@ pub(crate) fn execute_cdc(
             .filter(|s| valid_identifier(s))
             .ok_or(ExecutionError::Configuration)?;
 
+        let columns = runnel_core::sources::columns::from_plan(query)?;
         let next = if let Some(token) = token {
             if pending_changes.is_none() {
                 let limit = emitter.context.limits.records.min(i32::MAX as usize);
@@ -755,6 +770,7 @@ pub(crate) fn execute_cdc(
                 table,
                 wal,
                 token,
+                columns.as_deref(),
             )?
         } else {
             let marker = match marker {
@@ -776,6 +792,7 @@ pub(crate) fn execute_cdc(
                 table,
                 confirmed,
                 marker,
+                columns.as_deref(),
             )?
         };
         emitter.flush(selected.source_index)?;
@@ -793,7 +810,7 @@ fn first_text(rows: &[Vec<Option<String>>], column: usize) -> Option<&str> {
 }
 
 /// The slot's confirmed position, or `None` when the slot does not exist. A slot of another
-/// output plugin or another database cannot serve this connection.
+/// output plugin or another database cannot serve this pipeline.
 fn slot_state(
     session: &mut dyn CdcSession,
     slot_name: &str,
@@ -849,6 +866,7 @@ fn read_changes(
     table: &str,
     wal: &[WalRow],
     token: CdcToken,
+    columns: Option<&[String]>,
 ) -> Result<CdcToken, ExecutionError> {
     let mut position = token.lsn;
     let mut changes: Vec<&str> = Vec::new();
@@ -869,6 +887,15 @@ fn read_changes(
                         .drain(..)
                         .filter_map(|change| {
                             parse_test_decoding_change(change, &commit_lsn, committed_at.as_deref())
+                        })
+                        .map(|mut record| {
+                            // The decoded row image carries every column: the ones the pipeline
+                            // does not list arrive and are dropped here, never delivered.
+                            if let (Some(columns), Some(object)) = (columns, record.as_object_mut())
+                            {
+                                runnel_core::sources::columns::retain_record(object, columns);
+                            }
+                            record
                         })
                         .collect();
                     if !emitter.fits(&records)? {
@@ -904,6 +931,9 @@ fn read_changes(
 /// snapshot is taken only once every transaction that existed when `marker` was assigned has
 /// ended: each transaction the snapshot does not contain then committed after the confirmed
 /// position, and the slot still holds it.
+// The session, the emitter, the stream, the table, the marker and the column list are each one
+// input of the read; a parameter struct would only rename them.
+#[allow(clippy::too_many_arguments)]
 fn read_snapshot(
     session: &mut dyn CdcSession,
     emitter: &mut Emitter<'_, '_>,
@@ -912,6 +942,7 @@ fn read_snapshot(
     table: &str,
     confirmed: u64,
     marker: u64,
+    columns: Option<&[String]>,
 ) -> Result<CdcToken, ExecutionError> {
     let mut attempts = 0;
     let filter = loop {
@@ -933,11 +964,20 @@ fn read_snapshot(
         }
         session.pause();
     };
-    let sql = format!(
-        "SELECT row_to_json(t)::text FROM {}.{} AS t",
+    let table_sql = format!(
+        "{}.{}",
         crate::quote_identifier(schema),
         crate::quote_identifier(table)
     );
+    // A listed stream selects only its columns in the snapshot; its change records are narrowed
+    // after decoding (see `read_changes`).
+    let sql = match columns {
+        None => format!("SELECT row_to_json(t)::text FROM {table_sql} AS t"),
+        Some(columns) => format!(
+            "SELECT row_to_json(t)::text FROM (SELECT {} FROM {table_sql}) AS t",
+            runnel_core::sources::columns::select_list(Some(columns), &crate::quote_identifier)
+        ),
+    };
     let rows = session.rows(&sql, &[])?;
     session.run("COMMIT")?;
     let snapshot_lsn = format_lsn(confirmed);
@@ -959,215 +999,6 @@ fn read_snapshot(
         lsn: confirmed,
         snapshot: Some(filter).filter(|filter| confirmed < filter.until),
     })
-}
-
-/// The change text after `table schema.table: `. The server quotes a name that is not plain
-/// lower case or is a keyword, so each part is accepted bare or quoted. A quoted part doubles
-/// every embedded double quote, exactly as the server's own identifier quoting does.
-fn strip_table_prefix<'a>(data: &'a str, schema: &str, table: &str) -> Option<&'a str> {
-    fn part<'a>(rest: &'a str, name: &str) -> Option<&'a str> {
-        let quoted = crate::quote_identifier(name);
-        rest.strip_prefix(quoted.as_str())
-            .or_else(|| rest.strip_prefix(name))
-    }
-    let rest = data.strip_prefix("table ")?;
-    let rest = part(rest, schema)?.strip_prefix('.')?;
-    part(rest, table)?.strip_prefix(": ")
-}
-
-/// One identifier of a decoded relation name: quoted with doubled embedded quotes, or bare up to
-/// the next `.`, `,` or `:`. Returns the unquoted name and the text after it.
-fn decoded_identifier(input: &str) -> Option<(String, &str)> {
-    if let Some(quoted) = input.strip_prefix('"') {
-        let mut name = String::new();
-        let mut chars = quoted.char_indices();
-        while let Some((index, ch)) = chars.next() {
-            if ch != '"' {
-                name.push(ch);
-            } else if quoted[index + 1..].starts_with('"') {
-                name.push('"');
-                chars.next();
-            } else {
-                return Some((name, &quoted[index + 1..]));
-            }
-        }
-        None
-    } else {
-        let end = input.find(['.', ',', ':'])?;
-        (end > 0).then(|| (input[..end].to_owned(), &input[end..]))
-    }
-}
-
-/// The change text of a `TRUNCATE` line when the table is among the relations it names.
-///
-/// The decoder writes one line for a statement, `table a.x, b.y: TRUNCATE: (no-flags)`, so the
-/// list is read name by name; a quoted name can hold a comma. The text returned starts at
-/// `TRUNCATE:` and is handled like the tuple text of the other changes.
-fn truncate_change<'a>(data: &'a str, schema: &str, table: &str) -> Option<&'a str> {
-    let mut rest = data.strip_prefix("table ")?;
-    let mut found = false;
-    loop {
-        let (relation_schema, after) = decoded_identifier(rest)?;
-        let (relation_table, after) = decoded_identifier(after.strip_prefix('.')?)?;
-        found |= relation_schema == schema && relation_table == table;
-        if let Some(next) = after.strip_prefix(", ") {
-            rest = next;
-        } else {
-            let change = after.strip_prefix(": ")?;
-            return (found && change.starts_with("TRUNCATE:")).then_some(change);
-        }
-    }
-}
-
-pub(crate) fn parse_lsn_u64(lsn: &str) -> Option<u64> {
-    let (hi, lo) = lsn.split_once('/')?;
-    let hi = u64::from_str_radix(hi, 16).ok()?;
-    let lo = u64::from_str_radix(lo, 16).ok()?;
-    (hi <= u64::from(u32::MAX) && lo <= u64::from(u32::MAX)).then_some((hi << 32) | lo)
-}
-
-fn format_lsn(lsn: u64) -> String {
-    format!("{:X}/{:X}", lsn >> 32, lsn & 0xFFFF_FFFF)
-}
-
-fn parse_commit_timestamp(data: &str) -> Option<String> {
-    let rest = data.strip_prefix("COMMIT")?;
-    let (_, ts) = rest.split_once("(at ")?;
-    let ts = ts.strip_suffix(')')?.trim();
-    Some(ts.to_owned())
-}
-
-/// Parse one `test_decoding` tuple line after `table schema.table: `.
-pub(crate) fn parse_test_decoding_change(
-    rest: &str,
-    lsn: &str,
-    commit_ts: Option<&str>,
-) -> Option<Value> {
-    if rest.starts_with("TRUNCATE:") {
-        // A marker row: the table was emptied at this position. It carries no column values.
-        let mut obj = Map::new();
-        obj.insert(CDC_OP_COLUMN.to_owned(), json!("t"));
-        obj.insert(CDC_CURSOR_COLUMN.to_owned(), json!(lsn));
-        obj.insert(CDC_DELETED_AT_COLUMN.to_owned(), Value::Null);
-        return Some(Value::Object(obj));
-    }
-    let (op, cols_str) = if let Some(s) = rest.strip_prefix("INSERT: ") {
-        ("c", s)
-    } else if let Some(s) = rest.strip_prefix("UPDATE: ") {
-        // When REPLICA IDENTITY FULL is set, `old-key: ... new-tuple: ...` appears.
-        let tuple = s.split_once("new-tuple: ").map_or(s, |(_, new)| new);
-        ("u", tuple)
-    } else {
-        let s = rest.strip_prefix("DELETE: ")?;
-        ("d", s)
-    };
-    let mut obj = parse_decoding_columns(cols_str);
-    obj.insert(CDC_OP_COLUMN.to_owned(), json!(op));
-    obj.insert(CDC_CURSOR_COLUMN.to_owned(), json!(lsn));
-    obj.insert(
-        CDC_DELETED_AT_COLUMN.to_owned(),
-        if op == "d" {
-            Value::String(
-                commit_ts
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| chrono::Utc::now().to_rfc3339()),
-            )
-        } else {
-            Value::Null
-        },
-    );
-    Some(Value::Object(obj))
-}
-
-fn parse_decoding_columns(input: &str) -> Map<String, Value> {
-    let mut out = Map::new();
-    let bytes = input.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        while i < bytes.len() && bytes[i] == b' ' {
-            i += 1;
-        }
-        if i >= bytes.len() {
-            break;
-        }
-        // Column name up to '['
-        let name_start = i;
-        while i < bytes.len() && bytes[i] != b'[' {
-            i += 1;
-        }
-        if i >= bytes.len() {
-            break;
-        }
-        let col_name = &input[name_start..i];
-        i += 1; // skip '['
-        let type_start = i;
-        while i < bytes.len() && bytes[i] != b']' {
-            i += 1;
-        }
-        if i >= bytes.len() {
-            break;
-        }
-        let col_type = &input[type_start..i];
-        i += 1; // skip ']'
-        if i >= bytes.len() || bytes[i] != b':' {
-            break;
-        }
-        i += 1; // skip ':'
-        let val = if i < bytes.len() && bytes[i] == b'\'' {
-            i += 1;
-            let mut text = String::new();
-            while i < bytes.len() {
-                if bytes[i] == b'\'' {
-                    if i + 1 < bytes.len() && bytes[i + 1] == b'\'' {
-                        text.push('\'');
-                        i += 2;
-                    } else {
-                        i += 1;
-                        break;
-                    }
-                } else {
-                    let ch = input[i..].chars().next().unwrap();
-                    text.push(ch);
-                    i += ch.len_utf8();
-                }
-            }
-            convert_decoded_value(col_type, &text, true)
-        } else {
-            let val_start = i;
-            while i < bytes.len() && bytes[i] != b' ' {
-                i += 1;
-            }
-            let raw = &input[val_start..i];
-            convert_decoded_value(col_type, raw, false)
-        };
-        out.insert(col_name.to_owned(), val);
-    }
-    out
-}
-
-fn convert_decoded_value(col_type: &str, raw: &str, quoted: bool) -> Value {
-    if !quoted && raw == "null" {
-        return Value::Null;
-    }
-    match col_type {
-        "boolean" => match raw {
-            "true" | "t" => Value::Bool(true),
-            "false" | "f" => Value::Bool(false),
-            _ => Value::String(raw.to_owned()),
-        },
-        "smallint" | "integer" | "bigint" => raw
-            .parse::<i64>()
-            .map_or_else(|_| Value::String(raw.to_owned()), |n| json!(n)),
-        "real" | "double precision" | "numeric" => raw
-            .parse::<f64>()
-            .ok()
-            .and_then(serde_json::Number::from_f64)
-            .map_or_else(|| Value::String(raw.to_owned()), Value::Number),
-        "json" | "jsonb" => {
-            serde_json::from_str(raw).unwrap_or_else(|_| Value::String(raw.to_owned()))
-        }
-        _ => Value::String(raw.to_owned()),
-    }
 }
 
 #[cfg(test)]
@@ -1493,34 +1324,34 @@ mod tests {
     }
 
     #[test]
-    fn each_connection_gets_its_own_slot_name() {
-        let connection = |id: &str, slot: Option<&str>| {
-            let mut connection = json!({ "id": id, "config": {} });
+    fn each_pipeline_gets_its_own_slot_name() {
+        let pipeline = |id: &str, slot: Option<&str>| {
+            let mut pipeline = json!({ "id": id, "config": {} });
             if let Some(slot) = slot {
-                connection["config"]["replication_slot"] = json!(slot);
+                pipeline["config"]["replication_slot"] = json!(slot);
             }
-            connection
+            pipeline
         };
-        let first = connection_slot_name(&connection("orders_to_lake", None)).unwrap();
-        let second = connection_slot_name(&connection("orders_to_warehouse", None)).unwrap();
+        let first = pipeline_slot_name(&pipeline("orders_to_lake", None)).unwrap();
+        let second = pipeline_slot_name(&pipeline("orders_to_warehouse", None)).unwrap();
         assert_ne!(first, second);
         assert_eq!(
             first,
-            connection_slot_name(&connection("orders_to_lake", None)).unwrap()
+            pipeline_slot_name(&pipeline("orders_to_lake", None)).unwrap()
         );
         assert!(first.starts_with("runnel_cdc_"));
-        // A configured name is a prefix: two connections of one source still differ.
-        let named = connection_slot_name(&connection("orders_to_lake", Some("sales"))).unwrap();
+        // A configured name is a prefix: two pipelines of one source still differ.
+        let named = pipeline_slot_name(&pipeline("orders_to_lake", Some("sales"))).unwrap();
         assert!(named.starts_with("sales_"));
         assert_ne!(
             named,
-            connection_slot_name(&connection("orders_to_warehouse", Some("sales"))).unwrap()
+            pipeline_slot_name(&pipeline("orders_to_warehouse", Some("sales"))).unwrap()
         );
-        let long = connection_slot_name(&connection("a", Some(&"s".repeat(63)))).unwrap();
+        let long = pipeline_slot_name(&pipeline("a", Some(&"s".repeat(63)))).unwrap();
         assert_eq!(long.len(), 63);
         assert!(valid_identifier(&long));
         assert_eq!(
-            connection_slot_name(&connection("a", Some("Sales")))
+            pipeline_slot_name(&pipeline("a", Some("Sales")))
                 .unwrap_err()
                 .code,
             "RNL-POSTGRES-CONFIG-INVALID"
@@ -1827,8 +1658,8 @@ mod tests {
 
     #[test]
     fn a_dynamic_primary_key_is_kept_verbatim_or_refused_never_dropped() {
-        let connection = |primary_key: Value| json!({ "id": "c", "config": {}, "streams": [{ "name": "orders", "primary_key": primary_key }] });
-        let plan = compile_dynamic_document(&connection(json!(["we\"ird", "id"])), false).unwrap();
+        let pipeline = |primary_key: Value| json!({ "id": "c", "config": {}, "streams": [{ "name": "orders", "primary_key": primary_key }] });
+        let plan = compile_dynamic_document(&pipeline(json!(["we\"ird", "id"])), false).unwrap();
         assert_eq!(
             plan.adapter_plan["queries"][0]["primary_key"],
             json!(["we\"ird", "id"])
@@ -1840,7 +1671,7 @@ mod tests {
             json!(["x".repeat(64)]),
         ] {
             assert_eq!(
-                compile_dynamic_document(&connection(refused), false)
+                compile_dynamic_document(&pipeline(refused), false)
                     .unwrap_err()
                     .code,
                 "RNL-POSTGRES-PRIMARY-KEY-INVALID"
@@ -1973,7 +1804,7 @@ mod tests {
         assert_eq!(cust.primary_key, vec![vec!["id".to_owned()]]);
         assert_eq!(cust.cursor_field.as_deref(), Some(CDC_CURSOR_COLUMN));
 
-        // 2. Direct table selection in connection (no pre-fixed streams in source!) + initial CDC snapshot
+        // 2. Direct table selection in pipeline (no pre-fixed streams in source!) + initial CDC snapshot
         let cdc_conn = json!({
             "id": "live_cdc",
             "config": base_cfg,
@@ -1983,7 +1814,7 @@ mod tests {
         let cdc_plan = adapter
             .compile_source_document(&source_doc, &cdc_conn)
             .expect("dynamic cdc compile");
-        let slot = connection_slot_name(&cdc_conn).unwrap();
+        let slot = pipeline_slot_name(&cdc_conn).unwrap();
         assert_eq!(cdc_plan.adapter_plan["cdc_slot"], json!(slot));
         admin
             .execute(

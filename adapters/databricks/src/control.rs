@@ -1,4 +1,4 @@
-//! The destination contract: the connection document, its fields, and the loaded configuration
+//! The destination contract: the pipeline document, its fields, and the loaded configuration
 //! the run reads.
 
 use std::{any::Any, sync::Arc};
@@ -196,8 +196,8 @@ impl Config {
     }
 
     /// The target table of one stream. The name is the stream's name, cut to 50 safe characters,
-    /// and a digest of the connection and stream, so two streams never share a table.
-    pub(crate) fn target(&self, connection: &str, stream_key: &str) -> String {
+    /// and a digest of the pipeline and stream, so two streams never share a table.
+    pub(crate) fn target(&self, pipeline: &str, stream_key: &str) -> String {
         let stem = match serde_json::from_str::<(Option<String>, String)>(stream_key) {
             Ok((Some(namespace), name)) => format!("{namespace}_{name}"),
             Ok((None, name)) => name,
@@ -214,7 +214,7 @@ impl Config {
                 }
             })
             .collect();
-        let suffix = digest(&format!("{connection}\0{stream_key}"));
+        let suffix = digest(&format!("{pipeline}\0{stream_key}"));
         format!("{}_{}_{}", self.table_prefix, stem, &suffix[..24])
     }
 
@@ -291,7 +291,7 @@ impl DestinationContract for Contract {
         };
         let client = runnel_gcs_client::GoogleStorageClient::from_environment()
             .map_err(|_| ControlOpenError::Unavailable)?;
-        runnel_gcs::remember_destination_prefix(&request.loaded.connection_id, "");
+        runnel_gcs::remember_destination_prefix(&request.loaded.pipeline_id, "");
         let store = runnel_gcs::GcsObjectStore::new(bucket, client);
         let location = store.control_location();
         Ok(Some(destinations::ControlHandle::new(store, location)))
@@ -387,7 +387,7 @@ fn config_error(code: &'static str) -> Diagnostic {
         code,
         "destination",
         "",
-        "Check the Databricks destination settings, connection record schema, and selected primary keys.",
+        "Check the Databricks destination settings, pipeline record schema, and selected primary keys.",
     )
 }
 

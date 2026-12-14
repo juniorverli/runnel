@@ -85,15 +85,15 @@ fn request_metrics_export_units_attributes_and_backoff_buckets() {
 }
 
 #[test]
-fn freshness_gauge_exports_connection_stream_seconds_and_latest_value() {
+fn freshness_gauge_exports_pipeline_stream_seconds_and_latest_value() {
     let exporter = InMemoryMetricExporter::default();
     let metrics = SdkMeterProvider::builder()
         .with_periodic_exporter(exporter.clone())
         .build();
     let telemetry = Telemetry::with_providers(Default::default(), metrics.clone());
     let observer = telemetry.freshness_observer().unwrap();
-    observer.freshness_lag("example-connection", "items", Duration::from_secs(30));
-    observer.freshness_lag("example-connection", "items", Duration::from_secs(40));
+    observer.freshness_lag("example-pipeline", "items", Duration::from_secs(30));
+    observer.freshness_lag("example-pipeline", "items", Duration::from_secs(40));
     metrics.force_flush().unwrap();
     let exported = exporter.get_finished_metrics().unwrap();
     let metric = exported
@@ -112,7 +112,7 @@ fn freshness_gauge_exports_connection_stream_seconds_and_latest_value() {
     assert_eq!(points[0].value(), 40.0);
     let attributes: Vec<_> = points[0].attributes().cloned().collect();
     assert_eq!(attributes.len(), 2);
-    for (key, value) in [("connection_id", "example-connection"), ("stream", "items")] {
+    for (key, value) in [("pipeline_id", "example-pipeline"), ("stream", "items")] {
         assert!(attributes.iter().any(|attribute| attribute.key.as_str() == key && attribute.value.as_str() == value));
     }
 }

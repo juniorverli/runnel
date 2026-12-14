@@ -1,7 +1,7 @@
 //! One micro-batch of a streaming stream, read inside a run.
 //!
 //! A run that reaches a streaming stream asks the plan's session (a [`Committer`] that keeps
-//! its feed from run to run) for the next batch, and hands the batch to the record pipeline as
+//! its feed from run to run) for the next batch, and hands the batch to the record path as
 //! one page shaped `{"records": [...], "position": "..."}`. From there the stream is read like
 //! any other: the record selector picks `records`, the transformations, the schema and the
 //! destination mapping apply, the sink takes the rows, and the sync-token cursor reads `position`

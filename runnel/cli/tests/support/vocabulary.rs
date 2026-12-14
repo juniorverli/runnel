@@ -6,7 +6,7 @@
 //! The list holds the terms of the glossary's "Do not use" column that a program can tell apart
 //! from ordinary English. Words that are also everyday words (`project`, `configuration`, `spec`,
 //! `checkpoint`, `execution`) are left to review, and so are names the commands still carry
-//! (`--connection-id`, `runnel destination spec`).
+//! (`--pipeline-id`, `runnel destination spec`).
 
 use std::path::Path;
 use std::process::Command;
@@ -21,7 +21,7 @@ pub const BANNED: &[(&str, &str)] = &[
     ("source manifest", "manifest"),
     ("declarative manifest", "manifest"),
     ("run manifest", "run record"),
-    ("project manifest", "connection"),
+    ("project manifest", "pipeline"),
     ("destination manifest", "destination"),
     (
         "destination configuration",
@@ -59,7 +59,6 @@ pub const BANNED: &[(&str, &str)] = &[
     ("lowers", "import, or nothing: it is an internal step"),
     ("lowered", "import, or nothing: it is an internal step"),
     ("lowering", "import, or nothing: it is an internal step"),
-    ("pipeline", "connection"),
 ];
 
 /// The one product name the rule restricts, lower-cased.

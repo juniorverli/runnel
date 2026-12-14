@@ -60,7 +60,7 @@ fn opt_in_uses_durable_extraction_date_for_null_and_invalid_values() {
 #[test]
 fn transformed_window_label_supplies_an_absent_partition_field() {
     let context = mapping::RecordContext {
-        connection_id: "connection".into(),
+        pipeline_id: "pipeline".into(),
         stream_key: "stream".into(),
         record_offset: 0,
         generation_id: 1,

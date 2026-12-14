@@ -4,8 +4,9 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
+autotests = false
 publish = false
-description = "The Runnel Enrich enrichment contract: parses the Connection document's enrich block and the taxonomy document, names the output columns, checks the declared table schemas and computes the digests. The library reads no file and opens no connection."
+description = "The Runnel Enrich enrichment contract: parses the Pipeline document's enrich block and the taxonomy document, names the output columns, checks the declared table schemas and computes the digests. The library reads no file and opens no connection."
 
 [lib]
 name = "runnel_enrich"
@@ -28,3 +29,8 @@ proptest = { version = "1.12.0", default-features = false, features = ["std"] }
 
 [lints]
 workspace = true
+
+# One integration test executable for the crate: see `tests/integration.rs`.
+[[test]]
+name = "integration"
+path = "tests/integration.rs"

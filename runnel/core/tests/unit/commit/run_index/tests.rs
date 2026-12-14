@@ -10,7 +10,7 @@ use crate::commit::{
 use std::time::Duration;
 
 const T: Duration = Duration::from_secs(60);
-const POINTER: &str = "connections/conn/commit-pointer.json";
+const POINTER: &str = "pipelines/conn/commit-pointer.json";
 
 pub(in crate::commit) fn pointer_of(store: &MemoryStore) -> CommitPointer {
     decode_pointer(&store.objects[POINTER].bytes).unwrap()
@@ -330,8 +330,8 @@ fn a_page_that_breaks_any_rule_is_refused_even_when_its_digest_matches() {
         ("unknown field", |page| {
             page["extra"] = serde_json::json!(true);
         }),
-        ("another connection", |page| {
-            page["connection_id"] = serde_json::json!("other");
+        ("another pipeline", |page| {
+            page["pipeline_id"] = serde_json::json!("other");
         }),
     ];
     let fresh_page = page_of(&run_index_digest("conn", "fresh-run"), 16);
@@ -454,14 +454,14 @@ fn digests_pages_and_paths_follow_the_format() {
     assert_eq!(page_of("abcd0000", 1024), 0xabcd >> 6);
     assert_eq!(
         run_index_root_path("conn", 7, "ab"),
-        "connections/conn/run-index/root-7-ab.json"
+        "pipelines/conn/run-index/root-7-ab.json"
     );
     assert_eq!(
         run_index_page_path("conn", 16, 3, "ab"),
-        "connections/conn/run-index/page-16-3-ab.json"
+        "pipelines/conn/run-index/page-16-3-ab.json"
     );
     assert_eq!(
         run_index_directory_path("conn", 2, "ab"),
-        "connections/conn/run-index/segments-2-ab.json"
+        "pipelines/conn/run-index/segments-2-ab.json"
     );
 }

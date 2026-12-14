@@ -2,7 +2,7 @@
 //! with no Runnel commit and no `_runnel_*` column, transformed into committed output tables.
 //!
 //! Every test runs the command in process, as the binary does, over in-memory stores: one control and
-//! object store for the transform connection and its outputs, and one in-memory bucket per test that
+//! object store for the transform pipeline and its outputs, and one in-memory bucket per test that
 //! the `files` family lists with generations and update times.
 
 use std::collections::BTreeMap;
@@ -36,7 +36,7 @@ struct Objects {
     refuse_verification_of: Option<String>,
 }
 
-/// The control state and the objects of the transform connection and its outputs.
+/// The control state and the objects of the transform pipeline and its outputs.
 #[derive(Clone, Default)]
 struct Memory(Arc<Mutex<Objects>>);
 
@@ -272,11 +272,11 @@ impl World {
     fn files_manifest(&self) -> PathBuf {
         self.dir.join("../manifests/raw-orders/manifest.yaml")
     }
-    fn connection_id(&self) -> String {
+    fn pipeline_id(&self) -> String {
         format!("orders-{}", self.name)
     }
     fn output_id(&self, table: &str) -> String {
-        format!("{}--{table}", self.connection_id())
+        format!("{}--{table}", self.pipeline_id())
     }
     fn bucket_name(&self) -> String {
         format!("raw-{}", self.name)
@@ -307,10 +307,10 @@ fn world(name: &str) -> World {
         .lock()
         .unwrap()
         .insert(format!("raw-{name}"), bucket.clone());
-    // The project directory is the `connections` folder of a bundle, beside its `manifests`.
+    // The project directory is the `pipelines` folder of a bundle, beside its `manifests`.
     let bundle =
         std::env::temp_dir().join(format!("transform-files-{name}-{}", uuid::Uuid::new_v4()));
-    let dir = bundle.join("connections");
+    let dir = bundle.join("pipelines");
     std::fs::create_dir_all(dir.join("transform")).unwrap();
     std::fs::create_dir_all(bundle.join("manifests/raw-orders")).unwrap();
     let world = World {
@@ -337,11 +337,11 @@ fn write_project(world: &World, block: Value, stream_schemas: Value, format: Val
     };
     write_files_document(world, format, None);
     write(
-        "connection.json",
+        "pipeline.json",
         &json!({
             "api_version": "runnel/v1",
-            "kind": "connection",
-            "id": world.connection_id(),
+            "kind": "pipeline",
+            "id": world.pipeline_id(),
             "source": {"manifest": "raw-orders"},
             "destination": {
                 "manifest": "gcs",
@@ -413,7 +413,7 @@ fn parquet(batch: &RecordBatch) -> Vec<u8> {
 
 fn args(world: &World, key: &str) -> RunArgs {
     RunArgs {
-        connection: Some(world.dir.join("connection.json")),
+        pipeline: Some(world.dir.join("pipeline.json")),
         idempotency_key: Some(key.to_owned()),
         json: true,
         ..RunArgs::default()
@@ -488,7 +488,7 @@ fn raw_ids(world: &World) -> BTreeMap<i64, String> {
         .collect()
 }
 
-/// The run IDs of the committed history of one output connection, oldest first.
+/// The run IDs of the committed history of one output pipeline, oldest first.
 fn output_runs(world: &World, table: &str) -> Vec<String> {
     let mut store = world.store.clone();
     let Some(pointer) = store
@@ -792,13 +792,13 @@ fn an_output_row_has_the_same_raw_id_in_every_window_and_a_changed_row_another()
     assert_eq!(raw_ids(&other)[&1], before[&1]);
 }
 
-/// A second world with the same connection ID as `like`, in its own store and bucket.
+/// A second world with the same pipeline ID as `like`, in its own store and bucket.
 fn world_named_like(like: &World, name: &str) -> World {
     let other = world(name);
-    let connection = std::fs::read_to_string(other.dir.join("connection.json")).unwrap();
+    let pipeline = std::fs::read_to_string(other.dir.join("pipeline.json")).unwrap();
     std::fs::write(
-        other.dir.join("connection.json"),
-        connection.replace(&other.connection_id(), &like.connection_id()),
+        other.dir.join("pipeline.json"),
+        pipeline.replace(&other.pipeline_id(), &like.pipeline_id()),
     )
     .unwrap();
     World {
@@ -917,9 +917,8 @@ fn an_unsupported_format_or_a_bad_uri_is_refused_before_any_store_is_opened() {
             source["streams"][0]["path"] = json!(path);
         }
         std::fs::write(world.files_manifest(), serde_json::to_vec(&source).unwrap()).unwrap();
-        let (exit, _, stderr) = transform_run(&world, "run-1");
+        let (exit, failure, stderr) = transform_run(&world, "run-1");
         assert_eq!(exit, 2, "{code}: {stderr}");
-        let failure: Value = serde_json::from_str(stderr.trim()).unwrap();
         assert_eq!(failure["code"], "configuration_invalid", "{failure}");
         assert_eq!(failure["diagnostics"][0]["code"], code, "{failure}");
         // Put the document back for the next case.
@@ -1033,14 +1032,14 @@ mod events {
             json!({"orders_clean": orders_schema()}),
             json!("parquet"),
         );
-        let path = world.dir.join("connection.json");
-        let mut connection: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-        connection["output"]["events"] = json!({
+        let path = world.dir.join("pipeline.json");
+        let mut pipeline: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        pipeline["output"]["events"] = json!({
             "topic": "projects/example-project/topics/order-events",
             "key": "{{ record['order_id'] }}",
-            "source": "urn:runnel:example-org:connections:example-connection",
+            "source": "urn:runnel:example-org:pipelines:example-pipeline",
         });
-        std::fs::write(&path, serde_json::to_vec(&connection).unwrap()).unwrap();
+        std::fs::write(&path, serde_json::to_vec(&pipeline).unwrap()).unwrap();
         world
     }
 
@@ -1075,11 +1074,11 @@ mod events {
         assert_eq!(published[0].0, "1");
 
         // The same row, read again in another window by a rerun from nothing (a new store, the same
-        // connection), publishes the same event ID.
+        // pipeline), publishes the same event ID.
         let rerun = world_named_like(&first, "events-b");
         std::fs::copy(
-            first.dir.join("connection.json"),
-            rerun.dir.join("connection.json"),
+            first.dir.join("pipeline.json"),
+            rerun.dir.join("pipeline.json"),
         )
         .unwrap();
         rerun.bucket.put(
@@ -1104,8 +1103,8 @@ mod events {
         // A changed row is another version: another event ID.
         let changed = world_named_like(&first, "events-c");
         std::fs::copy(
-            first.dir.join("connection.json"),
-            changed.dir.join("connection.json"),
+            first.dir.join("pipeline.json"),
+            changed.dir.join("pipeline.json"),
         )
         .unwrap();
         changed.bucket.put(
@@ -1257,7 +1256,7 @@ fn an_object_that_lacks_a_declared_column_stops_the_run_naming_the_object_and_th
 fn reset_orders_cursor(world: &World, reset_id: &str) {
     commit::reset_stream_state(
         &mut world.store.clone(),
-        &world.connection_id(),
+        &world.pipeline_id(),
         r#"[null,"orders"]"#,
         reset_id,
         Utc::now(),

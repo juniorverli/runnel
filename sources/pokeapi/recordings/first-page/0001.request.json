@@ -1,0 +1,8 @@
+{
+  "method": "GET",
+  "url": "https://pokeapi.co/api/v2/pokemon?limit=200&offset=0",
+  "headers": {
+    "accept": "application/json"
+  },
+  "body": null
+}

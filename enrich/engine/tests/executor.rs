@@ -688,7 +688,7 @@ fn a_custom_prompt_template_is_rendered_with_the_text_and_the_row() {
 }
 
 /// The request every kind without its own test file sends: the whole instruction and the whole
-/// response schema, as they reach the provider. A change of either changes what a connection pays
+/// response schema, as they reach the provider. A change of either changes what a pipeline pays
 /// for again, so it must be a change somebody means.
 #[test]
 fn each_kind_sends_its_documented_instruction() {
@@ -956,11 +956,11 @@ fn an_operation_that_reads_an_input_column_uses_its_text() {
 }
 
 #[test]
-fn billing_labels_name_the_connection_and_the_operation() {
+fn billing_labels_name_the_pipeline_and_the_operation() {
     let fake = Fake::new();
     run(&serial(fake::only_operations(&["transcript"])), 1, &fake);
     let request = &fake.calls()[0].request;
-    assert_eq!(request.connection, "herbarium-memos-enriched");
+    assert_eq!(request.pipeline, "herbarium-memos-enriched");
     assert_eq!(request.operation, "transcript");
     assert_eq!(request.seed, runnel_enrich::GENERATION_SEED);
 }

@@ -15,7 +15,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-/// The pointer version that introduced `repairs`. The first repair claim of a connection raises
+/// The pointer version that introduced `repairs`. The first repair claim of a pipeline raises
 /// the pointer to it, and it is never lowered.
 pub const POINTER_SCHEMA_VERSION_REPAIRS: u32 = 11;
 /// The `schema_version` of a [`RepairEntry`].
@@ -90,7 +90,7 @@ impl RepairCounts {
     }
 }
 
-/// One repair of the connection: its range, its identity and its progress.
+/// One repair of the pipeline: its range, its identity and its progress.
 ///
 /// No field holds a value of a source record. `from`, `to` and `done_through` are instants the
 /// operator named or window boundaries; `live_cursor_at_creation` is a cursor value the pointer
@@ -138,7 +138,7 @@ pub struct Repairs {
     /// The number the next new repair takes. It only grows, so a repair ID and the run IDs made
     /// from it are never reused, even after an entry leaves the pointer.
     pub next_sequence: u64,
-    /// The open and complete repairs of the connection, by ID. An abandoned repair leaves the map.
+    /// The open and complete repairs of the pipeline, by ID. An abandoned repair leaves the map.
     pub entries: BTreeMap<String, RepairEntry>,
 }
 
@@ -149,7 +149,7 @@ impl Default for Repairs {
 }
 
 impl Repairs {
-    /// The field of a connection that has never had a repair.
+    /// The field of a pipeline that has never had a repair.
     pub fn new() -> Self {
         Self {
             next_sequence: 1,
@@ -302,7 +302,7 @@ pub fn repair_of_run_id(run_id: &str) -> Option<&str> {
 /// cursor identity and its output identity. `--step`, limits and resources are not part of it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct RepairKey<'a> {
-    pub connection_id: &'a str,
+    pub pipeline_id: &'a str,
     pub stream: &'a str,
     pub from: DateTime<Utc>,
     pub to: DateTime<Utc>,

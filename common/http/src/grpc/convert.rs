@@ -1,8 +1,6 @@
 //! Between JSON and protobuf messages, from descriptors alone.
 use prost::Message;
-use prost_reflect::{
-    DescriptorPool, DeserializeOptions, DynamicMessage, MessageDescriptor, SerializeOptions,
-};
+use prost_reflect::{DescriptorPool, DeserializeOptions, DynamicMessage, MessageDescriptor};
 use runnel_core::execution::GrpcFailure;
 use serde_json::Value;
 
@@ -50,23 +48,16 @@ pub(super) fn encode_request(
 }
 
 /// One response message as a JSON record: proto field names, 64-bit integers as numbers, enums as
-/// names, and a field with its default value present, so every record has the same shape.
+/// names, and a field with its default value present, so every record has the same shape. The
+/// conversion is the one the `protobuf` response decoder uses (`runnel_core::protobuf`).
 pub(super) fn decode_response(
     output: &MessageDescriptor,
     bytes: &[u8],
 ) -> Result<Value, GrpcFailure> {
-    let message =
-        DynamicMessage::decode(output.clone(), bytes).map_err(|_| GrpcFailure::Descriptor)?;
-    let options = SerializeOptions::new()
-        .stringify_64_bit_integers(false)
-        .use_proto_field_name(true)
-        .skip_default_fields(false);
-    message
-        .serialize_with_options(serde_json::value::Serializer, &options)
-        .map_err(|_| GrpcFailure::Descriptor)
+    runnel_core::protobuf::message_to_json(output, bytes).map_err(|_| GrpcFailure::Descriptor)
 }
 
 /// A pool from a compiled `FileDescriptorSet`.
 pub(super) fn pool_from_descriptor(bytes: &[u8]) -> Result<DescriptorPool, GrpcFailure> {
-    DescriptorPool::decode(bytes).map_err(|_| GrpcFailure::Descriptor)
+    runnel_core::protobuf::pool_from_descriptor(bytes).map_err(|_| GrpcFailure::Descriptor)
 }

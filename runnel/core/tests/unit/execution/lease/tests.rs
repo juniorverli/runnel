@@ -49,7 +49,7 @@ fn an_effect_just_before_the_renewal_point_runs_past_it_instead_of_renewing_too_
         .to_utc();
     let control = |store, cross_renewal_point| DestinationRunControl {
         store,
-        connection_id: "conn",
+        pipeline_id: "conn",
         run_id: "run",
         attempt_id: "attempt",
         owner: "owner",
@@ -62,6 +62,7 @@ fn an_effect_just_before_the_renewal_point_runs_past_it_instead_of_renewing_too_
         cross_renewal_point,
         destination_pins: BTreeMap::new(),
         cursor_boundary: Default::default(),
+        http_validators: Default::default(),
         checkpoints_published: false,
         repair: None,
         deferred_metadata: Default::default(),
@@ -114,7 +115,7 @@ fn an_effect_asked_a_moment_after_the_renewal_point_is_bounded_not_refused() {
     let mut store = Untouched;
     let run = DestinationRunControl {
         store: &mut store,
-        connection_id: "conn",
+        pipeline_id: "conn",
         run_id: "run",
         attempt_id: "attempt",
         owner: "owner",
@@ -127,6 +128,7 @@ fn an_effect_asked_a_moment_after_the_renewal_point_is_bounded_not_refused() {
         cross_renewal_point: false,
         destination_pins: BTreeMap::new(),
         cursor_boundary: Default::default(),
+        http_validators: Default::default(),
         checkpoints_published: false,
         repair: None,
         deferred_metadata: Default::default(),
@@ -179,7 +181,7 @@ fn an_effect_bounded_for_its_own_time_crosses_the_renewal_point_instead_of_getti
     let mut store = Untouched;
     let run = DestinationRunControl {
         store: &mut store,
-        connection_id: "conn",
+        pipeline_id: "conn",
         run_id: "run",
         attempt_id: "attempt",
         owner: "owner",
@@ -192,6 +194,7 @@ fn an_effect_bounded_for_its_own_time_crosses_the_renewal_point_instead_of_getti
         cross_renewal_point: false,
         destination_pins: BTreeMap::new(),
         cursor_boundary: Default::default(),
+        http_validators: Default::default(),
         checkpoints_published: false,
         repair: None,
         deferred_metadata: Default::default(),
@@ -239,7 +242,7 @@ fn the_effect_window_ends_a_third_of_the_ttl_before_the_lease_deadline() {
     let mut store = Untouched;
     let run = DestinationRunControl {
         store: &mut store,
-        connection_id: "conn",
+        pipeline_id: "conn",
         run_id: "run",
         attempt_id: "attempt",
         owner: "owner",
@@ -252,6 +255,7 @@ fn the_effect_window_ends_a_third_of_the_ttl_before_the_lease_deadline() {
         cross_renewal_point: false,
         destination_pins: BTreeMap::new(),
         cursor_boundary: Default::default(),
+        http_validators: Default::default(),
         checkpoints_published: false,
         repair: None,
         deferred_metadata: Default::default(),
@@ -289,7 +293,7 @@ fn the_lease_reports_and_adopts_the_pointer_generation_a_destination_checkpoint_
     let mut store = Untouched;
     let mut run = DestinationRunControl {
         store: &mut store,
-        connection_id: "conn",
+        pipeline_id: "conn",
         run_id: "run",
         attempt_id: "attempt",
         owner: "owner",
@@ -302,6 +306,7 @@ fn the_lease_reports_and_adopts_the_pointer_generation_a_destination_checkpoint_
         cross_renewal_point: false,
         destination_pins: BTreeMap::new(),
         cursor_boundary: Default::default(),
+        http_validators: Default::default(),
         checkpoints_published: false,
         repair: None,
         deferred_metadata: Default::default(),
@@ -310,7 +315,7 @@ fn the_lease_reports_and_adopts_the_pointer_generation_a_destination_checkpoint_
     assert_eq!(LeaseSupervisor::pointer_generation(&run), Some(7));
     LeaseSupervisor::adopt_pointer_generation(&mut run, 9);
     assert_eq!(LeaseSupervisor::pointer_generation(&run), Some(9));
-    assert_eq!(LeaseSupervisor::connection_id(&run), Some("conn"));
+    assert_eq!(LeaseSupervisor::pipeline_id(&run), Some("conn"));
 }
 
 #[test]
@@ -326,7 +331,7 @@ fn explicit_ownership_check_reads_before_renewal_and_rejects_each_stale_identity
             path: &str,
             timeout: Duration,
         ) -> std::result::Result<Option<VersionedObject>, CommitError> {
-            assert_eq!(path, "connections/conn/commit-pointer.json");
+            assert_eq!(path, "pipelines/conn/commit-pointer.json");
             self.timeout = Some(timeout);
             Ok(self.object.clone())
         }
@@ -378,7 +383,7 @@ fn explicit_ownership_check_reads_before_renewal_and_rejects_each_stale_identity
         };
         let result = DestinationRunControl {
             store: &mut store,
-            connection_id: "conn",
+            pipeline_id: "conn",
             run_id: "run",
             attempt_id: "attempt",
             owner: "owner",
@@ -391,6 +396,7 @@ fn explicit_ownership_check_reads_before_renewal_and_rejects_each_stale_identity
             cross_renewal_point: false,
             destination_pins: BTreeMap::new(),
             cursor_boundary: Default::default(),
+            http_validators: Default::default(),
             checkpoints_published: false,
             repair: None,
             deferred_metadata: Default::default(),
@@ -558,7 +564,7 @@ fn destination_pins_survive_source_updates_and_fencing_refuses_stale_writes() {
     let source2 = "projects/local/secrets/source/versions/2";
     let mut run = DestinationRunControl {
         store: &mut store,
-        connection_id: "conn",
+        pipeline_id: "conn",
         run_id: "run",
         attempt_id: "attempt",
         owner: "owner",
@@ -571,6 +577,7 @@ fn destination_pins_survive_source_updates_and_fencing_refuses_stale_writes() {
         cross_renewal_point: false,
         destination_pins: BTreeMap::from([("dest".into(), destination.into())]),
         cursor_boundary: Default::default(),
+        http_validators: Default::default(),
         checkpoints_published: false,
         repair: None,
         deferred_metadata: Default::default(),
@@ -694,7 +701,7 @@ fn a_renewal_ends_by_the_lease_it_renews() {
     };
     let mut run = DestinationRunControl {
         store: &mut store,
-        connection_id: "conn",
+        pipeline_id: "conn",
         run_id: "run",
         attempt_id: "attempt",
         owner: "owner",
@@ -707,6 +714,7 @@ fn a_renewal_ends_by_the_lease_it_renews() {
         cross_renewal_point: false,
         destination_pins: BTreeMap::new(),
         cursor_boundary: Default::default(),
+        http_validators: Default::default(),
         checkpoints_published: false,
         repair: None,
         deferred_metadata: Default::default(),
@@ -762,7 +770,7 @@ fn a_spent_lease_window_is_zero_while_the_holder_is_alive_and_an_error_only_when
         let mut store = Untouched;
         let mut supervisor = DestinationRunControl {
             store: &mut store,
-            connection_id: "conn",
+            pipeline_id: "conn",
             run_id: "run",
             attempt_id: "attempt",
             owner: "owner",
@@ -775,6 +783,7 @@ fn a_spent_lease_window_is_zero_while_the_holder_is_alive_and_an_error_only_when
             cross_renewal_point: true,
             destination_pins: BTreeMap::new(),
             cursor_boundary: Default::default(),
+            http_validators: Default::default(),
             checkpoints_published: false,
             repair: None,
             deferred_metadata: Default::default(),
@@ -796,4 +805,43 @@ fn a_spent_lease_window_is_zero_while_the_holder_is_alive_and_an_error_only_when
     assert_eq!(window(10), Ok(Some(Duration::ZERO)));
     // Past the 34 s the lease lasts, it is lost.
     assert_eq!(window(35), Err(ExecutionError::Lease));
+}
+
+/// The validators of a conditional stream reach its read once: the supervisor hands them over and
+/// keeps no copy, and a stream it holds none for gets none.
+#[test]
+fn the_validators_of_a_stream_are_handed_to_its_read_once() {
+    let policy = crate::commit::object_run_lease_policy(32).unwrap();
+    let started = DateTime::parse_from_rfc3339("2026-12-13T04:00:00Z")
+        .unwrap()
+        .to_utc();
+    let mut store = Untouched;
+    let validators = crate::commit::HttpValidators {
+        etag: Some("\"snapshot-1\"".into()),
+        last_modified: None,
+        url_sha256: "a".repeat(64),
+    };
+    let mut supervisor = DestinationRunControl {
+        store: &mut store,
+        pipeline_id: "conn",
+        run_id: "run",
+        attempt_id: "attempt",
+        owner: "owner",
+        fence: 1,
+        generation: 1,
+        claimed_at: started,
+        started_at: started,
+        lease_deadline: policy.lease_deadline(started).unwrap(),
+        policy,
+        cross_renewal_point: true,
+        destination_pins: BTreeMap::new(),
+        cursor_boundary: Default::default(),
+        http_validators: BTreeMap::from([(1, validators.clone())]),
+        checkpoints_published: false,
+        repair: None,
+        deferred_metadata: Default::default(),
+    };
+    assert_eq!(supervisor.take_http_validators(0), None);
+    assert_eq!(supervisor.take_http_validators(1), Some(validators));
+    assert_eq!(supervisor.take_http_validators(1), None);
 }

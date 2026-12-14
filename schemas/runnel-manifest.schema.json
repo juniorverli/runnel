@@ -38,7 +38,7 @@
       "type": "object"
     },
     "config_normalization": {
-      "description": "Experimental. Transformations of the connection's config, applied in order once when the Connection loads, before the config is checked against config_schema. `inspect` shows the normalized config with secrets redacted. Each entry holds one of add_fields, remap or remove_fields.",
+      "description": "Experimental. Transformations of the pipeline's config, applied in order once when the Pipeline loads, before the config is checked against config_schema. `inspect` shows the normalized config with secrets redacted. Each entry holds one of add_fields, remap or remove_fields.",
       "type": "array",
       "minItems": 1,
       "maxItems": 64,
@@ -276,7 +276,7 @@
       }
     },
     "parent_streams": {
-      "description": "Streams that other streams read as parents (partitions.resolve.parent_stream) and that no connection selects. They take the keys of a stream.",
+      "description": "Streams that other streams read as parents (partitions.resolve.parent_stream) and that no pipeline selects. They take the keys of a stream.",
       "type": "array",
       "maxItems": 256,
       "items": {
@@ -284,7 +284,7 @@
       }
     },
     "dynamic_streams": {
-      "description": "Experimental. Groups of streams generated from one template and a list of instances: a list written in the manifest, a list in the Connection's config, or the records of a request. Each instance becomes one stream, named by the template's name. Together with streams, at most 256 streams result.",
+      "description": "Experimental. Groups of streams generated from one template and a list of instances: a list written in the manifest, a list in the Pipeline's config, or the records of a request. Each instance becomes one stream, named by the template's name. Together with streams, at most 256 streams result.",
       "type": "array",
       "minItems": 1,
       "maxItems": 16,
@@ -321,7 +321,7 @@
                 "additionalProperties": false,
                 "properties": {
                   "config_path": {
-                    "description": "The path in the Connection's config of a list of objects, one for each instance.",
+                    "description": "The path in the Pipeline's config of a list of objects, one for each instance.",
                     "type": "array",
                     "minItems": 1,
                     "maxItems": 16,
@@ -527,7 +527,7 @@
       }
     },
     "parser": {
-      "description": "A decoder that can read unpacked data: json, jsonl, csv, json_items, or gzip around another parser.",
+      "description": "A decoder that can read unpacked data: json, jsonl, csv, json_items, protobuf, or gzip around another parser.",
       "oneOf": [
         { "enum": ["json", "jsonl", "csv"] },
         {
@@ -562,6 +562,47 @@
           "properties": {
             "type": { "const": "gzip" },
             "decoder": { "$ref": "#/$defs/parser" }
+          }
+        },
+        {
+          "description": "The response body is one protobuf message. descriptor is the path, beside the manifest, of a serialized FileDescriptorSet (protoc --include_imports --descriptor_set_out); message is the full name of the message the body holds. records_path then selects the records from the message as JSON, with the proto field names.",
+          "type": "object",
+          "required": ["type", "descriptor", "message"],
+          "additionalProperties": false,
+          "properties": {
+            "type": { "const": "protobuf" },
+            "descriptor": { "type": "string", "minLength": 1 },
+            "message": { "type": "string", "minLength": 1 },
+            "carry": {
+              "description": "Values of the message copied into every element of one of its repeated fields, for a record that needs a value its own message part does not hold. At most 8.",
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 8,
+              "items": {
+                "type": "object",
+                "required": ["from", "into", "as"],
+                "additionalProperties": false,
+                "properties": {
+                  "from": {
+                    "description": "Field names, from the root of the message, of the value to copy.",
+                    "type": "array",
+                    "minItems": 1,
+                    "items": { "type": "string", "minLength": 1 }
+                  },
+                  "into": {
+                    "description": "Field names, from the root of the message, of the repeated field whose elements get the value.",
+                    "type": "array",
+                    "minItems": 1,
+                    "items": { "type": "string", "minLength": 1 }
+                  },
+                  "as": {
+                    "description": "The field name each element gets. An element that has it already fails the run with RNL-EXECUTION-COLLISION.",
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              }
+            }
           }
         }
       ]
@@ -808,7 +849,7 @@
     "job_path": {"description": "Field names read from a response. An empty list reads the whole response.", "type":"array","items":{"type":"string","minLength":1,"pattern":"^[^{}*]+$"}},
     "key_path": {"description": "A non-empty list of field names read from a response.", "type":"array","minItems":1,"items":{"type":"string","minLength":1,"pattern":"^[^{}*]+$"}},
     "files": {
-      "description": "Land the file each record names. The URL is a field of the record (url_path) or a template over the record (request.url). The connection supplies permitted origins and resource limits.",
+      "description": "Land the file each record names. The URL is a field of the record (url_path) or a template over the record (request.url). The pipeline supplies permitted origins and resource limits.",
       "type": "object",
       "required": ["filename"],
       "additionalProperties": false,
@@ -862,7 +903,7 @@
       "maxLength": 2048
     },
     "quality": {
-      "description": "Data-quality checks on what a run is about to commit, evaluated in the core for every destination. A check counts as a streaming counter; no record is kept. With a checkpointed (windowed) run each commit unit is checked. EXPERIMENTAL. See docs/reference/quality-checks.md. A default for every Connection that selects the stream; a check the Connection's stream entry declares replaces the default of the same name.",
+      "description": "Data-quality checks on what a run is about to commit, evaluated in the core for every destination. A check counts as a streaming counter; no record is kept. With a checkpointed (windowed) run each commit unit is checked. EXPERIMENTAL. See docs/reference/quality-checks.md. A default for every Pipeline that selects the stream; a check the Pipeline's stream entry declares replaces the default of the same name.",
       "type": "object",
       "additionalProperties": false,
       "minProperties": 1,
@@ -1145,7 +1186,7 @@
               "additionalProperties": false,
               "properties": {
                 "scheme": { "const": "hmac" },
-                "secret": { "description": "The secret field of config_schema that holds the shared secret, as {{ config.<field> }}. The connection supplies its value in source.secrets, by reference.", "type": "string", "pattern": "^\\{\\{ ?config\\.[A-Za-z0-9_-]{1,128} ?\\}\\}$" },
+                "secret": { "description": "The secret field of config_schema that holds the shared secret, as {{ config.<field> }}. The pipeline supplies its value in source.secrets, by reference.", "type": "string", "pattern": "^\\{\\{ ?config\\.[A-Za-z0-9_-]{1,128} ?\\}\\}$" },
                 "header": { "description": "The header that carries the signature.", "type": "string", "minLength": 1, "maxLength": 128 },
                 "algorithm": { "enum": ["sha256", "sha512"], "default": "sha256" },
                 "encoding": { "enum": ["hex", "base64", "base64url"], "default": "hex" },
@@ -1246,6 +1287,10 @@
         "files": { "$ref": "#/$defs/files" },
         "quality": { "$ref": "#/$defs/quality" },
         "streaming": { "$ref": "#/$defs/streaming" },
+        "conditional_get": {
+          "const": true,
+          "description": "Asks the server for the response only when it changed. The first request of a run sends the ETag and Last-Modified of the response the last commit stored as If-None-Match and If-Modified-Since; a 304 Not Modified ends the read with no record and the run reports the stream as not_modified. The validators are stored with the stream's cursor, in the same commit as its records. Needs an incrementing_count cursor and a GET request of one page: no pagination, partitions, body, job, files or streaming, no secret in the url or the path, and no credential sent in the query (send a key in a header, and keep a secret out of params)."
+        },
         "namespace": { "type": "string", "minLength": 1 },
         "base_url": { "type": "string", "minLength": 1 },
         "url": { "type": "string", "minLength": 1 },
@@ -1664,7 +1709,7 @@
           }
         },
         "schema": {
-          "description": "Inline JSON Schema object or relative path to a schema file. It is the schema the stream is written with unless the Connection document declares another.",
+          "description": "Inline JSON Schema object or relative path to a schema file. It is the schema the stream is written with unless the Pipeline document declares another.",
           "type": ["object", "string"]
         }
       }

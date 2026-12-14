@@ -17,8 +17,9 @@ impl Default for Temp {
 impl Temp {
     pub fn new() -> Self {
         let p = std::env::temp_dir().join(format!(
-            "runnel-ci-{}-{}",
+            "runnel-ci-{}-{}-{}",
             std::process::id(),
+            module_path!().replace("::", "-"),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
         fs::create_dir_all(&p).unwrap();

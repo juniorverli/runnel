@@ -79,8 +79,8 @@ pub(super) fn swap_active_run(
     timeout: std::time::Duration,
     transition: &Transition<'_>,
 ) -> Result<Option<u64>, CommitError> {
-    if !valid_segment(&prepared.connection_id) {
-        return Err(CommitError::InvalidConnectionId);
+    if !valid_segment(&prepared.pipeline_id) {
+        return Err(CommitError::InvalidPipelineId);
     }
     let bounded = |store: &mut _| -> Result<std::time::Duration, CommitError> {
         let left = work_left().ok_or(CommitError::Cancelled)?;
@@ -91,7 +91,7 @@ pub(super) fn swap_active_run(
         store.verify_output(object, timeout)?;
     }
     let read_timeout = bounded(&mut *store)?;
-    let pointer_path = pointer_path(&prepared.connection_id);
+    let pointer_path = pointer_path(&prepared.pipeline_id);
     let observed = store
         .read(&pointer_path, read_timeout)?
         .ok_or(CommitError::FencedOwner)?;
@@ -112,7 +112,7 @@ pub(super) fn swap_active_run(
         return Err(CommitError::LeaseExpired);
     }
     let lease_deadline = active.lease_deadline;
-    let connection_id = prepared.connection_id.clone();
+    let pipeline_id = prepared.pipeline_id.clone();
     let mut prepared = [prepared];
     super::schema_docs::mark_evolutions(store, &pointer, &mut prepared, read_timeout)?;
     let [prepared] = prepared;
@@ -125,13 +125,8 @@ pub(super) fn swap_active_run(
         return Ok(None);
     };
     super::begin_next_metadata_unit(&mut candidate, &run_id, &stream_key, clock());
-    archive::archive_overflow(store, &connection_id, &mut candidate, read_timeout)?;
-    super::view_segments::segment_stream_views(
-        store,
-        &connection_id,
-        &mut candidate,
-        read_timeout,
-    )?;
+    archive::archive_overflow(store, &pipeline_id, &mut candidate, read_timeout)?;
+    super::view_segments::segment_stream_views(store, &pipeline_id, &mut candidate, read_timeout)?;
     let bytes = serde_json::to_vec(&candidate).map_err(|_| CommitError::InvalidPointer)?;
     if bytes.len() > MAX_POINTER_BYTES {
         return Err(CommitError::PointerTooLarge);
@@ -192,7 +187,7 @@ pub(super) fn swap_active_run(
         return Err(CommitError::ConcurrentModification);
     }
     let holder = super::Holder {
-        connection_id: &connection_id,
+        pipeline_id: &pipeline_id,
         run_id: &run_id,
         attempt_id: &attempt_id,
         owner,

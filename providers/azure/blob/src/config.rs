@@ -25,8 +25,10 @@ pub const AZURE_FIELDS: &[&str] = &[
     "secret",
     "client_id",
 ];
-/// The object fields that name a bucket, a table or a raw path, which this destination does not use.
-pub const EXCLUDED_OBJECT_FIELDS: &[&str] = &["bucket", "table", "iceberg", "raw_path"];
+/// The object fields that name a bucket or a raw path, which this destination does not use. The
+/// `table` and `iceberg` fields are used: an Iceberg table lives in the container, at an `abfss://`
+/// location that names the container and the storage account.
+pub const EXCLUDED_OBJECT_FIELDS: &[&str] = &["bucket", "raw_path"];
 
 const CONFIG_INVALID: &str = "RNL-DESTINATION-CONFIG-INVALID";
 const CONTAINER_INVALID: &str = "RNL-DESTINATION-BUCKET-INVALID";

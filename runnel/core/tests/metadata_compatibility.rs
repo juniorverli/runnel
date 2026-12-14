@@ -61,7 +61,7 @@ fn metadata_shared_fixtures_reject_invalid_contexts() {
     assert_eq!(row["_runnel_extracted_at"], "2026-10-01T10:00:00+00:00");
     assert_eq!(row["_runnel_loaded_at"], "2026-10-01T10:00:07+00:00");
     for field in [
-        "connection_id",
+        "pipeline_id",
         "stream_key",
         "run_id",
         "attempt_id",

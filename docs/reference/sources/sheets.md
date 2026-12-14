@@ -19,12 +19,12 @@ Airbyte's Google Sheets connector where Runnel's contract allows:
 
 Followed:
 
-- One spreadsheet per connection, given as its ID or its URL. Each tab is one stream.
+- One spreadsheet per pipeline, given as its ID or its URL. Each tab is one stream.
 - Full refresh only. A tab has no cursor, so `incremental` is refused.
 - Every value is a string. A short row yields null for its missing cells.
 - Access is read-only (`spreadsheets.readonly`), for a machine user: the process's Application
   Default Credentials, which on Google Cloud is the attached service account, with no key in the
-  connection. The spreadsheet must be shared with that account, as Viewer.
+  pipeline. The spreadsheet must be shared with that account, as Viewer.
 - Rate limits and transient failures: 429 and 5xx responses retry up to five attempts, honoring
   `Retry-After` and otherwise backing off 1, 2, 4 and 8 seconds.
 

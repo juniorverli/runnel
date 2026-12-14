@@ -4,7 +4,8 @@
 
 | Fact | snowflake |
 |---|---|
-| Status | Experimental. Never run against an account. |
+| Evidence | Stand-ins only. Never run against an account. |
+| Stability | Experimental |
 | Cargo feature | `snowflake` |
 | Full refresh write modes | `append`, `overwrite` |
 | Incremental write modes | `append` |
@@ -50,10 +51,10 @@ Build the command line with the `snowflake` Cargo feature. See
 | `role` | no | The role of the session. Without it the user's default role is used. |
 | `user`, `private_key_secret`, `public_key_fingerprint` | one of the two | Key-pair authentication: the user, the secret reference of the PKCS#8 private key in PEM form, and the base64 SHA-256 fingerprint of the public key registered for the user. |
 | `oauth_token_secret` | one of the two | The secret reference of an OAuth token, instead of the key pair. |
-| `table_prefix` | no | A prefix of every stream table, joined with an underscore. No prefix by default. It cannot start with `_runnel`. Set in the `output` block of the Connection. |
-| `schema` | yes | The record schema; its properties are the typed columns. Set in the `output` block of the Connection, or taken from the stream's declared schema. |
+| `table_prefix` | no | A prefix of every stream table, joined with an underscore. No prefix by default. It cannot start with `_runnel`. Set in the `output` block of the Pipeline. |
+| `schema` | yes | The record schema; its properties are the typed columns. Set in the `output` block of the Pipeline, or taken from the stream's declared schema. |
 
-`write_mode`, in the `output` block of the Connection, is `overwrite` or `append`. The default is
+`write_mode`, in the `output` block of the Pipeline, is `overwrite` or `append`. The default is
 `overwrite`, which replaces each stream table with the rows of the run and is accepted only for a
 full refresh. `append` adds the rows of the run and is accepted for a full refresh and for an
 incremental read; an incremental stream needs it. There is no `reject_empty_overwrite`, because
@@ -61,7 +62,7 @@ the refusal is always on (see [What a run does](#what-a-run-does)).
 
 ```yaml
 api_version: runnel/v1
-kind: connection
+kind: pipeline
 id: snowflake-prod
 source:
   manifest: orders-api
@@ -94,8 +95,8 @@ joined by underscores. The namespace is part of the name, so two streams that di
 namespace have two tables. When two selected streams would still share a name, the run is refused
 before anything is written. Identifiers are always quoted, so their case is kept.
 
-A table the destination creates carries a comment that names the connection and the stream that
-own it. A table of that name with another comment (another stream's, another connection's, or a
+A table the destination creates carries a comment that names the pipeline and the stream that
+own it. A table of that name with another comment (another stream's, another pipeline's, or a
 table the destination did not make) is never written: the run fails with
 `RNL-COMMIT-APPEND-IDENTITY-MISMATCH` and the table is left as it was.
 
@@ -149,7 +150,7 @@ The context of a row is the one the run reserved for its stream on the commit po
    did not make. It is a standard table, and Snowflake does not enforce a primary key on a
    standard table, so nothing in the service stops two rows of one path. See
    [Keys the service does not enforce](#keys-the-service-does-not-enforce).
-2. **Lease.** The run claims the connection in the pointer, as every destination does. The
+2. **Lease.** The run claims the pipeline in the pointer, as every destination does. The
    cursors the source continues from are read from the pointer.
 3. **Staging.** Every page of records is inserted into a transient staging table of its stream,
    named for the attempt. The rows of a batch travel as one bound text parameter that holds a JSON
@@ -184,7 +185,7 @@ the request is sent.
 ## Repair (experimental)
 
 `runnel repair` works on the stream's table of this destination when its `write_mode` is `append`. A window is one
-Snowflake transaction in one SQL API request: the pointer row of the connection moves by the window's progress, the
+Snowflake transaction in one SQL API request: the pointer row of the pipeline moves by the window's progress, the
 rows of the window replace or join the table's as `--dedup` says, and the stream's staging table is emptied. The
 cursor column must be declared as a date, a `date-time` or a `date-time-local` for `--dedup none`; a primary key
 of top-level, declared columns is needed for `skip_existing` and `when_changed`. See
@@ -214,16 +215,16 @@ run looked. The run reads the control table on a new session:
 - Without a receipt, the run does not mark itself failed. A failure stamp written now could race
   the transaction that is about to commit the pointer, the receipt and the rows. The run ends
   with the code `commit_outcome_unknown`, the run outcome state is `unknown`, and the
-  run's claim on the connection and its staging tables stay as they are.
+  run's claim on the pipeline and its staging tables stay as they are.
 
 The cursor does not move in either case unless the receipt exists, because the cursor is part of
 the same transaction.
 
-**What to do.** Run the connection again. Until the lease of the unknown
+**What to do.** Run the pipeline again. Until the lease of the unknown
 run has expired (the run's deadline plus 60 seconds), the next run refuses with
-`connection_active`. After that, the next run reconciles from the control table: if the
+`pipeline_active`. After that, the next run reconciles from the control table: if the
 transaction committed in the meantime, the receipt answers and the run is reported as already
-done; if it did not, the run recovers the connection and runs from the committed cursor. Check
+done; if it did not, the run recovers the pipeline and runs from the committed cursor. Check
 with `runnel status` before retrying by hand. If `commit_outcome_unknown` persists across runs,
 the transaction is not finishing: look in Snowflake's query history for a long-running or queued
 statement on the control table, cancel it there, and run again. Drop any
@@ -255,7 +256,7 @@ offline. A hybrid table would enforce the key, and this destination does not use
 
 ## Limits
 
-- One connection writes to one account, database and schema.
+- One pipeline writes to one account, database and schema.
 - The write modes are `overwrite` and `append`. There is no deduplicated mode and no change data
   capture.
 - A batch of staged rows is at most 1 MiB of JSON text and 1,000 rows; one record larger than

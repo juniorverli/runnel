@@ -8,7 +8,7 @@
 //! read again. Only objects still listed are kept, so the set never holds more than the prefix does.
 //!
 //! The set does not fit the 16 KiB sync token. It is kept in source-job records, the bounded,
-//! connection-scoped control records the commit protocol gives a source under its run lease
+//! pipeline-scoped control records the commit protocol gives a source under its run lease
 //! ([`LeaseSupervisor::read_source_job_record`]): every read and compare-and-swap renews the lease
 //! first and is bounded by it, so an instance whose lease ran out cannot write after another took over.
 //! The set is split into up to [`MAX_SHARDS`] shards by identity, each shard one record. The token

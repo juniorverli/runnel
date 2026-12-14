@@ -91,7 +91,7 @@ cleanup_failures=0
 json_get() { # file dotted.path -> value or empty
   "$ci_bin" json-get "$1" "$2" --optional
 }
-run_error_code() { # Lifecycle events precede the final error envelope on stderr.
+run_error_code() { # The error envelope is the last line of the --json output file (standard output).
   tail -n 1 "$1" | "$ci_bin" json-get - code --optional
 }
 record() { # scenario status detail
@@ -193,11 +193,11 @@ port=$(<"$work/port")
 export RUNNEL_TEST_CA_CERT="$work/ca.pem"
 
 "$ci_bin" smoke-documents "$work" "$port" "$bucket" "$gcs_prefix" "$project" "$dataset" "$location" "$table_prefix"
-sed -i.bak "s/OWNER/$owner/" "$work"/connection-*.json && rm -f "$work"/*.bak
+sed -i.bak "s/OWNER/$owner/" "$work"/pipeline-*.json && rm -f "$work"/*.bak
 
-"$bin" validate --source "$work/source.json" --connection "$work/connection-gcs.json" \
+"$bin" validate --source "$work/source.json" --pipeline "$work/pipeline-gcs.json" \
   --destination "$work/destination-gcs.json" >/dev/null 2>&1 || { record preflight failed "GCS documents do not validate"; exit 1; }
-"$bin" validate --source "$work/source.json" --connection "$work/connection-bq.json" \
+"$bin" validate --source "$work/source.json" --pipeline "$work/pipeline-bq.json" \
   --destination "$work/destination-bq.json" >/dev/null 2>&1 || { record preflight failed "BigQuery documents do not validate"; exit 1; }
 
 requests() { wc -l <"$work/requests.log" | tr -d ' '; }
@@ -206,7 +206,7 @@ cli_run() { # name suffix key [extra env assignments...] ; sets rc, output file 
   shift 3
   set +e
   env "$@" RUNNEL_CONTROL_BUCKET="$bucket" "$bin" run --source "$work/source.json" \
-    --connection "$work/connection-$suffix.json" --destination "$work/destination-${suffix/iam/bq}.json" \
+    --pipeline "$work/pipeline-$suffix.json" --destination "$work/destination-${suffix/iam/bq}.json" \
     --idempotency-key "$key-$run" --json >"$work/$name.json" 2>"$work/$name.err"
   rc=$?
   set -e
@@ -231,14 +231,14 @@ fi
 # 1b. The published run is readable from the commit pointer, read-only.
 run_id=$(json_get "$work/g1.json" run_id)
 if [[ -n $run_id ]] &&
-  "$bin" status --run-id "$run_id" --connection "$work/connection-gcs.json" --json >"$work/status.json" 2>"$work/status.err" &&
+  "$bin" status --run-id "$run_id" --pipeline "$work/pipeline-gcs.json" --json >"$work/status.json" 2>"$work/status.err" &&
   [[ $(json_get "$work/status.json" state) == succeeded ]]; then
   record gcs-status-after-publication passed "status reports the published run as succeeded"
 else
   record gcs-status-after-publication failed "run_id='$run_id' state='$(json_get "$work/status.json" state)'"
 fi
 
-# 2. GCS: a second run on a connection with an active run is refused while the
+# 2. GCS: a second run on a pipeline with an active run is refused while the
 # first one provably holds the lease (its source request arrived and is slow).
 touch "$work/slow"
 (cli_run g2a gcs g2a; echo "$rc" >"$work/g2a.rc") &
@@ -253,10 +253,10 @@ refused_rc=$rc
 wait "$holder" || true
 rm -f "$work/slow"
 if ((holding)) && [[ $(cat "$work/g2a.rc" 2>/dev/null) == 0 ]] && [[ $refused_rc != 0 ]] &&
-  [[ $(run_error_code "$work/g2b.err") == connection_active ]]; then
-  record gcs-concurrent-conflict passed "second run refused with connection_active while the first held the lease"
+  [[ $(run_error_code "$work/g2b.json") == pipeline_active ]]; then
+  record gcs-concurrent-conflict passed "second run refused with pipeline_active while the first held the lease"
 else
-  record gcs-concurrent-conflict failed "holding=$holding holder_rc=$(cat "$work/g2a.rc" 2>/dev/null) second rc=$refused_rc code=$(run_error_code "$work/g2b.err")"
+  record gcs-concurrent-conflict failed "holding=$holding holder_rc=$(cat "$work/g2a.rc" 2>/dev/null) second rc=$refused_rc code=$(run_error_code "$work/g2b.json")"
 fi
 
 # 3. BigQuery: publish, reuse, then refuse a table whose ownership label was removed.
@@ -270,7 +270,7 @@ if [[ $first_rc == 0 && -n $table && $(table_rows "$table") == 2 ]]; then
   else
     record bigquery-publish-and-reuse failed "reuse rc=$rc"
   fi
-  bq --project_id="$project" --location="$location" update --clear_label runnel-connection "$project:$dataset.$table" >/dev/null
+  bq --project_id="$project" --location="$location" update --clear_label runnel-pipeline "$project:$dataset.$table" >/dev/null
   cli_run b2 bq b2
   if [[ $rc != 0 ]] && grep -q RNL-BIGQUERY-TABLE-NOT-OWNED "$work/b2.json" "$work/b2.err" && [[ $(table_rows "$table") == 2 ]]; then
     record bigquery-foreign-table-refused passed "unlabeled table refused; rows unchanged"

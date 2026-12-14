@@ -6,8 +6,8 @@ use sha2::{Digest, Sha256};
 use crate::bigquery_planner::dedup::{deduped_select, staged_rows_source};
 use crate::bigquery_planner::table::ownership_assertion;
 use crate::bigquery_planner::{
-    DestinationConfig, ROW_ORDINAL_COLUMN, SchemaError, TableRef, connection_label_value,
-    quote_identifier, scoped_connection_label_value,
+    DestinationConfig, ROW_ORDINAL_COLUMN, SchemaError, TableRef, pipeline_label_value,
+    quote_identifier, scoped_pipeline_label_value,
 };
 
 /// Fixed, identifiable SQL for the no-op job that burns a job ID during
@@ -22,7 +22,7 @@ impl DestinationConfig {
     /// TIMESTAMP column; other modes ignore it.
     pub fn plan_stream(
         &self,
-        connection_id: &str,
+        pipeline_id: &str,
         source_mode: &str,
         stream_key: &str,
         staging_table: &str,
@@ -31,7 +31,7 @@ impl DestinationConfig {
     ) -> Result<QueryPlan, SchemaError> {
         self.plan_stream_inner(
             None,
-            connection_id,
+            pipeline_id,
             source_mode,
             stream_key,
             staging_table,
@@ -45,7 +45,7 @@ impl DestinationConfig {
     pub fn plan_scoped_stream(
         &self,
         control_scope: &str,
-        connection_id: &str,
+        pipeline_id: &str,
         source_mode: &str,
         stream_key: &str,
         staging_table: &str,
@@ -54,7 +54,7 @@ impl DestinationConfig {
     ) -> Result<QueryPlan, SchemaError> {
         self.plan_stream_inner(
             Some(control_scope),
-            connection_id,
+            pipeline_id,
             source_mode,
             stream_key,
             staging_table,
@@ -67,7 +67,7 @@ impl DestinationConfig {
     fn plan_stream_inner(
         &self,
         control_scope: Option<&str>,
-        connection_id: &str,
+        pipeline_id: &str,
         source_mode: &str,
         stream_key: &str,
         staging_table: &str,
@@ -83,12 +83,12 @@ impl DestinationConfig {
         });
         let (target, owner_label) = match control_scope {
             Some(scope) => (
-                self.table_for_scoped_stream(scope, connection_id, stream_key)?,
-                scoped_connection_label_value(scope, connection_id)?,
+                self.table_for_scoped_stream(scope, pipeline_id, stream_key)?,
+                scoped_pipeline_label_value(scope, pipeline_id)?,
             ),
             None => (
-                self.table_for_stream(connection_id, stream_key)?,
-                connection_label_value(connection_id)?,
+                self.table_for_stream(pipeline_id, stream_key)?,
+                pipeline_label_value(pipeline_id)?,
             ),
         };
         let staging = TableRef {
@@ -169,7 +169,7 @@ pub struct QueryPlan {
 /// query job. All identifiers are validated and quoted; record values remain
 /// in staged tables rather than SQL text. The script first asserts that the
 /// target still carries `owner_label`, so no DML runs against a table another
-/// connection owns or whose label was removed after provisioning. Dedup modes
+/// pipeline owns or whose label was removed after provisioning. Dedup modes
 /// rank by the `cursor` column first when the stream has one (see `dedup`).
 #[allow(clippy::too_many_arguments)]
 pub fn plan_write(

@@ -7,7 +7,7 @@
 //! - `runnel status` on a committed run;
 //! - `runnel state reset` (refused on mismatching confirmation, committed on exact confirmation,
 //!   followed by a fresh incremental replay from the start cursor);
-//! - two concurrent `runnel run` processes on one connection (one commits, the other is refused);
+//! - two concurrent `runnel run` processes on one pipeline (one commits, the other is refused);
 //! - a run killed between staging and the commit pointer write, followed by recovery on the next
 //!   run (committed view intact) and staging garbage collection of the killed attempt's leftover.
 //!
@@ -268,22 +268,22 @@ streams:
     );
 }
 
-fn write_connection(
+fn write_pipeline(
     workspace: &Workspace,
-    connection_id: &str,
+    pipeline_id: &str,
     source_authority: &str,
     destination_yaml: &str,
     prefix: &str,
     sync_mode: &str,
     write_mode: &str,
 ) -> PathBuf {
-    let file = format!("connections/{connection_id}.yaml");
+    let file = format!("pipelines/{pipeline_id}.yaml");
     workspace.write(
         &file,
         &format!(
             "api_version: runnel/v1
-kind: connection
-id: {connection_id}
+kind: pipeline
+id: {pipeline_id}
 source:
   manifest: proof-items
   config:
@@ -316,7 +316,7 @@ fn runnel_cmd(workspace: &Workspace, args: &[&str], envs: &[(&str, &str)]) -> Co
         .stdin(Stdio::null())
         .env_remove("RUNNEL_CONTROL_BUCKET")
         .env_remove("RUNNEL_GCS_LOOPBACK_ENDPOINT")
-        .env_remove("RUNNEL_CONNECTION_CONFIG_SHA256")
+        .env_remove("RUNNEL_PIPELINE_CONFIG_SHA256")
         .env_remove("GOOGLE_APPLICATION_CREDENTIALS")
         .env_remove("AWS_ACCESS_KEY_ID")
         .env_remove("AWS_SECRET_ACCESS_KEY")
@@ -388,7 +388,7 @@ fn run_sync(workspace: &Workspace, args: &[&str], envs: &[(&str, &str)]) -> (Out
     (output, json)
 }
 
-fn spawn_run(workspace: &Workspace, connection: &Path, key: &str, envs: &[(&str, &str)]) -> Child {
+fn spawn_run(workspace: &Workspace, pipeline: &Path, key: &str, envs: &[(&str, &str)]) -> Child {
     runnel_cmd(
         workspace,
         &[
@@ -396,8 +396,8 @@ fn spawn_run(workspace: &Workspace, connection: &Path, key: &str, envs: &[(&str,
             "--json",
             "--idempotency-key",
             key,
-            "--connection",
-            connection.to_str().unwrap(),
+            "--pipeline",
+            pipeline.to_str().unwrap(),
         ],
         envs,
     )
@@ -411,10 +411,10 @@ fn spawn_run(workspace: &Workspace, connection: &Path, key: &str, envs: &[(&str,
 /// Parquet part and verifying its generation, length and SHA-256 through `read_output`.
 fn read_committed_rows<S: CommitControlPort>(
     store: &mut S,
-    connection_id: &str,
+    pipeline_id: &str,
 ) -> (CommitPointer, Vec<Value>) {
     let raw = store
-        .read(&pointer_path(connection_id), TIMEOUT)
+        .read(&pointer_path(pipeline_id), TIMEOUT)
         .expect("read commit pointer")
         .expect("commit pointer exists");
     let pointer = decode_pointer(&raw.bytes).expect("decode commit pointer");
@@ -577,7 +577,7 @@ impl SecretPort for NoSecrets {
 trait ProofStore: CommitControlPort + ObjectPort + SourceObjectStore {
     fn collect_garbage(
         &mut self,
-        connection_id: &str,
+        pipeline_id: &str,
         prefix: &str,
         now: chrono::DateTime<Utc>,
         options: &StagingGcOptions<'_>,
@@ -587,12 +587,12 @@ trait ProofStore: CommitControlPort + ObjectPort + SourceObjectStore {
 impl ProofStore for ObjectStore<runnel_gcs_client::GoogleStorageClient> {
     fn collect_garbage(
         &mut self,
-        connection_id: &str,
+        pipeline_id: &str,
         prefix: &str,
         now: chrono::DateTime<Utc>,
         options: &StagingGcOptions<'_>,
     ) -> Result<StagingGarbage, CommitError> {
-        self.collect_staging_garbage(connection_id, prefix, now, options)
+        self.collect_staging_garbage(pipeline_id, prefix, now, options)
     }
 }
 
@@ -600,12 +600,12 @@ impl ProofStore for ObjectStore<runnel_gcs_client::GoogleStorageClient> {
 impl ProofStore for ObjectStore<runnel_s3::S3StorageClient> {
     fn collect_garbage(
         &mut self,
-        connection_id: &str,
+        pipeline_id: &str,
         prefix: &str,
         now: chrono::DateTime<Utc>,
         options: &StagingGcOptions<'_>,
     ) -> Result<StagingGarbage, CommitError> {
-        self.collect_staging_garbage(connection_id, prefix, now, options)
+        self.collect_staging_garbage(pipeline_id, prefix, now, options)
     }
 }
 
@@ -613,12 +613,12 @@ impl ProofStore for ObjectStore<runnel_s3::S3StorageClient> {
 impl ProofStore for ObjectStore<runnel_azure_blob::AzureBlobClient> {
     fn collect_garbage(
         &mut self,
-        connection_id: &str,
+        pipeline_id: &str,
         prefix: &str,
         now: chrono::DateTime<Utc>,
         options: &StagingGcOptions<'_>,
     ) -> Result<StagingGarbage, CommitError> {
-        self.collect_staging_garbage(connection_id, prefix, now, options)
+        self.collect_staging_garbage(pipeline_id, prefix, now, options)
     }
 }
 
@@ -639,7 +639,7 @@ fn run_full_proof<S, F>(
     // -------------------------------------------------------------------------
     // 1. Full refresh + append
     // -------------------------------------------------------------------------
-    let conn_fr_append = write_connection(
+    let conn_fr_append = write_pipeline(
         &workspace,
         &format!("{label}-fr-append"),
         &source.authority,
@@ -660,7 +660,7 @@ fn run_full_proof<S, F>(
             "--json",
             "--idempotency-key",
             "fr-app-1",
-            "--connection",
+            "--pipeline",
             conn_fr_append.to_str().unwrap(),
         ],
         envs,
@@ -684,7 +684,7 @@ fn run_full_proof<S, F>(
             "--json",
             "--idempotency-key",
             "fr-app-2",
-            "--connection",
+            "--pipeline",
             conn_fr_append.to_str().unwrap(),
         ],
         envs,
@@ -706,7 +706,7 @@ fn run_full_proof<S, F>(
     // -------------------------------------------------------------------------
     // 2. Full refresh + overwrite
     // -------------------------------------------------------------------------
-    let conn_fr_overwrite = write_connection(
+    let conn_fr_overwrite = write_pipeline(
         &workspace,
         &format!("{label}-fr-overwrite"),
         &source.authority,
@@ -726,7 +726,7 @@ fn run_full_proof<S, F>(
             "--json",
             "--idempotency-key",
             "fr-ow-1",
-            "--connection",
+            "--pipeline",
             conn_fr_overwrite.to_str().unwrap(),
         ],
         envs,
@@ -744,7 +744,7 @@ fn run_full_proof<S, F>(
             "--json",
             "--idempotency-key",
             "fr-ow-2",
-            "--connection",
+            "--pipeline",
             conn_fr_overwrite.to_str().unwrap(),
         ],
         envs,
@@ -760,7 +760,7 @@ fn run_full_proof<S, F>(
     // -------------------------------------------------------------------------
     // 3. Full refresh + overwrite_deduped
     // -------------------------------------------------------------------------
-    let conn_ow_dedup = write_connection(
+    let conn_ow_dedup = write_pipeline(
         &workspace,
         &format!("{label}-ow-dedup"),
         &source.authority,
@@ -781,7 +781,7 @@ fn run_full_proof<S, F>(
             "--json",
             "--idempotency-key",
             "ow-dedup-1",
-            "--connection",
+            "--pipeline",
             conn_ow_dedup.to_str().unwrap(),
         ],
         envs,
@@ -810,7 +810,7 @@ fn run_full_proof<S, F>(
             "--json",
             "--idempotency-key",
             "ow-dedup-2",
-            "--connection",
+            "--pipeline",
             conn_ow_dedup.to_str().unwrap(),
         ],
         envs,
@@ -823,7 +823,7 @@ fn run_full_proof<S, F>(
     // 4. Incremental + append, status, and state reset with confirmation
     // -------------------------------------------------------------------------
     let inc_conn_id = format!("{label}-inc-append");
-    let conn_inc_append = write_connection(
+    let conn_inc_append = write_pipeline(
         &workspace,
         &inc_conn_id,
         &source.authority,
@@ -843,7 +843,7 @@ fn run_full_proof<S, F>(
             "--json",
             "--idempotency-key",
             "inc-1",
-            "--connection",
+            "--pipeline",
             conn_inc_append.to_str().unwrap(),
         ],
         envs,
@@ -859,7 +859,7 @@ fn run_full_proof<S, F>(
         &workspace,
         &[
             "status",
-            "--connection",
+            "--pipeline",
             conn_inc_append.to_str().unwrap(),
             "--run-id",
             &run1_id,
@@ -889,7 +889,7 @@ fn run_full_proof<S, F>(
             "--json",
             "--idempotency-key",
             "inc-2",
-            "--connection",
+            "--pipeline",
             conn_inc_append.to_str().unwrap(),
         ],
         envs,
@@ -908,7 +908,7 @@ fn run_full_proof<S, F>(
         &[
             "state",
             "reset",
-            "--connection",
+            "--pipeline",
             conn_inc_append.to_str().unwrap(),
             "--stream-key",
             "items",
@@ -925,7 +925,7 @@ fn run_full_proof<S, F>(
         &[
             "state",
             "reset",
-            "--connection",
+            "--pipeline",
             conn_inc_append.to_str().unwrap(),
             "--stream-key",
             "items",
@@ -955,7 +955,7 @@ fn run_full_proof<S, F>(
             "--json",
             "--idempotency-key",
             "inc-after-reset",
-            "--connection",
+            "--pipeline",
             conn_inc_append.to_str().unwrap(),
         ],
         envs,
@@ -973,7 +973,7 @@ fn run_full_proof<S, F>(
     // 5. Incremental + append_deduped
     // -------------------------------------------------------------------------
     let dedup_conn_id = format!("{label}-inc-dedup");
-    let conn_inc_dedup = write_connection(
+    let conn_inc_dedup = write_pipeline(
         &workspace,
         &dedup_conn_id,
         &source.authority,
@@ -993,7 +993,7 @@ fn run_full_proof<S, F>(
             "--json",
             "--idempotency-key",
             "inc-dedup-1",
-            "--connection",
+            "--pipeline",
             conn_inc_dedup.to_str().unwrap(),
         ],
         envs,
@@ -1012,7 +1012,7 @@ fn run_full_proof<S, F>(
             "--json",
             "--idempotency-key",
             "inc-dedup-2",
-            "--connection",
+            "--pipeline",
             conn_inc_dedup.to_str().unwrap(),
         ],
         envs,
@@ -1031,10 +1031,10 @@ fn run_full_proof<S, F>(
     );
 
     // -------------------------------------------------------------------------
-    // 6. Two concurrent runs on one connection: one commits, the other is refused
+    // 6. Two concurrent runs on one pipeline: one commits, the other is refused
     // -------------------------------------------------------------------------
     let conc_conn_id = format!("{label}-concurrent");
-    let conn_conc = write_connection(
+    let conn_conc = write_pipeline(
         &workspace,
         &conc_conn_id,
         &source.authority,
@@ -1052,7 +1052,7 @@ fn run_full_proof<S, F>(
         .recv_timeout(Duration::from_secs(15))
         .expect("run 1 entered HTTP source while holding active lease");
 
-    // While run 1 holds the lease on the emulator, run 2 is refused with connection_active.
+    // While run 1 holds the lease on the emulator, run 2 is refused with pipeline_active.
     let (run2_out, run2_json) = run_sync(
         &workspace,
         &[
@@ -1060,7 +1060,7 @@ fn run_full_proof<S, F>(
             "--json",
             "--idempotency-key",
             "conc-2",
-            "--connection",
+            "--pipeline",
             conn_conc.to_str().unwrap(),
         ],
         envs,
@@ -1068,21 +1068,21 @@ fn run_full_proof<S, F>(
     let stderr = String::from_utf8_lossy(&run2_out.stderr);
     assert_eq!(
         run2_out.status.code(),
-        Some(3),
+        Some(75),
         "concurrent run 2 must be refused: {run2_json} {stderr}"
     );
-    let reported_active = run2_json["error_code"] == "connection_active"
-        || run2_json["code"] == "connection_active"
+    let reported_active = run2_json["error_code"] == "pipeline_active"
+        || run2_json["code"] == "pipeline_active"
         || stderr.lines().any(|line| {
             serde_json::from_str::<Value>(line).is_ok_and(|ev| {
-                ev["code"] == "connection_active"
-                    || ev["error_code"] == "connection_active"
-                    || ev["diagnostic"] == "connection_active"
+                ev["code"] == "pipeline_active"
+                    || ev["error_code"] == "pipeline_active"
+                    || ev["diagnostic"] == "pipeline_active"
             })
         });
     assert!(
         reported_active,
-        "expected connection_active in stdout={run2_json} stderr={stderr}"
+        "expected pipeline_active in stdout={run2_json} stderr={stderr}"
     );
 
     // Release run 1: it finishes and commits its view cleanly.
@@ -1105,7 +1105,7 @@ fn run_full_proof<S, F>(
     // 7. Run killed between staging and the commit pointer write, then next run + staging GC
     // -------------------------------------------------------------------------
     let kill_conn_id = format!("{label}-kill");
-    let conn_kill = write_connection(
+    let conn_kill = write_pipeline(
         &workspace,
         &kill_conn_id,
         &source.authority,
@@ -1125,7 +1125,7 @@ fn run_full_proof<S, F>(
             "--json",
             "--idempotency-key",
             "kill-seed",
-            "--connection",
+            "--pipeline",
             conn_kill.to_str().unwrap(),
         ],
         envs,
@@ -1138,7 +1138,7 @@ fn run_full_proof<S, F>(
         json!({"id": 10, "name": "v2", "updated_at": "2026-01-08"}),
         json!({"id": 11, "name": "v2", "updated_at": "2026-01-09"}),
     ]);
-    let loaded = runnel_core::load_connection(&conn_kill, runnel_core::LoadScope::Selected, None)
+    let loaded = runnel_core::load_pipeline(&conn_kill, runnel_core::LoadScope::Selected, None)
         .expect("load kill connection");
     let mut killer = KillBeforeCommit {
         inner: make_store("kill-proof"),
@@ -1217,7 +1217,7 @@ fn run_full_proof<S, F>(
             "--json",
             "--idempotency-key",
             "kill-recovery-next",
-            "--connection",
+            "--pipeline",
             conn_kill.to_str().unwrap(),
         ],
         envs,

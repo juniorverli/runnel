@@ -7,11 +7,11 @@
 //! pointed at `raw/` never meets them.
 //!
 //! - `<hidden>/control/enrich/shared/cache/<operation>/<result_id>.json`: one paid result, written
-//!   create-only. The name is the content (see `runnel_enrich::result_id`), not the connection, so a new
-//!   connection over the same input, or a relanded audio file, finds the results already paid for.
+//!   create-only. The name is the content (see `runnel_enrich::result_id`), not the pipeline, so a new
+//!   pipeline over the same input, or a relanded audio file, finds the results already paid for.
 //!   Local destinations keep the same logical keys in the durable paid-result directory.
-//! - `<hidden>/control/enrich/<connection>/taxonomies/<name>/v<N>.lock.json`: the version lock of a taxonomy.
-//! - `<hidden>/control/enrich/<connection>/stats/dt=<day>/<table>/<operation>/<run_id>.json`: what an
+//! - `<hidden>/control/enrich/<pipeline>/taxonomies/<name>/v<N>.lock.json`: the version lock of a taxonomy.
+//! - `<hidden>/control/enrich/<pipeline>/stats/dt=<day>/<table>/<operation>/<run_id>.json`: what an
 //!   operation did in one committed run, written create-only after the commit (see [`crate::stats`]).
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -32,10 +32,10 @@ use crate::local_paid::LocalPaid;
 
 /// How long one read or write of a small object may take.
 const STORE_TIMEOUT: Duration = Duration::from_secs(30);
-/// The most objects one listing of a day's stats may return. A connection writes one per operation
-/// and run, so a day over this is a connection that should not run that often.
+/// The most objects one listing of a day's stats may return. A pipeline writes one per operation
+/// and run, so a day over this is a pipeline that should not run that often.
 const MAX_LISTED_OBJECTS: usize = 100_000;
-/// The scope of the result cache under `enrich/`: shared by every connection of the destination.
+/// The scope of the result cache under `enrich/`: shared by every pipeline of the destination.
 const CACHE_SCOPE: &str = "shared";
 
 /// Opens the stores of a destination in this process, through the runtime of its destination type.
@@ -74,7 +74,7 @@ impl ProcessStores {
         .ok_or("storage_failed")
     }
 
-    /// The store of a destination for reading only, as `runnel-enrich plan` reads the state of a connection:
+    /// The store of a destination for reading only, as `runnel-enrich plan` reads the state of a pipeline:
     /// `None` when the destination holds nothing yet (a local directory that does not exist), so
     /// planning creates nothing.
     pub fn open_existing(
@@ -98,7 +98,7 @@ impl ProcessStores {
         prefix: &str,
         access: StoreAccess,
     ) -> Result<Option<DestinationStore>, &'static str> {
-        // The ledger of the installation is opened before any connection is loaded, so the
+        // The ledger of the installation is opened before any pipeline is loaded, so the
         // runtimes are registered here too. Idempotent.
         crate::documents::register();
         let runtime =
@@ -140,11 +140,11 @@ pub(crate) fn secret_backend() -> Result<Box<dyn SecretBackend>, &'static str> {
         .map_err(|_| "secret_unavailable")
 }
 
-/// Notes the destination prefix of the connection with the destination's runtime, so the URIs it
+/// Notes the destination prefix of the pipeline with the destination's runtime, so the URIs it
 /// reports for a run name it.
 pub fn remember_prefix(loaded: &ValidatedConfiguration, prefix: &str) {
     if let Some(runtime) = runnel_core::destinations::runtime(&loaded.destination_type) {
-        runtime.remember_prefix(&loaded.connection_id, prefix);
+        runtime.remember_prefix(&loaded.pipeline_id, prefix);
     }
 }
 
@@ -175,7 +175,7 @@ impl<C: CommitControlPort> ResultStore<C> {
         control_object_name(&self.root, &format!("enrich/{relative}")).into_owned()
     }
 
-    /// The text of the object at `path`, as the engine names it (`enrich/<connection>/...`).
+    /// The text of the object at `path`, as the engine names it (`enrich/<pipeline>/...`).
     ///
     /// # Errors
     /// The store's failure.
@@ -428,7 +428,7 @@ impl<C: CommitControlPort + Send> TaxonomyLockStore for ResultStore<C> {
 }
 
 impl<C: CommitControlPort> ResultStore<C> {
-    /// A control path as the engine names it (`enrich/<connection>/...`) as an object name.
+    /// A control path as the engine names it (`enrich/<pipeline>/...`) as an object name.
     fn name_of_lock(&self, path: &str) -> String {
         control_object_name(&self.root, path).into_owned()
     }

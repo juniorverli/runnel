@@ -26,7 +26,7 @@ pub fn validate_identity(
 }
 
 pub fn validate_context(context: &RecordContext) -> Result<(), MetadataError> {
-    if context.connection_id.is_empty() {
+    if context.pipeline_id.is_empty() {
         return Err(MetadataError::Identity);
     }
     if context.generation_id <= 0 {
@@ -50,15 +50,15 @@ impl RecordIdentityPolicy {
     /// generation and clocks deliberately do not participate in record identity.
     pub fn record_id(
         self,
-        connection_id: Option<&str>,
+        pipeline_id: Option<&str>,
         run_id: &str,
         stream_key: &str,
         absolute_ordinal: usize,
     ) -> uuid::Uuid {
-        let seed = if let Some(connection_id) = connection_id {
+        let seed = if let Some(pipeline_id) = pipeline_id {
             serde_json::to_vec(&(
                 self.version,
-                connection_id,
+                pipeline_id,
                 run_id,
                 stream_key,
                 absolute_ordinal,
@@ -73,15 +73,10 @@ impl RecordIdentityPolicy {
     /// The identity of a row by its content: `canonical` is the row's lossless JSON. The run, the
     /// attempt and the row's position do not participate, so the same row has the same identity in
     /// every run, and any change to the row gives another one.
-    pub fn content_id(self, connection_id: &str, stream_key: &str, canonical: &str) -> uuid::Uuid {
-        let seed = serde_json::to_vec(&(
-            self.version,
-            "content",
-            connection_id,
-            stream_key,
-            canonical,
-        ))
-        .expect("string tuple JSON");
+    pub fn content_id(self, pipeline_id: &str, stream_key: &str, canonical: &str) -> uuid::Uuid {
+        let seed =
+            serde_json::to_vec(&(self.version, "content", pipeline_id, stream_key, canonical))
+                .expect("string tuple JSON");
         uuid::Uuid::new_v5(&self.namespace, &seed)
     }
 }

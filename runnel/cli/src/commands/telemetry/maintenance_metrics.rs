@@ -1,4 +1,4 @@
-//! OpenTelemetry instruments of the maintenance tick of `runnel serve`. They carry the connection
+//! OpenTelemetry instruments of the maintenance tick of `runnel serve`. They carry the pipeline
 //! and the outcome only: never an object name, a path or a URL.
 use super::MaintenanceSummary;
 use opentelemetry::KeyValue;
@@ -52,18 +52,17 @@ impl MaintenanceMetrics {
     }
 
     pub(super) fn record(&self, summary: &MaintenanceSummary<'_>) {
-        let connection = KeyValue::new("connection_id", summary.connection_id.to_owned());
-        let by_connection = [connection.clone()];
-        let by_outcome = [KeyValue::new("outcome", summary.outcome), connection];
+        let pipeline = KeyValue::new("pipeline_id", summary.pipeline_id.to_owned());
+        let by_pipeline = [pipeline.clone()];
+        let by_outcome = [KeyValue::new("outcome", summary.outcome), pipeline];
         self.passes.add(1, &by_outcome);
         if summary.outcome == "skipped" {
             return;
         }
-        self.listed.add(summary.listed, &by_connection);
-        self.deleted.add(summary.deleted, &by_connection);
-        self.deleted_bytes
-            .add(summary.deleted_bytes, &by_connection);
-        self.errors.add(summary.errors, &by_connection);
+        self.listed.add(summary.listed, &by_pipeline);
+        self.deleted.add(summary.deleted, &by_pipeline);
+        self.deleted_bytes.add(summary.deleted_bytes, &by_pipeline);
+        self.errors.add(summary.errors, &by_pipeline);
         self.duration
             .record(summary.duration.as_secs_f64(), &by_outcome);
     }

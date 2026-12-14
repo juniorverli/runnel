@@ -1,15 +1,15 @@
 # Runnel Documentation
 
-- **Tutorials**: [Run locally without a cloud account](operations/run-locally.md) generates a PokeAPI Connection with `runnel connection create`, runs it into a local directory, reads the result back and adds a Runnel Transform stage. The [CLI reference](reference/cli.md#runnel-connection-create) has the flags of `connection create`, and the [PokeAPI source manifest](../sources/pokeapi/manifest.yaml) is the manifest it uses.
-- **How-to Guides**: [Bring your own Airbyte manifest](compatibility/bring-your-own-airbyte-manifest.md), GKE/systemd deployment (`deploy/gcp`, `deploy/systemd`), [Orchestrators](operations/orchestrators.md), [Kubernetes deployment](operations/kubernetes.md), [Short intervals, streaming reads and chaining](operations/near-real-time.md), [Streaming HTTP sources (experimental)](streaming-sources.md), [Runnel Transform transforms](operations/transform.md), [Runnel Enrich enrichment](operations/enrich.md).
+- **Tutorials**: [Run locally without a cloud account](operations/run-locally.md) generates a PokeAPI Pipeline with `runnel pipeline create`, runs it into a local directory, reads the result back and adds a Runnel Transform stage. The [CLI reference](reference/cli.md#runnel-pipeline-create) has the flags of `pipeline create`, and the [PokeAPI source manifest](../sources/pokeapi/manifest.yaml) is the manifest it uses.
+- **How-to Guides**: [Bring your own Airbyte manifest](compatibility/bring-your-own-airbyte-manifest.md), GKE/systemd deployment (`deploy/gcp`, `deploy/systemd`), [Orchestrators](operations/orchestrators.md), [Scheduling on AWS](operations/aws-scheduling.md), [Docker Compose](operations/docker-compose.md), [Kubernetes deployment](operations/kubernetes.md), [Short intervals, streaming reads and chaining](operations/near-real-time.md), [Streaming HTTP sources (experimental)](streaming-sources.md), [Runnel Transform transforms](operations/transform.md), [Runnel Enrich enrichment](operations/enrich.md).
 - **Features of 0.1.0-rc.1** (all experimental except where the page says otherwise):
   - [Streaming reads](streaming-sources.md): server-sent events, NDJSON and long polling, WebSocket; [webhook streams](reference/streaming-webhooks.md) and [gRPC server streaming](reference/streaming-grpc.md)
   - [Repair a stream's history (`runnel repair`)](reference/repair.md) and its [state contract](reference/repair-state.md)
   - [Data-quality checks](reference/quality-checks.md)
   - [Schema drift and typed columns](reference/schema-drift.md)
   - [Change capture](reference/change-capture.md) on PostgreSQL, MySQL, SQL Server and BigQuery
-  - [MCP server](operations/mcp.md) and [build features](operations/build-features.md)
-  - [Release procedure](operations/release.md)
+  - [MCP server](operations/mcp.md), [MCP client recipes](operations/mcp-clients.md) and [build features](operations/build-features.md)
+  - [Release procedure](operations/release.md) and [release sweep](operations/release-sweep.md)
   - [Source types](reference/sources/README.md): one page per source type, with a comparison table. [source execution](source-execution.md) describes how a run reads.
   - [Destination types](reference/destinations/README.md): one page per destination type, with a comparison table. See also [destination events](destination-events.md) and the [output contract](reference/output-contract.md).
   - More operations pages: [attachment backup](operations/attachment-backup.md), [destination capabilities](operations/destination-capabilities.md), [mutual TLS](operations/mutual-tls.md), [release and upgrades runbook](operations/release-and-upgrades-runbook.md), [stream selection](operations/stream-selection.md)
@@ -25,7 +25,7 @@
   - [Repository layout](architecture/repository-layout.md) and [Product layout and configuration boundaries](architecture/product-layout-decisions-2026-11-26.md)
   - [Native Runnel manifest (`kind: manifest`)](architecture/native-runnel-manifest-migration-2026-11-28.md) and [Template engine architecture (MiniJinja seam)](architecture/minijinja-replacement-note.md)
   - [Date partitioning](architecture/date-partitioning.md) and [Checkpointing partitioned streams](architecture/checkpoint-partitioned-streams-2026-11-23.md)
-  - [Sub-minute pulls with `interval_seconds`](architecture/interval-loop-note.md) and [Multi-connection hosting (`--serve-project`)](architecture/multi-connection-serve-2026-11-21.md)
+  - [Sub-minute pulls with `interval_seconds`](architecture/interval-loop-note.md) and [Multi-pipeline hosting (`--serve-project`)](architecture/multi-pipeline-serve-2026-11-21.md)
   - [Event publication for `append_deduped` and mid-run resume](architecture/events-delta-and-resume-note.md) and [Retrying unready child partitions (`partition_retry`)](architecture/survey-memos-retry-2026-11-21.md)
   - Additional design notes under `architecture/`: [idle runs](architecture/idle-run-note.md), [incremental append-deduped](architecture/incremental-append-deduped-2026-11-21.md), [run index](architecture/run-index-note.md), [window bounds in identity](architecture/window-bounds-in-identity-2026-11-24.md), [partial manifests](architecture/partial-manifests-note.md), [BigQuery-readable raw layout](architecture/bigquery-readable-raw-layout-2026-11-20.md), [Runnel Enrich analysis operation](architecture/enrich-analysis-operation-2026-11-21.md), and [history repair design](architecture/repair-design-2026-12-05.md).
 - **Architecture Decision Records (ADRs)**:

@@ -1,4 +1,4 @@
-//! Connection block value checks: one check function for both roles.
+//! Pipeline block value checks: one check function for both roles.
 use super::*;
 use serde_json::json;
 

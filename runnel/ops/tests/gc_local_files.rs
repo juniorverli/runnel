@@ -5,8 +5,8 @@
 //! names the parts as a run's commit does. The binary reads them with the production column
 //! reader. The age of a file is its modification time, which the test sets.
 
-#[path = "../../../dev/test-fixtures/src/connection.rs"]
-mod fixture_connection;
+#[path = "../../../dev/test-fixtures/src/pipeline.rs"]
+mod fixture_pipeline;
 
 use std::{
     path::{Path, PathBuf},
@@ -26,7 +26,7 @@ use runnel_formats::{BatchLimits, ConfiguredRecordSink};
 use runnel_local::{LocalFileSink, LocalObjectStore};
 use serde_json::{Value, json};
 
-const CONNECTION: &str = "survey-memos-example";
+const PIPELINE: &str = "survey-memos-example";
 const STREAM: &str = "memo_files";
 const T: Duration = Duration::from_secs(5);
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
@@ -47,7 +47,7 @@ impl Workspace {
         std::fs::create_dir_all(&dir).unwrap();
         let workspace = Self { dir };
         workspace.write("source.yaml", SOURCE);
-        workspace.write("connection.yaml", CONNECTION_DOCUMENT);
+        workspace.write("pipeline.yaml", PIPELINE_DOCUMENT);
         workspace.write(
             "destination.yaml",
             &format!(
@@ -68,13 +68,13 @@ impl Workspace {
 
     fn file(&self, name: &str) -> PathBuf {
         self.store()
-            .join(format!("raw/{CONNECTION}/_files/{STREAM}/{name}"))
+            .join(format!("raw/{PIPELINE}/_files/{STREAM}/{name}"))
     }
 
     /// Land a file as a run does and return the URI its row carries.
     fn land(&self, name: &str) -> String {
         std::fs::create_dir_all(self.store()).unwrap();
-        let object = format!("raw/{CONNECTION}/_files/{STREAM}/{name}");
+        let object = format!("raw/{PIPELINE}/_files/{STREAM}/{name}");
         let body = body_of(name);
         let created = LocalFileSink::new(&self.store())
             .create(
@@ -123,10 +123,10 @@ impl Workspace {
 
     /// Commit one part whose rows name `files`, written by the production sink.
     fn commit(&self, run: &str, files: &[&str]) {
-        crate::register();
-        let loaded = fixture_connection::load(
+        crate::gc_local_files::register();
+        let loaded = fixture_pipeline::load(
             &self.dir.join("source.yaml"),
-            &self.dir.join("connection.yaml"),
+            &self.dir.join("pipeline.yaml"),
             &self.dir.join("destination.yaml"),
         )
         .unwrap_or_else(|failure| panic!("the documents must load: {failure:?}"));
@@ -160,7 +160,7 @@ impl Workspace {
         let mut sink = ConfiguredRecordSink::new(
             store.clone(),
             destination,
-            CONNECTION.to_owned(),
+            PIPELINE.to_owned(),
             run.to_owned(),
             "a".to_owned(),
             BatchLimits {
@@ -184,16 +184,16 @@ impl Workspace {
 
     fn gc(&self, args: &[&str]) -> Output {
         // The same documents the commit above loaded, as the linked form the command takes.
-        let documents = fixture_connection::ConnectionFixture::new(
+        let documents = fixture_pipeline::PipelineFixture::new(
             &self.dir.join("source.yaml"),
-            &self.dir.join("connection.yaml"),
+            &self.dir.join("pipeline.yaml"),
             &self.dir.join("destination.yaml"),
         )
         .unwrap_or_else(|failure| panic!("the documents must convert: {failure:?}"));
         Command::new(env!("CARGO_BIN_EXE_runnel-ops"))
             .arg("gc")
-            .arg("--connection")
-            .arg(&documents.connection)
+            .arg("--pipeline")
+            .arg(&documents.pipeline)
             .args(args)
             .current_dir(&self.dir)
             .output()
@@ -216,7 +216,7 @@ fn body_of(name: &str) -> Vec<u8> {
 }
 
 fn commit(store: &mut LocalObjectStore, run: &str, key: &str, part: ObjectRef) {
-    let path = pointer_path(CONNECTION);
+    let path = pointer_path(PIPELINE);
     let current = CommitControlPort::read(store, &path, T).unwrap();
     let mut pointer = current
         .as_ref()
@@ -395,8 +395,7 @@ fn without_files_only_the_staging_of_dead_runs_is_collected() {
     let workspace = story("parquet");
     let dead =
         "_runnel/staging/survey-memos-example/dead-run/a/stream=memo_files/part-00000.parquet";
-    let other =
-        "_runnel/staging/another-connection/dead-run/a/stream=memo_files/part-00000.parquet";
+    let other = "_runnel/staging/another-pipeline/dead-run/a/stream=memo_files/part-00000.parquet";
     let mut store = LocalObjectStore::new(workspace.store()).unwrap();
     for name in [dead, other] {
         ObjectPort::put(&mut store, name, b"orphaned part".to_vec(), T).unwrap();
@@ -423,7 +422,7 @@ fn without_files_only_the_staging_of_dead_runs_is_collected() {
 }
 
 #[test]
-fn a_directory_without_the_connection_is_refused_before_any_deletion() {
+fn a_directory_without_the_pipeline_is_refused_before_any_deletion() {
     let workspace = Workspace::new("parquet");
     let orphan = workspace.land("old.opus");
     workspace.age("old.opus", DAY * 30);
@@ -431,7 +430,7 @@ fn a_directory_without_the_connection_is_refused_before_any_deletion() {
     assert_eq!(output.status.code(), Some(2), "{output:?}");
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
-        "{\"code\":\"connection_not_found\",\"hint\":\"Check the connection ID and control location and confirm the connection has run.\"}\n"
+        "{\"code\":\"pipeline_not_found\",\"hint\":\"Check the pipeline ID and control location and confirm the pipeline has run.\"}\n"
     );
     assert!(orphan.starts_with("file://") && workspace.file("old.opus").exists());
 }
@@ -480,7 +479,7 @@ streams:
         required: [id]
 ";
 
-const CONNECTION_DOCUMENT: &str = "id: survey-memos-example
+const PIPELINE_DOCUMENT: &str = "id: survey-memos-example
 config: {tenant: example}
 network:
   insecure_http_hosts: [\"127.0.0.1:9\"]

@@ -7,7 +7,7 @@ fn object_store_delegates_to_an_injectable_storage_client() {
     let mut store = GcsObjectStore::new("example-bucket".into(), FakeStorage::default());
     store
         .put(
-            "staging/connection/run/attempt/stream-00000/part-00000.avro",
+            "staging/pipeline/run/attempt/stream-00000/part-00000.avro",
             vec![1],
             Duration::from_secs(1),
         )
@@ -16,7 +16,7 @@ fn object_store_delegates_to_an_injectable_storage_client() {
         store.client.requests,
         vec![(
             "example-bucket".into(),
-            "staging/connection/run/attempt/stream-00000/part-00000.avro".into(),
+            "staging/pipeline/run/attempt/stream-00000/part-00000.avro".into(),
             vec![1],
         )]
     );
@@ -70,7 +70,7 @@ fn commit_control_adapter_writes_record_before_pointer_cas() {
         &mut store,
         vec![PreparedStream {
             source_schema_observation: None,
-            connection_id: "conn".into(),
+            pipeline_id: "conn".into(),
             run_id: "run-1".into(),
             attempt_id: "attempt-1".into(),
             stream: "items".into(),
@@ -101,7 +101,7 @@ fn commit_control_adapter_writes_record_before_pointer_cas() {
         Duration::from_secs(2),
     )
     .unwrap();
-    assert_eq!(receipt.pointer_path, "connections/conn/commit-pointer.json");
+    assert_eq!(receipt.pointer_path, "pipelines/conn/commit-pointer.json");
     assert_eq!(receipt.prepared_path, "commits/conn/run-1/attempt-1.json");
     assert_eq!(store.client.requests.len(), 3);
     // The control records lie in the hidden area of the bucket.
@@ -129,9 +129,9 @@ fn a_first_claim_reads_the_pointer_at_its_one_path_and_nothing_outside_the_prefi
     // Objects with the pointer's name outside the control area of this prefix belong to someone
     // else: the claim neither reads nor refuses them.
     for name in [
-        "prefix/_runnel/connections/conn/commit-pointer.json",
-        "prefix/_runnel/control/connection-state/conn/commit-pointer.json",
-        "connections/conn/commit-pointer.json",
+        "prefix/_runnel/pipelines/conn/commit-pointer.json",
+        "prefix/_runnel/control/pipeline-state/conn/commit-pointer.json",
+        "pipelines/conn/commit-pointer.json",
     ] {
         store.client.control.insert(
             format!("bucket/{name}"),
@@ -230,7 +230,7 @@ fn pointer_reader_verifies_referenced_output_generation_and_digest() {
         &mut store,
         vec![PreparedStream {
             source_schema_observation: None,
-            connection_id: "conn".into(),
+            pipeline_id: "conn".into(),
             run_id: "r1".into(),
             attempt_id: "a1".into(),
             stream: "items".into(),
@@ -380,7 +380,7 @@ fn staging_garbage_is_listed_and_deleted_only_when_nothing_references_it() {
     });
     store
         .compare_and_swap(
-            "connections/conn/commit-pointer.json",
+            "pipelines/conn/commit-pointer.json",
             None,
             serde_json::to_vec(&pointer).unwrap(),
             Duration::from_secs(1),
@@ -464,7 +464,7 @@ fn garbage_store(parts: usize) -> GcsObjectStore<Spy> {
     }
     store
         .compare_and_swap(
-            "connections/conn/commit-pointer.json",
+            "pipelines/conn/commit-pointer.json",
             None,
             serde_json::to_vec(&serde_json::json!({
                 "schema_version": runnel_core::commit::POINTER_SCHEMA_VERSION
@@ -650,7 +650,7 @@ fn garbage_store_with_a_view_segment(parts: usize, segment_exists: bool) -> GcsO
     let mut store = garbage_store(parts);
     let segment = serde_json::to_vec(&runnel_core::commit::ViewSegment {
         schema_version: runnel_core::commit::VIEW_SEGMENT_SCHEMA_VERSION,
-        connection_id: "conn".into(),
+        pipeline_id: "conn".into(),
         stream: "items".into(),
         objects: vec![runnel_core::commit::ObjectRef {
             path: "base/_runnel/staging/conn/published/attempt/stream-00000/part-00000.avro".into(),
@@ -682,16 +682,13 @@ fn garbage_store_with_a_view_segment(parts: usize, segment_exists: bool) -> GcsO
         }}
     });
     let pointer_generation = store
-        .read(
-            "connections/conn/commit-pointer.json",
-            Duration::from_secs(1),
-        )
+        .read("pipelines/conn/commit-pointer.json", Duration::from_secs(1))
         .unwrap()
         .unwrap()
         .generation;
     store
         .compare_and_swap(
-            "connections/conn/commit-pointer.json",
+            "pipelines/conn/commit-pointer.json",
             Some(pointer_generation),
             serde_json::to_vec(&pointer).unwrap(),
             Duration::from_secs(1),
@@ -852,12 +849,12 @@ fn an_unreadable_history_deletes_nothing() {
     let mut store = garbage_store(3);
     // A pointer that names an archive segment nobody stored: the references are unknowable.
     store.client.inner.control.insert(
-        "bucket/base/_runnel/control/connections/conn/commit-pointer.json".into(),
+        "bucket/base/_runnel/control/pipelines/conn/commit-pointer.json".into(),
         VersionedObject {
             bytes: serde_json::to_vec(&serde_json::json!({
                 "schema_version": runnel_core::commit::POINTER_SCHEMA_VERSION_ARCHIVED,
                 "archive_head": {
-                    "path": format!("connections/conn/pointer-archive/1-{}.json", "a".repeat(64)),
+                    "path": format!("pipelines/conn/pointer-archive/1-{}.json", "a".repeat(64)),
                     "generation": 1,
                     "sha256": "a".repeat(64),
                     "bytes": 10,
@@ -887,27 +884,27 @@ fn the_control_store_lists_with_sizes_and_deletes_one_exact_generation() {
     assert!(store.collects_objects());
     let first = store
         .create_immutable(
-            "connections/conn/run-index/root-1-a.json",
+            "pipelines/conn/run-index/root-1-a.json",
             b"12345".to_vec(),
             timeout,
         )
         .unwrap();
     store
         .create_immutable(
-            "connections/conn/run-index/page-16-0-b.json",
+            "pipelines/conn/run-index/page-16-0-b.json",
             b"123".to_vec(),
             timeout,
         )
         .unwrap();
     store
         .create_immutable(
-            "connections/other/run-index/root-1-c.json",
+            "pipelines/other/run-index/root-1-c.json",
             b"1".to_vec(),
             timeout,
         )
         .unwrap();
     let listed = store
-        .list_objects("connections/conn/run-index/", 10, timeout)
+        .list_objects("pipelines/conn/run-index/", 10, timeout)
         .unwrap();
     assert_eq!(
         listed
@@ -915,23 +912,23 @@ fn the_control_store_lists_with_sizes_and_deletes_one_exact_generation() {
             .map(|object| (object.path.as_str(), object.bytes))
             .collect::<Vec<_>>(),
         vec![
-            ("connections/conn/run-index/page-16-0-b.json", 3),
-            ("connections/conn/run-index/root-1-a.json", 5)
+            ("pipelines/conn/run-index/page-16-0-b.json", 3),
+            ("pipelines/conn/run-index/root-1-a.json", 5)
         ]
     );
     assert!(
         store
             .client
             .output
-            .contains_key("bucket/_runnel/control/connections/conn/run-index/root-1-a.json"),
+            .contains_key("bucket/_runnel/control/pipelines/conn/run-index/root-1-a.json"),
         "a control record is an object of the hidden area"
     );
     assert_eq!(
-        store.list_objects("connections/conn/run-index/", 1, timeout),
+        store.list_objects("pipelines/conn/run-index/", 1, timeout),
         Err(CommitError::StagingLimitExceeded)
     );
     // A stale generation deletes nothing; the exact one deletes the object.
-    let path = "connections/conn/run-index/root-1-a.json";
+    let path = "pipelines/conn/run-index/root-1-a.json";
     assert_eq!(
         store.delete_object_generation(path, first + 100, timeout),
         Ok(false)
@@ -946,7 +943,7 @@ fn the_control_store_lists_with_sizes_and_deletes_one_exact_generation() {
     );
     assert_eq!(
         store
-            .list_objects("connections/conn/run-index/", 10, timeout)
+            .list_objects("pipelines/conn/run-index/", 10, timeout)
             .unwrap()
             .len(),
         1
@@ -954,7 +951,7 @@ fn the_control_store_lists_with_sizes_and_deletes_one_exact_generation() {
 }
 
 #[test]
-fn control_records_lie_under_the_prefix_and_another_prefix_does_not_find_the_connection() {
+fn control_records_lie_under_the_prefix_and_another_prefix_does_not_find_the_pipeline() {
     use runnel_core::commit::CommitControlPort;
     let timeout = Duration::from_secs(1);
     let mut store =
@@ -972,28 +969,28 @@ fn control_records_lie_under_the_prefix_and_another_prefix_does_not_find_the_con
         store
             .client
             .output
-            .contains_key("bucket/herbarium/_runnel/control/connections/conn/commit-pointer.json")
+            .contains_key("bucket/herbarium/_runnel/control/pipelines/conn/commit-pointer.json")
     );
     let location = store.control_location();
     assert_eq!(
-        crate::require_connection(&mut store, &location, "conn", timeout),
+        crate::require_pipeline(&mut store, &location, "conn", timeout),
         Ok(())
     );
-    // The same bucket opened without the prefix, or under another one, has no such connection: a
+    // The same bucket opened without the prefix, or under another one, has no such pipeline: a
     // tool refuses instead of treating it as new.
     let fake = std::mem::take(&mut store.client);
     let mut elsewhere = GcsObjectStore::new("bucket".into(), fake).in_prefix("other");
     let location = elsewhere.control_location();
     assert_eq!(
-        crate::require_connection(&mut elsewhere, &location, "conn", timeout),
-        Err(crate::ConnectionLookup::NotFound {
+        crate::require_pipeline(&mut elsewhere, &location, "conn", timeout),
+        Err(crate::PipelineLookup::NotFound {
             location: "gs://bucket/other/_runnel/".into()
         })
     );
-    let refusal = crate::require_connection(&mut elsewhere, &location, "conn", timeout)
+    let refusal = crate::require_pipeline(&mut elsewhere, &location, "conn", timeout)
         .unwrap_err()
         .to_string();
-    assert!(refusal.starts_with("connection_not_found"), "{refusal}");
+    assert!(refusal.starts_with("pipeline_not_found"), "{refusal}");
 }
 
 #[test]
@@ -1046,7 +1043,7 @@ fn the_hidden_area_writes_only_staging_and_control() {
         "the hidden area holds staging and control and nothing else"
     );
     for legacy in [
-        "connections/",
+        "pipelines/",
         "runs/",
         "commits/",
         "outcomes/",

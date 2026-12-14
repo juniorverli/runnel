@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "binary": "runnel-mcp",
-  "version": "0.1.0-rc.1",
+  "version": "0.1.0-rc.3",
   "global_arguments": [
     {
       "long": "--json",
@@ -27,14 +27,14 @@
           "value_type": "path",
           "required": true,
           "repeatable": false,
-          "help": "The working directory. Every path a tool receives, and every document a connection links, must be inside it; a path that leaves it is refused"
+          "help": "The working directory. Every path a tool receives, and every document a pipeline links, must be inside it; a path that leaves it is refused"
         },
         {
           "long": "--allow-effects",
           "value_type": "boolean",
           "required": false,
           "repeatable": false,
-          "help": "Offer tools with effects, such as creating Connections, running Connections and changing state. Without this flag those calls are refused. Requires --audit-log"
+          "help": "Offer tools with effects, such as creating Pipelines, running Pipelines and changing state. Without this flag those calls are refused. Requires --audit-log"
         },
         {
           "long": "--audit-log",
@@ -45,12 +45,12 @@
           "help": "Append one JSON line to this file for every tool call: the time, the tool, its arguments with every `--secret-env` value masked, the effect, the outcome and how long it took. A relative path is read from the working directory. Required with `--allow-effects`. The server refuses a log inside the working directory or inside a path an allow-list names, links followed, because a tool could read or change it there"
         },
         {
-          "long": "--allow-connection",
+          "long": "--allow-pipeline",
           "value_name": "PATH",
           "value_type": "path",
           "required": false,
           "repeatable": true,
-          "help": "Let a tool load only this Connection document, a path from the working directory. Repeat for several. Without one, a tool loads any Connection inside the working directory"
+          "help": "Let a tool load only this Pipeline document, a path from the working directory. Repeat for several. Without one, a tool loads any Pipeline inside the working directory"
         },
         {
           "long": "--allow-destination-location",

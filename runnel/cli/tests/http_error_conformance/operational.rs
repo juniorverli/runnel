@@ -30,7 +30,7 @@ fn paginated_read(fixture: &Fixture, kind: &str, header: &str, collision: bool) 
     )
     .unwrap();
     std::fs::write(
-        fixture.dir.join("connection.json"),
+        fixture.dir.join("pipeline.json"),
         serde_json::to_vec(&json!({
             "id":"operational-headers", "streams":[{"name":"items","sync_mode":"full_refresh"}],
             "limits":{"deadline_seconds":20,"max_retries":0,"max_requests":2}
@@ -48,10 +48,10 @@ fn paginated_read(fixture: &Fixture, kind: &str, header: &str, collision: bool) 
                     .join("source.json")
                     .to_string_lossy()
                     .into_owned(),
-                "--connection".to_owned(),
+                "--pipeline".to_owned(),
                 fixture
                     .dir
-                    .join("connection.json")
+                    .join("pipeline.json")
                     .to_string_lossy()
                     .into_owned(),
             ]))

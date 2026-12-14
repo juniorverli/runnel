@@ -99,7 +99,7 @@ pub(super) fn expand_conditional_streams(
         let include = condition_value.as_bool().ok_or_else(|| {
             ValidationFailure(vec![diagnostic(
                 "RNL-SOURCE-CONFIG-INVALID",
-                "connection",
+                "pipeline",
                 "/config",
                 "A ConditionalStreams condition must evaluate to a boolean.",
             )])

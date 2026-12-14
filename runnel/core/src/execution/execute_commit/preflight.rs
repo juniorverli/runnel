@@ -85,7 +85,7 @@ impl ExecutionPlan {
     pub fn preflight_single_stream_commit(
         &self,
         store: &mut impl crate::commit::CommitControlPort,
-        connection_id: &str,
+        pipeline_id: &str,
         timeout: Duration,
     ) -> std::result::Result<usize, crate::commit::CommitError> {
         let index = self
@@ -106,7 +106,7 @@ impl ExecutionPlan {
             .ok_or(crate::commit::CommitError::InvalidPreparedOutput)?;
         crate::commit::preflight_full_refresh(
             store,
-            connection_id,
+            pipeline_id,
             &self.selected_stream_keys[0],
             identity,
             mode,
@@ -120,7 +120,7 @@ impl ExecutionPlan {
     pub(in crate::execution) fn preflight_selected_streams(
         &self,
         store: &mut impl crate::commit::CommitControlPort,
-        connection_id: &str,
+        pipeline_id: &str,
         limits: &Limits,
         timeout: Duration,
     ) -> std::result::Result<Vec<StreamCommitPreflight>, crate::commit::CommitError> {
@@ -138,7 +138,7 @@ impl ExecutionPlan {
                 .ok_or(crate::commit::CommitError::InvalidPreparedOutput)?;
             // Record the schema this stream writes under, so a later run that only adds
             // optional columns can show it continues the same view. Best effort: a schema that
-            // cannot be recorded (too large, a store error) only keeps the connection strict.
+            // cannot be recorded (too large, a store error) only keeps the pipeline strict.
             if let Some(mapper) = self
                 .mapper_of(index)
                 .filter(|mapper| mapper.identity() == *identity)
@@ -146,7 +146,7 @@ impl ExecutionPlan {
             {
                 let _ = crate::commit::record_output_schema(
                     store,
-                    connection_id,
+                    pipeline_id,
                     identity,
                     mapper.identity_document(),
                     timeout,
@@ -160,7 +160,7 @@ impl ExecutionPlan {
                 let definition = self.stream_definition(index);
                 super::drift::check(
                     store,
-                    connection_id,
+                    pipeline_id,
                     stream_key,
                     mode,
                     super::drift::Current {
@@ -176,14 +176,14 @@ impl ExecutionPlan {
                 SyncMode::FullRefresh => {
                     crate::commit::preflight_with_scope_tuning(
                         store,
-                        connection_id,
+                        pipeline_id,
                         identity,
                         self.scope_tuning_predecessors.get(&index),
                         timeout,
                         |store, identity| {
                             crate::commit::preflight_full_refresh(
                                 store,
-                                connection_id,
+                                pipeline_id,
                                 stream_key,
                                 identity,
                                 mode,
@@ -212,14 +212,14 @@ impl ExecutionPlan {
                         .ok_or(crate::commit::CommitError::CursorIdentityMismatch)?;
                     let preflight = crate::commit::preflight_with_scope_tuning(
                         store,
-                        connection_id,
+                        pipeline_id,
                         identity,
                         self.scope_tuning_predecessors.get(&index),
                         timeout,
                         |store, identity| {
                             crate::commit::preflight_incremental(
                                 store,
-                                connection_id,
+                                pipeline_id,
                                 stream_key,
                                 identity,
                                 cursor_identity,
@@ -237,14 +237,14 @@ impl ExecutionPlan {
                     {
                         crate::commit::resolve_stream_view_for_read(
                             store,
-                            connection_id,
+                            pipeline_id,
                             stream_key,
                             timeout,
                         )?
                         .map(|view| {
                             if !crate::commit::view_continues_under(
                                 store,
-                                connection_id,
+                                pipeline_id,
                                 &view.identity,
                                 view.identity_reset,
                                 identity,
@@ -280,7 +280,7 @@ impl ExecutionPlan {
                     let appends_delta = interval > 1
                         && !previous_objects.is_empty()
                         && !half_full
-                        && view_runs(&previous_objects, connection_id) < interval as usize;
+                        && view_runs(&previous_objects, pipeline_id) < interval as usize;
                     result.push((
                         index,
                         crate::commit::SourceSyncMode::Incremental,

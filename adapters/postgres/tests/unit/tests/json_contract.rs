@@ -124,7 +124,7 @@ fn local_postgres_datetime_cursor_resumes_with_typed_bounds() {
         document["streams"][0]["cursor_field"] = json!("updated_at");
         document["streams"][0]["cursor_kind"] = json!("datetime");
         register().unwrap();
-        let plan = compile_document(&document, &connection()).unwrap();
+        let plan = compile_document(&document, &pipeline()).unwrap();
         let mut sink = Collect(Vec::new());
         let outcome = execute_with(
             &plan,
@@ -213,7 +213,7 @@ fn local_postgres_integer_cursor_boundaries() {
     db.batch_execute("DROP TABLE IF EXISTS runnel_json_ties; CREATE TABLE runnel_json_ties (id bigint PRIMARY KEY, seq bigint NOT NULL, doc jsonb); INSERT INTO runnel_json_ties VALUES (1,10,'{}'),(2,10,'{}')").unwrap();
     let mut tied_source = source("runnel_json_ties");
     tied_source["streams"][0]["cursor_field"] = json!("seq");
-    let tied_plan = compile_document(&tied_source, &connection()).unwrap();
+    let tied_plan = compile_document(&tied_source, &pipeline()).unwrap();
     let mut sink = Collect(Vec::new());
     let first = execute_with(
         &tied_plan,
@@ -290,12 +290,12 @@ fn local_postgres_json_row_batch_and_run_budgets() {
     let mut second = multi["streams"][0].clone();
     second["name"] = json!("second");
     multi["streams"].as_array_mut().unwrap().push(second);
-    let mut connection = connection();
-    connection["streams"]
+    let mut pipeline = pipeline();
+    pipeline["streams"]
         .as_array_mut()
         .unwrap()
         .push(json!({"name":"second","sync_mode":"incremental"}));
-    let multi = compile_document(&multi, &connection).unwrap();
+    let multi = compile_document(&multi, &pipeline).unwrap();
     let limits = Limits {
         total_bytes: 600_000,
         ..limits

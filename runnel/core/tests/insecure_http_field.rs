@@ -1,15 +1,15 @@
 //! A Source's `network.insecure_http_hosts` names the hosts it may reach over plain `http://`,
 //! and `network.extra_ca_file` adds trust roots for HTTPS with a private CA. Both are Source fields
 //! beside `network.allow_hosts`: validated offline, carried through the three-document form, read
-//! before the connection loads, and declared by the connection schema. No field switches the
+//! before the pipeline loads, and declared by the pipeline schema. No field switches the
 //! check of a certificate off.
 #![cfg_attr(not(feature = "airbyte-import"), allow(dead_code, unused_imports))]
-#[path = "../../../dev/test-fixtures/src/connection.rs"]
-mod fixture_connection;
+#[path = "../../../dev/test-fixtures/src/pipeline.rs"]
+mod fixture_pipeline;
 
 mod common;
 
-use runnel_core::{ValidationFailure, read_connection_transport};
+use runnel_core::{ValidationFailure, read_pipeline_transport};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
@@ -67,7 +67,7 @@ fn destination() -> String {
     .to_string()
 }
 
-fn connection(extra: Value) -> String {
+fn pipeline(extra: Value) -> String {
     let mut document = json!({
         "id": "insecure-example",
         "streams": [{"name": "items", "sync_mode": "full_refresh"}],
@@ -83,8 +83,8 @@ fn validate_with(name: &str, url_base: &str, extra: Value) -> Result<(), Validat
     let dir = fixture_dir(name);
     let source = write(&dir.join("manifest.json"), &manifest(url_base));
     let destination = write(&dir.join("destination.json"), &destination());
-    let connection = write(&dir.join("connection.json"), &connection(extra));
-    fixture_connection::load(&source, &connection, &destination).map(|_| ())
+    let pipeline = write(&dir.join("pipeline.json"), &pipeline(extra));
+    fixture_pipeline::load(&source, &pipeline, &destination).map(|_| ())
 }
 
 fn found(failure: &ValidationFailure) -> Vec<(&'static str, &'static str, String)> {
@@ -169,7 +169,7 @@ fn a_malformed_entry_is_reported_at_its_index_and_nothing_else_is() {
         found(&failure),
         [(
             HOSTS_INVALID,
-            "connection",
+            "pipeline",
             "/source/network/insecure_http_hosts/1".to_owned()
         )],
         "{failure}"
@@ -191,7 +191,7 @@ fn a_relative_or_malformed_extra_ca_file_is_reported() {
             found(&failure),
             [(
                 CA_INVALID,
-                "connection",
+                "pipeline",
                 "/source/network/extra_ca_file".to_owned()
             )],
             "{failure}"
@@ -224,11 +224,7 @@ fn no_field_disables_certificate_verification() {
         .expect_err(key);
         assert_eq!(
             found(&failure),
-            [(
-                "RNL-DOCUMENT-UNKNOWN-FIELD",
-                "connection",
-                format!("/{key}")
-            )],
+            [("RNL-DOCUMENT-UNKNOWN-FIELD", "pipeline", format!("/{key}"))],
             "{key}"
         );
         let failure = validate_with(
@@ -241,7 +237,7 @@ fn no_field_disables_certificate_verification() {
             found(&failure),
             [(
                 "RNL-DOCUMENT-UNKNOWN-FIELD",
-                "connection",
+                "pipeline",
                 format!("/source/network/{key}")
             )],
             "{key}"
@@ -249,21 +245,21 @@ fn no_field_disables_certificate_verification() {
     }
 }
 
-/// A Connection document named `<name>.json` in the bundle `dir`, whose `source.network` block is
+/// A Pipeline document named `<name>.json` in the bundle `dir`, whose `source.network` block is
 /// `network`.
 fn linked(dir: &Path, name: &str, network: Value) -> PathBuf {
     let manifests = dir.join("manifests/insecure-source");
     std::fs::create_dir_all(&manifests).expect("a manifests folder");
-    std::fs::create_dir_all(dir.join("connections")).expect("a connections folder");
+    std::fs::create_dir_all(dir.join("pipelines")).expect("a pipelines folder");
     write(
         &manifests.join("manifest.yaml"),
         &manifest("https://assets.example.internal/api/v1"),
     );
     write(
-        &dir.join(format!("connections/{name}.json")),
+        &dir.join(format!("pipelines/{name}.json")),
         &json!({
             "api_version": "runnel/v1",
-            "kind": "connection",
+            "kind": "pipeline",
             "id": "insecure-example",
             "source": {"manifest": "insecure-source", "network": network},
             "destination": {"manifest": "gcs", "config": {"bucket": "example-bucket", "format": "avro"}},
@@ -285,7 +281,7 @@ fn the_pre_load_reader_gives_the_strict_default_when_unreadable_or_invalid() {
             "extra_ca_file": "/etc/runnel/private-ca.pem"
         }),
     );
-    let settings = read_connection_transport(Some(&path));
+    let settings = read_pipeline_transport(Some(&path));
     assert_eq!(settings.egress_allow_hosts, ["10.1.2.3"]);
     assert_eq!(
         settings.insecure_http_hosts.entries(),
@@ -296,23 +292,23 @@ fn the_pre_load_reader_gives_the_strict_default_when_unreadable_or_invalid() {
         Some(PathBuf::from("/etc/runnel/private-ca.pem"))
     );
 
-    let missing = read_connection_transport(Some(&dir.join("missing.json")));
+    let missing = read_pipeline_transport(Some(&dir.join("missing.json")));
     assert!(missing.insecure_http_hosts.is_empty() && missing.extra_ca_file.is_none());
     let invalid = linked(
         &dir,
         "invalid",
         json!({"insecure_http_hosts": ["https://x"], "extra_ca_file": "ca.pem"}),
     );
-    let settings = read_connection_transport(Some(&invalid));
+    let settings = read_pipeline_transport(Some(&invalid));
     assert!(settings.insecure_http_hosts.is_empty() && settings.extra_ca_file.is_none());
 }
 
 #[test]
-fn the_connection_schema_declares_both_fields() {
+fn the_pipeline_schema_declares_both_fields() {
     let path =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/runnel-connection.schema.json");
-    let text = std::fs::read_to_string(&path).expect("the connection schema");
-    let schema: Value = serde_json::from_str(&text).expect("the connection schema is JSON");
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/runnel-pipeline.schema.json");
+    let text = std::fs::read_to_string(&path).expect("the pipeline schema");
+    let schema: Value = serde_json::from_str(&text).expect("the pipeline schema is JSON");
     let hosts = &schema["properties"]["source"]["properties"]["network"]["properties"]["insecure_http_hosts"];
     assert_eq!(hosts["type"], "array");
     assert_eq!(hosts["maxItems"], 16);
@@ -325,7 +321,7 @@ fn the_connection_schema_declares_both_fields() {
     let document = |extra: Value| {
         let mut document = json!({
             "api_version": "runnel/v1",
-            "kind": "connection",
+            "kind": "pipeline",
             "id": "insecure-example",
             "source": {"manifest": "insecure-source"},
             "streams": [{"name": "items", "sync_mode": "full_refresh"}],

@@ -5,12 +5,12 @@
 //!
 //! The origin runs through the real object run path into an in-memory bucket, its control records
 //! under `<prefix>/_runnel/` as the GCS store keeps them, and its flat parts are published after the
-//! commit. The derived connection is defined inline in this fixture: its connection, its SQL and its
+//! commit. The derived pipeline is defined inline in this fixture: its pipeline, its SQL and its
 //! destination, read once through a `runnel-view` source over the committed view and once through a
 //! `files` source over the published `raw/` folder.
 
-#[path = "../../../dev/test-fixtures/src/connection.rs"]
-mod fixture_connection;
+#[path = "../../../dev/test-fixtures/src/pipeline.rs"]
+mod fixture_pipeline;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -35,17 +35,17 @@ use sha2::{Digest, Sha256};
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_BYTES: usize = 8 * 1024 * 1024;
-/// The origin connection, its destination prefix and its raw folders, as a prefixed service names them.
+/// The origin pipeline, its destination prefix and its raw folders, as a prefixed service names them.
 const ORIGIN: &str = "herbarium-surveys";
 const ORIGIN_BUCKET: &str = "example-bucket";
 const ORIGIN_PREFIX: &str = "surveys";
 const RAW_PATH: &str = "surveys";
 const STREAM: &str = "survey_details";
 const RAW_NAME: &str = "surveys";
-/// The derived connection's bucket.
+/// The derived pipeline's bucket.
 const DERIVED_BUCKET: &str = "derived-bucket";
 
-const DERIVED_CONNECTION_YAML: &str = "\
+const DERIVED_PIPELINE_YAML: &str = "\
 id: herbarium-surveys-derived
 streams:
   - name: survey_details
@@ -146,7 +146,7 @@ const DERIVED_ORIGIN_YAML: &str = "\
 api_version: runnel/v1
 kind: runnel-view
 origin:
-  connection_id: herbarium-surveys
+  pipeline_id: herbarium-surveys
   bucket: example-bucket
   format: parquet
 streams:
@@ -416,7 +416,7 @@ impl runnel_iceberg::TableObjectRead for Prefixed {
     }
 }
 
-/// The derived connection's stores: the control records under its destination prefix, the objects
+/// The derived pipeline's stores: the control records under its destination prefix, the objects
 /// by their full names.
 struct DerivedStores(Bucket);
 
@@ -563,7 +563,7 @@ fn write_json(dir: &Path, name: &str, value: &Value) {
     std::fs::write(dir.join(name), serde_json::to_vec(value).unwrap()).unwrap();
 }
 
-/// The origin connection, loaded as the deployed service's documents shape it.
+/// The origin pipeline, loaded as the deployed service's documents shape it.
 fn origin_loaded(dir: &Path) -> runnel_core::ValidatedConfiguration {
     let schema = json!({"type": "object", "additionalProperties": true, "properties": {
         "surveyId": {"type": "string"},
@@ -594,7 +594,7 @@ fn origin_loaded(dir: &Path) -> runnel_core::ValidatedConfiguration {
     );
     write_json(
         dir,
-        "connection.json",
+        "pipeline.json",
         &json!({
             "id": ORIGIN,
             "streams": [{
@@ -615,9 +615,9 @@ fn origin_loaded(dir: &Path) -> runnel_core::ValidatedConfiguration {
             "write_mode": "append", "schema": {"type": "object", "additionalProperties": true}
         }),
     );
-    fixture_connection::load(
+    fixture_pipeline::load(
         &dir.join("source.json"),
-        &dir.join("connection.json"),
+        &dir.join("pipeline.json"),
         &dir.join("destination.json"),
     )
     .unwrap_or_else(|failure| panic!("origin admission failed: {failure:?}"))
@@ -681,11 +681,11 @@ fn world(days: &[&str], per_day: usize) -> World {
     register();
     let origin = Bucket::default();
     *ORIGIN_STORE.lock().unwrap() = Some(origin.clone());
-    // The world directory is the `connections` folder of a bundle: each project is a folder of
+    // The world directory is the `pipelines` folder of a bundle: each project is a folder of
     // it, and its manifest is `manifests/<project>/manifest.yaml` beside the folder.
     let dir = std::env::temp_dir()
         .join(format!("transform-raw-layout-{}", uuid::Uuid::new_v4()))
-        .join("connections");
+        .join("pipelines");
     std::fs::create_dir_all(dir.join("origin")).unwrap();
     let loaded = origin_loaded(&dir.join("origin"));
     let mut number = 0;
@@ -708,7 +708,7 @@ fn world(days: &[&str], per_day: usize) -> World {
 
 fn example(file: &str) -> String {
     match file {
-        "connection.yaml" => DERIVED_CONNECTION_YAML.to_owned(),
+        "pipeline.yaml" => DERIVED_PIPELINE_YAML.to_owned(),
         "survey_readings.sql" => DERIVED_SQL.to_owned(),
         "destination.yaml" => DERIVED_DESTINATION_YAML.to_owned(),
         "origin.yaml" => DERIVED_ORIGIN_YAML.to_owned(),
@@ -716,12 +716,12 @@ fn example(file: &str) -> String {
     }
 }
 
-/// The example project in `dir` (a folder of the bundle's `connections`), with the example's
-/// connection, SQL and destination values (in the test bucket), over `source`: a `runnel-view` or
+/// The example project in `dir` (a folder of the bundle's `pipelines`), with the example's
+/// pipeline, SQL and destination values (in the test bucket), over `source`: a `runnel-view` or
 /// `files` manifest, kept under the id of the project folder.
 fn write_project(dir: &Path, source: &str) {
-    use runnel_core::documents::{CONNECTION_OWNED_DESTINATION_FIELDS, read_document_value};
-    std::fs::write(dir.join("raw-connection.yaml"), example("connection.yaml")).unwrap();
+    use runnel_core::documents::{PIPELINE_OWNED_DESTINATION_FIELDS, read_document_value};
+    std::fs::write(dir.join("raw-pipeline.yaml"), example("pipeline.yaml")).unwrap();
     std::fs::write(
         dir.join("survey_readings.sql"),
         example("survey_readings.sql"),
@@ -736,15 +736,14 @@ fn write_project(dir: &Path, source: &str) {
     let manifest = dir.join("../../manifests").join(id);
     std::fs::create_dir_all(&manifest).unwrap();
     std::fs::write(manifest.join("manifest.yaml"), source).unwrap();
-    let mut connection =
-        read_document_value(&dir.join("raw-connection.yaml"), "connection").unwrap();
+    let mut pipeline = read_document_value(&dir.join("raw-pipeline.yaml"), "pipeline").unwrap();
     let mut settings =
         read_document_value(&dir.join("raw-destination.yaml"), "destination").unwrap();
-    if let (Some(fields), Some(settings)) = (connection.as_object_mut(), settings.as_object_mut()) {
+    if let (Some(fields), Some(settings)) = (pipeline.as_object_mut(), settings.as_object_mut()) {
         fields.insert("api_version".into(), json!("runnel/v1"));
-        fields.insert("kind".into(), json!("connection"));
+        fields.insert("kind".into(), json!("pipeline"));
         fields.insert("source".into(), json!({"manifest": id}));
-        for field in CONNECTION_OWNED_DESTINATION_FIELDS {
+        for field in PIPELINE_OWNED_DESTINATION_FIELDS {
             if let Some(value) = settings.remove(*field) {
                 fields.entry("output").or_insert_with(|| json!({}))[field] = value;
             }
@@ -756,8 +755,8 @@ fn write_project(dir: &Path, source: &str) {
         );
     }
     std::fs::write(
-        dir.join("connection.json"),
-        serde_json::to_vec(&connection).unwrap(),
+        dir.join("pipeline.json"),
+        serde_json::to_vec(&pipeline).unwrap(),
     )
     .unwrap();
 }
@@ -783,7 +782,7 @@ fn files_source() -> String {
 fn transform_run(world: &World, project: &str, key: &str) -> (u8, Value, String) {
     let mut console = Collect::default();
     let args = RunArgs {
-        connection: Some(world.dir.join(project).join("connection.json")),
+        pipeline: Some(world.dir.join(project).join("pipeline.json")),
         idempotency_key: Some(key.to_owned()),
         json: true,
         ..RunArgs::default()
@@ -836,7 +835,7 @@ impl runnel_runtime::derived::publication::PublicationDriver for BucketPublicati
 fn transform_run_published(world: &World, project: &str, key: &str) -> (u8, Value, String) {
     let mut console = Collect::default();
     let args = RunArgs {
-        connection: Some(world.dir.join(project).join("connection.json")),
+        pipeline: Some(world.dir.join(project).join("pipeline.json")),
         idempotency_key: Some(key.to_owned()),
         json: true,
         ..RunArgs::default()
@@ -859,10 +858,10 @@ fn project(world: &World, name: &str, adapter: &str, source: &str) {
     write_project(&dir, source);
 }
 
-/// Every row of the derived `survey_readings` table of the connection `connection`.
-fn readings(world: &World, connection: &str) -> Vec<Value> {
+/// Every row of the derived `survey_readings` table of the pipeline `pipeline`.
+fn readings(world: &World, pipeline: &str) -> Vec<Value> {
     let mut control = world.derived.control("herbarium-surveys-derived/");
-    let output = format!("{connection}--survey_readings");
+    let output = format!("{pipeline}--survey_readings");
     let Some(view) = commit::resolve_stream_view(
         &mut control,
         &output,
@@ -908,7 +907,7 @@ fn the_fixture_has_the_deployed_layout() {
         world
             .origin
             .get(&format!(
-                "{ORIGIN_PREFIX}/_runnel/control/connections/{ORIGIN}/commit-pointer.json"
+                "{ORIGIN_PREFIX}/_runnel/control/pipelines/{ORIGIN}/commit-pointer.json"
             ))
             .is_some(),
         "the control records lie under the prefix's hidden root"
@@ -955,18 +954,18 @@ fn the_example_derived_reads_a_prefixed_flat_parts_origin_through_runnel_view() 
     );
 }
 
-// ---- a new connection over an older one's raw folder -----------------------------------------------
+// ---- a new pipeline over an older one's raw folder -----------------------------------------------
 
 /// The example derived, published as flat parts under `raw_path`, in the project `name`.
-fn flat_parts_project(world: &World, name: &str, connection_id: &str, raw_path: &str) {
-    flat_parts_project_over(world, name, connection_id, raw_path, "view", &view_source());
+fn flat_parts_project(world: &World, name: &str, pipeline_id: &str, raw_path: &str) {
+    flat_parts_project_over(world, name, pipeline_id, raw_path, "view", &view_source());
 }
 
 /// [`flat_parts_project`] over the source `adapter` reads from `source`.
 fn flat_parts_project_over(
     world: &World,
     name: &str,
-    connection_id: &str,
+    pipeline_id: &str,
     raw_path: &str,
     adapter: &str,
     source: &str,
@@ -979,21 +978,21 @@ fn flat_parts_project_over(
         change(&mut document);
         std::fs::write(&path, serde_json::to_vec(&document).unwrap()).unwrap();
     };
-    edit("connection.json", &|connection| {
-        connection["destination"]["config"]["layout"] = json!("flat_parts");
-        connection["id"] = json!(connection_id);
-        connection["output"]["raw_path"] = json!(raw_path);
+    edit("pipeline.json", &|pipeline| {
+        pipeline["destination"]["config"]["layout"] = json!("flat_parts");
+        pipeline["id"] = json!(pipeline_id);
+        pipeline["output"]["raw_path"] = json!(raw_path);
     });
 }
 
 // The derived output is published as flat parts. This harness has no storage that a client could
-// reach, so the connection publishes through `BucketPublication`: the production driver's
+// reach, so the pipeline publishes through `BucketPublication`: the production driver's
 // publication, with the in-memory derived bucket as the data store, under the budget the stage gives
 // it. Against an unreachable store the production driver ends its publication by that budget and the
 // run succeeds with the publication pending; `transform_run.rs` and the runtime's `flat_parts_run.rs`
-// hold that proof. What this test holds is the refusal of a second connection over the same raw folder.
+// hold that proof. What this test holds is the refusal of a second pipeline over the same raw folder.
 #[test]
-fn a_new_connection_over_an_older_ones_raw_folder_is_refused_naming_the_cause_and_the_fix() {
+fn a_new_pipeline_over_an_older_ones_raw_folder_is_refused_naming_the_cause_and_the_fix() {
     let world = world(&["2026-11-20", "2026-11-21"], 3);
     flat_parts_project(&world, "first", "derived-first", "derived-readings");
     let (code, result, stderr) = transform_run_published(&world, "first", "first-1");
@@ -1003,10 +1002,10 @@ fn a_new_connection_over_an_older_ones_raw_folder_is_refused_naming_the_cause_an
     let owner = world
         .derived
         .get("herbarium-surveys-derived/_runnel/control/owners/derived-readings/survey_readings.json")
-        .expect("the first connection owns the raw folder")
+        .expect("the first pipeline owns the raw folder")
         .bytes;
 
-    // Another connection ID writes the same raw folder: refused, with the cause and the fix named.
+    // Another pipeline ID writes the same raw folder: refused, with the cause and the fix named.
     flat_parts_project(&world, "second", "derived-second", "derived-readings");
     let (code, result, stderr) = transform_run_published(&world, "second", "second-1");
     assert_eq!(code, 3, "{result} {stderr}");
@@ -1020,7 +1019,7 @@ fn a_new_connection_over_an_older_ones_raw_folder_is_refused_naming_the_cause_an
     );
     // The refusal itself (code, output and fix) is printed to the process stderr by the stage, which
     // the in-process console does not carry; the registry guard keeps its code registered.
-    // The protection holds: the owner is unchanged and the second connection wrote no row.
+    // The protection holds: the owner is unchanged and the second pipeline wrote no row.
     assert_eq!(
         world
             .derived
@@ -1032,7 +1031,7 @@ fn a_new_connection_over_an_older_ones_raw_folder_is_refused_naming_the_cause_an
     assert!(readings(&world, "derived-second").is_empty());
     assert_eq!(readings(&world, "derived-first").len(), rows.len());
 
-    // The fix the message names: the new connection's own raw_path.
+    // The fix the message names: the new pipeline's own raw_path.
     flat_parts_project(&world, "third", "derived-second", "derived-readings-second");
     let (code, result, stderr) = transform_run_published(&world, "third", "third-1");
     assert_eq!(code, 0, "{result} {stderr}");
@@ -1047,9 +1046,9 @@ fn a_new_connection_over_an_older_ones_raw_folder_is_refused_naming_the_cause_an
 /// console does not carry. The test binary runs the refusal test again as a child and reads that
 /// stderr, so the text the page promises is the text a person sees.
 #[test]
-fn the_refusal_of_a_second_connection_prints_its_code_and_the_fix_to_stderr() {
+fn the_refusal_of_a_second_pipeline_prints_its_code_and_the_fix_to_stderr() {
     const CHILD: &str =
-        "a_new_connection_over_an_older_ones_raw_folder_is_refused_naming_the_cause_and_the_fix";
+        "a_new_pipeline_over_an_older_ones_raw_folder_is_refused_naming_the_cause_and_the_fix";
     let output = std::process::Command::new(std::env::current_exe().unwrap())
         .args([CHILD, "--exact", "--nocapture", "--test-threads=1"])
         .output()
@@ -1064,9 +1063,9 @@ fn the_refusal_of_a_second_connection_prints_its_code_and_the_fix_to_stderr() {
         line.contains("/raw_path (output survey_readings)"),
         "{line}"
     );
-    assert!(line.contains("belongs to another connection"), "{line}");
+    assert!(line.contains("belongs to another pipeline"), "{line}");
     assert!(
-        line.contains("Set a raw_path of its own in the connection's output block"),
+        line.contains("Set a raw_path of its own in the pipeline's output block"),
         "{line}"
     );
 }
@@ -1164,7 +1163,7 @@ fn transform_run_switched(
 ) -> (u8, Value, String) {
     let mut console = Collect::default();
     let args = RunArgs {
-        connection: Some(world.dir.join(project).join("connection.json")),
+        pipeline: Some(world.dir.join(project).join("pipeline.json")),
         idempotency_key: Some(key.to_owned()),
         json: true,
         ..RunArgs::default()
@@ -1180,7 +1179,7 @@ fn transform_run_switched(
     (code, result, console.stderr)
 }
 
-/// The names of the published raw parts of the derived connection.
+/// The names of the published raw parts of the derived pipeline.
 fn derived_raw_parts(world: &World) -> Vec<String> {
     world
         .derived
@@ -1198,11 +1197,11 @@ fn derived_raw_rows(world: &World) -> Vec<Value> {
         .collect()
 }
 
-fn history_length(world: &World, connection: &str) -> usize {
+fn history_length(world: &World, pipeline: &str) -> usize {
     let mut control = world.derived.control("herbarium-surveys-derived/");
     let pointer = control
         .read(
-            &commit::pointer_path(&format!("{connection}--survey_readings")),
+            &commit::pointer_path(&format!("{pipeline}--survey_readings")),
             TIMEOUT,
         )
         .unwrap()
@@ -1308,8 +1307,8 @@ fn a_reused_key_finishes_the_raw_publication_a_flat_parts_output_left_pending() 
     );
 }
 
-/// The derived control, failing the commit of the connection's own pointer while `fail` is set: the
-/// outputs have committed by then, and the connection's run has not.
+/// The derived control, failing the commit of the pipeline's own pointer while `fail` is set: the
+/// outputs have committed by then, and the pipeline's run has not.
 struct FailOuterCommit {
     inner: Prefixed,
     fail: Arc<std::sync::atomic::AtomicBool>,
@@ -1400,15 +1399,15 @@ impl Stores for FailOuterStores {
 fn the_retry_of_a_committed_output_with_no_time_is_reported_pending_and_touches_nothing() {
     use runnel_runtime::derived::publication::{Catalogs, output_retry_shared};
     let (world, driver, history) = pending_raw_world("first-1");
-    let loaded = runnel_core::load_connection(
-        &world.dir.join("first").join("connection.json"),
+    let loaded = runnel_core::load_pipeline(
+        &world.dir.join("first").join("pipeline.json"),
         runnel_core::LoadScope::All,
         None,
     )
-    .expect("the connection loads");
+    .expect("the pipeline loads");
     let plan = runnel_transform_cli::transform::run::plan_of(&loaded)
         .expect("the block is valid")
-        .expect("the connection has a block");
+        .expect("the pipeline has a block");
     let outputs = runnel_transform_cli::transform::run::output_configurations(&loaded, &plan)
         .expect("the outputs load");
     assert!(
@@ -1480,7 +1479,7 @@ fn an_output_committed_earlier_gets_its_raw_publication_finished_by_the_next_run
     let run = |key: &str| {
         let mut console = Collect::default();
         let args = RunArgs {
-            connection: Some(world.dir.join("first").join("connection.json")),
+            pipeline: Some(world.dir.join("first").join("pipeline.json")),
             idempotency_key: Some(key.to_owned()),
             json: true,
             ..RunArgs::default()
@@ -1494,7 +1493,7 @@ fn an_output_committed_earlier_gets_its_raw_publication_finished_by_the_next_run
         );
         (code, console.stdout, console.stderr)
     };
-    // The output commits and its raw copy is refused; the connection's own commit then fails.
+    // The output commits and its raw copy is refused; the pipeline's own commit then fails.
     let (code, stdout, stderr) = run("first-1");
     assert_eq!(code, 3, "{stdout} {stderr}");
     assert!(derived_raw_parts(&world).is_empty());
@@ -1568,10 +1567,10 @@ fn a_non_deduplicating_input_still_bounds_each_publication_by_the_outer_lease() 
             adapter,
             &source,
         );
-        let path = world.dir.join("first").join("connection.json");
-        let mut connection: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-        connection["output"]["write_mode"] = json!(write_mode);
-        std::fs::write(&path, serde_json::to_vec(&connection).unwrap()).unwrap();
+        let path = world.dir.join("first").join("pipeline.json");
+        let mut pipeline: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        pipeline["output"]["write_mode"] = json!(write_mode);
+        std::fs::write(&path, serde_json::to_vec(&pipeline).unwrap()).unwrap();
         let given = Arc::new(Mutex::new(Vec::new()));
         let driver = Timed {
             inner: BucketPublication(world.derived.clone()),
@@ -1579,7 +1578,7 @@ fn a_non_deduplicating_input_still_bounds_each_publication_by_the_outer_lease() 
         };
         let mut console = Collect::default();
         let args = RunArgs {
-            connection: Some(path),
+            pipeline: Some(path),
             idempotency_key: Some("first-1".to_owned()),
             json: true,
             ..RunArgs::default()

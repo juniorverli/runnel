@@ -1,4 +1,4 @@
-//! The file columns of the `runnel` column profile. A stream that declares `files` in its connection
+//! The file columns of the `runnel` column profile. A stream that declares `files` in its pipeline
 //! gets these columns on the row of the record that owns the file, and no other stream does. The row
 //! never holds the download URL.
 //!

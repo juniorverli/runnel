@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 use std::{collections::BTreeMap, time::Duration};
 use support::{FixtureDir, Store};
 
-const CONNECTION: &str = "order-details-incremental-retry";
+const PIPELINE: &str = "order-details-incremental-retry";
 const STREAM: &str = "[null,\"order_details\"]";
 const PAGE_TOKEN: &str = "next-orders";
 /// The cursors a first run commits: orders 101 and 102 and the listing.
@@ -164,10 +164,10 @@ fn source_manifest() -> Value {
 
 fn load(dir: &FixtureDir) -> runnel_core::ValidatedConfiguration {
     let source = dir.write("source.json", &source_manifest().to_string());
-    let connection = dir.write(
-        "connection.yaml",
+    let pipeline = dir.write(
+        "pipeline.yaml",
         &format!(
-            "id: {CONNECTION}\nstreams:\n- name: order_details\n  sync_mode: incremental\nconfig:\n  start_date: '2026-10-01T00:00:00Z'\n  lookback_window: P2D\nsecrets:\n  api_key: projects/12345/secrets/example-api-key/versions/latest\n"
+            "id: {PIPELINE}\nstreams:\n- name: order_details\n  sync_mode: incremental\nconfig:\n  start_date: '2026-10-01T00:00:00Z'\n  lookback_window: P2D\nsecrets:\n  api_key: projects/12345/secrets/example-api-key/versions/latest\n"
         ),
     );
     let destination = dir.write(
@@ -190,7 +190,7 @@ schema:
     updated_at: {type: string, format: date-time}
 "#,
     );
-    support::load_files(&source, &connection, &destination)
+    support::load_files(&source, &pipeline, &destination)
         .unwrap_or_else(|error| panic!("parent/child retry fixture must load: {error:?}"))
 }
 
@@ -440,7 +440,7 @@ fn run(
             ConfiguredRecordSink::new_for_selection(
                 objects,
                 destination,
-                CONNECTION.into(),
+                PIPELINE.into(),
                 run_id.into(),
                 "attempt".into(),
                 BatchLimits {
@@ -476,7 +476,7 @@ fn succeeded(result: Result<(commit::RunManifest, bool), commit::RunFailure>) {
 fn pointer(store: &mut Store) -> commit::CommitPointer {
     let object = store
         .read(
-            &format!("connections/{CONNECTION}/commit-pointer.json"),
+            &format!("pipelines/{PIPELINE}/commit-pointer.json"),
             TIMEOUT,
         )
         .unwrap()
@@ -498,7 +498,7 @@ fn cursor_dates(pointer: &commit::CommitPointer) -> Vec<String> {
 }
 
 fn rows(store: &mut Store) -> BTreeMap<i64, Value> {
-    let view = commit::resolve_stream_view(store, CONNECTION, STREAM, TIMEOUT)
+    let view = commit::resolve_stream_view(store, PIPELINE, STREAM, TIMEOUT)
         .unwrap()
         .expect("published stream view");
     assert!(!view.objects.is_empty());

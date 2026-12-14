@@ -58,6 +58,7 @@ if [[ $ready != true ]]; then
   exit 1
 fi
 export RUNNEL_TEST_MYSQL_DISPOSABLE=1 RUNNEL_TEST_MYSQL_PORT="$port"
+executed=0
 # Each check is one ignored test run alone, so the harness check counts exactly one passing test.
 adapter_unit_tests=(
   tests::the_control_table_meets_the_store_contract
@@ -70,11 +71,12 @@ for test in "${adapter_unit_tests[@]}"; do
     echo "Disposable MySQL gate must execute exactly one passing adapter test: $test." >&2
     exit 1
   fi
+  executed=$((executed + 1))
 done
 destination_tests=(
   thirty_concurrent_runs_produce_a_single_commit
   two_racing_runs_have_exactly_one_committer_in_each_of_thirty_rounds
-  two_connections_of_one_database_do_not_block_each_other
+  two_pipelines_of_one_database_do_not_block_each_other
   a_connection_killed_before_commit_leaves_no_rows_and_no_cursor
   a_connection_killed_after_commit_was_sent_is_recovered_by_the_run_key
   an_unknown_outcome_is_settled_by_the_next_attempt_without_duplicate_rows
@@ -107,6 +109,7 @@ for test in "${destination_tests[@]}"; do
     echo "Disposable MySQL gate must execute exactly one passing destination test: $test." >&2
     exit 1
   fi
+  executed=$((executed + 1))
 done
 for test in the_binary_writes_a_loopback_source_into_mysql_twice the_binary_names_the_refusal_of_a_table_it_does_not_own; do
   cargo test --locked -p runnel --no-default-features --features http,mysql --test mysql_destination "$test" -- --ignored --exact --nocapture | tee "$test_log"
@@ -114,4 +117,12 @@ for test in the_binary_writes_a_loopback_source_into_mysql_twice the_binary_name
     echo "Disposable MySQL gate must execute exactly one passing end-to-end test: $test." >&2
     exit 1
   fi
+  executed=$((executed + 1))
 done
+# Each loop above passed only after the harness check saw exactly one passing test, so this counts
+# tests that ran. It fails when none did, as an empty list or a mode that selects nothing would.
+echo "MySQL gate: $executed tests ran, each checked to be exactly one passing test; none skipped."
+if ((executed == 0)); then
+  echo 'MySQL gate: no test ran, so the run proves nothing.' >&2
+  exit 1
+fi

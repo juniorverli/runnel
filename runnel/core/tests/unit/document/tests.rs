@@ -23,8 +23,8 @@ fn strict_json_keeps_decimal_and_large_numbers_as_numbers() {
 fn yaml_duplicate_keys_are_rejected_without_echoing_input() {
     let err = parse_document(
         b"name: one\nname: two\n",
-        "connection",
-        Path::new("connection.yaml"),
+        "pipeline",
+        Path::new("pipeline.yaml"),
     )
     .unwrap_err();
     assert_eq!(err.code, "RNL-DOCUMENT-MALFORMED");
@@ -34,9 +34,9 @@ fn yaml_duplicate_keys_are_rejected_without_echoing_input() {
 #[test]
 fn json_duplicate_keys_are_rejected() {
     let err = parse_document(
-        br#"{"connection_id":"safe","connection_id":"secret-canary"}"#,
-        "connection",
-        Path::new("connection.json"),
+        br#"{"pipeline_id":"safe","pipeline_id":"secret-canary"}"#,
+        "pipeline",
+        Path::new("pipeline.json"),
     )
     .unwrap_err();
     assert_eq!(err.code, "RNL-DOCUMENT-MALFORMED");

@@ -1,4 +1,4 @@
-//! Commit-pointer schema: the one mutable pointer per connection, the
+//! Commit-pointer schema: the one mutable pointer per pipeline, the
 //! run, stream, cursor, and audit entries it holds, and the immutable
 //! prepared-commit and terminal-outcome records it references.
 use super::{ArchiveRef, CommitControlPort, CommitError, VersionedObject, decode_pointer};
@@ -15,7 +15,7 @@ pub const PARTITIONED_CURSOR_STATE_SCHEMA_VERSION: u32 = 3;
 pub const LEGACY_CURSOR_STATE_SCHEMA_VERSION: u32 = 1;
 pub const MAX_CURSOR_STATE_BYTES: usize = 65_536;
 pub const MAX_SELECTED_STREAMS: usize = 256;
-/// Longest control-store path segment, such as a connection or run ID.
+/// Longest control-store path segment, such as a pipeline or run ID.
 pub const MAX_CONTROL_SEGMENT_BYTES: usize = 128;
 pub const MANIFEST_INPUTS_SCHEMA_VERSION: u32 = 1;
 
@@ -65,7 +65,7 @@ pub struct CommitPointer {
     /// [`POINTER_SCHEMA_VERSION_RUN_INDEX`](super::POINTER_SCHEMA_VERSION_RUN_INDEX).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run_index: Option<super::RunIndexRef>,
-    /// The repairs of the connection (`runnel repair`): named ranges of one stream behind the live
+    /// The repairs of the pipeline (`runnel repair`): named ranges of one stream behind the live
     /// cursor, with their own progress. Present, from the first repair claim on, only at pointer
     /// version [`POINTER_SCHEMA_VERSION_REPAIRS`](super::POINTER_SCHEMA_VERSION_REPAIRS); it
     /// stays when the last entry leaves, because it holds the counter that keeps IDs unique.
@@ -104,8 +104,8 @@ pub struct ManifestInputs {
     pub schema_version: u32,
     pub source_sha256: String,
     pub source_semantic_sha256: String,
-    pub connection_sha256: String,
-    pub connection_semantic_sha256: String,
+    pub pipeline_sha256: String,
+    pub pipeline_semantic_sha256: String,
     pub destination_sha256: String,
     pub destination_semantic_sha256: String,
     /// The source-family adapter that interpreted the source document.
@@ -173,6 +173,27 @@ pub struct CursorCheckpoint {
     /// their source-record digest. Old checkpoints omit this replay metadata.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub boundary_records: BTreeMap<String, u32>,
+    /// The validators of the response whose records this checkpoint commits, for a stream that
+    /// asks for conditional requests (`conditional_get`). Absent in every checkpoint written
+    /// before the field existed, and in the checkpoint of every other stream; both read as `None`
+    /// and a checkpoint without validators is written as it always was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub http_validators: Option<HttpValidators>,
+}
+
+/// What a server said about the response a stream last committed: its `ETag` and its
+/// `Last-Modified`, as the headers carried them, and the digest of the URL they were sent for.
+/// The next request of the stream sends them back as `If-None-Match` and `If-Modified-Since`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HttpValidators {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub etag: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_modified: Option<String>,
+    /// SHA-256, in lower-case hex, of the URL of the request that got the response. Validators
+    /// are sent only to the URL they came from, so a changed configuration value never gets a
+    /// `304` that belongs to another URL.
+    pub url_sha256: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -243,7 +264,7 @@ pub struct CommittedRun {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StateResetAudit {
     pub schema_version: u32,
-    pub connection_id: String,
+    pub pipeline_id: String,
     pub stream_key: String,
     pub reset_id: String,
     pub reset_at: DateTime<Utc>,
@@ -296,7 +317,7 @@ impl WriteMode {
 pub struct PreparedStream {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_schema_observation: Option<crate::execution::SourceSchemaObservation>,
-    pub connection_id: String,
+    pub pipeline_id: String,
     pub run_id: String,
     pub attempt_id: String,
     pub stream: String,
@@ -332,7 +353,7 @@ pub struct PreparedStream {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PreparedCommitRecord {
     pub schema_version: u32,
-    pub connection_id: String,
+    pub pipeline_id: String,
     pub run_id: String,
     pub attempt_id: String,
     pub streams: Vec<PreparedStream>,
@@ -374,7 +395,7 @@ pub struct TerminalOutcome {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub source_schema_observations: BTreeMap<String, crate::execution::SourceSchemaObservation>,
     pub schema_version: u32,
-    pub connection_id: String,
+    pub pipeline_id: String,
     pub run_id: String,
     pub attempt_id: String,
     pub status: TerminalStatus,
@@ -478,18 +499,18 @@ impl CommitPointer {
 
 pub(crate) fn read_pointer(
     store: &mut impl CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     timeout: std::time::Duration,
 ) -> Result<CommitPointer, CommitError> {
     let object = store
-        .read(&pointer_path(connection_id), timeout)?
+        .read(&pointer_path(pipeline_id), timeout)?
         .ok_or(CommitError::InvalidPointer)?;
     parse_pointer_object(&object)
 }
 
-/// `connections/{connection_id}/commit-pointer.json`. No validation of the id.
-pub fn pointer_path(connection_id: &str) -> String {
-    format!("connections/{connection_id}/commit-pointer.json")
+/// `pipelines/{pipeline_id}/commit-pointer.json`. No validation of the id.
+pub fn pointer_path(pipeline_id: &str) -> String {
+    format!("pipelines/{pipeline_id}/commit-pointer.json")
 }
 
 /// True for any path ending in `/commit-pointer.json`.

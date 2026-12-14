@@ -175,7 +175,7 @@ pub trait HttpPort {
 pub trait SecretBackend {
     fn access(&mut self, resource: &str, timeout: Duration) -> Result<SecretValue>;
 
-    /// The write side, for runtimes granted permission to add a version to the connection's
+    /// The write side, for runtimes granted permission to add a version to the pipeline's
     /// named secrets (AD-7). A read-only runtime keeps the default, and a manifest whose OAuth
     /// authenticator rotates its refresh token is then refused when the run starts.
     fn writer(&mut self) -> Option<&mut dyn SecretWritePort> {
@@ -273,7 +273,7 @@ pub trait RecordSink {
         false
     }
 
-    /// Whether the run reserves control-column metadata on the connection pointer before reading.
+    /// Whether the run reserves control-column metadata on the pipeline pointer before reading.
     /// A capture sink that writes no objects overrides to `false` so runs with no new input still
     /// take the idle release path even when output schemas use metadata columns.
     fn reserves_record_metadata(&self) -> bool {
@@ -282,7 +282,7 @@ pub trait RecordSink {
 
     fn set_record_contexts(&mut self, _contexts: BTreeMap<String, crate::mapping::RecordContext>) {}
 
-    /// A source that reads another connection's committed view announces, once per stream and
+    /// A source that reads another pipeline's committed view announces, once per stream and
     /// before the stream's first page, the origin schema document, output identity and object
     /// format its rows were written under. A sink that needs typed columns for those rows reads
     /// them from the document, which the run has already verified. The default ignores it.
@@ -379,7 +379,7 @@ pub trait RecordSink {
     /// repair's progress, in one destination transaction.
     ///
     /// The sink replaces or adds the staged rows as `window.dedup` says (see [`RepairWindowCommit`]),
-    /// moves the connection's commit pointer by the window's progress in the same transaction, and
+    /// moves the pipeline's commit pointer by the window's progress in the same transaction, and
     /// never touches the stream's live cursor. `expected_generation` is the pointer generation the
     /// lease holder last saw: the sink refuses the window when the pointer moved since, which fences
     /// a holder whose lease was taken over. Returns the new generation and the counts the window
@@ -807,6 +807,13 @@ pub trait LeaseSupervisor: Send {
         BTreeMap::new()
     }
 
+    /// Transfer the validators (`ETag`, `Last-Modified`) the last commit of one conditional
+    /// stream stored. The default holds none, so a supervisor that does not keep them never
+    /// makes a stream send a conditional request.
+    fn take_http_validators(&mut self, _: usize) -> Option<crate::commit::HttpValidators> {
+        None
+    }
+
     fn record_context(
         &mut self,
         _stream: &str,
@@ -920,8 +927,8 @@ pub trait LeaseSupervisor: Send {
     ) {
     }
 
-    /// The connection this lease belongs to: a full-refresh continuation is scoped to it.
-    fn connection_id(&self) -> Option<&str> {
+    /// The pipeline this lease belongs to: a full-refresh continuation is scoped to it.
+    fn pipeline_id(&self) -> Option<&str> {
         None
     }
 
@@ -968,7 +975,7 @@ pub trait LeaseSupervisor: Send {
     }
 
     /// Create or replace a durable source-job record with a generation guard.
-    /// The coordinator scopes the record to its connection and checks the
+    /// The coordinator scopes the record to its pipeline and checks the
     /// current owner/fence before the control-store write.
     fn compare_and_swap_source_job_record(
         &mut self,

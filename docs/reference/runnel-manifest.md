@@ -1,6 +1,6 @@
 # Runnel Manifest Reference (`api_version: runnel/v1`, `kind: manifest`)
 
-`kind: manifest` is Runnel's manifest: the declarative description of one HTTP API. It shares the `runnel/v1` envelope with `connection` documents and their `transform` and `enrich` blocks, inherits top-level HTTP defaults (`base_url`, `auth`, `headers`, `retry`, `api_budget`) across streams, and supports MiniJinja expressions (`{{ config.page_size }}`).
+`kind: manifest` is Runnel's manifest: the declarative description of one HTTP API. It shares the `runnel/v1` envelope with `pipeline` documents and their `transform` and `enrich` blocks, inherits top-level HTTP defaults (`base_url`, `auth`, `headers`, `retry`, `api_budget`) across streams, and supports MiniJinja expressions (`{{ config.page_size }}`).
 
 JSON Schema: [`schemas/runnel-manifest.schema.json`](../../schemas/runnel-manifest.schema.json)
 
@@ -8,7 +8,7 @@ JSON Schema: [`schemas/runnel-manifest.schema.json`](../../schemas/runnel-manife
 
 The schema declares only what `runnel validate` accepts. A test (`runnel/core/tests/manifest_schema_coverage.rs`) loads a manifest for every enum value and every optional field of it, so a native key the runtime refuses cannot be declared there. Authentication types are `none`, `bearer`, `api_key`, `basic`, `oauth2_client_credentials`, `oauth2_refresh_token`, `oauth2_password`, `jwt`, `selective`, `session_token`, `token_pool` ([example 17](#17-several-credentials-for-one-api-token_pool-experimental)) and `custom`; only `custom` carries a raw authenticator object of the pinned CDK in `raw`, which runs when the engine implements that authenticator. Pagination types are `none`, `offset`, `page_number`, `cursor`, `next_url` and `link_header`. Request methods are `GET` and `POST`. `basic` auth takes `password: null` for the one case of an imported manifest that wrote it, because the null changes the stream definition and with it the stored checkpoints; leave `password` out otherwise. A `retry` block takes `max_attempts`, `backoff` strategies and `rules` (response filters with an action), or `handlers`, a list of such blocks tried in order.
 
-The `schema` of a stream is the schema the stream is written with. A Connection document declares a schema (`output.schema`, or `schema` in an item of `streams`) only when what it writes differs from the manifest, and `runnel validate` refuses a declared column whose type no value of the manifest's schema can have (`RNL-DESTINATION-SCHEMA-INCOMPATIBLE`).
+The `schema` of a stream is the schema the stream is written with. A Pipeline document declares a schema (`output.schema`, or `schema` in an item of `streams`) only when what it writes differs from the manifest, and `runnel validate` refuses a declared column whose type no value of the manifest's schema can have (`RNL-DESTINATION-SCHEMA-INCOMPATIBLE`).
 
 ---
 
@@ -174,7 +174,7 @@ streams:
 `files.url_path` is the path to one complete download URL in each record.
 `files.filename` renders the stored filename from `record` and optional non-secret
 `config` fields. The file is the body of a GET to that URL. Use a public or presigned
-URL. The connection's selected stream must also set `files.allowed_origins`,
+URL. The pipeline's selected stream must also set `files.allowed_origins`,
 `content_types`, `max_file_bytes`, `max_run_bytes` and `max_files_per_run`. The
 origin list covers the initial URL and every redirect.
 
@@ -242,6 +242,52 @@ streams:
       form:
         format: json
 ```
+
+#### The `protobuf` decoder
+
+A stream whose response body is one protobuf message sets `decoder` to `protobuf`:
+
+```yaml
+streams:
+  - name: snapshots
+    path: feed
+    decoder:
+      type: protobuf
+      descriptor: feed.pb
+      message: feed.v1.Feed
+      carry:
+        - {from: [header, taken_at], into: [entity], as: snapshot_time}
+    records_path: [entity]
+```
+
+- `descriptor` is the path, beside the manifest, of a serialized `FileDescriptorSet`, as
+  `protoc --include_imports --descriptor_set_out=feed.pb feed.proto` writes it. The file stays inside
+  the manifest's folder (`RNL-PROTOBUF-DESCRIPTOR-OUTSIDE-BUNDLE`), is read when the Pipeline
+  loads (`RNL-PROTOBUF-DESCRIPTOR-READ`) and is at most 4 MiB (`RNL-PROTOBUF-DESCRIPTOR-TOO-LARGE`).
+- `message` is the full name of the message the body holds, `package.Name`. A name the descriptor
+  does not define is refused when the Pipeline loads (`RNL-EXECUTION-PROTOBUF-MESSAGE`), and a
+  file that is not a descriptor set with `RNL-EXECUTION-PROTOBUF-DESCRIPTOR`.
+- The message becomes one JSON document with the proto field names, 64-bit integers as numbers,
+  enums by name and bytes as base64; `records_path` then selects the records from it, as for any
+  JSON body. It is the same conversion the [gRPC streaming source](streaming-grpc.md) applies, so a
+  record has the same shape in both. No code is generated for the API.
+- `carry` (optional, up to 8 entries) copies a value of the message into every element of one of its
+  repeated fields: `from` and `into` are field names from the root of the message, and `as` is the
+  field each element gets. It is for a value a record needs and its own part of the message does
+  not hold, such as the time a snapshot was taken. A path that is not in the message copies
+  nothing; an element that already has a field of that name stops the read with
+  `RNL-EXECUTION-COLLISION`.
+- The body is read whole, like an XML body, and may not be larger than the response limit
+  (`RNL-EXECUTION-PROTOBUF-BODY-TOO-LARGE`); bytes that are not the message fail with
+  `RNL-EXECUTION-PROTOBUF-BODY`. The decoded JSON is charged to the run's memory budget.
+- A `transformations.filter` condition may read `stream_state`, the committed cursor of the stream,
+  next to `record`. With an `incrementing_count` cursor on a carried value, a filter such as
+  `{{ record.snapshot_time > stream_state.get('snapshot_time', 0) }}` keeps a feed that the
+  publisher replaces from writing the same snapshot twice.
+- The decoder is in the `protobuf` Cargo feature, which the `grpc` feature includes. A build
+  without it loads and validates the manifest, and a read fails with `RNL-EXECUTION-UNSUPPORTED`.
+  See [build features](../operations/build-features.md). The shipped
+  [`gtfs-realtime` source](sources/gtfs-realtime.md) is one use.
 
 ### 7. Requester Cache, Selector Options, and Shared Schemas
 ```yaml
@@ -438,7 +484,7 @@ streams:
 
 `files.request.url` is a template over `record` and `config`. `params` and `headers` are
 optional templates over the same names. A header is sent only to the origin of the URL, and
-that origin must be in the connection's `allowed_origins`.
+that origin must be in the pipeline's `allowed_origins`.
 
 ```yaml
 api_version: runnel/v1
@@ -499,7 +545,7 @@ streams:
       auth: inherit
 ```
 
-The connection names `api_token` as a secret, and lists the file's origin in `allowed_origins`.
+The pipeline names `api_token` as a secret, and lists the file's origin in `allowed_origins`.
 With `url_path`, the origin is the one the record's URL names. Give `files.auth` its own auth
 when the file lives on another API than the stream.
 
@@ -512,12 +558,12 @@ when the file lives on another API than the stream.
 The list is one of:
 
 - `values`: objects written in the manifest.
-- `config_path`: the path of a list of objects in the Connection's config, such as `[boards]`.
-- `request`: a request (`path`, `params`, `headers`, `records_path`, `decoder`, `auth`, `retry`, `pagination`, as a stream has) whose records are the items. Runnel sends it when the Connection loads, before streams are selected, and a stream that cannot be listed stops the load.
+- `config_path`: the path of a list of objects in the Pipeline's config, such as `[boards]`.
+- `request`: a request (`path`, `params`, `headers`, `records_path`, `decoder`, `auth`, `retry`, `pagination`, as a stream has) whose records are the items. Runnel sends it when the Pipeline loads, before streams are selected, and a stream that cannot be listed stops the load.
 
 Discovery lists the generated streams beside the declared ones. Selection, cursors and state belong to each generated stream, as they do for a declared one. Nothing is generated beyond the engine's bounds: 256 streams in all, 256 texts of one template that read the item, 1 MiB of items and 16 MiB of definitions; a manifest declares at most 16 groups. `check.stream_count` is the number of generated streams `runnel check` reads (all of them when it is empty).
 
-A selected stream whose item is no longer in the list is reported, never dropped without a word: the load stops with `RNL-STREAM-UNDECLARED` and `RNL-STREAM-DYNAMIC-INSTANCE-MISSING` at the place of the stream in the Connection's `streams`. A value of an item is data: a value that holds template syntax is refused (`RNL-MANIFEST-COMPONENT-UNSUPPORTED`) and never run. A key of the template cannot read the item; only the texts under a key can.
+A selected stream whose item is no longer in the list is reported, never dropped without a word: the load stops with `RNL-STREAM-UNDECLARED` and `RNL-STREAM-DYNAMIC-INSTANCE-MISSING` at the place of the stream in the Pipeline's `streams`. A value of an item is data: a value that holds template syntax is refused (`RNL-MANIFEST-COMPONENT-UNSUPPORTED`) and never run. A key of the template cannot read the item; only the texts under a key can.
 
 ```yaml
 api_version: runnel/v1
@@ -556,7 +602,7 @@ The manifest above is `runnel/cli/tests/fixtures/http-manifest-features/dynamic-
 
 ### 17. Several Credentials for One API (`token_pool`, experimental)
 
-`auth.type: token_pool` names two to sixteen credentials for one API. Each credential is a `credentials` entry that is one `config` reference, and the Connection maps that config key to a secret reference: a pool holds the names of keys and never a value. `header` (default `Authorization`) and `prefix` (default `Bearer `) say where the credential goes and what text goes before it.
+`auth.type: token_pool` names two to sixteen credentials for one API. Each credential is a `credentials` entry that is one `config` reference, and the Pipeline maps that config key to a secret reference: a pool holds the names of keys and never a value. `header` (default `Authorization`) and `prefix` (default `Bearer `) say where the credential goes and what text goes before it.
 
 - Requests rotate across the credentials: each request takes the next credential that is neither resting nor removed.
 - Each credential has its own rate budget: `api_budget` applies to each credential separately, for the run.
@@ -597,19 +643,19 @@ streams:
     schema: {type: object, properties: {id: {type: integer}}}
 ```
 
-The Connection maps each key: `secrets: {token_a: env:POOL_A, token_b: env:POOL_B, token_c: env:POOL_C}`. The manifest is `token-pool.yaml` in the fixtures directory named above.
+The Pipeline maps each key: `secrets: {token_a: env:POOL_A, token_b: env:POOL_B, token_c: env:POOL_C}`. The manifest is `token-pool.yaml` in the fixtures directory named above.
 
 ---
 
 ### 18. Config Normalization (experimental)
 
-`config_normalization` is a list of rules over the user's config. They run once, when the Connection loads, before the config is checked against `config_schema`; the check and every later use read the normalized config. A manifest with `config_normalization` must have a `config_schema`. Three rules exist, and each may have a `when` (a template over the config alone, written as the CDK reads a condition):
+`config_normalization` is a list of rules over the user's config. They run once, when the Pipeline loads, before the config is checked against `config_schema`; the check and every later use read the normalized config. A manifest with `config_normalization` must have a `config_schema`. Three rules exist, and each may have a `when` (a template over the config alone, written as the CDK reads a condition):
 
 - `add_fields`: a map of dotted paths to values. A value is text (a template over the config), a number, a boolean or `{value, value_type}` with `value_type` one of `string`, `integer`, `number`, `boolean`. This is how a default is derived from another key.
 - `remap`: `field` and `values`, a map from the old value to the new one, or a template that yields such a map. A value the map does not name stays as it is.
 - `remove_fields`: dotted paths to take out.
 
-A key renamed for compatibility is an `add_fields` that reads the old key when the new one is missing, and a `remove_fields` of the old one; a default is an `add_fields` that runs when the key is missing. A rule never reads a secret, and a secret reference is not part of the normalized config. `runnel inspect --file <connection>` prints the normalized config (every value its schema marks secret as `[redacted]`) and the names of the Connection's secret references.
+A key renamed for compatibility is an `add_fields` that reads the old key when the new one is missing, and a `remove_fields` of the old one; a default is an `add_fields` that runs when the key is missing. A rule never reads a secret, and a secret reference is not part of the normalized config. `runnel inspect --file <pipeline>` prints the normalized config (every value its schema marks secret as `[redacted]`) and the names of the Pipeline's secret references.
 
 ```yaml
 config_normalization:
@@ -625,7 +671,7 @@ config_normalization:
     when: "{{ config.get('page_size') is none }}"
 ```
 
-The complete manifest is `config-normalization.yaml` in the fixtures directory named above; its test shows an old Connection (`org`, `region_name`) loading, and `inspect` printing `{"organization": "acme", "region": "eu", "page_size": 50}`.
+The complete manifest is `config-normalization.yaml` in the fixtures directory named above; its test shows an old Pipeline (`org`, `region_name`) loading, and `inspect` printing `{"organization": "acme", "region": "eu", "page_size": 50}`.
 
 ---
 
@@ -673,7 +719,7 @@ streams:
 ## Parent streams and further keys
 
 A parent stream is normally a stream of the manifest. When a stream names a parent that no
-connection selects, declare it under the top-level `parent_streams`, a list that takes the keys of
+pipeline selects, declare it under the top-level `parent_streams`, a list that takes the keys of
 a stream. The loader writes each parent into the streams that read it.
 
 The native schema also accepts `decoder: default` to use the implicit JSON decoder,
@@ -681,3 +727,20 @@ The native schema also accepts `decoder: default` to use the implicit JSON decod
 additional cursor read formats. An incremental bound can be a string using the cursor format,
 a `{datetime, format}` mapping with its own optional format, or a `{template}` mapping for a
 bare date expression.
+
+### Conditional requests
+
+A stream that pulls a snapshot the publisher replaces can ask the server for the response only when
+it changed. Set `conditional_get: true` on a stream that is one `GET` with an `incrementing_count`
+cursor (no `pagination`, `partitions`, `body`, `job`, `files` or `streaming`, no secret in the
+`url` or the `path`, and no credential sent in the query; send a key in a header, and keep a secret
+out of `params`: the loader does not check `params` for one yet). The first request of a run sends the
+`ETag` of the response the last run committed as `If-None-Match` and its `Last-Modified` as
+`If-Modified-Since`, whichever the response carried. A `304 Not Modified` ends the read with no
+record and changes nothing: the checkpoint stays as it was, and `runnel run --json` lists the
+stream under `not_modified`. A `200` brings its own validators, which are stored with the stream's
+cursor in the same commit, together with a digest of the URL they answered, so a changed
+configuration value never sends them to another URL. A server that sends no validator, or answers
+`200` whatever it is sent, costs the download and nothing else. The flag is `true` or absent.
+Status: written without a compiler and not run; whether a publisher sends validators and answers
+`304` is unverified. The [design note](../architecture/conditional-get-note.md) has the details.

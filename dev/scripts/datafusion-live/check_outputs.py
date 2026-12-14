@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Checks the Parquet files of one transform output table against what its connection declares.
+"""Checks the Parquet files of one transform output table against what its pipeline declares.
 
 Run with `python3 -E check_outputs.py TABLE FILE...`. Prints one PASS or FAIL line per check:
 the declared columns and types, the `_runnel_*` columns the destination profile adds, nullability

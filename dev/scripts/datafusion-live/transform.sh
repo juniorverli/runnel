@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs, or verifies, the correctness transform (connection runnel-e2e-df-derived).
+# Runs, or verifies, the correctness transform (pipeline runnel-e2e-df-derived).
 #
 #   transform.sh run LABEL [CONFIG]       one run of the derived project CONFIG (default derived); prints the
 #                                         exit status, the answer and the stage lines of the run's log

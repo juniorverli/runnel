@@ -151,7 +151,11 @@ fn is_reserved_address(address: &str) -> bool {
         .unwrap_or("")
         .to_ascii_lowercase();
     let tld = domain.rsplit('.').next().unwrap_or("");
-    RESERVED_TLDS.contains(&tld)
+    // `name@.service` is a systemd unit instance, and `container@account.dfs.core.windows.net` is
+    // the authority of an Azure storage location: neither names a mailbox.
+    domain.starts_with('.')
+        || domain.ends_with(".core.windows.net")
+        || RESERVED_TLDS.contains(&tld)
         || RESERVED_DOMAINS
             .iter()
             .any(|reserved| domain == *reserved || domain.ends_with(&format!(".{reserved}")))
@@ -274,6 +278,10 @@ fn no_tracked_file_names_a_real_identifier() {
     for file in files.iter().filter(|file| file.as_str() != SELF_PATH) {
         let bytes = fs::read(root.join(file))
             .unwrap_or_else(|error| panic!("tracked file {file} cannot be read: {error}"));
+        // A binary file (a protobuf descriptor, an image) holds no addresses.
+        if bytes.contains(&0) {
+            continue;
+        }
         let text = String::from_utf8_lossy(&bytes);
         raw.extend(findings(file, &text));
     }
@@ -671,7 +679,7 @@ fn write_the_pending_list() {
     let mut text = String::from(
         "# Tracked files that still name a denied term (deny.txt). One path per line, a folder ends in `/`.\n\
          # A unit of the cleanup plan removes its entries; the test fails when an entry no longer offends.\n\
-         # The list is generated: `cargo test -p runnel --test repository_hygiene write_the_pending_list -- --ignored`.\n",
+         # The list is generated: `cargo test -p runnel --test integration repository_hygiene::write_the_pending_list -- --ignored`.\n",
     );
     let mut group = String::new();
     for (file, _) in &offenders {
@@ -815,14 +823,37 @@ const ALLOWED_WORDING_IN_FILE: &[(&str, &str, &str)] = &[
         "generated JSON copy of the pinned upstream Airbyte CDK v7.45.0 schema",
     ),
     (
+        "sources/gtfs-realtime/gtfs-realtime.proto",
+        "real-time",
+        "the upstream GTFS Realtime proto, kept verbatim: its comments use the word for the feed",
+    ),
+    (
         "docs/README.md",
         "real-time",
         "links to the existing filename operations/near-real-time.md",
     ),
 ];
 
+/// Names of third-party specifications that contain a refused word. They name a format Runnel
+/// reads; they claim nothing about Runnel's latency.
+const SPECIFICATION_NAMES: &[&str] = &[
+    "gtfs-realtime",
+    "gtfs_realtime",
+    "gtfs realtime",
+    "transit_realtime",
+];
+
+/// `lower` with each specification name blanked out, so that offsets and lines stay the same.
+fn without_specification_names(lower: &str) -> String {
+    let mut masked = lower.to_owned();
+    for name in SPECIFICATION_NAMES {
+        masked = masked.replace(name, &" ".repeat(name.len()));
+    }
+    masked
+}
+
 fn wording_findings(file: &str, text: &str) -> Vec<Finding> {
-    let lower = text.to_ascii_lowercase();
+    let lower = without_specification_names(&text.to_ascii_lowercase());
     let mut found = Vec::new();
     for (rule, terms) in REFUSED_WORDING {
         for term in *terms {

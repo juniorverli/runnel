@@ -79,6 +79,7 @@ fn target() -> BigQueryTableRef {
 fn checkpoint() -> CursorCheckpoint {
     CursorCheckpoint {
         boundary_records: Default::default(),
+        http_validators: None,
         schema_version: CURSOR_STATE_SCHEMA_VERSION,
         identity: CursorIdentity {
             manifest_version: "7.28.0".into(),
@@ -94,7 +95,7 @@ fn checkpoint() -> CursorCheckpoint {
 fn intent(provider: Option<(&str, &str)>) -> BigQueryQueryIntent {
     BigQueryQueryIntent {
         schema_version: BIGQUERY_QUERY_INTENT_SCHEMA_VERSION,
-        connection_id: "conn".into(),
+        pipeline_id: "conn".into(),
         run_id: "run-1".into(),
         attempt_id: "attempt-1".into(),
         job_id: "runnel_conn_run-1_attempt-1".into(),
@@ -151,7 +152,7 @@ fn query_intent_without_provider_project_and_location_is_pinned() {
 fn query_success_record_is_pinned() {
     let success = BigQueryQuerySuccess {
         schema_version: BIGQUERY_QUERY_INTENT_SCHEMA_VERSION,
-        connection_id: "conn".into(),
+        pipeline_id: "conn".into(),
         run_id: "run-1".into(),
         attempt_id: "attempt-1".into(),
         job_id: "runnel_conn_run-1_attempt-1".into(),
@@ -171,7 +172,7 @@ fn query_failure_records_are_pinned() {
     ] {
         let failure = BigQueryQueryFailure {
             schema_version: BIGQUERY_QUERY_INTENT_SCHEMA_VERSION,
-            connection_id: "conn".into(),
+            pipeline_id: "conn".into(),
             run_id: "run-1".into(),
             attempt_id: "attempt-1".into(),
             job_id: "runnel_conn_run-1_attempt-1".into(),
@@ -187,7 +188,7 @@ fn bigquery_commit_record_is_pinned() {
     let record = BigQueryCommitRecord {
         source_schema_observations: Default::default(),
         schema_version: POINTER_SCHEMA_VERSION,
-        connection_id: "conn".into(),
+        pipeline_id: "conn".into(),
         run_id: "run-1".into(),
         attempt_id: "attempt-1".into(),
         job_id: "runnel_conn_run-1_attempt-1".into(),
@@ -198,8 +199,8 @@ fn bigquery_commit_record_is_pinned() {
             schema_version: MANIFEST_INPUTS_SCHEMA_VERSION,
             source_sha256: "a".repeat(64),
             source_semantic_sha256: "b".repeat(64),
-            connection_sha256: "c".repeat(64),
-            connection_semantic_sha256: "d".repeat(64),
+            pipeline_sha256: "c".repeat(64),
+            pipeline_semantic_sha256: "d".repeat(64),
             destination_sha256: "e".repeat(64),
             destination_semantic_sha256: "f".repeat(64),
             source_type: Some("api".into()),
@@ -305,7 +306,7 @@ fn pinned_intents_pass_the_intent_read_path() {
     ] {
         let mut store = MemoryStore::default();
         store.put_fixture(
-            "connections/conn/bigquery/run-1/attempt-1/query-intent.json",
+            "pipelines/conn/bigquery/run-1/attempt-1/query-intent.json",
             &fixture(name),
         );
         let read = read_bigquery_query_intent(
@@ -340,7 +341,7 @@ fn pinned_commit_record_passes_the_registered_terminal_reader() {
         ..CommitPointer::empty()
     };
     store.put_fixture(
-        "connections/conn/commit-pointer.json",
+        "pipelines/conn/commit-pointer.json",
         &serde_json::to_vec(&pointer).unwrap(),
     );
     let record: BigQueryCommitRecord = serde_json::from_slice(&bytes).unwrap();
@@ -368,10 +369,7 @@ fn pinned_table_view_pointer_passes_the_view_resolver() {
         "runnel/core/tests/fixtures/control-records/pointer-bigquery-stream.json",
     );
     let mut store = MemoryStore::default();
-    store.put_fixture(
-        "connections/conn/commit-pointer.json",
-        bytes.trim_ascii_end(),
-    );
+    store.put_fixture("pipelines/conn/commit-pointer.json", bytes.trim_ascii_end());
     assert_eq!(
         resolve_bigquery_stream_view(
             &mut store,

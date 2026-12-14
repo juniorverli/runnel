@@ -1,4 +1,4 @@
-//! The installation's token ledger: one total of input plus output tokens for every Connection that
+//! The installation's token ledger: one total of input plus output tokens for every Pipeline that
 //! one person or machine hosts, set by environment variables of the deployment contract.
 //!
 //! - `RUNNEL_TOKEN_LIMIT`: the total. Without it there is no installation total.
@@ -21,9 +21,15 @@
 //! `max_output_tokens_per_item`, so the total can be passed by at most the sum, over the calls in
 //! flight at once, of what each call's actual input exceeds its estimate. (Each call reserves on its
 //! own: one write per call, not one per batch of `rate.max_concurrency`; the bound is the same.)
-//! For batch mode the bound is weaker: a job is checked at submission against the total, without a
-//! reservation, and its usage is recorded when it is collected, so jobs submitted by several
-//! invocations at the same moment can together pass the limit by their estimates.
+//! A batch job holds its own entry, `job-<job id>.json` in the same folder: before the job is sent its
+//! upper bound (the input it carries and the most output it may return) is written as `reserved`,
+//! the period's total is read, and the hold is taken back when the total would pass the limit. Two
+//! jobs submitted at the same moment therefore see one another's hold. Whichever invocation collects
+//! the job (or sees it fail) settles the entry: `reserved` becomes zero and `used` the tokens the job
+//! reported. The entry is keyed by the job, so the invocation that submitted it may be long gone.
+//! A job that failed leaves no readable usage and settles at zero; a charge the provider made for it
+//! is not visible to Runnel Enrich. `runnel-enrich ledger release --entry job-<id>` takes back a hold
+//! that nobody settled.
 //!
 //! **A crash** leaves its reservation counted at its estimate: the ledger over-counts a crashed call
 //! rather than losing it. `runnel-enrich ledger release --entry ID` takes a dead invocation's
@@ -51,6 +57,9 @@ use crate::store::{ProcessStores, ResultStore};
 pub const ENV_LIMIT: &str = "RUNNEL_TOKEN_LIMIT";
 pub const ENV_PERIOD: &str = "RUNNEL_TOKEN_LIMIT_PERIOD";
 pub const ENV_LEDGER: &str = "RUNNEL_TOKEN_LEDGER";
+
+/// The name a batch job's entry starts with: `job-<job id>`.
+pub const JOB_ENTRY_PREFIX: &str = "job-";
 
 /// How many times a reservation re-reads its own record when the write finds it changed. Only an
 /// operator command changes a record its invocation owns.
@@ -142,7 +151,7 @@ impl GlobalConfig {
             return Err(Refusal {
                 code: "ENR-TOKEN-LEDGER-REQUIRED",
                 message: format!(
-                    "{ENV_LIMIT} is set but {ENV_LEDGER} is not: set it to an absolute directory or a gs:// location, the same one for every Connection that shares the limit."
+                    "{ENV_LIMIT} is set but {ENV_LEDGER} is not: set it to an absolute directory or a gs:// location, the same one for every Pipeline that shares the limit."
                 ),
             });
         };
@@ -375,6 +384,131 @@ impl<C: CommitControlPort + Send> GlobalTokens for Ledger<C> {
     fn record(&self, used: u64) -> Result<(), String> {
         self.settle(0, used)
     }
+
+    fn reserve_job(&self, job: &str, tokens: u64) -> Result<String, GlobalError> {
+        let path = job_path(&self.key, job);
+        let held = serde_json::to_string(&Record {
+            reserved: tokens,
+            used: 0,
+        })
+        .map_err(|error| GlobalError::Unreachable(error.to_string()))?;
+        // Create-only: a hold that is already there is this job's own, from a submission that was
+        // retried, and it counts once.
+        let Some(generation) = self
+            .store
+            .swap_object(&path, None, &held)
+            .map_err(GlobalError::Unreachable)?
+        else {
+            return Ok(self.key.clone());
+        };
+        // The hold stays counted when the ledger cannot be read: the safe side.
+        let total = self.total().map_err(GlobalError::Unreachable)?;
+        if total > self.config.limit {
+            let released = serde_json::to_string(&Record::default())
+                .map_err(|error| GlobalError::Unreachable(error.to_string()))?;
+            self.store
+                .swap_object(&path, Some(generation), &released)
+                .map_err(GlobalError::Unreachable)?;
+            return Err(GlobalError::Over(
+                self.reached(total.saturating_sub(tokens), tokens),
+            ));
+        }
+        Ok(self.key.clone())
+    }
+
+    fn settle_job(&self, job: &str, handle: &str, used: u64) -> Result<(), String> {
+        let key = if handle.is_empty() {
+            self.key.as_str()
+        } else {
+            handle
+        };
+        let path = job_path(key, job);
+        for _ in 0..SWAPS {
+            let Some((text, generation)) = self.store.read_versioned(&path)? else {
+                // No hold was made for this job (it was submitted before holds existed): its
+                // usage is counted on this invocation's entry.
+                return self.record(used);
+            };
+            let mut record: Record = serde_json::from_str(&text)
+                .map_err(|_| format!("{path} is not a ledger record"))?;
+            record.reserved = 0;
+            // The job's whole figure: settling twice leaves the same record.
+            record.used = used;
+            let next = serde_json::to_string(&record).map_err(|error| error.to_string())?;
+            if self
+                .store
+                .swap_object(&path, Some(generation), &next)?
+                .is_some()
+            {
+                return Ok(());
+            }
+        }
+        Err(format!("{path} kept changing under this invocation"))
+    }
+}
+
+/// The entry of the batch job `job` in the period folder `key`.
+fn job_path(key: &str, job: &str) -> String {
+    format!("{}{JOB_ENTRY_PREFIX}{job}.json", folder(key))
+}
+
+/// What an entry of the ledger holds, for display.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EntryView {
+    /// The name of the record without `.json`: the invocation's id, or `job-<id>` for a batch job.
+    pub entry: String,
+    pub reserved: u64,
+    pub used: u64,
+}
+
+impl EntryView {
+    /// The entry holds a batch job's reservation.
+    pub fn is_job(&self) -> bool {
+        self.entry.starts_with(JOB_ENTRY_PREFIX)
+    }
+}
+
+/// Every entry of the period `now` belongs to, in name order, read without writing.
+///
+/// # Errors
+/// The ledger cannot be opened or read, or a record is not a ledger record.
+pub fn entries(config: &GlobalConfig, now: DateTime<Utc>) -> Result<Vec<EntryView>, String> {
+    let store = config
+        .location
+        .open()
+        .map_err(|code| format!("the ledger cannot be opened ({code})"))?;
+    entries_in(&store, &period_key(config.period, now))
+}
+
+/// [`entries`] over an open store, for the period folder `key`.
+///
+/// # Errors
+/// The ledger cannot be read, or a record is not a ledger record.
+pub fn entries_in<C: CommitControlPort + Send>(
+    store: &ResultStore<C>,
+    key: &str,
+) -> Result<Vec<EntryView>, String> {
+    let prefix = folder(key);
+    let mut found = Vec::new();
+    for path in store.list_objects(&prefix)? {
+        let Some((text, _)) = store.read_versioned(&path)? else {
+            continue;
+        };
+        let record: Record =
+            serde_json::from_str(&text).map_err(|_| format!("{path} is not a ledger record"))?;
+        let entry = path
+            .strip_prefix(&prefix)
+            .and_then(|name| name.strip_suffix(".json"))
+            .unwrap_or(&path)
+            .to_owned();
+        found.push(EntryView {
+            entry,
+            reserved: record.reserved,
+            used: record.used,
+        });
+    }
+    found.sort_by(|a, b| a.entry.cmp(&b.entry));
+    Ok(found)
 }
 
 /// The ledger's figures for display: the installation's use in the current period, and what is left.

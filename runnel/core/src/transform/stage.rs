@@ -1,17 +1,17 @@
-//! Stages: the `runnel-transform` and `enrich` keys of a Connection as maps from a stage id to a stage (unit
-//! Connection stage definitions).
+//! Stages: the `runnel-transform` and `enrich` keys of a Pipeline as maps from a stage id to a stage (unit
+//! Pipeline stage definitions).
 //!
 //! A stage names the streams it reads, and holds the tool's own keys. The core checks the part
 //! every stage shares (its id, its inputs, the placement of its outputs and each output's schema)
-//! and rebuilds, from the stage and the Connection that holds it, the Connection a companion
-//! reads: the id of the stage, a `runnel-view` source over the Connection's own committed rows,
-//! and the destination the Connection writes. That rebuilt value is what the separate companion
-//! Connection of the old form held, so every key a companion derives its state from (the commit
+//! and rebuilds, from the stage and the Pipeline that holds it, the Pipeline a companion
+//! reads: the id of the stage, a `runnel-view` source over the Pipeline's own committed rows,
+//! and the destination the Pipeline writes. That rebuilt value is what the separate companion
+//! Pipeline of the old form held, so every key a companion derives its state from (the commit
 //! pointer, the output ids, the run keys, the ownership markers, the family digest) is computed
 //! from the same strings.
 //!
 //! A block that holds one of the tool's own keys (`outputs`, `stream`, ...) is the old form: one
-//! block, whose stage id is the Connection's id. It still loads until the old form is removed, and
+//! block, whose stage id is the Pipeline's id. It still loads until the old form is removed, and
 //! its own checks (`check_block`) apply. Any other key of the block is a stage id, so those names
 //! are not stage ids.
 
@@ -31,7 +31,7 @@ impl Tool {
     /// Both tools.
     pub const ALL: [Self; 2] = [Self::Transform, Self::Enrich];
 
-    /// The Connection key that holds the tool's stages.
+    /// The Pipeline key that holds the tool's stages.
     #[must_use]
     pub const fn key(self) -> &'static str {
         match self {
@@ -40,10 +40,10 @@ impl Tool {
         }
     }
 
-    /// The id a stage takes when the person names none: `<connection>-transform` or `<connection>-enrich`.
+    /// The id a stage takes when the person names none: `<pipeline>-transform` or `<pipeline>-enrich`.
     #[must_use]
-    pub fn default_stage_id(self, connection_id: &str) -> String {
-        format!("{connection_id}-{}", self.key())
+    pub fn default_stage_id(self, pipeline_id: &str) -> String {
+        format!("{pipeline_id}-{}", self.key())
     }
 
     /// The keys of the old single block: a block that holds one is the old form.
@@ -51,8 +51,19 @@ impl Tool {
         match self {
             Self::Transform => &["outputs"],
             Self::Enrich => &[
-                "stream", "skip", "only", "recency", "mode", "batch", "audio", "model", "rate",
-                "budget", "limits", "outputs",
+                "stream",
+                "skip",
+                "only",
+                "recency",
+                "allow_input",
+                "mode",
+                "batch",
+                "audio",
+                "model",
+                "rate",
+                "budget",
+                "limits",
+                "outputs",
             ],
         }
     }
@@ -77,26 +88,26 @@ impl Tool {
 /// Which shape a tool's key has.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Form {
-    /// One block with the tool's own keys; the stage id is the Connection's id.
+    /// One block with the tool's own keys; the stage id is the Pipeline's id.
     Legacy,
     /// A map from stage id to stage.
     Mapped,
 }
 
-/// One stage found in a Connection.
+/// One stage found in a Pipeline.
 #[derive(Clone, Copy, Debug)]
 pub struct Entry<'a> {
     pub form: Form,
-    /// The stage id; `None` for the old form, whose stage is named by the Connection's id.
+    /// The stage id; `None` for the old form, whose stage is named by the Pipeline's id.
     pub id: Option<&'a str>,
     pub value: &'a Value,
 }
 
-/// The stages of `tool` in `connection`: none when the key is absent, one for the old form, one
+/// The stages of `tool` in `pipeline`: none when the key is absent, one for the old form, one
 /// for each key of a map.
 #[must_use]
-pub fn stages(connection: &Value, tool: Tool) -> Vec<Entry<'_>> {
-    let Some(block) = connection.get(tool.key()) else {
+pub fn stages(pipeline: &Value, tool: Tool) -> Vec<Entry<'_>> {
+    let Some(block) = pipeline.get(tool.key()) else {
         return Vec::new();
     };
     match form_of(block, tool) {
@@ -136,15 +147,15 @@ fn form_of(block: &Value, tool: Tool) -> Form {
     }
 }
 
-/// Removes each tool's key from `connection` when it is a map of stages. The Connection a run of
+/// Removes each tool's key from `pipeline` when it is a map of stages. The Pipeline a run of
 /// the extraction reads holds no stage, so editing a stage cannot change what identifies the
-/// extraction. The old form stays: its Connection is the companion itself.
-pub fn strip_mapped(connection: &mut Value) {
+/// extraction. The old form stays: its Pipeline is the companion itself.
+pub fn strip_mapped(pipeline: &mut Value) {
     for tool in Tool::ALL {
-        if connection
+        if pipeline
             .get(tool.key())
             .is_some_and(|block| form_of(block, tool) == Form::Mapped)
-            && let Some(map) = connection.as_object_mut()
+            && let Some(map) = pipeline.as_object_mut()
         {
             map.remove(tool.key());
         }
@@ -152,14 +163,14 @@ pub fn strip_mapped(connection: &mut Value) {
 }
 
 /// The stage a command runs: `wanted` when named, else the only stage of the tool. The error is a
-/// registered code: `RNL-STAGE-NOT-FOUND` when the Connection holds no such stage, and
+/// registered code: `RNL-STAGE-NOT-FOUND` when the Pipeline holds no such stage, and
 /// `RNL-STAGE-REQUIRED` when it holds several and none is named.
 pub fn select<'a>(
-    connection: &'a Value,
+    pipeline: &'a Value,
     tool: Tool,
     wanted: Option<&str>,
 ) -> Result<Entry<'a>, &'static str> {
-    let mut found = stages(connection, tool);
+    let mut found = stages(pipeline, tool);
     match wanted {
         Some(wanted) => found
             .into_iter()
@@ -170,16 +181,16 @@ pub fn select<'a>(
     }
 }
 
-/// The Connection and the documents a companion reads, as the old form wrote them in four files.
+/// The Pipeline and the documents a companion reads, as the old form wrote them in four files.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Companion {
-    /// The Connection document: `source` and `destination` name the two documents below.
-    pub connection: Value,
+    /// The Pipeline document: `source` and `destination` name the two documents below.
+    pub pipeline: Value,
     /// The Source document: type `view`, over [`Companion::origin`].
     pub source: Value,
     /// The `runnel-view` document that says where the extraction wrote.
     pub origin: Value,
-    /// The Destination document: the one the extraction writes, without its Connection-owned fields.
+    /// The Destination document: the one the extraction writes, without its Pipeline-owned fields.
     pub destination: Value,
 }
 
@@ -209,17 +220,17 @@ struct Flat {
 struct Input {
     /// The stream's name where it was committed.
     stream: String,
-    /// The Connection, or the output `<stage>--<table>`, that committed it, when that is not the
-    /// stage's own Connection.
-    connection: Option<String>,
+    /// The Pipeline, or the output `<stage>--<table>`, that committed it, when that is not the
+    /// stage's own Pipeline.
+    pipeline: Option<String>,
     /// The name the stage reads it under: `as`, else the stream's name.
     relation: String,
 }
 
 impl Input {
-    /// Whether the input is a stream of the stage's own Connection under its own name.
+    /// Whether the input is a stream of the stage's own Pipeline under its own name.
     fn is_plain(&self) -> bool {
-        self.connection.is_none() && self.relation == self.stream
+        self.pipeline.is_none() && self.relation == self.stream
     }
 
     /// The stream of the view document the stage's input run reads.
@@ -228,8 +239,8 @@ impl Input {
             return json!({"name": self.stream});
         }
         let mut origin = Map::new();
-        if let Some(connection) = &self.connection {
-            origin.insert("connection_id".to_owned(), json!(connection));
+        if let Some(pipeline) = &self.pipeline {
+            origin.insert("pipeline_id".to_owned(), json!(pipeline));
         }
         if self.relation != self.stream || origin.is_empty() {
             origin.insert("stream".to_owned(), json!(self.stream));
@@ -239,7 +250,7 @@ impl Input {
 }
 
 impl Flat {
-    /// The streams of the Connection a companion reads: one for each input, under its relation.
+    /// The streams of the Pipeline a companion reads: one for each input, under its relation.
     fn streams(&self) -> Value {
         self.inputs
             .iter()
@@ -253,7 +264,7 @@ fn at(tool: Tool, id: &str, rest: &str) -> String {
 }
 
 fn problem(code: &'static str, path: String, message: &'static str) -> Diagnostic {
-    diagnostic(code, "connection", path, message)
+    diagnostic(code, "pipeline", path, message)
 }
 
 /// Splits one stage into the tool's block and the keys of the envelope.
@@ -405,8 +416,8 @@ fn inputs(
         }
     };
     let allowed: &[&str] = match tool {
-        Tool::Transform => &["stream", "connection", "as"],
-        Tool::Enrich => &["stream", "connection"],
+        Tool::Transform => &["stream", "pipeline", "as"],
+        Tool::Enrich => &["stream", "pipeline"],
     };
     let mut found = Vec::new();
     let mut relations = BTreeSet::new();
@@ -427,7 +438,7 @@ fn inputs(
             errors.push(problem(
                 "RNL-STAGE-INPUT-INVALID",
                 format!("{here}/{}", pointer_segment(field)),
-                "An input holds stream, connection for a stream of another Connection, and, in a Runnel Transform stage, as for the relation's name.",
+                "An input holds stream, pipeline for a stream of another Pipeline, and, in a Runnel Transform stage, as for the relation's name.",
             ));
         }
         let text = |field: &str| fields.get(field).map(Value::as_str);
@@ -440,14 +451,14 @@ fn inputs(
             ));
             continue;
         };
-        let connection = match text("connection") {
+        let pipeline = match text("pipeline") {
             None => None,
-            Some(Some(connection)) if valid_document_id(connection) => Some(connection),
+            Some(Some(pipeline)) if valid_document_id(pipeline) => Some(pipeline),
             Some(_) => {
                 errors.push(problem(
                     "RNL-STAGE-INPUT-INVALID",
-                    format!("{here}/connection"),
-                    "connection names another Connection of the bundle, or an output <stage>--<table>, by its id.",
+                    format!("{here}/pipeline"),
+                    "pipeline names another Pipeline of the bundle, or an output <stage>--<table>, by its id.",
                 ));
                 None
             }
@@ -474,7 +485,7 @@ fn inputs(
         if errors.len() == before {
             found.push(Input {
                 stream: stream.to_owned(),
-                connection: connection.map(str::to_owned),
+                pipeline: pipeline.map(str::to_owned),
                 relation: relation.to_owned(),
             });
         }
@@ -490,9 +501,9 @@ fn input_at(tool: Tool, id: &str, index: usize, rest: &str) -> String {
     }
 }
 
-/// The names of the streams a Connection selects.
-fn selected(connection: &Value) -> Vec<&str> {
-    connection
+/// The names of the streams a Pipeline selects.
+fn selected(pipeline: &Value) -> Vec<&str> {
+    pipeline
         .get("streams")
         .and_then(Value::as_array)
         .into_iter()
@@ -501,7 +512,7 @@ fn selected(connection: &Value) -> Vec<&str> {
         .collect()
 }
 
-/// The Connection value the Runnel Transform block is parsed against: the stage's streams and output schemas.
+/// The Pipeline value the Runnel Transform block is parsed against: the stage's streams and output schemas.
 fn parse_context(flat: &Flat) -> Value {
     json!({
         "streams": flat.streams(),
@@ -509,27 +520,27 @@ fn parse_context(flat: &Flat) -> Value {
     })
 }
 
-/// Checks every mapped stage of `connection`. The checks that need the stage's source type take
-/// `source_type`, the type the Connection's source resolves to when it is known.
-pub fn check(connection: &Value, source_type: Option<&str>, errors: &mut Vec<Diagnostic>) {
-    let own_streams = selected(connection);
-    let connection_id = connection.get("id").and_then(Value::as_str);
+/// Checks every mapped stage of `pipeline`. The checks that need the stage's source type take
+/// `source_type`, the type the Pipeline's source resolves to when it is known.
+pub fn check(pipeline: &Value, source_type: Option<&str>, errors: &mut Vec<Diagnostic>) {
+    let own_streams = selected(pipeline);
+    let pipeline_id = pipeline.get("id").and_then(Value::as_str);
     let own_id_allowed = matches!(source_type, Some("view" | "files"));
     let mut seen: Vec<(Tool, &str, Vec<String>)> = Vec::new();
     for tool in Tool::ALL {
-        let Some(block) = connection.get(tool.key()) else {
+        let Some(block) = pipeline.get(tool.key()) else {
             continue;
         };
         if form_of(block, tool) != Form::Mapped {
             continue;
         }
-        for entry in stages(connection, tool) {
+        for entry in stages(pipeline, tool) {
             let id = entry.id.unwrap_or_default();
             if !valid_document_id(id) || tool.legacy_keys().contains(&id) {
                 errors.push(problem(
                     "RNL-STAGE-ID-INVALID",
                     at(tool, id, ""),
-                    "A stage id has the rules of a connection id, and is not a key of the tool's own block.",
+                    "A stage id has the rules of a pipeline id, and is not a key of the tool's own block.",
                 ));
                 continue;
             }
@@ -547,45 +558,42 @@ pub fn check(connection: &Value, source_type: Option<&str>, errors: &mut Vec<Dia
                         .collect()
                 })
                 .unwrap_or_default();
-            let taken = (!own_id_allowed && connection_id == Some(id))
+            let taken = (!own_id_allowed && pipeline_id == Some(id))
                 || seen.iter().any(|(_, other, outputs)| {
                     *other == id || outputs.iter().any(|output| output == id)
                 })
                 || tables.iter().any(|output| {
-                    connection_id == Some(output.as_str())
+                    pipeline_id == Some(output.as_str())
                         || seen.iter().any(|(_, other, _)| other == output)
                 });
             if taken {
                 errors.push(problem(
                     "RNL-STAGE-ID-TAKEN",
                     at(tool, id, ""),
-                    "A stage id is taken: it may not be the Connection's id, another stage's id or an output id <stage>--<table>.",
+                    "A stage id is taken: it may not be the Pipeline's id, another stage's id or an output id <stage>--<table>.",
                 ));
             }
             for (index, input) in flat.inputs.iter().enumerate() {
-                if input.connection.is_some() {
+                if input.pipeline.is_some() {
                     // A source that is read as it is holds no committed view to read beside it.
                     if own_id_allowed {
                         errors.push(problem(
                             "RNL-STAGE-INPUT-ELSEWHERE",
-                            input_at(tool, id, index, "/connection"),
-                            "A stage over a view or files source reads that source as it is: it cannot also read another Connection.",
+                            input_at(tool, id, index, "/pipeline"),
+                            "A stage over a view or files source reads that source as it is: it cannot also read another Pipeline.",
                         ));
                     }
                 } else if !own_streams.contains(&input.stream.as_str()) {
                     errors.push(problem(
                         "RNL-STAGE-INPUT-INVALID",
                         input_at(tool, id, index, "/stream"),
-                        "An input names a stream the Connection selects in streams.",
+                        "An input names a stream the Pipeline selects in streams.",
                     ));
                 }
             }
             if let Some(limits) = &flat.limits {
                 let mut found = Vec::new();
-                crate::execution::validate_connection_limits(
-                    &json!({"limits": limits}),
-                    &mut found,
-                );
+                crate::execution::validate_pipeline_limits(&json!({"limits": limits}), &mut found);
                 errors.extend(found.into_iter().map(|mut error| {
                     if let Some(rest) = error.path.strip_prefix("/limits") {
                         error.path = at(tool, id, &format!("/limits{rest}"));
@@ -600,8 +608,8 @@ pub fn check(connection: &Value, source_type: Option<&str>, errors: &mut Vec<Dia
                         found
                             .into_iter()
                             .filter(|error| {
-                                // The stream names of the context are the stage's own; the Connection's
-                                // streams are checked once, by the Connection.
+                                // The stream names of the context are the stage's own; the Pipeline's
+                                // streams are checked once, by the Pipeline.
                                 !error.path.starts_with("/streams/")
                             })
                             .map(|error| remap(tool, id, error)),
@@ -613,17 +621,17 @@ pub fn check(connection: &Value, source_type: Option<&str>, errors: &mut Vec<Dia
     }
 }
 
-/// The ids a Connection file takes in its bundle: its own id, the id of each stage it holds, and
+/// The ids a Pipeline file takes in its bundle: its own id, the id of each stage it holds, and
 /// each output id `<stage>--<table>`.
-fn names_taken(connection: &Value) -> Vec<String> {
-    let mut names: Vec<String> = connection
+fn names_taken(pipeline: &Value) -> Vec<String> {
+    let mut names: Vec<String> = pipeline
         .get("id")
         .and_then(Value::as_str)
         .map(str::to_owned)
         .into_iter()
         .collect();
     for tool in Tool::ALL {
-        for entry in stages(connection, tool) {
+        for entry in stages(pipeline, tool) {
             let Some(id) = entry.id else { continue };
             names.push(id.to_owned());
             for table in entry
@@ -641,31 +649,31 @@ fn names_taken(connection: &Value) -> Vec<String> {
     names
 }
 
-/// The store a Connection with blocks writes to: its destination's `bucket` or `path`.
-fn store_of(connection: &Value) -> Option<&Value> {
-    let config = connection.pointer("/destination/config")?;
+/// The store a Pipeline with blocks writes to: its destination's `bucket` or `path`.
+fn store_of(pipeline: &Value) -> Option<&Value> {
+    let config = pipeline.pointer("/destination/config")?;
     config.get("bucket").or_else(|| config.get("path"))
 }
 
-/// The prefix a Connection's extraction writes under.
-fn prefix_of(connection: &Value) -> Option<&Value> {
-    connection.pointer("/output/prefix")
+/// The prefix a Pipeline's extraction writes under.
+fn prefix_of(pipeline: &Value) -> Option<&Value> {
+    pipeline.pointer("/output/prefix")
 }
 
-/// Whether `named`, a Connection of the bundle or an output `<stage>--<table>` of one, commits
-/// `stream` where the committed view of `connection` is read: the same store and the same prefix.
+/// Whether `named`, a Pipeline of the bundle or an output `<stage>--<table>` of one, commits
+/// `stream` where the committed view of `pipeline` is read: the same store and the same prefix.
 fn reads_same_store(
-    connection: &Value,
+    pipeline: &Value,
     siblings: &[&(String, Value)],
     named: &str,
     stream: &str,
 ) -> bool {
     let same_place = |other: &Value, prefix: Option<&Value>| {
-        (std::ptr::eq(other, connection)
-            || (store_of(other).is_some() && store_of(other) == store_of(connection)))
-            && prefix == prefix_of(connection)
+        (std::ptr::eq(other, pipeline)
+            || (store_of(other).is_some() && store_of(other) == store_of(pipeline)))
+            && prefix == prefix_of(pipeline)
     };
-    let files = || std::iter::once(connection).chain(siblings.iter().map(|(_, sibling)| sibling));
+    let files = || std::iter::once(pipeline).chain(siblings.iter().map(|(_, sibling)| sibling));
     let extraction = files().find(|file| file.get("id").and_then(Value::as_str) == Some(named));
     if let Some(file) = extraction {
         return selected(file).contains(&stream) && same_place(file, prefix_of(file));
@@ -689,16 +697,16 @@ fn reads_same_store(
         })
 }
 
-/// The checks of a Connection's stages against the other Connection files of its bundle.
+/// The checks of a Pipeline's stages against the other Pipeline files of its bundle.
 ///
 /// `siblings` are the other files, each with the name it is shown by. `origin` is the `origin` of
-/// the view document when the Connection's source is a `view`. A stage id, or an output id
+/// the view document when the Pipeline's source is a `view`. A stage id, or an output id
 /// `<stage>--<table>`, that another file already takes is refused (`RNL-STAGE-ID-TAKEN`), because
-/// the id names the stage's state. A view Connection whose origin is a Connection of the bundle on
+/// the id names the stage's state. A view Pipeline whose origin is a Pipeline of the bundle on
 /// the same store is refused (`RNL-STAGE-BELONGS-IN-ORIGIN`): its stages belong in that file, so a
 /// pipeline in one bundle has one way to be written.
 pub fn check_bundle(
-    connection: &Value,
+    pipeline: &Value,
     origin: Option<&Value>,
     siblings: &[(String, Value)],
     errors: &mut Vec<Diagnostic>,
@@ -706,7 +714,7 @@ pub fn check_bundle(
     let mapped: Vec<(Tool, &str, &Value)> = Tool::ALL
         .into_iter()
         .flat_map(|tool| {
-            stages(connection, tool)
+            stages(pipeline, tool)
                 .into_iter()
                 .filter_map(move |entry| Some((tool, entry.id?, entry.value)))
         })
@@ -714,9 +722,9 @@ pub fn check_bundle(
     if mapped.is_empty() {
         return;
     }
-    let own_id = connection.get("id").and_then(Value::as_str);
-    // A file with this Connection's own id is a copy of it (the temporary file `connection add`
-    // checks before it replaces the Connection), not another Connection.
+    let own_id = pipeline.get("id").and_then(Value::as_str);
+    // A file with this Pipeline's own id is a copy of it (the temporary file `pipeline add`
+    // checks before it replaces the Pipeline), not another Pipeline.
     let siblings: Vec<&(String, Value)> = siblings
         .iter()
         .filter(|(_, sibling)| sibling.get("id").and_then(Value::as_str) != own_id)
@@ -743,7 +751,7 @@ pub fn check_bundle(
                     format!(
                         "The stage id, or one of its output ids <stage>--<table>, is taken by {file} in this bundle: a stage id names its state, so it is used once."
                     ),
-                    "The stage id, or one of its output ids <stage>--<table>, is taken by another Connection file of this bundle.",
+                    "The stage id, or one of its output ids <stage>--<table>, is taken by another Pipeline file of this bundle.",
                 ),
             ));
         }
@@ -754,20 +762,20 @@ pub fn check_bundle(
         };
         // The shape of the inputs is reported by the stage's own check.
         for (index, input) in inputs(*tool, id, map, &mut Vec::new()).iter().enumerate() {
-            let Some(named) = &input.connection else {
+            let Some(named) = &input.pipeline else {
                 continue;
             };
-            if !reads_same_store(connection, &siblings, named, &input.stream) {
+            if !reads_same_store(pipeline, &siblings, named, &input.stream) {
                 errors.push(problem(
                     "RNL-STAGE-INPUT-ELSEWHERE",
-                    input_at(*tool, id, index, "/connection"),
-                    "An input of another Connection names a Connection of this bundle that selects the stream, or an output <stage>--<table>, written to this Connection's destination store and prefix.",
+                    input_at(*tool, id, index, "/pipeline"),
+                    "An input of another Pipeline names a Pipeline of this bundle that selects the stream, or an output <stage>--<table>, written to this Pipeline's destination store and prefix.",
                 ));
             }
         }
     }
     let Some(origin) = origin else { return };
-    let origin_id = origin.get("connection_id").and_then(Value::as_str);
+    let origin_id = origin.get("pipeline_id").and_then(Value::as_str);
     let origin_store = origin.get("bucket").or_else(|| origin.get("path"));
     let belongs = siblings.iter().find(|(_, sibling)| {
         let id = sibling.get("id").and_then(Value::as_str);
@@ -784,9 +792,9 @@ pub fn check_bundle(
             at(tool, id, ""),
             crate::diagnostics::dynamic_message(
                 format!(
-                    "This Connection reads the committed view of a Connection of the same bundle, on the same store: write the stage in {file}, the Connection it reads."
+                    "This Pipeline reads the committed view of a Pipeline of the same bundle, on the same store: write the stage in {file}, the Pipeline it reads."
                 ),
-                "This Connection reads the committed view of a Connection of the same bundle, on the same store: write the stage in the Connection it reads.",
+                "This Pipeline reads the committed view of a Pipeline of the same bundle, on the same store: write the stage in the Pipeline it reads.",
             ),
         ));
     }
@@ -843,24 +851,24 @@ pub fn remap_all(tool: Tool, id: &str, errors: Vec<Diagnostic>) -> Vec<Diagnosti
 /// Destination types a companion writes today.
 const COMPANION_DESTINATIONS: &[&str] = &["gcs", "local"];
 
-/// Rebuilds the companion of the stage `id` of `tool` in `connection`, whose merged destination
-/// is `destination`: the values the extraction writes with. The Connection's own `output` carries
+/// Rebuilds the companion of the stage `id` of `tool` in `pipeline`, whose merged destination
+/// is `destination`: the values the extraction writes with. The Pipeline's own `output` carries
 /// the extraction's placement and does not apply to the stage.
 pub fn companion(
-    connection: &Value,
+    pipeline: &Value,
     destination: &Value,
     tool: Tool,
     id: &str,
 ) -> Result<Companion, Vec<Diagnostic>> {
     let mut errors = Vec::new();
-    let Some(entry) = stages(connection, tool)
+    let Some(entry) = stages(pipeline, tool)
         .into_iter()
         .find(|entry| entry.id == Some(id))
     else {
         return Err(vec![problem(
             "RNL-STAGE-NOT-FOUND",
             format!("/{}", tool.key()),
-            "The Connection holds no such stage.",
+            "The Pipeline holds no such stage.",
         )]);
     };
     let flat = flatten(tool, id, entry.value, &mut errors).ok_or_else(|| errors.clone())?;
@@ -873,21 +881,21 @@ pub fn companion(
         return Err(vec![problem(
             "RNL-STAGE-DESTINATION-UNSUPPORTED",
             at(tool, id, ""),
-            "A stage writes its outputs to an object store or a local destination; this Connection's destination is another type.",
+            "A stage writes its outputs to an object store or a local destination; this Pipeline's destination is another type.",
         )]);
     }
-    let connection_id = connection
+    let pipeline_id = pipeline
         .get("id")
         .and_then(Value::as_str)
         .unwrap_or_default();
     let mut location = Map::new();
-    location.insert("connection_id".to_owned(), json!(connection_id));
+    location.insert("pipeline_id".to_owned(), json!(pipeline_id));
     for key in ["bucket", "path"] {
         if let Some(value) = destination.get(key) {
             location.insert(key.to_owned(), value.clone());
         }
     }
-    if let Some(prefix) = connection.pointer("/output/prefix") {
+    if let Some(prefix) = pipeline.pointer("/output/prefix") {
         location.insert("prefix".to_owned(), prefix.clone());
     }
     location.insert(
@@ -905,7 +913,7 @@ pub fn companion(
     });
     let mut owned = Map::new();
     for (key, value) in destination.as_object().into_iter().flatten() {
-        if !crate::documents::CONNECTION_OWNED_DESTINATION_FIELDS.contains(&key.as_str()) {
+        if !crate::documents::PIPELINE_OWNED_DESTINATION_FIELDS.contains(&key.as_str()) {
             owned.insert(key.clone(), value.clone());
         }
     }
@@ -917,7 +925,7 @@ pub fn companion(
     output.insert("write_mode".to_owned(), json!("append_deduped"));
     let mut companion = Map::new();
     companion.insert("api_version".to_owned(), json!("runnel/v1"));
-    companion.insert("kind".to_owned(), json!("connection"));
+    companion.insert("kind".to_owned(), json!("pipeline"));
     companion.insert("id".to_owned(), json!(id));
     companion.insert("source".to_owned(), json!("source.yaml"));
     companion.insert("destination".to_owned(), json!("destination.yaml"));
@@ -928,7 +936,7 @@ pub fn companion(
         companion.insert("limits".to_owned(), limits);
     }
     Ok(Companion {
-        connection: Value::Object(companion),
+        pipeline: Value::Object(companion),
         source: json!({
             "api_version": "runnel/v1",
             "kind": "source",
@@ -941,38 +949,38 @@ pub fn companion(
     })
 }
 
-/// The Connection value a companion reads when the Connection's source is a `view` or `files`
-/// source, which the stage reads as it is: the Connection with its id replaced by the stage's, its
+/// The Pipeline value a companion reads when the Pipeline's source is a `view` or `files`
+/// source, which the stage reads as it is: the Pipeline with its id replaced by the stage's, its
 /// stream selection and `output` replaced by the stage's, and the stage written as the old block.
-pub fn in_place(connection: &Value, tool: Tool, id: &str) -> Result<Value, Vec<Diagnostic>> {
+pub fn in_place(pipeline: &Value, tool: Tool, id: &str) -> Result<Value, Vec<Diagnostic>> {
     let mut errors = Vec::new();
-    let Some(entry) = stages(connection, tool)
+    let Some(entry) = stages(pipeline, tool)
         .into_iter()
         .find(|entry| entry.id == Some(id))
     else {
         return Err(vec![problem(
             "RNL-STAGE-NOT-FOUND",
             format!("/{}", tool.key()),
-            "The Connection holds no such stage.",
+            "The Pipeline holds no such stage.",
         )]);
     };
     let flat = flatten(tool, id, entry.value, &mut errors).ok_or_else(|| errors.clone())?;
     let relations = flat.streams();
-    let mut value = connection.clone();
+    let mut value = pipeline.clone();
     strip_mapped(&mut value);
-    let map = value.as_object_mut().expect("a Connection is an object");
+    let map = value.as_object_mut().expect("a Pipeline is an object");
     map.insert("id".to_owned(), json!(id));
     let mut output = flat.output;
     output.insert("schema".to_owned(), json!({"type": "object"}));
     output.insert("write_mode".to_owned(), json!("append_deduped"));
     map.insert("output".to_owned(), Value::Object(output));
-    // The streams the stage reads, as the Connection writes them: its inputs, and the streams an
+    // The streams the stage reads, as the Pipeline writes them: its inputs, and the streams an
     // Runnel Enrich stage reads a list of rows from (`skip.stream`, `only.stream`).
-    if flat.inputs.iter().any(|input| input.connection.is_some()) {
+    if flat.inputs.iter().any(|input| input.pipeline.is_some()) {
         return Err(vec![problem(
             "RNL-STAGE-INPUT-ELSEWHERE",
             at(tool, id, &format!("/{}", tool.input_key())),
-            "A stage over a view or files source reads that source as it is: it cannot also read another Connection.",
+            "A stage over a view or files source reads that source as it is: it cannot also read another Pipeline.",
         )]);
     }
     let mut wanted: Vec<String> = flat
@@ -990,7 +998,7 @@ pub fn in_place(connection: &Value, tool: Tool, id: &str) -> Result<Value, Vec<D
             wanted.push(stream.to_owned());
         }
     }
-    let written = connection.get("streams").and_then(Value::as_array);
+    let written = pipeline.get("streams").and_then(Value::as_array);
     let mut streams: Vec<Value> = written
         .into_iter()
         .flatten()

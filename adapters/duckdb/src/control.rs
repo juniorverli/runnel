@@ -35,7 +35,7 @@ impl DuckDbControlStore {
     ) -> Result<Self, Error> {
         Self::from_connection(Connection::open_with_flags(
             path,
-            resources.connection_config()?,
+            resources.pipeline_config()?,
         )?)
     }
 

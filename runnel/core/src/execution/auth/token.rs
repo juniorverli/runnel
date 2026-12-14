@@ -202,7 +202,7 @@ pub(in crate::execution) enum EndpointIssue {
     Config,
 }
 
-/// Check and render an auth endpoint template against the connection's
+/// Check and render an auth endpoint template against the pipeline's
 /// non-secret config.
 pub(in crate::execution) fn endpoint(
     text: Option<&str>,

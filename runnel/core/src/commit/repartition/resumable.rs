@@ -86,7 +86,7 @@ fn publish_repartition_resumable<S: CommitControlPort>(
         return Err(CommitError::InvalidPreparedOutput);
     }
     let holder = commit::Holder {
-        connection_id: &plan.connection_id,
+        pipeline_id: &plan.pipeline_id,
         run_id,
         attempt_id,
         owner,
@@ -112,7 +112,7 @@ fn publish_repartition_resumable<S: CommitControlPort>(
     let manifest_inputs = active.manifest_inputs.clone();
     if commit::read_schema_document(
         control,
-        &plan.connection_id,
+        &plan.pipeline_id,
         &plan.target_identity.schema,
         remaining(started, timeout, timeout)?,
     )?
@@ -136,12 +136,12 @@ fn publish_repartition_resumable<S: CommitControlPort>(
     }
     let record = RepartitionRecord {
         version: 2,
-        connection_id: plan.connection_id.clone(),
+        pipeline_id: plan.pipeline_id.clone(),
         run_id: run_id.into(),
         attempt_id: attempt_id.into(),
         plan_sha256: repartition_plan_digest(plan)?,
         source_semantic_sha256: plan.source_semantic_sha256.clone(),
-        connection_semantic_sha256: plan.connection_semantic_sha256.clone(),
+        pipeline_semantic_sha256: plan.pipeline_semantic_sha256.clone(),
         stream: plan.stream.clone(),
         target_identity: plan.target_identity.clone(),
         expected_mode: plan.expected_mode,
@@ -158,7 +158,7 @@ fn publish_repartition_resumable<S: CommitControlPort>(
     if bytes.len() > MAX_POINTER_BYTES {
         return Err(CommitError::ArchiveEntryTooLarge);
     }
-    let path = paths::maintenance_record_path(&plan.connection_id, run_id, attempt_id);
+    let path = paths::maintenance_record_path(&plan.pipeline_id, run_id, attempt_id);
     let reference = ObjectRef {
         path: path.clone(),
         generation: u64::MAX,
@@ -184,7 +184,7 @@ fn publish_repartition_resumable<S: CommitControlPort>(
         bytes: record_bytes.len() as u64,
         ..reference
     };
-    let pointer_path = commit::pointer_path(&plan.connection_id);
+    let pointer_path = commit::pointer_path(&plan.pipeline_id);
     for _ in 0..3 {
         let bounded = control.supervise_lease(clock(), remaining(started, timeout, timeout)?)?;
         let (observed, mut candidate) = super::provenance::validate_snapshot_claim(
@@ -226,10 +226,10 @@ fn publish_repartition_resumable<S: CommitControlPort>(
             .schema_version
             .max(POINTER_SCHEMA_VERSION_RESUMABLE_MAINTENANCE);
         let bounded = control.supervise_lease(clock(), remaining(started, timeout, timeout)?)?;
-        archive::archive_overflow(control, &plan.connection_id, &mut candidate, bounded)?;
+        archive::archive_overflow(control, &plan.pipeline_id, &mut candidate, bounded)?;
         commit::view_segments::segment_stream_views(
             control,
-            &plan.connection_id,
+            &plan.pipeline_id,
             &mut candidate,
             bounded,
         )?;
@@ -338,7 +338,7 @@ where
         });
     }
     check_cancel(cancel)?;
-    recover_if_active(store, &plan.connection_id, policy, clock, &mut || {
+    recover_if_active(store, &plan.pipeline_id, policy, clock, &mut || {
         remaining(wall_started, budget, timeout)
     })?;
     let started = clock();
@@ -385,17 +385,17 @@ where
             repartition_plan_digest(plan)?,
         ))?;
         let identity = commit::ContinuationIdentity {
-            connection_id: plan.connection_id.clone(),
+            pipeline_id: plan.pipeline_id.clone(),
             stream: plan.stream.clone(),
             source_semantic_sha256: plan.source_semantic_sha256.clone(),
-            connection_semantic_sha256: plan.connection_semantic_sha256.clone(),
+            pipeline_semantic_sha256: plan.pipeline_semantic_sha256.clone(),
             destination_semantic_sha256: plan.target_destination_semantic_sha256.clone(),
             write_mode: plan.expected_mode,
             output: plan.target_identity.clone(),
             maintenance_sha256: Some(maintenance_sha256),
         };
         let holder = commit::Holder {
-            connection_id: &plan.connection_id,
+            pipeline_id: &plan.pipeline_id,
             run_id,
             attempt_id,
             owner,
@@ -491,7 +491,7 @@ where
                 && let Ok(left) = remaining(wall_started, budget, timeout)
             {
                 let holder = commit::Holder {
-                    connection_id: &plan.connection_id,
+                    pipeline_id: &plan.pipeline_id,
                     run_id,
                     attempt_id,
                     owner,
@@ -517,7 +517,7 @@ where
                 if permanent_failure {
                     let _ = commit::finish_failed_run(
                         &mut control,
-                        &plan.connection_id,
+                        &plan.pipeline_id,
                         run_id,
                         attempt_id,
                         owner,
@@ -530,7 +530,7 @@ where
                 } else {
                     let _ = commit::release_run_for_retry(
                         &mut control,
-                        &plan.connection_id,
+                        &plan.pipeline_id,
                         run_id,
                         attempt_id,
                         owner,

@@ -87,15 +87,15 @@ fn load_pair(
     runnel_core::ValidatedConfiguration,
     runnel_core::ValidatedConfiguration,
 ) {
-    // Use the same source and connection bytes for both configurations.
+    // Use the same source and pipeline bytes for both configurations.
     drop(load(name, "full_refresh", format, "append"));
     let dir = scenario_dir(name);
     let destination = dir.join("destination.yaml");
     let original = std::fs::read_to_string(&destination).unwrap();
     let load = || {
-        fixture_connection::load(
+        fixture_pipeline::load(
             &dir.join("manifest.json"),
-            &dir.join("connection.yaml"),
+            &dir.join("pipeline.yaml"),
             &destination,
         )
         .unwrap()
@@ -134,7 +134,7 @@ fn seed(
     let stream = source.plan.selected_stream_descriptors()[0]
         .stream_key
         .clone();
-    let pointer = store.pointer(CONNECTION_ID);
+    let pointer = store.pointer(PIPELINE_ID);
     let template = pointer.streams[&stream].objects[0].clone();
     assert_eq!(pointer.streams[&stream].objects.len(), 1);
     assert_eq!(template.records, PAGE_SIZE as u64);
@@ -152,7 +152,7 @@ fn seed(
     manifest.selected_stream_names = vec![stream.clone()];
     let (_, fence) = commit::claim_run_with_manifest_inputs(
         &mut control,
-        CONNECTION_ID,
+        PIPELINE_ID,
         run,
         attempt,
         owner,
@@ -164,7 +164,7 @@ fn seed(
     .unwrap();
     let (generation, _) = commit::reserve_record_metadata(
         &mut control,
-        CONNECTION_ID,
+        PIPELINE_ID,
         run,
         attempt,
         owner,
@@ -186,7 +186,7 @@ fn seed(
             .map(|i| {
                 state.next_generation += 1;
                 let generation = state.next_generation;
-                let path = format!("_runnel/staging/{CONNECTION_ID}/{run}/{attempt}/copy-{i:05}");
+                let path = format!("_runnel/staging/{PIPELINE_ID}/{run}/{attempt}/copy-{i:05}");
                 assert!(
                     state
                         .outputs
@@ -213,7 +213,7 @@ fn seed(
     };
     let prepared = PreparedStream {
         source_schema_observation: None,
-        connection_id: CONNECTION_ID.into(),
+        pipeline_id: PIPELINE_ID.into(),
         run_id: run.into(),
         attempt_id: attempt.into(),
         stream: stream.clone(),
@@ -280,14 +280,14 @@ fn run(format: &str, default_batch: bool) {
         paths: Sha256::new(),
         max_records: batch.records,
     });
-    let before = store.pointer(CONNECTION_ID);
+    let before = store.pointer(PIPELINE_ID);
     let inputs = target.plan.manifest_inputs();
     let plan = commit::plan_repartition_segmented(
         &mut store.clone(),
-        CONNECTION_ID,
+        PIPELINE_ID,
         &stream,
         &inputs.source_semantic_sha256,
-        &inputs.connection_semantic_sha256,
+        &inputs.pipeline_semantic_sha256,
         &inputs.destination_semantic_sha256,
         &target.destination_type,
         &destination.bucket,
@@ -334,7 +334,7 @@ fn run(format: &str, default_batch: bool) {
     assert!(inline_bytes <= reference_batch_budget);
     let source_document = commit::read_schema_document(
         &mut store.clone(),
-        CONNECTION_ID,
+        PIPELINE_ID,
         &plan.source_identity.schema,
         TIMEOUT,
     )
@@ -393,7 +393,7 @@ fn run(format: &str, default_batch: bool) {
             }
             commit::record_output_schema(
                 control,
-                CONNECTION_ID,
+                PIPELINE_ID,
                 &snapshot.target_identity,
                 mapper.identity_document(),
                 TIMEOUT,
@@ -402,7 +402,7 @@ fn run(format: &str, default_batch: bool) {
                 mapping,
                 store.clone(),
                 destination,
-                CONNECTION_ID.into(),
+                PIPELINE_ID.into(),
                 "maintenance".into(),
                 "attempt".into(),
                 batch,
@@ -507,7 +507,7 @@ fn run(format: &str, default_batch: bool) {
     let elapsed = started.elapsed();
     let heap_peak = peak_since(baseline);
     assert!(!outcome.reused);
-    let after = store.pointer(CONNECTION_ID);
+    let after = store.pointer(PIPELINE_ID);
     assert_eq!(after.cursor_states, before.cursor_states);
     assert_eq!(after.metadata_generations, before.metadata_generations);
     let (expected_paths, verification_duration) = {
@@ -533,7 +533,7 @@ fn run(format: &str, default_batch: bool) {
     // verifying refs here does not pretend the discarded bytes can be reread.
     let found = commit::visit_stream_view_for_read(
         &mut store.clone(),
-        CONNECTION_ID,
+        PIPELINE_ID,
         &stream,
         TIMEOUT,
         |control, identity, objects, history| {

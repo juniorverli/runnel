@@ -4,8 +4,8 @@
 // The project fixture shim also includes the legacy argument helpers.
 #![allow(clippy::duplicate_mod)]
 
-#[path = "../../../dev/test-fixtures/src/connection.rs"]
-mod fixture_connection;
+#[path = "../../../dev/test-fixtures/src/pipeline.rs"]
+mod fixture_pipeline;
 
 #[path = "support/legacy_args.rs"]
 mod legacy_args;
@@ -84,19 +84,19 @@ streams:
     )
 }
 
-const CONNECTION: &str = "id: local-test\nstreams:\n  - name: items\n    sync_mode: full_refresh\n";
+const PIPELINE: &str = "id: local-test\nstreams:\n  - name: items\n    sync_mode: full_refresh\n";
 const DESTINATION: &str = "type: gcs\nbucket: example-bucket\nprefix: test/\nformat: avro\nwrite_mode: append\nschema: {type: object, additionalProperties: true}\n";
 
 fn inputs(
     dir: &FixtureDir,
     source_name: &str,
     source: &[u8],
-    connection: &[u8],
+    pipeline: &[u8],
     destination: &[u8],
 ) -> (PathBuf, PathBuf, PathBuf) {
     (
         dir.write(source_name, source),
-        dir.write("connection.yaml", connection),
+        dir.write("pipeline.yaml", pipeline),
         dir.write("destination.yaml", destination),
     )
 }
@@ -117,7 +117,7 @@ fn command_with_triple(
         command.to_owned(),
         "--source".to_owned(),
         paths.0.to_string_lossy().into_owned(),
-        "--connection".to_owned(),
+        "--pipeline".to_owned(),
         paths.1.to_string_lossy().into_owned(),
         "--destination".to_owned(),
         paths.2.to_string_lossy().into_owned(),
@@ -131,7 +131,7 @@ fn run_cli(paths: &(PathBuf, PathBuf, PathBuf)) -> std::process::Output {
         "validate".to_owned(),
         "--source".to_owned(),
         paths.0.to_string_lossy().into_owned(),
-        "--connection".to_owned(),
+        "--pipeline".to_owned(),
         paths.1.to_string_lossy().into_owned(),
         "--destination".to_owned(),
         paths.2.to_string_lossy().into_owned(),
@@ -163,7 +163,7 @@ fn validate_names_the_streams_it_ignores_for_a_blocked_secret_with_the_cause() {
         &dir,
         "source.yaml",
         source.as_bytes(),
-        CONNECTION.as_bytes(),
+        PIPELINE.as_bytes(),
         DESTINATION.as_bytes(),
     );
     let output = run_cli(&paths);
@@ -207,7 +207,7 @@ fn an_unknown_destination_is_refused_as_a_manifest_this_build_does_not_have() {
         &dir,
         "source.yaml",
         source_yaml("").as_bytes(),
-        CONNECTION.as_bytes(),
+        PIPELINE.as_bytes(),
         b"type: unknown_test_destination\n",
     );
     let direct = run_cli(&paths);
@@ -218,7 +218,7 @@ fn an_unknown_destination_is_refused_as_a_manifest_this_build_does_not_have() {
         .find(|error| error["code"] == "RNL-MANIFEST-NOT-FOUND")
         .unwrap();
     assert_eq!(unsupported["path"], "/destination/manifest");
-    // The destinations a Connection can name are the compiled ones, and the message says so.
+    // The destinations a Pipeline can name are the compiled ones, and the message says so.
     assert_eq!(
         unsupported["message"],
         "No destination has this id: destinations are compiled into the binary."
@@ -244,7 +244,7 @@ fn assert_removed_destination_type_is_refused(kind: &str, document: &str) {
         &dir,
         "source.yaml",
         source_yaml("").as_bytes(),
-        CONNECTION.as_bytes(),
+        PIPELINE.as_bytes(),
         document.as_bytes(),
     );
     let direct = run_cli(&paths);
@@ -290,7 +290,7 @@ fn s3_destination_is_refused_as_not_compiled_in_a_build_without_its_feature() {
         &dir,
         "source.yaml",
         source_yaml("").as_bytes(),
-        CONNECTION.as_bytes(),
+        PIPELINE.as_bytes(),
         b"type: s3\nbucket: fixture-bucket\nregion: us-east-1\nformat: avro\nwrite_mode: append\nschema: {type: object}\n",
     );
     let direct = run_cli(&paths);
@@ -318,7 +318,7 @@ fn an_iceberg_table_with_avro_is_refused_offline_in_the_default_build() {
         &dir,
         "source.yaml",
         source_yaml("").as_bytes(),
-        CONNECTION.as_bytes(),
+        PIPELINE.as_bytes(),
         destination.as_bytes(),
     );
     let output = run_cli(&paths);
@@ -342,7 +342,7 @@ fn an_iceberg_table_with_avro_is_refused_offline_in_the_default_build() {
 
 /// A bundle that holds one source manifest under `manifests/<id>/`, as `source describe` reads it.
 fn bundle_with(dir: &FixtureDir, id: &str, bytes: &[u8]) -> PathBuf {
-    fs::create_dir_all(dir.0.join("connections")).unwrap();
+    fs::create_dir_all(dir.0.join("pipelines")).unwrap();
     let folder = dir.0.join("manifests").join(id);
     fs::create_dir_all(&folder).unwrap();
     fs::write(folder.join("manifest.yaml"), bytes).unwrap();
@@ -350,7 +350,7 @@ fn bundle_with(dir: &FixtureDir, id: &str, bytes: &[u8]) -> PathBuf {
 }
 
 #[test]
-fn source_describe_names_the_values_of_a_manifest_without_connection_or_destination_files() {
+fn source_describe_names_the_values_of_a_manifest_without_pipeline_or_destination_files() {
     let manifest = "api_version: runnel/v1\nkind: manifest\nid: example\nversion: 1.0.0\nbase_url: https://api.example.invalid\nconfig_schema:\n  type: object\n  required: [api_key]\n  properties:\n    api_key: {type: string, secret: true}\n    region: {type: string, default: west}\nstreams:\n  - name: items\n    path: /items\n    records_path: [items]\n    schema: {type: object}\n";
     {
         let (name, text) = ("native", manifest);
@@ -472,14 +472,14 @@ fn native_read_emits_the_records_of_the_source() {
             .replace("https://example.invalid/items", &url)
             .as_bytes(),
     );
-    let connection = dir.write("connection.yaml", CONNECTION.as_bytes());
+    let pipeline = dir.write("pipeline.yaml", PIPELINE.as_bytes());
     let certificate_path = dir.write("test-ca.pem", &certificate);
     let output = command_with_legacy(vec![
         "read".to_owned(),
         "--source".to_owned(),
         source.to_string_lossy().into_owned(),
-        "--connection".to_owned(),
-        connection.to_string_lossy().into_owned(),
+        "--pipeline".to_owned(),
+        pipeline.to_string_lossy().into_owned(),
     ])
     .env("RUNNEL_TEST_CA_CERT", &certificate_path)
     .output()
@@ -520,7 +520,7 @@ fn native_check_and_dry_run_exercise_the_source() {
             .replace("https://example.invalid/items", &url)
             .as_bytes(),
     );
-    let connection = dir.write("connection.yaml", CONNECTION.as_bytes());
+    let pipeline = dir.write("pipeline.yaml", PIPELINE.as_bytes());
     let certificate_path = dir.write("test-ca.pem", &certificate);
 
     for operation in ["check", "dry-run"] {
@@ -528,8 +528,8 @@ fn native_check_and_dry_run_exercise_the_source() {
             (*operation).to_owned(),
             "--source".to_owned(),
             source.to_string_lossy().into_owned(),
-            "--connection".to_owned(),
-            connection.to_string_lossy().into_owned(),
+            "--pipeline".to_owned(),
+            pipeline.to_string_lossy().into_owned(),
         ])
         .env("RUNNEL_TEST_CA_CERT", &certificate_path)
         .output()
@@ -553,13 +553,13 @@ fn native_check_and_dry_run_exercise_the_source() {
 fn native_discover_lists_the_streams_of_the_source() {
     let dir = FixtureDir::new();
     let source = dir.write("source.yaml", source_yaml("").as_bytes());
-    let connection = dir.write("connection.yaml", CONNECTION.as_bytes());
+    let pipeline = dir.write("pipeline.yaml", PIPELINE.as_bytes());
     let output = command_with_legacy(vec![
         "discover".to_owned(),
         "--source".to_owned(),
         source.to_string_lossy().into_owned(),
-        "--connection".to_owned(),
-        connection.to_string_lossy().into_owned(),
+        "--pipeline".to_owned(),
+        pipeline.to_string_lossy().into_owned(),
     ])
     .output()
     .unwrap();
@@ -578,33 +578,34 @@ fn native_discover_lists_the_streams_of_the_source() {
 #[cfg(feature = "airbyte-import")]
 #[cfg(all(feature = "gcs", feature = "http"))]
 #[test]
-fn run_and_serve_fail_closed_when_packaged_connection_digest_mismatches() {
+fn run_and_serve_fail_closed_when_packaged_pipeline_digest_mismatches() {
     let dir = FixtureDir::new();
     let paths = inputs(
         &dir,
         "source.yaml",
         source_yaml("").as_bytes(),
-        CONNECTION.as_bytes(),
+        PIPELINE.as_bytes(),
         DESTINATION.as_bytes(),
     );
     let wrong_digest = "0".repeat(64);
 
     let run = command_with_triple("run", &paths, &["--json"])
-        .env("RUNNEL_CONNECTION_CONFIG_SHA256", &wrong_digest)
+        .env("RUNNEL_PIPELINE_CONFIG_SHA256", &wrong_digest)
         .output()
         .expect("run the CLI with an incorrect packaged-config digest");
     assert_eq!(run.status.code(), Some(2));
-    let run_report: Value = serde_json::from_slice(&run.stderr).unwrap();
-    assert_eq!(run_report["code"], "RNL-RUN-CONNECTION-CONFIG-MISMATCH");
+    let run_report: Value = serde_json::from_slice(&run.stdout).unwrap();
+    assert_eq!(run_report["code"], "RNL-RUN-PIPELINE-CONFIG-MISMATCH");
+    assert!(String::from_utf8_lossy(&run.stderr).contains("RNL-RUN-PIPELINE-CONFIG-MISMATCH"));
 
     let serve = command_with_triple("serve", &paths, &["--bind", "127.0.0.1", "--port", "0"])
-        .env("RUNNEL_CONNECTION_CONFIG_SHA256", &wrong_digest)
+        .env("RUNNEL_PIPELINE_CONFIG_SHA256", &wrong_digest)
         .output()
         .expect("start the Service with an incorrect packaged-config digest");
     assert_eq!(serve.status.code(), Some(2));
     assert!(
         String::from_utf8_lossy(&serve.stderr)
-            .contains("connection config does not match its schedule configuration")
+            .contains("pipeline config does not match its schedule configuration")
     );
 }
 
@@ -614,7 +615,7 @@ fn run_cli_run(paths: &(PathBuf, PathBuf, PathBuf)) -> std::process::Output {
         "run".to_owned(),
         "--source".to_owned(),
         paths.0.to_string_lossy().into_owned(),
-        "--connection".to_owned(),
+        "--pipeline".to_owned(),
         paths.1.to_string_lossy().into_owned(),
         "--destination".to_owned(),
         paths.2.to_string_lossy().into_owned(),
@@ -635,14 +636,14 @@ fn bigquery_project_validates_and_run_serve_require_control_bucket_before_cloud_
         "source.yaml",
         b"api_version: runnel/v1\nkind: manifest\nid: test-source\nversion: 0.1.0\nbase_url: https://example.invalid/\ncheck: {stream_names: [items]}\nstreams:\n  - name: items\n    path: items\n    records_path: []\n    schema: {type: object}\n",
     );
-    dir.write("connection.yaml", CONNECTION.as_bytes());
+    dir.write("pipeline.yaml", PIPELINE.as_bytes());
     dir.write(
         "bigquery.yaml",
         b"type: bigquery\nproject_id: demo-project\ndataset_id: analytics\nlocation: US\ntable_prefix: runnel\nwrite_mode: append\nschema: {type: object, properties: {id: {type: integer}}}\n",
     );
     let project = dir.write(
         "runnel.yaml",
-        b"api_version: runnel/v1\nsource: {id: test, manifest: source.yaml}\nconnection: connection.yaml\ndestination: {type: bigquery, config: bigquery.yaml}\n",
+        b"api_version: runnel/v1\nsource: {id: test, manifest: source.yaml}\npipeline: pipeline.yaml\ndestination: {type: bigquery, config: bigquery.yaml}\n",
     );
 
     let validate =
@@ -658,9 +659,9 @@ fn bigquery_project_validates_and_run_serve_require_control_bucket_before_cloud_
         .output()
         .expect("reject BigQuery execution without its state bucket");
     assert_eq!(run.status.code(), Some(2));
-    let diagnostic: Value = serde_json::from_slice(&run.stderr).unwrap();
+    let diagnostic: Value = serde_json::from_slice(&run.stdout).unwrap();
     assert_eq!(diagnostic["code"], "control_bucket_invalid");
-    assert!(run.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&run.stderr).contains("control_bucket_invalid"));
 
     let serve = project_args::command(&[
         "serve",
@@ -694,14 +695,14 @@ fn run_rejects_invalid_configuration_before_creating_effect_adapters() {
         &dir,
         "manifest.yaml",
         b"type: NotADeclarativeSource\n",
-        CONNECTION.as_bytes(),
+        PIPELINE.as_bytes(),
         DESTINATION.as_bytes(),
     );
     let output = run_cli_run(&paths);
     assert_eq!(output.status.code(), Some(2));
-    assert!(output.stdout.is_empty());
-    let error: Value = serde_json::from_slice(&output.stderr).expect("run errors are JSON");
+    let error: Value = serde_json::from_slice(&output.stdout).expect("run errors are JSON");
     assert_eq!(error["code"], "configuration_invalid");
+    assert!(String::from_utf8_lossy(&output.stderr).starts_with("configuration_invalid"));
     assert!(error.get("run_id").is_none());
 }
 
@@ -788,13 +789,13 @@ fn sha256(bytes: &[u8]) -> String {
 fn validate_reports_the_digests_of_its_documents_without_rewriting_the_source() {
     let dir = FixtureDir::new();
     fs::create_dir_all(dir.0.join("sources/pokeapi")).unwrap();
-    fs::create_dir_all(dir.0.join("connections")).unwrap();
+    fs::create_dir_all(dir.0.join("pipelines")).unwrap();
     fs::create_dir_all(dir.0.join("destinations/gcs")).unwrap();
     let source = dir.write("sources/pokeapi/manifest.yaml", source_yaml("").as_bytes());
     let source_bytes = fs::read(&source).unwrap();
-    let connection = dir.write("connections/pokeapi.yaml", CONNECTION.as_bytes());
+    let pipeline = dir.write("pipelines/pokeapi.yaml", PIPELINE.as_bytes());
     let destination = dir.write("destinations/gcs/destination.yaml", DESTINATION.as_bytes());
-    let direct = run_cli(&(source.clone(), connection.clone(), destination.clone()));
+    let direct = run_cli(&(source.clone(), pipeline.clone(), destination.clone()));
     assert!(
         direct.status.success(),
         "{}",
@@ -802,10 +803,10 @@ fn validate_reports_the_digests_of_its_documents_without_rewriting_the_source() 
     );
     let report: Value = serde_json::from_slice(&direct.stdout).unwrap();
     assert_eq!(report["source_sha256"], sha256(&source_bytes));
-    let (manifest_doc, connection_doc) = legacy_args::last_documents().unwrap();
+    let (manifest_doc, pipeline_doc) = legacy_args::last_documents().unwrap();
     assert_eq!(
-        report["connection_sha256"],
-        sha256(&fs::read(connection_doc).unwrap())
+        report["pipeline_sha256"],
+        sha256(&fs::read(pipeline_doc).unwrap())
     );
     assert_eq!(fs::read(manifest_doc).unwrap(), source_bytes);
     assert_is_sha256(&report["destination_sha256"]);
@@ -829,7 +830,7 @@ fn missing_required_source_configuration_fails_offline() {
         &dir,
         "source.json",
         &serde_json::to_vec(&source).unwrap(),
-        CONNECTION.as_bytes(),
+        PIPELINE.as_bytes(),
         DESTINATION.as_bytes(),
     );
     assert!(!run_cli(&paths).status.success());
@@ -847,7 +848,7 @@ fn cli_validates_yaml_and_json_and_returns_provenance_without_external_effects()
         &dir,
         "source.yaml",
         yaml.as_bytes(),
-        CONNECTION.as_bytes(),
+        PIPELINE.as_bytes(),
         DESTINATION.as_bytes(),
     );
     let yaml_output = run_cli(&yaml_inputs);
@@ -859,10 +860,10 @@ fn cli_validates_yaml_and_json_and_returns_provenance_without_external_effects()
     let yaml_report: Value = serde_json::from_slice(&yaml_output.stdout).unwrap();
     assert_eq!(yaml_report["selected_streams"], 1);
     assert_eq!(yaml_report["source_sha256"], sha256(yaml.as_bytes()));
-    let (_, connection_doc) = legacy_args::last_documents().unwrap();
+    let (_, pipeline_doc) = legacy_args::last_documents().unwrap();
     assert_eq!(
-        yaml_report["connection_sha256"],
-        sha256(&fs::read(connection_doc).unwrap())
+        yaml_report["pipeline_sha256"],
+        sha256(&fs::read(pipeline_doc).unwrap())
     );
     assert_is_sha256(&yaml_report["destination_sha256"]);
 
@@ -871,7 +872,7 @@ fn cli_validates_yaml_and_json_and_returns_provenance_without_external_effects()
         &dir,
         "source.json",
         &json_source,
-        CONNECTION.as_bytes(),
+        PIPELINE.as_bytes(),
         DESTINATION.as_bytes(),
     );
     let json_output = run_cli(&json_inputs);
@@ -882,10 +883,10 @@ fn cli_validates_yaml_and_json_and_returns_provenance_without_external_effects()
     );
     let json_report: Value = serde_json::from_slice(&json_output.stdout).unwrap();
     assert_eq!(json_report["source_sha256"], sha256(&json_source));
-    let (_, connection_doc) = legacy_args::last_documents().unwrap();
+    let (_, pipeline_doc) = legacy_args::last_documents().unwrap();
     assert_eq!(
-        json_report["connection_sha256"],
-        sha256(&fs::read(connection_doc).unwrap())
+        json_report["pipeline_sha256"],
+        sha256(&fs::read(pipeline_doc).unwrap())
     );
     // The destination digest is of the destination block's values, the same in both runs.
     assert_eq!(
@@ -929,7 +930,7 @@ fn bucket_preflight_rejects_invalid_names_without_echoing_or_rewriting_them() {
             &dir,
             "source.yaml",
             source.as_bytes(),
-            CONNECTION.as_bytes(),
+            PIPELINE.as_bytes(),
             &bytes,
         );
         let output = run_cli(&paths);
@@ -938,7 +939,7 @@ fn bucket_preflight_rejects_invalid_names_without_echoing_or_rewriting_them() {
         let diagnostics = parse_diagnostics(&output);
         assert!(
             diagnostics.iter().any(|item| item["code"] == expected_code
-                && item["document"] == "connection"
+                && item["document"] == "pipeline"
                 && item["path"] == "/destination/config/bucket"),
             "{bucket:?}: {diagnostics:?}"
         );
@@ -960,7 +961,7 @@ fn bucket_preflight_rejects_invalid_names_without_echoing_or_rewriting_them() {
             &dir,
             "source.yaml",
             source.as_bytes(),
-            CONNECTION.as_bytes(),
+            PIPELINE.as_bytes(),
             destination.as_bytes(),
         );
         assert!(run_cli(&paths).status.success());
@@ -973,12 +974,12 @@ fn bucket_preflight_rejects_invalid_names_without_echoing_or_rewriting_them() {
 fn invalid_selection_is_actionable_and_rejected_before_any_adapter_is_created() {
     let dir = FixtureDir::new();
     let source = source_yaml("");
-    let connection = "id: local-test\nstreams:\n  - name: missing\n    sync_mode: incremental\n";
+    let pipeline = "id: local-test\nstreams:\n  - name: missing\n    sync_mode: incremental\n";
     let paths = inputs(
         &dir,
         "source.yaml",
         source.as_bytes(),
-        connection.as_bytes(),
+        pipeline.as_bytes(),
         DESTINATION.as_bytes(),
     );
     let output = run_cli(&paths);
@@ -991,12 +992,12 @@ fn invalid_selection_is_actionable_and_rejected_before_any_adapter_is_created() 
     );
     assert!(diagnostics.iter().any(|item| item["path"] == "/streams/0"));
 
-    let empty_connection = "id: local-test\nstreams: []\n";
+    let empty_pipeline = "id: local-test\nstreams: []\n";
     let empty = inputs(
         &dir,
         "source.yaml",
         source.as_bytes(),
-        empty_connection.as_bytes(),
+        empty_pipeline.as_bytes(),
         DESTINATION.as_bytes(),
     );
     assert!(
@@ -1009,17 +1010,17 @@ fn invalid_selection_is_actionable_and_rejected_before_any_adapter_is_created() 
 #[cfg(feature = "airbyte-import")]
 #[cfg(all(feature = "gcs", feature = "http"))]
 #[test]
-fn unsupported_connection_and_destination_fields_are_not_silently_ignored() {
+fn unsupported_pipeline_and_destination_fields_are_not_silently_ignored() {
     let dir = FixtureDir::new();
     let source = source_yaml("");
     // A document's own unknown fields are reported before the composed configuration loads, so
     // each document is checked on its own.
-    let connection = CONNECTION.replace("id:", "idd:");
+    let pipeline = PIPELINE.replace("id:", "idd:");
     let paths = inputs(
         &dir,
         "source.yaml",
         source.as_bytes(),
-        connection.as_bytes(),
+        pipeline.as_bytes(),
         DESTINATION.as_bytes(),
     );
     let output = run_cli(&paths);
@@ -1027,7 +1028,7 @@ fn unsupported_connection_and_destination_fields_are_not_silently_ignored() {
     let diagnostics = parse_diagnostics(&output);
     assert_eq!(diagnostics[0]["code"], "RNL-DOCUMENT-UNKNOWN-FIELD");
     assert!(diagnostics.iter().any(|diagnostic| {
-        diagnostic["document"] == "connection" && diagnostic["path"] == "/idd"
+        diagnostic["document"] == "pipeline" && diagnostic["path"] == "/idd"
     }));
 
     let destination = DESTINATION.replace("format: avro", "format: avro\nparititioning: day");
@@ -1035,7 +1036,7 @@ fn unsupported_connection_and_destination_fields_are_not_silently_ignored() {
         &dir,
         "source.yaml",
         source.as_bytes(),
-        CONNECTION.as_bytes(),
+        PIPELINE.as_bytes(),
         destination.as_bytes(),
     );
     let output = run_cli(&paths);
@@ -1046,7 +1047,7 @@ fn unsupported_connection_and_destination_fields_are_not_silently_ignored() {
         "{diagnostics:?}"
     );
     assert!(diagnostics.iter().any(|diagnostic| {
-        diagnostic["document"] == "connection"
+        diagnostic["document"] == "pipeline"
             && diagnostic["path"] == "/destination/config/parititioning"
     }));
 }
@@ -1054,11 +1055,11 @@ fn unsupported_connection_and_destination_fields_are_not_silently_ignored() {
 #[cfg(feature = "airbyte-import")]
 #[cfg(all(feature = "gcs", feature = "http"))]
 #[test]
-fn a_connection_may_set_its_run_limits_within_their_bounds() {
+fn a_pipeline_may_set_its_run_limits_within_their_bounds() {
     let dir = FixtureDir::new();
     let source = source_yaml("");
     let valid = format!(
-        "{CONNECTION}limits:\n  max_requests: 10000\n  max_pages: 10000\n  max_records: 1000000\n  max_partitions: 10000\n  max_retries: 0\n  deadline_seconds: 3300\n"
+        "{PIPELINE}limits:\n  max_requests: 10000\n  max_pages: 10000\n  max_records: 1000000\n  max_partitions: 10000\n  max_retries: 0\n  deadline_seconds: 3300\n"
     );
     let paths = inputs(
         &dir,
@@ -1101,18 +1102,18 @@ fn a_connection_may_set_its_run_limits_within_their_bounds() {
         ("limits:\n  max_pages: null", "/limits/max_pages"),
         ("limits:\n  max_pages: \"100\"", "/limits/max_pages"),
     ] {
-        let connection = format!("{CONNECTION}{limits}\n");
+        let pipeline = format!("{PIPELINE}{limits}\n");
         let paths = inputs(
             &dir,
             "source.yaml",
             source.as_bytes(),
-            connection.as_bytes(),
+            pipeline.as_bytes(),
             DESTINATION.as_bytes(),
         );
         let diagnostics = parse_diagnostics(&run_cli(&paths));
         assert!(
             diagnostics.iter().any(|diagnostic| {
-                diagnostic["code"] == "RNL-CONNECTION-LIMITS-INVALID" && diagnostic["path"] == path
+                diagnostic["code"] == "RNL-PIPELINE-LIMITS-INVALID" && diagnostic["path"] == path
             }),
             "{limits}: {diagnostics:?}"
         );
@@ -1125,13 +1126,13 @@ fn a_connection_may_set_its_run_limits_within_their_bounds() {
 fn duplicate_selection_and_incremental_overwrite_are_both_rejected() {
     let dir = FixtureDir::new();
     let source = source_yaml("");
-    let connection = "id: local-test\nstreams:\n  - {name: items, sync_mode: incremental}\n  - {name: items, sync_mode: incremental}\n";
+    let pipeline = "id: local-test\nstreams:\n  - {name: items, sync_mode: incremental}\n  - {name: items, sync_mode: incremental}\n";
     let destination = "type: gcs\nbucket: example-bucket\nformat: parquet\nwrite_mode: overwrite\nschema: {type: object}\n";
     let paths = inputs(
         &dir,
         "source.yaml",
         source.as_bytes(),
-        connection.as_bytes(),
+        pipeline.as_bytes(),
         destination.as_bytes(),
     );
     let diagnostics = parse_diagnostics(&run_cli(&paths));
@@ -1168,7 +1169,7 @@ fn yaml_duplicate_keys_and_invalid_utf8_are_rejected_without_echoing_input() {
         &dir,
         "source.yaml",
         &[0xff, 0xfe],
-        CONNECTION.as_bytes(),
+        PIPELINE.as_bytes(),
         DESTINATION.as_bytes(),
     );
     assert!(
@@ -1188,7 +1189,7 @@ fn source_bytes_remain_unchanged_after_cli_validation() {
     let before = fs::read(&source_path).unwrap();
     let paths = (
         source_path.clone(),
-        dir.write("connection.yaml", CONNECTION.as_bytes()),
+        dir.write("pipeline.yaml", PIPELINE.as_bytes()),
         dir.write("destination.yaml", DESTINATION.as_bytes()),
     );
     assert!(run_cli(&paths).status.success());
@@ -1206,7 +1207,7 @@ fn dry_run_and_source_check_subprocesses_use_https_and_emit_safe_reports() {
         &dir,
         "source.yaml",
         source.as_bytes(),
-        CONNECTION.as_bytes(),
+        PIPELINE.as_bytes(),
         DESTINATION.as_bytes(),
     );
     let certificate_path = dir.write("test-ca.pem", &certificate);
@@ -1247,7 +1248,7 @@ fn validate_accepts_the_transformations_and_record_filter_that_compile_accepts()
         &dir,
         "source.yaml",
         source.as_bytes(),
-        CONNECTION.as_bytes(),
+        PIPELINE.as_bytes(),
         DESTINATION.as_bytes(),
     );
     let output = run_cli(&paths);
@@ -1277,7 +1278,7 @@ fn validate_accepts_file_decoders_that_compile_accepts() {
             &dir,
             "source.yaml",
             source.as_bytes(),
-            CONNECTION.as_bytes(),
+            PIPELINE.as_bytes(),
             DESTINATION.as_bytes(),
         );
         let output = run_cli(&paths);
@@ -1325,7 +1326,7 @@ fn validate_accepts_every_response_action_the_compiler_accepts() {
             &dir,
             "source.yaml",
             source.as_bytes(),
-            CONNECTION.as_bytes(),
+            PIPELINE.as_bytes(),
             DESTINATION.as_bytes(),
         );
         let output = run_cli(&paths);
@@ -1351,7 +1352,7 @@ fn validate_applies_the_cdk_default_type_to_untyped_add_fields_entries() {
         &dir,
         "source.yaml",
         source.as_bytes(),
-        CONNECTION.as_bytes(),
+        PIPELINE.as_bytes(),
         DESTINATION.as_bytes(),
     );
     let output = run_cli(&paths);
@@ -1383,12 +1384,12 @@ fn discover_checks_the_stream_selection_like_validate() {
     ] {
         let dir = FixtureDir::new();
         let source = dir.write("source.yaml", source_yaml("").as_bytes());
-        let connection = dir.write(
-            "connection.yaml",
+        let pipeline = dir.write(
+            "pipeline.yaml",
             format!("id: local-test\nstreams:\n{selection}").as_bytes(),
         );
         let destination = dir.write("destination.yaml", DESTINATION.as_bytes());
-        let output = command_with_triple("discover", &(source, connection, destination), &[])
+        let output = command_with_triple("discover", &(source, pipeline, destination), &[])
             .output()
             .unwrap();
         let shown = format!(
@@ -1416,7 +1417,7 @@ fn a_compile_failure_names_the_stream_it_comes_from() {
         &dir,
         "source.yaml",
         source.as_bytes(),
-        CONNECTION.as_bytes(),
+        PIPELINE.as_bytes(),
         DESTINATION.as_bytes(),
     );
     let output = run_cli(&paths);
@@ -1438,7 +1439,7 @@ fn a_compile_failure_names_the_stream_it_comes_from() {
 fn validate_warns_when_interval_seconds_is_shorter_than_deadline() {
     let dir = FixtureDir::new();
     let short_conn = format!(
-        "{CONNECTION}\nschedule: \"* * * * *\"\ninterval_seconds: 30\nlimits:\n  deadline_seconds: 60\n"
+        "{PIPELINE}\nschedule: \"* * * * *\"\ninterval_seconds: 30\nlimits:\n  deadline_seconds: 60\n"
     );
     let paths = inputs(
         &dir,
@@ -1471,7 +1472,7 @@ fn validate_warns_when_interval_seconds_is_shorter_than_deadline() {
 
     // No warning when interval_seconds >= deadline_seconds.
     let equal_conn = format!(
-        "{CONNECTION}\nschedule: \"* * * * *\"\ninterval_seconds: 30\nlimits:\n  deadline_seconds: 30\n"
+        "{PIPELINE}\nschedule: \"* * * * *\"\ninterval_seconds: 30\nlimits:\n  deadline_seconds: 30\n"
     );
     let equal_paths = inputs(
         &dir,
@@ -1513,7 +1514,7 @@ fn native_source() -> Value {
 }
 
 /// The native manifest with `config_schema` declaring `properties`; one that is `secret: true`
-/// must also be mapped to a secret reference by the connection.
+/// must also be mapped to a secret reference by the pipeline.
 #[cfg(feature = "http")]
 fn native_source_with_config(properties: Value) -> Value {
     let mut source = native_source();
@@ -1523,9 +1524,9 @@ fn native_source_with_config(properties: Value) -> Value {
     source
 }
 
-/// A connection that maps each of `keys` to a secret reference, with `config` as source values.
+/// A pipeline that maps each of `keys` to a secret reference, with `config` as source values.
 #[cfg(all(feature = "gcs", feature = "http"))]
-fn native_connection(config: Value, keys: &[&str]) -> Vec<u8> {
+fn native_pipeline(config: Value, keys: &[&str]) -> Vec<u8> {
     let references: serde_json::Map<String, Value> = keys
         .iter()
         .map(|key| {
@@ -1549,7 +1550,7 @@ fn native_connection(config: Value, keys: &[&str]) -> Vec<u8> {
 #[cfg(all(feature = "gcs", feature = "http"))]
 fn assert_native_validation(
     source: &Value,
-    connection: &[u8],
+    pipeline: &[u8],
     rejected: Option<&str>,
     context: &str,
 ) {
@@ -1559,7 +1560,7 @@ fn assert_native_validation(
         &dir,
         "source.json",
         &bytes,
-        connection,
+        pipeline,
         DESTINATION.as_bytes(),
     );
     let output = run_cli(&paths);
@@ -1601,12 +1602,12 @@ fn reusable_defaulted_graph_and_spec_metadata_preserve_original_identity() {
     source["streams"][0]["path"] = "{{ config['resource'] }}".into();
     source["streams"][0]["schema"] = serde_json::json!({"$ref": "#/schemas/Item"});
     let bytes = serde_json::to_vec(&source).unwrap();
-    let connection = format!("{CONNECTION}config:\n  resource: items\n");
+    let pipeline = format!("{PIPELINE}config:\n  resource: items\n");
     let paths = inputs(
         &dir,
         "source.json",
         &bytes,
-        connection.as_bytes(),
+        pipeline.as_bytes(),
         DESTINATION.as_bytes(),
     );
     let output = run_cli(&paths);
@@ -1619,7 +1620,7 @@ fn reusable_defaulted_graph_and_spec_metadata_preserve_original_identity() {
     assert_eq!(report["source_sha256"], sha256(&bytes));
     assert_eq!(fs::read(&paths.0).unwrap(), bytes);
     runnel_gcs::register_gcs().unwrap();
-    let loaded = fixture_connection::load(&paths.0, &paths.1, &paths.2).unwrap();
+    let loaded = fixture_pipeline::load(&paths.0, &paths.1, &paths.2).unwrap();
     assert_eq!(loaded.source_bytes, bytes);
 }
 
@@ -1641,7 +1642,7 @@ fn validate_accepts_explicit_and_defaulted_json_decoder_at_retriever() {
             &dir,
             "source.json",
             &bytes,
-            CONNECTION.as_bytes(),
+            PIPELINE.as_bytes(),
             DESTINATION.as_bytes(),
         );
         let output = run_cli(&paths);
@@ -1668,12 +1669,12 @@ fn request_map_type_key_and_inert_schema_refs_are_not_components() {
     source["streams"][0]["params"] =
         serde_json::json!({"type": "vehicle", "filter": "{{ config.filter }}"});
     let bytes = serde_json::to_vec(&source).unwrap();
-    let connection = format!("{CONNECTION}config:\n  filter: active\n");
+    let pipeline = format!("{PIPELINE}config:\n  filter: active\n");
     let paths = inputs(
         &dir,
         "source.json",
         &bytes,
-        connection.as_bytes(),
+        pipeline.as_bytes(),
         DESTINATION.as_bytes(),
     );
     let output = run_cli(&paths);
@@ -1699,7 +1700,7 @@ fn request_map_object_values_remain_unsupported_before_effects() {
         &dir,
         "source.json",
         &bytes,
-        CONNECTION.as_bytes(),
+        PIPELINE.as_bytes(),
         DESTINATION.as_bytes(),
     );
     let output = run_cli(&paths);
@@ -1718,12 +1719,12 @@ fn optional_config_get_can_be_absent_when_a_safe_branch_handles_it() {
     source["streams"][0]["path"] =
         "{{ config['resource'] if config.get('override') else 'items' }}".into();
     let bytes = serde_json::to_vec(&source).unwrap();
-    let connection = format!("{CONNECTION}config:\n  resource: unused\n");
+    let pipeline = format!("{PIPELINE}config:\n  resource: unused\n");
     let paths = inputs(
         &dir,
         "source.json",
         &bytes,
-        connection.as_bytes(),
+        pipeline.as_bytes(),
         DESTINATION.as_bytes(),
     );
     let output = run_cli(&paths);
@@ -1773,12 +1774,12 @@ fn cursor_pagination_validates_and_unsupported_cursor_expressions_fail_offline()
         }));
         source["streams"][0]["pagination"] = paginator(expression, inject_into);
         let bytes = serde_json::to_vec(&source).unwrap();
-        let connection = format!("{CONNECTION}config:\n  page_size: 50\n");
+        let pipeline = format!("{PIPELINE}config:\n  page_size: 50\n");
         let paths = inputs(
             &dir,
             "source.json",
             &bytes,
-            connection.as_bytes(),
+            pipeline.as_bytes(),
             DESTINATION.as_bytes(),
         );
         let output = run_cli(&paths);
@@ -1911,7 +1912,7 @@ fn token_authenticators_validate_and_rejected_forms_fail_offline() {
         }
         assert_native_validation(
             &source,
-            &native_connection(config, &secrets),
+            &native_pipeline(config, &secrets),
             rejected,
             &auth.to_string(),
         );
@@ -1982,8 +1983,8 @@ fn rate_limit_backoff_and_api_budget_validate_and_rejected_forms_fail_offline() 
         if let Some(api_budget) = api_budget {
             source["api_budget"] = api_budget;
         }
-        let connection = native_connection(json!({"max_wait": "600"}), &["api_key"]);
-        assert_native_validation(&source, &connection, rejected, &format!("{rejected:?}"));
+        let pipeline = native_pipeline(json!({"max_wait": "600"}), &["api_key"]);
+        assert_native_validation(&source, &pipeline, rejected, &format!("{rejected:?}"));
     }
 }
 
@@ -2007,7 +2008,7 @@ fn oauth_validates_and_rejected_forms_fail_offline() {
         "scopes": ["canary.read"],
         "refresh_request_body": {"audience": "canary-audience"}
     });
-    // A token the connection supplies itself is a bearer token.
+    // A token the pipeline supplies itself is a bearer token.
     let supplied = json!({"type": "bearer", "token": "{{ config['access_token'] }}"});
     let mut literal_secret = grant.clone();
     literal_secret["client_secret"] = json!("canary-client-secret");
@@ -2044,7 +2045,7 @@ fn oauth_validates_and_rejected_forms_fail_offline() {
         source["streams"][0]["auth"] = auth.clone();
         assert_native_validation(
             &source,
-            &native_connection(json!({}), references),
+            &native_pipeline(json!({}), references),
             rejected,
             &auth.to_string(),
         );
@@ -2063,7 +2064,7 @@ fn unsupported_parameter_expressions_fail_before_execution_commands() {
             &dir,
             "source.json",
             &bytes,
-            CONNECTION.as_bytes(),
+            PIPELINE.as_bytes(),
             DESTINATION.as_bytes(),
         );
         let output = command_with_triple(command, &paths, &["--json"])
@@ -2123,7 +2124,7 @@ fn execution_commands_reject_a_selected_unsupported_stream_before_effects() {
         &dir,
         "source.json",
         &serde_json::to_vec(&source).unwrap(),
-        CONNECTION.as_bytes(),
+        PIPELINE.as_bytes(),
         DESTINATION.as_bytes(),
     );
     let output = run_cli(&paths);
@@ -2143,13 +2144,13 @@ fn execution_commands_reject_a_selected_unsupported_stream_before_effects() {
 fn incremental_mode_requires_a_declared_cursor_and_destination_schema_must_be_valid() {
     let dir = FixtureDir::new();
     let source = serde_json::to_vec(&native_source()).unwrap();
-    let incremental_connection =
+    let incremental_pipeline =
         "id: local-test\nstreams:\n  - name: items\n    sync_mode: incremental\n";
     let no_cursor = inputs(
         &dir,
         "source.json",
         &source,
-        incremental_connection.as_bytes(),
+        incremental_pipeline.as_bytes(),
         DESTINATION.as_bytes(),
     );
     assert!(
@@ -2165,7 +2166,7 @@ fn incremental_mode_requires_a_declared_cursor_and_destination_schema_must_be_va
         &dir,
         "empty-cursor.json",
         &serde_json::to_vec(&with_empty_cursor).unwrap(),
-        incremental_connection.as_bytes(),
+        incremental_pipeline.as_bytes(),
         DESTINATION.as_bytes(),
     );
     let diagnostics = parse_diagnostics(&run_cli(&empty_cursor));
@@ -2182,7 +2183,7 @@ fn incremental_mode_requires_a_declared_cursor_and_destination_schema_must_be_va
         &dir,
         "source.json",
         &source,
-        CONNECTION.as_bytes(),
+        PIPELINE.as_bytes(),
         invalid_destination.as_bytes(),
     );
     assert!(
@@ -2196,7 +2197,7 @@ fn incremental_mode_requires_a_declared_cursor_and_destination_schema_must_be_va
         &dir,
         "source.json",
         &source,
-        CONNECTION.as_bytes(),
+        PIPELINE.as_bytes(),
         escaping_prefix.as_bytes(),
     );
     assert!(
@@ -2221,7 +2222,7 @@ fn api_key_manifest_requires_an_external_secret_reference_and_rejects_header_col
         &dir,
         "source.json",
         &source_bytes,
-        CONNECTION.as_bytes(),
+        PIPELINE.as_bytes(),
         DESTINATION.as_bytes(),
     );
     let diagnostics = parse_diagnostics(&run_cli(&no_reference));
@@ -2231,7 +2232,7 @@ fn api_key_manifest_requires_an_external_secret_reference_and_rejects_header_col
             .any(|d| d["code"] == "RNL-SECRET-REFERENCE-REQUIRED")
     );
 
-    let with_reference = CONNECTION.replace(
+    let with_reference = PIPELINE.replace(
         "streams:",
         "secrets:\n  api_key: projects/dev/secrets/api-key/versions/latest\nstreams:",
     );
@@ -2285,7 +2286,7 @@ fn json_rpc_post_requester_is_accepted_by_the_approved_manifest_subset() {
         &dir,
         "source.json",
         &serde_json::to_vec(&source).unwrap(),
-        CONNECTION.as_bytes(),
+        PIPELINE.as_bytes(),
         DESTINATION.as_bytes(),
     );
     let output = run_cli(&paths);
@@ -2306,7 +2307,7 @@ fn embedded_secret_is_rejected_without_echoing_its_value() {
         &dir,
         "source.json",
         &serde_json::to_vec(&source).unwrap(),
-        CONNECTION.as_bytes(),
+        PIPELINE.as_bytes(),
         DESTINATION.as_bytes(),
     );
     let output = run_cli(&paths);
@@ -2334,7 +2335,7 @@ fn malformed_and_unsupported_source_constructs_fail_closed() {
         &dir,
         "source.yaml",
         b"type: [broken",
-        CONNECTION.as_bytes(),
+        PIPELINE.as_bytes(),
         DESTINATION.as_bytes(),
     );
     assert!(
@@ -2350,7 +2351,7 @@ fn malformed_and_unsupported_source_constructs_fail_closed() {
         &dir,
         "source.json",
         &serde_json::to_vec(&unsupported_source).unwrap(),
-        CONNECTION.as_bytes(),
+        PIPELINE.as_bytes(),
         DESTINATION.as_bytes(),
     );
     assert!(
@@ -2365,7 +2366,7 @@ fn malformed_and_unsupported_source_constructs_fail_closed() {
         &dir,
         "source.json",
         &serde_json::to_vec(&no_streams).unwrap(),
-        CONNECTION.as_bytes(),
+        PIPELINE.as_bytes(),
         DESTINATION.as_bytes(),
     );
     assert!(
@@ -2421,7 +2422,7 @@ fn validate_accepts_typed_request_bodies_and_an_incrementing_count_cursor() {
             &dir,
             "source.json",
             &serde_json::to_vec(&source).unwrap(),
-            CONNECTION.as_bytes(),
+            PIPELINE.as_bytes(),
             DESTINATION.as_bytes(),
         );
         let output = run_cli(&paths);
@@ -2437,12 +2438,12 @@ fn validate_accepts_typed_request_bodies_and_an_incrementing_count_cursor() {
     let mut source = native_source();
     source["streams"][0]["incremental"] =
         serde_json::json!({"type": "incrementing_count", "cursor_field": "id", "start": 0});
-    let connection = "id: local-test\nstreams:\n  - name: items\n    sync_mode: incremental\n";
+    let pipeline = "id: local-test\nstreams:\n  - name: items\n    sync_mode: incremental\n";
     let paths = inputs(
         &dir,
         "source.json",
         &serde_json::to_vec(&source).unwrap(),
-        connection.as_bytes(),
+        pipeline.as_bytes(),
         DESTINATION.as_bytes(),
     );
     let output = run_cli(&paths);

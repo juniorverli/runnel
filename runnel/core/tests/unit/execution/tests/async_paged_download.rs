@@ -20,9 +20,9 @@ fn cursor_paginator() -> Value {
 }
 
 fn paged_documents(paginator: Value) -> (Value, Value) {
-    let (mut source, connection) = async_documents();
+    let (mut source, pipeline) = async_documents();
     source["streams"][0]["retriever"]["download_paginator"] = paginator;
-    (source, connection)
+    (source, pipeline)
 }
 
 const DONE: &[u8] =
@@ -30,10 +30,10 @@ const DONE: &[u8] =
 
 fn run(
     source: &Value,
-    connection: &Value,
+    pipeline: &Value,
     replies: Vec<(u16, Vec<u8>)>,
 ) -> (Result<ExecutionOutcome>, AsyncHttp, Sink) {
-    let plan = compile(source, connection).expect("a paged download compiles");
+    let plan = compile(source, pipeline).expect("a paged download compiles");
     let mut control = AsyncControl {
         run_id: "run-1".into(),
         ..Default::default()
@@ -85,11 +85,11 @@ fn native_job_polls_and_downloads_result_pages() {
         }]
     });
     let source = crate::native_manifest::lower(&native).unwrap();
-    let connection =
+    let pipeline =
         json!({"id": "test", "streams": [{"name": "snapshots", "sync_mode": "full_refresh"}]});
     let (outcome, http, sink) = run(
         &source,
-        &connection,
+        &pipeline,
         vec![
             (200, br#"{"id":"job-1"}"#.to_vec()),
             (200, br#"{"status":"queued"}"#.to_vec()),
@@ -112,10 +112,10 @@ fn native_job_polls_and_downloads_result_pages() {
 
 #[test]
 fn a_cursor_paginator_reads_every_page_of_the_finished_job() {
-    let (source, connection) = paged_documents(cursor_paginator());
+    let (source, pipeline) = paged_documents(cursor_paginator());
     let (outcome, http, sink) = run(
         &source,
-        &connection,
+        &pipeline,
         vec![
             (200, br#"{"id":"job-1"}"#.to_vec()),
             (200, DONE.to_vec()),
@@ -153,7 +153,7 @@ fn a_cursor_paginator_reads_every_page_of_the_finished_job() {
 
 #[test]
 fn a_page_increment_paginator_stops_on_a_short_page() {
-    let (source, connection) = paged_documents(paginator(json!({
+    let (source, pipeline) = paged_documents(paginator(json!({
         "type":"PageIncrement","page_size":2,"start_from_page":1
     })));
     let mut source = source;
@@ -161,7 +161,7 @@ fn a_page_increment_paginator_stops_on_a_short_page() {
         json!("page");
     let (outcome, http, sink) = run(
         &source,
-        &connection,
+        &pipeline,
         vec![
             (200, br#"{"id":"job-1"}"#.to_vec()),
             (200, DONE.to_vec()),
@@ -177,10 +177,10 @@ fn a_page_increment_paginator_stops_on_a_short_page() {
 
 #[test]
 fn an_empty_first_page_yields_no_records_and_one_download_request() {
-    let (source, connection) = paged_documents(cursor_paginator());
+    let (source, pipeline) = paged_documents(cursor_paginator());
     let (outcome, http, sink) = run(
         &source,
-        &connection,
+        &pipeline,
         vec![
             (200, br#"{"id":"job-1"}"#.to_vec()),
             (200, DONE.to_vec()),
@@ -194,10 +194,10 @@ fn an_empty_first_page_yields_no_records_and_one_download_request() {
 
 #[test]
 fn a_repeated_cursor_fails_the_run_instead_of_looping() {
-    let (source, connection) = paged_documents(cursor_paginator());
+    let (source, pipeline) = paged_documents(cursor_paginator());
     let (outcome, http, _) = run(
         &source,
-        &connection,
+        &pipeline,
         vec![
             (200, br#"{"id":"job-1"}"#.to_vec()),
             (200, DONE.to_vec()),
@@ -212,8 +212,8 @@ fn a_repeated_cursor_fails_the_run_instead_of_looping() {
 
 #[test]
 fn a_resumed_job_pages_the_download_again_without_a_new_job() {
-    let (source, connection) = paged_documents(cursor_paginator());
-    let plan = compile(&source, &connection).unwrap();
+    let (source, pipeline) = paged_documents(cursor_paginator());
+    let plan = compile(&source, &pipeline).unwrap();
     let mut control = AsyncControl {
         run_id: "run-1".into(),
         ..Default::default()
@@ -266,8 +266,8 @@ fn a_resumed_job_pages_the_download_again_without_a_new_job() {
 
 #[test]
 fn a_paged_download_still_honours_the_report_size_limit() {
-    let (source, connection) = paged_documents(cursor_paginator());
-    let plan = compile(&source, &connection).unwrap();
+    let (source, pipeline) = paged_documents(cursor_paginator());
+    let plan = compile(&source, &pipeline).unwrap();
     let mut control = AsyncControl {
         run_id: "run-1".into(),
         ..Default::default()
@@ -302,11 +302,11 @@ fn a_paged_download_still_honours_the_report_size_limit() {
 
 #[test]
 fn a_paginator_with_a_file_download_is_refused_at_compile_time() {
-    let (mut source, connection) = paged_documents(cursor_paginator());
+    let (mut source, pipeline) = paged_documents(cursor_paginator());
     source["streams"][0]["retriever"]["download_extractor"] =
         json!({"type":"ResponseToFileExtractor"});
     assert_eq!(
-        compile(&source, &connection).err(),
+        compile(&source, &pipeline).err(),
         Some(ExecutionError::Unsupported)
     );
 }
@@ -315,7 +315,7 @@ fn a_paginator_with_a_file_download_is_refused_at_compile_time() {
 /// request: the poll answer carries no URL. The download target is then the id, and the
 /// requester builds the URL from its own base.
 fn composed_documents() -> (Value, Value) {
-    let (mut source, connection) = paged_documents(cursor_paginator());
+    let (mut source, pipeline) = paged_documents(cursor_paginator());
     let retriever = &mut source["streams"][0]["retriever"];
     retriever["download_target_extractor"] = json!({"type":"DpathExtractor","field_path":["id"]});
     retriever["download_requester"] = json!({
@@ -324,15 +324,15 @@ fn composed_documents() -> (Value, Value) {
         "path":"/exports/{{ download_target }}/results",
         "request_headers":{"x-download-mode":"results"}
     });
-    (source, connection)
+    (source, pipeline)
 }
 
 #[test]
 fn a_download_target_may_be_an_id_the_requester_builds_its_url_from() {
-    let (source, connection) = composed_documents();
+    let (source, pipeline) = composed_documents();
     let (outcome, http, sink) = run(
         &source,
-        &connection,
+        &pipeline,
         vec![
             (200, br#"{"id":"job-1"}"#.to_vec()),
             (200, br#"{"status":"DONE","id":"job-1"}"#.to_vec()),
@@ -367,13 +367,13 @@ fn an_id_target_that_could_change_the_path_is_refused_before_any_download() {
         "a b",
         "https://evil.invalid/x",
     ] {
-        let (source, connection) = composed_documents();
+        let (source, pipeline) = composed_documents();
         let poll = json!({"status":"DONE","id":target})
             .to_string()
             .into_bytes();
         let (outcome, http, sink) = run(
             &source,
-            &connection,
+            &pipeline,
             vec![(200, br#"{"id":"job-1"}"#.to_vec()), (200, poll)],
         );
         assert_eq!(outcome.err(), Some(ExecutionError::Response), "{target}");
@@ -385,7 +385,7 @@ fn an_id_target_that_could_change_the_path_is_refused_before_any_download() {
 /// The finished job's status names nothing to download, as an export job's does not: the
 /// results are at the job's own id, which the creation response gave.
 fn creation_id_documents() -> (Value, Value) {
-    let (mut source, connection) = paged_documents(cursor_paginator());
+    let (mut source, pipeline) = paged_documents(cursor_paginator());
     let retriever = &mut source["streams"][0]["retriever"];
     retriever
         .as_object_mut()
@@ -396,15 +396,15 @@ fn creation_id_documents() -> (Value, Value) {
         "url_base":"https://api.example.invalid",
         "path":"/exports/{{ creation_response.id }}/results"
     });
-    (source, connection)
+    (source, pipeline)
 }
 
 #[test]
 fn a_download_may_read_the_creation_response_and_need_no_target_extractor() {
-    let (source, connection) = creation_id_documents();
+    let (source, pipeline) = creation_id_documents();
     let (outcome, http, sink) = run(
         &source,
-        &connection,
+        &pipeline,
         vec![
             (200, br#"{"id":"job-1"}"#.to_vec()),
             (200, br#"{"status":"RUNNING"}"#.to_vec()),
@@ -434,24 +434,24 @@ fn a_download_may_read_the_creation_response_and_need_no_target_extractor() {
 
 #[test]
 fn a_job_with_no_target_extractor_and_a_whole_url_download_is_refused() {
-    let (mut source, connection) = creation_id_documents();
+    let (mut source, pipeline) = creation_id_documents();
     source["streams"][0]["retriever"]["download_requester"] =
         json!({"type":"HttpRequester","url":"https://example.invalid/"});
     assert_eq!(
-        compile(&source, &connection).err(),
+        compile(&source, &pipeline).err(),
         Some(ExecutionError::Unsupported)
     );
 }
 
 #[test]
 fn a_whole_url_download_still_cannot_read_the_creation_response() {
-    let (mut source, connection) = paged_documents(cursor_paginator());
+    let (mut source, pipeline) = paged_documents(cursor_paginator());
     source["streams"][0]["retriever"]["download_requester"] = json!({
         "type":"HttpRequester",
         "url":"https://example.invalid/{{ creation_response.id }}"
     });
     assert_eq!(
-        compile(&source, &connection).err(),
+        compile(&source, &pipeline).err(),
         Some(ExecutionError::Unsupported)
     );
 }
@@ -525,8 +525,8 @@ impl RecordSink for CountingSink {
 #[test]
 fn a_paged_download_hands_each_page_to_the_sink_before_asking_for_the_next() {
     let pages = 40;
-    let (source, connection) = paged_documents(cursor_paginator());
-    let plan = compile(&source, &connection).unwrap();
+    let (source, pipeline) = paged_documents(cursor_paginator());
+    let plan = compile(&source, &pipeline).unwrap();
     let delivered = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let mut http = PagedJob {
         pages,

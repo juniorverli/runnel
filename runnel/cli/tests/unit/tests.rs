@@ -15,18 +15,18 @@ use std::{fs, time::Duration};
 
 // Declared once here: the command modules' tests and the integration tests that include this
 // file all reach the fixture through this module.
-#[path = "../../../../dev/test-fixtures/src/connection.rs"]
-pub(crate) mod fixture_connection;
+#[path = "../../../../dev/test-fixtures/src/pipeline.rs"]
+pub(crate) mod fixture_pipeline;
 
 /// Load configuration with this binary's destination adapters registered.
 #[cfg(all(test, feature = "http", any(feature = "gcs", feature = "bigquery")))]
 pub(crate) fn load_files(
     source: &Path,
-    connection: &Path,
+    pipeline: &Path,
     destination: &Path,
 ) -> Result<runnel_core::ValidatedConfiguration, runnel_core::ValidationFailure> {
     let _ = crate::register_destinations();
-    fixture_connection::load(source, connection, destination)
+    fixture_pipeline::load(source, pipeline, destination)
 }
 
 static NEXT_FIXTURE_ID: AtomicU64 = AtomicU64::new(0);
@@ -222,6 +222,9 @@ pub(crate) struct ControlObjects {
     pub(crate) next_generation: u64,
     pub(crate) cas_calls: usize,
     pub(crate) fence_on_cas: Option<usize>,
+    /// A process that died: every pointer write after this many writes fails and changes nothing, and
+    /// so does every immutable record it would create.
+    pub(crate) dead_after_cas: Option<usize>,
 }
 
 impl runnel_core::execution::ObjectPort for Store {
@@ -253,6 +256,13 @@ impl runnel_core::commit::CommitControlPort for Store {
             return Err(runnel_core::commit::CommitError::StoreFailure);
         }
         let mut control = self.control.lock().unwrap();
+        // A process that died after its last pointer write creates nothing either.
+        if control
+            .dead_after_cas
+            .is_some_and(|limit| control.cas_calls >= limit)
+        {
+            return Err(runnel_core::commit::CommitError::StoreFailure);
+        }
         if control.objects.contains_key(path) {
             return Err(runnel_core::commit::CommitError::StoreFailure);
         }
@@ -277,6 +287,12 @@ impl runnel_core::commit::CommitControlPort for Store {
         }
         let mut control = self.control.lock().unwrap();
         control.cas_calls += 1;
+        if control
+            .dead_after_cas
+            .is_some_and(|limit| control.cas_calls > limit)
+        {
+            return Err(runnel_core::commit::CommitError::StoreFailure);
+        }
         if control.fence_on_cas == Some(control.cas_calls) {
             let mut pointer: runnel_core::commit::CommitPointer = serde_json::from_slice(
                 &control

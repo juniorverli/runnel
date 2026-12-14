@@ -15,7 +15,7 @@ impl ExecutionPlan {
     pub fn execute_and_commit_selected_streams_with_destination_pins<S: CompletingRecordSink>(
         &self,
         store: &mut impl crate::commit::CommitControlPort,
-        connection_id: &str,
+        pipeline_id: &str,
         run_id: String,
         attempt_id: String,
         owner: &str,
@@ -31,7 +31,7 @@ impl ExecutionPlan {
     ) -> std::result::Result<CommittedExecution, CommittedExecutionError> {
         self.execute_and_commit(
             store,
-            connection_id,
+            pipeline_id,
             run_id,
             attempt_id,
             owner,
@@ -57,7 +57,7 @@ impl ExecutionPlan {
     pub fn execute_and_commit_selected_streams_allowing_idle<S: CompletingRecordSink>(
         &self,
         store: &mut impl crate::commit::CommitControlPort,
-        connection_id: &str,
+        pipeline_id: &str,
         run_id: String,
         attempt_id: String,
         owner: &str,
@@ -73,7 +73,7 @@ impl ExecutionPlan {
     ) -> std::result::Result<CommittedExecution, CommittedExecutionError> {
         self.execute_and_commit(
             store,
-            connection_id,
+            pipeline_id,
             run_id,
             attempt_id,
             owner,
@@ -98,7 +98,7 @@ impl ExecutionPlan {
     pub(crate) fn execute_and_commit_allowing_idle_from_observed<S: CompletingRecordSink>(
         &self,
         store: &mut impl crate::commit::CommitControlPort,
-        connection_id: &str,
+        pipeline_id: &str,
         run_id: String,
         attempt_id: String,
         owner: &str,
@@ -115,7 +115,7 @@ impl ExecutionPlan {
     ) -> std::result::Result<CommittedExecution, CommittedExecutionError> {
         self.execute_and_commit(
             store,
-            connection_id,
+            pipeline_id,
             run_id,
             attempt_id,
             owner,
@@ -134,17 +134,17 @@ impl ExecutionPlan {
     }
 }
 
-/// The runs whose staged objects a view holds: `staging/<connection>/<run>/<attempt>/<stream
+/// The runs whose staged objects a view holds: `staging/<pipeline>/<run>/<attempt>/<stream
 /// dir>/<part>` at the end of each path (a destination prefix may itself contain `staging/`).
-pub(super) fn view_runs(objects: &[crate::commit::ObjectRef], connection_id: &str) -> usize {
+pub(super) fn view_runs(objects: &[crate::commit::ObjectRef], pipeline_id: &str) -> usize {
     objects
         .iter()
         .filter_map(|object| {
             let parts = object.path.split('/').collect::<Vec<_>>();
-            let [.., staging, connection, run, _, _, _] = parts[..] else {
+            let [.., staging, pipeline, run, _, _, _] = parts[..] else {
                 return None;
             };
-            (staging == "staging" && connection == connection_id).then(|| run.to_owned())
+            (staging == "staging" && pipeline == pipeline_id).then(|| run.to_owned())
         })
         .collect::<std::collections::BTreeSet<_>>()
         .len()

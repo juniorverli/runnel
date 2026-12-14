@@ -4,7 +4,7 @@
 //! callers. Registered destinations build their own run on these pieces.
 //!
 //! Every run entry point here reads terminal records through the destination
-//! registry. Register each destination adapter whose records the connection's
+//! registry. Register each destination adapter whose records the pipeline's
 //! pointer may reference (`crate::destinations::register`) before calling one;
 //! an unregistered record fails as `control_state_invalid`.
 use std::time::Duration;
@@ -15,7 +15,7 @@ use crate::execution::{CancellationPort, Clock, ExecutionError, HttpPort, Limits
 ///
 /// [`RunFailure::safe_code`] is the stable outcome code entry points report:
 /// - `Execution(code)`: `code` is one of `cancelled`, `execution_failed`,
-///   `lease_lost`, `connection_active`, `control_state_invalid`,
+///   `lease_lost`, `pipeline_active`, `control_state_invalid`,
 ///   `storage_failed`, `lease_policy_invalid`, `commit_failed`,
 ///   `source_adapter_unavailable`, `destination_adapter_unavailable`,
 ///   `destination_invalid`, or a stable diagnostic code a registered
@@ -112,7 +112,7 @@ fn object_run_history<'a>(
 
 fn materialize_object_run_manifest(
     store: &mut impl crate::commit::CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     run_id: &str,
     policy: crate::commit::LeasePolicy,
     cancellation: &dyn CancellationPort,
@@ -120,7 +120,7 @@ fn materialize_object_run_manifest(
     let mut history = object_run_history(policy, cancellation);
     crate::commit::materialize_run_manifest_with_history(
         store,
-        connection_id,
+        pipeline_id,
         run_id,
         Duration::from_secs(10),
         &mut history,
@@ -169,7 +169,7 @@ pub fn safe_execution_error(error: &crate::execution::CommittedExecutionError) -
         ) => "lease_lost",
         crate::execution::CommittedExecutionError::Commit(
             crate::commit::CommitError::LeaseAlreadyHeld,
-        ) => "connection_active",
+        ) => "pipeline_active",
         crate::execution::CommittedExecutionError::Commit(error) => safe_commit_error(error),
     }
 }
@@ -186,12 +186,12 @@ pub fn safe_commit_error(error: &crate::commit::CommitError) -> &'static str {
             | crate::commit::HistoryReadFailure::UnregisteredDestination => "control_state_invalid",
         },
         CommitError::Cancelled => "cancelled",
-        CommitError::LeaseAlreadyHeld => "connection_active",
+        CommitError::LeaseAlreadyHeld => "pipeline_active",
         CommitError::LeaseExpired | CommitError::FencedOwner => "lease_lost",
         CommitError::InvalidPointer
         | CommitError::InvalidManifest
         | CommitError::ManifestIntegrity => "control_state_invalid",
-        CommitError::ProviderReconciliationRequired => "connection_active",
+        CommitError::ProviderReconciliationRequired => "pipeline_active",
         CommitError::CursorStateAlreadyExists => "cursor_state_exists",
         CommitError::StateImportAuditLimit => "state_import_audit_limit",
         CommitError::UnregisteredDestination => "control_state_invalid",
@@ -275,7 +275,7 @@ pub fn run_object_with_destination_pins<S: crate::execution::CompletingRecordSin
     for pin in destination_pins {
         let existing = crate::commit::pending_destination_secret_version(
             control,
-            &loaded.connection_id,
+            &loaded.pipeline_id,
             &loaded.destination_type,
             &pin.key,
             &pin.reference,
@@ -306,7 +306,7 @@ pub fn run_object_with_destination_pins<S: crate::execution::CompletingRecordSin
     // fresh on it and claims with a swap on its generation (option E of the run index note).
     let (prior, observed) = prior_terminal_guarded_with_history(
         control,
-        &loaded.connection_id,
+        &loaded.pipeline_id,
         run_id,
         expired_before,
         &mut history,
@@ -319,21 +319,21 @@ pub fn run_object_with_destination_pins<S: crate::execution::CompletingRecordSin
             return Ok((*manifest, true));
         }
         Some(PriorRun::Terminal(_)) => {}
-        Some(PriorRun::Active) => return Err(RunFailure::Execution("connection_active")),
+        Some(PriorRun::Active) => return Err(RunFailure::Execution("pipeline_active")),
         None => {}
     }
     let recovered = recover_before_run_guarded_with_history(
         control,
-        &loaded.connection_id,
+        &loaded.pipeline_id,
         expired_before,
         &mut history,
         Some((&loaded.destination_type, destination_pins)),
         observed.clone(),
     );
-    if matches!(&recovered, Err(RunFailure::Execution("connection_active"))) {
+    if matches!(&recovered, Err(RunFailure::Execution("pipeline_active"))) {
         ask_repair_to_step_aside(
             control,
-            &loaded.connection_id,
+            &loaded.pipeline_id,
             clock.now(),
             expired_before,
             &mut history,
@@ -350,7 +350,7 @@ pub fn run_object_with_destination_pins<S: crate::execution::CompletingRecordSin
             .plan
             .execute_repair_and_commit(
                 control,
-                &loaded.connection_id,
+                &loaded.pipeline_id,
                 attempt_id.to_owned(),
                 owner,
                 lease_policy,
@@ -375,7 +375,7 @@ pub fn run_object_with_destination_pins<S: crate::execution::CompletingRecordSin
     } else {
         loaded.plan.execute_and_commit_allowing_idle_from_observed(
             control,
-            &loaded.connection_id,
+            &loaded.pipeline_id,
             run_id.to_owned(),
             attempt_id.to_owned(),
             owner,
@@ -400,7 +400,7 @@ pub fn run_object_with_destination_pins<S: crate::execution::CompletingRecordSin
             } else {
                 materialize_object_run_manifest(
                     control,
-                    &loaded.connection_id,
+                    &loaded.pipeline_id,
                     run_id,
                     lease_policy,
                     cancellation,
@@ -436,7 +436,7 @@ pub fn run_object_with_destination_pins<S: crate::execution::CompletingRecordSin
         )) => {
             let manifest = materialize_object_run_manifest(
                 control,
-                &loaded.connection_id,
+                &loaded.pipeline_id,
                 run_id,
                 lease_policy,
                 cancellation,
@@ -492,7 +492,7 @@ pub fn run_object_with_destination_pins<S: crate::execution::CompletingRecordSin
             }
             let materialized = crate::commit::materialize_run_manifest(
                 control,
-                &loaded.connection_id,
+                &loaded.pipeline_id,
                 run_id,
                 Duration::from_secs(10),
             );
@@ -511,32 +511,32 @@ pub fn run_object_with_destination_pins<S: crate::execution::CompletingRecordSin
 }
 
 /// Recover an expired run before claiming a new one; a live lease means the
-/// connection is still active. `now` is the latest lease deadline treated as expired
+/// pipeline is still active. `now` is the latest lease deadline treated as expired
 /// (pass [`LeasePolicy::expired_before`](crate::commit::LeasePolicy::expired_before)).
 /// Registered destinations must be registered first (see the module docs).
 pub fn recover_before_run(
     store: &mut impl crate::commit::CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     now: chrono::DateTime<chrono::Utc>,
 ) -> Result<(), RunFailure> {
     let mut history = crate::commit::HistoryReadContext::new(Duration::from_secs(10), None);
-    recover_before_run_with_history(store, connection_id, now, &mut history)
+    recover_before_run_with_history(store, pipeline_id, now, &mut history)
 }
 
 /// A recovery phase sharing the lookup deadline and cancellation input.
 pub fn recover_before_run_with_history(
     store: &mut impl crate::commit::CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     now: chrono::DateTime<chrono::Utc>,
     history: &mut crate::commit::HistoryReadContext<'_>,
 ) -> Result<(), RunFailure> {
-    recover_before_run_guarded_with_history(store, connection_id, now, history, None, None)
+    recover_before_run_guarded_with_history(store, pipeline_id, now, history, None, None)
 }
 
 /// Recover with an exact destination credential binding on every observed active attempt.
 pub fn recover_before_run_with_destination_pins(
     store: &mut impl crate::commit::CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     now: chrono::DateTime<chrono::Utc>,
     destination_type: &str,
     pins: &[crate::execution::DestinationSecretPin],
@@ -544,7 +544,7 @@ pub fn recover_before_run_with_destination_pins(
     let mut history = crate::commit::HistoryReadContext::new(Duration::from_secs(10), None);
     recover_before_run_guarded_with_history(
         store,
-        connection_id,
+        pipeline_id,
         now,
         &mut history,
         Some((destination_type, pins)),
@@ -554,16 +554,16 @@ pub fn recover_before_run_with_destination_pins(
 
 /// A live run that finds a repair holding the lease asks it to step aside at its next window
 /// boundary (`repair-yield.json`, outside the pointer). The run is refused as before: the request
-/// only makes the repair end between two windows, so the next live run can claim the connection.
+/// only makes the repair end between two windows, so the next live run can claim the pipeline.
 /// A request that cannot be written changes nothing for the caller.
 fn ask_repair_to_step_aside(
     store: &mut impl crate::commit::CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     now: chrono::DateTime<chrono::Utc>,
     expired_before: chrono::DateTime<chrono::Utc>,
     history: &mut crate::commit::HistoryReadContext<'_>,
 ) {
-    let Ok(Some(pointer)) = read_commit_pointer(store, connection_id, history) else {
+    let Ok(Some(pointer)) = read_commit_pointer(store, pipeline_id, history) else {
         return;
     };
     if let Some(active) = &pointer.active_run
@@ -572,7 +572,7 @@ fn ask_repair_to_step_aside(
     {
         let _ = crate::commit::write_yield_request(
             store,
-            connection_id,
+            pipeline_id,
             repair_id,
             now,
             Duration::from_secs(10),
@@ -582,7 +582,7 @@ fn ask_repair_to_step_aside(
 
 fn recover_before_run_guarded_with_history(
     store: &mut impl crate::commit::CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     now: chrono::DateTime<chrono::Utc>,
     history: &mut crate::commit::HistoryReadContext<'_>,
     expected: Option<(&str, &[crate::execution::DestinationSecretPin])>,
@@ -590,7 +590,7 @@ fn recover_before_run_guarded_with_history(
 ) -> Result<(), RunFailure> {
     match super::recovery::recover_expired_run_guarded_with_history(
         store,
-        connection_id,
+        pipeline_id,
         now,
         Duration::from_secs(10),
         history,
@@ -599,7 +599,7 @@ fn recover_before_run_guarded_with_history(
     ) {
         Ok(_) => Ok(()),
         Err(crate::commit::CommitError::LeaseAlreadyHeld) => {
-            Err(RunFailure::Execution("connection_active"))
+            Err(RunFailure::Execution("pipeline_active"))
         }
         Err(error) => Err(error.into()),
     }
@@ -624,36 +624,36 @@ pub enum PriorRun {
 /// Registered destinations must be registered first (see the module docs).
 pub fn prior_terminal_snapshot(
     store: &mut impl crate::commit::CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     run_id: &str,
 ) -> Result<Option<PriorRun>, crate::commit::CommitError> {
     let mut history = crate::commit::HistoryReadContext::new(Duration::from_secs(10), None);
-    prior_terminal_snapshot_with_history(store, connection_id, run_id, &mut history)
+    prior_terminal_snapshot_with_history(store, pipeline_id, run_id, &mut history)
         .map_err(super::history_read::compatibility_error)
 }
 
 /// A complete lookup phase with a shared monotonic deadline and real cancellation.
 pub fn prior_terminal_snapshot_with_history(
     store: &mut impl crate::commit::CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     run_id: &str,
     history: &mut crate::commit::HistoryReadContext<'_>,
 ) -> Result<Option<PriorRun>, crate::commit::CommitError> {
     history.check()?;
-    let Some(pointer) = read_commit_pointer(store, connection_id, history)? else {
+    let Some(pointer) = read_commit_pointer(store, pipeline_id, history)? else {
         return Ok(None);
     };
     if pointer.active_run.is_some() {
         return Ok(Some(PriorRun::Active));
     }
-    prior_terminal_reference_with_history(store, connection_id, &pointer, run_id, history)
+    prior_terminal_reference_with_history(store, pipeline_id, &pointer, run_id, history)
 }
 
 /// Materialize the terminal manifest of `run_id` when the pointer's inline
 /// window or archive chain references one of its terminal records.
 pub(crate) fn prior_terminal_reference_with_history(
     store: &mut impl crate::commit::CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     pointer: &crate::commit::CommitPointer,
     run_id: &str,
     history: &mut crate::commit::HistoryReadContext<'_>,
@@ -661,19 +661,19 @@ pub(crate) fn prior_terminal_reference_with_history(
     let timeout = Duration::from_secs(10);
     let found = crate::commit::find_run_outcome_with_history(
         store,
-        connection_id,
+        pipeline_id,
         pointer,
         run_id,
         timeout,
         history,
-        |item| prior_terminal_record(item, connection_id, run_id),
+        |item| prior_terminal_record(item, pipeline_id, run_id),
     )?;
     if found.is_none() {
         return Ok(None);
     }
     crate::commit::materialize_run_manifest_with_history(
         store,
-        connection_id,
+        pipeline_id,
         run_id,
         timeout,
         history,
@@ -682,15 +682,11 @@ pub(crate) fn prior_terminal_reference_with_history(
 }
 
 /// Whether `item` is a terminal record of `run_id` that a prior-outcome lookup returns.
-fn prior_terminal_record(
-    item: &crate::commit::ObjectRef,
-    connection_id: &str,
-    run_id: &str,
-) -> bool {
+fn prior_terminal_record(item: &crate::commit::ObjectRef, pipeline_id: &str, run_id: &str) -> bool {
     let parts = item.path.split('/').collect::<Vec<_>>();
     parts.len() == 4
         && crate::commit::is_terminal_record_prefix(parts[0])
-        && parts[1] == connection_id
+        && parts[1] == pipeline_id
         && parts[2] == run_id
         && parts[3]
             .strip_suffix(".json")
@@ -704,24 +700,24 @@ fn prior_terminal_record(
 #[doc(hidden)]
 pub fn prior_terminal(
     store: &mut impl crate::commit::CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     run_id: &str,
     now: chrono::DateTime<chrono::Utc>,
 ) -> Result<Option<PriorRun>, crate::commit::CommitError> {
     let mut history = crate::commit::HistoryReadContext::new(Duration::from_secs(10), None);
-    prior_terminal_with_history(store, connection_id, run_id, now, &mut history)
+    prior_terminal_with_history(store, pipeline_id, run_id, now, &mut history)
         .map_err(super::history_read::compatibility_error)
 }
 
 /// A complete lookup phase with a shared monotonic deadline and real cancellation.
 pub fn prior_terminal_with_history(
     store: &mut impl crate::commit::CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     run_id: &str,
     now: chrono::DateTime<chrono::Utc>,
     history: &mut crate::commit::HistoryReadContext<'_>,
 ) -> Result<Option<PriorRun>, crate::commit::CommitError> {
-    prior_terminal_guarded_with_history(store, connection_id, run_id, now, history, None, false)
+    prior_terminal_guarded_with_history(store, pipeline_id, run_id, now, history, None, false)
         .map(|(prior, _)| prior)
 }
 
@@ -732,7 +728,7 @@ pub fn prior_terminal_with_history(
 /// the archive is then answered by the claim (`RunAlreadyTerminal`), not by this lookup.
 fn prior_terminal_guarded_with_history(
     store: &mut impl crate::commit::CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     run_id: &str,
     now: chrono::DateTime<chrono::Utc>,
     history: &mut crate::commit::HistoryReadContext<'_>,
@@ -742,7 +738,7 @@ fn prior_terminal_guarded_with_history(
 {
     history.check()?;
     for _ in 0..PRIOR_TERMINAL_ATTEMPTS {
-        let Some((object, pointer)) = read_commit_pointer_object(store, connection_id, history)?
+        let Some((object, pointer)) = read_commit_pointer_object(store, pipeline_id, history)?
         else {
             return Ok((None, None));
         };
@@ -758,7 +754,7 @@ fn prior_terminal_guarded_with_history(
                 let active_run_id = active.run_id.clone();
                 let recovered = super::recovery::recover_expired_run_guarded_with_history(
                     store,
-                    connection_id,
+                    pipeline_id,
                     now,
                     Duration::from_secs(10),
                     history,
@@ -779,52 +775,52 @@ fn prior_terminal_guarded_with_history(
             && !pointer
                 .terminal_outcomes
                 .iter()
-                .any(|item| prior_terminal_record(item, connection_id, run_id))
+                .any(|item| prior_terminal_record(item, pipeline_id, run_id))
         {
             history.check()?;
             return Ok((None, Some(object)));
         }
         return prior_terminal_reference_with_history(
             store,
-            connection_id,
+            pipeline_id,
             &pointer,
             run_id,
             history,
         )
         .map(|prior| (prior, None));
     }
-    // Expired runs kept replacing one another; treat the connection as active.
+    // Expired runs kept replacing one another; treat the pipeline as active.
     Err(crate::commit::CommitError::LeaseAlreadyHeld)
 }
 
 /// How many pointer reads `prior_terminal` makes, recovering one expired run
-/// after each, before it reports the connection as active.
+/// after each, before it reports the pipeline as active.
 const PRIOR_TERMINAL_ATTEMPTS: usize = 3;
 
 /// Read and parse the commit pointer, checking only its schema version.
 fn read_commit_pointer(
     store: &mut impl crate::commit::CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     history: &mut crate::commit::HistoryReadContext<'_>,
 ) -> Result<Option<crate::commit::CommitPointer>, crate::commit::CommitError> {
-    read_commit_pointer_object(store, connection_id, history)
+    read_commit_pointer_object(store, pipeline_id, history)
         .map(|read| read.map(|(_, pointer)| pointer))
 }
 
 /// [`read_commit_pointer`], keeping the stored object that was parsed.
 fn read_commit_pointer_object(
     store: &mut impl crate::commit::CommitControlPort,
-    connection_id: &str,
+    pipeline_id: &str,
     history: &mut crate::commit::HistoryReadContext<'_>,
 ) -> Result<
     Option<(crate::commit::VersionedObject, crate::commit::CommitPointer)>,
     crate::commit::CommitError,
 > {
-    if !crate::commit::valid_segment(connection_id) {
+    if !crate::commit::valid_segment(pipeline_id) {
         return Err(crate::commit::CommitError::InvalidPointer);
     }
     let pointer = history.complete(store.read(
-        &crate::commit::pointer_path(connection_id),
+        &crate::commit::pointer_path(pipeline_id),
         history.timeout(Duration::from_secs(10))?,
     ))?;
     history.check()?;

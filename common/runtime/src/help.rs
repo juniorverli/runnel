@@ -43,7 +43,7 @@ pub struct CommandAnnotation {
     /// Command path from the binary root, e.g. `&["destination", "check"]` (or `&[]` for a
     /// binary without subcommands).
     pub path: &'static [&'static str],
-    /// Documents read or written, e.g. `&["connection:reads"]`.
+    /// Documents read or written, e.g. `&["pipeline:reads"]`.
     pub takes_documents: &'static [&'static str],
     /// Base effect of the command when no effect-raising flag is given.
     pub effect: Effect,

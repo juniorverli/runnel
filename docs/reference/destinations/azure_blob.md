@@ -4,7 +4,8 @@
 
 | Fact | azure_blob |
 |---|---|
-| Status | Emulator-tested. Never run against the Azure service. |
+| Evidence | Emulator-tested. Never run against the Azure service. |
+| Stability | Stable |
 | Cargo feature | `azure` |
 | Full refresh write modes | `append`, `overwrite`, `overwrite_deduped` |
 | Incremental write modes | `append`, `append_deduped` |
@@ -65,9 +66,20 @@ feature, a destination of this type fails validation with `RNL-TYPE-NOT-COMPILED
 | `endpoint` | no | A custom endpoint origin. Without it, requests go to `https://<account>.blob.core.windows.net`. |
 | `allow_insecure_loopback` | no | `false` when absent. `true` allows a plain `http` endpoint on a loopback address, for a local emulator. |
 
-Fields that name a Cloud Storage bucket, a table, an Iceberg table or a raw path (`bucket`,
-`table`, `iceberg`, `raw_path`) are not accepted. Connection-level fields (`prefix`,
+Fields that name a Cloud Storage bucket or a raw path (`bucket`, `raw_path`) are not accepted.
+`table: iceberg` and the `iceberg` block are (see [Iceberg tables](#iceberg-tables)). Pipeline-level fields (`prefix`,
 `write_mode`, `schema` and the others the destination schema lists) keep their usual meaning.
+
+## Iceberg tables
+
+Experimental. `table: iceberg` publishes an Iceberg snapshot of the committed view through a `rest` catalog after
+the commit, in a build with `azure` and `iceberg-rest` (or `iceberg`). The table lives in the destination's own
+container, at an `abfss://CONTAINER@ACCOUNT.dfs.core.windows.net/PATH` location that Runnel forms from `container` and
+`account`; `iceberg.table_location`, when given, starts with that authority. A table in another container, account or
+store is refused before the run writes a data file, and a `biglake` catalog is refused. The format is `parquet`. Delivery
+stays at-least-once. No storage account and no emulator has run it. A storage account of a sovereign cloud, or a custom
+`endpoint`, does not change the `abfss://` authority, which always ends in `dfs.core.windows.net`: unverified. The full
+reference is the [Iceberg destination](../../compatibility/iceberg-destination.md) page.
 
 ## Authorization
 
@@ -104,14 +116,14 @@ the run stops with a store failure. The client logs `runnel_store_etag_unreadabl
 the operation, the blob name, and the reason (`missing`, `weak`, or `unknown form`). The blob's
 contents are not implicated; check the account's responses and any proxy that rewrites headers.
 
-Objects are written under the destination's connection prefix. The control records of the commit
+Objects are written under the destination's pipeline prefix. The control records of the commit
 protocol lie under the prefix's hidden root, `<prefix>/_runnel/`, in the same container.
 
 A run that succeeds prints its run record and each committed output as URIs of the form
 `azure-blob://<container>/<prefix>/...`. The URI carries the container but not the account. The
 URI contract of the destination passes only the container, so two destinations in different
 accounts that share a container and a prefix print the same object URI. Read the account from the
-`destination` block of the Connection, not from the URI.
+`destination` block of the Pipeline, not from the URI.
 
 ## Schema drift
 

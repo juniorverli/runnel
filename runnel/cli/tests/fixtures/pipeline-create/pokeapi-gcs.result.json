@@ -1,0 +1,13 @@
+{
+  "pipeline": "pipelines/pokemon/pipeline.yaml",
+  "equivalent_command": null,
+  "files": [
+    ".gitattributes",
+    ".gitignore",
+    "README.md",
+    "manifests/pokeapi/manifest.yaml",
+    "pipelines/pokemon/pipeline.yaml",
+    "product.lock"
+  ],
+  "schema_version": 1
+}

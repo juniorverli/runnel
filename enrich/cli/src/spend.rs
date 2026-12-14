@@ -24,40 +24,40 @@ impl Spend {
     }
 }
 
-fn prefix(connection: &str, day: NaiveDate) -> String {
-    format!("enrich/{connection}/spend/dt={day}/")
+fn prefix(pipeline: &str, day: NaiveDate) -> String {
+    format!("enrich/{pipeline}/spend/dt={day}/")
 }
 
 /// The name prefix of the records that fall in the period `at` belongs to. Records are always
 /// written under the UTC day of the attempt, so a month is the days that start with its year and
 /// month, and a total without a period is every day.
-fn period_prefix(connection: &str, period: Option<Period>, at: NaiveDate) -> String {
+fn period_prefix(pipeline: &str, period: Option<Period>, at: NaiveDate) -> String {
     match period {
-        Some(Period::Day) => prefix(connection, at),
-        Some(Period::Month) => format!("enrich/{connection}/spend/dt={}-", at.format("%Y-%m")),
-        None => format!("enrich/{connection}/spend/"),
+        Some(Period::Day) => prefix(pipeline, at),
+        Some(Period::Month) => format!("enrich/{pipeline}/spend/dt={}-", at.format("%Y-%m")),
+        None => format!("enrich/{pipeline}/spend/"),
     }
 }
 
-/// Actual billed dollars and tokens recorded for this connection on the given UTC day.
+/// Actual billed dollars and tokens recorded for this pipeline on the given UTC day.
 pub fn spent_on<C: CommitControlPort>(
     store: &ResultStore<C>,
-    connection: &str,
+    pipeline: &str,
     day: NaiveDate,
 ) -> Result<(f64, u64), String> {
-    spent_in(store, connection, Some(Period::Day), day)
+    spent_in(store, pipeline, Some(Period::Day), day)
 }
 
-/// Actual billed dollars and tokens recorded for this connection in the period (a UTC day or month,
+/// Actual billed dollars and tokens recorded for this pipeline in the period (a UTC day or month,
 /// or all time when there is none) that `at` belongs to. A cached result that a later run reuses
 /// adds nothing: its usage was recorded when it was billed.
 pub fn spent_in<C: CommitControlPort>(
     store: &ResultStore<C>,
-    connection: &str,
+    pipeline: &str,
     period: Option<Period>,
     at: NaiveDate,
 ) -> Result<(f64, u64), String> {
-    let prefix = period_prefix(connection, period, at);
+    let prefix = period_prefix(pipeline, period, at);
     let mut total = Spend::default();
     let mut account = |path: &str, bytes: &[u8]| {
         let spend: Spend =
@@ -103,7 +103,7 @@ impl From<Charge> for Spend {
 /// the result entries it paid for.
 pub(crate) struct Journal<C> {
     store: Arc<ResultStore<C>>,
-    connection: String,
+    pipeline: String,
     day: NaiveDate,
     path: String,
     state: Mutex<(Spend, Option<u64>)>,
@@ -113,24 +113,24 @@ pub(crate) struct Journal<C> {
 impl<C: CommitControlPort> Journal<C> {
     pub fn new(
         store: Arc<ResultStore<C>>,
-        connection: &str,
+        pipeline: &str,
         day: NaiveDate,
         attempt: &str,
         concurrent: bool,
     ) -> Self {
         Self {
             store,
-            connection: connection.to_owned(),
+            pipeline: pipeline.to_owned(),
             day,
-            path: format!("{}attempt-{attempt}", prefix(connection, day)),
+            path: format!("{}attempt-{attempt}", prefix(pipeline, day)),
             concurrent,
             state: Mutex::default(),
         }
     }
 
-    /// What this connection has paid in the period the journal's day belongs to.
+    /// What this pipeline has paid in the period the journal's day belongs to.
     pub fn spent_in(&self, period: Option<Period>) -> Result<(f64, u64), String> {
-        spent_in(&self.store, &self.connection, period, self.day)
+        spent_in(&self.store, &self.pipeline, period, self.day)
     }
 }
 
@@ -190,12 +190,12 @@ impl<C: CommitControlPort> SpendRecorder for Journal<C> {
 /// `true` when this call wrote it.
 pub(crate) fn record_batch<C: CommitControlPort>(
     store: &ResultStore<C>,
-    connection: &str,
+    pipeline: &str,
     day: NaiveDate,
     job: &str,
     spend: Spend,
 ) -> Result<bool, String> {
-    let path = format!("{}batch-{job}.json", prefix(connection, day));
+    let path = format!("{}batch-{job}.json", prefix(pipeline, day));
     let text = serde_json::to_string(&spend).map_err(|error| error.to_string())?;
     store
         .create_object(&path, &text)
