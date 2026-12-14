@@ -859,22 +859,15 @@ const FORWARDED_EVENTS: [&str; 15] = [
     "runnel_webhook_counters",
 ];
 
+/// Runs `command` as a service child and returns its output. The service reads the child's
+/// stderr itself to forward its structured events, so the `stderr` of the output stays empty. A
+/// failed `run --json` writes its one JSON error object (`{"code":"RNL-…"}`) to stdout, which
+/// the output keeps.
 fn service_child_output(
     command: &mut ProcessCommand,
     children: &Children,
-    forward: impl FnMut(serde_json::Value) + Send + 'static,
-) -> std::io::Result<std::process::Output> {
-    service_child_answer(command, children, forward).map(|(output, _)| output)
-}
-
-/// The same, with the child's last error answer (`{"code":"RNL-…"}`) that names the diagnostic
-/// code of a failure, when it wrote one. The service reads the child's stderr itself, so the
-/// `stderr` of the output stays empty.
-fn service_child_answer(
-    command: &mut ProcessCommand,
-    children: &Children,
     mut forward: impl FnMut(serde_json::Value) + Send + 'static,
-) -> std::io::Result<(std::process::Output, Option<String>)> {
+) -> std::io::Result<std::process::Output> {
     use std::io::BufRead;
     let mut child = command
         .stdout(Stdio::piped())
@@ -883,8 +876,6 @@ fn service_child_answer(
     let registered = children.register(child.id());
     let stderr = child.stderr.take().expect("stderr is piped");
     let logs = thread::spawn(move || {
-        // The last error answer of the child, a `{"code":"RNL-…"}` line without an event name.
-        let mut error_answer = None;
         for line in std::io::BufReader::new(stderr)
             .lines()
             .map_while(Result::ok)
@@ -892,14 +883,6 @@ fn service_child_answer(
             let Ok(mut event) = serde_json::from_str::<serde_json::Value>(&line) else {
                 continue;
             };
-            if event.get("event").is_none()
-                && event
-                    .get("code")
-                    .and_then(serde_json::Value::as_str)
-                    .is_some_and(|code| code.starts_with("RNL-"))
-            {
-                error_answer = Some(line.clone());
-            }
             let event_name = event["event"]
                 .as_str()
                 .or_else(|| event["message"].as_str())
@@ -988,13 +971,12 @@ fn service_child_answer(
                 forward(event);
             }
         }
-        error_answer
     });
     let output = child.wait_with_output();
     // Out of the registry as soon as the child is reaped, before its id can be reused.
     drop(registered);
-    let error_answer = logs.join().ok().flatten();
-    output.map(|output| (output, error_answer))
+    let _ = logs.join();
+    output
 }
 
 /// Retry telemetry forwards only the closed counter names and unsigned counts, never partition
