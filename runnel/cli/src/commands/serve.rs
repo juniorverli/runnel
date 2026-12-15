@@ -431,6 +431,7 @@ fn spawn_maintenance(
         .spawn(move || {
             let clock = interval::SystemServeClock::new();
             maintenance::run_supervised(&policy, &telemetry, || {
+                let mut streak = maintenance::SkipStreak::default();
                 maintenance::run_loop(
                     &policy,
                     slots.as_ref(),
@@ -438,7 +439,13 @@ fn spawn_maintenance(
                     &clock,
                     &stopping,
                     &mut |outcome| {
-                        maintenance::report_tick(&policy.pipeline_id, outcome, &telemetry);
+                        maintenance::report_tick(
+                            &policy.pipeline_id,
+                            policy.config.interval,
+                            outcome,
+                            &telemetry,
+                            &mut streak,
+                        );
                     },
                 );
             });

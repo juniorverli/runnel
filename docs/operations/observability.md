@@ -356,6 +356,7 @@ Meter `runnel`.
 | `runnel.commit.conflicts` | counter | `{conflict}` | `pipeline_id`, `stage` (`claim`, `reserve`, `publish_rebase`) |
 | `runnel.serve.requests` | counter | `{request}` | `outcome` (`ok`, `unauthorized`, `service_busy`, `shutting_down`, `runtime_unavailable`, `not_found`, `invalid_request`, `timeout`, `run_failed`, `other`) |
 | `runnel.maintenance.passes` | counter | `{pass}` | `outcome` (`completed`, `stopped`, `skipped`), `pipeline_id` |
+| `runnel.maintenance.skipped` | counter | `{tick}` | `pipeline_id` (one per tick skipped because a run held a slot) |
 | `runnel.maintenance.objects.listed` | counter | `{object}` | `pipeline_id` |
 | `runnel.maintenance.objects.deleted` | counter | `{object}` | `pipeline_id` |
 | `runnel.maintenance.deleted.bytes` | counter | `By` | `pipeline_id` |
@@ -416,7 +417,8 @@ at zero for future timestamps. Initial snapshots have no position-lag sample.
   started because the budget or a shutdown ended it first. `runnel.maintenance.last_success` is the unix
   time of the last pass that finished every collector with no failure: alert when `time() - last_success`
   is larger than a few intervals. `runnel.maintenance.ended` counts the end of the tick thread; a `panic`
-  means the service no longer collects until it restarts.
+  means the service no longer collects until it restarts. `runnel.maintenance.skipped` counts each tick
+  skipped because a run held a slot; `runnel.maintenance.passes{outcome="skipped"}` counts the same ticks.
 
 - A run that fails records no records or objects and no memory estimate or buffer peak, because
   its manifest carries none. It records its duration and, where the kernel reports it, the
@@ -464,8 +466,8 @@ line.
 
 | Event | Severity | Fields |
 | --- | --- | --- |
-| `runnel_maintenance_pass` | `INFO`; `WARNING` when `errors` is above zero, a collector failed or `stopped` is true | `pipeline_id`, `objects_listed`, `objects_deleted`, `bytes_deleted`, `errors`, `stopped`, `stopped_by` (`none`, `time_budget`, `object_limit`, `cancelled`, `error`), `collectors`, `duration_ms` |
-| `runnel_maintenance_skipped` | `INFO` | `pipeline_id`, `reason` (`run_active`) |
+| `runnel_maintenance_pass` | `INFO`; `WARNING` when `errors` is above zero, a collector failed or `stopped` is true | `pipeline_id`, `objects_listed`, `objects_deleted`, `bytes_deleted`, `errors`, `stopped`, `stopped_by` (`none`, `time_budget`, `object_limit`, `cancelled`, `error`), `collectors`, `skipped_since_last_pass`, `duration_ms` |
+| `runnel_maintenance_skipped` | `INFO` for the first and second skip in a row, `WARNING` from the third | `pipeline_id`, `reason` (`run_active`), `consecutive_skips`, `interval_seconds` |
 | `runnel_maintenance_ended` | `ERROR` | `pipeline_id`, `reason` (`panic`) |
 | `runnel_maintenance_unavailable` | `WARNING` | none (the tick thread could not start) |
 
@@ -473,6 +475,22 @@ line.
 `collector`, `outcome` (`completed`, `failed`, `not_attempted`), `listed`, `deleted` and, when the collector
 failed, stopped early or did not start, `reason`. A collector that failed as a whole reports `listed: 0` when
 the store gave no count before the failure.
+
+A tick is skipped while a run of the service holds a run slot. One skip is normal; a run that outlasts
+several intervals, or a service that has no free time between runs, skips every tick and nothing is
+collected. `consecutive_skips` counts the ticks skipped in a row, including the one the event reports, and
+`interval_seconds` is the configured tick interval, so `consecutive_skips * interval_seconds` is how long
+the pass has been missing. The count resets when a pass runs, and the next `runnel_maintenance_pass` carries
+`skipped_since_last_pass` with the number of ticks skipped since the previous pass (0 when none), so a gap
+shows even when the skip events were not kept. To list the skips that reached `WARNING`:
+
+```sh
+jq -R -c 'fromjson? | select(.event == "runnel_maintenance_skipped" and .severity == "WARNING") | {pipeline_id, consecutive_skips, interval_seconds}' service.log
+```
+
+On Cloud Run an instance whose CPU is throttled outside requests also misses ticks; the setting that
+prevents it (always-on CPU or a minimum instance) is in
+[automatic maintenance](automatic-maintenance.md#what-a-tick-does).
 
 ### Cursor state evictions
 

@@ -47,7 +47,9 @@ not.
   together. Later ticks follow at the interval. A pass that outlasts its interval makes the next tick due one
   interval after it ended.
 - **Skipped while a run is active.** If a run of this service holds a run slot when the tick is due,
-  the tick is skipped and logged. Runs on other instances are protected by the age rule and by the commit
+  the tick is skipped and logged. The first and second skip in a row are `INFO`; from the third the event is a
+  `WARNING` with `consecutive_skips` and `interval_seconds`, and `runnel.maintenance.skipped` counts every skip.
+  The next pass reports `skipped_since_last_pass`. Runs on other instances are protected by the age rule and by the commit
   pointer's active attempt, which the staging collector never touches.
 - **One budget.** The collectors share `time_budget_seconds`. When it runs out, or the service is
   told to stop, no further storage call starts: the collector in progress reports what it left untouched,
@@ -74,12 +76,12 @@ name, path or URL.
 
 | `message` | Severity | Fields |
 | --- | --- | --- |
-| `runnel_maintenance_pass` | `INFO`, or `WARNING` when `errors` is above zero, a collector failed or `stopped` is true | `pipeline_id`, `objects_listed`, `objects_deleted`, `bytes_deleted`, `errors`, `stopped`, `stopped_by`, `collectors`, `duration_ms` |
-| `runnel_maintenance_skipped` | `INFO` | `pipeline_id`, `reason` (`run_active`) |
+| `runnel_maintenance_pass` | `INFO`, or `WARNING` when `errors` is above zero, a collector failed or `stopped` is true | `pipeline_id`, `objects_listed`, `objects_deleted`, `bytes_deleted`, `errors`, `stopped`, `stopped_by`, `collectors`, `skipped_since_last_pass`, `duration_ms` |
+| `runnel_maintenance_skipped` | `INFO`; `WARNING` from the third skip in a row | `pipeline_id`, `reason` (`run_active`), `consecutive_skips`, `interval_seconds` |
 | `runnel_maintenance_ended` | `ERROR` | `pipeline_id`, `reason` (`panic`) |
 
 With the `otel` feature and an exporter (see [observability](observability.md)) the service exports
-`runnel.maintenance.passes`, `runnel.maintenance.objects.listed`, `runnel.maintenance.objects.deleted`,
+`runnel.maintenance.passes`, `runnel.maintenance.skipped`, `runnel.maintenance.objects.listed`, `runnel.maintenance.objects.deleted`,
 `runnel.maintenance.deleted.bytes`, `runnel.maintenance.errors`, `runnel.maintenance.duration`,
 `runnel.maintenance.collector.failures`, `runnel.maintenance.collector.not_attempted`,
 `runnel.maintenance.last_success` and `runnel.maintenance.ended`.

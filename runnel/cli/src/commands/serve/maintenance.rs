@@ -133,10 +133,36 @@ pub(super) struct MaintenancePolicy {
     pub config: MaintenanceConfig,
 }
 
+/// Consecutive skipped ticks from which the skipped event is a `WARNING` instead of `INFO`.
+const SKIP_WARNING_FROM: u64 = 3;
+
+/// How many ticks in a row were skipped because a run held a slot. A pass that runs resets it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct SkipStreak(u64);
+
+impl SkipStreak {
+    /// Count one more skipped tick and return the streak including it.
+    pub(super) fn skip(&mut self) -> u64 {
+        self.0 = self.0.saturating_add(1);
+        self.0
+    }
+
+    /// A pass ran: return the ticks skipped since the previous pass and start counting again.
+    pub(super) fn reset(&mut self) -> u64 {
+        std::mem::take(&mut self.0)
+    }
+}
+
 /// The event of a pass that ended. A pass with errors, a failed collector or one that stopped
 /// early is a `WARNING`. `collectors` lists each collector with its outcome and, when it failed,
 /// stopped or did not start, its `reason`; `stopped_by` says what ended the pass.
-pub(super) fn pass_event(pipeline_id: &str, summary: &PassSummary) -> Value {
+/// `skipped_since_last_pass` is how many ticks were skipped since the previous pass ran, so a gap
+/// shows on the next pass.
+pub(super) fn pass_event(
+    pipeline_id: &str,
+    summary: &PassSummary,
+    skipped_since_last_pass: u64,
+) -> Value {
     let severity = if summary.errors > 0 || summary.stopped || summary.failed() {
         "WARNING"
     } else {
@@ -154,6 +180,7 @@ pub(super) fn pass_event(pipeline_id: &str, summary: &PassSummary) -> Value {
         "stopped": summary.stopped,
         "stopped_by": summary.stopped_by().as_str(),
         "collectors": collectors,
+        "skipped_since_last_pass": skipped_since_last_pass,
         "duration_ms": u64::try_from(summary.duration.as_millis()).unwrap_or(u64::MAX),
     })
 }
@@ -185,13 +212,26 @@ pub(super) fn ended_event(pipeline_id: &str, reason: &'static str) -> Value {
     })
 }
 
-/// The event of a tick skipped because a run was active.
-pub(super) fn skipped_event(pipeline_id: &str) -> Value {
+/// The event of a tick skipped because a run was active. It is `INFO` for the first and second
+/// skip in a row and `WARNING` from the third, because a maintenance pass that keeps being
+/// skipped means the storage is no longer collected. `consecutive_skips` counts this skip.
+pub(super) fn skipped_event(
+    pipeline_id: &str,
+    consecutive_skips: u64,
+    interval_seconds: u64,
+) -> Value {
+    let severity = if consecutive_skips >= SKIP_WARNING_FROM {
+        "WARNING"
+    } else {
+        "INFO"
+    };
     json!({
-        "severity": "INFO",
+        "severity": severity,
         "message": "runnel_maintenance_skipped",
         "pipeline_id": pipeline_id,
         "reason": "run_active",
+        "consecutive_skips": consecutive_skips,
+        "interval_seconds": interval_seconds,
     })
 }
 
@@ -208,15 +248,19 @@ pub(super) fn run_tick(
     TickOutcome::Ran(pass.run(&policy.config, stopping))
 }
 
-/// Log one tick and record it in the instruments.
+/// Log one tick and record it in the instruments. `streak` counts the skipped ticks in a row
+/// across calls: a skip raises it and a pass resets it.
 pub(super) fn report_tick(
     pipeline_id: &str,
+    interval: Duration,
     outcome: &TickOutcome,
     metrics: &telemetry::Telemetry,
+    streak: &mut SkipStreak,
 ) {
     match outcome {
         TickOutcome::SkippedRunActive => {
-            log::emit(&skipped_event(pipeline_id));
+            let consecutive = streak.skip();
+            log::emit(&skipped_event(pipeline_id, consecutive, interval.as_secs()));
             metrics.record_maintenance(&telemetry::MaintenanceSummary {
                 pipeline_id,
                 outcome: "skipped",
@@ -228,7 +272,7 @@ pub(super) fn report_tick(
             });
         }
         TickOutcome::Ran(summary) => {
-            log::emit(&pass_event(pipeline_id, summary));
+            log::emit(&pass_event(pipeline_id, summary, streak.reset()));
             metrics.record_maintenance(&telemetry::MaintenanceSummary {
                 pipeline_id,
                 outcome: if summary.stopped {
