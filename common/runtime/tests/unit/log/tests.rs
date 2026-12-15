@@ -25,7 +25,7 @@ const RUN_SCOPED_EVENTS: [&str; 15] = [
 
 /// Process-scoped events, with the reason they carry no `run_id`. Retry summaries carry a run ID
 /// and belong to RUN_SCOPED_EVENTS; they need no process-scope exemption here.
-const PROCESS_SCOPED_EVENTS: [(&str, &str); 25] = [
+const PROCESS_SCOPED_EVENTS: [(&str, &str); 28] = [
     (
         "runnel_domain_event",
         "announces something a product did, such as a proposed taxonomy, outside any run's own progress",
@@ -123,11 +123,23 @@ const PROCESS_SCOPED_EVENTS: [(&str, &str); 25] = [
         "runnel_panic",
         "describes the process's panic; it names a run only when the panic happened inside one",
     ),
+    (
+        "runnel_enrich_stopped",
+        "describes a runnel-enrich command that stopped or refused, which may be a command with no run (plan, cache prune); it names a run when it has one",
+    ),
+    (
+        "runnel_enrich_warning",
+        "describes work of a runnel-enrich command that went on, which may be a command with no run; it names a run when it has one",
+    ),
+    (
+        "runnel_enrich_ledger_entry",
+        "describes the token ledger entry a runnel-enrich process opened, before the run it belongs to has an identifier",
+    ),
 ];
 
 /// Calls of the emitter in non-test CLI and runtime source. A new call site must be reviewed:
 /// its event is run-scoped or listed in `PROCESS_SCOPED_EVENTS`, and this count changes with it.
-const EMIT_SITES: usize = 43;
+const EMIT_SITES: usize = 46;
 
 #[test]
 fn resolve_level_prefers_the_flag_then_the_variable_then_info() {
@@ -191,7 +203,8 @@ fn emitted_message_names(text: &str) -> Vec<&str> {
         .collect()
 }
 
-/// Non-test Rust sources under `common/runtime`, `runnel/cli`, and `transform/cli`, as their text.
+/// Non-test Rust sources under `common/runtime`, `runnel/cli`, `transform/cli` and `enrich/cli`, as
+/// their text.
 fn cli_source_texts() -> Vec<String> {
     fn collect(dir: &Path, texts: &mut Vec<String>) {
         for entry in fs::read_dir(dir).expect("the CLI source directory exists") {
@@ -214,7 +227,12 @@ fn cli_source_texts() -> Vec<String> {
         .nth(2)
         .expect("workspace root");
     let mut texts = Vec::new();
-    for member in ["common/runtime", "runnel/cli", "transform/cli"] {
+    for member in [
+        "common/runtime",
+        "runnel/cli",
+        "transform/cli",
+        "enrich/cli",
+    ] {
         let src = workspace.join(member).join("src");
         if src.is_dir() {
             collect(&src, &mut texts);

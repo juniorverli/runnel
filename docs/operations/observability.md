@@ -206,8 +206,11 @@ yet: its routes answer through the same code, but the project's own telemetry is
 `runnel_webhook_listening`, `runnel_webhook_counters`, `runnel_run_index_collection`,
 `runnel_raw_folder_refused`, `runnel_flat_parts_publication_pending`,
 `runnel_store_etag_unreadable`, `runnel_partition_states_evicted`,
-`runnel_partition_state_budget_exceeded` and `runnel_file_retry`. Any other event, and any line that
-is not JSON, is dropped.
+`runnel_partition_state_budget_exceeded`, `runnel_file_retry`, `runnel_enrich_stopped`,
+`runnel_enrich_warning` and `runnel_enrich_ledger_entry`. Any other event, and any line that
+is not JSON, is dropped. The three enrich events are on the list for a deployment that writes them
+into a service's log; a `runnel run` child does not write them, because `runnel-enrich` is a separate
+process.
 
 **Relayed fields.** A forwarded event keeps only fields on the closed list, and each value must have
 its closed shape or the field is dropped (the event stays):
@@ -618,17 +621,77 @@ jq -c 'select(.worker_errors != null) | {reason, storage_class, file_key, worker
 | --- | --- | --- | --- | --- |
 | `runnel-transform` | `transform.commands` | counter | `{command}` | `operation`, `outcome` |
 | `runnel-enrich` | `enrich.commands` | counter | `{command}` | `operation`, `outcome` |
-| `runnel-enrich` | `enrich.model.calls` | counter | `{call}` | `mode` (`plan`, `run`) |
-| `runnel-enrich` | `enrich.model.tokens` | counter | `{token}` | `mode`, `direction` (`input`, `output`) |
-| `runnel-enrich` | `enrich.model.cost` | counter | `{USD}` | `mode` |
+| `runnel-enrich` | `enrich.model.calls` | counter | `{call}` | `mode` (`plan`, `run`), `pipeline_id`, `outcome` |
+| `runnel-enrich` | `enrich.model.tokens` | counter | `{token}` | `mode`, `pipeline_id`, `outcome`, `direction` (`input`, `output`) |
+| `runnel-enrich` | `enrich.model.cost` | counter | `{USD}` | `mode`, `pipeline_id`, `outcome` |
+| `runnel-enrich` | `enrich.model.retries` | counter | `{retry}` | `mode`, `pipeline_id`, `reason` |
+| `runnel-enrich` | `enrich.run.stops` | counter | `{stop}` | `mode`, `pipeline_id`, `stop_reason` |
 | `runnel-ops` | `runnel-ops.commands` | counter | `{command}` | `operation`, `outcome` |
 | `runnel-mcp` | `runnel-mcp.commands` | counter | `{command}` | `operation`, `outcome` |
 
 `operation` is the span name in the corresponding row. `outcome` is `succeeded`, `failed` or `cancelled`.
 Each run admitted by `runnel-transform serve` creates a `transform.run` child of the service span.
 Runnel Enrich plans contribute estimates, and runs contribute their
-reported usage. Prompt and row content stay out of telemetry. MCP spans and counters use
+reported usage. Prompt, model output and row content stay out of telemetry. MCP spans and counters use
 the compiled tool catalog and carry neither tool arguments nor tool results.
+
+### Runnel Enrich log events
+
+`runnel-enrich` writes what it used to print as `enrich: ...` text as structured events through the same
+emitter as `runnel`, so the level filter (`--log-level`) and the log export apply, and every field is a
+top-level key of the stderr line with the name it has as an OTLP attribute. No line holds a prompt, a model
+answer, a path, a key, a bucket or the text of an error: a field is a closed token, a registered `ENR-*` code or an
+identifier of the run. The text of a refusal (its pointer and sentence) is not in the line; the code names it in the
+[diagnostics reference](../reference/diagnostics.md).
+
+| Event | Severity | Fields | When |
+| --- | --- | --- | --- |
+| `runnel_enrich_stopped` | `ERROR`; `WARNING` for `token_limit` and `cancelled` | `component` (`enrich`), `reason`, `code` when the stop has a registered code, `step` when it names where, `pipeline_id` and `run_id` when the command has them | A command or a stage stopped, or refused. |
+| `runnel_enrich_warning` | `WARNING` | `component`, `reason`, `step` when it names where, `pipeline_id`, `run_id` | The work went on, with something that needs a look. |
+| `runnel_enrich_ledger_entry` | `INFO` | `component`, `ledger_entry`, `pipeline_id`, `run_id` | The run opened its token ledger entry, the name `runnel-enrich ledger release --entry` takes. |
+| `enrich.limit_reached` | `WARNING` (was unset, read as `INFO`) | `pipeline_id`, `run_id`, `limit` | The run stopped at a token total. It is not a failure: exit code 0. |
+
+`reason` of `runnel_enrich_stopped` is one of: `cancelled`, `calls_exhausted`, `token_limit`,
+`ledger_unreachable`, `circuit_open` (the model failed too many calls in a row), `auth_failed`,
+`cache_failed`, `spend_failed`, `checkpoint_failed`, `worker_panic`, `refused` (a refusal; `code` says which),
+`input_failed` (the input could not be read or estimated), `batch_failed` and `not_started` (a command that could not
+start). `step` is a closed token such as `validate`, `plan`, `estimate`, `backfill`, `output_schema`,
+`model_workers`, `checkpoint`, `batch_records`, `batch_job`, `taxonomy_lock`, `candidates`, `pipeline`,
+`destination`, `list_cache`, `delete_cache` or `count_tokens`; a warning's `step` is `stats`, `create`, `search`,
+`status` (the batch call that failed), `batch_job`, `drift_check` or `taxonomy_event`.
+
+`reason` of `runnel_enrich_warning` is one of: `stats_not_recorded` (the run committed, but its stats are
+missing from the drift window), `batch_call_retried` (a batch call failed in a way waiting can fix; the next run asks
+again), `batch_job_resubmitted`, `hold_not_released` (the hold stays counted against the token total, the safe
+side), `drift_check_failed`, `taxonomy_drifted` (a draft exists; `runnel-enrich taxonomy drift` shows the share and
+the version) and `proposed_event_not_sent`.
+
+Instruments, all with the closed labels below. `pipeline_id` is the one pipeline of the process.
+
+| Label | Values |
+| --- | --- |
+| `outcome` of `enrich.model.*` | `completed` (a `plan`, or a run that published or was idle), `limit_reached`, `waiting_for_batch`, `failed` |
+| `reason` of `enrich.model.retries` | `rate_limited` (429), `unavailable` (500, 502, 503, 504), `transport` (timeout or connection), `invalid_output` (the answer did not fit the schema), `recitation` |
+| `stop_reason` of `enrich.run.stops` | the `reason` values of `runnel_enrich_stopped` above |
+
+`enrich.model.retries` counts the repeats of a model call, not the failures that ended an item. It adds up to the
+`retries` of the run's stats and has no series for a reason that did not happen. `enrich.run.stops` counts the first
+stop of a run once: a refusal that follows the cause of a stop is not counted again. A `plan` records no stop.
+
+Reading the log directly:
+
+```sh
+# Why runnel-enrich stopped, by reason and code
+jq -r 'select(.event == "runnel_enrich_stopped") | [.reason, .code // "-"] | @tsv' enrich.log | sort | uniq -c
+
+# Work that went on with something to look at
+jq -c 'select(.event == "runnel_enrich_warning") | {reason, step, pipeline_id, run_id}' enrich.log
+
+# The ledger entry of each run, to release it after a crash
+jq -r 'select(.event == "runnel_enrich_ledger_entry") | [.run_id // "-", .ledger_entry] | @tsv' enrich.log
+```
+
+The `jq` examples were written without running `jq`.
 
 ## Attribution
 

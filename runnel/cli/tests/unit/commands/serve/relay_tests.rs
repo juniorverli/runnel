@@ -16,6 +16,9 @@ fn the_list_carries_the_events_the_relay_added_once_each() {
         "runnel_partition_states_evicted",
         "runnel_partition_state_budget_exceeded",
         "runnel_file_retry",
+        "runnel_enrich_stopped",
+        "runnel_enrich_warning",
+        "runnel_enrich_ledger_entry",
     ] {
         assert_eq!(
             FORWARDED_EVENTS

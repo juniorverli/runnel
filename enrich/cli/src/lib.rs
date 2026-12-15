@@ -28,6 +28,7 @@ pub mod limits;
 mod local_paid;
 pub mod metered;
 pub mod models;
+mod notice;
 mod output;
 pub mod plan;
 pub mod plans;

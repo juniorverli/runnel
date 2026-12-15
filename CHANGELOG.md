@@ -7,6 +7,16 @@ Releases are cut by `.github/workflows/release.yml`: before tagging `vX.Y.Z` (or
 
 ## [Unreleased]
 
+### Changed
+
+- **`runnel-enrich` writes structured log events instead of `enrich: ...` text (a change of the stderr text).** Every `eprintln!("enrich: ...")` of the enrich commands is now a line of the shared emitter: `runnel_enrich_stopped` (`ERROR`, `WARNING` for a token total or a cancellation), `runnel_enrich_warning` (`WARNING`) and `runnel_enrich_ledger_entry` (`INFO`). Each field is a top-level key with the name of the OTLP attribute (`reason`, `code`, `step`, `component`, `pipeline_id`, `run_id`); a field is a closed token or a registered `ENR-*` code. The sentence of a refusal, a table name, a count, a path and the text of a store error are no longer printed: the code names the remedy in the diagnostics reference. A reader or a script that matched the old text must match the code, `reason` or `ledger_entry` (`ENR-TOKEN-LIMIT-REACHED`, `ENR-CIRCUIT-OPEN` and the others are still on stderr, in `code`). The ledger entry that `runnel-enrich ledger release --entry` takes is the `ledger_entry` of `runnel_enrich_ledger_entry`, written at `INFO`: with `--log-level warn` it is not shown. Written without a build or a test run.
+- **`enrich.limit_reached` has a severity.** The event had none and was read as `INFO`; it is now `WARNING`. A stop at a token total is still not a failure and still ends with exit code 0. Written without a build or a test run.
+- **The `enrich.model.*` instruments carry `pipeline_id` and `outcome`.** `enrich.model.calls`, `enrich.model.tokens` and `enrich.model.cost` gain `pipeline_id` and `outcome` (`completed`, `limit_reached`, `waiting_for_batch`, `failed`) beside `mode`; a dashboard that sums by `mode` alone still adds up, but a query that matched the exact label set must name the two new labels. Written without a build or a test run.
+
+### Added
+
+- **Retry and stop counters for Runnel Enrich.** `enrich.model.retries{mode, pipeline_id, reason}` counts the repeats of a model call by `rate_limited`, `unavailable`, `transport`, `invalid_output` and `recitation`; `enrich.run.stops{mode, pipeline_id, stop_reason}` counts the first stop of a run by the closed set of `runnel_enrich_stopped` reasons. `RunStats` of the engine gains `retry_reasons` (the existing `retries` total is unchanged), and `StopReason` gains `name()`. [Observability](docs/operations/observability.md#runnel-enrich-log-events) lists the events, the reasons and `jq` queries. The three new events are on the serve relay's list of forwarded events and in the log scope test. Written without a build or a test run.
+
 ## [0.1.1] - 2026-12-15
 
 ### Changed

@@ -78,8 +78,9 @@ pub use endpoint::is_acceptable as is_acceptable_model_endpoint;
 pub use enrich::parse as parse_enrich;
 pub use executor::{
     AudioInput, Checkpoint, DEFAULT_BREAKER_THRESHOLD, DEFAULT_MAX_OUTPUT_TOKENS, EnrichedRow,
-    ExecItem, Executor, OperationEstimate, OperationStats, PendingCall, PlanEstimate, RunContext,
-    RunOptions, RunOutcome, RunSession, RunStats, StopReason, UnitEstimate,
+    ExecItem, Executor, OperationEstimate, OperationStats, PendingCall, PlanEstimate, RetryReason,
+    RetryReasons, RunContext, RunOptions, RunOutcome, RunSession, RunStats, StopReason,
+    UnitEstimate,
 };
 pub use lock::{
     CreateOutcome, InMemoryLockStore, LockError, LockOutcome, LockStoreError, TaxonomyLockStore,
