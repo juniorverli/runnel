@@ -8,6 +8,8 @@ use opentelemetry_sdk::metrics::{
 use runnel_core::telemetry::{FeatureMetrics, with_feature_metrics};
 
 fn local(value: &serde_json::Value) -> LocalSecrets {
+    // The reference rules are process-wide; a read of a pinned reference is refused without them.
+    super::tests::register_rules();
     let path = std::env::temp_dir().join(format!("runnel-secret-fetch-{}", uuid::Uuid::new_v4()));
     std::fs::write(&path, serde_json::to_vec(value).unwrap()).unwrap();
     let result = LocalSecrets::read(&path).unwrap();

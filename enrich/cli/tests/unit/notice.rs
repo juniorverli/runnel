@@ -93,6 +93,8 @@ fn only_a_registered_code_reaches_the_line() {
     for text in [
         "canary text",
         "ENR-lower",
+        "RNL-lower",
+        "RNL-ok but with spaces",
         "/tmp/secret/path.json",
         "ENR-ok but with spaces",
         "",
@@ -102,6 +104,13 @@ fn only_a_registered_code_reaches_the_line() {
     }
     let event = stopped_event(Stop::REFUSED, Some("ENR-ITEM-LIMIT"), None, &scope());
     assert_eq!(event["code"], "ENR-ITEM-LIMIT");
+    let event = stopped_event(
+        Stop::REFUSED,
+        Some("RNL-ENRICH-SKIP-INVALID"),
+        None,
+        &scope(),
+    );
+    assert_eq!(event["code"], "RNL-ENRICH-SKIP-INVALID");
 }
 
 #[test]

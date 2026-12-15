@@ -23,8 +23,7 @@ fn a_refused_connection_notes_its_step_and_the_connection_class_and_no_driver_te
         .unwrap();
     let error = runtime
         .block_on(tokio::net::TcpStream::connect(("127.0.0.1", 1)))
-        .err()
-        .expect("nothing listens on port 1");
+        .expect_err("nothing listens on port 1");
 
     saw(&error);
     note("database_failed");

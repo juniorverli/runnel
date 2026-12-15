@@ -6,7 +6,7 @@ use runnel_core::sources::failure::take_failure;
 /// Text an engine message, a table or a path could carry, and a log must never hold.
 const CANARIES: [&str; 4] = [
     "canary_table",
-    "/home/canary/warehouse.duckdb",
+    "/srv/canary/warehouse.duckdb",
     "Catalog Error",
     "password=hunter2",
 ];
@@ -27,14 +27,13 @@ fn a_run_whose_database_cannot_be_used_notes_its_step_and_no_engine_text() {
     let shared = control.connection();
     let poisoner = std::thread::spawn(move || {
         let _guard = shared.lock().unwrap();
-        panic!("Catalog Error: table canary_table in /home/canary/warehouse.duckdb");
+        panic!("Catalog Error: table canary_table in /srv/canary/warehouse.duckdb");
     });
     assert!(poisoner.join().is_err());
 
     let code = sink
         .resume_staging("run-1", "identity")
-        .err()
-        .expect("the poisoned connection refuses the statement");
+        .expect_err("the poisoned connection refuses the statement");
     assert_eq!(code, "database_lock_failed");
 
     note(&code);

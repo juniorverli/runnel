@@ -1169,7 +1169,10 @@ impl RequestObserver for RotationObserver {
     }
 }
 
-fn rotation_failures(vault: &mut Vault) -> (Vec<(RotationStage, SecretClass)>, ExecutionError) {
+/// What the rotation said while a run went through `vault`, and how the run ended.
+fn rotation_said(
+    vault: &mut Vault,
+) -> (Vec<(RotationStage, SecretClass)>, Result<ExecutionOutcome>) {
     let mut plan = plan(rotating(), GRANT_SECRETS);
     let observer = std::sync::Arc::new(RotationObserver::default());
     plan.set_request_observer(Some(observer.clone()));
@@ -1187,6 +1190,11 @@ fn rotation_failures(vault: &mut Vault) -> (Vec<(RotationStage, SecretClass)>, E
         &clock,
     );
     let said = observer.0.lock().unwrap().clone();
+    (said, outcome)
+}
+
+fn rotation_failures(vault: &mut Vault) -> (Vec<(RotationStage, SecretClass)>, ExecutionError) {
+    let (said, outcome) = rotation_said(vault);
     (said, outcome.err().unwrap())
 }
 
@@ -1224,7 +1232,7 @@ fn a_lost_write_is_said_as_a_persist_failure_after_the_provider_spent_the_token(
 #[test]
 fn a_rotation_that_works_says_nothing() {
     let mut vault = Vault::default();
-    let (said, _) = rotation_failures(&mut vault);
+    let (said, _) = rotation_said(&mut vault);
     // The run may still fail later; the rotation itself did not.
     assert!(said.is_empty(), "{said:?}");
 }

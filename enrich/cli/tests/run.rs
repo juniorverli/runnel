@@ -42,6 +42,24 @@ fn output_pointer(world: &World, pipeline: &str) -> std::path::PathBuf {
     )
 }
 
+/// The first line of `stderr` that is the structured event `name`. A refusal of the stage is one
+/// such line with closed fields (`code`, `reason`, `severity`); it carries no free text.
+fn event(stderr: &str, name: &str) -> Value {
+    stderr
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .find(|line| line["event"] == name)
+        .unwrap_or_else(|| panic!("no {name} event in {stderr}"))
+}
+
+/// Asserts that the stage stopped with the registered `code`, for the closed `reason`.
+fn assert_stopped(stderr: &str, code: &str, reason: &str) {
+    let stopped = event(stderr, "runnel_enrich_stopped");
+    assert_eq!(stopped["code"], code, "{stderr}");
+    assert_eq!(stopped["reason"], reason, "{stderr}");
+    assert_eq!(stopped["component"], "enrich", "{stderr}");
+}
+
 fn calls(result: &Value) -> u64 {
     result["provider_calls"].as_u64().expect("provider_calls")
 }
@@ -161,13 +179,21 @@ fn audit_daily_total_counts_paid_calls_from_uncommitted_runs() {
     assert_eq!(result["limit"]["reached"], true, "{result}");
     assert_eq!(result["limit"]["items_done"], 2, "{result}");
     assert_eq!(result["limit"]["items_remaining"], 1, "{result}");
-    assert!(stderr.contains("/enrich/budget/max_tokens"), "{stderr}");
-    assert!(
-        stderr.contains(
-            "Nothing of this window is published yet: 2 item(s) are done and cached, 1 remain"
-        ),
+    // The stop is a warning with the registered code; the limit event says what is done and cached
+    // and what remains, and nothing of the window is published.
+    assert_stopped(&stderr, "ENR-TOKEN-LIMIT-REACHED", "token_limit");
+    assert_eq!(
+        event(&stderr, "runnel_enrich_stopped")["severity"],
+        "WARNING",
         "{stderr}"
     );
+    let reached = event(&stderr, "enrich.limit_reached");
+    assert_eq!(
+        reached["limit"]["key"], "enrich.budget.max_tokens",
+        "{stderr}"
+    );
+    assert_eq!(reached["limit"]["items_done"], 2, "{stderr}");
+    assert_eq!(reached["limit"]["items_remaining"], 1, "{stderr}");
     assert_eq!(generate_calls(&fake), 2);
     assert!(!output_pointer(&world, "surveys-daily").exists());
 
@@ -233,10 +259,7 @@ fn audit_a_billed_retry_uses_a_generation_slot_and_is_recorded() {
 
     let (code, result, stderr) = world.run(&pipeline, "retry-1");
     assert_eq!(code, Some(3), "{result} {stderr}");
-    assert!(
-        stderr.contains("/enrich/limits/max_calls_per_run"),
-        "{stderr}"
-    );
+    assert_stopped(&stderr, "ENR-BUDGET-EXHAUSTED", "calls_exhausted");
     assert_eq!(generate_calls(&fake), 1);
     let store = runnel_local::LocalObjectStore::open_existing(world.destination()).unwrap();
     let results = runnel_enrich_cli::store::ResultStore::for_process(
@@ -539,11 +562,7 @@ fn the_default_item_limit_counts_captured_rows_before_guards() {
             .unwrap(),
     );
     assert_eq!(code, Some(3), "{result} {stderr}");
-    assert!(stderr.contains("ENR-ITEM-LIMIT"), "{stderr}");
-    assert!(
-        stderr.contains("1025 rows and the effective limit is 1024"),
-        "{stderr}"
-    );
+    assert_stopped(&stderr, "ENR-ITEM-LIMIT", "refused");
     assert_eq!(generate_calls(&fake), 0);
     assert!(!output_pointer(&world, "surveys-default-limit").exists());
 }
@@ -565,10 +584,7 @@ fn a_call_cap_carries_across_item_batches_and_retry_reuses_the_checkpointed_answ
 
     let (code, result, stderr) = world.run(&pipeline, "first");
     assert_eq!(code, Some(3), "{result} {stderr}");
-    assert!(
-        stderr.contains("/enrich/limits/max_calls_per_run"),
-        "{stderr}"
-    );
+    assert_stopped(&stderr, "ENR-BUDGET-EXHAUSTED", "calls_exhausted");
     assert_eq!(generate_calls(&fake), 129);
     assert!(!output_pointer(&world, "surveys-batch-budget").exists());
 
@@ -701,7 +717,7 @@ fn waiting_run(name: &str, column: VersionColumn) {
 }
 
 #[test]
-fn a_required_version_column_that_is_not_nullable_refuses_the_rows_and_names_the_column() {
+fn a_required_version_column_that_is_not_nullable_refuses_the_rows_with_the_output_invalid_code() {
     let world = World::new("wait-plain");
     world.publish_origin("origin-1", &[Memo::stored("r1")]);
     let (fake, _) = responder::start(Script::default());
@@ -712,8 +728,7 @@ fn a_required_version_column_that_is_not_nullable_refuses_the_rows_and_names_the
 
     let (code, result, stderr) = world.run(&pipeline, "key-1");
     assert_eq!(code, Some(3), "{result} {stderr}");
-    assert!(stderr.contains("ENR-OUTPUT-INVALID"), "{stderr}");
-    assert!(stderr.contains("growth_topic_taxonomy_version"), "{stderr}");
+    assert_stopped(&stderr, "ENR-OUTPUT-INVALID", "refused");
     assert!(!output_pointer(&world, "surveys-wait").exists());
 }
 
@@ -808,7 +823,7 @@ fn a_malformed_legacy_list_is_refused_before_any_model_call() {
     std::fs::write(world.dir.join("legacy.csv"), "wrong_column\nr1\n").unwrap();
     let (code, result, stderr) = world.run(&pipeline, "invalid-list");
     assert_ne!(code, Some(0), "{result} {stderr}");
-    assert!(stderr.contains("RNL-ENRICH-SKIP-INVALID"), "{stderr}");
+    assert_stopped(&stderr, "RNL-ENRICH-SKIP-INVALID", "refused");
     assert_eq!(generated.load(Ordering::SeqCst), 0);
 }
 

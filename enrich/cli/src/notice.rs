@@ -143,9 +143,13 @@ pub(crate) fn first_stop() -> Option<Stop> {
     scope().stop
 }
 
-/// A registered code and nothing else: a free text can never pass as a code.
+/// A registered code and nothing else: a free text can never pass as a code. A refusal of the stage
+/// carries an `ENR-*` code of its own, or the `RNL-*` code of a document the stage reads (the
+/// exclusion list, for one), which Runnel registers.
 fn registered(code: &str) -> Option<&str> {
-    (code.starts_with("ENR-")
+    (["ENR-", "RNL-"]
+        .iter()
+        .any(|prefix| code.starts_with(prefix))
         && code.len() <= 64
         && code
             .bytes()
