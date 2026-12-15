@@ -66,6 +66,27 @@ fn command_count_and_trace_use_bounded_operation_labels() {
             .attributes
             .contains(&KeyValue::new("outcome", "cancelled"))
     );
+    // A start failure counts by its closed class and carries no other label.
+    super::record_start_failure("validation");
+    metrics.force_flush().unwrap();
+    let batches = metric_exporter.get_finished_metrics().unwrap();
+    let start_failures = batches
+        .iter()
+        .flat_map(|batch| batch.scope_metrics())
+        .flat_map(|scope| scope.metrics())
+        .find(|metric| metric.name() == "runnel-mcp.start_failures")
+        .expect("the start failure counter was exported");
+    let AggregatedMetrics::U64(MetricData::Sum(sum)) = start_failures.data() else {
+        panic!("start failure counter")
+    };
+    let point = sum.data_points().next().unwrap();
+    assert_eq!(point.value(), 1);
+    assert_eq!(point.attributes().count(), 1);
+    assert!(
+        point
+            .attributes()
+            .any(|label| *label == KeyValue::new("class", "validation"))
+    );
     metrics.shutdown().unwrap();
 }
 

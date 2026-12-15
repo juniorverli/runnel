@@ -648,7 +648,7 @@ where
                     .as_ref()
                     .ok()
                     .and_then(|(manifest, _)| manifest.execution_failure.as_ref()),
-                step_failure: (terminal_state == "failed")
+                step_failure: runnel_runtime::result::is_failure_state(terminal_state)
                     .then_some(step_failure.as_ref())
                     .flatten(),
                 history_error: result

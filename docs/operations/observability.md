@@ -261,6 +261,52 @@ jq -r 'select(.event=="runnel_serve_busy" or .event=="runnel_serve_runtime_unava
 jq 'select(.event=="runnel_run_lifecycle" and .state=="failed" and .history_error) | {run_id, stream, code, history_error}'
 ```
 
+### Terminal outcomes and start failures
+
+The `state` of a `runnel_run_lifecycle` and a `runnel_run_terminal` event, and the `outcome` of
+`runnel.runs`, `runnel.run.duration` and the `runnel.run` span, is one of:
+
+| State | Severity | What it means |
+| --- | --- | --- |
+| `succeeded` | `INFO` | the run committed |
+| `reused` | `INFO` | the idempotency key already had a stored outcome; the run did no work in this process |
+| `idle` | `INFO` | the run found nothing new, released its lease and stored no record (see [run status](run-status-and-logs.md#runs-with-nothing-new)) |
+| `failed` | `ERROR` | the run ended in a failure |
+| `cancelled` | `ERROR` | a signal or the deadline stopped the run; the event carries no error object |
+| `unknown` | `ERROR` | the commit pointer write may or may not have applied (`commit_outcome_unknown`); run again with the same idempotency key to converge |
+
+`failed` and `unknown` events carry `component`, `step` and `diagnostic`, and the terminal event
+carries `error` and `transport_kind`. An `unknown` outcome whose step no component noted reads
+`component` `run` and `step` `unrecorded`, as a failed run does. `unknown` used to log at `INFO`
+without these fields. The outcome of a hosted run counted by `runnel.serve.runs` is `succeeded`,
+`failed` or `panicked`: `panicked` is a hosted run whose thread panicked, answered as `500
+runtime_unavailable`; the panic itself is the `runnel_panic` event.
+
+A command that cannot start ends with exit code `2` before any run exists, so no lifecycle or
+terminal event describes it. It now writes one ERROR event, `runnel_run_start_failed`, and counts one
+`runnel.start_failures` (`runnel-transform` and `runnel-enrich` count `transform.start_failures` and
+`enrich.start_failures`) by a closed class:
+
+| Event field | Value |
+| --- | --- |
+| `reason` | the class: `validation` (the document has diagnostics), `configuration`, `arguments` (idempotency key, deadline or `--max-runs`), `secrets`, `webhook`, `resources`, `environment` (no signal handler), `other` |
+| `error_code` | the stable code printed on stderr (`deadline_invalid`, `RNL-RUN-MAX-RUNS-INVALID`, and so on); left out when it is not a safe token |
+| `component`, `step` | `run`, `start` |
+| `exit_code` | `2` |
+| `run_id` | only when a run ID was already assigned |
+
+No path, URL or document text is in the event or on the label. `pipeline_id` is absent: the document
+did not load. A failed run is found by `runnel_run_terminal`, a refused start by
+`runnel_run_start_failed`:
+
+```sh
+# Commands that could not start, by class and code.
+jq -R -c 'fromjson? | select(.event == "runnel_run_start_failed") | {reason, error_code}' service.log
+
+# Runs whose outcome is unknown, with the step that was noted.
+jq -R -c 'fromjson? | select(.event == "runnel_run_terminal" and .state == "unknown") | {run_id, pipeline_id, error_code, component, step}' service.log
+```
+
 ## Runnel signals
 
 The root starts before runtime execution and ends after the final lifecycle event. Its start time
@@ -292,7 +338,8 @@ In a `--max-runs` chain later runs reuse the configuration, so their `runnel.loa
 | `runnel.schema.drift` | `runnel.run` | record the drift policy decision | none |
 | `runnel.cdc.read` | `runnel.run` | read a change position range or initial snapshot | none |
 
-`runnel.outcome` is `succeeded`, `failed`, `cancelled`, `reused` or `idle`.
+`runnel.outcome` is `succeeded`, `failed`, `cancelled`, `reused`, `idle` or `unknown` (see
+[Terminal outcomes and start failures](#terminal-outcomes-and-start-failures)).
 
 ### W3C context at service boundaries
 
@@ -355,7 +402,7 @@ Meter `runnel`.
 | `runnel.budget_group.wait.duration` | counter | `s` | `budget_group` |
 | `runnel.stream.freshness.lag` | gauge | `s` | `pipeline_id`, `stream` |
 | `runnel.serve.starts` | counter | `{start}` | `pipeline_id`, `class`, `outcome` (`started`, `skipped_running`, `skipped_busy`, `skipped_backoff`, `coalesced`) |
-| `runnel.serve.runs` | counter | `{run}` | `pipeline_id`, `outcome` (`succeeded`, `failed`) |
+| `runnel.serve.runs` | counter | `{run}` | `pipeline_id`, `outcome` (`succeeded`, `failed`, `panicked`) |
 | `runnel.commit.conflicts` | counter | `{conflict}` | `pipeline_id`, `stage` (`claim`, `reserve`, `publish_rebase`) |
 | `runnel.serve.requests` | counter | `{request}` | `outcome` (`ok`, `unauthorized`, `service_busy`, `shutting_down`, `runtime_unavailable`, `not_found`, `invalid_request`, `timeout`, `run_failed`, `other`) |
 | `runnel.maintenance.passes` | counter | `{pass}` | `outcome` (`completed`, `stopped`, `skipped`), `pipeline_id` |
@@ -381,6 +428,7 @@ Meter `runnel`.
 | `runnel.schema.drift` | counter | `{change}` | `pipeline_id`, `classification` (`additive`, `removal`, `widening`, `breaking`), `decision` (`applied`, `refused`) |
 | `runnel.cdc.records` | counter | `{record}` | `pipeline_id`, `operation` (`read`, `insert`, `update`, `delete`, `truncate`) |
 | `runnel.cdc.lag` | histogram | `s` | `pipeline_id`, `operation` (`insert`, `update`, `delete`, `truncate` when a position timestamp is available) |
+| `runnel.start_failures` | counter | `{failure}` | `class` (`validation`, `configuration`, `arguments`, `secrets`, `webhook`, `resources`, `environment`, `other`) |
 | `runnel.partition_states.evicted` | counter | `{state}` | `pipeline_id`, `reason` (`unresolved`, `oldest`) |
 
 Streaming batch samples are recorded when the session confirms the commit. Window duration
@@ -644,7 +692,9 @@ jq -c 'select(.worker_errors != null) | {reason, storage_class, file_key, worker
 | Meter | Name | Type | Unit | Attributes |
 | --- | --- | --- | --- | --- |
 | `runnel-transform` | `transform.commands` | counter | `{command}` | `operation`, `outcome` |
+| `runnel-transform` | `transform.start_failures` | counter | `{failure}` | `class` (the same closed set as `runnel.start_failures`) |
 | `runnel-enrich` | `enrich.commands` | counter | `{command}` | `operation`, `outcome` |
+| `runnel-enrich` | `enrich.start_failures` | counter | `{failure}` | `class` (the same closed set as `runnel.start_failures`) |
 | `runnel-enrich` | `enrich.model.calls` | counter | `{call}` | `mode` (`plan`, `run`) |
 | `runnel-enrich` | `enrich.model.tokens` | counter | `{token}` | `mode`, `direction` (`input`, `output`) |
 | `runnel-enrich` | `enrich.model.cost` | counter | `{USD}` | `mode` |

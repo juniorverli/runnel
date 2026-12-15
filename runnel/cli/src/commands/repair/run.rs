@@ -275,7 +275,7 @@ fn execute(mut args: RunArgs, console: &mut dyn Console, cancelled: &dyn Cancell
         };
         let step_failure = runnel_core::sources::failure::take_failure();
         let (state, error_code) = runnel_core::commit::run_outcome_state(&result);
-        let step_failure = (state == "failed").then(|| {
+        let step_failure = result::is_failure_state(state).then(|| {
             step_failure.unwrap_or_else(|| runnel_core::sources::failure::unrecorded(error_code))
         });
         if !json && let Some(failure) = &step_failure {

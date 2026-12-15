@@ -65,14 +65,17 @@ pub(crate) fn run(mut args: RunArgs) -> ExitCode {
     cancellation::reset();
     let telemetry = Telemetry::from_environment();
     if cancellation::install_signal_handler().is_err() {
-        return ExitCode::from(start_failed(
+        let code = start_failed(
             &mut Process,
+            &telemetry,
             args.json,
             None,
             None,
             "signal_handler_unavailable",
             None,
-        ));
+        );
+        telemetry.shutdown();
+        return ExitCode::from(code);
     }
     if let Some(pipeline) = args.pipeline.as_deref() {
         args.pipeline = Some(super::config_dir::resolve_pipeline(pipeline));
@@ -165,13 +168,14 @@ pub(crate) fn execute(args: &RunArgs, console: &mut dyn Console, host: &RunHost<
     }) {
         Ok(opened) => opened,
         Err(super::open::OpenFailure::Start { code, details }) => {
-            return start_failed(console, args.json, None, None, &code, details);
+            return start_failed(console, telemetry, args.json, None, None, &code, details);
         }
         Err(super::open::OpenFailure::Resources(resources)) => {
+            telemetry.record_start_failure("resources");
             return result::resources_invalid(console, args.json, &resources);
         }
         Err(super::open::OpenFailure::Refused { code, .. }) => {
-            return start_failed(console, args.json, None, None, code, None);
+            return start_failed(console, telemetry, args.json, None, None, code, None);
         }
     };
     let deadline_seconds = limits.elapsed.as_secs();
@@ -188,6 +192,7 @@ pub(crate) fn execute(args: &RunArgs, console: &mut dyn Console, host: &RunHost<
     if !valid_idempotency_key(&idempotency_key) {
         return start_failed(
             console,
+            telemetry,
             args.json,
             None,
             None,
@@ -198,6 +203,7 @@ pub(crate) fn execute(args: &RunArgs, console: &mut dyn Console, host: &RunHost<
     if !runnel_core::commit::valid_run_deadline(deadline_seconds) {
         return start_failed(
             console,
+            telemetry,
             args.json,
             None,
             display_idempotency_key,
@@ -208,6 +214,7 @@ pub(crate) fn execute(args: &RunArgs, console: &mut dyn Console, host: &RunHost<
     if !(1..=1000).contains(&args.max_runs) {
         return start_failed(
             console,
+            telemetry,
             args.json,
             None,
             display_idempotency_key,
@@ -231,6 +238,7 @@ pub(crate) fn execute(args: &RunArgs, console: &mut dyn Console, host: &RunHost<
         Err(error) => {
             return start_failed(
                 console,
+                telemetry,
                 args.json,
                 None,
                 display_idempotency_key,
@@ -353,7 +361,7 @@ pub(crate) fn execute(args: &RunArgs, console: &mut dyn Console, host: &RunHost<
         let (terminal_state, error_code) = runnel_core::commit::run_outcome_state(&result);
         let is_reused = matches!(&result, Ok((_, true)));
         let quality = super::quality::last_report(&loaded, is_reused);
-        let emitted_step_failure = (terminal_state == "failed").then(|| {
+        let emitted_step_failure = result::is_failure_state(terminal_state).then(|| {
             step_failure
                 .clone()
                 .unwrap_or_else(|| runnel_core::sources::failure::unrecorded(error_code))
@@ -511,16 +519,19 @@ pub(crate) fn execute(args: &RunArgs, console: &mut dyn Console, host: &RunHost<
     EXIT_SUCCESS
 }
 
-/// The exit code of a run that could not start: `2`, after its failure is printed. Exit code `2`
-/// stays reserved for input or configuration the run could not start from.
+/// The exit code of a run that could not start: `2`, after its failure is printed, logged as an
+/// event and counted by its closed class. Exit code `2` stays reserved for input or configuration the
+/// run could not start from.
 fn start_failed(
     console: &mut dyn Console,
+    telemetry: &Telemetry,
     json: bool,
     run_id: Option<&str>,
     idempotency_key: Option<&str>,
     code: &str,
     details: Option<runnel_core::ValidationFailure>,
 ) -> u8 {
+    telemetry.record_start_failure(result::start_failure_class(code, details.is_some()));
     result::start_failed(console, json, run_id, idempotency_key, code, details)
 }
 
