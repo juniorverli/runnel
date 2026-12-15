@@ -653,6 +653,32 @@ fn a_budget_that_runs_out_after_the_first_collector_leaves_the_second_not_attemp
 }
 
 #[test]
+fn each_collector_reports_when_it_began_and_a_collector_that_never_ran_took_no_time() {
+    let (mut control, _) = committed_store(6);
+    control.client().fake().delete_delay = Duration::from_millis(80);
+    let report = pass(
+        &mut control,
+        false,
+        &options(Duration::from_millis(200)),
+        Utc::now(),
+    );
+    let staging = result_of(&report, Collector::Staging);
+    let index = result_of(&report, Collector::RunIndex);
+    assert_eq!(index.outcome, CollectorOutcome::NotAttempted, "{report:?}");
+    assert!(staging.timing.elapsed > Duration::ZERO, "{report:?}");
+    // The second collector would have begun when the first ended, and never ran.
+    assert!(
+        index.timing.started >= staging.timing.started + staging.timing.elapsed,
+        "{report:?}"
+    );
+    assert_eq!(index.timing.elapsed, Duration::ZERO, "{report:?}");
+    assert!(
+        index.timing.started <= report.duration,
+        "no collector begins after the pass ended: {report:?}"
+    );
+}
+
+#[test]
 fn a_clean_pass_has_no_reason_on_any_collector() {
     let (mut control, _) = committed_store(0);
     let report = pass(&mut control, false, &options(BUDGET), Utc::now());

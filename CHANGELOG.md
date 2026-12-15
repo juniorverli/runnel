@@ -7,6 +7,11 @@ Releases are cut by `.github/workflows/release.yml`: before tagging `vX.Y.Z` (or
 
 ## [Unreleased]
 
+### Added
+
+- **Spans for the maintenance pass and its collectors.** A pass of `runnel serve` that runs exports a `runnel.maintenance.pass` span (`pipeline_id`, `outcome`, `stopped_by`) with one `runnel.maintenance.collector` child per collector (`collector`, `outcome`, `listed`, `deleted`, and the closed `reason` when it failed, stopped or did not start), timed inside the pass. A failed collector and a pass with a failed collector end with Error status. Each collector in `runnel_maintenance_pass` gains `duration_ms`. `runnel_gcs::maintenance::CollectorResult` gains `timing` (`CollectorTiming`: when the collector began after the pass started and how long it ran). Written without a build or a test run.
+- **A span around a registered destination's publication, and the reason on a failed commit.** `runnel.commit.publish` covers the destination's own commit protocol (the control-pointer update included) for runs that publish through a registered destination; it ends with Error status and a closed `reason` when the publication fails. The existing `runnel.commit` span gains the same closed `reason` (the code the terminal event reports) when the final commit fails. Written without a build or a test run.
+
 ## [0.1.1] - 2026-12-15
 
 ### Changed

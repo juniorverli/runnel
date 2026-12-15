@@ -90,7 +90,8 @@ With the `otel` feature and an exporter (see [observability](observability.md)) 
 
 `collectors` lists every collector that applies to the pipeline (`staging`, `run_index`, `flat_parts`, and
 `files` when a stream lands files), each with its `outcome` (`completed`, `failed`, `not_attempted`), its
-`listed` and `deleted` counts and, when it failed, stopped early or never started, a `reason`. `stopped_by`
+`listed` and `deleted` counts, its `duration_ms` (zero for a collector that never started) and, when it failed,
+stopped early or never started, a `reason`. `stopped_by`
 names what ended the pass: `time_budget`, `object_limit`, `cancelled`, `error` (a collector failed for another
 reason) or `none`. Failed collectors of the last passes, from the log:
 
@@ -113,6 +114,15 @@ way reports what it had listed, and a failure in a later step (the reference che
 the whole listing. A failure before the first object reports `0`. The run index and flat parts collectors,
 and stores other than Google Cloud Storage, report `0` for a collector that failed as a whole. Only the count
 is reported, never an object name. A collector that stopped early still reports what it listed and deleted.
+
+### Where the time went
+
+With `otel` and an exporter, each pass that runs also exports a `runnel.maintenance.pass` span with one
+`runnel.maintenance.collector` child per collector, timed inside the pass: a collector that outlasted the
+budget shows as the long child, and one that never started as an empty span at the moment it would have begun.
+A failed collector and a pass with a failed collector end with Error status; the child's `reason` attribute is
+the table above. A skipped tick has no span. `duration_ms` of each collector in the log line carries the same
+time when no exporter is set. See [observability](observability.md#traces).
 
 ### The tick thread
 

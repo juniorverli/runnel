@@ -251,6 +251,8 @@ fn collector(
         reason,
         listed,
         deleted: 0,
+        began_after: Duration::ZERO,
+        elapsed: Duration::ZERO,
     }
 }
 
@@ -273,10 +275,27 @@ fn a_failed_collector_reaches_the_event_with_its_reason_and_the_listed_count() {
         event["collectors"],
         json!([
             {"collector": "staging", "outcome": "failed",
-             "reason": "history_deadline_exceeded", "listed": 120, "deleted": 0},
-            {"collector": "run_index", "outcome": "completed", "listed": 0, "deleted": 0},
+             "reason": "history_deadline_exceeded", "listed": 120, "deleted": 0,
+             "duration_ms": 0},
+            {"collector": "run_index", "outcome": "completed", "listed": 0, "deleted": 0,
+             "duration_ms": 0},
         ])
     );
+}
+
+#[test]
+fn each_collector_in_the_event_carries_how_long_it_ran() {
+    let summary = PassSummary {
+        collectors: vec![telemetry::CollectorSummary {
+            began_after: Duration::from_secs(2),
+            elapsed: Duration::from_millis(1500),
+            ..collector("staging", "completed", None, 7)
+        }],
+        ..PassSummary::default()
+    };
+    let event = pass_event("example-pipeline", &summary, 0);
+    assert_eq!(event["collectors"][0]["duration_ms"], 1500);
+    assert!(event["collectors"][0].get("began_after").is_none());
 }
 
 #[test]
