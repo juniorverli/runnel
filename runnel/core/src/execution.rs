@@ -94,6 +94,8 @@ pub use repair_range::{
 mod request_observer;
 mod requester_transport;
 pub use request_observer::{RequestObserver, RetryAttempt, RetryReason, StatusClass};
+mod secret_class;
+pub use secret_class::{RotationStage, SecretClass};
 pub(crate) mod response_probe;
 mod retry;
 mod runner;

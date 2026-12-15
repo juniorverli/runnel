@@ -16,6 +16,7 @@ fn the_list_carries_the_events_the_relay_added_once_each() {
         "runnel_partition_states_evicted",
         "runnel_partition_state_budget_exceeded",
         "runnel_file_retry",
+        "runnel_secret_rotation_failed",
     ] {
         assert_eq!(
             FORWARDED_EVENTS
@@ -502,4 +503,23 @@ fn file_retry_fields_of_another_shape_are_dropped() {
     ] {
         assert!(event.get(key).is_none(), "{key}: {event}");
     }
+}
+
+#[test]
+fn a_rotation_failure_event_is_forwarded_with_its_step_and_class_only() {
+    let event = forwarded(&json!({
+        "severity": "ERROR",
+        "message": "runnel_secret_rotation_failed",
+        "run_id": "r1",
+        "pipeline_id": "orders",
+        "stage": "persist",
+        "reason": "denied",
+        "secret": "projects/canary/secrets/token",
+        "error": "canary text"
+    }))
+    .unwrap();
+    assert_eq!(event["stage"], "persist");
+    assert_eq!(event["reason"], "denied");
+    assert_eq!(event["pipeline_id"], "orders");
+    assert!(event.get("secret").is_none());
 }

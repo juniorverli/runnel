@@ -206,8 +206,8 @@ yet: its routes answer through the same code, but the project's own telemetry is
 `runnel_webhook_listening`, `runnel_webhook_counters`, `runnel_run_index_collection`,
 `runnel_raw_folder_refused`, `runnel_flat_parts_publication_pending`,
 `runnel_store_etag_unreadable`, `runnel_partition_states_evicted`,
-`runnel_partition_state_budget_exceeded` and `runnel_file_retry`. Any other event, and any line that
-is not JSON, is dropped.
+`runnel_partition_state_budget_exceeded`, `runnel_file_retry` and
+`runnel_secret_rotation_failed`. Any other event, and any line that is not JSON, is dropped.
 
 **Relayed fields.** A forwarded event keeps only fields on the closed list, and each value must have
 its closed shape or the field is dropped (the event stays):
@@ -379,6 +379,7 @@ Meter `runnel`.
 | `runnel.cdc.records` | counter | `{record}` | `operation` (`read`, `insert`, `update`, `delete`, `truncate`) |
 | `runnel.cdc.lag` | histogram | `s` | `operation` (`insert`, `update`, `delete`, `truncate` when a position timestamp is available) |
 | `runnel.partition_states.evicted` | counter | `{state}` | `pipeline_id`, `reason` (`unresolved`, `oldest`) |
+| `runnel.secret.fetches` | counter | `{fetch}` | `class` (`ok`, `denied`, `not_found`, `deadline`, `unavailable`, `invalid`) |
 
 Streaming batch samples are recorded when the session confirms the commit. Window duration
 runs from the first record to batch closure, and commit lag runs from the first record to
@@ -405,6 +406,9 @@ at zero for future timestamps. Initial snapshots have no position-lag sample.
 - `runnel.partition_states.evicted` counts the per-partition cursor entries a run evicted to keep a
   stream's state within its 64 KiB bound (see [Cursor state evictions](#cursor-state-evictions)).
   No stream, partition key or cursor value is a label.
+- `runnel.secret.fetches` counts each read of a secret by `class`: `ok` or why it failed (see
+  [Secret and credential signals](#secret-and-credential-signals)). No reference, secret name, path,
+  version or value is a label, and the counter has no `pipeline_id`.
 - `runnel.serve.starts` counts admission outcomes for hosted pipeline ticks, requests, and
   follow-ups. `runnel.serve.runs` counts completed hosted runs by terminal outcome.
   `runnel.serve.requests` counts every request a service of one pipeline answered, by the closed
@@ -603,6 +607,52 @@ jq -r 'select(.event == "runnel_run_terminal" and .storage_class != null) | .sto
 
 # The files a landing failure named, with how many workers failed
 jq -c 'select(.worker_errors != null) | {reason, storage_class, file_key, worker_errors}' run.log
+```
+
+### Secret and credential signals
+
+A run reads each secret it names (a token, a password, a client secret) through one port, and a
+source that rotates its refresh token writes a new version of the secret it came from. Both say
+what happened in a closed class. Nothing in this section holds a secret's reference, name, path,
+version or value, or the text of the store's answer.
+
+| Class | Meaning |
+| --- | --- |
+| `ok` | The read returned a value (only on the counter). |
+| `denied` | The credentials were refused (401, 403, `UNAUTHENTICATED`, `PERMISSION_DENIED`), or the identity may not read or write the secret. |
+| `not_found` | The secret, its version or its source has no usable value: a 404, a version that is disabled or destroyed, an environment variable that is unset, a reference the local file does not hold. |
+| `deadline` | The read did not finish within its time, or its time was already spent. |
+| `unavailable` | The store could not be reached or answered with a failure of its own (a 5xx, a transport error), or no backend could be built. |
+| `invalid` | A value came back but is not acceptable: the pin names another version, the payload is empty or too large, the checksum does not match, or a rotation write was acknowledged with a name that is not a version of the secret. |
+
+- **`runnel.secret.fetches{class}`** counts every read a run makes, whichever backend answered
+  (cloud, local file or environment), once each. A cached read inside the cloud backend is not a
+  second fetch of the store, but it is a read of the run and is counted `ok`. The class is told from
+  the HTTP or RPC status of the store alone.
+- **`runnel_secret_rotation_failed`** says a step of a refresh-token rotation failed. Fields:
+  `run_id`, `pipeline_id`, `stage` and `reason` (the class above, never `ok`). `stage` is `claim`
+  (taking the credential's claim and reading its newest version, before the provider is asked;
+  ERROR, the run fails and nothing was spent), `persist` (writing the new refresh token as a new
+  version, after the provider spent the old one; ERROR, the run fails and the new token may be
+  lost) or `release` (releasing the claim after a handled exchange; WARNING, the claim stays held and
+  the next run finds it claimed). A release that fails after the run failed early, which the run did
+  not report before, is now said too. The event is run-scoped and has no `stream`. A release that the
+  secret store's own clean-up makes after a failed claim is not said separately: the `claim` event
+  of that run stands for it.
+- What to do: `persist` with `denied` means the runtime identity may not add a version to the
+  secret; grant it. The provider already spent the old token, so the credential may have to be
+  issued again.
+  `claim` with `deadline` or `unavailable` is the store being slow or down, and a rerun is safe.
+  A claim held after a `release` failure blocks the next run of every pipeline that shares the
+  credential until it is released by hand.
+- `runnel serve` in single-pipeline mode forwards the event of its child with the fields `stage`
+  and `reason`.
+
+Reading the log directly (written without running `jq`):
+
+```sh
+# Rotation failures, by step and class
+jq -c 'select(.event == "runnel_secret_rotation_failed") | {run_id, pipeline_id, stage, reason}' run.log
 ```
 
 ## Companion signals

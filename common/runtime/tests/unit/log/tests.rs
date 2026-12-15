@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 /// Run-scoped events: each carries a non-empty `run_id`. Asserted by
 /// `run::event_tests::every_run_scoped_event_carries_run_id`.
-const RUN_SCOPED_EVENTS: [&str; 15] = [
+const RUN_SCOPED_EVENTS: [&str; 16] = [
     "runnel_run_lifecycle",
     "runnel_run_terminal",
     "runnel_insecure_transport",
@@ -21,6 +21,7 @@ const RUN_SCOPED_EVENTS: [&str; 15] = [
     "runnel_events_publication",
     "runnel_raw_folder_refused",
     "runnel_file_retry",
+    "runnel_secret_rotation_failed",
 ];
 
 /// Process-scoped events, with the reason they carry no `run_id`. Retry summaries carry a run ID
@@ -127,7 +128,7 @@ const PROCESS_SCOPED_EVENTS: [(&str, &str); 25] = [
 
 /// Calls of the emitter in non-test CLI and runtime source. A new call site must be reviewed:
 /// its event is run-scoped or listed in `PROCESS_SCOPED_EVENTS`, and this count changes with it.
-const EMIT_SITES: usize = 43;
+const EMIT_SITES: usize = 44;
 
 #[test]
 fn resolve_level_prefers_the_flag_then_the_variable_then_info() {

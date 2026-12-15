@@ -5,7 +5,7 @@ use opentelemetry::trace::{Span, TraceContextExt, Tracer};
 use std::sync::Arc;
 
 mod features;
-pub use features::{FeatureMetrics, partition_states_evicted, with_feature_metrics};
+pub use features::{FeatureMetrics, partition_states_evicted, secret_fetch, with_feature_metrics};
 pub(crate) use features::{
     cdc_record, commit_conflict, quality_check, repair_commit, schema_drift, streaming_commit,
     streaming_reconnect,

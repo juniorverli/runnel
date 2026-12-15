@@ -1,7 +1,10 @@
 //! OAuth `refresh_token_updater` (AD-7 option a): a rotated refresh token becomes a new Secret
 //! Manager version of the secret it came from, and nowhere else.
 use super::*;
-use crate::execution::{LeaseSupervisor, SecretWritePort};
+use crate::execution::{
+    LeaseSupervisor, RequestObserver, RetryAttempt, RetryReason, RotationStage, SecretClass,
+    SecretWritePort, StatusClass,
+};
 
 const ROTATED: &str = "ROTATED-CANARY-TOKEN";
 const REFRESH_SECRET: &str = "projects/test/secrets/refresh_token";
@@ -45,6 +48,13 @@ impl SecretPort for Vault {
     }
     fn writer(&mut self) -> Option<&mut dyn SecretWritePort> {
         (!self.unwritable).then_some(self as &mut dyn SecretWritePort)
+    }
+    fn failure_class(&self, _: &ExecutionError) -> SecretClass {
+        if self.denied {
+            SecretClass::Denied
+        } else {
+            SecretClass::Unavailable
+        }
     }
 }
 impl SecretWritePort for Vault {
@@ -1146,3 +1156,75 @@ fn auxiliary_and_delegated_updaters_retain_outer_rotation_preflight_metadata() {
 
 #[path = "rotation/classification.rs"]
 mod classification;
+
+/// Records the closed signals of a failed rotation and nothing else.
+#[derive(Default)]
+struct RotationObserver(std::sync::Mutex<Vec<(RotationStage, SecretClass)>>);
+impl RequestObserver for RotationObserver {
+    fn attempt_finished(&self, _: &str, _: StatusClass, _: Duration) {}
+    fn retry_scheduled(&self, _: &str, _: RetryReason, _: RetryAttempt) {}
+    fn backoff_waited(&self, _: &str, _: Duration) {}
+    fn secret_rotation_failed(&self, stage: RotationStage, class: SecretClass) {
+        self.0.lock().unwrap().push((stage, class));
+    }
+}
+
+fn rotation_failures(vault: &mut Vault) -> (Vec<(RotationStage, SecretClass)>, ExecutionError) {
+    let mut plan = plan(rotating(), GRANT_SECRETS);
+    let observer = std::sync::Arc::new(RotationObserver::default());
+    plan.set_request_observer(Some(observer.clone()));
+    let clock = TestClock::default();
+    let mut http = Http::new(
+        &clock,
+        vec![rotated_response("CANARY-ACCESS-1", json!(3600)), page(1)],
+    );
+    let (outcome, _) = execute(
+        &plan,
+        &mut http,
+        vault,
+        &mut Lease::default(),
+        &BTreeMap::new(),
+        &clock,
+    );
+    let said = observer.0.lock().unwrap().clone();
+    (said, outcome.err().unwrap())
+}
+
+#[test]
+fn a_refused_claim_is_said_with_its_step_and_class_and_nothing_else() {
+    let mut vault = Vault {
+        denied: true,
+        ..Vault::default()
+    };
+    let (said, error) = rotation_failures(&mut vault);
+    assert_eq!(said, vec![(RotationStage::Claim, SecretClass::Denied)]);
+    // The run still fails with the value-free error it always had.
+    assert_eq!(error, ExecutionError::Secret);
+}
+
+#[test]
+fn a_lost_write_is_said_as_a_persist_failure_after_the_provider_spent_the_token() {
+    let mut vault = Vault {
+        failing: true,
+        ..Vault::default()
+    };
+    let (said, error) = rotation_failures(&mut vault);
+    assert_eq!(
+        said,
+        vec![(RotationStage::Persist, SecretClass::Unavailable)]
+    );
+    assert_eq!(error, ExecutionError::Secret);
+    let text = format!("{said:?} {error:?}");
+    assert!(
+        !text.contains(ROTATED) && !text.contains("CANARY"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_rotation_that_works_says_nothing() {
+    let mut vault = Vault::default();
+    let (said, _) = rotation_failures(&mut vault);
+    // The run may still fail later; the rotation itself did not.
+    assert!(said.is_empty(), "{said:?}");
+}

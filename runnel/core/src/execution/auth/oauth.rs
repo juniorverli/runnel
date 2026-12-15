@@ -17,8 +17,8 @@ use crate::execution::compile::{fields, static_name};
 use crate::execution::request::{header_name_ok, header_value_ok, safe_url};
 use crate::execution::runner::Runner;
 use crate::execution::{
-    Clock, ExecutionError, HttpMethod, HttpPort, HttpRequest, RecordSink, Result, SourceHttpAction,
-    SourceHttpFailureCategory,
+    Clock, ExecutionError, HttpMethod, HttpPort, HttpRequest, RecordSink, Result, RotationStage,
+    SecretClass, SourceHttpAction, SourceHttpFailureCategory,
 };
 use crate::expression::{Context, Template, scalar};
 use chrono::{DateTime, NaiveDate, Utc};
@@ -873,13 +873,14 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                 .ok_or(ExecutionError::Secret)?
                 .clone();
             let secret = crate::secrets::secret_of(&resource);
-            let value = self
+            let begun = self
                 .secrets
                 .as_deref_mut()
                 .and_then(|s| s.writer())
                 .ok_or(ExecutionError::Secret)?
-                .begin_rotation(&secret, timeout)
-                .map_err(|_| ExecutionError::Secret)?;
+                .begin_rotation(&secret, timeout);
+            let value =
+                begun.map_err(|error| self.rotation_failed(RotationStage::Claim, &error))?;
             let prepared = (|| {
                 super::super::validate_pin(&latest_version(&resource), &value.version)?;
                 if !usable(&value.value) {
@@ -1026,12 +1027,29 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
         let timeout = self
             .remaining()
             .map_or(ROTATION_WRITE_FLOOR, |left| left.max(ROTATION_WRITE_FLOOR));
-        self.secrets
+        let released = self
+            .secrets
             .as_deref_mut()
             .and_then(|s| s.writer())
             .ok_or(ExecutionError::Secret)?
-            .finish_rotation(secret, version, timeout)
-            .map_err(|_| ExecutionError::Secret)
+            .finish_rotation(secret, version, timeout);
+        released.map_err(|error| self.rotation_failed(RotationStage::Release, &error))
+    }
+
+    /// Say that a step of a rotation failed, to the run's observer: the closed step and the class
+    /// the backend gives the failure, never a name or a value. The answer is the value-free
+    /// `Secret` every rotation failure has always been.
+    fn rotation_failed(&self, stage: RotationStage, error: &ExecutionError) -> ExecutionError {
+        let class = self
+            .secrets
+            .as_deref()
+            .map_or(SecretClass::Unavailable, |secrets| {
+                secrets.failure_class(error)
+            });
+        if let Some(observer) = &self.plan.request_observer {
+            observer.secret_rotation_failed(stage, class);
+        }
+        ExecutionError::Secret
     }
 
     /// Persist a rotated refresh token (AD-7 option a): write it as a new version of the secret
@@ -1059,15 +1077,21 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
         let timeout = self.remaining().map_or(ROTATION_WRITE_FLOOR, |remaining| {
             remaining.max(ROTATION_WRITE_FLOOR)
         });
-        let version = self
+        let added = self
             .secrets
             .as_deref_mut()
             .and_then(|secrets| secrets.writer())
             .ok_or(ExecutionError::Secret)?
-            .add_version(&secret, new, timeout)
-            .map_err(|_| ExecutionError::Secret)?;
-        super::super::validate_pin(&latest_version(&resource), &version)
-            .map_err(|_| ExecutionError::Secret)?;
+            .add_version(&secret, new, timeout);
+        let version =
+            added.map_err(|error| self.rotation_failed(RotationStage::Persist, &error))?;
+        super::super::validate_pin(&latest_version(&resource), &version).map_err(|_| {
+            // The write was acknowledged with a name that is not a version of this secret.
+            if let Some(observer) = &self.plan.request_observer {
+                observer.secret_rotation_failed(RotationStage::Persist, SecretClass::Invalid);
+            }
+            ExecutionError::Secret
+        })?;
         // Every updater alias follows the same provider token chain. Ordinary references,
         // including explicitly numbered versions of this secret, retain their own pins.
         for key in &self.plan.rotating_keys {

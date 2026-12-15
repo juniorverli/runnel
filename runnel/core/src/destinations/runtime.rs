@@ -406,6 +406,10 @@ impl SecretBackend for DynSecrets<'_> {
     fn writer(&mut self) -> Option<&mut dyn SecretWritePort> {
         self.0.writer()
     }
+
+    fn failure_class(&self, error: &ExecutionError) -> crate::execution::SecretClass {
+        self.0.failure_class(error)
+    }
 }
 
 /// Forwards `now`, `elapsed`, `sleep`, `jitter_unit` and `fork_for_worker`.

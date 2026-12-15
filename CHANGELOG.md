@@ -7,6 +7,10 @@ Releases are cut by `.github/workflows/release.yml`: before tagging `vX.Y.Z` (or
 
 ## [Unreleased]
 
+### Added
+
+- **Secret reads and rotation failures are counted by a closed class.** `runnel.secret.fetches{class}` counts every secret read of a run, once each, as `ok` or by why it failed: `denied`, `not_found`, `deadline`, `unavailable` or `invalid` (a value came back that was refused: a wrong pin, an empty or oversized payload, a checksum that does not match). The class comes from the HTTP or RPC status of the store alone; no reference, secret name, path, version, value or error text is a label or a field. A step of a refresh-token rotation that fails is now said: the event `runnel_secret_rotation_failed` (`ERROR` for `claim` and `persist`, `WARNING` for `release`) carries `run_id`, `pipeline_id`, `stage` and `reason`. The failed release that the run swallowed after an early failure was silent; it is now an event. The relay of `runnel serve` forwards the event. The run fails with the same value-free error as before, with no new code. Code: the closed enums `SecretClass` and `RotationStage` in `runnel-core`, a `failure_class` method with a default on `SecretPort`, `secret_rotation_failed` on `RequestObserver`, the counter in `FeatureMetrics`, the classification in `runnel-secret-manager`. Written without a build or a test run.
+
 ## [0.1.1] - 2026-12-15
 
 ### Changed

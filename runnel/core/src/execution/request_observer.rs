@@ -90,6 +90,9 @@ pub trait RequestObserver: Send + Sync {
     /// A credential of a token pool of `stream` was refused with an authentication failure and is
     /// out for the run. `credential` is the config key that holds it, never its value.
     fn credential_removed(&self, _stream: &str, _credential: &str) {}
+    /// A step of a refresh-token rotation failed. Only the closed step and the closed class
+    /// cross this port: no secret reference, name, version or value, and no text of the answer.
+    fn secret_rotation_failed(&self, _stage: super::RotationStage, _class: super::SecretClass) {}
 }
 
 impl super::ExecutionPlan {
