@@ -26,8 +26,8 @@ use runnel_core::execution::{DeduplicationProgress, ExecutionError};
 use runnel_enrich::stats::{OperationRows, OperationRunStats};
 use runnel_enrich::{
     Checkpoint, EnrichBlock, EnrichedRow, ExecItem, Executor, GlobalTokens, Level, LimitReached,
-    Model, OperationStats, OutputSpec as EnrichOutput, Period, ResultCache, RunContext, RunOptions,
-    RunStats, StopReason, SystemClock,
+    Model, OperationStats, OutputSpec as EnrichOutput, Period, ResultCache, RetryReasons,
+    RunContext, RunOptions, RunStats, StopReason, SystemClock,
 };
 use runnel_runtime::derived::convert::batches_to_rows;
 use runnel_runtime::derived::output::OutputSpec;
@@ -37,6 +37,7 @@ use serde_json::{Map, Value};
 use crate::batch::replay::ReplayModel;
 use crate::batch::{BatchStage, Step, Unaccounted, Waiting};
 use crate::models::ModelFactory;
+use crate::notice::{self, Stop};
 use crate::plans::{BATCH_ROWS, Skips, TablePlan, Window, WindowFilter, input_count, item_limit};
 use crate::spend::Journal;
 use runnel_core::destinations::DestinationStore;
@@ -57,6 +58,8 @@ pub struct Totals {
     /// Rows enriched.
     pub items: u64,
     pub items_skipped_too_large: u64,
+    /// The retries of the model calls, by the reason of each.
+    pub retries: RetryReasons,
 }
 
 impl Totals {
@@ -68,6 +71,7 @@ impl Totals {
         self.output_tokens += stats.output_tokens;
         self.items += stats.items_done;
         self.items_skipped_too_large += stats.items_skipped_too_large;
+        self.retries.add(&stats.retry_reasons);
     }
 }
 
@@ -156,9 +160,16 @@ impl SharedLimit {
     }
 }
 
-/// Prints one refusal of the stage with its registered code and pointer, and fails the stage.
-pub fn refuse(code: &'static str, path: &str, message: &str) -> ExecutionError {
-    eprintln!("enrich: {code} at {path}: {message}");
+/// Reports one refusal of the stage by its registered code, and fails the stage. `path` and `message`
+/// say it for a reader of the source: they can hold a table name or a count, so the log line carries
+/// the code alone, and the code names the remedy in the diagnostics reference.
+pub fn refuse(code: &'static str, _path: &str, _message: &str) -> ExecutionError {
+    stop_with_code(Stop::REFUSED, code)
+}
+
+/// Reports the stop of the stage with the registered code that names it, and fails the stage.
+fn stop_with_code(stop: Stop, code: &'static str) -> ExecutionError {
+    notice::stopped(stop, Some(code), None);
     ExecutionError::Configuration
 }
 
@@ -338,8 +349,8 @@ impl EnrichProducer {
         options.global.clone_from(&self.global);
         options.backfill = self.backfill.clone();
         let executor = Executor::new(&self.block, &table, plan.operations.clone(), options)
-            .map_err(|message| {
-                eprintln!("enrich: the output {table} has no plan: {message}");
+            .map_err(|_| {
+                notice::stopped(Stop::INPUT_FAILED, None, Some("plan"));
                 ExecutionError::Configuration
             })?;
         let mut batch_items = Vec::new();
@@ -513,21 +524,7 @@ impl EnrichProducer {
             done,
             remaining,
         });
-        eprintln!(
-            "enrich: ENR-TOKEN-LIMIT-REACHED ({}) at {}: {}",
-            reached.level.name(),
-            if reached.pointer.is_empty() {
-                reached.key.as_str()
-            } else {
-                reached.pointer.as_str()
-            },
-            limit_message(
-                reached,
-                Some((done, remaining)),
-                chrono::Utc::now().date_naive()
-            )
-        );
-        ExecutionError::Configuration
+        stop_with_code(Stop::TOKEN_LIMIT, "ENR-TOKEN-LIMIT-REACHED")
     }
 
     /// How many of `items` need no call: every answer they need is in the cache.
@@ -551,8 +548,8 @@ impl EnrichProducer {
         if self.backfill.is_some() {
             let needed = executor
                 .analysis_needs_call(&items, self.cache.as_ref())
-                .map_err(|error| {
-                    eprintln!("enrich: {error}");
+                .map_err(|_| {
+                    notice::stopped(Stop::INPUT_FAILED, None, Some("backfill"));
                     ExecutionError::Sink
                 })?;
             let mut needed = needed.into_iter();
@@ -591,7 +588,7 @@ fn supervise<T: Send>(
         worker.join()
     });
     let outcome = outcome.map_err(|_| {
-        eprintln!("enrich: the model workers panicked");
+        notice::stopped(Stop::WORKER_PANIC, None, Some("model_workers"));
         ExecutionError::Configuration
     })?;
     match interrupted {
@@ -622,15 +619,11 @@ impl OutputProducer for EnrichProducer {
     fn prepare(&mut self, outputs: &[OutputSpec]) -> Result<(), ExecutionError> {
         self.targets.clear();
         for output in outputs {
-            let target = runnel_formats::declared_table_schema(&output.schema, false).map_err(
-                |error| {
-                    eprintln!(
-                        "enrich: output {}: its declared schema does not give table columns: {error:?}",
-                        output.table
-                    );
+            let target =
+                runnel_formats::declared_table_schema(&output.schema, false).map_err(|error| {
+                    notice::stopped(Stop::REFUSED, None, Some("output_schema"));
                     error
-                },
-            )?;
+                })?;
             self.targets.insert(output.table.clone(), target);
         }
         Ok(())
@@ -691,64 +684,28 @@ impl DeduplicationProgress for Unsupervised {
     }
 }
 
-/// The failure of a stage the executor stopped, with its registered code printed.
+/// The failure of a stage the executor stopped, with its registered code reported.
 pub(crate) fn stopped(stop: &StopReason) -> ExecutionError {
+    let reason = Stop::of(stop);
     match stop {
-        StopReason::Cancelled => ExecutionError::Cancelled,
-        StopReason::CallsExhausted(_) => refuse(
-            "ENR-BUDGET-EXHAUSTED",
-            "/enrich/limits/max_calls_per_run",
-            "The next model call would pass the calls one run may make, so the run stopped before it and committed nothing. The paid results are cached: the next run makes only the calls that are missing.",
-        ),
-        StopReason::TokenLimit(reached) => {
-            eprintln!(
-                "enrich: ENR-TOKEN-LIMIT-REACHED ({}) at {}: {}",
-                reached.level.name(),
-                if reached.pointer.is_empty() {
-                    reached.key.as_str()
-                } else {
-                    reached.pointer.as_str()
-                },
-                limit_message(reached, None, chrono::Utc::now().date_naive())
-            );
-            ExecutionError::Configuration
+        StopReason::Cancelled => {
+            notice::stopped(reason, None, None);
+            ExecutionError::Cancelled
         }
-        StopReason::Ledger(message) => {
-            eprintln!("enrich: the token ledger failed: {message}");
-            refuse(
-                "ENR-TOKEN-LEDGER-UNREACHABLE",
-                "/environment/RUNNEL_TOKEN_LEDGER",
-                "The installation's token ledger cannot be read or written, so no model call was made. Nothing of the window is published; restore access to the ledger and run again.",
-            )
-        }
-        StopReason::CircuitOpen => refuse(
-            "ENR-CIRCUIT-OPEN",
-            "/enrich/model",
-            "The model failed too many calls in a row, so the run stopped and committed nothing. The paid results are cached.",
-        ),
-        StopReason::Auth => refuse(
-            "ENR-MODEL-AUTH-FAILED",
-            "/enrich/model",
-            "The model refused the credentials, so the run stopped and committed nothing.",
-        ),
-        StopReason::Cache(message) => {
-            eprintln!("enrich: the result cache failed: {message}");
-            refuse(
-                "ENR-RESULT-CACHE-FAILED",
-                "/enrich",
-                "The result store failed, so the run stopped: it never pays for a result it cannot keep.",
-            )
-        }
-        StopReason::Spend(message) => {
-            eprintln!("enrich: the spend record failed: {message}");
-            refuse(
-                "ENR-SPEND-STORE-FAILED",
-                "/enrich/budget",
-                "The store that records billed model usage failed, so the run stopped.",
-            )
-        }
-        StopReason::Checkpoint(message) => {
-            eprintln!("enrich: the checkpoint failed: {message}");
+        // The run stopped before the next call would pass the calls one run may make, and committed
+        // nothing. The paid results are cached: the next run makes only the calls that are missing.
+        StopReason::CallsExhausted(_) => stop_with_code(reason, "ENR-BUDGET-EXHAUSTED"),
+        StopReason::TokenLimit(_) => stop_with_code(reason, "ENR-TOKEN-LIMIT-REACHED"),
+        // No model call was made, and nothing of the window is published.
+        StopReason::Ledger(_) => stop_with_code(reason, "ENR-TOKEN-LEDGER-UNREACHABLE"),
+        // The model failed too many calls in a row. The paid results are cached.
+        StopReason::CircuitOpen => stop_with_code(reason, "ENR-CIRCUIT-OPEN"),
+        StopReason::Auth => stop_with_code(reason, "ENR-MODEL-AUTH-FAILED"),
+        // The run never pays for a result it cannot keep.
+        StopReason::Cache(_) => stop_with_code(reason, "ENR-RESULT-CACHE-FAILED"),
+        StopReason::Spend(_) => stop_with_code(reason, "ENR-SPEND-STORE-FAILED"),
+        StopReason::Checkpoint(_) => {
+            notice::stopped(reason, None, Some("checkpoint"));
             ExecutionError::Sink
         }
     }

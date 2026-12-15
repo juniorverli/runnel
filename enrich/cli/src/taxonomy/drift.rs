@@ -26,6 +26,7 @@ use runnel_runtime::result::{Console, start_failed};
 use serde_json::{Value, json};
 
 use super::{Documents, Target, failed, refuse, select};
+use crate::notice::{self, Warning};
 use crate::stats::read_days;
 use crate::store::{ProcessStores, ResultStore};
 use crate::validate::{self, Failure, Valid};
@@ -363,29 +364,20 @@ pub(crate) fn after_run<C: CommitControlPort + Send>(
             now,
             announce,
         ) {
-            Ok(checked) => report(&operation.name, &checked),
-            Err(diagnostic) => {
-                eprintln!(
-                    "enrich: the drift check of {}: {diagnostic}",
-                    operation.name
-                )
-            }
+            Ok(checked) => report(&checked),
+            Err(_) => notice::warning(Warning::DriftCheckFailed, Some("drift_check")),
         }
     }
 }
 
-fn report(operation: &str, checked: &Checked) {
+/// Reports what a drift check found. The share, the version and the object of the draft are in the
+/// result of `runnel-enrich taxonomy drift`; the log line says only that a draft exists.
+fn report(checked: &Checked) {
     if checked.status == Status::Proposed {
-        eprintln!(
-            "enrich: {operation} drifted ({:.1}% other over {} item(s)): drafted version {}, {}",
-            checked.sums.other_rate() * 100.0,
-            checked.sums.classified,
-            checked.next_version,
-            checked.store_object
-        );
+        notice::warning(Warning::TaxonomyDrifted, Some("drift_check"));
     }
-    if let Event::Failed(code) = &checked.event {
-        eprintln!("enrich: the taxonomy.proposed event of {operation} was not sent: {code}");
+    if matches!(checked.event, Event::Failed(_)) {
+        notice::warning(Warning::ProposedEventNotSent, Some("taxonomy_event"));
     }
 }
 

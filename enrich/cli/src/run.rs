@@ -69,9 +69,11 @@ use crate::ledger;
 pub use crate::limit_result::{LIMIT_REACHED, limit_value};
 use crate::limit_result::{emit_limit_event, print_limit};
 use crate::models;
+use crate::notice::{self, Stop, Warning};
 use crate::plans::{TablePlan, plan_output};
 use crate::stats;
 use crate::store::{ProcessStores, ResultStore};
+use crate::telemetry::Outcome;
 use crate::validate::{self, Valid, ValidateArgs};
 
 /// The most runs one invocation chains with `--max-runs`.
@@ -355,10 +357,7 @@ where
 
 fn refused_start(failure: ValidationFailure) -> RunFailure {
     for diagnostic in &failure.0 {
-        eprintln!(
-            "enrich: {} at {}: {}",
-            diagnostic.code, diagnostic.path, diagnostic.message
-        );
+        notice::stopped(Stop::REFUSED, Some(diagnostic.code), Some("validate"));
     }
     RunFailure::Execution("enrich_invalid")
 }
@@ -378,8 +377,8 @@ fn lock_taxonomies(
                 Err(LockError::Edited(diagnostic)) => {
                     return Err(failure_of(validate::Failure(vec![diagnostic])));
                 }
-                Err(error) => {
-                    eprintln!("enrich: {error}");
+                Err(_) => {
+                    notice::stopped(Stop::CACHE_FAILED, None, Some("taxonomy_lock"));
                     return Err(failure_of(validate::Failure(vec![
                         runnel_enrich::Diagnostic::new(
                             "ENR-RESULT-CACHE-FAILED",
@@ -409,8 +408,8 @@ fn record_run(
     if collected.is_empty() {
         return;
     }
-    if let Err(detail) = stats::write_run(store, pipeline_id, &collected) {
-        eprintln!("enrich: the run committed but its stats were not recorded: {detail}");
+    if stats::write_run(store, pipeline_id, &collected).is_err() {
+        notice::warning(Warning::StatsNotRecorded, Some("stats"));
         return;
     }
     crate::taxonomy::drift::after_run(
@@ -601,6 +600,7 @@ pub fn execute<K: CancellationPort>(
         Ok(store) => Arc::new(ResultStore::for_process(store, &prefix)),
         Err(code) => return start_failed(console, json, None, display_idempotency_key, code, None),
     };
+    notice::begin(&loaded.pipeline_id, None);
     if let Err(failure) = lock_taxonomies(&valid, &loaded.pipeline_id, &results) {
         return start_failed(
             console,
@@ -658,6 +658,7 @@ pub fn execute<K: CancellationPort>(
         runs += 1;
         let run_id = chained_run_id(&loaded.pipeline_id, &idempotency_key, runs);
         panic_hook::set_run(&run_id);
+        notice::begin(&loaded.pipeline_id, Some(&run_id));
         let attempt_id = Uuid::new_v4().to_string();
         let day = chrono::Utc::now().date_naive();
         // The instance is read only when the event is printed.
@@ -776,13 +777,25 @@ pub fn execute<K: CancellationPort>(
             }
         })();
         let usage = totals.get();
-        crate::telemetry::usage(
-            "run",
-            usage.provider_calls,
-            usage.input_tokens,
-            usage.output_tokens,
-            usage.cost_usd,
-        );
+        crate::telemetry::usage(&crate::telemetry::Usage {
+            mode: "run",
+            pipeline_id: &loaded.pipeline_id,
+            outcome: if batch_waiting.get().is_some() {
+                Outcome::WaitingForBatch
+            } else if limit_stop.get().is_some() {
+                Outcome::LimitReached
+            } else if result.is_ok() {
+                Outcome::Completed
+            } else {
+                Outcome::Failed
+            },
+            calls: usage.provider_calls,
+            input_tokens: usage.input_tokens,
+            output_tokens: usage.output_tokens,
+            cost: usage.cost_usd,
+            retries: usage.retries,
+            stop_reason: notice::first_stop().map(Stop::name),
+        });
         // A window that waits for its batch jobs committed nothing, and that is no failure.
         if let Some(found) = batch_waiting.get() {
             emit_run_log_events(

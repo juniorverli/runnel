@@ -34,6 +34,7 @@ pub fn limit_value(found: &LimitStop) -> Value {
 
 pub(crate) fn emit_limit_event(pipeline: &str, run_id: &str, found: &LimitStop) {
     log::emit(&json!({
+        "severity": "WARNING",
         "event": "enrich.limit_reached",
         "pipeline_id": pipeline,
         "run_id": run_id,

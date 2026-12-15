@@ -52,6 +52,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::documents::{GCS, LOCAL};
+use crate::notice;
 use crate::store::{ProcessStores, ResultStore};
 
 pub const ENV_LIMIT: &str = "RUNNEL_TOKEN_LIMIT";
@@ -242,7 +243,7 @@ pub fn open_from_env() -> Result<Option<Arc<dyn GlobalTokens>>, Refusal> {
     };
     let entry = uuid::Uuid::new_v4().simple().to_string();
     let global = open(&config, &entry, Utc::now());
-    eprintln!("enrich: token ledger entry {entry}");
+    notice::ledger_entry(&entry);
     Ok(Some(global))
 }
 

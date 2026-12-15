@@ -37,9 +37,11 @@ use uuid::Uuid;
 use crate::cost::OperationCost;
 use crate::enrich::refuse;
 use crate::models::{self, ModelFactory};
+use crate::notice::{self, Stop};
 use crate::plans::{Skips, TablePlan, WindowFilter, input_count, item_limit};
 use crate::run::{failure_of, output_specs, tables};
 use crate::store::{ProcessStores, ResultStore};
+use crate::telemetry::{Outcome, Usage};
 use crate::validate::{self, ValidateArgs};
 
 /// The memory the planning run may buffer for the window: the run's own budget for a stage.
@@ -218,8 +220,8 @@ impl OutputProducer for PlanProducer {
             Some(_) => {
                 let needed = executor
                     .analysis_needs_call(&window.items, self.cache.as_ref())
-                    .map_err(|error| {
-                        eprintln!("enrich: {error}");
+                    .map_err(|_| {
+                        notice::stopped(Stop::INPUT_FAILED, None, Some("backfill"));
                         ExecutionError::Sink
                     })?;
                 window
@@ -239,8 +241,8 @@ impl OutputProducer for PlanProducer {
                     .as_mut()
                     .map(|model| &mut **model as &mut dyn runnel_enrich::Model),
             )
-            .map_err(|error| {
-                eprintln!("enrich: {error}");
+            .map_err(|_| {
+                notice::stopped(Stop::INPUT_FAILED, None, Some("estimate"));
                 ExecutionError::Sink
             })?;
         // The rows past the run cap wait for a later run: the plan is the only one that counts them.
@@ -319,7 +321,8 @@ pub fn plan(args: &PlanArgs) -> ExitCode {
 pub fn execute(args: &PlanArgs, console: &mut dyn Console) -> u8 {
     let json = args.json;
     if args.count_tokens {
-        eprintln!("enrich: --count-tokens is unavailable: plan must not make provider calls");
+        // `plan` must not make provider calls, so the option has no use here.
+        notice::stopped(Stop::NOT_STARTED, None, Some("count_tokens"));
         return EXIT_NOT_STARTED;
     }
     let documents = ValidateArgs {
@@ -342,6 +345,7 @@ pub fn execute(args: &PlanArgs, console: &mut dyn Console) -> u8 {
     };
     crate::validate::warn_if_unpriced(&valid, console);
     let loaded = &valid.loaded;
+    notice::begin(&loaded.pipeline_id, None);
     let limits = limits::run_limits(&runnel_core::read_pipeline_limits(args.pipeline.as_deref()));
     let (bucket, prefix) = loaded
         .plan
@@ -510,7 +514,17 @@ fn report(
     let input: u64 = found.iter().map(|f| f.estimate.input_tokens()).sum();
     let output: u64 = found.iter().map(|f| f.estimate.max_output_tokens()).sum();
     let usd: f64 = found.iter().map(|f| f.estimate.usd()).sum();
-    crate::telemetry::usage("plan", calls, input, output, usd);
+    crate::telemetry::usage(&Usage {
+        mode: "plan",
+        pipeline_id: pipeline,
+        outcome: Outcome::Completed,
+        calls,
+        input_tokens: input,
+        output_tokens: output,
+        cost: usd,
+        retries: runnel_enrich::RetryReasons::default(),
+        stop_reason: None,
+    });
     let counted: u64 = found.iter().map(|f| f.estimate.count_token_calls).sum();
     let tokens = input.saturating_add(output);
     let total = block.budget.as_ref().and_then(|b| b.max_tokens);

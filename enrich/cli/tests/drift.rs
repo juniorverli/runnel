@@ -411,7 +411,11 @@ fn a_run_with_drift_settings_makes_the_check_itself_once_it_commits() {
     let s = Scenario::new("drift-run-end", OTHERS, Some(DRIFT));
     let (code, result, stderr) = s.run("key-1");
     assert_eq!(code, Some(0), "{result} {stderr}");
-    assert!(stderr.contains("drifted"), "{stderr}");
+    assert!(stderr.contains("runnel_enrich_warning"), "{stderr}");
+    assert!(
+        stderr.contains("\"reason\":\"taxonomy_drifted\""),
+        "{stderr}"
+    );
     assert_eq!(s.taxonomy_objects(), ["v2.lock.json", "v3.draft.yaml"]);
     assert_eq!(s.draft(3).unwrap()["proposed"]["reason"], "drift");
 

@@ -21,6 +21,9 @@ fn the_list_carries_the_events_the_relay_added_once_each() {
         "runnel_destination_retry",
         "runnel_destination_cleanup_failed",
         "runnel_step_failed",
+        "runnel_enrich_stopped",
+        "runnel_enrich_warning",
+        "runnel_enrich_ledger_entry",
     ] {
         assert_eq!(
             FORWARDED_EVENTS

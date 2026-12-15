@@ -1310,7 +1310,8 @@ fn the_installation_total_stops_every_pipeline_that_shares_the_ledger() {
     assert_eq!(result["limit"]["used"], 2 * 1_100, "{result}");
     assert_eq!(result["limit"]["items_done"], 2, "{result}");
     assert!(stderr.contains("RUNNEL_TOKEN_LIMIT"), "{stderr}");
-    assert!(stderr.contains("token ledger entry"), "{stderr}");
+    assert!(stderr.contains("runnel_enrich_ledger_entry"), "{stderr}");
+    assert!(stderr.contains("\"ledger_entry\""), "{stderr}");
     assert_eq!(generate_calls(&fake), 2);
     assert!(!output_pointer(&world, "surveys-global").exists());
 
