@@ -221,6 +221,10 @@ Meter `runnel`.
 | `runnel.maintenance.deleted.bytes` | counter | `By` | `pipeline_id` |
 | `runnel.maintenance.errors` | counter | `{error}` | `pipeline_id` |
 | `runnel.maintenance.duration` | histogram | `s` | `outcome`, `pipeline_id` |
+| `runnel.maintenance.collector.failures` | counter | `{failure}` | `pipeline_id`, `collector` (`staging`, `run_index`, `flat_parts`, `files`), `reason` (`history_deadline_exceeded`, `storage_failed`, `gc_object_limit_exceeded`, `budget_exhausted`, `cancelled`, `other`) |
+| `runnel.maintenance.collector.not_attempted` | counter | `{collector}` | `pipeline_id`, `collector` |
+| `runnel.maintenance.last_success` | gauge | `s` | `pipeline_id` (unix time of the last pass that ran to its end with no failure) |
+| `runnel.maintenance.ended` | counter | `{thread}` | `pipeline_id`, `reason` (`shutdown`, `panic`) |
 | `runnel.streaming.batches` | counter | `{batch}` | none |
 | `runnel.streaming.batch.records` | histogram | `{record}` | none |
 | `runnel.streaming.batch.window.duration` | histogram | `s` | none |
@@ -247,6 +251,30 @@ at zero for future timestamps. Initial snapshots have no position-lag sample.
   follow-ups. `runnel.serve.runs` counts completed hosted runs by terminal outcome.
 - The `runnel.maintenance.*` instruments come from the maintenance tick of `runnel serve`, not from a run;
   see [automatic maintenance](automatic-maintenance.md).
+- `runnel.maintenance.collector.failures` counts a collector that failed, once per pass, by the closed
+  `reason` of its failure. `runnel.maintenance.collector.not_attempted` counts a collector the pass never
+  started because the budget or a shutdown ended it first. `runnel.maintenance.last_success` is the unix
+  time of the last pass that finished every collector with no failure: alert when `time() - last_success`
+  is larger than a few intervals. `runnel.maintenance.ended` counts the end of the tick thread; a `panic`
+  means the service no longer collects until it restarts.
+
+### Maintenance events
+
+The maintenance tick writes these lines to stderr (the log is the reading path, see
+[automatic maintenance](automatic-maintenance.md#logs-and-metrics)). Every field below is a top-level key of the
+line.
+
+| Event | Severity | Fields |
+| --- | --- | --- |
+| `runnel_maintenance_pass` | `INFO`; `WARNING` when `errors` is above zero, a collector failed or `stopped` is true | `pipeline_id`, `objects_listed`, `objects_deleted`, `bytes_deleted`, `errors`, `stopped`, `stopped_by` (`none`, `time_budget`, `object_limit`, `cancelled`, `error`), `collectors`, `duration_ms` |
+| `runnel_maintenance_skipped` | `INFO` | `pipeline_id`, `reason` (`run_active`) |
+| `runnel_maintenance_ended` | `ERROR` | `pipeline_id`, `reason` (`panic`) |
+| `runnel_maintenance_unavailable` | `WARNING` | none (the tick thread could not start) |
+
+`collectors` has one entry per collector that applies to the pipeline, in the order they run, each with
+`collector`, `outcome` (`completed`, `failed`, `not_attempted`), `listed`, `deleted` and, when the collector
+failed, stopped early or did not start, `reason`. A collector that failed as a whole reports `listed: 0` when
+the store gave no count before the failure.
 - A run that fails records no records or objects and no memory estimate or buffer peak, because
   its manifest carries none. It records its duration and, where the kernel reports it, the
   process peak RSS (Linux only).

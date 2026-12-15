@@ -7,6 +7,10 @@ Releases are cut by `.github/workflows/release.yml`: before tagging `vX.Y.Z` (or
 
 ## [Unreleased]
 
+### Added
+
+- **A maintenance pass says why a collector failed.** `runnel_maintenance_pass` now carries `collectors` (one entry per collector that applies: `collector`, `outcome` of `completed`, `failed` or `not_attempted`, `listed`, `deleted` and a closed `reason` when it failed, stopped early or did not start) and `stopped_by` (`none`, `time_budget`, `object_limit`, `cancelled`, `error`). The reasons are `history_deadline_exceeded`, `storage_failed`, `gc_object_limit_exceeded`, `budget_exhausted`, `cancelled` and `other`; the collector's failure class is no longer lost, a staging collection that stopped early reports why, and a collector skipped because the budget ran out is reported as `not_attempted`. A failed collector keeps the `listed` count it has. New instruments: `runnel.maintenance.collector.failures{pipeline_id, collector, reason}`, `runnel.maintenance.collector.not_attempted{pipeline_id, collector}` and the gauge `runnel.maintenance.last_success{pipeline_id}`. The tick thread now runs under `catch_unwind`: a panic logs `runnel_maintenance_ended` (`ERROR`, `reason: panic`) and counts `runnel.maintenance.ended{pipeline_id, reason}`, a normal drain counts `reason: shutdown`. Written without a build or a test run.
+
 ## [0.1.0] - 2026-12-15
 
 0.1.0 is 0.1.0-rc.3 with the changes below: the answer to the failed file landings of a production job. Everything else is as in rc.3.
