@@ -1,7 +1,8 @@
 use super::super::*;
 use opentelemetry_sdk::metrics::data::{AggregatedMetrics, MetricData};
 use opentelemetry_sdk::metrics::{InMemoryMetricExporter, SdkMeterProvider};
-use runnel_core::execution::{RetryAttempt, RetryReason, StatusClass};
+use runnel_core::execution::{RequestPurpose, RetryAttempt, RetryReason, StatusClass};
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 #[test]
@@ -93,6 +94,96 @@ fn request_metrics_export_units_attributes_and_backoff_buckets() {
                 |attribute| attribute.key.as_str() == key && attribute.value.as_str() == value
             ));
         }
+    }
+}
+
+/// The attributes of each point of a counter or a histogram, as sorted `(key, value)` pairs.
+fn point_attributes(
+    metric: &opentelemetry_sdk::metrics::data::Metric,
+) -> BTreeSet<Vec<(String, String)>> {
+    let sets: Vec<Vec<(String, String)>> = match metric.data() {
+        AggregatedMetrics::U64(MetricData::Sum(sum)) => sum
+            .data_points()
+            .map(|point| {
+                assert_eq!(point.value(), 1);
+                point
+                    .attributes()
+                    .map(|a| (a.key.to_string(), a.value.as_str().to_string()))
+                    .collect()
+            })
+            .collect(),
+        AggregatedMetrics::F64(MetricData::Histogram(histogram)) => histogram
+            .data_points()
+            .map(|point| {
+                assert_eq!(point.count(), 1);
+                point
+                    .attributes()
+                    .map(|a| (a.key.to_string(), a.value.as_str().to_string()))
+                    .collect()
+            })
+            .collect(),
+        other => panic!("unexpected aggregation: {other:?}"),
+    };
+    sets.into_iter()
+        .map(|mut set| {
+            set.sort();
+            set
+        })
+        .collect()
+}
+
+#[test]
+fn file_download_and_token_attempts_join_the_request_series_apart_by_purpose() {
+    let exporter = InMemoryMetricExporter::default();
+    let metrics = SdkMeterProvider::builder()
+        .with_periodic_exporter(exporter.clone())
+        .build();
+    let telemetry = Telemetry::with_providers(Default::default(), metrics.clone());
+    let observer = telemetry.request_observer().unwrap();
+    observer.auxiliary_attempt_finished(
+        RequestPurpose::FileDownload,
+        Some("items"),
+        StatusClass::Success,
+        Duration::from_millis(120),
+    );
+    observer.auxiliary_attempt_finished(
+        RequestPurpose::TokenEndpoint,
+        None,
+        StatusClass::ServerError,
+        Duration::from_millis(40),
+    );
+    metrics.force_flush().unwrap();
+    let exported = exporter.get_finished_metrics().unwrap();
+    let all: Vec<_> = exported
+        .last()
+        .unwrap()
+        .scope_metrics()
+        .flat_map(|scope| scope.metrics())
+        .collect();
+    let pair = |key: &str, value: &str| (key.to_owned(), value.to_owned());
+    let expected = BTreeSet::from([
+        vec![
+            pair("purpose", "file_download"),
+            pair("status_class", "2xx"),
+            pair("stream", "items"),
+        ],
+        vec![
+            pair("purpose", "token_endpoint"),
+            pair("status_class", "5xx"),
+        ],
+    ]);
+    for name in ["runnel.http.requests", "runnel.http.request.duration"] {
+        let metric = all.iter().find(|metric| metric.name() == name).unwrap();
+        assert_eq!(point_attributes(metric), expected, "{name}");
+    }
+    // Every value on the series is a closed word or a stream name: nothing of a request.
+    for purpose in RequestPurpose::ALL {
+        assert!(
+            purpose
+                .as_str()
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c == '_')
+        );
     }
 }
 

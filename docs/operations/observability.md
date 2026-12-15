@@ -326,7 +326,7 @@ In a `--max-runs` chain later runs reuse the configuration, so their `runnel.loa
 | `runnel.commit.publish` | `runnel.run` | a registered destination's publication under its lease: the destination's own commit protocol, the control-pointer update included. An object-run commit has no such span: its pointer update is inside `runnel.commit`. | `reason` on failure: the closed outcome code of the failed publication. Status is Error when the publication fails. |
 | `runnel.maintenance.pass` | none (a tick is not a run) | one maintenance pass of `runnel serve`, from its start to its end. A skipped tick has no span. | `pipeline_id`, `outcome` (`completed`, `stopped`), `stopped_by` (`none`, `time_budget`, `object_limit`, `cancelled`, `error`). Status is Error when a collector failed. |
 | `runnel.maintenance.collector` | `runnel.maintenance.pass` | one collector inside the pass, from when it began to when it ended; a collector the pass never started is an empty span at the moment it would have begun | `pipeline_id`, `collector` (`staging`, `run_index`, `flat_parts`, `files`), `outcome` (`completed`, `failed`, `not_attempted`), `listed`, `deleted`, and `reason` when it failed, stopped early or did not start (`history_deadline_exceeded`, `storage_failed`, `gc_object_limit_exceeded`, `budget_exhausted`, `cancelled`, `other`). Status is Error when the collector failed. |
-| `runnel.request` | `runnel.run` | one declarative HTTP transport attempt, through response headers for streaming bodies | `runnel.stream`, `http.request.method`, `http.response.status_code` when available. Status is Error for failed sends and HTTP responses of 400 or higher. |
+| `runnel.request` | `runnel.run` | one HTTP transport attempt, through response headers for streaming bodies: a source request, one hop of a raw-file download, or one call to a token endpoint | `runnel.stream` (absent for a token call), `runnel.request.purpose` (`file_download` or `token_endpoint`; absent on a source request), `http.request.method`, `http.response.status_code` when available. Status is Error for failed sends and HTTP responses of 400 or higher. |
 | `runnel.sink.write` | `runnel.run` | one stream record batch delivered to the sink | `runnel.stream`, `runnel.record_count`. Status is Error when the sink rejects the batch. |
 | `runnel.sink.finish` | `runnel.run` | object-run sink finalization, including deduplication when selected | Status is Error when finalization fails. |
 | `runnel.file.land` | `runnel.run` | one file, from the lookup of its object to its outcome | `reason` when the file failed (the closed `FileReason` label, or the sink's `reason` for a refusal that stops the run). Status is Error when the file ends `failed` or the run stops. |
@@ -390,10 +390,10 @@ Meter `runnel`.
 | `runnel.memory.estimate.peak` | histogram | `By` | `destination`, `pipeline_id` |
 | `runnel.process.rss.peak` | histogram | `By` | `destination`, `pipeline_id` |
 | `runnel.destination.buffer.peak` | histogram | `By` | `destination`, `pipeline_id` |
-| `runnel.http.requests` | counter | `{request}` | `pipeline_id`, `stream`, `status_class` |
+| `runnel.http.requests` | counter | `{request}` | `pipeline_id`, `stream`, `status_class`; `purpose` on a file download or token call (see below) |
 | `runnel.http.retries` | counter | `{request}` | `pipeline_id`, `stream`, `reason` |
 | `runnel.http.backoff.seconds` | histogram | `s` | `pipeline_id`, `stream` |
-| `runnel.http.request.duration` | histogram | `s` | `pipeline_id`, `stream`, `status_class` |
+| `runnel.http.request.duration` | histogram | `s` | `pipeline_id`, `stream`, `status_class`; `purpose` on a file download or token call |
 | `runnel.files` | counter | `{file}` | `pipeline_id`, `stream`, `status`; `reason` on the series of a file that stopped the run (`status` `failed`) |
 | `runnel.file.bytes` | counter | `By` | `pipeline_id`, `stream` |
 | `runnel.file.attempts` | counter | `{attempt}` | `pipeline_id`, `stage` (`lookup`, `upload`, `seal`, `adopt`), `result` (`ok`, `retried`, `failed`) |
@@ -519,6 +519,23 @@ headers, query strings, error text or record data enter the request observer por
 on the streaming, repair, quality, schema drift and CDC instruments above. A run that reports
 through a context that names no pipeline (a command that is not a run of one pipeline) exports
 those series without the label.
+
+#### Downloads and token calls in the request series
+
+Two kinds of request that are not source requests count in the same two series, `runnel.http.requests` and `runnel.http.request.duration`, and are told apart by the closed label `purpose`. A series without `purpose` is a source request, as before, so existing queries keep their meaning.
+
+| `purpose` | What it counts | `stream` |
+| --- | --- | --- |
+| `file_download` | One request of a raw-file download: the first request and each redirect hop of one attempt, so a file that is retried or redirected counts more than once. | the stream the file belongs to (same cap and `other` as above) |
+| `token_endpoint` | One attempt at a token endpoint: an OAuth grant or refresh, or a session login. A retried call counts for each attempt. | absent (a token belongs to the run, not to a stream) |
+
+`status_class` is `2xx`, `3xx`, `4xx`, `5xx` or `transport_error`; a call that got no answer (a timeout, a refused connection) is `transport_error`. The duration is the time to the response headers, the same as for a streaming source request; the body of a download is not in it. The span of each request is `runnel.request` with the `runnel.request.purpose` attribute. No URL, host, header, query, body, file name or token is in any of these values. These requests add no log event and no log field: a download that fails ends the file with its closed `reason` (event `runnel_file_retry` for the sink's repeats, `runnel.files{status="failed", reason}`) and a token call that fails ends the run with its `http_error` fields, both as before, so the log line is still the place to read why. The series and spans say how often and how slowly, and which class of answer came back.
+
+```promql
+# Download answers by class, and the error rate of the token endpoint.
+sum by (stream, status_class) (rate(runnel_http_requests_total{purpose="file_download"}[5m]))
+sum(rate(runnel_http_requests_total{purpose="token_endpoint", status_class!="2xx"}[5m]))
+```
 
 For a collector that maps dots to underscores, example PromQL queries are
 `sum by (pipeline_id, stream, status_class) (rate(runnel_http_requests_total[5m]))` for attempt rates and

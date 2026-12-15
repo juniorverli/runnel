@@ -6,7 +6,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use runnel_core::execution::{
-    RequestObserver, RetryAttempt, RetryReason, RotationStage, SecretClass, StatusClass,
+    RequestObserver, RequestPurpose, RetryAttempt, RetryReason, RotationStage, SecretClass,
+    StatusClass,
 };
 use runnel_core::file_download::{FileLandingEvent, FileSignal, FileStage, StorageClass};
 use serde_json::json;
@@ -114,6 +115,18 @@ impl RequestObserver for CredentialLog {
     fn backoff_waited(&self, stream: &str, duration: Duration) {
         if let Some(inner) = &self.inner {
             inner.backoff_waited(stream, duration);
+        }
+    }
+
+    fn auxiliary_attempt_finished(
+        &self,
+        purpose: RequestPurpose,
+        stream: Option<&str>,
+        status: StatusClass,
+        duration: Duration,
+    ) {
+        if let Some(inner) = &self.inner {
+            inner.auxiliary_attempt_finished(purpose, stream, status, duration);
         }
     }
 

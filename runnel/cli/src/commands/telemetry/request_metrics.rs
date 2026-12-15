@@ -1,7 +1,9 @@
 //! OpenTelemetry adapter for the core's source request metrics port.
 use opentelemetry::KeyValue;
 use opentelemetry::metrics::{Counter, Gauge, Histogram, Meter};
-use runnel_core::execution::{RequestObserver, RetryAttempt, RetryReason, StatusClass};
+use runnel_core::execution::{
+    RequestObserver, RequestPurpose, RetryAttempt, RetryReason, StatusClass,
+};
 use runnel_core::file_download::{FileLandingEvent, FileSignal};
 use runnel_core::sources::failure::is_safe_token;
 use std::collections::{BTreeMap, BTreeSet};
@@ -254,6 +256,23 @@ impl RequestObserver for PipelineRequests {
             duration.as_secs_f64(),
             &metrics.series(&self.pipeline, stream, &[]),
         );
+    }
+    fn auxiliary_attempt_finished(
+        &self,
+        purpose: RequestPurpose,
+        stream: Option<&str>,
+        status: StatusClass,
+        duration: Duration,
+    ) {
+        // The same series as the source attempts, apart by `purpose`. A token call has no stream.
+        let mut attributes = Vec::with_capacity(3);
+        if let Some(stream) = stream {
+            attributes.push(self.stream(stream));
+        }
+        attributes.push(KeyValue::new("status_class", status.as_str()));
+        attributes.push(KeyValue::new("purpose", purpose.as_str()));
+        self.requests.add(1, &attributes);
+        self.duration.record(duration.as_secs_f64(), &attributes);
     }
     fn files_landed(&self, stream: &str, status: &'static str, count: u64) {
         let metrics = &self.metrics;
