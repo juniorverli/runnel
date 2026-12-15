@@ -770,3 +770,64 @@ pub(super) fn synthetic_history_store_spaced(
     );
     store
 }
+
+/// The in-memory metric exporter the conflict-counter tests read `runnel.commit.conflicts` from.
+#[cfg(feature = "otel")]
+pub(crate) mod conflict_metrics {
+    use crate::telemetry::{FeatureMetrics, with_feature_metrics};
+    use opentelemetry::metrics::MeterProvider;
+    use opentelemetry_sdk::metrics::{
+        InMemoryMetricExporter, SdkMeterProvider,
+        data::{AggregatedMetrics, MetricData},
+    };
+    use std::sync::Arc;
+
+    /// The exporters of one test, with the feature metrics attached to the current context for
+    /// as long as the returned guard lives.
+    pub(crate) fn attached() -> (
+        InMemoryMetricExporter,
+        SdkMeterProvider,
+        opentelemetry::ContextGuard,
+    ) {
+        let exporter = InMemoryMetricExporter::default();
+        let provider = SdkMeterProvider::builder()
+            .with_periodic_exporter(exporter.clone())
+            .build();
+        let metrics = FeatureMetrics::new(&provider.meter("runnel"));
+        let guard = with_feature_metrics(opentelemetry::Context::new(), Arc::new(metrics)).attach();
+        (exporter, provider, guard)
+    }
+
+    /// The points of `runnel.commit.conflicts` as (pipeline_id, stage, value), sorted. Empty when
+    /// the counter recorded nothing. Every point carries exactly the two labels.
+    pub(crate) fn conflicts(
+        exporter: &InMemoryMetricExporter,
+        provider: &SdkMeterProvider,
+    ) -> Vec<(String, String, u64)> {
+        provider.force_flush().unwrap();
+        let mut points = Vec::new();
+        for batch in exporter.get_finished_metrics().unwrap() {
+            for metric in batch.scope_metrics().flat_map(|scope| scope.metrics()) {
+                if metric.name() != "runnel.commit.conflicts" {
+                    continue;
+                }
+                let AggregatedMetrics::U64(MetricData::Sum(sum)) = metric.data() else {
+                    panic!("runnel.commit.conflicts is a u64 counter")
+                };
+                for point in sum.data_points() {
+                    let label = |key: &str| {
+                        point
+                            .attributes()
+                            .find(|attribute| attribute.key.as_str() == key)
+                            .map(|attribute| attribute.value.as_str().into_owned())
+                            .unwrap_or_default()
+                    };
+                    assert_eq!(point.attributes().count(), 2, "only pipeline_id and stage");
+                    points.push((label("pipeline_id"), label("stage"), point.value()));
+                }
+            }
+        }
+        points.sort();
+        points
+    }
+}

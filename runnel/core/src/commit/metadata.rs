@@ -304,12 +304,16 @@ pub fn reserve_record_metadata(
     let path = pointer_path(pipeline_id);
     let written = match store.compare_and_swap(&path, Some(generation), bytes.clone(), timeout) {
         Ok(CasResult::Written { generation }) => generation,
-        Ok(CasResult::Conflict) => return Err(CommitError::ConcurrentModification),
+        Ok(CasResult::Conflict) => {
+            super::conflict::note(pipeline_id, super::ConflictStage::Reserve);
+            return Err(CommitError::ConcurrentModification);
+        }
         Err(_) => {
             let observed = store
                 .read(&path, timeout)?
                 .ok_or(CommitError::StoreFailure)?;
             if observed.bytes != bytes {
+                super::conflict::note(pipeline_id, super::ConflictStage::Reserve);
                 return Err(CommitError::ConcurrentModification);
             }
             observed.generation

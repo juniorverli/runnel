@@ -39,6 +39,8 @@ mod archive;
 mod checkpoint;
 #[cfg(feature = "events")]
 mod committed_since;
+mod conflict;
+pub use conflict::ConflictStage;
 mod continuation;
 mod cursor_state;
 pub(crate) use cursor_state::MAX_BOUNDARY_RECORD_DIGESTS;

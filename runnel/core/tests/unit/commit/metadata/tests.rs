@@ -985,3 +985,21 @@ fn a_pointer_that_holds_loaded_at_needs_the_version_that_names_it() {
         item.reservation.extracted_at
     );
 }
+
+#[cfg(feature = "otel")]
+#[test]
+fn a_reservation_that_loses_the_pointer_write_counts_a_reserve_conflict() {
+    use crate::commit::tests::conflict_metrics::{attached, conflicts};
+    let (exporter, provider, _guard) = attached();
+    let mut store = MemoryStore::default();
+    let fence = claim(&mut store, "run", "attempt", now());
+    store.conflict_on_cas = Some(store.cas_calls + 1);
+    assert_eq!(
+        reserve(&mut store, "run", "attempt", fence, now(), true).unwrap_err(),
+        CommitError::ConcurrentModification
+    );
+    assert_eq!(
+        conflicts(&exporter, &provider),
+        [("conn".to_owned(), "reserve".to_owned(), 1)]
+    );
+}
