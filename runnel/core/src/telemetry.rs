@@ -7,8 +7,8 @@ use std::sync::Arc;
 mod features;
 pub use features::{FeatureMetrics, partition_states_evicted, with_feature_metrics};
 pub(crate) use features::{
-    cdc_record, commit_conflict, quality_check, repair_commit, schema_drift, streaming_commit,
-    streaming_reconnect,
+    cdc_record, commit_conflict, destination_retry, destination_swallowed, quality_check,
+    repair_commit, schema_drift, streaming_commit, streaming_reconnect,
 };
 
 #[derive(Clone)]

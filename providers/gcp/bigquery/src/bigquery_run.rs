@@ -11,6 +11,7 @@ use crate::bigquery_stage::{
     StagerPorts,
 };
 use runnel_core::commit::{PriorRun, RunFailure, safe_commit_error, safe_execution_error};
+use runnel_core::destinations::signals;
 use runnel_core::execution::{
     CancellationPort, Clock, ExecutionError, HttpPort, Limits, SecretPort,
 };
@@ -128,6 +129,7 @@ where
     if !runnel_gcs::valid_gcs_bucket_name(control_scope) {
         return Err(RunFailure::Execution("destination_invalid"));
     }
+    signals::set_step("register");
     crate::bigquery_control::register().map_err(|_| RunFailure::Adapter)?;
     if !lease_policy.covers_run_deadline() {
         return Err(RunFailure::Execution("lease_policy_invalid"));
@@ -135,6 +137,7 @@ where
     let config = crate::bigquery_control::destination_config(loaded)
         .cloned()
         .ok_or(RunFailure::Execution("destination_invalid"))?;
+    signals::set_step("recovery");
     if let Some(manifest) = recover_bigquery_pipeline(
         &loaded.pipeline_id,
         run_id,
@@ -152,6 +155,7 @@ where
     // table destination does: the schema drift check reads the committed document and this one to
     // name what changed and to apply the policy to it. Without it a changed schema is refused by the
     // commit protocol's identity check, whatever the policy says.
+    signals::set_step("record_contract");
     let (schema, format) = config
         .output_identity()
         .map_err(|_| RunFailure::Execution("destination_invalid"))?;
@@ -178,6 +182,7 @@ where
     };
     let execution_limits = loaded.remaining_execution_limits(limits);
     // An attempt that already holds a durable intent stages nothing again.
+    signals::set_step("intent_read");
     let intent_recorded = crate::bigquery_control::read_bigquery_query_intent(
         control,
         &loaded.pipeline_id,
@@ -193,6 +198,7 @@ where
     let client = RefCell::new(bigquery);
     let is_cancelled = || cancellation.is_cancelled();
     let progress = Rc::new(RefCell::new(StageProgress::default()));
+    signals::set_step("stage_open");
     let stager: Box<dyn RowStager + '_> = if intent_recorded {
         Box::new(DiscardStager)
     } else {
@@ -236,6 +242,7 @@ where
     // What the run's budget saw, kept for the manifest this invocation returns. The durable
     // record does not carry it, so a later read of the run has none.
     let mut memory_estimate = None;
+    signals::set_step("execute");
     let execution = loaded.plan.execute_and_publish_selected_streams(
         &mut control,
         &loaded.pipeline_id,
@@ -251,6 +258,7 @@ where
         &execution_limits,
         &loaded.resolver_secret_pins,
         |control, context, cancellation| {
+            signals::set_step("publication");
             memory_estimate = Some(context.outcome.report.memory);
             publisher_fence = Some(context.fence);
             publisher_started_elapsed = Some(context.clock.elapsed());
@@ -325,6 +333,7 @@ where
     }
     match execution {
         Ok(_) => {
+            signals::set_step("manifest");
             let manifest = runnel_core::commit::materialize_run_manifest(
                 &mut control,
                 &loaded.pipeline_id,
@@ -391,6 +400,10 @@ where
                             ExecutionError::Cancelled
                         )
                     );
+                    // The step the run failed at stays the one a failure is noted at: stamping the
+                    // run is a step of its own only while it runs.
+                    let failed_at = signals::current_step();
+                    signals::set_step("finish_failed");
                     let finished = runnel_core::commit::finish_failed_run(
                         &mut control,
                         &loaded.pipeline_id,
@@ -415,9 +428,18 @@ where
                     );
                     if let Some(code) = publisher_diagnostic {
                         finished?;
+                        signals::set_step(failed_at);
                         if code != "empty_overwrite_rejected" {
                             return Err(RunFailure::Execution(code));
                         }
+                    } else {
+                        // The stamp is not what the run reports, and it is not lost either.
+                        signals::swallowed_commit(
+                            crate::bigquery_control::BIGQUERY_DESTINATION_TYPE,
+                            "finish_failed",
+                            finished,
+                        );
+                        signals::set_step(failed_at);
                     }
                 }
                 if let Ok(manifest) = runnel_core::commit::materialize_run_manifest(

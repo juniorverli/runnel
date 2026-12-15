@@ -91,6 +91,9 @@ struct State {
     fault: Fault,
     /// The statements of a transaction that is still running on the service.
     in_flight: Option<Vec<String>>,
+    /// Answer every `DROP TABLE` with a server error whose text names a table, so a test can
+    /// prove that a failed clean-up is said by its class and never by that text.
+    refuse_drops: bool,
 }
 
 #[derive(Clone)]
@@ -444,6 +447,12 @@ impl SnowflakeHttpPort for Standin {
                 body: json!({"code": "090001", "message": "ok", "data": data}).to_string(),
             })
         };
+        if state.refuse_drops && sql.starts_with("DROP TABLE") {
+            return Ok(SqlApiHttpResponse {
+                status: 503,
+                body: json!({"message": "canary_table is unavailable"}).to_string(),
+            });
+        }
         if !sql.starts_with("BEGIN;\n") {
             assert_eq!(body["parameters"]["MULTI_STATEMENT_COUNT"], "1");
             return ok(state.warehouse.single(&sql, &bound));
@@ -669,6 +678,7 @@ impl World {
                 hosts: Vec::new(),
                 fault: Fault::None,
                 in_flight: None,
+                refuse_drops: false,
             })),
             urls: Arc::new(Mutex::new(Vec::new())),
             account: "myorg-myaccount".into(),
@@ -1232,6 +1242,61 @@ fn a_refused_publication_leaves_the_rows_and_the_cursor_where_they_were() {
     succeeded(world.run(&loaded, "run-5", Vec::new()));
     assert_ne!(world.first_start(), refused_from);
     assert_eq!(world.items().len(), 3);
+}
+
+#[test]
+fn a_refused_publication_names_its_step_and_a_failed_clean_up_is_said_without_text() {
+    use runnel_core::destinations::signals::capture;
+    use runnel_core::sources::failure::take_failure;
+    let world = World::new("steps");
+    let loaded = world.load(false);
+    {
+        let mut state = world.state.lock().unwrap();
+        state.fault = Fault::Refused;
+        state.refuse_drops = true;
+    }
+    let _ = take_failure();
+    let (result, events) =
+        capture(|| world.run(&loaded, "run-1", vec![record(1, "one", "2024-01-01")]));
+    assert_eq!(failure_code(&result), "storage_failed");
+
+    // The failed run says where it stopped, by the closed step and the closed code.
+    let noted = take_failure().expect("the run noted its step");
+    assert_eq!(noted.component, "snowflake");
+    assert_eq!(noted.step, "publication");
+    assert_eq!(noted.code, "storage_failed");
+
+    // The staging table could not be dropped: one WARNING with the class of the answer, and the
+    // run still failed for its own reason.
+    let cleanup: Vec<&Value> = events
+        .iter()
+        .filter(|event| event["message"] == "runnel_destination_cleanup_failed")
+        .collect();
+    assert!(!cleanup.is_empty(), "{events:?}");
+    for event in cleanup {
+        assert_eq!(event["severity"], "WARNING");
+        assert_eq!(event["component"], "snowflake");
+        assert_eq!(event["step"], "drop_stage");
+        assert_eq!(event["reason"], "server");
+        let mut keys: Vec<&str> = event
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        keys.sort_unstable();
+        assert_eq!(keys, ["component", "message", "reason", "severity", "step"]);
+    }
+    let said = serde_json::to_string(&events).unwrap();
+    for text in [
+        "canary_table",
+        "DROP TABLE",
+        "runnel_stage",
+        "test-token",
+        "unavailable",
+    ] {
+        assert!(!said.contains(text), "{text} leaked: {said}");
+    }
 }
 
 #[test]

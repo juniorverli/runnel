@@ -16,6 +16,8 @@ fn the_list_carries_the_events_the_relay_added_once_each() {
         "runnel_partition_states_evicted",
         "runnel_partition_state_budget_exceeded",
         "runnel_file_retry",
+        "runnel_destination_retry",
+        "runnel_destination_cleanup_failed",
     ] {
         assert_eq!(
             FORWARDED_EVENTS
@@ -502,4 +504,42 @@ fn file_retry_fields_of_another_shape_are_dropped() {
     ] {
         assert!(event.get(key).is_none(), "{key}: {event}");
     }
+}
+
+#[test]
+fn the_destination_events_are_forwarded_with_their_closed_fields_only() {
+    let retry = forwarded(&json!({
+        "severity": "WARNING",
+        "message": "runnel_destination_retry",
+        "component": "warehouse",
+        "step": "read",
+        "reason": "rate_limited",
+        "attempt": 1,
+        "max_attempts": 3,
+        "url": "canary-url",
+        "error": "canary-error"
+    }))
+    .unwrap();
+    assert_eq!(retry["component"], "warehouse");
+    assert_eq!(retry["step"], "read");
+    assert_eq!(retry["reason"], "rate_limited");
+    assert_eq!(retry["attempt"], 1);
+    assert_eq!(retry["max_attempts"], 3);
+    assert!(retry.get("url").is_none());
+    assert!(retry.get("error").is_none());
+    assert!(!retry.to_string().contains("canary"), "{retry}");
+
+    let cleanup = forwarded(&json!({
+        "severity": "WARNING",
+        "message": "runnel_destination_cleanup_failed",
+        "component": "warehouse",
+        "step": "drop table secret_table",
+        "reason": "server",
+    }))
+    .unwrap();
+    assert_eq!(cleanup["reason"], "server");
+    assert!(
+        cleanup.get("step").is_none(),
+        "a step that is not a safe token is dropped: {cleanup}"
+    );
 }

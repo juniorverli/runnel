@@ -16,6 +16,7 @@ use runnel_core::commit::{
     safe_execution_error, terminal_finished_at,
 };
 use runnel_core::destinations::LoadedDestination;
+use runnel_core::destinations::signals;
 use runnel_core::execution::{
     CancellationPort, Clock, CommittedExecutionError, ExecutionError, HttpPort, Limits, ObjectPort,
     SecretPort, SelectedStreamDescriptor,
@@ -70,6 +71,7 @@ pub fn run_databricks<O: ObjectPort>(
     let pipeline = loaded.pipeline_id.as_str();
     let expired_before = policy.expired_before(clock.now());
 
+    signals::set_step("prior_run");
     let mut history = HistoryReadContext::new(IO, Some(cancellation));
     match prior_terminal_with_history(control, pipeline, run_id, expired_before, &mut history)? {
         // An attempt whose instance stopped before its end is run again, as a new attempt.
@@ -84,6 +86,7 @@ pub fn run_databricks<O: ObjectPort>(
 
     // An expired active run whose intent exists may have published. Finish its publication from
     // the intent before the pipeline is free for a new run.
+    signals::set_step("pending_publication");
     if let Some((_, pointer)) = read_pointer(control, pipeline)?
         && let Some(active) = pointer.active_run.as_ref()
     {
@@ -112,11 +115,14 @@ pub fn run_databricks<O: ObjectPort>(
         }
     }
 
+    signals::set_step("recovery");
     let mut history = HistoryReadContext::new(IO, Some(cancellation));
     recover_before_run_with_history(control, pipeline, expired_before, &mut history)?;
+    signals::set_step("connect");
     let (mut client, pins) =
         connect(config, secrets, None, IO).map_err(|error| RunFailure::Execution(error.code()))?;
 
+    signals::set_step("plan_streams");
     let mut loads: BTreeMap<usize, StreamLoad> = BTreeMap::new();
     let mut outputs: BTreeMap<usize, ExternalCommittedOutput> = BTreeMap::new();
     for stream in loaded.plan.selected_stream_descriptors() {
@@ -153,6 +159,7 @@ pub fn run_databricks<O: ObjectPort>(
     if outputs.is_empty() {
         return Err(RunFailure::Execution("destination_invalid"));
     }
+    signals::set_step("record_contract");
     record_external_output_schema(
         control,
         pipeline,
@@ -173,6 +180,7 @@ pub fn run_databricks<O: ObjectPort>(
         .map(|stream| (stream.source_index, stream.stream_key))
         .collect();
     let buffer = runnel_formats::buffer_limit_for_run_budget(loaded.plan.resources().memory_bytes);
+    signals::set_step("sink_open");
     let sink = staging::Sink::new(
         objects,
         config,
@@ -186,6 +194,7 @@ pub fn run_databricks<O: ObjectPort>(
     .map_err(|_| RunFailure::Adapter)?;
 
     let mut failure: Option<&'static str> = None;
+    signals::set_step("execute");
     let execution = loaded
         .plan
         .execute_or_resume_selected_streams_with_destination_pins(
@@ -206,6 +215,7 @@ pub fn run_databricks<O: ObjectPort>(
             &pins,
             |control, context, cancel| {
                 let commit = CommittedExecutionError::Commit;
+                signals::set_step("pointer_check");
                 control
                     .verify_ownership(context.clock.now(), IO)
                     .map_err(commit)?;
@@ -223,6 +233,7 @@ pub fn run_databricks<O: ObjectPort>(
                     })
                     .ok_or_else(|| commit(CommitError::FencedOwner))?;
 
+                signals::set_step("outputs");
                 for object in context.destination_input.objects {
                     let index = object.stream_index;
                     let records = object.records as u64;
@@ -262,6 +273,7 @@ pub fn run_databricks<O: ObjectPort>(
                     .try_fold(0_u64, |sum, output| sum.checked_add(output.records))
                     .ok_or_else(|| commit(CommitError::InvalidPreparedOutput))?;
 
+                signals::set_step("empty_overwrite_check");
                 if config.reject_empty_overwrite
                     && outputs.iter().any(|output| {
                         matches!(
@@ -291,6 +303,7 @@ pub fn run_databricks<O: ObjectPort>(
                     cancel,
                 };
                 // Nothing is written to the data before this point: a failure here ends the run.
+                signals::set_step("prepare_tables");
                 let expected = match publisher.prepare(pipeline, &outputs) {
                     Ok(row) => row,
                     Err(error) => {
@@ -333,6 +346,7 @@ pub fn run_databricks<O: ObjectPort>(
                     loads: loads.into_values().collect(),
                     expected,
                 };
+                signals::set_step("intent");
                 let path = receipt::intent_path(pipeline, run_id, attempt_id);
                 control
                     .verify_ownership(context.clock.now(), IO)
@@ -344,12 +358,14 @@ pub fn run_databricks<O: ObjectPort>(
                     .verify_ownership(context.clock.now(), IO)
                     .map_err(commit)?;
 
+                signals::set_step("publication");
                 if let Err(error) = publisher.publish(control, data, &path, &intent) {
                     // The active run and its intent stay in place. The next run finishes the
                     // publication from the intent, or leaves the run to its lease.
                     failure = Some(error.code());
                     return Err(CommittedExecutionError::Execution(ExecutionError::Sink));
                 }
+                signals::set_step("finish");
                 let manifest = receipt::finish(control, &intent.receipt).map_err(commit)?;
                 Ok((manifest, false))
             },

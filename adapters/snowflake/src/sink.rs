@@ -21,6 +21,7 @@ use serde_json::{Map, Value};
 use crate::columns::{Column, Origin, missing_columns, valid_identifier};
 use crate::control::Config;
 use crate::planner::{BindParam, quote_ident};
+use crate::runtime::COMPONENT;
 use crate::store::{
     Control, IO, Move, OBJECTS, Result, STORAGE, Shared, certainly_failed, publication_with,
 };
@@ -372,12 +373,19 @@ impl Sink {
     /// Remove the staging tables. Called once the outcome of the publication is known; a failure
     /// here leaves a transient table behind and changes nothing else.
     pub fn drop_stages(&self) {
+        use runnel_core::destinations::signals::{self, Reason};
         let Ok(mut session) = self.db.lock() else {
+            signals::swallowed(COMPONENT, "drop_stage", Reason::Other);
             return;
         };
         for stream in self.streams.values() {
-            if let Ok(stage) = session.qualified(&stream.stage) {
-                let _ = session.query(&format!("DROP TABLE IF EXISTS {stage}"), &[], IO);
+            let Ok(stage) = session.qualified(&stream.stage) else {
+                signals::swallowed(COMPONENT, "drop_stage", Reason::Other);
+                continue;
+            };
+            if let Err(error) = session.statement(&format!("DROP TABLE IF EXISTS {stage}"), &[], IO)
+            {
+                signals::swallowed(COMPONENT, "drop_stage", crate::sql_api::reason(&error));
             }
         }
     }

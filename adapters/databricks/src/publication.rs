@@ -11,10 +11,11 @@ use std::{
 };
 
 use runnel_core::commit::{CommitControlPort, ExternalCommittedOutput, ObjectRef, WriteMode};
+use runnel_core::destinations::signals;
 use runnel_core::execution::CancellationPort;
 use serde::{Deserialize, Serialize};
 
-use crate::control::{Config, Publication, digest};
+use crate::control::{Config, DESTINATION_TYPE, Publication, digest};
 use crate::planner;
 use crate::receipt::{self, Receipt};
 use crate::sql_api::{Parameter, SqlApi, SqlError, remaining};
@@ -332,7 +333,9 @@ impl Publisher<'_> {
             // An earlier attempt may have submitted this transaction. Wait briefly for it, then
             // let the control row decide.
             let wait_end = self.end.min(Instant::now() + PENDING_WAIT);
-            let _ = self.api.wait(statement, None, wait_end, self.cancel);
+            if let Err(error) = self.api.wait(statement, None, wait_end, self.cancel) {
+                signals::swallowed(DESTINATION_TYPE, "pending_wait", error.reason());
+            }
             let current = self.read_control(control)?;
             if current.committed && current.run_key == key && current.holder == holder {
                 return Ok(());
@@ -358,11 +361,15 @@ impl Publisher<'_> {
                 let id = statement.statement_id.clone();
                 // The tracking object only lets a later attempt wait for this statement. The
                 // control row decides the outcome, so a failed write here is ignored.
-                let _ = receipt::cas(
-                    store,
-                    &tracking,
-                    pending.map(|(generation, _)| generation),
-                    &id,
+                signals::swallowed_commit(
+                    DESTINATION_TYPE,
+                    "tracking_write",
+                    receipt::cas(
+                        store,
+                        &tracking,
+                        pending.map(|(generation, _)| generation),
+                        &id,
+                    ),
                 );
                 self.api
                     .wait(&id, Some(statement), self.end, self.cancel)
@@ -657,7 +664,9 @@ impl Publisher<'_> {
 
     /// Drop a stage table. Best effort: a failed drop leaves a disposable table behind.
     fn drop_stage(&mut self, stage: &str) {
-        let _ = self.execute(&format!("DROP TABLE IF EXISTS {stage}"), &[]);
+        if let Err(error) = self.execute(&format!("DROP TABLE IF EXISTS {stage}"), &[]) {
+            signals::swallowed(DESTINATION_TYPE, "drop_stage", error.reason());
+        }
     }
 }
 

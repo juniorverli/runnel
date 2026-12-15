@@ -20,6 +20,16 @@ pub(crate) const BIGQUERY_API_ROOT: &str = "https://bigquery.googleapis.com/bigq
 const MAX_BIGQUERY_BODY_BYTES: usize = 10 * 1024 * 1024;
 const MAX_BIGQUERY_RESPONSE_BYTES: usize = 1024 * 1024;
 const MAX_BIGQUERY_ROWS_PER_REQUEST: usize = 10_000;
+/// The closed step a repeated request is said at: a read, a delete, or the insert of staged rows.
+fn retry_step(method: BigQueryHttpMethod, url: &str) -> &'static str {
+    match method {
+        BigQueryHttpMethod::Get => "read",
+        BigQueryHttpMethod::Delete => "delete",
+        BigQueryHttpMethod::Post if url.ends_with("/insertAll") => "insert_rows",
+        BigQueryHttpMethod::Post | BigQueryHttpMethod::Patch => "request",
+    }
+}
+
 /// Attempts of a retriable BigQuery request, and the first wait between two of them (doubling).
 const BIGQUERY_ATTEMPTS: u32 = 3;
 const BIGQUERY_BACKOFF: Duration = Duration::from_millis(250);
@@ -62,6 +72,28 @@ pub enum BigQueryApiError {
 }
 
 impl BigQueryApiError {
+    /// The closed class of this error, for the events and counters of a call whose answer the
+    /// destination ignores or repeats. The text of the service never leaves with it.
+    pub(crate) fn reason(self) -> runnel_core::destinations::signals::Reason {
+        use runnel_core::destinations::signals::Reason;
+        match self {
+            Self::Deadline | Self::LeaseExpired => Reason::Timeout,
+            Self::Credentials | Self::TableMetadataPermissionDenied => Reason::Denied,
+            Self::Transport => Reason::Transport,
+            Self::ControlStore => Reason::Storage,
+            Self::Cancelled => Reason::Cancelled,
+            Self::InvalidRequest
+            | Self::InvalidResponse
+            | Self::JobFailed
+            | Self::RowRejected
+            | Self::TableSchemaMismatch
+            | Self::TableNotOwned
+            | Self::TableAdoptionRequired
+            | Self::EmptyOverwriteRejected => Reason::Rejected,
+            Self::HttpStatus => Reason::Other,
+        }
+    }
+
     /// Stable operator diagnostic for failures that need operator action.
     pub fn diagnostic_code(self) -> Option<&'static str> {
         match self {
@@ -285,6 +317,19 @@ impl<H, A> BigQueryRestClient<H, A> {
             if started.elapsed() + backoff >= timeout {
                 break result?;
             }
+            // Said before the wait: the class of the answer that earned the repeat, and which
+            // attempt of how many it was. Never the URL, the body or the table.
+            runnel_core::destinations::signals::retry(
+                crate::bigquery_control::BIGQUERY_DESTINATION_TYPE,
+                retry_step(method, &url),
+                match &result {
+                    Ok(response) => {
+                        runnel_core::destinations::signals::Reason::of_status(response.status)
+                    }
+                    Err(error) => error.reason(),
+                },
+                (attempt, BIGQUERY_ATTEMPTS),
+            );
             std::thread::sleep(backoff);
         };
         if allow_not_found && response.status == 404 {
