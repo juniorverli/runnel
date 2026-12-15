@@ -27,7 +27,7 @@ cancelled	operation	runnel-ops	The operation was cancelled.	Rerun the operation 
 closed_before_invalid	flat-parts	runnel-ops	The flat-parts compaction cutoff date is invalid.	Pass a valid calendar date as YYYY-MM-DD.
 collection_unsupported	history	runnel-ops	The control store does not support history collection.	Use a control store with history collection support.
 commit_concurrent_modification	commit	runnel-ops	Another writer changed the control pointer while this run was committing.	Run the pipeline again; if it repeats, check for a second process that writes the same pipeline.
-commit_cursor_state_too_large	commit	runnel-ops	The stored cursor state of the pipeline would exceed its size limit.	Narrow incremental.step or split the stream so fewer partitions are tracked, then run again.
+commit_cursor_state_too_large	commit	runnel-ops	The stored state of the pipeline would exceed its size limit.	Narrow incremental.step or split the stream so fewer partitions are tracked, then run again.
 commit_failed	commit	runnel-ops	The commit operation failed.	Check the operation logs and control store before retrying.
 commit_outcome_unknown	commit	runnel-ops	The commit may have landed, but its result could not be verified.	Verify the run with `runnel status` before retrying.
 commit_pointer_too_large	commit	runnel-ops	The control pointer would exceed its size limit.	Reduce the streams or retained history of the pipeline; see the commit pointer archive guide.
