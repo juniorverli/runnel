@@ -278,6 +278,17 @@ impl Telemetry {
         let _ = (pipeline_id, class, event);
     }
 
+    /// Counts one answered request of `runnel serve` by its closed outcome. Nothing without the
+    /// feature or an exporter.
+    pub(crate) fn record_request(&self, outcome: &'static str) {
+        #[cfg(feature = "otel")]
+        if let Some(active) = &self.active {
+            active.serve.record_request(outcome);
+        }
+        #[cfg(not(feature = "otel"))]
+        let _ = outcome;
+    }
+
     pub(crate) fn request_observer(
         &self,
     ) -> Option<std::sync::Arc<dyn runnel_core::execution::RequestObserver>> {

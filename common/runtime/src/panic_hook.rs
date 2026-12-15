@@ -2,6 +2,11 @@
 //! on stderr in place of Rust's default text. The line names a panic's text only when that text is
 //! a string literal: a formatted panic can hold run-time data, so its text is withheld and its
 //! location is named.
+//!
+//! The line stays the fallback and is always written: a panic must reach stderr even when no export
+//! is configured. With the log export on, the same event is also exported with its `event` name and
+//! the trace context of the thread that panicked. The level filter does not apply, because a panic
+//! is an `ERROR`, the lowest level.
 use std::io::Write;
 use std::panic::PanicHookInfo;
 use std::sync::{Mutex, PoisonError, TryLockError};
@@ -24,8 +29,10 @@ static CONTEXT: Mutex<Context> = Mutex::new(Context {
 /// Installs the hook. `main` calls it before any other effect.
 pub fn install() {
     std::panic::set_hook(Box::new(|info| {
+        let event = panic_event(info);
         // A failed write cannot be reported from a panic hook, and a panic in the hook would abort.
-        let _ = write_panic_line(info, &mut std::io::stderr().lock());
+        let _ = writeln!(std::io::stderr().lock(), "{event}");
+        export_panic(&event);
     }));
 }
 
@@ -43,6 +50,15 @@ pub fn set_run(run_id: &str) {
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .run_id = Some(run_id.to_owned());
+}
+
+/// Exports the panic event to the log exporter, when one is running. Without the export feature, or
+/// without an endpoint, nothing happens and the stderr line is the whole record.
+fn export_panic(event: &serde_json::Value) {
+    #[cfg(feature = "otel-otlp")]
+    crate::telemetry::export_event(&crate::log::format_event(event));
+    #[cfg(not(feature = "otel-otlp"))]
+    let _ = event;
 }
 
 /// Writes the event for one panic as one line.
@@ -64,6 +80,8 @@ fn panic_event(info: &PanicHookInfo<'_>) -> serde_json::Value {
     let (panic_message, panic_payload) = payload_text(info.payload());
     serde_json::json!({
         "severity": "ERROR",
+        "level": "ERROR",
+        "event": "runnel_panic",
         "message": "runnel_panic",
         "panic_message": panic_message,
         "panic_payload": panic_payload,

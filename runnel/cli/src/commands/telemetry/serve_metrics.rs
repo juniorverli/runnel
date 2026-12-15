@@ -16,6 +16,7 @@ const START_EVENTS: [&str; 5] = [
 pub(super) struct ServeMetrics {
     starts: Counter<u64>,
     runs: Counter<u64>,
+    requests: Counter<u64>,
 }
 
 impl ServeMetrics {
@@ -33,7 +34,20 @@ impl ServeMetrics {
                 .with_unit("{run}")
                 .with_description("Runs of hosted pipelines that ended, by outcome ({run})")
                 .build(),
+            requests: meter
+                .u64_counter("runnel.serve.requests")
+                .with_unit("{request}")
+                .with_description(
+                    "Requests the service answered, by closed outcome (ok, unauthorized, service_busy, shutting_down, runtime_unavailable, not_found, invalid_request, timeout, run_failed, other) ({request})",
+                )
+                .build(),
         }
+    }
+
+    /// Counts one answered request. `outcome` is one of the closed outcomes the routes define;
+    /// nothing a request carried is a label.
+    pub(super) fn record_request(&self, outcome: &'static str) {
+        self.requests.add(1, &[KeyValue::new("outcome", outcome)]);
     }
 
     pub(super) fn record(&self, pipeline_id: &str, class: &str, event: &'static str) {

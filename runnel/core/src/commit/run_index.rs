@@ -33,9 +33,9 @@ mod encode;
 mod repair;
 mod writer;
 pub(super) use auto::observe_lease_ttl;
-pub use auto::set_run_index_warning_sink;
 #[cfg(test)]
 pub(crate) use auto::{WARNINGS, longest_lease_ttl, with_clock};
+pub use auto::{emit_process_event_line, set_run_index_warning_sink};
 pub use collect::{
     CollectOptions, CollectReport, RUN_INDEX_CLAIM_DEADLINE, RUN_INDEX_DEFAULT_COLLECT_AGE,
     collect_run_index, run_index_min_collect_age,
