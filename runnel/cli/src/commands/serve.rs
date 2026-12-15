@@ -426,14 +426,18 @@ fn spawn_maintenance(
         .name("runnel-maintenance".to_owned())
         .spawn(move || {
             let clock = interval::SystemServeClock::new();
-            maintenance::run_loop(
-                &policy,
-                slots.as_ref(),
-                pass.as_ref(),
-                &clock,
-                &stopping,
-                &mut |outcome| maintenance::report_tick(&policy.pipeline_id, outcome, &telemetry),
-            );
+            maintenance::run_supervised(&policy, &telemetry, || {
+                maintenance::run_loop(
+                    &policy,
+                    slots.as_ref(),
+                    pass.as_ref(),
+                    &clock,
+                    &stopping,
+                    &mut |outcome| {
+                        maintenance::report_tick(&policy.pipeline_id, outcome, &telemetry);
+                    },
+                );
+            });
         });
     match spawned {
         Ok(worker) => Some(worker),
