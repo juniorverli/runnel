@@ -66,6 +66,66 @@ fn command_count_and_trace_use_bounded_operation_labels() {
             .attributes
             .contains(&KeyValue::new("outcome", "cancelled"))
     );
+
+    // A call that finishes with closed details: they are span attributes and counter labels, and
+    // the series without details keeps its two labels.
+    let refused = Operation::start("runnel-mcp.tool.call", &[("tool.effect", "none")]);
+    refused.finish_with(
+        "failed",
+        &[
+            ("tool.name", "run"),
+            ("refusal.code", "RNL-MCP-NOT-ALLOWED"),
+        ],
+    );
+    metrics.force_flush().unwrap();
+    let batches = metric_exporter.get_finished_metrics().unwrap();
+    let metric = batches
+        .last()
+        .unwrap()
+        .scope_metrics()
+        .flat_map(|scope| scope.metrics())
+        .next()
+        .unwrap();
+    let AggregatedMetrics::U64(MetricData::Sum(sum)) = metric.data() else {
+        panic!("command counter")
+    };
+    let points: Vec<_> = sum.data_points().collect();
+    assert_eq!(points.len(), 2);
+    let detailed = points
+        .iter()
+        .find(|point| {
+            point
+                .attributes()
+                .any(|label| *label == KeyValue::new("refusal.code", "RNL-MCP-NOT-ALLOWED"))
+        })
+        .expect("the series with details");
+    assert_eq!(detailed.value(), 1);
+    assert_eq!(detailed.attributes().count(), 4);
+    assert!(
+        detailed
+            .attributes()
+            .any(|label| *label == KeyValue::new("tool.name", "run"))
+    );
+    assert!(
+        detailed
+            .attributes()
+            .any(|label| *label == KeyValue::new("outcome", "failed"))
+    );
+    assert!(points.iter().any(|point| point.attributes().count() == 2));
+    let spans = span_exporter.get_finished_spans().unwrap();
+    assert_eq!(spans.len(), 2);
+    assert!(
+        spans[1]
+            .attributes
+            .contains(&KeyValue::new("refusal.code", "RNL-MCP-NOT-ALLOWED"))
+    );
+    assert!(
+        spans[1]
+            .attributes
+            .contains(&KeyValue::new("tool.name", "run"))
+    );
+    assert_eq!(spans[1].status, Status::error("failed"));
+
     // A start failure counts by its closed class and carries no other label.
     super::record_start_failure("validation");
     metrics.force_flush().unwrap();
