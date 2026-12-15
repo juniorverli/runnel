@@ -620,9 +620,8 @@ impl OutputProducer for EnrichProducer {
         self.targets.clear();
         for output in outputs {
             let target =
-                runnel_formats::declared_table_schema(&output.schema, false).map_err(|error| {
+                runnel_formats::declared_table_schema(&output.schema, false).inspect_err(|_| {
                     notice::stopped(Stop::REFUSED, None, Some("output_schema"));
-                    error
                 })?;
             self.targets.insert(output.table.clone(), target);
         }

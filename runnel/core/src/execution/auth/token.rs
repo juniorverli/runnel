@@ -418,17 +418,16 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             .request_observer
             .as_ref()
             .map(|_| self.clock.elapsed());
-        let send = || self.http.send(request, max_bytes, timeout);
         #[cfg(feature = "otel")]
         let sent = crate::telemetry::auxiliary_request(
             RequestPurpose::TokenEndpoint,
             None,
             request.method.as_str(),
-            send,
+            || self.http.send(request, max_bytes, timeout),
             |response| response.status,
         );
         #[cfg(not(feature = "otel"))]
-        let sent = send();
+        let sent = self.http.send(request, max_bytes, timeout);
         if let (Some(observer), Some(started)) = (&self.plan.request_observer, started) {
             observer.auxiliary_attempt_finished(
                 RequestPurpose::TokenEndpoint,
