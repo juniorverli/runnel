@@ -7,6 +7,10 @@ Releases are cut by `.github/workflows/release.yml`: before tagging `vX.Y.Z` (or
 
 ## [Unreleased]
 
+### Added
+
+- **MCP tool calls carry the tool and the refusal code.** The `runnel-mcp.tool.call` span, the `runnel-mcp.commands` counter and the `runnel_command_finished` event gain `tool.name` and `refusal.code` (`none`, one of the closed list of refusal codes in `docs/operations/observability.md`, `unknown_tool` or `other`). The span now starts before the audit log is written, so a call that the audit log refuses is a span, a count and an event too. `Operation::finish_with` in the runtime takes the closed details. The counter gains two labels, so a dashboard that sums `runnel-mcp.commands` by `operation` and `outcome` is unchanged, and one that reads a series without the new labels sees them split. No path, argument or message is exported. Written without a build or a test run.
+
 ## [0.1.1] - 2026-12-15
 
 ### Changed

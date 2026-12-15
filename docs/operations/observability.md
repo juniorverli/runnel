@@ -174,7 +174,7 @@ jq -R -c 'fromjson? | select(.event == "runnel_maintenance_pass") | {pipeline_id
 
 Instrumented companion commands and tool calls also send an INFO completion record named
 `runnel_command_finished` to OTLP when INFO passes the process level. It holds the bounded
-`operation` and `outcome` fields, alongside the envelope fields `event`, `message`,
+`operation` and `outcome` fields (and, for `runnel-mcp`, `tool.name` and `refusal.code`), alongside the envelope fields `event`, `message`,
 `level`, `severity`, `trace_id` and `span_id`. Human-readable stderr and command results
 remain on their existing channels.
 
@@ -612,7 +612,7 @@ jq -c 'select(.worker_errors != null) | {reason, storage_class, file_key, worker
 | `runnel-transform` | `transform.run`, `transform.serve` | `outcome` |
 | `runnel-enrich` | `enrich.run`, `enrich.plan` | `outcome` |
 | `runnel-ops` | `runnel-ops.gc`, `runnel-ops.repartition`, `runnel-ops.export`, `runnel-ops.history` | `outcome` |
-| `runnel-mcp` | `runnel-mcp.tool.call` | `tool.name` (registered name or `unknown`), `tool.effect` (registered effect or `unknown`), `outcome` |
+| `runnel-mcp` | `runnel-mcp.tool.call` | `tool.name` (registered name or `unknown`), `tool.effect` (registered effect or `unknown`), `outcome`, `refusal.code` (see below) |
 
 | Meter | Name | Type | Unit | Attributes |
 | --- | --- | --- | --- | --- |
@@ -622,13 +622,31 @@ jq -c 'select(.worker_errors != null) | {reason, storage_class, file_key, worker
 | `runnel-enrich` | `enrich.model.tokens` | counter | `{token}` | `mode`, `direction` (`input`, `output`) |
 | `runnel-enrich` | `enrich.model.cost` | counter | `{USD}` | `mode` |
 | `runnel-ops` | `runnel-ops.commands` | counter | `{command}` | `operation`, `outcome` |
-| `runnel-mcp` | `runnel-mcp.commands` | counter | `{command}` | `operation`, `outcome` |
+| `runnel-mcp` | `runnel-mcp.commands` | counter | `{command}` | `operation`, `outcome`, `tool.name`, `refusal.code` |
 
 `operation` is the span name in the corresponding row. `outcome` is `succeeded`, `failed` or `cancelled`.
 Each run admitted by `runnel-transform serve` creates a `transform.run` child of the service span.
 Runnel Enrich plans contribute estimates, and runs contribute their
 reported usage. Prompt and row content stay out of telemetry. MCP spans and counters use
 the compiled tool catalog and carry neither tool arguments nor tool results.
+
+**MCP tool calls.** The `runnel-mcp.tool.call` span starts before the audit log is written, so a call that
+the audit log refuses (`RNL-MCP-AUDIT-LOG-FAILED`) is a span, a count and an event as well. Every call ends
+with `tool.name` and `refusal.code` on the span, as labels of `runnel-mcp.commands`, and as top-level keys
+of the `runnel_command_finished` event that goes to OTLP (INFO level):
+
+- `tool.name` is a name of the compiled tool catalog, or `unknown` for a name no tool has.
+- `refusal.code` is `none` when no guard refused the call (the call succeeded, failed in `runnel`, or
+  was cancelled). Otherwise it is the code of the refusal, from a closed list: `RNL-MCP-PATH-OUTSIDE-WORKDIR`,
+  `RNL-MCP-ARGUMENT-INVALID`, `RNL-MCP-SOURCE-TYPE-REFUSED`, `RNL-MCP-DESTINATION-TYPE-REFUSED`,
+  `RNL-MCP-NOT-ALLOWED`, `RNL-MCP-CONFIRM-REQUIRED`, `RNL-MCP-DESTRUCTIVE-LIMIT`, `RNL-MCP-DOCUMENT-CHANGED`,
+  `RNL-MCP-AUDIT-LOG-EXPOSED`, `RNL-MCP-AUDIT-LOG-FAILED`, `RNL-MCP-EFFECTS-DISABLED`,
+  `RNL-MCP-RUNNEL-UNAVAILABLE`, `RNL-MCP-COMPANION-UNAVAILABLE`, `RNL-MCP-ENDPOINT-REFUSED`,
+  `RNL-MCP-AUDIO-REFUSED`, `RNL-PIPELINE-WRITE-REFUSED` and `RNL-COMMAND-NOT-COMPILED`; `unknown_tool` for
+  a call to a name no tool has; `other` for a refusal code outside the list. The path, the argument and the
+  message of a refusal are never exported.
+
+The label sets are bounded by the tool catalog and this list. A refused call has outcome `failed`.
 
 ## Attribution
 
