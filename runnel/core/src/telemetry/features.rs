@@ -1,4 +1,5 @@
 use super::Phase;
+use crate::execution::SecretClass;
 use opentelemetry::{
     Context, KeyValue,
     metrics::{Counter, Histogram, Meter},
@@ -19,6 +20,7 @@ pub struct FeatureMetrics {
     cdc_lag: Histogram<f64>,
     commit_conflicts: Counter<u64>,
     partition_states_evicted: Counter<u64>,
+    secret_fetches: Counter<u64>,
 }
 
 impl FeatureMetrics {
@@ -46,6 +48,11 @@ impl FeatureMetrics {
                 .with_description("Control pointer writes that lost to another writer, by stage")
                 .build(),
             partition_states_evicted: counter("runnel.partition_states.evicted", "{state}"),
+            secret_fetches: meter
+                .u64_counter("runnel.secret.fetches")
+                .with_unit("{fetch}")
+                .with_description("Secret reads by result class: ok, or why the read failed")
+                .build(),
         }
     }
 }
@@ -194,6 +201,14 @@ pub fn partition_states_evicted(pipeline_id: &str, unresolved: usize, oldest: us
             }
         }
     });
+}
+
+/// Count one secret read. `failure` is why the read failed, or `None` for a read that returned a
+/// value; the label `class` is `ok` or one of the closed names of [`SecretClass`]. No reference,
+/// secret name, path, version or value is a label.
+pub fn secret_fetch(failure: Option<SecretClass>) {
+    let class = failure.map_or("ok", SecretClass::as_str);
+    observe(|m| m.secret_fetches.add(1, &[KeyValue::new("class", class)]));
 }
 
 pub(crate) fn cdc_record(operation: &str, lag: impl FnOnce() -> Option<Duration>) {

@@ -18,6 +18,19 @@ impl RequestObserver for Seen {
     }
 }
 
+/// Keeps the rotation failures the wrapper passes on.
+#[derive(Default)]
+struct Rotations(Mutex<Vec<(RotationStage, SecretClass)>>);
+
+impl RequestObserver for Rotations {
+    fn attempt_finished(&self, _: &str, _: StatusClass, _: Duration) {}
+    fn retry_scheduled(&self, _: &str, _: RetryReason, _: RetryAttempt) {}
+    fn backoff_waited(&self, _: &str, _: Duration) {}
+    fn secret_rotation_failed(&self, stage: RotationStage, class: SecretClass) {
+        self.0.lock().unwrap().push((stage, class));
+    }
+}
+
 fn retry(key: Option<&str>) -> (FileLandingEvent<'_>, FileSignal) {
     let signal = FileSignal::Retry {
         stage: FileStage::Seal,
@@ -92,5 +105,60 @@ fn the_wrapper_fills_the_pipeline_in_before_the_metrics_see_the_signal() {
             ("pipeline-1".to_owned(), attempt),
             ("pipeline-1".to_owned(), retried),
         ]
+    );
+}
+
+#[test]
+fn a_rotation_failure_line_carries_only_its_closed_step_and_class() {
+    let log = CredentialLog::new(None, "run-1", "pipeline-1");
+    for (stage, severity) in [
+        (RotationStage::Claim, "ERROR"),
+        (RotationStage::Persist, "ERROR"),
+        (RotationStage::Release, "WARNING"),
+    ] {
+        for class in SecretClass::ALL {
+            let line = log.secret_rotation_line(stage, class);
+            assert_eq!(line["severity"], severity);
+            assert_eq!(line["message"], "runnel_secret_rotation_failed");
+            assert_eq!(line["run_id"], "run-1");
+            assert_eq!(line["pipeline_id"], "pipeline-1");
+            assert_eq!(line["stage"], stage.as_str());
+            assert_eq!(line["reason"], class.as_str());
+            // Nothing else: no secret name, reference, version, value or error text.
+            let mut keys = line
+                .as_object()
+                .unwrap()
+                .keys()
+                .map(String::as_str)
+                .collect::<Vec<_>>();
+            keys.sort_unstable();
+            assert_eq!(
+                keys,
+                [
+                    "message",
+                    "pipeline_id",
+                    "reason",
+                    "run_id",
+                    "severity",
+                    "stage"
+                ]
+            );
+            // Written through the logger, every closed field is a top-level key.
+            let written = runnel_runtime::log::format_event(&line);
+            assert_eq!(written["event"], "runnel_secret_rotation_failed");
+            assert_eq!(written["stage"], stage.as_str());
+            assert_eq!(written["reason"], class.as_str());
+        }
+    }
+}
+
+#[test]
+fn the_wrapper_passes_a_rotation_failure_on_to_the_observer_it_wraps() {
+    let seen = Arc::new(Rotations::default());
+    let log = CredentialLog::new(Some(seen.clone()), "run-1", "pipeline-1");
+    log.secret_rotation_failed(RotationStage::Persist, SecretClass::Denied);
+    assert_eq!(
+        *seen.0.lock().unwrap(),
+        vec![(RotationStage::Persist, SecretClass::Denied)]
     );
 }

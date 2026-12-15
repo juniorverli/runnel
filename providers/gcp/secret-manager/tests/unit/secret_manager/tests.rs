@@ -29,6 +29,7 @@ fn sdk_error_chains_are_discarded() {
         client: Some(SecretManagerService::from_stub(FailingSdk)),
         cache: Default::default(),
         coordination: None,
+        failure: None,
     };
     let error = adapter
         .access(
@@ -63,6 +64,7 @@ fn sdk_deadline_cancels_inflight_request() {
         client: Some(SecretManagerService::from_stub(StalledSdk)),
         cache: Default::default(),
         coordination: None,
+        failure: None,
     };
     let error = adapter
         .access(
@@ -88,6 +90,7 @@ fn resolved_secret_is_reused_by_its_version_pin() {
         client: Some(SecretManagerService::from_stub(FailingSdk)),
         cache: BTreeMap::from([(resource.into(), value.clone()), (version.into(), value)]),
         coordination: None,
+        failure: None,
     };
     assert_eq!(
         adapter
@@ -210,6 +213,7 @@ fn writer(sdk: WritingSdk) -> SecretManager {
         client: Some(SecretManagerService::from_stub(sdk)),
         cache: Default::default(),
         coordination: None,
+        failure: None,
     }
 }
 
@@ -226,6 +230,7 @@ fn a_rotated_value_is_added_as_a_checksummed_version_of_the_named_secret_only() 
         client: Some(SecretManagerService::from_stub(Shared(sdk.clone()))),
         cache: Default::default(),
         coordination: None,
+        failure: None,
     };
     // A secret named with a version (the core strips it; the adapter does too) is the parent.
     for named in [secret, "projects/test/secrets/key/versions/3"] {
@@ -255,6 +260,7 @@ fn a_write_is_never_retried_and_its_errors_carry_nothing() {
         client: Some(SecretManagerService::from_stub(Shared(sdk.clone()))),
         cache: Default::default(),
         coordination: None,
+        failure: None,
     };
     let error = adapter
         .add_version(
@@ -323,6 +329,7 @@ fn a_stalled_write_hits_the_run_deadline() {
         client: Some(SecretManagerService::from_stub(Stalled)),
         cache: Default::default(),
         coordination: None,
+        failure: None,
     };
     assert_eq!(
         adapter.add_version("projects/test/secrets/key", "x", Duration::from_millis(5)),
@@ -505,6 +512,7 @@ fn rotating_adapter(allowed: bool, stalled: bool) -> (SecretManager, RotationEve
         coordination: Some(Box::new(Coordinator {
             events: events.clone(),
         })),
+        failure: None,
     };
     (adapter, events)
 }

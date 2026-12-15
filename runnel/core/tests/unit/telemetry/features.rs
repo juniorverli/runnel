@@ -261,3 +261,71 @@ fn feature_metrics_carry_the_pipeline_of_the_run_and_stay_apart_between_pipeline
     let data = all.iter().map(|metric| metric.data()).collect::<Vec<_>>();
     assert!(!format!("{data:?}").contains("sensitive field"));
 }
+
+#[test]
+fn secret_fetches_count_by_closed_class_and_nothing_else() {
+    let exporter = InMemoryMetricExporter::default();
+    let provider = SdkMeterProvider::builder()
+        .with_periodic_exporter(exporter.clone())
+        .build();
+    let metrics = FeatureMetrics::new(&provider.meter("runnel"));
+    let _guard = with_feature_metrics(Context::new(), Arc::new(metrics)).attach();
+
+    secret_fetch(None);
+    secret_fetch(None);
+    for class in SecretClass::ALL {
+        secret_fetch(Some(class));
+    }
+    secret_fetch(Some(SecretClass::Denied));
+    provider.force_flush().unwrap();
+    let batches = exporter.get_finished_metrics().unwrap();
+    let metric = batches[0]
+        .scope_metrics()
+        .flat_map(|scope| scope.metrics())
+        .find(|metric| metric.name() == "runnel.secret.fetches")
+        .expect("the counter is exported");
+    let AggregatedMetrics::U64(MetricData::Sum(data)) = metric.data() else {
+        panic!("counter")
+    };
+    let mut series = data
+        .data_points()
+        .map(|point| {
+            let labels = point
+                .attributes()
+                .map(|attribute| attribute.key.as_str().to_owned())
+                .collect::<Vec<_>>();
+            let class = point
+                .attributes()
+                .find(|attribute| attribute.key.as_str() == "class")
+                .map(|attribute| attribute.value.to_string())
+                .unwrap();
+            (class, point.value(), labels)
+        })
+        .collect::<Vec<_>>();
+    series.sort();
+    // One label, `class`, with `ok` and the five closed failure classes; no reference or name.
+    let class = |name: &str, value| (name.to_owned(), value, vec!["class".to_owned()]);
+    assert_eq!(
+        series,
+        vec![
+            class("deadline", 1),
+            class("denied", 2),
+            class("invalid", 1),
+            class("not_found", 1),
+            class("ok", 2),
+            class("unavailable", 1),
+        ]
+    );
+}
+
+#[test]
+fn secret_classes_and_rotation_stages_have_closed_names() {
+    assert_eq!(
+        SecretClass::ALL.map(SecretClass::as_str),
+        ["denied", "not_found", "deadline", "unavailable", "invalid"]
+    );
+    assert_eq!(
+        crate::execution::RotationStage::ALL.map(crate::execution::RotationStage::as_str),
+        ["claim", "persist", "release"]
+    );
+}
