@@ -175,7 +175,7 @@ pub struct FileLandingEvent<'a> {
 
 /// The stream directory of an object name `raw/<raw_path>/_files/<stream>/<key>`.
 fn stream_of(name: &str) -> Option<&str> {
-    name.splitn(5, '/').nth(3)
+    name.split('/').nth(3)
 }
 
 /// Opens the sinks of `inner`, each watched for the observer.

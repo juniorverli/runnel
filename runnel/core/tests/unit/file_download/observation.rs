@@ -210,7 +210,8 @@ fn the_repeats_a_sink_made_are_said_as_retries_and_as_retried_attempts() {
         path: format!("mem://{NAME}"),
         generation: Some(1),
     };
-    // The name comes from the lookup that always comes first.
+    // The name comes from the lookup that always comes first. The scripted sink says its repeats on
+    // its first call, which is that lookup, so they come before the lookup's own attempt.
     sink.existing(NAME).unwrap();
     sink.seal(&created, &"a".repeat(64), 3, "audio/ogg")
         .unwrap();
@@ -221,7 +222,7 @@ fn the_repeats_a_sink_made_are_said_as_retries_and_as_retried_attempts() {
         max_attempts: 4,
     };
     assert_eq!(
-        recorder.signals()[1..],
+        recorder.signals(),
         [
             retried(1),
             attempt(
@@ -235,6 +236,7 @@ fn the_repeats_a_sink_made_are_said_as_retries_and_as_retried_attempts() {
                 AttemptResult::Retried,
                 Some(StorageClass::Server)
             ),
+            attempt(FileStage::Lookup, AttemptResult::Ok, None),
             attempt(FileStage::Seal, AttemptResult::Ok, None),
         ]
     );
