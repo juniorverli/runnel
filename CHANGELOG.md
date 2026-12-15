@@ -7,6 +7,10 @@ Releases are cut by `.github/workflows/release.yml`: before tagging `vX.Y.Z` (or
 
 ## [Unreleased]
 
+### Added
+
+- **Closed fields as OTLP log attributes.** The OTLP log record of an event carries `event`, `reason`, `error_code`, `pipeline_id`, `run_id`, `stream`, `file_key`, `step`, `component`, `trace_id` and `span_id` as attributes when the event has them (the key is the field name, no prefix), and its event name is the `event` field. A `null` field has no attribute, and a `file_key` over 256 bytes has none, while the event is still exported whole; the body is the full event as before, and the redaction of quality and `http_error` fields is unchanged. The stderr JSON line carries the same names as top-level keys, and [Observability](docs/operations/observability.md#reading-the-log-directly) shows `jq` queries that read them. Written without a build or a test run.
+
 ## [0.1.0] - 2026-12-15
 
 0.1.0 is 0.1.0-rc.3 with the changes below: the answer to the failed file landings of a production job. Everything else is as in rc.3.
