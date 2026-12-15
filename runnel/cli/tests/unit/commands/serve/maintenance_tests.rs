@@ -180,6 +180,7 @@ fn events_carry_counts_and_the_pipeline_and_nothing_else() {
             duration: Duration::from_millis(1234),
             collectors: Vec::new(),
         },
+        0,
     );
     assert_eq!(
         clean,
@@ -194,6 +195,7 @@ fn events_carry_counts_and_the_pipeline_and_nothing_else() {
             "stopped": false,
             "stopped_by": "none",
             "collectors": [],
+            "skipped_since_last_pass": 0,
             "duration_ms": 1234,
         })
     );
@@ -207,15 +209,17 @@ fn events_carry_counts_and_the_pipeline_and_nothing_else() {
             ..PassSummary::default()
         },
     ] {
-        assert_eq!(pass_event("c", &summary)["severity"], "WARNING");
+        assert_eq!(pass_event("c", &summary, 0)["severity"], "WARNING");
     }
     assert_eq!(
-        skipped_event("example-pipeline"),
+        skipped_event("example-pipeline", 1, 3600),
         json!({
             "severity": "INFO",
             "message": "runnel_maintenance_skipped",
             "pipeline_id": "example-pipeline",
             "reason": "run_active",
+            "consecutive_skips": 1,
+            "interval_seconds": 3600,
         })
     );
 }
@@ -261,7 +265,7 @@ fn a_failed_collector_reaches_the_event_with_its_reason_and_the_listed_count() {
         ],
         ..PassSummary::default()
     };
-    let event = pass_event("example-pipeline", &summary);
+    let event = pass_event("example-pipeline", &summary, 0);
     assert_eq!(event["severity"], "WARNING");
     assert_eq!(event["message"], "runnel_maintenance_pass");
     assert_eq!(event["stopped_by"], "time_budget");
@@ -281,7 +285,7 @@ fn a_failed_collector_alone_makes_the_pass_a_warning() {
         collectors: vec![collector("files", "failed", Some("storage_failed"), 4)],
         ..PassSummary::default()
     };
-    let event = pass_event("example-pipeline", &summary);
+    let event = pass_event("example-pipeline", &summary, 0);
     assert_eq!(event["severity"], "WARNING");
     assert_eq!(event["stopped_by"], "error");
 }
@@ -418,4 +422,79 @@ fn a_drained_tick_thread_counts_shutdown_and_a_panic_event_is_an_error() {
         ended_event("example-pipeline", "shutdown")["severity"],
         "INFO"
     );
+}
+
+#[test]
+fn the_first_and_second_skip_in_a_row_are_info_and_the_third_is_a_warning() {
+    let mut streak = SkipStreak::default();
+    let seen: Vec<Value> = (0..4)
+        .map(|_| skipped_event("example-pipeline", streak.skip(), 3600))
+        .collect();
+    let severities: Vec<_> = seen.iter().map(|event| event["severity"].clone()).collect();
+    assert_eq!(severities, ["INFO", "INFO", "WARNING", "WARNING"]);
+    let counts: Vec<_> = seen
+        .iter()
+        .map(|event| event["consecutive_skips"].clone())
+        .collect();
+    assert_eq!(counts, [1, 2, 3, 4]);
+    assert!(seen.iter().all(|event| event["interval_seconds"] == 3600));
+}
+
+#[test]
+fn a_pass_resets_the_streak_and_reports_how_many_ticks_it_followed() {
+    let mut streak = SkipStreak::default();
+    assert_eq!(streak.skip(), 1);
+    assert_eq!(streak.skip(), 2);
+    assert_eq!(streak.skip(), 3);
+    let after_gap = pass_event("example-pipeline", &PassSummary::default(), streak.reset());
+    assert_eq!(after_gap["skipped_since_last_pass"], 3);
+    // The next pass follows no skipped tick, and the next skip starts at one again.
+    let next = pass_event("example-pipeline", &PassSummary::default(), streak.reset());
+    assert_eq!(next["skipped_since_last_pass"], 0);
+    assert_eq!(
+        skipped_event("example-pipeline", streak.skip(), 3600)["severity"],
+        "INFO"
+    );
+}
+
+#[test]
+fn skips_seen_through_the_loop_escalate_and_reset_when_the_pass_runs() {
+    let slots = RunSlots::new(1);
+    let clock = JumpClock::new();
+    let pass = CountingPass::default();
+    let stopping = AtomicBool::new(false);
+    let mut held = Some(slots.try_acquire().unwrap());
+    let mut streak = SkipStreak::default();
+    let mut events = Vec::new();
+    run_loop(
+        &policy(),
+        &slots,
+        &pass,
+        &clock,
+        &stopping,
+        &mut |outcome| {
+            match outcome {
+                TickOutcome::SkippedRunActive => events.push(skipped_event(
+                    "example-pipeline",
+                    streak.skip(),
+                    INTERVAL.as_secs(),
+                )),
+                TickOutcome::Ran(summary) => {
+                    events.push(pass_event("example-pipeline", summary, streak.reset()));
+                    stopping.store(true, Ordering::SeqCst);
+                }
+            }
+            if events.len() == 3 {
+                held = None;
+            }
+        },
+    );
+    assert!(held.is_none());
+    let severities: Vec<_> = events
+        .iter()
+        .map(|event| event["severity"].clone())
+        .collect();
+    assert_eq!(severities, ["INFO", "INFO", "WARNING", "INFO"]);
+    assert_eq!(events[3]["message"], "runnel_maintenance_pass");
+    assert_eq!(events[3]["skipped_since_last_pass"], 3);
 }

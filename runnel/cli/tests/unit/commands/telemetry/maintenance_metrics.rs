@@ -107,7 +107,44 @@ fn a_skipped_tick_counts_as_a_pass_and_records_no_work() {
         .flat_map(|scope| scope.metrics())
         .map(|metric| metric.name().to_owned())
         .collect();
-    assert_eq!(names, ["runnel.maintenance.passes"]);
+    assert_eq!(
+        names
+            .iter()
+            .map(String::as_str)
+            .collect::<std::collections::BTreeSet<_>>(),
+        ["runnel.maintenance.passes", "runnel.maintenance.skipped"]
+            .into_iter()
+            .collect()
+    );
+}
+
+#[test]
+fn each_skipped_tick_counts_once_by_pipeline_and_a_pass_counts_none() {
+    let exporter = InMemoryMetricExporter::default();
+    let metrics = SdkMeterProvider::builder()
+        .with_periodic_exporter(exporter.clone())
+        .build();
+    let telemetry = Telemetry::with_providers(Default::default(), metrics.clone());
+    let tick = |outcome: &'static str| MaintenanceSummary {
+        pipeline_id: "example-pipeline",
+        outcome,
+        listed: 0,
+        deleted: 0,
+        deleted_bytes: 0,
+        errors: 0,
+        duration: Duration::ZERO,
+    };
+    for outcome in ["skipped", "skipped", "completed", "skipped"] {
+        telemetry.record_maintenance(&tick(outcome));
+    }
+    metrics.force_flush().unwrap();
+    let (unit, attributes, value) = exported(&exporter, "runnel.maintenance.skipped");
+    assert_eq!(unit, "{tick}");
+    assert_eq!(value, 3.0);
+    assert_eq!(
+        attributes,
+        [("pipeline_id".to_owned(), "example-pipeline".to_owned())]
+    );
 }
 
 /// Every data point of one instrument: its attributes and its value.

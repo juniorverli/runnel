@@ -8,6 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 pub(super) struct MaintenanceMetrics {
     passes: Counter<u64>,
+    skipped: Counter<u64>,
     listed: Counter<u64>,
     deleted: Counter<u64>,
     deleted_bytes: Counter<u64>,
@@ -26,6 +27,13 @@ impl MaintenanceMetrics {
                 .u64_counter("runnel.maintenance.passes")
                 .with_unit("{pass}")
                 .with_description("Maintenance ticks, by outcome ({pass})")
+                .build(),
+            skipped: meter
+                .u64_counter("runnel.maintenance.skipped")
+                .with_unit("{tick}")
+                .with_description(
+                    "Maintenance ticks skipped because a run held a slot ({tick})",
+                )
                 .build(),
             listed: meter
                 .u64_counter("runnel.maintenance.objects.listed")
@@ -91,6 +99,7 @@ impl MaintenanceMetrics {
         let by_outcome = [KeyValue::new("outcome", summary.outcome), pipeline];
         self.passes.add(1, &by_outcome);
         if summary.outcome == "skipped" {
+            self.skipped.add(1, &by_pipeline);
             return;
         }
         self.listed.add(summary.listed, &by_pipeline);
