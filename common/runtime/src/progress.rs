@@ -10,6 +10,14 @@ use sha2::Digest;
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
+/// What `runnel_partition_states_evicted` says to the operator. Entries of partitions the run did
+/// not resolve may still hold a cursor the stream needs: those partitions are read again from
+/// the start date, so a destination that appends can hold duplicates.
+const PARTITION_STATES_EVICTED_WARNING: &str = "Cursor entries were evicted to keep the stream's state within its size bound. Evicting unresolved entries can drop a cursor the run still needs: those partitions are read again from the start date, and append can contain duplicates. Narrow incremental.step or split the stream so fewer partitions are tracked at once.";
+
+/// What `runnel_partition_state_budget_exceeded` says to the operator.
+const PARTITION_STATE_BUDGET_WARNING: &str = "The stream's cursor state does not fit its size bound (one cursor value, or what must be kept, is larger than the bound, even with every evictable entry dropped), so the run failed. Narrow incremental.step or split the stream so fewer partitions are tracked at once.";
+
 /// How often a stream reports without a checkpoint.
 const PROGRESS_INTERVAL: Duration = Duration::from_secs(60);
 
@@ -166,6 +174,31 @@ impl<S> ProgressSink<S> {
             event["stream_sha256"] = serde_json::json!(self.stream_sha256.get(&stream_index));
             (self.emit)(event);
         }
+    }
+
+    /// An event about a stream's cursor state: the run, the pipeline, the stream's name and
+    /// digest, the size of the state and the bound it is held to. Never a partition key.
+    fn partition_state_event(
+        &self,
+        severity: &str,
+        name: &str,
+        stream_index: usize,
+        state_bytes: usize,
+    ) -> Value {
+        let mut event = serde_json::json!({
+            "severity": severity,
+            "message": name,
+            "run_id": self.run_id,
+            "pipeline_id": self.pipeline_id,
+            "stream_index": stream_index,
+            "stream_sha256": self.stream_sha256.get(&stream_index),
+            "state_bytes": state_bytes,
+            "limit_bytes": runnel_core::commit::MAX_CURSOR_STATE_BYTES,
+        });
+        if let Some((stream, _, _)) = self.stream_context.get(&stream_index) {
+            event["stream"] = serde_json::json!(stream);
+        }
+        event
     }
 
     fn report(&mut self, stream_index: usize) {
@@ -387,6 +420,53 @@ impl<S: RecordSink> RecordSink for ProgressSink<S> {
                 Value::String(runnel_core::execution::PARTITION_STATE_EVICTION_WARNING.into());
             (self.emit)(event);
         }
+    }
+
+    fn partition_state_evictions(
+        &mut self,
+        stream_index: usize,
+        evictions: runnel_core::execution::PartitionEvictions,
+    ) {
+        self.inner
+            .partition_state_evictions(stream_index, evictions);
+        if evictions.total() == 0 {
+            return;
+        }
+        #[cfg(feature = "otel")]
+        runnel_core::telemetry::partition_states_evicted(
+            &self.pipeline_id,
+            evictions.unresolved,
+            evictions.oldest,
+        );
+        let mut event = self.partition_state_event(
+            "WARNING",
+            "runnel_partition_states_evicted",
+            stream_index,
+            evictions.state_bytes,
+        );
+        event["unresolved"] = serde_json::json!(evictions.unresolved);
+        event["oldest"] = serde_json::json!(evictions.oldest);
+        event["warning"] = Value::String(PARTITION_STATES_EVICTED_WARNING.into());
+        (self.emit)(event);
+    }
+
+    fn partition_state_budget_exceeded(
+        &mut self,
+        stream_index: usize,
+        state_bytes: usize,
+        limit_bytes: usize,
+    ) {
+        self.inner
+            .partition_state_budget_exceeded(stream_index, state_bytes, limit_bytes);
+        let mut event = self.partition_state_event(
+            "ERROR",
+            "runnel_partition_state_budget_exceeded",
+            stream_index,
+            state_bytes,
+        );
+        event["limit_bytes"] = serde_json::json!(limit_bytes);
+        event["warning"] = Value::String(PARTITION_STATE_BUDGET_WARNING.into());
+        (self.emit)(event);
     }
 
     fn budget_refused(

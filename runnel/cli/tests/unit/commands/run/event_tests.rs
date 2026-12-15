@@ -142,6 +142,63 @@ fn a_budget_refusal_is_an_error_event_naming_the_limit_and_its_settings() {
     assert!(event["stream_sha256"].is_string());
 }
 
+/// A stream that evicted cursor entries, or whose cursor state does not fit its bound, says so in
+/// its own event: the closed fields are top-level keys of the line that is printed.
+#[cfg(feature = "gcs")]
+#[test]
+fn evicted_and_unfit_cursor_states_are_events_with_their_fields_at_the_top_level() {
+    use runnel_core::execution::{PartitionEvictions, RecordSink};
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let captured = Rc::clone(&events);
+    let mut sink = progress::ProgressSink::new(
+        Discard,
+        "run-1",
+        "conn",
+        [(3, "[null,\"items\"]")],
+        Box::new(move |event| captured.borrow_mut().push(event)),
+    )
+    .with_stream_context([(3, "items".to_owned(), "path".to_owned(), "raw".to_owned())]);
+    sink.partition_state_evictions(
+        3,
+        PartitionEvictions {
+            unresolved: 5,
+            oldest: 2,
+            state_bytes: 60_000,
+        },
+    );
+    // A stream that evicted nothing reports nothing.
+    sink.partition_state_evictions(3, PartitionEvictions::default());
+    sink.partition_state_budget_exceeded(3, 70_000, 65_536);
+    let events = events.borrow();
+    assert_eq!(events.len(), 2, "one event each: {events:?}");
+
+    let evicted = runnel_runtime::log::format_event(&events[0]);
+    assert_eq!(evicted["event"], "runnel_partition_states_evicted");
+    assert_eq!(evicted["severity"], "WARNING");
+    assert_eq!(evicted["run_id"], "run-1");
+    assert_eq!(evicted["pipeline_id"], "conn");
+    assert_eq!(evicted["stream"], "items");
+    assert_eq!(evicted["unresolved"], 5);
+    assert_eq!(evicted["oldest"], 2);
+    assert_eq!(evicted["state_bytes"], 60_000);
+    assert_eq!(
+        evicted["limit_bytes"],
+        runnel_core::commit::MAX_CURSOR_STATE_BYTES
+    );
+    // The event says unresolved entries can drop a cursor the run needs, and what to do.
+    let warning = evicted["warning"].as_str().unwrap();
+    assert!(warning.contains("Evicting unresolved entries can drop a cursor"));
+    assert!(warning.contains("incremental.step"));
+
+    let exceeded = runnel_runtime::log::format_event(&events[1]);
+    assert_eq!(exceeded["event"], "runnel_partition_state_budget_exceeded");
+    assert_eq!(exceeded["severity"], "ERROR");
+    assert_eq!(exceeded["pipeline_id"], "conn");
+    assert_eq!(exceeded["stream"], "items");
+    assert_eq!(exceeded["state_bytes"], 70_000);
+    assert_eq!(exceeded["limit_bytes"], 65_536);
+}
+
 #[test]
 fn at_error_level_a_successful_run_is_silent_and_a_failed_run_is_kept() {
     let succeeded = lifecycle("succeeded", None);
