@@ -7,7 +7,6 @@ Releases are cut by `.github/workflows/release.yml`: before tagging `vX.Y.Z` (or
 
 ## [Unreleased]
 
-<<<<<<< HEAD
 ### Changed
 
 - **Three commit failures report their own code (a change of reported code).** A run that failed in the commit protocol reported `commit_failed` for three different causes. It now reports the cause, as `error_code` of the `runnel_run_terminal` and `runnel_run_lifecycle` events, in the `--json` result, and in the `runnel.error_code` attribute of the run span:
@@ -19,6 +18,7 @@ Releases are cut by `.github/workflows/release.yml`: before tagging `vX.Y.Z` (or
   | The control pointer would exceed its size limit | `commit_failed` | `commit_pointer_too_large` |
 
   `commit_failed` stays the code of every other commit failure. The terminal record a run stores keeps `commit_failed` for these three causes (the stored set of codes is unchanged, so an older binary still reads it): a replay of the same idempotency key, and `runnel status`, report `commit_failed`. A monitor or orchestrator that matches `commit_failed` for these causes must also match the three new codes. The three are registered in the diagnostics reference, and `transport_kind` of a `commit_concurrent_modification` failure is `storage` (the arm that was meant to do this named a code that was never reported, and is fixed). Written without a build or a test run.
+- **Three events now pass the shared emitter.** `runnel_serve_unauthorized`, `runnel_store_etag_unreadable` and `runnel_panic` were written straight to stderr and never exported. The first two now follow the level filter and the log export (`--log-level error` hides the unauthorized warning), and the unauthorized event gains `reason` (`token_rejected`). The etag line goes to the process's event sink, the one the run index warnings use (`runnel_core::commit::emit_process_event_line`), and so gains `event`, `level` and a summary `message` when that sink is the emitter. The panic line is unchanged on stderr and gains `event` and `level`; it is also exported when the log export is on. Written without a build or a test run.
 
 ### Added
 
@@ -39,17 +39,9 @@ Releases are cut by `.github/workflows/release.yml`: before tagging `vX.Y.Z` (or
   - `FileSink` gains three methods with defaults (`take_retries`, `storage_class`, `retrying`), `RequestObserver` gains `file_landing`, and the file stage wraps the sinks of the run's observer. `FileReason` moved to its own file. Documented in [Observability](docs/operations/observability.md#file-landing-signals) and [File landing failures](docs/operations/run-status-and-logs.md#file-landing-failures).
   - Not in this change: `runnel serve` in single-pipeline mode does not yet forward `runnel_file_retry`, `storage_class` or `worker_errors` from its `run` child; that is the allow-list work of a later unit. Written without a build or a test run.
 - **A maintenance pass says why a collector failed.** `runnel_maintenance_pass` now carries `collectors` (one entry per collector that applies: `collector`, `outcome` of `completed`, `failed` or `not_attempted`, `listed`, `deleted` and a closed `reason` when it failed, stopped early or did not start) and `stopped_by` (`none`, `time_budget`, `object_limit`, `cancelled`, `error`). The reasons are `history_deadline_exceeded`, `storage_failed`, `gc_object_limit_exceeded`, `budget_exhausted`, `cancelled` and `other`; the collector's failure class is no longer lost, a staging collection that stopped early reports why, and a collector skipped because the budget ran out is reported as `not_attempted`. A failed collector keeps the `listed` count it has. New instruments: `runnel.maintenance.collector.failures{pipeline_id, collector, reason}`, `runnel.maintenance.collector.not_attempted{pipeline_id, collector}` and the gauge `runnel.maintenance.last_success{pipeline_id}`. The tick thread now runs under `catch_unwind`: a panic logs `runnel_maintenance_ended` (`ERROR`, `reason: panic`) and counts `runnel.maintenance.ended{pipeline_id, reason}`, a normal drain counts `reason: shutdown`. Written without a build or a test run.
-=======
-### Added
-
 - **The serve relay forwards more of a child's events and fields.** `runnel serve` with one pipeline now keeps `history_error` (its failure class and counts), `code`, `limit`, `remedy`, `dedup_buffer_limit_bytes`, `spill_configured` and `stream` (now on every forwarded event, not only `runnel_run_progress`) from the child's events, each only in its closed shape. It also forwards `runnel_run_index_collection`, `runnel_raw_folder_refused`, `runnel_flat_parts_publication_pending`, `runnel_store_etag_unreadable`, `runnel_partition_states_evicted`, `runnel_partition_state_budget_exceeded` and `runnel_file_retry`, with the fields `deleted`, `failed`, `operator_action`, `provider`, `operation`, `object`, `unresolved`, `oldest`, `state_bytes`, `limit_bytes`, `warning`, `storage_class`, `stage`, `attempt`, `max_attempts` and `worker_errors`. Until now the 10 s history-deadline diagnostic never reached the service log. The code is in a new file, `serve/relay.rs`. Written without a build or a test run.
 - **Events for a refused or unavailable answer.** `runnel_serve_busy` (`WARNING`) for `503 service_busy` and `runnel_serve_runtime_unavailable` (`ERROR`) for `500 runtime_unavailable`, each with a closed `reason` and the `pipeline_id` of a service of one pipeline, at most 5 per second of each kind. The service assigns no request ID, so they carry none. The counter `runnel.serve.requests{outcome}` counts every answer of a service of one pipeline when its telemetry is on (a maintenance block is configured); a serve project does not count it yet.
 - **The environment of the child, written down.** [Observability](docs/operations/observability.md#runnel-serve-the-child-the-relay-and-the-events-of-the-service) says that the `run` child inherits the whole environment, so it exports its own signals, and lists the known gap above.
-
-### Changed
-
-- **Three events now pass the shared emitter.** `runnel_serve_unauthorized`, `runnel_store_etag_unreadable` and `runnel_panic` were written straight to stderr and never exported. The first two now follow the level filter and the log export (`--log-level error` hides the unauthorized warning), and the unauthorized event gains `reason` (`token_rejected`). The etag line goes to the process's event sink, the one the run index warnings use (`runnel_core::commit::emit_process_event_line`), and so gains `event`, `level` and a summary `message` when that sink is the emitter. The panic line is unchanged on stderr and gains `event` and `level`; it is also exported when the log export is on. Written without a build or a test run.
->>>>>>> juniorverli/t4-serve-relay-events
 
 ## [0.1.0] - 2026-12-15
 
