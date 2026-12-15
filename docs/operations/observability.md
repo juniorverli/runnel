@@ -206,8 +206,9 @@ yet: its routes answer through the same code, but the project's own telemetry is
 `runnel_webhook_listening`, `runnel_webhook_counters`, `runnel_run_index_collection`,
 `runnel_raw_folder_refused`, `runnel_flat_parts_publication_pending`,
 `runnel_store_etag_unreadable`, `runnel_partition_states_evicted`,
-`runnel_partition_state_budget_exceeded` and `runnel_file_retry`. Any other event, and any line that
-is not JSON, is dropped.
+`runnel_partition_state_budget_exceeded`, `runnel_file_retry`, `runnel_transform_serve_unauthorized`,
+`runnel_transform_serve_rejected` and `runnel_transform_serve_receive_failed`. Any other event, and any
+line that is not JSON, is dropped.
 
 **Relayed fields.** A forwarded event keeps only fields on the closed list, and each value must have
 its closed shape or the field is dropped (the event stays):
@@ -617,6 +618,10 @@ jq -c 'select(.worker_errors != null) | {reason, storage_class, file_key, worker
 | Meter | Name | Type | Unit | Attributes |
 | --- | --- | --- | --- | --- |
 | `runnel-transform` | `transform.commands` | counter | `{command}` | `operation`, `outcome` |
+| `runnel-transform` | `transform.run.records` | counter | `{record}` | `pipeline_id`, `outcome` |
+| `runnel-transform` | `transform.run.duration` | histogram | `s` | `pipeline_id`, `outcome` |
+| `runnel-transform` | `transform.serve.rejections` | counter | `{request}` | `reason` |
+| `runnel-transform` | `transform.serve.receive_failures` | counter | `{failure}` | none |
 | `runnel-enrich` | `enrich.commands` | counter | `{command}` | `operation`, `outcome` |
 | `runnel-enrich` | `enrich.model.calls` | counter | `{call}` | `mode` (`plan`, `run`) |
 | `runnel-enrich` | `enrich.model.tokens` | counter | `{token}` | `mode`, `direction` (`input`, `output`) |
@@ -629,6 +634,57 @@ Each run admitted by `runnel-transform serve` creates a `transform.run` child of
 Runnel Enrich plans contribute estimates, and runs contribute their
 reported usage. Prompt and row content stay out of telemetry. MCP spans and counters use
 the compiled tool catalog and carry neither tool arguments nor tool results.
+
+### Transform run and service signals
+
+`runnel-transform run` and the runs `runnel-transform serve` admits count what each run committed and
+how long it took, and `serve` says why it refused a request. Nothing here holds a request body, a
+row value, a file path, a token or error text.
+
+| Instrument | What it counts | Labels |
+| --- | --- | --- |
+| `transform.run.records` | the records a run committed, once when the run ends | `pipeline_id`, `outcome` |
+| `transform.run.duration` | the wall time of a run, from its start to its terminal state, in seconds | `pipeline_id`, `outcome` |
+| `transform.serve.rejections` | each request `serve` refused with a `401` or a `400` | `reason` |
+| `transform.serve.receive_failures` | each failure of the listener's receive, which stops the service | none |
+
+| Label | Values |
+| --- | --- |
+| `outcome` | `succeeded`, `failed`, `cancelled`, `reused` (a stored outcome returned for the same idempotency key; no records are counted, the run did no work), `idle`, `unknown` (the commit outcome could not be read back). A value outside this set is counted as `unknown`. |
+| `reason` | `token_rejected` (`401`), `invalid_body` (`400`: the body could not be read), `invalid_commit_event` (`400`: a malformed commit event, an unsupported event version, or empty identifiers), `invalid_trigger` (`400`: the trigger the event makes is not valid) |
+| `pipeline_id` | the pipeline the run executes; one series for each pipeline of the process |
+
+A run that stops before it has a pipeline (an invalid configuration, a missing secret backend: exit
+code 2) is counted by `transform.commands` with the outcome `failed`, and has no `transform.run.*`
+point. `serve` counts every refusal; it logs at most 5 events of each kind a second (the `401`s and
+the `400`s are limited apart), and the next event of a kind carries `suppressed`, the number held
+back.
+
+| Event | Severity | Fields | When |
+| --- | --- | --- | --- |
+| `runnel_transform_serve_unauthorized` | `WARNING` | `pipeline_id`, `component` (`serve`), `step` (`authenticate`), `reason` (`token_rejected`), `method`, `route` (`/commit` or `other`), `suppressed` | a request failed the token check and was answered `401` |
+| `runnel_transform_serve_rejected` | `WARNING` | `pipeline_id`, `component` (`serve`), `step`, `reason`, `method`, `route`, `suppressed` | a request was answered `400`. `step` and `reason`: `read_body` and `invalid_body`, `decode_event` and `invalid_commit_event`, `build_trigger` and `invalid_trigger` |
+| `runnel_transform_serve_receive_failed` | `ERROR` | `pipeline_id`, `component` (`serve`), `step` (`receive`), `reason` (`receive_failed`) | the listener failed to receive; the service stops with exit code 2 and the line `serve_receive_failed` |
+
+`runnel_transform_serve_unauthorized` replaces the line `transform_serve_unauthorized`, which was
+written straight to stderr: it now passes the level filter (`--log-level error` hides it), the log
+export and the `component`, `step` and `reason` fields. The `route` is one of two fixed labels, never
+the request's own path or query, and no header or body is logged. Every field is a top-level key of
+the stderr JSON line, with the name it has here. The three events are on the
+[serve relay](#runnel-serve-the-child-the-relay-and-the-events-of-the-service) list. `runnel serve`
+starts `runnel-transform run`, which writes none of them, so the entry is for a child that does; the
+relay keeps `pipeline_id`, `component`, `step` and `reason` of them and drops `method`, `route` and
+`suppressed`.
+
+Reading the log directly (not run against a sample line yet):
+
+```sh
+# Refused requests of the transform service, by reason
+jq -r 'select(.event | startswith("runnel_transform_serve_")) | [.event, .reason, .step] | @tsv' serve.log | sort | uniq -c
+
+# The service stopping
+jq -c 'select(.event == "runnel_transform_serve_receive_failed") | {pipeline_id, step, reason}' serve.log
+```
 
 ## Attribution
 

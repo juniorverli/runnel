@@ -14,5 +14,6 @@ pub mod describe;
 pub mod develop;
 pub mod runner;
 pub mod serve;
+pub mod telemetry;
 pub mod transform;
 pub mod validate;

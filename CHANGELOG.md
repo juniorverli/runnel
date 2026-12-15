@@ -7,6 +7,14 @@ Releases are cut by `.github/workflows/release.yml`: before tagging `vX.Y.Z` (or
 
 ## [Unreleased]
 
+### Added
+
+- **`runnel-transform` counts each run and says why `serve` refuses a request.** `transform.run.records` (the records a run committed) and `transform.run.duration` (its wall time, in seconds) carry `pipeline_id` and `outcome` (`succeeded`, `failed`, `cancelled`, `reused`, `idle`, `unknown`; a stored outcome returned for the same key counts no records). `transform.serve.rejections{reason}` counts the `401` and `400` answers of `runnel-transform serve` (`token_rejected`, `invalid_body`, `invalid_commit_event`, `invalid_trigger`) and `transform.serve.receive_failures` counts a failed receive. The events `runnel_transform_serve_rejected` (`WARNING`, for a `400`) and `runnel_transform_serve_receive_failed` (`ERROR`, the listener failed and the service stops) are new, each with a closed `reason`, `component` and `step`, and are written through the shared emitter, so they follow the level filter and the log export. The three events of `runnel-transform serve` join the serve relay list. No request body, row value, file path, token or error text is a label or a field. Written without a build or a test run.
+
+### Changed
+
+- **The `401` event of `runnel-transform serve` is `runnel_transform_serve_unauthorized`.** The line `transform_serve_unauthorized` was written straight to stderr and never exported. The event now passes the level filter (`--log-level error` hides it) and the log export, and gains `pipeline_id`, `component` (`serve`), `step` (`authenticate`) and `reason` (`token_rejected`) beside `method`, `route` and `suppressed`. A reader that matched the old `message` must match the new one. Written without a build or a test run.
+
 ## [0.1.1] - 2026-12-15
 
 ### Changed

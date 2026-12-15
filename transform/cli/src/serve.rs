@@ -20,6 +20,7 @@ use serde_json::Value;
 use tiny_http::{Header, Method, Request, Response, Server, StatusCode};
 
 use crate::command::{self, Collect, ProcessStores, RunArgs};
+use crate::telemetry;
 
 const MAX_REQUEST_BYTES: u64 = 1024 * 1024;
 const TOKEN_ENV: &str = "RUNNEL_TRANSFORM_SERVE_TOKEN";
@@ -112,10 +113,50 @@ impl ServeAuth {
     }
 }
 
-/// The structured warning for a refused request. It names the method and one of the fixed route
-/// labels, never the request's own URL, which a caller controls and could fill with a credential.
-/// No header is logged.
-fn unauthorized_event(method: &Method, url: &str, suppressed: u64) -> String {
+/// The component every event of `runnel-transform serve` names.
+const COMPONENT: &str = "serve";
+
+const UNAUTHORIZED_EVENT: &str = "runnel_transform_serve_unauthorized";
+const REJECTED_EVENT: &str = "runnel_transform_serve_rejected";
+const RECEIVE_FAILED_EVENT: &str = "runnel_transform_serve_receive_failed";
+
+/// How a refused request is logged and counted: the event, the closed reason and the step of the
+/// request that stopped it. Only the answers below are covered: a `401` and the three `400`s.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Rejected {
+    event: &'static str,
+    /// A member of [`telemetry::REJECTION_REASONS`].
+    reason: &'static str,
+    step: &'static str,
+}
+
+/// The logging and counting of the answer `(code, reason)`, or `None` for an answer that is neither
+/// a `401` nor one of the `400`s the request decoding gives.
+fn rejection(code: u16, reason: &str) -> Option<Rejected> {
+    let (event, reason, step) = match (code, reason) {
+        (401, "unauthorized") => (UNAUTHORIZED_EVENT, "token_rejected", "authenticate"),
+        (400, "invalid_body") => (REJECTED_EVENT, "invalid_body", "read_body"),
+        (400, "invalid_commit_event") => (REJECTED_EVENT, "invalid_commit_event", "decode_event"),
+        (400, "invalid_trigger") => (REJECTED_EVENT, "invalid_trigger", "build_trigger"),
+        _ => return None,
+    };
+    Some(Rejected {
+        event,
+        reason,
+        step,
+    })
+}
+
+/// The structured warning for a refused request. It names the method, one of the fixed route
+/// labels, the closed reason, the component and the step, never the request's own URL, which a
+/// caller controls and could fill with a credential, and no header or body.
+fn rejection_event(
+    rejected: &Rejected,
+    method: &Method,
+    url: &str,
+    pipeline_id: &str,
+    suppressed: u64,
+) -> Value {
     let route = if url.split('?').next() == Some("/commit") {
         "/commit"
     } else {
@@ -123,33 +164,84 @@ fn unauthorized_event(method: &Method, url: &str, suppressed: u64) -> String {
     };
     let mut event = serde_json::json!({
         "severity": "WARNING",
-        "message": "transform_serve_unauthorized",
+        "message": rejected.event,
+        "pipeline_id": pipeline_id,
+        "component": COMPONENT,
+        "step": rejected.step,
+        "reason": rejected.reason,
         "method": method.as_str(),
         "route": route,
     });
     if suppressed > 0 {
         event["suppressed"] = suppressed.into();
     }
-    event.to_string()
+    event
 }
 
-/// At most this many refused requests are logged per second; the others are counted.
-const UNAUTHORIZED_LOGS_PER_SECOND: u32 = 5;
+/// The structured error for the failure of the listener's receive, which stops the service.
+fn receive_failed_event(pipeline_id: &str) -> Value {
+    serde_json::json!({
+        "severity": "ERROR",
+        "message": RECEIVE_FAILED_EVENT,
+        "pipeline_id": pipeline_id,
+        "component": COMPONENT,
+        "step": "receive",
+        "reason": "receive_failed",
+    })
+}
+
+/// At most this many refused requests of one kind are logged per second; the others are counted.
+const REJECTION_LOGS_PER_SECOND: u32 = 5;
 
 static UNAUTHORIZED_LOG: runnel_core::serve_auth::LogLimiter =
-    runnel_core::serve_auth::LogLimiter::new(UNAUTHORIZED_LOGS_PER_SECOND);
+    runnel_core::serve_auth::LogLimiter::new(REJECTION_LOGS_PER_SECOND);
 
-/// The line to log for a refused request, or `None` when this second's budget is spent. The next
-/// line that is logged carries the count of the ones that were not.
-fn limited_unauthorized_event(
+static REJECTED_LOG: runnel_core::serve_auth::LogLimiter =
+    runnel_core::serve_auth::LogLimiter::new(REJECTION_LOGS_PER_SECOND);
+
+/// The event to log for a refused request, or `None` when this second's budget for its kind is
+/// spent. The next event that is logged carries the count of the ones that were not.
+fn limited_rejection_event(
     limiter: &runnel_core::serve_auth::LogLimiter,
     now: std::time::Instant,
+    rejected: &Rejected,
     method: &Method,
     url: &str,
-) -> Option<String> {
+    pipeline_id: &str,
+) -> Option<Value> {
     limiter
         .admit(now)
-        .map(|suppressed| unauthorized_event(method, url, suppressed))
+        .map(|suppressed| rejection_event(rejected, method, url, pipeline_id, suppressed))
+}
+
+/// Counts the answer `(code, reason)` when it is a refusal and logs it within the rate limit. The
+/// counter counts every refusal, the log only what the limit admits.
+fn observe_rejection(code: u16, reason: &str, method: &Method, url: &str, pipeline_id: &str) {
+    let Some(rejected) = rejection(code, reason) else {
+        return;
+    };
+    telemetry::rejected(rejected.reason);
+    let limiter = if rejected.event == UNAUTHORIZED_EVENT {
+        &UNAUTHORIZED_LOG
+    } else {
+        &REJECTED_LOG
+    };
+    if let Some(event) = limited_rejection_event(
+        limiter,
+        std::time::Instant::now(),
+        &rejected,
+        method,
+        url,
+        pipeline_id,
+    ) {
+        emit_event(&event);
+    }
+}
+
+/// The one place the events of this service reach the shared emitter: the level filter, the
+/// `severity` and `level` fields, the summary `message` and the log export.
+fn emit_event(event: &Value) {
+    runnel_runtime::log::emit(event);
 }
 
 /// Answer `request` with `code` and `body`. A `401` carries `WWW-Authenticate: Bearer`.
@@ -233,10 +325,15 @@ fn serve_inner(args: &ServeArgs) -> Result<(), String> {
         ..RunArgs::default()
     };
     while !cancellation::is_cancelled() {
-        let Some(mut request) = server
-            .recv_timeout(Duration::from_millis(250))
-            .map_err(|_| "serve_receive_failed".to_owned())?
-        else {
+        let received = match server.recv_timeout(Duration::from_millis(250)) {
+            Ok(received) => received,
+            Err(_) => {
+                telemetry::receive_failed();
+                emit_event(&receive_failed_event(&loaded.pipeline_id));
+                return Err("serve_receive_failed".to_owned());
+            }
+        };
+        let Some(mut request) = received else {
             continue;
         };
         let (code, response) = match route(&mut request, auth.as_ref(), &rules) {
@@ -261,7 +358,16 @@ fn serve_inner(args: &ServeArgs) -> Result<(), String> {
                 }
             }
             Ok(None) => (204, status("ignored")),
-            Err((code, reason)) => (code, status(reason)),
+            Err((code, reason)) => {
+                observe_rejection(
+                    code,
+                    reason,
+                    request.method(),
+                    request.url(),
+                    &loaded.pipeline_id,
+                );
+                (code, status(reason))
+            }
         };
         let body = if code == 204 {
             String::new()
@@ -294,15 +400,8 @@ fn route(
             .find(|header| header.field.equiv(name))
             .map(|header| header.value.as_str())
     };
+    // The caller of `route` counts and logs every refusal it returns.
     if auth.is_some_and(|auth| !auth.authorizes(request)) {
-        if let Some(line) = limited_unauthorized_event(
-            &UNAUTHORIZED_LOG,
-            std::time::Instant::now(),
-            request.method(),
-            request.url(),
-        ) {
-            eprintln!("{line}");
-        }
         return Err((401, "unauthorized"));
     }
     if request.url() != "/commit" {
@@ -567,11 +666,20 @@ mod tests {
                 .contains("www-authenticate: bearer"),
             "{response}"
         );
-        let log = unauthorized_event(&Method::Post, &format!("/{CURRENT}?access={CURRENT}"), 0);
+        let unauthorized = rejection(401, "unauthorized").unwrap();
+        let log = rejection_event(
+            &unauthorized,
+            &Method::Post,
+            &format!("/{CURRENT}?access={CURRENT}"),
+            "derived",
+            0,
+        )
+        .to_string();
         let event: Value = serde_json::from_str(&log).unwrap();
-        assert_eq!(event["message"], "transform_serve_unauthorized");
+        assert_eq!(event["message"], "runnel_transform_serve_unauthorized");
         assert_eq!(event["route"], "other");
-        let known = unauthorized_event(&Method::Post, "/commit?a=b", 0);
+        let known =
+            rejection_event(&unauthorized, &Method::Post, "/commit?a=b", "derived", 0).to_string();
         assert!(known.contains(r#""route":"/commit""#), "{known}");
         for end in 4..=CURRENT.len() {
             let prefix = &CURRENT[..end];
@@ -613,23 +721,135 @@ mod tests {
         let limiter = runnel_core::serve_auth::LogLimiter::new(5);
         let start = Instant::now();
         let url = format!("/{CURRENT}?access={CURRENT}");
-        let lines: Vec<String> = (0..200)
-            .filter_map(|_| limited_unauthorized_event(&limiter, start, &Method::Post, &url))
+        let rejected = rejection(401, "unauthorized").unwrap();
+        let events: Vec<Value> = (0..200)
+            .filter_map(|_| {
+                limited_rejection_event(&limiter, start, &rejected, &Method::Post, &url, "derived")
+            })
             .collect();
-        assert_eq!(lines.len(), 5);
-        assert!(lines.iter().all(|line| !line.contains("suppressed")));
-        let next = limited_unauthorized_event(
+        assert_eq!(events.len(), 5);
+        assert!(events.iter().all(|event| event.get("suppressed").is_none()));
+        let next = limited_rejection_event(
             &limiter,
             start + Duration::from_secs(1),
+            &rejected,
             &Method::Post,
             &url,
+            "derived",
         )
         .unwrap();
-        let event: Value = serde_json::from_str(&next).unwrap();
-        assert_eq!(event["suppressed"], 195);
+        assert_eq!(next["suppressed"], 195);
+        let line = next.to_string();
         for end in 4..=CURRENT.len() {
-            assert!(!next.contains(&CURRENT[..end]), "line holds a token prefix");
+            assert!(!line.contains(&CURRENT[..end]), "line holds a token prefix");
         }
+    }
+
+    #[test]
+    fn only_a_401_and_the_three_400_answers_are_rejections_with_a_closed_reason_and_step() {
+        let mut seen = Vec::new();
+        for (code, reason, event, expected, step) in [
+            (
+                401,
+                "unauthorized",
+                "runnel_transform_serve_unauthorized",
+                "token_rejected",
+                "authenticate",
+            ),
+            (
+                400,
+                "invalid_body",
+                "runnel_transform_serve_rejected",
+                "invalid_body",
+                "read_body",
+            ),
+            (
+                400,
+                "invalid_commit_event",
+                "runnel_transform_serve_rejected",
+                "invalid_commit_event",
+                "decode_event",
+            ),
+            (
+                400,
+                "invalid_trigger",
+                "runnel_transform_serve_rejected",
+                "invalid_trigger",
+                "build_trigger",
+            ),
+        ] {
+            let rejected = rejection(code, reason).unwrap();
+            assert_eq!(rejected.event, event);
+            assert_eq!(rejected.reason, expected);
+            assert_eq!(rejected.step, step);
+            assert!(telemetry::REJECTION_REASONS.contains(&rejected.reason));
+            seen.push(rejected.reason);
+        }
+        seen.sort_unstable();
+        let mut all = telemetry::REJECTION_REASONS.to_vec();
+        all.sort_unstable();
+        assert_eq!(seen, all, "every counted reason has an answer");
+        for (code, reason) in [
+            (404, "not_found"),
+            (405, "method_not_allowed"),
+            (413, "body_too_large"),
+            (400, "unauthorized"),
+            (401, "invalid_body"),
+            (400, "canary-reason"),
+        ] {
+            assert_eq!(rejection(code, reason), None, "{code} {reason}");
+        }
+        // The reasons `route` and its helpers return for a 400 are the ones listed here.
+        assert_eq!(read_body(&b"{}"[..]).map(|body| body.len()), Ok(2));
+        assert_eq!(
+            decode_commit(Some(RUN_COMMITTED_EVENT_TYPE), Some("0.3"), b"{}"),
+            Err((400, "invalid_commit_event"))
+        );
+    }
+
+    #[test]
+    fn a_400_event_is_a_warning_with_component_step_and_reason_and_holds_no_request_text() {
+        let rejected = rejection(400, "invalid_commit_event").unwrap();
+        let url = format!("/commit?access={CURRENT}");
+        let event = rejection_event(&rejected, &Method::Post, &url, "derived", 0);
+        assert_eq!(event["severity"], "WARNING");
+        assert_eq!(event["message"], "runnel_transform_serve_rejected");
+        assert_eq!(event["component"], "serve");
+        assert_eq!(event["step"], "decode_event");
+        assert_eq!(event["reason"], "invalid_commit_event");
+        assert_eq!(event["pipeline_id"], "derived");
+        assert_eq!(event["method"], "POST");
+        assert_eq!(event["route"], "/commit");
+        assert!(event.get("suppressed").is_none());
+        let line = event.to_string();
+        for end in 4..=CURRENT.len() {
+            assert!(
+                !line.contains(&CURRENT[..end]),
+                "event holds {end} bytes of a token"
+            );
+        }
+        // The shared formatter keeps every closed field and adds `event` and `level`.
+        let formatted = runnel_runtime::log::format_event(&event);
+        assert_eq!(formatted["event"], "runnel_transform_serve_rejected");
+        assert_eq!(formatted["level"], "WARN");
+        for field in ["component", "step", "reason", "pipeline_id", "route"] {
+            assert_eq!(formatted[field], event[field], "{field}");
+        }
+    }
+
+    #[test]
+    fn a_receive_failure_is_an_error_with_component_step_and_reason() {
+        let event = receive_failed_event("derived");
+        assert_eq!(event["severity"], "ERROR");
+        assert_eq!(event["message"], "runnel_transform_serve_receive_failed");
+        assert_eq!(event["component"], "serve");
+        assert_eq!(event["step"], "receive");
+        assert_eq!(event["reason"], "receive_failed");
+        assert_eq!(event["pipeline_id"], "derived");
+        assert_eq!(event.as_object().unwrap().len(), 6, "{event}");
+        let formatted = runnel_runtime::log::format_event(&event);
+        assert_eq!(formatted["event"], "runnel_transform_serve_receive_failed");
+        assert_eq!(formatted["level"], "ERROR");
     }
 
     #[test]

@@ -16,6 +16,9 @@ fn the_list_carries_the_events_the_relay_added_once_each() {
         "runnel_partition_states_evicted",
         "runnel_partition_state_budget_exceeded",
         "runnel_file_retry",
+        "runnel_transform_serve_unauthorized",
+        "runnel_transform_serve_rejected",
+        "runnel_transform_serve_receive_failed",
     ] {
         assert_eq!(
             FORWARDED_EVENTS
@@ -502,4 +505,55 @@ fn file_retry_fields_of_another_shape_are_dropped() {
     ] {
         assert!(event.get(key).is_none(), "{key}: {event}");
     }
+}
+
+#[test]
+fn the_transform_service_events_are_forwarded_with_their_closed_fields_only() {
+    for (name, severity, step, reason) in [
+        (
+            "runnel_transform_serve_unauthorized",
+            "WARNING",
+            "authenticate",
+            "token_rejected",
+        ),
+        (
+            "runnel_transform_serve_rejected",
+            "WARNING",
+            "decode_event",
+            "invalid_commit_event",
+        ),
+        (
+            "runnel_transform_serve_receive_failed",
+            "ERROR",
+            "receive",
+            "receive_failed",
+        ),
+    ] {
+        let event = forwarded(&json!({
+            "severity": severity,
+            "message": name,
+            "pipeline_id": "derived",
+            "component": "serve",
+            "step": step,
+            "reason": reason,
+            "method": "POST",
+            "route": "/commit",
+            "request_body": "canary-body",
+        }))
+        .unwrap_or_else(|| panic!("{name} is forwarded"));
+        assert_eq!(event["severity"], severity, "{name}");
+        assert_eq!(event["pipeline_id"], "derived", "{name}");
+        assert_eq!(event["component"], "serve", "{name}");
+        assert_eq!(event["step"], step, "{name}");
+        assert_eq!(event["reason"], reason, "{name}");
+        assert!(!event.to_string().contains("canary"), "{event}");
+    }
+    // A free-text reason is not a closed token and is dropped; the event stays.
+    let event = forwarded(&json!({
+        "severity": "WARNING",
+        "message": "runnel_transform_serve_rejected",
+        "reason": "canary text with spaces",
+    }))
+    .unwrap();
+    assert!(event.get("reason").is_none(), "{event}");
 }
