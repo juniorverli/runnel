@@ -62,6 +62,7 @@ fn export_panic(event: &serde_json::Value) {
 }
 
 /// Writes the event for one panic as one line.
+#[cfg(test)]
 fn write_panic_line(info: &PanicHookInfo<'_>, out: &mut impl Write) -> std::io::Result<()> {
     writeln!(out, "{}", panic_event(info))
 }

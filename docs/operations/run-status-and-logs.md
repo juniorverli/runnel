@@ -458,9 +458,9 @@ lifecycle events of such a run carry up to four more fields beside `component`, 
   first error; this says whether it was the only one.
 
 None of the four is present on a run that failed for another reason. `runnel serve` in
-single-pipeline mode does not yet forward `storage_class` or `worker_errors`, nor the
-`runnel_file_retry` event, from its `run` child (its allow-lists are the work of a later release);
-the child's own stderr and its OTLP export carry them. In hosted multi-pipeline mode, which runs in
+single-pipeline mode forwards `storage_class`, `worker_errors` and the `runnel_file_retry` event of
+its `run` child to its own log (see [the serve relay](observability.md#runnel-serve-the-child-the-relay-and-the-events-of-the-service)),
+and the child's own OTLP export carries them too. In hosted multi-pipeline mode, which runs in
 process, they are in the service log.
 
 | `reason` | What happened | What to do |

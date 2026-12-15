@@ -164,8 +164,13 @@ jq -R -c 'fromjson? | select(.reason != null and .file_key != null) | {run_id, s
 jq -R -c 'fromjson? | select(.event == "runnel_maintenance_pass" and (.errors > 0 or .stopped))' service.log
 ```
 
-The last query reads the fields the pass event has today (`errors`, `stopped`). When the pass
-event names each collector, filter on that field the same way.
+The pass event names each collector in `collectors`, so the collector that failed and why is one more
+filter:
+
+```sh
+# The collector that failed in each maintenance pass, with its reason.
+jq -R -c 'fromjson? | select(.event == "runnel_maintenance_pass") | {pipeline_id, stopped_by, failed: [.collectors[]? | select(.outcome != "completed") | {collector, outcome, reason}]} | select(.failed | length > 0)' service.log
+```
 
 Instrumented companion commands and tool calls also send an INFO completion record named
 `runnel_command_finished` to OTLP when INFO passes the process level. It holds the bounded
@@ -413,6 +418,44 @@ at zero for future timestamps. Initial snapshots have no position-lag sample.
   is larger than a few intervals. `runnel.maintenance.ended` counts the end of the tick thread; a `panic`
   means the service no longer collects until it restarts.
 
+- A run that fails records no records or objects and no memory estimate or buffer peak, because
+  its manifest carries none. It records its duration and, where the kernel reports it, the
+  process peak RSS (Linux only).
+- A `reused` run returned a stored outcome and did no work in this process. It counts in
+  `runnel.runs` and `runnel.run.duration` and adds no records, objects or memory figures.
+- An `idle` run found nothing new: it released its lease and stored no record (see
+  [run status](run-status-and-logs.md#runs-with-nothing-new)). It counts in `runnel.runs` and
+  `runnel.run.duration` and adds no records or objects.
+- `runnel.memory.estimate.peak` is the run's retained-memory estimate, never RSS.
+  `runnel.process.rss.peak` is what the kernel counted for the process (`VmHWM`).
+
+HTTP status classes are `2xx`, `3xx`, `4xx`, `5xx` and `transport_error`. Retry reasons are
+`status`, `transport` and `retry_after`; attempt numbers are bounded by the executor's five-retry
+ceiling and are never metric attributes. A retry is counted only after budget admission.
+Backoff reports actual elapsed wait, including a partial wait stopped by cancellation. Its explicit
+histogram boundaries in seconds are 0.1, 0.5, 1, 2, 4, 8, 16, 32 and 60.
+Request duration measures the transport send call; for a streamed response this ends at the headers.
+
+Freshness is the injected run clock minus the newest committed datetime cursor, measured after
+successful publication for each incremental stream. An idle run uses its stored cursor, so lag
+continues increasing without new records. Full-refresh streams, non-datetime cursors and streams
+without committed cursor state produce no sample. Partitioned streams use the newest partition
+cursor; future cursor timestamps clamp to zero. Native datetime states use RFC3339; declarative
+HTTP streams use their cursor's declared input formats. Cursor values stay inside core.
+
+D-09: stream names are included with a process-wide bound. The first 32 distinct names seen keep
+their name; every later name is exported as `other`. The overflow bucket is additional to the 32
+retained names. Repeated observations of a retained name keep it. The same registry is shared by
+all stream instruments, pipelines, runs and telemetry providers in a process. No URLs, hosts,
+headers, query strings, error text or record data enter the request observer port.
+
+For a collector that maps dots to underscores, example PromQL queries are
+`sum by (stream, status_class) (rate(runnel_http_requests_total[5m]))` for attempt rates and
+`sum by (stream, reason) (rate(runnel_http_retries_total[5m]))` for retry rates. Use the names
+and temporality conversion supplied by the collector's metric mapping. The query
+`max by (pipeline_id, stream) (runnel_stream_freshness_lag)` shows the most recent freshness lag
+under that mapping.
+
 ### Maintenance events
 
 The maintenance tick writes these lines to stderr (the log is the reading path, see
@@ -430,16 +473,6 @@ line.
 `collector`, `outcome` (`completed`, `failed`, `not_attempted`), `listed`, `deleted` and, when the collector
 failed, stopped early or did not start, `reason`. A collector that failed as a whole reports `listed: 0` when
 the store gave no count before the failure.
-- A run that fails records no records or objects and no memory estimate or buffer peak, because
-  its manifest carries none. It records its duration and, where the kernel reports it, the
-  process peak RSS (Linux only).
-- A `reused` run returned a stored outcome and did no work in this process. It counts in
-  `runnel.runs` and `runnel.run.duration` and adds no records, objects or memory figures.
-- An `idle` run found nothing new: it released its lease and stored no record (see
-  [run status](run-status-and-logs.md#runs-with-nothing-new)). It counts in `runnel.runs` and
-  `runnel.run.duration` and adds no records or objects.
-- `runnel.memory.estimate.peak` is the run's retained-memory estimate, never RSS.
-  `runnel.process.rss.peak` is what the kernel counted for the process (`VmHWM`).
 
 ### Cursor state evictions
 
@@ -474,33 +507,6 @@ least likely to come back soon. In both cases fewer partitions must be tracked a
 must collapse. Runnel does not change what it evicts or in which order.
 
 No partition identifier or cursor value is in an event or on a label.
-
-HTTP status classes are `2xx`, `3xx`, `4xx`, `5xx` and `transport_error`. Retry reasons are
-`status`, `transport` and `retry_after`; attempt numbers are bounded by the executor's five-retry
-ceiling and are never metric attributes. A retry is counted only after budget admission.
-Backoff reports actual elapsed wait, including a partial wait stopped by cancellation. Its explicit
-histogram boundaries in seconds are 0.1, 0.5, 1, 2, 4, 8, 16, 32 and 60.
-Request duration measures the transport send call; for a streamed response this ends at the headers.
-
-Freshness is the injected run clock minus the newest committed datetime cursor, measured after
-successful publication for each incremental stream. An idle run uses its stored cursor, so lag
-continues increasing without new records. Full-refresh streams, non-datetime cursors and streams
-without committed cursor state produce no sample. Partitioned streams use the newest partition
-cursor; future cursor timestamps clamp to zero. Native datetime states use RFC3339; declarative
-HTTP streams use their cursor's declared input formats. Cursor values stay inside core.
-
-D-09: stream names are included with a process-wide bound. The first 32 distinct names seen keep
-their name; every later name is exported as `other`. The overflow bucket is additional to the 32
-retained names. Repeated observations of a retained name keep it. The same registry is shared by
-all stream instruments, pipelines, runs and telemetry providers in a process. No URLs, hosts,
-headers, query strings, error text or record data enter the request observer port.
-
-For a collector that maps dots to underscores, example PromQL queries are
-`sum by (stream, status_class) (rate(runnel_http_requests_total[5m]))` for attempt rates and
-`sum by (stream, reason) (rate(runnel_http_retries_total[5m]))` for retry rates. Use the names
-and temporality conversion supplied by the collector's metric mapping. The query
-`max by (pipeline_id, stream) (runnel_stream_freshness_lag)` shows the most recent freshness lag
-under that mapping.
 
 ### Commit failure classes
 
@@ -561,9 +567,10 @@ tokens of a failed run (`sink_storage`, `sink_deadline`, ...): it names what sto
   result="failed"}` once, and no `runnel_file_retry`. An upload refused because the object already
   exists counts as `failed` with the class `precondition`; the file is then adopted.
 - Every field of the event is a top-level key of the stderr JSON line, with the name it has here.
-  `runnel serve` in single-pipeline mode relays only the events and fields on its allow-list, which
-  does not yet include `runnel_file_retry`, `storage_class` or `worker_errors`; hosted mode, which
-  runs in process, writes them.
+  `runnel serve` in single-pipeline mode relays `runnel_file_retry` and the fields `stage`,
+  `storage_class`, `attempt`, `max_attempts` and `worker_errors` of its child (see
+  [the serve relay](#runnel-serve-the-child-the-relay-and-the-events-of-the-service)); hosted mode,
+  which runs in process, writes them itself.
 
 Reading the log directly:
 

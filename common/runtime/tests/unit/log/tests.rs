@@ -61,7 +61,7 @@ const PROCESS_SCOPED_EVENTS: [(&str, &str); 25] = [
     ),
     (
         "runnel_maintenance_ended",
-        "describes the maintenance tick thread of a service ending, by a panic or a shutdown, not a run",
+        "describes the maintenance tick thread of a service ending in a panic, not a run",
     ),
     (
         "runnel_maintenance_skipped",
@@ -470,6 +470,8 @@ fn a_failed_lifecycle_line_carries_every_closed_field_as_a_top_level_key() {
         code: "RNL-FILES-WRITE-FAILED".to_owned(),
         reason: Some("sink_deadline"),
         file_key: Some("c1/part-0001.csv".to_owned()),
+        storage_class: None,
+        worker_errors: 0,
     };
     let mut event = crate::result::run_lifecycle_event(
         "orders-sync",

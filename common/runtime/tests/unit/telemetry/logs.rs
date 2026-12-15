@@ -102,6 +102,8 @@ fn failed_lifecycle_event(file_key: Option<String>) -> Value {
         code: "RNL-FILES-WRITE-FAILED".to_owned(),
         reason: Some("sink_deadline"),
         file_key,
+        storage_class: None,
+        worker_errors: 0,
     };
     let mut event = crate::result::run_lifecycle_event(
         "orders-sync",
