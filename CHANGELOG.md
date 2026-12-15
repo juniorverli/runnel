@@ -7,6 +7,14 @@ Releases are cut by `.github/workflows/release.yml`: before tagging `vX.Y.Z` (or
 
 ## [Unreleased]
 
+### Changed
+
+- **A run whose outcome is `unknown` logs at ERROR with its component and step.** The `runnel_run_lifecycle` and `runnel_run_terminal` events of a run that ended in `unknown` (`commit_outcome_unknown`: the commit pointer write may or may not have applied) logged at `INFO` with no `component`, `step`, `diagnostic`, `error` or `transport_kind`. They now log at `ERROR` and carry them, as a failed run does (`component` `run` and `step` `unrecorded` when no component noted its step). A monitor that alerts on `severity` ERROR now sees these runs; one that read `unknown` as informational must change. The states `succeeded`, `reused` and `idle` stay `INFO`; `cancelled` stays `ERROR` with no error object. The `runnel.outcome` values (`unknown` included) and the hosted outcome `panicked` of `runnel.serve.runs` are documented. Written without a build or a test run.
+
+### Added
+
+- **A command that cannot start (exit code 2) is an event and a count.** It writes one `runnel_run_start_failed` ERROR event (`reason` the closed class, `error_code`, `component` `run`, `step` `start`, `exit_code` `2`, `run_id` when known) and counts `runnel.start_failures{class}` (`transform.start_failures` and `enrich.start_failures` for the companions; `class` is `validation`, `configuration`, `arguments`, `secrets`, `webhook`, `resources`, `environment` or `other`). Text and `--json` output and the exit code do not change. Written without a build or a test run.
+
 ## [0.1.1] - 2026-12-15
 
 ### Changed
