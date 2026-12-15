@@ -289,18 +289,22 @@ impl Telemetry {
         let _ = outcome;
     }
 
-    pub(crate) fn request_observer(
+    /// The observer of the runs of `pipeline_id`: the stream series it reports carry the
+    /// pipeline and count their streams against its own cap. An empty id reports no pipeline.
+    pub(crate) fn request_observer_for(
         &self,
+        pipeline_id: &str,
     ) -> Option<std::sync::Arc<dyn runnel_core::execution::RequestObserver>> {
         #[cfg(feature = "otel")]
         {
             self.active.as_ref().map(|active| {
-                active.requests.clone()
+                std::sync::Arc::new(active.requests.scoped(pipeline_id))
                     as std::sync::Arc<dyn runnel_core::execution::RequestObserver>
             })
         }
         #[cfg(not(feature = "otel"))]
         {
+            let _ = pipeline_id;
             None
         }
     }
@@ -373,7 +377,9 @@ impl Telemetry {
                 opentelemetry::Context::new().with_span(root),
                 opentelemetry::global::BoxedTracer::new(Box::new(active.tracer.clone())),
             );
-            runnel_core::telemetry::with_feature_metrics(context, active.features.clone())
+            let context =
+                runnel_core::telemetry::with_feature_metrics(context, active.features.clone());
+            runnel_core::telemetry::with_feature_pipeline(context, pipeline_id)
         });
         let guard = context.as_ref().map(|context| context.clone().attach());
         RunTrace {

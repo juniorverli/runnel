@@ -1,17 +1,62 @@
 use super::*;
+use opentelemetry::metrics::MeterProvider;
 use opentelemetry_sdk::metrics::data::{AggregatedMetrics, MetricData};
 use opentelemetry_sdk::metrics::{InMemoryMetricExporter, SdkMeterProvider};
+use runnel_core::execution::FreshnessObserver;
+
+fn registry(per_pipeline: usize, total: usize) -> Arc<Mutex<StreamRegistry>> {
+    Arc::new(Mutex::new(StreamRegistry::with_limits(per_pipeline, total)))
+}
+
+fn metrics_over(
+    provider: &SdkMeterProvider,
+    labels: Arc<Mutex<StreamRegistry>>,
+) -> Arc<RequestMetrics> {
+    Arc::new(RequestMetrics::with_labels(
+        &provider.meter("runnel"),
+        labels,
+    ))
+}
+
+/// The `runnel.http.requests` series as `(pipeline_id or "", stream)` with their counts.
+fn request_series(
+    exporter: &InMemoryMetricExporter,
+) -> std::collections::BTreeMap<(String, String), u64> {
+    let exported = exporter.get_finished_metrics().unwrap();
+    let metric = exported
+        .last()
+        .unwrap()
+        .scope_metrics()
+        .flat_map(|scope| scope.metrics())
+        .find(|metric| metric.name() == "runnel.http.requests")
+        .unwrap();
+    let AggregatedMetrics::U64(MetricData::Sum(sum)) = metric.data() else {
+        panic!("counter")
+    };
+    sum.data_points()
+        .map(|point| {
+            let value = |key: &str| {
+                point
+                    .attributes()
+                    .find(|attribute| attribute.key.as_str() == key)
+                    .map(|attribute| attribute.value.as_str().into_owned())
+                    .unwrap_or_default()
+            };
+            ((value("pipeline_id"), value("stream")), point.value())
+        })
+        .collect()
+}
 
 #[test]
-fn stream_cardinality_keeps_first_32_and_maps_the_33rd_to_other() {
+fn stream_cardinality_keeps_the_first_32_of_a_pipeline_and_maps_the_33rd_to_other() {
     let exporter = InMemoryMetricExporter::default();
     let metrics = SdkMeterProvider::builder()
         .with_periodic_exporter(exporter.clone())
         .build();
-    use opentelemetry::metrics::MeterProvider;
-    let labels = Arc::new(Mutex::new(BTreeSet::new()));
-    let observer = RequestMetrics::with_labels(&metrics.meter("runnel"), labels.clone());
-    let second = RequestMetrics::with_labels(&metrics.meter("runnel"), labels);
+    let labels = registry(32, 512);
+    let observer = metrics_over(&metrics, labels.clone()).scoped("");
+    let second_metrics = metrics_over(&metrics, labels);
+    let second = second_metrics.scoped("");
     for index in 0..33 {
         observer.attempt_finished(
             &format!("cardinality-test-{index}"),
@@ -26,8 +71,7 @@ fn stream_cardinality_keeps_first_32_and_maps_the_33rd_to_other() {
         RetryAttempt::new(1),
     );
     second.backoff_waited("cardinality-test-32", Duration::from_secs(1));
-    runnel_core::execution::FreshnessObserver::freshness_lag(
-        &second,
+    second_metrics.freshness_lag(
         "example-pipeline",
         "cardinality-test-32",
         Duration::from_secs(2),
@@ -69,15 +113,15 @@ fn stream_cardinality_keeps_first_32_and_maps_the_33rd_to_other() {
 
 #[test]
 fn all_stream_instruments_share_the_overflow_registry() {
-    use opentelemetry::metrics::MeterProvider;
-    use runnel_core::execution::FreshnessObserver;
     let exporter = InMemoryMetricExporter::default();
     let metrics = SdkMeterProvider::builder()
         .with_periodic_exporter(exporter.clone())
         .build();
-    let labels = Arc::new(Mutex::new(BTreeSet::new()));
-    let first = RequestMetrics::with_labels(&metrics.meter("runnel"), labels.clone());
-    let second = RequestMetrics::with_labels(&metrics.meter("runnel"), labels);
+    let labels = registry(32, 512);
+    let first = metrics_over(&metrics, labels.clone());
+    let second_metrics = metrics_over(&metrics, labels);
+    // The pipeline's streams are counted once, whichever instrument reports them.
+    let second = second_metrics.scoped("example-pipeline");
     for index in 0..32 {
         first.freshness_lag(
             "example-pipeline",
@@ -88,7 +132,7 @@ fn all_stream_instruments_share_the_overflow_registry() {
     second.attempt_finished("overflow", StatusClass::Success, Duration::ZERO);
     second.retry_scheduled("overflow", RetryReason::Status, RetryAttempt::new(1));
     second.backoff_waited("overflow", Duration::from_secs(1));
-    second.freshness_lag("example-pipeline", "overflow", Duration::from_secs(2));
+    second_metrics.freshness_lag("example-pipeline", "overflow", Duration::from_secs(2));
     metrics.force_flush().unwrap();
     let exported = exporter.get_finished_metrics().unwrap();
     for metric in exported
@@ -127,12 +171,11 @@ fn all_stream_instruments_share_the_overflow_registry() {
 
 #[test]
 fn budget_group_metrics_count_requests_waits_and_wait_seconds_by_group_only() {
-    use opentelemetry::metrics::MeterProvider;
     let exporter = InMemoryMetricExporter::default();
     let metrics = SdkMeterProvider::builder()
         .with_periodic_exporter(exporter.clone())
         .build();
-    let observer = RequestMetrics::new(&metrics.meter("runnel"));
+    let observer = metrics_over(&metrics, registry(64, 512)).scoped("example-pipeline");
     observer.budget_group_request("example-group");
     observer.budget_group_request("example-group");
     observer.budget_group_waited("example-group", Duration::from_millis(1_500));
@@ -176,15 +219,11 @@ fn budget_group_metrics_count_requests_waits_and_wait_seconds_by_group_only() {
 
 #[test]
 fn partition_retry_metrics_count_each_outcome_by_stream() {
-    use opentelemetry::metrics::MeterProvider;
     let exporter = InMemoryMetricExporter::default();
     let metrics = SdkMeterProvider::builder()
         .with_periodic_exporter(exporter.clone())
         .build();
-    let observer = RequestMetrics::with_labels(
-        &metrics.meter("runnel"),
-        Arc::new(Mutex::new(BTreeSet::new())),
-    );
+    let observer = metrics_over(&metrics, registry(64, 512)).scoped("example-pipeline");
     observer.partition_retries("memos", "retried", 4);
     observer.partition_retries("memos", "landed_late", 2);
     observer.partition_retries("memos", "dropped_retention", 1);
@@ -219,16 +258,25 @@ fn partition_retry_metrics_count_each_outcome_by_stream() {
             (
                 vec![
                     "outcome=dropped_retention".to_owned(),
+                    "pipeline_id=example-pipeline".to_owned(),
                     "stream=memos".to_owned()
                 ],
                 1
             ),
             (
-                vec!["outcome=landed_late".to_owned(), "stream=memos".to_owned()],
+                vec![
+                    "outcome=landed_late".to_owned(),
+                    "pipeline_id=example-pipeline".to_owned(),
+                    "stream=memos".to_owned()
+                ],
                 3
             ),
             (
-                vec!["outcome=retried".to_owned(), "stream=memos".to_owned()],
+                vec![
+                    "outcome=retried".to_owned(),
+                    "pipeline_id=example-pipeline".to_owned(),
+                    "stream=memos".to_owned()
+                ],
                 4
             ),
         ]
@@ -237,16 +285,12 @@ fn partition_retry_metrics_count_each_outcome_by_stream() {
 
 #[test]
 fn file_landing_signals_count_attempts_retries_and_the_files_that_stopped_the_run() {
-    use opentelemetry::metrics::MeterProvider;
     use runnel_core::file_download::{AttemptResult, FileStage, StorageClass};
     let exporter = InMemoryMetricExporter::default();
     let metrics = SdkMeterProvider::builder()
         .with_periodic_exporter(exporter.clone())
         .build();
-    let observer = RequestMetrics::with_labels(
-        &metrics.meter("runnel"),
-        Arc::new(Mutex::new(BTreeSet::new())),
-    );
+    let observer = metrics_over(&metrics, registry(64, 512)).scoped("");
     let signal = |signal| {
         observer.file_landing(&FileLandingEvent {
             pipeline_id: "example-pipeline",
@@ -349,6 +393,7 @@ fn file_landing_signals_count_attempts_retries_and_the_files_that_stopped_the_ru
     let files = points("runnel.files");
     assert!(files.contains(&(
         labels(&[
+            ("pipeline_id", "example-pipeline"),
             ("stream", "memos"),
             ("status", "failed"),
             ("reason", "sink_storage")
@@ -357,6 +402,7 @@ fn file_landing_signals_count_attempts_retries_and_the_files_that_stopped_the_ru
     )));
     assert!(files.contains(&(
         labels(&[
+            ("pipeline_id", "example-pipeline"),
             ("stream", "memos"),
             ("status", "failed"),
             ("reason", "other")
@@ -376,4 +422,135 @@ fn file_landing_signals_count_attempts_retries_and_the_files_that_stopped_the_ru
             "{attributes:?}"
         );
     }
+}
+
+#[test]
+fn two_pipelines_with_forty_streams_each_keep_every_stream_and_their_own_pipeline_label() {
+    let exporter = InMemoryMetricExporter::default();
+    let metrics = SdkMeterProvider::builder()
+        .with_periodic_exporter(exporter.clone())
+        .build();
+    // The process registry's own caps: 64 streams a pipeline, 512 in all.
+    let shared = metrics_over(&metrics, Arc::new(Mutex::new(StreamRegistry::default())));
+    for pipeline in ["pipeline-a", "pipeline-b"] {
+        let observer = shared.scoped(pipeline);
+        for index in 0..40 {
+            observer.attempt_finished(
+                &format!("stream-{index}"),
+                StatusClass::Success,
+                Duration::ZERO,
+            );
+        }
+    }
+    metrics.force_flush().unwrap();
+    let series = request_series(&exporter);
+    assert_eq!(series.len(), 80);
+    assert!(series.keys().all(|(_, stream)| stream != "other"));
+    for pipeline in ["pipeline-a", "pipeline-b"] {
+        assert_eq!(
+            series.keys().filter(|(owner, _)| owner == pipeline).count(),
+            40
+        );
+    }
+}
+
+#[test]
+fn a_pipeline_past_its_cap_reports_other_and_does_not_take_the_streams_of_another() {
+    let exporter = InMemoryMetricExporter::default();
+    let metrics = SdkMeterProvider::builder()
+        .with_periodic_exporter(exporter.clone())
+        .build();
+    let shared = metrics_over(&metrics, registry(3, 512));
+    let wide = shared.scoped("wide");
+    let narrow = shared.scoped("narrow");
+    for index in 0..5 {
+        wide.attempt_finished(&format!("w{index}"), StatusClass::Success, Duration::ZERO);
+    }
+    narrow.attempt_finished("n0", StatusClass::Success, Duration::ZERO);
+    // A name seen before keeps its label after the cap is reached.
+    wide.attempt_finished("w0", StatusClass::Success, Duration::ZERO);
+    metrics.force_flush().unwrap();
+    let series = request_series(&exporter);
+    let key = |pipeline: &str, stream: &str| (pipeline.to_owned(), stream.to_owned());
+    assert_eq!(series[&key("wide", "w0")], 2);
+    assert_eq!(series[&key("wide", "other")], 2);
+    assert_eq!(series[&key("narrow", "n0")], 1);
+    assert!(!series.contains_key(&key("wide", "w3")));
+    assert_eq!(series.len(), 5);
+}
+
+#[test]
+fn the_hard_maximum_over_all_pipelines_reports_other_whatever_the_pipeline() {
+    let exporter = InMemoryMetricExporter::default();
+    let metrics = SdkMeterProvider::builder()
+        .with_periodic_exporter(exporter.clone())
+        .build();
+    let shared = metrics_over(&metrics, registry(10, 4));
+    for pipeline in ["first", "second", "third"] {
+        let observer = shared.scoped(pipeline);
+        for index in 0..2 {
+            observer.attempt_finished(
+                &format!("stream-{index}"),
+                StatusClass::Success,
+                Duration::ZERO,
+            );
+        }
+    }
+    metrics.force_flush().unwrap();
+    let series = request_series(&exporter);
+    let key = |pipeline: &str, stream: &str| (pipeline.to_owned(), stream.to_owned());
+    // Four labels in all: `first` and `second` took them, so `third` has none left.
+    assert_eq!(series[&key("first", "stream-1")], 1);
+    assert_eq!(series[&key("second", "stream-1")], 1);
+    assert_eq!(series[&key("third", "other")], 2);
+    assert!(!series.contains_key(&key("third", "stream-0")));
+}
+
+#[test]
+fn every_stream_series_of_a_scoped_observer_carries_the_pipeline_and_nothing_from_the_source() {
+    let exporter = InMemoryMetricExporter::default();
+    let metrics = SdkMeterProvider::builder()
+        .with_periodic_exporter(exporter.clone())
+        .build();
+    let observer = metrics_over(&metrics, registry(64, 512)).scoped("example-pipeline");
+    observer.attempt_finished("memos", StatusClass::Success, Duration::ZERO);
+    observer.retry_scheduled("memos", RetryReason::Status, RetryAttempt::new(1));
+    observer.backoff_waited("memos", Duration::from_secs(1));
+    observer.files_landed("memos", "stored", 2);
+    observer.file_bytes_stored("memos", 10);
+    observer.partition_retries("memos", "retried", 1);
+    metrics.force_flush().unwrap();
+    let exported = exporter.get_finished_metrics().unwrap();
+    let mut checked = 0;
+    for metric in exported
+        .last()
+        .unwrap()
+        .scope_metrics()
+        .flat_map(|scope| scope.metrics())
+    {
+        let attributes: Vec<Vec<KeyValue>> = match metric.data() {
+            AggregatedMetrics::U64(MetricData::Sum(sum)) => sum
+                .data_points()
+                .map(|point| point.attributes().cloned().collect())
+                .collect(),
+            AggregatedMetrics::F64(MetricData::Histogram(histogram)) => histogram
+                .data_points()
+                .map(|point| point.attributes().cloned().collect())
+                .collect(),
+            other => panic!("unexpected aggregation {other:?}"),
+        };
+        for point in attributes {
+            checked += 1;
+            assert!(
+                point
+                    .iter()
+                    .any(|attribute| attribute.key.as_str() == "pipeline_id"
+                        && attribute.value.as_str() == "example-pipeline"),
+                "{}: {point:?}",
+                metric.name()
+            );
+        }
+    }
+    // requests, duration, retries, backoff, files, file bytes and partition retries.
+    assert_eq!(checked, 7);
 }

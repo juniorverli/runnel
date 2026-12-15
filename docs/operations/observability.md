@@ -338,15 +338,15 @@ Meter `runnel`.
 | `runnel.memory.estimate.peak` | histogram | `By` | `destination`, `pipeline_id` |
 | `runnel.process.rss.peak` | histogram | `By` | `destination`, `pipeline_id` |
 | `runnel.destination.buffer.peak` | histogram | `By` | `destination`, `pipeline_id` |
-| `runnel.http.requests` | counter | `{request}` | `stream`, `status_class` |
-| `runnel.http.retries` | counter | `{request}` | `stream`, `reason` |
-| `runnel.http.backoff.seconds` | histogram | `s` | `stream` |
-| `runnel.http.request.duration` | histogram | `s` | `stream`, `status_class` |
-| `runnel.files` | counter | `{file}` | `stream`, `status`; `reason` on the series of a file that stopped the run (`status` `failed`) |
-| `runnel.file.bytes` | counter | `By` | `stream` |
+| `runnel.http.requests` | counter | `{request}` | `pipeline_id`, `stream`, `status_class` |
+| `runnel.http.retries` | counter | `{request}` | `pipeline_id`, `stream`, `reason` |
+| `runnel.http.backoff.seconds` | histogram | `s` | `pipeline_id`, `stream` |
+| `runnel.http.request.duration` | histogram | `s` | `pipeline_id`, `stream`, `status_class` |
+| `runnel.files` | counter | `{file}` | `pipeline_id`, `stream`, `status`; `reason` on the series of a file that stopped the run (`status` `failed`) |
+| `runnel.file.bytes` | counter | `By` | `pipeline_id`, `stream` |
 | `runnel.file.attempts` | counter | `{attempt}` | `pipeline_id`, `stage` (`lookup`, `upload`, `seal`, `adopt`), `result` (`ok`, `retried`, `failed`) |
 | `runnel.file.retries` | counter | `{retry}` | `pipeline_id`, `stage`, `storage_class` (`unauthenticated`, `forbidden`, `not_found`, `precondition`, `rate_limited`, `server`, `timeout`, `transport`, `other`) |
-| `runnel.partition_retries` | counter | `{partition}` | `stream`, `outcome` (`retried`, `landed_late`, `owed`, `postponed`, `dropped_retention`, `dropped_overflow`, `dropped_attempts`, `dropped_gone`, `dropped_disabled`; see [`partition_retry`](../architecture/survey-memos-retry-2026-11-21.md)) |
+| `runnel.partition_retries` | counter | `{partition}` | `pipeline_id`, `stream`, `outcome` (`retried`, `landed_late`, `owed`, `postponed`, `dropped_retention`, `dropped_overflow`, `dropped_attempts`, `dropped_gone`, `dropped_disabled`; see [`partition_retry`](../architecture/survey-memos-retry-2026-11-21.md)) |
 | `runnel.budget_group.requests` | counter | `{request}` | `budget_group` (see [shared request budgets](shared-request-budgets.md)) |
 | `runnel.budget_group.waits` | counter | `{wait}` | `budget_group` |
 | `runnel.budget_group.wait.duration` | counter | `s` | `budget_group` |
@@ -366,18 +366,18 @@ Meter `runnel`.
 | `runnel.maintenance.collector.not_attempted` | counter | `{collector}` | `pipeline_id`, `collector` |
 | `runnel.maintenance.last_success` | gauge | `s` | `pipeline_id` (unix time of the last pass that ran to its end with no failure) |
 | `runnel.maintenance.ended` | counter | `{thread}` | `pipeline_id`, `reason` (`shutdown`, `panic`) |
-| `runnel.streaming.batches` | counter | `{batch}` | none |
-| `runnel.streaming.batch.records` | histogram | `{record}` | none |
-| `runnel.streaming.batch.window.duration` | histogram | `s` | none |
-| `runnel.streaming.batch.commit.lag` | histogram | `s` | none |
-| `runnel.streaming.reconnects` | counter | `{reconnect}` | none |
+| `runnel.streaming.batches` | counter | `{batch}` | `pipeline_id` |
+| `runnel.streaming.batch.records` | histogram | `{record}` | `pipeline_id` |
+| `runnel.streaming.batch.window.duration` | histogram | `s` | `pipeline_id` |
+| `runnel.streaming.batch.commit.lag` | histogram | `s` | `pipeline_id` |
+| `runnel.streaming.reconnects` | counter | `{reconnect}` | `pipeline_id` |
 | `runnel.commands` | counter | `{command}` | `operation` (`runnel.repair.plan`, `runnel.repair.run`), `outcome` |
-| `runnel.repair.windows` | counter | `{window}` | none |
-| `runnel.repair.rows` | counter | `{row}` | none |
-| `runnel.quality.checks` | counter | `{check}` | `check` (`min_records`, `not_null`, `freshness`), `result` (`passed`, `warned`, `failed`) |
-| `runnel.schema.drift` | counter | `{change}` | `classification` (`additive`, `removal`, `widening`, `breaking`), `decision` (`applied`, `refused`) |
-| `runnel.cdc.records` | counter | `{record}` | `operation` (`read`, `insert`, `update`, `delete`, `truncate`) |
-| `runnel.cdc.lag` | histogram | `s` | `operation` (`insert`, `update`, `delete`, `truncate` when a position timestamp is available) |
+| `runnel.repair.windows` | counter | `{window}` | `pipeline_id` |
+| `runnel.repair.rows` | counter | `{row}` | `pipeline_id` |
+| `runnel.quality.checks` | counter | `{check}` | `pipeline_id`, `check` (`min_records`, `not_null`, `freshness`), `result` (`passed`, `warned`, `failed`) |
+| `runnel.schema.drift` | counter | `{change}` | `pipeline_id`, `classification` (`additive`, `removal`, `widening`, `breaking`), `decision` (`applied`, `refused`) |
+| `runnel.cdc.records` | counter | `{record}` | `pipeline_id`, `operation` (`read`, `insert`, `update`, `delete`, `truncate`) |
+| `runnel.cdc.lag` | histogram | `s` | `pipeline_id`, `operation` (`insert`, `update`, `delete`, `truncate` when a position timestamp is available) |
 | `runnel.partition_states.evicted` | counter | `{state}` | `pipeline_id`, `reason` (`unresolved`, `oldest`) |
 
 Streaming batch samples are recorded when the session confirms the commit. Window duration
@@ -445,14 +445,23 @@ without committed cursor state produce no sample. Partitioned streams use the ne
 cursor; future cursor timestamps clamp to zero. Native datetime states use RFC3339; declarative
 HTTP streams use their cursor's declared input formats. Cursor values stay inside core.
 
-D-09: stream names are included with a process-wide bound. The first 32 distinct names seen keep
-their name; every later name is exported as `other`. The overflow bucket is additional to the 32
-retained names. Repeated observations of a retained name keep it. The same registry is shared by
-all stream instruments, pipelines, runs and telemetry providers in a process. No URLs, hosts,
+D-09: stream names are included with a bound per pipeline and a hard maximum. Each pipeline keeps
+the first 64 distinct stream names it reports; every later name of that pipeline is exported as
+`other`, and a name seen before keeps its label. A pipeline counts its own streams only, so one
+wide pipeline does not push the streams of another into `other`. The hard maximum is 512 stream
+labels over all pipelines of the process: once they are used, a name not yet seen reports as `other`
+whatever its pipeline. The overflow bucket is additional to the retained names. The same registry
+is shared by all stream instruments, runs and telemetry providers in a process. No URLs, hosts,
 headers, query strings, error text or record data enter the request observer port.
 
+`pipeline_id` is the pipeline's own identifier from its configuration. It is on `runnel.http.*`,
+`runnel.files`, `runnel.file.bytes`, `runnel.partition_retries`, `runnel.stream.freshness.lag` and
+on the streaming, repair, quality, schema drift and CDC instruments above. A run that reports
+through a context that names no pipeline (a command that is not a run of one pipeline) exports
+those series without the label.
+
 For a collector that maps dots to underscores, example PromQL queries are
-`sum by (stream, status_class) (rate(runnel_http_requests_total[5m]))` for attempt rates and
+`sum by (pipeline_id, stream, status_class) (rate(runnel_http_requests_total[5m]))` for attempt rates and
 `sum by (stream, reason) (rate(runnel_http_retries_total[5m]))` for retry rates. Use the names
 and temporality conversion supplied by the collector's metric mapping. The query
 `max by (pipeline_id, stream) (runnel_stream_freshness_lag)` shows the most recent freshness lag

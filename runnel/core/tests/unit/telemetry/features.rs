@@ -139,3 +139,125 @@ fn partition_state_evictions_count_by_closed_reason_and_pipeline() {
         ]
     );
 }
+
+#[test]
+fn feature_metrics_carry_the_pipeline_of_the_run_and_stay_apart_between_pipelines() {
+    let exporter = InMemoryMetricExporter::default();
+    let provider = SdkMeterProvider::builder()
+        .with_periodic_exporter(exporter.clone())
+        .build();
+    let metrics = Arc::new(FeatureMetrics::new(&provider.meter("runnel")));
+    for (pipeline, batches) in [("pipeline-a", 2), ("pipeline-b", 1)] {
+        let context = with_feature_metrics(Context::new(), Arc::clone(&metrics));
+        let _guard = with_feature_pipeline(context, pipeline).attach();
+        for _ in 0..batches {
+            streaming_commit(3, Duration::from_secs(1), Duration::from_secs(1));
+        }
+        streaming_reconnect();
+        repair_commit(1, 4);
+        quality_check("not_null", CheckStatus::Pass);
+        schema_drift(&Decision {
+            applied: vec![],
+            refused: vec![Change {
+                class: DriftClass::Breaking,
+                field: "sensitive field".into(),
+                old_type: None,
+                new_type: None,
+            }],
+        });
+        cdc_record("c", || Some(Duration::from_secs(2)));
+    }
+    provider.force_flush().unwrap();
+    let batches = exporter.get_finished_metrics().unwrap();
+    let all = batches[0]
+        .scope_metrics()
+        .flat_map(|scope| scope.metrics())
+        .collect::<Vec<_>>();
+    let pipelines = |name: &str| -> Vec<(String, usize)> {
+        let metric = all
+            .iter()
+            .find(|metric| metric.name() == name)
+            .unwrap_or_else(|| panic!("{name} is exported"));
+        let attributes: Vec<Vec<(String, String)>> = match metric.data() {
+            AggregatedMetrics::U64(MetricData::Sum(data)) => data
+                .data_points()
+                .map(|point| {
+                    point
+                        .attributes()
+                        .map(|a| (a.key.as_str().to_owned(), a.value.to_string()))
+                        .collect()
+                })
+                .collect(),
+            AggregatedMetrics::U64(MetricData::Histogram(data)) => data
+                .data_points()
+                .map(|point| {
+                    point
+                        .attributes()
+                        .map(|a| (a.key.as_str().to_owned(), a.value.to_string()))
+                        .collect()
+                })
+                .collect(),
+            AggregatedMetrics::F64(MetricData::Histogram(data)) => data
+                .data_points()
+                .map(|point| {
+                    point
+                        .attributes()
+                        .map(|a| (a.key.as_str().to_owned(), a.value.to_string()))
+                        .collect()
+                })
+                .collect(),
+            other => panic!("unexpected aggregation {other:?}"),
+        };
+        let mut owners = attributes
+            .iter()
+            .map(|point| {
+                let owner = point
+                    .iter()
+                    .find(|(key, _)| key == "pipeline_id")
+                    .unwrap_or_else(|| panic!("{name} has no pipeline_id: {point:?}"));
+                (owner.1.clone(), point.len())
+            })
+            .collect::<Vec<_>>();
+        owners.sort();
+        owners
+    };
+    // One series a pipeline, and no other label than the metric's own closed ones.
+    for (name, own_labels) in [
+        ("runnel.streaming.batches", 0),
+        ("runnel.streaming.batch.records", 0),
+        ("runnel.streaming.batch.window.duration", 0),
+        ("runnel.streaming.batch.commit.lag", 0),
+        ("runnel.streaming.reconnects", 0),
+        ("runnel.repair.windows", 0),
+        ("runnel.repair.rows", 0),
+        ("runnel.quality.checks", 2),
+        ("runnel.schema.drift", 2),
+        ("runnel.cdc.records", 1),
+        ("runnel.cdc.lag", 1),
+    ] {
+        assert_eq!(
+            pipelines(name),
+            vec![
+                ("pipeline-a".to_owned(), 1 + own_labels),
+                ("pipeline-b".to_owned(), 1 + own_labels)
+            ],
+            "{name}"
+        );
+    }
+    let AggregatedMetrics::U64(MetricData::Sum(batches)) = all
+        .iter()
+        .find(|metric| metric.name() == "runnel.streaming.batches")
+        .unwrap()
+        .data()
+    else {
+        panic!("counter")
+    };
+    let mut counts = batches
+        .data_points()
+        .map(|point| point.value())
+        .collect::<Vec<_>>();
+    counts.sort();
+    assert_eq!(counts, vec![1, 2]);
+    let data = all.iter().map(|metric| metric.data()).collect::<Vec<_>>();
+    assert!(!format!("{data:?}").contains("sensitive field"));
+}

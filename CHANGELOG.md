@@ -7,6 +7,10 @@ Releases are cut by `.github/workflows/release.yml`: before tagging `vX.Y.Z` (or
 
 ## [Unreleased]
 
+### Changed
+
+- **Request, file and feature metrics carry `pipeline_id`, and the `stream` cap is per pipeline.** `runnel.http.requests`, `.retries`, `.backoff.seconds` and `.request.duration`, `runnel.files`, `runnel.file.bytes`, `runnel.partition_retries`, and the streaming, repair, quality, schema drift and CDC instruments gain the label `pipeline_id` (the pipeline's own configured identifier; never a value of a source). Until now the `stream` label registry was one set for the whole process, first come first served and capped at 32, so a run of 36 streams reported 4 of them as `other` and a second pipeline could take the labels of the first. Each pipeline now keeps its first 64 stream names, with a hard maximum of 512 over the process; later names report as `other`. A dashboard or an alert that groups these series gains a series per pipeline: add `pipeline_id` to its `by` clause or aggregate it away. Written without a build or a test run.
+
 ## [0.1.1] - 2026-12-15
 
 ### Changed
