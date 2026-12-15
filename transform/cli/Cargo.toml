@@ -71,6 +71,9 @@ parquet = { version = "59.2.0", default-features = false, features = ["arrow", "
 # The tests build stores of their own to stand in for a destination. The product code opens every
 # store through the destination's runtime and names none of these crates.
 [dev-dependencies]
+# The in-memory metric exporter of the telemetry tests.
+opentelemetry = { version = "0.33.0", default-features = false, features = ["metrics"] }
+opentelemetry_sdk = { version = "0.33.0", default-features = false, features = ["metrics", "testing"] }
 prost = "0.14.6"
 opentelemetry-proto = { version = "0.33.0", default-features = false, features = ["gen-tonic-messages", "trace", "metrics", "logs"] }
 runnel-local = { path = "../../adapters/local" }

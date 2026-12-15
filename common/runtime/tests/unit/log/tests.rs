@@ -152,6 +152,18 @@ const PROCESS_SCOPED_EVENTS: [(&str, &str); 28] = [
         "runnel_enrich_ledger_entry",
         "describes the token ledger entry a runnel-enrich process opened, before the run it belongs to has an identifier",
     ),
+    (
+        "runnel_transform_serve_unauthorized",
+        "describes a request the transform service refused for its token before any run exists; it names the method, a fixed route label, a closed reason, the component and the step only",
+    ),
+    (
+        "runnel_transform_serve_rejected",
+        "describes a request the transform service answered 400 before any run starts; it names the method, a fixed route label, a closed reason, the component and the step only",
+    ),
+    (
+        "runnel_transform_serve_receive_failed",
+        "describes the transform service stopping because its listener failed to receive, not a run; it names a closed reason, the component and the step only",
+    ),
 ];
 
 /// Calls of the emitter in non-test CLI and runtime source. A new call site must be reviewed:
