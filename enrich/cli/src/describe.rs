@@ -18,6 +18,7 @@ use runnel_runtime::exit::{EXIT_NOT_STARTED, EXIT_SUCCESS};
 use runnel_runtime::result::{Console, Process};
 use serde_json::{Value, json};
 
+use crate::cost::OperationCost;
 use crate::store::{ProcessStores, ResultStore};
 use crate::validate::{Valid, check_block};
 use crate::{ledger, limits};
@@ -219,6 +220,7 @@ fn stage_value(stage: &Stage<'_>, table: Option<&str>, limits: &Limits) -> Value
                         "kind": operation.kind.name(),
                         "reads": reads(operation),
                         "model": operation.model_name(&block.model),
+                        "cost": OperationCost::of(block, operation).to_json(),
                         "prompt": operation.prompt,
                         "instructions": match &operation.kind {
                             OperationKind::Structured { instructions, .. } => json!(instructions),
@@ -320,6 +322,10 @@ fn describe_text(
                     operation.name,
                     operation.kind.name(),
                     reads(operation)
+                ));
+                console.out(&format!(
+                    "      Model and cost: {}",
+                    OperationCost::of(block, operation).line()
                 ));
             }
             if let Some(schema) = runnel_enrich::output_schema(block, &output.table) {

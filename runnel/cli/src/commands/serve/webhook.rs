@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 use runnel_runtime::exit::{EXIT_NOT_STARTED, EXIT_RUN_FAILED};
 use uuid::Uuid;
 
-use super::{Children, RunSlots, ServeArgs, log, run_command, service_child_answer};
+use super::{Children, RunSlots, ServeArgs, log, run_command, service_child_output};
 
 /// A child that lived at least this long is not counted as a failure.
 const HEALTHY: Duration = Duration::from_secs(60);
@@ -163,8 +163,9 @@ pub(super) fn supervise(
                 };
                 status.running.store(true, Ordering::SeqCst);
                 let started = Instant::now();
-                let outcome =
-                    service_child_answer(&mut command, &children, |event| log::emit_relayed(&event));
+                let outcome = service_child_output(&mut command, &children, |event| {
+                    log::emit_relayed(&event)
+                });
                 status.running.store(false, Ordering::SeqCst);
                 drop(slot);
                 status.restarts.fetch_add(1, Ordering::SeqCst);
@@ -179,14 +180,14 @@ pub(super) fn supervise(
                 let exit = outcome
                     .as_ref()
                     .ok()
-                    .and_then(|(output, _)| output.status.code());
+                    .and_then(|output| output.status.code());
                 let not_started = exit == Some(i32::from(EXIT_NOT_STARTED));
                 if not_started || failures >= MAX_FAILURES_IN_A_ROW {
+                    // A failed `run --json` writes its one error object to standard output.
                     let code = outcome
                         .as_ref()
                         .ok()
-                        .and_then(|(_, answer)| answer.as_deref())
-                        .and_then(|answer| diagnostic_code(answer.as_bytes()));
+                        .and_then(|output| diagnostic_code(&output.stdout));
                     log::emit(&serde_json::json!({
                         "severity": "ERROR",
                         "message": "runnel_serve_webhook_stopped",
@@ -210,7 +211,7 @@ pub(super) fn supervise(
                 log::emit(&serde_json::json!({
                     "severity": "NOTICE",
                     "message": "runnel_serve_webhook_restart",
-                    "exited_cleanly": outcome.as_ref().is_ok_and(|(output, _)| output.status.success()),
+                    "exited_cleanly": outcome.as_ref().is_ok_and(|output| output.status.success()),
                     "failures_in_a_row": failures,
                 }));
                 let wait = Duration::from_secs(1)
@@ -229,7 +230,7 @@ pub(super) fn supervise(
         .ok()
 }
 
-/// The `RNL-…` diagnostic code in a child's last error answer, when it names one.
+/// The `RNL-…` diagnostic code in a child's error object, when it names one.
 fn diagnostic_code(answer: &[u8]) -> Option<String> {
     let answer: serde_json::Value = serde_json::from_slice(answer).ok()?;
     ["error_code", "code"]

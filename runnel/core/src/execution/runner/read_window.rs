@@ -1,5 +1,6 @@
 //! Reading one request window of a stream: its pages, their records and the window's
 //! splits and pagination resets, handed to the sink page by page.
+mod conditional;
 mod deliver;
 mod page_batch;
 mod page_outcome;
@@ -148,7 +149,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                 let remaining_records = self.limits.records.saturating_sub(self.usage.records());
                 let mut replay = super::streamed_page::PageReplay::new(remaining_records);
                 let page = loop {
-                    let request = {
+                    let mut request = {
                         let context = Context {
                             config: &self.config,
                             partition,
@@ -158,6 +159,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                         };
                         stream.request(&context, &page_state, None)?
                     };
+                    let url_digest = self.conditional_request(stream, index, &mut request);
                     let sent = match self.send_stream_request_as(stream, request, true) {
                         Ok(sent) => sent,
                         // A replay cannot change the request or end the window early once
@@ -199,6 +201,12 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                                 self.report.pages += 1;
                                 break None;
                             }
+                            self.note_validators(
+                                index,
+                                url_digest.as_deref(),
+                                body.status,
+                                &body.headers,
+                            );
                             body
                         }
                         Sent::Reduce(_) if replay.records != 0 => {
@@ -429,7 +437,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                 // A page the API refuses as too big is asked for again, smaller, here: it
                 // costs no page of the run's quota.
                 let (response, request_id) = loop {
-                    let request = {
+                    let mut request = {
                         let context = Context {
                             config: &self.config,
                             partition,
@@ -440,6 +448,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                         stream.request(&context, &page_state, None)?
                     };
                     let request_id = request.json_rpc_id.clone();
+                    let url_digest = self.conditional_request(stream, index, &mut request);
                     match self.send_stream_request_as(stream, request, false) {
                         Ok(Sent::Buffered(response)) => {
                             ignored |= window.parent && response.status == 202;
@@ -447,6 +456,12 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                                 self.report.pages += 1;
                                 break 'pages;
                             }
+                            self.note_validators(
+                                index,
+                                url_digest.as_deref(),
+                                response.status,
+                                &response.headers,
+                            );
                             break (response, request_id);
                         }
                         Ok(Sent::Reduce(diagnostic)) => {

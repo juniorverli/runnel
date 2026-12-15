@@ -27,6 +27,8 @@ pub struct DestinationRunControl<'a, S> {
     pub(super) destination_pins: BTreeMap<String, String>,
     /// A checkpoint of this run made objects or a cursor visible: the run is not idle.
     pub(super) cursor_boundary: BTreeMap<usize, BTreeMap<String, u32>>,
+    /// The validators the last commit of each conditional stream stored, handed to the read once.
+    pub(super) http_validators: BTreeMap<usize, crate::commit::HttpValidators>,
     pub(super) checkpoints_published: bool,
     /// The repair this run performs, from its claim; `None` for any other run.
     pub(super) repair: Option<super::RepairHold>,
@@ -165,6 +167,7 @@ impl<S: crate::commit::CommitControlPort> DestinationRunControl<'_, S> {
             cross_renewal_point: true,
             destination_pins: BTreeMap::new(),
             cursor_boundary: BTreeMap::new(),
+            http_validators: BTreeMap::new(),
             checkpoints_published: false,
             repair: None,
             deferred_metadata: BTreeMap::new(),
@@ -284,6 +287,10 @@ impl<S: crate::commit::CommitControlPort> DestinationRunControl<'_, S> {
 impl<S: crate::commit::CommitControlPort> LeaseSupervisor for DestinationRunControl<'_, S> {
     fn take_cursor_boundary(&mut self, index: usize) -> BTreeMap<String, u32> {
         self.cursor_boundary.remove(&index).unwrap_or_default()
+    }
+
+    fn take_http_validators(&mut self, index: usize) -> Option<crate::commit::HttpValidators> {
+        self.http_validators.remove(&index)
     }
 
     fn source_job_run_id(&self) -> Option<&str> {

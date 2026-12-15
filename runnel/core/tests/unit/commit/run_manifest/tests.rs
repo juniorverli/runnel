@@ -516,6 +516,7 @@ fn manifest_keeps_cursor_boundary_as_digest_and_never_serializes_checkpoint_valu
     let mut pointer = CommitPointer::empty();
     let lower_boundary = CursorCheckpoint {
         boundary_records: Default::default(),
+        http_validators: None,
         schema_version: CURSOR_STATE_SCHEMA_VERSION,
         kind: super::super::CursorStateKind::Datetime,
         identity: CursorIdentity {
@@ -542,6 +543,7 @@ fn manifest_keeps_cursor_boundary_as_digest_and_never_serializes_checkpoint_valu
         "staging/conn/r3/attempt/part.avro",
         Some(CursorCheckpoint {
             boundary_records: Default::default(),
+            http_validators: None,
             schema_version: CURSOR_STATE_SCHEMA_VERSION,
             kind: super::super::CursorStateKind::Datetime,
             identity: CursorIdentity {

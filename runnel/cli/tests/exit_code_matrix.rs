@@ -122,7 +122,7 @@ fn rows() -> Vec<Row> {
             args: &["status", "--pipeline", "c.yaml", "--run-id", "r", "--json"],
             code: 2,
             stdout: "{\"code\":\"RNL-STATUS-RUN-ID-INVALID\",\"hint\":\"Pass the run id as a UUID, as run prints it.\"}\n",
-            stderr: "",
+            stderr: "Status unavailable: RNL-STATUS-RUN-ID-INVALID\n",
         },
         Row {
             args: &["gc", "--min-age-hours", "0", "--json"],
@@ -180,8 +180,8 @@ fn rows() -> Vec<Row> {
         Row {
             args: &["run", "--json"],
             code: 2,
-            stdout: "",
-            stderr: "{\"code\":\"configuration_invalid\",\"diagnostics\":[{\"code\":\"RNL-CLI-PIPELINE-REQUIRED\",\"document\":\"pipeline\",\"message\":\"Provide --pipeline.\",\"path\":\"\"}],\"hint\":\"Run runnel validate against the same pipeline and fix the diagnostics.\"}\n",
+            stdout: "{\"code\":\"configuration_invalid\",\"diagnostics\":[{\"code\":\"RNL-CLI-PIPELINE-REQUIRED\",\"document\":\"pipeline\",\"message\":\"Provide --pipeline.\",\"path\":\"\"}],\"hint\":\"Run runnel validate against the same pipeline and fix the diagnostics.\"}\n",
+            stderr: "configuration_invalid\nRNL-CLI-PIPELINE-REQUIRED [pipeline] Provide --pipeline.\n",
         },
         Row {
             args: &["serve"],
@@ -331,8 +331,8 @@ fn input_rows() -> Vec<InputRow> {
             ],
             env: &[],
             code: 2,
-            stdout: "",
-            stderr: "{\"code\":\"RNL-RUN-MAX-RUNS-INVALID\",\"hint\":\"Pass a --max-runs from 1 to 1000.\"}\n",
+            stdout: "{\"code\":\"RNL-RUN-MAX-RUNS-INVALID\",\"hint\":\"Pass a --max-runs from 1 to 1000.\"}\n",
+            stderr: "RNL-RUN-MAX-RUNS-INVALID\n",
         },
         InputRow {
             args: &[

@@ -4,6 +4,7 @@ api_version: runnel/v1
 kind: destination_manifest
 id: mssql
 destination_type: mssql
+stability: stable
 dual_source: true
 cdc_supported: true
 repair:

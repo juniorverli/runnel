@@ -4,14 +4,15 @@
 
 | Fact | mysql |
 |---|---|
-| Status | Tested against MySQL 8.4. |
+| Evidence | Tested against MySQL 8.4. |
+| Stability | Stable |
 | Cargo feature | `mysql` |
 | Full refresh write modes | `append`, `overwrite`, `overwrite_deduped` |
 | Incremental write modes | `append`, `append_deduped` |
 | Deduplication | Yes. By the primary key, in the database, inside one InnoDB transaction (hidden columns `_runnel_key` and `_runnel_cursor_rank`). |
 | Formats | none |
 | How a commit becomes visible | Transaction. One InnoDB transaction writes the rows, the cursor state, the run record and the commit pointer. Table creation and added columns are DDL that MySQL commits before the transaction. |
-| Schema drift | typed columns: yes; additive: `apply`, `refuse`; removal: `keep`, `refuse`; widening: `refuse`. See [schema drift](../schema-drift.md). |
+| Schema drift | typed columns: yes; additive: `apply`, `refuse`; removal: `keep`, `refuse`; widening: `refuse`, `apply`. See [schema drift](../schema-drift.md). |
 | `runnel repair` | Yes, through one transaction per window. `--dedup` values: `none`, `skip_existing`, `when_changed`. Experimental. See [repair](../repair.md). |
 | Quality-check results stored | No. Checks run, and a result is not stored. |
 | Operations | `status`: yes. `state reset`: yes, through the control table. `gc`: no. `repartition`: no. |
@@ -210,22 +211,26 @@ the privileges above. Repair ran end to end against a disposable local MySQL 8.4
 
 ## Schema evolution
 
-The destination creates tables and adds columns and never drops or retypes anything.
+The destination creates tables and adds columns and never drops anything. It retypes a column only for a widening that the pipeline's `schema_drift` policy allows.
 
 * A column the schema declares and the table lacks is added, nullable. Old rows read null.
 * A column that exists with another type is refused with `RNL-MYSQL-DESTINATION-TYPE-CONFLICT`;
-  nothing is converted. This includes `overwrite`: the destination does not rebuild a table, so an
-  overwrite cannot change a column's type, and it cannot switch a table between keyed and unkeyed
-  modes (`RNL-MYSQL-DESTINATION-KEY-CONFLICT`). Use another `table_prefix`, or drop the table
-  yourself.
+  nothing is converted. This includes `overwrite`: the destination does not rebuild a table, and it
+  cannot switch a table between keyed and unkeyed modes (`RNL-MYSQL-DESTINATION-KEY-CONFLICT`). Use
+  another `table_prefix`, or drop the table yourself. The one exception is a lossless widening under
+  `schema_drift: {widening: apply}`, in `append` and in `overwrite` alike: the destination runs
+  `ALTER TABLE ... MODIFY COLUMN ... NULL` and the server converts the rows already there. The pairs
+  it applies are listed in [Schema drift](../schema-drift.md#mysql-and-duckdb); a widening to text of
+  a boolean, a decimal or a timestamp is refused with the type conflict, because the stored values
+  would read differently.
 * A table column the schema does not declare is left alone.
-* An `append` or `append_deduped` stream whose schema changed must be additive. The destination
-  proves that with the recorded schemas, and a change it cannot show additive fails the run with
+* An `append` or `append_deduped` stream whose schema changed must be additive, or a widening the
+  policy allows. The destination proves that with the recorded schemas, and a change it cannot show that way fails the run with
   `RNL-COMMIT-APPEND-IDENTITY-MISMATCH` before anything is written.
 
 ## Schema drift
 
-`schema_drift` accepts `additive: apply | refuse`, `removal: keep | refuse` and `widening: refuse`. A widening is not applied: the destination does not retype a column, so a type change needs a state reset or a new `table_prefix`. See [Schema drift](../schema-drift.md).
+`schema_drift` accepts `additive: apply | refuse`, `removal: keep | refuse` and `widening: refuse | apply`. `apply` changes the column to the wider type (see Schema evolution above); the default `refuse` stops the run. MySQL commits an `ALTER` at once, so a widened column stays wide if the run fails afterwards. See [Schema drift](../schema-drift.md).
 
 ## What MySQL cannot do
 

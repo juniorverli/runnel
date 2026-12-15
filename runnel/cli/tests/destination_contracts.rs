@@ -314,6 +314,7 @@ fn every_shipped_destination_directory_names_a_type_with_a_writer() {
         ("devnull", true),
         ("duckdb", cfg!(feature = "duckdb")),
         ("gcs", cfg!(feature = "gcs")),
+        ("kafka", cfg!(feature = "kafka")),
         ("local", cfg!(feature = "localfs")),
         ("mssql", cfg!(feature = "mssql")),
         ("mysql", cfg!(feature = "mysql")),

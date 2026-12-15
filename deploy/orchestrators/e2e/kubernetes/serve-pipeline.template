@@ -1,0 +1,23 @@
+# The Pipeline behind deploy/short-interval/kubernetes-deployment.yaml in the Kubernetes check: the
+# 20 second cadence of the example, with the loopback source in place of a feed. @GATEWAY@ is filled in
+# by `run-kind-checks.sh`, and so is @MANIFEST_ID@ (the folder the Deployment example mounts its manifest in).
+api_version: runnel/v1
+kind: pipeline
+id: transit-feeds
+schedule: "* * * * *"
+interval_seconds: 20
+source:
+  manifest: @MANIFEST_ID@
+  network:
+    insecure_http_hosts: ["@GATEWAY@:8765"]
+    allow_hosts: ["@GATEWAY@"]
+destination:
+  manifest: local
+  config:
+    path: /data/lake-serve
+    format: parquet
+output:
+  write_mode: append
+streams:
+  - name: items
+    sync_mode: full_refresh

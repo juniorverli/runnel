@@ -365,23 +365,36 @@ pub(super) async fn dispatch(
     };
     match (method.as_str(), path) {
         ("GET", "/status") => {
-            let pipeline = match selected(hosted, &parameters, &["pipeline", "run_id"]) {
+            let pipeline = match selected(hosted, &parameters, &["pipeline", "run_id", "limit"]) {
                 Ok(pipeline) => pipeline,
                 Err(reply) => return reply,
             };
-            let Some(run_id) = parameters
-                .get("run_id")
-                .and_then(|value| uuid::Uuid::parse_str(value).ok())
-                .map(|id| id.to_string())
-            else {
-                return Reply::json(400, br#"{"code":"run_id_invalid"}"#.as_slice());
+            // With a `run_id`, one run; without one, the newest runs (`limit` is optional).
+            let run_id = match parameters.get("run_id") {
+                None => None,
+                Some(value) => match uuid::Uuid::parse_str(value) {
+                    Ok(id) => Some(id.to_string()),
+                    Err(_) => {
+                        return Reply::json(400, br#"{"code":"run_id_invalid"}"#.as_slice());
+                    }
+                },
+            };
+            let limit = match parameters.get("limit") {
+                None => None,
+                Some(value) => match value.parse::<u64>() {
+                    Ok(limit) if run_id.is_none() => Some(limit),
+                    _ => return Reply::json(400, br#"{"code":"limit_invalid"}"#.as_slice()),
+                },
             };
             // A Runnel Transform pipeline has no status route: `runnel-transform` reads its own runs.
             let Some(args) = hosted.statuses.get(&pipeline.id).cloned() else {
                 return Reply::json(501, br#"{"code":"status_unavailable"}"#.as_slice());
             };
-            match tokio::task::spawn_blocking(move || super::execute_service_status(&run_id, &args))
-                .await
+            match tokio::task::spawn_blocking(move || match run_id {
+                Some(run_id) => super::execute_service_status(&run_id, &args),
+                None => super::execute_service_status_list(limit, &args),
+            })
+            .await
             {
                 Ok((status, body)) => Reply::json(status, body),
                 Err(_) => Reply::json(500, br#"{"code":"runtime_unavailable"}"#.as_slice()),

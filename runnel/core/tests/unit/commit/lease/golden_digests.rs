@@ -4,6 +4,7 @@ use crate::commit::{CURSOR_STATE_SCHEMA_VERSION, CursorIdentity, CursorStateKind
 fn golden_checkpoint(value: serde_json::Value) -> CursorCheckpoint {
     CursorCheckpoint {
         boundary_records: Default::default(),
+        http_validators: None,
         schema_version: CURSOR_STATE_SCHEMA_VERSION,
         kind: CursorStateKind::Incrementing,
         identity: CursorIdentity {

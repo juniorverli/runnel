@@ -200,6 +200,7 @@ fn repair_is_declared_by_the_destinations_that_take_part_and_by_no_other() {
         "databricks",
         "clickhouse",
         "pubsub",
+        "kafka",
         "sheets",
         "devnull",
     ] {
@@ -228,4 +229,66 @@ fn a_declared_repair_names_known_modes_and_a_commit_kind() {
             );
         }
     }
+}
+
+#[test]
+fn every_manifest_declares_its_stability_and_the_catalog_reads_it() {
+    use runnel_core::destinations::stability_declared;
+    for id in destination_manifest_ids() {
+        let manifest = destination_manifest(id).expect("manifest");
+        let declared = manifest["stability"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{id} declares no stability"));
+        assert!(["stable", "experimental"].contains(&declared), "{id}");
+        assert_eq!(stability_declared(id), Some(declared), "{id}");
+    }
+    assert_eq!(stability_declared("no-such-destination"), None);
+}
+
+#[test]
+fn the_experimental_destinations_are_the_ones_without_proof_against_a_service_or_an_emulator() {
+    // Owner decision of 2026-12-12: a destination with no run against a real service or an emulator
+    // in this repository's tests is experimental. The list changes only with a proof that is
+    // added to the tree (then the destination moves to stable) or a destination that is added.
+    // Evidence of the stable ones: real server in CI (postgres, mysql), real engine run by an
+    // operator (mssql, bigquery, gcs), emulator (s3, azure_blob, gcs in CI), local engine or
+    // directory (duckdb, local), nothing to store (devnull).
+    let experimental: BTreeSet<&str> = destination_manifest_ids()
+        .into_iter()
+        .filter(|id| destination_manifest(id).unwrap()["stability"] == "experimental")
+        .collect();
+    assert_eq!(
+        experimental,
+        BTreeSet::from([
+            "clickhouse",
+            "databricks",
+            "kafka",
+            "pubsub",
+            "redshift",
+            "sheets",
+            "snowflake",
+        ])
+    );
+}
+
+#[test]
+fn the_schema_requires_a_stability_and_refuses_another_word() {
+    let schema: Value = serde_json::from_str(
+        &std::fs::read_to_string(
+            repo_root().join("schemas/runnel-destination-manifest.schema.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let validator = jsonschema::validator_for(&schema).unwrap();
+    let base = destination_manifest("postgres").unwrap();
+    let mut missing = base.clone();
+    missing.as_object_mut().unwrap().remove("stability");
+    let mut other = base;
+    other["stability"] = Value::from("beta");
+    assert!(
+        !validator.is_valid(&missing),
+        "a missing stability is refused"
+    );
+    assert!(!validator.is_valid(&other), "another word is refused");
 }

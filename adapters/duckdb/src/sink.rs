@@ -67,6 +67,8 @@ pub struct StagedRun {
     partition_states_evicted: usize,
     source_schema_observations: BTreeMap<usize, runnel_core::execution::SourceSchemaObservation>,
     contexts: BTreeMap<String, RecordContext>,
+    /// The continuation proofs of the views this run's checkpoints move, by stream name.
+    evolutions: BTreeMap<String, runnel_core::commit::EvolutionProof>,
 }
 
 /// How a destination fails the commit of one repair window when a test asks it to.
@@ -332,6 +334,9 @@ impl DuckDbRecordSink {
             &config.table_name(&stream),
             &config,
             &stream,
+            self.evolutions
+                .get(&stream)
+                .map_or(&[][..], |proof| proof.changes()),
         )?;
         let context = self
             .contexts
@@ -730,11 +735,22 @@ impl runnel_core::execution::DestinationRecordSink for DuckDbRecordSink {
             partition_states_evicted: self.partition_states_evicted,
             source_schema_observations: self.source_schema_observations,
             contexts: self.contexts,
+            evolutions: self.evolutions,
         })
     }
 }
 
 impl StagedRun {
+    /// The continuation proofs of the views this run's checkpoints move, per stream key: the
+    /// publication retypes the columns of a widening the policy approved.
+    pub(crate) fn with_evolutions(
+        mut self,
+        evolutions: BTreeMap<String, runnel_core::commit::EvolutionProof>,
+    ) -> Self {
+        self.evolutions = evolutions;
+        self
+    }
+
     /// Carry the source execution's observations into the atomic terminal receipt.
     pub(crate) fn with_memory_estimate(
         mut self,
@@ -953,6 +969,9 @@ impl StagedRun {
                 &config.table_name(stream),
                 config,
                 stream,
+                self.evolutions
+                    .get(stream)
+                    .map_or(&[][..], |proof| proof.changes()),
             )?;
             let source_records: i64 = transaction
                 .query_row(

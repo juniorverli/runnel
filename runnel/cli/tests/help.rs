@@ -200,7 +200,7 @@ fn u12_t20_golden_help_json() {
     assert_eq!(actual["binary"], "runnel");
     assert_eq!(actual["version"], env!("CARGO_PKG_VERSION"));
 
-    #[cfg(not(feature = "iceberg"))]
+    #[cfg(not(feature = "iceberg-rest"))]
     {
         let mut actual_commands = actual.clone();
         actual_commands
@@ -373,7 +373,7 @@ fn u12_t21_missing_argument_unknown_argument_and_missing_verb_name_the_help_path
             "manifest",
             &["import", "infer-schema", "detect-pagination"][..],
         ),
-        ("state", &["reset", "import"][..]),
+        ("state", &["show", "reset", "import"][..]),
     ] {
         let out = runnel(&[group]);
         assert_eq!(out.status.code(), Some(64), "group `{group}`");
@@ -492,7 +492,7 @@ fn u14_companions_section_lists_found_commands_and_missing_install_hint() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-#[cfg(not(feature = "iceberg"))]
+#[cfg(not(feature = "iceberg-rest"))]
 #[test]
 fn u14_t26_iceberg_maintain_without_feature_refuses_naming_the_feature() {
     let out = runnel(&["iceberg", "maintain"]);
@@ -557,7 +557,7 @@ fn exported_argument_ranges_match_the_parser_boundaries() {
         }
     }
     assert!(checked.contains(&(vec!["serve"], "--max-active-runs")));
-    #[cfg(feature = "iceberg")]
+    #[cfg(feature = "iceberg-rest")]
     assert!(
         checked
             .iter()

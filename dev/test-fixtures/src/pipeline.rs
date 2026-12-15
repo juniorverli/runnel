@@ -51,8 +51,9 @@ impl PipelineFixture {
         let destination = read_document_value(destination, "destination")?;
 
         let directory = std::env::temp_dir().join(format!(
-            "runnel-fixture-{}-{}",
+            "runnel-fixture-{}-{}-{}",
             std::process::id(),
+            module_path!().replace("::", "-"),
             NEXT_BUNDLE.fetch_add(1, Ordering::Relaxed),
         ));
         let manifests = directory.join("manifests").join(SOURCE_ID);

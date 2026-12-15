@@ -4,6 +4,7 @@ publish = false
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+autotests = false
 rust-version.workspace = true
 
 [features]
@@ -27,7 +28,7 @@ orc-rust = { version = "0.9.0", default-features = false }
 parquet = { version = "59.2.0", default-features = false, features = ["arrow", "snap", "flate2-zlib-rs", "zstd", "lz4", "simdutf8"] }
 runnel-core = { path = "../../runnel/core" }
 serde_json = { version = "1.0.145", features = ["arbitrary_precision"] }
-sha2 = "0.10.9"
+sha2.workspace = true
 snap = "1.1"
 zstd = "0.13.3"
 
@@ -38,18 +39,50 @@ csv = "1.4.0"
 [lints]
 workspace = true
 
+# One integration test executable: the test files of `tests/` that are not standalone are modules of
+# `tests/integration.rs`.
 [[test]]
-name = "date_partition_fallback_commit"
-required-features = ["airbyte-import"]
+name = "integration"
+path = "tests/integration.rs"
 
-[[test]]
-name = "incremental_merge_commit"
-required-features = ["airbyte-import"]
-
-[[test]]
-name = "repartition_committed"
-required-features = ["airbyte-import"]
-
+# standalone: reads RUNNEL_DATE_PARTITION_EVIDENCE_DIR through `date_partitioning/support.rs`
 [[test]]
 name = "committed_records_decode"
+path = "tests/committed_records_decode.rs"
+required-features = ["airbyte-import"]
+
+# standalone: reads RUNNEL_DATE_PARTITION_EVIDENCE_DIR through `date_partitioning/support.rs`
+[[test]]
+name = "date_partition_fallback_commit"
+path = "tests/date_partition_fallback_commit.rs"
+required-features = ["airbyte-import"]
+
+# standalone: the gate workflow runs it with `--test date_partition_routing`, and it reads
+# RUNNEL_DATE_PARTITION_EVIDENCE_DIR through `date_partitioning/support.rs`
+[[test]]
+name = "date_partition_routing"
+path = "tests/date_partition_routing.rs"
+
+# standalone: reads RUNNEL_DATE_PARTITION_EVIDENCE_DIR through `date_partitioning/support.rs`
+[[test]]
+name = "date_partitioning"
+path = "tests/date_partitioning.rs"
+
+# standalone: reads RUNNEL_DATE_PARTITION_EVIDENCE_DIR through `date_partitioning/support.rs`
+[[test]]
+name = "incremental_merge_commit"
+path = "tests/incremental_merge_commit.rs"
+required-features = ["airbyte-import"]
+
+# standalone: dev/tools/runnel-ci/src/provider_conformance.rs runs three of its tests with
+# `--test object_publication --exact`
+[[test]]
+name = "object_publication"
+path = "tests/object_publication.rs"
+
+# standalone: reads RUNNEL_DATE_PARTITION_EVIDENCE_DIR through `date_partitioning/support.rs` and
+# RUNNEL_DUCKDB_QUALIFY through `repartition_duckdb_qualification/mod.rs`
+[[test]]
+name = "repartition_committed"
+path = "tests/repartition_committed.rs"
 required-features = ["airbyte-import"]

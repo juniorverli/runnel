@@ -67,6 +67,7 @@ if [[ $ready != true ]]; then
   echo 'Disposable loopback PostgreSQL did not become ready.' >&2
   exit 1
 fi
+executed=0
 tests=(
   tests::local_postgres_snapshot_and_incremental_resume
   tests::json_contract::local_postgres_json_values_and_rejections
@@ -81,6 +82,7 @@ for test in "${tests[@]}"; do
     echo "Disposable PostgreSQL gate must execute exactly one passing integration test: $test." >&2
     exit 1
   fi
+  executed=$((executed + 1))
 done
 # The PostgreSQL destination: its adapter tests, then the binary end to end. Each is one ignored
 # test run alone, so the harness check counts exactly one passing test per run.
@@ -109,7 +111,14 @@ destination_tests=(
   the_control_table_is_created_once_and_a_foreign_one_is_kept
   conforms_to_output_contract
   a_table_from_before_the_contract_gains_the_columns_and_keeps_its_rows
+  an_additive_change_is_applied_by_default_and_refused_when_the_policy_says
+  a_removed_field_keeps_its_column_with_nulls_or_is_refused_by_policy
+  a_widening_is_refused_by_default_and_retypes_the_column_when_allowed
+  a_breaking_change_is_refused_under_every_policy_and_names_the_types
   a_run_recovered_after_a_lost_commit_answer_has_the_raw_ids_of_a_clean_run
+  a_second_run_whose_writer_is_killed_leaves_the_first_run_whole_and_its_retry_adds_it_once
+  a_second_run_whose_commit_answer_is_lost_is_settled_by_its_key_without_duplicates
+  a_second_run_with_a_changed_schema_is_judged_against_the_first_before_anything_is_written
 )
 for test in "${destination_tests[@]}"; do
   RUNNEL_TEST_POSTGRES_DISPOSABLE=1 RUNNEL_TEST_POSTGRES_PORT="$port" cargo test --locked -p runnel-postgres --features destination,airbyte-import --test destination_db "$test" -- --ignored --exact --nocapture | tee "$test_log"
@@ -117,6 +126,7 @@ for test in "${destination_tests[@]}"; do
     echo "Disposable PostgreSQL gate must execute exactly one passing destination test: $test." >&2
     exit 1
   fi
+  executed=$((executed + 1))
 done
 for test in the_binary_writes_a_loopback_source_into_postgres_twice the_binary_names_the_refusal_of_a_table_it_does_not_own; do
   RUNNEL_TEST_POSTGRES_DISPOSABLE=1 RUNNEL_TEST_POSTGRES_PORT="$port" cargo test --locked -p runnel --no-default-features --features http,postgres-destination --test postgres_destination "$test" -- --ignored --exact --nocapture | tee "$test_log"
@@ -124,4 +134,12 @@ for test in the_binary_writes_a_loopback_source_into_postgres_twice the_binary_n
     echo "Disposable PostgreSQL gate must execute exactly one passing end-to-end test: $test." >&2
     exit 1
   fi
+  executed=$((executed + 1))
 done
+# Each loop above passed only after the harness check saw exactly one passing test, so this counts
+# tests that ran. It fails when none did, as an empty list or a mode that selects nothing would.
+echo "PostgreSQL gate: $executed tests ran, each checked to be exactly one passing test; none skipped."
+if ((executed == 0)); then
+  echo 'PostgreSQL gate: no test ran, so the run proves nothing.' >&2
+  exit 1
+fi

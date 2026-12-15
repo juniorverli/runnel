@@ -28,6 +28,13 @@ impl Store {
         let mut objects = BTreeMap::new();
         if let Ok(entries) = std::fs::read_dir(root.join("objects")) {
             for entry in entries.flatten() {
+                // The temporary file of a write that was killed before its rename (`.runnel-tmp`)
+                // is complete and carries the name of the object it was to replace, but it is not
+                // the object: the store never reads it and its listing skips every name that
+                // starts with a dot.
+                if entry.file_name().to_string_lossy().starts_with('.') {
+                    continue;
+                }
                 let Ok(bytes) = std::fs::read(entry.path()) else {
                     continue;
                 };

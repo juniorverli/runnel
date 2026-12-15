@@ -5,6 +5,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
+autotests = false
 
 [[bin]]
 name = "runnel-ops"
@@ -84,6 +85,12 @@ md5.workspace = true
 [lints]
 workspace = true
 
+# One integration test executable for the crate: see `tests/integration.rs`.
 [[test]]
-name = "gc_local_files"
-required-features = ["airbyte-import"]
+name = "integration"
+path = "tests/integration.rs"
+
+# standalone: the dev/scripts/test-*-emulator.sh scripts name it with `--test emulator_object_stores`; its tests are `#[ignore]` and read the emulator environment variables.
+[[test]]
+name = "emulator_object_stores"
+path = "tests/emulator_object_stores.rs"

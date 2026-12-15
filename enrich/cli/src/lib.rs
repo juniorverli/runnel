@@ -7,6 +7,8 @@
 //! adapter for the `runnel_enrich::Model` port is [`vertex`]; the result cache and the taxonomy locks live in
 //! the destination's store ([`store`]).
 //!
+//! `runnel-enrich status` lists the stage's batch jobs, the ledger's holds and the use of each total, reading only.
+//!
 //! `runnel-enrich taxonomy propose` drafts a taxonomy from a sample of the texts a classification reads,
 //! `runnel-enrich taxonomy approve` turns an edited draft into the approved file, and `runnel-enrich taxonomy drift`
 //! drafts the next version when the `other` share of the stats of the runs ([`stats`]) passes its
@@ -15,9 +17,11 @@
 
 pub mod batch;
 pub mod cache_prune;
+pub mod cost;
 pub mod describe;
 pub mod documents;
 pub mod enrich;
+pub mod eval;
 pub mod ledger;
 pub mod limit_result;
 pub mod limits;
@@ -30,6 +34,7 @@ pub mod plans;
 pub mod run;
 pub mod spend;
 pub mod stats;
+pub mod status;
 pub mod store;
 pub mod taxonomy;
 mod telemetry;

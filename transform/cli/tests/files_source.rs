@@ -917,9 +917,8 @@ fn an_unsupported_format_or_a_bad_uri_is_refused_before_any_store_is_opened() {
             source["streams"][0]["path"] = json!(path);
         }
         std::fs::write(world.files_manifest(), serde_json::to_vec(&source).unwrap()).unwrap();
-        let (exit, _, stderr) = transform_run(&world, "run-1");
+        let (exit, failure, stderr) = transform_run(&world, "run-1");
         assert_eq!(exit, 2, "{code}: {stderr}");
-        let failure: Value = serde_json::from_str(stderr.trim()).unwrap();
         assert_eq!(failure["code"], "configuration_invalid", "{failure}");
         assert_eq!(failure["diagnostics"][0]["code"], code, "{failure}");
         // Put the document back for the next case.

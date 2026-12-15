@@ -14,7 +14,7 @@ use runnel_core::execution::{
     CancellationPort, RepairDisposition, RepairRequest, RepairResolution, RepairStop,
 };
 use runnel_runtime::cancellation::{self, SignalCancellation};
-use runnel_runtime::exit::{EXIT_RUN_FAILED, EXIT_SUCCESS, failed_exit_code};
+use runnel_runtime::exit::{EXIT_SUCCESS, failed_exit_code, run_failure_exit_code};
 use runnel_runtime::resources::ResourceArgs;
 use runnel_runtime::result::{
     self, Console, Process, RunLogEvent, RunTerminalEvent, committed_attempt, emit_run_log_events,
@@ -394,7 +394,7 @@ fn execute(mut args: RunArgs, console: &mut dyn Console, cancelled: &dyn Cancell
                 };
                 failed_exit_code(state).unwrap_or(EXIT_SUCCESS)
             }
-            Err(_) => failed_exit_code(state).unwrap_or(EXIT_RUN_FAILED),
+            Err(_) => run_failure_exit_code(state, error_code),
         };
     }
 }

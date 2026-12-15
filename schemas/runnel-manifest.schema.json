@@ -527,7 +527,7 @@
       }
     },
     "parser": {
-      "description": "A decoder that can read unpacked data: json, jsonl, csv, json_items, or gzip around another parser.",
+      "description": "A decoder that can read unpacked data: json, jsonl, csv, json_items, protobuf, or gzip around another parser.",
       "oneOf": [
         { "enum": ["json", "jsonl", "csv"] },
         {
@@ -562,6 +562,47 @@
           "properties": {
             "type": { "const": "gzip" },
             "decoder": { "$ref": "#/$defs/parser" }
+          }
+        },
+        {
+          "description": "The response body is one protobuf message. descriptor is the path, beside the manifest, of a serialized FileDescriptorSet (protoc --include_imports --descriptor_set_out); message is the full name of the message the body holds. records_path then selects the records from the message as JSON, with the proto field names.",
+          "type": "object",
+          "required": ["type", "descriptor", "message"],
+          "additionalProperties": false,
+          "properties": {
+            "type": { "const": "protobuf" },
+            "descriptor": { "type": "string", "minLength": 1 },
+            "message": { "type": "string", "minLength": 1 },
+            "carry": {
+              "description": "Values of the message copied into every element of one of its repeated fields, for a record that needs a value its own message part does not hold. At most 8.",
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 8,
+              "items": {
+                "type": "object",
+                "required": ["from", "into", "as"],
+                "additionalProperties": false,
+                "properties": {
+                  "from": {
+                    "description": "Field names, from the root of the message, of the value to copy.",
+                    "type": "array",
+                    "minItems": 1,
+                    "items": { "type": "string", "minLength": 1 }
+                  },
+                  "into": {
+                    "description": "Field names, from the root of the message, of the repeated field whose elements get the value.",
+                    "type": "array",
+                    "minItems": 1,
+                    "items": { "type": "string", "minLength": 1 }
+                  },
+                  "as": {
+                    "description": "The field name each element gets. An element that has it already fails the run with RNL-EXECUTION-COLLISION.",
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              }
+            }
           }
         }
       ]
@@ -1246,6 +1287,10 @@
         "files": { "$ref": "#/$defs/files" },
         "quality": { "$ref": "#/$defs/quality" },
         "streaming": { "$ref": "#/$defs/streaming" },
+        "conditional_get": {
+          "const": true,
+          "description": "Asks the server for the response only when it changed. The first request of a run sends the ETag and Last-Modified of the response the last commit stored as If-None-Match and If-Modified-Since; a 304 Not Modified ends the read with no record and the run reports the stream as not_modified. The validators are stored with the stream's cursor, in the same commit as its records. Needs an incrementing_count cursor and a GET request of one page: no pagination, partitions, body, job, files or streaming, no secret in the url or the path, and no credential sent in the query (send a key in a header, and keep a secret out of params)."
+        },
         "namespace": { "type": "string", "minLength": 1 },
         "base_url": { "type": "string", "minLength": 1 },
         "url": { "type": "string", "minLength": 1 },

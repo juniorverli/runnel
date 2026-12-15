@@ -22,7 +22,7 @@ use crate::budget::AfterRunBudget;
 /// time its run leaves, or the checkpoint's) shortens it further.
 const TIMEOUT: Duration = Duration::from_secs(120);
 /// The reason a publication names when its budget ran out before it started.
-pub const BUDGET_EXHAUSTED: &str = "deadline_exceeded";
+pub use crate::budget::BUDGET_EXHAUSTED;
 /// The test-only variable that makes a run stop dead at a named point, as a crash does.
 pub const ABORT_ENV: &str = "RUNNEL_TEST_ABORT_AT";
 /// The point after a run's first staged upload, before its commit.

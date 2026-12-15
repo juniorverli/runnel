@@ -38,8 +38,9 @@ struct Fixture(PathBuf);
 impl Fixture {
     fn new(destination: &str) -> Self {
         let dir = std::env::temp_dir().join(format!(
-            "runnel-raw-files-{}-{}",
+            "runnel-raw-files-{}-{}-{}",
             std::process::id(),
+            module_path!().replace("::", "-"),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
         fs::create_dir_all(dir.join("manifests/memos")).unwrap();

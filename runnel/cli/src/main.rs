@@ -89,7 +89,7 @@ enum Command {
         #[arg(value_name = "SHELL")]
         shell: String,
     },
-    /// Inspect one logical run through its pipeline-scoped commit pointer.
+    /// Inspect one logical run through its pipeline-scoped commit pointer, or list the newest runs.
     Status(StatusArgs),
     // Moved to `runnel-ops`. These hidden stubs refuse with exit code 2 and name the new binary.
     #[command(hide = true, disable_help_flag = true)]
@@ -112,7 +112,7 @@ enum Command {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
-    /// Reset the state of one stream, or import a state exported from another format.
+    /// Show the committed state of a pipeline, reset the state of one stream, or import a state exported from another format.
     State(StateArgs),
     /// Maintain the Iceberg tables a destination publishes.
     Iceberg(commands::iceberg_maintenance::IcebergArgs),
@@ -289,7 +289,7 @@ pub(crate) const COMMAND_ANNOTATIONS: &[runnel_runtime::help::CommandAnnotation]
             path: &["dry-run"],
             takes_documents: &["pipeline:reads"],
             effect: Effect::None,
-            effect_flags: &[],
+            effect_flags: &[("--record", Effect::WritesFiles)],
             reaches: &[Reach::Source],
             unavailable_feature: None,
         },
@@ -297,7 +297,7 @@ pub(crate) const COMMAND_ANNOTATIONS: &[runnel_runtime::help::CommandAnnotation]
             path: &["check"],
             takes_documents: &["pipeline:reads"],
             effect: Effect::None,
-            effect_flags: &[],
+            effect_flags: &[("--record", Effect::WritesFiles)],
             reaches: &[Reach::Source],
             unavailable_feature: None,
         },
@@ -374,6 +374,14 @@ pub(crate) const COMMAND_ANNOTATIONS: &[runnel_runtime::help::CommandAnnotation]
             unavailable_feature: None,
         },
         Ann {
+            path: &["state", "show"],
+            takes_documents: &["pipeline:reads"],
+            effect: Effect::None,
+            effect_flags: &[],
+            reaches: &[Reach::Destination],
+            unavailable_feature: None,
+        },
+        Ann {
             path: &["state", "reset"],
             takes_documents: &["pipeline:reads"],
             effect: Effect::ChangesState,
@@ -395,7 +403,7 @@ pub(crate) const COMMAND_ANNOTATIONS: &[runnel_runtime::help::CommandAnnotation]
             effect: Effect::Deletes,
             effect_flags: &[],
             reaches: &[Reach::Destination],
-            unavailable_feature: if cfg!(feature = "iceberg") {
+            unavailable_feature: if cfg!(feature = "iceberg-rest") {
                 None
             } else {
                 Some("iceberg")
@@ -658,15 +666,16 @@ fn main() -> ExitCode {
         Command::Gc { args } => moved_to_ops("gc", &args),
         Command::Repartition { args } => moved_to_ops("repartition", &args),
         Command::State(args) => match args.command {
+            StateCommand::Show(args) => commands::state_show::show_state(args),
             StateCommand::Reset(args) => commands::state::reset_state(args),
             StateCommand::Import(args) => commands::state::import_state(args),
         },
         Command::Iceberg(args) => {
-            #[cfg(feature = "iceberg")]
+            #[cfg(feature = "iceberg-rest")]
             {
                 commands::iceberg_maintenance::run(args)
             }
-            #[cfg(not(feature = "iceberg"))]
+            #[cfg(not(feature = "iceberg-rest"))]
             {
                 let _ = args;
                 runnel_runtime::exit::command_not_compiled(

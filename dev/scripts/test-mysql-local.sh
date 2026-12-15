@@ -58,6 +58,7 @@ if [[ $ready != true ]]; then
   exit 1
 fi
 export RUNNEL_TEST_MYSQL_DISPOSABLE=1 RUNNEL_TEST_MYSQL_PORT="$port"
+executed=0
 # Each check is one ignored test run alone, so the harness check counts exactly one passing test.
 adapter_unit_tests=(
   tests::the_control_table_meets_the_store_contract
@@ -70,6 +71,7 @@ for test in "${adapter_unit_tests[@]}"; do
     echo "Disposable MySQL gate must execute exactly one passing adapter test: $test." >&2
     exit 1
   fi
+  executed=$((executed + 1))
 done
 destination_tests=(
   thirty_concurrent_runs_produce_a_single_commit
@@ -92,6 +94,13 @@ destination_tests=(
   a_hostile_stream_name_makes_a_quoted_table_and_nothing_else
   a_stream_that_would_take_the_control_table_name_or_overflow_a_name_is_refused
   schema_evolution_accepts_additive_changes_and_refuses_the_rest
+  an_additive_change_is_applied_by_default_and_refused_when_the_policy_says
+  a_removed_field_keeps_its_column_with_nulls_or_is_refused_by_policy
+  a_widening_is_refused_by_default_and_retypes_the_column_when_allowed
+  an_integer_that_becomes_text_keeps_its_digits_and_the_rows_stay
+  an_overwrite_takes_an_approved_widening_and_holds_only_the_last_run
+  a_widening_that_would_change_how_values_read_is_a_type_conflict_and_changes_nothing
+  a_breaking_change_is_refused_under_every_policy_and_names_the_types
   an_overwrite_never_retypes_a_column_and_says_so
   a_table_built_for_another_key_policy_is_refused_and_says_so
   a_value_a_column_cannot_take_is_refused_with_its_reason_and_publishes_nothing
@@ -107,6 +116,7 @@ for test in "${destination_tests[@]}"; do
     echo "Disposable MySQL gate must execute exactly one passing destination test: $test." >&2
     exit 1
   fi
+  executed=$((executed + 1))
 done
 for test in the_binary_writes_a_loopback_source_into_mysql_twice the_binary_names_the_refusal_of_a_table_it_does_not_own; do
   cargo test --locked -p runnel --no-default-features --features http,mysql --test mysql_destination "$test" -- --ignored --exact --nocapture | tee "$test_log"
@@ -114,4 +124,12 @@ for test in the_binary_writes_a_loopback_source_into_mysql_twice the_binary_name
     echo "Disposable MySQL gate must execute exactly one passing end-to-end test: $test." >&2
     exit 1
   fi
+  executed=$((executed + 1))
 done
+# Each loop above passed only after the harness check saw exactly one passing test, so this counts
+# tests that ran. It fails when none did, as an empty list or a mode that selects nothing would.
+echo "MySQL gate: $executed tests ran, each checked to be exactly one passing test; none skipped."
+if ((executed == 0)); then
+  echo 'MySQL gate: no test ran, so the run proves nothing.' >&2
+  exit 1
+fi

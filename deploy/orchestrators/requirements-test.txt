@@ -1,0 +1,4 @@
+# Test tools for the orchestrator example checks (`.github/workflows/orchestrators.yml`).
+# The pinned versions below were written from memory and have not been installed by the author:
+# the first run of the job is the check. Update a pin when the job says it does not exist.
+pytest==8.3.4

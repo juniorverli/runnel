@@ -324,6 +324,12 @@ impl ExecutionPlan {
                         Some((*index, checkpoint.as_ref()?.boundary_records.clone()))
                     })
                     .collect(),
+                http_validators: preflights
+                    .iter()
+                    .filter_map(|(index, _, _, checkpoint, _, _)| {
+                        Some((*index, checkpoint.as_ref()?.http_validators.clone()?))
+                    })
+                    .collect(),
                 checkpoints_published: false,
                 repair: repair_hold.clone(),
                 deferred_metadata,
@@ -503,6 +509,7 @@ impl ExecutionPlan {
                 cross_renewal_point: false,
                 destination_pins: BTreeMap::new(),
                 cursor_boundary: Default::default(),
+                http_validators: Default::default(),
                 checkpoints_published: false,
                 repair: None,
                 deferred_metadata: BTreeMap::new(),
@@ -671,6 +678,7 @@ impl ExecutionPlan {
                 cross_renewal_point: false,
                 destination_pins: BTreeMap::new(),
                 cursor_boundary: Default::default(),
+                http_validators: Default::default(),
                 checkpoints_published: false,
                 repair: None,
                 deferred_metadata: BTreeMap::new(),
@@ -1003,6 +1011,7 @@ impl ExecutionPlan {
                 cross_renewal_point: true,
                 destination_pins: BTreeMap::new(),
                 cursor_boundary: Default::default(),
+                http_validators: Default::default(),
                 checkpoints_published: false,
                 repair: None,
                 deferred_metadata: BTreeMap::new(),

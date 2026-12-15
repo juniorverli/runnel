@@ -305,6 +305,10 @@ fn u7_t16_destination_list_and_describe() {
     for entry in listed["destinations"].as_array().unwrap() {
         assert!(entry["available"].is_boolean(), "{entry}");
         assert!(entry["destination_type"].is_string(), "{entry}");
+        assert!(
+            ["stable", "experimental"].contains(&entry["stability"].as_str().unwrap()),
+            "{entry}"
+        );
         if entry["available"] == json!(false) {
             assert!(
                 entry["feature"].is_string() || entry.get("feature").is_none(),
@@ -314,10 +318,16 @@ fn u7_t16_destination_list_and_describe() {
     }
     let text = runnel(&empty.0, &["destination", "list"]);
     assert!(
-        stdout(&text).starts_with("ID\tDESTINATION TYPE\tAVAILABLE\n"),
+        stdout(&text).starts_with("ID\tDESTINATION TYPE\tAVAILABLE\tSTABILITY\n"),
         "{}",
         stdout(&text)
     );
+    assert!(
+        stdout(&text).contains("\tpubsub\t") && stdout(&text).contains("\texperimental\n"),
+        "{}",
+        stdout(&text)
+    );
+    assert!(stdout(&text).contains("\tstable\n"), "{}", stdout(&text));
 
     let output = runnel(&empty.0, &["--json", "destination", "describe", "local"]);
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
@@ -325,6 +335,7 @@ fn u7_t16_destination_list_and_describe() {
     assert_eq!(described["role"], "destination");
     assert_eq!(described["id"], "local");
     assert_eq!(described["destination_type"], "local");
+    assert_eq!(described["stability"], "stable");
     assert_eq!(
         described["write_modes"],
         json!(["append", "overwrite", "append_deduped", "overwrite_deduped"])

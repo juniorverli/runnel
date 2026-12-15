@@ -84,6 +84,20 @@ fn finish(result: Result<(), String>) -> ExitCode {
     }
 }
 
+/// The stability the manifest of `entry` declares, `stable` or `experimental`. A manifest that
+/// declares none reads as `experimental`: the schema requires the field, so this is a defect of the
+/// build, and the safe word is the one that does not promise.
+fn stability_of(entry: &runnel_core::destinations::CatalogEntry) -> &'static str {
+    match entry
+        .manifest
+        .get("stability")
+        .and_then(serde_json::Value::as_str)
+    {
+        Some("stable") => "stable",
+        _ => "experimental",
+    }
+}
+
 /// Whether this build can run the destination type, and the Cargo feature to rebuild with when it
 /// cannot (`None` when no feature provides it).
 pub(crate) fn availability(destination_type: &str) -> (bool, Option<String>) {
@@ -112,6 +126,7 @@ fn list(json: bool) -> Result<(), String> {
                     "id": entry.id,
                     "destination_type": entry.connector,
                     "available": available,
+                    "stability": stability_of(entry),
                 });
                 if let Some(feature) = feature {
                     item["feature"] = serde_json::json!(feature);
@@ -128,7 +143,7 @@ fn list(json: bool) -> Result<(), String> {
         );
         return Ok(());
     }
-    println!("ID\tDESTINATION TYPE\tAVAILABLE");
+    println!("ID\tDESTINATION TYPE\tAVAILABLE\tSTABILITY");
     for entry in &entries {
         let (available, feature) = availability(&entry.connector);
         let state = match (available, feature) {
@@ -136,7 +151,12 @@ fn list(json: bool) -> Result<(), String> {
             (false, Some(feature)) => format!("no (cargo feature {feature})"),
             (false, None) => "no".to_owned(),
         };
-        println!("{}\t{}\t{state}", entry.id, entry.connector);
+        println!(
+            "{}\t{}\t{state}\t{}",
+            entry.id,
+            entry.connector,
+            stability_of(entry)
+        );
     }
     Ok(())
 }
@@ -179,6 +199,7 @@ fn describe(id: &str, json: bool) -> Result<(), String> {
             "id": entry.id,
             "destination_type": entry.connector,
             "available": available,
+            "stability": stability_of(&entry),
             "write_modes": list("write_modes"),
             "formats": list("formats"),
             "dual_source": flag("dual_source"),
@@ -219,7 +240,8 @@ fn describe(id: &str, json: bool) -> Result<(), String> {
             (false, None) => "not available".to_owned(),
         }
     );
-    println!("\nwrite modes: {}", words("write_modes"));
+    println!("\nstability: {}", stability_of(&entry));
+    println!("write modes: {}", words("write_modes"));
     println!("formats: {}", words("formats"));
     println!("dual source: {}", flag("dual_source"));
     println!("cdc supported: {}", flag("cdc_supported"));

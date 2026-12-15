@@ -226,6 +226,7 @@ fn staging_precheck_rejects_unknown_pointer_version_and_zero_generation() {
 fn checkpoint(version: &str) -> CursorCheckpoint {
     CursorCheckpoint {
         boundary_records: Default::default(),
+        http_validators: None,
         schema_version: CURSOR_STATE_SCHEMA_VERSION,
         identity: CursorIdentity {
             manifest_version: "v1".into(),
@@ -1127,6 +1128,7 @@ mod execution_boundary {
                 "items".into(),
                 CursorCheckpoint {
                     boundary_records: Default::default(),
+                    http_validators: None,
                     schema_version: CURSOR_STATE_SCHEMA_VERSION,
                     identity: loaded.plan.cursor_identity().unwrap().clone(),
                     sync_mode: SourceSyncMode::Incremental,

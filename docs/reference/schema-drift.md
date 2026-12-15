@@ -139,11 +139,32 @@ A policy key on these destinations is refused by `runnel validate`, and a run do
 | --- | --- | --- | --- | --- |
 | `local`, `gcs`, `s3`, `azure_blob` | `apply`, `refuse` | `keep`, `refuse` | `refuse`, `apply` | The next file carries the wider type. Earlier files keep their type. |
 | `postgres` | `apply`, `refuse` | `keep`, `refuse` | `refuse`, `apply` | `ALTER TABLE ... ALTER COLUMN ... TYPE ... USING ...`. A removed `NOT NULL` column gets `DROP NOT NULL`. |
-| `mysql`, `duckdb`, `snowflake`, `databricks` | `apply`, `refuse` | `keep`, `refuse` | `refuse` | Not implemented. Use a state reset. |
+| `mysql` | `apply`, `refuse` | `keep`, `refuse` | `refuse`, `apply` | `ALTER TABLE ... MODIFY COLUMN ... NULL`, for the pairs listed under [MySQL and DuckDB](#mysql-and-duckdb). MySQL commits the `ALTER` at once, before the run's transaction. |
+| `duckdb` | `apply`, `refuse` | `keep`, `refuse` | `refuse`, `apply` | `ALTER TABLE ... ALTER COLUMN ... SET DATA TYPE ... USING CAST(...)`, for the pairs listed under [MySQL and DuckDB](#mysql-and-duckdb), inside the run's transaction. |
+| `snowflake`, `databricks` | `apply`, `refuse` | `keep`, `refuse` | `refuse` | Not implemented. Use a state reset. |
 | `mssql`, `bigquery` | `apply`, `refuse` | `refuse` | `refuse` | Not implemented. A removed column is a layout mismatch, or cannot take nulls. |
 | `redshift` | `refuse` | `refuse` | `refuse` | Not implemented. The destination sends no `ALTER`: a table whose columns differ from the declared ones ends with `RNL-REDSHIFT-DESTINATION-LAYOUT-MISMATCH`, whatever the policy. Only a required field that became optional, or a change between kinds stored in the same `VARCHAR(65535)` column, reaches the drift check. |
 | `clickhouse` | none | none | none | The adapter adds no column and keeps its own layout check: any change of the declared columns ends with `append_layout_mismatch`, after the source was read and before anything is staged. The drift check does not take part. |
 | `sheets`, `pubsub`, `devnull` | none | none | none | No typed columns. |
+
+### MySQL and DuckDB
+
+With `widening: apply` these two destinations retype the column when the type change is lossless and the stored values keep the text they have. They apply a narrower set than PostgreSQL, because they cannot cast with an expression in every case (MySQL) or would change how a value reads:
+
+| Existing column | Becomes | MySQL | DuckDB |
+| --- | --- | --- | --- |
+| `integer` (`bigint`) | `number` | `decimal(65,30)`: exact | `DOUBLE`: an integer above 2^53 is rounded (see above) |
+| `integer` | a decimal with at least 19 digits before the point | applied | applied |
+| `integer` | `string` | applied; reads as the same digits | applied; reads as the same digits |
+| a decimal | a decimal with at least as many digits before and after the point | applied | applied |
+| `date` | `date-time-local` | applied (midnight) | applied (midnight) |
+| `date` | `date-time` | applied (midnight, UTC) | refused: DuckDB casts a date in the session's time zone, which the destination does not set |
+| `date` | `string` | applied; reads as `YYYY-MM-DD` | applied; reads as `YYYY-MM-DD` |
+| `boolean`, a decimal or a timestamp | `string` | refused | refused |
+
+The drift check classes the last row as a widening, but the stored values would read differently afterwards (`1`, `7.50`, `2024-01-01 00:00:00.000000`), so these two destinations do not apply it. The run fails before it writes anything: MySQL with `RNL-MYSQL-DESTINATION-TYPE-CONFLICT`, DuckDB with the run failure `schema_type_conflict`, and the table and the cursor stay as they were. A change the drift check itself refuses (a breaking change, a widening under the default policy) ends with the `RNL-SCHEMA-DRIFT-*` code and the old and new type, as on every other destination. The type map has one integer type (`bigint`), so there is no narrower-integer-to-wider-integer change. An object or an array never widens to text, and `_runnel_data_json` and `_runnel_metadata_json` are not schema fields: their types do not change under a widening, and the output contract is unchanged.
+
+A table that outlives an `overwrite` takes the widening too. MySQL's `ALTER` rewrites the table and takes effect before the run's transaction; if the run fails afterwards the column stays wide and the next run finds nothing left to change. The time an `ALTER` takes on a large table is not measured (unverified); on MySQL it is bounded by the run's time budget.
 
 Notes:
 
@@ -161,8 +182,8 @@ What each destination's tests show, and what they cannot.
 | --- | --- | --- |
 | `gcs`, `s3`, `azure_blob` | Every class through the `runnel` binary against the floci emulators. A refused run leaves the commit pointer's stream views and cursor states unchanged and sends the source no request. An applied run is read back: the new part holds the new column as null, a dropped field reads null, a widened id is stored as a number while the old parts keep their integers. | `drift::gcs`, `drift::s3`, `drift::azure` in `runnel/cli/tests/object_store_emulators.rs`, run by `dev/scripts/test-*-emulator.sh` |
 | `local` | Every class through the binary, a primary-key change, a cursor change. | `runnel/cli/tests/schema_drift_local.rs` |
-| `postgres`, `mysql` | Every class the destination lists, against a throwaway server. The `ALTER` statements run for real and the columns are read back from `information_schema`. | `adapters/postgres/tests/destination_db.rs`, `adapters/mysql/tests/destination.rs` (ignored by default; they need a disposable server) |
-| `duckdb` | Every class the destination lists, against a database file. A removed column is kept with nulls. | `adapters/duckdb/tests/run.rs` |
+| `postgres`, `mysql` | Every class the destination lists, against a throwaway server. The `ALTER` statements run for real and the columns are read back from `information_schema`. The MySQL widening tests were written after this page's first version and have not been run (unverified). | `adapters/postgres/tests/destination_db.rs`, `adapters/mysql/tests/destination.rs` (ignored by default; they need a disposable server) |
+| `duckdb` | Every class the destination lists, against a database file. A removed column is kept with nulls. The widening tests were written after this page's first version and have not been run (unverified). | `adapters/duckdb/tests/run.rs` |
 | `snowflake`, `redshift`, `clickhouse`, `bigquery` | Run-level tests against statement-recording fakes. A fake records the text it receives and runs none of it. | The adapter's `tests` folder |
 | `databricks` | The planner only. No run-level fake exists. | `adapters/databricks/tests/unit/planner.rs` |
 | the external (table) path of the core check | Unit tests of the check with an in-memory store, in `overwrite` mode, including the key. | `runnel/core/tests/unit/execution/execute_commit/drift_tests.rs` |

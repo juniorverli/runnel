@@ -5,6 +5,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
+autotests = false
 description = "Model Context Protocol server over stdio: the read and validation commands of runnel as tools for an AI agent."
 
 [[bin]]
@@ -39,3 +40,8 @@ tiny_http.workspace = true
 
 [lints]
 workspace = true
+
+# One integration test executable for the crate: see `tests/integration.rs`.
+[[test]]
+name = "integration"
+path = "tests/integration.rs"

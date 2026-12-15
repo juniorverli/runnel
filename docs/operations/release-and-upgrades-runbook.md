@@ -16,7 +16,7 @@ evidence exists and the checks below pass.
    entry. Check toolchain agreement, Dockerfile pins, workflow policy and the
    release workflow on the candidate revision.
 3. Have a maintainer publish `vX.Y.Z-rc.1` in the fork. Record the tag and commit
-   SHA. Inspect the verify, memory-gate, native build, publish and release jobs.
+   SHA. Inspect the verify, require-gate, memory-gate, native build, publish and release jobs.
 4. Confirm the release is a prerelease and the runtime and ops image indexes
    each list `linux/amd64` and `linux/arm64`. Verify both digest signatures
    against the fork's release workflow identity and the GitHub OIDC issuer.

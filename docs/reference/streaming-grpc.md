@@ -71,7 +71,7 @@ The position is always carried as a string in the manifest. The request field ma
 
 ## Message types
 
-Messages are converted to JSON dynamically. No generated code is needed.
+Messages are converted to JSON dynamically. No generated code is needed. The conversion is the one the [`protobuf` response decoder](runnel-manifest.md#the-protobuf-decoder) of an HTTP stream uses, so the same message has the same record shape in both; the gRPC form depends on that decoder's `protobuf` feature.
 
 * **Descriptor file.** Build a descriptor set that contains the method's service and every message it names, with its imports:
 

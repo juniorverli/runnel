@@ -448,6 +448,9 @@ fn publish(
     let identity = config.identity().map_err(Commit)?;
     let mut outputs = Vec::new();
     let mut checkpoints = BTreeMap::new();
+    // The column changes the schema drift policy approved, by stream index: a table that outlives
+    // an overwrite takes a widening too, so the proof is read in every mode.
+    let mut approved_changes = BTreeMap::new();
     for (index, stream) in &sink.streams {
         let stream_key = &stream.descriptor.stream_key;
         let target = ExternalTableRef {
@@ -483,6 +486,26 @@ fn publish(
                 return Err(Commit(CommitError::AppendIdentityMismatch));
             }
         }
+        if overwrites(config.mode) {
+            // An overwrite does not need the change to be additive, so a view that cannot be shown
+            // to continue is no refusal here: the table check below finds the type difference.
+            if let Some(previous) = pointer.external_streams.get(stream_key)
+                && previous.target == target
+                && previous.identity != identity
+            {
+                evolution = commit::external_evolution_proof(
+                    store,
+                    &context.pipeline_id,
+                    &previous.identity,
+                    &identity,
+                    remaining().map_err(Commit)?,
+                )
+                .map_err(Commit)?;
+            }
+        }
+        if let Some(proof) = &evolution {
+            approved_changes.insert(*index, proof.changes().to_vec());
+        }
         if let Some(checkpoint) = context.cursor_checkpoints.get(index) {
             checkpoints.insert(stream_key.clone(), checkpoint.clone());
         }
@@ -502,7 +525,7 @@ fn publish(
         refusal::note("empty_overwrite_rejected");
         return Err(Execution(ExecutionError::EmptyOverwriteRejected));
     }
-    sink.prepare_tables(remaining().map_err(Commit)?)
+    sink.prepare_tables(&approved_changes, remaining().map_err(Commit)?)
         .map_err(Commit)?;
     store
         .execute("START TRANSACTION", remaining().map_err(Commit)?)

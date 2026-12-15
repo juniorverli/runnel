@@ -615,6 +615,7 @@ fn a_destination_that_declares_no_repair_is_refused_with_its_own_reason() {
         ("databricks", "staged files"),
         ("clickhouse", "no commit pointer"),
         ("pubsub", "no table of rows"),
+        ("kafka", "no table of rows"),
         ("sheets", "no table of rows"),
         ("devnull", "no table of rows"),
     ];

@@ -10,6 +10,34 @@ fn pinned_schema_compiles_as_offline_validator() {
     assert!(validate_source_schema(&manifest, validator).is_empty());
 }
 
+/// A `ProtobufDecoder` is Runnel's own and the pinned schema does not list it: the schema check
+/// reads a stand-in for it, at the stream's decoder and inside a `gzip` decoder, and leaves the
+/// decoder it was given untouched.
+#[cfg(feature = "airbyte-import")]
+#[test]
+fn a_protobuf_decoder_passes_the_pinned_schema_check_through_a_stand_in() {
+    let protobuf = json!({"type":"ProtobufDecoder","descriptor":"AAAA","message":"feed.v1.Feed"});
+    for decoder in [
+        protobuf.clone(),
+        json!({"type":"GzipDecoder","decoder":protobuf}),
+    ] {
+        let source = json!({
+            "type":"DeclarativeSource",
+            "version":"7.32.0",
+            "check":{"type":"CheckStream","stream_names":["items"]},
+            "streams":[{"type":"DeclarativeStream","name":"items","retriever":{
+                "type":"SimpleRetriever",
+                "requester":{"type":"HttpRequester","url":"https://example.invalid"},
+                "decoder":decoder,
+                "record_selector":{"type":"RecordSelector","extractor":{"type":"DpathExtractor","field_path":["entity"]}}
+            }}]
+        });
+        let before = source.clone();
+        assert!(validate_source_schema(&source, schema_validator().unwrap().1).is_empty());
+        assert_eq!(source, before);
+    }
+}
+
 #[test]
 fn dpath_config_validation_checks_json_schema_and_skips_missing_paths() {
     let mut source = json!({

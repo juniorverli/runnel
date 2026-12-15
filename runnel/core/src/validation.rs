@@ -1038,6 +1038,7 @@ pub(crate) fn validate_stream_selections(
                     "namespace",
                     "sync_mode",
                     "configured_schema_properties",
+                    crate::sources::columns::COLUMNS_FIELD,
                     crate::files::FILES_FIELD,
                     crate::raw_names::RAW_NAME_FIELD,
                     crate::partition_retry::PARTITION_RETRY_FIELD,

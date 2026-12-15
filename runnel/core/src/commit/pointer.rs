@@ -173,6 +173,27 @@ pub struct CursorCheckpoint {
     /// their source-record digest. Old checkpoints omit this replay metadata.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub boundary_records: BTreeMap<String, u32>,
+    /// The validators of the response whose records this checkpoint commits, for a stream that
+    /// asks for conditional requests (`conditional_get`). Absent in every checkpoint written
+    /// before the field existed, and in the checkpoint of every other stream; both read as `None`
+    /// and a checkpoint without validators is written as it always was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub http_validators: Option<HttpValidators>,
+}
+
+/// What a server said about the response a stream last committed: its `ETag` and its
+/// `Last-Modified`, as the headers carried them, and the digest of the URL they were sent for.
+/// The next request of the stream sends them back as `If-None-Match` and `If-Modified-Since`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HttpValidators {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub etag: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_modified: Option<String>,
+    /// SHA-256, in lower-case hex, of the URL of the request that got the response. Validators
+    /// are sent only to the URL they came from, so a changed configuration value never gets a
+    /// `304` that belongs to another URL.
+    pub url_sha256: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

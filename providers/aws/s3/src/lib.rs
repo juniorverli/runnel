@@ -5,7 +5,9 @@
 //!
 //! The object rules are the core's shared ones, so a run commits the same way it does on Cloud
 //! Storage. Control records lie under the prefix's hidden root in the control bucket. This
-//! destination lands no raw files, and it publishes neither events nor Iceberg tables.
+//! destination lands no raw files and publishes no events. With `table: iceberg` the run also
+//! publishes an Iceberg snapshot of the committed view through a REST catalog, in a build with the
+//! `iceberg` feature.
 //!
 //! A build that leaves this crate out refuses the type with `RNL-TYPE-NOT-COMPILED`.
 mod config;

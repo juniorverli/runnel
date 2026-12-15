@@ -10,7 +10,9 @@ or local destination. The `enrich` block of a Pipeline document says what runs a
 | Command | What it does |
 | --- | --- |
 | `runnel-enrich validate` | Checks the documents, the `enrich` block, the prompt and taxonomy files and the output table schemas. Exit code 0 or 2. |
-| `runnel-enrich plan` | Prints what the next run would call and cost: items, model calls, results already in the cache, input tokens, an upper bound in tokens and the USD figure of the price list. Nothing is paid and nothing is written. |
+| `runnel-enrich plan` | Prints what the next run would call and cost: items, model calls, results already in the cache, input tokens, an upper bound in tokens and the USD figure of the price list, and for each operation the model it calls and its cost line (see [The model](#the-model)). Nothing is paid and nothing is written. |
+| `runnel-enrich status` | Read only. Lists the batch jobs of a stage and their phase, the holds of the installation ledger (one for each open batch job and one for each running invocation) and the tokens used in the period at each level. No model is called and nothing is written or released. Exit code 0 or 2. See [Token limits](#token-limits). |
+| `runnel-enrich eval` | Runs one operation over a small labelled set for two or more models and prints each model's agreement with the labels and its cost. It calls the models. Unverified: see [Evaluating models on a labelled set](#evaluating-models-on-a-labelled-set). |
 | `runnel-enrich run` | Enriches the window and commits each output table as the pipeline `<pipeline>--<table>`. `--backfill <field>[,<field>]` fills named analysis fields for the rows that lack them, from the start of the input. |
 | `runnel-enrich cache prune` | Lists the analysis field entries that no pipeline references and, with `--delete`, removes the unreferenced ones older than `--retention-days` (30). See [Analysis](#analysis-fields-cached-one-by-one). |
 | `runnel-enrich ledger release` | Takes back the reservations of a `runnel-enrich run` that died, by the ledger entry it printed (`--entry ID`). See [Token limits](#token-limits). |
@@ -226,6 +228,15 @@ placeholder token. Runnel Enrich sends a `file://` audio path inline only to a l
 The price list in `enrich.model.pricing` applies to all models in the block. It feeds the USD figures of reports and
 plans only: no limit is stated in USD. Runnel Enrich warns with `ENR-PRICING-MISSING` and reports zero USD when prices are
 absent.
+**Cost per operation.** `runnel-enrich plan` and `runnel-enrich describe` print, for every operation, the model it will
+call and its cost line, and `--json` carries the same as `model` and `cost` (`model`, `model_overridden`, `mode`,
+`online`, `batch`, `price_source`). The only price data is `enrich.model.pricing`: no price is stored anywhere else and
+none is invented. The list belongs to the mode of the block, so an online block has an online rate and a batch block has a
+batch rate, and the rate of the other mode reads `no price declared`. A block without a list reads `<model>, online price unknown;
+batch no price declared`. An operation with a `model` of its own is marked as overridden, because the block's list is then
+applied to a model it may not have been written for. For example:
+`gemini-2.5-flash, online USD 0.3 text in, 1 audio in, 2.5 out per million tokens; batch no price declared`.
+
 Online request and token rate buckets are local to each output-table execution in the Runnel Enrich process.
 Separate invocations have independent buckets. `limits.max_calls_per_run` counts generation attempts
 across all tables, including retries. Cache hits and token-counting requests use no generation slots.
@@ -328,6 +339,91 @@ Plan for <pipeline id>:
 **Prices with two models.** `enrich.model.pricing` is one list for the whole block ([above](#the-model)), so the USD figures of `plan` and of the reports price every operation with the same three rates, whichever model it ran. With two models they are therefore not the cost of either. The token counts are what the model reported and are not affected. To keep the dollar figure an upper bound, put in `pricing` the highest of the rates of the models you use for each of the three prices, and take the real bill from your provider's invoice. A separate price per model is not yet a feature.
 
 The column `_runnel_enrich_model` of each row lists the distinct model names that produced its results, in alphabetical order separated by commas (here `gemini-2.5-flash,gemini-2.5-flash-lite`); `_runnel_enrich_model_version` holds only the first reported version.
+
+## Sending less to the model: `allow_input`
+
+By default an operation sees every column of the input row through its `metadata` template and the instruction.
+`enrich.allow_input` (in the block, or in a stage) is a list that narrows that to what the model needs:
+
+```yaml
+enrich:
+  tickets-raw-enrich:
+    input: {stream: tickets}
+    allow_input: [body, payload.customer.note, channel]
+```
+
+An entry is an input column (`body`) or a path of names joined by dots into a JSON column
+(`payload.customer.note`, at most 8 names; a path reaches objects, not array elements). At most 64 entries. The list is applied where a
+prompt is rendered, before anything is counted, hashed, cached, batched or sent: the `input` the instruction and the
+`metadata` template see holds the allowed fields and nothing else, so a template that names another column renders it
+empty. Without `allow_input` nothing changes.
+
+- `runnel-enrich validate` refuses an entry whose first name is not an input column (`ENR-ALLOW-PATH-UNKNOWN`), and an operation that reads a
+  whole column with `from: input.<column>` that the list does not name (`ENR-INPUT-NOT-ALLOWED`).
+  When the input rows are read, an entry that names a column the rows do not have is refused the same way.
+- A path that one row lacks is absent from that row's input; it is not an error.
+- An entry that names a column allows the whole column, nested paths included. List a path to allow part of a JSON column.
+
+**Masking before enrich.** `allow_input` removes fields; it does not rewrite values. To mask the text itself (an email address,
+a number, a name) before it leaves, add a [Runnel Transform stage](transform.md#stages-in-the-pipeline) that reads the table and writes
+the masked table, and point the Runnel Enrich stage at that output:
+
+```yaml
+transform:
+  tickets-mask:
+    inputs: [{stream: tickets}]
+    outputs:
+      tickets_masked:
+        sql: sql/tickets_masked.sql
+        primary_key: [id]
+        schema: {type: object, required: [id]}
+enrich:
+  tickets-enrich:
+    input: {pipeline: tickets-mask--tickets_masked, stream: tickets_masked}
+    allow_input: [body]
+```
+
+```sql
+-- sql/tickets_masked.sql: keep the key, mask the text, drop the rest
+SELECT
+  id,
+  regexp_replace(
+    regexp_replace(body, '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+', '[email]', 'g'),
+    '[0-9]{6,}', '[number]', 'g') AS body
+FROM tickets
+```
+
+The masking is the SQL's, and a pattern misses what it does not describe: review the output table before a run, and keep
+`allow_input` to the columns the masked table holds. The two stages are separate commits, so the Runnel Enrich stage reads only
+what the Runnel Transform stage committed. This recipe is documentation: no test runs `runnel-enrich` over rows that
+`runnel-transform` committed (see [Stages in the Pipeline](#stages-in-the-pipeline)).
+
+## Evaluating models on a labelled set
+
+`runnel-enrich eval --pipeline FILE [--stage ID] --operation NAME --set FILE --models A,B[,C...] [--table T] [--column C] [--json]`
+runs one operation of a stage over a small labelled set once for each model and prints, for each model, how many items it
+answered and agreed with the labels, how many failed, the agreement, the calls and tokens, and the cost at the block's price list
+(`unknown`, never zero, without one). It makes no judgement between models; it prints the figures.
+
+The set is a JSON Lines file, at most 10 000 lines and 16 MiB. Each line has exactly these keys:
+
+```json
+{"id": "t-001", "input": {"body": "The invoice total is wrong."}, "label": "billing"}
+```
+
+- `id`: a unique text, at most 128 bytes.
+- `input`: an object, the input row's columns as the operation reads them (`from: input.<column>` and `metadata`).
+- `label`: the answer a person judged right, any JSON value but `null`, compared with the operation's column by JSON equality: for a
+  classification the label id, for a sentiment its `sentiment` text.
+
+The stage's block is used as it is; only the model changes. Each model replaces the model of the operation and of the operations
+it reads, and runs with an empty cache of its own, so each is really asked. Every call counts against the three token limits and
+its usage joins the stage's spend records, as a run's does, and `allow_input` applies to the set's input. Nothing is committed and no
+output table is written. An operation that reads audio is refused. Exit codes: `0` a report, `2` it could not start (`ENR-EVAL-SET-INVALID`,
+`ENR-EVAL-SELECTION-INVALID`), `3` stopped by a limit or a failure (`ENR-EVAL-STOPPED`).
+
+Agreement is a count over a small set: it says nothing about items outside it, and a set that a person labelled once carries that person's
+view. **Unverified.** The command calls a model; it has been written and has not been run against one, and no test runs it.
 
 ## Analysis: fields cached one by one
 
@@ -487,17 +583,30 @@ tokens it has used; it prints the entry on standard error when it starts.
   that leaves the other out. After the call the reservation becomes the tokens the call used.
 - **Overshoot bound.** Output never passes the reserved maximum, so the total can pass the limit only by the estimation
   error of the input: for each call in flight at the same moment, the amount by which its real input exceeds the
-  estimate. For a batch job the bound is weaker: a job is checked against the total when it is submitted, with no
-  reservation, and its cost is recorded when its results are collected, so jobs submitted by several invocations
-  at the same moment can together pass the limit by their estimates.
+  estimate. A batch job holds its upper bound
+  (the input it will send plus `max_output_tokens` for each call, the estimate that `plan` prints) in the ledger before
+  it is sent, and settles the hold when its results are collected or when it fails. The hold is an entry of its own,
+  `job-<job id>`, written before the total is read, so two jobs submitted at the same moment see one another's holds and
+  together cannot pass the limit: the later one stops with `ENR-TOKEN-LIMIT-REACHED` and nothing is sent. When
+  the results are collected the hold becomes the tokens the job used; a job that fails gives its hold back. A job
+  holds against the installation total only: the stage total (`budget.max_tokens`) is still checked against the stage's
+  spend records when the job is submitted, with no hold. A hold that a dead invocation left is released with
+  `runnel-enrich ledger release --entry job-<job id>`. `runnel-enrich status` lists the holds.
 - **A crash** leaves the reservation of the dead invocation counted at its estimate: the ledger over-counts a crashed
   call and never loses it. `runnel-enrich ledger release --entry ID` sets the reserved tokens of that invocation to zero
   in every period; the tokens it used stay counted.
 - **An unreachable ledger** (it cannot be opened, read or written) lets no call through: the run stops with
   `ENR-TOKEN-LEDGER-UNREACHABLE` and exit code 3, and the window publishes nothing. `RUNNEL_TOKEN_LIMIT` without
   `RUNNEL_TOKEN_LEDGER`, and a value that cannot be read, stop the run before it starts (exit code 2).
-- A period is the UTC day or month in which the invocation started. One invocation that runs across midnight
+- A period is the UTC day or month in which the run started. One run that runs across midnight
   keeps writing to the record of the period in which it started.
+
+**Reading the state.** `runnel-enrich status --pipeline FILE [--stage ID] [--json]` prints, for one stage, the limits and the
+tokens used in the period at the stage and installation levels, the batch state (open jobs, the last poll and submit,
+the failed calls), each batch job (id, table, model, phase, attempt, calls, the estimate it held and the ledger entry that
+holds it) and every record of the installation ledger for the period, told apart as `batch_job` or `run`. It
+reads and writes nothing, calls no model, and an unreachable store or ledger is a refusal (`ENR-SPEND-STORE-FAILED`,
+`ENR-TOKEN-LEDGER-UNREACHABLE`, exit code 2). The MCP tool `enrich_status` runs the same command.
 
 **Taxonomy commands.** `runnel-enrich taxonomy propose` counts against all three limits like a run: before each model call
 it measures the input, reserves the call's worst case, and refuses the call with `ENR-TOKEN-LIMIT-REACHED` (or

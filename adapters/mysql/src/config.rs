@@ -222,9 +222,18 @@ impl Config {
             .pass(Some(password))
             .prefer_socket(false)
             .stmt_cache_size(0)
-            .ssl_opts((!self.plain).then(mysql_async::SslOpts::default))
+            .ssl_opts((!self.plain).then(tls_options))
             .into()
     }
+}
+
+/// The TLS options of a connection that uses TLS. `mysql_async` builds its rustls configuration
+/// with the process-level crypto provider, and rustls cannot choose one itself in a build where
+/// another crate has switched on a second provider (the Kafka client does), so the aws-lc-rs
+/// provider of the workspace is installed first. An install that loses to an earlier one is fine.
+pub(crate) fn tls_options() -> mysql_async::SslOpts {
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    mysql_async::SslOpts::default()
 }
 
 fn boolean(value: &Value, key: &str) -> Option<bool> {

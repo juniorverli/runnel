@@ -24,6 +24,38 @@ fn leading_code(line: &str) -> Option<&str> {
     (code.starts_with("RNL-") && code.len() > 4).then_some(code)
 }
 
+/// The codes in the error object a failed command wrote to standard output, which the tool returns
+/// as `output`: its `code` and the `code` of each of its `diagnostics`. (Its `http_error` and
+/// `history_error` carry a status, a category and counters, no code.) Only a string that has the
+/// shape of a code is taken, so no text of a message can pass for one. A command that succeeded
+/// has none: the `code` of an output that is no failure, such as the one `explain` prints, is not a
+/// diagnostic.
+pub(crate) fn output_codes(body: &Value) -> Vec<&str> {
+    let output = &body["output"];
+    if !output.is_object() {
+        return Vec::new();
+    }
+    let nested = output["diagnostics"].as_array().into_iter().flatten();
+    let mut codes: Vec<&str> = Vec::new();
+    for code in std::iter::once(output)
+        .chain(nested)
+        .filter_map(|object| object["code"].as_str())
+    {
+        if code_shaped(code) && !codes.contains(&code) {
+            codes.push(code);
+        }
+    }
+    codes
+}
+
+/// Whether `text` is shaped like a diagnostic code: 1 to 64 ASCII letters, digits, `-` or `_`.
+fn code_shaped(text: &str) -> bool {
+    (1..=64).contains(&text.len())
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+}
+
 /// What a command printed, as the structured content of the tool.
 ///
 /// Standard error holds the diagnostics. A JSON line there is a diagnostic or a list of them, or,

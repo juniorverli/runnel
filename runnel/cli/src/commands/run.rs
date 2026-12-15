@@ -18,7 +18,9 @@ use runnel_core::commit::RunFailure;
 use runnel_core::destinations::RunInvocation;
 use runnel_core::execution::{CancellationPort, RequestObserver};
 use runnel_runtime::cancellation::{self, SignalCancellation};
-use runnel_runtime::exit::{EXIT_NOT_STARTED, EXIT_RUN_FAILED, EXIT_SUCCESS, failed_exit_code};
+use runnel_runtime::exit::{
+    EXIT_NOT_STARTED, EXIT_SUCCESS, failed_exit_code, run_failure_exit_code,
+};
 #[cfg(test)]
 pub(super) use runnel_runtime::invocation::logical_run_id;
 use runnel_runtime::invocation::{chained_run_id, runs_again};
@@ -345,6 +347,8 @@ pub(crate) fn execute(args: &RunArgs, console: &mut dyn Console, host: &RunHost<
         // What the schema drift check decided for this run: a refusal is printed with the field
         // and the types it names, and an applied change goes into the run's status output.
         let drift_applied = runnel_core::schema_drift::take_applied();
+        // The streams that answered `304 Not Modified`: the run read nothing of them.
+        let not_modified = runnel_core::execution::take_not_modified();
         print_schema_drift_refusals(console, args.json);
         let (terminal_state, error_code) = runnel_core::commit::run_outcome_state(&result);
         let is_reused = matches!(&result, Ok((_, true)));
@@ -434,6 +438,8 @@ pub(crate) fn execute(args: &RunArgs, console: &mut dyn Console, host: &RunHost<
             },
         );
         telemetry.record_result(&loaded, &run_id, &result, times, run_trace);
+        // The code of a failed run borrows from the result, which the match below takes apart.
+        let failure_exit = run_failure_exit_code(terminal_state, error_code);
         match result {
             Ok((manifest, reused)) => {
                 if runs_again(&manifest, runs, max_runs, host.cancellation.is_cancelled()) {
@@ -448,6 +454,7 @@ pub(crate) fn execute(args: &RunArgs, console: &mut dyn Console, host: &RunHost<
                             ResultNotes {
                                 quality: quality.as_ref(),
                                 schema_changes: &drift_applied,
+                                not_modified: &not_modified,
                             },
                         );
                     }
@@ -457,6 +464,7 @@ pub(crate) fn execute(args: &RunArgs, console: &mut dyn Console, host: &RunHost<
                     let mut value = run_result_value(&manifest, reused, display_idempotency_key);
                     super::insecure_transport::mark_result(&mut value, insecure);
                     super::quality::mark_result(&mut value, quality.as_ref());
+                    mark_not_modified(&mut value, &manifest, &not_modified);
                     value["runs"] = serde_json::json!(runs);
                     console.out(&value.to_string());
                 } else {
@@ -470,6 +478,7 @@ pub(crate) fn execute(args: &RunArgs, console: &mut dyn Console, host: &RunHost<
                         ResultNotes {
                             quality: quality.as_ref(),
                             schema_changes: &drift_applied,
+                            not_modified: &not_modified,
                         },
                     );
                 }
@@ -494,7 +503,7 @@ pub(crate) fn execute(args: &RunArgs, console: &mut dyn Console, host: &RunHost<
                         .filter(|_| failure.safe_code() == runnel_core::quality::CODE_CHECK_FAILED),
                     failure.history_diagnostic(),
                 );
-                return failed_exit_code(terminal_state).unwrap_or(EXIT_RUN_FAILED);
+                return failure_exit;
             }
         }
         break;
@@ -515,10 +524,25 @@ fn start_failed(
     result::start_failed(console, json, run_id, idempotency_key, code, details)
 }
 
-/// What a run reports beyond its manifest: the quality results and the schema changes it applied.
+/// What a run reports beyond its manifest: the quality results, the schema changes it applied and
+/// the streams that answered `304 Not Modified`.
 struct ResultNotes<'a> {
     quality: Option<&'a runnel_core::quality::QualityReport>,
     schema_changes: &'a [runnel_core::schema_drift::DriftDiagnostic],
+    not_modified: &'a [String],
+}
+
+/// Add the streams of a succeeded run that answered `304 Not Modified` as `not_modified`: the
+/// source had nothing new, which is why the run is idle.
+fn mark_not_modified(
+    value: &mut serde_json::Value,
+    manifest: &runnel_core::commit::RunManifest,
+    not_modified: &[String],
+) {
+    if manifest.status == runnel_core::commit::TerminalStatus::Succeeded && !not_modified.is_empty()
+    {
+        value["not_modified"] = serde_json::json!(not_modified);
+    }
 }
 
 fn print_run_result(
@@ -533,6 +557,7 @@ fn print_run_result(
     let ResultNotes {
         quality,
         schema_changes,
+        not_modified,
     } = notes;
     result::print_run_result_with(
         console,
@@ -555,6 +580,7 @@ fn print_run_result(
         |value| {
             super::insecure_transport::mark_result(value, insecure);
             super::quality::mark_result(value, quality);
+            mark_not_modified(value, manifest, not_modified);
             if manifest.status == runnel_core::commit::TerminalStatus::Succeeded
                 && !schema_changes.is_empty()
             {
@@ -562,6 +588,12 @@ fn print_run_result(
             }
         },
     );
+    // After the result, so an idle run (which prints no output lines) names the stream too.
+    if !json && manifest.status == runnel_core::commit::TerminalStatus::Succeeded {
+        for stream in not_modified {
+            console.out(&format!("Not modified at the source: {stream}"));
+        }
+    }
     if let Some(report) = quality.filter(|_| !json) {
         super::quality::print_lines(console, report);
     }

@@ -5,6 +5,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
+autotests = false
 description = "The Google Sheets source adapter: each declared tab is one full-refresh stream, read with Application Default Credentials."
 
 [dependencies]
@@ -19,3 +20,7 @@ runnel-local = { path = "../local" }
 
 [lints]
 workspace = true
+
+[[test]]
+name = "integration"
+path = "tests/integration.rs"

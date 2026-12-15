@@ -1,0 +1,20 @@
+# The Pipeline of the end-to-end checks. Plain HTTP is allowed for the loopback host only, as
+# docs/operations/egress.md describes; the destination is a directory next to this file.
+api_version: runnel/v1
+kind: pipeline
+id: e2e-items
+source:
+  manifest: e2e-items
+  network:
+    insecure_http_hosts: ["127.0.0.1:8765"]
+    allow_hosts: ["127.0.0.1"]
+destination:
+  manifest: local
+  config:
+    path: data
+    format: parquet
+output:
+  write_mode: append
+streams:
+  - name: items
+    sync_mode: full_refresh

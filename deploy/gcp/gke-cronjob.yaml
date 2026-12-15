@@ -13,6 +13,10 @@ spec:
   jobTemplate:
     spec:
       # Matches Cloud Run's maxRetries: 0; a terminal failure stays final for its idempotency key.
+      # Keep it 0: the key is the Job name, so a pod retry of a failed run returns the stored failure.
+      # A `podFailurePolicy` that fails the Job at once on exit codes 2 and 64 (refused input) exists
+      # in recent Kubernetes (unverified: the version that makes it stable, and its field names); it
+      # only matters when `backoffLimit` is above 0, which this Job does not use.
       backoffLimit: 0
       # Below the 15-minute (900s) schedule period including terminationGracePeriodSeconds (840 + 30 < 900),
       # and above `runnel run`'s 600s default run deadline.

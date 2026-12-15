@@ -4,7 +4,8 @@
 
 | Fact | sheets |
 |---|---|
-| Status | Experimental. |
+| Evidence | Stand-ins only. Not run against the live service. |
+| Stability | Experimental |
 | Cargo feature | `sheets` |
 | Full refresh write modes | `append`, `overwrite` |
 | Incremental write modes | `append` (needs a `control` location) |

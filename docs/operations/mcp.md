@@ -56,18 +56,18 @@ Exit codes are the shared ones of the [CLI reference](../reference/cli.md#exit-c
 
 ## Protocol
 
-The server speaks the Model Context Protocol over stdio only, negotiating revisions `2025-11-25`, `2025-06-18`, `2025-03-26`, and `2024-11-05` (answering any other requested revision with `2025-11-25`); it implements the lifecycle (`initialize`, `notifications/initialized`, `ping`), tools (`tools/list`, `tools/call`), read-only resources (`resources/list`, `resources/read`, `resources/templates/list`), one prompt (`prompts/list`, `prompts/get`), and request cancellation (`notifications/cancelled`), and does not implement logging notifications, progress notifications, completions, resource subscriptions, list-changed notifications, sampling, or elicitation.
+The server speaks the Model Context Protocol over stdio only, negotiating revisions `2025-11-25`, `2025-06-18`, `2025-03-26`, and `2024-11-05` (answering any other requested revision with `2025-11-25`); it implements the lifecycle (`initialize`, `notifications/initialized`, `ping`), tools (`tools/list`, `tools/call`), read-only resources (`resources/list`, `resources/read`, `resources/templates/list`), three prompts (`prompts/list`, `prompts/get`), and request cancellation (`notifications/cancelled`), and does not implement logging notifications, progress notifications, completions, resource subscriptions, list-changed notifications, sampling, or elicitation.
 
 | Method | Behavior |
 |---|---|
 | `initialize` | Returns the negotiated revision, capabilities `tools` (`listChanged: false`), `resources` (`subscribe: false`, `listChanged: false`) and `prompts` (`listChanged: false`), server info, and instructions for the agent. |
 | `notifications/initialized` | Accepted. |
 | `ping` | Returns `{}`. |
-| `tools/list` | The tools this server offers with the options it was started with. |
+| `tools/list` | The tools this server offers with the options it was started with. For a session that negotiated `2025-06-18` or later, each tool also carries an `outputSchema`; see [Result of a tool](#result-of-a-tool). |
 | `tools/call` | Runs one tool. |
 | `resources/list`, `resources/read` | The read-only schemas and reference documents compiled into the server. |
 | `resources/templates/list` | Returns an empty list (`{"resourceTemplates": []}`). |
-| `prompts/list`, `prompts/get` | The prompt `create_connector`; see [Prompts](#prompts). |
+| `prompts/list`, `prompts/get` | The prompts `create_connector`, `diagnose_run` and `draft_transform`; see [Prompts](#prompts). |
 | `notifications/cancelled` | Stops the child of the named request, which then gets no response. |
 
 Requests are served one at a time, in the order they arrive. A request other than `initialize` or `ping` before `initialize` is refused. A JSON-RPC batch is refused. A message longer than 1 MiB is answered with a parse error. When the client closes the input, the server answers the requests it has already read and exits. When the process receives SIGTERM, SIGINT or SIGHUP, it ends the child of the request being served without answering that request, flushes its telemetry within five seconds and exits with `0`.
@@ -99,6 +99,7 @@ The table lists the leaf commands from the published help trees. Tools for Runne
 | `runnel explain` | `explain` |
 | `runnel completions` | None. Shell setup is performed outside MCP. |
 | `runnel status` | `status` |
+| `runnel state show` | `state_show` |
 | `runnel state reset` | `state_reset` |
 | `runnel state import` | `state_import` |
 | `runnel repair plan` | `repair_plan` |
@@ -119,6 +120,8 @@ The table lists the leaf commands from the published help trees. Tools for Runne
 | `runnel-transform help` | `transform_help` |
 | `runnel-enrich run` | `enrich_run` |
 | `runnel-enrich plan` | `enrich_plan` |
+| `runnel-enrich status` | `enrich_status` |
+| `runnel-enrich eval` | None. It calls models and spends tokens, and its labelled set holds data the agent should not hand over: run it from a shell. |
 | `runnel-enrich validate` | `enrich_validate` |
 | `runnel-enrich describe` | `enrich_describe` |
 | `runnel-enrich cache prune` | `enrich_cache_prune` |
@@ -175,7 +178,7 @@ One rule applies to every tool, from the class of its effect. The server checks 
 | `intent` | On the line that ends a call with an effect: the id of its intent line. |
 | `effect` | `none`, `writes_destination`, `spends` or `state_reset`; `unknown` for a name that is no tool. |
 | `network` | Whether the tool sends requests to the source or to a store. |
-| `outcome` | `status` (`completed`, `refused`, `timed_out`, `cancelled` or `unknown_tool`), the `exit_code` of the command, the `codes` of its diagnostics, and for a run stopped by a token limit, the `limit` (`level`, `key`, `used`, `limit`). |
+| `outcome` | `status` (`completed`, `refused`, `timed_out`, `cancelled` or `unknown_tool`), the `exit_code` of the command, the `codes` of its diagnostics (those on standard error and, for a failed command, the codes in the error object it wrote to standard output: `code` and the `code` of each of its `diagnostics`; codes only, never a message), and for a run stopped by a token limit, the `limit` (`level`, `key`, `used`, `limit`). |
 | `duration_ms` | How long the call took. |
 | `tokens` | For `enrich_run`: `input` and `output`, as its result states them. |
 
@@ -190,6 +193,8 @@ The file is opened for append at start-up, so a start that cannot write it fails
 ### Result of a tool
 
 A tool result carries the same JSON object twice: as `structuredContent`, and as text in `content` for a client that reads only text.
+
+**Output schema.** A session that negotiated revision `2025-06-18` or later (the first that defines `outputSchema`) gets an `outputSchema` on every tool in `tools/list`; a session on `2025-03-26` or `2024-11-05` gets the list it always got. The schema is the object below, and it requires no key: a call the guard refuses carries `diagnostics` alone, and a command that was stopped has no `exit_code`. It keeps `additionalProperties` open for the keys a tool adds (`manifest`, `records`, `state`). Two tools describe their `output` further, because the command prints one JSON document: `enrich_plan` (the estimate, with each operation's `model` and `cost`) and `enrich_status` (the limits, the batch jobs and the ledger reservations). Every other tool's `output` is described only as what the command printed. The schemas are written by hand in `runnel/mcp/src/tools/output.rs`; a unit test covers their shape, and none checks a real result against them.
 
 | Field | Content |
 |---|---|
@@ -218,7 +223,7 @@ A call the server refuses by itself has only `diagnostics`, with one of these co
 | `RNL-MCP-AUDIT-LOG-FAILED` | The audit log could not be written, so no tool with an effect runs. |
 | `RNL-MCP-RUNNEL-UNAVAILABLE` | The `runnel` executable did not start. |
 | `RNL-MCP-COMPANION-UNAVAILABLE` | A Runnel Transform, Runnel Enrich or runnel-ops executable is missing or could not start. |
-| `RNL-MCP-COMMAND-FAILED` | The command failed without reporting a registered RNL diagnostic. Its details remain in the result. |
+| `RNL-MCP-COMMAND-FAILED` | The command failed without reporting a registered RNL diagnostic, on standard error or in the error object of standard output. Its details remain in the result. |
 | `RNL-COMMAND-NOT-COMPILED` | The installed executable omitted the feature that implements this command. |
 | `RNL-MCP-ENDPOINT-REFUSED` | `enrich_run` was given a pipeline whose model endpoint is not Google's Vertex origin, or that allows a custom endpoint. |
 | `RNL-MCP-AUDIO-REFUSED` | `enrich_run` was given a pipeline with an `audio` block. |
@@ -252,7 +257,9 @@ Read-only documents, compiled into the server, so the agent reads the contract o
 
 ## Prompts
 
-The server offers one prompt, `create_connector`, which starts the work of writing a connector from documentation of its API.
+The server offers three prompts: `create_connector`, which starts the work of writing a connector from documentation of its API; `diagnose_run`, which triages a failed run; and `draft_transform`, which drafts a Runnel Transform stage for a declared schema. A prompt is text for the agent: it reads nothing, runs nothing and calls no tool.
+
+### `create_connector`
 
 | Argument | Meaning |
 |---|---|
@@ -265,6 +272,27 @@ The server offers one prompt, `create_connector`, which starts the work of writi
 **The server reads and fetches nothing.** It does not open a documentation path and does not fetch a documentation URL; the agent does, with its own tools. The prompt only names the references.
 
 The arguments are untrusted. A `documentation` entry that is not an `https://` URL without user information, query or fragment, or a path that stays inside the working directory (symbolic links followed, as for every tool path), is refused with a JSON-RPC error `-32602` whose `data` holds the code (`RNL-MCP-PATH-OUTSIDE-WORKDIR` or `RNL-MCP-ARGUMENT-INVALID`) and the JSON Pointer of the argument; the message does not repeat the value. Each entry and the notes are written into the message as JSON strings, so a quote or a line break in them cannot end the quotation. Without `documentation` the prompt tells the agent to ask the person for it first, and that an OpenAPI 3 document is the best input when one exists.
+
+### `diagnose_run`
+
+| Argument | Meaning |
+|---|---|
+| `code` | Required. The diagnostic code the run printed: upper-case segments joined by hyphens, such as `RNL-SYNC-MODE-INVALID`. |
+| `exit_code` | Optional. The exit code, a number from 0 to 255. |
+| `run_id` | Optional. The id of the run, a UUID. |
+| `pointer` | Optional. The JSON Pointer or path the diagnostic named, at most 2000 bytes. |
+
+The message gives the agent the order of work: call `explain` with the code, because the registered summary and action are the authority on what it means; say what the action asks the person to change and where, and change nothing itself; call `status` (or `enrich_status` for a Runnel Enrich stage) only when the person agrees; name the commit outcome as committed, not committed or unknown; **when it is unknown, suggest no replay, call neither `run` nor `repair_run`, ask the person to reconcile the destination first, and offer `repair_plan`**, which reads and plans; and end with a short report that quotes a log line only as far as the diagnosis needs and repeats no credential or row value. A bad `code`, `exit_code` or `run_id` is refused as for `create_connector`. The values are written into the message as JSON strings and described as data.
+
+### `draft_transform`
+
+| Argument | Meaning |
+|---|---|
+| `input` | Required. The name of the table the stage reads: letters, digits and underscores, at most 64 characters, not starting with a digit. |
+| `schema` | Required. The declared columns of the input, at most 2000 bytes. Declared, not sampled from real rows. |
+| `purpose` | Optional. What the stage should produce, at most 2000 bytes. |
+
+The message tells the agent to work from the declared schema only and read no real rows; to write a small synthetic Parquet file in the working directory with its own file tools, with nulls, a duplicate key and edge values; to develop the SQL with `transform_develop`, then check it with `transform_validate` and `transform_describe`; to hand the draft to the person marked as a draft, asking for a review of the SQL line by line (conditions, keys, nulls, duplicates and the row count of each output); and to run nothing against real data, `transform_run` included.
 
 In Claude Code a server prompt appears as a slash command, `/mcp__<server>__<prompt>`: with the server registered as `runnel`, `/mcp__runnel__create_connector`. How other clients present a prompt was not checked here.
 
@@ -296,14 +324,14 @@ The guard narrows what a client can do. It does not close these four paths.
 | --- | --- |
 | Cause a `--secret-env` value to be sent to a host that its source block names. The client writes `base_url` and `network.allow_hosts`, and masking covers responses, not outbound requests. | Restrict egress of the server's process to the hosts you expect. Pass only credentials scoped to the API under test, never production credentials. |
 | Change a document, a link or a local store in the window between the server's path check and the command's open. The server narrows this window (see [The guard](#the-guard)) and cannot close it. | Run the server under a dedicated user with a dedicated working directory that no other process writes, and give that user access to nothing else. |
-| Reach the network with read-only tools. `discover`, `dry_run`, `check`, `read`, `status` and the manifest helpers send requests without `--allow-effects`. | Restrict egress, and on a cloud machine block the metadata server for the dedicated user. |
+| Reach the network with read-only tools. `discover`, `dry_run`, `check`, `read`, `status`, `state_show` and the manifest helpers send requests without `--allow-effects`. | Restrict egress, and on a cloud machine block the metadata server for the dedicated user. |
 | With `--allow-effects`, write to any destination that its confined documents allow, with the credentials of the environment. A companion also reads and writes the buckets its documents name. | Leave `--allow-effects` off unless the session needs it. When it is on, list the Pipelines and places with `--allow-pipeline` and `--allow-destination-location`, and read the audit log. |
 
 A client that also has file tools reads and writes the working directory itself, outside this server. Review the documents before a run that matters.
 
 ## Limits of this version
 
-- `status` reads the commit pointer of a `gcs` or `bigquery` destination, or a local DuckDB database. `runnel status` itself reads a `local` store; the limit is the MCP server's: its `status` tool takes only `gcs`, `bigquery` and `duckdb` destinations. The result of `run` carries the status of that run.
+- `status` and `state_show` read the commit pointer of a `gcs` or `bigquery` destination, or a local DuckDB database. `runnel status` and `runnel state show` themselves read a `local` store; the limit is the MCP server's: these tools take only `gcs`, `bigquery` and `duckdb` destinations. `status` without a `run_id` lists the newest runs (`limit`, default 10, at most 100); `state_show` always hides cursor values. The result of `run` carries the status of that run.
 - `read` reads whole streams within the limits of the pipeline. A stream larger than the limits is refused by the command with `RNL-RUN-BUDGET`; `dry_run` then gives a sample count, and it returns counts, not records.
 - The server validates a document only through a pipeline: `runnel` has no command that validates one manifest alone.
 - The stdio transport is the only one. There is no HTTP transport and no OAuth authentication, so a client that connects to a remote server cannot reach it.

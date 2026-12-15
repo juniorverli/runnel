@@ -107,8 +107,8 @@ impl Outcome {
         self.json()["outputs"].as_array().map_or(0, Vec::len)
     }
 
-    /// Every error code and diagnostic of the invocation: `error_code` of the result, and
-    /// `code`, `error_code` and `diagnostic` of each JSON line on stderr.
+    /// Every error code and diagnostic of the invocation: `error_code` and `code` of the result,
+    /// and `code`, `error_code` and `diagnostic` of each JSON line on stderr.
     pub fn codes(&self) -> Vec<String> {
         let mut codes = Vec::new();
         let mut push = |value: &Value| {
@@ -120,6 +120,12 @@ impl Outcome {
         };
         let result = self.json();
         push(&result["error_code"]);
+        // A failed `--json` run prints its error document on stdout: the code, and the codes of
+        // the diagnostics it carries.
+        push(&result["code"]);
+        for diagnostic in result["diagnostics"].as_array().into_iter().flatten() {
+            push(&diagnostic["code"]);
+        }
         for line in self.stderr.lines() {
             if let Ok(event) = serde_json::from_str::<Value>(line) {
                 push(&event["code"]);
@@ -139,6 +145,14 @@ impl Outcome {
     pub fn assert_succeeded(&self, context: &str) -> &Self {
         assert_eq!(self.exit, Some(0), "{context}: {self:?}");
         assert_eq!(self.status(), "succeeded", "{context}: {self:?}");
+        self
+    }
+
+    /// Assert the exit code of a run refused because another holds the pipeline (75) and its code.
+    #[track_caller]
+    pub fn assert_retry_later(&self, code: &str, context: &str) -> &Self {
+        assert_eq!(self.exit, Some(75), "{context}: {self:?}");
+        assert!(self.has_code(code), "{context}: no {code}: {self:?}");
         self
     }
 
@@ -172,6 +186,7 @@ impl Running {
     }
 
     /// Resume a suspended process (SIGCONT).
+    #[allow(dead_code)]
     pub fn resume(&self) {
         self.signal(nix::sys::signal::Signal::SIGCONT);
     }

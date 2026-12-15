@@ -1,7 +1,16 @@
 # Example systemd service unit for a periodic `runnel run` invocation.
 # Not tested in CI. See docs/operations/deployment-contract.md for required environment variables.
+#
+# No `--idempotency-key`: each timer tick starts a new run with a fresh key, which is right for a timer
+# (a failed tick is not retried; the next tick reads from the committed cursor). A failed start is
+# reported through `OnFailure=` below; see runnel-failed@.service. The statements about systemd in
+# these files are unverified (written from memory, not checked against a pinned version).
+#
+# Logs: `journalctl -u runnel -o cat | jq -c 'select(.message == "runnel_run_terminal")'` shows the
+# one-line JSON terminal event of each run (the events go to stderr, which the journal collects).
 [Unit]
 Description=Runnel API extraction job
+OnFailure=runnel-failed@%n.service
 After=network-online.target
 Wants=network-online.target
 

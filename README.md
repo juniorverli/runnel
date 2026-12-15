@@ -15,7 +15,7 @@ If keeping a dedicated integration service running costs too much, you can run R
 
 Load the public PokeAPI list of Pokémon, then read back one record. You need no credentials or cloud account.
 
-[0.1.0-rc.2](CHANGELOG.md) has no published binaries yet. Build both commands from source with Rust (`rust-toolchain.toml` pins 1.98.1).
+[0.1.0-rc.3](CHANGELOG.md) has no published binaries yet. Build both commands from source with Rust (`rust-toolchain.toml` pins 1.98.1).
 
 ```sh
 git clone https://github.com/juniorverli/runnel.git
@@ -94,11 +94,11 @@ On these destinations, if Runnel loses the acknowledgement and cannot confirm th
 
 The default build reads native Runnel manifests only. It includes HTTP, local storage and GCS. Most SQL adapters require [optional features](docs/operations/build-features.md). Use `runnel-transform` to read [files](docs/reference/sources/files.md).
 
-The tree holds seventeen destination types: GCS, local directory, S3, Azure Blob Storage, BigQuery, DuckDB, Iceberg (an option of GCS), PostgreSQL, MySQL, SQL Server, Databricks, ClickHouse, Snowflake, Redshift, Google Sheets, Pub/Sub and `devnull`. The default build (features `http`, `gcs`, `localfs`, `secrets` and `otel-otlp`) carries a subset of them: GCS, local directory and `devnull`. Each of the others is a Cargo feature you add when you build, so a default build does not write to S3 until you build with the `s3` feature. The [destinations page](docs/reference/destinations/README.md) lists every type with its status and feature name, and [build features](docs/operations/build-features.md) says how to select them.
+The tree holds eighteen destination types: GCS, local directory, S3, Azure Blob Storage, BigQuery, DuckDB, Iceberg (an option of GCS), PostgreSQL, MySQL, SQL Server, Databricks, ClickHouse, Snowflake, Redshift, Google Sheets, Pub/Sub, Kafka and `devnull`. The default build (features `http`, `gcs`, `localfs`, `secrets` and `otel-otlp`) carries a subset of them: GCS, local directory and `devnull`. Each of the others is a Cargo feature you add when you build, so a default build does not write to S3 until you build with the `s3` feature. The [destinations page](docs/reference/destinations/README.md) lists every type with its status and feature name, and [build features](docs/operations/build-features.md) says how to select them.
 
 The [output contract](docs/reference/output-contract.md) gives every table and file row the full record in `_runnel_data_json` alongside `_runnel_*` control columns. [Pub/Sub](docs/reference/destinations/pubsub.md) carries JSON in the message body and control values in attributes. `devnull` discards records.
 
-Compare [sources](docs/reference/sources/README.md) and [destinations](docs/reference/destinations/README.md) by feature and test coverage. **Tested** means tests ran against the real engine or service. **Emulator-tested** means tests ran only against local emulators, as for S3 and Azure Blob Storage. **Experimental** features may change. Databricks has only offline tests. Check the [delivery guarantees and known gaps](docs/reference/delivery-guarantees.md) for your destination.
+Compare [sources](docs/reference/sources/README.md) and [destinations](docs/reference/destinations/README.md) by feature, evidence and stability. The evidence is what the tests ran against. **Tested** means tests ran against the real engine or service. **Emulator-tested** means tests ran only against local emulators, as for S3 and Azure Blob Storage. **Stand-ins only** means the tests ran only against recording transports or loopback fakes, as for ClickHouse, Databricks, Redshift, Snowflake, Google Sheets and Pub/Sub. The stability is a separate fact: **Experimental** features may change, and a destination with no run against a real service or an emulator in this repository's tests is experimental. `runnel destination list` shows the stability of each destination, and `runnel validate` prints a notice, not a failure, for a Pipeline that uses an experimental one. No experimental destination is in the default build. Check the [delivery guarantees and known gaps](docs/reference/delivery-guarantees.md) for your destination.
 
 ## Companion tools
 
@@ -107,7 +107,7 @@ The small channel (Runnel) carries raw data, `runnel-transform` is the floodgate
 - [`runnel-transform`](docs/operations/transform.md) transforms committed rows with SQL.
 - [`runnel-enrich`](docs/operations/enrich.md) enriches rows with billed Vertex AI calls (experimental).
 - [`runnel-ops`](docs/reference/cli.md) exports data and maintains the store.
-- [`runnel-mcp`](docs/operations/mcp.md) defaults to read-only mode with 20 tools for `runnel` alone and 33 with all companions.
+- [`runnel-mcp`](docs/operations/mcp.md) defaults to read-only mode with 21 tools for `runnel` alone and 35 with all companions.
 
 ## Importing Airbyte manifests
 

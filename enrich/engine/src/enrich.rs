@@ -7,7 +7,7 @@ use serde_json::{Map, Value};
 
 use crate::block::{
     AudioConfig, AudioPick, BatchConfig, BudgetConfig, EnrichBlock, LimitsConfig, Mode,
-    ModelConfig, OutputSpec, Period, Pricing, Provider, RateConfig, Recency, SkipConfig,
+    ModelConfig, OutputSpec, Period, Pricing, Provider, RateConfig, Recency, SkipConfig, Source,
 };
 use crate::diagnostics::Diagnostic;
 use crate::operations::read_operations;
@@ -79,8 +79,19 @@ pub fn parse(
     reader.only(
         map,
         &[
-            "stream", "skip", "only", "recency", "mode", "batch", "audio", "model", "rate",
-            "budget", "limits", "outputs",
+            "stream",
+            "skip",
+            "only",
+            "recency",
+            "allow_input",
+            "mode",
+            "batch",
+            "audio",
+            "model",
+            "rate",
+            "budget",
+            "limits",
+            "outputs",
         ],
         "/enrich",
     );
@@ -136,6 +147,7 @@ pub fn parse(
         ONLY_CODES,
     );
     let recency = read_recency(&mut reader, map.get("recency"), input_columns);
+    let allow_input = read_allow_input(&mut reader, map.get("allow_input"), input_columns);
     let batch = read_batch(&mut reader, map.get("batch"), mode);
     let audio = read_audio(&mut reader, map.get("audio"));
     let model = read_model(&mut reader, map.get("model"));
@@ -151,6 +163,9 @@ pub fn parse(
         declared: input_columns,
     };
     let outputs = read_outputs(&mut reader, map.get("outputs"), &inputs);
+    if let Some(allow) = &allow_input {
+        check_reads_allowed(&mut reader, &outputs, allow);
+    }
     if !reader.errors.is_empty() {
         return Err(reader.errors);
     }
@@ -162,6 +177,7 @@ pub fn parse(
         skip,
         only,
         recency,
+        allow_input,
         mode,
         batch,
         audio,
@@ -294,6 +310,77 @@ fn read_recency(
         column: column?,
         max_age_days: days? as u32,
     })
+}
+
+/// The allow-list of input fields: columns, or paths into a JSON column. Each entry is a name or
+/// names joined by dots; its first name must be an input column when the caller declares them.
+fn read_allow_input(
+    reader: &mut Reader,
+    value: Option<&Value>,
+    input_columns: Option<&BTreeSet<String>>,
+) -> Option<Vec<String>> {
+    let at = "/enrich/allow_input";
+    let value = value?;
+    let Some(items) = value.as_array() else {
+        reader.invalid(at, "a list of input columns or paths");
+        return None;
+    };
+    if items.is_empty() || items.len() > crate::allow::MAX_ENTRIES {
+        reader.invalid(at, "1 to 64 entries");
+        return None;
+    }
+    let mut found: Vec<String> = Vec::new();
+    for (index, item) in items.iter().enumerate() {
+        let here = format!("{at}/{index}");
+        let Some(text) = item
+            .as_str()
+            .filter(|text| crate::allow::segments(text).is_some())
+        else {
+            reader.invalid(
+                &here,
+                "a column name, or names joined by dots (`column.key.key`, at most 8 names)",
+            );
+            continue;
+        };
+        if found.iter().any(|entry| entry == text) {
+            reader.invalid(&here, "an entry that is not repeated");
+            continue;
+        }
+        let column = text.split('.').next().unwrap_or(text);
+        if input_columns.is_some_and(|declared| !declared.contains(column)) {
+            reader.push_detail(
+                "ENR-ALLOW-PATH-UNKNOWN",
+                &here,
+                "An allow_input entry starts with a name that is not an input column.",
+                format!("`{text}`"),
+            );
+            continue;
+        }
+        found.push(text.to_owned());
+    }
+    Some(found)
+}
+
+/// An operation that reads `input.<column>` reads a whole column, so the list must name it.
+fn check_reads_allowed(reader: &mut Reader, outputs: &[OutputSpec], allow: &[String]) {
+    for output in outputs {
+        for operation in &output.operations {
+            if let Source::Input(column) = &operation.from
+                && !allow.iter().any(|entry| entry == column)
+            {
+                reader.push_detail(
+                    "ENR-INPUT-NOT-ALLOWED",
+                    &format!(
+                        "/enrich/outputs/{}/operations/{}/from",
+                        segment(&output.table),
+                        segment(&operation.name)
+                    ),
+                    "An operation reads an input column that enrich.allow_input does not list.",
+                    format!("`input.{column}`"),
+                );
+            }
+        }
+    }
 }
 
 /// The `batch` block: valid only with `mode: batch`, where the defaults fill what it leaves out.

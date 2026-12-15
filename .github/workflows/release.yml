@@ -1,6 +1,7 @@
 name: Release
 # Pushing a version tag (vX.Y.Z, or vX.Y.Z-rc.N for a candidate) verifies the tag against Cargo.toml
-# and CHANGELOG.md, runs the hosted cgroup memory gate, builds the production image on native amd64
+# and CHANGELOG.md, requires that the Gate workflow concluded success for the tagged commit, runs the
+# hosted cgroup memory gate, builds the production image on native amd64
 # and arm64 runners, publishes one multi-architecture image with an SBOM and provenance attestation,
 # signs it keylessly with cosign, and creates a GitHub release; a release candidate becomes a
 # pre-release. Only version tags are ever pushed: there is no latest tag and no other floating tag.
@@ -95,8 +96,45 @@ jobs:
           name: release-notes
           path: release-notes.md
           if-no-files-found: error
-  memory-gate:
+  require-gate:
+    # A tag publishes only a commit whose Gate checks passed. The checks are read from the commit
+    # with the workflow token (`checks: read`): `gate`, the one `feature-matrix` check that joins the
+    # feature groups, `postgres` and `mysql`, all of the Gate workflow (.github/workflows/gate.yml).
+    # `gcs-emulator` reports and does not gate yet, and the memory gate runs in the next job. A
+    # manual dry run has no tag to publish and passes this job without a query.
     needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      checks: read
+    steps:
+      - name: Require the Gate workflow to have succeeded for this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_EVENT_NAME" != push ] || [ "$GITHUB_REF_TYPE" != tag ]; then
+            echo "manual dry run: the Gate checks are required for a tag push only"
+            exit 0
+          fi
+          runs=$(gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?per_page=100" \
+            --jq '.check_runs[] | [.name, .status, (.conclusion // "none")] | @tsv')
+          failed=0
+          for check in gate feature-matrix postgres mysql; do
+            states=$(awk -F '\t' -v check="$check" '$1 == check { print $2 "/" $3 }' <<<"$runs" | sort -u)
+            if [ "$states" != completed/success ]; then
+              echo "Gate check '$check' did not conclude success for commit $GITHUB_SHA (found: ${states:-no such check})" >&2
+              failed=1
+            fi
+          done
+          if [ "$failed" != 0 ]; then
+            echo "Release refused: the Gate workflow must conclude success for the tagged commit. Let it finish on this commit (or fix it), then tag again." >&2
+            exit 1
+          fi
+          echo "the Gate checks passed for commit $GITHUB_SHA"
+  memory-gate:
+    needs: [verify, require-gate]
     uses: ./.github/workflows/memory-gate.yml
     permissions:
       contents: read
@@ -217,6 +255,8 @@ jobs:
     needs: [verify, build]
     # Never on a manual dry run.
     if: github.event_name == 'push' && github.ref_type == 'tag'
+    # The environment `release` is set up in the repository settings; it may require a reviewer.
+    environment: release
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -285,6 +325,7 @@ jobs:
   release:
     needs: [verify, publish]
     if: github.event_name == 'push' && github.ref_type == 'tag'
+    environment: release
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:

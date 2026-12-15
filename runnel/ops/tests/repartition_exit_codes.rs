@@ -1,6 +1,7 @@
 //! Pins the exit code and the exact stdout and stderr of the `repartition` refusals that stop
 //! before any cloud call. The rows are the same ones the `runnel` matrix pins for the copy that
-//! the CLI kept before the split, so both binaries answer identically.
+//! the CLI kept before the split, so both binaries answer identically, except that a `--json`
+//! refusal now also writes the diagnostic with its code on stderr, as the other commands do.
 #![cfg(feature = "gcs")]
 
 use std::process::{Command, Output, Stdio};
@@ -26,7 +27,7 @@ fn rows() -> Vec<Row> {
             ],
             code: 2,
             stdout: "{\"code\":\"RNL-CONFIGURATION-INVALID\",\"hint\":\"Run runnel validate against the same pipeline and fix the diagnostics.\"}\n",
-            stderr: "",
+            stderr: "Repartition failed: RNL-CONFIGURATION-INVALID\n",
         },
         Row {
             args: &[
@@ -55,7 +56,7 @@ fn rows() -> Vec<Row> {
             ],
             code: 2,
             stdout: "{\"code\":\"repartition_limits_invalid\",\"hint\":\"Use valid positive values for the operation's limits.\"}\n",
-            stderr: "",
+            stderr: "Repartition failed: repartition_limits_invalid\n",
         },
         Row {
             args: &[
@@ -76,7 +77,7 @@ fn rows() -> Vec<Row> {
             args: &["repartition", "apply", "--plan", "missing.json", "--json"],
             code: 2,
             stdout: "{\"code\":\"repartition_plan_read_failed\",\"hint\":\"Check the plan path and read permissions.\"}\n",
-            stderr: "",
+            stderr: "Repartition failed: repartition_plan_read_failed\n",
         },
         Row {
             args: &["repartition", "apply", "--plan", "missing.json"],
@@ -166,7 +167,7 @@ fn a_malformed_repartition_plan_file_keeps_its_exit_code_and_output() {
         &output,
         2,
         "{\"code\":\"repartition_plan_invalid\",\"hint\":\"Generate a fresh plan with runnel-ops repartition plan.\"}\n",
-        "",
+        "Repartition failed: repartition_plan_invalid\n",
     );
     assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
 }

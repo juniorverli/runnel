@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "binary": "runnel-enrich",
-  "version": "0.1.0-rc.2",
+  "version": "0.1.0-rc.3",
   "global_arguments": [
     {
       "long": "--log-level",
@@ -155,6 +155,44 @@
     },
     {
       "path": [
+        "status"
+      ],
+      "about": "Print what a stage holds in its control area, read only: its batch jobs and their phase, the installation ledger's holds for batch jobs and running runs, and the tokens used in the period at each level. No model is called and nothing is written or released",
+      "takes_documents": [
+        "pipeline:reads"
+      ],
+      "effect": "none",
+      "reaches": [
+        "destination"
+      ],
+      "arguments": [
+        {
+          "long": "--pipeline",
+          "value_name": "PIPELINE",
+          "value_type": "path",
+          "required": false,
+          "repeatable": false,
+          "help": "Pipeline document that holds the `enrich` block. It names its source and destination documents itself"
+        },
+        {
+          "long": "--stage",
+          "value_name": "STAGE",
+          "value_type": "string",
+          "required": false,
+          "repeatable": false,
+          "help": "The stage of the Pipeline to read: its key under `enrich`. Needed only when the Pipeline holds more than one"
+        },
+        {
+          "long": "--json",
+          "value_type": "boolean",
+          "required": false,
+          "repeatable": false,
+          "help": "Print the status as JSON"
+        }
+      ]
+    },
+    {
+      "path": [
         "validate"
       ],
       "about": "Check a pipeline's enrich block, its taxonomy and prompt files and its output table schemas without network, store or lease: exit code 0 when valid, 2 when not",
@@ -238,6 +276,85 @@
           "required": false,
           "repeatable": false,
           "help": "Print the description as JSON"
+        }
+      ]
+    },
+    {
+      "path": [
+        "eval"
+      ],
+      "about": "Run one operation of a stage over a small labelled set for two or more models, and print each model's agreement with the labels and what it cost. This calls the models and counts against the token limits; it writes no output table",
+      "takes_documents": [
+        "pipeline:reads"
+      ],
+      "effect": "spends",
+      "reaches": [
+        "destination",
+        "model"
+      ],
+      "arguments": [
+        {
+          "long": "--pipeline",
+          "value_name": "PIPELINE",
+          "value_type": "path",
+          "required": false,
+          "repeatable": false,
+          "help": "Pipeline document that holds the `enrich` block. It names its source and destination documents itself"
+        },
+        {
+          "long": "--stage",
+          "value_name": "STAGE",
+          "value_type": "string",
+          "required": false,
+          "repeatable": false,
+          "help": "The stage of the Pipeline to evaluate: its key under `enrich`. Needed only when the Pipeline holds more than one"
+        },
+        {
+          "long": "--table",
+          "value_name": "TABLE",
+          "value_type": "string",
+          "required": false,
+          "repeatable": false,
+          "help": "The output table of the operation, when the stage has several tables with an operation of that name"
+        },
+        {
+          "long": "--operation",
+          "value_name": "NAME",
+          "value_type": "string",
+          "required": true,
+          "repeatable": false,
+          "help": "The operation to evaluate. The operations it reads run too, over the same items"
+        },
+        {
+          "long": "--column",
+          "value_name": "COLUMN",
+          "value_type": "string",
+          "required": false,
+          "repeatable": false,
+          "help": "The column of the operation compared with the label. Default: the operation's own column"
+        },
+        {
+          "long": "--set",
+          "value_name": "FILE",
+          "value_type": "path",
+          "required": true,
+          "repeatable": false,
+          "help": "The labelled set: a JSON Lines file of `{\"id\", \"input\", \"label\"}` objects"
+        },
+        {
+          "long": "--models",
+          "value_name": "MODEL",
+          "value_type": "string",
+          "required": false,
+          "repeatable": true,
+          "help": "The models to compare, at least two, separated by commas. Each replaces the model of the operation and of the operations it reads"
+        },
+        {
+          "long": "--json",
+          "value_type": "boolean",
+          "required": false,
+          "repeatable": false,
+          "help": "Print the report as JSON"
         }
       ]
     },

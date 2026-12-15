@@ -220,6 +220,67 @@ fn an_idle_run_answers_succeeded_and_idle_with_no_manifest() {
 }
 
 #[test]
+fn a_run_names_the_streams_that_answered_not_modified_and_an_idle_one_still_does() {
+    // The streams are noted by the core, taken by `runnel run` and added to the result of a
+    // succeeded run, which is idle when nothing else was read.
+    let manifest = runnel_core::commit::RunManifest {
+        destination_buffer_peak_bytes: None,
+        memory_estimate: None,
+        continuation: Default::default(),
+        source_schema_observations: Default::default(),
+        schema_version: runnel_core::commit::POINTER_SCHEMA_VERSION,
+        pipeline_id: "pipeline-a".into(),
+        run_id: Uuid::new_v4().to_string(),
+        attempt_id: "attempt".into(),
+        status: runnel_core::commit::TerminalStatus::Succeeded,
+        created_at: chrono::DateTime::UNIX_EPOCH,
+        finished_at: chrono::DateTime::UNIX_EPOCH,
+        configuration: runnel_core::commit::ManifestInputs {
+            destination_type: "gcs".into(),
+            destination_bucket: "safe-bucket".into(),
+            ..Default::default()
+        },
+        counts: Default::default(),
+        outputs: Vec::new(),
+        external_outputs: Vec::new(),
+        cursor_boundaries: Default::default(),
+        safe_error_code: None,
+        http_error: None,
+        execution_failure: None,
+        ended_by_expiry: false,
+        windows_remaining: false,
+        partition_states_evicted: 0,
+        checkpoint_outputs: Vec::new(),
+        dedup_deltas: false,
+        idle: Some(Default::default()),
+        publication_warnings: Vec::new(),
+        partition_retries: Default::default(),
+        repair_stop: None,
+        step_failure: None,
+        transport_kind: None,
+    };
+    let streams = vec!["vehicle_positions".to_owned(), "alerts".to_owned()];
+    let mut value = run_result_value(&manifest, false, None);
+    assert!(value.get("not_modified").is_none());
+    mark_not_modified(&mut value, &manifest, &streams);
+    assert_eq!(value["idle"], true);
+    assert_eq!(
+        value["not_modified"],
+        serde_json::json!(["vehicle_positions", "alerts"])
+    );
+    // No stream answered `304`: nothing is added.
+    let mut value = run_result_value(&manifest, false, None);
+    mark_not_modified(&mut value, &manifest, &[]);
+    assert!(value.get("not_modified").is_none());
+    // A run that did not succeed reports no stream as not modified.
+    let mut failed = manifest.clone();
+    failed.status = runnel_core::commit::TerminalStatus::Failed;
+    let mut value = run_result_value(&failed, false, None);
+    mark_not_modified(&mut value, &failed, &streams);
+    assert!(value.get("not_modified").is_none());
+}
+
+#[test]
 fn signal_cancellation_adapter_observes_the_installed_handler_callback() {
     cancellation::reset();
     assert!(!SignalCancellation.is_cancelled());
@@ -4029,6 +4090,7 @@ fn fresh_run_recovers_expired_owner_then_resumes_committed_incremental_cursor() 
     let cursor_identity = loaded.plan.cursor_identity_of(0).unwrap().clone();
     let checkpoint = runnel_core::commit::CursorCheckpoint {
         boundary_records: Default::default(),
+        http_validators: None,
         schema_version: runnel_core::commit::CURSOR_STATE_SCHEMA_VERSION,
         identity: cursor_identity,
         sync_mode: runnel_core::commit::SourceSyncMode::Incremental,
@@ -5508,6 +5570,10 @@ mod empty_overwrite;
 #[cfg(all(feature = "gcs", feature = "http"))]
 #[path = "checkpoint_partitions.rs"]
 mod checkpoint_partitions;
+
+#[cfg(all(feature = "gcs", feature = "http"))]
+#[path = "lease_clock.rs"]
+mod lease_clock;
 
 #[test]
 fn history_failure_json_preserves_only_safe_progress_metadata() {

@@ -1068,7 +1068,7 @@ fn run_full_proof<S, F>(
     let stderr = String::from_utf8_lossy(&run2_out.stderr);
     assert_eq!(
         run2_out.status.code(),
-        Some(3),
+        Some(75),
         "concurrent run 2 must be refused: {run2_json} {stderr}"
     );
     let reported_active = run2_json["error_code"] == "pipeline_active"

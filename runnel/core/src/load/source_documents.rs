@@ -184,6 +184,10 @@ pub(super) fn compile_failure_code(error: &execution::ExecutionError) -> &'stati
         execution::ExecutionError::TemplateUnsupported => {
             crate::runnel_template::TEMPLATE_UNSUPPORTED
         }
+        // A `protobuf` decoder whose descriptor or message cannot be used is named as such: the
+        // author fixes the descriptor file or the message name, not the component.
+        execution::ExecutionError::ProtobufDescriptor
+        | execution::ExecutionError::ProtobufMessage => error.code(),
         _ => "RNL-MANIFEST-COMPONENT-UNSUPPORTED",
     }
 }
@@ -198,6 +202,10 @@ pub(super) fn compile_failure_message(error: &execution::ExecutionError) -> &'st
             "A template or expression in the source is outside the supported grammar, or reads a value its place does not allow."
         }
         E::TemplateUnsupported => crate::runnel_template::template_unsupported_message(),
+        E::ProtobufDescriptor => {
+            "The descriptor of a protobuf decoder is not a serialized FileDescriptorSet."
+        }
+        E::ProtobufMessage => "The message of a protobuf decoder is not defined in its descriptor.",
         E::Configuration => {
             "A field of the source or pipeline has a value Runnel does not accept (type, range, or a missing required option)."
         }

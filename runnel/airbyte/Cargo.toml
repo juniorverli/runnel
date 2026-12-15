@@ -4,6 +4,7 @@ publish = false
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+autotests = false
 rust-version.workspace = true
 
 [dependencies]
@@ -16,3 +17,15 @@ chrono.workspace = true
 
 [lints]
 workspace = true
+
+# Both tests register a manifest adaptation for the whole process and assert that the registration
+# is the first one, so they cannot share an executable.
+# standalone: registers a process-wide manifest adaptation (`register_manifest_adaptation`)
+[[test]]
+name = "extension_overlay"
+path = "tests/extension_overlay.rs"
+
+# standalone: registers a process-wide manifest adaptation (`register_manifest_adaptation`)
+[[test]]
+name = "loader_overlay"
+path = "tests/loader_overlay.rs"

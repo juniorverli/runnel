@@ -1,0 +1,10 @@
+# One long-lived `runnel serve --serve-project serve.yaml` process hosts the Pipeline and runs it
+# on its own timer, at the `interval_seconds` of the document. A start that finds the previous run
+# still going is skipped, never queued.
+api_version: runnel/v1
+kind: serve
+limits:
+  # One run at a time is enough for one Pipeline; a tick that finds the slot held is skipped.
+  max_concurrent_runs: 1
+pipelines:
+  - pipeline: pipelines/transit-feeds/pipeline.yaml

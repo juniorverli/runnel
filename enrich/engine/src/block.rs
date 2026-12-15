@@ -26,6 +26,10 @@ pub struct EnrichBlock {
     pub only: Option<SkipConfig>,
     /// The recency guard: rows whose timestamp is older than `max_age_days` are skipped as `too_old`.
     pub recency: Option<Recency>,
+    /// The allow-list of input fields (`allow_input`): the columns, or paths into a JSON column
+    /// (`column.key.key`), that may reach the model. `None` sends every input column an operation or
+    /// the metadata template reads, as before.
+    pub allow_input: Option<Vec<String>>,
 }
 
 /// A list of keys read from a stream of the pipeline or from a local file: the skip list (rows

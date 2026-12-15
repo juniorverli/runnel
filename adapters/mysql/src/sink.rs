@@ -8,6 +8,7 @@ use runnel_core::destinations::is_deduplicated;
 use runnel_core::execution::{
     DestinationRecordSink, ExecutionError, ExecutionPlan, RecordSink, SelectedStreamDescriptor,
 };
+use runnel_core::schema_drift::{Change, DriftClass};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
@@ -267,7 +268,7 @@ impl Sink {
         if !self.contexts.contains_key(&stream_key) {
             return Err(CommitError::InvalidPreparedOutput);
         }
-        self.prepare_tables(REPAIR_STATEMENT)?;
+        self.prepare_tables(&BTreeMap::new(), REPAIR_STATEMENT)?;
         let path = runnel_core::commit::pointer_path(&pipeline_id);
         let mut db = self.db.lock().map_err(|_| STORAGE)?;
         db.text("START TRANSACTION", REPAIR_STATEMENT)?;
@@ -414,10 +415,16 @@ impl Sink {
     /// * A table that exists must carry exactly that mark: another pipeline's table, one the
     ///   destination did not make, or one built for another key policy is never written.
     /// * A column the schema declares and the table lacks is added, nullable. A column whose type
-    ///   differs is refused; nothing is converted or dropped.
-    pub fn prepare_tables(&self, timeout: Duration) -> Result<()> {
+    ///   differs is refused; nothing is dropped. The one exception is a widening the schema drift
+    ///   policy approved (`changes`, by stream index): when [`sql::widens`] holds for the pair of
+    ///   types, the column is changed to the wider type and the server converts every value.
+    pub fn prepare_tables(
+        &self,
+        changes: &BTreeMap<usize, Vec<Change>>,
+        timeout: Duration,
+    ) -> Result<()> {
         let mut db = self.db.lock().map_err(|_| STORAGE)?;
-        for stream in self.streams.values() {
+        for (index, stream) in &self.streams {
             match db.table(&stream.target)? {
                 None => {
                     db.text(
@@ -432,7 +439,8 @@ impl Sink {
                     )?;
                 }
                 Some(marker) if marker == stream.marker => {
-                    self.evolve(&mut db, stream, timeout)?;
+                    let approved = changes.get(index).map_or(&[][..], Vec::as_slice);
+                    self.evolve(&mut db, stream, approved, timeout)?;
                 }
                 Some(marker) => {
                     // The same pipeline and stream with another key policy is a conflict the
@@ -454,8 +462,14 @@ impl Sink {
         &self,
         db: &mut crate::control::Session,
         stream: &Stream,
+        changes: &[Change],
         timeout: Duration,
     ) -> Result<()> {
+        let widened = |name: &str| {
+            changes
+                .iter()
+                .any(|change| change.class == DriftClass::Widening && change.field == name)
+        };
         let existing: Vec<(String, String)> = db.query(
             "SELECT COLUMN_NAME, COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?",
             (&stream.target,),
@@ -479,6 +493,12 @@ impl Sink {
                 // A table an earlier build made holds the payload as `json`. It keeps that type,
                 // and the staged text converts on the way in.
                 Some(kind) if column.name == sql::PAYLOAD && kind.as_str() == "json" => {}
+                // A widening the policy approved: the column takes the wider type, and the rows
+                // already in it are converted by the server. A pair that is not a lossless
+                // widening of the existing column type is a conflict like any other.
+                Some(kind) if widened(&column.name) && sql::widens(kind, column.kind) => {
+                    db.text(&sql::modify_column(&stream.target, column), timeout)?;
+                }
                 Some(_) => {
                     refusal::note("schema_type_conflict");
                     return Err(CommitError::InvalidPreparedOutput);

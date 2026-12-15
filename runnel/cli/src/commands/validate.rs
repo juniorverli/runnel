@@ -16,6 +16,32 @@ struct ReportWithNotices<'a> {
     /// Present only when `interval_seconds` is shorter than the run deadline.
     #[serde(skip_serializing_if = "Option::is_none")]
     interval_warning: Option<serde_json::Value>,
+    /// Present only when the destination type is declared `experimental`: a notice, not a failure.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    experimental_destination: Option<serde_json::Value>,
+}
+
+/// Whether the manifest of `destination_type` declares it `experimental`.
+fn is_experimental(destination_type: &str) -> bool {
+    runnel_core::destinations::stability_declared(destination_type) == Some("experimental")
+}
+
+/// The one sentence the text notice and the JSON block carry for an experimental destination.
+fn experimental_notice(destination_type: &str) -> String {
+    format!(
+        "Destination {destination_type} is experimental: its behaviour and settings may change before it is declared stable. Its page states what has been proven: docs/reference/destinations/{destination_type}.md."
+    )
+}
+
+/// The `experimental_destination` block of the JSON report, when the destination is experimental.
+fn experimental_report(destination_type: &str) -> Option<serde_json::Value> {
+    is_experimental(destination_type).then(|| {
+        serde_json::json!({
+            "destination_type": destination_type,
+            "stability": "experimental",
+            "notice": experimental_notice(destination_type),
+        })
+    })
 }
 
 /// The `insecure_transport` block of the JSON report, when the pipeline lists any host.
@@ -44,7 +70,8 @@ pub(crate) fn validate(pipeline: Option<&Path>, json: bool) -> ExitCode {
         Ok(loaded)
             if json
                 && loaded.plan.insecure_http_hosts().is_empty()
-                && loaded.plan.interval_shorter_than_deadline().is_none() =>
+                && loaded.plan.interval_shorter_than_deadline().is_none()
+                && !is_experimental(&loaded.destination_type) =>
         {
             println!(
                 "{}",
@@ -59,6 +86,7 @@ pub(crate) fn validate(pipeline: Option<&Path>, json: bool) -> ExitCode {
                     report: &loaded.report,
                     insecure_transport: insecure_report(&loaded),
                     interval_warning: interval_report(&loaded),
+                    experimental_destination: experimental_report(&loaded.destination_type),
                 })
                 .expect("report serializes")
             );
@@ -149,6 +177,9 @@ pub(crate) fn validate(pipeline: Option<&Path>, json: bool) -> ExitCode {
                 println!(
                     "Warning: interval_seconds ({interval}s) is shorter than the run deadline ({deadline}s); starts while a previous run is still active will be skipped."
                 );
+            }
+            if is_experimental(&loaded.destination_type) {
+                println!("Notice: {}", experimental_notice(&loaded.destination_type));
             }
             stages_exit(pipeline)
         }

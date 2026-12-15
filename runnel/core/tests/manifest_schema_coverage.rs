@@ -1024,6 +1024,15 @@ fn cases() -> BTreeMap<String, Value> {
             stream(json!({"decoder": {"type": "csv", "encoding": "utf-8"}})),
         ),
         (
+            "/$defs/parser/oneOf/4/properties/carry".to_owned(),
+            stream(json!({"decoder": {
+                "type": "protobuf",
+                "descriptor": "feed.pb",
+                "message": "feed.v1.Feed",
+                "carry": [{"from": ["header", "timestamp"], "into": ["entity"], "as": "taken_at"}]
+            }})),
+        ),
+        (
             format!("{STREAM}/body/anyOf/2/properties/graphql/properties/variables"),
             stream(
                 json!({"method": "POST", "body": {"graphql": {"query": "{ items { id } }", "variables": {"limit": 10}}}}),
@@ -1041,6 +1050,16 @@ fn cases() -> BTreeMap<String, Value> {
         (
             format!("{STREAM}/transform_before_filtering"),
             stream(json!({"transform_before_filtering": true})),
+        ),
+        (
+            format!("{STREAM}/conditional_get"),
+            manifest(|manifest| {
+                manifest["streams"][0]["conditional_get"] = json!(true);
+                manifest["streams"][0]["incremental"] =
+                    json!({"type": "incrementing_count", "cursor_field": "seq", "start": 0});
+                manifest["streams"][0]["schema"] =
+                    json!({"type": "object", "properties": {"seq": {"type": "integer"}}});
+            }),
         ),
         (
             format!("{STREAM}/schema_normalization=none"),
@@ -2240,7 +2259,13 @@ fn stage(tag: usize, manifest: &Value) -> PathBuf {
     write("manifests/coverage/manifest.yaml", manifest);
     // A gRPC stream's descriptor file sits next to the manifest.
     if manifest.to_string().contains("feed.pb") {
-        std::fs::write(dir.join("manifests/coverage/feed.pb"), [0x0a, 0x00]).unwrap();
+        // A build with the `protobuf` feature reads the descriptor and finds the message in it
+        // when the manifest loads, so it gets a real one; the others only need the file.
+        #[cfg(feature = "protobuf")]
+        let descriptor = common::protobuf_descriptor::feed_descriptor();
+        #[cfg(not(feature = "protobuf"))]
+        let descriptor = vec![0x0a, 0x00];
+        std::fs::write(dir.join("manifests/coverage/feed.pb"), descriptor).unwrap();
     }
     let incremental =
         |stream: &Value| stream.get("incremental").is_some() || stream.get("streaming").is_some();

@@ -1,0 +1,111 @@
+# Example Kubernetes Deployment that pulls the feeds every 20 seconds with no CronJob: one pod runs
+# `runnel serve --serve-project`, which starts the Pipeline's run on its own timer. A CronJob
+# cannot fire more than once a minute. Not tested in a cluster.
+#
+# To run one `runnel run` per pull instead, replace `args` with
+#   command: ["/bin/sh", "/etc/runnel/pull-loop.sh"]
+# and mount deploy/short-interval/pull-loop.sh from the ConfigMap.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: runnel-transit-feeds
+  labels:
+    app: runnel-transit-feeds
+spec:
+  # One replica: a run holds a lease on the Pipeline, so a second replica only skips its ticks.
+  replicas: 1
+  selector:
+    matchLabels:
+      app: runnel-transit-feeds
+  template:
+    metadata:
+      labels:
+        app: runnel-transit-feeds
+    spec:
+      serviceAccountName: runnel-workload-identity
+      # Exceeds the serve project's shutdown_seconds (9 by default).
+      terminationGracePeriodSeconds: 15
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: runnel
+          image: "ghcr.io/juniorverli/runnel:<version>@sha256:<image-digest>"
+          args:
+            - "serve"
+            - "--serve-project"
+            - "/etc/runnel/config/serve.yaml"
+            - "--bind"
+            - "0.0.0.0"
+            - "--port"
+            - "8080"
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            # Required because the process binds a non-loopback address: at least 32 bytes of
+            # printable ASCII (see deploy/gcp/gke-deployment.yaml).
+            - name: RUNNEL_SERVE_AUTH_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: runnel-serve-auth
+                  key: token
+            - name: RUNNEL_INSTANCE_MEMORY_BYTES
+              valueFrom:
+                resourceFieldRef:
+                  containerName: runnel
+                  resource: limits.memory
+                  divisor: "1"
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "128Mi"
+            limits:
+              cpu: "500m"
+              memory: "256Mi"
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            initialDelaySeconds: 5
+            periodSeconds: 15
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: 8080
+            initialDelaySeconds: 3
+            periodSeconds: 10
+            timeoutSeconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            # The bundle layout: pipelines/ beside manifests/, with serve.yaml at the root.
+            - name: runnel-config
+              mountPath: /etc/runnel/config
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: runnel-config
+          configMap:
+            name: runnel-transit-feeds-config
+            items:
+              - key: serve.yaml
+                path: serve.yaml
+              - key: pipeline.yaml
+                path: pipelines/transit-feeds/pipeline.yaml
+              - key: manifest.yaml
+                path: manifests/gtfs-realtime/manifest.yaml
+              - key: gtfs-realtime.pb
+                path: manifests/gtfs-realtime/gtfs-realtime.pb
+        - name: tmp
+          emptyDir:
+            sizeLimit: 256Mi

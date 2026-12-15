@@ -329,6 +329,7 @@ impl Case<'_> {
             cursor_checkpoint: (self.source_mode == commit::SourceSyncMode::Incremental).then(
                 || commit::CursorCheckpoint {
                     boundary_records: Default::default(),
+                    http_validators: None,
                     schema_version: commit::CURSOR_STATE_SCHEMA_VERSION,
                     kind: commit::CursorStateKind::Incrementing,
                     identity: commit::CursorIdentity {

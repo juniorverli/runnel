@@ -1044,7 +1044,7 @@ fn run_emulator_repair_suite(kind: StoreKind, endpoint: &str) {
     ]);
     assert_eq!(
         live_code,
-        Some(3),
+        Some(75),
         "live run sees pipeline_active: {live_err}"
     );
     assert!(

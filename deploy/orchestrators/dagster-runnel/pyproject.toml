@@ -1,0 +1,20 @@
+# An example package, not published: the classifier of a `runnel run --json` result and the key rule
+# of docs/operations/orchestrators.md as a Dagster resource and an asset factory. Unverified: written
+# without a run against a Dagster installation.
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dagster-runnel"
+version = "0.0.0"
+description = "Example Dagster resource and asset factory for `runnel run`. Not published; unverified."
+readme = "README.md"
+requires-python = ">=3.10"
+license = {text = "Apache-2.0"}
+dependencies = ["dagster>=1.9,<2"]
+# "Private ::" classifiers make PyPI refuse an upload of this package.
+classifiers = ["Private :: Do Not Upload"]
+
+[tool.setuptools.packages.find]
+where = ["src"]

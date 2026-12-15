@@ -10,6 +10,8 @@ mod async_resume;
 mod budget_group;
 #[path = "tests/client_lookback.rs"]
 mod client_lookback;
+#[path = "tests/conditional_get.rs"]
+mod conditional_get;
 #[path = "tests/continuation.rs"]
 mod continuation;
 #[path = "tests/control_metadata.rs"]
@@ -8536,6 +8538,7 @@ fn later_page_retry_exhaustion_never_publishes_prior_pages_or_cursor() {
     let stream_key = serde_json::to_string(&(None::<String>, &"items".to_owned())).unwrap();
     let checkpoint = CursorCheckpoint {
         boundary_records: Default::default(),
+        http_validators: None,
         schema_version: CURSOR_STATE_SCHEMA_VERSION,
         kind: crate::commit::CursorStateKind::Datetime,
         identity: cursor_identity,

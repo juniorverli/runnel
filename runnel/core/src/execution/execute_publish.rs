@@ -427,6 +427,12 @@ impl ExecutionPlan {
                     Some((*index, checkpoint.as_ref()?.boundary_records.clone()))
                 })
                 .collect(),
+            http_validators: preflights
+                .iter()
+                .filter_map(|(index, _, _, checkpoint, _, _)| {
+                    Some((*index, checkpoint.as_ref()?.http_validators.clone()?))
+                })
+                .collect(),
             checkpoints_published: false,
             repair: repair_hold,
             deferred_metadata: BTreeMap::new(),

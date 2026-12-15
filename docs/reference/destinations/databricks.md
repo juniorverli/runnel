@@ -4,7 +4,8 @@
 
 | Fact | databricks |
 |---|---|
-| Status | Experimental. Never run against a workspace. |
+| Evidence | Stand-ins only. Never run against a workspace. |
+| Stability | Experimental |
 | Cargo feature | `databricks` |
 | Full refresh write modes | `append`, `overwrite`, `overwrite_deduped` |
 | Incremental write modes | `append`, `append_deduped` |

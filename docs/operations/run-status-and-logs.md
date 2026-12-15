@@ -1,7 +1,8 @@
 # Run status and Cloud Run logs
 
 `runnel status` is a read-only lookup scoped to the pipeline's commit pointer. It
-requires the Pipeline document (`--pipeline`) and logical Run ID (`--run-id`).
+requires the Pipeline document (`--pipeline`) and, to look up one run, its logical Run ID (`--run-id`).
+Without `--run-id` it lists the newest runs instead (see [the list](#listing-the-newest-runs)).
 The pipeline ID and control location (GCS bucket and prefix, BigQuery control bucket,
 or local DuckDB database path) are read from the Pipeline document. A pipeline with no commit
 pointer there is refused with `pipeline_not_found` (exit 2), never reported as an unknown run:
@@ -141,6 +142,21 @@ safe historical hashes remain unchanged. The guard does not repair previously
 collided state or reset it automatically. See
 [numeric partition and job identifiers](async-source-jobs.md#numeric-partition-and-job-identifiers)
 for the compatibility and replay guidance.
+
+## Listing the newest runs
+
+```sh
+runnel status --pipeline PIPELINE_FILE --limit 20 --json
+```
+
+The list holds up to `--limit` runs (1 to 100, default 10), newest first, each with `run_id`,
+`attempt_id`, `state`, `started_at`, `finished_at`, `rows`, `error_code` and `exit_code`; `more` says
+older runs exist and `active_run` names the run that holds the lease. It reads the pointer, then the
+terminal record of each listed run, and the archive segments only when the pointer's own history
+holds fewer runs than asked for. A run that found nothing new stores no record, so it is not listed.
+`exit_code` is derived from the stored outcome (`succeeded` 0, `failed` 3, `cancelled` 4) and is not
+a stored field. For the committed state of each stream (the last run, the output schema and the
+cursor) use `runnel state show --pipeline PIPELINE_FILE`; see [the CLI reference](../reference/cli.md#status-and-state-read-only).
 
 ## Runs with nothing new
 
@@ -287,6 +303,7 @@ the service accepts. See [Cloud Run scheduling](cloud-run-scheduling.md) for the
 | `2` | The run could not start from its input (configuration, idempotency key). |
 | `3` | The run started and failed. A stored failure returned again also exits `3`. |
 | `4` | The run was cancelled by SIGTERM or SIGINT. |
+| `75` | The run was refused because another run holds the pipeline (`pipeline_active`). Nothing started; retry later with the same idempotency key. The value is `EX_TEMPFAIL` of the BSD `sysexits.h` convention. |
 | `101` | A panic reached the top of the process on its main thread. |
 
 Exit code `101` is Rust's status for an uncaught panic. The process writes no run outcome for it.

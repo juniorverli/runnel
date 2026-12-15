@@ -1,0 +1,42 @@
+[package]
+name = "runnel-kafka"
+publish = false
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+autotests = false
+description = "The Kafka-compatible topic destination: one message per record, produced to Apache Kafka, Redpanda and other brokers that speak the Kafka protocol, over a client written in Rust."
+
+[dependencies]
+chrono.workspace = true
+jsonschema.workspace = true
+runnel-core = { path = "../../runnel/core" }
+# The client: the Kafka wire protocol over tokio, in Rust. No default features, because the default
+# set turns on the lz4 and zstd compression codecs, which wrap C libraries. `transport-tls` is the
+# rustls transport; the gzip and snappy codecs are Rust. rskafka 0.6.0 declares its `rustls` and
+# `tokio-rustls` dependencies with the `ring` feature, so enabling `transport-tls` compiles `ring`
+# beside aws-lc-rs. This crate never uses it: `src/producer.rs` builds its TLS configuration on the
+# aws-lc-rs provider. The feature cannot be turned off from this manifest.
+rskafka = { version = "0.6.0", default-features = false, features = ["transport-tls", "compression-gzip", "compression-snappy"] }
+# TLS on the workspace rustls and its aws-lc-rs provider; the verifier is the one the PostgreSQL
+# adapter and reqwest use.
+rustls.workspace = true
+rustls-platform-verifier = "0.7"
+serde_json = { workspace = true, features = ["arbitrary_precision"] }
+tokio = { workspace = true, features = ["net"] }
+
+[dev-dependencies]
+runnel-local = { path = "../local" }
+
+[lints]
+workspace = true
+
+[[test]]
+name = "integration"
+path = "tests/integration.rs"
+
+# standalone: the run proofs against a disposable broker, named by dev/scripts/test-kafka-local.sh (`--test broker`); it reads the environment and keeps a process-wide topic counter
+[[test]]
+name = "broker"
+path = "tests/broker.rs"

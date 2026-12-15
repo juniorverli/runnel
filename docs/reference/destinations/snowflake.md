@@ -4,7 +4,8 @@
 
 | Fact | snowflake |
 |---|---|
-| Status | Experimental. Never run against an account. |
+| Evidence | Stand-ins only. Never run against an account. |
+| Stability | Experimental |
 | Cargo feature | `snowflake` |
 | Full refresh write modes | `append`, `overwrite` |
 | Incremental write modes | `append` |

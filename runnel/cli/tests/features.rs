@@ -193,10 +193,12 @@ fn assert_destination_not_compiled(kind: &str, feature: &str, destination: &str)
 
     let run = runnel(&["run", "--json"], &project);
     assert_eq!(run.status.code(), Some(2));
-    assert!(run.stdout.is_empty());
     let stderr = String::from_utf8(run.stderr).unwrap();
-    assert_eq!(stderr.lines().count(), 1, "no lifecycle event: {stderr}");
-    let error: Value = serde_json::from_str(&stderr).unwrap();
+    assert!(
+        stderr.starts_with("configuration_invalid\n"),
+        "no lifecycle event: {stderr}"
+    );
+    let error: Value = serde_json::from_slice(&run.stdout).unwrap();
     assert_eq!(error["code"], "configuration_invalid");
     assert!(error.get("run_id").is_none());
     let diagnostic = single_diagnostic(&error["diagnostics"]);
@@ -276,10 +278,12 @@ fn declarative_source_without_http_fails_validation_before_any_effect() {
 
     let run = runnel(&["run", "--json"], &project);
     assert_eq!(run.status.code(), Some(2));
-    assert!(run.stdout.is_empty());
     let stderr = String::from_utf8(run.stderr).unwrap();
-    assert_eq!(stderr.lines().count(), 1, "no lifecycle event: {stderr}");
-    let error: Value = serde_json::from_str(&stderr).unwrap();
+    assert!(
+        stderr.starts_with("configuration_invalid\n"),
+        "no lifecycle event: {stderr}"
+    );
+    let error: Value = serde_json::from_slice(&run.stdout).unwrap();
     assert_eq!(error["code"], "configuration_invalid");
     assert!(error.get("run_id").is_none());
     let diagnostic = single_diagnostic(&error["diagnostics"]);

@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
+autotests = false
 publish = false
 description = "The runnel-transform binary: `runnel-transform run` applies a pipeline's transform block to Parquet under a GCS prefix or to what Runnel committed to GCS or a local directory, and `runnel-transform develop` runs one SQL file over a local Parquet file."
 
@@ -16,7 +17,7 @@ name = "runnel-transform"
 path = "src/main.rs"
 
 # The transform tool. It never links the extract-and-load runtime: no `runnel` package and no
-# `runnel-airbyte`. `runnel-http` is allowed only behind opt-in `events` (Pub/Sub) or `iceberg`
+# `runnel-airbyte`. `runnel-http` is allowed only behind opt-in `events` (Pub/Sub) or `iceberg-rest`
 # (REST/BigLake) publication features; `runnel/cli/tests/architecture.rs` enforces both.
 [features]
 default = ["otel-otlp"]
@@ -26,8 +27,13 @@ otel-otlp = ["otel", "runnel-runtime/otel-otlp"]
 airbyte-import = ["runnel-core/airbyte-import"]
 # Domain event publication to Pub/Sub after a committed output run.
 events = ["runnel-runtime/events", "runnel-core/events", "runnel-destinations/events"]
-# Iceberg table field IDs and snapshot publication for committed output runs.
-iceberg = ["runnel-runtime/iceberg", "runnel-iceberg/biglake", "runnel-iceberg/publish", "runnel-iceberg/rest"]
+# Iceberg table field IDs and snapshot publication for committed output runs, through a generic REST
+# catalog. No Google Cloud crate.
+iceberg-rest = ["runnel-runtime/iceberg-rest", "runnel-iceberg/publish", "runnel-iceberg/rest", "runnel-iceberg/sigv4"]
+# The BigLake REST catalog of Google Cloud, on top of `iceberg-rest`.
+biglake = ["iceberg-rest", "runnel-runtime/biglake", "runnel-iceberg/biglake"]
+# Every Iceberg catalog: `iceberg-rest` and `biglake`.
+iceberg = ["iceberg-rest", "biglake"]
 
 # The destinations a build writes to, as `runnel` offers them: one registration serves every tool.
 s3 = ["runnel-destinations/s3"]
@@ -81,3 +87,38 @@ unsafe_code = "deny"
 
 [lints.clippy]
 all = "warn"
+
+# One integration test executable for the crate: see `tests/integration.rs`.
+[[test]]
+name = "integration"
+path = "tests/integration.rs"
+
+# standalone: the dev/scripts/test-*-emulator.sh scripts name it with `--test emulator_object_stores`; its tests are `#[ignore]` and read the emulator environment variables.
+[[test]]
+name = "emulator_object_stores"
+path = "tests/emulator_object_stores.rs"
+
+# standalone: it registers the `gs` family of the files source once for the whole process (`Once`) over a process-wide map of test buckets, and a second file doing the same in one process would fight over the registry.
+[[test]]
+name = "files_source"
+path = "tests/files_source.rs"
+
+# standalone: it installs a counting `#[global_allocator]`, serializes on a process-wide mutex and measures peak heap bytes.
+[[test]]
+name = "memory"
+path = "tests/memory.rs"
+
+# standalone: it registers the `runnel-view` and `files` families once for the whole process over a process-wide origin store and serializes its tests on a process-wide mutex.
+[[test]]
+name = "raw_layout"
+path = "tests/raw_layout.rs"
+
+# standalone: it registers a destination type and the `runnel-view` family once for the whole process over a process-wide map of stores.
+[[test]]
+name = "transform_run"
+path = "tests/transform_run.rs"
+
+# standalone: it registers counting store openers for the `files` and `runnel-view` families once for the whole process; the first registration of a family wins, so no other file may register before it.
+[[test]]
+name = "transform_validate"
+path = "tests/transform_validate.rs"

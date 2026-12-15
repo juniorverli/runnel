@@ -50,6 +50,7 @@ fn wrong_pin_is_refused_for_a_pipeline_document() {
         .output()
         .expect("run the CLI with an incorrect packaged-config digest");
     assert_eq!(output.status.code(), Some(2));
-    let report: Value = serde_json::from_slice(&output.stderr).unwrap();
+    // A refused `--json` run prints its error document on stdout and the code on stderr.
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(report["code"], "RNL-RUN-PIPELINE-CONFIG-MISMATCH");
 }

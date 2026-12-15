@@ -4,7 +4,8 @@
 
 | Fact | redshift |
 |---|---|
-| Status | Experimental. Never run against a cluster. |
+| Evidence | Stand-ins only. Never run against a cluster. |
+| Stability | Experimental |
 | Cargo feature | `redshift` |
 | Full refresh write modes | `append`, `overwrite` |
 | Incremental write modes | `append` |

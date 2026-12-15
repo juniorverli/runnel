@@ -20,8 +20,9 @@ const FLAGS: DestinationFlags = DestinationFlags {
     skip_previous_object_reads: false,
     accepts_files: false,
 };
-/// The object fields that name a table or a raw path, which this destination does not use.
-const EXCLUDED_OBJECT_FIELDS: &[&str] = &["table", "iceberg", "raw_path"];
+/// The object field that names a raw path, which this destination does not use: it lands no raw files.
+/// The `table` and `iceberg` fields are accepted, so a run can publish an Iceberg table.
+const EXCLUDED_OBJECT_FIELDS: &[&str] = &["raw_path"];
 const OBJECT: ObjectDestinationContract =
     ObjectDestinationContract::new(S3_DESTINATION_TYPE).with_uri_prefix("s3://");
 
@@ -125,8 +126,8 @@ impl DestinationContract for S3DestinationContract {
         });
         Some(spec)
     }
-    /// The object fields without `table`, `iceberg` and `raw_path`, plus this destination's own
-    /// fields. The bucket stays the namespace.
+    /// The object fields without `raw_path`, plus this destination's own fields. The bucket stays
+    /// the namespace.
     fn allowed_fields(&self) -> &'static [&'static str] {
         static FIELDS: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
         FIELDS

@@ -21,8 +21,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use chrono::{DateTime, Utc};
 use runnel_core::execution::{DeduplicationProgress, ExecutionError};
 use runnel_enrich::{
-    BatchConfig, CacheKey, CachedResult, ExecItem, Executor, ModelError, ModelErrorKind,
-    PendingCall, ResultCache, StopReason,
+    BatchConfig, CacheKey, CachedResult, ExecItem, Executor, GlobalError, ModelError,
+    ModelErrorKind, PendingCall, ResultCache, StopReason,
 };
 use serde_json::Value;
 
@@ -373,6 +373,9 @@ impl BatchStage {
             entry.0.phase = JobPhase::Failed;
             entry.0.error = Some(reason.to_owned());
             entry.0.finished_at = Some(stamp(now));
+            // A failed job left no usage that can be read: its hold is released at zero, and the
+            // resubmission of its calls holds its own.
+            self.settle_reservation(&entry.0, 0, 0)?;
             entry.1 = self
                 .store
                 .update_job(&entry.0, entry.1)
@@ -544,13 +547,12 @@ impl BatchStage {
             .store
             .record_spend(&entry.0)
             .map_err(|error| stopped(&StopReason::Spend(error)))?;
-        if recorded != 0
-            && let Some(global) = &self.global
-        {
-            global
-                .record(recorded)
-                .map_err(|message| stopped(&StopReason::Ledger(message)))?;
-        }
+        let used = entry.0.spend.values().fold(0u64, |total, paid| {
+            total
+                .saturating_add(paid.input_tokens)
+                .saturating_add(paid.output_tokens)
+        });
+        self.settle_reservation(&entry.0, used, recorded)?;
         entry.1 = self
             .store
             .update_job(&entry.0, entry.1)
@@ -629,12 +631,20 @@ impl BatchStage {
         }
         let attempt = self.attempt_of(&refs, jobs)?;
         let display_name = display_name(self.store.pipeline(), &id);
+        // The hold comes before anything is sent or written for the job: the total is read after
+        // the hold is in, so two jobs cannot together pass the installation's limit.
+        let reservation = self.hold(&id, tokens)?;
         let blobs = self.store.blobs();
         let input_name = self.store.input_name(&id);
-        blobs
+        let files = blobs
             .put(&input_name, lines.as_bytes())
-            .map_err(store_failed)?;
-        self.store.put_keys(&id, &refs).map_err(store_failed)?;
+            .map_err(store_failed)
+            .and_then(|()| self.store.put_keys(&id, &refs).map_err(store_failed));
+        if let Err(error) = files {
+            // Nothing was sent: the hold is taken back at once.
+            self.release_hold(&id, reservation.as_deref());
+            return Err(error);
+        }
         let record = JobRecord {
             model: calls[0].request.model.clone(),
             id: id.clone(),
@@ -655,13 +665,73 @@ impl BatchStage {
             acknowledged: false,
             spend: BTreeMap::new(),
             accounted: false,
+            reservation: reservation.clone(),
         };
         // The record, with every call key, is written before the job exists: a crash after the job
         // is created finds the job again by its fixed name.
-        let generation = self.store.create_job(&record).map_err(store_failed)?;
+        let generation = match self.store.create_job(&record).map_err(store_failed) {
+            Ok(generation) => generation,
+            Err(error) => {
+                self.release_hold(&id, reservation.as_deref());
+                return Err(error);
+            }
+        };
         let mut entry = (record, generation);
         self.attach(&mut entry)?;
         Ok(Some(id))
+    }
+
+    /// Holds `tokens` of the installation's total for the job `id`, before it is sent. `None` when
+    /// the installation sets no total.
+    ///
+    /// # Errors
+    /// A limit stop (the caller reports it through [`Self::take_limit`]) or an unreachable ledger.
+    fn hold(&self, id: &str, tokens: u64) -> Result<Option<String>, ExecutionError> {
+        let Some(global) = &self.global else {
+            return Ok(None);
+        };
+        match global.reserve_job(id, tokens) {
+            Ok(handle) => Ok(Some(handle)),
+            Err(GlobalError::Over(reached)) => {
+                *self
+                    .limit
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(reached);
+                Err(ExecutionError::Configuration)
+            }
+            Err(GlobalError::Unreachable(message)) => Err(stopped(&StopReason::Ledger(message))),
+        }
+    }
+
+    /// Takes back the hold of a job that was never sent. A ledger that cannot be written leaves the
+    /// hold counted, which is the safe side, and the failure is told on standard error.
+    fn release_hold(&self, id: &str, handle: Option<&str>) {
+        let (Some(global), Some(handle)) = (&self.global, handle) else {
+            return;
+        };
+        if let Err(message) = global.settle_job(id, handle, 0) {
+            eprintln!("enrich: the hold of the batch job {id} could not be released: {message}");
+        }
+    }
+
+    /// Settles the hold of `record` at `used` tokens. A job without a hold (submitted before holds,
+    /// or without an installation total) adds the usage it recorded this time (`recorded`, zero
+    /// when an earlier collection recorded it) to the ledger, as before.
+    fn settle_reservation(
+        &self,
+        record: &JobRecord,
+        used: u64,
+        recorded: u64,
+    ) -> Result<(), ExecutionError> {
+        let Some(global) = &self.global else {
+            return Ok(());
+        };
+        let settled = match &record.reservation {
+            Some(handle) => global.settle_job(&record.id, handle, used),
+            None if recorded != 0 => global.record(recorded),
+            None => Ok(()),
+        };
+        settled.map_err(|message| stopped(&StopReason::Ledger(message)))
     }
 
     /// The attempt a submission of `calls` is: one more than the failed, unreported jobs that held

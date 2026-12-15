@@ -7,7 +7,9 @@ mod capabilities;
 mod catalog;
 mod control;
 mod external_control;
-pub use catalog::{CatalogEntry, catalog_entry, catalog_ids, repair_dedup_declared};
+pub use catalog::{
+    CatalogEntry, catalog_entry, catalog_ids, repair_dedup_declared, stability_declared,
+};
 pub use external_control::{
     CONTROL_FIELD, CONTROL_SECRET_FIELD, ControlLocation, ControlReceipt, ControlReceiptReader,
     ControlledDestination, PublicationFacts, PublishFailure, PublishedStream, SharedHttp,

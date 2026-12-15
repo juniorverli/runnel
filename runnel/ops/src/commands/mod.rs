@@ -20,6 +20,9 @@ use runnel_runtime::exit::{EXIT_NOT_STARTED, Exit};
 #[cfg_attr(not(any(feature = "gcs", feature = "local")), allow(dead_code))]
 pub(crate) fn refuse_destination_type(json: bool, destination_type: &str) -> Exit {
     let code = runnel_core::destinations::OPERATION_UNSUPPORTED;
+    // The diagnostic with its code is on stderr in both modes; with `--json` stdout also holds the
+    // document.
+    eprintln!("Operation refused for destination type {destination_type}: {code}");
     if json {
         println!(
             "{}",
@@ -28,8 +31,6 @@ pub(crate) fn refuse_destination_type(json: bool, destination_type: &str) -> Exi
                 "destination_type": destination_type,
             }))
         );
-    } else {
-        eprintln!("Operation refused for destination type {destination_type}: {code}");
     }
     Exit::code(EXIT_NOT_STARTED)
 }

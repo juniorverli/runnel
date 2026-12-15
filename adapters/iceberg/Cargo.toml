@@ -5,44 +5,56 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
+autotests = false
 
 [features]
 default = []
 # The snapshot publication. It encodes Iceberg metadata with runnel-formats, which owns the Parquet
 # column typing, so runnel-formats never depends on this crate.
-publish = ["dep:runnel-formats"]
+publish = ["dep:runnel-formats", "object-store"]
+# `TableObjectRead` for the shared object store, so any object destination (Cloud Storage, Amazon S3)
+# hands its own store to a publication. The crate holds no provider SDK.
+object-store = ["dep:runnel-object-store"]
 # The Iceberg REST catalog client: the protocol, bearer and OAuth2 authentication, and the HTTP
 # port. Requests go through the hardened builder in runnel-http, so only the adapters that
 # enable this feature compile it.
 rest = ["dep:runnel-http", "dep:reqwest"]
+# AWS Signature Version 4 for the REST client, over the signer and the credential chain of the Amazon
+# S3 client. Pure Rust: no AWS SDK.
+sigv4 = ["rest", "dep:runnel-s3-client", "dep:chrono"]
 # The BigLake REST catalog client: the REST client with Google's ADC token as its bearer, and the
 # GCS object store that reads a table's manifest lists. Only the adapters that enable this feature
 # compile Google's credentials and Cloud Storage code.
-biglake = ["rest", "dep:runnel-gcp-auth", "dep:runnel-gcs", "dep:runnel-gcs-client"]
+biglake = ["rest", "object-store", "dep:runnel-gcp-auth", "dep:runnel-gcs", "dep:runnel-gcs-client"]
 
 [dependencies]
 runnel-core = { path = "../../runnel/core" }
 runnel-formats = { path = "../../common/formats", optional = true }
 runnel-http = { path = "../../common/http", optional = true }
+runnel-object-store = { path = "../../common/object-store", optional = true }
 runnel-gcp-auth = { path = "../../providers/gcp/gcp-auth", optional = true }
 runnel-gcs = { path = "../../providers/gcp/gcs", optional = true }
 runnel-gcs-client = { path = "../../providers/gcp/gcs-client", optional = true }
+runnel-s3-client = { path = "../../providers/aws/s3-client", optional = true }
+chrono = { workspace = true, optional = true }
 reqwest = { workspace = true, optional = true }
 serde_json = { workspace = true, features = ["arbitrary_precision"] }
 
 [[test]]
-name = "rest_catalog"
-required-features = ["rest"]
+name = "integration"
+path = "tests/integration.rs"
 
-# The clients that send bearer tokens refuse plain HTTP before any connection.
-[[test]]
-name = "bearer_hardening"
-required-features = ["biglake"]
-
-# The live BigLake proof: the BigLake client, the GCS object store and snapshot publication.
+# standalone: the live BigLake proof of an operator, run by name (`--test iceberg_live`) and reading the environment: the BigLake client, the GCS object store and snapshot publication
 [[test]]
 name = "iceberg_live"
+path = "tests/iceberg_live.rs"
 required-features = ["biglake", "publish"]
+
+# standalone: the live proof of the generic REST catalog on an S3-compatible store, named by dev/scripts/live-proofs/prove-rest-iceberg.sh (`--test rest_live`) and reading the environment: the REST client with OAuth2, the S3 object store and snapshot publication. Ignored unless the operator opts in.
+[[test]]
+name = "rest_live"
+path = "tests/rest_live.rs"
+required-features = ["rest", "publish", "sigv4"]
 
 [lints]
 workspace = true

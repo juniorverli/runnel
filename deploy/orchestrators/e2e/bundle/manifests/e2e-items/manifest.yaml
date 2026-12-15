@@ -1,0 +1,24 @@
+# A manifest for the end-to-end checks: one stream over a static JSON file that
+# `deploy/orchestrators/e2e/fixture_server.py` serves on the loopback address. Not a model for a real source.
+api_version: runnel/v1
+kind: manifest
+id: e2e-items
+version: 0.1.0
+config_schema:
+  type: object
+  additionalProperties: false
+  properties: {}
+base_url: http://127.0.0.1:8765/
+auth:
+  type: none
+streams:
+  - name: items
+    path: items.json
+    method: GET
+    records_path: [items]
+    schema:
+      type: object
+      properties:
+        id: {type: integer}
+        name: {type: string}
+      required: [id]

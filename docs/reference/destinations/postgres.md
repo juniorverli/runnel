@@ -4,7 +4,8 @@
 
 | Fact | postgres |
 |---|---|
-| Status | Tested against PostgreSQL 17. |
+| Evidence | Tested against PostgreSQL 17. |
+| Stability | Stable |
 | Cargo feature | `postgres-destination` |
 | Full refresh write modes | `append`, `overwrite`, `overwrite_deduped` |
 | Incremental write modes | `append`, `append_deduped` |
@@ -241,6 +242,11 @@ Run against one disposable `postgres:17` container, by `dev/scripts/test-postgre
   record), a connection cut after it was sent (the run recovers by its run key), and a cut that
   leaves the server unreachable (the run says `commit_outcome_unknown`, the next attempt of the
   same run key writes nothing again, a new run key appends once);
+* a second run after a first has committed, failed in three ways: its writer killed before the
+  `COMMIT` (the first run's rows stay whole, the retry of the same run key adds its rows once), the
+  answer to its `COMMIT` lost (the same run key reads no source and writes nothing again), and a
+  changed schema (a breaking change is refused before any write and the first run's rows and record
+  stay as they were); these ran in no hosted job yet and are unrun on this revision;
 * every write mode with exact row contents, overlapping keys in a second run, and a null or
   missing key;
 * every column type with nulls and undeclared fields, hostile column names, additive schema

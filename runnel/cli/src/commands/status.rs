@@ -1,5 +1,5 @@
 //! `runnel status`: inspect one logical run through its pipeline-scoped
-//! commit pointer.
+//! commit pointer, or, with no run id, list the newest runs of the pipeline.
 use runnel_runtime::exit::{EXIT_FAILURE, EXIT_NOT_STARTED, EXIT_SUCCESS};
 use std::{path::PathBuf, process::ExitCode, time::Duration};
 
@@ -10,43 +10,47 @@ pub(crate) struct StatusArgs {
     /// Pipeline document whose destination stores the commit pointer.
     #[arg(long)]
     pipeline: PathBuf,
+    /// The run to inspect, a UUID. Without it, the newest runs of the pipeline are listed.
     #[arg(long)]
-    run_id: String,
+    run_id: Option<String>,
+    /// With no --run-id, the most runs to list, newest first (1 to 100).
+    #[arg(long, default_value_t = 10, conflicts_with = "run_id")]
+    limit: u64,
     #[arg(long)]
     json: bool,
 }
 
 pub(crate) fn status(args: StatusArgs) -> ExitCode {
-    let Some(run_id) = Uuid::parse_str(&args.run_id).ok().map(|id| id.to_string()) else {
-        print_status_error(args.json, "RNL-STATUS-RUN-ID-INVALID");
-        return ExitCode::from(EXIT_NOT_STARTED);
+    let run_id = match args.run_id.as_deref() {
+        None => None,
+        Some(text) => match Uuid::parse_str(text) {
+            Ok(id) => Some(id.to_string()),
+            Err(_) => {
+                print_status_error(args.json, "RNL-STATUS-RUN-ID-INVALID");
+                return ExitCode::from(EXIT_NOT_STARTED);
+            }
+        },
     };
+    if run_id.is_none() && !(1..=MAX_LISTED_RUNS).contains(&args.limit) {
+        print_status_error(args.json, "RNL-STATUS-LIMIT-INVALID");
+        return ExitCode::from(EXIT_NOT_STARTED);
+    }
     if super::cancellation::HistoryCancellation::install().is_err() {
         print_status_error(args.json, "RNL-STATUS-UNAVAILABLE");
         return ExitCode::from(EXIT_NOT_STARTED);
     }
     let cancellation = super::cancellation::HistoryCancellation;
-    let (exit_code, value) = match super::load_pipeline(Some(&args.pipeline)) {
-        Err(failure) => (
-            EXIT_NOT_STARTED,
-            runnel_runtime::load::operator_configuration_refusal(&failure),
-        ),
-        Ok(loaded) => {
-            let mut secrets = runnel_runtime::composition::LazySecrets::default();
-            let request = runnel_core::destinations::ControlRequest {
-                loaded: &loaded,
-                secrets: &mut secrets,
-                configured_bucket: std::env::var("RUNNEL_CONTROL_BUCKET").ok(),
-                access: runnel_core::destinations::ControlAccess::ReadOnly,
-            };
-            match runnel_core::destinations::open_control(request) {
-                Ok(Some(mut control)) => {
-                    let location = control.location().to_owned();
+    let (exit_code, value) = match open_read_only(&args.pipeline) {
+        Err(refusal) => refusal,
+        Ok((loaded, mut control)) => {
+            let location = control.location().to_owned();
+            match &run_id {
+                Some(run_id) => {
                     let (code, mut value) = status_of_existing(
                         &mut control,
                         &location,
                         &loaded.pipeline_id,
-                        &run_id,
+                        run_id,
                         &cancellation,
                     );
                     if code == EXIT_SUCCESS {
@@ -54,129 +58,203 @@ pub(crate) fn status(args: StatusArgs) -> ExitCode {
                     }
                     (code, value)
                 }
-                Ok(None) => (
-                    EXIT_NOT_STARTED,
-                    serde_json::json!({
-                        "code": PIPELINE_NOT_FOUND,
-                        "message": format!(
-                            "no commit pointer for pipeline {}: the destination control store has not been initialized yet",
-                            loaded.pipeline_id
-                        ),
-                    }),
-                ),
-                Err(runnel_core::destinations::ControlOpenError::Unsupported) => (
-                    EXIT_NOT_STARTED,
-                    super::destination_type_refusal(&loaded.destination_type),
-                ),
-                Err(runnel_core::destinations::ControlOpenError::Invalid(_)) => (
-                    EXIT_NOT_STARTED,
-                    serde_json::json!({"code": "RNL-CONFIGURATION-INVALID"}),
-                ),
-                Err(runnel_core::destinations::ControlOpenError::Unavailable) => (
-                    EXIT_NOT_STARTED,
-                    serde_json::json!({"code": "RNL-STATUS-UNAVAILABLE"}),
+                None => runs_of_existing(
+                    &mut control,
+                    &location,
+                    &loaded.pipeline_id,
+                    args.limit as usize,
+                    &cancellation,
                 ),
             }
         }
     };
     if exit_code != 0 {
-        if value.get("history_error").is_some() {
-            if args.json {
-                println!("{}", runnel_core::diagnostic_registry::with_hint(value));
-            } else {
-                eprintln!(
-                    "Status unavailable: {}",
-                    value["code"].as_str().unwrap_or("RNL-STATUS-UNAVAILABLE")
-                );
-                eprintln!("History progress: {}", value["history_error"]);
-            }
-            return ExitCode::from(exit_code);
-        }
-        if value["code"] == runnel_core::destinations::OPERATION_UNSUPPORTED {
-            if args.json {
-                println!("{}", runnel_core::diagnostic_registry::with_hint(value));
-            } else {
-                eprintln!(
-                    "Status unavailable: {} ({})",
-                    runnel_core::destinations::OPERATION_UNSUPPORTED,
-                    value["destination_type"].as_str().unwrap_or_default()
-                );
-            }
-            return ExitCode::from(exit_code);
-        }
-        if value["code"] == "RNL-TYPE-NOT-COMPILED" {
-            if args.json {
-                println!("{}", runnel_core::diagnostic_registry::with_hint(value));
-            } else {
-                eprintln!(
-                    "Status unavailable: RNL-TYPE-NOT-COMPILED\n{}",
-                    value["message"].as_str().unwrap_or_default()
-                );
-            }
-            return ExitCode::from(exit_code);
-        }
-        if value["code"] == PIPELINE_NOT_FOUND {
-            if args.json {
-                println!("{}", runnel_core::diagnostic_registry::with_hint(value));
-            } else {
-                eprintln!(
-                    "Status unavailable: {}",
-                    value["message"].as_str().unwrap_or_default()
-                );
-            }
-            return ExitCode::from(exit_code);
-        }
-        let code = match value["code"].as_str() {
-            Some("RNL-STATUS-RUN-NOT-FOUND") => "RNL-STATUS-RUN-NOT-FOUND",
-            Some("RNL-STATUS-RUN-ID-INVALID") => "RNL-STATUS-RUN-ID-INVALID",
-            Some("RNL-CONFIGURATION-INVALID") => "RNL-CONFIGURATION-INVALID",
-            Some("RNL-PIPELINE-DESTINATION-REQUIRED") => "RNL-PIPELINE-DESTINATION-REQUIRED",
-            _ => "RNL-STATUS-UNAVAILABLE",
-        };
-        print_status_error(args.json, code);
-        return ExitCode::from(exit_code);
+        return print_failure(args.json, exit_code, &value);
     }
     if args.json {
         println!(
             "{}",
             serde_json::to_string(&value).expect("status serializes")
         );
+    } else if let Some(run_id) = &run_id {
+        print_run(run_id, &value);
     } else {
-        println!(
-            "Run {}: {}",
-            run_id,
-            value["state"].as_str().unwrap_or("unknown")
-        );
-        if let Some(deadline) = value["lease_deadline"].as_str() {
-            println!("Lease deadline: {deadline}");
-        }
-        if let Some(uri) = value["run_record"].as_str() {
-            println!("Run record: {uri}");
-        }
-        if let Some(reference) = value["execution_reference"].as_str() {
-            println!("Cloud Run execution: {reference}");
-        }
-        if let Some(code) = value["error_code"].as_str() {
-            println!("Outcome code: {code}");
-        }
-        for line in super::quality::status_lines(&value) {
+        for line in run_list_lines(&value) {
             println!("{line}");
-        }
-        if let Some(diagnostic) = value.get("http_error").and_then(|value| {
-            serde_json::from_value::<runnel_core::execution::SourceHttpDiagnostic>(value.clone())
-                .ok()
-        }) {
-            println!(
-                "{}",
-                runnel_core::execution::ExecutionError::SourceHttp(diagnostic)
-            );
         }
     }
     ExitCode::from(EXIT_SUCCESS)
 }
 
+/// The most runs one listing returns: the limit of the core read.
+const MAX_LISTED_RUNS: u64 = runnel_core::commit::MAX_RECENT_RUNS as u64;
+
+/// Open the control store of the pipeline document at `path` read-only, with the loaded
+/// pipeline, or the refusal as an exit code and the value that names it. Shared by every
+/// read-only inspection of the commit pointer: `status` and `state show`.
+pub(super) fn open_read_only(
+    path: &std::path::Path,
+) -> Result<
+    (
+        runnel_core::ValidatedConfiguration,
+        runnel_core::destinations::ControlHandle,
+    ),
+    (u8, serde_json::Value),
+> {
+    let loaded = super::load_pipeline(Some(path)).map_err(|failure| {
+        (
+            EXIT_NOT_STARTED,
+            runnel_runtime::load::operator_configuration_refusal(&failure),
+        )
+    })?;
+    let mut secrets = runnel_runtime::composition::LazySecrets::default();
+    let request = runnel_core::destinations::ControlRequest {
+        loaded: &loaded,
+        secrets: &mut secrets,
+        configured_bucket: std::env::var("RUNNEL_CONTROL_BUCKET").ok(),
+        access: runnel_core::destinations::ControlAccess::ReadOnly,
+    };
+    match runnel_core::destinations::open_control(request) {
+        Ok(Some(control)) => Ok((loaded, control)),
+        Ok(None) => Err((
+            EXIT_NOT_STARTED,
+            serde_json::json!({
+                "code": PIPELINE_NOT_FOUND,
+                "message": format!(
+                    "no commit pointer for pipeline {}: the destination control store has not been initialized yet",
+                    loaded.pipeline_id
+                ),
+            }),
+        )),
+        Err(runnel_core::destinations::ControlOpenError::Unsupported) => Err((
+            EXIT_NOT_STARTED,
+            super::destination_type_refusal(&loaded.destination_type),
+        )),
+        Err(runnel_core::destinations::ControlOpenError::Invalid(_)) => Err((
+            EXIT_NOT_STARTED,
+            serde_json::json!({"code": "RNL-CONFIGURATION-INVALID"}),
+        )),
+        Err(runnel_core::destinations::ControlOpenError::Unavailable) => Err((
+            EXIT_NOT_STARTED,
+            serde_json::json!({"code": "RNL-STATUS-UNAVAILABLE"}),
+        )),
+    }
+}
+
+/// Print a refusal of a read-only inspection (`value` carries its code) and return its exit code.
+pub(super) fn print_failure(json: bool, exit_code: u8, value: &serde_json::Value) -> ExitCode {
+    let value = value.clone();
+    if value.get("history_error").is_some() {
+        if json {
+            // The document is the result on stdout; the diagnostic and its code are on stderr.
+            eprintln!(
+                "Status unavailable: {}",
+                value["code"].as_str().unwrap_or("RNL-STATUS-UNAVAILABLE")
+            );
+            println!("{}", runnel_core::diagnostic_registry::with_hint(value));
+        } else {
+            eprintln!(
+                "Status unavailable: {}",
+                value["code"].as_str().unwrap_or("RNL-STATUS-UNAVAILABLE")
+            );
+            eprintln!("History progress: {}", value["history_error"]);
+        }
+        return ExitCode::from(exit_code);
+    }
+    if value["code"] == runnel_core::destinations::OPERATION_UNSUPPORTED {
+        if json {
+            // The document is the result on stdout; the diagnostic and its code are on stderr.
+            eprintln!(
+                "Status unavailable: {}",
+                value["code"].as_str().unwrap_or("RNL-STATUS-UNAVAILABLE")
+            );
+            println!("{}", runnel_core::diagnostic_registry::with_hint(value));
+        } else {
+            eprintln!(
+                "Status unavailable: {} ({})",
+                runnel_core::destinations::OPERATION_UNSUPPORTED,
+                value["destination_type"].as_str().unwrap_or_default()
+            );
+        }
+        return ExitCode::from(exit_code);
+    }
+    if value["code"] == "RNL-TYPE-NOT-COMPILED" {
+        if json {
+            // The document is the result on stdout; the diagnostic and its code are on stderr.
+            eprintln!(
+                "Status unavailable: {}",
+                value["code"].as_str().unwrap_or("RNL-STATUS-UNAVAILABLE")
+            );
+            println!("{}", runnel_core::diagnostic_registry::with_hint(value));
+        } else {
+            eprintln!(
+                "Status unavailable: RNL-TYPE-NOT-COMPILED\n{}",
+                value["message"].as_str().unwrap_or_default()
+            );
+        }
+        return ExitCode::from(exit_code);
+    }
+    if value["code"] == PIPELINE_NOT_FOUND {
+        if json {
+            // The document is the result on stdout; the diagnostic and its code are on stderr.
+            eprintln!(
+                "Status unavailable: {}",
+                value["code"].as_str().unwrap_or("RNL-STATUS-UNAVAILABLE")
+            );
+            println!("{}", runnel_core::diagnostic_registry::with_hint(value));
+        } else {
+            eprintln!(
+                "Status unavailable: {}",
+                value["message"].as_str().unwrap_or_default()
+            );
+        }
+        return ExitCode::from(exit_code);
+    }
+    let code = match value["code"].as_str() {
+        Some("RNL-STATUS-RUN-NOT-FOUND") => "RNL-STATUS-RUN-NOT-FOUND",
+        Some("RNL-STATUS-RUN-ID-INVALID") => "RNL-STATUS-RUN-ID-INVALID",
+        Some("RNL-CONFIGURATION-INVALID") => "RNL-CONFIGURATION-INVALID",
+        Some("RNL-PIPELINE-DESTINATION-REQUIRED") => "RNL-PIPELINE-DESTINATION-REQUIRED",
+        _ => "RNL-STATUS-UNAVAILABLE",
+    };
+    print_status_error(json, code);
+    ExitCode::from(exit_code)
+}
+
+/// The text of one run's status.
+fn print_run(run_id: &str, value: &serde_json::Value) {
+    println!(
+        "Run {}: {}",
+        run_id,
+        value["state"].as_str().unwrap_or("unknown")
+    );
+    if let Some(deadline) = value["lease_deadline"].as_str() {
+        println!("Lease deadline: {deadline}");
+    }
+    if let Some(uri) = value["run_record"].as_str() {
+        println!("Run record: {uri}");
+    }
+    if let Some(reference) = value["execution_reference"].as_str() {
+        println!("Cloud Run execution: {reference}");
+    }
+    if let Some(code) = value["error_code"].as_str() {
+        println!("Outcome code: {code}");
+    }
+    for line in super::quality::status_lines(value) {
+        println!("{line}");
+    }
+    if let Some(diagnostic) = value.get("http_error").and_then(|value| {
+        serde_json::from_value::<runnel_core::execution::SourceHttpDiagnostic>(value.clone()).ok()
+    }) {
+        println!(
+            "{}",
+            runnel_core::execution::ExecutionError::SourceHttp(diagnostic)
+        );
+    }
+}
+
 /// The code of a pipeline with no commit pointer under the given prefix.
-const PIPELINE_NOT_FOUND: &str = "pipeline_not_found";
+pub(super) const PIPELINE_NOT_FOUND: &str = "pipeline_not_found";
 
 /// [`status_with`] for a pipeline that must already exist under `location`: no commit pointer
 /// there is a refusal naming the location, never "run not found" for a pipeline that may live
@@ -244,24 +322,138 @@ fn project_status_result(
             EXIT_FAILURE,
             serde_json::json!({"code":"RNL-STATUS-RUN-NOT-FOUND"}),
         ),
+        Err(error) => status_error(error),
+    }
+}
+
+/// The refusal a failed pointer read projects to: the code of the failure, and for a destination
+/// this build left out the feature to rebuild with, for a history read the progress it made.
+pub(super) fn status_error(error: runnel_core::commit::CommitError) -> (u8, serde_json::Value) {
+    match error {
         // The run belongs to a destination this build left out: name the
         // feature instead of an opaque failure.
-        Err(runnel_core::commit::CommitError::AdapterNotCompiled(message)) => (
+        runnel_core::commit::CommitError::AdapterNotCompiled(message) => (
             EXIT_NOT_STARTED,
             serde_json::json!({"code":"RNL-TYPE-NOT-COMPILED","message":message}),
         ),
-        Err(runnel_core::commit::CommitError::HistoryRead(diagnostic)) => {
+        runnel_core::commit::CommitError::HistoryRead(diagnostic) => {
             let error = runnel_core::commit::CommitError::HistoryRead(diagnostic);
             (
                 EXIT_NOT_STARTED,
                 serde_json::json!({"code":runnel_core::commit::safe_commit_error(&error),"history_error":diagnostic}),
             )
         }
-        Err(_) => (
+        _ => (
             EXIT_NOT_STARTED,
             serde_json::json!({"code":"RNL-STATUS-UNAVAILABLE"}),
         ),
     }
+}
+
+/// The newest runs of a pipeline that must already exist under `location`, as the listing JSON
+/// and exit code. Like [`status_of_existing`], no commit pointer is a refusal naming the location.
+fn runs_of_existing(
+    control: &mut impl runnel_core::commit::CommitControlPort,
+    location: &str,
+    pipeline_id: &str,
+    limit: usize,
+    cancellation: &impl runnel_core::execution::CancellationPort,
+) -> (u8, serde_json::Value) {
+    if let Err(message) = crate::register_destinations() {
+        return (
+            EXIT_NOT_STARTED,
+            serde_json::json!({"code": crate::ADAPTER_REGISTRATION_FAILED, "message": message}),
+        );
+    }
+    // Each listed run costs one control read, each read at most ten seconds; the total is bounded.
+    let mut history =
+        runnel_core::commit::HistoryReadContext::new(Duration::from_secs(60), Some(cancellation));
+    match runnel_core::commit::list_recent_runs(
+        control,
+        pipeline_id,
+        limit,
+        Duration::from_secs(10),
+        &mut history,
+    ) {
+        Ok(Some(list)) => (EXIT_SUCCESS, runs_value(&list)),
+        Ok(None) => missing_pointer(pipeline_id, location),
+        Err(error) => status_error(error),
+    }
+}
+
+/// The refusal for a pipeline with no commit pointer under `location`.
+pub(super) fn missing_pointer(pipeline_id: &str, location: &str) -> (u8, serde_json::Value) {
+    (
+        EXIT_NOT_STARTED,
+        serde_json::json!({
+            "code": PIPELINE_NOT_FOUND,
+            "message": format!(
+                "no commit pointer for pipeline {pipeline_id} under {location}; check the destination in the Pipeline"
+            ),
+        }),
+    )
+}
+
+/// The listing JSON: the core listing, with each run's exit code, the one `runnel run` returned
+/// for that outcome (0 succeeded, 3 failed, 4 cancelled).
+fn runs_value(list: &runnel_core::commit::RunList) -> serde_json::Value {
+    let mut value = serde_json::to_value(list).expect("run list serializes");
+    if let Some(runs) = value["runs"].as_array_mut() {
+        for run in runs {
+            let exit_code = run["state"]
+                .as_str()
+                .and_then(runnel_runtime::exit::failed_exit_code)
+                .unwrap_or(EXIT_SUCCESS);
+            run["exit_code"] = serde_json::json!(exit_code);
+        }
+    }
+    value
+}
+
+fn rfc3339(value: &serde_json::Value) -> &str {
+    value.as_str().unwrap_or("-")
+}
+
+/// The text of a run listing: one header line, the run that holds the lease, then one line per run.
+fn run_list_lines(value: &serde_json::Value) -> Vec<String> {
+    let runs = value["runs"].as_array().map_or(&[][..], Vec::as_slice);
+    let mut lines = vec![format!(
+        "Runs of {}: {} shown{}",
+        value["pipeline_id"].as_str().unwrap_or_default(),
+        runs.len(),
+        if value["more"] == true {
+            "; older runs exist (raise --limit)"
+        } else {
+            ""
+        }
+    )];
+    if let Some(active) = value["active_run"].as_object() {
+        lines.push(format!(
+            "Running now: {} since {}, lease until {}",
+            active
+                .get("run_id")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default(),
+            rfc3339(&active["started_at"]),
+            rfc3339(&active["lease_deadline"]),
+        ));
+    }
+    for run in runs {
+        lines.push(format!(
+            "{}  {}  {}  {}  rows {}  exit {}{}",
+            run["run_id"].as_str().unwrap_or_default(),
+            rfc3339(&run["started_at"]),
+            rfc3339(&run["finished_at"]),
+            run["state"].as_str().unwrap_or("unknown"),
+            run["rows"],
+            run["exit_code"],
+            run["error_code"]
+                .as_str()
+                .map(|code| format!("  {code}"))
+                .unwrap_or_default(),
+        ));
+    }
+    lines
 }
 
 fn status_value(
@@ -309,13 +501,13 @@ fn status_value(
 }
 
 fn print_status_error(json: bool, code: &'static str) {
+    // The diagnostic and its code are always on stderr; with `--json` stdout also holds the document.
+    eprintln!("Status unavailable: {code}");
     if json {
         println!(
             "{}",
             runnel_core::diagnostic_registry::with_hint(serde_json::json!({ "code": code }))
         );
-    } else {
-        eprintln!("Status unavailable: {code}");
     }
 }
 

@@ -8,7 +8,9 @@ use runnel_core::execution::{
 };
 
 use super::limits;
+use super::recording::{self, Failure};
 use super::source_client;
+use runnel_core::recording::{Recorder, RecordingError, RecordingSecrets, ReplaySecrets};
 
 #[derive(clap::Args)]
 pub(crate) struct ExecutionArgs {
@@ -19,6 +21,12 @@ pub(crate) struct ExecutionArgs {
     json: bool,
     #[arg(long, default_value_t = 1)]
     sample_pages: usize,
+    /// Write the requests and answers of this run to a new folder, without a credential in them.
+    #[arg(long, conflicts_with = "replay")]
+    record: Option<PathBuf>,
+    /// Serve this run from a folder made with `--record`, with no network; an unmatched request fails.
+    #[arg(long)]
+    replay: Option<PathBuf>,
 }
 
 pub(crate) fn execute(args: ExecutionArgs, check: bool) -> ExitCode {
@@ -39,6 +47,10 @@ pub(crate) fn execute(args: ExecutionArgs, check: bool) -> ExitCode {
             }
             ExitCode::from(EXIT_NOT_STARTED)
         }
+        Err(ExecutionFailure::Recording(failure)) => {
+            eprintln!("{}", recording::render(&failure, args.json));
+            ExitCode::from(EXIT_NOT_STARTED)
+        }
         Err(ExecutionFailure::Runtime(error)) => {
             if args.json {
                 eprintln!(
@@ -54,19 +66,92 @@ pub(crate) fn execute(args: ExecutionArgs, check: bool) -> ExitCode {
 }
 
 fn execute_report(args: &ExecutionArgs, check: bool) -> Result<ExecutionReport, ExecutionFailure> {
-    use runnel_core::execution::SystemClock;
-    let limits = limits::probe_limits(&runnel_core::read_pipeline_limits(args.pipeline.as_deref()));
-    let mut http = source_client(runnel_core::read_pipeline_transport(
+    if let Some(dir) = &args.replay {
+        return replay_report(args, check, dir);
+    }
+    let live = source_client(runnel_core::read_pipeline_transport(
         args.pipeline.as_deref(),
     ))
     .map_err(ExecutionFailure::Runtime)?;
-    let mut secrets = super::composition::secrets().map_err(ExecutionFailure::Runtime)?;
+    let secrets = super::composition::secrets().map_err(ExecutionFailure::Runtime)?;
+    let Some(dir) = &args.record else {
+        let (mut http, mut secrets) = (live, secrets);
+        return exercise_pipeline(args, check, &mut http, &mut secrets);
+    };
+    let mut http = Recorder::new(live);
+    let mut secrets = RecordingSecrets::new(secrets);
+    let report = exercise_pipeline(args, check, &mut http, &mut secrets)?;
+    save_recording(args, check, dir, http, secrets.seen())?;
+    Ok(report)
+}
+
+/// The run served from the recording in `dir`: no network, and every secret reference answers the
+/// word the recording holds in place of a secret. A request the recording does not hold ends the
+/// run with `RNL-RECORDING-UNMATCHED`, and a recorded exchange the run did not ask for with
+/// `RNL-RECORDING-UNUSED`.
+fn replay_report(
+    args: &ExecutionArgs,
+    check: bool,
+    dir: &std::path::Path,
+) -> Result<ExecutionReport, ExecutionFailure> {
+    let mut http = recording::open(dir).map_err(ExecutionFailure::Recording)?;
+    let outcome = exercise_pipeline(args, check, &mut http, &mut ReplaySecrets);
+    match (outcome, http.finish()) {
+        (Ok(report), Ok(())) => Ok(report),
+        (Ok(_), Err(error)) | (Err(_), Err(error @ RecordingError::Unmatched(_))) => {
+            Err(ExecutionFailure::Recording(Failure::from(&error)))
+        }
+        (Err(failure), Err(_)) | (Err(failure), Ok(())) => Err(failure),
+    }
+}
+
+/// Write the recording of the run that just succeeded to `dir`, with the pipeline document beside
+/// it. Nothing is written when the recording is refused.
+fn save_recording<H: HttpPort>(
+    args: &ExecutionArgs,
+    check: bool,
+    dir: &std::path::Path,
+    http: Recorder<H>,
+    secrets: &[String],
+) -> Result<(), ExecutionFailure> {
+    let pipeline = args
+        .pipeline
+        .as_deref()
+        .map(std::fs::read)
+        .transpose()
+        .map_err(|_| {
+            ExecutionFailure::Recording(Failure {
+                code: "RNL-RECORDING-IO",
+                message: "the pipeline document cannot be read to copy it beside the recording"
+                    .to_owned(),
+            })
+        })?;
+    let scanned: Vec<&[u8]> = pipeline.iter().map(Vec::as_slice).collect();
+    let command = if check { "check" } else { "dry-run" };
+    let mut files = http
+        .finish(secrets, command, args.sample_pages, &scanned)
+        .map_err(|error| ExecutionFailure::Recording(Failure::from(&error)))?;
+    if let Some(bytes) = pipeline {
+        files.push(("pipeline.yaml".to_owned(), bytes));
+    }
+    recording::write(dir, &files).map_err(ExecutionFailure::Recording)
+}
+
+/// Load the pipeline over these ports and exercise its source.
+fn exercise_pipeline<H: HttpPort, S: SecretPort>(
+    args: &ExecutionArgs,
+    check: bool,
+    http: &mut H,
+    secrets: &mut S,
+) -> Result<ExecutionReport, ExecutionFailure> {
+    use runnel_core::execution::SystemClock;
+    let limits = limits::probe_limits(&runnel_core::read_pipeline_limits(args.pipeline.as_deref()));
     let mut clock = SystemClock::default();
     let loaded = super::load_executable_source_pipeline_with_ports(
         args.pipeline.as_deref(),
         runnel_core::LoadScope::All,
-        &mut http,
-        &mut secrets,
+        http,
+        secrets,
         &mut clock,
         &limits,
     )
@@ -74,8 +159,8 @@ fn execute_report(args: &ExecutionArgs, check: bool) -> Result<ExecutionReport, 
     super::insecure_transport::warn_on_stderr(loaded.plan.insecure_http_hosts());
     exercise_loaded_with_pins(
         &loaded,
-        &mut http,
-        &mut secrets,
+        http,
+        secrets,
         &mut clock,
         &limits,
         mode(check, args.sample_pages),
@@ -87,6 +172,7 @@ fn execute_report(args: &ExecutionArgs, check: bool) -> Result<ExecutionReport, 
 enum ExecutionFailure {
     Validation(runnel_core::ValidationFailure),
     Runtime(ExecutionError),
+    Recording(Failure),
 }
 
 pub(super) fn mode(check: bool, sample_pages: usize) -> Mode {

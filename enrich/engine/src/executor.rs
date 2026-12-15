@@ -839,6 +839,7 @@ impl Shared<'_, '_> {
             plan,
             &Inputs {
                 columns: &item.columns,
+                allow: exec.block.allow_input.as_deref(),
                 text: task.text.as_deref(),
             },
             audio.map(|a| AudioRef {

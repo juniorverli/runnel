@@ -648,6 +648,25 @@ fn status_requests_accept_only_one_canonical_run_id() {
 }
 
 #[test]
+fn status_without_a_run_id_lists_the_newest_runs_and_reads_one_optional_limit() {
+    assert_eq!(status_list_limit("/status"), Some(None));
+    assert_eq!(status_list_limit("/status?limit=25"), Some(Some(25)));
+    for url in [
+        "/status?",
+        "/status?limit=",
+        "/status?limit=ten",
+        "/status?limit=-1",
+        "/status?limit=5&x=1",
+        "/status?run_id=00000000-0000-5000-8000-000000000000",
+        "/statuses",
+    ] {
+        assert_eq!(status_list_limit(url), None, "{url}");
+    }
+    // One run and the list never share a request.
+    assert_eq!(status_run_id("/status"), None);
+}
+
+#[test]
 fn an_invalid_status_request_is_rejected_without_running_anything() {
     let response = service_response(
         "GET /status?run_id=nope HTTP/1.1\r\nHost: localhost\r\n\r\n",

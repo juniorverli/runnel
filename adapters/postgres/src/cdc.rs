@@ -20,6 +20,12 @@ use runnel_core::sources::{
 };
 use serde_json::{Map, Value, json};
 
+mod decoding;
+use decoding::{
+    format_lsn, parse_commit_timestamp, parse_lsn_u64, parse_test_decoding_change,
+    strip_table_prefix, truncate_change,
+};
+
 const PAGE_ROWS: usize = 512;
 
 /// Compile a PostgreSQL source when `streams` is omitted from the source manifest:
@@ -174,6 +180,14 @@ pub(crate) fn compile_dynamic_document(
             "json_schema": { "type": "object" },
         }));
     }
+    runnel_core::sources::columns::apply_column_selections(
+        pipeline,
+        &selected_streams,
+        &mut streams,
+        &mut queries,
+        &crate::quotable_identifier,
+        cdc_enabled,
+    )?;
     let mut adapter_plan = json!({ "dynamic_catalog": true, "queries": queries });
     if cdc_enabled {
         adapter_plan["cdc_slot"] = json!(pipeline_slot_name(pipeline)?);
@@ -742,6 +756,7 @@ pub(crate) fn execute_cdc(
             .filter(|s| valid_identifier(s))
             .ok_or(ExecutionError::Configuration)?;
 
+        let columns = runnel_core::sources::columns::from_plan(query)?;
         let next = if let Some(token) = token {
             if pending_changes.is_none() {
                 let limit = emitter.context.limits.records.min(i32::MAX as usize);
@@ -755,6 +770,7 @@ pub(crate) fn execute_cdc(
                 table,
                 wal,
                 token,
+                columns.as_deref(),
             )?
         } else {
             let marker = match marker {
@@ -776,6 +792,7 @@ pub(crate) fn execute_cdc(
                 table,
                 confirmed,
                 marker,
+                columns.as_deref(),
             )?
         };
         emitter.flush(selected.source_index)?;
@@ -849,6 +866,7 @@ fn read_changes(
     table: &str,
     wal: &[WalRow],
     token: CdcToken,
+    columns: Option<&[String]>,
 ) -> Result<CdcToken, ExecutionError> {
     let mut position = token.lsn;
     let mut changes: Vec<&str> = Vec::new();
@@ -869,6 +887,15 @@ fn read_changes(
                         .drain(..)
                         .filter_map(|change| {
                             parse_test_decoding_change(change, &commit_lsn, committed_at.as_deref())
+                        })
+                        .map(|mut record| {
+                            // The decoded row image carries every column: the ones the pipeline
+                            // does not list arrive and are dropped here, never delivered.
+                            if let (Some(columns), Some(object)) = (columns, record.as_object_mut())
+                            {
+                                runnel_core::sources::columns::retain_record(object, columns);
+                            }
+                            record
                         })
                         .collect();
                     if !emitter.fits(&records)? {
@@ -904,6 +931,9 @@ fn read_changes(
 /// snapshot is taken only once every transaction that existed when `marker` was assigned has
 /// ended: each transaction the snapshot does not contain then committed after the confirmed
 /// position, and the slot still holds it.
+// The session, the emitter, the stream, the table, the marker and the column list are each one
+// input of the read; a parameter struct would only rename them.
+#[allow(clippy::too_many_arguments)]
 fn read_snapshot(
     session: &mut dyn CdcSession,
     emitter: &mut Emitter<'_, '_>,
@@ -912,6 +942,7 @@ fn read_snapshot(
     table: &str,
     confirmed: u64,
     marker: u64,
+    columns: Option<&[String]>,
 ) -> Result<CdcToken, ExecutionError> {
     let mut attempts = 0;
     let filter = loop {
@@ -933,11 +964,20 @@ fn read_snapshot(
         }
         session.pause();
     };
-    let sql = format!(
-        "SELECT row_to_json(t)::text FROM {}.{} AS t",
+    let table_sql = format!(
+        "{}.{}",
         crate::quote_identifier(schema),
         crate::quote_identifier(table)
     );
+    // A listed stream selects only its columns in the snapshot; its change records are narrowed
+    // after decoding (see `read_changes`).
+    let sql = match columns {
+        None => format!("SELECT row_to_json(t)::text FROM {table_sql} AS t"),
+        Some(columns) => format!(
+            "SELECT row_to_json(t)::text FROM (SELECT {} FROM {table_sql}) AS t",
+            runnel_core::sources::columns::select_list(Some(columns), &crate::quote_identifier)
+        ),
+    };
     let rows = session.rows(&sql, &[])?;
     session.run("COMMIT")?;
     let snapshot_lsn = format_lsn(confirmed);
@@ -959,215 +999,6 @@ fn read_snapshot(
         lsn: confirmed,
         snapshot: Some(filter).filter(|filter| confirmed < filter.until),
     })
-}
-
-/// The change text after `table schema.table: `. The server quotes a name that is not plain
-/// lower case or is a keyword, so each part is accepted bare or quoted. A quoted part doubles
-/// every embedded double quote, exactly as the server's own identifier quoting does.
-fn strip_table_prefix<'a>(data: &'a str, schema: &str, table: &str) -> Option<&'a str> {
-    fn part<'a>(rest: &'a str, name: &str) -> Option<&'a str> {
-        let quoted = crate::quote_identifier(name);
-        rest.strip_prefix(quoted.as_str())
-            .or_else(|| rest.strip_prefix(name))
-    }
-    let rest = data.strip_prefix("table ")?;
-    let rest = part(rest, schema)?.strip_prefix('.')?;
-    part(rest, table)?.strip_prefix(": ")
-}
-
-/// One identifier of a decoded relation name: quoted with doubled embedded quotes, or bare up to
-/// the next `.`, `,` or `:`. Returns the unquoted name and the text after it.
-fn decoded_identifier(input: &str) -> Option<(String, &str)> {
-    if let Some(quoted) = input.strip_prefix('"') {
-        let mut name = String::new();
-        let mut chars = quoted.char_indices();
-        while let Some((index, ch)) = chars.next() {
-            if ch != '"' {
-                name.push(ch);
-            } else if quoted[index + 1..].starts_with('"') {
-                name.push('"');
-                chars.next();
-            } else {
-                return Some((name, &quoted[index + 1..]));
-            }
-        }
-        None
-    } else {
-        let end = input.find(['.', ',', ':'])?;
-        (end > 0).then(|| (input[..end].to_owned(), &input[end..]))
-    }
-}
-
-/// The change text of a `TRUNCATE` line when the table is among the relations it names.
-///
-/// The decoder writes one line for a statement, `table a.x, b.y: TRUNCATE: (no-flags)`, so the
-/// list is read name by name; a quoted name can hold a comma. The text returned starts at
-/// `TRUNCATE:` and is handled like the tuple text of the other changes.
-fn truncate_change<'a>(data: &'a str, schema: &str, table: &str) -> Option<&'a str> {
-    let mut rest = data.strip_prefix("table ")?;
-    let mut found = false;
-    loop {
-        let (relation_schema, after) = decoded_identifier(rest)?;
-        let (relation_table, after) = decoded_identifier(after.strip_prefix('.')?)?;
-        found |= relation_schema == schema && relation_table == table;
-        if let Some(next) = after.strip_prefix(", ") {
-            rest = next;
-        } else {
-            let change = after.strip_prefix(": ")?;
-            return (found && change.starts_with("TRUNCATE:")).then_some(change);
-        }
-    }
-}
-
-pub(crate) fn parse_lsn_u64(lsn: &str) -> Option<u64> {
-    let (hi, lo) = lsn.split_once('/')?;
-    let hi = u64::from_str_radix(hi, 16).ok()?;
-    let lo = u64::from_str_radix(lo, 16).ok()?;
-    (hi <= u64::from(u32::MAX) && lo <= u64::from(u32::MAX)).then_some((hi << 32) | lo)
-}
-
-fn format_lsn(lsn: u64) -> String {
-    format!("{:X}/{:X}", lsn >> 32, lsn & 0xFFFF_FFFF)
-}
-
-fn parse_commit_timestamp(data: &str) -> Option<String> {
-    let rest = data.strip_prefix("COMMIT")?;
-    let (_, ts) = rest.split_once("(at ")?;
-    let ts = ts.strip_suffix(')')?.trim();
-    Some(ts.to_owned())
-}
-
-/// Parse one `test_decoding` tuple line after `table schema.table: `.
-pub(crate) fn parse_test_decoding_change(
-    rest: &str,
-    lsn: &str,
-    commit_ts: Option<&str>,
-) -> Option<Value> {
-    if rest.starts_with("TRUNCATE:") {
-        // A marker row: the table was emptied at this position. It carries no column values.
-        let mut obj = Map::new();
-        obj.insert(CDC_OP_COLUMN.to_owned(), json!("t"));
-        obj.insert(CDC_CURSOR_COLUMN.to_owned(), json!(lsn));
-        obj.insert(CDC_DELETED_AT_COLUMN.to_owned(), Value::Null);
-        return Some(Value::Object(obj));
-    }
-    let (op, cols_str) = if let Some(s) = rest.strip_prefix("INSERT: ") {
-        ("c", s)
-    } else if let Some(s) = rest.strip_prefix("UPDATE: ") {
-        // When REPLICA IDENTITY FULL is set, `old-key: ... new-tuple: ...` appears.
-        let tuple = s.split_once("new-tuple: ").map_or(s, |(_, new)| new);
-        ("u", tuple)
-    } else {
-        let s = rest.strip_prefix("DELETE: ")?;
-        ("d", s)
-    };
-    let mut obj = parse_decoding_columns(cols_str);
-    obj.insert(CDC_OP_COLUMN.to_owned(), json!(op));
-    obj.insert(CDC_CURSOR_COLUMN.to_owned(), json!(lsn));
-    obj.insert(
-        CDC_DELETED_AT_COLUMN.to_owned(),
-        if op == "d" {
-            Value::String(
-                commit_ts
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| chrono::Utc::now().to_rfc3339()),
-            )
-        } else {
-            Value::Null
-        },
-    );
-    Some(Value::Object(obj))
-}
-
-fn parse_decoding_columns(input: &str) -> Map<String, Value> {
-    let mut out = Map::new();
-    let bytes = input.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        while i < bytes.len() && bytes[i] == b' ' {
-            i += 1;
-        }
-        if i >= bytes.len() {
-            break;
-        }
-        // Column name up to '['
-        let name_start = i;
-        while i < bytes.len() && bytes[i] != b'[' {
-            i += 1;
-        }
-        if i >= bytes.len() {
-            break;
-        }
-        let col_name = &input[name_start..i];
-        i += 1; // skip '['
-        let type_start = i;
-        while i < bytes.len() && bytes[i] != b']' {
-            i += 1;
-        }
-        if i >= bytes.len() {
-            break;
-        }
-        let col_type = &input[type_start..i];
-        i += 1; // skip ']'
-        if i >= bytes.len() || bytes[i] != b':' {
-            break;
-        }
-        i += 1; // skip ':'
-        let val = if i < bytes.len() && bytes[i] == b'\'' {
-            i += 1;
-            let mut text = String::new();
-            while i < bytes.len() {
-                if bytes[i] == b'\'' {
-                    if i + 1 < bytes.len() && bytes[i + 1] == b'\'' {
-                        text.push('\'');
-                        i += 2;
-                    } else {
-                        i += 1;
-                        break;
-                    }
-                } else {
-                    let ch = input[i..].chars().next().unwrap();
-                    text.push(ch);
-                    i += ch.len_utf8();
-                }
-            }
-            convert_decoded_value(col_type, &text, true)
-        } else {
-            let val_start = i;
-            while i < bytes.len() && bytes[i] != b' ' {
-                i += 1;
-            }
-            let raw = &input[val_start..i];
-            convert_decoded_value(col_type, raw, false)
-        };
-        out.insert(col_name.to_owned(), val);
-    }
-    out
-}
-
-fn convert_decoded_value(col_type: &str, raw: &str, quoted: bool) -> Value {
-    if !quoted && raw == "null" {
-        return Value::Null;
-    }
-    match col_type {
-        "boolean" => match raw {
-            "true" | "t" => Value::Bool(true),
-            "false" | "f" => Value::Bool(false),
-            _ => Value::String(raw.to_owned()),
-        },
-        "smallint" | "integer" | "bigint" => raw
-            .parse::<i64>()
-            .map_or_else(|_| Value::String(raw.to_owned()), |n| json!(n)),
-        "real" | "double precision" | "numeric" => raw
-            .parse::<f64>()
-            .ok()
-            .and_then(serde_json::Number::from_f64)
-            .map_or_else(|| Value::String(raw.to_owned()), Value::Number),
-        "json" | "jsonb" => {
-            serde_json::from_str(raw).unwrap_or_else(|_| Value::String(raw.to_owned()))
-        }
-        _ => Value::String(raw.to_owned()),
-    }
 }
 
 #[cfg(test)]

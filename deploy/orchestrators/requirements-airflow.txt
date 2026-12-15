@@ -1,0 +1,7 @@
+# Airflow for the example DAG checks. Installed with the constraints file of the same release:
+#   pip install -r deploy/orchestrators/requirements-airflow.txt --constraint <constraints-2.10.5 for python 3.12>
+# Provider versions come from the constraints file. Pins written from memory; unverified until the job runs.
+apache-airflow==2.10.5
+apache-airflow-providers-google
+apache-airflow-providers-cncf-kubernetes
+requests

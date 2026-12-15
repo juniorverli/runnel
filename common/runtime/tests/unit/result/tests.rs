@@ -25,7 +25,15 @@ fn resources_invalid_names_the_setting_to_change_in_text_and_json() {
 
     let mut json = Collect::default();
     assert_eq!(resources_invalid(&mut json, true, &options), 2);
-    let parsed: Value = serde_json::from_str(json.stderr.trim()).unwrap();
+    // The one JSON object is on standard output; standard error keeps the text diagnostic.
+    assert!(json.stderr.starts_with("resources_invalid\n"));
+    assert!(
+        json.stderr
+            .contains("raise --memory-limit-bytes to at least 75497472"),
+        "{}",
+        json.stderr
+    );
+    let parsed: Value = serde_json::from_str(json.stdout.trim()).unwrap();
     assert_eq!(parsed["code"], "resources_invalid");
     assert!(
         parsed["message"]

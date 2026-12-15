@@ -2,6 +2,7 @@ api_version: runnel/v1
 kind: destination_manifest
 id: devnull
 destination_type: devnull
+stability: stable
 dual_source: false
 cdc_supported: false
 write_modes: ["append", "overwrite", "overwrite_deduped"]

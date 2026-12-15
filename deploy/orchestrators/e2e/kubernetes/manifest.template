@@ -1,0 +1,26 @@
+# The manifest of the Kubernetes check, with two placeholders that `run-kind-checks.sh` fills in:
+# @MANIFEST_ID@ (the folder name the example YAML expects) and @GATEWAY@ (the address of the runner
+# host on the cluster's container network). One stream over the static file that
+# `deploy/orchestrators/e2e/fixture_server.py` serves.
+api_version: runnel/v1
+kind: manifest
+id: @MANIFEST_ID@
+version: 0.1.0
+config_schema:
+  type: object
+  additionalProperties: false
+  properties: {}
+base_url: http://@GATEWAY@:8765/
+auth:
+  type: none
+streams:
+  - name: items
+    path: items.json
+    method: GET
+    records_path: [items]
+    schema:
+      type: object
+      properties:
+        id: {type: integer}
+        name: {type: string}
+      required: [id]

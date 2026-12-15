@@ -1,0 +1,17 @@
+api_version: runnel/v1
+kind: pipeline
+id: pokeapi-first-page
+source:
+  manifest: pokeapi
+  config:
+    page_size: 200
+destination:
+  manifest: local
+  config:
+    path: data
+    format: parquet
+output:
+  write_mode: append
+streams:
+  - name: pokemon
+    sync_mode: full_refresh

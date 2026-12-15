@@ -34,6 +34,7 @@ use runnel_runtime::result::{Console, Process, start_failed};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use crate::cost::OperationCost;
 use crate::enrich::refuse;
 use crate::models::{self, ModelFactory};
 use crate::plans::{Skips, TablePlan, WindowFilter, input_count, item_limit};
@@ -269,7 +270,18 @@ impl OutputProducer for PlanProducer {
     }
 }
 
-fn table_value(found: &TableEstimate) -> Value {
+/// The model and the cost line of operation `name` of `table`: what the operation will call and the
+/// prices that apply, with the online and the batch rate apart.
+fn operation_cost(block: &EnrichBlock, table: &str, name: &str) -> Option<OperationCost> {
+    block
+        .outputs
+        .iter()
+        .find(|output| output.table == table)
+        .and_then(|output| output.operation(name))
+        .map(|operation| OperationCost::of(block, operation))
+}
+
+fn table_value(block: &EnrichBlock, found: &TableEstimate) -> Value {
     json!({
         "table": found.table,
         "items": found.estimate.items,
@@ -280,6 +292,8 @@ fn table_value(found: &TableEstimate) -> Value {
         "cache_hits": found.estimate.cache_hits(),
         "operations": found.estimate.operations.iter().map(|op| json!({
             "operation": op.operation,
+            "model": operation_cost(block, &found.table, &op.operation).map(|cost| cost.model),
+            "cost": operation_cost(block, &found.table, &op.operation).map(|cost| cost.to_json()),
             "calls": op.calls,
             "cache_hits": op.cache_hits,
             "input_tokens": op.input_tokens,
@@ -525,7 +539,7 @@ fn report(
                 "over_max_items_per_run": input_items > limit,
                 "max_calls_per_run": run_cap,
                 "over_max_calls_per_run": run_cap.is_some_and(|cap| calls > cap),
-                "tables": found.iter().map(table_value).collect::<Vec<_>>(),
+                "tables": found.iter().map(|table| table_value(block, table)).collect::<Vec<_>>(),
             })
             .to_string(),
         );
@@ -590,6 +604,9 @@ fn report(
                 "  {}.{}: {} call(s), {} cache hit(s), ${:.6}",
                 found.table, op.operation, op.calls, op.cache_hits, op.usd
             ));
+            if let Some(cost) = operation_cost(block, &found.table, &op.operation) {
+                console.out(&format!("    model and cost: {}", cost.line()));
+            }
             // An analysis: one call per row that lacks a field, asking the missing fields together.
             for unit in &op.units {
                 console.out(&format!(

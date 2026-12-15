@@ -4,6 +4,7 @@ publish = false
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+autotests = false
 rust-version.workspace = true
 description = "Shared runtime plumbing and post-commit publication for the runnel and runnel-transform binaries."
 
@@ -24,8 +25,15 @@ gcs = ["dep:runnel-formats", "dep:runnel-gcs", "dep:runnel-gcp-auth", "dep:runne
 localfs = ["dep:runnel-formats", "dep:runnel-local"]
 # The object run path alone, for a destination that brings its own client (Azure Blob Storage).
 object = ["dep:runnel-formats"]
-# Iceberg table field IDs and snapshot publication.
-iceberg = ["gcs", "runnel-iceberg/biglake", "runnel-iceberg/publish", "runnel-iceberg/rest"]
+# Iceberg table field IDs and snapshot publication through a generic REST catalog: no Google Cloud
+# crate. The object run path alone carries it, so a destination that brings its own client (Amazon
+# S3, Azure Blob Storage) publishes with this feature and nothing of Google's.
+iceberg-rest = ["object", "runnel-iceberg/publish", "runnel-iceberg/rest", "runnel-iceberg/sigv4"]
+# The BigLake REST catalog: Google's application default credentials as the bearer and Cloud Storage
+# for the table's metadata objects. It adds the Google Cloud crates to `iceberg-rest`.
+biglake = ["iceberg-rest", "gcs", "runnel-iceberg/biglake"]
+# Both: every catalog this crate publishes to.
+iceberg = ["iceberg-rest", "biglake"]
 # Domain event publication to Pub/Sub after a committed run.
 events = ["gcs", "dep:runnel-pubsub", "runnel-core/events"]
 # Reads an Airbyte-format manifest directly; the tests that feed one need it.
@@ -69,20 +77,26 @@ reqwest.workspace = true
 tiny_http.workspace = true
 url.workspace = true
 
-# The events cloud proof: a real Pub/Sub topic in a development project, with the GCS control store.
-# Ignored unless RUNNEL_LIVE_EVENTS=1; dev/scripts/cloud-events-proof.sh creates and removes its topics.
 # `layout: flat_parts` through the object run path, over an in-memory bucket.
+# standalone: asserts that a publication ends within its time budget
 [[test]]
 name = "flat_parts_run"
+path = "tests/flat_parts_run.rs"
 required-features = ["gcs", "airbyte-import"]
 
 # The same path over the real GCS client against the floci-gcp emulator. Ignored without it.
+# standalone: the gate workflow and dev/scripts/test-gcs-emulator.sh run it with `--test emulator_flat_parts_run`
 [[test]]
 name = "emulator_flat_parts_run"
+path = "tests/emulator_flat_parts_run.rs"
 required-features = ["gcs", "airbyte-import"]
 
+# The events cloud proof: a real Pub/Sub topic in a development project, with the GCS control store.
+# Ignored unless RUNNEL_LIVE_EVENTS=1; dev/scripts/cloud-events-proof.sh creates and removes its topics.
+# standalone: reads RUNNEL_LIVE_EVENTS, spawns its own test binary and talks to a live Pub/Sub topic
 [[test]]
 name = "events_live"
+path = "tests/events_live.rs"
 required-features = ["events"]
 
 [lints]

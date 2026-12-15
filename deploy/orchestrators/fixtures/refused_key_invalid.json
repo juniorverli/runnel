@@ -1,0 +1,20 @@
+{
+  "name": "refused_key_invalid",
+  "recorded": false,
+  "source": "written by hand from common/runtime/src/result.rs and runnel/cli/src/commands/run.rs; not recorded from a binary",
+  "exit_code": 2,
+  "stdout": "",
+  "stderr": "{\"code\":\"RNL-RUN-IDEMPOTENCY-KEY-INVALID\",\"idempotency_key\":\"has space\"}\n",
+  "expected": {
+    "kind": "refused",
+    "retryable": false,
+    "next_key": "none",
+    "run_id": null,
+    "error_code": "RNL-RUN-IDEMPOTENCY-KEY-INVALID",
+    "reused": false,
+    "idle": false,
+    "records": 0,
+    "windows_remaining": false,
+    "exit_code": 2
+  }
+}

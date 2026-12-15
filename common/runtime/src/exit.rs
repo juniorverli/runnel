@@ -14,6 +14,12 @@ pub const EXIT_NOT_STARTED: u8 = 2;
 pub const EXIT_RUN_FAILED: u8 = 3;
 /// Exit code for a run that was cancelled.
 pub const EXIT_RUN_CANCELLED: u8 = 4;
+/// Exit code for a run that was refused because another run holds the pipeline: nothing started,
+/// so the caller retries later with the same idempotency key. The value is `EX_TEMPFAIL` of the
+/// BSD `sysexits.h` convention.
+pub const EXIT_RETRY_LATER: u8 = 75;
+/// The failure code of a run refused because another run holds the pipeline.
+pub const PIPELINE_ACTIVE: &str = "pipeline_active";
 
 /// Invalid command-line syntax or arguments.
 pub const EXIT_USAGE: u8 = 64;
@@ -283,6 +289,16 @@ pub fn failed_exit_code(terminal_state: &str) -> Option<u8> {
         "cancelled" => Some(EXIT_RUN_CANCELLED),
         _ => None,
     }
+}
+
+/// Process exit code of a run that failed before or while it ran: `75` when another run holds the
+/// pipeline (`error_code` is `pipeline_active`), otherwise the code of its terminal state, and `3`
+/// when that names none.
+pub fn run_failure_exit_code(terminal_state: &str, error_code: Option<&str>) -> u8 {
+    if error_code == Some(PIPELINE_ACTIVE) {
+        return EXIT_RETRY_LATER;
+    }
+    failed_exit_code(terminal_state).unwrap_or(EXIT_RUN_FAILED)
 }
 
 /// Print shell completions for `bin_name` (`bash`, `zsh`, or `fish`) to stdout.

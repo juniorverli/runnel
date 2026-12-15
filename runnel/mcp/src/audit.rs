@@ -21,6 +21,7 @@ use serde_json::{Map, Value, json};
 use crate::confine::Refusal;
 use crate::guard::Class;
 use crate::redact::Mask;
+use crate::report::output_codes;
 use crate::tools::{Called, Server, Tool};
 
 pub(crate) const AUDIT_LOG_FAILED: &str = "RNL-MCP-AUDIT-LOG-FAILED";
@@ -228,7 +229,7 @@ fn outcome(called: &Called) -> Value {
         Called::Unknown => return json!({"status": "unknown_tool"}),
         Called::Reply(reply) => reply,
     };
-    let codes: Vec<&str> = reply.body["diagnostics"]
+    let mut codes: Vec<&str> = reply.body["diagnostics"]
         .as_array()
         .map(|items| {
             items
@@ -237,6 +238,15 @@ fn outcome(called: &Called) -> Value {
                 .collect()
         })
         .unwrap_or_default();
+    // A failed command writes its error object to standard output, which the tool returns as
+    // `output`: its codes count as the codes of the diagnostics, once each. Codes only, never text.
+    if reply.is_error {
+        for code in output_codes(&reply.body) {
+            if !codes.contains(&code) {
+                codes.push(code);
+            }
+        }
+    }
     let mut outcome = Map::new();
     match reply.body.get("exit_code") {
         _ if reply.body["timed_out"] == true => {
@@ -324,6 +334,57 @@ mod tests {
         assert_eq!(rfc3339(leap_day), "2024-02-29T12:34:56.007Z");
         let later = UNIX_EPOCH + Duration::from_secs(1_796_468_400);
         assert_eq!(rfc3339(later), "2026-12-05T11:00:00.000Z");
+    }
+
+    fn failed(body: Value) -> Called {
+        Called::Reply(crate::tools::Reply {
+            body,
+            is_error: true,
+        })
+    }
+
+    #[test]
+    fn the_codes_of_a_failure_on_standard_output_reach_the_outcome() {
+        // `runnel run --json` writes its one error object to standard output; the tool returns it
+        // as `output` and standard error holds only the text line, which is a message.
+        let called = failed(json!({
+            "exit_code": 2,
+            "output": {
+                "code": "RNL-RUN-IDEMPOTENCY-KEY-INVALID",
+                "diagnostics": [{"code": "ENR-FIELD-REQUIRED", "message": "a secret text"}],
+            },
+            "messages": ["RNL-RUN-IDEMPOTENCY-KEY-INVALID"],
+        }));
+        let outcome = outcome(&called);
+        assert_eq!(outcome["status"], "completed");
+        assert_eq!(outcome["exit_code"], 2);
+        assert_eq!(
+            outcome["codes"],
+            json!(["RNL-RUN-IDEMPOTENCY-KEY-INVALID", "ENR-FIELD-REQUIRED"])
+        );
+        assert!(!outcome.to_string().contains("secret"), "{outcome}");
+    }
+
+    #[test]
+    fn a_code_is_counted_once_and_only_a_code_shaped_string_is() {
+        let called = failed(json!({
+            "exit_code": 2,
+            "diagnostics": [{"code": "RNL-RUN-MAX-RUNS-INVALID"}],
+            "output": {"code": "RNL-RUN-MAX-RUNS-INVALID", "diagnostics": [{"code": "not a code, a sentence"}]},
+        }));
+        assert_eq!(
+            outcome(&called)["codes"],
+            json!(["RNL-RUN-MAX-RUNS-INVALID"])
+        );
+    }
+
+    #[test]
+    fn the_code_of_an_output_that_is_no_failure_is_no_diagnostic() {
+        let called = Called::Reply(crate::tools::Reply {
+            body: json!({"exit_code": 0, "output": {"code": "RNL-SYNC-MODE-INVALID"}}),
+            is_error: false,
+        });
+        assert!(outcome(&called).get("codes").is_none());
     }
 
     #[test]

@@ -1246,6 +1246,7 @@ fn all_supported_mode_pairs_publish_rows_cursors_and_terminal_receipts() {
                 0,
                 CursorCheckpoint {
                     boundary_records: Default::default(),
+                    http_validators: None,
                     schema_version: runnel_core::commit::CURSOR_STATE_SCHEMA_VERSION,
                     kind: runnel_core::commit::CursorStateKind::Datetime,
                     identity: runnel_core::commit::CursorIdentity {
@@ -1409,6 +1410,7 @@ fn invalid_cursor_rolls_back_output_checkpoint_and_terminal_receipt() {
         0,
         CursorCheckpoint {
             boundary_records: Default::default(),
+            http_validators: None,
             schema_version: runnel_core::commit::CURSOR_STATE_SCHEMA_VERSION,
             kind: runnel_core::commit::CursorStateKind::Datetime,
             identity: runnel_core::commit::CursorIdentity {
@@ -1559,6 +1561,7 @@ fn checkpoint_schema_snapshots_survive_failure_and_expiry_without_double_countin
             )]));
             let checkpoint = CursorCheckpoint {
                 boundary_records: Default::default(),
+                http_validators: None,
                 schema_version: runnel_core::commit::CURSOR_STATE_SCHEMA_VERSION,
                 kind: runnel_core::commit::CursorStateKind::Datetime,
                 identity: runnel_core::commit::CursorIdentity {
@@ -1641,4 +1644,153 @@ fn checkpoint_schema_snapshots_survive_failure_and_expiry_without_double_countin
             }
         );
     }
+}
+
+fn widening(field: &str, old: &str, new: &str) -> runnel_core::schema_drift::Change {
+    runnel_core::schema_drift::Change {
+        class: runnel_core::schema_drift::DriftClass::Widening,
+        field: field.to_owned(),
+        old_type: Some(old.to_owned()),
+        new_type: Some(new.to_owned()),
+    }
+}
+
+/// Make the table of the `items` stream fit `schema`, as a run's publication does, and say what
+/// the table is called.
+fn ensure_items(
+    connection: &Connection,
+    schema: Value,
+    changes: &[runnel_core::schema_drift::Change],
+) -> (String, Result<(), String>) {
+    let config = DestinationConfig::parse(&serde_json::json!({
+        "type":"duckdb",
+        "path":"memory.duckdb",
+        "write_mode":"append",
+        "schema":schema
+    }))
+    .unwrap();
+    let durable = durable_schema(connection).unwrap();
+    let table = config.table_name("items");
+    let output = format!("{durable}.{}", quote_identifier(&table));
+    let result = crate::apply::ensure_output_table(
+        connection, &durable, &output, &table, &config, "items", changes,
+    );
+    (output, result)
+}
+
+fn note_type(connection: &Connection, output: &str) -> String {
+    connection
+        .query_row(
+            &format!("SELECT typeof(note) FROM {output} LIMIT 1"),
+            [],
+            |row| row.get(0),
+        )
+        .unwrap()
+}
+
+fn items_schema(note: Value) -> Value {
+    serde_json::json!({"type":"object","properties":{"id":{"type":"integer"},"note":note}})
+}
+
+#[test]
+fn a_widening_the_policy_approved_retypes_the_column_and_keeps_the_rows() {
+    let control = DuckDbControlStore::in_memory().unwrap();
+    let connection = control.connection();
+    let connection = connection.lock().unwrap();
+    let (output, created) = ensure_items(
+        &connection,
+        items_schema(serde_json::json!({"type":"integer"})),
+        &[],
+    );
+    created.unwrap();
+    connection
+        .execute_batch(&format!(
+            "INSERT INTO {output} (\"id\", \"note\") VALUES (1, 7), (2, 9);"
+        ))
+        .unwrap();
+    assert_eq!(note_type(&connection, &output), "BIGINT");
+
+    // Without the approval nothing is retyped: the drift check refuses before this point.
+    let wider = items_schema(serde_json::json!({"type":"number"}));
+    ensure_items(&connection, wider.clone(), &[]).1.unwrap();
+    assert_eq!(note_type(&connection, &output), "BIGINT");
+
+    let approved = [widening("note", "integer", "number")];
+    ensure_items(&connection, wider, &approved).1.unwrap();
+    assert_eq!(note_type(&connection, &output), "DOUBLE");
+    let notes: Vec<String> = connection
+        .prepare(&format!(
+            "SELECT CAST(note AS VARCHAR) FROM {output} ORDER BY id"
+        ))
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(notes, ["7.0", "9.0"]);
+
+    // The same approval a second time finds the type already wide and changes nothing.
+    ensure_items(
+        &connection,
+        items_schema(serde_json::json!({"type":"number"})),
+        &approved,
+    )
+    .1
+    .unwrap();
+    assert_eq!(note_type(&connection, &output), "DOUBLE");
+}
+
+#[test]
+fn a_widening_that_would_change_how_values_read_is_a_type_conflict_and_changes_nothing() {
+    let control = DuckDbControlStore::in_memory().unwrap();
+    let connection = control.connection();
+    let connection = connection.lock().unwrap();
+    let decimal = serde_json::json!({
+        "type":"number","format":"decimal","x-runnel-precision":10,"x-runnel-scale":2
+    });
+    let (output, created) = ensure_items(&connection, items_schema(decimal), &[]);
+    created.unwrap();
+    connection
+        .execute_batch(&format!(
+            "INSERT INTO {output} (\"id\", \"note\") VALUES (1, 7.5);"
+        ))
+        .unwrap();
+    let text = items_schema(serde_json::json!({"type":"string"}));
+    let error = ensure_items(
+        &connection,
+        text,
+        &[widening("note", "decimal(10,2)", "string")],
+    )
+    .1
+    .unwrap_err();
+    assert_eq!(error, "schema_type_conflict");
+    assert_eq!(note_type(&connection, &output), "DECIMAL(10,2)");
+}
+
+#[test]
+fn duckdb_widening_pairs_keep_every_value_and_its_text() {
+    use crate::columns::{Kind, canonical_type};
+    let decimal = |precision, scale| Kind::Decimal { precision, scale };
+    assert!(Kind::Double.widens_from("BIGINT"));
+    assert!(decimal(19, 0).widens_from("BIGINT"));
+    assert!(!decimal(18, 0).widens_from("BIGINT"));
+    assert!(Kind::Text.widens_from("BIGINT"));
+    assert!(decimal(12, 4).widens_from("DECIMAL(10,2)"));
+    assert!(!decimal(11, 4).widens_from("DECIMAL(10,2)"));
+    assert!(!decimal(12, 1).widens_from("DECIMAL(10,2)"));
+    assert!(Kind::LocalTimestamp.widens_from("DATE"));
+    assert!(Kind::Text.widens_from("DATE"));
+    // Another reading of the stored values, or a time zone the destination does not own.
+    assert!(!Kind::Timestamp.widens_from("DATE"));
+    assert!(!Kind::Text.widens_from("DECIMAL(10,2)"));
+    assert!(!Kind::Text.widens_from("BOOLEAN"));
+    assert!(!Kind::Text.widens_from("TIMESTAMPTZ"));
+    assert!(!Kind::Integer.widens_from("VARCHAR"));
+    assert!(!Kind::Double.widens_from("DECIMAL(10,2)"));
+    assert!(!Kind::Json.widens_from("VARCHAR"));
+    assert_eq!(
+        canonical_type("TIMESTAMP WITH TIME ZONE"),
+        canonical_type(&Kind::Timestamp.sql())
+    );
+    assert_eq!(canonical_type("DECIMAL(10,2)"), "DECIMAL(10,2)");
 }

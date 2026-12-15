@@ -2833,8 +2833,13 @@ FROM pokemon"#;
         let (code, console) = transform_run(&world, &args);
 
         assert_eq!(code, 2);
-        assert_eq!(console.stdout, "");
-        let failure = json_of(&console.stderr);
+        // A failed `--json` run prints its error document on stdout and the code as text on stderr.
+        assert!(
+            console.stderr.starts_with("configuration_invalid\n"),
+            "{}",
+            console.stderr
+        );
+        let failure = json_of(&console.stdout);
         assert_eq!(failure["code"], "configuration_invalid");
         let diagnostic = &failure["diagnostics"][0];
         assert_eq!(diagnostic["code"], "RNL-TRANSFORM-BLOCK-REQUIRED");
@@ -2882,7 +2887,7 @@ FROM pokemon"#;
         let (code, console) = transform_run(&world, &transform_args(&world, Some("key"), true));
 
         assert_eq!(code, 2, "{}", console.stderr);
-        let failure = json_of(&console.stderr);
+        let failure = json_of(&console.stdout);
         assert_eq!(failure["code"], "configuration_invalid");
         let codes: Vec<&str> = failure["diagnostics"]
             .as_array()
@@ -2936,7 +2941,7 @@ FROM pokemon"#;
             let (code, console) = transform_run(&world, &transform_args(&world, Some("key"), true));
 
             assert_eq!(code, 2, "{name}: {}", console.stderr);
-            let failure = json_of(&console.stderr);
+            let failure = json_of(&console.stdout);
             assert_eq!(
                 failure["code"], "configuration_invalid",
                 "{name}: {failure}"
@@ -2965,10 +2970,11 @@ FROM pokemon"#;
         let (code, console) =
             transform_run(&world, &transform_args(&world, Some("has a space"), true));
         assert_eq!(
-            (code, console.stderr.trim()),
+            (code, console.stdout.trim(), console.stderr.trim()),
             (
                 2,
-                r#"{"code":"RNL-RUN-IDEMPOTENCY-KEY-INVALID","hint":"Pass a key in that form, or leave it out to have one generated."}"#
+                r#"{"code":"RNL-RUN-IDEMPOTENCY-KEY-INVALID","hint":"Pass a key in that form, or leave it out to have one generated."}"#,
+                "RNL-RUN-IDEMPOTENCY-KEY-INVALID"
             )
         );
         assert!(tables_written(&world).is_empty());

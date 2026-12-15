@@ -13,7 +13,8 @@
 # http://127.0.0.1:4588.
 #
 # A test that finds no emulator returns early and counts as passed, so the script fails when any
-# test prints ": skipped, ".
+# test prints ": skipped, ", and it ends by printing how many tests ran, how many were ignored or
+# filtered out and how many skipped themselves, failing when none ran (dev/scripts/count-executed-tests.sh).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 usage='usage: dev/scripts/test-gcs-emulator.sh [--local-podman|--external]'
@@ -69,3 +70,5 @@ if grep -q ': skipped, ' "$test_log"; then
   echo 'An emulator test skipped itself.' >&2
   exit 1
 fi
+# The count of what ran: the script fails when no test ran or a test binary ran none.
+dev/scripts/count-executed-tests.sh 'Cloud Storage emulator' "$test_log"

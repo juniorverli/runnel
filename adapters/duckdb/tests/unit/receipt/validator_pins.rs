@@ -64,6 +64,7 @@ fn fixed_record() -> DuckDbCommitRecord {
     ];
     let cursor = CursorCheckpoint {
         boundary_records: Default::default(),
+        http_validators: None,
         schema_version: CURSOR_STATE_SCHEMA_VERSION,
         kind: CursorStateKind::Datetime,
         identity: CursorIdentity {

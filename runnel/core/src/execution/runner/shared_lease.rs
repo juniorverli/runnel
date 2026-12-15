@@ -16,6 +16,13 @@ impl LeaseSupervisor for SharedLease<'_, '_> {
             .take_cursor_boundary(index)
     }
 
+    fn take_http_validators(&mut self, index: usize) -> Option<crate::commit::HttpValidators> {
+        self.inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take_http_validators(index)
+    }
+
     fn record_context(
         &mut self,
         stream: &str,

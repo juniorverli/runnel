@@ -108,6 +108,7 @@ fn execute_staged_query_retries_cas_conflict_then_recovers_lost_response_and_cle
         stream_key,
         CursorCheckpoint {
             boundary_records: Default::default(),
+            http_validators: None,
             schema_version: 2,
             identity: CursorIdentity {
                 manifest_version: "0.1.0".into(),
@@ -593,6 +594,7 @@ fn configured_bigquery_adapter_publishes_all_five_mode_pairs_offline() {
                     )],
                     cursor_checkpoint: incremental.then(|| CursorCheckpoint {
                         boundary_records: Default::default(),
+                        http_validators: None,
                         schema_version: 2,
                         identity: CursorIdentity {
                             manifest_version: "0.1.0".into(),
@@ -862,6 +864,7 @@ fn configured_bigquery_target_creation_failure_keeps_cursor_and_table_pointer_un
                 )],
                 cursor_checkpoint: Some(CursorCheckpoint {
                     boundary_records: Default::default(),
+                    http_validators: None,
                     schema_version: 2,
                     identity: CursorIdentity {
                         manifest_version: "0.1.0".into(),
@@ -1054,6 +1057,7 @@ fn configured_bigquery_query_submission_and_completion_failures_keep_authority_u
                 )],
                 cursor_checkpoint: Some(CursorCheckpoint {
                     boundary_records: Default::default(),
+                    http_validators: None,
                     schema_version: 2,
                     identity: CursorIdentity {
                         manifest_version: "0.1.0".into(),
@@ -1192,6 +1196,7 @@ fn configured_bigquery_query_submission_and_completion_failures_keep_authority_u
                         )],
                         cursor_checkpoint: Some(CursorCheckpoint {
                             boundary_records: Default::default(),
+                            http_validators: None,
                             schema_version: 2,
                             identity: CursorIdentity {
                                 manifest_version: "0.1.0".into(),
@@ -1366,6 +1371,7 @@ fn configured_bigquery_stage_failure_never_publishes_cursor_or_table_reference()
                 )],
                 cursor_checkpoint: Some(CursorCheckpoint {
                     boundary_records: Default::default(),
+                    http_validators: None,
                     schema_version: 2,
                     identity: CursorIdentity {
                         manifest_version: "0.1.0".into(),
@@ -1442,6 +1448,7 @@ fn ownership_test_stream(stream_key: &str) -> BigQueryStreamInput {
         )],
         cursor_checkpoint: Some(CursorCheckpoint {
             boundary_records: Default::default(),
+            http_validators: None,
             schema_version: 2,
             identity: CursorIdentity {
                 manifest_version: "0.1.0".into(),
@@ -1919,6 +1926,7 @@ fn bigquery_submission_persists_intent_first_and_retries_same_intent() {
         "[null,\"items\"]".into(),
         CursorCheckpoint {
             boundary_records: Default::default(),
+            http_validators: None,
             schema_version: 2,
             identity: CursorIdentity {
                 manifest_version: "0.1.0".into(),

@@ -32,6 +32,7 @@ mod parent_snapshot;
 pub(crate) mod quality;
 pub(crate) mod read;
 mod read_sink;
+mod recording;
 pub(crate) mod repair;
 pub(crate) mod run;
 pub(crate) mod serve;
@@ -39,6 +40,7 @@ pub(crate) mod serve_token_digest;
 pub(crate) mod source;
 mod source_failure;
 pub(crate) mod state;
+pub(crate) mod state_show;
 pub(crate) mod status;
 pub(crate) mod telemetry;
 pub(crate) mod validate;
@@ -142,7 +144,7 @@ const ENRICH_NOT_IN_RUNNEL_MESSAGE: &str = "Runnel does not enrich. A pipeline w
 const NOT_IN_RUNNEL_MESSAGE: &str = "Runnel does not transform. A pipeline with a transform block is run by `runnel-transform run`, and the origin pipeline it reads is run by `runnel run`.";
 
 /// Load the full configuration and check linked adapters for maintenance.
-#[cfg(feature = "iceberg")]
+#[cfg(feature = "iceberg-rest")]
 pub(crate) fn load_executable_pipeline(
     pipeline: Option<&Path>,
 ) -> Result<runnel_core::ValidatedConfiguration, runnel_core::ValidationFailure> {

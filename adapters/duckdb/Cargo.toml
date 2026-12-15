@@ -5,6 +5,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
+autotests = false
 
 [features]
 # Reads an Airbyte-format manifest directly; the tests that feed one need it.
@@ -30,13 +31,11 @@ url.workspace = true
 workspace = true
 
 [[test]]
+name = "integration"
+path = "tests/integration.rs"
+
+# standalone: a host memory measurement that dev/scripts/measure-duckdb-memory.sh names with `--test memory`
+[[test]]
 name = "memory"
-required-features = ["airbyte-import"]
-
-[[test]]
-name = "run"
-required-features = ["airbyte-import"]
-
-[[test]]
-name = "repair_resume"
+path = "tests/memory.rs"
 required-features = ["airbyte-import"]

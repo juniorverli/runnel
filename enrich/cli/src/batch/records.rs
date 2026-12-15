@@ -83,6 +83,11 @@ pub struct JobRecord {
     /// The spend is in the stats of a run.
     #[serde(default)]
     pub accounted: bool,
+    /// The installation ledger's hold for this job: the handle `GlobalTokens::reserve_job` returned
+    /// (the period folder the hold is in). `None` when the job was submitted without an
+    /// installation total, or before holds existed.
+    #[serde(default)]
+    pub reservation: Option<String>,
 }
 
 /// One call of a job: where its answer is kept. An analysis call keeps one entry per unit, which the
@@ -198,14 +203,7 @@ impl BatchStore {
     /// # Errors
     /// The store's failure, or a state that does not read.
     pub fn state(&self) -> Result<(BatchState, Option<u64>), String> {
-        let path = format!("{}/state.json", self.area);
-        match self.results.read_versioned(&path)? {
-            None => Ok((BatchState::default(), None)),
-            Some((text, generation)) => Ok((
-                serde_json::from_str(&text).map_err(|_| "the batch state does not read")?,
-                Some(generation),
-            )),
-        }
+        read_state(&self.results, &self.pipeline)
     }
 
     /// Writes the state at `generation`; returns the state's new generation.
@@ -236,16 +234,7 @@ impl BatchStore {
     /// # Errors
     /// The store's failure, or a record that does not read.
     pub fn jobs(&self) -> Result<Vec<(JobRecord, u64)>, String> {
-        let mut jobs = Vec::new();
-        for path in self.results.list_objects(&format!("{}/jobs/", self.area))? {
-            let Some((text, generation)) = self.results.read_versioned(&path)? else {
-                continue;
-            };
-            let record = serde_json::from_str(&text)
-                .map_err(|_| format!("the batch record {path} does not read"))?;
-            jobs.push((record, generation));
-        }
-        Ok(jobs)
+        jobs_in(&self.results, &self.pipeline)
     }
 
     /// Writes a new record and returns its generation. A record of that id that exists is an error.
@@ -376,6 +365,52 @@ impl BatchStore {
         // Create-only: a second writer of the same call holds the same failure.
         self.results.swap_object(&path, None, &text).map(|_| ())
     }
+}
+
+fn read_state(
+    results: &ResultStore<DestinationStore>,
+    pipeline: &str,
+) -> Result<(BatchState, Option<u64>), String> {
+    let path = format!("enrich/{pipeline}/batch/state.json");
+    match results.read_versioned(&path)? {
+        None => Ok((BatchState::default(), None)),
+        Some((text, generation)) => Ok((
+            serde_json::from_str(&text).map_err(|_| "the batch state does not read")?,
+            Some(generation),
+        )),
+    }
+}
+
+/// The cadence state of `pipeline`'s batch mode in the control store `results`, read only.
+///
+/// # Errors
+/// The store's failure, or a state that does not read.
+pub fn state_in(
+    results: &ResultStore<DestinationStore>,
+    pipeline: &str,
+) -> Result<BatchState, String> {
+    read_state(results, pipeline).map(|(state, _)| state)
+}
+
+/// Every job record of `pipeline` in the control store `results`, with the generation of each, in id
+/// order. Reads only: `runnel-enrich status` lists the jobs through it without opening the job files.
+///
+/// # Errors
+/// The store's failure, or a record that does not read.
+pub fn jobs_in(
+    results: &ResultStore<DestinationStore>,
+    pipeline: &str,
+) -> Result<Vec<(JobRecord, u64)>, String> {
+    let mut jobs = Vec::new();
+    for path in results.list_objects(&format!("enrich/{pipeline}/batch/jobs/"))? {
+        let Some((text, generation)) = results.read_versioned(&path)? else {
+            continue;
+        };
+        let record = serde_json::from_str(&text)
+            .map_err(|_| format!("the batch record {path} does not read"))?;
+        jobs.push((record, generation));
+    }
+    Ok(jobs)
 }
 
 fn json_of<T: Serialize>(value: &T) -> String {

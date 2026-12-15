@@ -120,6 +120,8 @@ fn require_existing_pointer(
 
 fn finish_missing(json: bool, message: &str) -> ExitCode {
     if json {
+        // The diagnostic and its code are on stderr; stdout holds the document.
+        eprintln!("{message}");
         println!(
             "{}",
             with_hint(serde_json::json!({"code": PIPELINE_NOT_FOUND, "message": message}))
@@ -166,6 +168,10 @@ fn open_history_control(
 /// Print a refusal before any history walk runs. The text names the destination type when present.
 fn refuse(json: bool, value: serde_json::Value, verb: &str) -> ExitCode {
     if json {
+        eprintln!(
+            "History {verb} failed: {}",
+            value["code"].as_str().unwrap_or_default()
+        );
         println!("{}", with_hint(value));
     } else {
         let code = value["code"].as_str().unwrap_or_default();
@@ -223,6 +229,12 @@ fn audit(args: HistoryAuditArgs) -> ExitCode {
         }
     };
     if args.json {
+        if exit_code != EXIT_SUCCESS {
+            eprintln!(
+                "History audit failed: {}",
+                value["code"].as_str().unwrap_or("history_unavailable")
+            );
+        }
         println!("{}", with_hint(value));
     } else if exit_code == EXIT_SUCCESS {
         println!(
@@ -390,6 +402,12 @@ fn index(args: HistoryIndexArgs) -> ExitCode {
         }
     };
     if args.json {
+        if exit_code != EXIT_SUCCESS {
+            eprintln!(
+                "History index failed: {}",
+                value["code"].as_str().unwrap_or("history_unavailable")
+            );
+        }
         println!("{}", with_hint(value));
     } else if exit_code == EXIT_SUCCESS {
         println!("{}", index_summary(&value));

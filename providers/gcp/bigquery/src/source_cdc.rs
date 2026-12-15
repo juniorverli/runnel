@@ -141,6 +141,14 @@ pub(crate) fn compile_dynamic_document(
             "json_schema": null,
         }));
     }
+    runnel_core::sources::columns::apply_column_selections(
+        pipeline,
+        &selected_streams,
+        &mut streams,
+        &mut queries,
+        &valid_identifier,
+        cdc_enabled,
+    )?;
     let plan = SourceDocumentPlan {
         streams,
         selected_streams,
@@ -263,9 +271,13 @@ fn timestamp_literal(at: DateTime<Utc>) -> String {
 }
 
 /// The statement for a first read: the table as it was at exactly `as_of`.
-pub(crate) fn snapshot_statement(fq_table: &str, as_of: DateTime<Utc>) -> String {
+pub(crate) fn snapshot_statement(
+    fq_table: &str,
+    select_list: &str,
+    as_of: DateTime<Utc>,
+) -> String {
     format!(
-        "SELECT * FROM {fq_table} FOR SYSTEM_TIME AS OF {}",
+        "SELECT {select_list} FROM {fq_table} FOR SYSTEM_TIME AS OF {}",
         timestamp_literal(as_of)
     )
 }
@@ -367,10 +379,20 @@ pub(crate) fn execute_cdc(
         };
 
         let fq_table = format!("`{project}.{dataset}.{table}`");
+        // The columns the pipeline lists: the snapshot selects only them; a change interval is read
+        // whole (CHANGES() has no column list) and the rows are narrowed once decoded.
+        let selected_columns = runnel_core::sources::columns::from_plan(query)?;
+        let select_list =
+            runnel_core::sources::columns::select_list(selected_columns.as_deref(), &|name| {
+                format!("`{name}`")
+            });
         // Each entry is one statement and the bookmark that holds once that
         // statement was read through its last page.
         let statements: Vec<(String, DateTime<Utc>)> = match committed {
-            None => vec![(snapshot_statement(&fq_table, horizon), horizon)],
+            None => vec![(
+                snapshot_statement(&fq_table, &select_list, horizon),
+                horizon,
+            )],
             Some(start) => change_intervals(start, horizon)
                 .into_iter()
                 .map(|(lower, upper)| (changes_statement(&fq_table, lower, upper), upper))
@@ -440,6 +462,9 @@ pub(crate) fn execute_cdc(
                                         Value::Null
                                     },
                                 );
+                            }
+                            if let Some(listed) = &selected_columns {
+                                runnel_core::sources::columns::retain_record(obj, listed);
                             }
                         }
                         let rec_bytes = serde_json::to_vec(&record)

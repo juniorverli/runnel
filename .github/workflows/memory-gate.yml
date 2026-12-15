@@ -46,7 +46,11 @@ defaults:
 permissions:
   contents: read
 concurrency:
-  group: memory-gate-${{ github.ref }}
+  # In a called workflow the `github` context is the caller's: `github.workflow` is the caller's
+  # name and `github.ref` its ref. The name keeps a gate that another workflow calls (Release, Full
+  # sweep) in a group of its own, so it and the gate that a push to the same ref starts never cancel
+  # each other. For this workflow's own runs the name is its own.
+  group: memory-gate-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   cgroup-gate:

@@ -15,13 +15,15 @@ use crate::companion::{self, Companion, Executables};
 use crate::confine::{ARGUMENT_INVALID, Refusal, Use, Workdir};
 use crate::guard::{self, Admitted, Class, Policy};
 use crate::redact::Mask;
-use crate::report::{Shape, report};
+use crate::report::{Shape, output_codes, report};
 
 mod catalog;
 mod manifest;
+mod output;
 pub(crate) use catalog::TOOLS;
 use catalog::path_flag;
 use manifest::{manifest_create, manifest_import};
+pub(crate) use output::offered as output_schemas_offered;
 
 pub(crate) const EFFECTS_DISABLED: &str = "RNL-MCP-EFFECTS-DISABLED";
 // Known feature-gated commands are offered only if the installed binary reports them available.
@@ -432,7 +434,10 @@ fn input_schema(tool: &Tool) -> Value {
 }
 
 /// The `tools/list` result: the tools this server offers with the options it was started with.
-pub(crate) fn list(server: &Server) -> Value {
+///
+/// With `output_schemas` each tool also carries the `outputSchema` of its structured result: the
+/// session negotiated a revision that defines it ([`output::offered`]).
+pub(crate) fn list(server: &Server, output_schemas: bool) -> Value {
     let tools: Vec<Value> = TOOLS
         .iter()
         .filter(|tool| server.allow_effects || !tool.class.has_effect())
@@ -442,7 +447,7 @@ pub(crate) fn list(server: &Server) -> Value {
                 .is_none_or(|companion| server.companions.get(companion).is_some())
         })
         .map(|tool| {
-            json!({
+            let mut listed = json!({
                 "name": tool.name,
                 "title": tool.title,
                 "description": tool.description,
@@ -454,7 +459,11 @@ pub(crate) fn list(server: &Server) -> Value {
                     "idempotentHint": !tool.class.has_effect(),
                     "openWorldHint": tool.network,
                 },
-            })
+            });
+            if output_schemas {
+                listed["outputSchema"] = output::schema(tool.name);
+            }
+            listed
         })
         .collect();
     json!({ "tools": tools })
@@ -949,6 +958,35 @@ fn status(
     let mut argv = words(&["status", "--json", "--pipeline"]);
     argv.push(admitted.pipeline().into());
     arguments.flag("run_id", "--run-id", &mut argv);
+    arguments.flag("limit", "--limit", &mut argv);
+    let command = command_for(
+        server,
+        &server.runnel,
+        ChildEnvironment::Status { cloud: true },
+    );
+    let captured = spawn(
+        server,
+        id,
+        admitted,
+        command,
+        argv,
+        RUNNEL_UNAVAILABLE,
+        "The runnel executable",
+    )?;
+    Ok(report(captured, Shape::Json))
+}
+
+/// `runnel state show` of one Pipeline: the committed state of its streams, with every cursor
+/// value left out (`--redact-cursors` is always given), through the same read-only environment
+/// as `status`.
+fn state_show(
+    server: &Server,
+    _arguments: &Arguments<'_>,
+    id: &Value,
+    admitted: &Admitted,
+) -> Result<Reply, Stop> {
+    let mut argv = words(&["state", "show", "--json", "--redact-cursors", "--pipeline"]);
+    argv.push(admitted.pipeline().into());
     let command = command_for(
         server,
         &server.runnel,
@@ -1050,16 +1088,17 @@ fn approved_enrich(server: &Server, path: &Path) -> Result<String, Stop> {
 
 fn command_report(captured: Captured) -> Reply {
     let mut reply = report(captured, Shape::Json);
-    let known = |item: &Value| {
-        item["code"].as_str().is_some_and(|code| {
-            code.starts_with("RNL-") && runnel_core::diagnostic_registry::lookup(code).is_some()
-        })
+    let known = |code: &str| {
+        code.starts_with("RNL-") && runnel_core::diagnostic_registry::lookup(code).is_some()
     };
-    if reply.is_error
-        && !reply.body["diagnostics"]
-            .as_array()
-            .is_some_and(|items| items.iter().any(known))
-    {
+    // The code of a failure is on standard error as a diagnostic, or in the error object of
+    // standard output, which the tool returns as `output` (CHANGELOG 0.1.0-rc.3, Breaking).
+    let on_stderr = reply.body["diagnostics"].as_array().is_some_and(|items| {
+        items
+            .iter()
+            .any(|item| item["code"].as_str().is_some_and(known))
+    });
+    if reply.is_error && !on_stderr && !output_codes(&reply.body).into_iter().any(known) {
         let diagnostic = json!({
             "code": "RNL-MCP-COMMAND-FAILED",
             "message": "The command failed. Read its output and messages for details.",
@@ -1442,12 +1481,19 @@ mod tests {
     }
 
     #[test]
-    fn status_takes_a_pipeline_and_run_id_only() {
+    fn status_takes_a_pipeline_with_a_run_id_or_a_limit_only() {
         let tool = TOOLS.iter().find(|tool| tool.name == "status").unwrap();
-        let valid = json!({"pipeline": "c.yaml", "run_id": "r"});
-        assert!(Arguments::checked(tool, valid.as_object().unwrap()).is_ok());
+        for valid in [
+            json!({"pipeline": "c.yaml", "run_id": "r"}),
+            json!({"pipeline": "c.yaml"}),
+            json!({"pipeline": "c.yaml", "limit": 20}),
+        ] {
+            assert!(Arguments::checked(tool, valid.as_object().unwrap()).is_ok());
+        }
         for rejected in [
             json!({"run_id": "r"}),
+            json!({"pipeline": "c.yaml", "limit": 0}),
+            json!({"pipeline": "c.yaml", "limit": 101}),
             json!({"pipeline_id": "c", "run_id": "r", "pipeline": "c.yaml"}),
             json!({"run_id": "r", "database": "d.duckdb"}),
         ] {
@@ -1458,7 +1504,26 @@ mod tests {
         }
         let schema = input_schema(tool);
         assert!(schema.get("oneOf").is_none());
-        assert_eq!(schema["required"], json!(["pipeline", "run_id"]));
+        assert_eq!(schema["required"], json!(["pipeline"]));
+        assert_eq!(schema["properties"]["limit"]["maximum"], 100);
+    }
+
+    #[test]
+    fn state_show_takes_a_pipeline_only_and_reads() {
+        let tool = TOOLS.iter().find(|tool| tool.name == "state_show").unwrap();
+        assert!(!tool.class.has_effect());
+        let schema = input_schema(tool);
+        assert_eq!(schema["required"], json!(["pipeline"]));
+        assert_eq!(schema["properties"].as_object().unwrap().len(), 1);
+        for rejected in [
+            json!({}),
+            json!({"pipeline": "c.yaml", "redact_cursors": false}),
+        ] {
+            let err = Arguments::checked(tool, rejected.as_object().unwrap())
+                .err()
+                .unwrap();
+            assert_eq!(err.code, ARGUMENT_INVALID, "{rejected}");
+        }
     }
 
     #[test]

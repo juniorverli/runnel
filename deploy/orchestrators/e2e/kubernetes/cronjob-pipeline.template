@@ -1,0 +1,21 @@
+# The Pipeline behind deploy/gcp/gke-cronjob.yaml in the Kubernetes check. @GATEWAY@ is filled in by
+# `run-kind-checks.sh`. The destination directory is on a host path of the cluster node, so that two pods
+# share one lease.
+api_version: runnel/v1
+kind: pipeline
+id: example-pipeline
+source:
+  manifest: example-source
+  network:
+    insecure_http_hosts: ["@GATEWAY@:8765"]
+    allow_hosts: ["@GATEWAY@"]
+destination:
+  manifest: local
+  config:
+    path: /data/lake
+    format: parquet
+output:
+  write_mode: append
+streams:
+  - name: items
+    sync_mode: full_refresh

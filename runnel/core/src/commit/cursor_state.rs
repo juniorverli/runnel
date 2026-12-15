@@ -1,6 +1,6 @@
 //! Shared cursor checkpoint validation at publication and resume boundaries.
 use super::{
-    CURSOR_STATE_SCHEMA_VERSION, CommitError, CursorCheckpoint, CursorStateKind,
+    CURSOR_STATE_SCHEMA_VERSION, CommitError, CursorCheckpoint, CursorStateKind, HttpValidators,
     MAX_CURSOR_STATE_BYTES, PARTITIONED_CURSOR_STATE_SCHEMA_VERSION, SourceSyncMode,
 };
 use serde_json::Value;
@@ -9,6 +9,28 @@ use serde_json::Value;
 pub(crate) const MAX_BOUNDARY_RECORD_DIGESTS: usize = 256;
 
 pub(crate) const MAX_SYNC_TOKEN_BYTES: usize = 16_384;
+
+/// The longest `ETag` or `Last-Modified` value a checkpoint keeps. A server whose validator is
+/// longer is read without conditional requests: the commit stores no validators for it.
+pub(crate) const MAX_HTTP_VALIDATOR_BYTES: usize = 512;
+
+/// Whether validators have the supported shape: at least one validator, each of printable ASCII
+/// and at most [`MAX_HTTP_VALIDATOR_BYTES`], and the digest of the URL they were sent for.
+pub(crate) fn http_validators_are_valid(validators: &HttpValidators) -> bool {
+    let printable = |text: &str| {
+        !text.is_empty()
+            && text.len() <= MAX_HTTP_VALIDATOR_BYTES
+            && text.bytes().all(|b| (0x20..0x7f).contains(&b))
+    };
+    (validators.etag.is_some() || validators.last_modified.is_some())
+        && validators.etag.as_deref().is_none_or(printable)
+        && validators.last_modified.as_deref().is_none_or(printable)
+        && validators.url_sha256.len() == 64
+        && validators
+            .url_sha256
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
 
 /// Whether a native, unpartitioned opaque-token state has the supported shape and size.
 /// The empty marker represents a completed pass that has not yielded a token yet.
@@ -68,6 +90,15 @@ pub(super) fn validate_checkpoint(checkpoint: &CursorCheckpoint) -> Result<(), C
     {
         return Err(CommitError::InvalidPreparedOutput);
     }
+    // Validators belong to a scalar incrementing cursor (a stream read in one request); a
+    // checkpoint of any other kind, or of per-partition states, never carries them.
+    if let Some(validators) = &checkpoint.http_validators
+        && (checkpoint.kind != CursorStateKind::Incrementing
+            || checkpoint.schema_version != CURSOR_STATE_SCHEMA_VERSION
+            || !http_validators_are_valid(validators))
+    {
+        return Err(CommitError::InvalidPreparedOutput);
+    }
     if checkpoint.kind == CursorStateKind::SyncToken {
         if checkpoint.schema_version != CURSOR_STATE_SCHEMA_VERSION
             || !sync_token_state_is_valid(&checkpoint.value)
@@ -109,7 +140,18 @@ pub(super) fn validate_checkpoint(checkpoint: &CursorCheckpoint) -> Result<(), C
             .map_err(|_| CommitError::CursorIdentityMismatch)?
             .len()
     };
-    if value_bytes.saturating_add(boundary_bytes) > MAX_CURSOR_STATE_BYTES {
+    // The validators count in the allowance: two bounded values and a digest.
+    let validator_bytes = match &checkpoint.http_validators {
+        None => 0,
+        Some(validators) => serde_json::to_vec(validators)
+            .map_err(|_| CommitError::CursorIdentityMismatch)?
+            .len(),
+    };
+    if value_bytes
+        .saturating_add(boundary_bytes)
+        .saturating_add(validator_bytes)
+        > MAX_CURSOR_STATE_BYTES
+    {
         return Err(CommitError::CursorStateTooLarge);
     }
     Ok(())

@@ -812,6 +812,8 @@ fn placeholder(value: &Value) -> String {
         "location" => "EU".to_owned(),
         // The ClickHouse url: its schema describes an https URL without a pattern.
         "url" => "https://example.invalid".to_owned(),
+        // The Kafka brokers: a JSON array of `host:port`.
+        "bootstrap_servers" => r#"["broker.example.invalid:9092"]"#.to_owned(),
         _ => "example".to_owned(),
     }
 }

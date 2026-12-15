@@ -761,15 +761,19 @@ pub fn object_specification(destination_type: &str) -> Value {
                                 "auth": {"type":"object", "additionalProperties":false,
                                     "description":"rest only. Omitted means none.",
                                     "properties": {
-                                        "type": {"type":"string", "enum":["none", "bearer", "oauth2"], "default":"none"},
+                                        "type": {"type":"string", "enum":["none", "bearer", "oauth2", "sigv4"], "default":"none"},
+                                        "region": {"type":"string", "pattern":"^[a-z][a-z0-9-]{0,31}$", "description":"sigv4 only: the AWS region, such as us-east-1. The uri must be https://SERVICE.REGION.amazonaws.com/iceberg, on the host of the service."},
+                                        "service": {"type":"string", "enum":["glue", "s3tables"], "description":"sigv4 only: the AWS service the requests are signed for: glue or s3tables."},
                                         "scope": {"type":"string", "maxLength":256, "description":"oauth2 only."},
-                                        "token_uri": {"type":"string", "maxLength":2048, "description":"oauth2 only: https token endpoint. Default is the catalog's /v1/oauth/tokens."}
+                                        "token_uri": {"type":"string", "maxLength":2048, "description":"oauth2 only: https token endpoint. Default is the catalog's /v1/oauth/tokens."},
+                                        "client_auth": {"type":"string", "enum":["body","basic"], "description":"oauth2 only: how the client proves itself at the token endpoint. body (default) puts client_id and client_secret in the form; basic sends them as HTTP Basic authentication and leaves them out of the form."}
                                     }},
-                                "credentials_ref": {"type":"string", "maxLength":512, "description":"Secret reference for bearer and oauth2 auth; forbidden for none and biglake."}
+                                "credentials_ref": {"type":"string", "maxLength":512, "description":"Secret reference for bearer and oauth2 auth, and optional for sigv4 (without it the AWS credential chain signs); forbidden for none and biglake."},
+                                "allow_insecure_loopback": {"type":"boolean", "default":false, "description":"rest only: allow plain http for a catalog on a loopback address (127.0.0.1, localhost or [::1], port other than 80). Only for a catalog on this machine, as a local container; it is off when absent."}
                             }},
-                        "namespace": {"type":"string", "minLength":1, "maxLength":128},
+                        "namespace": {"type":"string", "minLength":1, "maxLength":1031, "description":"One name of 1-128 letters, digits, underscores or hyphens, or up to 8 such levels separated by dots for a rest catalog that nests namespaces; the other catalogs take one level."},
                         "table": {"type":"string", "minLength":1, "maxLength":128},
-                        "table_location": {"type":"string", "maxLength":2048, "description":"Optional table location: gs://BUCKET/PREFIX, under this destination's bucket."}
+                        "table_location": {"type":"string", "maxLength":2048, "description":"Optional table location under this destination's own store: gs://BUCKET/PREFIX for a gcs destination, s3://BUCKET/PREFIX for an s3 destination, or abfss://CONTAINER@ACCOUNT.dfs.core.windows.net/PREFIX for an azure_blob destination."}
                     }},
                 "write_mode": {"type":"string"},
                 "schema": {"type":"object"},

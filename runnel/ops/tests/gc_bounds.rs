@@ -1,7 +1,8 @@
 //! `runnel-ops gc` refusals, pinned by exit code and exact output. The bounds, input and
-//! destination refusals keep the bytes that the `runnel` matrix pinned before `gc` moved here.
-//! Each refusal stops before it touches storage, so a mistyped flag can neither run unbounded nor
-//! start a scan.
+//! destination refusals keep the bytes that the `runnel` matrix pinned before `gc` moved here,
+//! except that a `--json` refusal now also writes the diagnostic with its code on stderr, as the
+//! other commands do. Each refusal stops before it touches storage, so a mistyped flag can neither
+//! run unbounded nor start a scan.
 use std::process::{Command, Output};
 
 fn gc_json(args: &[&str]) -> Output {
@@ -29,7 +30,11 @@ fn gc_bounds_outside_their_ranges_are_refused() {
             "{\"code\":\"gc_scope_invalid\",\"hint\":\"Specify a valid pipeline and control store scope.\"}\n",
             "{args:?}"
         );
-        assert!(output.stderr.is_empty(), "{args:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr),
+            "Garbage collection failed: gc_scope_invalid\n",
+            "{args:?}"
+        );
     }
 }
 
@@ -42,12 +47,12 @@ fn gc_refusals_match_the_runnel_matrix_rows() {
         (
             &["gc", "--min-age-hours", "0", "--json"],
             "{\"code\":\"gc_scope_invalid\",\"hint\":\"Specify a valid pipeline and control store scope.\"}\n",
-            "",
+            "Garbage collection failed: gc_scope_invalid\n",
         ),
         (
             &["gc", "--pipeline", "missing.yaml", "--json"],
             "{\"code\":\"RNL-CONFIGURATION-INVALID\",\"hint\":\"Run runnel validate against the same pipeline and fix the diagnostics.\"}\n",
-            "",
+            "Garbage collection failed: RNL-CONFIGURATION-INVALID\n",
         ),
         (
             &["gc", "--pipeline", "missing.yaml"],
@@ -57,7 +62,7 @@ fn gc_refusals_match_the_runnel_matrix_rows() {
         (
             &["gc", "--json"],
             "{\"code\":\"RNL-CONFIGURATION-INVALID\",\"hint\":\"Run runnel validate against the same pipeline and fix the diagnostics.\"}\n",
-            "",
+            "Garbage collection failed: RNL-CONFIGURATION-INVALID\n",
         ),
         (
             &["gc"],
@@ -101,7 +106,11 @@ fn gc_without_a_complete_input_selection_is_refused_before_storage() {
             "{\"code\":\"RNL-CONFIGURATION-INVALID\",\"hint\":\"Run runnel validate against the same pipeline and fix the diagnostics.\"}\n",
             "{args:?}"
         );
-        assert!(output.stderr.is_empty(), "{args:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr),
+            "Garbage collection failed: RNL-CONFIGURATION-INVALID\n",
+            "{args:?}"
+        );
     }
 }
 
@@ -149,7 +158,7 @@ streams:
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(
         entries,
-        ["pipelines", "manifests"],
+        ["manifests", "pipelines"],
         "a refused gc must not create a database or sidecar"
     );
     let json_output = &outputs[0];
@@ -158,7 +167,10 @@ streams:
         String::from_utf8_lossy(&json_output.stdout),
         "{\"code\":\"RNL-DESTINATION-OPERATION-UNSUPPORTED\",\"destination_type\":\"duckdb\",\"hint\":\"Select a pipeline whose destination type supports the command; the output names the refused type.\"}\n"
     );
-    assert!(json_output.stderr.is_empty());
+    assert_eq!(
+        String::from_utf8_lossy(&json_output.stderr),
+        "Operation refused for destination type duckdb: RNL-DESTINATION-OPERATION-UNSUPPORTED\n"
+    );
     let text_output = &outputs[1];
     assert_eq!(text_output.status.code(), Some(2));
     assert!(text_output.stdout.is_empty());
@@ -185,5 +197,9 @@ fn valid_gc_bounds_without_cloud_support_are_refused_before_reading_configuratio
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
         "{\"code\":\"RNL-COMMAND-NOT-COMPILED\",\"hint\":\"Use a runnel-ops build with the feature that provides the command enabled.\"}\n"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr),
+        "Garbage collection failed: RNL-COMMAND-NOT-COMPILED\n"
     );
 }

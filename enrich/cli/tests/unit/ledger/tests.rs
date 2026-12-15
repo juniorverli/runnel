@@ -315,6 +315,76 @@ fn a_batch_job_is_checked_when_submitted_and_recorded_when_collected() {
 }
 
 #[test]
+fn two_batch_jobs_cannot_together_pass_the_limit() {
+    let shared = Shared::default();
+    let config = config(100, None);
+    let first = invocation(&shared, &config, "submit-a", 5);
+    let second = invocation(&shared, &config, "submit-b", 5);
+    let handle = first.reserve_job("job-one", 60).unwrap();
+    // The second job sees the hold of the first: 60 held plus 60 asked is over 100.
+    let reached = over(second.reserve_job("job-two", 60).unwrap_err());
+    assert_eq!((reached.used, reached.needed), (60, 60));
+    // A refused job holds nothing, so a smaller one fits beside the first.
+    second.reserve_job("job-three", 40).unwrap();
+    assert_eq!(first.used().unwrap(), 100);
+    // Settling the first at what it cost releases the rest of its hold.
+    first.settle_job("job-one", &handle, 25).unwrap();
+    assert_eq!(first.used().unwrap(), 25 + 40);
+}
+
+#[test]
+fn a_hold_is_settled_by_any_invocation_and_settling_twice_counts_once() {
+    let shared = Shared::default();
+    let config = config(1000, None);
+    let submitter = invocation(&shared, &config, "submit", 5);
+    let handle = submitter.reserve_job("job-one", 400).unwrap();
+    // Another invocation settles it through the handle it was given.
+    let collector = invocation(&shared, &config, "collect", 5);
+    collector.settle_job("job-one", &handle, 300).unwrap();
+    collector.settle_job("job-one", &handle, 300).unwrap();
+    assert_eq!(collector.used().unwrap(), 300);
+    // A job that failed gives its hold back.
+    let failed = submitter.reserve_job("job-two", 200).unwrap();
+    submitter.settle_job("job-two", &failed, 0).unwrap();
+    assert_eq!(submitter.used().unwrap(), 300);
+}
+
+#[test]
+fn a_hold_made_twice_for_one_job_counts_once() {
+    let shared = Shared::default();
+    let config = config(1000, None);
+    let ledger = invocation(&shared, &config, "submit", 5);
+    ledger.reserve_job("job-one", 400).unwrap();
+    ledger.reserve_job("job-one", 400).unwrap();
+    assert_eq!(ledger.used().unwrap(), 400);
+}
+
+#[test]
+fn a_job_without_a_hold_is_recorded_on_the_invocation_that_settles_it() {
+    let shared = Shared::default();
+    let config = config(1000, None);
+    let ledger = invocation(&shared, &config, "collect", 5);
+    ledger.settle_job("job-old", "", 120).unwrap();
+    assert_eq!(ledger.used().unwrap(), 120);
+}
+
+#[test]
+fn the_entries_tell_a_batch_hold_from_an_invocation() {
+    let shared = Shared::default();
+    let config = config(1000, None);
+    let ledger = invocation(&shared, &config, "run-1", 5);
+    ledger.reserve(30).unwrap();
+    ledger.reserve_job("job-one", 70).unwrap();
+    let store = Arc::new(ResultStore::new(shared.clone(), ""));
+    let listed = entries_in(&store, &period_key(config.period, at(5))).unwrap();
+    let names: Vec<(&str, bool, u64)> = listed
+        .iter()
+        .map(|view| (view.entry.as_str(), view.is_job(), view.reserved))
+        .collect();
+    assert_eq!(names, [("job-job-one", true, 70), ("run-1", false, 30)]);
+}
+
+#[test]
 fn a_new_period_starts_from_zero() {
     for (period, same, next) in [(Some(Period::Day), 5, 6), (Some(Period::Month), 5, 31)] {
         let shared = Shared::default();
