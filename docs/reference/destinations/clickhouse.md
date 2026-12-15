@@ -97,6 +97,18 @@ Nothing beyond the common rules.
 One `EXCHANGE TABLES` statement: a reader sees the previous table or the complete replacement.
 Nothing else. The control rows are separate statements.
 
+## When a run fails
+
+A run that fails prints one line beside its outcome, `Failure: clickhouse step=<step> code=<diagnostic>`, and carries the same pair, as `component`, `step` and `diagnostic`, in its terminal event. The step is one of a closed list: `invalid_url`, `secret_resolution_failed`, `http_transport_failed` (the call was lost or timed out), `clickhouse_http_error` (the server answered an error), `clickhouse_response_invalid`, `json_serialize_failed`, `destination_invalid`, `control_state_invalid`, `lease_held` (another run holds the claim), `lease_lost`, `staging_incomplete`, `append_layout_mismatch`, `append_in_flight`, `append_publication_incomplete`. No statement, table, value or server message is in it.
+
+| Diagnostic | Meaning |
+| --- | --- |
+| `RNL-CLICKHOUSE-DESTINATION-DATABASE-FAILED` | ClickHouse refused or lost a statement, or answered something unreadable; the step names which. |
+| `RNL-CLICKHOUSE-DESTINATION-CONTROL-STATE-INVALID` | The control table, the claim or a publication marker does not match this run; the step names which. |
+| `RNL-CLICKHOUSE-DESTINATION-INVALID` | The `destination` block or its schema is invalid. |
+
+The adapter has no retry loop of its own: a failed statement fails the run, and the next run reconciles what an unconfirmed attempt left behind (see [What is atomic](#what-is-atomic)). The claim of a run is released after the run. If that release fails, the run keeps its outcome and the log gets one `runnel_destination_cleanup_failed` warning with `component=clickhouse`, `step=release_lease` and a `reason` of `transport`, `refused`, `invalid_response`, `claim_lost` or `other`; the claim then ends at its own deadline. See [Destination failure steps](../../operations/observability.md#destination-failure-steps).
+
 ## Limits
 
 The rows of a run are held in memory until they are staged, and each stream is sent to its staging

@@ -132,7 +132,7 @@ key. The record's event name is the `event` field.
 | Attribute | Source field | Absent when |
 | --- | --- | --- |
 | `event` | `event`, or the `runnel_` name the line's `message` starts with | the event has no name (the record then has no event name either) |
-| `reason` | `reason` | the event names no reason (a failed raw-file landing does), or the value is `null` |
+| `reason` | `reason` | the event names no reason (a failed raw-file landing does, and so does a failed PostgreSQL, MySQL or SQL Server run with the database-failed diagnostic: see [Destination failure steps](#destination-failure-steps)), or the value is `null` |
 | `error_code` | `error_code` | the event has none, or it is `null`: a run that did not fail |
 | `pipeline_id` | `pipeline_id` | the event is not scoped to a pipeline |
 | `run_id` | `run_id` | the event is not scoped to a run |
@@ -748,6 +748,62 @@ version or value, or the text of the store's answer.
 - `runnel serve` in single-pipeline mode forwards the event of its child with the fields `stage`
   and `reason`.
 
+### Destination failure steps
+
+A run that fails in a destination says where. The failed `runnel_run_terminal` and
+`runnel_run_lifecycle` events carry `component` (the destination: `clickhouse`, `duckdb`,
+`postgres`, `mysql`, `mssql`), `step` (a closed label of that destination, such as
+`clickhouse_http_error` or `database_write_failed`) and `diagnostic` (its registered `RNL-*` code),
+the same pair the command prints as `Failure: <component> step=<step> code=<diagnostic>`. Without
+a noted step the event says `component=run`, `step=unrecorded`. The first failure of a run is the
+one kept. The lists of steps are in the page of each destination
+([ClickHouse](../reference/destinations/clickhouse.md#when-a-run-fails),
+[DuckDB](../reference/destinations/duckdb.md#when-a-run-fails)).
+
+**The class of a database refusal.** PostgreSQL, MySQL and SQL Server share the diagnostic
+`RNL-<DESTINATION>-DESTINATION-DATABASE-FAILED` for a statement or a connection the server refused
+or lost. When a run fails with that diagnostic the event also carries `reason`, a closed class of
+the server's answer, so a failed run can be grouped without the server's message:
+
+| `reason` | What stood behind it |
+| --- | --- |
+| `connection` | SQLSTATE class `08`, a closed or refused connection, or a TLS or I/O failure |
+| `authorization` | class `28` (SQL Server: a login or permission refusal) |
+| `integrity` | class `23` (SQL Server: a key or constraint violation) |
+| `data` | class `22` (SQL Server: a value that does not fit) |
+| `transaction` | classes `25`, `2D`, `40` (SQL Server: a deadlock or lock timeout) |
+| `resource` | classes `53`, `54` (SQL Server: a full log or file, or no memory) |
+| `operator` | class `57`, such as a cancelled statement |
+| `statement` | classes `42`, `0A`, `26`, `34`, `3D`, `3F` (SQL Server: a statement that does not parse or name an object) |
+| `server_internal` | classes `XX`, `58`, `F0`, `HV` |
+| `timeout` | the call ended at its own deadline, so there was no answer to read |
+| `other` | an answer of another class, or a SQL Server number not in the table |
+| `unknown` | no answer was seen, or the SQLSTATE was not five characters |
+
+PostgreSQL and MySQL read the first two characters of the SQLSTATE of the server's error. SQL
+Server sends an error number, so its class is read from the numbers it documents. Nothing else of
+the answer is kept: no message, statement, table, column, value or path.
+
+**The release of a claim that failed.** A destination that has to undo or release something after
+its work cannot fail a finished run for it, and the failure is not silent either. ClickHouse
+releases the claim of the run in its control table; if that statement fails, the run keeps its
+outcome and the log gets one warning:
+
+- **`runnel_destination_cleanup_failed`** (WARNING). Fields: `component`, `step` (`release_lease`),
+  `reason` (`transport`: the call was lost or timed out; `refused`: the server answered an error;
+  `invalid_response`; `claim_lost`; `other`), and `run_id` and `pipeline_id` when they are plain
+  tokens. The claim then ends at its own deadline, which is the run's deadline plus 60 s. The
+  event is written by the destination through the process event sink, so it passes the level
+  filter, carries `trace_id` and `span_id`, and reaches the log export; `runnel serve` relays it.
+  DuckDB swallows no error after its work, so it never writes this event.
+
+**Retries.** ClickHouse and DuckDB have no retry loop inside a run. A ClickHouse statement that
+fails fails the run, and the next run reconciles what an unconfirmed attempt left (it finds it by
+the query ID of the statement). DuckDB releases a run whose publication failed with a database
+error so that the next run publishes the staged rows again; that is a new run, not a retry, and no
+retry counter moves for it. `runnel.file.retries` and `runnel_file_retry` stay what they are:
+the retries of a raw-file landing.
+
 Reading the log directly (written without running `jq`):
 
 ```sh
@@ -876,6 +932,20 @@ jq -r 'select(.event == "runnel_run_terminal" and (.component == "snowflake" or 
 # Clean-ups that failed, by step and class
 jq -c 'select(.event == "runnel_destination_cleanup_failed") | {component, step, reason}' run.log
 ```
+
+# Failed runs by destination step and diagnostic
+jq -r 'select(.event == "runnel_run_terminal" and .state == "failed") | [.component, .step, .diagnostic] | @tsv' run.log | sort | uniq -c
+
+# Failed runs of the SQL destinations by the class of the server's answer
+jq -r 'select(.event == "runnel_run_terminal" and (.diagnostic // "" | endswith("-DATABASE-FAILED"))) | .reason' run.log | sort | uniq -c
+
+# Claims a destination could not release
+jq -c 'select(.event == "runnel_destination_cleanup_failed") | {component, step, reason, run_id}' run.log
+```
+
+Not covered by this section: the swallowed errors of the other destinations (Snowflake, Redshift,
+MySQL's rollback and `finish_failed`, Databricks), which are listed in the telemetry audit and
+not changed here.
 
 ## Companion signals
 

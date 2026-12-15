@@ -23,15 +23,15 @@ pub(crate) fn ensure_schema(
             "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
             &[&format!("runnel:ddl:{schema}")],
         )
-        .map_err(|_| "database_schema_failed")?;
+        .map_err(|error| super::refusal::saw(&error, "database_schema_failed"))?;
     let exists = transaction
         .query_opt("SELECT 1 FROM pg_namespace WHERE nspname = $1", &[&schema])
-        .map_err(|_| "database_schema_failed")?
+        .map_err(|error| super::refusal::saw(&error, "database_schema_failed"))?
         .is_some();
     if !exists {
         transaction
             .batch_execute(&format!("CREATE SCHEMA {}", quote_ident(schema)))
-            .map_err(|_| "database_schema_failed")?;
+            .map_err(|error| super::refusal::saw(&error, "database_schema_failed"))?;
     }
     Ok(())
 }
@@ -72,15 +72,15 @@ pub(crate) fn ensure_table(
             "SELECT c.relkind::text, obj_description(c.oid, 'pg_class') FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = $1 AND c.relname = $2",
             &[&schema, &table],
         )
-        .map_err(|_| "database_schema_failed")?;
+        .map_err(|error| super::refusal::saw(&error, "database_schema_failed"))?;
     match found {
         None => {
             transaction
                 .batch_execute(&create_table_sql(&target, columns, key_columns))
-                .map_err(|_| "database_schema_failed")?;
+                .map_err(|error| super::refusal::saw(&error, "database_schema_failed"))?;
             transaction
                 .batch_execute(&comment_sql(&target, &marker))
-                .map_err(|_| "database_schema_failed")?;
+                .map_err(|error| super::refusal::saw(&error, "database_schema_failed"))?;
         }
         Some(row) => {
             let relkind: String = row.get(0);
@@ -183,7 +183,7 @@ fn evolve(
             "SELECT a.attname::text, format_type(a.atttypid, a.atttypmod), a.attnotnull FROM pg_attribute a WHERE a.attrelid = to_regclass($1::text) AND a.attnum > 0 AND NOT a.attisdropped",
             &[&target],
         )
-        .map_err(|_| "database_schema_failed")?;
+        .map_err(|error| super::refusal::saw(&error, "database_schema_failed"))?;
     let mut existing = Existing::new();
     for row in rows {
         let name: String = row.get(0);
@@ -203,7 +203,7 @@ fn evolve(
         };
         transaction
             .batch_execute(&statement)
-            .map_err(|_| "database_schema_failed")?;
+            .map_err(|error| super::refusal::saw(&error, "database_schema_failed"))?;
     }
     Ok(())
 }

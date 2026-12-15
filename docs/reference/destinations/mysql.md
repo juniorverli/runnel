@@ -268,6 +268,8 @@ server message is in it. Nothing of the run is published after any of these.
 | `RNL-MYSQL-DESTINATION-CONTROL-STATE-INVALID` | The control table, the lease or the run record does not match this run. |
 | `RNL-MYSQL-DESTINATION-INVALID` | The `destination` block or its schema is invalid. |
 
+For `RNL-MYSQL-DESTINATION-DATABASE-FAILED` the failure also carries a closed `reason`, the class of the answer: `connection`, `authorization`, `integrity`, `data`, `transaction`, `resource`, `operator`, `statement`, `server_internal`, `timeout`, `other` or `unknown` (no answer was seen). The class is the first two characters of the SQLSTATE. The server's message, statement, table and values are never in it. See [Destination failure steps](../../operations/observability.md#destination-failure-steps).
+
 ## What the tests ran
 
 Against one disposable MySQL 8.4 over plain loopback: every write mode with exact row contents, the
