@@ -18,6 +18,7 @@ pub struct FeatureMetrics {
     cdc_records: Counter<u64>,
     cdc_lag: Histogram<f64>,
     commit_conflicts: Counter<u64>,
+    partition_states_evicted: Counter<u64>,
 }
 
 impl FeatureMetrics {
@@ -44,6 +45,7 @@ impl FeatureMetrics {
                 .with_unit("{conflict}")
                 .with_description("Control pointer writes that lost to another writer, by stage")
                 .build(),
+            partition_states_evicted: counter("runnel.partition_states.evicted", "{state}"),
         }
     }
 }
@@ -142,6 +144,26 @@ pub(crate) fn commit_conflict(pipeline_id: &str, stage: &str) {
                 KeyValue::new("stage", stage),
             ],
         )
+    });
+}
+
+/// Count the per-partition cursor entries a run evicted to keep a stream's state within its size
+/// bound, by why each went: `unresolved` (a partition the run did not resolve) or `oldest` (the
+/// oldest cursor of a resolved one). `pipeline_id` is the pipeline's own identifier; no partition
+/// key or any value of the source is a label.
+pub fn partition_states_evicted(pipeline_id: &str, unresolved: usize, oldest: usize) {
+    observe(|m| {
+        for (reason, count) in [("unresolved", unresolved), ("oldest", oldest)] {
+            if count > 0 {
+                m.partition_states_evicted.add(
+                    count as u64,
+                    &[
+                        KeyValue::new("pipeline_id", pipeline_id.to_owned()),
+                        KeyValue::new("reason", reason),
+                    ],
+                );
+            }
+        }
     });
 }
 

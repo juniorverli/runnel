@@ -4,6 +4,36 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub const PARTITION_STATE_EVICTION_WARNING: &str = "Partition cursor states exceeded the size bound and were evicted. These partitions may be read again from the start; append can contain duplicates. Use append_deduped with stable primary keys when repeated records must be collapsed.";
 
+/// Per-partition cursor entries one run evicted to keep the state within
+/// [`crate::commit::MAX_CURSOR_STATE_BYTES`], by why each went.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub struct PartitionEvictions {
+    /// Entries of partitions this run did not resolve (gone from the parent). Dropping one
+    /// loses a cursor the stream may still need: the partition is read again from the start date.
+    pub unresolved: usize,
+    /// Entries of resolved partitions with the oldest cursor, dropped after the unresolved ones
+    /// were not enough.
+    pub oldest: usize,
+    /// The size in bytes of the state that was kept, when anything was evicted; 0 otherwise.
+    pub state_bytes: usize,
+}
+
+impl PartitionEvictions {
+    /// Every entry evicted, whatever the reason.
+    pub fn total(&self) -> usize {
+        self.unresolved.saturating_add(self.oldest)
+    }
+
+    /// Add what another call evicted for the same stream. The size kept is the latest non-zero one.
+    pub fn merge(&mut self, other: Self) {
+        self.unresolved = self.unresolved.saturating_add(other.unresolved);
+        self.oldest = self.oldest.saturating_add(other.oldest);
+        if other.total() > 0 {
+            self.state_bytes = other.state_bytes;
+        }
+    }
+}
+
 /// What one run of a repair did: the windows it committed and the rows it counted, which are the
 /// run's own share of the entry's totals.
 #[derive(Clone, Default, Debug, PartialEq, Eq, serde::Serialize)]
@@ -55,6 +85,10 @@ pub struct ExecutionReport {
     pub partition_states_evicted: usize,
     /// Safe source indexes only; raw partition identifiers are never reported.
     pub partition_states_evicted_by_stream: BTreeMap<usize, usize>,
+    /// The same evictions by reason, for the event and the counter; not part of the report's
+    /// serialized form.
+    #[serde(skip)]
+    pub partition_evictions_by_stream: BTreeMap<usize, PartitionEvictions>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub partition_state_warning: Option<&'static str>,
     pub incomplete_sampling: bool,
@@ -142,7 +176,12 @@ impl ExecutionReport {
         }
     }
 
-    pub(in crate::execution) fn record_partition_evictions(&mut self, stream: usize, count: usize) {
+    pub(in crate::execution) fn record_partition_evictions(
+        &mut self,
+        stream: usize,
+        evictions: PartitionEvictions,
+    ) {
+        let count = evictions.total();
         if count == 0 {
             return;
         }
@@ -153,5 +192,9 @@ impl ExecutionReport {
             .entry(stream)
             .or_default();
         *total = total.saturating_add(count);
+        self.partition_evictions_by_stream
+            .entry(stream)
+            .or_default()
+            .merge(evictions);
     }
 }

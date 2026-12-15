@@ -64,6 +64,13 @@ fn data_integrity_append_reports_evictions_and_replays_an_evicted_partition() {
             .unwrap()
             .contains("append_deduped")
     );
+    // The sink hears of each stream's evictions once, by reason, and the reasons add up to the
+    // count the report keeps. Nothing exceeded the budget: a state was kept.
+    let by_reason = outcome.report.partition_evictions_by_stream[&1];
+    assert_eq!(by_reason.total(), 1000 - kept);
+    assert!(by_reason.state_bytes <= crate::commit::MAX_CURSOR_STATE_BYTES);
+    assert_eq!(appended.evictions, vec![(1, by_reason)]);
+    assert!(appended.state_budgets.is_empty());
     let missing = (0..1000)
         .find(|id| {
             let key = super::super::cursor::partition_state_key(&serde_json::Map::from_iter([(

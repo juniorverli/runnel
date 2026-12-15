@@ -88,3 +88,54 @@ fn feature_metrics_export_bounded_values() {
     assert!(!debug.contains("sensitive field"));
     assert!(!debug.contains("arbitrary field name"));
 }
+
+#[test]
+fn partition_state_evictions_count_by_closed_reason_and_pipeline() {
+    let exporter = InMemoryMetricExporter::default();
+    let provider = SdkMeterProvider::builder()
+        .with_periodic_exporter(exporter.clone())
+        .build();
+    let metrics = FeatureMetrics::new(&provider.meter("runnel"));
+    let _guard = with_feature_metrics(Context::new(), Arc::new(metrics)).attach();
+
+    partition_states_evicted("pipeline-a", 7, 3);
+    partition_states_evicted("pipeline-a", 0, 2);
+    partition_states_evicted("pipeline-b", 0, 0);
+    provider.force_flush().unwrap();
+    let batches = exporter.get_finished_metrics().unwrap();
+    let metric = batches[0]
+        .scope_metrics()
+        .flat_map(|scope| scope.metrics())
+        .find(|metric| metric.name() == "runnel.partition_states.evicted")
+        .expect("the counter is exported");
+    let AggregatedMetrics::U64(MetricData::Sum(data)) = metric.data() else {
+        panic!("counter")
+    };
+    let mut series = data
+        .data_points()
+        .map(|point| {
+            let attribute = |name: &str| {
+                point
+                    .attributes()
+                    .find(|attribute| attribute.key.as_str() == name)
+                    .map(|attribute| attribute.value.to_string())
+                    .unwrap()
+            };
+            (
+                attribute("pipeline_id"),
+                attribute("reason"),
+                point.value(),
+                point.attributes().count(),
+            )
+        })
+        .collect::<Vec<_>>();
+    series.sort();
+    // A pipeline that evicted nothing has no series, and only the two closed reasons exist.
+    assert_eq!(
+        series,
+        vec![
+            ("pipeline-a".to_owned(), "oldest".to_owned(), 5, 2),
+            ("pipeline-a".to_owned(), "unresolved".to_owned(), 7, 2),
+        ]
+    );
+}
