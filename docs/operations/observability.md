@@ -141,7 +141,7 @@ In a `--max-runs` chain later runs reuse the configuration, so their `runnel.loa
 | `runnel.run` | accepted incoming context, otherwise none | started to finished | `runnel.run_id`, `runnel.pipeline_id`, `runnel.destination`, `runnel.outcome`, `runnel.idempotency_key` (first 16 lowercase hex characters of SHA-256, never the raw key), `runnel.error_code` (only when present). Status is Error when the outcome is `failed` or `cancelled`. |
 | `runnel.load` | `runnel.run` | started to loaded | none |
 | `runnel.execute` | `runnel.run` | loaded to finished | none |
-| `runnel.claim`, `runnel.extract`, `runnel.commit` | `runnel.run` | existing object-run claim, source execution, and final commit boundaries | none |
+| `runnel.claim`, `runnel.extract`, `runnel.commit` | `runnel.run` | existing object-run claim, source execution, and final commit boundaries | none. Status is Error when the claim is refused or lost, when the source execution fails or is cancelled, or when the final commit fails. |
 | `runnel.request` | `runnel.run` | one declarative HTTP transport attempt, through response headers for streaming bodies | `runnel.stream`, `http.request.method`, `http.response.status_code` when available. Status is Error for failed sends and HTTP responses of 400 or higher. |
 | `runnel.sink.write` | `runnel.run` | one stream record batch delivered to the sink | `runnel.stream`, `runnel.record_count`. Status is Error when the sink rejects the batch. |
 | `runnel.sink.finish` | `runnel.run` | object-run sink finalization, including deduplication when selected | Status is Error when finalization fails. |
@@ -195,7 +195,7 @@ Meter `runnel`.
 
 | Name | Type | Unit | Attributes |
 | --- | --- | --- | --- |
-| `runnel.runs` | counter | none | `outcome`, `destination`, `pipeline_id` |
+| `runnel.runs` | counter | none | `outcome`, `destination`, `pipeline_id`, `error_class` |
 | `runnel.records` | counter | none | `destination`, `pipeline_id` |
 | `runnel.output.objects` | counter | none | `destination`, `pipeline_id` |
 | `runnel.run.duration` | histogram | `s` | `outcome`, `destination`, `pipeline_id` |
@@ -215,6 +215,7 @@ Meter `runnel`.
 | `runnel.stream.freshness.lag` | gauge | `s` | `pipeline_id`, `stream` |
 | `runnel.serve.starts` | counter | `{start}` | `pipeline_id`, `class`, `outcome` (`started`, `skipped_running`, `skipped_busy`, `skipped_backoff`, `coalesced`) |
 | `runnel.serve.runs` | counter | `{run}` | `pipeline_id`, `outcome` (`succeeded`, `failed`) |
+| `runnel.commit.conflicts` | counter | `{conflict}` | `pipeline_id`, `stage` (`claim`, `reserve`, `publish_rebase`) |
 | `runnel.maintenance.passes` | counter | `{pass}` | `outcome` (`completed`, `stopped`, `skipped`), `pipeline_id` |
 | `runnel.maintenance.objects.listed` | counter | `{object}` | `pipeline_id` |
 | `runnel.maintenance.objects.deleted` | counter | `{object}` | `pipeline_id` |
@@ -241,6 +242,16 @@ count committed windows and rows added, including progress committed for empty w
 capture counts admitted source changes. Lag uses the source position time when present, clamped
 at zero for future timestamps. Initial snapshots have no position-lag sample.
 
+- `error_class` of `runnel.runs` is the outcome code the run reported, when it is one of the closed list
+  below, `other` for any other code (a registered diagnostic code of a destination, for one), and `none`
+  for a run that reported no code. It is the same value as `error_code` of the terminal event, so a
+  failed run found in the counter is found in the log by that value. `runnel.run.duration` does not carry it.
+- `runnel.commit.conflicts` counts control-pointer writes that lost to another writer, by the stage that
+  lost them: `claim` (the run's claim of the pipeline lease, including a claim that then found the
+  pipeline held by another run), `reserve` (the reservation of record metadata) and `publish_rebase`
+  (the final publication found the pointer moved and rebased onto it). A conflict is not a failure by
+  itself: a `publish_rebase` usually ends in a successful commit. A steady rate points at two processes
+  writing the same pipeline. Only `pipeline_id` and `stage` are labels; nothing from a source is.
 - `runnel.files` counts raw file landing results by status. `runnel.file.bytes` counts bytes
   written to the destination for those files.
 - `runnel.serve.starts` counts admission outcomes for hosted pipeline ticks, requests, and
@@ -284,6 +295,36 @@ For a collector that maps dots to underscores, example PromQL queries are
 and temporality conversion supplied by the collector's metric mapping. The query
 `max by (pipeline_id, stream) (runnel_stream_freshness_lag)` shows the most recent freshness lag
 under that mapping.
+
+### Commit failure classes
+
+A run that fails in the commit protocol reports one closed outcome code as `error_code` in the
+`runnel_run_terminal` and `runnel_run_lifecycle` events, in the `--json` result and in the
+`runnel.error_code` attribute of the `runnel.run` span. Three causes that all read `commit_failed`
+before now have their own code:
+
+| Cause | Code before | Code now | What to do |
+| --- | --- | --- | --- |
+| The control pointer changed under the write: another writer committed first and the run could not rebase | `commit_failed` | `commit_concurrent_modification` | Run again. If it repeats, look for a second process that writes the same pipeline (`runnel.commit.conflicts` by `stage` shows where it loses). |
+| The stored cursor state of the pipeline would exceed its size limit | `commit_failed` | `commit_cursor_state_too_large` | Narrow `incremental.step` or split the stream so fewer partitions are tracked; see [`runnel_run_progress`](run-status-and-logs.md). |
+| The control pointer would exceed its size limit | `commit_failed` | `commit_pointer_too_large` | Reduce the streams or retained history of the pipeline; see the [commit pointer archive](commit-pointer-archive.md). |
+
+`commit_failed` stays the code of every other commit failure (an invalid prepared output, for one).
+The terminal record the run stores keeps `commit_failed` for these three causes, so a later `runnel
+status` or a replay of the same idempotency key reports `commit_failed`; the new codes are what the
+run itself reports. A failure to reserve record metadata still ends the run as a lost lease, and it
+names its class in the `diagnostic` field of the failed event (`component: commit`, `step:
+reserve`) instead of dropping it.
+
+The values `error_class` of `runnel.runs` takes are `none`, `other` and these codes:
+`cancelled`, `execution_failed`, `commit_failed`, `commit_concurrent_modification`,
+`commit_cursor_state_too_large`, `commit_pointer_too_large`, `commit_outcome_unknown`, `lease_lost`,
+`pipeline_active`, `control_state_invalid`, `storage_failed`, `lease_policy_invalid`,
+`history_deadline_exceeded`, `gc_object_limit_exceeded`, `cursor_state_exists`,
+`state_import_audit_limit`, `adapter_not_compiled`, `run_index_unavailable`,
+`view_materialization_limit_exceeded`, `source_adapter_unavailable`,
+`destination_adapter_unavailable`, `destination_invalid`, `empty_overwrite_rejected` and
+`terminal_outcome_mismatch`.
 
 ## Companion signals
 
