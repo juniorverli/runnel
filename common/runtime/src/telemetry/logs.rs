@@ -6,8 +6,9 @@ use opentelemetry::logs::{AnyValue, LogRecord, Logger, LoggerProvider, Severity}
 use opentelemetry_otlp::{LogExporter, Protocol, WithExportConfig};
 use opentelemetry_sdk::logs::{SdkLogger, SdkLoggerProvider};
 use serde_json::Value;
+use std::collections::BTreeSet;
 use std::sync::{
-    OnceLock,
+    Mutex, OnceLock,
     atomic::{AtomicBool, Ordering},
 };
 use std::time::Duration;
@@ -121,6 +122,77 @@ pub(crate) fn exportable(event: &Value) -> Value {
     event
 }
 
+/// The fields of an event that are also attributes of its OTLP log record, so a collector can
+/// filter on them without reading the body. The keys are the field names as they are: the stderr
+/// line carries the same names at the top level, and the body stays the whole event.
+const ATTRIBUTE_FIELDS: [&str; 11] = [
+    "event",
+    "reason",
+    "error_code",
+    "pipeline_id",
+    "run_id",
+    "stream",
+    "file_key",
+    "step",
+    "component",
+    "trace_id",
+    "span_id",
+];
+
+/// The longest `file_key` attribute, in bytes. The producer already limits the key; a longer one
+/// that reaches the exporter loses its attribute, never its event.
+const FILE_KEY_ATTRIBUTE_MAX_BYTES: usize = 256;
+
+/// The most event names kept for the record's event name, and the longest one. The SDK takes a
+/// `&'static str`; the names come from the code, so the set is small and closed. A name beyond
+/// either bound is still an `event` attribute and still in the body.
+const EVENT_NAME_LIMIT: usize = 512;
+const EVENT_NAME_MAX_BYTES: usize = 128;
+
+/// The `&'static str` for an event name, kept once per distinct name.
+fn static_event_name(name: &str) -> Option<&'static str> {
+    static NAMES: Mutex<BTreeSet<&'static str>> = Mutex::new(BTreeSet::new());
+    if name.is_empty()
+        || name.len() > EVENT_NAME_MAX_BYTES
+        || !name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b'-'))
+    {
+        return None;
+    }
+    let mut names = NAMES.lock().ok()?;
+    if let Some(known) = names.get(name) {
+        return Some(*known);
+    }
+    if names.len() >= EVENT_NAME_LIMIT {
+        return None;
+    }
+    let kept: &'static str = Box::leak(name.to_owned().into_boxed_str());
+    names.insert(kept);
+    Some(kept)
+}
+
+/// The attributes of the record for `event`: each field of [`ATTRIBUTE_FIELDS`] that is present,
+/// not null and a scalar. A `file_key` over [`FILE_KEY_ATTRIBUTE_MAX_BYTES`] has none.
+fn attributes(event: &Value) -> Vec<(&'static str, AnyValue)> {
+    ATTRIBUTE_FIELDS
+        .iter()
+        .filter_map(|&field| {
+            let value = event.get(field)?;
+            match value {
+                Value::Null | Value::Array(_) | Value::Object(_) => return None,
+                Value::String(text)
+                    if field == "file_key" && text.len() > FILE_KEY_ATTRIBUTE_MAX_BYTES =>
+                {
+                    return None;
+                }
+                _ => {}
+            }
+            Some((field, any_value(value)))
+        })
+        .collect()
+}
+
 fn emit(logger: &SdkLogger, event: &Value) {
     let (severity, text) = match event["severity"].as_str() {
         Some("ERROR") => (Severity::Error, "ERROR"),
@@ -133,6 +205,14 @@ fn emit(logger: &SdkLogger, event: &Value) {
     record.set_severity_number(severity);
     record.set_severity_text(text);
     record.set_body(any_value(event));
+    if let Some(name) = event
+        .get("event")
+        .and_then(Value::as_str)
+        .and_then(static_event_name)
+    {
+        record.set_event_name(name);
+    }
+    record.add_attributes(attributes(event));
     logger.emit(record);
 }
 

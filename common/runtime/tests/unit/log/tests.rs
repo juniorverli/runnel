@@ -443,3 +443,48 @@ fn a_failed_landing_prints_its_reason_in_the_text_line_and_not_its_file_key() {
     // A key may hold a space, so the one-line text leaves it to the JSON field.
     assert!(!message.contains("file name"), "{message}");
 }
+
+/// The telemetry export names these fields as OTLP log attributes; the stderr line carries the same
+/// names at the top level, so `jq` on the log filters on them with no collector.
+#[test]
+fn a_failed_lifecycle_line_carries_every_closed_field_as_a_top_level_key() {
+    let failure = runnel_core::sources::failure::StepFailure {
+        component: "sink",
+        step: "file_land",
+        code: "RNL-FILES-WRITE-FAILED".to_owned(),
+        reason: Some("sink_deadline"),
+        file_key: Some("c1/part-0001.csv".to_owned()),
+    };
+    let mut event = crate::result::run_lifecycle_event(
+        "orders-sync",
+        "source-digest",
+        "stream-digest",
+        "run-7a1b",
+        "invocation-1",
+        None,
+        "run",
+        "failed",
+        Some("execution_failed"),
+        None,
+        None,
+        None,
+        Some(&failure),
+    );
+    event["stream"] = serde_json::json!("orders");
+    // `emit` prints exactly this value as one line.
+    let line: serde_json::Value =
+        serde_json::from_str(&format_event(&event).to_string()).expect("the line is JSON");
+    for (key, expected) in [
+        ("event", "runnel_run_lifecycle"),
+        ("reason", "sink_deadline"),
+        ("error_code", "execution_failed"),
+        ("pipeline_id", "orders-sync"),
+        ("run_id", "run-7a1b"),
+        ("stream", "orders"),
+        ("file_key", "c1/part-0001.csv"),
+        ("step", "file_land"),
+        ("component", "sink"),
+    ] {
+        assert_eq!(line[key], expected, "{key}");
+    }
+}

@@ -122,6 +122,51 @@ any text. Under `runnel serve` with a `run` child per request, the child exports
 events with its trace context; the service writes the line it relays to its stderr and does not
 export it a second time.
 
+### Log record attributes
+
+The body of an OTLP log record is the whole event. So that a collector can filter without
+reading the body, the record also carries these fields as attributes. The attribute key is the
+field name as it is, with no prefix, and the stderr JSON line carries the same name as a top-level
+key. The record's event name is the `event` field.
+
+| Attribute | Source field | Absent when |
+| --- | --- | --- |
+| `event` | `event`, or the `runnel_` name the line's `message` starts with | the event has no name (the record then has no event name either) |
+| `reason` | `reason` | the event names no reason (a failed raw-file landing does), or the value is `null` |
+| `error_code` | `error_code` | the event has none, or it is `null`: a run that did not fail |
+| `pipeline_id` | `pipeline_id` | the event is not scoped to a pipeline |
+| `run_id` | `run_id` | the event is not scoped to a run |
+| `stream` | `stream` | the event is not per stream |
+| `file_key` | `file_key` | the run did not stop in a raw-file landing, the key is not 1 to 256 bytes of printable ASCII (the event keeps no key then), or the key reaching the exporter is longer than 256 bytes (the attribute is dropped, the event is exported whole) |
+| `step` | `step` | the event is not a failed run event |
+| `component` | `component` | the event is not a failed run event |
+| `trace_id`, `span_id` | `trace_id`, `span_id` | no valid span is active when the event is emitted |
+
+A field that is `null`, a list or an object produces no attribute; the body keeps it as it is.
+These values come from closed sets or are limited by the producer, and the redaction above
+applies before any attribute is built: a quality result's newest timestamp and an `http_error`
+header never become an attribute.
+
+### Reading the log directly
+
+Until a collector is in use, the stderr line is the place to read. Every field in the table above
+is a top-level key, so `jq` is enough. A process also prints a few lines that are not JSON, so read
+with `-R` and `fromjson?`:
+
+```sh
+# Failed runs, by reason and error code.
+runnel run ... 2>&1 | jq -R -c 'fromjson? | select(.event == "runnel_run_terminal" and .state == "failed") | {run_id, pipeline_id, error_code, reason, component, step}'
+
+# File landing failures, with the file that stopped them.
+jq -R -c 'fromjson? | select(.reason != null and .file_key != null) | {run_id, stream, reason, file_key}' service.log
+
+# Maintenance passes that failed or stopped early.
+jq -R -c 'fromjson? | select(.event == "runnel_maintenance_pass" and (.errors > 0 or .stopped))' service.log
+```
+
+The last query reads the fields the pass event has today (`errors`, `stopped`). When the pass
+event names each collector, filter on that field the same way.
+
 Instrumented companion commands and tool calls also send an INFO completion record named
 `runnel_command_finished` to OTLP when INFO passes the process level. It holds the bounded
 `operation` and `outcome` fields, alongside the envelope fields `event`, `message`,
