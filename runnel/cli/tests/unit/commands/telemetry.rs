@@ -612,6 +612,69 @@ mod signals {
     }
 
     #[test]
+    fn runs_carry_a_closed_error_class() {
+        let harness = harness();
+        let codes: [(&'static str, Option<&str>, &str); 6] = [
+            ("succeeded", None, "none"),
+            (
+                "failed",
+                Some("commit_concurrent_modification"),
+                "commit_concurrent_modification",
+            ),
+            (
+                "failed",
+                Some("commit_cursor_state_too_large"),
+                "commit_cursor_state_too_large",
+            ),
+            (
+                "failed",
+                Some("commit_pointer_too_large"),
+                "commit_pointer_too_large",
+            ),
+            ("failed", Some("commit_failed"), "commit_failed"),
+            // A code outside the closed list never reaches a label as it is.
+            (
+                "failed",
+                Some("RNL-DESTINATION-WRITE-CATALOG-INVALID"),
+                "other",
+            ),
+        ];
+        for (outcome, code, _) in codes {
+            harness.telemetry.record_run(&summary(outcome, code));
+        }
+        harness.meter_provider.force_flush().expect("flush");
+        let exported = harness.metrics.get_finished_metrics().expect("metrics");
+        let runs = metric_points(&exported, "runnel.runs");
+        assert_eq!(runs.len(), codes.len());
+        for (_, _, class) in codes {
+            let points: Vec<_> = runs
+                .iter()
+                .filter(|point| text(&point.0, "error_class").as_deref() == Some(class))
+                .collect();
+            assert_eq!(points.len(), 1, "{class}");
+            assert_eq!(points[0].1 as u64, 1, "{class}");
+        }
+        for point in &runs {
+            let class = text(&point.0, "error_class").expect("every run has a class");
+            assert!(
+                class == "none"
+                    || class == "other"
+                    || runnel_core::commit::RUN_ERROR_CLASSES.contains(&class.as_str()),
+                "{class}"
+            );
+            assert_eq!(
+                point.0.len(),
+                4,
+                "outcome, destination, pipeline_id, error_class"
+            );
+        }
+        // The duration histogram keeps its three labels.
+        for point in metric_points(&exported, "runnel.run.duration") {
+            assert!(text(&point.0, "error_class").is_none());
+        }
+    }
+
+    #[test]
     fn a_reused_run_counts_as_a_run_and_adds_no_records() {
         let harness = harness();
         let mut reused = summary("reused", None);

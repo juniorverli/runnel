@@ -171,3 +171,113 @@ fn a_redelivered_invocation_of_an_archived_run_returns_its_terminal_status() {
             .is_none()
     );
 }
+
+#[test]
+fn a_concurrent_modification_reports_its_own_code() {
+    let error = crate::commit::CommitError::ConcurrentModification;
+    assert_eq!(safe_commit_error(&error), "commit_concurrent_modification");
+    assert_eq!(
+        safe_execution_error(&crate::execution::CommittedExecutionError::Commit(error)),
+        "commit_concurrent_modification"
+    );
+    assert_eq!(
+        RunFailure::Commit(error).safe_code(),
+        "commit_concurrent_modification"
+    );
+    assert!(matches!(
+        RunFailure::from(error),
+        RunFailure::Execution("commit_concurrent_modification")
+    ));
+}
+
+#[test]
+fn a_cursor_state_over_its_limit_reports_its_own_code() {
+    let error = crate::commit::CommitError::CursorStateTooLarge;
+    assert_eq!(safe_commit_error(&error), "commit_cursor_state_too_large");
+    assert_eq!(
+        safe_execution_error(&crate::execution::CommittedExecutionError::Commit(error)),
+        "commit_cursor_state_too_large"
+    );
+    assert_eq!(
+        run_outcome_state(&Err(RunFailure::from(error))),
+        ("failed", Some("commit_cursor_state_too_large"))
+    );
+}
+
+#[test]
+fn a_pointer_over_its_limit_reports_its_own_code() {
+    let error = crate::commit::CommitError::PointerTooLarge;
+    assert_eq!(safe_commit_error(&error), "commit_pointer_too_large");
+    assert_eq!(
+        safe_execution_error(&crate::execution::CommittedExecutionError::Commit(error)),
+        "commit_pointer_too_large"
+    );
+    assert_eq!(
+        run_outcome_state(&Err(RunFailure::from(error))),
+        ("failed", Some("commit_pointer_too_large"))
+    );
+}
+
+#[test]
+fn every_other_commit_failure_keeps_commit_failed() {
+    for error in [
+        crate::commit::CommitError::InvalidPreparedOutput,
+        crate::commit::CommitError::AppendIdentityMismatch,
+        crate::commit::CommitError::SingleStreamRequired,
+        crate::commit::CommitError::CursorIdentityMismatch,
+        crate::commit::CommitError::RunAlreadyTerminal,
+    ] {
+        assert_eq!(safe_commit_error(&error), "commit_failed", "{error:?}");
+        assert_eq!(distinct_commit_class(&error), None, "{error:?}");
+    }
+    // The codes the other classes had before stay as they were.
+    assert_eq!(
+        safe_commit_error(&crate::commit::CommitError::StoreFailure),
+        "storage_failed"
+    );
+    assert_eq!(
+        safe_commit_error(&crate::commit::CommitError::OutcomeUnknown),
+        "commit_outcome_unknown"
+    );
+}
+
+#[test]
+fn the_error_class_is_a_closed_set() {
+    assert_eq!(run_error_class(None), "none");
+    for class in RUN_ERROR_CLASSES {
+        assert_eq!(run_error_class(Some(class)), class);
+    }
+    // A code outside the list, a registered diagnostic code or any other text, is `other`.
+    for code in [
+        "RNL-DESTINATION-WRITE-CATALOG-INVALID",
+        "orders/2026-12-14",
+        "",
+        "COMMIT_FAILED",
+    ] {
+        assert_eq!(run_error_class(Some(code)), "other", "{code:?}");
+    }
+    // Every code a commit error can report that has its own meaning is in the list.
+    for error in [
+        crate::commit::CommitError::ConcurrentModification,
+        crate::commit::CommitError::CursorStateTooLarge,
+        crate::commit::CommitError::PointerTooLarge,
+        crate::commit::CommitError::StoreFailure,
+        crate::commit::CommitError::OutcomeUnknown,
+        crate::commit::CommitError::FencedOwner,
+        crate::commit::CommitError::LeaseAlreadyHeld,
+        crate::commit::CommitError::InvalidPointer,
+        crate::commit::CommitError::StagingLimitExceeded,
+        crate::commit::CommitError::InvalidPreparedOutput,
+    ] {
+        let code = safe_commit_error(&error);
+        assert_eq!(run_error_class(Some(code)), code, "{error:?}");
+    }
+    let mut sorted = RUN_ERROR_CLASSES.to_vec();
+    sorted.sort_unstable();
+    sorted.dedup();
+    assert_eq!(
+        sorted.len(),
+        RUN_ERROR_CLASSES.len(),
+        "no class is listed twice"
+    );
+}

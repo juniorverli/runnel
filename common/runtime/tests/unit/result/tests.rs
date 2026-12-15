@@ -130,3 +130,64 @@ fn a_fresh_failure_and_a_reused_success_carry_no_retry_hint() {
         );
     }
 }
+
+#[test]
+fn the_commit_failure_codes_classify_as_storage_or_other() {
+    // The pointer moved under the write: a storage conflict. The old `concurrent_modification`
+    // code was never reported, so the arm that named it never matched.
+    assert_eq!(
+        classify_transport_kind(Some("commit_concurrent_modification"), None, None),
+        "storage"
+    );
+    assert_eq!(
+        classify_transport_kind(Some("storage_failed"), None, None),
+        "storage"
+    );
+    for code in [
+        "commit_cursor_state_too_large",
+        "commit_pointer_too_large",
+        "commit_failed",
+        "concurrent_modification",
+    ] {
+        assert_eq!(
+            classify_transport_kind(Some(code), None, None),
+            "other",
+            "{code}"
+        );
+    }
+}
+
+#[test]
+fn a_failed_terminal_event_names_the_commit_failure_code() {
+    for code in [
+        "commit_concurrent_modification",
+        "commit_cursor_state_too_large",
+        "commit_pointer_too_large",
+    ] {
+        let event = run_terminal_event(
+            "orders",
+            "sha",
+            &RunTerminalEvent {
+                run_id: "run-1",
+                invocation_id: "invocation-1",
+                committed_attempt_id: None,
+                state: "failed",
+                reused: false,
+                idle: false,
+                streams_selected: 1,
+                records: 0,
+                output_objects: 0,
+                duration_ms: 1,
+                error_code: Some(code),
+                http_error: None,
+                execution_failure: None,
+                step_failure: None,
+                history_error: None,
+                execution_reference: None,
+                published: None,
+            },
+        );
+        assert_eq!(event["error_code"], code);
+        assert_eq!(event["severity"], "ERROR");
+    }
+}

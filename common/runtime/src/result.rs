@@ -272,7 +272,7 @@ pub fn classify_transport_kind(
     match error_code {
         Some("budget_exceeded" | "deadline_exceeded") => "budget",
         Some("configuration_invalid") => "configuration",
-        Some("storage_failed" | "concurrent_modification") => "storage",
+        Some("storage_failed" | "commit_concurrent_modification") => "storage",
         _ => "other",
     }
 }

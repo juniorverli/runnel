@@ -530,7 +530,7 @@ impl Active {
             tracer: traces.tracer("runnel"),
             runs: meter
                 .u64_counter("runnel.runs")
-                .with_description("Runs that ended, by outcome")
+                .with_description("Runs that ended, by outcome and, for a failure, its error class")
                 .build(),
             records: meter
                 .u64_counter("runnel.records")
@@ -626,7 +626,18 @@ impl Active {
             destination(),
             pipeline(),
         ];
-        self.runs.add(1, &by_outcome);
+        // The class of a failure is one of a closed list (`other` for any code outside it), so
+        // the label stays bounded whatever a destination reports.
+        let by_class = [
+            KeyValue::new("outcome", summary.outcome),
+            destination(),
+            pipeline(),
+            KeyValue::new(
+                "error_class",
+                runnel_core::commit::run_error_class(summary.error_code),
+            ),
+        ];
+        self.runs.add(1, &by_class);
         self.records.add(summary.records, &by_destination);
         self.output_objects
             .add(summary.output_objects, &by_destination);

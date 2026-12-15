@@ -224,11 +224,12 @@ pub use repartition::{
 };
 pub use reset::{StateResetCleared, StateResetReceipt, reset_stream_state};
 pub use run::{
-    PriorRun, RunFailure, ended_by_expiry, object_run_lease_policy, prior_terminal,
-    prior_terminal_snapshot, prior_terminal_snapshot_with_history, prior_terminal_with_history,
-    recover_before_run, recover_before_run_with_destination_pins, recover_before_run_with_history,
-    run_object_with_destination_pins, run_object_with_ports, run_outcome_state, safe_commit_error,
-    safe_execution_error, valid_run_deadline,
+    PriorRun, RUN_ERROR_CLASSES, RunFailure, ended_by_expiry, object_run_lease_policy,
+    prior_terminal, prior_terminal_snapshot, prior_terminal_snapshot_with_history,
+    prior_terminal_with_history, recover_before_run, recover_before_run_with_destination_pins,
+    recover_before_run_with_history, run_error_class, run_object_with_destination_pins,
+    run_object_with_ports, run_outcome_state, safe_commit_error, safe_execution_error,
+    valid_run_deadline,
 };
 pub use run_index::{
     CollectOptions, CollectReport, MAX_RUN_INDEX_OBJECT_BYTES, POINTER_SCHEMA_VERSION_RUN_INDEX,
