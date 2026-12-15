@@ -11,4 +11,4 @@ mod loopback;
 pub use google::{
     GoogleStorageClient, ObjectError, ObjectMetadata, StreamingUpload, take_storage_class,
 };
-pub use runnel_object_store::StorageClient;
+pub use runnel_object_store::{ListingFailure, StorageClient};

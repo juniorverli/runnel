@@ -10,7 +10,7 @@ mod client;
 mod store;
 mod unreadable_etag;
 
-pub use client::StorageClient;
+pub use client::{ListingFailure, StorageClient};
 pub use store::{
     ObjectStore, PIPELINE_NOT_FOUND, PipelineLookup, StagingGarbage, StagingGcOptions,
     require_pipeline,
