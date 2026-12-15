@@ -474,3 +474,51 @@ fn initial_lease_is_also_bounded_when_ttl_exceeds_the_lifetime() {
         now() + ChronoDuration::seconds(301)
     );
 }
+
+#[cfg(feature = "otel")]
+#[test]
+fn a_claim_that_loses_the_pointer_write_counts_a_claim_conflict() {
+    use crate::commit::tests::conflict_metrics::{attached, conflicts};
+    let (exporter, provider, _guard) = attached();
+    let mut store = store_with_an_idle_pointer();
+    store.conflict_on_cas = Some(1);
+    assert_eq!(
+        claim_run(
+            &mut store,
+            "conn",
+            "r1",
+            "a1",
+            "worker-a",
+            now(),
+            lease_policy(),
+            std::time::Duration::from_secs(1)
+        ),
+        Err(CommitError::ConcurrentModification)
+    );
+    assert_eq!(
+        conflicts(&exporter, &provider),
+        [("conn".to_owned(), "claim".to_owned(), 1)]
+    );
+
+    // A claim that finds the pipeline held by another run lost the same race.
+    let (exporter, provider, _guard) = attached();
+    let mut store = store_with_an_idle_pointer();
+    store.activate_on_conflict_call = Some(1);
+    assert_eq!(
+        claim_run(
+            &mut store,
+            "conn",
+            "r1",
+            "a1",
+            "worker-a",
+            now(),
+            lease_policy(),
+            std::time::Duration::from_secs(1)
+        ),
+        Err(CommitError::LeaseAlreadyHeld)
+    );
+    assert_eq!(
+        conflicts(&exporter, &provider),
+        [("conn".to_owned(), "claim".to_owned(), 1)]
+    );
+}

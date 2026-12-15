@@ -7,9 +7,25 @@ Releases are cut by `.github/workflows/release.yml`: before tagging `vX.Y.Z` (or
 
 ## [Unreleased]
 
+### Changed
+
+- **Three commit failures report their own code (a change of reported code).** A run that failed in the commit protocol reported `commit_failed` for three different causes. It now reports the cause, as `error_code` of the `runnel_run_terminal` and `runnel_run_lifecycle` events, in the `--json` result, and in the `runnel.error_code` attribute of the run span:
+
+  | Cause | Code before | Code now |
+  | --- | --- | --- |
+  | The control pointer changed under the write and the run could not rebase | `commit_failed` | `commit_concurrent_modification` |
+  | The stored cursor state would exceed its size limit | `commit_failed` | `commit_cursor_state_too_large` |
+  | The control pointer would exceed its size limit | `commit_failed` | `commit_pointer_too_large` |
+
+  `commit_failed` stays the code of every other commit failure. The terminal record a run stores keeps `commit_failed` for these three causes (the stored set of codes is unchanged, so an older binary still reads it): a replay of the same idempotency key, and `runnel status`, report `commit_failed`. A monitor or orchestrator that matches `commit_failed` for these causes must also match the three new codes. The three are registered in the diagnostics reference, and `transport_kind` of a `commit_concurrent_modification` failure is `storage` (the arm that was meant to do this named a code that was never reported, and is fixed). Written without a build or a test run.
+
 ### Added
 
 - **Closed fields as OTLP log attributes.** The OTLP log record of an event carries `event`, `reason`, `error_code`, `pipeline_id`, `run_id`, `stream`, `file_key`, `step`, `component`, `trace_id` and `span_id` as attributes when the event has them (the key is the field name, no prefix), and its event name is the `event` field. A `null` field has no attribute, and a `file_key` over 256 bytes has none, while the event is still exported whole; the body is the full event as before, and the redaction of quality and `http_error` fields is unchanged. The stderr JSON line carries the same names as top-level keys, and [Observability](docs/operations/observability.md#reading-the-log-directly) shows `jq` queries that read them. Written without a build or a test run.
+- **`runnel.commit.conflicts{pipeline_id, stage}` counter.** It counts control-pointer writes that lost to another writer, by `claim`, `reserve` and `publish_rebase`. All three were silent retries or rebases. Written without a build or a test run.
+- **`error_class` label on `runnel.runs`.** The value is the outcome code the run reported when it is one of a closed list (`other` for any other code, `none` for a run that reported none); it is the same value as `error_code` in the terminal event. `runnel.run.duration` does not carry it. Written without a build or a test run.
+- **A failed claim, extract or commit ends its span with Error status.** The `runnel.claim`, `runnel.extract` and `runnel.commit` spans ended without a status when the phase failed; a refused or lost claim, a failed or cancelled source execution and a failed final commit now set Error. Written without a build or a test run.
+- **A failed reservation of record metadata names its class.** The run still ends as a lost lease, as before; any other class of failure (the pointer moved, a size limit, the store failed) is now noted as the failing step (`component: commit`, `step: reserve`) with the error's registered code in `diagnostic`, instead of being dropped. Written without a build or a test run.
 
 ## [0.1.0] - 2026-12-15
 

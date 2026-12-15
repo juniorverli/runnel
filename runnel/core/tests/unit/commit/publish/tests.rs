@@ -1949,3 +1949,35 @@ mod incremental_merge {
         );
     }
 }
+
+#[cfg(feature = "otel")]
+#[test]
+fn a_publication_that_rebases_counts_a_publish_rebase_conflict() {
+    use crate::commit::tests::conflict_metrics::{attached, conflicts};
+    let (exporter, provider, _guard) = attached();
+    let mut store = MemoryStore::default();
+    let first = prepared(
+        "r1",
+        "items",
+        WriteMode::Append,
+        "staging/conn/r1/attempt/part.avro",
+    );
+    commit_for_test(&mut store, first, std::time::Duration::from_secs(1)).unwrap();
+    store.conflict_on_cas_twice = Some(store.cas_calls + 2);
+    let second = prepared(
+        "r2",
+        "items",
+        WriteMode::Append,
+        "staging/conn/r2/attempt/part.avro",
+    );
+    commit_for_test(&mut store, second, std::time::Duration::from_secs(1)).unwrap();
+    let points = conflicts(&exporter, &provider);
+    assert!(!points.is_empty(), "the rebase was counted");
+    for (pipeline, stage, value) in points {
+        assert_eq!(
+            (pipeline.as_str(), stage.as_str()),
+            ("conn", "publish_rebase")
+        );
+        assert!(value >= 1);
+    }
+}

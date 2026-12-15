@@ -601,6 +601,7 @@ fn rebase_selected_pointer(
 ) -> Result<CommitReceipt, CommitError> {
     check_pointer_object(&observed)?;
     let first = prepared.first().ok_or(CommitError::InvalidPreparedOutput)?;
+    super::conflict::note(&first.pipeline_id, super::ConflictStage::PublishRebase);
     let mut pointer = decode_pointer_for_write(&observed.bytes, store)?;
     let active = pointer
         .active_run

@@ -17,6 +17,7 @@ pub struct FeatureMetrics {
     drift: Counter<u64>,
     cdc_records: Counter<u64>,
     cdc_lag: Histogram<f64>,
+    commit_conflicts: Counter<u64>,
 }
 
 impl FeatureMetrics {
@@ -38,6 +39,11 @@ impl FeatureMetrics {
             drift: counter("runnel.schema.drift", "{change}"),
             cdc_records: counter("runnel.cdc.records", "{record}"),
             cdc_lag: seconds("runnel.cdc.lag"),
+            commit_conflicts: meter
+                .u64_counter("runnel.commit.conflicts")
+                .with_unit("{conflict}")
+                .with_description("Control pointer writes that lost to another writer, by stage")
+                .build(),
         }
     }
 }
@@ -117,6 +123,26 @@ pub(crate) fn schema_drift(decision: &crate::schema_drift::Decision) {
         }
     });
     phase.finish(!decision.refused.is_empty());
+}
+
+/// Counts one lost control-pointer write. `stage` is one of the closed names of
+/// [`crate::commit::ConflictStage`]; any other value counts nothing.
+pub(crate) fn commit_conflict(pipeline_id: &str, stage: &str) {
+    let stage = match stage {
+        "claim" => "claim",
+        "reserve" => "reserve",
+        "publish_rebase" => "publish_rebase",
+        _ => return,
+    };
+    observe(|m| {
+        m.commit_conflicts.add(
+            1,
+            &[
+                KeyValue::new("pipeline_id", pipeline_id.to_owned()),
+                KeyValue::new("stage", stage),
+            ],
+        )
+    });
 }
 
 pub(crate) fn cdc_record(operation: &str, lag: impl FnOnce() -> Option<Duration>) {
