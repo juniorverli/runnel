@@ -206,8 +206,9 @@ yet: its routes answer through the same code, but the project's own telemetry is
 `runnel_webhook_listening`, `runnel_webhook_counters`, `runnel_run_index_collection`,
 `runnel_raw_folder_refused`, `runnel_flat_parts_publication_pending`,
 `runnel_store_etag_unreadable`, `runnel_partition_states_evicted`,
-`runnel_partition_state_budget_exceeded`, `runnel_file_retry` and
-`runnel_secret_rotation_failed`. Any other event, and any line that is not JSON, is dropped.
+`runnel_partition_state_budget_exceeded`, `runnel_file_retry`,
+`runnel_secret_rotation_failed` and `runnel_telemetry_exporter_failed`. Any other event, and any line
+that is not JSON, is dropped.
 
 **Relayed fields.** A forwarded event keeps only fields on the closed list, and each value must have
 its closed shape or the field is dropped (the event stays):
@@ -216,14 +217,15 @@ its closed shape or the field is dropped (the event stays):
 | --- | --- |
 | `stream` | printable ASCII, 1 to 256 bytes; on every forwarded event |
 | `history_error` | an object; keeps `failure` (a closed token) and the counts `segment_sequence`, `segments_verified`, `elapsed_ms` |
-| `code`, `limit`, `provider`, `operation`, `storage_class`, `stage` | a closed token (`A-Z a-z 0-9 _ -`, up to 128 bytes) |
+| `code`, `limit`, `provider`, `operation`, `storage_class`, `stage`, `signal` | a closed token (`A-Z a-z 0-9 _ -`, up to 128 bytes) |
 | `remedy`, `operator_action`, `warning` | printable ASCII, up to 512 bytes |
-| `dedup_buffer_limit_bytes`, `deleted`, `failed`, `attempt`, `max_attempts`, `worker_errors`, `unresolved`, `oldest`, `state_bytes`, `limit_bytes` | an unsigned whole number |
+| `dedup_buffer_limit_bytes`, `deleted`, `failed`, `attempt`, `max_attempts`, `worker_errors`, `unresolved`, `oldest`, `state_bytes`, `limit_bytes`, `failures`, `items_lost`, `dropped`, `suppressed` | an unsigned whole number |
 | `spill_configured` | a flag |
 | `object` | printable ASCII, 1 to 256 bytes (an object path, never a URL) |
 
 `unresolved`, `oldest`, `state_bytes`, `limit_bytes` and `warning` are kept only on the two
-partition-state events. On `runnel_store_etag_unreadable` the `reason` is kept when it is one of
+partition-state events; `signal`, `failures`, `items_lost`, `dropped` and `suppressed` only on
+`runnel_telemetry_exporter_failed`. On `runnel_store_etag_unreadable` the `reason` is kept when it is one of
 `missing`, `weak` or `unknown form`. On every other event `reason` stays a closed token. A free-text
 `reason`, such as the one of `runnel_raw_folder_refused`, is dropped. The fields of the existing
 list (`run_id`, `pipeline_id`, `error_code`, `component`, `step`, `file_key` and the others) are
@@ -421,6 +423,9 @@ Meter `runnel`.
 | `runnel.streaming.batch.window.duration` | histogram | `s` | `pipeline_id` |
 | `runnel.streaming.batch.commit.lag` | histogram | `s` | `pipeline_id` |
 | `runnel.streaming.reconnects` | counter | `{reconnect}` | `pipeline_id` |
+| `runnel.telemetry.export.failures` | counter | `{export}` | `signal` (`traces`, `metrics`, `logs`), `reason` (`timeout`, `already_shutdown`, `other`) |
+| `runnel.telemetry.export.items_lost` | counter | `{item}` | `signal` (spans or log records in the batches of failed exports; a metrics export has no count) |
+| `runnel.telemetry.queue.dropped` | counter | `{item}` | `signal` (`logs` only; log records the export queue dropped, a lower bound until the queue drains) |
 | `runnel.commands` | counter | `{command}` | `operation` (`runnel.repair.plan`, `runnel.repair.run`), `outcome` |
 | `runnel.repair.windows` | counter | `{window}` | `pipeline_id` |
 | `runnel.repair.rows` | counter | `{row}` | `pipeline_id` |
@@ -729,6 +734,58 @@ Reading the log directly (written without running `jq`):
 # Rotation failures, by step and class
 jq -c 'select(.event == "runnel_secret_rotation_failed") | {run_id, pipeline_id, stage, reason}' run.log
 ```
+
+### Exporter self-metrics
+
+A collector that is down, slow or refusing used to cost telemetry without a trace: an export that
+failed produced the text `telemetry export failed` that nothing read, and a log record that did not
+fit the 2048-record queue was dropped by the SDK without a count. The exporters now count both.
+The stderr line comes first; the counters say the same in numbers.
+
+`runnel_telemetry_exporter_failed` (`WARNING`) is written to stderr, never exported (the exporter
+that failed would only fail again). Fields, all top-level keys of the line:
+
+| Field | Meaning |
+| --- | --- |
+| `signal` | `traces`, `metrics` or `logs`: the exporter that failed |
+| `reason` | what made this line: `timeout`, `already_shutdown` or `other` for a failed export, `queue_dropped` for records the log queue dropped |
+| `failures` | failed exports of this signal since the process started |
+| `items_lost` | spans or log records in the batches of those failed exports (0 for `metrics`) |
+| `dropped` | log records the queue dropped (0 for `traces` and `metrics`; see below) |
+| `suppressed` | lines of this signal and kind held back since the last one |
+
+The line is rate limited: the first one is written at once, then at most one a minute for each
+signal and kind (failed export, queue drop). The failures between are not lost: `failures`,
+`items_lost` and `dropped` are totals, and `suppressed` says how many lines were held back. The
+event that `runnel` writes when an exporter cannot be built (an invalid endpoint) has the same name
+and none of these fields.
+
+The error text, the endpoint and the headers of a failed export are never read: the exporter's
+error is reduced to `timeout`, `already_shutdown` or `other` before it is counted. A `shutdown`
+that fails is not counted.
+
+The counters `runnel.telemetry.export.failures{signal, reason}`, `runnel.telemetry.export.items_lost{signal}`
+and `runnel.telemetry.queue.dropped{signal}` read the same totals when the metric reader collects.
+Metrics travel on the metric exporter: a collector that refuses everything refuses these too, so
+the line is the signal that always arrives. The counters are the way to see a partial failure (logs
+failing while metrics pass) in a dashboard. A series with nothing to report is not observed.
+
+**Queue drops.** The SDK's log queue holds 2048 records (`OTEL_BLRP_MAX_QUEUE_SIZE`) and the batch
+the worker is filling holds up to 512 (`OTEL_BLRP_MAX_EXPORT_BATCH_SIZE`); a record offered when it
+is full is dropped without notice. Runnel counts the records it hands to the logger and the records
+that reach the exporter. Records beyond what the queue can hold, offered and never delivered, were
+dropped: that count is a lower bound while the process runs, and exact when the process shuts down
+and the queue drains (a shutdown that times out reports nothing). Traces have the same queue in
+the SDK, but it exposes neither its drops nor the spans offered, so a dropped span is not counted
+(a known gap). A metrics export has no queue.
+
+```sh
+# Exports that failed, and records the queue dropped, by signal
+jq -R -c 'fromjson? | select(.event == "runnel_telemetry_exporter_failed") | {signal, reason, failures, items_lost, dropped, suppressed}' service.log
+```
+
+Under `runnel serve` the child process exports and counts for itself; the service forwards the
+child's line like any other relayed event.
 
 ## Companion signals
 

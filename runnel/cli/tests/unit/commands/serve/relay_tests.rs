@@ -17,6 +17,7 @@ fn the_list_carries_the_events_the_relay_added_once_each() {
         "runnel_partition_state_budget_exceeded",
         "runnel_file_retry",
         "runnel_secret_rotation_failed",
+        "runnel_telemetry_exporter_failed",
     ] {
         assert_eq!(
             FORWARDED_EVENTS
@@ -522,4 +523,64 @@ fn a_rotation_failure_event_is_forwarded_with_its_step_and_class_only() {
     assert_eq!(event["reason"], "denied");
     assert_eq!(event["pipeline_id"], "orders");
     assert!(event.get("secret").is_none());
+}
+
+#[test]
+fn an_exporter_failure_event_is_forwarded_with_its_signal_reason_and_counts() {
+    let event = forwarded(&json!({
+        "severity": "WARNING",
+        "message": "runnel_telemetry_exporter_failed",
+        "signal": "logs",
+        "reason": "queue_dropped",
+        "failures": 4,
+        "items_lost": 12,
+        "dropped": 20,
+        "suppressed": 2,
+        "endpoint": "https://canary.invalid/v1/logs"
+    }))
+    .unwrap();
+    assert_eq!(event["signal"], "logs");
+    assert_eq!(event["reason"], "queue_dropped");
+    assert_eq!(event["failures"], 4);
+    assert_eq!(event["items_lost"], 12);
+    assert_eq!(event["dropped"], 20);
+    assert_eq!(event["suppressed"], 2);
+    assert!(event.get("endpoint").is_none());
+}
+
+#[test]
+fn exporter_failure_fields_of_another_shape_or_event_are_dropped() {
+    let event = forwarded(&json!({
+        "message": "runnel_telemetry_exporter_failed",
+        "signal": "https://canary.invalid/x",
+        "reason": "export failed with text",
+        "failures": "4",
+        "items_lost": -1,
+        "dropped": 1.5,
+        "suppressed": null
+    }))
+    .unwrap();
+    for key in [
+        "signal",
+        "reason",
+        "failures",
+        "items_lost",
+        "dropped",
+        "suppressed",
+    ] {
+        assert!(event.get(key).is_none(), "{key}");
+    }
+    let other = forwarded(&json!({
+        "message": "runnel_file_retry",
+        "run_id": "r1",
+        "signal": "logs",
+        "failures": 4,
+        "items_lost": 12,
+        "dropped": 20,
+        "suppressed": 2
+    }))
+    .unwrap();
+    for key in ["signal", "failures", "items_lost", "dropped", "suppressed"] {
+        assert!(other.get(key).is_none(), "{key} on another event");
+    }
 }
