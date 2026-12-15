@@ -7,6 +7,10 @@ Releases are cut by `.github/workflows/release.yml`: before tagging `vX.Y.Z` (or
 
 ## [Unreleased]
 
+### Added
+
+- **Cursor state evictions have their own event and counter.** When a stream's per-partition cursor state passes its 64 KiB bound, the run now reports the evictions by reason: the WARNING event `runnel_partition_states_evicted` (`run_id`, `pipeline_id`, `stream`, `unresolved`, `oldest`, `state_bytes`, `limit_bytes`, `warning`) and the counter `runnel.partition_states.evicted` with the labels `pipeline_id` and `reason` (`unresolved`, `oldest`). `unresolved` counts entries of partitions the run did not resolve, which can hold a cursor the run still needs; `oldest` counts the oldest cursors of resolved partitions. A state that cannot fit at all (one cursor value past the bound, or what must be kept) emits the ERROR event `runnel_partition_state_budget_exceeded` (`state_bytes`, `limit_bytes`) before the run fails as before. Every field is a top-level key of the stderr line. The eviction policy is unchanged, and the WARNING `runnel_run_progress` with `partition_states_evicted` stays. `RecordSink` gains the defaulted methods `partition_state_evictions` and `partition_state_budget_exceeded`; `ExecutionReport` gains `partition_evictions_by_stream` (not serialized). The explanation and what to do are in [Observability](docs/operations/observability.md#cursor-state-evictions). Written without a build or a test run.
+
 ## [0.1.0] - 2026-12-15
 
 0.1.0 is 0.1.0-rc.3 with the changes below: the answer to the failed file landings of a production job. Everything else is as in rc.3.

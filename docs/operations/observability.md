@@ -233,6 +233,7 @@ Meter `runnel`.
 | `runnel.schema.drift` | counter | `{change}` | `classification` (`additive`, `removal`, `widening`, `breaking`), `decision` (`applied`, `refused`) |
 | `runnel.cdc.records` | counter | `{record}` | `operation` (`read`, `insert`, `update`, `delete`, `truncate`) |
 | `runnel.cdc.lag` | histogram | `s` | `operation` (`insert`, `update`, `delete`, `truncate` when a position timestamp is available) |
+| `runnel.partition_states.evicted` | counter | `{state}` | `pipeline_id`, `reason` (`unresolved`, `oldest`) |
 
 Streaming batch samples are recorded when the session confirms the commit. Window duration
 runs from the first record to batch closure, and commit lag runs from the first record to
@@ -243,6 +244,9 @@ at zero for future timestamps. Initial snapshots have no position-lag sample.
 
 - `runnel.files` counts raw file landing results by status. `runnel.file.bytes` counts bytes
   written to the destination for those files.
+- `runnel.partition_states.evicted` counts the per-partition cursor entries a run evicted to keep a
+  stream's state within its 64 KiB bound (see [Cursor state evictions](#cursor-state-evictions)).
+  No stream, partition key or cursor value is a label.
 - `runnel.serve.starts` counts admission outcomes for hosted pipeline ticks, requests, and
   follow-ups. `runnel.serve.runs` counts completed hosted runs by terminal outcome.
 - The `runnel.maintenance.*` instruments come from the maintenance tick of `runnel serve`, not from a run;
@@ -257,6 +261,40 @@ at zero for future timestamps. Initial snapshots have no position-lag sample.
   `runnel.run.duration` and adds no records or objects.
 - `runnel.memory.estimate.peak` is the run's retained-memory estimate, never RSS.
   `runnel.process.rss.peak` is what the kernel counted for the process (`VmHWM`).
+
+### Cursor state evictions
+
+A stream that tracks its cursor per partition keeps one entry per partition in its state, and the
+state is held to 64 KiB (`MAX_CURSOR_STATE_BYTES`). Past the bound a run evicts entries, and two
+events and one counter say what happened. The events are printed on stderr like the others, with
+every field below as a top-level key of the JSON line (read them with `jq`), and are exported to
+OTLP at the levels the process passes.
+
+| Event | Severity | Fields |
+| --- | --- | --- |
+| `runnel_partition_states_evicted` | WARNING | `run_id`, `pipeline_id`, `stream` (the stream's name, when known), `stream_index`, `stream_sha256`, `unresolved`, `oldest`, `state_bytes`, `limit_bytes`, `warning` |
+| `runnel_partition_state_budget_exceeded` | ERROR | `run_id`, `pipeline_id`, `stream`, `stream_index`, `stream_sha256`, `state_bytes`, `limit_bytes`, `warning` |
+
+- `runnel_partition_states_evicted` is one event per stream that evicted something, after a
+  successful extraction. `unresolved` counts entries of partitions the run did not resolve (gone from
+  the parent); `oldest` counts entries of resolved partitions with the oldest cursor, dropped when
+  the unresolved ones were not enough. `state_bytes` is the size of the state that was kept, and
+  `limit_bytes` the bound. The counter `runnel.partition_states.evicted` adds the same two counts
+  under `reason` `unresolved` and `oldest`. The older WARNING `runnel_run_progress` with
+  `partition_states_evicted` is unchanged.
+- `runnel_partition_state_budget_exceeded` is emitted when the run fails because the state cannot
+  fit: a single cursor value is larger than the bound, or what must be kept (the partition being
+  read and a parent's cursor) is. `state_bytes` is the size that did not fit. The run's outcome
+  stays `execution_failed`; a `runnel_run_budget_refused` event with `limit` `unknown` may follow it.
+
+**What to do.** An evicted partition is read again from the start date when it returns, so plain
+`append` can hold repeated rows (see [delivery guarantees](../reference/delivery-guarantees.md)).
+Evicting `unresolved` entries can drop a cursor the run still needs; `oldest` entries are the ones
+least likely to come back soon. In both cases fewer partitions must be tracked at once: narrow
+`incremental.step`, or split the stream. Use `append_deduped` with stable primary keys when repeats
+must collapse. Runnel does not change what it evicts or in which order.
+
+No partition identifier or cursor value is in an event or on a label.
 
 HTTP status classes are `2xx`, `3xx`, `4xx`, `5xx` and `transport_error`. Retry reasons are
 `status`, `transport` and `retry_after`; attempt numbers are bounded by the executor's five-retry
