@@ -320,7 +320,7 @@ fn service_forwards_http_error_and_error_kind_without_url_body_or_message() {
         r#""stream_sha256":"ab12","phase":"run","state":"failed","error_code":"execution_failed","#,
         r#""http_error":{"status":401,"category":"config_error","action":"FAIL","attempts":1,"#,
         r#""retry_exhausted":false,"url":"https://api.invalid/items?token=canary-query","body":"canary-body"},"#,
-        r#""error":{"kind":"auth","message":"canary-message"},"stream":"canary-stream"}"#
+        r#""error":{"kind":"auth","message":"canary-message"},"stream":"orders"}"#
     );
     let mut command = ProcessCommand::new("sh");
     command.args(["-c", &format!("printf '%s\\n' '{line}' >&2")]);
@@ -340,7 +340,8 @@ fn service_forwards_http_error_and_error_kind_without_url_body_or_message() {
         })
     );
     assert_eq!(event["error"], serde_json::json!({"kind": "auth"}));
-    assert!(event.get("stream").is_none());
+    // The stream names the failed stream on every forwarded event, not only on progress.
+    assert_eq!(event["stream"], "orders");
     let serialized = event.to_string();
     assert!(!serialized.contains("canary"), "{serialized}");
     assert!(!serialized.contains("api.invalid"), "{serialized}");
@@ -2468,6 +2469,8 @@ fn a_401_carries_the_challenge_and_neither_it_nor_its_log_holds_the_token() {
     assert_eq!(event["severity"], "WARNING");
     assert_eq!(event["message"], "runnel_serve_unauthorized");
     assert_eq!(event["route"], "other");
+    // The reason is a closed token the service names, never the caller's header.
+    assert_eq!(event["reason"], "token_rejected");
     let known = routes::unauthorized_event(&hyper::Method::POST, "/pubsub", 0);
     assert!(known.contains(r#""route":"/pubsub""#), "{known}");
     // No prefix of the token, from 4 bytes up, appears in the response or the log.
@@ -2564,4 +2567,125 @@ fn serve_auth_rejects_unauthenticated_run_but_allows_probes() {
         &["token-123"],
     );
     assert!(authorized.starts_with("HTTP/1.1 200 OK"), "{authorized}");
+}
+
+/// `runnel.serve.requests` counts each answered request of a service of one pipeline by a closed
+/// outcome, and nothing a request carried.
+#[cfg(feature = "otel")]
+mod request_counter {
+    use super::*;
+    use crate::commands::telemetry::Telemetry;
+    use opentelemetry_sdk::metrics::data::{AggregatedMetrics, MetricData};
+    use opentelemetry_sdk::metrics::{InMemoryMetricExporter, SdkMeterProvider};
+    use std::collections::BTreeMap;
+    use std::io::Write;
+
+    /// `requests`, sent one after another to a service behind a token whose run slot is taken, and
+    /// the counts per outcome that the service exported.
+    fn counted(requests: &[String]) -> BTreeMap<String, u64> {
+        let exporter = InMemoryMetricExporter::default();
+        let meter = SdkMeterProvider::builder()
+            .with_periodic_exporter(exporter.clone())
+            .build();
+        let telemetry = Arc::new(Telemetry::with_providers(Default::default(), meter.clone()));
+        let slots = Arc::new(RunSlots::new(1));
+        let _occupied = slots.try_acquire().unwrap();
+        let (listener, address) = test_listener();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopping = Arc::clone(&stop);
+        let held = Arc::clone(&slots);
+        // The test keeps its own handle: the last one dropped shuts the meter provider down.
+        let served = Arc::clone(&telemetry);
+        let server = thread::spawn(move || {
+            let service = routes::Service::new(
+                Arc::new(test_serve_args()),
+                Arc::new(|_, _| panic!("a refused request must not start a run")),
+                stopping,
+                test_readiness(),
+                ServerLimits::default(),
+            )
+            .with_slots(held)
+            .with_auth(Some(auth::ServeAuth::from_tokens([STRONG_TOKEN]).unwrap()))
+            .with_pipeline_id("orders".to_owned())
+            .with_telemetry(served);
+            server::run_server(
+                listener,
+                Arc::new(service),
+                &Children::default(),
+                SHUTDOWN_GRACE,
+            )
+            .unwrap();
+        });
+        for request in requests {
+            let mut client = std::net::TcpStream::connect(address).unwrap();
+            client.write_all(request.as_bytes()).unwrap();
+            read_http_response(client);
+        }
+        stop.store(true, Ordering::SeqCst);
+        server.join().unwrap();
+        meter.force_flush().unwrap();
+        let exported = exporter.get_finished_metrics().unwrap();
+        let metric = exported
+            .last()
+            .expect("one export")
+            .scope_metrics()
+            .flat_map(|scope| scope.metrics())
+            .find(|metric| metric.name() == "runnel.serve.requests")
+            .expect("the request counter was exported");
+        let AggregatedMetrics::U64(MetricData::Sum(sum)) = metric.data() else {
+            panic!("the request counter is an unsigned sum");
+        };
+        let counts: BTreeMap<String, u64> = sum
+            .data_points()
+            .map(|point| {
+                let labels: Vec<_> = point
+                    .attributes()
+                    .map(|kv| (kv.key.to_string(), kv.value.to_string()))
+                    .collect();
+                assert_eq!(labels.len(), 1, "outcome is the only label: {labels:?}");
+                assert_eq!(labels[0].0, "outcome");
+                (labels[0].1.clone(), point.value())
+            })
+            .collect();
+        drop(telemetry);
+        counts
+    }
+
+    #[test]
+    fn a_busy_a_refused_a_missing_and_a_healthy_request_each_count_under_their_outcome() {
+        let with_token = |line: &str| {
+            format!(
+                "{line} HTTP/1.1\r\nHost: localhost\r\n\
+                 x-runnel-idempotency-key: k1\r\nAuthorization: Bearer {STRONG_TOKEN}\r\n\
+                 Content-Length: 0\r\n\r\n"
+            )
+        };
+        let requests = [
+            // The only run slot is taken: `503 service_busy`, twice.
+            with_token("POST /run"),
+            with_token("POST /run"),
+            // No token: `401`.
+            RUN_REQUEST.to_owned(),
+            // A route that does not exist: `404`.
+            with_token("GET /nowhere"),
+            // A probe answers without a token: `200`.
+            "GET /healthz HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\n\r\n".to_owned(),
+        ];
+        let counts = counted(&requests);
+        assert_eq!(
+            counts,
+            BTreeMap::from([
+                ("not_found".to_owned(), 1),
+                ("ok".to_owned(), 1),
+                ("service_busy".to_owned(), 2),
+                ("unauthorized".to_owned(), 1),
+            ])
+        );
+        for outcome in counts.keys() {
+            assert!(
+                routes::REQUEST_OUTCOMES.contains(&outcome.as_str()),
+                "{outcome} is not a closed outcome"
+            );
+        }
+    }
 }

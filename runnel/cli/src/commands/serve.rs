@@ -1,7 +1,6 @@
 //! `runnel serve`: authenticated on-demand HTTP run requests for a Cloud Run
 //! Service. Each accepted request runs a child `runnel run`.
 use runnel_runtime::exit::{EXIT_NOT_STARTED, EXIT_SUCCESS};
-use runnel_runtime::log::HTTP_ERROR_FIELDS;
 use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -25,6 +24,8 @@ mod multi;
 pub(crate) mod project;
 #[path = "serve/readiness.rs"]
 mod readiness;
+#[path = "serve/relay.rs"]
+mod relay;
 #[path = "serve/routes.rs"]
 mod routes;
 #[path = "serve/server.rs"]
@@ -34,6 +35,7 @@ pub(crate) mod transform;
 #[path = "serve/webhook.rs"]
 mod webhook;
 
+use relay::project_partition_warning;
 #[cfg(test)]
 use server::MAX_IN_FLIGHT_REQUESTS;
 use server::ServerLimits;
@@ -292,6 +294,11 @@ pub(crate) fn serve(mut args: ServeArgs) -> ExitCode {
     let readiness = Arc::new(live_readiness(&loaded, &args));
     let children = Arc::new(Children::default());
     let runner_children = Arc::clone(&children);
+    let telemetry = Arc::new(if maintenance.is_some() {
+        Telemetry::from_environment()
+    } else {
+        Telemetry::disabled()
+    });
     let service = routes::Service::new(
         Arc::clone(&args),
         Arc::new(move |key: &str, args: &ServeArgs| {
@@ -303,12 +310,9 @@ pub(crate) fn serve(mut args: ServeArgs) -> ExitCode {
     )
     .with_interval_policy(interval_policy)
     .with_auth(serve_auth)
-    .with_webhook(webhook.clone());
-    let telemetry = Arc::new(if maintenance.is_some() {
-        Telemetry::from_environment()
-    } else {
-        Telemetry::disabled()
-    });
+    .with_webhook(webhook.clone())
+    .with_pipeline_id(loaded.pipeline_id.clone())
+    .with_telemetry(Arc::clone(&telemetry));
     let worker = maintenance.and_then(|(policy, pass)| {
         spawn_maintenance(
             policy,
@@ -839,26 +843,6 @@ fn run_command(exe: PathBuf, idempotency_key: &str, args: &ServeArgs) -> Option<
     Some(command)
 }
 
-/// The structured events a `run` child writes that the service forwards to its own log. Every other
-/// event of the child is dropped, so a child's free text never reaches the service log.
-const FORWARDED_EVENTS: [&str; 15] = [
-    "runnel_run_lifecycle",
-    "runnel_run_terminal",
-    "runnel_serve_backoff_skipped",
-    "runnel_insecure_transport",
-    "runnel_run_progress",
-    "runnel_partition_retries",
-    "runnel_quality_checks",
-    "runnel_run_budget_refused",
-    "runnel_run_dedup_refused",
-    "runnel_iceberg_full_listing",
-    "runnel_iceberg_publication_pending",
-    "runnel_events_publication",
-    "runnel_panic",
-    "runnel_webhook_listening",
-    "runnel_webhook_counters",
-];
-
 /// Runs `command` as a service child and returns its output. The service reads the child's
 /// stderr itself to forward its structured events, so the `stderr` of the output stays empty. A
 /// failed `run --json` writes its one JSON error object (`{"code":"RNL-…"}`) to stdout, which
@@ -880,95 +864,7 @@ fn service_child_output(
             .lines()
             .map_while(Result::ok)
         {
-            let Ok(mut event) = serde_json::from_str::<serde_json::Value>(&line) else {
-                continue;
-            };
-            let event_name = event["event"]
-                .as_str()
-                .or_else(|| event["message"].as_str())
-                .unwrap_or_default();
-            if !FORWARDED_EVENTS.contains(&event_name) {
-                continue;
-            }
-            let is_progress = event_name == "runnel_run_progress";
-            if let Some(fields) = event.as_object_mut() {
-                fields.retain(|key, _| {
-                    matches!(
-                        key.as_str(),
-                        "severity"
-                            | "level"
-                            | "event"
-                            | "message"
-                            | "run_id"
-                            | "invocation_id"
-                            | "attempt_id"
-                            | "pipeline_id"
-                            | "stream_index"
-                            | "raw_path"
-                            | "raw_name"
-                            | "source_sha256"
-                            | "stream_sha256"
-                            | "phase"
-                            | "state"
-                            | "error_code"
-                            | "error"
-                            | "component"
-                            | "step"
-                            | "diagnostic"
-                            | "transport_kind"
-                            | "streams_selected"
-                            | "output_objects"
-                            | "duration_ms"
-                            | "reused"
-                            | "idle"
-                            | "start_index"
-                            | "failure_streak"
-                            | "backoff_seconds"
-                            | "execution_failure"
-                            | "http_error"
-                            | "panic_message"
-                            | "panic_payload"
-                            | "location"
-                            | "execution_reference"
-                            | "records"
-                            | "pages"
-                            | "checkpoints"
-                            | "elapsed_seconds"
-                            | "dt_partition_count"
-                            | "dt_min"
-                            | "dt_max"
-                            | "dt_partitions"
-                            | "dt_partitions_truncated"
-                            | "files_reused"
-                            | "files_stored"
-                            | "files_skipped"
-                            | "files_deferred"
-                            | "files_failed"
-                            | "files_expired"
-                            | "windows_remaining"
-                            | "partition_states_evicted"
-                            | "partition_retries"
-                            | "process_peak_rss_kib"
-                            | "table"
-                            | "reason"
-                            | "file_key"
-                            | "published"
-                            | "skipped"
-                            | "skip_reason"
-                            | "pending_runs"
-                            | "pending_rows"
-                            | "cursor_run_id"
-                            | "resumed_from"
-                            | "error_object"
-                            | "pending"
-                            | "insecure_http_hosts"
-                            | "insecure_transport_warning"
-                            | "webhook"
-                    ) || (is_progress && key == "stream")
-                });
-                project_partition_warning(fields, "warning");
-                project_error_fields(fields);
-                project_partition_retry_fields(fields);
+            if let Some(event) = relay::forwarded_event(&line) {
                 forward(event);
             }
         }
@@ -978,93 +874,6 @@ fn service_child_output(
     drop(registered);
     let _ = logs.join();
     output
-}
-
-/// Retry telemetry forwards only the closed counter names and unsigned counts, never partition
-/// values or arbitrary fields a child might include alongside them.
-fn project_partition_retry_fields(fields: &mut serde_json::Map<String, serde_json::Value>) {
-    let Some(serde_json::Value::Object(mut report)) = fields.remove("partition_retries") else {
-        return;
-    };
-    let dropped = report.remove("dropped");
-    report.retain(|key, value| {
-        matches!(
-            key.as_str(),
-            "retried" | "landed_late" | "owed" | "postponed" | "pending"
-        ) && value.as_u64().is_some()
-    });
-    if let Some(serde_json::Value::Object(mut dropped)) = dropped {
-        dropped.retain(|key, value| {
-            matches!(key.as_str(), "retention" | "overflow" | "gone" | "disabled")
-                && value.as_u64().is_some()
-        });
-        if !dropped.is_empty() {
-            report.insert("dropped".into(), serde_json::Value::Object(dropped));
-        }
-    }
-    fields.insert(
-        "partition_retries".into(),
-        serde_json::Value::Object(report),
-    );
-}
-
-/// Reduces `http_error` and `error` to their forwarded keys, and keeps `component`, `step`,
-/// `diagnostic`, `transport_kind` and `reason` only when they are closed safe tokens. `file_key`,
-/// the key of the object a file-landing refusal names, is kept only when it is 1 to 256 bytes of
-/// printable ASCII with no control character. Values of another shape are dropped.
-fn project_error_fields(fields: &mut serde_json::Map<String, serde_json::Value>) {
-    for (key, keep) in [
-        ("http_error", &HTTP_ERROR_FIELDS[..]),
-        ("error", &["kind"][..]),
-    ] {
-        if let Some(serde_json::Value::Object(object)) = fields.remove(key) {
-            let kept = object
-                .into_iter()
-                .filter(|(name, _)| keep.contains(&name.as_str()))
-                .collect();
-            fields.insert(key.into(), serde_json::Value::Object(kept));
-        }
-    }
-    for key in [
-        "component",
-        "step",
-        "diagnostic",
-        "transport_kind",
-        "reason",
-    ] {
-        let valid = fields
-            .get(key)
-            .and_then(serde_json::Value::as_str)
-            .is_some_and(runnel_core::sources::failure::is_safe_token);
-        if !valid {
-            fields.remove(key);
-        }
-    }
-    let forwardable_key = fields
-        .get("file_key")
-        .and_then(serde_json::Value::as_str)
-        .is_some_and(runnel_core::sources::failure::is_forwardable_file_key);
-    if !forwardable_key {
-        fields.remove("file_key");
-    }
-}
-
-fn project_partition_warning(
-    fields: &mut serde_json::Map<String, serde_json::Value>,
-    warning_key: &str,
-) {
-    if fields
-        .get("partition_states_evicted")
-        .and_then(serde_json::Value::as_u64)
-        .is_some_and(|count| count > 0)
-    {
-        fields.insert(
-            warning_key.into(),
-            serde_json::json!(runnel_core::execution::PARTITION_STATE_EVICTION_WARNING),
-        );
-    } else {
-        fields.remove("partition_states_evicted");
-    }
 }
 
 pub(crate) fn project_service_output(

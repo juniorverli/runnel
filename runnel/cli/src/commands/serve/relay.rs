@@ -1,0 +1,364 @@
+//! What `runnel serve` forwards of the events a `run` child writes on stderr. The service keeps a
+//! closed list of event names and, for each, a closed set of fields whose values it checks: a safe
+//! token, an unsigned count, a flag, a printable key or a bounded line of advice. A field or a value
+//! of another shape is dropped, so no free text, record value, URL or credential of the child
+//! reaches the service log.
+use runnel_runtime::log::HTTP_ERROR_FIELDS;
+
+/// The structured events a `run` child writes that the service forwards to its own log. Every other
+/// event of the child is dropped, so a child's free text never reaches the service log.
+pub(super) const FORWARDED_EVENTS: [&str; 22] = [
+    "runnel_run_lifecycle",
+    "runnel_run_terminal",
+    "runnel_serve_backoff_skipped",
+    "runnel_insecure_transport",
+    "runnel_run_progress",
+    "runnel_partition_retries",
+    "runnel_quality_checks",
+    "runnel_run_budget_refused",
+    "runnel_run_dedup_refused",
+    "runnel_iceberg_full_listing",
+    "runnel_iceberg_publication_pending",
+    "runnel_events_publication",
+    "runnel_panic",
+    "runnel_webhook_listening",
+    "runnel_webhook_counters",
+    "runnel_run_index_collection",
+    "runnel_raw_folder_refused",
+    "runnel_flat_parts_publication_pending",
+    "runnel_store_etag_unreadable",
+    "runnel_partition_states_evicted",
+    "runnel_partition_state_budget_exceeded",
+    "runnel_file_retry",
+];
+
+/// The fields only the two partition-state eviction events carry. Every other forwarded event drops
+/// them, so a field of another event never passes as one of these.
+pub(super) const EVICTION_EVENT_FIELDS: [&str; 5] = [
+    "unresolved",
+    "oldest",
+    "state_bytes",
+    "limit_bytes",
+    "warning",
+];
+
+/// The longest advice text (`remedy`, `operator_action`, `warning`) an event forwards, in bytes.
+const ADVICE_TEXT_MAX_BYTES: usize = 512;
+
+/// The event `line`, one line of a child's stderr, becomes in the service log, or `None` when the
+/// line is not JSON or is not one of the [`FORWARDED_EVENTS`].
+pub(super) fn forwarded_event(line: &str) -> Option<serde_json::Value> {
+    let mut event = serde_json::from_str::<serde_json::Value>(line).ok()?;
+    let event_name = event["event"]
+        .as_str()
+        .or_else(|| event["message"].as_str())
+        .unwrap_or_default();
+    if !FORWARDED_EVENTS.contains(&event_name) {
+        return None;
+    }
+    let eviction_event = matches!(
+        event_name,
+        "runnel_partition_states_evicted" | "runnel_partition_state_budget_exceeded"
+    );
+    let etag_event = event_name == "runnel_store_etag_unreadable";
+    if let Some(fields) = event.as_object_mut() {
+        // The etag refusal names `unknown form` with a space, which the closed-token check
+        // below would drop, so the three values the producer writes are kept apart.
+        let etag_reason = etag_event
+            .then(|| fields.get("reason").cloned())
+            .flatten()
+            .filter(|reason| matches!(reason.as_str(), Some("missing" | "weak" | "unknown form")));
+        fields.retain(|key, _| {
+            matches!(
+                key.as_str(),
+                "severity"
+                    | "level"
+                    | "event"
+                    | "message"
+                    | "run_id"
+                    | "invocation_id"
+                    | "attempt_id"
+                    | "pipeline_id"
+                    | "stream_index"
+                    | "raw_path"
+                    | "raw_name"
+                    | "source_sha256"
+                    | "stream_sha256"
+                    | "phase"
+                    | "state"
+                    | "error_code"
+                    | "error"
+                    | "component"
+                    | "step"
+                    | "diagnostic"
+                    | "transport_kind"
+                    | "streams_selected"
+                    | "output_objects"
+                    | "duration_ms"
+                    | "reused"
+                    | "idle"
+                    | "start_index"
+                    | "failure_streak"
+                    | "backoff_seconds"
+                    | "execution_failure"
+                    | "http_error"
+                    | "panic_message"
+                    | "panic_payload"
+                    | "location"
+                    | "execution_reference"
+                    | "records"
+                    | "pages"
+                    | "checkpoints"
+                    | "elapsed_seconds"
+                    | "dt_partition_count"
+                    | "dt_min"
+                    | "dt_max"
+                    | "dt_partitions"
+                    | "dt_partitions_truncated"
+                    | "files_reused"
+                    | "files_stored"
+                    | "files_skipped"
+                    | "files_deferred"
+                    | "files_failed"
+                    | "files_expired"
+                    | "windows_remaining"
+                    | "partition_states_evicted"
+                    | "partition_retries"
+                    | "process_peak_rss_kib"
+                    | "table"
+                    | "reason"
+                    | "file_key"
+                    | "published"
+                    | "skipped"
+                    | "skip_reason"
+                    | "pending_runs"
+                    | "pending_rows"
+                    | "cursor_run_id"
+                    | "resumed_from"
+                    | "error_object"
+                    | "pending"
+                    | "insecure_http_hosts"
+                    | "insecure_transport_warning"
+                    | "webhook"
+                    | "stream"
+                    | "history_error"
+                    | "code"
+                    | "limit"
+                    | "remedy"
+                    | "dedup_buffer_limit_bytes"
+                    | "spill_configured"
+                    | "deleted"
+                    | "failed"
+                    | "operator_action"
+                    | "provider"
+                    | "operation"
+                    | "object"
+                    | "storage_class"
+                    | "stage"
+                    | "attempt"
+                    | "max_attempts"
+                    | "worker_errors"
+            ) || (eviction_event && EVICTION_EVENT_FIELDS.contains(&key.as_str()))
+        });
+        project_partition_warning(fields, "warning");
+        project_error_fields(fields);
+        project_relay_fields(fields);
+        if let Some(reason) = etag_reason {
+            fields.insert("reason".into(), reason);
+        }
+        project_partition_retry_fields(fields);
+        return Some(event);
+    }
+    None
+}
+
+/// The names of a `history_error` object that leave the process: the failure class and three
+/// counters.
+const HISTORY_ERROR_FIELDS: [&str; 4] = [
+    "failure",
+    "segment_sequence",
+    "segments_verified",
+    "elapsed_ms",
+];
+
+/// The fields a forwarded event carries beyond those `project_error_fields` checks. Each value is
+/// kept only in its closed shape: `code`, `limit`, `provider`, `operation`, `storage_class` and
+/// `stage` as safe tokens,
+/// counts as unsigned numbers, `spill_configured` as a flag, `object` and `stream` as a printable key, the
+/// advice texts (`remedy`, `operator_action`, `warning`) as bounded printable ASCII, and
+/// `history_error` as its failure class and counters. A value of another shape is dropped.
+fn project_relay_fields(fields: &mut serde_json::Map<String, serde_json::Value>) {
+    for key in [
+        "code",
+        "limit",
+        "provider",
+        "operation",
+        "storage_class",
+        "stage",
+    ] {
+        let valid = fields
+            .get(key)
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(runnel_core::sources::failure::is_safe_token);
+        if !valid {
+            fields.remove(key);
+        }
+    }
+    for key in [
+        "dedup_buffer_limit_bytes",
+        "deleted",
+        "failed",
+        "attempt",
+        "max_attempts",
+        "worker_errors",
+        "unresolved",
+        "oldest",
+        "state_bytes",
+        "limit_bytes",
+    ] {
+        if fields.get(key).is_some_and(|value| !value.is_u64()) {
+            fields.remove(key);
+        }
+    }
+    if fields
+        .get("spill_configured")
+        .is_some_and(|value| !value.is_boolean())
+    {
+        fields.remove("spill_configured");
+    }
+    for key in ["object", "stream"] {
+        if fields.get(key).is_some_and(|value| {
+            !value
+                .as_str()
+                .is_some_and(runnel_core::sources::failure::is_forwardable_file_key)
+        }) {
+            fields.remove(key);
+        }
+    }
+    for key in ["remedy", "operator_action", "warning"] {
+        if fields
+            .get(key)
+            .is_some_and(|value| !value.as_str().is_some_and(is_advice_text))
+        {
+            fields.remove(key);
+        }
+    }
+    if let Some(value) = fields.remove("history_error")
+        && let serde_json::Value::Object(object) = value
+    {
+        let kept: serde_json::Map<String, serde_json::Value> = object
+            .into_iter()
+            .filter(|(name, value)| {
+                HISTORY_ERROR_FIELDS.contains(&name.as_str())
+                    && match name.as_str() {
+                        "failure" => value
+                            .as_str()
+                            .is_some_and(runnel_core::sources::failure::is_safe_token),
+                        _ => value.is_u64(),
+                    }
+            })
+            .collect();
+        if !kept.is_empty() {
+            fields.insert("history_error".into(), serde_json::Value::Object(kept));
+        }
+    }
+}
+
+/// Whether `text` may be forwarded as advice: 1 to [`ADVICE_TEXT_MAX_BYTES`] bytes, every byte
+/// printable ASCII, so no control character, line break or non-ASCII text reaches a log.
+fn is_advice_text(text: &str) -> bool {
+    !text.is_empty()
+        && text.len() <= ADVICE_TEXT_MAX_BYTES
+        && text.bytes().all(|byte| (0x20..=0x7e).contains(&byte))
+}
+
+/// Retry telemetry forwards only the closed counter names and unsigned counts, never partition
+/// values or arbitrary fields a child might include alongside them.
+fn project_partition_retry_fields(fields: &mut serde_json::Map<String, serde_json::Value>) {
+    let Some(serde_json::Value::Object(mut report)) = fields.remove("partition_retries") else {
+        return;
+    };
+    let dropped = report.remove("dropped");
+    report.retain(|key, value| {
+        matches!(
+            key.as_str(),
+            "retried" | "landed_late" | "owed" | "postponed" | "pending"
+        ) && value.as_u64().is_some()
+    });
+    if let Some(serde_json::Value::Object(mut dropped)) = dropped {
+        dropped.retain(|key, value| {
+            matches!(key.as_str(), "retention" | "overflow" | "gone" | "disabled")
+                && value.as_u64().is_some()
+        });
+        if !dropped.is_empty() {
+            report.insert("dropped".into(), serde_json::Value::Object(dropped));
+        }
+    }
+    fields.insert(
+        "partition_retries".into(),
+        serde_json::Value::Object(report),
+    );
+}
+
+/// Reduces `http_error` and `error` to their forwarded keys, and keeps `component`, `step`,
+/// `diagnostic`, `transport_kind` and `reason` only when they are closed safe tokens. `file_key`,
+/// the key of the object a file-landing refusal names, is kept only when it is 1 to 256 bytes of
+/// printable ASCII with no control character. Values of another shape are dropped.
+fn project_error_fields(fields: &mut serde_json::Map<String, serde_json::Value>) {
+    for (key, keep) in [
+        ("http_error", &HTTP_ERROR_FIELDS[..]),
+        ("error", &["kind"][..]),
+    ] {
+        if let Some(serde_json::Value::Object(object)) = fields.remove(key) {
+            let kept = object
+                .into_iter()
+                .filter(|(name, _)| keep.contains(&name.as_str()))
+                .collect();
+            fields.insert(key.into(), serde_json::Value::Object(kept));
+        }
+    }
+    for key in [
+        "component",
+        "step",
+        "diagnostic",
+        "transport_kind",
+        "reason",
+    ] {
+        let valid = fields
+            .get(key)
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(runnel_core::sources::failure::is_safe_token);
+        if !valid {
+            fields.remove(key);
+        }
+    }
+    let forwardable_key = fields
+        .get("file_key")
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(runnel_core::sources::failure::is_forwardable_file_key);
+    if !forwardable_key {
+        fields.remove("file_key");
+    }
+}
+
+pub(super) fn project_partition_warning(
+    fields: &mut serde_json::Map<String, serde_json::Value>,
+    warning_key: &str,
+) {
+    if fields
+        .get("partition_states_evicted")
+        .and_then(serde_json::Value::as_u64)
+        .is_some_and(|count| count > 0)
+    {
+        fields.insert(
+            warning_key.into(),
+            serde_json::json!(runnel_core::execution::PARTITION_STATE_EVICTION_WARNING),
+        );
+    } else {
+        fields.remove("partition_states_evicted");
+    }
+}
+
+#[cfg(test)]
+#[path = "../../../tests/unit/commands/serve/relay_tests.rs"]
+mod tests;
