@@ -73,6 +73,18 @@ fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
 
+/// The text `stderr` holds without the `runnel_run_start_failed` event line that follows the text
+/// diagnostic of a command that could not start. These rows pin the text diagnostic byte for byte;
+/// the event has its own test.
+fn without_start_event(stderr: &str) -> String {
+    stderr
+        .split_inclusive('\n')
+        .filter(|line| {
+            !(line.starts_with("{\"") && line.contains("\"event\":\"runnel_run_start_failed\""))
+        })
+        .collect()
+}
+
 /// An empty directory to run in, for the rows that name files that do not exist.
 fn empty_dir(name: &str) -> PathBuf {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("transform-run-empty-{name}"));
@@ -88,7 +100,7 @@ fn a_run_without_inputs_refuses_with_the_input_selection_code_and_exit_code_2() 
     assert_eq!(output.status.code(), Some(2));
     assert_eq!(text(&output.stdout), "");
     assert_eq!(
-        text(&output.stderr),
+        without_start_event(&text(&output.stderr)),
         "configuration_invalid\nRNL-CLI-PIPELINE-REQUIRED [pipeline] Provide --pipeline.\n"
     );
     // A failed `--json` run prints its error document on stdout and the code as text on stderr.
@@ -99,7 +111,7 @@ fn a_run_without_inputs_refuses_with_the_input_selection_code_and_exit_code_2() 
         "{\"code\":\"configuration_invalid\",\"diagnostics\":[{\"code\":\"RNL-CLI-PIPELINE-REQUIRED\",\"document\":\"pipeline\",\"message\":\"Provide --pipeline.\",\"path\":\"\"}],\"hint\":\"Run runnel validate against the same pipeline and fix the diagnostics.\"}\n"
     );
     assert_eq!(
-        text(&output.stderr),
+        without_start_event(&text(&output.stderr)),
         "configuration_invalid\nRNL-CLI-PIPELINE-REQUIRED [pipeline] Provide --pipeline.\n"
     );
 }
@@ -111,7 +123,7 @@ fn a_missing_document_refuses_with_the_file_read_code_and_exit_code_2() {
     assert_eq!(output.status.code(), Some(2));
     assert_eq!(text(&output.stdout), "");
     assert_eq!(
-        text(&output.stderr),
+        without_start_event(&text(&output.stderr)),
         "configuration_invalid\nRNL-FILE-READ [pipeline] Document file could not be read.\n"
     );
 }
@@ -168,7 +180,11 @@ fn an_invalid_idempotency_key_max_runs_deadline_and_a_wrong_pin_stop_the_run_wit
             text(&output.stderr)
         );
         assert_eq!(text(&output.stdout), stdout, "{args:?}");
-        assert_eq!(text(&output.stderr), stderr, "{args:?}");
+        assert_eq!(
+            without_start_event(&text(&output.stderr)),
+            stderr,
+            "{args:?}"
+        );
     }
 }
 
@@ -361,4 +377,27 @@ fn transform_run_help_describes_memory_flag_without_removed_limit_flags_or_runne
         !help.contains("the other commands") && !help.contains("serve"),
         "shared flag help must stay neutral across tools: {help}"
     );
+}
+
+#[test]
+fn a_command_that_cannot_start_also_writes_one_error_event_with_its_class() {
+    let dir = empty_dir("start-event");
+    let output = transform(&["run"], &[], &dir);
+    assert_eq!(output.status.code(), Some(2));
+    let stderr = text(&output.stderr);
+    let events: Vec<serde_json::Value> = stderr
+        .lines()
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .filter(|event: &serde_json::Value| event["event"] == "runnel_run_start_failed")
+        .collect();
+    assert_eq!(events.len(), 1, "{stderr}");
+    let event = &events[0];
+    assert_eq!(event["severity"], "ERROR", "{event}");
+    assert_eq!(event["error_code"], "configuration_invalid", "{event}");
+    assert_eq!(event["reason"], "validation", "{event}");
+    assert_eq!(event["component"], "run", "{event}");
+    assert_eq!(event["step"], "start", "{event}");
+    assert_eq!(event["exit_code"], 2, "{event}");
+    // The text diagnostic comes first and is unchanged.
+    assert!(stderr.starts_with("configuration_invalid\n"), "{stderr}");
 }

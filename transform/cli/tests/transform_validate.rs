@@ -261,8 +261,13 @@ fn the_document_flags_of_transform_run_load_the_documents_with_the_same_diagnost
     let alone = transform(&["validate", "--pipeline", "pipeline.yaml"], &project.dir);
     let run_alone = transform(&["run", "--pipeline", "pipeline.yaml"], &project.dir);
     assert_eq!(alone.status.code(), Some(2));
+    // The event line a refused start also writes is not part of the text diagnostic.
+    let run_stderr: String = text(&run_alone.stderr)
+        .split_inclusive('\n')
+        .filter(|line| !line.contains("\"event\":\"runnel_run_start_failed\""))
+        .collect();
     assert_eq!(
-        text(&run_alone.stderr),
+        run_stderr,
         format!("configuration_invalid\n{}", text(&alone.stderr))
     );
 }
