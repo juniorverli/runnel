@@ -415,3 +415,84 @@ fn a_sink_whose_client_cannot_be_built_is_reported_as_a_client_failure() {
     });
     assert_eq!(provider.open(QUANTUM).err(), Some(FileSinkError::Client));
 }
+
+#[test]
+fn each_repeat_of_a_failed_read_is_said_with_its_stage_and_the_class_of_the_answer() {
+    use runnel_core::file_download::{FileStage, SinkRetry, StorageClass};
+    let fake = Arc::new(FakeGcs::start());
+    let mut sink = sinks(&fake, "run-1").open(QUANTUM).unwrap();
+    fake.state.lock().unwrap().fail_metadata_reads = vec![429, 503];
+    assert_eq!(sink.existing(NAME), Ok(None));
+    let retry = |class, attempt| SinkRetry {
+        stage: FileStage::Lookup,
+        class,
+        attempt,
+        max_attempts: 4,
+    };
+    assert_eq!(
+        sink.take_retries(),
+        [
+            retry(StorageClass::RateLimited, 1),
+            retry(StorageClass::Server, 2)
+        ]
+    );
+    // Said once, and a call that ended well has no class.
+    assert!(sink.take_retries().is_empty());
+    assert_eq!(sink.storage_class(), None);
+}
+
+#[test]
+fn a_read_that_keeps_failing_ends_with_the_class_of_its_last_answer() {
+    use runnel_core::file_download::{FileStage, StorageClass};
+    for (status, class) in [
+        (403, StorageClass::Forbidden),
+        (429, StorageClass::RateLimited),
+        (503, StorageClass::Server),
+    ] {
+        let fake = Arc::new(FakeGcs::start());
+        let mut sink = sinks(&fake, "run-1").open(QUANTUM).unwrap();
+        fake.state.lock().unwrap().fail_metadata_reads = vec![status; 4];
+        assert_eq!(sink.existing(NAME), Err(FileSinkError::Storage), "{status}");
+        assert_eq!(sink.storage_class(), Some(class), "{status}");
+        let retries = sink.take_retries();
+        // Three repeats of four attempts, every one of them the lookup's.
+        assert_eq!(retries.len(), 3, "{status}");
+        assert!(
+            retries
+                .iter()
+                .all(|retry| retry.stage == FileStage::Lookup && retry.class == class),
+            "{status}: {retries:?}"
+        );
+        assert_eq!(
+            retries
+                .iter()
+                .map(|retry| retry.attempt)
+                .collect::<Vec<_>>(),
+            [1, 2, 3]
+        );
+    }
+}
+
+#[test]
+fn an_upload_the_store_refuses_is_one_attempt_with_its_class_and_no_retry() {
+    use runnel_core::file_download::StorageClass;
+    let fake = Arc::new(FakeGcs::start());
+    let mut sink = sinks(&fake, "run-1").open(QUANTUM).unwrap();
+    fake.state.lock().unwrap().fail_uploads = vec![403];
+    let outcome = sink.create(
+        &request(NAME),
+        &mut Pattern {
+            left: 1000,
+            fail_after: None,
+            read: 0,
+        },
+    );
+    assert_eq!(outcome.err(), Some(FileSinkError::Storage));
+    assert_eq!(sink.storage_class(), Some(StorageClass::Forbidden));
+    assert!(
+        sink.take_retries().is_empty(),
+        "the create is not repeated by the sink"
+    );
+    // The one refusal was the only request the store saw for the upload.
+    assert!(fake.state.lock().unwrap().fail_uploads.is_empty());
+}

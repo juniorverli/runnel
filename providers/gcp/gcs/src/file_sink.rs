@@ -25,9 +25,12 @@
 //! `Unavailable`.
 use runnel_core::execution::FileSinkProvider;
 use runnel_core::file_download::{
-    CreatedFile, ExistingFile, FileCreate, FileObject, FileSink, FileSinkError,
+    CreatedFile, ExistingFile, FileCreate, FileObject, FileSink, FileSinkError, FileStage,
+    SinkRetry, StorageClass,
 };
-use runnel_gcs_client::{GoogleStorageClient, ObjectError, ObjectMetadata, StreamingUpload};
+use runnel_gcs_client::{
+    GoogleStorageClient, ObjectError, ObjectMetadata, StreamingUpload, take_storage_class,
+};
 use std::collections::HashMap;
 use std::io::Read;
 use std::sync::Arc;
@@ -89,6 +92,9 @@ impl FileSinkProvider for GcsFileSinks {
             run_id: self.run_id.clone(),
             chunk_bytes: upload_chunk_bytes,
             created: None,
+            stage: FileStage::Lookup,
+            retries: Vec::new(),
+            last_class: None,
         }))
     }
 }
@@ -104,6 +110,12 @@ pub struct GcsFileSink {
     /// The object the last `create` made, so `seal` patches the exact generation and
     /// metageneration without another read.
     created: Option<(String, ObjectMetadata)>,
+    /// The stage of the call in progress, so a repeat inside it is said with its stage.
+    stage: FileStage,
+    /// The repeats the call in progress made, kept for [`FileSink::take_retries`].
+    retries: Vec<SinkRetry>,
+    /// The class of the store's answer to the last failed call, for [`FileSink::storage_class`].
+    last_class: Option<StorageClass>,
 }
 
 /// What a storage error says to the stage. Every storage error keeps its own label, so a failed
@@ -120,7 +132,34 @@ fn map_error(error: ObjectError) -> FileSinkError {
     }
 }
 
+/// The class of the store's answer behind `error`. A storage error that carries none (a client that
+/// could not be built) is `other`; errors that are not an answer of the store have no class.
+fn class_of(error: ObjectError) -> Option<StorageClass> {
+    match error {
+        ObjectError::Storage => Some(take_storage_class().unwrap_or(StorageClass::Other)),
+        ObjectError::Deadline => Some(StorageClass::Timeout),
+        ObjectError::Conflict => Some(StorageClass::Precondition),
+        ObjectError::NotFound => Some(StorageClass::NotFound),
+        ObjectError::InvalidInput | ObjectError::Source | ObjectError::Integrity => None,
+    }
+}
+
 impl GcsFileSink {
+    /// Start a call of `stage`: forget what the last call said, so each call reports its own repeats
+    /// and its own class.
+    fn begin(&mut self, stage: FileStage) {
+        self.stage = stage;
+        self.retries.clear();
+        self.last_class = None;
+        let _ = take_storage_class();
+    }
+
+    /// Record the class of `result`, when it is an error. The caller returns `result` unchanged.
+    fn track<T>(&mut self, result: Result<T, ObjectError>) -> Result<T, ObjectError> {
+        self.last_class = result.as_ref().err().and_then(|error| class_of(*error));
+        result
+    }
+
     /// Repeat a read or a fenced mutation. The upload itself consumes a reader and is
     /// handled by the resumable upload implementation.
     ///
@@ -132,6 +171,10 @@ impl GcsFileSink {
     /// repeated, and the error that ends the retries is the call's own. `Client` is reported only by
     /// the provider, when no client can be built to open the sink.
     ///
+    /// Each repeat is kept with its stage, its class and its number, and the stage says it once the
+    /// call has ended (see [`FileSink::take_retries`]). The upload is not repeated here: it consumes
+    /// its reader and stays a single attempt.
+    ///
     /// Worst case of one call: four attempts, each bounded by the timeout the operation gives its
     /// call, plus 0.7 s of pauses. For a metadata read or patch that is 4 x `METADATA_TIMEOUT`
     /// (4 x 30 s) + 0.7 s = 120.7 s; for the digest read it is 4 x 300 s + 0.7 s = 1,200.7 s. Where
@@ -140,16 +183,28 @@ impl GcsFileSink {
         &mut self,
         mut operation: impl FnMut(&mut GoogleStorageClient, &str) -> Result<T, ObjectError>,
     ) -> Result<T, ObjectError> {
-        let mut result = operation(&mut self.client, &self.bucket);
-        for delay in STORAGE_BACKOFF_MS {
+        let max_attempts = u32::try_from(STORAGE_BACKOFF_MS.len() + 1).unwrap_or(u32::MAX);
+        let _ = take_storage_class();
+        let first = operation(&mut self.client, &self.bucket);
+        let mut result = self.track(first);
+        for (made, delay) in (1_u32..).zip(STORAGE_BACKOFF_MS) {
             if !matches!(result, Err(ObjectError::Storage | ObjectError::Deadline)) {
                 break;
+            }
+            if let Some(class) = self.last_class {
+                self.retries.push(SinkRetry {
+                    stage: self.stage,
+                    class,
+                    attempt: made,
+                    max_attempts,
+                });
             }
             std::thread::sleep(Duration::from_millis(delay));
             if let Ok(client) = (self.client_factory)() {
                 self.client = client;
             }
-            result = operation(&mut self.client, &self.bucket);
+            let repeated = operation(&mut self.client, &self.bucket);
+            result = self.track(repeated);
         }
         result
     }
@@ -179,6 +234,7 @@ impl GcsFileSink {
         source: &mut (dyn Read + Send),
         replacement: Option<&ExistingFile>,
     ) -> Result<CreatedFile, FileSinkError> {
+        self.begin(FileStage::Upload);
         let object = self.object(request.name);
         let options = StreamingUpload {
             chunk_bytes: self.chunk_bytes,
@@ -189,7 +245,7 @@ impl GcsFileSink {
                 (LAST_RUN_METADATA.to_owned(), self.run_id.clone()),
             ]),
         };
-        let stored = if let Some(existing) = replacement {
+        let uploaded = if let Some(existing) = replacement {
             if existing.bytes != 0 || existing.path != self.uri(&object) {
                 return Err(FileSinkError::InvalidInput);
             }
@@ -213,8 +269,8 @@ impl GcsFileSink {
                 options,
                 request.timeout,
             )
-        }
-        .map_err(map_error)?;
+        };
+        let stored = self.track(uploaded).map_err(map_error)?;
         let created = CreatedFile {
             path: self.uri(&object),
             generation: Some(stored.generation),
@@ -270,12 +326,14 @@ impl GcsFileSink {
         }
         // Another writer changed the object's metadata every time: the store refused the update
         // under its preconditions on each attempt.
+        self.last_class = Some(StorageClass::Precondition);
         Err(FileSinkError::Storage)
     }
 }
 
 impl FileSink for GcsFileSink {
     fn existing(&mut self, name: &str) -> Result<Option<ExistingFile>, FileSinkError> {
+        self.begin(FileStage::Lookup);
         let object = self.object(name);
         let found = self.metadata(&object)?;
         Ok(found.map(|found| ExistingFile {
@@ -288,6 +346,7 @@ impl FileSink for GcsFileSink {
     }
 
     fn touch(&mut self, file: &ExistingFile) -> Result<(), FileSinkError> {
+        self.begin(FileStage::Adopt);
         let object = self.object_of_path(&file.path)?;
         let current = self
             .metadata(&object)?
@@ -299,6 +358,7 @@ impl FileSink for GcsFileSink {
     }
 
     fn adopt(&mut self, file: &ExistingFile, max_bytes: u64) -> Result<FileObject, FileSinkError> {
+        self.begin(FileStage::Adopt);
         let object = self.object_of_path(&file.path)?;
         let generation = file.generation.ok_or(FileSinkError::InvalidInput)?;
         let (bytes, sha256) = self
@@ -359,6 +419,7 @@ impl FileSink for GcsFileSink {
         bytes: u64,
         content_type: &str,
     ) -> Result<FileObject, FileSinkError> {
+        self.begin(FileStage::Seal);
         let object = self.object_of_path(&created.path)?;
         let generation = created.generation.ok_or(FileSinkError::InvalidInput)?;
         let stored = match self.created.take() {
@@ -382,6 +443,14 @@ impl FileSink for GcsFileSink {
             sha256: sha256.to_owned(),
             content_type: Some(content_type.to_owned()),
         })
+    }
+
+    fn take_retries(&mut self) -> Vec<SinkRetry> {
+        std::mem::take(&mut self.retries)
+    }
+
+    fn storage_class(&self) -> Option<StorageClass> {
+        self.last_class
     }
 }
 
