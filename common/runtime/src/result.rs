@@ -149,6 +149,24 @@ pub fn emit_run_log_events(loaded: &ValidatedConfiguration, event: RunLogEvent<'
     }
 }
 
+/// Whether a lifecycle `state` is a failure the event describes with its closed `component`,
+/// `step` and `diagnostic`: `failed`, and `unknown`, where the commit pointer write may or may not
+/// have applied. A cancellation is not an error and carries no object.
+pub fn is_failure_state(state: &str) -> bool {
+    matches!(state, "failed" | "unknown")
+}
+
+/// The severity of a lifecycle `state`: ERROR for `failed`, `cancelled` and `unknown` (an operator
+/// must look at an `unknown` outcome: re-run with the same idempotency key to converge), INFO for
+/// every other state (`succeeded`, `reused`, `idle`).
+fn state_severity(state: &str) -> &'static str {
+    if is_failure_state(state) || state == "cancelled" {
+        "ERROR"
+    } else {
+        "INFO"
+    }
+}
+
 /// Builds a `runnel_run_lifecycle` JSON log event.
 #[allow(clippy::too_many_arguments)]
 pub fn run_lifecycle_event(
@@ -167,7 +185,7 @@ pub fn run_lifecycle_event(
     step_failure: Option<&runnel_core::sources::failure::StepFailure>,
 ) -> Value {
     let mut event = serde_json::json!({
-        "severity": if state == "failed" || state == "cancelled" { "ERROR" } else { "INFO" },
+        "severity": state_severity(state),
         "message": "runnel_run_lifecycle",
         "run_id": run_id,
         "invocation_id": invocation_id,
@@ -186,10 +204,10 @@ pub fn run_lifecycle_event(
     if let Some(failure) = execution_failure {
         event["execution_failure"] = serde_json::json!(failure);
     }
-    // A failure names its class for monitors, plus the closed component, step, and diagnostic code
-    // where it stopped (no record, URL, or provider text). A cancellation is not an error and
-    // carries no object.
-    if state == "failed" {
+    // A failure, and an `unknown` outcome, names its class for monitors, plus the closed component,
+    // step, and diagnostic code where it stopped (no record, URL, or provider text). A cancellation
+    // is not an error and carries no object.
+    if is_failure_state(state) {
         let kind = http_error.map_or("other", SourceHttpDiagnostic::kind);
         event["error"] = serde_json::json!({ "kind": kind });
         let fallback;
@@ -292,7 +310,7 @@ pub fn run_terminal_event(
     event: &RunTerminalEvent<'_>,
 ) -> Value {
     let mut payload = serde_json::json!({
-        "severity": if event.state == "failed" || event.state == "cancelled" { "ERROR" } else { "INFO" },
+        "severity": state_severity(event.state),
         "message": "runnel_run_terminal",
         "run_id": event.run_id,
         "invocation_id": event.invocation_id,
@@ -324,7 +342,7 @@ pub fn run_terminal_event(
     if let Some(kib) = resources::peak_rss_kib() {
         payload["process_peak_rss_kib"] = serde_json::json!(kib);
     }
-    if event.state == "failed" {
+    if is_failure_state(event.state) {
         let kind = event.http_error.map_or("other", SourceHttpDiagnostic::kind);
         payload["error"] = serde_json::json!({ "kind": kind });
         let fallback;
@@ -730,7 +748,70 @@ pub fn print_run_error_with_history(
     }
 }
 
-/// Prints a pre-start error and returns exit code `2` (`EXIT_NOT_STARTED`).
+/// The closed classes of a start failure (exit code `2`): the `reason` of the
+/// `runnel_run_start_failed` event and the `class` label of the start-failure counter.
+pub const START_FAILURE_CLASSES: [&str; 8] = [
+    "validation",
+    "configuration",
+    "arguments",
+    "secrets",
+    "webhook",
+    "resources",
+    "environment",
+    "other",
+];
+
+/// The class of a start failure by its stable `code`. A failure that carries diagnostics of the
+/// document (`has_details`) is `validation`. Any code not listed is `other`.
+pub fn start_failure_class(code: &str, has_details: bool) -> &'static str {
+    if has_details {
+        return "validation";
+    }
+    match code {
+        "configuration_invalid"
+        | "manifest_config_mismatch"
+        | "RNL-RUN-PIPELINE-CONFIG-MISMATCH" => "configuration",
+        "RNL-RUN-IDEMPOTENCY-KEY-INVALID" | "deadline_invalid" | "RNL-RUN-MAX-RUNS-INVALID" => {
+            "arguments"
+        }
+        "RNL-SECRET-BACKEND-UNAVAILABLE" | "RNL-RUN-WEBHOOK-SECRET-UNAVAILABLE" => "secrets",
+        "RNL-RUN-WEBHOOK-NOT-CONFIGURED" | "RNL-RUN-WEBHOOK-LISTENER-FAILED" => "webhook",
+        "resources_invalid" => "resources",
+        "signal_handler_unavailable" => "environment",
+        _ => "other",
+    }
+}
+
+/// The ERROR event of a command that could not start: closed `reason` (the class), the stable
+/// `error_code` when it is a safe token, `component` `run`, `step` `start`, and `exit_code` `2`.
+/// No path, URL, or document text.
+pub fn start_failed_event(run_id: Option<&str>, code: &str, class: &'static str) -> Value {
+    let mut event = serde_json::json!({
+        "severity": "ERROR",
+        "message": "runnel_run_start_failed",
+        "component": "run",
+        "step": "start",
+        "reason": class,
+        "exit_code": crate::exit::EXIT_NOT_STARTED,
+    });
+    if runnel_core::sources::failure::is_safe_token(code) {
+        event["error_code"] = serde_json::json!(code);
+    }
+    if let Some(id) = run_id {
+        event["run_id"] = serde_json::json!(id);
+    }
+    event
+}
+
+/// Emits the event of a start failure and counts it by class (nothing is counted in a process
+/// without a metrics exporter). A host that keeps its own telemetry counts it there as well.
+fn report_start_failure(run_id: Option<&str>, code: &str, class: &'static str) {
+    log::emit(&start_failed_event(run_id, code, class));
+    crate::telemetry::record_start_failure(class);
+}
+
+/// Prints a pre-start error and returns exit code `2` (`EXIT_NOT_STARTED`). The failure is also an
+/// ERROR event (`runnel_run_start_failed`) and a count by its closed class.
 pub fn start_failed(
     console: &mut dyn Console,
     json: bool,
@@ -739,7 +820,9 @@ pub fn start_failed(
     code: &str,
     details: Option<ValidationFailure>,
 ) -> u8 {
+    let class = start_failure_class(code, details.is_some());
     print_run_error(console, json, run_id, idempotency_key, code, details);
+    report_start_failure(run_id, code, class);
     crate::exit::EXIT_NOT_STARTED
 }
 
@@ -763,6 +846,7 @@ pub fn resources_invalid(
     if let Some(message) = &message {
         console.err(message);
     }
+    report_start_failure(None, "resources_invalid", "resources");
     crate::exit::EXIT_NOT_STARTED
 }
 

@@ -267,6 +267,19 @@ impl Telemetry {
         let _ = (pipeline_id, reason);
     }
 
+    /// Counts one command that could not start (exit code `2`) by its closed class. Nothing
+    /// without the feature or an exporter.
+    pub(crate) fn record_start_failure(&self, class: &'static str) {
+        #[cfg(feature = "otel")]
+        if let Some(active) = &self.active {
+            active
+                .start_failures
+                .add(1, &[opentelemetry::KeyValue::new("class", class)]);
+        }
+        #[cfg(not(feature = "otel"))]
+        let _ = class;
+    }
+
     /// Records one start, skip or outcome of a pipeline a serve project hosts. Nothing without
     /// the feature or an exporter.
     pub(crate) fn record_serve(&self, pipeline_id: &str, class: &str, event: &'static str) {
@@ -533,6 +546,7 @@ struct Active {
     metrics: opentelemetry_sdk::metrics::SdkMeterProvider,
     tracer: opentelemetry_sdk::trace::SdkTracer,
     runs: opentelemetry::metrics::Counter<u64>,
+    start_failures: opentelemetry::metrics::Counter<u64>,
     records: opentelemetry::metrics::Counter<u64>,
     output_objects: opentelemetry::metrics::Counter<u64>,
     duration: opentelemetry::metrics::Histogram<f64>,
@@ -587,6 +601,13 @@ impl Active {
             runs: meter
                 .u64_counter("runnel.runs")
                 .with_description("Runs that ended, by outcome and, for a failure, its error class")
+                .build(),
+            start_failures: meter
+                .u64_counter("runnel.start_failures")
+                .with_unit("{failure}")
+                .with_description(
+                    "Commands that could not start (exit code 2), by closed class (validation, configuration, arguments, secrets, webhook, resources, environment, other) ({failure})",
+                )
                 .build(),
             records: meter
                 .u64_counter("runnel.records")

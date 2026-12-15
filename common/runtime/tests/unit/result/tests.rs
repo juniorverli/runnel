@@ -191,3 +191,145 @@ fn a_failed_terminal_event_names_the_commit_failure_code() {
         assert_eq!(event["severity"], "ERROR");
     }
 }
+
+fn terminal_for(state: &'static str, error_code: Option<&'static str>) -> Value {
+    run_terminal_event(
+        "orders",
+        "sha",
+        &RunTerminalEvent {
+            run_id: "run-1",
+            invocation_id: "invocation-1",
+            committed_attempt_id: None,
+            state,
+            reused: false,
+            idle: false,
+            streams_selected: 1,
+            records: 0,
+            output_objects: 0,
+            duration_ms: 1,
+            error_code,
+            http_error: None,
+            execution_failure: None,
+            step_failure: None,
+            history_error: None,
+            execution_reference: None,
+            published: None,
+        },
+    )
+}
+
+#[test]
+fn an_unknown_terminal_outcome_is_an_error_with_its_component_and_step() {
+    let event = terminal_for("unknown", Some("commit_outcome_unknown"));
+    assert_eq!(event["severity"], "ERROR");
+    assert_eq!(event["state"], "unknown");
+    assert_eq!(event["error_code"], "commit_outcome_unknown");
+    assert_eq!(event["component"], "run");
+    assert_eq!(event["step"], "unrecorded");
+    assert_eq!(event["diagnostic"], "commit_outcome_unknown");
+    assert_eq!(event["error"]["kind"], "other");
+    assert!(event["transport_kind"].is_string(), "{event}");
+}
+
+#[test]
+fn an_unknown_lifecycle_event_is_an_error_with_its_component_and_step() {
+    let event = run_lifecycle_event(
+        "orders",
+        "sha",
+        "stream-sha",
+        "run-1",
+        "invocation-1",
+        None,
+        "run",
+        "unknown",
+        Some("commit_outcome_unknown"),
+        None,
+        None,
+        None,
+        None,
+    );
+    assert_eq!(event["severity"], "ERROR");
+    assert_eq!(event["component"], "run");
+    assert_eq!(event["step"], "unrecorded");
+    assert_eq!(event["diagnostic"], "commit_outcome_unknown");
+}
+
+#[test]
+fn the_states_that_are_not_failures_log_at_info_and_carry_no_failure_fields() {
+    for state in ["succeeded", "reused", "idle"] {
+        let event = terminal_for(state, None);
+        assert_eq!(event["severity"], "INFO", "{state}");
+        for key in ["component", "step", "diagnostic", "error", "transport_kind"] {
+            assert!(event.get(key).is_none(), "{state} carries {key}");
+        }
+    }
+    // A cancellation is an ERROR, as before, but not an error object.
+    let cancelled = terminal_for("cancelled", Some("cancelled"));
+    assert_eq!(cancelled["severity"], "ERROR");
+    assert!(cancelled.get("component").is_none(), "{cancelled}");
+}
+
+#[test]
+fn a_failed_state_and_an_unknown_state_are_the_failure_states() {
+    assert!(is_failure_state("failed"));
+    assert!(is_failure_state("unknown"));
+    for state in ["succeeded", "reused", "idle", "cancelled"] {
+        assert!(!is_failure_state(state), "{state}");
+    }
+}
+
+#[test]
+fn a_start_failure_has_a_closed_class_by_its_code() {
+    for (code, details, class) in [
+        ("configuration_invalid", true, "validation"),
+        ("configuration_invalid", false, "configuration"),
+        ("RNL-RUN-PIPELINE-CONFIG-MISMATCH", false, "configuration"),
+        ("manifest_config_mismatch", false, "configuration"),
+        ("RNL-RUN-IDEMPOTENCY-KEY-INVALID", false, "arguments"),
+        ("deadline_invalid", false, "arguments"),
+        ("RNL-RUN-MAX-RUNS-INVALID", false, "arguments"),
+        ("RNL-SECRET-BACKEND-UNAVAILABLE", false, "secrets"),
+        ("RNL-RUN-WEBHOOK-SECRET-UNAVAILABLE", false, "secrets"),
+        ("RNL-RUN-WEBHOOK-NOT-CONFIGURED", false, "webhook"),
+        ("RNL-RUN-WEBHOOK-LISTENER-FAILED", false, "webhook"),
+        ("resources_invalid", false, "resources"),
+        ("signal_handler_unavailable", false, "environment"),
+        ("a code no table lists", false, "other"),
+    ] {
+        let found = start_failure_class(code, details);
+        assert_eq!(found, class, "{code}");
+        assert!(START_FAILURE_CLASSES.contains(&found), "{found}");
+    }
+}
+
+#[test]
+fn a_start_failure_event_names_its_class_code_and_exit_code_and_nothing_else() {
+    let event = start_failed_event(Some("run-1"), "deadline_invalid", "arguments");
+    assert_eq!(event["severity"], "ERROR");
+    assert_eq!(event["message"], "runnel_run_start_failed");
+    assert_eq!(event["component"], "run");
+    assert_eq!(event["step"], "start");
+    assert_eq!(event["reason"], "arguments");
+    assert_eq!(event["error_code"], "deadline_invalid");
+    assert_eq!(event["exit_code"], 2);
+    assert_eq!(event["run_id"], "run-1");
+    // A code that is not a safe token (free text, a path) is left out; so is a missing run.
+    let text = start_failed_event(None, "cannot read /etc/secret file", "other");
+    assert!(text.get("error_code").is_none(), "{text}");
+    assert!(text.get("run_id").is_none(), "{text}");
+    assert!(!text.to_string().contains("/etc/secret"), "{text}");
+}
+
+#[test]
+fn a_start_failure_still_prints_its_code_and_exits_with_two() {
+    let mut console = Collect::default();
+    assert_eq!(
+        start_failed(&mut console, false, None, None, "deadline_invalid", None),
+        2
+    );
+    assert!(
+        console.stderr.starts_with("deadline_invalid\n"),
+        "{}",
+        console.stderr
+    );
+}

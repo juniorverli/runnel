@@ -26,6 +26,7 @@ struct Providers {
     tracer: SdkTracer,
     meter: Meter,
     commands: Counter<u64>,
+    start_failures: Counter<u64>,
     features: Option<Arc<runnel_core::telemetry::FeatureMetrics>>,
 }
 
@@ -38,6 +39,13 @@ impl Providers {
             .u64_counter(format!("{service}.commands"))
             .with_unit("{command}")
             .build();
+        let start_failures = meter
+            .u64_counter(format!("{service}.start_failures"))
+            .with_unit("{failure}")
+            .with_description(
+                "Commands that could not start (exit code 2), by closed class (validation, configuration, arguments, secrets, webhook, resources, environment, other) ({failure})",
+            )
+            .build();
         let features = (service == "runnel")
             .then(|| Arc::new(runnel_core::telemetry::FeatureMetrics::new(&meter)));
         Self {
@@ -46,6 +54,7 @@ impl Providers {
             tracer,
             meter,
             commands,
+            start_failures,
             features,
         }
     }
@@ -156,6 +165,19 @@ pub fn shutdown() {
 #[cfg(feature = "otel-otlp")]
 pub fn meter() -> Option<Meter> {
     PROVIDERS.get().map(|providers| providers.meter.clone())
+}
+
+/// Counts one command that could not start (exit code `2`) by its closed class. Nothing without
+/// the feature or an exporter.
+pub fn record_start_failure(class: &'static str) {
+    #[cfg(feature = "otel-otlp")]
+    if let Some(providers) = PROVIDERS.get() {
+        providers
+            .start_failures
+            .add(1, &[KeyValue::new("class", class)]);
+    }
+    #[cfg(not(feature = "otel-otlp"))]
+    let _ = class;
 }
 
 /// The span covers the command and correlates structured events emitted on its thread.

@@ -944,3 +944,6 @@ mod maintenance_metrics;
 #[cfg(feature = "otel")]
 #[path = "telemetry/request_metrics.rs"]
 mod request_metrics;
+#[cfg(feature = "otel")]
+#[path = "telemetry/start_failures.rs"]
+mod start_failures;
