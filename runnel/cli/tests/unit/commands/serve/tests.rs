@@ -412,6 +412,76 @@ fn service_forwards_runnel_run_terminal_and_strips_unsafe_fields() {
     assert!(!events[0].to_string().contains("canary-value"));
 }
 
+/// A failed landing's terminal line forwards its closed `reason` and the `file_key` of its object.
+/// A key that is not 1 to 256 bytes of printable ASCII is dropped, and so is a reason that is not a
+/// closed token; the rest of the line stays.
+#[cfg(unix)]
+#[test]
+fn service_forwards_the_reason_and_file_key_of_a_failed_landing_and_drops_unsafe_ones() {
+    let terminal = |reason: &str, key: &str| {
+        format!(
+            concat!(
+                r#"{{"severity":"ERROR","message":"runnel_run_terminal","run_id":"r1","#,
+                r#""pipeline_id":"orders","state":"failed","error_code":"execution_failed","#,
+                r#""component":"sink","step":"file_land","diagnostic":"RNL-FILES-WRITE-FAILED","#,
+                r#""transport_kind":"sink","reason":{reason},"file_key":{key},"#,
+                r#""streams_selected":1,"records":0,"output_objects":0,"duration_ms":31000}}"#
+            ),
+            reason = reason,
+            key = key,
+        )
+    };
+    let long = format!("\"{}\"", "a".repeat(257));
+    let at_limit = format!("\"{}\"", "a".repeat(256));
+    let lines = [
+        terminal(r#""sink_deadline""#, r#""c1/r1.opus""#),
+        terminal(r#""sink_storage""#, r#""c1/bad\u0007key.opus""#),
+        terminal(r#""sink_storage""#, r#""c1/m\u00e9mo.opus""#),
+        terminal(r#""sink_storage""#, &long),
+        terminal(r#""sink_storage""#, &at_limit),
+        terminal(r#""sink_storage""#, "5"),
+        terminal(r#""sink_storage""#, r#""""#),
+        terminal(
+            r#""provider said quota exceeded at https://canary.invalid""#,
+            r#""c1/r1.opus""#,
+        ),
+    ];
+    let events = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let observed = Arc::clone(&events);
+    let arguments = lines
+        .iter()
+        .map(|line| format!("'{line}'"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut command = ProcessCommand::new("sh");
+    command.args([
+        "-c",
+        &format!("printf '{}' {arguments} >&2", "%s\\n".repeat(lines.len())),
+    ]);
+    service_child_output(&mut command, &Children::default(), move |event| {
+        observed.lock().unwrap().push(event);
+    })
+    .unwrap();
+    let events = events.lock().unwrap();
+    assert_eq!(events.len(), lines.len());
+    assert_eq!(events[0]["reason"], "sink_deadline");
+    assert_eq!(events[0]["file_key"], "c1/r1.opus");
+    assert_eq!(events[0]["diagnostic"], "RNL-FILES-WRITE-FAILED");
+    for dropped in [1, 2, 3, 5, 6] {
+        assert!(
+            events[dropped].get("file_key").is_none(),
+            "{}",
+            events[dropped]
+        );
+        assert_eq!(events[dropped]["reason"], "sink_storage");
+        assert_eq!(events[dropped]["step"], "file_land", "the rest stays");
+    }
+    assert_eq!(events[4]["file_key"], "a".repeat(256).as_str());
+    assert!(events[7].get("reason").is_none(), "{}", events[7]);
+    assert_eq!(events[7]["file_key"], "c1/r1.opus");
+    assert!(!events[7].to_string().contains("canary"));
+}
+
 /// A child's panic line reaches the service log with its location and text, and with the run and
 /// pipeline it names. Any other field the line carries is dropped.
 #[cfg(unix)]

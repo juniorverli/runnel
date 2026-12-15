@@ -2,7 +2,7 @@
 
 This page holds the release rules of the production image: the procedure, what the workflow proves, how to verify a published image, and the base-image pins.
 
-The workflow is `.github/workflows/release.yml`. It has run on GitHub as a dry run; no tagged publication has happened yet. Every statement below about what a tag push does describes the workflow text and the Rust tests that hold it (`runnel/cli/tests/release_workflow.rs`), not an observed publication.
+The workflow is `.github/workflows/release.yml`. It has run on GitHub as a dry run and as a tag push: `v0.1.0-rc.1`, `v0.1.0-rc.2` and `v0.1.0-rc.3` were published with it as pre-releases, with a signed image that pulls without a login. Every statement below about what a tag push does describes the workflow text and the Rust tests that hold it (`runnel/cli/tests/release_workflow.rs`).
 
 ## Release procedure
 

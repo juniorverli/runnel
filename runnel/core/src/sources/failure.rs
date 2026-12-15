@@ -6,7 +6,10 @@
 //! tool that started the run takes the note when the run ends and prints it beside the outcome. The
 //! first note of a run wins: a source whose page the sink refused stops after the sink noted why.
 //! Nothing here holds a value: the step is a closed label, and the code is the error's variant name
-//! or its registered diagnostic code, never a record, path, URL or provider text.
+//! or its registered diagnostic code, never a record, path, URL or provider text. A raw-file landing
+//! refusal adds its closed reason label and the key of its object below the stream directory (the
+//! name the pipeline's own filename template gave it), and the key only when it is short printable
+//! ASCII.
 
 use std::cell::RefCell;
 
@@ -21,6 +24,12 @@ pub struct StepFailure {
     pub step: &'static str,
     /// The error's code; see [`failure_code`].
     pub code: String,
+    /// The closed label of the rule or the destination answer a raw-file landing refusal names
+    /// (`sink_deadline`, `sink_storage`, `sink_client`, ...). `None` for every other failure.
+    pub reason: Option<&'static str>,
+    /// The key of the object that refusal names, below its stream directory. Held only when it is
+    /// forwardable (see [`is_forwardable_file_key`]); `None` otherwise.
+    pub file_key: Option<String>,
 }
 
 impl std::fmt::Display for StepFailure {
@@ -56,21 +65,46 @@ pub fn commit_failure_code(error: &crate::commit::CommitError) -> String {
 
 /// Notes that `component` stopped at `step` with `code`, unless the run already noted a failure.
 pub fn note_code(component: &'static str, step: &'static str, code: impl Into<String>) {
+    note(component, step, code.into(), None, None);
+}
+
+fn note(
+    component: &'static str,
+    step: &'static str,
+    code: String,
+    reason: Option<&'static str>,
+    file_key: Option<String>,
+) {
     NOTED.with(|noted| {
         let mut noted = noted.borrow_mut();
         if noted.is_none() {
             *noted = Some(StepFailure {
                 component,
                 step,
-                code: code.into(),
+                code,
+                reason,
+                file_key,
             });
         }
     });
 }
 
 /// Notes that `component` stopped at `step` with `error`, unless the run already noted a failure.
+/// A raw-file landing refusal also notes its closed reason and the key of its object, the way the
+/// step is noted, so the run's terminal event can say which call failed and for which file.
 pub fn note_failure(component: &'static str, step: &'static str, error: &ExecutionError) {
-    note_code(component, step, failure_code(error));
+    let (reason, file_key) = match error.primary_error() {
+        ExecutionError::FileLanding(fault) => (
+            Some(fault.reason).filter(|reason| is_safe_token(reason)),
+            fault
+                .key
+                .as_deref()
+                .filter(|key| is_forwardable_file_key(key))
+                .map(str::to_owned),
+        ),
+        _ => (None, None),
+    };
+    note(component, step, failure_code(error), reason, file_key);
 }
 
 /// Notes that `component` stopped at `step` with commit `error`, unless the run already noted a
@@ -95,6 +129,8 @@ pub fn unrecorded(error_code: Option<&str>) -> StepFailure {
         component: "run",
         step: "unrecorded",
         code: error_code.unwrap_or("execution_failed").to_owned(),
+        reason: None,
+        file_key: None,
     }
 }
 
@@ -106,6 +142,18 @@ pub fn is_safe_token(token: &str) -> bool {
         && token
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+}
+
+/// The longest file key a log event carries, in bytes.
+pub const FILE_KEY_MAX_BYTES: usize = 256;
+
+/// Whether `key`, the name of a landed object below its stream directory, may be forwarded in a
+/// structured log: 1 to [`FILE_KEY_MAX_BYTES`] bytes, every byte printable ASCII (space to `~`), so
+/// no control character, line break or non-ASCII text reaches a log.
+pub fn is_forwardable_file_key(key: &str) -> bool {
+    !key.is_empty()
+        && key.len() <= FILE_KEY_MAX_BYTES
+        && key.bytes().all(|byte| (0x20..=0x7e).contains(&byte))
 }
 
 /// Runs `body`, which tracks its current step in the cell it is given (or via [`set_step`]), and

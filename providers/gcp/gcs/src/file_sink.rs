@@ -16,7 +16,13 @@
 //!    object that upload created. Only then does the stage let the row join the batch.
 //!
 //! A crash between 2 and 3 leaves an object without `runnel-sha256`: the next run hashes it by a
-//! bounded read and patches it, with no source call.
+//! bounded read and patches it, with no source call. A seal that fails with a deadline or a storage
+//! error leaves the same object, and the stage tries that file again within its attempts: the new
+//! `create` is refused as `Exists`, and the object is adopted the same way.
+//!
+//! Every error names its cause (`Deadline`, `Storage`, `NotFound`, `InvalidInput`, or `Client` when
+//! no client can be built), so a failed run reports which call failed, never the one label
+//! `Unavailable`.
 use runnel_core::execution::FileSinkProvider;
 use runnel_core::file_download::{
     CreatedFile, ExistingFile, FileCreate, FileObject, FileSink, FileSinkError,
@@ -74,7 +80,7 @@ impl GcsFileSinks {
 
 impl FileSinkProvider for GcsFileSinks {
     fn open(&self, upload_chunk_bytes: usize) -> Result<Box<dyn FileSink + Send>, FileSinkError> {
-        let client = (self.client)().map_err(|_| FileSinkError::Unavailable)?;
+        let client = (self.client)().map_err(|_| FileSinkError::Client)?;
         Ok(Box::new(GcsFileSink {
             client,
             client_factory: Arc::clone(&self.client),
@@ -100,21 +106,36 @@ pub struct GcsFileSink {
     created: Option<(String, ObjectMetadata)>,
 }
 
+/// What a storage error says to the stage. Every storage error keeps its own label, so a failed
+/// run names the call that failed: a deadline, a store error, a missing object or a refused request.
 fn map_error(error: ObjectError) -> FileSinkError {
     match error {
         ObjectError::Conflict => FileSinkError::Exists,
         ObjectError::Source => FileSinkError::Source,
         ObjectError::Integrity => FileSinkError::Integrity,
-        ObjectError::InvalidInput
-        | ObjectError::NotFound
-        | ObjectError::Deadline
-        | ObjectError::Storage => FileSinkError::Unavailable,
+        ObjectError::InvalidInput => FileSinkError::InvalidInput,
+        ObjectError::NotFound => FileSinkError::NotFound,
+        ObjectError::Deadline => FileSinkError::Deadline,
+        ObjectError::Storage => FileSinkError::Storage,
     }
 }
 
 impl GcsFileSink {
     /// Repeat a read or a fenced mutation. The upload itself consumes a reader and is
     /// handled by the resumable upload implementation.
+    ///
+    /// A `Storage` or `Deadline` error repeats the call up to `STORAGE_BACKOFF_MS.len()` more times
+    /// (three), after a pause of 100, 200 and 400 ms. Before each repeat the client is rebuilt with
+    /// the factory. A client that cannot be rebuilt does not end the retries: the call repeats with
+    /// the client already held, because every operation here is a read or a fenced mutation that
+    /// can run twice. So a failed rebuild never turns into `Client` here: the call is always
+    /// repeated, and the error that ends the retries is the call's own. `Client` is reported only by
+    /// the provider, when no client can be built to open the sink.
+    ///
+    /// Worst case of one call: four attempts, each bounded by the timeout the operation gives its
+    /// call, plus 0.7 s of pauses. For a metadata read or patch that is 4 x `METADATA_TIMEOUT`
+    /// (4 x 30 s) + 0.7 s = 120.7 s; for the digest read it is 4 x 300 s + 0.7 s = 1,200.7 s. Where
+    /// the factory also builds a client, a rebuild adds its own time to each repeat.
     fn retry_storage<T>(
         &mut self,
         mut operation: impl FnMut(&mut GoogleStorageClient, &str) -> Result<T, ObjectError>,
@@ -127,8 +148,8 @@ impl GcsFileSink {
             std::thread::sleep(Duration::from_millis(delay));
             if let Ok(client) = (self.client_factory)() {
                 self.client = client;
-                result = operation(&mut self.client, &self.bucket);
             }
+            result = operation(&mut self.client, &self.bucket);
         }
         result
     }
@@ -170,9 +191,9 @@ impl GcsFileSink {
         };
         let stored = if let Some(existing) = replacement {
             if existing.bytes != 0 || existing.path != self.uri(&object) {
-                return Err(FileSinkError::Unavailable);
+                return Err(FileSinkError::InvalidInput);
             }
-            let generation = existing.generation.ok_or(FileSinkError::Unavailable)?;
+            let generation = existing.generation.ok_or(FileSinkError::InvalidInput)?;
             self.metadata(&object)?
                 .filter(|current| current.generation == generation && current.bytes == 0)
                 .ok_or(FileSinkError::Exists)?;
@@ -206,7 +227,7 @@ impl GcsFileSink {
     fn object_of_path(&self, path: &str) -> Result<String, FileSinkError> {
         path.strip_prefix(&format!("gs://{}/", self.bucket))
             .map(str::to_owned)
-            .ok_or(FileSinkError::Unavailable)
+            .ok_or(FileSinkError::InvalidInput)
     }
 
     /// Patch `custom` onto the exact generation, re-reading the metageneration when another writer
@@ -247,7 +268,9 @@ impl GcsFileSink {
                 Err(error) => return Err(map_error(error)),
             }
         }
-        Err(FileSinkError::Unavailable)
+        // Another writer changed the object's metadata every time: the store refused the update
+        // under its preconditions on each attempt.
+        Err(FileSinkError::Storage)
     }
 }
 
@@ -277,7 +300,7 @@ impl FileSink for GcsFileSink {
 
     fn adopt(&mut self, file: &ExistingFile, max_bytes: u64) -> Result<FileObject, FileSinkError> {
         let object = self.object_of_path(&file.path)?;
-        let generation = file.generation.ok_or(FileSinkError::Unavailable)?;
+        let generation = file.generation.ok_or(FileSinkError::InvalidInput)?;
         let (bytes, sha256) = self
             .retry_storage(|client, bucket| {
                 // A bounded read of a large object takes longer than a metadata call.
@@ -337,7 +360,7 @@ impl FileSink for GcsFileSink {
         content_type: &str,
     ) -> Result<FileObject, FileSinkError> {
         let object = self.object_of_path(&created.path)?;
-        let generation = created.generation.ok_or(FileSinkError::Unavailable)?;
+        let generation = created.generation.ok_or(FileSinkError::InvalidInput)?;
         let stored = match self.created.take() {
             Some((name, stored)) if name == object && stored.generation == generation => stored,
             _ => self
@@ -361,3 +384,7 @@ impl FileSink for GcsFileSink {
         })
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/file_sink/tests.rs"]
+mod tests;

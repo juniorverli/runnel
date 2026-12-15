@@ -15,7 +15,21 @@ If keeping a dedicated integration service running costs too much, you can run R
 
 Load the public PokeAPI list of Pokémon, then read back one record. You need no credentials or cloud account.
 
-[0.1.0-rc.3](CHANGELOG.md) has no published binaries yet. Build both commands from source with Rust (`rust-toolchain.toml` pins 1.98.1).
+Each [release](https://github.com/juniorverli/runnel/releases) ([changelog](CHANGELOG.md)) carries Linux binaries for `amd64` and `arm64`: one `.tar.gz` per command with its `.sha256` file, and a signed container image at `ghcr.io/juniorverli/runnel` (see [how to verify it](docs/operations/release.md#verify-a-published-image)). Releases whose version ends in `-rc.N` are marked as pre-releases. Install `runnel` and `runnel-ops` from the tarballs of a release:
+
+```bash
+VERSION=0.1.0   # the version of the release you chose
+ARCH=amd64      # or arm64
+for tool in runnel runnel-ops; do
+  file="$tool-$VERSION-linux-$ARCH.tar.gz"
+  curl -fsSLO "https://github.com/juniorverli/runnel/releases/download/v$VERSION/$file"
+  curl -fsSLO "https://github.com/juniorverli/runnel/releases/download/v$VERSION/$file.sha256"
+  sha256sum -c "$file.sha256" && tar -xzf "$file"
+done
+export PATH="$PWD:$PATH"
+```
+
+On another platform, or to add [features](docs/operations/build-features.md), build both commands from source with Rust (`rust-toolchain.toml` pins 1.98.1).
 
 ```sh
 git clone https://github.com/juniorverli/runnel.git
@@ -65,7 +79,7 @@ For [Bulbasaur](https://pokeapi.co/api/v2/pokemon?limit=1), look for this record
 
 ![A spring feeds a channel that runs to a lake with a sign. A gate stands on a branch of the channel, a second gate sits by a sign with sound waves, and a blue bird holds a fish on a stone by a pool.](docs/assets/runnel-scene.svg)
 
-`runnel` alone is a complete load: it extracts from the source and lands the data in the destination, as the quickstart above does. [`runnel-transform` and `runnel-enrich`](#companion-tools) are optional companions that read what `runnel` committed. `runnel-transform` transforms the committed rows with SQL, and `runnel-enrich` enriches them with billed Vertex AI calls (experimental). Use neither, one or both.
+`runnel` alone is a complete load: it extracts from the source and lands the data in the destination, as the quickstart above does. [`runnel-transform` and `runnel-enrich`](#companion-tools) are optional companions that read what `runnel` committed. `runnel-transform` transforms the committed rows with SQL, and `runnel-enrich` enriches them, or the rows `runnel-transform` wrote, with billed Vertex AI calls (experimental). Use neither, one or both.
 
 ## How it works
 
@@ -98,7 +112,7 @@ The tree holds eighteen destination types: GCS, local directory, S3, Azure Blob 
 
 The [output contract](docs/reference/output-contract.md) gives every table and file row the full record in `_runnel_data_json` alongside `_runnel_*` control columns. [Pub/Sub](docs/reference/destinations/pubsub.md) carries JSON in the message body and control values in attributes. `devnull` discards records.
 
-Compare [sources](docs/reference/sources/README.md) and [destinations](docs/reference/destinations/README.md) by feature, evidence and stability. The evidence is what the tests ran against. **Tested** means tests ran against the real engine or service. **Emulator-tested** means tests ran only against local emulators, as for S3 and Azure Blob Storage. **Stand-ins only** means the tests ran only against recording transports or loopback fakes, as for ClickHouse, Databricks, Redshift, Snowflake, Google Sheets and Pub/Sub. The stability is a separate fact: **Experimental** features may change, and a destination with no run against a real service or an emulator in this repository's tests is experimental. `runnel destination list` shows the stability of each destination, and `runnel validate` prints a notice, not a failure, for a Pipeline that uses an experimental one. No experimental destination is in the default build. Check the [delivery guarantees and known gaps](docs/reference/delivery-guarantees.md) for your destination.
+Compare [sources](docs/reference/sources/README.md) and [destinations](docs/reference/destinations/README.md) by feature, evidence and stability. The evidence is what the tests ran against. **Tested** means tests ran against the real engine or service. **Emulator-tested** means tests ran only against local emulators, as for S3 and Azure Blob Storage. **Stand-ins only** means the tests ran only against recording transports or loopback fakes, as for ClickHouse, Databricks, Redshift, Snowflake, Google Sheets, Pub/Sub and Kafka. The stability is a separate fact: **Experimental** features may change, and a destination with no run against a real service or an emulator in this repository's tests is experimental. `runnel destination list` shows the stability of each destination, and `runnel validate` prints a notice, not a failure, for a Pipeline that uses an experimental one. No experimental destination is in the default build. Check the [delivery guarantees and known gaps](docs/reference/delivery-guarantees.md) for your destination.
 
 ## Companion tools
 

@@ -7,6 +7,20 @@ Releases are cut by `.github/workflows/release.yml`: before tagging `vX.Y.Z` (or
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-15
+
+0.1.0 is 0.1.0-rc.3 with the changes below: the answer to the failed file landings of a production job. Everything else is as in rc.3.
+
+### Added
+
+- **`reason` and `file_key` on the failed events of a raw-file landing.** The failed `runnel_run_terminal` and `runnel_run_lifecycle` events of a run that a file landing stopped carry `reason`, the closed label of the sink's answer (`sink_deadline`, `sink_storage`, `sink_client`, `sink_not_found`, `sink_invalid`, and the existing `sink_unavailable`, `sink_exists`, `sink_source`, `sink_integrity`, `sink_incomplete`, `object_vanished`), and `file_key`, the object's key below its stream directory, only when it is 1 to 256 bytes of printable ASCII (any other key is left out, and the event stays whole). `runnel serve` forwards both; it also forwards `reason` only when it is a closed token. `FileSinkError` gains `Deadline`, `Storage`, `Client`, `NotFound` and `InvalidInput`, and `StepFailure` gains `reason` and `file_key`. The Cloud Storage sink and the local sink name their cause with them; `Unavailable` stays for a sink that cannot say more. The reasons and what to do for each are in [Run status and logs](docs/operations/run-status-and-logs.md#file-landing-failures). Written without a build or a test run.
+
+### Fixed
+
+- **A failed file landing said only that it failed.** A run that lands raw files stopped with `RNL-FILES-WRITE-FAILED` and no way to tell a timeout from a storage error or a missing object: the Cloud Storage sink gave all of them the one label `sink_unavailable`, and the label never reached the log. See Added for the fields.
+- **A seal that timed out ended the run.** After a file's bytes were uploaded, a failure to record its digest (`sink_deadline` or `sink_storage`) stopped the whole run, although the object was in place. It is now retried for that file, within the file's attempts and its file timeout, like a stream timeout: the retry finds the object, adopts it by a bounded read and the file ends `reused`. Only when the attempts or the time are used up does the run stop, now with the reason of the last failure. A failure of the upload itself still stops the run.
+- **The Cloud Storage sink gave up when it could not rebuild its client.** Before each repeat of a failed call (up to three, after 100, 200 and 400 ms) the sink rebuilds its storage client. When the rebuild failed, it skipped the repeat, slept through the other pauses and returned the first error, so one timeout of 30 s ended the call after about 31 s. It now repeats the call with the client it holds. The worst case of one call is four attempts of its own timeout plus 0.7 s: about 121 s for a metadata read or update, and about 1,201 s for the digest read. Written without a build or a test run.
+
 ## [0.1.0-rc.3] - 2026-12-14
 
 The hosted checks of the pull request built and tested everything in this section (the Gate, the feature groups, the PostgreSQL, MySQL and Cloud Storage emulator jobs, the memory gate and the three platform jobs). The evidence note of each item says what was run against a real engine or service, what against an emulator, and what only against fakes.
