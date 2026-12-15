@@ -439,15 +439,26 @@ A pipeline that lands raw files (a stream with a `files` block) stops with
 `RNL-FILES-WRITE-FAILED` when the destination cannot write or finish a new file, with
 `RNL-FILES-EXISTING-UNREADABLE` when it cannot read or record an object already at a file's key,
 and with `RNL-FILES-SINK-UNAVAILABLE` when it cannot open a sink at all. The failed terminal and
-lifecycle events of such a run carry two more fields beside `component`, `step` and `diagnostic`:
+lifecycle events of such a run carry up to four more fields beside `component`, `step` and `diagnostic`:
 
 - `reason`, a closed label of the answer that stopped the file (the table below). It is the
   `reason=` of the error text, and it never holds provider text, a URL or a header.
 - `file_key`, the key of the file's object below its stream directory, which the pipeline's
   filename template produced. It is present only when the key is 1 to 256 bytes of printable ASCII
   with no control character; a key of any other shape is left out and the event stays whole.
+- `storage_class`, the class of the object store's answer behind a `sink_storage` or `sink_deadline`
+  (see [File landing signals](observability.md#file-landing-signals)): `unauthenticated`,
+  `forbidden`, `not_found`, `precondition`, `rate_limited`, `server`, `timeout`, `transport` or
+  `other`. It is present when the sink could tell, and it is a second field, not a new `reason`: the
+  `reason` tokens of the table below are unchanged.
+- `worker_errors`, how many of the file workers of the page ended in an error. The event keeps the
+  first error; this says whether it was the only one.
 
-Neither field is present on a run that failed for another reason.
+None of the four is present on a run that failed for another reason. `runnel serve` in
+single-pipeline mode does not yet forward `storage_class` or `worker_errors`, nor the
+`runnel_file_retry` event, from its `run` child (its allow-lists are the work of a later release);
+the child's own stderr and its OTLP export carry them. In hosted multi-pipeline mode, which runs in
+process, they are in the service log.
 
 | `reason` | What happened | What to do |
 | --- | --- | --- |
@@ -475,6 +486,11 @@ What the run retries before it stops:
   stream timeout is. The object is already there, so the retry adopts it by a bounded read and the
   file ends `reused`. Only when the attempts or the time are used up does the run stop, with the
   `reason` of the last failure.
+- The upload of a new file (`create`) is one attempt: it is not repeated. A failed upload stops the
+  run, and `storage_class` and the counter `runnel.file.attempts{stage="upload", result="failed"}`
+  say why. Whether to repeat it is decided from those figures.
+- Every repeat is said: one `runnel_file_retry` warning for each, and the counters
+  `runnel.file.retries` and `runnel.file.attempts` (see [File landing signals](observability.md#file-landing-signals)).
 - Any other landing failure stops the run at once. A run that stopped leaves its uploaded objects,
   and the next run adopts them without a source call.
 

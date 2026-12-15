@@ -1,6 +1,6 @@
 //! The production Cloud Storage client: Google's official SDK clients, built on first use with ADC.
 mod objects;
-pub use objects::{ObjectError, ObjectMetadata, StreamingUpload};
+pub use objects::{ObjectError, ObjectMetadata, StreamingUpload, take_storage_class};
 
 use google_cloud_storage::client::{Storage, StorageControl};
 use runnel_core::{

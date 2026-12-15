@@ -7,8 +7,11 @@ use crate::execution::{
     Clock, ExecutionError, HttpPort, HttpRequest, HttpResponse, HttpStreamResponse,
     HttpTransportOptions, MemoryPermit, Mode, RecordSink, Result,
 };
+use crate::file_download::{FileLandingEvent, FileSignal, FileSinkProvider, ObservingProvider};
+use crate::sources::failure::is_forwardable_file_key;
 use serde_json::Map;
 use serde_json::Value;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// A page's file columns, and the memory the page is charged until its rows are mapped.
@@ -86,16 +89,15 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             .credential
             .clone()
             .filter(|credential| credential.is_dynamic());
-        let Some(mut run) =
-            self.with_file_page(|page, _, _| PageRun::start(page, index, records))?
-        else {
+        let started = self.with_file_page(|page, _, _| PageRun::start(page, index, records));
+        let Some(mut run) = self.landing_failed(&stream_name, started)? else {
             return Ok((Vec::new(), None));
         };
         let mut token = match &credential {
             Some(credential) if !run.is_empty() => Some(self.file_token(credential)?),
             _ => None,
         };
-        self.with_file_page(|page, http, control| {
+        let first = self.with_file_page(|page, http, control| {
             run.run(
                 page,
                 http,
@@ -103,13 +105,14 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                 token.as_ref().map(|(value, _)| value.as_str()),
                 None,
             )
-        })?;
+        });
+        self.landing_failed(&stream_name, first)?;
         let retry = run.unauthorized();
         if let (Some(credential), false) = (&credential, retry.is_empty()) {
             // The 401s came on this token: forget it, once, and retry those files on a new one.
             self.forget_token(token.take().map(|(_, receipt)| receipt));
             token = Some(self.file_token(credential)?);
-            self.with_file_page(|page, http, control| {
+            let second = self.with_file_page(|page, http, control| {
                 run.run(
                     page,
                     http,
@@ -117,9 +120,10 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                     token.as_ref().map(|(value, _)| value.as_str()),
                     Some(&retry),
                 )
-            })?;
+            });
+            self.landing_failed(&stream_name, second)?;
         }
-        let landed = run.finish()?;
+        let landed = self.landing_failed(&stream_name, run.finish())?;
         let report = landed.report;
         if let Some(observer) = &self.plan.request_observer {
             for (status, count) in &report.counts {
@@ -131,6 +135,27 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
         Ok((landed.columns, landed.held))
     }
 
+    /// Say to the observer that a file's landing stopped the run, before the error returns: the
+    /// failed series of `runnel.files` counts the file even though its page never finished.
+    fn landing_failed<T>(&self, stream: &str, result: Result<T>) -> Result<T> {
+        if let (Some(observer), Err(error)) = (&self.plan.request_observer, &result)
+            && let ExecutionError::FileLanding(fault) = error.primary_error()
+        {
+            observer.file_landing(&FileLandingEvent {
+                pipeline_id: "",
+                stream,
+                file_key: fault
+                    .key
+                    .as_deref()
+                    .filter(|key| is_forwardable_file_key(key)),
+                signal: FileSignal::Failed {
+                    reason: fault.reason,
+                },
+            });
+        }
+        result
+    }
+
     /// Run `body` with the page's landing: the run's sinks, budget, lease heartbeat and transport.
     fn with_file_page<R>(
         &mut self,
@@ -140,6 +165,16 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             .sink
             .file_sinks()
             .ok_or(ExecutionError::Configuration)?;
+        // Each sink the run opens says its calls to the run's observer, when it has one.
+        let observing = self
+            .plan
+            .request_observer
+            .as_ref()
+            .map(|observer| ObservingProvider::new(provider.as_ref(), Arc::clone(observer)));
+        let provider: &dyn FileSinkProvider = match &observing {
+            Some(observing) => observing,
+            None => provider.as_ref(),
+        };
         // The run's own deadline, not the lease's: a file may take longer than a third of the
         // lease, and the heartbeat below keeps the lease alive while it does.
         let remaining = self
@@ -152,7 +187,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
         let page = PageLanding {
             landing: &self.plan.file_landing,
             state: self.usage.files(),
-            provider: provider.as_ref(),
+            provider,
             memory: self.usage.memory(),
             config: &self.config,
             now: self.now,

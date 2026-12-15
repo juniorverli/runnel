@@ -72,6 +72,10 @@ pub trait RequestObserver: Send + Sync {
     fn files_landed(&self, _stream: &str, _status: &'static str, _count: u64) {}
     /// `bytes` were written to the destination by the `stored` files of one page of `stream`.
     fn file_bytes_stored(&self, _stream: &str, _bytes: u64) {}
+    /// A call to the file sink ended or was repeated, or a file's landing stopped the run. Only
+    /// closed labels, the stream name and the key of a short printable object name cross this port.
+    /// Core leaves `pipeline_id` empty; the observer that wraps the run's own fills it in.
+    fn file_landing(&self, _event: &crate::file_download::FileLandingEvent<'_>) {}
     /// `count` owed partitions of `stream` had `outcome` (`partition_retry`): `retried`,
     /// `landed_late`, `owed`, `postponed` or `dropped_<reason>`. Never a partition value.
     fn partition_retries(&self, _stream: &str, _outcome: &'static str, _count: u64) {}

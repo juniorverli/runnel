@@ -267,3 +267,80 @@ fn checksum_failure_cleans_only_the_uploaded_generation_and_reports_cleanup_fail
         }
     });
 }
+
+#[test]
+fn a_failed_call_is_classified_by_its_http_status() {
+    use google_cloud_gax::error::Error;
+    for (status, class) in [
+        (401, StorageClass::Unauthenticated),
+        (403, StorageClass::Forbidden),
+        (404, StorageClass::NotFound),
+        (408, StorageClass::Timeout),
+        (409, StorageClass::Precondition),
+        (412, StorageClass::Precondition),
+        (429, StorageClass::RateLimited),
+        (500, StorageClass::Server),
+        (503, StorageClass::Server),
+        (400, StorageClass::Other),
+    ] {
+        let error = Error::http(status, Default::default(), bytes::Bytes::new());
+        assert_eq!(classify(&error), class, "HTTP {status}");
+    }
+}
+
+#[test]
+fn a_failed_call_is_classified_by_its_grpc_code() {
+    use google_cloud_gax::error::{
+        Error,
+        rpc::{Code, Status},
+    };
+    for (code, class) in [
+        (Code::Unauthenticated, StorageClass::Unauthenticated),
+        (Code::PermissionDenied, StorageClass::Forbidden),
+        (Code::NotFound, StorageClass::NotFound),
+        (Code::FailedPrecondition, StorageClass::Precondition),
+        (Code::ResourceExhausted, StorageClass::RateLimited),
+        (Code::DeadlineExceeded, StorageClass::Timeout),
+        (Code::Unavailable, StorageClass::Server),
+        (Code::Internal, StorageClass::Server),
+        (Code::InvalidArgument, StorageClass::Other),
+    ] {
+        let error = Error::service(Status::default().set_code(code));
+        assert_eq!(classify(&error), class, "{code:?}");
+    }
+}
+
+#[test]
+fn a_failed_call_with_no_status_is_a_timeout_or_a_transport_failure() {
+    use google_cloud_gax::error::Error;
+    assert_eq!(
+        classify(&Error::timeout("timed out")),
+        StorageClass::Timeout
+    );
+    assert_eq!(
+        classify(&Error::connect("refused")),
+        StorageClass::Transport
+    );
+    assert_eq!(
+        classify(&Error::transport(Default::default(), "interrupted")),
+        StorageClass::Transport
+    );
+    assert_eq!(classify(&Error::io("broken pipe")), StorageClass::Transport);
+}
+
+#[test]
+fn a_storage_error_leaves_its_class_to_be_taken_once() {
+    use google_cloud_gax::error::Error;
+    let _ = take_storage_class();
+    assert_eq!(take_storage_class(), None);
+    let error = Error::http(429, Default::default(), bytes::Bytes::new());
+    assert_eq!(storage_error(error), ObjectError::Storage);
+    assert_eq!(take_storage_class(), Some(StorageClass::RateLimited));
+    assert_eq!(take_storage_class(), None);
+    // A precondition and an absence are their own errors and leave no class.
+    let missing = Error::http(404, Default::default(), bytes::Bytes::new());
+    assert_eq!(storage_error(missing), ObjectError::NotFound);
+    let exists = Error::http(412, Default::default(), bytes::Bytes::new());
+    assert_eq!(storage_error(exists), ObjectError::Conflict);
+    assert_eq!(take_storage_class(), None);
+}

@@ -14,6 +14,8 @@ fn the_first_note_of_a_run_wins_and_a_take_clears_it() {
             code: "RNL-EXECUTION-SINK".to_owned(),
             reason: None,
             file_key: None,
+            storage_class: None,
+            worker_errors: 0,
         }
     );
     assert_eq!(
@@ -97,6 +99,8 @@ fn a_landing_refusal_notes_its_reason_and_its_key_beside_the_step() {
             code: "RNL-FILES-WRITE-FAILED".to_owned(),
             reason: Some("sink_deadline"),
             file_key: Some("c1/r1.opus".to_owned()),
+            storage_class: None,
+            worker_errors: 0,
         }
     );
     // The line printed beside the outcome keeps its shape.
@@ -169,4 +173,34 @@ fn a_failure_that_is_not_a_landing_refusal_notes_no_reason_and_no_key() {
     let noted = take_failure().expect("a note");
     assert_eq!((noted.reason, noted.file_key), (None, None));
     assert_eq!(unrecorded(None).reason, None);
+}
+
+#[test]
+fn the_landing_detail_joins_only_a_landing_refusal_and_a_take_clears_it() {
+    let _ = take_failure();
+    note_landing_workers(Some("rate_limited"), 2);
+    note_failure(
+        "sink",
+        "file_land",
+        &landing("sink_storage", Some("c1/r1.opus")),
+    );
+    let noted = take_failure().expect("a note");
+    assert_eq!(noted.storage_class, Some("rate_limited"));
+    assert_eq!(noted.worker_errors, 2);
+
+    // Another failure never carries it, and the detail does not wait for a later one.
+    note_landing_workers(Some("server"), 1);
+    note_failure("files", "object_read", &ExecutionError::Sink);
+    let noted = take_failure().expect("a note");
+    assert_eq!((noted.storage_class, noted.worker_errors), (None, 0));
+
+    note_landing_workers(Some("server"), 1);
+    let _ = take_failure();
+    note_failure(
+        "sink",
+        "file_land",
+        &landing("sink_storage", Some("c1/r1.opus")),
+    );
+    let noted = take_failure().expect("a note");
+    assert_eq!((noted.storage_class, noted.worker_errors), (None, 0));
 }

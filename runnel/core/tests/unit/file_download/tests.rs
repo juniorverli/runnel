@@ -137,6 +137,9 @@ struct MemorySink {
     seal_errors: VecDeque<FileSinkError>,
     /// A failed seal also removes the object, as a sink does that cannot keep an unsealed one.
     seal_failure_drops_object: bool,
+    /// What the stage said before it tried a stage again: the stage, the attempt that failed and
+    /// the most attempts.
+    retrying_calls: Vec<(FileStage, u32, u32)>,
 }
 
 impl MemorySink {
@@ -293,6 +296,10 @@ impl FileSink for MemorySink {
             sha256: sha256.to_owned(),
             content_type: Some(content_type.to_owned()),
         })
+    }
+
+    fn retrying(&mut self, stage: FileStage, attempt: u32, max_attempts: u32) {
+        self.retrying_calls.push((stage, attempt, max_attempts));
     }
 }
 
@@ -1541,4 +1548,48 @@ fn a_credential_goes_over_plain_http_only_to_loopback() {
     );
     assert_eq!(stored.unwrap().status, FileStatus::Stored);
     assert_eq!(http.seen[0].1, vec!["authorization".to_owned()]);
+}
+
+#[test]
+fn a_seal_retry_is_said_to_the_sink_before_the_stage_tries_again() {
+    let body = vec![7_u8; 500];
+    let mut sink = MemorySink {
+        seal_errors: VecDeque::from([FileSinkError::Storage]),
+        seal_failure_drops_object: true,
+        ..MemorySink::default()
+    };
+    let (result, _) = run(vec![ok(&body), ok(&body)], &mut sink, &request(URL));
+    assert_eq!(pair(&result.unwrap()), (FileStatus::Stored, None));
+    // The first of three attempts failed (the policy's two retries after the first).
+    assert_eq!(sink.retrying_calls, [(FileStage::Seal, 1, 3)]);
+}
+
+#[test]
+fn a_seal_that_keeps_failing_says_each_retry_and_not_the_last_failure() {
+    let body = vec![7_u8; 500];
+    let mut sink = MemorySink {
+        seal_errors: VecDeque::from([FileSinkError::Deadline; 3]),
+        seal_failure_drops_object: true,
+        ..MemorySink::default()
+    };
+    let (result, _) = run(
+        vec![ok(&body), ok(&body), ok(&body), ok(&body)],
+        &mut sink,
+        &request(URL),
+    );
+    assert!(result.is_err());
+    // The third failure uses the attempts up: the stage does not retry it.
+    assert_eq!(
+        sink.retrying_calls,
+        [(FileStage::Seal, 1, 3), (FileStage::Seal, 2, 3)]
+    );
+}
+
+#[test]
+fn a_stream_retry_is_not_a_sink_retry() {
+    let body = vec![7_u8; 500];
+    let mut sink = MemorySink::default();
+    let (result, _) = run(vec![status(503), ok(&body)], &mut sink, &request(URL));
+    assert_eq!(pair(&result.unwrap()), (FileStatus::Stored, None));
+    assert!(sink.retrying_calls.is_empty());
 }
