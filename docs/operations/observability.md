@@ -753,6 +753,13 @@ version or value, or the text of the store's answer.
 - `runnel serve` in single-pipeline mode forwards the event of its child with the fields `stage`
   and `reason`.
 
+Reading the log directly (written without running `jq`):
+
+```sh
+# Rotation failures, by step and class
+jq -c 'select(.event == "runnel_secret_rotation_failed") | {run_id, pipeline_id, stage, reason}' run.log
+```
+
 ### Destination failure steps
 
 A run that fails in a destination says where. The failed `runnel_run_terminal` and
@@ -813,9 +820,19 @@ the retries of a raw-file landing.
 Reading the log directly (written without running `jq`):
 
 ```sh
-# Rotation failures, by step and class
-jq -c 'select(.event == "runnel_secret_rotation_failed") | {run_id, pipeline_id, stage, reason}' run.log
+# Failed runs by destination step and diagnostic
+jq -r 'select(.event == "runnel_run_terminal" and .state == "failed") | [.component, .step, .diagnostic] | @tsv' run.log | sort | uniq -c
+
+# Failed runs of the SQL destinations by the class of the server's answer
+jq -r 'select(.event == "runnel_run_terminal" and (.diagnostic // "" | endswith("-DATABASE-FAILED"))) | .reason' run.log | sort | uniq -c
+
+# Claims a destination could not release
+jq -c 'select(.event == "runnel_destination_cleanup_failed" and .step == "release_lease") | {component, step, reason}' run.log
 ```
+
+Not covered by this section: the swallowed errors of the other destinations (Redshift, MySQL's
+rollback and `finish_failed`), which are listed in the telemetry audit and not changed here. The
+swallowed errors of the warehouses are in [Warehouse destinations](#warehouse-destinations).
 
 ### Exporter self-metrics
 
@@ -971,20 +988,6 @@ jq -r 'select(.event == "runnel_run_terminal" and (.component == "snowflake" or 
 # Clean-ups that failed, by step and class
 jq -c 'select(.event == "runnel_destination_cleanup_failed") | {component, step, reason}' run.log
 ```
-
-# Failed runs by destination step and diagnostic
-jq -r 'select(.event == "runnel_run_terminal" and .state == "failed") | [.component, .step, .diagnostic] | @tsv' run.log | sort | uniq -c
-
-# Failed runs of the SQL destinations by the class of the server's answer
-jq -r 'select(.event == "runnel_run_terminal" and (.diagnostic // "" | endswith("-DATABASE-FAILED"))) | .reason' run.log | sort | uniq -c
-
-# Claims a destination could not release
-jq -c 'select(.event == "runnel_destination_cleanup_failed" and .step == "release_lease") | {component, step, reason}' run.log
-```
-
-Not covered by this section: the swallowed errors of the other destinations (Redshift, MySQL's
-rollback and `finish_failed`), which are listed in the telemetry audit and not changed here. The
-swallowed errors of the warehouses are in [Warehouse destinations](#warehouse-destinations).
 
 ### Stream and sheet destination failures
 

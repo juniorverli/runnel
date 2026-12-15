@@ -139,7 +139,7 @@ fn file_download_and_token_attempts_join_the_request_series_apart_by_purpose() {
         .with_periodic_exporter(exporter.clone())
         .build();
     let telemetry = Telemetry::with_providers(Default::default(), metrics.clone());
-    let observer = telemetry.request_observer().unwrap();
+    let observer = telemetry.request_observer_for("example-pipeline").unwrap();
     observer.auxiliary_attempt_finished(
         RequestPurpose::FileDownload,
         Some("items"),
@@ -163,11 +163,13 @@ fn file_download_and_token_attempts_join_the_request_series_apart_by_purpose() {
     let pair = |key: &str, value: &str| (key.to_owned(), value.to_owned());
     let expected = BTreeSet::from([
         vec![
+            pair("pipeline_id", "example-pipeline"),
             pair("purpose", "file_download"),
             pair("status_class", "2xx"),
             pair("stream", "items"),
         ],
         vec![
+            pair("pipeline_id", "example-pipeline"),
             pair("purpose", "token_endpoint"),
             pair("status_class", "5xx"),
         ],

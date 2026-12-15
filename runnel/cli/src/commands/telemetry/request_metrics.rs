@@ -265,14 +265,24 @@ impl RequestObserver for PipelineRequests {
         duration: Duration,
     ) {
         // The same series as the source attempts, apart by `purpose`. A token call has no stream.
-        let mut attributes = Vec::with_capacity(3);
-        if let Some(stream) = stream {
-            attributes.push(self.stream(stream));
-        }
-        attributes.push(KeyValue::new("status_class", status.as_str()));
-        attributes.push(KeyValue::new("purpose", purpose.as_str()));
-        self.requests.add(1, &attributes);
-        self.duration.record(duration.as_secs_f64(), &attributes);
+        let metrics = &self.metrics;
+        let own = [
+            KeyValue::new("status_class", status.as_str()),
+            KeyValue::new("purpose", purpose.as_str()),
+        ];
+        let attributes = match stream {
+            Some(stream) => metrics.series(&self.pipeline, stream, &own),
+            None => {
+                let mut labels = Vec::with_capacity(3);
+                if !self.pipeline.is_empty() {
+                    labels.push(KeyValue::new("pipeline_id", self.pipeline.clone()));
+                }
+                labels.extend_from_slice(&own);
+                labels
+            }
+        };
+        metrics.requests.add(1, &attributes);
+        metrics.duration.record(duration.as_secs_f64(), &attributes);
     }
     fn files_landed(&self, stream: &str, status: &'static str, count: u64) {
         let metrics = &self.metrics;

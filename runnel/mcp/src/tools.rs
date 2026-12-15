@@ -20,10 +20,12 @@ use crate::report::{Shape, output_codes, report};
 mod catalog;
 mod manifest;
 mod output;
+mod refusal;
 pub(crate) use catalog::TOOLS;
 use catalog::path_flag;
 use manifest::{manifest_create, manifest_import};
 pub(crate) use output::offered as output_schemas_offered;
+use refusal::{Dispatched, NOT_REFUSED, UNKNOWN_TOOL, refuse};
 
 pub(crate) const EFFECTS_DISABLED: &str = "RNL-MCP-EFFECTS-DISABLED";
 // Known feature-gated commands are offered only if the installed binary reports them available.
@@ -486,53 +488,6 @@ fn refused(refusal: Refusal) -> Reply {
 /// the catalog's default class of a tool whose effect depends on its arguments.
 fn span_effect(tool: Option<&Tool>, arguments: &Map<String, Value>) -> &'static str {
     tool.map_or("unknown", |tool| tool.class_for(arguments).effect())
-}
-
-/// The value of `refusal.code` for a call that no guard refused.
-const NOT_REFUSED: &str = "none";
-/// The value of `refusal.code` for a refusal whose code is not one of [`REFUSAL_CODES`].
-const REFUSED_OTHER: &str = "other";
-/// The value of `refusal.code` for a call to a name no tool has.
-const UNKNOWN_TOOL: &str = "unknown_tool";
-
-/// Every code a refusal of this server carries: the closed set of the `refusal.code` label of a
-/// tool call. A code outside it is counted as `other`, so the label never grows with a new code
-/// until it is listed here (the `refusal_codes_are_listed` test names each constant).
-const REFUSAL_CODES: [&str; 17] = [
-    crate::confine::PATH_OUTSIDE,
-    ARGUMENT_INVALID,
-    crate::confine::SOURCE_TYPE_REFUSED,
-    crate::confine::DESTINATION_TYPE_REFUSED,
-    guard::NOT_ALLOWED,
-    guard::CONFIRM_REQUIRED,
-    guard::DESTRUCTIVE_LIMIT,
-    guard::DOCUMENT_CHANGED,
-    guard::AUDIT_LOG_EXPOSED,
-    audit::AUDIT_LOG_FAILED,
-    EFFECTS_DISABLED,
-    RUNNEL_UNAVAILABLE,
-    companion::UNAVAILABLE,
-    companion::ENDPOINT_REFUSED,
-    companion::AUDIO_REFUSED,
-    "RNL-PIPELINE-WRITE-REFUSED",
-    runnel_runtime::exit::COMMAND_NOT_COMPILED,
-];
-
-/// The closed label of a refusal code: the listed constant that equals it, or `other`.
-fn refusal_label(code: &str) -> &'static str {
-    REFUSAL_CODES
-        .iter()
-        .copied()
-        .find(|listed| *listed == code)
-        .unwrap_or(REFUSED_OTHER)
-}
-
-/// A call's reply or end, and the closed refusal label when a guard refused it.
-type Dispatched = (Called, &'static str);
-
-fn refuse(refusal: Refusal) -> Dispatched {
-    let label = refusal_label(refusal.code);
-    (Called::Reply(refused(refusal)), label)
 }
 
 /// Call tool `name` for request `id`, and record the call in the audit log when there is one.
@@ -1245,6 +1200,7 @@ fn pipeline_add(
 #[cfg(test)]
 mod tests {
     use super::manifest::manifest_with_report;
+    use super::refusal::{REFUSAL_CODES, REFUSED_OTHER, refusal_label};
     use super::*;
 
     #[test]
