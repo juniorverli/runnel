@@ -9,11 +9,12 @@ use runnel_core::maintenance::MaintenanceConfig;
 use runnel_gcs::files_gc::FilesTarget;
 use runnel_gcs::flat_parts::{FlatPartsTarget, FlatStream, declares_flat_parts};
 use runnel_gcs::maintenance::{
-    MaintenanceFiles, MaintenanceOptions, MaintenanceTarget, run_maintenance,
+    CollectorResult, MaintenanceFiles, MaintenanceOptions, MaintenanceTarget, run_maintenance,
 };
 use runnel_gcs_client::GoogleStorageClient;
 
 use super::{MaintenancePass, PassSummary};
+use crate::commands::telemetry::CollectorSummary;
 
 /// The most objects one listing of a pass may hold; a pipeline with more fails that collector
 /// before any deletion, and the operator runs `runnel-ops gc --max-objects` instead.
@@ -80,6 +81,17 @@ impl GcsMaintenance {
     }
 }
 
+/// One collector of the report in the closed names the event and the instruments carry.
+fn collector_summary(result: &CollectorResult) -> CollectorSummary {
+    CollectorSummary {
+        collector: result.collector.as_str(),
+        outcome: result.outcome.as_str(),
+        reason: result.reason.map(|reason| reason.as_str()),
+        listed: result.listed,
+        deleted: result.deleted,
+    }
+}
+
 /// The shutdown flag of the service as the collectors' cancellation signal.
 struct Stopping<'a>(&'a AtomicBool);
 
@@ -141,6 +153,7 @@ impl MaintenancePass for GcsMaintenance {
             errors: report.errors(),
             stopped: report.stopped,
             duration: started.elapsed(),
+            collectors: report.results.iter().map(collector_summary).collect(),
         }
     }
 }

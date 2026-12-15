@@ -80,6 +80,29 @@ pub(crate) struct MaintenanceSummary<'a> {
     pub duration: std::time::Duration,
 }
 
+/// What one maintenance collector did in a pass. Every value is from a closed set: the collector
+/// (`staging`, `run_index`, `flat_parts`, `files`), the outcome (`completed`, `failed`,
+/// `not_attempted`) and the reason (`history_deadline_exceeded`, `storage_failed`,
+/// `gc_object_limit_exceeded`, `budget_exhausted`, `cancelled`, `other`). Never an object name,
+/// a path or an error text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CollectorSummary {
+    pub collector: &'static str,
+    pub outcome: &'static str,
+    pub reason: Option<&'static str>,
+    pub listed: u64,
+    pub deleted: u64,
+}
+
+/// The collectors of one pass. `succeeded` is true when the pass ran to its end and no collector
+/// failed.
+#[cfg_attr(not(feature = "otel"), allow(dead_code))]
+pub(crate) struct MaintenanceCollectors<'a> {
+    pub pipeline_id: &'a str,
+    pub collectors: &'a [CollectorSummary],
+    pub succeeded: bool,
+}
+
 /// When a run started and when its configuration and plan were ready.
 #[derive(Clone, Copy)]
 pub(crate) struct RunTimes {
@@ -220,6 +243,28 @@ impl Telemetry {
         }
         #[cfg(not(feature = "otel"))]
         let _ = summary;
+    }
+
+    /// Records the collectors of one maintenance pass: failures, collectors that did not start
+    /// and the time of the last pass that succeeded. Nothing without the feature or an exporter.
+    pub(crate) fn record_maintenance_collectors(&self, summary: &MaintenanceCollectors<'_>) {
+        #[cfg(feature = "otel")]
+        if let Some(active) = &self.active {
+            active.maintenance.record_collectors(summary);
+        }
+        #[cfg(not(feature = "otel"))]
+        let _ = summary;
+    }
+
+    /// Records the end of the maintenance tick thread: `shutdown` or `panic`. Nothing without the
+    /// feature or an exporter.
+    pub(crate) fn record_maintenance_ended(&self, pipeline_id: &str, reason: &'static str) {
+        #[cfg(feature = "otel")]
+        if let Some(active) = &self.active {
+            active.maintenance.record_ended(pipeline_id, reason);
+        }
+        #[cfg(not(feature = "otel"))]
+        let _ = (pipeline_id, reason);
     }
 
     /// Records one start, skip or outcome of a pipeline a serve project hosts. Nothing without

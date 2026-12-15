@@ -25,7 +25,8 @@ use crate::files_gc::{FilesGcOptions, FilesTarget, PathColumnReader};
 use crate::flat_parts::{FlatPartsTarget, prune_flat_parts_counted, publish_flat_parts};
 use chrono::{DateTime, Utc};
 use runnel_core::commit::{
-    CollectOptions, CommitError, HistoryReadContext, collect_run_index, safe_commit_error,
+    CollectOptions, CommitError, HistoryReadContext, HistoryReadDiagnostic, HistoryReadFailure,
+    collect_run_index, safe_commit_error,
 };
 use runnel_core::execution::CancellationPort;
 use runnel_gcs_client::StorageClient;
@@ -73,6 +74,137 @@ pub struct MaintenanceOptions<'a> {
     pub cancellation: Option<&'a dyn CancellationPort>,
 }
 
+/// The collectors a pass runs, as the events and the instruments name them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Collector {
+    Staging,
+    RunIndex,
+    FlatParts,
+    Files,
+}
+
+impl Collector {
+    /// The closed label value.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Staging => "staging",
+            Self::RunIndex => "run_index",
+            Self::FlatParts => "flat_parts",
+            Self::Files => "files",
+        }
+    }
+}
+
+/// What became of one collector in a pass.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CollectorOutcome {
+    /// It ran to its end. A `reason` may still say it stopped early and left objects for the next pass.
+    Completed,
+    /// It ran and failed as a whole or failed to delete an object.
+    Failed,
+    /// It never started: the budget or the signal ended the pass first.
+    NotAttempted,
+}
+
+impl CollectorOutcome {
+    /// The closed label value.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Completed => "completed",
+            Self::Failed => "failed",
+            Self::NotAttempted => "not_attempted",
+        }
+    }
+}
+
+/// Why a collector failed, stopped early or did not start. A closed set: never an error text, a
+/// path or an object name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CollectorReason {
+    /// A reference check or listing outlasted the pass budget.
+    HistoryDeadlineExceeded,
+    /// A storage call failed.
+    StorageFailed,
+    /// A listing held more objects than the pass allows, or the deletion cap was reached.
+    GcObjectLimitExceeded,
+    /// The pass budget ran out before the collector started or finished.
+    BudgetExhausted,
+    /// The service was told to stop.
+    Cancelled,
+    /// Any other class (control state invalid, publication pending, and so on).
+    Other,
+}
+
+impl CollectorReason {
+    /// Every value, for tests and documentation.
+    pub const ALL: [Self; 6] = [
+        Self::HistoryDeadlineExceeded,
+        Self::StorageFailed,
+        Self::GcObjectLimitExceeded,
+        Self::BudgetExhausted,
+        Self::Cancelled,
+        Self::Other,
+    ];
+
+    /// The closed label value.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::HistoryDeadlineExceeded => "history_deadline_exceeded",
+            Self::StorageFailed => "storage_failed",
+            Self::GcObjectLimitExceeded => "gc_object_limit_exceeded",
+            Self::BudgetExhausted => "budget_exhausted",
+            Self::Cancelled => "cancelled",
+            Self::Other => "other",
+        }
+    }
+
+    /// The reason of a failure class `safe_commit_error` returned.
+    fn from_error_class(class: &str) -> Self {
+        match class {
+            "history_deadline_exceeded" => Self::HistoryDeadlineExceeded,
+            "storage_failed" => Self::StorageFailed,
+            "gc_object_limit_exceeded" => Self::GcObjectLimitExceeded,
+            "cancelled" => Self::Cancelled,
+            _ => Self::Other,
+        }
+    }
+
+    /// The reason a collector's deletion stopped early. The history context carries the pass
+    /// budget, so its deadline is the budget running out.
+    fn from_stop(stopped: &HistoryReadDiagnostic) -> Self {
+        match stopped.failure {
+            HistoryReadFailure::DeadlineExceeded => Self::BudgetExhausted,
+            HistoryReadFailure::Cancelled => Self::Cancelled,
+            HistoryReadFailure::StorageFailed => Self::StorageFailed,
+            HistoryReadFailure::InvalidSegment | HistoryReadFailure::UnregisteredDestination => {
+                Self::Other
+            }
+        }
+    }
+}
+
+/// What one collector did in a pass, in names a log line and a label may carry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CollectorResult {
+    pub collector: Collector,
+    pub outcome: CollectorOutcome,
+    pub reason: Option<CollectorReason>,
+    pub listed: u64,
+    pub deleted: u64,
+}
+
+impl CollectorResult {
+    fn of(collector: Collector, report: &CollectorReport) -> Self {
+        Self {
+            collector,
+            outcome: report.outcome(),
+            reason: report.reason,
+            listed: report.listed,
+            deleted: report.deleted,
+        }
+    }
+}
+
 /// What one collector did. Counts are objects; bytes are stored sizes. Holds no name or URL.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CollectorReport {
@@ -90,14 +222,59 @@ pub struct CollectorReport {
     pub not_attempted: u64,
     /// The reason class when the collector failed as a whole.
     pub error: Option<&'static str>,
+    /// Why the collector failed, stopped early or did not start. `None` when it finished cleanly.
+    pub reason: Option<CollectorReason>,
 }
 
 impl CollectorReport {
-    fn failed_with(error: &CommitError) -> Self {
+    /// A collector that failed as a whole. `listed` is what its listings held before the failure,
+    /// when the caller knows it.
+    fn failed_with(error: &CommitError, listed: u64) -> Self {
+        let class = safe_commit_error(error);
         Self {
             ran: true,
-            error: Some(safe_commit_error(error)),
+            listed,
+            error: Some(class),
+            reason: Some(CollectorReason::from_error_class(class)),
             ..Self::default()
+        }
+    }
+
+    /// A collector the pass never started.
+    fn unstarted(reason: CollectorReason) -> Self {
+        Self {
+            reason: Some(reason),
+            ..Self::default()
+        }
+    }
+
+    /// Fill the reason of a collector that stopped or failed to delete without naming one:
+    /// objects it could not delete are a storage failure, objects it left for the next pass are
+    /// the `left` reason.
+    fn with_reason(
+        mut self,
+        stopped: Option<&HistoryReadDiagnostic>,
+        left: CollectorReason,
+    ) -> Self {
+        if self.reason.is_none() {
+            self.reason = stopped.map(CollectorReason::from_stop);
+        }
+        if self.reason.is_none() && self.not_attempted > 0 {
+            self.reason = Some(left);
+        }
+        if self.reason.is_none() && self.failed > 0 {
+            self.reason = Some(CollectorReason::StorageFailed);
+        }
+        self
+    }
+
+    pub fn outcome(&self) -> CollectorOutcome {
+        if !self.ran {
+            CollectorOutcome::NotAttempted
+        } else if self.error.is_some() || self.failed > 0 {
+            CollectorOutcome::Failed
+        } else {
+            CollectorOutcome::Completed
         }
     }
 }
@@ -112,6 +289,8 @@ pub struct MaintenanceReport {
     pub duration: Duration,
     /// The budget ran out or the signal fired before every collector finished.
     pub stopped: bool,
+    /// One entry per collector that applies to the pipeline, in the order they run.
+    pub results: Vec<CollectorResult>,
 }
 
 impl MaintenanceReport {
@@ -170,6 +349,15 @@ impl Budget<'_> {
         let remaining = self.remaining();
         (!remaining.is_zero() && !self.cancelled()).then_some(remaining)
     }
+
+    /// Why no time is left: the signal, otherwise the budget.
+    fn exhausted_reason(&self) -> CollectorReason {
+        if self.cancelled() {
+            CollectorReason::Cancelled
+        } else {
+            CollectorReason::BudgetExhausted
+        }
+    }
 }
 
 /// Run every collector once for `target`. `control` is the destination's control store, opened
@@ -188,21 +376,33 @@ pub fn run_maintenance<C: StorageClient>(
         cancellation: options.cancellation,
     };
     let mut report = MaintenanceReport::default();
-    if let Some(remaining) = budget.available() {
-        report.staging = collect_staging(control, target, options, remaining, now);
+    match budget.available() {
+        Some(remaining) => {
+            report.staging = collect_staging(control, target, options, remaining, now)
+        }
+        None => report.staging = CollectorReport::unstarted(budget.exhausted_reason()),
     }
-    if let Some(remaining) = budget.available() {
-        report.run_index = collect_index(control, target, options, remaining, now);
+    match budget.available() {
+        Some(remaining) => {
+            report.run_index = collect_index(control, target, options, remaining, now)
+        }
+        None => report.run_index = CollectorReport::unstarted(budget.exhausted_reason()),
     }
-    if let Some(flat) = target.flat_parts
-        && let Some(remaining) = budget.available()
-    {
-        report.flat_parts = collect_flat_parts(control, data, flat, &budget, remaining);
+    if let Some(flat) = target.flat_parts {
+        match budget.available() {
+            Some(remaining) => {
+                report.flat_parts = collect_flat_parts(control, data, flat, &budget, remaining);
+            }
+            None => report.flat_parts = CollectorReport::unstarted(budget.exhausted_reason()),
+        }
     }
-    if let Some(files) = target.files
-        && let Some(remaining) = budget.available()
-    {
-        report.files = collect_files(control, files, options, remaining, now);
+    if let Some(files) = target.files {
+        match budget.available() {
+            Some(remaining) => {
+                report.files = collect_files(control, files, options, remaining, now)
+            }
+            None => report.files = CollectorReport::unstarted(budget.exhausted_reason()),
+        }
     }
     report.stopped = !report.staging.ran
         || !report.run_index.ran
@@ -212,6 +412,18 @@ pub fn run_maintenance<C: StorageClient>(
             .collectors()
             .iter()
             .any(|part| part.not_attempted > 0);
+    report.results = [
+        Some((Collector::Staging, &report.staging)),
+        Some((Collector::RunIndex, &report.run_index)),
+        target
+            .flat_parts
+            .map(|_| (Collector::FlatParts, &report.flat_parts)),
+        target.files.map(|_| (Collector::Files, &report.files)),
+    ]
+    .into_iter()
+    .flatten()
+    .map(|(collector, part)| CollectorResult::of(collector, part))
+    .collect();
     report.duration = budget.started.elapsed();
     report
 }
@@ -240,8 +452,12 @@ fn collect_staging<C: StorageClient>(
             failed: garbage.failed.len() as u64,
             not_attempted: garbage.not_attempted.len() as u64,
             error: None,
-        },
-        Err(error) => CollectorReport::failed_with(&error),
+            reason: None,
+        }
+        .with_reason(garbage.stopped.as_ref(), CollectorReason::BudgetExhausted),
+        // The store reports the listing size only with a whole report, so a failed collection
+        // reports none.
+        Err(error) => CollectorReport::failed_with(&error, 0),
     }
 }
 
@@ -282,13 +498,19 @@ fn collect_index<C: StorageClient>(
             failed: report.failed_objects,
             not_attempted: report.remaining_objects,
             error: None,
-        },
+            reason: None,
+        }
+        // Without a stop, what remains is what the deletion cap left.
+        .with_reason(
+            report.stopped.as_ref(),
+            CollectorReason::GcObjectLimitExceeded,
+        ),
         // A pointer written before the run index existed has no index to collect.
         Err(CommitError::RunIndexUnavailable) => CollectorReport {
             ran: true,
             ..CollectorReport::default()
         },
-        Err(error) => CollectorReport::failed_with(&error),
+        Err(error) => CollectorReport::failed_with(&error, 0),
     }
 }
 
@@ -317,8 +539,12 @@ fn collect_files<C: StorageClient>(
             failed: garbage.failed.len() as u64,
             not_attempted: garbage.not_attempted.len() as u64,
             error: None,
-        },
-        Err(error) => CollectorReport::failed_with(&error),
+            reason: None,
+        }
+        .with_reason(garbage.stopped.as_ref(), CollectorReason::BudgetExhausted),
+        // The store reports the listing size only with a whole report, so a failed collection
+        // reports none.
+        Err(error) => CollectorReport::failed_with(&error, 0),
     }
 }
 
@@ -338,15 +564,17 @@ fn collect_flat_parts<C: StorageClient>(
     let publications = match publish_flat_parts(control, data, flat, remaining.min(FLAT_PARTS_CALL))
     {
         Ok(publications) => publications,
-        Err(error) => return CollectorReport::failed_with(&error),
+        Err(error) => return CollectorReport::failed_with(&error, 0),
     };
     for (publication, stream) in publications.iter().zip(flat.streams) {
         if publication.outcome.is_err() {
             report.failed += 1;
+            report.reason.get_or_insert(CollectorReason::Other);
             continue;
         }
         let Some(remaining) = budget.available() else {
             report.not_attempted += 1;
+            report.reason.get_or_insert(budget.exhausted_reason());
             continue;
         };
         match prune_flat_parts_counted(control, data, flat, stream, remaining.min(FLAT_PARTS_CALL))
@@ -355,6 +583,7 @@ fn collect_flat_parts<C: StorageClient>(
                 // Nothing was deleted: the stream's publication is not complete.
                 report.failed += 1;
                 report.error.get_or_insert("publication_pending");
+                report.reason.get_or_insert(CollectorReason::Other);
             }
             Ok(pruned) => {
                 report.listed += pruned.listed;
@@ -363,7 +592,11 @@ fn collect_flat_parts<C: StorageClient>(
             }
             Err(error) => {
                 report.failed += 1;
-                report.error.get_or_insert(safe_commit_error(&error));
+                let class = safe_commit_error(&error);
+                report.error.get_or_insert(class);
+                report
+                    .reason
+                    .get_or_insert(CollectorReason::from_error_class(class));
             }
         }
     }
