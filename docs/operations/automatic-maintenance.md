@@ -105,8 +105,12 @@ jq -c 'select(.event == "runnel_maintenance_pass") | {pipeline_id, stopped_by, f
 | `cancelled` | The service was told to stop during the pass. | Nothing: the next pass after the restart continues. |
 | `other` | Any other class: control state that cannot be read, a flat parts publication still pending, a deletion that failed for a reason the store did not name. | Run `runnel-ops gc` and `runnel-ops flat-parts --prune` by hand to read the full diagnostic. |
 
-`listed` of a collector that failed as a whole is `0` when the store gave no count before the failure. A
-collector that stopped early still reports what it listed and deleted.
+`listed` of a collector that failed as a whole is the number of objects its listing held before the failure,
+for the staging and files collectors on Google Cloud Storage: a listing that ran out its time or failed part
+way reports what it had listed, and a failure in a later step (the reference check, a deletion call) reports
+the whole listing. A failure before the first object reports `0`. The run index and flat parts collectors,
+and stores other than Google Cloud Storage, report `0` for a collector that failed as a whole. Only the count
+is reported, never an object name. A collector that stopped early still reports what it listed and deleted.
 
 ### The tick thread
 

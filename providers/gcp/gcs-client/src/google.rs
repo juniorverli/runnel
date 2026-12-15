@@ -8,7 +8,7 @@ use runnel_core::{
     execution::ExecutionError,
 };
 use runnel_gcp_auth::LazyRuntime;
-use runnel_object_store::StorageClient;
+use runnel_object_store::{ListingFailure, StorageClient};
 use std::time::Duration;
 
 fn verify_output_metadata(
@@ -129,6 +129,74 @@ impl GoogleStorageClient {
             runtime: LazyRuntime::with_runtime(runtime),
             client: Some(storage),
             control_client: Some(control),
+        }
+    }
+
+    /// Lists the objects under `prefix`, page by page. A failure, a timeout included, carries the
+    /// number of objects held when it happened.
+    fn list_sized_counted(
+        &mut self,
+        bucket: &str,
+        prefix: &str,
+        max_objects: usize,
+        timeout: Duration,
+    ) -> Result<Vec<runnel_core::commit::ListedObject>, ListingFailure> {
+        use google_cloud_gax::paginator::ItemPaginator;
+        if timeout.is_zero() {
+            return Err(CommitError::StoreFailure.into());
+        }
+        let runtime = self
+            .runtime
+            .take()
+            .map_err(|_| ListingFailure::from(CommitError::StoreFailure))?;
+        // The list lives outside the future: a timeout drops the future, and the count must
+        // survive it.
+        let mut listed: Vec<runnel_core::commit::ListedObject> = Vec::new();
+        let result = runtime.block_on(async {
+            tokio::time::timeout(timeout, async {
+                if self.control_client.is_none() {
+                    self.control_client = Some(
+                        StorageControl::builder()
+                            .build()
+                            .await
+                            .map_err(|_| CommitError::StoreFailure)?,
+                    );
+                }
+                let mut items = self
+                    .control_client
+                    .as_ref()
+                    .ok_or(CommitError::StoreFailure)?
+                    .list_objects()
+                    .set_parent(format!("projects/_/buckets/{bucket}"))
+                    .set_prefix(prefix)
+                    .by_item();
+                while let Some(item) = items.next().await {
+                    let item = item.map_err(|_| CommitError::StoreFailure)?;
+                    if listed.len() >= max_objects {
+                        return Err(CommitError::StagingLimitExceeded);
+                    }
+                    let updated = item.update_time.as_ref().ok_or(CommitError::StoreFailure)?;
+                    listed.push(runnel_core::commit::ListedObject {
+                        path: item.name.clone(),
+                        generation: u64::try_from(item.generation)
+                            .map_err(|_| CommitError::StoreFailure)?,
+                        updated_at: chrono::DateTime::from_timestamp(
+                            updated.seconds(),
+                            u32::try_from(updated.nanos()).unwrap_or(0),
+                        )
+                        .ok_or(CommitError::StoreFailure)?,
+                        bytes: u64::try_from(item.size).map_err(|_| CommitError::StoreFailure)?,
+                    });
+                }
+                Ok::<(), CommitError>(())
+            })
+            .await
+            .map_err(|_| CommitError::StoreFailure)?
+        });
+        self.runtime.restore(runtime);
+        match result {
+            Ok(()) => Ok(listed),
+            Err(error) => Err(ListingFailure::new(error, listed.len() as u64)),
         }
     }
 
@@ -562,8 +630,19 @@ impl StorageClient for GoogleStorageClient {
         max_objects: usize,
         timeout: Duration,
     ) -> Result<Vec<runnel_core::commit::StagedListing>, CommitError> {
+        self.list_objects_limited_counted(bucket, prefix, max_objects, timeout)
+            .map_err(|failure| failure.error)
+    }
+
+    fn list_objects_limited_counted(
+        &mut self,
+        bucket: &str,
+        prefix: &str,
+        max_objects: usize,
+        timeout: Duration,
+    ) -> Result<Vec<runnel_core::commit::StagedListing>, ListingFailure> {
         Ok(self
-            .list_sized_objects(bucket, prefix, max_objects, timeout)?
+            .list_sized_counted(bucket, prefix, max_objects, timeout)?
             .into_iter()
             .map(|object| runnel_core::commit::StagedListing {
                 path: object.path,
@@ -581,55 +660,8 @@ impl StorageClient for GoogleStorageClient {
         max_objects: usize,
         timeout: Duration,
     ) -> Result<Vec<runnel_core::commit::ListedObject>, CommitError> {
-        use google_cloud_gax::paginator::ItemPaginator;
-        if timeout.is_zero() {
-            return Err(CommitError::StoreFailure);
-        }
-        let runtime = self.runtime.take().map_err(|_| CommitError::StoreFailure)?;
-        let result = runtime.block_on(async {
-            tokio::time::timeout(timeout, async {
-                if self.control_client.is_none() {
-                    self.control_client = Some(
-                        StorageControl::builder()
-                            .build()
-                            .await
-                            .map_err(|_| CommitError::StoreFailure)?,
-                    );
-                }
-                let mut items = self
-                    .control_client
-                    .as_ref()
-                    .ok_or(CommitError::StoreFailure)?
-                    .list_objects()
-                    .set_parent(format!("projects/_/buckets/{bucket}"))
-                    .set_prefix(prefix)
-                    .by_item();
-                let mut listed = Vec::new();
-                while let Some(item) = items.next().await {
-                    let item = item.map_err(|_| CommitError::StoreFailure)?;
-                    if listed.len() >= max_objects {
-                        return Err(CommitError::StagingLimitExceeded);
-                    }
-                    let updated = item.update_time.as_ref().ok_or(CommitError::StoreFailure)?;
-                    listed.push(runnel_core::commit::ListedObject {
-                        path: item.name.clone(),
-                        generation: u64::try_from(item.generation)
-                            .map_err(|_| CommitError::StoreFailure)?,
-                        updated_at: chrono::DateTime::from_timestamp(
-                            updated.seconds(),
-                            u32::try_from(updated.nanos()).unwrap_or(0),
-                        )
-                        .ok_or(CommitError::StoreFailure)?,
-                        bytes: u64::try_from(item.size).map_err(|_| CommitError::StoreFailure)?,
-                    });
-                }
-                Ok(listed)
-            })
-            .await
-            .map_err(|_| CommitError::StoreFailure)?
-        });
-        self.runtime.restore(runtime);
-        result
+        self.list_sized_counted(bucket, prefix, max_objects, timeout)
+            .map_err(|failure| failure.error)
     }
 
     fn delete_generation(

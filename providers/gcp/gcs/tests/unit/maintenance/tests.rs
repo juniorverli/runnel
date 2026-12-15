@@ -662,3 +662,153 @@ fn a_clean_pass_has_no_reason_on_any_collector() {
         assert_eq!(result.reason, None, "{report:?}");
     }
 }
+
+fn fail_listing_after(control: &Store, objects: usize) {
+    control.client().fake().fail_listing_after = Some(objects);
+}
+
+#[test]
+fn a_staging_listing_that_fails_after_some_objects_reports_how_many() {
+    let (mut control, _) = committed_store(3);
+    fail_listing_after(&control, 4);
+    let report = pass(&mut control, false, &options(BUDGET), Utc::now());
+    let staging = result_of(&report, Collector::Staging);
+    assert_eq!(staging.outcome, CollectorOutcome::Failed, "{report:?}");
+    assert_eq!(staging.reason, Some(CollectorReason::StorageFailed));
+    assert_eq!(report.staging.error, Some("storage_failed"));
+    assert_eq!(staging.listed, 4, "{report:?}");
+    assert_eq!(report.staging.listed, 4);
+    assert_eq!(report.listed(), 4, "{report:?}");
+    assert_eq!(report.deleted(), 0, "{report:?}");
+    assert_eq!(report.errors(), 1, "{report:?}");
+}
+
+#[test]
+fn a_staging_listing_that_fails_at_once_reports_zero() {
+    let (mut control, _) = committed_store(3);
+    fail_listing_after(&control, 0);
+    let report = pass(&mut control, false, &options(BUDGET), Utc::now());
+    let staging = result_of(&report, Collector::Staging);
+    assert_eq!(staging.outcome, CollectorOutcome::Failed, "{report:?}");
+    assert_eq!(staging.reason, Some(CollectorReason::StorageFailed));
+    assert_eq!(staging.listed, 0, "{report:?}");
+    assert_eq!(report.listed(), 0, "{report:?}");
+}
+
+#[test]
+fn a_failure_after_the_listing_reports_the_whole_listing() {
+    // Two committed and two abandoned staged objects; the pointer cannot be decoded, so the
+    // reference check fails once the listing is complete.
+    let (mut control, _) = committed_store(2);
+    let path = pointer_path(CONN);
+    let stored = CommitControlPort::read(&mut control, &path, T)
+        .unwrap()
+        .unwrap();
+    CommitControlPort::compare_and_swap(
+        &mut control,
+        &path,
+        Some(stored.generation),
+        b"{".to_vec(),
+        T,
+    )
+    .unwrap();
+    let report = pass(&mut control, false, &options(BUDGET), Utc::now());
+    let staging = result_of(&report, Collector::Staging);
+    assert_eq!(staging.outcome, CollectorOutcome::Failed, "{report:?}");
+    assert_eq!(staging.listed, 4, "{report:?}");
+    assert_eq!(report.deleted(), 0, "{report:?}");
+}
+
+fn staging_options() -> crate::StagingGcOptions<'static> {
+    crate::StagingGcOptions {
+        min_age: MIN_AGE,
+        delete: true,
+        timeout: BUDGET,
+        max_listed_objects: 10_000,
+        cancellation: None,
+    }
+}
+
+#[test]
+fn the_staging_collection_keeps_its_old_error_and_adds_a_counted_one() {
+    let (mut control, _) = committed_store(3);
+    fail_listing_after(&control, 2);
+    let counted = control
+        .collect_staging_garbage_counted(CONN, PREFIX, Utc::now(), &staging_options())
+        .unwrap_err();
+    assert_eq!(counted.error, CommitError::StoreFailure);
+    assert_eq!(counted.listed_so_far, 2);
+    // The method every other caller uses answers with the error alone, as before.
+    let plain = control
+        .collect_staging_garbage(CONN, PREFIX, Utc::now(), &staging_options())
+        .unwrap_err();
+    assert_eq!(plain, CommitError::StoreFailure);
+    // Without a failure both succeed with the same listing.
+    control.client().fake().fail_listing_after = None;
+    let garbage = control
+        .collect_staging_garbage_counted(CONN, PREFIX, Utc::now(), &staging_options())
+        .unwrap();
+    assert_eq!(garbage.listed, 5);
+}
+
+#[test]
+fn an_invalid_pipeline_is_refused_with_no_count() {
+    let (mut control, _) = committed_store(1);
+    let failure = control
+        .collect_staging_garbage_counted("a/b", PREFIX, Utc::now(), &staging_options())
+        .unwrap_err();
+    assert_eq!(failure.error, CommitError::InvalidPipelineId);
+    assert_eq!(failure.listed_so_far, 0);
+}
+
+#[test]
+fn a_files_listing_that_fails_after_some_objects_reports_how_many() {
+    let (mut control, _) = committed_store(0);
+    for file in ["a.opus", "b.opus", "c.opus"] {
+        let orphan = format!("{PREFIX}/raw/{CONN}/_files/items/{file}");
+        ObjectPort::put(&mut control, &orphan, b"x".to_vec(), T).unwrap();
+    }
+    let file_streams = vec![crate::flat_parts::FlatStream {
+        key: KEY.to_owned(),
+        dir: "items".to_owned(),
+        empty_part: None,
+    }];
+    let selected = vec![KEY.to_owned()];
+    let target = FilesTarget {
+        pipeline_id: CONN,
+        prefix: PREFIX,
+        raw_path: CONN,
+        file_streams: &file_streams,
+        selected_keys: &selected,
+    };
+    let collect = FilesGcOptions {
+        min_age: MIN_AGE,
+        delete: true,
+        timeout: BUDGET,
+        max_listed_objects: 10_000,
+        cancellation: None,
+        read_paths: &lines,
+    };
+    fail_listing_after(&control, 2);
+    let counted = control
+        .collect_file_garbage_counted(target, Utc::now(), &collect)
+        .unwrap_err();
+    assert_eq!(counted.error, CommitError::StoreFailure);
+    assert_eq!(counted.listed_so_far, 2);
+    let plain = control
+        .collect_file_garbage(target, Utc::now(), &collect)
+        .unwrap_err();
+    assert_eq!(plain, CommitError::StoreFailure);
+    fail_listing_after(&control, 0);
+    let at_once = control
+        .collect_file_garbage_counted(target, Utc::now(), &collect)
+        .unwrap_err();
+    assert_eq!(at_once.listed_so_far, 0);
+}
+
+#[test]
+fn a_failure_with_no_count_reports_zero() {
+    let failure = runnel_gcs_client::ListingFailure::from(CommitError::StoreFailure);
+    assert_eq!(failure.error, CommitError::StoreFailure);
+    assert_eq!(failure.listed_so_far, 0);
+}

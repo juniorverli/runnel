@@ -33,6 +33,9 @@ pub(crate) struct FakeStorage {
     /// The timeouts each upload and each verification of an existing object were given.
     pub(crate) put_timeouts: Vec<Duration>,
     pub(crate) verify_timeouts: Vec<Duration>,
+    /// Fail every counted listing with a storage failure after this many objects, as a store
+    /// that errors part way through its pages does.
+    pub(crate) fail_listing_after: Option<usize>,
 }
 
 impl StorageClient for FakeStorage {
@@ -134,6 +137,26 @@ impl StorageClient for FakeStorage {
             })
             .collect::<Vec<_>>();
         listed.sort_by(|a, b| a.path.cmp(&b.path));
+        Ok(listed)
+    }
+
+    fn list_objects_limited_counted(
+        &mut self,
+        bucket: &str,
+        prefix: &str,
+        max_objects: usize,
+        timeout: Duration,
+    ) -> Result<Vec<runnel_core::commit::StagedListing>, runnel_gcs_client::ListingFailure> {
+        let listed = self.list_objects(bucket, prefix, timeout)?;
+        if let Some(after) = self.fail_listing_after {
+            return Err(runnel_gcs_client::ListingFailure::new(
+                CommitError::StoreFailure,
+                after.min(listed.len()) as u64,
+            ));
+        }
+        if listed.len() > max_objects {
+            return Err(CommitError::StagingLimitExceeded.into());
+        }
         Ok(listed)
     }
 

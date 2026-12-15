@@ -471,8 +471,10 @@ line.
 
 `collectors` has one entry per collector that applies to the pipeline, in the order they run, each with
 `collector`, `outcome` (`completed`, `failed`, `not_attempted`), `listed`, `deleted` and, when the collector
-failed, stopped early or did not start, `reason`. A collector that failed as a whole reports `listed: 0` when
-the store gave no count before the failure.
+failed, stopped early or did not start, `reason`. A staging or files collector on Google Cloud Storage that
+failed as a whole reports the objects its listing held before the failure as `listed` (so `objects_listed` of
+the pass is no longer `0` for a listing that ran out its time part way), and `0` when it failed before the
+first object. The run index and flat parts collectors, and other stores, report `0` for a whole failure.
 
 ### Cursor state evictions
 

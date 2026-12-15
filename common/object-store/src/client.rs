@@ -6,6 +6,35 @@ use runnel_core::{
 };
 use std::time::Duration;
 
+/// A listing, or a collection built on one, that failed, with how many objects the listing had
+/// held by then. Only the count travels with the error: no object name, path or error text.
+///
+/// A client that cannot tell how far it got reports `0`, which is also what a failure before the
+/// first object reports.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ListingFailure {
+    /// The error the listing, or the step after it, failed with.
+    pub error: CommitError,
+    /// Objects listed before the failure.
+    pub listed_so_far: u64,
+}
+
+impl ListingFailure {
+    pub fn new(error: CommitError, listed_so_far: u64) -> Self {
+        Self {
+            error,
+            listed_so_far,
+        }
+    }
+}
+
+/// A failure that carries no count: nothing had been listed, or the caller does not know.
+impl From<CommitError> for ListingFailure {
+    fn from(error: CommitError) -> Self {
+        Self::new(error, 0)
+    }
+}
+
 pub trait StorageClient: Send {
     /// The scheme a message prints before the bucket of this client's locations, such as `gs://`.
     fn location_scheme(&self) -> &'static str {
@@ -117,6 +146,20 @@ pub trait StorageClient: Send {
             return Err(CommitError::StagingLimitExceeded);
         }
         Ok(listed)
+    }
+
+    /// As [`Self::list_objects_limited`], and a failure carries how many objects the listing held
+    /// before it. The default knows no count and reports `0`; a client that pages overrides it, so
+    /// a maintenance pass can tell a listing that ran out its time from one that failed at once.
+    fn list_objects_limited_counted(
+        &mut self,
+        bucket: &str,
+        prefix: &str,
+        max_objects: usize,
+        timeout: Duration,
+    ) -> Result<Vec<runnel_core::commit::StagedListing>, ListingFailure> {
+        self.list_objects_limited(bucket, prefix, max_objects, timeout)
+            .map_err(ListingFailure::from)
     }
 
     /// As [`Self::list_objects_limited`], with each object's size. An adapter that cannot report

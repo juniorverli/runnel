@@ -442,7 +442,8 @@ fn collect_staging<C: StorageClient>(
         max_listed_objects: options.max_listed_objects,
         cancellation: options.cancellation,
     };
-    match control.collect_staging_garbage(target.pipeline_id, target.prefix, now, &staging) {
+    match control.collect_staging_garbage_counted(target.pipeline_id, target.prefix, now, &staging)
+    {
         Ok(garbage) => CollectorReport {
             ran: true,
             listed: garbage.listed,
@@ -455,9 +456,8 @@ fn collect_staging<C: StorageClient>(
             reason: None,
         }
         .with_reason(garbage.stopped.as_ref(), CollectorReason::BudgetExhausted),
-        // The store reports the listing size only with a whole report, so a failed collection
-        // reports none.
-        Err(error) => CollectorReport::failed_with(&error, 0),
+        // A failed collection keeps what its listing held before it failed.
+        Err(failure) => CollectorReport::failed_with(&failure.error, failure.listed_so_far),
     }
 }
 
@@ -529,7 +529,7 @@ fn collect_files<C: StorageClient>(
         cancellation: options.cancellation,
         read_paths: files.read_paths,
     };
-    match control.collect_file_garbage(files.target, now, &collect) {
+    match control.collect_file_garbage_counted(files.target, now, &collect) {
         Ok(garbage) => CollectorReport {
             ran: true,
             listed: garbage.listed,
@@ -542,9 +542,8 @@ fn collect_files<C: StorageClient>(
             reason: None,
         }
         .with_reason(garbage.stopped.as_ref(), CollectorReason::BudgetExhausted),
-        // The store reports the listing size only with a whole report, so a failed collection
-        // reports none.
-        Err(error) => CollectorReport::failed_with(&error, 0),
+        // A failed collection keeps what its listing held before it failed.
+        Err(failure) => CollectorReport::failed_with(&failure.error, failure.listed_so_far),
     }
 }
 
