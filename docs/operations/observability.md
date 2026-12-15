@@ -207,7 +207,8 @@ yet: its routes answer through the same code, but the project's own telemetry is
 `runnel_raw_folder_refused`, `runnel_flat_parts_publication_pending`,
 `runnel_store_etag_unreadable`, `runnel_partition_states_evicted`,
 `runnel_partition_state_budget_exceeded`, `runnel_file_retry`,
-`runnel_secret_rotation_failed` and `runnel_telemetry_exporter_failed`. Any other event, and any line
+`runnel_secret_rotation_failed`, `runnel_telemetry_exporter_failed`,
+`runnel_destination_retry` and `runnel_destination_cleanup_failed`. Any other event, and any line
 that is not JSON, is dropped.
 
 **Relayed fields.** A forwarded event keeps only fields on the closed list, and each value must have
@@ -398,6 +399,8 @@ Meter `runnel`.
 | `runnel.file.bytes` | counter | `By` | `pipeline_id`, `stream` |
 | `runnel.file.attempts` | counter | `{attempt}` | `pipeline_id`, `stage` (`lookup`, `upload`, `seal`, `adopt`), `result` (`ok`, `retried`, `failed`) |
 | `runnel.file.retries` | counter | `{retry}` | `pipeline_id`, `stage`, `storage_class` (`unauthenticated`, `forbidden`, `not_found`, `precondition`, `rate_limited`, `server`, `timeout`, `transport`, `other`) |
+| `runnel.destination.retries` | counter | `{retry}` | `component` (the destination: `bigquery`), `step` (`read`, `delete`, `insert_rows`, `request`), `reason` (see [Warehouse destinations](#warehouse-destinations)) |
+| `runnel.destination.swallowed` | counter | `{failure}` | `component` (`snowflake`, `databricks`, `bigquery`), `step` (`finish_failed`, `drop_stage`, `pending_wait`, `tracking_write`, `cancel_statement`, `cleanup_staging`, `record_output_schema`), `reason` |
 | `runnel.partition_retries` | counter | `{partition}` | `pipeline_id`, `stream`, `outcome` (`retried`, `landed_late`, `owed`, `postponed`, `dropped_retention`, `dropped_overflow`, `dropped_attempts`, `dropped_gone`, `dropped_disabled`; see [`partition_retry`](../architecture/survey-memos-retry-2026-11-21.md)) |
 | `runnel.budget_group.requests` | counter | `{request}` | `budget_group` (see [shared request budgets](shared-request-budgets.md)) |
 | `runnel.budget_group.waits` | counter | `{wait}` | `budget_group` |
@@ -803,6 +806,76 @@ jq -R -c 'fromjson? | select(.event == "runnel_telemetry_exporter_failed") | {si
 
 Under `runnel serve` the child process exports and counts for itself; the service forwards the
 child's line like any other relayed event.
+
+### Warehouse destinations
+
+A run that stops inside Snowflake, Databricks or BigQuery says where. The failed `runnel_run_terminal`
+and `runnel_run_lifecycle` events carry `component` (`snowflake`, `databricks` or `bigquery`) and
+`step`, and `error_code` is the run's own closed code, as before. Until 0.1.2 these three showed
+`component: run` and `step: unrecorded`. The step is the last one the run entered; where the core
+already noted a failure of its own (a source or a sink write), that note stays.
+
+| Step | What the run was doing |
+| --- | --- |
+| `stores_open` | Opening the control and staging stores (Databricks, BigQuery) |
+| `session_open` | Resolving the credential and opening the session (Snowflake) |
+| `control_open` | Opening the control table (Snowflake) |
+| `prior_run` | Looking for a terminal record of this run and for a live run of the pipeline |
+| `pending_publication` | Finishing the publication an expired earlier attempt had begun (Databricks) |
+| `register`, `recovery` | Registering the destination; recovering an expired earlier run (BigQuery recovers a pending query intent here) |
+| `connect` | Opening the SQL client (Databricks) |
+| `plan_streams`, `record_contract` | Planning the selected streams (Databricks); recording the output schema and contract version |
+| `intent_read`, `stage_open`, `sink_open` | Reading the durable query intent (BigQuery); opening the staging writer (BigQuery); opening the sink (Snowflake, Databricks) |
+| `execute` | Reading the source and staging the rows |
+| `lease_check`, `pointer_check`, `identity_check`, `outputs` | Checking the lease, the commit pointer and the identity of each stream before publishing (Snowflake, Databricks) |
+| `empty_overwrite_check` | The refusal of an empty overwrite |
+| `table_check`, `prepare_tables`, `staged_verify` | Checking the tables and the staged rows (Snowflake: `table_check`, `staged_verify`; Databricks: `prepare_tables`) |
+| `receipt`, `intent` | Recording the receipt (Snowflake) or the publication intent (Databricks) |
+| `publication` | The publication itself: the transaction, the job or the statements |
+| `finish`, `manifest` | Closing the run record; reading the terminal manifest back |
+| `outcome_lookup`, `finish_failed` | After a publication with no answer: reading the receipt on a new session (Snowflake); stamping the run failed |
+
+`reason` is one closed class of the answer that failed, never its text: `rate_limited` (429),
+`server` (5xx), `timeout` (a deadline, 408), `transport` (a connection or an unknown outcome),
+`denied` (401, 403 or a refused credential), `not_found` (404), `rejected` (another 4xx, a statement
+that failed), `conflict` (the control row or pointer belongs to another writer), `cancelled`,
+`storage` (the control store failed with no finer class) and `other`.
+
+- **`runnel_destination_retry`** (WARNING), one for each repeat of a call. Fields: `component`,
+  `step`, `reason`, `attempt` (the attempt that failed, from 1) and `max_attempts`. Only BigQuery
+  repeats a request itself, a read (`read`), a delete (`delete`) or the insert of staged rows
+  (`insert_rows`), up to 3 attempts with a wait of 250 ms that doubles. A job or a table creation is
+  not repeated. Snowflake and Databricks send each statement once; their statement polling is not a
+  retry. The event has no `run_id`: the client that repeats the call does not know the run, so a
+  reader joins by the trace (`trace_id`) or the time.
+- **`runnel_destination_cleanup_failed`** (WARNING), one for each error a destination swallowed
+  because the run goes on, or has already failed for its own reason, without the answer. Fields:
+  `component`, `step` and `reason`. The steps are `finish_failed` (stamping a failed run, Snowflake
+  and BigQuery), `drop_stage` (dropping a staging table, Snowflake and Databricks),
+  `cleanup_staging` (deleting BigQuery staging tables), `pending_wait` and `tracking_write`
+  (Databricks, waiting for a statement an earlier attempt submitted and recording its id),
+  `cancel_statement` (Databricks, cancelling a statement at the deadline) and `record_output_schema`
+  (BigQuery, a schema document that does not hash to the identity). A staging table left behind is
+  disposable; the warning is how an operator learns that tables accumulate.
+- `runnel.destination.retries{component, step, reason}` and
+  `runnel.destination.swallowed{component, step, reason}` count the two events. They carry no
+  `pipeline_id`: the code that repeats or swallows has none. No statement, table, project, dataset,
+  path, token or error text is an event field or a label; `component` and `step` are literals of
+  the destination's code and `reason` is the closed list above.
+- `runnel serve` in single-pipeline mode relays both events (see
+  [the serve relay](#runnel-serve-the-child-the-relay-and-the-events-of-the-service)); a field of
+  another shape, or a step that is not a safe token, is dropped and the event stays.
+
+```sh
+# Every repeated call of a warehouse destination, by step and class
+jq -c 'select(.event == "runnel_destination_retry") | {component, step, reason, attempt}' run.log
+
+# Where failed runs of the warehouse destinations stopped
+jq -r 'select(.event == "runnel_run_terminal" and (.component == "snowflake" or .component == "databricks" or .component == "bigquery")) | "\(.component) \(.step) \(.error_code)"' run.log | sort | uniq -c
+
+# Clean-ups that failed, by step and class
+jq -c 'select(.event == "runnel_destination_cleanup_failed") | {component, step, reason}' run.log
+```
 
 ## Companion signals
 

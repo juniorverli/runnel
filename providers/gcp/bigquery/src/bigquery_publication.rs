@@ -16,10 +16,14 @@ use crate::bigquery_stage::{
 };
 use chrono::{DateTime, Utc};
 use runnel_core::commit::{CommitControlPort, CursorCheckpoint};
+use runnel_core::destinations::signals::{self, Reason};
 use runnel_gcp_auth::GoogleTokenPort;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::time::Duration;
+
+/// The component the events and counters of a swallowed or repeated call name.
+const COMPONENT: &str = crate::bigquery_control::BIGQUERY_DESTINATION_TYPE;
 
 mod plan;
 mod types;
@@ -94,12 +98,16 @@ fn additive_target_flags<S: CommitControlPort>(
         .map_err(|_| BigQueryApiError::InvalidRequest)?;
     // Best effort, as on the object path: a document that does not hash to the identity is not
     // recorded, and the views of this pipeline then stay strict.
-    let _ = runnel_core::commit::record_external_output_schema(
-        store,
-        identity.pipeline_id,
-        &output,
-        &document,
-        timeout,
+    runnel_core::destinations::signals::swallowed_commit(
+        crate::bigquery_control::BIGQUERY_DESTINATION_TYPE,
+        "record_output_schema",
+        runnel_core::commit::record_external_output_schema(
+            store,
+            identity.pipeline_id,
+            &output,
+            &document,
+            timeout,
+        ),
     );
     plan.stages
         .iter()
@@ -1032,13 +1040,12 @@ impl<H, A> BigQueryRestClient<H, A> {
                 .checked_sub(started.elapsed())
                 .filter(|remaining| !remaining.is_zero())
             else {
+                signals::swallowed(COMPONENT, "cleanup_staging", Reason::Timeout);
                 pending = true;
                 break;
             };
-            if self
-                .delete_table(project, dataset, table, remaining)
-                .is_err()
-            {
+            if let Err(error) = self.delete_table(project, dataset, table, remaining) {
+                signals::swallowed(COMPONENT, "cleanup_staging", error.reason());
                 pending = true;
             }
         }

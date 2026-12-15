@@ -32,6 +32,8 @@ pub(super) const FORWARDED_EVENTS: [&str; 24] = [
     "runnel_file_retry",
     "runnel_secret_rotation_failed",
     "runnel_telemetry_exporter_failed",
+    "runnel_destination_retry",
+    "runnel_destination_cleanup_failed",
 ];
 
 /// The fields only the two partition-state eviction events carry. Every other forwarded event drops

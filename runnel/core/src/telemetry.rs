@@ -10,8 +10,8 @@ pub use features::{
     with_feature_pipeline,
 };
 pub(crate) use features::{
-    cdc_record, commit_conflict, quality_check, repair_commit, schema_drift, streaming_commit,
-    streaming_reconnect,
+    cdc_record, commit_conflict, destination_retry, destination_swallowed, quality_check,
+    repair_commit, schema_drift, streaming_commit, streaming_reconnect,
 };
 
 #[derive(Clone)]

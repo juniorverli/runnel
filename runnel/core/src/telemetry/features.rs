@@ -21,6 +21,8 @@ pub struct FeatureMetrics {
     commit_conflicts: Counter<u64>,
     partition_states_evicted: Counter<u64>,
     secret_fetches: Counter<u64>,
+    destination_retries: Counter<u64>,
+    destination_swallowed: Counter<u64>,
 }
 
 impl FeatureMetrics {
@@ -52,6 +54,20 @@ impl FeatureMetrics {
                 .u64_counter("runnel.secret.fetches")
                 .with_unit("{fetch}")
                 .with_description("Secret reads by result class: ok, or why the read failed")
+                .build(),
+            destination_retries: meter
+                .u64_counter("runnel.destination.retries")
+                .with_unit("{retry}")
+                .with_description(
+                    "Destination calls tried again, by component, step and the class of the answer that earned the retry",
+                )
+                .build(),
+            destination_swallowed: meter
+                .u64_counter("runnel.destination.swallowed")
+                .with_unit("{failure}")
+                .with_description(
+                    "Errors a destination swallowed because the run goes on without the answer, by component, step and class",
+                )
                 .build(),
         }
     }
@@ -208,7 +224,47 @@ pub fn partition_states_evicted(pipeline_id: &str, unresolved: usize, oldest: us
 /// secret name, path, version or value is a label.
 pub fn secret_fetch(failure: Option<SecretClass>) {
     let class = failure.map_or("ok", SecretClass::as_str);
-    observe(|m| m.secret_fetches.add(1, &[KeyValue::new("class", class)]));
+    observe(|m, run| {
+        m.secret_fetches
+            .add(1, &labelled(run, [KeyValue::new("class", class)]));
+    });
+}
+
+/// Counts one destination call tried again. `component` and `step` are the literals of the
+/// destination's code and `reason` a [`crate::destinations::signals::Reason`] label; a value that
+/// is not a safe token counts nothing, so no label can carry text.
+pub(crate) fn destination_retry(component: &str, step: &str, reason: &str) {
+    destination_signal(component, step, reason, |m| &m.destination_retries);
+}
+
+/// Counts one error a destination swallowed; the labels are those of [`destination_retry`].
+pub(crate) fn destination_swallowed(component: &str, step: &str, reason: &str) {
+    destination_signal(component, step, reason, |m| &m.destination_swallowed);
+}
+
+fn destination_signal(
+    component: &str,
+    step: &str,
+    reason: &str,
+    counter: impl FnOnce(&FeatureMetrics) -> &Counter<u64>,
+) {
+    use crate::sources::failure::is_safe_token;
+    if ![component, step, reason].into_iter().all(is_safe_token) {
+        return;
+    }
+    observe(|m, run| {
+        counter(m).add(
+            1,
+            &labelled(
+                run,
+                [
+                    KeyValue::new("component", component.to_owned()),
+                    KeyValue::new("step", step.to_owned()),
+                    KeyValue::new("reason", reason.to_owned()),
+                ],
+            ),
+        );
+    });
 }
 
 pub(crate) fn cdc_record(operation: &str, lag: impl FnOnce() -> Option<Duration>) {

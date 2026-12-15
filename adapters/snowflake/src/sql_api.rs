@@ -191,6 +191,19 @@ impl std::fmt::Display for SqlApiError {
 
 impl std::error::Error for SqlApiError {}
 
+/// The closed class of a failed call, for the events and counters of a destination that goes on
+/// without the answer. The text of the error never leaves with it.
+pub(crate) fn reason(error: &SqlApiError) -> runnel_core::destinations::signals::Reason {
+    use runnel_core::destinations::signals::Reason;
+    match error {
+        SqlApiError::Auth(_) => Reason::Denied,
+        SqlApiError::Transport(_) => Reason::Transport,
+        SqlApiError::InvalidResponse(_) => Reason::Other,
+        SqlApiError::ExecutionFailed { status, .. } => Reason::of_status(*status),
+        SqlApiError::PollTimeout { .. } => Reason::Timeout,
+    }
+}
+
 /// Classify an HTTP response from `/api/v2/statements` into a [`PollState`].
 pub fn classify_response(resp: &SqlApiHttpResponse) -> Result<PollState, SqlApiError> {
     let parsed: Option<StatementResponse> = serde_json::from_str(&resp.body).ok();
