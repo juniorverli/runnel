@@ -845,3 +845,27 @@ fn the_validators_of_a_stream_are_handed_to_its_read_once() {
     assert_eq!(supervisor.take_http_validators(1), Some(validators));
     assert_eq!(supervisor.take_http_validators(1), None);
 }
+
+#[test]
+fn a_failed_reservation_notes_its_class_and_stays_a_lost_lease() {
+    let _ = crate::sources::failure::take_failure();
+    for error in [
+        CommitError::ConcurrentModification,
+        CommitError::CursorStateTooLarge,
+        CommitError::PointerTooLarge,
+        CommitError::StoreFailure,
+    ] {
+        assert_eq!(reservation_error(error), ExecutionError::Lease);
+        let noted = crate::sources::failure::take_failure().expect("the class is noted");
+        assert_eq!((noted.component, noted.step), ("commit", "reserve"));
+        assert_eq!(noted.code, error.code(), "{error:?}");
+    }
+    // A lost lease says so already: nothing is noted for it.
+    for error in [CommitError::LeaseExpired, CommitError::FencedOwner] {
+        assert_eq!(reservation_error(error), ExecutionError::Lease);
+        assert!(
+            crate::sources::failure::take_failure().is_none(),
+            "{error:?}"
+        );
+    }
+}

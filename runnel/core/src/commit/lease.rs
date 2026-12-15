@@ -3,9 +3,10 @@
 use super::external::{known_destination, known_terminal_refs};
 use super::object_revision::decode_pointer_for_write;
 use super::{
-    ActiveRun, CasResult, CommitControlPort, CommitError, CommitPointer, CursorCheckpoint,
-    MAX_CURSOR_STATE_BYTES, MAX_POINTER_BYTES, ManifestInputs, archive, check_pointer_object,
-    manifest_inputs_complete, pointer_path, secret_versions_are_safe, valid_segment,
+    ActiveRun, CasResult, CommitControlPort, CommitError, CommitPointer, ConflictStage,
+    CursorCheckpoint, MAX_CURSOR_STATE_BYTES, MAX_POINTER_BYTES, ManifestInputs, archive,
+    check_pointer_object, manifest_inputs_complete, pointer_path, secret_versions_are_safe,
+    valid_segment,
 };
 use crate::digest::canonical_sha256_hex;
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
@@ -417,8 +418,12 @@ pub(super) fn claim_once(
     )) {
         Ok(CasResult::Written { generation }) => Ok(Ok((generation, fence))),
         // The observed pointer was stale: the caller claims again from a fresh read.
-        Ok(CasResult::Conflict) if from_observed => Ok(Err(StaleObservation)),
+        Ok(CasResult::Conflict) if from_observed => {
+            super::conflict::note(pipeline_id, ConflictStage::Claim);
+            Ok(Err(StaleObservation))
+        }
         Ok(CasResult::Conflict) => {
+            super::conflict::note(pipeline_id, ConflictStage::Claim);
             let current = history.complete(store.read(&path, history.timeout(timeout)?))?;
             Err(lost_claim_race(current.as_ref(), now, store)?)
         }
@@ -430,6 +435,7 @@ pub(super) fn claim_once(
                 return Ok(Ok((current.generation, fence)));
             }
             if current.as_ref().map(|value| value.generation) != generation {
+                super::conflict::note(pipeline_id, ConflictStage::Claim);
                 if from_observed {
                     return Ok(Err(StaleObservation));
                 }
@@ -447,6 +453,7 @@ pub(super) fn claim_once(
                     if let Some(current) = current.filter(|value| value.bytes == bytes) {
                         Ok(Ok((current.generation, fence)))
                     } else {
+                        super::conflict::note(pipeline_id, ConflictStage::Claim);
                         Err(CommitError::ConcurrentModification)
                     }
                 }

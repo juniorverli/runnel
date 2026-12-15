@@ -883,16 +883,16 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             let parent_key = self.parent_state_key_of(parent_index);
             states.insert(parent_key.clone(), value);
             if let Some(cursor) = stream.cursor.as_ref() {
-                let before = states.len();
                 let owed_key = self.owed_state_key_of(index);
-                states = execution::cursor::fit_partition_states_keeping(
+                let (fitted, evictions) = execution::cursor::fit_partition_states_keeping(
                     states,
                     self.resolved_partition_keys.get(&index),
                     &[Some(parent_key.as_str()), Some(owed_key.as_str())],
                     cursor,
-                )?;
-                self.report
-                    .record_partition_evictions(index, before.saturating_sub(states.len()));
+                )
+                .map_err(|error| error.into_execution_error(&mut *self.sink, index))?;
+                states = fitted;
+                self.report.record_partition_evictions(index, evictions);
             }
             self.cursor_candidates.insert(index, Value::Object(states));
         }

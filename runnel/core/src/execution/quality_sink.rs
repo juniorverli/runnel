@@ -217,6 +217,25 @@ impl RecordSink for QualitySink<'_> {
         self.inner.partition_states_evicted(stream_index, count);
     }
 
+    fn partition_state_evictions(
+        &mut self,
+        stream_index: usize,
+        evictions: super::PartitionEvictions,
+    ) {
+        self.inner
+            .partition_state_evictions(stream_index, evictions);
+    }
+
+    fn partition_state_budget_exceeded(
+        &mut self,
+        stream_index: usize,
+        state_bytes: usize,
+        limit_bytes: usize,
+    ) {
+        self.inner
+            .partition_state_budget_exceeded(stream_index, state_bytes, limit_bytes);
+    }
+
     fn budget_refused(&mut self, stream_index: usize, refusal: &super::BudgetRefusal) {
         self.inner.budget_refused(stream_index, refusal);
     }

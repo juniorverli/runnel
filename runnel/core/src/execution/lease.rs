@@ -351,7 +351,7 @@ impl<S: crate::commit::CommitControlPort> LeaseSupervisor for DestinationRunCont
                 self.policy.renewal_timeout,
                 self.deferred_metadata.clone(),
             )
-            .map_err(|_| ExecutionError::Lease)?;
+            .map_err(reservation_error)?;
             self.generation = generation;
             self.deferred_metadata.clear();
             if let Some(context) = contexts.remove(stream) {
@@ -369,7 +369,7 @@ impl<S: crate::commit::CommitControlPort> LeaseSupervisor for DestinationRunCont
             stream,
             self.policy.renewal_timeout,
         )
-        .map_err(|_| ExecutionError::Lease)
+        .map_err(reservation_error)
     }
 
     fn pointer_generation(&self) -> Option<u64> {
@@ -683,6 +683,20 @@ fn continuation_error(error: crate::commit::CommitError) -> ExecutionError {
         crate::commit::CommitError::Cancelled => ExecutionError::Cancelled,
         _ => ExecutionError::SourceJobControl,
     }
+}
+
+/// A failed reservation or read of record metadata, as the run sees it: a lost lease, as before.
+/// The class of any other failure (the pointer moved, the pointer or the cursor state outgrew
+/// its limit, the store failed) is no longer dropped: it is noted as the run's failing step
+/// (`commit`, `reserve`) with the error's code, which the terminal event reports as `diagnostic`.
+fn reservation_error(error: crate::commit::CommitError) -> ExecutionError {
+    if !matches!(
+        error,
+        crate::commit::CommitError::LeaseExpired | crate::commit::CommitError::FencedOwner
+    ) {
+        crate::sources::failure::note_commit_failure("commit", "reserve", &error);
+    }
+    ExecutionError::Lease
 }
 
 fn source_job_record_path(pipeline_id: &str, key: &str) -> Result<String> {

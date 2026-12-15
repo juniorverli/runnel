@@ -1,7 +1,8 @@
 //! Streaming file objects and their metadata, over the existing SDK clients.
 use super::GoogleStorageClient;
 use google_cloud_storage::streaming_source::StreamingSource;
-use std::{collections::HashMap, io::Read, time::Duration};
+use runnel_core::file_download::StorageClass;
+use std::{cell::Cell, collections::HashMap, io::Read, time::Duration};
 
 /// Options for a create-only resumable upload.
 pub struct StreamingUpload {
@@ -112,12 +113,71 @@ fn positive_version(value: u64) -> Result<i64, ObjectError> {
         .filter(|v| *v > 0)
         .ok_or(ObjectError::InvalidInput)
 }
+thread_local! {
+    /// The class of the store's answer behind the last [`ObjectError::Storage`] built on this
+    /// thread. A call runs to its end on the thread that made it, so the caller reads it with
+    /// [`take_storage_class`] right after the call returns.
+    static LAST_CLASS: Cell<Option<StorageClass>> = const { Cell::new(None) };
+}
+
+/// The class of the answer behind the last [`ObjectError::Storage`] this thread built, taken: a
+/// second call returns `None` until another storage error is built. `None` too when that error
+/// came from no answer of the store (a client that could not be built, an object the store
+/// described in a way the client rejects); the caller reads that as [`StorageClass::Other`].
+pub fn take_storage_class() -> Option<StorageClass> {
+    LAST_CLASS.with(Cell::take)
+}
+
+/// The class of a failed call, from the status the store answered with: its HTTP status or, for a
+/// gRPC call, its status code. An error with no status is a timeout, a failure to get a credential,
+/// or a failure on the wire.
+fn classify(error: &google_cloud_gax::error::Error) -> StorageClass {
+    use google_cloud_gax::error::rpc::Code;
+    if error.is_authentication() {
+        return StorageClass::Unauthenticated;
+    }
+    if error.is_timeout() {
+        return StorageClass::Timeout;
+    }
+    if let Some(status) = error.http_status_code() {
+        return match status {
+            401 => StorageClass::Unauthenticated,
+            403 => StorageClass::Forbidden,
+            404 => StorageClass::NotFound,
+            408 => StorageClass::Timeout,
+            409 | 412 => StorageClass::Precondition,
+            429 => StorageClass::RateLimited,
+            500..=599 => StorageClass::Server,
+            _ => StorageClass::Other,
+        };
+    }
+    if let Some(status) = error.status() {
+        return match status.code {
+            Code::Unauthenticated => StorageClass::Unauthenticated,
+            Code::PermissionDenied => StorageClass::Forbidden,
+            Code::NotFound => StorageClass::NotFound,
+            Code::FailedPrecondition | Code::Aborted | Code::AlreadyExists => {
+                StorageClass::Precondition
+            }
+            Code::ResourceExhausted => StorageClass::RateLimited,
+            Code::DeadlineExceeded => StorageClass::Timeout,
+            Code::Internal | Code::Unavailable | Code::DataLoss => StorageClass::Server,
+            _ => StorageClass::Other,
+        };
+    }
+    if error.is_transport() || error.is_connect() || error.is_io() {
+        return StorageClass::Transport;
+    }
+    StorageClass::Other
+}
+
 fn storage_error(error: google_cloud_gax::error::Error) -> ObjectError {
     if super::is_precondition_failed(&error) {
         ObjectError::Conflict
     } else if super::is_not_found(&error) {
         ObjectError::NotFound
     } else {
+        LAST_CLASS.with(|last| last.set(Some(classify(&error))));
         ObjectError::Storage
     }
 }
@@ -454,7 +514,11 @@ impl GoogleStorageClient {
                 let mut size = 0_u64;
                 let mut digest = runnel_core::digest::BodyDigest::new();
                 while let Some(chunk) = response.next().await {
-                    let chunk = chunk.map_err(|_| ObjectError::Storage)?;
+                    let chunk = chunk.map_err(|_| {
+                        // The body broke off on the wire after the store answered.
+                        LAST_CLASS.with(|last| last.set(Some(StorageClass::Transport)));
+                        ObjectError::Storage
+                    })?;
                     size = size
                         .checked_add(chunk.len() as u64)
                         .filter(|size| *size <= max_bytes)

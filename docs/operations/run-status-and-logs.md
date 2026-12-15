@@ -265,8 +265,9 @@ written by `runnel serve` when it stops, `runnel_serve_interval_skipped` (`INFO`
 service's previous run still holds the run slot, `runnel_serve_backoff_skipped` (`WARNING`), written with `pipeline_id`, `start_index`, `failure_streak` and `backoff_seconds` each time a scheduled start falls inside the failure backoff that follows failed runs, and `runnel_serve_pubsub_run_failed` (`WARNING`),
 written each time `POST /pubsub` answers a redelivery of a failed or cancelled run with
 `run_already_failed`. The failed run's own lifecycle events carry its `run_id`. `runnel_serve_unauthorized` (`WARNING`)
-is written when a request fails the token check and is answered `401`. It carries `method` and `route` (`/run`, `/pubsub`,
-`/status` or `other`), never the request's own path, query or a header. At most 5 are written per second, and the next
+is written when a request fails the token check and is answered `401`. It carries `method`, `route` (`/run`, `/pubsub`,
+`/status` or `other`) and `reason` (`token_rejected`), never the request's own path, query or a header. It goes through the
+level filter like every event, so `--log-level error` hides it. At most 5 are written per second, and the next
 one carries `suppressed`, the count of the refused requests that were not logged. `runnel-transform serve` writes the same
 event as `transform_serve_unauthorized`, with the route `/commit` or `other`.
 
@@ -317,6 +318,8 @@ event at severity `ERROR`, and it is written at every level, even `error`:
 | Field | Value |
 | --- | --- |
 | `message` | `runnel_panic` |
+| `event` | `runnel_panic`, the same name, so a filter on `event` finds every event |
+| `level` | `ERROR` |
 | `panic_message` | The panic text, at most 512 bytes. Only a panic written with a plain string literal carries it; a panic whose text is formatted at run time, such as `expect` or `unwrap` on a `Result`, carries `null`, because the formatted text can hold data. |
 | `panic_payload` | `static` for a string literal, `formatted` for run-time text, `other` for a payload that is not text |
 | `location` | The `file:line` of the panic |
@@ -439,15 +442,26 @@ A pipeline that lands raw files (a stream with a `files` block) stops with
 `RNL-FILES-WRITE-FAILED` when the destination cannot write or finish a new file, with
 `RNL-FILES-EXISTING-UNREADABLE` when it cannot read or record an object already at a file's key,
 and with `RNL-FILES-SINK-UNAVAILABLE` when it cannot open a sink at all. The failed terminal and
-lifecycle events of such a run carry two more fields beside `component`, `step` and `diagnostic`:
+lifecycle events of such a run carry up to four more fields beside `component`, `step` and `diagnostic`:
 
 - `reason`, a closed label of the answer that stopped the file (the table below). It is the
   `reason=` of the error text, and it never holds provider text, a URL or a header.
 - `file_key`, the key of the file's object below its stream directory, which the pipeline's
   filename template produced. It is present only when the key is 1 to 256 bytes of printable ASCII
   with no control character; a key of any other shape is left out and the event stays whole.
+- `storage_class`, the class of the object store's answer behind a `sink_storage` or `sink_deadline`
+  (see [File landing signals](observability.md#file-landing-signals)): `unauthenticated`,
+  `forbidden`, `not_found`, `precondition`, `rate_limited`, `server`, `timeout`, `transport` or
+  `other`. It is present when the sink could tell, and it is a second field, not a new `reason`: the
+  `reason` tokens of the table below are unchanged.
+- `worker_errors`, how many of the file workers of the page ended in an error. The event keeps the
+  first error; this says whether it was the only one.
 
-Neither field is present on a run that failed for another reason.
+None of the four is present on a run that failed for another reason. `runnel serve` in
+single-pipeline mode forwards `storage_class`, `worker_errors` and the `runnel_file_retry` event of
+its `run` child to its own log (see [the serve relay](observability.md#runnel-serve-the-child-the-relay-and-the-events-of-the-service)),
+and the child's own OTLP export carries them too. In hosted multi-pipeline mode, which runs in
+process, they are in the service log.
 
 | `reason` | What happened | What to do |
 | --- | --- | --- |
@@ -475,6 +489,11 @@ What the run retries before it stops:
   stream timeout is. The object is already there, so the retry adopts it by a bounded read and the
   file ends `reused`. Only when the attempts or the time are used up does the run stop, with the
   `reason` of the last failure.
+- The upload of a new file (`create`) is one attempt: it is not repeated. A failed upload stops the
+  run, and `storage_class` and the counter `runnel.file.attempts{stage="upload", result="failed"}`
+  say why. Whether to repeat it is decided from those figures.
+- Every repeat is said: one `runnel_file_retry` warning for each, and the counters
+  `runnel.file.retries` and `runnel.file.attempts` (see [File landing signals](observability.md#file-landing-signals)).
 - Any other landing failure stops the run at once. A run that stopped leaves its uploaded objects,
   and the next run adopts them without a source call.
 

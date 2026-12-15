@@ -210,7 +210,9 @@ pub fn run_lifecycle_event(
 
 /// Adds what a raw-file landing refusal noted to a failed run's event: its closed `reason`, and the
 /// `file_key` of its object when the key is short printable ASCII (see
-/// [`runnel_core::sources::failure::is_forwardable_file_key`]). Nothing is added for any other
+/// [`runnel_core::sources::failure::is_forwardable_file_key`]), the `storage_class` of the store's
+/// answer when the sink could tell, and `worker_errors`, how many file workers of the page ended in
+/// an error. Nothing is added for any other
 /// failure. No provider text, URL or header is ever held in either.
 fn add_landing_fault(event: &mut Value, failure: &runnel_core::sources::failure::StepFailure) {
     use runnel_core::sources::failure::{is_forwardable_file_key, is_safe_token};
@@ -223,6 +225,12 @@ fn add_landing_fault(event: &mut Value, failure: &runnel_core::sources::failure:
         .filter(|key| is_forwardable_file_key(key))
     {
         event["file_key"] = serde_json::json!(key);
+    }
+    if let Some(class) = failure.storage_class.filter(|class| is_safe_token(class)) {
+        event["storage_class"] = serde_json::json!(class);
+    }
+    if failure.worker_errors > 0 {
+        event["worker_errors"] = serde_json::json!(failure.worker_errors);
     }
 }
 
@@ -272,7 +280,7 @@ pub fn classify_transport_kind(
     match error_code {
         Some("budget_exceeded" | "deadline_exceeded") => "budget",
         Some("configuration_invalid") => "configuration",
-        Some("storage_failed" | "concurrent_modification") => "storage",
+        Some("storage_failed" | "commit_concurrent_modification") => "storage",
         _ => "other",
     }
 }

@@ -22,7 +22,7 @@ use runnel_core::commit::{
 };
 use runnel_core::execution::CancellationPort;
 use runnel_gcs_client::StorageClient;
-use runnel_object_store::ObjectStore;
+use runnel_object_store::{ListingFailure, ObjectStore};
 use std::collections::HashSet;
 use std::time::Duration;
 
@@ -112,18 +112,31 @@ pub trait FileGarbageCollection {
         target: FilesTarget<'_>,
         now: chrono::DateTime<chrono::Utc>,
         options: &FilesGcOptions<'_>,
-    ) -> Result<FilesGarbage, CommitError>;
-}
+    ) -> Result<FilesGarbage, CommitError> {
+        self.collect_file_garbage_counted(target, now, options)
+            .map_err(|failure| failure.error)
+    }
 
-impl<C: StorageClient> FileGarbageCollection for ObjectStore<C> {
-    fn collect_file_garbage(
+    /// As [`Self::collect_file_garbage`]; a failure also carries how many objects the listings
+    /// held before it. A failure before the first object, and one the client cannot count, report
+    /// `0`.
+    fn collect_file_garbage_counted(
         &mut self,
         target: FilesTarget<'_>,
         now: chrono::DateTime<chrono::Utc>,
         options: &FilesGcOptions<'_>,
-    ) -> Result<FilesGarbage, CommitError> {
+    ) -> Result<FilesGarbage, ListingFailure>;
+}
+
+impl<C: StorageClient> FileGarbageCollection for ObjectStore<C> {
+    fn collect_file_garbage_counted(
+        &mut self,
+        target: FilesTarget<'_>,
+        now: chrono::DateTime<chrono::Utc>,
+        options: &FilesGcOptions<'_>,
+    ) -> Result<FilesGarbage, ListingFailure> {
         if !runnel_core::commit::valid_segment(target.pipeline_id) {
-            return Err(CommitError::InvalidPipelineId);
+            return Err(CommitError::InvalidPipelineId.into());
         }
         // The pointer lies under the same prefix as the files.
         self.set_control_prefix(target.prefix);
@@ -136,12 +149,24 @@ impl<C: StorageClient> FileGarbageCollection for ObjectStore<C> {
         let mut listed = Vec::new();
         for stream in target.file_streams {
             let room = options.max_listed_objects.saturating_sub(listed.len());
-            let found = history.complete(self.client.list_objects_limited(
+            let call_timeout = history
+                .timeout(options.timeout)
+                .map_err(|error| ListingFailure::new(error, listed.len() as u64))?;
+            let found = self.client.list_objects_limited_counted(
                 &self.bucket,
                 &files_prefix(target, &stream.dir),
                 room,
-                history.timeout(options.timeout)?,
-            ))?;
+                call_timeout,
+            );
+            // What earlier streams held, and what this listing held when it ended.
+            let held = listed.len() as u64
+                + match &found {
+                    Ok(objects) => objects.len() as u64,
+                    Err(failure) => failure.listed_so_far,
+                };
+            let found = history
+                .complete(found.map_err(|failure| failure.error))
+                .map_err(|error| ListingFailure::new(error, held))?;
             listed.extend(found);
         }
         let mut report = FilesGarbage {
@@ -153,7 +178,10 @@ impl<C: StorageClient> FileGarbageCollection for ObjectStore<C> {
             .filter(|object| object.updated_at < cutoff && !object.path.ends_with('/'))
             .map(|object| object.path.clone())
             .collect::<HashSet<_>>();
-        let garbage = unreferenced_files(self, target, candidates, options, &mut history)?;
+        let count = report.listed;
+        let after_listing = |error: CommitError| ListingFailure::new(error, count);
+        let garbage = unreferenced_files(self, target, candidates, options, &mut history)
+            .map_err(after_listing)?;
         let mut pending = listed
             .into_iter()
             .filter(|object| garbage.contains(&object.path))
@@ -172,7 +200,7 @@ impl<C: StorageClient> FileGarbageCollection for ObjectStore<C> {
                     report.not_attempted.extend(pending);
                     break;
                 }
-                Err(error) => return Err(error),
+                Err(error) => return Err(after_listing(error)),
             };
             match self.client.delete_generation(
                 &self.bucket,

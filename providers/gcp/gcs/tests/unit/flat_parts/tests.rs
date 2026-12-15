@@ -89,6 +89,16 @@ impl runnel_gcs_client::StorageClient for Shared {
     ) -> Result<Vec<StagedListing>, CommitError> {
         self.fake().list_objects(bucket, prefix, timeout)
     }
+    fn list_objects_limited_counted(
+        &mut self,
+        bucket: &str,
+        prefix: &str,
+        max_objects: usize,
+        timeout: Duration,
+    ) -> Result<Vec<StagedListing>, runnel_gcs_client::ListingFailure> {
+        self.fake()
+            .list_objects_limited_counted(bucket, prefix, max_objects, timeout)
+    }
     fn list_sized_objects(
         &mut self,
         bucket: &str,

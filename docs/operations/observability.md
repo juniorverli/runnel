@@ -122,11 +122,144 @@ any text. Under `runnel serve` with a `run` child per request, the child exports
 events with its trace context; the service writes the line it relays to its stderr and does not
 export it a second time.
 
+### Log record attributes
+
+The body of an OTLP log record is the whole event. So that a collector can filter without
+reading the body, the record also carries these fields as attributes. The attribute key is the
+field name as it is, with no prefix, and the stderr JSON line carries the same name as a top-level
+key. The record's event name is the `event` field.
+
+| Attribute | Source field | Absent when |
+| --- | --- | --- |
+| `event` | `event`, or the `runnel_` name the line's `message` starts with | the event has no name (the record then has no event name either) |
+| `reason` | `reason` | the event names no reason (a failed raw-file landing does), or the value is `null` |
+| `error_code` | `error_code` | the event has none, or it is `null`: a run that did not fail |
+| `pipeline_id` | `pipeline_id` | the event is not scoped to a pipeline |
+| `run_id` | `run_id` | the event is not scoped to a run |
+| `stream` | `stream` | the event is not per stream |
+| `file_key` | `file_key` | the run did not stop in a raw-file landing, the key is not 1 to 256 bytes of printable ASCII (the event keeps no key then), or the key reaching the exporter is longer than 256 bytes (the attribute is dropped, the event is exported whole) |
+| `step` | `step` | the event is not a failed run event |
+| `component` | `component` | the event is not a failed run event |
+| `trace_id`, `span_id` | `trace_id`, `span_id` | no valid span is active when the event is emitted |
+
+A field that is `null`, a list or an object produces no attribute; the body keeps it as it is.
+These values come from closed sets or are limited by the producer, and the redaction above
+applies before any attribute is built: a quality result's newest timestamp and an `http_error`
+header never become an attribute.
+
+### Reading the log directly
+
+Until a collector is in use, the stderr line is the place to read. Every field in the table above
+is a top-level key, so `jq` is enough. A process also prints a few lines that are not JSON, so read
+with `-R` and `fromjson?`:
+
+```sh
+# Failed runs, by reason and error code.
+runnel run ... 2>&1 | jq -R -c 'fromjson? | select(.event == "runnel_run_terminal" and .state == "failed") | {run_id, pipeline_id, error_code, reason, component, step}'
+
+# File landing failures, with the file that stopped them.
+jq -R -c 'fromjson? | select(.reason != null and .file_key != null) | {run_id, stream, reason, file_key}' service.log
+
+# Maintenance passes that failed or stopped early.
+jq -R -c 'fromjson? | select(.event == "runnel_maintenance_pass" and (.errors > 0 or .stopped))' service.log
+```
+
+The pass event names each collector in `collectors`, so the collector that failed and why is one more
+filter:
+
+```sh
+# The collector that failed in each maintenance pass, with its reason.
+jq -R -c 'fromjson? | select(.event == "runnel_maintenance_pass") | {pipeline_id, stopped_by, failed: [.collectors[]? | select(.outcome != "completed") | {collector, outcome, reason}]} | select(.failed | length > 0)' service.log
+```
+
 Instrumented companion commands and tool calls also send an INFO completion record named
 `runnel_command_finished` to OTLP when INFO passes the process level. It holds the bounded
 `operation` and `outcome` fields, alongside the envelope fields `event`, `message`,
 `level`, `severity`, `trace_id` and `span_id`. Human-readable stderr and command results
 remain on their existing channels.
+
+## `runnel serve`: the child, the relay and the events of the service
+
+`runnel serve` with one pipeline runs a `runnel run` child for each request and relays a closed set
+of the child's stderr events to its own stderr. Hosted pipelines of a serve project run in the
+service process and write their events themselves.
+
+**What the child exports.** The child inherits the whole environment of the service. The service
+removes only its own serve token variables (`RUNNEL_SERVE_AUTH_*` and `RUNNEL_TRANSFORM_SERVE_*`)
+and sets `RUNNEL_LOG_LEVEL`, `RUNNEL_TRACEPARENT` and `RUNNEL_TRACESTATE` for that child. Every
+`OTEL_EXPORTER_OTLP_*` variable and `OTEL_RESOURCE_ATTRIBUTES` therefore reaches the child, which
+exports its own spans, metrics and logs; the service does not export the lines it relays a second
+time. This was read in the code (`run_command` in `serve.rs` and `remove_serve_variables`); it was
+not run against a collector.
+
+**Known gap.** In single-pipeline mode the service starts its own metrics and traces only when a
+maintenance block is configured; without one its `Telemetry` is disabled, so `runnel.serve.requests`
+is not exported. The events the service writes itself reach the log export whenever the log
+endpoint is set. `runnel.serve.requests` is not counted by the hosted pipelines of a serve project
+yet: its routes answer through the same code, but the project's own telemetry is not passed to it.
+
+**Relayed events.** The service forwards these events of a child: `runnel_run_lifecycle`,
+`runnel_run_terminal`, `runnel_serve_backoff_skipped`, `runnel_insecure_transport`,
+`runnel_run_progress`, `runnel_partition_retries`, `runnel_quality_checks`,
+`runnel_run_budget_refused`, `runnel_run_dedup_refused`, `runnel_iceberg_full_listing`,
+`runnel_iceberg_publication_pending`, `runnel_events_publication`, `runnel_panic`,
+`runnel_webhook_listening`, `runnel_webhook_counters`, `runnel_run_index_collection`,
+`runnel_raw_folder_refused`, `runnel_flat_parts_publication_pending`,
+`runnel_store_etag_unreadable`, `runnel_partition_states_evicted`,
+`runnel_partition_state_budget_exceeded` and `runnel_file_retry`. Any other event, and any line that
+is not JSON, is dropped.
+
+**Relayed fields.** A forwarded event keeps only fields on the closed list, and each value must have
+its closed shape or the field is dropped (the event stays):
+
+| Field | Kept when |
+| --- | --- |
+| `stream` | printable ASCII, 1 to 256 bytes; on every forwarded event |
+| `history_error` | an object; keeps `failure` (a closed token) and the counts `segment_sequence`, `segments_verified`, `elapsed_ms` |
+| `code`, `limit`, `provider`, `operation`, `storage_class`, `stage` | a closed token (`A-Z a-z 0-9 _ -`, up to 128 bytes) |
+| `remedy`, `operator_action`, `warning` | printable ASCII, up to 512 bytes |
+| `dedup_buffer_limit_bytes`, `deleted`, `failed`, `attempt`, `max_attempts`, `worker_errors`, `unresolved`, `oldest`, `state_bytes`, `limit_bytes` | an unsigned whole number |
+| `spill_configured` | a flag |
+| `object` | printable ASCII, 1 to 256 bytes (an object path, never a URL) |
+
+`unresolved`, `oldest`, `state_bytes`, `limit_bytes` and `warning` are kept only on the two
+partition-state events. On `runnel_store_etag_unreadable` the `reason` is kept when it is one of
+`missing`, `weak` or `unknown form`. On every other event `reason` stays a closed token. A free-text
+`reason`, such as the one of `runnel_raw_folder_refused`, is dropped. The fields of the existing
+list (`run_id`, `pipeline_id`, `error_code`, `component`, `step`, `file_key` and the others) are
+unchanged.
+
+**Events through the shared emitter.** These events now pass the level filter and the log export
+like every other event. Before, each was written straight to stderr and never exported.
+
+| Event | Severity | Fields | When |
+| --- | --- | --- | --- |
+| `runnel_serve_unauthorized` | `WARNING` | `method`, `route`, `reason` (`token_rejected`), `suppressed` | a request failed the token check |
+| `runnel_store_etag_unreadable` | `ERROR` | `provider`, `operation`, `object`, `reason` | an object store client refused an ETag; the line goes to the process's event sink, the one the run index warnings use |
+| `runnel_panic` | `ERROR` | `event`, `level`, `message`, `panic_message`, `panic_payload`, `location`, `run_id`, `pipeline_id` | a panic; the stderr line is written first and always, then the event is exported when the log export is on |
+| `runnel_serve_runtime_unavailable` | `ERROR` | `reason`, `pipeline_id`, `suppressed` | the service answered `500 runtime_unavailable` |
+| `runnel_serve_busy` | `WARNING` | `reason`, `pipeline_id`, `suppressed` | the service answered `503 service_busy` |
+
+`reason` of `runnel_serve_runtime_unavailable` is `handler_panicked` (a handler panicked or was
+cancelled), `run_unavailable` (the child could not be started or its answer could not be read) or
+`status_unavailable` (the `runnel status` child failed). `reason` of `runnel_serve_busy` is
+`probe_pool_full`, `connection_limit`, `request_pool_full`, `status_pool_full` or `run_slots_full`;
+`unspecified` appears for an answer a hosted pipeline built. `pipeline_id` is absent on a serve
+project. The service assigns no request ID, so these events carry none. At most 5 events of each
+kind are written per second; the next one carries `suppressed`, the number held back. The counter
+counts every answer.
+
+`runnel_serve_unauthorized` follows the level filter now: at `--log-level error` it is not written.
+
+**Reading the service log.** With `jq` on the service's stderr:
+
+```sh
+# Every refused or unavailable answer, by reason.
+jq -r 'select(.event=="runnel_serve_busy" or .event=="runnel_serve_runtime_unavailable") | [.event, .reason] | @tsv'
+
+# A child's failed history read, with how far it got.
+jq 'select(.event=="runnel_run_lifecycle" and .state=="failed" and .history_error) | {run_id, stream, code, history_error}'
+```
 
 ## Runnel signals
 
@@ -141,10 +274,13 @@ In a `--max-runs` chain later runs reuse the configuration, so their `runnel.loa
 | `runnel.run` | accepted incoming context, otherwise none | started to finished | `runnel.run_id`, `runnel.pipeline_id`, `runnel.destination`, `runnel.outcome`, `runnel.idempotency_key` (first 16 lowercase hex characters of SHA-256, never the raw key), `runnel.error_code` (only when present). Status is Error when the outcome is `failed` or `cancelled`. |
 | `runnel.load` | `runnel.run` | started to loaded | none |
 | `runnel.execute` | `runnel.run` | loaded to finished | none |
-| `runnel.claim`, `runnel.extract`, `runnel.commit` | `runnel.run` | existing object-run claim, source execution, and final commit boundaries | none |
+| `runnel.claim`, `runnel.extract`, `runnel.commit` | `runnel.run` | existing object-run claim, source execution, and final commit boundaries | none. Status is Error when the claim is refused or lost, when the source execution fails or is cancelled, or when the final commit fails. |
 | `runnel.request` | `runnel.run` | one declarative HTTP transport attempt, through response headers for streaming bodies | `runnel.stream`, `http.request.method`, `http.response.status_code` when available. Status is Error for failed sends and HTTP responses of 400 or higher. |
 | `runnel.sink.write` | `runnel.run` | one stream record batch delivered to the sink | `runnel.stream`, `runnel.record_count`. Status is Error when the sink rejects the batch. |
 | `runnel.sink.finish` | `runnel.run` | object-run sink finalization, including deduplication when selected | Status is Error when finalization fails. |
+| `runnel.file.land` | `runnel.run` | one file, from the lookup of its object to its outcome | `reason` when the file failed (the closed `FileReason` label, or the sink's `reason` for a refusal that stops the run). Status is Error when the file ends `failed` or the run stops. |
+| `runnel.file.upload` | `runnel.run` | the streaming upload of one file's body | `reason` (the sink's closed label) on failure. Status is Error when the sink refuses the upload. |
+| `runnel.file.seal` | `runnel.run` | recording the digest of an uploaded file | `reason` on failure. Status is Error when the seal fails. |
 | `runnel.publish` | `runnel.run` | post-commit publication when selected | none |
 | `runnel.streaming.batch` | `runnel.run` | collect one streaming batch | none |
 | `runnel.repair.plan`, `runnel.repair.run` | none | one repair command | `outcome` |
@@ -195,7 +331,7 @@ Meter `runnel`.
 
 | Name | Type | Unit | Attributes |
 | --- | --- | --- | --- |
-| `runnel.runs` | counter | none | `outcome`, `destination`, `pipeline_id` |
+| `runnel.runs` | counter | none | `outcome`, `destination`, `pipeline_id`, `error_class` |
 | `runnel.records` | counter | none | `destination`, `pipeline_id` |
 | `runnel.output.objects` | counter | none | `destination`, `pipeline_id` |
 | `runnel.run.duration` | histogram | `s` | `outcome`, `destination`, `pipeline_id` |
@@ -206,8 +342,10 @@ Meter `runnel`.
 | `runnel.http.retries` | counter | `{request}` | `stream`, `reason` |
 | `runnel.http.backoff.seconds` | histogram | `s` | `stream` |
 | `runnel.http.request.duration` | histogram | `s` | `stream`, `status_class` |
-| `runnel.files` | counter | `{file}` | `stream`, `status` |
+| `runnel.files` | counter | `{file}` | `stream`, `status`; `reason` on the series of a file that stopped the run (`status` `failed`) |
 | `runnel.file.bytes` | counter | `By` | `stream` |
+| `runnel.file.attempts` | counter | `{attempt}` | `pipeline_id`, `stage` (`lookup`, `upload`, `seal`, `adopt`), `result` (`ok`, `retried`, `failed`) |
+| `runnel.file.retries` | counter | `{retry}` | `pipeline_id`, `stage`, `storage_class` (`unauthenticated`, `forbidden`, `not_found`, `precondition`, `rate_limited`, `server`, `timeout`, `transport`, `other`) |
 | `runnel.partition_retries` | counter | `{partition}` | `stream`, `outcome` (`retried`, `landed_late`, `owed`, `postponed`, `dropped_retention`, `dropped_overflow`, `dropped_attempts`, `dropped_gone`, `dropped_disabled`; see [`partition_retry`](../architecture/survey-memos-retry-2026-11-21.md)) |
 | `runnel.budget_group.requests` | counter | `{request}` | `budget_group` (see [shared request budgets](shared-request-budgets.md)) |
 | `runnel.budget_group.waits` | counter | `{wait}` | `budget_group` |
@@ -215,12 +353,19 @@ Meter `runnel`.
 | `runnel.stream.freshness.lag` | gauge | `s` | `pipeline_id`, `stream` |
 | `runnel.serve.starts` | counter | `{start}` | `pipeline_id`, `class`, `outcome` (`started`, `skipped_running`, `skipped_busy`, `skipped_backoff`, `coalesced`) |
 | `runnel.serve.runs` | counter | `{run}` | `pipeline_id`, `outcome` (`succeeded`, `failed`) |
+| `runnel.commit.conflicts` | counter | `{conflict}` | `pipeline_id`, `stage` (`claim`, `reserve`, `publish_rebase`) |
+| `runnel.serve.requests` | counter | `{request}` | `outcome` (`ok`, `unauthorized`, `service_busy`, `shutting_down`, `runtime_unavailable`, `not_found`, `invalid_request`, `timeout`, `run_failed`, `other`) |
 | `runnel.maintenance.passes` | counter | `{pass}` | `outcome` (`completed`, `stopped`, `skipped`), `pipeline_id` |
+| `runnel.maintenance.skipped` | counter | `{tick}` | `pipeline_id` (one per tick skipped because a run held a slot) |
 | `runnel.maintenance.objects.listed` | counter | `{object}` | `pipeline_id` |
 | `runnel.maintenance.objects.deleted` | counter | `{object}` | `pipeline_id` |
 | `runnel.maintenance.deleted.bytes` | counter | `By` | `pipeline_id` |
 | `runnel.maintenance.errors` | counter | `{error}` | `pipeline_id` |
 | `runnel.maintenance.duration` | histogram | `s` | `outcome`, `pipeline_id` |
+| `runnel.maintenance.collector.failures` | counter | `{failure}` | `pipeline_id`, `collector` (`staging`, `run_index`, `flat_parts`, `files`), `reason` (`history_deadline_exceeded`, `storage_failed`, `gc_object_limit_exceeded`, `budget_exhausted`, `cancelled`, `other`) |
+| `runnel.maintenance.collector.not_attempted` | counter | `{collector}` | `pipeline_id`, `collector` |
+| `runnel.maintenance.last_success` | gauge | `s` | `pipeline_id` (unix time of the last pass that ran to its end with no failure) |
+| `runnel.maintenance.ended` | counter | `{thread}` | `pipeline_id`, `reason` (`shutdown`, `panic`) |
 | `runnel.streaming.batches` | counter | `{batch}` | none |
 | `runnel.streaming.batch.records` | histogram | `{record}` | none |
 | `runnel.streaming.batch.window.duration` | histogram | `s` | none |
@@ -233,6 +378,7 @@ Meter `runnel`.
 | `runnel.schema.drift` | counter | `{change}` | `classification` (`additive`, `removal`, `widening`, `breaking`), `decision` (`applied`, `refused`) |
 | `runnel.cdc.records` | counter | `{record}` | `operation` (`read`, `insert`, `update`, `delete`, `truncate`) |
 | `runnel.cdc.lag` | histogram | `s` | `operation` (`insert`, `update`, `delete`, `truncate` when a position timestamp is available) |
+| `runnel.partition_states.evicted` | counter | `{state}` | `pipeline_id`, `reason` (`unresolved`, `oldest`) |
 
 Streaming batch samples are recorded when the session confirms the commit. Window duration
 runs from the first record to batch closure, and commit lag runs from the first record to
@@ -241,12 +387,39 @@ count committed windows and rows added, including progress committed for empty w
 capture counts admitted source changes. Lag uses the source position time when present, clamped
 at zero for future timestamps. Initial snapshots have no position-lag sample.
 
+- `error_class` of `runnel.runs` is the outcome code the run reported, when it is one of the closed list
+  below, `other` for any other code (a registered diagnostic code of a destination, for one), and `none`
+  for a run that reported no code. It is the same value as `error_code` of the terminal event, so a
+  failed run found in the counter is found in the log by that value. `runnel.run.duration` does not carry it.
+- `runnel.commit.conflicts` counts control-pointer writes that lost to another writer, by the stage that
+  lost them: `claim` (the run's claim of the pipeline lease, including a claim that then found the
+  pipeline held by another run), `reserve` (the reservation of record metadata) and `publish_rebase`
+  (the final publication found the pointer moved and rebased onto it). A conflict is not a failure by
+  itself: a `publish_rebase` usually ends in a successful commit. A steady rate points at two processes
+  writing the same pipeline. Only `pipeline_id` and `stage` are labels; nothing from a source is.
 - `runnel.files` counts raw file landing results by status. `runnel.file.bytes` counts bytes
-  written to the destination for those files.
+  written to the destination for those files. A file whose landing stops the run is counted under
+  `status="failed"` with its closed `reason` before the run ends; the files of a page that never
+  finished are not counted otherwise. `runnel.file.attempts` and `runnel.file.retries` are described
+  under [File landing signals](#file-landing-signals).
+- `runnel.partition_states.evicted` counts the per-partition cursor entries a run evicted to keep a
+  stream's state within its 64 KiB bound (see [Cursor state evictions](#cursor-state-evictions)).
+  No stream, partition key or cursor value is a label.
 - `runnel.serve.starts` counts admission outcomes for hosted pipeline ticks, requests, and
   follow-ups. `runnel.serve.runs` counts completed hosted runs by terminal outcome.
+  `runnel.serve.requests` counts every request a service of one pipeline answered, by the closed
+  outcome of its status and code; nothing a request carried is a label. See
+  [the serve relay](#runnel-serve-the-child-the-relay-and-the-events-of-the-service).
 - The `runnel.maintenance.*` instruments come from the maintenance tick of `runnel serve`, not from a run;
   see [automatic maintenance](automatic-maintenance.md).
+- `runnel.maintenance.collector.failures` counts a collector that failed, once per pass, by the closed
+  `reason` of its failure. `runnel.maintenance.collector.not_attempted` counts a collector the pass never
+  started because the budget or a shutdown ended it first. `runnel.maintenance.last_success` is the unix
+  time of the last pass that finished every collector with no failure: alert when `time() - last_success`
+  is larger than a few intervals. `runnel.maintenance.ended` counts the end of the tick thread; a `panic`
+  means the service no longer collects until it restarts. `runnel.maintenance.skipped` counts each tick
+  skipped because a run held a slot; `runnel.maintenance.passes{outcome="skipped"}` counts the same ticks.
+
 - A run that fails records no records or objects and no memory estimate or buffer peak, because
   its manifest carries none. It records its duration and, where the kernel reports it, the
   process peak RSS (Linux only).
@@ -284,6 +457,153 @@ For a collector that maps dots to underscores, example PromQL queries are
 and temporality conversion supplied by the collector's metric mapping. The query
 `max by (pipeline_id, stream) (runnel_stream_freshness_lag)` shows the most recent freshness lag
 under that mapping.
+
+### Maintenance events
+
+The maintenance tick writes these lines to stderr (the log is the reading path, see
+[automatic maintenance](automatic-maintenance.md#logs-and-metrics)). Every field below is a top-level key of the
+line.
+
+| Event | Severity | Fields |
+| --- | --- | --- |
+| `runnel_maintenance_pass` | `INFO`; `WARNING` when `errors` is above zero, a collector failed or `stopped` is true | `pipeline_id`, `objects_listed`, `objects_deleted`, `bytes_deleted`, `errors`, `stopped`, `stopped_by` (`none`, `time_budget`, `object_limit`, `cancelled`, `error`), `collectors`, `skipped_since_last_pass`, `duration_ms` |
+| `runnel_maintenance_skipped` | `INFO` for the first and second skip in a row, `WARNING` from the third | `pipeline_id`, `reason` (`run_active`), `consecutive_skips`, `interval_seconds` |
+| `runnel_maintenance_ended` | `ERROR` | `pipeline_id`, `reason` (`panic`) |
+| `runnel_maintenance_unavailable` | `WARNING` | none (the tick thread could not start) |
+
+`collectors` has one entry per collector that applies to the pipeline, in the order they run, each with
+`collector`, `outcome` (`completed`, `failed`, `not_attempted`), `listed`, `deleted` and, when the collector
+failed, stopped early or did not start, `reason`. A staging or files collector on Google Cloud Storage that
+failed as a whole reports the objects its listing held before the failure as `listed` (so `objects_listed` of
+the pass is no longer `0` for a listing that ran out its time part way), and `0` when it failed before the
+first object. The run index and flat parts collectors, and other stores, report `0` for a whole failure.
+
+A tick is skipped while a run of the service holds a run slot. One skip is normal; a run that outlasts
+several intervals, or a service that has no free time between runs, skips every tick and nothing is
+collected. `consecutive_skips` counts the ticks skipped in a row, including the one the event reports, and
+`interval_seconds` is the configured tick interval, so `consecutive_skips * interval_seconds` is how long
+the pass has been missing. The count resets when a pass runs, and the next `runnel_maintenance_pass` carries
+`skipped_since_last_pass` with the number of ticks skipped since the previous pass (0 when none), so a gap
+shows even when the skip events were not kept. To list the skips that reached `WARNING`:
+
+```sh
+jq -R -c 'fromjson? | select(.event == "runnel_maintenance_skipped" and .severity == "WARNING") | {pipeline_id, consecutive_skips, interval_seconds}' service.log
+```
+
+On Cloud Run an instance whose CPU is throttled outside requests also misses ticks; the setting that
+prevents it (always-on CPU or a minimum instance) is in
+[automatic maintenance](automatic-maintenance.md#what-a-tick-does).
+
+### Cursor state evictions
+
+A stream that tracks its cursor per partition keeps one entry per partition in its state, and the
+state is held to 64 KiB (`MAX_CURSOR_STATE_BYTES`). Past the bound a run evicts entries, and two
+events and one counter say what happened. The events are printed on stderr like the others, with
+every field below as a top-level key of the JSON line (read them with `jq`), and are exported to
+OTLP at the levels the process passes.
+
+| Event | Severity | Fields |
+| --- | --- | --- |
+| `runnel_partition_states_evicted` | WARNING | `run_id`, `pipeline_id`, `stream` (the stream's name, when known), `stream_index`, `stream_sha256`, `unresolved`, `oldest`, `state_bytes`, `limit_bytes`, `warning` |
+| `runnel_partition_state_budget_exceeded` | ERROR | `run_id`, `pipeline_id`, `stream`, `stream_index`, `stream_sha256`, `state_bytes`, `limit_bytes`, `warning` |
+
+- `runnel_partition_states_evicted` is one event per stream that evicted something, after a
+  successful extraction. `unresolved` counts entries of partitions the run did not resolve (gone from
+  the parent); `oldest` counts entries of resolved partitions with the oldest cursor, dropped when
+  the unresolved ones were not enough. `state_bytes` is the size of the state that was kept, and
+  `limit_bytes` the bound. The counter `runnel.partition_states.evicted` adds the same two counts
+  under `reason` `unresolved` and `oldest`. The older WARNING `runnel_run_progress` with
+  `partition_states_evicted` is unchanged.
+- `runnel_partition_state_budget_exceeded` is emitted when the run fails because the state cannot
+  fit: a single cursor value is larger than the bound, or what must be kept (the partition being
+  read and a parent's cursor) is. `state_bytes` is the size that did not fit. The run's outcome
+  stays `execution_failed`; a `runnel_run_budget_refused` event with `limit` `unknown` may follow it.
+
+**What to do.** An evicted partition is read again from the start date when it returns, so plain
+`append` can hold repeated rows (see [delivery guarantees](../reference/delivery-guarantees.md)).
+Evicting `unresolved` entries can drop a cursor the run still needs; `oldest` entries are the ones
+least likely to come back soon. In both cases fewer partitions must be tracked at once: narrow
+`incremental.step`, or split the stream. Use `append_deduped` with stable primary keys when repeats
+must collapse. Runnel does not change what it evicts or in which order.
+
+No partition identifier or cursor value is in an event or on a label.
+
+### Commit failure classes
+
+A run that fails in the commit protocol reports one closed outcome code as `error_code` in the
+`runnel_run_terminal` and `runnel_run_lifecycle` events, in the `--json` result and in the
+`runnel.error_code` attribute of the `runnel.run` span. Three causes that all read `commit_failed`
+before now have their own code:
+
+| Cause | Code before | Code now | What to do |
+| --- | --- | --- | --- |
+| The control pointer changed under the write: another writer committed first and the run could not rebase | `commit_failed` | `commit_concurrent_modification` | Run again. If it repeats, look for a second process that writes the same pipeline (`runnel.commit.conflicts` by `stage` shows where it loses). |
+| The stored cursor state of the pipeline would exceed its size limit | `commit_failed` | `commit_cursor_state_too_large` | Narrow `incremental.step` or split the stream so fewer partitions are tracked; see [`runnel_run_progress`](run-status-and-logs.md). |
+| The control pointer would exceed its size limit | `commit_failed` | `commit_pointer_too_large` | Reduce the streams or retained history of the pipeline; see the [commit pointer archive](commit-pointer-archive.md). |
+
+`commit_failed` stays the code of every other commit failure (an invalid prepared output, for one).
+The terminal record the run stores keeps `commit_failed` for these three causes, so a later `runnel
+status` or a replay of the same idempotency key reports `commit_failed`; the new codes are what the
+run itself reports. A failure to reserve record metadata still ends the run as a lost lease, and it
+names its class in the `diagnostic` field of the failed event (`component: commit`, `step:
+reserve`) instead of dropping it.
+
+The values `error_class` of `runnel.runs` takes are `none`, `other` and these codes:
+`cancelled`, `execution_failed`, `commit_failed`, `commit_concurrent_modification`,
+`commit_cursor_state_too_large`, `commit_pointer_too_large`, `commit_outcome_unknown`, `lease_lost`,
+`pipeline_active`, `control_state_invalid`, `storage_failed`, `lease_policy_invalid`,
+`history_deadline_exceeded`, `gc_object_limit_exceeded`, `cursor_state_exists`,
+`state_import_audit_limit`, `adapter_not_compiled`, `run_index_unavailable`,
+`view_materialization_limit_exceeded`, `source_adapter_unavailable`,
+`destination_adapter_unavailable`, `destination_invalid`, `empty_overwrite_rejected` and
+`terminal_outcome_mismatch`.
+
+### File landing signals
+
+A pipeline that lands raw files (a stream with a `files` block) says each call to the object store,
+each repeat of a call and the class of an answer that failed. Nothing in this section holds a file
+name, a URL or provider text; `file_key` is the one free value, only in logs, and only when it is
+1 to 256 bytes of printable ASCII.
+
+| Label | Values |
+| --- | --- |
+| `stage` | `lookup` (the check for an object at the file's name), `upload` (the streaming upload; `create` and `replace_empty`), `seal` (recording the digest on the uploaded object), `adopt` (reusing an object that exists: marking it young again, or hashing it by a bounded read) |
+| `result` of `runnel.file.attempts` | `ok` (the call succeeded), `retried` (the call failed and the sink repeated it; one per repeat), `failed` (the call ended in an error; the stage may still be tried again, as a seal is) |
+| `storage_class` | `unauthenticated` (401, or no credential), `forbidden` (403), `not_found` (404), `precondition` (409 or 412, such as an object that already exists), `rate_limited` (429), `server` (5xx), `timeout` (client timeout, 408, gRPC deadline), `transport` (a connection, read or write failed), `other` |
+
+The class comes from the HTTP or gRPC status of the store's answer. It does not change the `reason`
+tokens of a failed run (`sink_storage`, `sink_deadline`, ...): it names what stood behind them.
+
+- **`runnel_file_retry`** (WARNING), one for each call that is tried again. Fields: `run_id`,
+  `pipeline_id`, `stream`, `stage`, `storage_class`, `reason` (`sink_deadline` for the class
+  `timeout`, otherwise `sink_storage`), `attempt` (the attempt that failed, from 1),
+  `max_attempts` (the most attempts, the first included) and `file_key` when it is forwardable.
+  A call repeated inside the Cloud Storage sink has `max_attempts` 4 (three repeats); a seal that the
+  stage tries again has the file's attempts (the first and the policy's two retries, so 3).
+- The failed `runnel_run_terminal` and `runnel_run_lifecycle` events carry `storage_class` and
+  `worker_errors` beside `reason` and `file_key` (see
+  [File landing failures](run-status-and-logs.md#file-landing-failures)).
+- The upload is one attempt. A `create` that fails is `runnel.file.attempts{stage="upload",
+  result="failed"}` once, and no `runnel_file_retry`. An upload refused because the object already
+  exists counts as `failed` with the class `precondition`; the file is then adopted.
+- Every field of the event is a top-level key of the stderr JSON line, with the name it has here.
+  `runnel serve` in single-pipeline mode relays `runnel_file_retry` and the fields `stage`,
+  `storage_class`, `attempt`, `max_attempts` and `worker_errors` of its child (see
+  [the serve relay](#runnel-serve-the-child-the-relay-and-the-events-of-the-service)); hosted mode,
+  which runs in process, writes them itself.
+
+Reading the log directly:
+
+```sh
+# Every repeat of a call to the object store, by stage and class
+jq -c 'select(.event == "runnel_file_retry") | {stage, storage_class, attempt, file_key}' run.log
+
+# Failed runs by the class of the store's answer
+jq -r 'select(.event == "runnel_run_terminal" and .storage_class != null) | .storage_class' run.log | sort | uniq -c
+
+# The files a landing failure named, with how many workers failed
+jq -c 'select(.worker_errors != null) | {reason, storage_class, file_key, worker_errors}' run.log
+```
 
 ## Companion signals
 

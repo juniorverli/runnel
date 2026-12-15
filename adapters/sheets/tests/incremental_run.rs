@@ -298,7 +298,10 @@ fn a_retry_after_the_write_succeeded_and_the_pointer_failed_writes_again() {
         answer,
     );
     let first_ids = failed.writes();
-    assert_eq!(failure_code(&failed.result), "commit_failed");
+    assert_eq!(
+        failure_code(&failed.result),
+        "commit_concurrent_modification"
+    );
     assert_eq!(*written.lock().unwrap(), 1, "the tab took the rows");
 
     let retried = go(

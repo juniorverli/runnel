@@ -120,11 +120,25 @@ impl SecretPort for Secrets {
 struct Sink {
     pages: Vec<(usize, Vec<Value>)>,
     refusals: Vec<crate::execution::BudgetRefusal>,
+    /// The evictions the runner reported by reason, with the stream index each named.
+    evictions: Vec<(usize, crate::execution::PartitionEvictions)>,
+    /// The cursor states that did not fit: stream index, state bytes, limit bytes.
+    state_budgets: Vec<(usize, usize, usize)>,
 }
 impl RecordSink for Sink {
     fn page(&mut self, i: usize, r: &[Value]) -> Result<()> {
         self.pages.push((i, r.to_vec()));
         Ok(())
+    }
+    fn partition_state_evictions(
+        &mut self,
+        stream_index: usize,
+        evictions: crate::execution::PartitionEvictions,
+    ) {
+        self.evictions.push((stream_index, evictions));
+    }
+    fn partition_state_budget_exceeded(&mut self, stream: usize, state: usize, limit: usize) {
+        self.state_budgets.push((stream, state, limit));
     }
     fn budget_refused(&mut self, _: usize, refusal: &crate::execution::BudgetRefusal) {
         self.refusals.push(refusal.clone());

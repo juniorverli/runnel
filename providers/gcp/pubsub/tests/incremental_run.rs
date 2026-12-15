@@ -288,7 +288,10 @@ fn a_retry_after_the_publication_succeeded_and_the_pointer_failed_publishes_agai
         answer,
     );
     let first_ids = failed.publishes();
-    assert_eq!(failure_code(&failed.result), "commit_failed");
+    assert_eq!(
+        failure_code(&failed.result),
+        "commit_concurrent_modification"
+    );
     assert_eq!(*published.lock().unwrap(), 1, "the topic took the batch");
 
     let retried = go(

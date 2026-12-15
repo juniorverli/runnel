@@ -1,6 +1,6 @@
 //! The object store: the control store and the output object store over a [`StorageClient`].
 //! Every object destination shares it; a provider supplies only the client.
-use crate::client::StorageClient;
+use crate::client::{ListingFailure, StorageClient};
 use runnel_core::{
     commit::hidden_area::{control_object_name, hidden_root, logical_control_path},
     commit::{CasResult, CommitControlPort, CommitError, VersionedObject},
@@ -153,8 +153,22 @@ impl<C: StorageClient> ObjectStore<C> {
         now: chrono::DateTime<chrono::Utc>,
         options: &StagingGcOptions<'_>,
     ) -> Result<StagingGarbage, CommitError> {
+        self.collect_staging_garbage_counted(pipeline_id, prefix, now, options)
+            .map_err(|failure| failure.error)
+    }
+
+    /// As [`Self::collect_staging_garbage`]; a failure also carries how many objects the listing
+    /// held before it, so a caller can report that number for a collection that failed as a
+    /// whole. A failure before the first object, and one the client cannot count, report `0`.
+    pub fn collect_staging_garbage_counted(
+        &mut self,
+        pipeline_id: &str,
+        prefix: &str,
+        now: chrono::DateTime<chrono::Utc>,
+        options: &StagingGcOptions<'_>,
+    ) -> Result<StagingGarbage, ListingFailure> {
         if !runnel_core::commit::valid_segment(pipeline_id) {
-            return Err(CommitError::InvalidPipelineId);
+            return Err(CommitError::InvalidPipelineId.into());
         }
         // The pointer that names what is referenced lies under the same prefix as the staging.
         self.set_control_prefix(prefix);
@@ -165,12 +179,21 @@ impl<C: StorageClient> ObjectStore<C> {
         let mut history =
             runnel_core::commit::HistoryReadContext::new(options.timeout, options.cancellation);
         history.check()?;
-        let listed = history.complete(self.client.list_objects_limited(
+        let call_timeout = history.timeout(options.timeout)?;
+        let found = self.client.list_objects_limited_counted(
             &self.bucket,
             &staging,
             options.max_listed_objects,
-            history.timeout(options.timeout)?,
-        ))?;
+            call_timeout,
+        );
+        let before_failure = match &found {
+            Ok(objects) => objects.len() as u64,
+            Err(failure) => failure.listed_so_far,
+        };
+        let listed = history
+            .complete(found.map_err(|failure| failure.error))
+            .map_err(|error| ListingFailure::new(error, before_failure))?;
+        let after_listing = |error: CommitError| ListingFailure::new(error, before_failure);
         let mut report = StagingGarbage {
             listed: listed.len() as u64,
             ..StagingGarbage::default()
@@ -183,7 +206,8 @@ impl<C: StorageClient> ObjectStore<C> {
             options.min_age,
             options.timeout,
             &mut history,
-        )?;
+        )
+        .map_err(after_listing)?;
         let mut pending = garbage.into_iter();
         while let Some(object) = pending.next() {
             if !options.delete {
@@ -198,7 +222,7 @@ impl<C: StorageClient> ObjectStore<C> {
                     report.not_attempted.extend(pending);
                     break;
                 }
-                Err(error) => return Err(error),
+                Err(error) => return Err(after_listing(error)),
             };
             match self.client.delete_generation(
                 &self.bucket,

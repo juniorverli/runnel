@@ -121,6 +121,12 @@ impl RequestObserver for ServeObserver {
         }
     }
 
+    fn file_landing(&self, event: &runnel_core::file_download::FileLandingEvent<'_>) {
+        if let Some(inner) = &self.inner {
+            inner.file_landing(event);
+        }
+    }
+
     fn partition_retries(&self, stream: &str, outcome: &'static str, count: u64) {
         if let Some(inner) = &self.inner {
             inner.partition_retries(stream, outcome, count);

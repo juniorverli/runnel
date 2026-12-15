@@ -5,9 +5,10 @@ use opentelemetry::trace::{Span, TraceContextExt, Tracer};
 use std::sync::Arc;
 
 mod features;
-pub use features::{FeatureMetrics, with_feature_metrics};
+pub use features::{FeatureMetrics, partition_states_evicted, with_feature_metrics};
 pub(crate) use features::{
-    cdc_record, quality_check, repair_commit, schema_drift, streaming_commit, streaming_reconnect,
+    cdc_record, commit_conflict, quality_check, repair_commit, schema_drift, streaming_commit,
+    streaming_reconnect,
 };
 
 #[derive(Clone)]
@@ -52,6 +53,14 @@ impl Phase {
 
     pub(crate) fn finish(mut self, failed: bool) {
         if failed && let Some(span) = &mut self.0 {
+            span.set_status(opentelemetry::trace::Status::error(""));
+        }
+    }
+
+    /// End the phase as failed, naming the closed `reason` that stopped it.
+    pub(crate) fn fail(mut self, reason: &'static str) {
+        if let Some(span) = &mut self.0 {
+            span.set_attribute(opentelemetry::KeyValue::new("reason", reason));
             span.set_status(opentelemetry::trace::Status::error(""));
         }
     }

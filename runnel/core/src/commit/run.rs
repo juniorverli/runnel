@@ -17,7 +17,8 @@ use crate::execution::{CancellationPort, Clock, ExecutionError, HttpPort, Limits
 /// - `Execution(code)`: `code` is one of `cancelled`, `execution_failed`,
 ///   `lease_lost`, `pipeline_active`, `control_state_invalid`,
 ///   `storage_failed`, `lease_policy_invalid`, `commit_failed`,
-///   `source_adapter_unavailable`, `destination_adapter_unavailable`,
+///   `commit_concurrent_modification`, `commit_cursor_state_too_large`,
+///   `commit_pointer_too_large`, `source_adapter_unavailable`, `destination_adapter_unavailable`,
 ///   `destination_invalid`, or a stable diagnostic code a registered
 ///   destination reports;
 /// - `OutcomeMismatch`: `terminal_outcome_mismatch`;
@@ -197,6 +198,9 @@ pub fn safe_commit_error(error: &crate::commit::CommitError) -> &'static str {
         CommitError::UnregisteredDestination => "control_state_invalid",
         CommitError::AdapterNotCompiled(_) => "adapter_not_compiled",
         CommitError::PointerWriteNotApplied => error.code(),
+        CommitError::ConcurrentModification
+        | CommitError::CursorStateTooLarge
+        | CommitError::PointerTooLarge => distinct_commit_class(error).unwrap_or("commit_failed"),
         CommitError::OutcomeUnknown => "commit_outcome_unknown",
         CommitError::StoreFailure | CommitError::DurabilityUnconfirmed => "storage_failed",
         CommitError::InvalidLeasePolicy => "lease_policy_invalid",
@@ -209,6 +213,62 @@ pub fn safe_commit_error(error: &crate::commit::CommitError) -> &'static str {
         CommitError::RepairNotFound => "RNL-REPAIR-NOT-FOUND",
         CommitError::RepairRunning => "RNL-REPAIR-RUNNING",
         _ => "commit_failed",
+    }
+}
+
+/// The code of the three commit failures that name their own cause: the pointer moved under the
+/// write, the cursor state outgrew its limit, or the pointer outgrew its limit. `None` for every
+/// other commit error, which keeps its code. The stored terminal record keeps the closed
+/// `commit_failed`: these codes are what a run reports, not what the control store persists.
+pub(crate) fn distinct_commit_class(error: &crate::commit::CommitError) -> Option<&'static str> {
+    use crate::commit::CommitError;
+    match error {
+        CommitError::ConcurrentModification => Some("commit_concurrent_modification"),
+        CommitError::CursorStateTooLarge => Some("commit_cursor_state_too_large"),
+        CommitError::PointerTooLarge => Some("commit_pointer_too_large"),
+        _ => None,
+    }
+}
+
+/// The outcome codes the `error_class` label of `runnel.runs` may take. Any other code a run
+/// reports (a registered diagnostic code of a destination, for one) counts as `other`.
+pub const RUN_ERROR_CLASSES: [&str; 24] = [
+    "cancelled",
+    "execution_failed",
+    "commit_failed",
+    "commit_concurrent_modification",
+    "commit_cursor_state_too_large",
+    "commit_pointer_too_large",
+    "commit_outcome_unknown",
+    "lease_lost",
+    "pipeline_active",
+    "control_state_invalid",
+    "storage_failed",
+    "lease_policy_invalid",
+    "history_deadline_exceeded",
+    "gc_object_limit_exceeded",
+    "cursor_state_exists",
+    "state_import_audit_limit",
+    "adapter_not_compiled",
+    "run_index_unavailable",
+    "view_materialization_limit_exceeded",
+    "source_adapter_unavailable",
+    "destination_adapter_unavailable",
+    "destination_invalid",
+    "empty_overwrite_rejected",
+    "terminal_outcome_mismatch",
+];
+
+/// The `error_class` label of a run that ended with `code`: the code when it is one of
+/// [`RUN_ERROR_CLASSES`], `other` for any other, `none` when the run reported no code.
+pub fn run_error_class(code: Option<&str>) -> &'static str {
+    match code {
+        None => "none",
+        Some(code) => RUN_ERROR_CLASSES
+            .iter()
+            .copied()
+            .find(|class| *class == code)
+            .unwrap_or("other"),
     }
 }
 
@@ -499,9 +559,16 @@ pub fn run_object_with_destination_pins<S: crate::execution::CompletingRecordSin
             match materialized {
                 // An earlier attempt's expired outcome is not this attempt's result (it lost the
                 // claim to a concurrent retry, or failed before claiming).
-                Ok(manifest)
+                Ok(mut manifest)
                     if !(ended_by_expiry(&manifest) && manifest.attempt_id != attempt_id) =>
                 {
+                    // The stored record keeps the closed `commit_failed`; this run reports the cause.
+                    if manifest.safe_error_code.as_deref() == Some("commit_failed")
+                        && let crate::execution::CommittedExecutionError::Commit(commit) = &error
+                        && let Some(class) = distinct_commit_class(commit)
+                    {
+                        manifest.safe_error_code = Some(class.to_owned());
+                    }
                     Ok((manifest, false))
                 }
                 _ => Err(RunFailure::Execution(safe_execution_error(&error))),

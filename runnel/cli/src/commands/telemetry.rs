@@ -80,6 +80,29 @@ pub(crate) struct MaintenanceSummary<'a> {
     pub duration: std::time::Duration,
 }
 
+/// What one maintenance collector did in a pass. Every value is from a closed set: the collector
+/// (`staging`, `run_index`, `flat_parts`, `files`), the outcome (`completed`, `failed`,
+/// `not_attempted`) and the reason (`history_deadline_exceeded`, `storage_failed`,
+/// `gc_object_limit_exceeded`, `budget_exhausted`, `cancelled`, `other`). Never an object name,
+/// a path or an error text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CollectorSummary {
+    pub collector: &'static str,
+    pub outcome: &'static str,
+    pub reason: Option<&'static str>,
+    pub listed: u64,
+    pub deleted: u64,
+}
+
+/// The collectors of one pass. `succeeded` is true when the pass ran to its end and no collector
+/// failed.
+#[cfg_attr(not(feature = "otel"), allow(dead_code))]
+pub(crate) struct MaintenanceCollectors<'a> {
+    pub pipeline_id: &'a str,
+    pub collectors: &'a [CollectorSummary],
+    pub succeeded: bool,
+}
+
 /// When a run started and when its configuration and plan were ready.
 #[derive(Clone, Copy)]
 pub(crate) struct RunTimes {
@@ -222,6 +245,28 @@ impl Telemetry {
         let _ = summary;
     }
 
+    /// Records the collectors of one maintenance pass: failures, collectors that did not start
+    /// and the time of the last pass that succeeded. Nothing without the feature or an exporter.
+    pub(crate) fn record_maintenance_collectors(&self, summary: &MaintenanceCollectors<'_>) {
+        #[cfg(feature = "otel")]
+        if let Some(active) = &self.active {
+            active.maintenance.record_collectors(summary);
+        }
+        #[cfg(not(feature = "otel"))]
+        let _ = summary;
+    }
+
+    /// Records the end of the maintenance tick thread: `shutdown` or `panic`. Nothing without the
+    /// feature or an exporter.
+    pub(crate) fn record_maintenance_ended(&self, pipeline_id: &str, reason: &'static str) {
+        #[cfg(feature = "otel")]
+        if let Some(active) = &self.active {
+            active.maintenance.record_ended(pipeline_id, reason);
+        }
+        #[cfg(not(feature = "otel"))]
+        let _ = (pipeline_id, reason);
+    }
+
     /// Records one start, skip or outcome of a pipeline a serve project hosts. Nothing without
     /// the feature or an exporter.
     pub(crate) fn record_serve(&self, pipeline_id: &str, class: &str, event: &'static str) {
@@ -231,6 +276,17 @@ impl Telemetry {
         }
         #[cfg(not(feature = "otel"))]
         let _ = (pipeline_id, class, event);
+    }
+
+    /// Counts one answered request of `runnel serve` by its closed outcome. Nothing without the
+    /// feature or an exporter.
+    pub(crate) fn record_request(&self, outcome: &'static str) {
+        #[cfg(feature = "otel")]
+        if let Some(active) = &self.active {
+            active.serve.record_request(outcome);
+        }
+        #[cfg(not(feature = "otel"))]
+        let _ = outcome;
     }
 
     pub(crate) fn request_observer(
@@ -530,7 +586,7 @@ impl Active {
             tracer: traces.tracer("runnel"),
             runs: meter
                 .u64_counter("runnel.runs")
-                .with_description("Runs that ended, by outcome")
+                .with_description("Runs that ended, by outcome and, for a failure, its error class")
                 .build(),
             records: meter
                 .u64_counter("runnel.records")
@@ -626,7 +682,18 @@ impl Active {
             destination(),
             pipeline(),
         ];
-        self.runs.add(1, &by_outcome);
+        // The class of a failure is one of a closed list (`other` for any code outside it), so
+        // the label stays bounded whatever a destination reports.
+        let by_class = [
+            KeyValue::new("outcome", summary.outcome),
+            destination(),
+            pipeline(),
+            KeyValue::new(
+                "error_class",
+                runnel_core::commit::run_error_class(summary.error_code),
+            ),
+        ];
+        self.runs.add(1, &by_class);
         self.records.add(summary.records, &by_destination);
         self.output_objects
             .add(summary.output_objects, &by_destination);

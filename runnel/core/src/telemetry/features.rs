@@ -17,6 +17,8 @@ pub struct FeatureMetrics {
     drift: Counter<u64>,
     cdc_records: Counter<u64>,
     cdc_lag: Histogram<f64>,
+    commit_conflicts: Counter<u64>,
+    partition_states_evicted: Counter<u64>,
 }
 
 impl FeatureMetrics {
@@ -38,6 +40,12 @@ impl FeatureMetrics {
             drift: counter("runnel.schema.drift", "{change}"),
             cdc_records: counter("runnel.cdc.records", "{record}"),
             cdc_lag: seconds("runnel.cdc.lag"),
+            commit_conflicts: meter
+                .u64_counter("runnel.commit.conflicts")
+                .with_unit("{conflict}")
+                .with_description("Control pointer writes that lost to another writer, by stage")
+                .build(),
+            partition_states_evicted: counter("runnel.partition_states.evicted", "{state}"),
         }
     }
 }
@@ -117,6 +125,46 @@ pub(crate) fn schema_drift(decision: &crate::schema_drift::Decision) {
         }
     });
     phase.finish(!decision.refused.is_empty());
+}
+
+/// Counts one lost control-pointer write. `stage` is one of the closed names of
+/// [`crate::commit::ConflictStage`]; any other value counts nothing.
+pub(crate) fn commit_conflict(pipeline_id: &str, stage: &str) {
+    let stage = match stage {
+        "claim" => "claim",
+        "reserve" => "reserve",
+        "publish_rebase" => "publish_rebase",
+        _ => return,
+    };
+    observe(|m| {
+        m.commit_conflicts.add(
+            1,
+            &[
+                KeyValue::new("pipeline_id", pipeline_id.to_owned()),
+                KeyValue::new("stage", stage),
+            ],
+        )
+    });
+}
+
+/// Count the per-partition cursor entries a run evicted to keep a stream's state within its size
+/// bound, by why each went: `unresolved` (a partition the run did not resolve) or `oldest` (the
+/// oldest cursor of a resolved one). `pipeline_id` is the pipeline's own identifier; no partition
+/// key or any value of the source is a label.
+pub fn partition_states_evicted(pipeline_id: &str, unresolved: usize, oldest: usize) {
+    observe(|m| {
+        for (reason, count) in [("unresolved", unresolved), ("oldest", oldest)] {
+            if count > 0 {
+                m.partition_states_evicted.add(
+                    count as u64,
+                    &[
+                        KeyValue::new("pipeline_id", pipeline_id.to_owned()),
+                        KeyValue::new("reason", reason),
+                    ],
+                );
+            }
+        }
+    });
 }
 
 pub(crate) fn cdc_record(operation: &str, lag: impl FnOnce() -> Option<Duration>) {

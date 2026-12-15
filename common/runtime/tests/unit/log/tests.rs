@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 /// Run-scoped events: each carries a non-empty `run_id`. Asserted by
 /// `run::event_tests::every_run_scoped_event_carries_run_id`.
-const RUN_SCOPED_EVENTS: [&str; 14] = [
+const RUN_SCOPED_EVENTS: [&str; 15] = [
     "runnel_run_lifecycle",
     "runnel_run_terminal",
     "runnel_insecure_transport",
@@ -20,11 +20,12 @@ const RUN_SCOPED_EVENTS: [&str; 14] = [
     "runnel_flat_parts_publication_pending",
     "runnel_events_publication",
     "runnel_raw_folder_refused",
+    "runnel_file_retry",
 ];
 
 /// Process-scoped events, with the reason they carry no `run_id`. Retry summaries carry a run ID
 /// and belong to RUN_SCOPED_EVENTS; they need no process-scope exemption here.
-const PROCESS_SCOPED_EVENTS: [(&str, &str); 22] = [
+const PROCESS_SCOPED_EVENTS: [(&str, &str); 25] = [
     (
         "runnel_domain_event",
         "announces something a product did, such as a proposed taxonomy, outside any run's own progress",
@@ -57,6 +58,10 @@ const PROCESS_SCOPED_EVENTS: [(&str, &str); 22] = [
     (
         "runnel_maintenance_pass",
         "describes a maintenance pass over a pipeline's control and raw areas, not a run",
+    ),
+    (
+        "runnel_maintenance_ended",
+        "describes the maintenance tick thread of a service ending in a panic, not a run",
     ),
     (
         "runnel_maintenance_skipped",
@@ -107,6 +112,14 @@ const PROCESS_SCOPED_EVENTS: [(&str, &str); 22] = [
         "describes a serve project giving up on its webhook listener, not a run",
     ),
     (
+        "runnel_serve_runtime_unavailable",
+        "describes a request the service answered 500, before or apart from any run it may have started; it names a closed reason only",
+    ),
+    (
+        "runnel_serve_busy",
+        "describes a request the service answered 503 because a limit was reached, before any run starts",
+    ),
+    (
         "runnel_panic",
         "describes the process's panic; it names a run only when the panic happened inside one",
     ),
@@ -114,7 +127,7 @@ const PROCESS_SCOPED_EVENTS: [(&str, &str); 22] = [
 
 /// Calls of the emitter in non-test CLI and runtime source. A new call site must be reviewed:
 /// its event is run-scoped or listed in `PROCESS_SCOPED_EVENTS`, and this count changes with it.
-const EMIT_SITES: usize = 39;
+const EMIT_SITES: usize = 43;
 
 #[test]
 fn resolve_level_prefers_the_flag_then_the_variable_then_info() {
@@ -232,8 +245,11 @@ fn every_emitted_event_is_classified_as_run_or_process_scoped() {
         );
     }
     for (name, _) in PROCESS_SCOPED_EVENTS {
+        // An event named through a match table (`runnel_serve_busy`) has no `"message": "…"` literal,
+        // so it is found as a quoted literal anywhere in the scanned sources.
+        let quoted = format!("\"{name}\"");
         assert!(
-            names.contains(name),
+            names.contains(name) || texts.iter().any(|text| text.contains(&quoted)),
             "{name} is not in the source; the scan or the list is stale"
         );
     }
@@ -442,4 +458,51 @@ fn a_failed_landing_prints_its_reason_in_the_text_line_and_not_its_file_key() {
     );
     // A key may hold a space, so the one-line text leaves it to the JSON field.
     assert!(!message.contains("file name"), "{message}");
+}
+
+/// The telemetry export names these fields as OTLP log attributes; the stderr line carries the same
+/// names at the top level, so `jq` on the log filters on them with no collector.
+#[test]
+fn a_failed_lifecycle_line_carries_every_closed_field_as_a_top_level_key() {
+    let failure = runnel_core::sources::failure::StepFailure {
+        component: "sink",
+        step: "file_land",
+        code: "RNL-FILES-WRITE-FAILED".to_owned(),
+        reason: Some("sink_deadline"),
+        file_key: Some("c1/part-0001.csv".to_owned()),
+        storage_class: None,
+        worker_errors: 0,
+    };
+    let mut event = crate::result::run_lifecycle_event(
+        "orders-sync",
+        "source-digest",
+        "stream-digest",
+        "run-7a1b",
+        "invocation-1",
+        None,
+        "run",
+        "failed",
+        Some("execution_failed"),
+        None,
+        None,
+        None,
+        Some(&failure),
+    );
+    event["stream"] = serde_json::json!("orders");
+    // `emit` prints exactly this value as one line.
+    let line: serde_json::Value =
+        serde_json::from_str(&format_event(&event).to_string()).expect("the line is JSON");
+    for (key, expected) in [
+        ("event", "runnel_run_lifecycle"),
+        ("reason", "sink_deadline"),
+        ("error_code", "execution_failed"),
+        ("pipeline_id", "orders-sync"),
+        ("run_id", "run-7a1b"),
+        ("stream", "orders"),
+        ("file_key", "c1/part-0001.csv"),
+        ("step", "file_land"),
+        ("component", "sink"),
+    ] {
+        assert_eq!(line[key], expected, "{key}");
+    }
 }

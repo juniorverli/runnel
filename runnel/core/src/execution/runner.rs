@@ -48,6 +48,7 @@ mod sync_token;
 mod window;
 pub(super) use async_cleanup::{AsyncCleanupRequest, run_async_cleanups};
 use helpers::{deep_merge_json, replace_json_path, value_at_path};
+pub use report::PartitionEvictions;
 pub use report::{ExecutionReport, PARTITION_STATE_EVICTION_WARNING, RepairRunReport, RepairStop};
 use shared_lease::SharedLease;
 
@@ -394,9 +395,8 @@ impl ExecutionPlan {
                             report.merge_schema_observations(
                                 &output.report.source_schema_observations,
                             );
-                            for (stream, count) in output.report.partition_states_evicted_by_stream
-                            {
-                                report.record_partition_evictions(stream, count);
+                            for (stream, evictions) in output.report.partition_evictions_by_stream {
+                                report.record_partition_evictions(stream, evictions);
                             }
                             for (index, state) in output.cursor_candidates {
                                 cursor_candidates.insert(index, state);
@@ -1152,8 +1152,9 @@ impl ExecutionPlan {
             super::conditional_get::note_not_modified(&report.not_modified);
             report.memory = usage.memory().metrics();
             sink.source_schema_observations(&report.source_schema_observations);
-            for (index, count) in &report.partition_states_evicted_by_stream {
-                sink.partition_states_evicted(*index, *count);
+            for (index, evictions) in &report.partition_evictions_by_stream {
+                sink.partition_states_evicted(*index, evictions.total());
+                sink.partition_state_evictions(*index, *evictions);
             }
             Ok((
                 ExecutionOutcome {

@@ -75,9 +75,10 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             }
         });
         crate::sources::failure::set_step("cursor_candidate");
-        let (page_cursor_candidate, evicted) =
-            self.page_cursor_candidate(index, parent, stream, partition, &records, carried)?;
-        self.report.record_partition_evictions(index, evicted);
+        let (page_cursor_candidate, evictions) = self
+            .page_cursor_candidate(index, parent, stream, partition, &records, carried)
+            .map_err(|error| error.into_execution_error(&mut *self.sink, index))?;
+        self.report.record_partition_evictions(index, evictions);
         // The source and kept-sidecar vector allocations can outlive individual
         // rows while filtering/mapping. Keep all their charges until both are gone.
         let sidecar_anchor = originals.anchor.take();

@@ -47,7 +47,9 @@ not.
   together. Later ticks follow at the interval. A pass that outlasts its interval makes the next tick due one
   interval after it ended.
 - **Skipped while a run is active.** If a run of this service holds a run slot when the tick is due,
-  the tick is skipped and logged. Runs on other instances are protected by the age rule and by the commit
+  the tick is skipped and logged. The first and second skip in a row are `INFO`; from the third the event is a
+  `WARNING` with `consecutive_skips` and `interval_seconds`, and `runnel.maintenance.skipped` counts every skip.
+  The next pass reports `skipped_since_last_pass`. Runs on other instances are protected by the age rule and by the commit
   pointer's active attempt, which the staging collector never touches.
 - **One budget.** The collectors share `time_budget_seconds`. When it runs out, or the service is
   told to stop, no further storage call starts: the collector in progress reports what it left untouched,
@@ -74,12 +76,51 @@ name, path or URL.
 
 | `message` | Severity | Fields |
 | --- | --- | --- |
-| `runnel_maintenance_pass` | `INFO`, or `WARNING` when `errors` is above zero or `stopped` is true | `pipeline_id`, `objects_listed`, `objects_deleted`, `bytes_deleted`, `errors`, `stopped`, `duration_ms` |
-| `runnel_maintenance_skipped` | `INFO` | `pipeline_id`, `reason` (`run_active`) |
+| `runnel_maintenance_pass` | `INFO`, or `WARNING` when `errors` is above zero, a collector failed or `stopped` is true | `pipeline_id`, `objects_listed`, `objects_deleted`, `bytes_deleted`, `errors`, `stopped`, `stopped_by`, `collectors`, `skipped_since_last_pass`, `duration_ms` |
+| `runnel_maintenance_skipped` | `INFO`; `WARNING` from the third skip in a row | `pipeline_id`, `reason` (`run_active`), `consecutive_skips`, `interval_seconds` |
+| `runnel_maintenance_ended` | `ERROR` | `pipeline_id`, `reason` (`panic`) |
 
 With the `otel` feature and an exporter (see [observability](observability.md)) the service exports
-`runnel.maintenance.passes`, `runnel.maintenance.objects.listed`, `runnel.maintenance.objects.deleted`,
-`runnel.maintenance.deleted.bytes`, `runnel.maintenance.errors` and `runnel.maintenance.duration`.
+`runnel.maintenance.passes`, `runnel.maintenance.skipped`, `runnel.maintenance.objects.listed`, `runnel.maintenance.objects.deleted`,
+`runnel.maintenance.deleted.bytes`, `runnel.maintenance.errors`, `runnel.maintenance.duration`,
+`runnel.maintenance.collector.failures`, `runnel.maintenance.collector.not_attempted`,
+`runnel.maintenance.last_success` and `runnel.maintenance.ended`.
+
+### Reading a pass
+
+`collectors` lists every collector that applies to the pipeline (`staging`, `run_index`, `flat_parts`, and
+`files` when a stream lands files), each with its `outcome` (`completed`, `failed`, `not_attempted`), its
+`listed` and `deleted` counts and, when it failed, stopped early or never started, a `reason`. `stopped_by`
+names what ended the pass: `time_budget`, `object_limit`, `cancelled`, `error` (a collector failed for another
+reason) or `none`. Failed collectors of the last passes, from the log:
+
+```sh
+jq -c 'select(.event == "runnel_maintenance_pass") | {pipeline_id, stopped_by, failed: [.collectors[] | select(.outcome == "failed")]}'
+```
+
+| `reason` | What it means | What to do |
+| --- | --- | --- |
+| `history_deadline_exceeded` | A reference check or listing of the collector outlasted the pass budget. Nothing was deleted. | Raise `time_budget_seconds` (at most 3600 and below `interval_seconds`). If it keeps happening, the pipeline's history is large: run `runnel-ops gc --delete` once by hand. |
+| `storage_failed` | A storage call failed (a listing, a read or a deletion), including a timeout. The next pass tries again. | Check the bucket, the service account's permissions and the status of the storage service. A single pass is not an incident; a failure on every pass is. |
+| `gc_object_limit_exceeded` | A listing held more than 200000 objects, or the run index collector reached its cap of 10000 deletions in one pass. The first deletes nothing. | Run `runnel-ops gc --max-objects` by hand with a larger limit; the second continues on the next pass. |
+| `budget_exhausted` | The pass budget ran out. A collector with this reason finished early and left the rest for the next pass; one that is `not_attempted` never started. | Raise `time_budget_seconds` if every pass ends this way; one pass is normal on a large pipeline. |
+| `cancelled` | The service was told to stop during the pass. | Nothing: the next pass after the restart continues. |
+| `other` | Any other class: control state that cannot be read, a flat parts publication still pending, a deletion that failed for a reason the store did not name. | Run `runnel-ops gc` and `runnel-ops flat-parts --prune` by hand to read the full diagnostic. |
+
+`listed` of a collector that failed as a whole is the number of objects its listing held before the failure,
+for the staging and files collectors on Google Cloud Storage: a listing that ran out its time or failed part
+way reports what it had listed, and a failure in a later step (the reference check, a deletion call) reports
+the whole listing. A failure before the first object reports `0`. The run index and flat parts collectors,
+and stores other than Google Cloud Storage, report `0` for a collector that failed as a whole. Only the count
+is reported, never an object name. A collector that stopped early still reports what it listed and deleted.
+
+### The tick thread
+
+The tick runs on its own thread. If a pass panics, the thread ends, `runnel_maintenance_ended` is logged at
+`ERROR` with `reason: panic` and `runnel.maintenance.ended{reason="panic"}` counts it. The service keeps
+serving but no longer collects until it restarts, so alert on that counter and on
+`runnel.maintenance.last_success` going stale. A normal drain at shutdown counts `reason="shutdown"` and logs
+nothing.
 
 ## When to still run the commands by hand
 

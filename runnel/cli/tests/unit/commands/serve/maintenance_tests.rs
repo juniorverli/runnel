@@ -178,7 +178,9 @@ fn events_carry_counts_and_the_pipeline_and_nothing_else() {
             errors: 0,
             stopped: false,
             duration: Duration::from_millis(1234),
+            collectors: Vec::new(),
         },
+        0,
     );
     assert_eq!(
         clean,
@@ -191,6 +193,9 @@ fn events_carry_counts_and_the_pipeline_and_nothing_else() {
             "bytes_deleted": 2048,
             "errors": 0,
             "stopped": false,
+            "stopped_by": "none",
+            "collectors": [],
+            "skipped_since_last_pass": 0,
             "duration_ms": 1234,
         })
     );
@@ -204,15 +209,17 @@ fn events_carry_counts_and_the_pipeline_and_nothing_else() {
             ..PassSummary::default()
         },
     ] {
-        assert_eq!(pass_event("c", &summary)["severity"], "WARNING");
+        assert_eq!(pass_event("c", &summary, 0)["severity"], "WARNING");
     }
     assert_eq!(
-        skipped_event("example-pipeline"),
+        skipped_event("example-pipeline", 1, 3600),
         json!({
             "severity": "INFO",
             "message": "runnel_maintenance_skipped",
             "pipeline_id": "example-pipeline",
             "reason": "run_active",
+            "consecutive_skips": 1,
+            "interval_seconds": 3600,
         })
     );
 }
@@ -230,4 +237,264 @@ fn run_tick_hands_the_pass_the_configured_settings() {
     let outcome = run_tick(&policy(), &RunSlots::new(1), &echo, &AtomicBool::new(false));
     assert!(matches!(outcome, TickOutcome::Ran(_)));
     assert_eq!(*echo.0.lock().unwrap(), Some(policy().config));
+}
+
+fn collector(
+    collector: &'static str,
+    outcome: &'static str,
+    reason: Option<&'static str>,
+    listed: u64,
+) -> telemetry::CollectorSummary {
+    telemetry::CollectorSummary {
+        collector,
+        outcome,
+        reason,
+        listed,
+        deleted: 0,
+    }
+}
+
+#[test]
+fn a_failed_collector_reaches_the_event_with_its_reason_and_the_listed_count() {
+    let summary = PassSummary {
+        listed: 120,
+        errors: 1,
+        collectors: vec![
+            collector("staging", "failed", Some("history_deadline_exceeded"), 120),
+            collector("run_index", "completed", None, 0),
+        ],
+        ..PassSummary::default()
+    };
+    let event = pass_event("example-pipeline", &summary, 0);
+    assert_eq!(event["severity"], "WARNING");
+    assert_eq!(event["message"], "runnel_maintenance_pass");
+    assert_eq!(event["stopped_by"], "time_budget");
+    assert_eq!(
+        event["collectors"],
+        json!([
+            {"collector": "staging", "outcome": "failed",
+             "reason": "history_deadline_exceeded", "listed": 120, "deleted": 0},
+            {"collector": "run_index", "outcome": "completed", "listed": 0, "deleted": 0},
+        ])
+    );
+}
+
+#[test]
+fn a_failed_collector_alone_makes_the_pass_a_warning() {
+    let summary = PassSummary {
+        collectors: vec![collector("files", "failed", Some("storage_failed"), 4)],
+        ..PassSummary::default()
+    };
+    let event = pass_event("example-pipeline", &summary, 0);
+    assert_eq!(event["severity"], "WARNING");
+    assert_eq!(event["stopped_by"], "error");
+}
+
+#[test]
+fn stopped_by_names_what_ended_the_pass() {
+    let with = |stopped: bool, collectors: Vec<telemetry::CollectorSummary>| PassSummary {
+        stopped,
+        collectors,
+        ..PassSummary::default()
+    };
+    assert_eq!(PassSummary::default().stopped_by(), StoppedBy::None);
+    assert_eq!(
+        with(
+            true,
+            vec![
+                collector("staging", "completed", Some("budget_exhausted"), 5),
+                collector("run_index", "not_attempted", Some("budget_exhausted"), 0),
+            ]
+        )
+        .stopped_by(),
+        StoppedBy::TimeBudget
+    );
+    assert_eq!(
+        with(
+            false,
+            vec![collector(
+                "staging",
+                "failed",
+                Some("gc_object_limit_exceeded"),
+                0
+            )]
+        )
+        .stopped_by(),
+        StoppedBy::ObjectLimit
+    );
+    assert_eq!(
+        with(
+            true,
+            vec![collector("staging", "not_attempted", Some("cancelled"), 0)]
+        )
+        .stopped_by(),
+        StoppedBy::Cancelled
+    );
+    assert_eq!(
+        with(
+            false,
+            vec![collector("staging", "failed", Some("storage_failed"), 0)]
+        )
+        .stopped_by(),
+        StoppedBy::Error
+    );
+    // The object cap outranks the budget when both ended the pass.
+    assert_eq!(
+        with(
+            true,
+            vec![
+                collector("staging", "failed", Some("gc_object_limit_exceeded"), 0),
+                collector("run_index", "not_attempted", Some("budget_exhausted"), 0),
+            ]
+        )
+        .stopped_by(),
+        StoppedBy::ObjectLimit
+    );
+    assert_eq!(StoppedBy::TimeBudget.as_str(), "time_budget");
+    assert_eq!(StoppedBy::ObjectLimit.as_str(), "object_limit");
+    assert_eq!(StoppedBy::Cancelled.as_str(), "cancelled");
+    assert_eq!(StoppedBy::Error.as_str(), "error");
+}
+
+#[test]
+fn only_a_pass_that_ran_to_its_end_without_failure_succeeded() {
+    assert!(PassSummary::default().succeeded());
+    assert!(
+        !PassSummary {
+            stopped: true,
+            ..PassSummary::default()
+        }
+        .succeeded()
+    );
+    assert!(
+        !PassSummary {
+            errors: 1,
+            ..PassSummary::default()
+        }
+        .succeeded()
+    );
+    assert!(
+        !PassSummary {
+            collectors: vec![collector("staging", "failed", Some("other"), 0)],
+            ..PassSummary::default()
+        }
+        .succeeded()
+    );
+}
+
+#[cfg(feature = "otel")]
+#[test]
+fn a_panicking_tick_body_ends_the_thread_with_a_counted_panic() {
+    let exporter = opentelemetry_sdk::metrics::InMemoryMetricExporter::default();
+    let provider = opentelemetry_sdk::metrics::SdkMeterProvider::builder()
+        .with_periodic_exporter(exporter.clone())
+        .build();
+    let metrics = telemetry::Telemetry::with_providers(Default::default(), provider.clone());
+    run_supervised(&policy(), &metrics, || panic!("a tick body failed"));
+    provider.force_flush().unwrap();
+    let all = exporter.get_finished_metrics().unwrap();
+    let found = all
+        .last()
+        .unwrap()
+        .scope_metrics()
+        .flat_map(|scope| scope.metrics())
+        .any(|metric| metric.name() == "runnel.maintenance.ended");
+    assert!(found, "the panic must be counted");
+}
+
+#[test]
+fn a_drained_tick_thread_counts_shutdown_and_a_panic_event_is_an_error() {
+    let metrics = telemetry::Telemetry::disabled();
+    let mut ran = false;
+    run_supervised(&policy(), &metrics, || ran = true);
+    assert!(ran);
+    let event = ended_event("example-pipeline", "panic");
+    assert_eq!(
+        event,
+        json!({
+            "severity": "ERROR",
+            "message": "runnel_maintenance_ended",
+            "pipeline_id": "example-pipeline",
+            "reason": "panic",
+        })
+    );
+    assert_eq!(
+        ended_event("example-pipeline", "shutdown")["severity"],
+        "INFO"
+    );
+}
+
+#[test]
+fn the_first_and_second_skip_in_a_row_are_info_and_the_third_is_a_warning() {
+    let mut streak = SkipStreak::default();
+    let seen: Vec<Value> = (0..4)
+        .map(|_| skipped_event("example-pipeline", streak.skip(), 3600))
+        .collect();
+    let severities: Vec<_> = seen.iter().map(|event| event["severity"].clone()).collect();
+    assert_eq!(severities, ["INFO", "INFO", "WARNING", "WARNING"]);
+    let counts: Vec<_> = seen
+        .iter()
+        .map(|event| event["consecutive_skips"].clone())
+        .collect();
+    assert_eq!(counts, [1, 2, 3, 4]);
+    assert!(seen.iter().all(|event| event["interval_seconds"] == 3600));
+}
+
+#[test]
+fn a_pass_resets_the_streak_and_reports_how_many_ticks_it_followed() {
+    let mut streak = SkipStreak::default();
+    assert_eq!(streak.skip(), 1);
+    assert_eq!(streak.skip(), 2);
+    assert_eq!(streak.skip(), 3);
+    let after_gap = pass_event("example-pipeline", &PassSummary::default(), streak.reset());
+    assert_eq!(after_gap["skipped_since_last_pass"], 3);
+    // The next pass follows no skipped tick, and the next skip starts at one again.
+    let next = pass_event("example-pipeline", &PassSummary::default(), streak.reset());
+    assert_eq!(next["skipped_since_last_pass"], 0);
+    assert_eq!(
+        skipped_event("example-pipeline", streak.skip(), 3600)["severity"],
+        "INFO"
+    );
+}
+
+#[test]
+fn skips_seen_through_the_loop_escalate_and_reset_when_the_pass_runs() {
+    let slots = RunSlots::new(1);
+    let clock = JumpClock::new();
+    let pass = CountingPass::default();
+    let stopping = AtomicBool::new(false);
+    let mut held = Some(slots.try_acquire().unwrap());
+    let mut streak = SkipStreak::default();
+    let mut events = Vec::new();
+    run_loop(
+        &policy(),
+        &slots,
+        &pass,
+        &clock,
+        &stopping,
+        &mut |outcome| {
+            match outcome {
+                TickOutcome::SkippedRunActive => events.push(skipped_event(
+                    "example-pipeline",
+                    streak.skip(),
+                    INTERVAL.as_secs(),
+                )),
+                TickOutcome::Ran(summary) => {
+                    events.push(pass_event("example-pipeline", summary, streak.reset()));
+                    stopping.store(true, Ordering::SeqCst);
+                }
+            }
+            if events.len() == 3 {
+                held = None;
+            }
+        },
+    );
+    assert!(held.is_none());
+    let severities: Vec<_> = events
+        .iter()
+        .map(|event| event["severity"].clone())
+        .collect();
+    assert_eq!(severities, ["INFO", "INFO", "WARNING", "INFO"]);
+    assert_eq!(events[3]["message"], "runnel_maintenance_pass");
+    assert_eq!(events[3]["skipped_since_last_pass"], 3);
 }

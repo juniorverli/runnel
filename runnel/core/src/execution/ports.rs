@@ -472,6 +472,30 @@ pub trait RecordSink {
     /// Only safe counts are passed; adapters persist them with their publication.
     fn partition_states_evicted(&mut self, _stream_index: usize, _count: usize) {}
 
+    /// The same evictions as [`Self::partition_states_evicted`], by reason (entries of partitions
+    /// the run did not resolve, and the oldest cursors) and with the size of the state kept. Called
+    /// once per stream after a successful extraction, only for a stream that evicted something. A
+    /// sink that does not report keeps the default.
+    fn partition_state_evictions(
+        &mut self,
+        _stream_index: usize,
+        _evictions: super::PartitionEvictions,
+    ) {
+    }
+
+    /// A stream's cursor state could not be kept within `limit_bytes` even after evicting what
+    /// may be evicted, or a single cursor value is larger than the limit: the run fails with a
+    /// budget error. `state_bytes` is the size of the state that did not fit. The failed run's
+    /// outcome code is the same `execution_failed` for every failure, so this is where a process
+    /// can say which state it was. A sink that does not report keeps the default.
+    fn partition_state_budget_exceeded(
+        &mut self,
+        _stream_index: usize,
+        _state_bytes: usize,
+        _limit_bytes: usize,
+    ) {
+    }
+
     /// A budget ended the run while this stream was read: its memory, a record's size, or a quota
     /// of requests, pages, records or partitions. The failed run's outcome code is the same
     /// `execution_failed` for every failure, so this is where a process can say which limit it was
