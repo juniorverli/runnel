@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 /// Run-scoped events: each carries a non-empty `run_id`. Asserted by
 /// `run::event_tests::every_run_scoped_event_carries_run_id`.
-const RUN_SCOPED_EVENTS: [&str; 16] = [
+const RUN_SCOPED_EVENTS: [&str; 18] = [
     "runnel_run_lifecycle",
     "runnel_run_terminal",
     "runnel_insecure_transport",
@@ -22,11 +22,13 @@ const RUN_SCOPED_EVENTS: [&str; 16] = [
     "runnel_raw_folder_refused",
     "runnel_file_retry",
     "runnel_secret_rotation_failed",
+    "runnel_partition_states_evicted",
+    "runnel_partition_state_budget_exceeded",
 ];
 
 /// Process-scoped events, with the reason they carry no `run_id`. Retry summaries carry a run ID
 /// and belong to RUN_SCOPED_EVENTS; they need no process-scope exemption here.
-const PROCESS_SCOPED_EVENTS: [(&str, &str); 28] = [
+const PROCESS_SCOPED_EVENTS: [(&str, &str); 35] = [
     (
         "runnel_domain_event",
         "announces something a product did, such as a proposed taxonomy, outside any run's own progress",
@@ -168,7 +170,7 @@ const PROCESS_SCOPED_EVENTS: [(&str, &str); 28] = [
 
 /// Calls of the emitter in non-test CLI and runtime source. A new call site must be reviewed:
 /// its event is run-scoped or listed in `PROCESS_SCOPED_EVENTS`, and this count changes with it.
-const EMIT_SITES: usize = 46;
+const EMIT_SITES: usize = 49;
 
 #[test]
 fn resolve_level_prefers_the_flag_then_the_variable_then_info() {
@@ -286,8 +288,11 @@ fn every_emitted_event_is_classified_as_run_or_process_scoped() {
         .flat_map(|text| emitted_message_names(text))
         .collect();
     for name in RUN_SCOPED_EVENTS {
+        // The two partition-state events are built with `"message": name` from a table, so they
+        // have no `"message": "…"` literal and are found as a quoted literal.
+        let quoted = format!("\"{name}\"");
         assert!(
-            names.contains(name),
+            names.contains(name) || texts.iter().any(|text| text.contains(&quoted)),
             "{name} is not in the source; the scan or the list is stale"
         );
     }

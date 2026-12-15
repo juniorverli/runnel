@@ -775,7 +775,7 @@ fn every_broker_failure_has_a_class_in_the_closed_set() {
         ProduceFailure::Unconfirmed,
     ] {
         assert!(
-            runnel_core::sources::failure::DESTINATION_REASONS.contains(&failure.reason()),
+            runnel_core::destinations::signals::Reason::of_label(failure.reason()).is_some(),
             "{failure:?}"
         );
     }

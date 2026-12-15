@@ -79,11 +79,11 @@ impl SqlError {
     pub(crate) fn reason(self) -> runnel_core::destinations::signals::Reason {
         use runnel_core::destinations::signals::Reason;
         match self {
-            Self::Authentication => Reason::Denied,
+            Self::Authentication => Reason::Unauthenticated,
             Self::Rejected | Self::Failed | Self::InvalidPlan => Reason::Rejected,
             Self::Unknown | Self::AppendAmbiguous | Self::SeparatePending => Reason::Transport,
             Self::Stopped => Reason::Cancelled,
-            Self::ControlConflict => Reason::Conflict,
+            Self::ControlConflict => Reason::Precondition,
             Self::InvalidResponse | Self::CatalogManagedRequired | Self::SchemaMismatch => {
                 Reason::Other
             }

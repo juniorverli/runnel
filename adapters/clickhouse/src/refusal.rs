@@ -8,12 +8,13 @@
 //! adapter ([`STEPS`]); nothing noted holds a statement, a table, a value or a server message.
 //!
 //! The claim of a run is released after the run. A release that fails cannot fail the run, but it
-//! is logged: the `runnel_destination_cleanup_failed` warning names the step and a closed reason
-//! class ([`cleanup_reason_of`]).
+//! is logged: the `runnel_destination_cleanup_failed` warning of
+//! [`runnel_core::destinations::signals`] names the step and a closed reason class
+//! ([`cleanup_reason_of`]).
 
 use runnel_core::commit::RunFailure;
+use runnel_core::destinations::signals::{self, Reason};
 use runnel_core::sources::failure::{note_code, note_commit_failure};
-use runnel_core::sources::failure_class::{cleanup_failed_event, warn_cleanup_failed};
 
 /// The component that stopped, as the failure line names it.
 const COMPONENT: &str = "clickhouse";
@@ -85,35 +86,24 @@ pub fn note_failure(failure: &RunFailure) {
 
 /// The closed reason class of the code a swallowed release failed with.
 #[must_use]
-pub fn cleanup_reason_of(code: &str) -> &'static str {
+pub fn cleanup_reason_of(code: &str) -> Reason {
     match code {
-        "http_transport_failed" => "transport",
-        "clickhouse_http_error" => "refused",
-        "clickhouse_response_invalid" | "json_serialize_failed" => "invalid_response",
-        "lease_lost" => "claim_lost",
-        _ => "other",
+        "http_transport_failed" => Reason::Transport,
+        "clickhouse_http_error" => Reason::Rejected,
+        "clickhouse_response_invalid" | "json_serialize_failed" => Reason::ResponseInvalid,
+        "lease_lost" => Reason::Precondition,
+        _ => Reason::Other,
     }
 }
 
 /// The warning for a claim that could not be released, as the event the process logs.
 #[must_use]
-pub fn release_failed_event(code: &str, run_id: &str, pipeline_id: &str) -> serde_json::Value {
-    cleanup_failed_event(
-        COMPONENT,
-        "release_lease",
-        cleanup_reason_of(code),
-        run_id,
-        pipeline_id,
-    )
+pub fn release_failed_event(code: &str) -> serde_json::Value {
+    signals::swallowed_event(COMPONENT, "release_lease", cleanup_reason_of(code))
 }
 
-/// Logs the warning for a claim that could not be released. The run's own outcome is unchanged.
-pub fn warn_release_failed(code: &str, run_id: &str, pipeline_id: &str) {
-    warn_cleanup_failed(
-        COMPONENT,
-        "release_lease",
-        cleanup_reason_of(code),
-        run_id,
-        pipeline_id,
-    );
+/// Logs the warning for a claim that could not be released, and counts it. The run's own outcome
+/// is unchanged.
+pub fn warn_release_failed(code: &str) {
+    signals::swallowed(COMPONENT, "release_lease", cleanup_reason_of(code));
 }

@@ -13,6 +13,7 @@
 
 use std::cell::RefCell;
 
+use crate::destinations::signals::Reason;
 use crate::execution::ExecutionError;
 
 /// One noted failure.
@@ -95,40 +96,11 @@ pub fn note_code_reason(
     note(component, step, code.into(), Some(reason), None, (None, 0));
 }
 
-/// The closed classes a destination step failure names as its `reason`. The first nine are the
-/// classes of a service's answer (the labels of [`crate::file_download::StorageClass`]); the last
-/// three are `unconfirmed` (the service answered, but did not confirm every message of the
-/// request), `response_invalid` (the answer could not be read) and `secret_unavailable` (the
-/// credential could not be obtained). No variant holds text.
-pub const DESTINATION_REASONS: [&str; 12] = [
-    "unauthenticated",
-    "forbidden",
-    "not_found",
-    "precondition",
-    "rate_limited",
-    "server",
-    "timeout",
-    "transport",
-    "other",
-    "unconfirmed",
-    "response_invalid",
-    "secret_unavailable",
-];
-
-/// The closed reason of an HTTP answer with `status` that is not a success: one of
-/// [`DESTINATION_REASONS`], never the answer's text.
+/// The closed reason of an HTTP answer with `status` that is not a success: the label of one of
+/// [`Reason`], never the answer's text.
 #[must_use]
 pub const fn answer_reason(status: u16) -> &'static str {
-    match status {
-        401 => "unauthenticated",
-        403 => "forbidden",
-        404 => "not_found",
-        408 => "timeout",
-        409 | 412 => "precondition",
-        429 => "rate_limited",
-        500..=599 => "server",
-        _ => "other",
-    }
+    Reason::of_status(status).as_str()
 }
 
 /// The closed reason of an error the HTTP port returned instead of an answer, or `None` for a
@@ -143,26 +115,22 @@ pub fn port_error_reason(error: &ExecutionError) -> Option<&'static str> {
 }
 
 /// Notes that destination `component` stopped at `step` for the closed `reason` class, unless the
-/// run already noted a failure. A `reason` outside [`DESTINATION_REASONS`] is noted as `other`, so
-/// nothing but a closed label reaches the run's terminal event. The code is the registered
-/// execution code of the class (`RNL-EXECUTION-RESPONSE`, `RNL-EXECUTION-SECRET`, and
+/// run already noted a failure. A `reason` that is not the label of a [`Reason`] is noted as
+/// `other`, so nothing but a closed label reaches the run's terminal event. The code is the
+/// registered execution code of the class (`RNL-EXECUTION-RESPONSE`, `RNL-EXECUTION-SECRET`, and
 /// `RNL-EXECUTION-SINK` for the rest); it holds no value, path or provider text.
 pub fn note_reason(component: &'static str, step: &'static str, reason: &'static str) {
-    let reason = DESTINATION_REASONS
-        .iter()
-        .find(|closed| **closed == reason)
-        .copied()
-        .unwrap_or("other");
+    let reason = Reason::of_label(reason).unwrap_or(Reason::Other);
     let code = match reason {
-        "response_invalid" => ExecutionError::Response.code(),
-        "secret_unavailable" => ExecutionError::Secret.code(),
+        Reason::ResponseInvalid => ExecutionError::Response.code(),
+        Reason::SecretUnavailable => ExecutionError::Secret.code(),
         _ => ExecutionError::Sink.code(),
     };
     note(
         component,
         step,
         code.to_owned(),
-        Some(reason),
+        Some(reason.as_str()),
         None,
         (None, 0),
     );

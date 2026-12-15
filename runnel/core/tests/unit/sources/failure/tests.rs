@@ -260,7 +260,7 @@ fn an_answer_status_maps_to_one_closed_reason() {
         (302, "other"),
     ] {
         assert_eq!(answer_reason(status), reason, "{status}");
-        assert!(DESTINATION_REASONS.contains(&reason), "{reason}");
+        assert!(Reason::of_label(reason).is_some(), "{reason}");
     }
 }
 

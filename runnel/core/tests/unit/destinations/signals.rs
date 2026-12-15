@@ -12,15 +12,16 @@ fn every_class_is_a_distinct_safe_token() {
 #[test]
 fn a_status_has_the_class_of_its_range() {
     for (status, reason) in [
-        (401, Reason::Denied),
-        (403, Reason::Denied),
+        (401, Reason::Unauthenticated),
+        (403, Reason::Forbidden),
         (404, Reason::NotFound),
         (408, Reason::Timeout),
         (429, Reason::RateLimited),
         (500, Reason::Server),
         (503, Reason::Server),
-        (400, Reason::Rejected),
-        (409, Reason::Rejected),
+        (400, Reason::Other),
+        (409, Reason::Precondition),
+        (412, Reason::Precondition),
         (302, Reason::Other),
         (0, Reason::Other),
     ] {
@@ -33,8 +34,8 @@ fn a_commit_error_has_a_class_and_the_rest_is_other() {
     for (error, reason) in [
         (CommitError::Cancelled, Reason::Cancelled),
         (CommitError::LeaseExpired, Reason::Timeout),
-        (CommitError::FencedOwner, Reason::Conflict),
-        (CommitError::ConcurrentModification, Reason::Conflict),
+        (CommitError::FencedOwner, Reason::Precondition),
+        (CommitError::ConcurrentModification, Reason::Precondition),
         (CommitError::StoreFailure, Reason::Storage),
         (CommitError::OutcomeUnknown, Reason::Transport),
         (CommitError::InvalidPointer, Reason::Other),
@@ -138,7 +139,7 @@ fn the_counters_carry_component_step_and_class_and_nothing_else() {
     let ((), _) = capture(|| {
         retry("warehouse", "read", Reason::Server, (1, 3));
         retry("warehouse", "read", Reason::Server, (2, 3));
-        swallowed("warehouse", "drop_stage", Reason::Denied);
+        swallowed("warehouse", "drop_stage", Reason::Forbidden);
         // A label that is not a safe token counts nothing.
         swallowed("warehouse", "DROP TABLE secret_table", Reason::Other);
     });

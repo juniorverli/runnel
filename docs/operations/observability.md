@@ -794,13 +794,14 @@ its work cannot fail a finished run for it, and the failure is not silent either
 releases the claim of the run in its control table; if that statement fails, the run keeps its
 outcome and the log gets one warning:
 
-- **`runnel_destination_cleanup_failed`** (WARNING). Fields: `component`, `step` (`release_lease`),
-  `reason` (`transport`: the call was lost or timed out; `refused`: the server answered an error;
-  `invalid_response`; `claim_lost`; `other`), and `run_id` and `pipeline_id` when they are plain
-  tokens. The claim then ends at its own deadline, which is the run's deadline plus 60 s. The
-  event is written by the destination through the process event sink, so it passes the level
-  filter, carries `trace_id` and `span_id`, and reaches the log export; `runnel serve` relays it.
-  DuckDB swallows no error after its work, so it never writes this event.
+- **`runnel_destination_cleanup_failed`** (WARNING), the event defined under
+  [Warehouse destinations](#warehouse-destinations), with `component` `clickhouse` and `step`
+  `release_lease`. Its `reason` is `transport` (the call was lost or timed out), `rejected` (the
+  server answered an error), `response_invalid`, `precondition` (the claim to release was no
+  longer this run's) or `other`. The claim then ends at its own deadline, which is the run's
+  deadline plus 60 s. The event is written by the destination through the process event sink, so it
+  passes the level filter, carries `trace_id` and `span_id`, and reaches the log export; `runnel
+  serve` relays it. DuckDB swallows no error after its work, so it never writes this event.
 
 **Retries.** ClickHouse and DuckDB have no retry loop inside a run. A ClickHouse statement that
 fails fails the run, and the next run reconciles what an unconfirmed attempt left (it finds it by
@@ -896,19 +897,45 @@ already noted a failure of its own (a source or a sink write), that note stays.
 | `finish`, `manifest` | Closing the run record; reading the terminal manifest back |
 | `outcome_lookup`, `finish_failed` | After a publication with no answer: reading the receipt on a new session (Snowflake); stamping the run failed |
 
-`reason` is one closed class of the answer that failed, never its text: `rate_limited` (429),
-`server` (5xx), `timeout` (a deadline, 408), `transport` (a connection or an unknown outcome),
-`denied` (401, 403 or a refused credential), `not_found` (404), `rejected` (another 4xx, a statement
-that failed), `conflict` (the control row or pointer belongs to another writer), `cancelled`,
-`storage` (the control store failed with no finer class) and `other`.
+**The reason classes of the destination events.** `reason` of `runnel_destination_retry` and
+`runnel_destination_cleanup_failed`, of every destination in this document (warehouses, ClickHouse,
+object stores, catalogs), and of the failed terminal event of a stream or sheet destination, is one
+closed class of the answer that failed, never its text. There is one set of fifteen:
+
+| `reason` | What stood behind it |
+| --- | --- |
+| `unauthenticated` | 401, or a credential the client could not obtain or the service refused |
+| `forbidden` | 403: the credential lacks a grant |
+| `not_found` | 404 |
+| `precondition` | 409 or 412, or the control row or the pointer belongs to another writer |
+| `rate_limited` | 429, or the service said to slow down |
+| `server` | 5xx |
+| `timeout` | a deadline, or 408 |
+| `transport` | a connection, a read or a write failed, or the outcome is unknown |
+| `rejected` | the service refused the request itself: a statement that failed, a plan it will not run |
+| `cancelled` | the run was stopped |
+| `storage` | the control store failed and has no finer class |
+| `unconfirmed` | the service answered but did not confirm every message of the request |
+| `response_invalid` | the answer could not be read |
+| `secret_unavailable` | the credential could not be obtained |
+| `other` | anything else |
+
+The first nine are the `storage_class` labels of [File landing signals](#file-landing-signals), so
+a landing and a destination say the same word for the same answer. The `reason` of a failed
+`runnel_step_failed` event is not one of these: it names the cause class of an Iceberg
+publication, see [Object-store destination failures](#object-store-destination-failures). The
+`reason` of a failed SQL destination run is the class of the server's answer, see
+[Destination failure steps](#destination-failure-steps).
 
 - **`runnel_destination_retry`** (WARNING), one for each repeat of a call. Fields: `component`,
   `step`, `reason`, `attempt` (the attempt that failed, from 1) and `max_attempts`. Only BigQuery
   repeats a request itself, a read (`read`), a delete (`delete`) or the insert of staged rows
   (`insert_rows`), up to 3 attempts with a wait of 250 ms that doubles. A job or a table creation is
   not repeated. Snowflake and Databricks send each statement once; their statement polling is not a
-  retry. The event has no `run_id`: the client that repeats the call does not know the run, so a
-  reader joins by the trace (`trace_id`) or the time.
+  retry. The Iceberg catalog request is repeated once after a new token (see
+  [Object-store destination failures](#object-store-destination-failures)). The event has no
+  `run_id`: the client that repeats the call does not know the run, so a reader joins by the trace
+  (`trace_id`) or the time.
 - **`runnel_destination_cleanup_failed`** (WARNING), one for each error a destination swallowed
   because the run goes on, or has already failed for its own reason, without the answer. Fields:
   `component`, `step` and `reason`. The steps are `finish_failed` (stamping a failed run, Snowflake
@@ -917,12 +944,19 @@ that failed), `conflict` (the control row or pointer belongs to another writer),
   (Databricks, waiting for a statement an earlier attempt submitted and recording its id),
   `cancel_statement` (Databricks, cancelling a statement at the deadline) and `record_output_schema`
   (BigQuery, a schema document that does not hash to the identity). A staging table left behind is
-  disposable; the warning is how an operator learns that tables accumulate.
+  disposable; the warning is how an operator learns that tables accumulate. ClickHouse says
+  `release_lease` (the claim of a finished run could not be released, see
+  [Destination failure steps](#destination-failure-steps)), and the object-store destinations say
+  `multipart_abort`, `copy_abort` and the `local` clean-ups (see
+  [Object-store destination failures](#object-store-destination-failures)).
 - `runnel.destination.retries{component, step, reason}` and
-  `runnel.destination.swallowed{component, step, reason}` count the two events. They carry no
-  `pipeline_id`: the code that repeats or swallows has none. No statement, table, project, dataset,
-  path, token or error text is an event field or a label; `component` and `step` are literals of
-  the destination's code and `reason` is the closed list above.
+  `runnel.destination.swallowed{component, step, reason}` count the two events, for every
+  destination that says them (the warehouses, ClickHouse, the object stores, the Iceberg catalog
+  and the local directory), once each. They carry `pipeline_id` when the call runs where the run's
+  telemetry context is current, and none otherwise; the events carry no `run_id`, because the code
+  that repeats or swallows does not know the run. No statement, table, project, dataset, path,
+  token or error text is an event field or a label; `component` and `step` are literals of the
+  destination's code and `reason` is the closed list above.
 - `runnel serve` in single-pipeline mode relays both events (see
   [the serve relay](#runnel-serve-the-child-the-relay-and-the-events-of-the-service)); a field of
   another shape, or a step that is not a safe token, is dropped and the event stays.
@@ -945,12 +979,12 @@ jq -r 'select(.event == "runnel_run_terminal" and .state == "failed") | [.compon
 jq -r 'select(.event == "runnel_run_terminal" and (.diagnostic // "" | endswith("-DATABASE-FAILED"))) | .reason' run.log | sort | uniq -c
 
 # Claims a destination could not release
-jq -c 'select(.event == "runnel_destination_cleanup_failed") | {component, step, reason, run_id}' run.log
+jq -c 'select(.event == "runnel_destination_cleanup_failed" and .step == "release_lease") | {component, step, reason}' run.log
 ```
 
-Not covered by this section: the swallowed errors of the other destinations (Snowflake, Redshift,
-MySQL's rollback and `finish_failed`, Databricks), which are listed in the telemetry audit and
-not changed here.
+Not covered by this section: the swallowed errors of the other destinations (Redshift, MySQL's
+rollback and `finish_failed`), which are listed in the telemetry audit and not changed here. The
+swallowed errors of the warehouses are in [Warehouse destinations](#warehouse-destinations).
 
 ### Stream and sheet destination failures
 
@@ -966,7 +1000,8 @@ record, like the other failed-run fields, so `jq` is enough.
 | `pubsub` | A topic of a message service reached over HTTP | `secret_resolve` (the token the document names could not be read), `credential_obtain` (no token could be obtained from the environment's credentials), `batch_publish` (a batch was not sent, was refused, or was not confirmed message by message) |
 | `sheets` | The tabs of a spreadsheet | `secret_resolve`, `credential_obtain`, `tabs_read` (the tabs could not be listed), `header_read` (the first row of an existing tab could not be read), `tab_read` (a tab with no header could not be read to see whether it is empty), `tab_replace` (the one request of an overwrite), `tab_create` (the request that creates a tab or gives an empty one its header and first rows), `rows_append` (a request that appends rows), `tab_collision` (two streams resolve to one tab), `layout_mismatch` (an existing tab does not start with the expected header) |
 
-`reason` takes one of these closed values. No other text can reach it: a value outside the list is
+`reason` takes one of these closed values, all of them members of the one set of
+[reason classes](#warehouse-destinations). No other text can reach it: a value outside the set is
 reported as `other`.
 
 | `reason` | Meaning |
@@ -1022,16 +1057,17 @@ error text is in any field.
   | `s3`, `azure_blob`, `local` | `config`, `secret`, `client_data`, `client_publication`, `client_control`, `store_open`, `events_prepare`, `lease_policy`, `run`; for `open_store`: `open_config`, `open_secret`, `open_client`; for `check`: `check_config`, `check_secret`, `check_client`, `check_write` |
   | `iceberg` | `catalog_open`, `pre_run`, `field_ids`, `publish` |
 
-- **`runnel_destination_retry`** (WARNING), one for each call that is tried again. Fields:
-  `component`, `step`, `reason` (a `storage_class` of [File landing signals](#file-landing-signals)),
-  `attempt` (the attempt that failed, from 1) and `max_attempts`. Today the Iceberg catalog request
-  (`step: catalog_request`, `reason: unauthenticated`, 1 of 2) repeats once after a new token.
-- **`runnel_destination_cleanup_failed`** (WARNING), one for each cleanup that failed and was
-  swallowed because the run's own result matters more. Fields: `component`, `step`, `reason` (a
-  `storage_class`). The steps are `multipart_abort` (`s3`), `copy_abort` (`azure_blob`) and
-  `file_temp_remove`, `replace_temp_remove`, `leftover_remove`, `marker_remove` (`local`). The
-  object store's `storage_class` of the last cleanup also feeds `runnel.file.attempts` and
-  `runnel.file.retries` of [File landing signals](#file-landing-signals).
+- **`runnel_destination_retry`** (WARNING), the event defined under
+  [Warehouse destinations](#warehouse-destinations), one for each call that is tried again. Today
+  the Iceberg catalog request (`step: catalog_request`, `reason: unauthenticated`, 1 of 2) repeats
+  once after a new token.
+- **`runnel_destination_cleanup_failed`** (WARNING), the same event, one for each cleanup that
+  failed and was swallowed because the run's own result matters more. The `reason` is one of the
+  first nine classes (the `storage_class` labels). The steps are `multipart_abort` (`s3`),
+  `copy_abort` (`azure_blob`) and `file_temp_remove`, `replace_temp_remove`, `leftover_remove`,
+  `marker_remove` (`local`). The object store's `storage_class` of the last cleanup also feeds
+  `runnel.file.attempts` and `runnel.file.retries` of
+  [File landing signals](#file-landing-signals).
 - **`runnel_step_failed`** (ERROR), one for a failure the destination ends the run with, or the
   files source refuses, when no other event names it. Fields: `component`, `step` and `reason`
   (a closed class: for `iceberg`, `credential`, `catalog`, `storage`, `conflict`, `schema`,
@@ -1043,8 +1079,10 @@ error text is in any field.
   (`runnel_core::commit::emit_process_event_line`), so they follow the level filter and the log
   export. They are forwarded by `runnel serve`; the relay keeps `component`, `step` and `reason` of
   an event only when each is a closed token.
-- No new metric instrument. A repeat of a call to the object store is counted by `runnel.file.retries`;
-  the retry of the catalog request is an event only.
+- No new metric instrument. A repeat of a call or a swallowed cleanup is counted by
+  `runnel.destination.retries` and `runnel.destination.swallowed` (the same two counters as the
+  warehouses); a repeat of a call to the object store while a file lands is counted by
+  `runnel.file.retries` as before.
 
 ```sh
 # Where destination runs stop, and why

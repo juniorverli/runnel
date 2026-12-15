@@ -162,7 +162,10 @@ fn every_error_has_a_closed_class() {
     ] {
         assert!(is_safe_token(error.reason().as_str()), "{error:?}");
     }
-    assert_eq!(SqlError::Authentication.reason().as_str(), "denied");
+    assert_eq!(
+        SqlError::Authentication.reason().as_str(),
+        "unauthenticated"
+    );
     assert_eq!(SqlError::Failed.reason().as_str(), "rejected");
     assert_eq!(SqlError::Stopped.reason().as_str(), "cancelled");
 }

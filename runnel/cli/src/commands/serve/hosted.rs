@@ -613,7 +613,8 @@ pub(super) fn serve_project(args: ServeArgs, path: &Path) -> ExitCode {
         "max_concurrent_runs": project.limits.max_concurrent_runs,
     }));
     let service = super::routes::Service::hosted(Arc::new(args), hosted, Arc::clone(&stopping))
-        .with_auth(serve_auth);
+        .with_auth(serve_auth)
+        .with_telemetry(Arc::clone(&telemetry));
     // The registry hands SIGTERM to every Runnel Transform child when the process stops.
     let drain_grace = super::shutdown_drain_grace(project.limits.shutdown, &telemetry);
     let served = super::server::run_server_with_stop_time(

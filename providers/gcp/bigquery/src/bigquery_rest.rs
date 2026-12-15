@@ -78,7 +78,8 @@ impl BigQueryApiError {
         use runnel_core::destinations::signals::Reason;
         match self {
             Self::Deadline | Self::LeaseExpired => Reason::Timeout,
-            Self::Credentials | Self::TableMetadataPermissionDenied => Reason::Denied,
+            Self::Credentials => Reason::Unauthenticated,
+            Self::TableMetadataPermissionDenied => Reason::Forbidden,
             Self::Transport => Reason::Transport,
             Self::ControlStore => Reason::Storage,
             Self::Cancelled => Reason::Cancelled,

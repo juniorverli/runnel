@@ -8,9 +8,9 @@ use runnel_clickhouse::refusal::{
     STEPS, cleanup_reason_of, diagnostic, note_failure, release_failed_event, step_of,
 };
 use runnel_core::commit::{CommitError, RunFailure};
+use runnel_core::destinations::signals::{Reason, SWALLOWED_EVENT as CLEANUP_EVENT};
 use runnel_core::execution::{ExecutionError, HttpPort, HttpRequest, HttpResponse};
 use runnel_core::sources::failure::take_failure;
-use runnel_core::sources::failure_class::{CLEANUP_EVENT, CLEANUP_REASONS};
 use std::collections::BTreeMap;
 use std::time::Duration;
 
@@ -170,17 +170,15 @@ fn a_release_that_fails_logs_a_closed_warning_with_no_text() {
             control
                 .release_lease(&client(), &mut Refusing, &lease())
                 .unwrap_err(),
-            "refused",
+            "rejected",
         ),
     ] {
-        let event = release_failed_event(sink_code, "run-1", "orders-sync");
+        let event = release_failed_event(sink_code);
         assert_eq!(event["severity"], "WARNING");
         assert_eq!(event["message"], CLEANUP_EVENT);
         assert_eq!(event["component"], "clickhouse");
         assert_eq!(event["step"], "release_lease");
         assert_eq!(event["reason"], reason);
-        assert_eq!(event["run_id"], "run-1");
-        assert_eq!(event["pipeline_id"], "orders-sync");
         assert_no_canary(&event.to_string());
     }
 }
@@ -188,6 +186,9 @@ fn a_release_that_fails_logs_a_closed_warning_with_no_text() {
 #[test]
 fn every_cleanup_reason_of_a_code_is_a_closed_class() {
     for code in STEPS {
-        assert!(CLEANUP_REASONS.contains(&cleanup_reason_of(code)), "{code}");
+        assert!(
+            Reason::of_label(cleanup_reason_of(code).as_str()).is_some(),
+            "{code}"
+        );
     }
 }

@@ -379,7 +379,7 @@ impl ClickHouseRuntime {
         {
             // A claim that is not released ends with its own deadline; the run is not failed for
             // it, and the warning keeps it from being silent.
-            crate::refusal::warn_release_failed(code, run_id, &loaded.pipeline_id);
+            crate::refusal::warn_release_failed(code);
         }
         let published = outcome?;
         let mut external_outputs = Vec::new();

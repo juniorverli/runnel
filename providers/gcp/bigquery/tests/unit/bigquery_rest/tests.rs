@@ -965,7 +965,10 @@ fn every_error_has_a_closed_class() {
     ] {
         assert!(is_safe_token(error.reason().as_str()), "{error:?}");
     }
-    assert_eq!(BigQueryApiError::Credentials.reason().as_str(), "denied");
+    assert_eq!(
+        BigQueryApiError::Credentials.reason().as_str(),
+        "unauthenticated"
+    );
     assert_eq!(BigQueryApiError::Deadline.reason().as_str(), "timeout");
     assert_eq!(BigQueryApiError::Transport.reason().as_str(), "transport");
 }

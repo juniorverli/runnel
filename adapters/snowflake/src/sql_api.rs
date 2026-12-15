@@ -196,7 +196,7 @@ impl std::error::Error for SqlApiError {}
 pub(crate) fn reason(error: &SqlApiError) -> runnel_core::destinations::signals::Reason {
     use runnel_core::destinations::signals::Reason;
     match error {
-        SqlApiError::Auth(_) => Reason::Denied,
+        SqlApiError::Auth(_) => Reason::Unauthenticated,
         SqlApiError::Transport(_) => Reason::Transport,
         SqlApiError::InvalidResponse(_) => Reason::Other,
         SqlApiError::ExecutionFailed { status, .. } => Reason::of_status(*status),

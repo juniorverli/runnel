@@ -133,7 +133,8 @@ fn a_batch_without_one_message_id_per_message_is_not_confirmed() {
 /// nothing the document, the token or the service held.
 #[test]
 fn a_refused_batch_notes_its_step_and_reason_class_and_no_text() {
-    use runnel_core::sources::failure::{DESTINATION_REASONS, take_failure};
+    use runnel_core::destinations::signals::Reason;
+    use runnel_core::sources::failure::take_failure;
     let _ = take_failure();
     let mut http = RecordingHttp {
         fail_at: Some(1),
@@ -149,7 +150,7 @@ fn a_refused_batch_notes_its_step_and_reason_class_and_no_text() {
     assert_eq!(noted.step, "batch_publish");
     assert_eq!(noted.reason, Some("server"));
     assert_eq!(noted.code, "RNL-EXECUTION-SINK");
-    assert!(DESTINATION_REASONS.contains(&"server"));
+    assert!(Reason::of_label("server").is_some());
     let text = format!("{noted:?}");
     for value in ["acme-gcp", "raw-events", "ya29", "127.0.0.1", "messageIds"] {
         assert!(!text.contains(value), "the note holds {value}: {text}");
