@@ -25,7 +25,7 @@ const RUN_SCOPED_EVENTS: [&str; 15] = [
 
 /// Process-scoped events, with the reason they carry no `run_id`. Retry summaries carry a run ID
 /// and belong to RUN_SCOPED_EVENTS; they need no process-scope exemption here.
-const PROCESS_SCOPED_EVENTS: [(&str, &str); 25] = [
+const PROCESS_SCOPED_EVENTS: [(&str, &str); 28] = [
     (
         "runnel_domain_event",
         "announces something a product did, such as a proposed taxonomy, outside any run's own progress",
@@ -122,6 +122,18 @@ const PROCESS_SCOPED_EVENTS: [(&str, &str); 25] = [
     (
         "runnel_panic",
         "describes the process's panic; it names a run only when the panic happened inside one",
+    ),
+    (
+        "runnel_destination_retry",
+        "describes a call of a destination's store or catalog sent again, in code that holds no run; it names the component, the step and a closed class only",
+    ),
+    (
+        "runnel_destination_cleanup_failed",
+        "describes a clean-up a destination's store call swallowed, in code that holds no run; it names the component, the step and a closed class only",
+    ),
+    (
+        "runnel_step_failed",
+        "describes the step a destination or the files source stopped at, in code that holds no run; the terminal event of the run carries the run",
     ),
 ];
 

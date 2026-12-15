@@ -7,5 +7,7 @@
 
 #[path = "devnull.rs"]
 mod devnull;
+#[path = "object_failure_steps.rs"]
+mod object_failure_steps;
 #[path = "output_contract_conformance.rs"]
 mod output_contract_conformance;

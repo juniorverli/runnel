@@ -978,6 +978,33 @@ fn a_mismatched_object_stops_the_run_naming_the_object() {
 }
 
 #[test]
+fn a_refusal_is_said_as_one_event_with_its_step_and_class_and_no_object_name() {
+    let bucket = Bucket::default();
+    {
+        let mut state = bucket.0.lock().unwrap();
+        for n in 0..=MAX_LISTED_OBJECTS {
+            state.0.insert(
+                format!("secret-prefix/{n}.parquet"),
+                (n as u64 + 1, now(), Vec::new()),
+            );
+        }
+    }
+    let mut lease = Lease::default();
+    let (error, events) =
+        runnel_core::object_failure::capture(|| run(&bucket, &mut lease, None, &limits()).err());
+    assert_eq!(error, Some(ExecutionError::Budget));
+    let _ = take_refusal();
+    assert_eq!(events.len(), 1, "{events:?}");
+    let event = &events[0];
+    assert_eq!(event["severity"], "ERROR");
+    assert_eq!(event["message"], "runnel_step_failed");
+    assert_eq!(event["component"], "files");
+    assert_eq!(event["step"], "list");
+    assert_eq!(event["reason"], "limit");
+    assert!(!event.to_string().contains("secret-prefix"), "{event}");
+}
+
+#[test]
 fn a_prefix_over_the_listing_bound_is_refused_before_any_object_is_read() {
     let bucket = Bucket::default();
     {

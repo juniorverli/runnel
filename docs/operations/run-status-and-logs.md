@@ -246,8 +246,9 @@ alert on), or `carry_limit` (`INFO`, the planned regroup at 256 manifests). See
 [the Iceberg destination](../compatibility/iceberg-destination.md).
 
 While a table's Iceberg snapshot is not in the catalog, the run writes one `runnel_iceberg_publication_pending` event
-(`WARNING`) for that table, with `table` and `reason`, and the run's events wait for it. `reason` is the reason class the
-publication names, with no value. A pending table without a `table` names the whole publication. The next successful run
+(`WARNING`) for that table, with `table`, `step` (`publish`) and `reason`, and the run's events wait for it. `reason` is the closed class
+of the cause (`credential`, `catalog`, `storage`, `conflict`, `schema`, `config`, `budget`, `setup` or `other`), with no value and
+no sentence. A pending table without a `table` names the whole publication. The next successful run
 publishes the snapshot and the events.
 
 The events publication event (`runnel_events_publication`) is written after each publication of a destination's

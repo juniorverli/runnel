@@ -325,6 +325,52 @@ fn a_copy_still_pending_at_the_deadline_is_aborted_and_fails() {
 }
 
 #[test]
+fn an_abort_of_a_pending_copy_that_fails_is_said_with_its_step_and_class_and_no_text() {
+    let mut client = fake_client(vec![
+        answer(
+            202,
+            &[
+                ("x-ms-copy-status", "pending"),
+                ("x-ms-copy-id", "secret-copy-id"),
+            ],
+            "",
+        ),
+        answer(
+            403,
+            &[],
+            "<Error><Code>AuthorizationFailure</Code><Message>secret-store-text</Message></Error>",
+        ),
+    ]);
+    let (result, events) = runnel_core::object_failure::capture(|| {
+        client.copy_object_create_only(
+            CONTAINER,
+            "secret-source-name",
+            31,
+            "secret-destination-name",
+            Duration::from_millis(50),
+        )
+    });
+    assert_eq!(result, Err(CommitError::StoreFailure));
+    assert_eq!(events.len(), 1, "{events:?}");
+    let event = &events[0];
+    assert_eq!(event["severity"], "WARNING");
+    assert_eq!(event["message"], "runnel_destination_cleanup_failed");
+    assert_eq!(event["component"], "azure_blob");
+    assert_eq!(event["step"], "copy_abort");
+    assert_eq!(event["reason"], "forbidden");
+    let line = event.to_string();
+    for text in [
+        "secret-copy-id",
+        "secret-source-name",
+        "secret-destination-name",
+        "secret-store-text",
+        "AuthorizationFailure",
+    ] {
+        assert!(!line.contains(text), "{line}");
+    }
+}
+
+#[test]
 fn a_listing_follows_the_markers_across_pages() {
     let mut client = fake_client(vec![answer(200, &[], PAGE_ONE), answer(200, &[], PAGE_TWO)]);
     let listed = client

@@ -47,6 +47,7 @@ pub mod maintenance;
 mod manifest;
 pub mod mapping;
 pub mod native_manifest;
+pub mod object_failure;
 pub mod output_contract;
 mod overlay;
 mod partial;

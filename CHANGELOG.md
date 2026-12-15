@@ -7,6 +7,10 @@ Releases are cut by `.github/workflows/release.yml`: before tagging `vX.Y.Z` (or
 
 ## [Unreleased]
 
+### Added
+
+- **Failures of the object-store and file destinations name their step and class.** The Amazon S3, Azure Blob Storage, Iceberg and local directory destinations note a closed `step` (and the registered code) for every failure path of a run, a check and the opening of a store, so the terminal event says `component` and `step` instead of `unrecorded`. Three events join the relay and the log scope lists: `runnel_destination_retry` (WARNING; `component`, `step`, `reason`, `attempt`, `max_attempts`; the Iceberg catalog's re-authentication), `runnel_destination_cleanup_failed` (WARNING; `component`, `step`, `reason`; an abandoned multipart upload, a copy abort and the local temp, leftover and marker removals, which were silent or an `eprintln`) and `runnel_step_failed` (ERROR; `component`, `step`, `reason`; also the files source's refusal of a cursor record that is too large). `reason` is a closed class (a `storage_class`, or for Iceberg `credential`, `catalog`, `storage`, `conflict`, `schema`, `config`, `budget`, `setup`, `other`); no path, table name, token or error text is in any field. `runnel_iceberg_publication_pending` gains `step` and its `reason` is now the closed class, not the sentence. The local sink and the storage clients report the class of their last cleanup through `storage_class()`. No new metric instrument; `EMIT_SITES` of the log test is unchanged (the events go through `emit_process_event_line`). See [Observability](docs/operations/observability.md#object-store-destination-failures). Written without a build or a test run.
+
 ## [0.1.1] - 2026-12-15
 
 ### Changed

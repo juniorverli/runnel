@@ -18,6 +18,7 @@ use runnel_core::commit::{
     CasResult, CommitError, ListedObject, ObjectRef, StagedListing, VersionedObject,
 };
 use runnel_core::execution::ExecutionError;
+use runnel_core::object_failure::{class_of_commit_error, class_of_status, cleanup_failed};
 use runnel_http::EgressPolicy;
 use runnel_object_store::StorageClient;
 use sha2::{Digest, Sha256};
@@ -32,6 +33,10 @@ const DEFAULT_MULTIPART_THRESHOLD_BYTES: usize = 8 * 1024 * 1024;
 const DEFAULT_MULTIPART_PART_SIZE_BYTES: usize = 8 * 1024 * 1024;
 /// The smallest part S3 accepts for a multipart upload except the last one.
 const MIN_PART_SIZE_BYTES: usize = 5 * 1024 * 1024;
+/// The component the client names in the events it says.
+const COMPONENT: &str = "s3";
+/// The step of the abort of a multipart upload whose write is failing.
+const MULTIPART_ABORT_STEP: &str = "multipart_abort";
 /// The key a write-access check opens a multipart upload on. Nothing is stored under it: the
 /// upload is aborted at once.
 const WRITE_CHECK_KEY: &str = "runnel-write-check";
@@ -370,11 +375,11 @@ impl S3StorageClient {
                 timeout,
             );
             let Ok(resp) = part_resp else {
-                let _ = self.abort_multipart(bucket, object, &upload_id, timeout);
+                self.abort_quietly(bucket, object, &upload_id, timeout);
                 return Err(ExecutionError::Http);
             };
             if !resp.status().is_success() {
-                let _ = self.abort_multipart(bucket, object, &upload_id, timeout);
+                self.abort_quietly(bucket, object, &upload_id, timeout);
                 return Err(ExecutionError::Http);
             }
             // A part without an ETag cannot be completed; the upload is aborted rather than
@@ -382,7 +387,7 @@ impl S3StorageClient {
             let raw_part_etag = resp.headers().get("etag").and_then(|v| v.to_str().ok());
             let Some(part_etag) = raw_part_etag.and_then(quoted_etag) else {
                 log_unreadable_etag("s3", "upload_part", object, raw_part_etag);
-                let _ = self.abort_multipart(bucket, object, &upload_id, timeout);
+                self.abort_quietly(bucket, object, &upload_id, timeout);
                 return Err(ExecutionError::Http);
             };
             completed_parts.push((part_number, part_etag));
@@ -407,11 +412,11 @@ impl S3StorageClient {
                 timeout,
             )
             .map_err(|_| {
-                let _ = self.abort_multipart(bucket, object, &upload_id, timeout);
+                self.abort_quietly(bucket, object, &upload_id, timeout);
                 ExecutionError::Http
             })?;
         if !comp_resp.status().is_success() {
-            let _ = self.abort_multipart(bucket, object, &upload_id, timeout);
+            self.abort_quietly(bucket, object, &upload_id, timeout);
             return Err(ExecutionError::Http);
         }
         // S3 can answer CompleteMultipartUpload with status 200 and an error document in the body.
@@ -422,6 +427,28 @@ impl S3StorageClient {
         let (generation, _) =
             identity_of_result("put_multipart", object, &body).map_err(|_| ExecutionError::Sink)?;
         Ok(generation)
+    }
+
+    /// Aborts the upload of a write that is already failing. The abort's own failure does not change
+    /// that failure's answer: it is said once (`runnel_destination_cleanup_failed`, step
+    /// `multipart_abort`) with the class of the service's answer, never its text, and the open upload
+    /// stays until the bucket's lifecycle rule removes it.
+    fn abort_quietly(&self, bucket: &str, object: &str, upload_id: &str, timeout: Duration) {
+        let answer = self.send_signed(
+            Method::DELETE,
+            bucket,
+            Some(object),
+            &[("uploadId".to_owned(), upload_id.to_owned())],
+            &[],
+            Vec::new(),
+            timeout,
+        );
+        let class = match answer {
+            Ok(response) if response.status().is_success() => return,
+            Ok(response) => class_of_status(response.status().as_u16()),
+            Err(error) => class_of_commit_error(&error),
+        };
+        cleanup_failed(COMPONENT, MULTIPART_ABORT_STEP, class);
     }
 
     fn abort_multipart(

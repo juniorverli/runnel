@@ -1,8 +1,33 @@
 //! Durable file-system steps: a directory entry survives a crash only after the directory itself
 //! has been synced, so every step that creates, renames or removes an entry syncs its directory.
+use runnel_core::object_failure::{class_of_io, cleanup_failed};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::Path;
+
+/// The component the local store names in the events it says.
+pub(crate) const COMPONENT: &str = "local";
+
+/// The clean-ups of the store and of its file sink that go on after they fail, as the steps of the
+/// event that says so (`runnel_destination_cleanup_failed`).
+pub(crate) mod step {
+    /// The temporary file of a raw file that the link or the sink's own failure left behind.
+    pub const FILE_TEMP_REMOVE: &str = "file_temp_remove";
+    /// The temporary file of a replacement that did not complete.
+    pub const REPLACE_TEMP_REMOVE: &str = "replace_temp_remove";
+    /// A temporary file a crash left behind, removed when the store opens.
+    pub const LEFTOVER_REMOVE: &str = "leftover_remove";
+    /// The marker of an unsynced rename, once the directory is synced.
+    pub const MARKER_REMOVE: &str = "marker_remove";
+    /// Every step above, for the test that checks each is a closed label.
+    #[cfg(test)]
+    pub const ALL: [&str; 4] = [
+        FILE_TEMP_REMOVE,
+        REPLACE_TEMP_REMOVE,
+        LEFTOVER_REMOVE,
+        MARKER_REMOVE,
+    ];
+}
 
 /// Flush a directory's entries to stable storage. On macOS `File::sync_all` asks the drive to
 /// flush its own cache too (`F_FULLFSYNC`), which a plain `fsync` does not.
@@ -77,7 +102,7 @@ pub(crate) fn replace_file(
         fs::rename(&temporary, dir.join(name))
     })();
     if staged.is_err() {
-        let _ = fs::remove_file(&temporary);
+        remove_quietly(&temporary, step::REPLACE_TEMP_REMOVE);
     }
     staged?;
     sync_dir(dir).or_else(|_| sync_dir(dir))
@@ -90,6 +115,14 @@ pub(crate) fn present(path: &Path) -> io::Result<bool> {
         Ok(_) => Ok(true),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
         Err(error) => Err(error),
+    }
+}
+
+/// Removes a file whose removal the caller goes on without. A failure is said once, with the step
+/// and the class of the error, never its text or the path.
+pub(crate) fn remove_quietly(path: &Path, step: &'static str) {
+    if let Err(error) = remove_if_present(path) {
+        cleanup_failed(COMPONENT, step, class_of_io(error.kind()));
     }
 }
 
