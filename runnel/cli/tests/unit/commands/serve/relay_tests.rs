@@ -20,6 +20,7 @@ fn the_list_carries_the_events_the_relay_added_once_each() {
         "runnel_telemetry_exporter_failed",
         "runnel_destination_retry",
         "runnel_destination_cleanup_failed",
+        "runnel_step_failed",
     ] {
         assert_eq!(
             FORWARDED_EVENTS
@@ -655,4 +656,59 @@ fn the_destination_events_are_forwarded_with_their_closed_fields_only() {
         cleanup.get("step").is_none(),
         "a step that is not a safe token is dropped: {cleanup}"
     );
+}
+
+#[test]
+fn the_destination_events_are_forwarded_with_their_component_step_and_closed_reason() {
+    let cleanup = forwarded(&json!({
+        "severity": "WARNING",
+        "message": "runnel_destination_cleanup_failed",
+        "component": "s3",
+        "step": "multipart_abort",
+        "reason": "forbidden",
+        "url": "canary-url"
+    }))
+    .unwrap();
+    assert_eq!(cleanup["component"], "s3");
+    assert_eq!(cleanup["step"], "multipart_abort");
+    assert_eq!(cleanup["reason"], "forbidden");
+    assert!(cleanup.get("url").is_none());
+    let retry = forwarded(&json!({
+        "severity": "WARNING",
+        "message": "runnel_destination_retry",
+        "component": "iceberg",
+        "step": "catalog_request",
+        "reason": "unauthenticated",
+        "attempt": 1,
+        "max_attempts": 2
+    }))
+    .unwrap();
+    assert_eq!(retry["reason"], "unauthenticated");
+    assert_eq!(retry["attempt"], 1);
+    assert_eq!(retry["max_attempts"], 2);
+    let failed = forwarded(&json!({
+        "severity": "ERROR",
+        "message": "runnel_step_failed",
+        "component": "iceberg",
+        "step": "catalog_open",
+        "reason": "credential"
+    }))
+    .unwrap();
+    assert_eq!(failed["step"], "catalog_open");
+    assert_eq!(failed["reason"], "credential");
+}
+
+#[test]
+fn a_destination_event_field_with_text_is_dropped() {
+    let event = forwarded(&json!({
+        "message": "runnel_destination_cleanup_failed",
+        "component": "local",
+        "step": "a step with text",
+        "reason": "https://canary.invalid/x"
+    }))
+    .unwrap();
+    assert_eq!(event["component"], "local");
+    for key in ["step", "reason"] {
+        assert!(event.get(key).is_none(), "{key}");
+    }
 }

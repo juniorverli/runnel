@@ -156,6 +156,7 @@ pub fn take_refusal() -> Option<Refusal> {
 /// Records and prints a run's refusal. Object names and column names are printed; no cell value is.
 pub(crate) fn refuse(
     code: &'static str,
+    at: &'static str,
     path: &str,
     message: &'static str,
     detail: Option<String>,
@@ -164,6 +165,9 @@ pub(crate) fn refuse(
         Some(detail) => eprintln!("files source: {code} at {path}: {message} ({detail})"),
         None => eprintln!("files source: {code} at {path}: {message}"),
     }
+    // The line above is for the operator and names objects and columns. The event is for the log:
+    // the step and a closed class of the refusal, never an object, a column or a path.
+    runnel_core::object_failure::failed(SOURCE_TYPE, at, refusal_class(code));
     REFUSAL.with(|refusal| {
         *refusal.borrow_mut() = Some(Refusal {
             code,
@@ -172,6 +176,18 @@ pub(crate) fn refuse(
             detail,
         });
     });
+}
+
+/// The closed class of a refusal, from its registered code: `limit` for a prefix or an object over
+/// the bounds, `unreadable` for an object that could not be decoded, `schema` for columns that do not
+/// match, and `other` for a code this function does not know.
+fn refusal_class(code: &str) -> &'static str {
+    match code {
+        "RNL-FILES-PREFIX-TOO-LARGE" | "RNL-FILES-OBJECT-TOO-LARGE" => "limit",
+        "RNL-FILES-OBJECT-UNREADABLE" => "unreadable",
+        "RNL-FILES-SCHEMA-MISMATCH" => "schema",
+        _ => "other",
+    }
 }
 
 /// One stream, as the adapter plan carries it to the run.
@@ -596,6 +612,7 @@ fn execute_steps(
             Err(CommitError::StagingLimitExceeded) => {
                 refuse(
                     "RNL-FILES-PREFIX-TOO-LARGE",
+                    step::LIST,
                     &path,
                     "A stream's prefix lists more objects than its cursor holds, so the run stopped before it read any. Split the prefix into several streams, or move consumed objects out of it.",
                     Some(format!("more than {MAX_LISTED_OBJECTS} objects")),
@@ -644,7 +661,7 @@ fn execute_steps(
                 // Deleted or rewritten since the listing: a rewrite is listed by the next run.
                 Ok(None) => continue,
                 Err(CommitError::ViewMaterializationLimitExceeded) => {
-                    return Err(too_large(&path, named()));
+                    return Err(too_large(step::OBJECT_READ, &path, named()));
                 }
                 Err(_) => return Err(ExecutionError::Sink),
             };
@@ -668,10 +685,13 @@ fn execute_steps(
             };
             let (object_schema, batches) = match decoded {
                 Ok(decoded) => decoded,
-                Err(DecodeError::Budget) => return Err(too_large(&path, named())),
+                Err(DecodeError::Budget) => {
+                    return Err(too_large(step::OBJECT_DECODE, &path, named()));
+                }
                 Err(DecodeError::Unreadable) => {
                     refuse(
                         "RNL-FILES-OBJECT-UNREADABLE",
+                        step::OBJECT_DECODE,
                         &path,
                         "An object under a stream's prefix could not be decoded in the declared format, so the run stopped before it committed.",
                         Some(named()),
@@ -686,6 +706,7 @@ fn execute_steps(
                     };
                     refuse(
                         "RNL-FILES-SCHEMA-MISMATCH",
+                        step::OBJECT_DECODE,
                         &path,
                         message,
                         Some(format!("{}: {difference}", named())),
@@ -824,9 +845,10 @@ fn emit_batch(
     Ok(next_total)
 }
 
-fn too_large(path: &str, object: String) -> ExecutionError {
+fn too_large(at: &'static str, path: &str, object: String) -> ExecutionError {
     refuse(
         "RNL-FILES-OBJECT-TOO-LARGE",
+        at,
         path,
         "An object is over the bytes, rows or memory one object may take, so the run stopped before it committed. Raise limits.max_total_bytes or limits.max_records, or write smaller objects.",
         Some(object),

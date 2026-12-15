@@ -208,8 +208,8 @@ yet: its routes answer through the same code, but the project's own telemetry is
 `runnel_store_etag_unreadable`, `runnel_partition_states_evicted`,
 `runnel_partition_state_budget_exceeded`, `runnel_file_retry`,
 `runnel_secret_rotation_failed`, `runnel_telemetry_exporter_failed`,
-`runnel_destination_retry` and `runnel_destination_cleanup_failed`. Any other event, and any line
-that is not JSON, is dropped.
+`runnel_destination_retry`, `runnel_destination_cleanup_failed` and `runnel_step_failed`. Any other
+event, and any line that is not JSON, is dropped.
 
 **Relayed fields.** A forwarded event keeps only fields on the closed list, and each value must have
 its closed shape or the field is dropped (the event stays):
@@ -999,6 +999,55 @@ These three destinations have no retry loop of their own on the write path, so t
 counter for them: one batch is one request, and a failed batch ends the run. The retry loops that
 exist in the Pub/Sub crate (the events publisher) and in the Sheets reader (the source) are not on
 this path and are not counted yet.
+
+
+### Object-store destination failures
+
+The Amazon S3, Azure Blob Storage, Iceberg and local directory destinations name where a failure
+happened, count a repeat of a call and say a cleanup that failed on its own. Every value below is a
+closed token of the code. No path, bucket, container, table name, URL, secret reference, token or
+error text is in any field.
+
+- **Where a run stopped.** The failed `runnel_run_terminal` and `runnel_run_lifecycle` events carry
+  `component` and `step` instead of `unrecorded`. The first step a run notes wins: a step the core
+  already noted (the sink's write, the commit) is not replaced.
+
+  | `component` | `step` |
+  | --- | --- |
+  | `s3`, `azure_blob`, `local` | `config`, `secret`, `client_data`, `client_publication`, `client_control`, `store_open`, `events_prepare`, `lease_policy`, `run`; for `open_store`: `open_config`, `open_secret`, `open_client`; for `check`: `check_config`, `check_secret`, `check_client`, `check_write` |
+  | `iceberg` | `catalog_open`, `pre_run`, `field_ids`, `publish` |
+
+- **`runnel_destination_retry`** (WARNING), one for each call that is tried again. Fields:
+  `component`, `step`, `reason` (a `storage_class` of [File landing signals](#file-landing-signals)),
+  `attempt` (the attempt that failed, from 1) and `max_attempts`. Today the Iceberg catalog request
+  (`step: catalog_request`, `reason: unauthenticated`, 1 of 2) repeats once after a new token.
+- **`runnel_destination_cleanup_failed`** (WARNING), one for each cleanup that failed and was
+  swallowed because the run's own result matters more. Fields: `component`, `step`, `reason` (a
+  `storage_class`). The steps are `multipart_abort` (`s3`), `copy_abort` (`azure_blob`) and
+  `file_temp_remove`, `replace_temp_remove`, `leftover_remove`, `marker_remove` (`local`). The
+  object store's `storage_class` of the last cleanup also feeds `runnel.file.attempts` and
+  `runnel.file.retries` of [File landing signals](#file-landing-signals).
+- **`runnel_step_failed`** (ERROR), one for a failure the destination ends the run with, or the
+  files source refuses, when no other event names it. Fields: `component`, `step` and `reason`
+  (a closed class: for `iceberg`, `credential`, `catalog`, `storage`, `conflict`, `schema`,
+  `config`, `budget`, `setup` or `other`).
+- **`runnel_iceberg_publication_pending`** keeps its fields and gains `step` (`publish`); its
+  `reason` is now the closed class above, not the sentence the publication gave. The `table` field
+  and the line `runnel` prints on stdout are unchanged.
+- The three events are written through the process's event sink
+  (`runnel_core::commit::emit_process_event_line`), so they follow the level filter and the log
+  export. They are forwarded by `runnel serve`; the relay keeps `component`, `step` and `reason` of
+  an event only when each is a closed token.
+- No new metric instrument. A repeat of a call to the object store is counted by `runnel.file.retries`;
+  the retry of the catalog request is an event only.
+
+```sh
+# Where destination runs stop, and why
+jq -c 'select(.event == "runnel_step_failed") | {component, step, reason}' run.log
+
+# Cleanups that failed and were swallowed
+jq -c 'select(.event == "runnel_destination_cleanup_failed") | {component, step, reason}' run.log
+```
 
 ## Companion signals
 

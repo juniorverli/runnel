@@ -16,6 +16,8 @@ use runnel_core::digest::sha256_hex;
 use runnel_core::execution::{
     ExecutionError, HttpMethod, HttpPort, HttpRequest, HttpTransportOptions,
 };
+use runnel_core::file_download::StorageClass;
+use runnel_core::object_failure::{class_of_status, cleanup_failed};
 use runnel_http::{ClientSettings, HttpsClient};
 use runnel_object_store::{StorageClient, log_unreadable_etag};
 use std::collections::BTreeMap;
@@ -31,6 +33,10 @@ const LIST_PAGE_SIZE: u32 = 5000;
 const SMALL_REPLY_BYTES: usize = 64 * 1024;
 /// The largest listing page read.
 const LIST_REPLY_BYTES: usize = 16 * 1024 * 1024;
+/// The component the client names in the events it says.
+const COMPONENT: &str = "azure_blob";
+/// The step of the abort of a copy that is still pending at the deadline.
+const COPY_ABORT_STEP: &str = "copy_abort";
 /// How often a pending copy is polled.
 const COPY_POLL_INTERVAL: Duration = Duration::from_millis(200);
 /// How long an abort of a pending copy may take.
@@ -503,8 +509,9 @@ impl<H: HttpPort + Send> AzureBlobClient<H> {
             let path = self.endpoint.resource_path(container, Some(blob));
             let mut headers = BTreeMap::new();
             headers.insert("x-ms-copy-action".to_owned(), "abort".to_owned());
-            // The outcome of the abort is not needed: the call fails either way.
-            let _ = self.send(
+            // The outcome of the abort changes nothing: the call fails either way. An abort that
+            // fails is said once, with its step and the class of the answer, never its text.
+            let aborted = self.send(
                 Call {
                     method: HttpMethod::Put,
                     path,
@@ -515,6 +522,15 @@ impl<H: HttpPort + Send> AzureBlobClient<H> {
                 SMALL_REPLY_BYTES,
                 COPY_ABORT_TIMEOUT,
             );
+            let class = match aborted {
+                Ok(reply) if (200..300).contains(&reply.status) => None,
+                Ok(reply) => Some(class_of_status(reply.status)),
+                Err(ExecutionError::Deadline) => Some(StorageClass::Timeout),
+                Err(_) => Some(StorageClass::Transport),
+            };
+            if let Some(class) = class {
+                cleanup_failed(COMPONENT, COPY_ABORT_STEP, class);
+            }
         }
         Err(CommitError::StoreFailure)
     }

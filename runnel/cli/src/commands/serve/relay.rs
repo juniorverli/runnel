@@ -7,7 +7,7 @@ use runnel_runtime::log::HTTP_ERROR_FIELDS;
 
 /// The structured events a `run` child writes that the service forwards to its own log. Every other
 /// event of the child is dropped, so a child's free text never reaches the service log.
-pub(super) const FORWARDED_EVENTS: [&str; 26] = [
+pub(super) const FORWARDED_EVENTS: [&str; 27] = [
     "runnel_run_lifecycle",
     "runnel_run_terminal",
     "runnel_serve_backoff_skipped",
@@ -34,6 +34,7 @@ pub(super) const FORWARDED_EVENTS: [&str; 26] = [
     "runnel_telemetry_exporter_failed",
     "runnel_destination_retry",
     "runnel_destination_cleanup_failed",
+    "runnel_step_failed",
 ];
 
 /// The fields only the two partition-state eviction events carry. Every other forwarded event drops

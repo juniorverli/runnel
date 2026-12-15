@@ -8,6 +8,8 @@
 #[cfg(feature = "azure")]
 mod azure;
 pub mod devnull;
+#[cfg(any(feature = "s3", feature = "azure", feature = "localfs"))]
+mod failure;
 #[cfg(feature = "gcs")]
 mod gcs;
 #[cfg(feature = "localfs")]

@@ -19,12 +19,14 @@
 //! The work is split along its seams: `table` (where the tables are and what they hold), `credential`
 //! (the catalog's secret), `catalog` (opening a catalog), `prerun` (what the run loads before it
 //! writes), `publish` (the snapshots after the commit), `outcome` (what a publication reports) and
-//! `maintain` (expiring snapshots).
+//! `maintain` (expiring snapshots) and `failure` (the closed step and reason class a stopped run or a
+//! pending snapshot names).
 use runnel_iceberg::IcebergCatalog;
 use std::time::Duration;
 
 mod catalog;
 mod credential;
+pub mod failure;
 mod maintain;
 mod outcome;
 mod prerun;

@@ -136,6 +136,10 @@ const PROCESS_SCOPED_EVENTS: [(&str, &str); 27] = [
         "runnel_destination_cleanup_failed",
         "describes an error a destination swallowed because the run goes on without the answer; it names the component, the step and a closed class only",
     ),
+    (
+        "runnel_step_failed",
+        "describes the step a destination or the files source stopped at, in code that holds no run; the terminal event of the run carries the run",
+    ),
 ];
 
 /// Calls of the emitter in non-test CLI and runtime source. A new call site must be reviewed:
