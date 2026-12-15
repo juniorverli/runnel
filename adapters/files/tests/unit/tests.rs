@@ -984,7 +984,7 @@ fn a_refusal_is_said_as_one_event_with_its_step_and_class_and_no_object_name() {
         let mut state = bucket.0.lock().unwrap();
         for n in 0..=MAX_LISTED_OBJECTS {
             state.0.insert(
-                format!("secret-prefix/{n}.parquet"),
+                format!("exports/secret-name-{n}.parquet"),
                 (n as u64 + 1, now(), Vec::new()),
             );
         }
@@ -1001,7 +1001,7 @@ fn a_refusal_is_said_as_one_event_with_its_step_and_class_and_no_object_name() {
     assert_eq!(event["component"], "files");
     assert_eq!(event["step"], "list");
     assert_eq!(event["reason"], "limit");
-    assert!(!event.to_string().contains("secret-prefix"), "{event}");
+    assert!(!event.to_string().contains("secret-name"), "{event}");
 }
 
 #[test]
