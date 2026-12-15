@@ -196,39 +196,37 @@ impl ExecutionPlan {
         manifest_inputs.selected_stream_names = self.selected_stream_keys.clone();
         #[cfg(feature = "otel")]
         let claim_span = crate::telemetry::Phase::start("runnel.claim");
-        let (claim, run_id, repair_hold) = match &self.repair {
-            Some(resolution) => {
-                let (claim, hold) = super::execute_repair::claim_repair(
-                    resolution,
-                    store,
-                    pipeline_id,
-                    &attempt_id,
-                    owner,
-                    lease_policy,
-                    clock,
-                    manifest_inputs,
-                    Some(&run_id),
-                )?;
-                (claim, hold.run_id.clone(), Some(hold))
-            }
-            None => (
-                claim_selected_run(
-                    store,
-                    pipeline_id,
-                    &run_id,
-                    &attempt_id,
-                    owner,
-                    lease_policy,
-                    cancellation,
-                    clock,
-                    manifest_inputs,
-                    &destination_pins,
-                    observed,
-                )?,
-                run_id,
-                None,
-            ),
+        let claimed = match &self.repair {
+            Some(resolution) => super::execute_repair::claim_repair(
+                resolution,
+                store,
+                pipeline_id,
+                &attempt_id,
+                owner,
+                lease_policy,
+                clock,
+                manifest_inputs,
+                Some(&run_id),
+            )
+            .map(|(claim, hold)| (claim, hold.run_id.clone(), Some(hold))),
+            None => claim_selected_run(
+                store,
+                pipeline_id,
+                &run_id,
+                &attempt_id,
+                owner,
+                lease_policy,
+                cancellation,
+                clock,
+                manifest_inputs,
+                &destination_pins,
+                observed,
+            )
+            .map(|claim| (claim, run_id, None)),
         };
+        #[cfg(feature = "otel")]
+        claim_span.finish(claimed.is_err());
+        let (claim, run_id, repair_hold) = claimed?;
         let SelectedClaim {
             work_budget,
             run_started_elapsed,
@@ -237,8 +235,6 @@ impl ExecutionPlan {
             lease_generation,
             fence,
         } = claim;
-        #[cfg(feature = "otel")]
-        drop(claim_span);
         let mut execution_limits = limits.clone();
         execution_limits.elapsed = execution_limits.elapsed.min(work_budget);
         // The declarative runner asks the run's control for a record's context when it maps the
@@ -366,7 +362,7 @@ impl ExecutionPlan {
                 crate::sources::failure::note_failure("source", "extract", error);
             }
             #[cfg(feature = "otel")]
-            drop(extract_span);
+            extract_span.finish(result.is_err());
             if result.is_ok() {
                 if cancellation.is_cancelled() {
                     result = Err(ExecutionError::Cancelled);
@@ -993,9 +989,9 @@ impl ExecutionPlan {
                 })
                 .collect::<BTreeMap<_, _>>()
         });
+        #[cfg(feature = "otel")]
+        let commit_span = crate::telemetry::Phase::start("runnel.commit");
         let commit_result = {
-            #[cfg(feature = "otel")]
-            let _commit_span = crate::telemetry::Phase::start("runnel.commit");
             let mut control = DestinationRunControl {
                 store: &mut *store,
                 pipeline_id,
@@ -1046,6 +1042,8 @@ impl ExecutionPlan {
                 )
             }
         };
+        #[cfg(feature = "otel")]
+        commit_span.finish(commit_result.is_err());
         let commit = match commit_result {
             Ok(commit) => commit,
             Err(crate::commit::CommitError::Cancelled) => {
