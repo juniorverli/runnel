@@ -4,18 +4,68 @@ use opentelemetry::metrics::{Counter, Gauge, Histogram, Meter};
 use runnel_core::execution::{RequestObserver, RetryAttempt, RetryReason, StatusClass};
 use runnel_core::file_download::{FileLandingEvent, FileSignal};
 use runnel_core::sources::failure::is_safe_token;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
-const MAX_STREAM_LABELS: usize = 32;
+/// The most `stream` labels one pipeline reports; later streams of that pipeline report as `other`.
+/// Above the 36 streams of the largest known run, so none of them collapses.
+const MAX_STREAMS_PER_PIPELINE: usize = 64;
+/// The hard maximum of `stream` labels over every pipeline of the process, so a project with many
+/// pipelines cannot grow the series without bound; streams past it report as `other`.
+const MAX_STREAM_LABELS_TOTAL: usize = 512;
 /// The most `budget_group` labels the process reports; later groups report as `other`.
 const MAX_GROUP_LABELS: usize = 32;
 const BACKOFF_BOUNDARIES: &[f64] = &[0.1, 0.5, 1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 60.0];
 
+/// The stream labels each pipeline has used, with the two caps that bound them. A pipeline's
+/// streams count against its own cap, so one wide pipeline cannot push another's into `other`; the
+/// total cap is the hard maximum over all of them.
+pub(super) struct StreamRegistry {
+    per_pipeline: usize,
+    total_max: usize,
+    total: usize,
+    seen: BTreeMap<String, BTreeSet<String>>,
+}
+
+impl Default for StreamRegistry {
+    fn default() -> Self {
+        Self::with_limits(MAX_STREAMS_PER_PIPELINE, MAX_STREAM_LABELS_TOTAL)
+    }
+}
+
+impl StreamRegistry {
+    pub(super) fn with_limits(per_pipeline: usize, total_max: usize) -> Self {
+        Self {
+            per_pipeline,
+            total_max,
+            total: 0,
+            seen: BTreeMap::new(),
+        }
+    }
+
+    /// Whether `stream` of `pipeline` may be a label: it already is one, or both caps have room.
+    fn admit(&mut self, pipeline: &str, stream: &str) -> bool {
+        let known = self.seen.get(pipeline);
+        if known.is_some_and(|streams| streams.contains(stream)) {
+            return true;
+        }
+        let used = known.map_or(0, BTreeSet::len);
+        if used >= self.per_pipeline || self.total >= self.total_max {
+            return false;
+        }
+        self.seen
+            .entry(pipeline.to_owned())
+            .or_default()
+            .insert(stream.to_owned());
+        self.total += 1;
+        true
+    }
+}
+
 /// One registry for the whole process, shared even across provider lifetimes.
-static STREAM_LABELS: LazyLock<Arc<Mutex<BTreeSet<String>>>> =
-    LazyLock::new(|| Arc::new(Mutex::new(BTreeSet::new())));
+static STREAM_LABELS: LazyLock<Arc<Mutex<StreamRegistry>>> =
+    LazyLock::new(|| Arc::new(Mutex::new(StreamRegistry::default())));
 /// The `budget_group` labels of the process, kept apart from the stream labels.
 static GROUP_LABELS: LazyLock<Mutex<BTreeSet<String>>> =
     LazyLock::new(|| Mutex::new(BTreeSet::new()));
@@ -25,7 +75,7 @@ pub(super) struct RequestMetrics {
     retries: Counter<u64>,
     backoff: Histogram<f64>,
     duration: Histogram<f64>,
-    labels: Arc<Mutex<BTreeSet<String>>>,
+    labels: Arc<Mutex<StreamRegistry>>,
     freshness: Gauge<f64>,
     files: Counter<u64>,
     file_bytes: Counter<u64>,
@@ -42,7 +92,7 @@ impl RequestMetrics {
         Self::with_labels(meter, Arc::clone(&STREAM_LABELS))
     }
 
-    fn with_labels(meter: &Meter, labels: Arc<Mutex<BTreeSet<String>>>) -> Self {
+    fn with_labels(meter: &Meter, labels: Arc<Mutex<StreamRegistry>>) -> Self {
         Self {
             requests: meter
                 .u64_counter("runnel.http.requests")
@@ -137,105 +187,154 @@ impl RequestMetrics {
         KeyValue::new("budget_group", label.to_owned())
     }
 
-    fn stream(&self, stream: &str) -> KeyValue {
-        let mut labels = self
+    /// The stream label of `stream` within `pipeline`'s own cap.
+    fn stream(&self, pipeline: &str, stream: &str) -> KeyValue {
+        let admitted = self
             .labels
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let label = if labels.contains(stream) || labels.len() < MAX_STREAM_LABELS {
-            labels.insert(stream.to_owned());
-            stream
-        } else {
-            "other"
-        };
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .admit(pipeline, stream);
+        let label = if admitted { stream } else { "other" };
         KeyValue::new("stream", label.to_owned())
+    }
+
+    /// The labels every stream series carries: the pipeline (left out when none is known, as for
+    /// an observer that no run scoped) and the stream. `extra` follows.
+    fn series(&self, pipeline: &str, stream: &str, extra: &[KeyValue]) -> Vec<KeyValue> {
+        let mut labels = Vec::with_capacity(extra.len() + 2);
+        if !pipeline.is_empty() {
+            labels.push(KeyValue::new("pipeline_id", pipeline.to_owned()));
+        }
+        labels.push(self.stream(pipeline, stream));
+        labels.extend_from_slice(extra);
+        labels
+    }
+
+    /// The observer of one pipeline's runs: every stream series it reports carries `pipeline_id`
+    /// and counts its streams against that pipeline's cap. An empty `pipeline_id` reports none.
+    pub(super) fn scoped(self: &Arc<Self>, pipeline_id: &str) -> PipelineRequests {
+        PipelineRequests {
+            metrics: Arc::clone(self),
+            pipeline: pipeline_id.to_owned(),
+        }
     }
 }
 
-impl RequestObserver for RequestMetrics {
+/// [`RequestMetrics`] seen from the runs of one pipeline.
+pub(super) struct PipelineRequests {
+    metrics: Arc<RequestMetrics>,
+    pipeline: String,
+}
+
+impl RequestObserver for PipelineRequests {
     fn attempt_finished(&self, stream: &str, status: StatusClass, duration: Duration) {
-        let attributes = [
-            self.stream(stream),
-            KeyValue::new("status_class", status.as_str()),
-        ];
-        self.requests.add(1, &attributes);
-        self.duration.record(duration.as_secs_f64(), &attributes);
+        let metrics = &self.metrics;
+        let attributes = metrics.series(
+            &self.pipeline,
+            stream,
+            &[KeyValue::new("status_class", status.as_str())],
+        );
+        metrics.requests.add(1, &attributes);
+        metrics.duration.record(duration.as_secs_f64(), &attributes);
     }
     fn retry_scheduled(&self, stream: &str, reason: RetryReason, _attempt: RetryAttempt) {
-        self.retries.add(
+        let metrics = &self.metrics;
+        metrics.retries.add(
             1,
-            &[
-                self.stream(stream),
-                KeyValue::new("reason", reason.as_str()),
-            ],
+            &metrics.series(
+                &self.pipeline,
+                stream,
+                &[KeyValue::new("reason", reason.as_str())],
+            ),
         );
     }
     fn backoff_waited(&self, stream: &str, duration: Duration) {
-        self.backoff
-            .record(duration.as_secs_f64(), &[self.stream(stream)]);
+        let metrics = &self.metrics;
+        metrics.backoff.record(
+            duration.as_secs_f64(),
+            &metrics.series(&self.pipeline, stream, &[]),
+        );
     }
     fn files_landed(&self, stream: &str, status: &'static str, count: u64) {
-        self.files.add(
+        let metrics = &self.metrics;
+        metrics.files.add(
             count,
-            &[self.stream(stream), KeyValue::new("status", status)],
+            &metrics.series(&self.pipeline, stream, &[KeyValue::new("status", status)]),
         );
     }
     fn file_bytes_stored(&self, stream: &str, bytes: u64) {
         if bytes > 0 {
-            self.file_bytes.add(bytes, &[self.stream(stream)]);
+            let metrics = &self.metrics;
+            metrics
+                .file_bytes
+                .add(bytes, &metrics.series(&self.pipeline, stream, &[]));
         }
     }
     fn file_landing(&self, event: &FileLandingEvent<'_>) {
-        let pipeline = KeyValue::new("pipeline_id", event.pipeline_id.to_owned());
+        let metrics = &self.metrics;
+        // The run's own wrapper fills the pipeline in; this scope is the fallback.
+        let pipeline = if event.pipeline_id.is_empty() {
+            self.pipeline.as_str()
+        } else {
+            event.pipeline_id
+        };
+        let owner = KeyValue::new("pipeline_id", pipeline.to_owned());
         match event.signal {
-            FileSignal::Attempt { stage, result, .. } => self.file_attempts.add(
+            FileSignal::Attempt { stage, result, .. } => metrics.file_attempts.add(
                 1,
                 &[
-                    pipeline,
+                    owner,
                     KeyValue::new("stage", stage.as_str()),
                     KeyValue::new("result", result.as_str()),
                 ],
             ),
-            FileSignal::Retry { stage, class, .. } => self.file_retries.add(
+            FileSignal::Retry { stage, class, .. } => metrics.file_retries.add(
                 1,
                 &[
-                    pipeline,
+                    owner,
                     KeyValue::new("stage", stage.as_str()),
                     KeyValue::new("storage_class", class.as_str()),
                 ],
             ),
             // The file that stopped the run: no page finished, so `files_landed` never counted it.
             // The reason is one of the closed tokens of the landing refusals.
-            FileSignal::Failed { reason } => self.files.add(
+            FileSignal::Failed { reason } => metrics.files.add(
                 1,
-                &[
-                    self.stream(event.stream),
-                    KeyValue::new("status", "failed"),
-                    KeyValue::new(
-                        "reason",
-                        if is_safe_token(reason) {
-                            reason
-                        } else {
-                            "other"
-                        },
-                    ),
-                ],
+                &metrics.series(
+                    pipeline,
+                    event.stream,
+                    &[
+                        KeyValue::new("status", "failed"),
+                        KeyValue::new(
+                            "reason",
+                            if is_safe_token(reason) {
+                                reason
+                            } else {
+                                "other"
+                            },
+                        ),
+                    ],
+                ),
             ),
         }
     }
     fn partition_retries(&self, stream: &str, outcome: &'static str, count: u64) {
-        self.partition_retries.add(
+        let metrics = &self.metrics;
+        metrics.partition_retries.add(
             count,
-            &[self.stream(stream), KeyValue::new("outcome", outcome)],
+            &metrics.series(&self.pipeline, stream, &[KeyValue::new("outcome", outcome)]),
         );
     }
     fn budget_group_request(&self, group: &str) {
-        self.group_requests.add(1, &[Self::group(group)]);
+        self.metrics
+            .group_requests
+            .add(1, &[RequestMetrics::group(group)]);
     }
     fn budget_group_waited(&self, group: &str, duration: Duration) {
-        let attributes = [Self::group(group)];
-        self.group_waits.add(1, &attributes);
-        self.group_wait_seconds
+        let attributes = [RequestMetrics::group(group)];
+        self.metrics.group_waits.add(1, &attributes);
+        self.metrics
+            .group_wait_seconds
             .add(duration.as_secs_f64(), &attributes);
     }
 }
@@ -250,7 +349,7 @@ impl runnel_core::execution::FreshnessObserver for RequestMetrics {
             lag.as_secs_f64(),
             &[
                 KeyValue::new("pipeline_id", pipeline_id.to_owned()),
-                self.stream(stream),
+                self.stream(pipeline_id, stream),
             ],
         );
     }

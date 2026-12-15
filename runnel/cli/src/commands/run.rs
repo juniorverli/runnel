@@ -292,7 +292,7 @@ pub(crate) fn execute(args: &RunArgs, console: &mut dyn Console, host: &RunHost<
         let times = timeline.for_run(runs);
         let observer = match &host.request_observer {
             Some(observer) => Some(Arc::clone(observer)),
-            None => telemetry.request_observer(),
+            None => telemetry.request_observer_for(&loaded.pipeline_id),
         };
         loaded.plan.set_request_observer(Some(Arc::new(
             super::credential_log::CredentialLog::new(observer, &run_id, &loaded.pipeline_id),

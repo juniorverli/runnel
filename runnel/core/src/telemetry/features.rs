@@ -54,31 +54,54 @@ pub fn with_feature_metrics(context: Context, metrics: Arc<FeatureMetrics>) -> C
     context.with_value(metrics)
 }
 
-fn observe(record: impl FnOnce(&FeatureMetrics)) {
+/// The pipeline the run of this context belongs to. Every feature metric the run records then
+/// carries it as `pipeline_id`; a context without it records the metrics without that label.
+#[derive(Clone)]
+struct FeaturePipeline(Arc<str>);
+
+/// Name the pipeline of the run whose context this is. `pipeline_id` is the pipeline's own
+/// identifier from its configuration, never a value of the source.
+pub fn with_feature_pipeline(context: Context, pipeline_id: &str) -> Context {
+    context.with_value(FeaturePipeline(Arc::from(pipeline_id)))
+}
+
+/// Runs `record` with the metrics of the current context and the labels every series carries: the
+/// run's `pipeline_id`, when the context names one.
+fn observe(record: impl FnOnce(&FeatureMetrics, &[KeyValue])) {
     Context::map_current(|ctx| {
         if let Some(metrics) = ctx.get::<Arc<FeatureMetrics>>() {
-            record(metrics);
+            let pipeline: Vec<KeyValue> = ctx
+                .get::<FeaturePipeline>()
+                .map(|pipeline| KeyValue::new("pipeline_id", pipeline.0.to_string()))
+                .into_iter()
+                .collect();
+            record(metrics, &pipeline);
         }
     });
 }
 
+/// The run's labels followed by the series' own.
+fn labelled(run: &[KeyValue], own: impl IntoIterator<Item = KeyValue>) -> Vec<KeyValue> {
+    run.iter().cloned().chain(own).collect()
+}
+
 pub(crate) fn streaming_commit(records: usize, window: Duration, lag: Duration) {
-    observe(|m| {
-        m.streaming_batches.add(1, &[]);
-        m.streaming_records.record(records as u64, &[]);
-        m.streaming_window.record(window.as_secs_f64(), &[]);
-        m.streaming_lag.record(lag.as_secs_f64(), &[]);
+    observe(|m, run| {
+        m.streaming_batches.add(1, run);
+        m.streaming_records.record(records as u64, run);
+        m.streaming_window.record(window.as_secs_f64(), run);
+        m.streaming_lag.record(lag.as_secs_f64(), run);
     });
 }
 
 pub(crate) fn streaming_reconnect() {
-    observe(|m| m.streaming_reconnects.add(1, &[]));
+    observe(|m, run| m.streaming_reconnects.add(1, run));
 }
 
 pub(crate) fn repair_commit(windows: u64, rows: u64) {
-    observe(|m| {
-        m.repair_windows.add(windows, &[]);
-        m.repair_rows.add(rows, &[]);
+    observe(|m, run| {
+        m.repair_windows.add(windows, run);
+        m.repair_rows.add(rows, run);
     });
 }
 
@@ -95,20 +118,23 @@ pub(crate) fn quality_check(kind: &str, status: crate::quality::CheckStatus) {
         CheckStatus::Warn => "warned",
         CheckStatus::Fail => "failed",
     };
-    observe(|m| {
+    observe(|m, run| {
         m.quality.add(
             1,
-            &[
-                KeyValue::new("check", check),
-                KeyValue::new("result", result),
-            ],
+            &labelled(
+                run,
+                [
+                    KeyValue::new("check", check),
+                    KeyValue::new("result", result),
+                ],
+            ),
         )
     });
 }
 
 pub(crate) fn schema_drift(decision: &crate::schema_drift::Decision) {
     let phase = Phase::start("runnel.schema.drift");
-    observe(|m| {
+    observe(|m, run| {
         for (changes, decision) in [
             (&decision.applied, "applied"),
             (&decision.refused, "refused"),
@@ -116,10 +142,13 @@ pub(crate) fn schema_drift(decision: &crate::schema_drift::Decision) {
             for change in changes {
                 m.drift.add(
                     1,
-                    &[
-                        KeyValue::new("classification", change.class.name()),
-                        KeyValue::new("decision", decision),
-                    ],
+                    &labelled(
+                        run,
+                        [
+                            KeyValue::new("classification", change.class.name()),
+                            KeyValue::new("decision", decision),
+                        ],
+                    ),
                 );
             }
         }
@@ -136,7 +165,7 @@ pub(crate) fn commit_conflict(pipeline_id: &str, stage: &str) {
         "publish_rebase" => "publish_rebase",
         _ => return,
     };
-    observe(|m| {
+    observe(|m, _| {
         m.commit_conflicts.add(
             1,
             &[
@@ -152,7 +181,7 @@ pub(crate) fn commit_conflict(pipeline_id: &str, stage: &str) {
 /// oldest cursor of a resolved one). `pipeline_id` is the pipeline's own identifier; no partition
 /// key or any value of the source is a label.
 pub fn partition_states_evicted(pipeline_id: &str, unresolved: usize, oldest: usize) {
-    observe(|m| {
+    observe(|m, _| {
         for (reason, count) in [("unresolved", unresolved), ("oldest", oldest)] {
             if count > 0 {
                 m.partition_states_evicted.add(
@@ -176,8 +205,8 @@ pub(crate) fn cdc_record(operation: &str, lag: impl FnOnce() -> Option<Duration>
         "t" => "truncate",
         _ => return,
     };
-    observe(|m| {
-        let attributes = [KeyValue::new("operation", operation)];
+    observe(|m, run| {
+        let attributes = labelled(run, [KeyValue::new("operation", operation)]);
         m.cdc_records.add(1, &attributes);
         if let Some(lag) = lag() {
             m.cdc_lag.record(lag.as_secs_f64(), &attributes);

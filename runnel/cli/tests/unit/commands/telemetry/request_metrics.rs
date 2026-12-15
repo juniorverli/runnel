@@ -11,7 +11,7 @@ fn request_metrics_export_units_attributes_and_backoff_buckets() {
         .with_periodic_exporter(exporter.clone())
         .build();
     let telemetry = Telemetry::with_providers(Default::default(), metrics.clone());
-    let observer = telemetry.request_observer().unwrap();
+    let observer = telemetry.request_observer_for("example-pipeline").unwrap();
     observer.attempt_finished(
         "items",
         StatusClass::ClientError,
@@ -31,22 +31,34 @@ fn request_metrics_export_units_attributes_and_backoff_buckets() {
         (
             "runnel.http.requests",
             "{request}",
-            vec![("stream", "items"), ("status_class", "4xx")],
+            vec![
+                ("pipeline_id", "example-pipeline"),
+                ("stream", "items"),
+                ("status_class", "4xx"),
+            ],
         ),
         (
             "runnel.http.retries",
             "{request}",
-            vec![("stream", "items"), ("reason", "retry_after")],
+            vec![
+                ("pipeline_id", "example-pipeline"),
+                ("stream", "items"),
+                ("reason", "retry_after"),
+            ],
         ),
         (
             "runnel.http.backoff.seconds",
             "s",
-            vec![("stream", "items")],
+            vec![("pipeline_id", "example-pipeline"), ("stream", "items")],
         ),
         (
             "runnel.http.request.duration",
             "s",
-            vec![("stream", "items"), ("status_class", "4xx")],
+            vec![
+                ("pipeline_id", "example-pipeline"),
+                ("stream", "items"),
+                ("status_class", "4xx"),
+            ],
         ),
     ] {
         let metric = all.iter().find(|metric| metric.name() == name).unwrap();
