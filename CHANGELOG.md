@@ -7,8 +7,13 @@ Releases are cut by `.github/workflows/release.yml`: before tagging `vX.Y.Z` (or
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-15
+
 ### Changed
 
+- **The upload create is still a single attempt.** 0.1.1 adds no retry to the creation of an upload; a failed create ends the file as before. Written without a build or a test run.
+- **One lifecycle event per stream.** The lifecycle events of a run are written once per stream, not once per attempt or per file. Written without a build or a test run.
+- **The log line is the reading path for the new fields.** The new fields are read from the stderr JSON line, as top-level keys, and from the OTLP log attributes; no other command or file carries them. Written without a build or a test run.
 - **Three commit failures report their own code (a change of reported code).** A run that failed in the commit protocol reported `commit_failed` for three different causes. It now reports the cause, as `error_code` of the `runnel_run_terminal` and `runnel_run_lifecycle` events, in the `--json` result, and in the `runnel.error_code` attribute of the run span:
 
   | Cause | Code before | Code now |
