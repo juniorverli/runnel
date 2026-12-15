@@ -336,7 +336,10 @@ fn a_retry_after_the_pointer_write_failed_sends_the_batches_again() {
         FIRST,
         vec![record(1, "2024-01-02")],
     );
-    assert_eq!(failure_code(&failed.result), "commit_failed");
+    assert_eq!(
+        failure_code(&failed.result),
+        "commit_concurrent_modification"
+    );
     let first_ids = topic.flat_ids();
     assert_eq!(first_ids.len(), 1, "the brokers took the batch");
 

@@ -736,13 +736,17 @@ fn the_staging_collection_keeps_its_old_error_and_adds_a_counted_one() {
     let counted = control
         .collect_staging_garbage_counted(CONN, PREFIX, Utc::now(), &staging_options())
         .unwrap_err();
-    assert_eq!(counted.error, CommitError::StoreFailure);
+    assert!(
+        matches!(counted.error, CommitError::HistoryRead(_)),
+        "{:?}",
+        counted.error
+    );
     assert_eq!(counted.listed_so_far, 2);
     // The method every other caller uses answers with the error alone, as before.
     let plain = control
         .collect_staging_garbage(CONN, PREFIX, Utc::now(), &staging_options())
         .unwrap_err();
-    assert_eq!(plain, CommitError::StoreFailure);
+    assert!(matches!(plain, CommitError::HistoryRead(_)), "{plain:?}");
     // Without a failure both succeed with the same listing.
     control.client().fake().fail_listing_after = None;
     let garbage = control
@@ -793,12 +797,16 @@ fn a_files_listing_that_fails_after_some_objects_reports_how_many() {
     let counted = control
         .collect_file_garbage_counted(target, Utc::now(), &collect)
         .unwrap_err();
-    assert_eq!(counted.error, CommitError::StoreFailure);
+    assert!(
+        matches!(counted.error, CommitError::HistoryRead(_)),
+        "{:?}",
+        counted.error
+    );
     assert_eq!(counted.listed_so_far, 2);
     let plain = control
         .collect_file_garbage(target, Utc::now(), &collect)
         .unwrap_err();
-    assert_eq!(plain, CommitError::StoreFailure);
+    assert!(matches!(plain, CommitError::HistoryRead(_)), "{plain:?}");
     fail_listing_after(&control, 0);
     let at_once = control
         .collect_file_garbage_counted(target, Utc::now(), &collect)
