@@ -145,6 +145,9 @@ In a `--max-runs` chain later runs reuse the configuration, so their `runnel.loa
 | `runnel.request` | `runnel.run` | one declarative HTTP transport attempt, through response headers for streaming bodies | `runnel.stream`, `http.request.method`, `http.response.status_code` when available. Status is Error for failed sends and HTTP responses of 400 or higher. |
 | `runnel.sink.write` | `runnel.run` | one stream record batch delivered to the sink | `runnel.stream`, `runnel.record_count`. Status is Error when the sink rejects the batch. |
 | `runnel.sink.finish` | `runnel.run` | object-run sink finalization, including deduplication when selected | Status is Error when finalization fails. |
+| `runnel.file.land` | `runnel.run` | one file, from the lookup of its object to its outcome | `reason` when the file failed (the closed `FileReason` label, or the sink's `reason` for a refusal that stops the run). Status is Error when the file ends `failed` or the run stops. |
+| `runnel.file.upload` | `runnel.run` | the streaming upload of one file's body | `reason` (the sink's closed label) on failure. Status is Error when the sink refuses the upload. |
+| `runnel.file.seal` | `runnel.run` | recording the digest of an uploaded file | `reason` on failure. Status is Error when the seal fails. |
 | `runnel.publish` | `runnel.run` | post-commit publication when selected | none |
 | `runnel.streaming.batch` | `runnel.run` | collect one streaming batch | none |
 | `runnel.repair.plan`, `runnel.repair.run` | none | one repair command | `outcome` |
@@ -206,8 +209,10 @@ Meter `runnel`.
 | `runnel.http.retries` | counter | `{request}` | `stream`, `reason` |
 | `runnel.http.backoff.seconds` | histogram | `s` | `stream` |
 | `runnel.http.request.duration` | histogram | `s` | `stream`, `status_class` |
-| `runnel.files` | counter | `{file}` | `stream`, `status` |
+| `runnel.files` | counter | `{file}` | `stream`, `status`; `reason` on the series of a file that stopped the run (`status` `failed`) |
 | `runnel.file.bytes` | counter | `By` | `stream` |
+| `runnel.file.attempts` | counter | `{attempt}` | `pipeline_id`, `stage` (`lookup`, `upload`, `seal`, `adopt`), `result` (`ok`, `retried`, `failed`) |
+| `runnel.file.retries` | counter | `{retry}` | `pipeline_id`, `stage`, `storage_class` (`unauthenticated`, `forbidden`, `not_found`, `precondition`, `rate_limited`, `server`, `timeout`, `transport`, `other`) |
 | `runnel.partition_retries` | counter | `{partition}` | `stream`, `outcome` (`retried`, `landed_late`, `owed`, `postponed`, `dropped_retention`, `dropped_overflow`, `dropped_attempts`, `dropped_gone`, `dropped_disabled`; see [`partition_retry`](../architecture/survey-memos-retry-2026-11-21.md)) |
 | `runnel.budget_group.requests` | counter | `{request}` | `budget_group` (see [shared request budgets](shared-request-budgets.md)) |
 | `runnel.budget_group.waits` | counter | `{wait}` | `budget_group` |
@@ -242,7 +247,10 @@ capture counts admitted source changes. Lag uses the source position time when p
 at zero for future timestamps. Initial snapshots have no position-lag sample.
 
 - `runnel.files` counts raw file landing results by status. `runnel.file.bytes` counts bytes
-  written to the destination for those files.
+  written to the destination for those files. A file whose landing stops the run is counted under
+  `status="failed"` with its closed `reason` before the run ends; the files of a page that never
+  finished are not counted otherwise. `runnel.file.attempts` and `runnel.file.retries` are described
+  under [File landing signals](#file-landing-signals).
 - `runnel.serve.starts` counts admission outcomes for hosted pipeline ticks, requests, and
   follow-ups. `runnel.serve.runs` counts completed hosted runs by terminal outcome.
 - The `runnel.maintenance.*` instruments come from the maintenance tick of `runnel serve`, not from a run;
@@ -284,6 +292,52 @@ For a collector that maps dots to underscores, example PromQL queries are
 and temporality conversion supplied by the collector's metric mapping. The query
 `max by (pipeline_id, stream) (runnel_stream_freshness_lag)` shows the most recent freshness lag
 under that mapping.
+
+## File landing signals
+
+A pipeline that lands raw files (a stream with a `files` block) says each call to the object store,
+each repeat of a call and the class of an answer that failed. Nothing in this section holds a file
+name, a URL or provider text; `file_key` is the one free value, only in logs, and only when it is
+1 to 256 bytes of printable ASCII.
+
+| Label | Values |
+| --- | --- |
+| `stage` | `lookup` (the check for an object at the file's name), `upload` (the streaming upload; `create` and `replace_empty`), `seal` (recording the digest on the uploaded object), `adopt` (reusing an object that exists: marking it young again, or hashing it by a bounded read) |
+| `result` of `runnel.file.attempts` | `ok` (the call succeeded), `retried` (the call failed and the sink repeated it; one per repeat), `failed` (the call ended in an error; the stage may still be tried again, as a seal is) |
+| `storage_class` | `unauthenticated` (401, or no credential), `forbidden` (403), `not_found` (404), `precondition` (409 or 412, such as an object that already exists), `rate_limited` (429), `server` (5xx), `timeout` (client timeout, 408, gRPC deadline), `transport` (a connection, read or write failed), `other` |
+
+The class comes from the HTTP or gRPC status of the store's answer. It does not change the `reason`
+tokens of a failed run (`sink_storage`, `sink_deadline`, ...): it names what stood behind them.
+
+- **`runnel_file_retry`** (WARNING), one for each call that is tried again. Fields: `run_id`,
+  `pipeline_id`, `stream`, `stage`, `storage_class`, `reason` (`sink_deadline` for the class
+  `timeout`, otherwise `sink_storage`), `attempt` (the attempt that failed, from 1),
+  `max_attempts` (the most attempts, the first included) and `file_key` when it is forwardable.
+  A call repeated inside the Cloud Storage sink has `max_attempts` 4 (three repeats); a seal that the
+  stage tries again has the file's attempts (the first and the policy's two retries, so 3).
+- The failed `runnel_run_terminal` and `runnel_run_lifecycle` events carry `storage_class` and
+  `worker_errors` beside `reason` and `file_key` (see
+  [File landing failures](run-status-and-logs.md#file-landing-failures)).
+- The upload is one attempt. A `create` that fails is `runnel.file.attempts{stage="upload",
+  result="failed"}` once, and no `runnel_file_retry`. An upload refused because the object already
+  exists counts as `failed` with the class `precondition`; the file is then adopted.
+- Every field of the event is a top-level key of the stderr JSON line, with the name it has here.
+  `runnel serve` in single-pipeline mode relays only the events and fields on its allow-list, which
+  does not yet include `runnel_file_retry`, `storage_class` or `worker_errors`; hosted mode, which
+  runs in process, writes them.
+
+Reading the log directly:
+
+```sh
+# Every repeat of a call to the object store, by stage and class
+jq -c 'select(.event == "runnel_file_retry") | {stage, storage_class, attempt, file_key}' run.log
+
+# Failed runs by the class of the store's answer
+jq -r 'select(.event == "runnel_run_terminal" and .storage_class != null) | .storage_class' run.log | sort | uniq -c
+
+# The files a landing failure named, with how many workers failed
+jq -c 'select(.worker_errors != null) | {reason, storage_class, file_key, worker_errors}' run.log
+```
 
 ## Companion signals
 

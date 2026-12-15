@@ -7,6 +7,19 @@ Releases are cut by `.github/workflows/release.yml`: before tagging `vX.Y.Z` (or
 
 ## [Unreleased]
 
+### Added
+
+- **File landing and upload visibility.** A raw-file landing now says each call to the object store, each repeat of a call and the class of an answer that failed, so a failed landing can be explained from the log and the counters. `FileSinkError` and the `reason` tokens are unchanged; the class is a second field.
+  - `storage_class` (`unauthenticated`, `forbidden`, `not_found`, `precondition`, `rate_limited`, `server`, `timeout`, `transport`, `other`) is read from the HTTP or gRPC status of the Cloud Storage answer (`runnel-gcs-client` classifies `ObjectError::Storage`; `take_storage_class` hands the class to the sink). It is on the failed `runnel_run_terminal` and `runnel_run_lifecycle` events beside `reason` and `file_key`, and a top-level key of the stderr line.
+  - `worker_errors` counts the file workers that ended in an error. The note keeps the first error, as before; the new field says whether it was the only one. `StepFailure` gains `storage_class` and `worker_errors`.
+  - The event `runnel_file_retry` (WARNING) for each repeat, with `run_id`, `pipeline_id`, `stream`, `stage`, `storage_class`, `reason`, `attempt`, `max_attempts` and `file_key` (only when it is 1 to 256 bytes of printable ASCII).
+  - The counters `runnel.file.attempts{pipeline_id, stage, result}` (`stage`: `lookup`, `upload`, `seal`, `adopt`; `result`: `ok`, `retried`, `failed`) and `runnel.file.retries{pipeline_id, stage, storage_class}`. `stage` has `lookup` (the existence check) beside the `upload`, `seal` and `adopt` of the design; reusing an object (marking it young, hashing it) is `adopt`.
+  - The spans `runnel.file.land`, `runnel.file.upload` and `runnel.file.seal` under the run span, with Error status and the `reason` attribute on failure. File workers now run in the run's trace context.
+  - `runnel.files{status="failed", reason}` is counted for the file that stops the run, before the error returns. Until now a fatal landing fault counted nothing.
+  - The upload `create` is still a single attempt and is not repeated; `runnel.file.attempts{stage="upload"}` shows it. Whether it should be repeated is decided from the logs of v0.1.1.
+  - `FileSink` gains three methods with defaults (`take_retries`, `storage_class`, `retrying`), `RequestObserver` gains `file_landing`, and the file stage wraps the sinks of the run's observer. `FileReason` moved to its own file. Documented in [Observability](docs/operations/observability.md#file-landing-signals) and [File landing failures](docs/operations/run-status-and-logs.md#file-landing-failures).
+  - Not in this change: `runnel serve` in single-pipeline mode does not yet forward `runnel_file_retry`, `storage_class` or `worker_errors` from its `run` child; that is the allow-list work of a later unit. Written without a build or a test run.
+
 ## [0.1.0] - 2026-12-15
 
 0.1.0 is 0.1.0-rc.3 with the changes below: the answer to the failed file landings of a production job. Everything else is as in rc.3.
