@@ -95,14 +95,45 @@ pub(crate) fn request<T>(
     send: impl FnOnce() -> Result<T, crate::execution::ExecutionError>,
     status_code: impl FnOnce(&T) -> u16,
 ) -> Result<T, crate::execution::ExecutionError> {
+    request_of(None, Some(stream), method, send, status_code)
+}
+
+/// Trace one transport attempt that is not a source request (a file download hop or a call to a
+/// token endpoint). The span is the same `runnel.request`, with the closed `runnel.request.purpose`
+/// attribute that source requests do not carry. `stream` is absent for a token call.
+pub(crate) fn auxiliary_request<T>(
+    purpose: crate::execution::RequestPurpose,
+    stream: Option<&str>,
+    method: &'static str,
+    send: impl FnOnce() -> Result<T, crate::execution::ExecutionError>,
+    status_code: impl FnOnce(&T) -> u16,
+) -> Result<T, crate::execution::ExecutionError> {
+    request_of(Some(purpose), stream, method, send, status_code)
+}
+
+fn request_of<T>(
+    purpose: Option<crate::execution::RequestPurpose>,
+    stream: Option<&str>,
+    method: &'static str,
+    send: impl FnOnce() -> Result<T, crate::execution::ExecutionError>,
+    status_code: impl FnOnce(&T) -> u16,
+) -> Result<T, crate::execution::ExecutionError> {
     let mut phase =
         Phase::start_with_kind("runnel.request", opentelemetry::trace::SpanKind::Client);
     let result = send();
     if let Some(span) = phase.0.as_mut().filter(|span| span.is_recording()) {
-        span.set_attribute(opentelemetry::KeyValue::new(
-            "runnel.stream",
-            stream.to_owned(),
-        ));
+        if let Some(stream) = stream {
+            span.set_attribute(opentelemetry::KeyValue::new(
+                "runnel.stream",
+                stream.to_owned(),
+            ));
+        }
+        if let Some(purpose) = purpose {
+            span.set_attribute(opentelemetry::KeyValue::new(
+                "runnel.request.purpose",
+                purpose.as_str(),
+            ));
+        }
         span.set_attribute(opentelemetry::KeyValue::new("http.request.method", method));
         let status = match &result {
             Ok(response) => Some(status_code(response)),

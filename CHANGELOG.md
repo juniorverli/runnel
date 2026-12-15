@@ -7,6 +7,10 @@ Releases are cut by `.github/workflows/release.yml`: before tagging `vX.Y.Z` (or
 
 ## [Unreleased]
 
+### Added
+
+- **Raw-file downloads and token calls are counted and traced as HTTP requests.** Until now the downloads of a file landing and the calls to an OAuth or session token endpoint sent their requests with no `runnel.request` span and no `runnel.http.*` observation, so a slow or failing download host or token endpoint did not show in the request series. Each request of a download (the first and each redirect hop) and each attempt at a token endpoint now makes one `runnel.request` span, a child of the run, with the new closed attribute `runnel.request.purpose` (`file_download` or `token_endpoint`), and one count in `runnel.http.requests` and `runnel.http.request.duration` with the new closed label `purpose`. Source requests keep their series with no `purpose`. The new request observer method `auxiliary_attempt_finished` has a default that does nothing, so other observers keep compiling. No URL, header, body, file name or token is in any value, and no log event or field is added: failures still end the file or the run with the closed reasons they had. The code is in `file_download/request_observation.rs` (a wrapper of the run's transport for the landing, also handed to its worker threads) and `send_token_request` in `execution/auth/token.rs`. Written without a build or a test run.
+
 ## [0.1.1] - 2026-12-15
 
 ### Changed

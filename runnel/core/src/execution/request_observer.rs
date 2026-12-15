@@ -48,6 +48,41 @@ impl RetryReason {
     }
 }
 
+/// What a request that is not a source request is for. A closed set: no value is text of a source.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum RequestPurpose {
+    /// The download of one raw file, one request for each redirect hop.
+    FileDownload,
+    /// A call to a token endpoint (an OAuth grant or a session login), one for each attempt.
+    TokenEndpoint,
+}
+impl RequestPurpose {
+    /// Every purpose, in the order the documents list them.
+    pub const ALL: [Self; 2] = [Self::FileDownload, Self::TokenEndpoint];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::FileDownload => "file_download",
+            Self::TokenEndpoint => "token_endpoint",
+        }
+    }
+}
+
+/// The class a finished transport call reports: its status, or a transport error when no status
+/// came back (a refused response over budget still carries its status).
+pub(crate) fn status_class_of<T>(
+    result: &std::result::Result<T, super::ExecutionError>,
+    status: impl FnOnce(&T) -> u16,
+) -> StatusClass {
+    match result {
+        Ok(response) => StatusClass::from_status(status(response)),
+        Err(super::ExecutionError::HttpResponseBudget { status }) => {
+            StatusClass::from_status(*status)
+        }
+        Err(_) => StatusClass::TransportError,
+    }
+}
+
 /// Retry number, counted from one and capped by the executor's per-request limit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RetryAttempt(u8);
@@ -67,6 +102,19 @@ pub trait RequestObserver: Send + Sync {
     fn attempt_finished(&self, stream: &str, status: StatusClass, duration: Duration);
     fn retry_scheduled(&self, stream: &str, reason: RetryReason, attempt: RetryAttempt);
     fn backoff_waited(&self, stream: &str, duration: Duration);
+    /// One attempt of a request that is not a source request ended: a raw-file download hop or a
+    /// call to a token endpoint. `stream` is the stream the download belongs to, and `None` for a
+    /// token call (a token belongs to the run, not to a stream). It counts in the same series as
+    /// the source attempts, apart by `purpose`. Only closed values and a duration cross this port:
+    /// no URL, header, body, file name or token.
+    fn auxiliary_attempt_finished(
+        &self,
+        _purpose: RequestPurpose,
+        _stream: Option<&str>,
+        _status: StatusClass,
+        _duration: Duration,
+    ) {
+    }
     /// `count` files of `stream` ended in `status` (a `_runnel_file_status` value). Only the
     /// stream name, the closed status text and numbers cross this port; no file name or URL.
     fn files_landed(&self, _stream: &str, _status: &'static str, _count: u64) {}

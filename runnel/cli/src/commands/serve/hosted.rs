@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use hyper::HeaderMap;
 use hyper::body::Incoming;
 use runnel_core::execution::{
-    CancellationPort, RequestObserver, RetryAttempt, RetryReason, StatusClass,
+    CancellationPort, RequestObserver, RequestPurpose, RetryAttempt, RetryReason, StatusClass,
 };
 use runnel_runtime::result::Collect;
 use serde_json::{Value, json};
@@ -106,6 +106,18 @@ impl RequestObserver for ServeObserver {
     fn backoff_waited(&self, stream: &str, duration: Duration) {
         if let Some(inner) = &self.inner {
             inner.backoff_waited(stream, duration);
+        }
+    }
+
+    fn auxiliary_attempt_finished(
+        &self,
+        purpose: RequestPurpose,
+        stream: Option<&str>,
+        status: StatusClass,
+        duration: Duration,
+    ) {
+        if let Some(inner) = &self.inner {
+            inner.auxiliary_attempt_finished(purpose, stream, status, duration);
         }
     }
 
