@@ -30,6 +30,13 @@ pub struct StepFailure {
     /// The key of the object that refusal names, below its stream directory. Held only when it is
     /// forwardable (see [`is_forwardable_file_key`]); `None` otherwise.
     pub file_key: Option<String>,
+    /// The class of the store's answer (`rate_limited`, `server`, `timeout`, ...) when a raw-file
+    /// landing refusal came from a sink that could tell; see [`crate::file_download::StorageClass`].
+    /// `None` for every other failure.
+    pub storage_class: Option<&'static str>,
+    /// How many file workers of the page ended in an error, when a raw-file landing stopped the
+    /// run: the note keeps the first error, this counts them all. `0` for every other failure.
+    pub worker_errors: u32,
 }
 
 impl std::fmt::Display for StepFailure {
@@ -45,6 +52,14 @@ impl std::fmt::Display for StepFailure {
 thread_local! {
     static NOTED: RefCell<Option<StepFailure>> = const { RefCell::new(None) };
     static CURRENT_STEP: std::cell::Cell<&'static str> = const { std::cell::Cell::new("") };
+    /// What the file workers of the page that stopped the run said, until the failure is noted.
+    static LANDING: std::cell::Cell<(Option<&'static str>, u32)> = const { std::cell::Cell::new((None, 0)) };
+}
+
+/// Keeps what a page's file workers said about their failure, for the note of the landing refusal
+/// that stops the run: the class of the first worker's error and how many workers failed.
+pub fn note_landing_workers(storage_class: Option<&'static str>, worker_errors: u32) {
+    LANDING.with(|landing| landing.set((storage_class, worker_errors)));
 }
 
 /// Updates the active step on this thread for [`with_step`] callers that span submodules.
@@ -65,7 +80,7 @@ pub fn commit_failure_code(error: &crate::commit::CommitError) -> String {
 
 /// Notes that `component` stopped at `step` with `code`, unless the run already noted a failure.
 pub fn note_code(component: &'static str, step: &'static str, code: impl Into<String>) {
-    note(component, step, code.into(), None, None);
+    note(component, step, code.into(), None, None, (None, 0));
 }
 
 fn note(
@@ -74,6 +89,7 @@ fn note(
     code: String,
     reason: Option<&'static str>,
     file_key: Option<String>,
+    (storage_class, worker_errors): (Option<&'static str>, u32),
 ) {
     NOTED.with(|noted| {
         let mut noted = noted.borrow_mut();
@@ -84,6 +100,8 @@ fn note(
                 code,
                 reason,
                 file_key,
+                storage_class,
+                worker_errors,
             });
         }
     });
@@ -93,7 +111,7 @@ fn note(
 /// A raw-file landing refusal also notes its closed reason and the key of its object, the way the
 /// step is noted, so the run's terminal event can say which call failed and for which file.
 pub fn note_failure(component: &'static str, step: &'static str, error: &ExecutionError) {
-    let (reason, file_key) = match error.primary_error() {
+    let (reason, file_key, workers) = match error.primary_error() {
         ExecutionError::FileLanding(fault) => (
             Some(fault.reason).filter(|reason| is_safe_token(reason)),
             fault
@@ -101,10 +119,18 @@ pub fn note_failure(component: &'static str, step: &'static str, error: &Executi
                 .as_deref()
                 .filter(|key| is_forwardable_file_key(key))
                 .map(str::to_owned),
+            LANDING.with(std::cell::Cell::get),
         ),
-        _ => (None, None),
+        _ => (None, None, (None, 0)),
     };
-    note(component, step, failure_code(error), reason, file_key);
+    note(
+        component,
+        step,
+        failure_code(error),
+        reason,
+        file_key,
+        workers,
+    );
 }
 
 /// Notes that `component` stopped at `step` with commit `error`, unless the run already noted a
@@ -120,6 +146,7 @@ pub fn note_commit_failure(
 /// The failure this thread noted since the last take, taken. A tool takes it before a run starts,
 /// so a note never outlives its run, and again when the run ends.
 pub fn take_failure() -> Option<StepFailure> {
+    LANDING.with(|landing| landing.set((None, 0)));
     NOTED.with(|noted| noted.borrow_mut().take())
 }
 
@@ -131,6 +158,8 @@ pub fn unrecorded(error_code: Option<&str>) -> StepFailure {
         code: error_code.unwrap_or("execution_failed").to_owned(),
         reason: None,
         file_key: None,
+        storage_class: None,
+        worker_errors: 0,
     }
 }
 

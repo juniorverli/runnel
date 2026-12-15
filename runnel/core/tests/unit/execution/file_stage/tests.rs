@@ -1639,3 +1639,44 @@ fn the_token_is_in_no_row_whatever_pass_sent_it() {
     .unwrap();
     assert!(!records[0].to_string().contains("CANARY-"));
 }
+
+#[test]
+fn the_failure_note_counts_the_workers_that_failed_and_keeps_the_first_error() {
+    use crate::sources::failure::{note_failure, take_failure};
+    let host = Host::new(true);
+    for id in ["r1", "r2", "r3"] {
+        host.serve(&format!("/{id}"), 200, b"payload", 0);
+    }
+    let run = Run::new(json!({"concurrency": 3}));
+    let mut records = ["r1", "r2", "r3"].map(record).to_vec();
+    let _ = take_failure();
+    let error = run
+        .page(&Memory::failing_seal(), &mut records, &mut host.clone())
+        .unwrap_err();
+    assert!(matches!(error, ExecutionError::FileLanding(_)));
+    note_failure("sink", "file_land", &error);
+    let noted = take_failure().expect("a note");
+    // Every worker that was running failed: how many were is up to the scheduler, at least one.
+    assert!((1..=3).contains(&noted.worker_errors), "{noted:?}");
+    // The memory sink cannot tell a class.
+    assert_eq!(noted.storage_class, None);
+    assert_eq!(noted.reason, Some("sink_unavailable"));
+    // The detail is the failure's own: the next note starts clean.
+    note_failure("sink", "file_land", &error);
+    assert_eq!(take_failure().unwrap().worker_errors, 0);
+}
+
+#[test]
+fn a_page_that_lands_every_file_leaves_no_worker_error_behind() {
+    use crate::sources::failure::{note_code, take_failure};
+    let host = Host::new(true);
+    host.serve("/r1", 200, b"payload", 0);
+    let run = Run::new(json!({"concurrency": 2}));
+    let mut records = vec![record("r1")];
+    let _ = take_failure();
+    run.page(&Memory::default(), &mut records, &mut host.clone())
+        .unwrap();
+    note_code("sink", "write", "RNL-EXECUTION-SINK");
+    let noted = take_failure().unwrap();
+    assert_eq!((noted.storage_class, noted.worker_errors), (None, 0));
+}

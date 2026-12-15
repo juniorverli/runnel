@@ -31,8 +31,8 @@ use crate::attachments::SensitiveUrl;
 use crate::expression::{Context, Page, Template};
 use crate::file_download::{
     CODE_SINK_UNAVAILABLE, FileFetchPolicy, FileFetchTimeouts, FileOutcome, FileReason,
-    FileRequest, FileSink, FileSinkError, FileSinkProvider, FileStreamReport, OriginPolicy,
-    fetch_file, sink_reason,
+    FileRequest, FileSink, FileSinkError, FileSinkProvider, FileSpan, FileStreamReport,
+    OriginPolicy, StorageClass, TraceContext, fetch_file, sink_reason,
 };
 use crate::files::{FileUploader, FilesConfig};
 use crate::mapping::file_columns::{
@@ -846,7 +846,15 @@ fn run_job(
         }
         _ => request,
     };
-    let outcome = fetch_file(http, sink, &stream.policy, request, page.deadline)?;
+    let land = FileSpan::start("runnel.file.land");
+    let fetched = fetch_file(http, sink, &stream.policy, request, page.deadline);
+    match &fetched {
+        Ok(done) if done.status != FileStatus::Failed => land.end(),
+        Ok(done) => land.fail(done.reason.map_or("failed", FileReason::as_str)),
+        Err(ExecutionError::FileLanding(fault)) => land.fail(fault.reason),
+        Err(_) => land.fail("error"),
+    }
+    let outcome = fetched?;
     if pass.may_refresh && outcome.credential_rejected {
         page.state.release();
         return Ok(Attempt::Unauthorized);
@@ -939,10 +947,14 @@ fn run_jobs(
         );
         if result.is_ok() {
             page.state.keep_sinks(stream_index, [sink]);
+        } else if let Err(error) = &result {
+            note_worker_errors([(error, sink.storage_class())]);
         }
         return result;
     };
     let sinks = page.state.take_sinks(page.provider, sink_of, workers)?;
+    // The workers run in the caller's trace context, so the spans of their files join the run's.
+    let context = TraceContext::current();
     std::thread::scope(|scope| {
         let (next, failed) = (&next, &failed);
         let handles = forks
@@ -950,7 +962,9 @@ fn run_jobs(
             .zip(sinks)
             .zip(cancels)
             .map(|((mut worker_http, mut sink), cancel)| {
+                let context = context.clone();
                 scope.spawn(move || {
+                    let _attached = context.attach();
                     let result = worker_loop(
                         page,
                         (stream_index, stream),
@@ -984,18 +998,38 @@ fn run_jobs(
             std::thread::sleep(HEARTBEAT_TICK);
         }
         let mut kept = Vec::with_capacity(workers);
+        let mut errors = Vec::new();
         for handle in handles {
             let (joined, sink) = handle.join().map_err(|_| ExecutionError::Concurrency)?;
-            if joined.is_ok() {
-                kept.push(sink);
+            match &joined {
+                Ok(()) => kept.push(sink),
+                Err(error) => errors.push((error.clone(), sink.storage_class())),
             }
             outcome = outcome.and(joined);
         }
+        note_worker_errors(errors.iter().map(|(error, class)| (error, *class)));
         if outcome.is_ok() {
             page.state.keep_sinks(stream_index, kept);
         }
         outcome
     })
+}
+
+/// Keep what the workers that failed said, for the note of the refusal that stops the run: the
+/// class of the first one's answer, when its error is a landing refusal, and how many failed.
+fn note_worker_errors<'a>(
+    failed: impl IntoIterator<Item = (&'a ExecutionError, Option<StorageClass>)>,
+) {
+    let mut failed = failed.into_iter().peekable();
+    let class = failed.peek().and_then(|(error, class)| {
+        matches!(error.primary_error(), ExecutionError::FileLanding(_))
+            .then(|| class.map(StorageClass::as_str))
+            .flatten()
+    });
+    let count = u32::try_from(failed.count()).unwrap_or(u32::MAX);
+    if count > 0 {
+        crate::sources::failure::note_landing_workers(class, count);
+    }
 }
 
 /// Take the pass's jobs in order until none is left, a worker failed, or the run was cancelled.

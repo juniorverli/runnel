@@ -56,6 +56,14 @@ impl Phase {
         }
     }
 
+    /// End the phase as failed, naming the closed `reason` that stopped it.
+    pub(crate) fn fail(mut self, reason: &'static str) {
+        if let Some(span) = &mut self.0 {
+            span.set_attribute(opentelemetry::KeyValue::new("reason", reason));
+            span.set_status(opentelemetry::trace::Status::error(""));
+        }
+    }
+
     fn start_with_kind(name: &'static str, kind: opentelemetry::trace::SpanKind) -> Self {
         let context = Context::current();
         Self(
