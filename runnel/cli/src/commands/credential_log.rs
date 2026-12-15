@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use runnel_core::execution::{RequestObserver, RetryAttempt, RetryReason, StatusClass};
+use runnel_core::file_download::{FileLandingEvent, FileSignal, FileStage, StorageClass};
 use serde_json::json;
 
 use super::log;
@@ -41,6 +42,39 @@ impl CredentialLog {
     }
 }
 
+impl CredentialLog {
+    /// The WARNING line for a call to the file sink that is tried again, with the closed labels of
+    /// the stage and of the store's answer, and the key of the object when the event carries one.
+    fn file_retry_line(
+        &self,
+        event: &FileLandingEvent<'_>,
+        (stage, class): (FileStage, StorageClass),
+        (attempt, max_attempts): (u32, u32),
+    ) -> serde_json::Value {
+        let reason = if class == StorageClass::Timeout {
+            "sink_deadline"
+        } else {
+            "sink_storage"
+        };
+        let mut line = json!({
+            "severity": "WARNING",
+            "message": "runnel_file_retry",
+            "run_id": self.run_id,
+            "pipeline_id": self.pipeline_id,
+            "stream": event.stream,
+            "stage": stage.as_str(),
+            "storage_class": class.as_str(),
+            "reason": reason,
+            "attempt": attempt,
+            "max_attempts": max_attempts,
+        });
+        if let Some(key) = event.file_key {
+            line["file_key"] = json!(key);
+        }
+        line
+    }
+}
+
 impl RequestObserver for CredentialLog {
     fn attempt_finished(&self, stream: &str, status: StatusClass, duration: Duration) {
         if let Some(inner) = &self.inner {
@@ -69,6 +103,25 @@ impl RequestObserver for CredentialLog {
     fn file_bytes_stored(&self, stream: &str, bytes: u64) {
         if let Some(inner) = &self.inner {
             inner.file_bytes_stored(stream, bytes);
+        }
+    }
+
+    fn file_landing(&self, event: &FileLandingEvent<'_>) {
+        if let FileSignal::Retry {
+            stage,
+            class,
+            attempt,
+            max_attempts,
+        } = event.signal
+        {
+            log::emit(&self.file_retry_line(event, (stage, class), (attempt, max_attempts)));
+        }
+        // The run is known here, so its pipeline joins the signal on its way to the metrics.
+        if let Some(inner) = &self.inner {
+            inner.file_landing(&FileLandingEvent {
+                pipeline_id: &self.pipeline_id,
+                ..*event
+            });
         }
     }
 
@@ -104,3 +157,7 @@ impl RequestObserver for CredentialLog {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/commands/credential_log.rs"]
+mod tests;

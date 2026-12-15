@@ -2,6 +2,8 @@
 use opentelemetry::KeyValue;
 use opentelemetry::metrics::{Counter, Gauge, Histogram, Meter};
 use runnel_core::execution::{RequestObserver, RetryAttempt, RetryReason, StatusClass};
+use runnel_core::file_download::{FileLandingEvent, FileSignal};
+use runnel_core::sources::failure::is_safe_token;
 use std::collections::BTreeSet;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
@@ -27,6 +29,8 @@ pub(super) struct RequestMetrics {
     freshness: Gauge<f64>,
     files: Counter<u64>,
     file_bytes: Counter<u64>,
+    file_attempts: Counter<u64>,
+    file_retries: Counter<u64>,
     partition_retries: Counter<u64>,
     group_requests: Counter<u64>,
     group_waits: Counter<u64>,
@@ -77,6 +81,20 @@ impl RequestMetrics {
                 .u64_counter("runnel.file.bytes")
                 .with_unit("By")
                 .with_description("Bytes of raw files written to the destination (By)")
+                .build(),
+            file_attempts: meter
+                .u64_counter("runnel.file.attempts")
+                .with_unit("{attempt}")
+                .with_description(
+                    "Calls to the file sink by stage (lookup, upload, seal, adopt) and result: ok, retried (repeated inside the sink) or failed ({attempt})",
+                )
+                .build(),
+            file_retries: meter
+                .u64_counter("runnel.file.retries")
+                .with_unit("{retry}")
+                .with_description(
+                    "Calls to the file sink tried again, by stage and the class of the answer that earned the retry ({retry})",
+                )
                 .build(),
             partition_retries: meter
                 .u64_counter("runnel.partition_retries")
@@ -165,6 +183,44 @@ impl RequestObserver for RequestMetrics {
     fn file_bytes_stored(&self, stream: &str, bytes: u64) {
         if bytes > 0 {
             self.file_bytes.add(bytes, &[self.stream(stream)]);
+        }
+    }
+    fn file_landing(&self, event: &FileLandingEvent<'_>) {
+        let pipeline = KeyValue::new("pipeline_id", event.pipeline_id.to_owned());
+        match event.signal {
+            FileSignal::Attempt { stage, result, .. } => self.file_attempts.add(
+                1,
+                &[
+                    pipeline,
+                    KeyValue::new("stage", stage.as_str()),
+                    KeyValue::new("result", result.as_str()),
+                ],
+            ),
+            FileSignal::Retry { stage, class, .. } => self.file_retries.add(
+                1,
+                &[
+                    pipeline,
+                    KeyValue::new("stage", stage.as_str()),
+                    KeyValue::new("storage_class", class.as_str()),
+                ],
+            ),
+            // The file that stopped the run: no page finished, so `files_landed` never counted it.
+            // The reason is one of the closed tokens of the landing refusals.
+            FileSignal::Failed { reason } => self.files.add(
+                1,
+                &[
+                    self.stream(event.stream),
+                    KeyValue::new("status", "failed"),
+                    KeyValue::new(
+                        "reason",
+                        if is_safe_token(reason) {
+                            reason
+                        } else {
+                            "other"
+                        },
+                    ),
+                ],
+            ),
         }
     }
     fn partition_retries(&self, stream: &str, outcome: &'static str, count: u64) {

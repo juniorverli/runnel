@@ -195,6 +195,8 @@ fn failed_lifecycle_event_carries_component_step_and_diagnostic_without_values()
         code: "RNL-RUN-BUDGET".to_owned(),
         reason: None,
         file_key: None,
+        storage_class: None,
+        worker_errors: 0,
     };
     let with_step = run_lifecycle_event(
         "conn",
@@ -257,6 +259,8 @@ fn run_terminal_event_emits_counts_duration_and_transport_kind() {
         code: "RNL-SOURCE-HTTP".to_owned(),
         reason: None,
         file_key: None,
+        storage_class: None,
+        worker_errors: 0,
     };
     let failed = run_terminal_event(
         "conn",
@@ -328,6 +332,8 @@ fn landing_failure(
         code: "RNL-FILES-WRITE-FAILED".to_owned(),
         reason,
         file_key: file_key.map(str::to_owned),
+        storage_class: None,
+        worker_errors: 0,
     }
 }
 
@@ -406,4 +412,36 @@ fn a_reason_that_is_not_a_closed_token_is_left_out_of_the_terminal_event() {
     let failed = failed_terminal(Some(&noted));
     assert!(failed.get("reason").is_none(), "{failed}");
     assert!(!failed.to_string().contains("canary"), "{failed}");
+}
+
+#[test]
+fn a_failed_landing_names_the_class_of_the_answer_and_the_workers_that_failed() {
+    let mut noted = landing_failure(Some("sink_storage"), Some("c1/r1.opus"));
+    noted.storage_class = Some("rate_limited");
+    noted.worker_errors = 3;
+    let failed = failed_terminal(Some(&noted));
+    assert_eq!(failed["storage_class"], "rate_limited");
+    assert_eq!(failed["worker_errors"], 3);
+    // Both are top-level keys of the line the logger prints, beside `reason` and `file_key`.
+    let line = runnel_runtime::log::format_event(&failed);
+    for (key, value) in [
+        ("reason", serde_json::json!("sink_storage")),
+        ("file_key", serde_json::json!("c1/r1.opus")),
+        ("storage_class", serde_json::json!("rate_limited")),
+        ("worker_errors", serde_json::json!(3)),
+    ] {
+        assert_eq!(line[key], value, "{key}");
+    }
+}
+
+#[test]
+fn a_terminal_event_leaves_out_a_class_that_is_not_a_token_and_a_count_of_zero() {
+    let mut noted = landing_failure(Some("sink_storage"), Some("c1/r1.opus"));
+    noted.storage_class = Some("https://canary.invalid/x?sig=1");
+    let failed = failed_terminal(Some(&noted));
+    assert!(failed.get("storage_class").is_none(), "{failed}");
+    assert!(failed.get("worker_errors").is_none(), "{failed}");
+    assert!(!failed.to_string().contains("canary"), "{failed}");
+    let other = failed_terminal(Some(&landing_failure(None, None)));
+    assert!(other.get("storage_class").is_none(), "{other}");
 }
