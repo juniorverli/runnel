@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 /// Run-scoped events: each carries a non-empty `run_id`. Asserted by
 /// `run::event_tests::every_run_scoped_event_carries_run_id`.
-const RUN_SCOPED_EVENTS: [&str; 14] = [
+const RUN_SCOPED_EVENTS: [&str; 15] = [
     "runnel_run_lifecycle",
     "runnel_run_terminal",
     "runnel_insecure_transport",
@@ -20,11 +20,12 @@ const RUN_SCOPED_EVENTS: [&str; 14] = [
     "runnel_flat_parts_publication_pending",
     "runnel_events_publication",
     "runnel_raw_folder_refused",
+    "runnel_file_retry",
 ];
 
 /// Process-scoped events, with the reason they carry no `run_id`. Retry summaries carry a run ID
 /// and belong to RUN_SCOPED_EVENTS; they need no process-scope exemption here.
-const PROCESS_SCOPED_EVENTS: [(&str, &str); 24] = [
+const PROCESS_SCOPED_EVENTS: [(&str, &str); 25] = [
     (
         "runnel_domain_event",
         "announces something a product did, such as a proposed taxonomy, outside any run's own progress",
@@ -57,6 +58,10 @@ const PROCESS_SCOPED_EVENTS: [(&str, &str); 24] = [
     (
         "runnel_maintenance_pass",
         "describes a maintenance pass over a pipeline's control and raw areas, not a run",
+    ),
+    (
+        "runnel_maintenance_ended",
+        "describes the maintenance tick thread of a service ending, by a panic or a shutdown, not a run",
     ),
     (
         "runnel_maintenance_skipped",
@@ -122,7 +127,7 @@ const PROCESS_SCOPED_EVENTS: [(&str, &str); 24] = [
 
 /// Calls of the emitter in non-test CLI and runtime source. A new call site must be reviewed:
 /// its event is run-scoped or listed in `PROCESS_SCOPED_EVENTS`, and this count changes with it.
-const EMIT_SITES: usize = 41;
+const EMIT_SITES: usize = 43;
 
 #[test]
 fn resolve_level_prefers_the_flag_then_the_variable_then_info() {
@@ -240,8 +245,11 @@ fn every_emitted_event_is_classified_as_run_or_process_scoped() {
         );
     }
     for (name, _) in PROCESS_SCOPED_EVENTS {
+        // An event named through a match table (`runnel_serve_busy`) has no `"message": "…"` literal,
+        // so it is found as a quoted literal anywhere in the scanned sources.
+        let quoted = format!("\"{name}\"");
         assert!(
-            names.contains(name),
+            names.contains(name) || texts.iter().any(|text| text.contains(&quoted)),
             "{name} is not in the source; the scan or the list is stale"
         );
     }
