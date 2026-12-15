@@ -23,6 +23,8 @@ RNL-CATALOG-NO-DESTINATION-PARITY-CONFORMANCE	catalog	airbyte-catalog	The Runnel
 RNL-CATALOG-TOMBSTONED	catalog	airbyte-catalog	Every published registry variant of this connector is tombstoned.	
 RNL-CATALOG-UNKNOWN-FAMILY	catalog	airbyte-catalog	The registry family is missing or unclassified, so no adapter is selected.	Review the family contract before an adapter is selected.
 RNL-CATALOG-UNKNOWN-LANGUAGE	catalog	airbyte-catalog	The registry language is absent or unknown, so no native execution contract is selected.	
+RNL-CLICKHOUSE-DESTINATION-CONTROL-STATE-INVALID	clickhouse	runnel-clickhouse	The control table, the claim of the run or a publication marker of ClickHouse does not match this run, or another run holds the claim. The step names which.	Run again once no other run of this pipeline is active. If it repeats, the step names the record that does not match.
+RNL-CLICKHOUSE-DESTINATION-DATABASE-FAILED	clickhouse	runnel-clickhouse	ClickHouse refused, or the connection lost, a statement of the run; the step names which.	Check the server, the account privileges and the network, then run again.
 RNL-CLICKHOUSE-DESTINATION-INVALID	clickhouse	runnel-clickhouse	The Destination document or the schema of a ClickHouse destination is invalid.	
 RNL-CLICKHOUSE-DESTINATION-MISMATCH	clickhouse	runnel-clickhouse	ClickHouse destination output identity does not match the selected pipeline.	
 RNL-CONFIGURATION-INVALID	configuration	runnel-runtime	The Pipeline or its configuration failed validation.	Run runnel validate against the same pipeline and fix the diagnostics.
@@ -79,6 +81,8 @@ RNL-DEVNULL-DESTINATION-INVALID	devnull	runnel-destinations	The Destination docu
 RNL-DUCKDB-CONFIG-INVALID	duckdb	runnel-duckdb	The DuckDB source pipeline has a missing or invalid config object or database path.	Provide a valid local database file path in source.config.path.
 RNL-DUCKDB-CURSOR-INVALID	duckdb	runnel-duckdb	A DuckDB source stream cursor_field is not a safe SQL column identifier.	Set cursor_field to a valid column name.
 RNL-DUCKDB-CURSOR-KIND-INVALID	duckdb	runnel-duckdb	A DuckDB source stream cursor_kind is neither incrementing nor datetime, or is set without cursor_field.	Use cursor_kind: incrementing or datetime together with cursor_field.
+RNL-DUCKDB-DESTINATION-CONTROL-STATE-INVALID	duckdb	runnel-duckdb	The control tables, the commit pointer or the run record of the DuckDB database do not match this run. Nothing of the run was published.	Run again. If it repeats, the step names the record that does not match.
+RNL-DUCKDB-DESTINATION-DATABASE-FAILED	duckdb	runnel-duckdb	DuckDB refused a statement of the run, or its database file could not be used; the step names which. Nothing of the run was published.	Check the database file, its free disk space and the access of the account to it, then run again.
 RNL-DUCKDB-DESTINATION-INVALID	duckdb	runnel-duckdb	The Destination document or the schema of a DuckDB destination is invalid.	
 RNL-DUCKDB-DESTINATION-MISMATCH	duckdb	runnel-duckdb	DuckDB destination output identity does not match the selected pipeline.	
 RNL-DUCKDB-IDENTIFIER-INVALID	duckdb	runnel-duckdb	A DuckDB schema, table, or stream name is not a safe SQL identifier.	Start each name with a letter or underscore and use only letters, digits, and underscores.

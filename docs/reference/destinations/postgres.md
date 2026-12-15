@@ -225,6 +225,8 @@ these.
 | `RNL-POSTGRES-DESTINATION-DATABASE-FAILED` | PostgreSQL refused or lost a statement; the step names which. |
 | `RNL-POSTGRES-DESTINATION-CONTROL-STATE-INVALID` | The control table, the lease or the run record does not match this run. |
 
+For `RNL-POSTGRES-DESTINATION-DATABASE-FAILED` the failure also carries a closed `reason`, the class of the answer: `connection`, `authorization`, `integrity`, `data`, `transaction`, `resource`, `operator`, `statement`, `server_internal`, `timeout`, `other` or `unknown` (no answer was seen). The class is the first two characters of the SQLSTATE. The server's message, statement, table and values are never in it. See [Destination failure steps](../../operations/observability.md#destination-failure-steps).
+
 A missing or null primary key is reported with the core's own diagnostic for it, with the position
 of the record. `empty_overwrite_rejected`, `pipeline_active`, `lease_lost` and
 `commit_outcome_unknown` are outcomes the core defines; the [diagnostics reference](../diagnostics.md)

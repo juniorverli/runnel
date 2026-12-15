@@ -33,8 +33,14 @@ impl Session {
             .map_err(|_| STORAGE)?;
         let conn = runtime
             .block_on(async { tokio::time::timeout(IO, Conn::new(options)).await })
-            .map_err(|_| STORAGE)?
-            .map_err(|_| STORAGE)?;
+            .map_err(|_| {
+                crate::refusal::saw_class("timeout");
+                STORAGE
+            })?
+            .map_err(|error| {
+                crate::refusal::saw(&error);
+                STORAGE
+            })?;
         let mut session = Self {
             runtime,
             conn: Some(conn),
@@ -51,8 +57,12 @@ impl Session {
             .block_on(async { tokio::time::timeout(timeout, conn.query_drop(sql)).await })
         {
             Ok(Ok(())) => Ok(conn.affected_rows()),
-            Ok(Err(_)) => Err(STORAGE),
+            Ok(Err(error)) => {
+                crate::refusal::saw(&error);
+                Err(STORAGE)
+            }
             Err(_) => {
+                crate::refusal::saw_class("timeout");
                 self.conn.take();
                 Err(STORAGE)
             }
@@ -71,8 +81,12 @@ impl Session {
             .block_on(async { tokio::time::timeout(timeout, conn.exec_drop(sql, params)).await })
         {
             Ok(Ok(())) => Ok(conn.affected_rows()),
-            Ok(Err(_)) => Err(STORAGE),
+            Ok(Err(error)) => {
+                crate::refusal::saw(&error);
+                Err(STORAGE)
+            }
             Err(_) => {
+                crate::refusal::saw_class("timeout");
                 self.conn.take();
                 Err(STORAGE)
             }
@@ -91,8 +105,12 @@ impl Session {
             .block_on(async { tokio::time::timeout(timeout, conn.exec(sql, params)).await })
         {
             Ok(Ok(rows)) => Ok(rows),
-            Ok(Err(_)) => Err(STORAGE),
+            Ok(Err(error)) => {
+                crate::refusal::saw(&error);
+                Err(STORAGE)
+            }
             Err(_) => {
+                crate::refusal::saw_class("timeout");
                 self.conn.take();
                 Err(STORAGE)
             }
@@ -111,7 +129,10 @@ impl Session {
             .block_on(async { tokio::time::timeout(IO, conn.query_drop("COMMIT")).await })
         {
             Ok(Ok(())) => Ok(()),
-            Ok(Err(mysql_async::Error::Server(_))) => Err(STORAGE),
+            Ok(Err(error @ mysql_async::Error::Server(_))) => {
+                crate::refusal::saw(&error);
+                Err(STORAGE)
+            }
             Ok(Err(_)) => {
                 self.conn.take();
                 Err(CommitError::OutcomeUnknown)

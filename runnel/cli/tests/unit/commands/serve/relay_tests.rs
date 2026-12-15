@@ -16,6 +16,7 @@ fn the_list_carries_the_events_the_relay_added_once_each() {
         "runnel_partition_states_evicted",
         "runnel_partition_state_budget_exceeded",
         "runnel_file_retry",
+        "runnel_destination_cleanup_failed",
     ] {
         assert_eq!(
             FORWARDED_EVENTS
@@ -456,6 +457,38 @@ fn a_file_retry_event_is_forwarded_with_its_stage_class_attempts_and_key() {
     assert_eq!(event["file_key"], "c1/r1.opus");
     assert_eq!(event["stream"], "orders");
     assert!(event.get("url").is_none());
+}
+
+#[test]
+fn a_destination_cleanup_warning_is_forwarded_with_its_step_and_closed_reason_only() {
+    let event = forwarded(&json!({
+        "severity": "WARNING",
+        "message": "runnel_destination_cleanup_failed",
+        "run_id": "r1",
+        "pipeline_id": "orders",
+        "component": "clickhouse",
+        "step": "release_lease",
+        "reason": "transport",
+        "statement": "INSERT INTO canary_table",
+        "error": "canary-error-text"
+    }))
+    .unwrap();
+    assert_eq!(event["component"], "clickhouse");
+    assert_eq!(event["step"], "release_lease");
+    assert_eq!(event["reason"], "transport");
+    assert_eq!(event["run_id"], "r1");
+    assert_eq!(event["pipeline_id"], "orders");
+    assert!(event.get("statement").is_none());
+
+    let text = forwarded(&json!({
+        "message": "runnel_destination_cleanup_failed",
+        "run_id": "r1",
+        "step": "release lease; DROP TABLE canary_table",
+        "reason": "canary error text"
+    }))
+    .unwrap();
+    assert!(text.get("step").is_none());
+    assert!(text.get("reason").is_none());
 }
 
 #[test]

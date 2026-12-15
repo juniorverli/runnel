@@ -83,6 +83,18 @@ pub fn note_code(component: &'static str, step: &'static str, code: impl Into<St
     note(component, step, code.into(), None, None, (None, 0));
 }
 
+/// Notes that `component` stopped at `step` with `code`, and the closed `reason` class of the
+/// refusal (see [`super::failure_class::DATABASE_CLASSES`]), unless the run already noted a
+/// failure. The terminal event carries the class as `reason`.
+pub fn note_code_reason(
+    component: &'static str,
+    step: &'static str,
+    code: impl Into<String>,
+    reason: &'static str,
+) {
+    note(component, step, code.into(), Some(reason), None, (None, 0));
+}
+
 fn note(
     component: &'static str,
     step: &'static str,

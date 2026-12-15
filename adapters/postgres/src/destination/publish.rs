@@ -21,6 +21,7 @@ use super::receipt::{
     PostgresCommitRecord, PostgresPublishReceipt, PublishedStream, object_ref,
     validate_commit_record,
 };
+use super::refusal;
 use super::sink::{StagedRun, StreamRun};
 use super::sql::{insert_staged_sql, insert_winners_sql, qualified, upsert_winners_sql};
 use postgres::Transaction;
@@ -151,15 +152,15 @@ impl StagedRun {
         let objects = qualified(&config.target_schema, CONTROL_TABLE);
         let pointer_path = runnel_core::commit::pointer_path(pipeline_id);
         let mut session = lock(&self.session).map_err(|_| "database_lock_failed")?;
-        session.client().map_err(|_| "database_connection_failed")?;
+        session.client().map_err(|_| refusal::connection_failed())?;
         // The staging tables belong to the pipeline that built them.
         if session.epoch != self.epoch {
             return Err("staging_lost");
         }
-        let client = session.client().map_err(|_| "database_connection_failed")?;
+        let client = session.client().map_err(|_| refusal::connection_failed())?;
         let mut transaction = client
             .transaction()
-            .map_err(|_| "database_transaction_failed")?;
+            .map_err(|error| super::refusal::saw(&error, "database_transaction_failed"))?;
         let outcome = self.apply(
             &mut transaction,
             config,
@@ -182,14 +183,19 @@ impl StagedRun {
         match transaction.commit() {
             Ok(()) => Ok(*receipt),
             // The server answered: the transaction did not commit.
-            Err(error) if !connection_lost(&error) => Err("database_commit_failed"),
+            Err(error) if !connection_lost(&error) => {
+                Err(refusal::saw(&error, "database_commit_failed"))
+            }
             // The connection went away with the commit in flight. The record of this attempt is
             // in the same transaction as everything else, so its presence decides.
-            Err(_) => match reconcile(&mut session, &objects, &pointer_path, &terminal_path) {
-                Ok(true) => Ok(*receipt),
-                Ok(false) => Err("database_commit_failed"),
-                Err(()) => Err("commit_outcome_unknown"),
-            },
+            Err(_) => {
+                refusal::saw_connection_lost();
+                match reconcile(&mut session, &objects, &pointer_path, &terminal_path) {
+                    Ok(true) => Ok(*receipt),
+                    Ok(false) => Err("database_commit_failed"),
+                    Err(()) => Err("commit_outcome_unknown"),
+                }
+            }
         }
     }
 
@@ -212,7 +218,7 @@ impl StagedRun {
             .batch_execute(&format!(
                 "SET LOCAL statement_timeout = {remaining_ms}; SET LOCAL lock_timeout = {remaining_ms}"
             ))
-            .map_err(|_| "database_transaction_failed")?;
+            .map_err(|error| super::refusal::saw(&error, "database_transaction_failed"))?;
 
         // 1. The pointer row is locked for the rest of the transaction. A second run that reached
         // this point waits here and, once this one commits, finds the pointer moved and fails
@@ -437,7 +443,7 @@ impl StagedRun {
                 format!("SELECT generation, bytes FROM {objects} WHERE path = $1").as_str(),
                 &[&terminal_path],
             )
-            .map_err(|_| "database_read_failed")?
+            .map_err(|error| super::refusal::saw(&error, "database_read_failed"))?
         else {
             return Ok(None);
         };
@@ -487,7 +493,7 @@ impl StagedRun {
         let write = |transaction: &mut Transaction<'_>, sql: String| -> Result<u64, Failure> {
             transaction
                 .execute(sql.as_str(), &[])
-                .map_err(|_| "database_write_failed")
+                .map_err(|error| super::refusal::saw(&error, "database_write_failed"))
         };
         let cursor = match stream.cursor_field.as_deref() {
             Some(field)
@@ -549,7 +555,7 @@ impl StagedRun {
         ) {
             let count: i64 = transaction
                 .query_one(format!("SELECT COUNT(*) FROM {target}").as_str(), &[])
-                .map_err(|_| "database_read_failed")?
+                .map_err(|error| super::refusal::saw(&error, "database_read_failed"))?
                 .get(0);
             u64::try_from(count).map_err(|_| "database_read_failed")
         } else {
