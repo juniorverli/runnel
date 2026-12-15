@@ -7,6 +7,10 @@ Releases are cut by `.github/workflows/release.yml`: before tagging `vX.Y.Z` (or
 
 ## [Unreleased]
 
+### Changed
+
+- **The pictures are redrawn in the modern identity.** The banners (dark and light), the scene, the channel-only scene and the run-flow diagram are new drawings; the old cartoon banner `docs/runnel-banner.png` is removed. No behaviour changes.
+
 ## [0.1.0] - 2026-12-15
 
 0.1.0 is 0.1.0-rc.3 with the changes below: the answer to the failed file landings of a production job. Everything else is as in rc.3.

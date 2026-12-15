@@ -77,7 +77,7 @@ For [Bulbasaur](https://pokeapi.co/api/v2/pokemon?limit=1), look for this record
 
 ## One channel; the rest is optional
 
-![A spring feeds a channel that runs to a lake with a sign. A gate stands on a branch of the channel, a second gate sits by a sign with sound waves, and a blue bird holds a fish on a stone by a pool.](docs/assets/runnel-scene.svg)
+![A glowing source feeds a channel of fish-shaped rows that runs to a pool beside a database card. An optional gate stands on a branch of the channel, a second gate takes a violet audio branch, and a blue bird holds a fish on a stone by the pool.](docs/assets/runnel-scene.svg)
 
 `runnel` alone is a complete load: it extracts from the source and lands the data in the destination, as the quickstart above does. [`runnel-transform` and `runnel-enrich`](#companion-tools) are optional companions that read what `runnel` committed. `runnel-transform` transforms the committed rows with SQL, and `runnel-enrich` enriches them, or the rows `runnel-transform` wrote, with billed Vertex AI calls (experimental). Use neither, one or both.
 

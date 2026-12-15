@@ -1,6 +1,6 @@
 # Docker Compose: load PokeAPI into PostgreSQL
 
-![A spring feeds a channel that runs to a lake with a sign.](../assets/runnel-scene-channel-only.svg)
+![A glowing source feeds a channel of fish-shaped rows that runs to a pool beside a database card.](../assets/runnel-scene-channel-only.svg)
 
 [`deploy/compose/compose.yaml`](../../deploy/compose/compose.yaml) runs PostgreSQL 17 and one `runnel` load of the bundled [PokeAPI source](../../sources/pokeapi/manifest.yaml) into it. `runnel` alone does the load; no companion tool runs.
 
