@@ -132,7 +132,7 @@ key. The record's event name is the `event` field.
 | Attribute | Source field | Absent when |
 | --- | --- | --- |
 | `event` | `event`, or the `runnel_` name the line's `message` starts with | the event has no name (the record then has no event name either) |
-| `reason` | `reason` | the event names no reason (a failed raw-file landing does), or the value is `null` |
+| `reason` | `reason` | the event names no reason (a failed raw-file landing and a failed stream or sheet destination step do), or the value is `null` |
 | `error_code` | `error_code` | the event has none, or it is `null`: a run that did not fail |
 | `pipeline_id` | `pipeline_id` | the event is not scoped to a pipeline |
 | `run_id` | `run_id` | the event is not scoped to a run |
@@ -604,6 +604,59 @@ jq -r 'select(.event == "runnel_run_terminal" and .storage_class != null) | .sto
 # The files a landing failure named, with how many workers failed
 jq -c 'select(.worker_errors != null) | {reason, storage_class, file_key, worker_errors}' run.log
 ```
+
+### Stream and sheet destination failures
+
+A run that fails while it writes to a topic, a message service or a spreadsheet used to end with
+one closed outcome code (`destination_write_failed`) that named neither the step nor the cause.
+The failed `runnel_run_terminal` and `runnel_run_lifecycle` events now carry the step and a closed
+`reason` class beside it. They are top-level keys of the stderr line and attributes of the OTLP
+record, like the other failed-run fields, so `jq` is enough.
+
+| `component` | Destination | `step` values |
+| --- | --- | --- |
+| `kafka` | A topic on a broker that speaks the Kafka protocol | `secret_resolve` (the password of the login could not be read), `producer_connect` (the brokers could not be reached), `topic_partitions` (the partitions could not be listed, or the topic is not there), `batch_send` (a batch was not acknowledged, or the time for the write ran out) |
+| `pubsub` | A topic of a message service reached over HTTP | `secret_resolve` (the token the document names could not be read), `credential_obtain` (no token could be obtained from the environment's credentials), `batch_publish` (a batch was not sent, was refused, or was not confirmed message by message) |
+| `sheets` | The tabs of a spreadsheet | `secret_resolve`, `credential_obtain`, `tabs_read` (the tabs could not be listed), `header_read` (the first row of an existing tab could not be read), `tab_read` (a tab with no header could not be read to see whether it is empty), `tab_replace` (the one request of an overwrite), `tab_create` (the request that creates a tab or gives an empty one its header and first rows), `rows_append` (a request that appends rows), `tab_collision` (two streams resolve to one tab), `layout_mismatch` (an existing tab does not start with the expected header) |
+
+`reason` takes one of these closed values. No other text can reach it: a value outside the list is
+reported as `other`.
+
+| `reason` | Meaning |
+| --- | --- |
+| `unauthenticated`, `forbidden`, `not_found`, `precondition`, `rate_limited`, `server` | The class of the service's answer (401, 403, 404, 409 or 412, 429, 5xx). For a topic that is not there, Kafka says `not_found` |
+| `timeout` | The call ran out of its time (a 408, the call's own timeout, or the time for the write) |
+| `transport` | No answer came: the connection failed, or the brokers refused the login or the request |
+| `unconfirmed` | The service answered, but did not confirm every message of the request |
+| `response_invalid` | The answer of a spreadsheet call could not be read |
+| `secret_unavailable` | The credential could not be read or obtained |
+| `other` | Any other answer |
+
+`tab_collision` and `layout_mismatch` are refusals that need no answer from the service, so they
+carry no `reason`; their `diagnostic` is a registered execution code. `diagnostic` is the
+registered code of the class: `RNL-EXECUTION-RESPONSE` for `response_invalid`,
+`RNL-EXECUTION-SECRET` for `secret_unavailable`, and `RNL-EXECUTION-SINK` for the rest. A
+cancelled run notes no step; it reports its own code. The first failure of a run is the one kept.
+
+Nothing in these fields is a topic, a broker address, a project, a spreadsheet or tab name, a
+header, a message, a token or the service's text.
+
+**What to do.** `rate_limited` and `server` are worth running again; the run is at-least-once, so
+read [delivery guarantees](../reference/delivery-guarantees.md) first (the batches before the
+failed one stay in the topic or the tab, and the run that follows sends them again). `forbidden`
+and `unauthenticated` need the credential or its permission fixed. `not_found` at `topic_partitions`
+means the topic does not exist. `layout_mismatch` means a person or another tool changed the first
+row of the tab.
+
+```sh
+# Failed runs of a stream or sheet destination, by step and reason class
+jq -R -c 'fromjson? | select(.event == "runnel_run_terminal" and .state == "failed" and (.component == "kafka" or .component == "pubsub" or .component == "sheets")) | {pipeline_id, component, step, reason}' run.log
+```
+
+These three destinations have no retry loop of their own on the write path, so there is no retry
+counter for them: one batch is one request, and a failed batch ends the run. The retry loops that
+exist in the Pub/Sub crate (the events publisher) and in the Sheets reader (the source) are not on
+this path and are not counted yet.
 
 ## Companion signals
 

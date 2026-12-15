@@ -34,6 +34,7 @@ use runnel_gcp_auth::{GoogleAdcTokenProvider, GoogleTokenPort};
 use serde_json::{Value, json};
 
 mod controlled;
+mod steps;
 use controlled::{run_controlled, tab_target_ok};
 
 const DESTINATION_TYPE: &str = "sheets";
@@ -443,6 +444,7 @@ struct TabProperties {
 
 fn send_json(
     http: &mut dyn HttpPort,
+    step: &'static str,
     method: HttpMethod,
     url: String,
     bearer_token: &str,
@@ -468,11 +470,18 @@ fn send_json(
     };
     let response = http
         .send(&request, max_response_bytes, Duration::from_secs(30))
-        .map_err(|_| SheetsWriteError::Transport)?;
+        .map_err(|error| {
+            steps::note_port_error(step, &error);
+            SheetsWriteError::Transport
+        })?;
     if !(200..300).contains(&response.status) {
+        steps::note_answer(step, response.status);
         return Err(SheetsWriteError::Transport);
     }
-    serde_json::from_slice(&response.body).map_err(|_| SheetsWriteError::Transport)
+    serde_json::from_slice(&response.body).map_err(|_| {
+        steps::note(step, "response_invalid");
+        SheetsWriteError::Transport
+    })
 }
 
 /// Read the id and grid size of every tab, keyed by the lowercase title: the service refuses two
@@ -489,6 +498,7 @@ fn read_tabs(
     );
     let document = send_json(
         http,
+        "tabs_read",
         HttpMethod::Get,
         url,
         bearer_token,
@@ -599,6 +609,7 @@ fn replace_tab_requests(
 
 fn batch_update(
     http: &mut dyn HttpPort,
+    step: &'static str,
     cfg: &SheetsDestinationConfig,
     bearer_token: &str,
     requests: Vec<Value>,
@@ -610,6 +621,7 @@ fn batch_update(
     );
     send_json(
         http,
+        step,
         HttpMethod::Post,
         url,
         bearer_token,
@@ -626,6 +638,7 @@ fn quoted_range(tab_name: &str, cells: &str) -> String {
 /// Read the cell values of `cells` in one tab, as the service formats them.
 fn read_values(
     http: &mut dyn HttpPort,
+    step: &'static str,
     cfg: &SheetsDestinationConfig,
     bearer_token: &str,
     tab_name: &str,
@@ -642,6 +655,7 @@ fn read_values(
     );
     let document = send_json(
         http,
+        step,
         HttpMethod::Get,
         url,
         bearer_token,
@@ -683,6 +697,7 @@ pub fn publish_tabs(
     let mut seen = std::collections::BTreeSet::new();
     for tab in tabs {
         if !seen.insert(tab.tab_name.to_lowercase()) {
+            steps::note_refusal("tab_collision", &ExecutionError::Configuration);
             return Err(SheetsWriteError::TabCollision);
         }
     }
@@ -709,7 +724,14 @@ pub fn publish_tabs(
                 tab.rows,
             ));
         }
-        return batch_update(http, cfg, bearer_token, requests, max_response_bytes);
+        return batch_update(
+            http,
+            "tab_replace",
+            cfg,
+            bearer_token,
+            requests,
+            max_response_bytes,
+        );
     }
     let expected: Vec<Value> = headers.iter().cloned().map(Value::String).collect();
     // Every tab is read and judged before any is written: a tab whose header does not match
@@ -722,6 +744,7 @@ pub fn publish_tabs(
             Some(_) => {
                 let first_row = read_values(
                     http,
+                    "header_read",
                     cfg,
                     bearer_token,
                     &tab.tab_name,
@@ -730,11 +753,12 @@ pub fn publish_tabs(
                 )?;
                 match first_row.first().and_then(Value::as_array) {
                     Some(row) if *row == expected => false,
-                    Some(row) if !row.is_empty() => return Err(SheetsWriteError::LayoutMismatch),
+                    Some(row) if !row.is_empty() => return Err(layout_mismatch()),
                     // No header. The tab is a target only when it holds no value anywhere.
                     _ => {
                         let any = read_values(
                             http,
+                            "tab_read",
                             cfg,
                             bearer_token,
                             &tab.tab_name,
@@ -742,7 +766,7 @@ pub fn publish_tabs(
                             max_response_bytes,
                         )?;
                         if !any.is_empty() {
-                            return Err(SheetsWriteError::LayoutMismatch);
+                            return Err(layout_mismatch());
                         }
                         true
                     }
@@ -758,7 +782,14 @@ pub fn publish_tabs(
             let first = chunks.next().unwrap_or(&[]);
             let requests =
                 replace_tab_requests(found, new_sheet_id(), &tab.tab_name, headers, first);
-            batch_update(http, cfg, bearer_token, requests, max_response_bytes)?;
+            batch_update(
+                http,
+                "tab_create",
+                cfg,
+                bearer_token,
+                requests,
+                max_response_bytes,
+            )?;
         }
         for rows in chunks {
             let url = format!(
@@ -769,6 +800,7 @@ pub fn publish_tabs(
             );
             send_json(
                 http,
+                "rows_append",
                 HttpMethod::Post,
                 url,
                 bearer_token,
@@ -778,6 +810,12 @@ pub fn publish_tabs(
         }
     }
     Ok(())
+}
+
+/// Notes the refusal of a tab whose first row is not the expected header, and returns the error.
+fn layout_mismatch() -> SheetsWriteError {
+    steps::note_refusal("layout_mismatch", &ExecutionError::Sink);
+    SheetsWriteError::LayoutMismatch
 }
 
 /// Split `rows` into consecutive runs that one request may carry: at most
@@ -980,13 +1018,19 @@ fn run_without_control(invocation: RunInvocation<'_>, cfg: SheetsDestinationConf
                 None,
                 Duration::from_secs(10),
             )
-            .map_err(|_| RunFailure::Execution("secret_unavailable"))?;
+            .map_err(|_| {
+                steps::note("secret_resolve", "secret_unavailable");
+                RunFailure::Execution("secret_unavailable")
+            })?;
             resolved.value
         } else {
             let mut provider = GoogleAdcTokenProvider::with_scopes(&[SHEETS_WRITE_SCOPE]);
             let tok = provider
                 .access_token(Duration::from_secs(10))
-                .map_err(|_| RunFailure::Execution("secret_unavailable"))?;
+                .map_err(|_| {
+                    steps::note("credential_obtain", "secret_unavailable");
+                    RunFailure::Execution("secret_unavailable")
+                })?;
             tok.expose_to_authorization_header().to_owned()
         };
 

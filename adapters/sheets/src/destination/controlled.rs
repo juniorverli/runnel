@@ -16,6 +16,7 @@ use runnel_core::mapping::RecordContext;
 use runnel_gcp_auth::{GoogleAdcTokenProvider, GoogleTokenPort};
 use serde_json::Value;
 
+use super::steps;
 use super::{
     LoadedSheets, SHEETS_COMMIT_PREFIX, SHEETS_WRITE_SCOPE, SheetsDestinationConfig,
     SheetsWriteError, TabWrite, encode_sheet_row, publish_tabs, sheet_headers, tab_name_for_stream,
@@ -101,7 +102,10 @@ pub(super) fn run_controlled(
                 None,
                 Duration::from_secs(10),
             )
-            .map_err(|_| RunFailure::Execution("secret_unavailable"))?;
+            .map_err(|_| {
+                steps::note("secret_resolve", "secret_unavailable");
+                RunFailure::Execution("secret_unavailable")
+            })?;
             pins.push(DestinationSecretPin::new(
                 "sheets_access_token",
                 reference,
@@ -147,7 +151,10 @@ pub(super) fn run_controlled(
                     let mut provider = GoogleAdcTokenProvider::with_scopes(&[SHEETS_WRITE_SCOPE]);
                     provider
                         .access_token(Duration::from_secs(10))
-                        .map_err(|_| PublishFailure::Rejected("secret_unavailable"))?
+                        .map_err(|_| {
+                            steps::note("credential_obtain", "secret_unavailable");
+                            PublishFailure::Rejected("secret_unavailable")
+                        })?
                         .expose_to_authorization_header()
                         .to_owned()
                 }

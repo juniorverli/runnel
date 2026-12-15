@@ -431,7 +431,9 @@ alerts by. It is derived from `stop_reason` when there is one, and otherwise fro
 `attempts`, `retry_exhausted` and `stop_reason` fields, `error` with only `kind`, and
 `component`, `step`, `diagnostic`, `transport_kind` and `reason` when each is a closed identifier
 or code. It forwards `file_key` only when it is 1 to 256 bytes of printable ASCII (see
-[File landing failures](#file-landing-failures)).
+[File landing failures](#file-landing-failures)). A failed Kafka, Pub/Sub or Sheets destination
+names its `step` and a closed `reason` class the same way; see
+[Stream and sheet destination failures](observability.md#stream-and-sheet-destination-failures).
 The failing stream name and the transport cause (DNS, TLS, reset, timeout) are not in
 the event yet: a failure is written once per selected stream, and the transport cause
 is not kept. Those need a persisted-record change, which is deferred.

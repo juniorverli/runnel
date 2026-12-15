@@ -7,6 +7,10 @@ Releases are cut by `.github/workflows/release.yml`: before tagging `vX.Y.Z` (or
 
 ## [Unreleased]
 
+### Added
+
+- **A failed Kafka, Pub/Sub or Sheets destination names its step and the class of the failure.** The three destinations ended a failed write with one closed outcome code that dropped the broker's or the service's class. The failed `runnel_run_terminal` and `runnel_run_lifecycle` events now carry `component` (`kafka`, `pubsub`, `sheets`), a closed `step` (`secret_resolve`, `credential_obtain`, `producer_connect`, `topic_partitions`, `batch_send`, `batch_publish`, `tabs_read`, `header_read`, `tab_read`, `tab_replace`, `tab_create`, `rows_append`, `tab_collision`, `layout_mismatch`) and, for a failed call, a closed `reason` (`unauthenticated`, `forbidden`, `not_found`, `precondition`, `rate_limited`, `server`, `timeout`, `transport`, `unconfirmed`, `response_invalid`, `secret_unavailable`, `other`). The core gains `note_reason`, `answer_reason`, `port_error_reason` and `DESTINATION_REASONS` in `runnel_core::sources::failure`, and Kafka's `ProduceFailure` gains `reason()`; every error and public signature is unchanged. No topic, address, project, spreadsheet, tab, header, message, token or service text is in a field, and a value outside the closed list is noted as `other`. A cancelled run notes nothing. No new event, instrument or label is added: none of the three has a retry on its write path (the Pub/Sub events publisher and the Sheets reader retry, and are not counted yet), and none swallows an error of its own. [Observability](docs/operations/observability.md#stream-and-sheet-destination-failures) lists the steps and reasons with a `jq` query. Written without a build or a test run.
+
 ## [0.1.1] - 2026-12-15
 
 ### Changed

@@ -204,3 +204,72 @@ fn the_landing_detail_joins_only_a_landing_refusal_and_a_take_clears_it() {
     let noted = take_failure().expect("a note");
     assert_eq!((noted.storage_class, noted.worker_errors), (None, 0));
 }
+
+#[test]
+fn a_destination_step_notes_a_closed_reason_and_its_registered_code() {
+    for (reason, code) in [
+        ("rate_limited", "RNL-EXECUTION-SINK"),
+        ("unconfirmed", "RNL-EXECUTION-SINK"),
+        ("response_invalid", "RNL-EXECUTION-RESPONSE"),
+        ("secret_unavailable", "RNL-EXECUTION-SECRET"),
+    ] {
+        let _ = take_failure();
+        note_reason("kafka", "batch_send", reason);
+        let noted = take_failure().expect("a note");
+        assert_eq!(noted.component, "kafka");
+        assert_eq!(noted.step, "batch_send");
+        assert_eq!(noted.reason, Some(reason));
+        assert_eq!(noted.code, code);
+        assert_eq!(noted.file_key, None);
+        assert_eq!(noted.worker_errors, 0);
+    }
+}
+
+#[test]
+fn a_reason_outside_the_closed_set_is_noted_as_other() {
+    let _ = take_failure();
+    note_reason("kafka", "batch_send", "broker-1.internal:9092 refused");
+    let noted = take_failure().expect("a note");
+    assert_eq!(noted.reason, Some("other"));
+    assert!(!format!("{noted:?}").contains("broker-1"));
+}
+
+#[test]
+fn the_first_destination_note_of_a_run_wins() {
+    let _ = take_failure();
+    note_reason("sheets", "tabs_read", "forbidden");
+    note_reason("sheets", "rows_append", "server");
+    let noted = take_failure().expect("a note");
+    assert_eq!(noted.step, "tabs_read");
+    assert_eq!(noted.reason, Some("forbidden"));
+}
+
+#[test]
+fn an_answer_status_maps_to_one_closed_reason() {
+    for (status, reason) in [
+        (401, "unauthenticated"),
+        (403, "forbidden"),
+        (404, "not_found"),
+        (408, "timeout"),
+        (409, "precondition"),
+        (412, "precondition"),
+        (429, "rate_limited"),
+        (500, "server"),
+        (503, "server"),
+        (400, "other"),
+        (302, "other"),
+    ] {
+        assert_eq!(answer_reason(status), reason, "{status}");
+        assert!(DESTINATION_REASONS.contains(&reason), "{reason}");
+    }
+}
+
+#[test]
+fn a_port_error_maps_to_a_reason_and_a_cancellation_to_none() {
+    assert_eq!(
+        port_error_reason(&ExecutionError::Deadline),
+        Some("timeout")
+    );
+    assert_eq!(port_error_reason(&ExecutionError::Http), Some("transport"));
+    assert_eq!(port_error_reason(&ExecutionError::Cancelled), None);
+}
