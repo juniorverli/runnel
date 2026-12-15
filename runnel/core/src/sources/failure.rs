@@ -95,6 +95,79 @@ pub fn note_code_reason(
     note(component, step, code.into(), Some(reason), None, (None, 0));
 }
 
+/// The closed classes a destination step failure names as its `reason`. The first nine are the
+/// classes of a service's answer (the labels of [`crate::file_download::StorageClass`]); the last
+/// three are `unconfirmed` (the service answered, but did not confirm every message of the
+/// request), `response_invalid` (the answer could not be read) and `secret_unavailable` (the
+/// credential could not be obtained). No variant holds text.
+pub const DESTINATION_REASONS: [&str; 12] = [
+    "unauthenticated",
+    "forbidden",
+    "not_found",
+    "precondition",
+    "rate_limited",
+    "server",
+    "timeout",
+    "transport",
+    "other",
+    "unconfirmed",
+    "response_invalid",
+    "secret_unavailable",
+];
+
+/// The closed reason of an HTTP answer with `status` that is not a success: one of
+/// [`DESTINATION_REASONS`], never the answer's text.
+#[must_use]
+pub const fn answer_reason(status: u16) -> &'static str {
+    match status {
+        401 => "unauthenticated",
+        403 => "forbidden",
+        404 => "not_found",
+        408 => "timeout",
+        409 | 412 => "precondition",
+        429 => "rate_limited",
+        500..=599 => "server",
+        _ => "other",
+    }
+}
+
+/// The closed reason of an error the HTTP port returned instead of an answer, or `None` for a
+/// cancellation, which the run reports under its own code.
+#[must_use]
+pub fn port_error_reason(error: &ExecutionError) -> Option<&'static str> {
+    match error {
+        ExecutionError::Cancelled => None,
+        ExecutionError::Deadline => Some("timeout"),
+        _ => Some("transport"),
+    }
+}
+
+/// Notes that destination `component` stopped at `step` for the closed `reason` class, unless the
+/// run already noted a failure. A `reason` outside [`DESTINATION_REASONS`] is noted as `other`, so
+/// nothing but a closed label reaches the run's terminal event. The code is the registered
+/// execution code of the class (`RNL-EXECUTION-RESPONSE`, `RNL-EXECUTION-SECRET`, and
+/// `RNL-EXECUTION-SINK` for the rest); it holds no value, path or provider text.
+pub fn note_reason(component: &'static str, step: &'static str, reason: &'static str) {
+    let reason = DESTINATION_REASONS
+        .iter()
+        .find(|closed| **closed == reason)
+        .copied()
+        .unwrap_or("other");
+    let code = match reason {
+        "response_invalid" => ExecutionError::Response.code(),
+        "secret_unavailable" => ExecutionError::Secret.code(),
+        _ => ExecutionError::Sink.code(),
+    };
+    note(
+        component,
+        step,
+        code.to_owned(),
+        Some(reason),
+        None,
+        (None, 0),
+    );
+}
+
 fn note(
     component: &'static str,
     step: &'static str,

@@ -785,3 +785,104 @@ fn rows_are_split_by_the_size_of_the_request_too() {
     let sent: Vec<u64> = appends.iter().flat_map(|call| ids_of(call)).collect();
     assert_eq!(sent, (0..9).collect::<Vec<u64>>());
 }
+
+// ---- the failure a run notes ----------------------------------------------------------------------
+
+/// What the thread noted for the run that just failed, with the note cleared first so a note of an
+/// earlier call cannot stand in for this one.
+fn publish_and_take(
+    answers: Vec<(u16, Value)>,
+    rows: &[Vec<Value>],
+) -> (
+    Result<(), SheetsWriteError>,
+    Option<runnel_core::sources::failure::StepFailure>,
+) {
+    let _ = runnel_core::sources::failure::take_failure();
+    let mut http = RecordingHttp {
+        answers: answers.into(),
+        calls: Vec::new(),
+    };
+    let tabs = [TabWrite {
+        tab_name: "users".into(),
+        rows,
+    }];
+    let result = publish_tabs(
+        &mut http,
+        &config(WriteMode::Append),
+        "ya29.tok",
+        &headers(),
+        &tabs,
+        65_536,
+    );
+    (result, runnel_core::sources::failure::take_failure())
+}
+
+/// A note holds a component, a step, a code and a closed reason, and nothing of the spreadsheet,
+/// the tab, the header or the credential.
+fn assert_no_value_in(noted: &runnel_core::sources::failure::StepFailure) {
+    let text = format!("{noted:?}");
+    for value in ["sheet_12345", "users", "ya29", "127.0.0.1", PAYLOAD_COLUMN] {
+        assert!(!text.contains(value), "the note holds {value}: {text}");
+    }
+    assert_eq!(noted.component, "sheets");
+}
+
+#[test]
+fn an_append_the_service_throttles_notes_its_step_and_reason_class_and_no_text() {
+    let rows = vec![vec![json!(1), json!("{\"id\":1}")]];
+    let (result, noted) = publish_and_take(
+        vec![
+            (200, one_tab(10, 10)),
+            (200, json!({ "values": [["id", PAYLOAD_COLUMN]] })),
+            (429, json!({ "error": "quota text that must not leak" })),
+        ],
+        &rows,
+    );
+    assert_eq!(result, Err(SheetsWriteError::Transport));
+    let noted = noted.expect("the failure is noted");
+    assert_eq!(noted.step, "rows_append");
+    assert_eq!(noted.reason, Some("rate_limited"));
+    assert_eq!(noted.code, "RNL-EXECUTION-SINK");
+    assert_no_value_in(&noted);
+    assert!(!format!("{noted:?}").contains("quota"));
+}
+
+#[test]
+fn a_tab_listing_the_service_refuses_notes_the_forbidden_class() {
+    let rows = vec![vec![json!(1), json!("{\"id\":1}")]];
+    let (result, noted) = publish_and_take(vec![(403, json!({}))], &rows);
+    assert_eq!(result, Err(SheetsWriteError::Transport));
+    let noted = noted.expect("the failure is noted");
+    assert_eq!(noted.step, "tabs_read");
+    assert_eq!(noted.reason, Some("forbidden"));
+    assert_no_value_in(&noted);
+}
+
+#[test]
+fn a_call_that_gets_no_answer_notes_the_transport_class() {
+    let rows = vec![vec![json!(1), json!("{\"id\":1}")]];
+    // No scripted answer: the port fails the call itself.
+    let (result, noted) = publish_and_take(Vec::new(), &rows);
+    assert_eq!(result, Err(SheetsWriteError::Transport));
+    let noted = noted.expect("the failure is noted");
+    assert_eq!(noted.step, "tabs_read");
+    assert_eq!(noted.reason, Some("transport"));
+}
+
+#[test]
+fn a_tab_with_another_header_notes_the_layout_step_and_no_reason() {
+    let rows = vec![vec![json!(1), json!("{\"id\":1}")]];
+    let (result, noted) = publish_and_take(
+        vec![
+            (200, one_tab(10, 10)),
+            (200, json!({ "values": [["someone", "else"]] })),
+        ],
+        &rows,
+    );
+    assert_eq!(result, Err(SheetsWriteError::LayoutMismatch));
+    let noted = noted.expect("the refusal is noted");
+    assert_eq!(noted.step, "layout_mismatch");
+    assert_eq!(noted.reason, None);
+    assert_no_value_in(&noted);
+    assert!(!format!("{noted:?}").contains("someone"));
+}
