@@ -92,6 +92,17 @@ pub fn set_run_index_warning_sink(sink: fn(&serde_json::Value)) {
     let _ = WARNING_SINK.set(sink);
 }
 
+/// Sends one event, given as a JSON line, to the process's event sink: the path the collection
+/// warnings take, so a crate that holds no JSON dependency (the object store client) reaches the
+/// same level filter and export. A line that is not JSON, or a process with no sink, writes the
+/// line to stderr unchanged.
+pub fn emit_process_event_line(line: &str) {
+    match serde_json::from_str::<serde_json::Value>(line) {
+        Ok(event) => warn(&event),
+        Err(_) => eprintln!("{line}"),
+    }
+}
+
 fn warn(event: &serde_json::Value) {
     #[cfg(test)]
     WARNINGS.with(|warnings| warnings.borrow_mut().push(event.clone()));
