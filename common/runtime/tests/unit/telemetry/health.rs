@@ -214,7 +214,8 @@ fn the_counters_are_observed_with_closed_labels() {
     register(&provider.meter("test"), &health);
     provider.force_flush().unwrap();
     let batches = exporter.get_finished_metrics().unwrap();
-    let mut seen: Vec<(String, u64, Vec<(String, String)>)> = Vec::new();
+    type Point = (String, u64, Vec<(String, String)>);
+    let mut seen: Vec<Point> = Vec::new();
     for metric in batches
         .iter()
         .flat_map(|batch| batch.scope_metrics())
