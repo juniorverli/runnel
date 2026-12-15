@@ -190,6 +190,8 @@ fn collector(
         reason,
         listed: 3,
         deleted: 0,
+        began_after: Duration::ZERO,
+        elapsed: Duration::ZERO,
     }
 }
 
@@ -290,5 +292,197 @@ fn the_end_of_the_tick_thread_counts_by_reason() {
         assert_eq!(*value, 1.0);
         assert!(has(attributes, "pipeline_id", "example-pipeline"));
         assert_eq!(attributes.len(), 2);
+    }
+}
+
+/// One collector as a pass measured it: when it began after the pass started and how long it ran.
+fn timed_collector(
+    collector: &'static str,
+    outcome: &'static str,
+    reason: Option<&'static str>,
+    began_after: Duration,
+    elapsed: Duration,
+) -> CollectorSummary {
+    CollectorSummary {
+        began_after,
+        elapsed,
+        ..self::collector(collector, outcome, reason)
+    }
+}
+
+/// The spans one pass exports, in the order the exporter finished them.
+fn pass_spans(
+    collectors: &[CollectorSummary],
+    failed: bool,
+) -> (
+    std::time::SystemTime,
+    Vec<opentelemetry_sdk::trace::SpanData>,
+) {
+    let spans = opentelemetry_sdk::trace::InMemorySpanExporter::default();
+    let provider = opentelemetry_sdk::trace::SdkTracerProvider::builder()
+        .with_simple_exporter(spans.clone())
+        .build();
+    let telemetry = Telemetry::with_providers(provider, SdkMeterProvider::builder().build());
+    let finished = std::time::UNIX_EPOCH + Duration::from_secs(1_700_000_100);
+    telemetry.record_maintenance_spans(&MaintenanceSpans {
+        pipeline_id: "example-pipeline",
+        outcome: if failed { "stopped" } else { "completed" },
+        stopped_by: if failed { "error" } else { "none" },
+        failed,
+        finished,
+        duration: Duration::from_secs(40),
+        collectors,
+    });
+    (finished, spans.get_finished_spans().unwrap())
+}
+
+fn attribute(span: &opentelemetry_sdk::trace::SpanData, key: &str) -> Option<String> {
+    span.attributes
+        .iter()
+        .find(|attribute| attribute.key.as_str() == key)
+        .map(|attribute| attribute.value.to_string())
+}
+
+#[test]
+fn a_pass_exports_one_span_with_one_child_per_collector_timed_inside_it() {
+    let collectors = [
+        timed_collector(
+            "staging",
+            "completed",
+            None,
+            Duration::ZERO,
+            Duration::from_secs(25),
+        ),
+        timed_collector(
+            "run_index",
+            "completed",
+            None,
+            Duration::from_secs(25),
+            Duration::from_secs(10),
+        ),
+    ];
+    let (finished, spans) = pass_spans(&collectors, false);
+    let pass: Vec<_> = spans
+        .iter()
+        .filter(|span| span.name == "runnel.maintenance.pass")
+        .collect();
+    assert_eq!(pass.len(), 1, "{spans:?}");
+    let pass = pass[0];
+    assert_eq!(pass.end_time, finished);
+    assert_eq!(pass.start_time, finished - Duration::from_secs(40));
+    assert!(!matches!(
+        pass.status,
+        opentelemetry::trace::Status::Error { .. }
+    ));
+    assert_eq!(
+        attribute(pass, "pipeline_id").as_deref(),
+        Some("example-pipeline")
+    );
+    assert_eq!(attribute(pass, "stopped_by").as_deref(), Some("none"));
+    let children: Vec<_> = spans
+        .iter()
+        .filter(|span| span.name == "runnel.maintenance.collector")
+        .collect();
+    assert_eq!(children.len(), 2, "{spans:?}");
+    for (child, name, offset, length) in [
+        (children[0], "staging", 0, 25),
+        (children[1], "run_index", 25, 10),
+    ] {
+        assert_eq!(child.parent_span_id, pass.span_context.span_id());
+        assert_eq!(attribute(child, "collector").as_deref(), Some(name));
+        assert_eq!(
+            child.start_time,
+            pass.start_time + Duration::from_secs(offset)
+        );
+        assert_eq!(
+            child.end_time,
+            child.start_time + Duration::from_secs(length)
+        );
+        assert!(child.start_time >= pass.start_time && child.end_time <= pass.end_time);
+        assert!(!matches!(
+            child.status,
+            opentelemetry::trace::Status::Error { .. }
+        ));
+    }
+}
+
+#[test]
+fn a_failed_collector_and_its_pass_end_with_error_status_and_the_closed_reason() {
+    let collectors = [
+        timed_collector(
+            "staging",
+            "failed",
+            Some("history_deadline_exceeded"),
+            Duration::ZERO,
+            Duration::from_secs(30),
+        ),
+        timed_collector(
+            "run_index",
+            "not_attempted",
+            Some("budget_exhausted"),
+            Duration::from_secs(30),
+            Duration::ZERO,
+        ),
+    ];
+    let (_, spans) = pass_spans(&collectors, true);
+    let find = |name: &str, collector: Option<&str>| {
+        spans
+            .iter()
+            .find(|span| {
+                span.name == name
+                    && collector.is_none_or(|wanted| {
+                        attribute(span, "collector").as_deref() == Some(wanted)
+                    })
+            })
+            .unwrap_or_else(|| panic!("no {name} span: {spans:?}"))
+    };
+    let pass = find("runnel.maintenance.pass", None);
+    assert!(matches!(
+        pass.status,
+        opentelemetry::trace::Status::Error { .. }
+    ));
+    assert_eq!(attribute(pass, "stopped_by").as_deref(), Some("error"));
+    let failed = find("runnel.maintenance.collector", Some("staging"));
+    assert!(matches!(
+        failed.status,
+        opentelemetry::trace::Status::Error { .. }
+    ));
+    assert_eq!(
+        attribute(failed, "reason").as_deref(),
+        Some("history_deadline_exceeded")
+    );
+    assert_eq!(attribute(failed, "outcome").as_deref(), Some("failed"));
+    // A collector that never started is a zero-length span, not an error of its own.
+    let skipped = find("runnel.maintenance.collector", Some("run_index"));
+    assert_eq!(skipped.start_time, skipped.end_time);
+    assert!(!matches!(
+        skipped.status,
+        opentelemetry::trace::Status::Error { .. }
+    ));
+    assert_eq!(
+        attribute(skipped, "reason").as_deref(),
+        Some("budget_exhausted")
+    );
+    // Nothing but closed names and counts: no object name, path or error text on any span.
+    for span in &spans {
+        for key in span
+            .attributes
+            .iter()
+            .map(|attribute| attribute.key.as_str())
+        {
+            assert!(
+                [
+                    "pipeline_id",
+                    "outcome",
+                    "stopped_by",
+                    "collector",
+                    "listed",
+                    "deleted",
+                    "reason"
+                ]
+                .contains(&key),
+                "unexpected attribute {key}"
+            );
+        }
     }
 }
