@@ -496,3 +496,58 @@ fn an_upload_the_store_refuses_is_one_attempt_with_its_class_and_no_retry() {
     // The one refusal was the only request the store saw for the upload.
     assert!(fake.state.lock().unwrap().fail_uploads.is_empty());
 }
+
+#[test]
+fn an_upload_the_store_answers_with_a_server_error_once_still_lands_whole() {
+    let fake = Arc::new(FakeGcs::start());
+    let mut sink = sinks(&fake, "run-1").open(QUANTUM).unwrap();
+    // The first request of the upload is refused with a 503. Either the SDK's own retry or the
+    // sink's repeat passes it; the body must arrive whole and once, never partly or twice.
+    fake.state.lock().unwrap().fail_uploads = vec![503];
+    let size = QUANTUM + 123;
+    let created = sink
+        .create(
+            &request(NAME),
+            &mut Pattern {
+                left: size,
+                fail_after: None,
+                read: 0,
+            },
+        )
+        .unwrap();
+    assert_eq!(created.generation, Some(42));
+    let state = fake.state.lock().unwrap();
+    assert!(state.fail_uploads.is_empty(), "the refusal was used");
+    assert_eq!(state.body(OBJECT).unwrap(), vec![7_u8; size]);
+    drop(state);
+    // A repeat by the sink, if there was one, is the upload's and says its class.
+    assert!(
+        sink.take_retries().iter().all(|retry| {
+            retry.stage == runnel_core::file_download::FileStage::Upload
+                && retry.class == runnel_core::file_download::StorageClass::Server
+        }),
+        "only upload repeats of class server are possible here"
+    );
+}
+
+#[test]
+fn an_upload_refused_as_forbidden_is_not_repeated_whatever_its_size() {
+    let fake = Arc::new(FakeGcs::start());
+    let mut sink = sinks(&fake, "run-1").open(QUANTUM).unwrap();
+    fake.state.lock().unwrap().fail_uploads = vec![403, 403, 403];
+    let outcome = sink.create(
+        &request(NAME),
+        &mut Pattern {
+            left: 500,
+            fail_after: None,
+            read: 0,
+        },
+    );
+    assert_eq!(outcome.err(), Some(FileSinkError::Storage));
+    assert_eq!(
+        fake.state.lock().unwrap().fail_uploads.len(),
+        2,
+        "one request was made and the other two refusals were not used"
+    );
+    assert!(sink.take_retries().is_empty());
+}

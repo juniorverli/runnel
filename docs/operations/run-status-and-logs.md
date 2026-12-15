@@ -489,9 +489,12 @@ What the run retries before it stops:
   stream timeout is. The object is already there, so the retry adopts it by a bounded read and the
   file ends `reused`. Only when the attempts or the time are used up does the run stop, with the
   `reason` of the last failure.
-- The upload of a new file (`create`) is one attempt: it is not repeated. A failed upload stops the
-  run, and `storage_class` and the counter `runnel.file.attempts{stage="upload", result="failed"}`
-  say why. Whether to repeat it is decided from those figures.
+- The upload of a new file (`create`) is repeated up to three times, after pauses of 100, 200 and
+  400 ms, when the store's answer is `rate_limited`, `server`, `timeout` or `transport`, and the
+  sink still holds every byte it read of the body (the first 768 KiB). The repeats share the time
+  left for the file. Any other class (`unauthenticated`, `forbidden`, `not_found`, `precondition`,
+  `other`), an error of the source, or a body read past 768 KiB stops the run at once;
+  `storage_class` and the counter `runnel.file.attempts{stage="upload", result="failed"}` say why.
 - Every repeat is said: one `runnel_file_retry` warning for each, and the counters
   `runnel.file.retries` and `runnel.file.attempts` (see [File landing signals](observability.md#file-landing-signals)).
 - Any other landing failure stops the run at once. A run that stopped leaves its uploaded objects,

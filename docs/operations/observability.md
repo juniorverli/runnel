@@ -567,7 +567,7 @@ name, a URL or provider text; `file_key` is the one free value, only in logs, an
 
 | Label | Values |
 | --- | --- |
-| `stage` | `lookup` (the check for an object at the file's name), `upload` (the streaming upload; `create` and `replace_empty`), `seal` (recording the digest on the uploaded object), `adopt` (reusing an object that exists: marking it young again, or hashing it by a bounded read) |
+| `stage` | `lookup` (the check for an object at the file's name), `upload` (the streaming upload; `create` and `replace_empty`; repeated for four classes), `seal` (recording the digest on the uploaded object), `adopt` (reusing an object that exists: marking it young again, or hashing it by a bounded read) |
 | `result` of `runnel.file.attempts` | `ok` (the call succeeded), `retried` (the call failed and the sink repeated it; one per repeat), `failed` (the call ended in an error; the stage may still be tried again, as a seal is) |
 | `storage_class` | `unauthenticated` (401, or no credential), `forbidden` (403), `not_found` (404), `precondition` (409 or 412, such as an object that already exists), `rate_limited` (429), `server` (5xx), `timeout` (client timeout, 408, gRPC deadline), `transport` (a connection, read or write failed), `other` |
 
@@ -583,9 +583,24 @@ tokens of a failed run (`sink_storage`, `sink_deadline`, ...): it names what sto
 - The failed `runnel_run_terminal` and `runnel_run_lifecycle` events carry `storage_class` and
   `worker_errors` beside `reason` and `file_key` (see
   [File landing failures](run-status-and-logs.md#file-landing-failures)).
-- The upload is one attempt. A `create` that fails is `runnel.file.attempts{stage="upload",
-  result="failed"}` once, and no `runnel_file_retry`. An upload refused because the object already
-  exists counts as `failed` with the class `precondition`; the file is then adopted.
+- The upload (`create` and `replace_empty`) is repeated by the Cloud Storage sink, on top of the
+  storage client's own retries, only when the store's answer has the class `rate_limited`,
+  `server`, `timeout` or `transport`. `unauthenticated`, `forbidden`, `not_found`, `precondition`
+  and `other` end the upload at once, and so does an error of the source body. It is repeated up to
+  three times, after pauses of 100, 200 and 400 ms (the same as every other call of the sink), so
+  `max_attempts` is 4. Every repeat is one `runnel_file_retry` with `stage="upload"`, one
+  `runnel.file.retries{stage="upload", storage_class}` and one
+  `runnel.file.attempts{stage="upload", result="retried"}`; the call's end is `ok` or `failed` as
+  before. All the tries together share the time left for the file (`files.timeout`): a repeat that
+  would not fit is not made, and each repeat gets only what is left.
+- The body of a file is a stream and cannot be read twice, so the sink keeps the first 768 KiB it
+  reads (three blocks of 256 KiB) and sends them again. A repeat is made only while every byte
+  read is still held: a failure before the first byte is sent, or a body that fits in 768 KiB. When
+  more was read, the failure is final and ends the file as it did before 0.1.2. If the store had
+  created the object before its answer was lost, the repeat is refused as an existing object
+  (`precondition`), and the file is adopted, not uploaded twice.
+- An upload refused because the object already exists counts as `failed` with the class
+  `precondition`; the file is then adopted.
 - Every field of the event is a top-level key of the stderr JSON line, with the name it has here.
   `runnel serve` in single-pipeline mode relays `runnel_file_retry` and the fields `stage`,
   `storage_class`, `attempt`, `max_attempts` and `worker_errors` of its child (see

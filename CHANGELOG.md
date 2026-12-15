@@ -7,6 +7,10 @@ Releases are cut by `.github/workflows/release.yml`: before tagging `vX.Y.Z` (or
 
 ## [Unreleased]
 
+### Changed
+
+- **Behaviour change: the upload of a raw file is repeated when the store answers with a transient failure.** The creation of a file's upload (`create` and `replace_empty` on Google Cloud Storage) was a single attempt, so one `rate_limited`, `server`, `timeout` or `transport` answer from the store ended the file and the run. The sink now sends the body again, up to three more times after pauses of 100, 200 and 400 ms, the same count and pauses as its other calls, and the storage client keeps its own retries. Every repeat is the existing `runnel_file_retry` event (`stage="upload"`) with `runnel.file.retries` and `runnel.file.attempts{result="retried"}`; no new event, instrument or label. The repeat is made only for those four classes, never for `unauthenticated`, `forbidden`, `not_found`, `precondition` or `other`, and only while the sink still holds every byte it read of the body: the sink keeps the first 768 KiB (about 0.75 MiB of memory for each worker that uploads), so a failure before the first byte is sent, or a body that fits in that, is repeated, and a body read past it ends the file as before. All the tries share the time left for the file, and a repeat that does not fit is not made. A resumable session that was started and not used expires, and an object created by a try whose answer was lost is adopted by the next one, so a repeat never stores a file twice. Written without a build or a test run.
+
 ## [0.1.1] - 2026-12-15
 
 ### Changed
