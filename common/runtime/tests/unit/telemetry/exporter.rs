@@ -62,7 +62,7 @@ fn collector_credentials_are_redacted_from_errors_debug_and_log_lines() {
         .with_writer(move || output.clone())
         .finish();
     let _subscriber = tracing::subscriber::set_default(subscriber);
-    let exporter = RedactedExporter(EchoingExporter);
+    let exporter = RedactedExporter::new(EchoingExporter);
     let span_result = futures_executor::block_on(SpanExporter::export(&exporter, vec![]));
     let metric_exporter = opentelemetry_sdk::metrics::InMemoryMetricExporter::default();
     // Produce ResourceMetrics through the SDK, without a listener or network client.

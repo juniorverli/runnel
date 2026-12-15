@@ -7,6 +7,10 @@ Releases are cut by `.github/workflows/release.yml`: before tagging `vX.Y.Z` (or
 
 ## [Unreleased]
 
+### Added
+
+- **Exporter self-metrics.** A failed export and a log record the queue dropped were invisible: the exporter returned the fixed text `telemetry export failed` that nothing read, and the SDK's log queue (2048 records) dropped without a count. The exporters now count both and say so. The WARNING `runnel_telemetry_exporter_failed` is written to stderr (not exported, since the exporter that failed would fail again) with the top-level keys `signal` (`traces`, `metrics`, `logs`), `reason` (`timeout`, `already_shutdown`, `other`, or `queue_dropped`), `failures`, `items_lost`, `dropped` and `suppressed`, and is rate limited to the first and then one a minute for each signal and kind; the totals carry what the held-back lines would have said. Three counters read the same totals: `runnel.telemetry.export.failures{signal, reason}`, `runnel.telemetry.export.items_lost{signal}` and `runnel.telemetry.queue.dropped{signal}`. The error text, the endpoint and the headers of a failed export are never read: the error is reduced to its closed reason first. Log queue drops are a lower bound while the process runs (records offered and never delivered, beyond what the queue and the batch in the worker can hold) and exact after a shutdown that drains; traces have the same queue in the SDK, but it exposes no count, so a dropped span is not counted. `runnel serve` forwards the new event and its fields from a child. The builder-failure line of the same name is unchanged. `RedactedExporter` gains a constructor (`new`) and carries its health. See [Observability](docs/operations/observability.md#exporter-self-metrics). Written without a build or a test run.
+
 ## [0.1.1] - 2026-12-15
 
 ### Changed

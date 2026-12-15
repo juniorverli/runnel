@@ -61,7 +61,7 @@ impl LogExport {
             .with_resource(resource_from_environment(service, version, |key| {
                 std::env::var(key).ok()
             }))
-            .with_batch_exporter(RedactedExporter(exporter))
+            .with_batch_exporter(RedactedExporter::new(exporter))
             .build();
         let _ = LOGS.set(LogProvider {
             logger: provider.logger(service),
@@ -84,16 +84,21 @@ pub fn shutdown_logs(timeout: Duration) {
     if logs.stopping.swap(true, Ordering::AcqRel) {
         return;
     }
-    let (done, finished) = std::sync::mpsc::channel::<()>();
+    let (done, finished) = std::sync::mpsc::channel::<bool>();
     std::thread::spawn(move || {
-        let _ = logs.provider.shutdown_with_timeout(timeout);
-        drop(done);
+        let stopped = logs.provider.shutdown_with_timeout(timeout).is_ok();
+        let _ = done.send(stopped);
     });
-    let _ = finished.recv_timeout(timeout);
+    // Only a shutdown that finished and succeeded has emptied the queue, so only then is what was
+    // offered and never delivered a count of dropped records.
+    if finished.recv_timeout(timeout) == Ok(true) {
+        super::health::global().report_drained();
+    }
 }
 
 pub(crate) fn export_event(event: &Value) {
     if let Some(logs) = LOGS.get() {
+        super::health::global().offered_log();
         emit(&logs.logger, &exportable(event));
     }
 }

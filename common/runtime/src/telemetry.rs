@@ -5,6 +5,8 @@ mod config;
 #[cfg(feature = "otel-otlp")]
 mod exporter;
 #[cfg(feature = "otel-otlp")]
+mod health;
+#[cfg(feature = "otel-otlp")]
 mod logs;
 
 #[cfg(feature = "otel-otlp")]

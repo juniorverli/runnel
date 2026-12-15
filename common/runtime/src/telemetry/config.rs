@@ -158,6 +158,7 @@ pub fn trace_metric_providers(
     ExportConfigurationError,
 > {
     use super::exporter::RedactedExporter;
+    use opentelemetry::metrics::MeterProvider;
     use opentelemetry_otlp::{MetricExporter, Protocol, SpanExporter, WithExportConfig};
     use opentelemetry_sdk::metrics::SdkMeterProvider;
     use opentelemetry_sdk::trace::SdkTracerProvider;
@@ -196,13 +197,15 @@ pub fn trace_metric_providers(
     let resource = resource_from_environment(service, version, |key| std::env::var(key).ok());
     let mut tracer = SdkTracerProvider::builder().with_resource(resource.clone());
     if let Some(spans) = spans {
-        tracer = tracer.with_batch_exporter(RedactedExporter(spans));
+        tracer = tracer.with_batch_exporter(RedactedExporter::new(spans));
     }
     let mut meter = SdkMeterProvider::builder().with_resource(resource);
     if let Some(metrics) = metrics {
-        meter = meter.with_periodic_exporter(RedactedExporter(metrics));
+        meter = meter.with_periodic_exporter(RedactedExporter::new(metrics));
     }
-    Ok((tracer.build(), meter.build()))
+    let meter = meter.build();
+    super::health::register(&meter.meter(service), super::health::global());
+    Ok((tracer.build(), meter))
 }
 
 #[cfg(test)]

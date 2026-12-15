@@ -6,7 +6,7 @@ use opentelemetry_sdk::logs::InMemoryLogExporter;
 fn formatted_event_preserves_context_and_excludes_the_masked_message() {
     let exporter = InMemoryLogExporter::default();
     let provider = SdkLoggerProvider::builder()
-        .with_simple_exporter(RedactedExporter(exporter.clone()))
+        .with_simple_exporter(RedactedExporter::new(exporter.clone()))
         .build();
     let traces = opentelemetry_sdk::trace::SdkTracerProvider::builder().build();
     let context = opentelemetry::Context::new().with_span(traces.tracer("test").start("command"));
@@ -80,7 +80,7 @@ fn exported_event_drops_record_values_and_echoed_headers() {
 fn exported_record(event: &Value) -> opentelemetry_sdk::logs::SdkLogRecord {
     let exporter = InMemoryLogExporter::default();
     let provider = SdkLoggerProvider::builder()
-        .with_simple_exporter(RedactedExporter(exporter.clone()))
+        .with_simple_exporter(RedactedExporter::new(exporter.clone()))
         .build();
     emit(&provider.logger("test"), &exportable(event));
     let mut logs = exporter.get_emitted_logs().unwrap();
