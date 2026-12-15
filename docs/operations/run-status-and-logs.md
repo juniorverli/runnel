@@ -265,8 +265,9 @@ written by `runnel serve` when it stops, `runnel_serve_interval_skipped` (`INFO`
 service's previous run still holds the run slot, `runnel_serve_backoff_skipped` (`WARNING`), written with `pipeline_id`, `start_index`, `failure_streak` and `backoff_seconds` each time a scheduled start falls inside the failure backoff that follows failed runs, and `runnel_serve_pubsub_run_failed` (`WARNING`),
 written each time `POST /pubsub` answers a redelivery of a failed or cancelled run with
 `run_already_failed`. The failed run's own lifecycle events carry its `run_id`. `runnel_serve_unauthorized` (`WARNING`)
-is written when a request fails the token check and is answered `401`. It carries `method` and `route` (`/run`, `/pubsub`,
-`/status` or `other`), never the request's own path, query or a header. At most 5 are written per second, and the next
+is written when a request fails the token check and is answered `401`. It carries `method`, `route` (`/run`, `/pubsub`,
+`/status` or `other`) and `reason` (`token_rejected`), never the request's own path, query or a header. It goes through the
+level filter like every event, so `--log-level error` hides it. At most 5 are written per second, and the next
 one carries `suppressed`, the count of the refused requests that were not logged. `runnel-transform serve` writes the same
 event as `transform_serve_unauthorized`, with the route `/commit` or `other`.
 
@@ -317,6 +318,8 @@ event at severity `ERROR`, and it is written at every level, even `error`:
 | Field | Value |
 | --- | --- |
 | `message` | `runnel_panic` |
+| `event` | `runnel_panic`, the same name, so a filter on `event` finds every event |
+| `level` | `ERROR` |
 | `panic_message` | The panic text, at most 512 bytes. Only a panic written with a plain string literal carries it; a panic whose text is formatted at run time, such as `expect` or `unwrap` on a `Result`, carries `null`, because the formatted text can hold data. |
 | `panic_payload` | `static` for a string literal, `formatted` for run-time text, `other` for a payload that is not text |
 | `location` | The `file:line` of the panic |

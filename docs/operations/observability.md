@@ -128,6 +128,89 @@ Instrumented companion commands and tool calls also send an INFO completion reco
 `level`, `severity`, `trace_id` and `span_id`. Human-readable stderr and command results
 remain on their existing channels.
 
+## `runnel serve`: the child, the relay and the events of the service
+
+`runnel serve` with one pipeline runs a `runnel run` child for each request and relays a closed set
+of the child's stderr events to its own stderr. Hosted pipelines of a serve project run in the
+service process and write their events themselves.
+
+**What the child exports.** The child inherits the whole environment of the service. The service
+removes only its own serve token variables (`RUNNEL_SERVE_AUTH_*` and `RUNNEL_TRANSFORM_SERVE_*`)
+and sets `RUNNEL_LOG_LEVEL`, `RUNNEL_TRACEPARENT` and `RUNNEL_TRACESTATE` for that child. Every
+`OTEL_EXPORTER_OTLP_*` variable and `OTEL_RESOURCE_ATTRIBUTES` therefore reaches the child, which
+exports its own spans, metrics and logs; the service does not export the lines it relays a second
+time. This was read in the code (`run_command` in `serve.rs` and `remove_serve_variables`); it was
+not run against a collector.
+
+**Known gap.** In single-pipeline mode the service starts its own metrics and traces only when a
+maintenance block is configured; without one its `Telemetry` is disabled, so `runnel.serve.requests`
+is not exported. The events the service writes itself reach the log export whenever the log
+endpoint is set. `runnel.serve.requests` is not counted by the hosted pipelines of a serve project
+yet: its routes answer through the same code, but the project's own telemetry is not passed to it.
+
+**Relayed events.** The service forwards these events of a child: `runnel_run_lifecycle`,
+`runnel_run_terminal`, `runnel_serve_backoff_skipped`, `runnel_insecure_transport`,
+`runnel_run_progress`, `runnel_partition_retries`, `runnel_quality_checks`,
+`runnel_run_budget_refused`, `runnel_run_dedup_refused`, `runnel_iceberg_full_listing`,
+`runnel_iceberg_publication_pending`, `runnel_events_publication`, `runnel_panic`,
+`runnel_webhook_listening`, `runnel_webhook_counters`, `runnel_run_index_collection`,
+`runnel_raw_folder_refused`, `runnel_flat_parts_publication_pending`,
+`runnel_store_etag_unreadable`, `runnel_partition_states_evicted`,
+`runnel_partition_state_budget_exceeded` and `runnel_file_retry`. Any other event, and any line that
+is not JSON, is dropped.
+
+**Relayed fields.** A forwarded event keeps only fields on the closed list, and each value must have
+its closed shape or the field is dropped (the event stays):
+
+| Field | Kept when |
+| --- | --- |
+| `stream` | printable ASCII, 1 to 256 bytes; on every forwarded event |
+| `history_error` | an object; keeps `failure` (a closed token) and the counts `segment_sequence`, `segments_verified`, `elapsed_ms` |
+| `code`, `limit`, `provider`, `operation`, `storage_class`, `stage` | a closed token (`A-Z a-z 0-9 _ -`, up to 128 bytes) |
+| `remedy`, `operator_action`, `warning` | printable ASCII, up to 512 bytes |
+| `dedup_buffer_limit_bytes`, `deleted`, `failed`, `attempt`, `max_attempts`, `worker_errors`, `unresolved`, `oldest`, `state_bytes`, `limit_bytes` | an unsigned whole number |
+| `spill_configured` | a flag |
+| `object` | printable ASCII, 1 to 256 bytes (an object path, never a URL) |
+
+`unresolved`, `oldest`, `state_bytes`, `limit_bytes` and `warning` are kept only on the two
+partition-state events. On `runnel_store_etag_unreadable` the `reason` is kept when it is one of
+`missing`, `weak` or `unknown form`. On every other event `reason` stays a closed token. A free-text
+`reason`, such as the one of `runnel_raw_folder_refused`, is dropped. The fields of the existing
+list (`run_id`, `pipeline_id`, `error_code`, `component`, `step`, `file_key` and the others) are
+unchanged.
+
+**Events through the shared emitter.** These events now pass the level filter and the log export
+like every other event. Before, each was written straight to stderr and never exported.
+
+| Event | Severity | Fields | When |
+| --- | --- | --- | --- |
+| `runnel_serve_unauthorized` | `WARNING` | `method`, `route`, `reason` (`token_rejected`), `suppressed` | a request failed the token check |
+| `runnel_store_etag_unreadable` | `ERROR` | `provider`, `operation`, `object`, `reason` | an object store client refused an ETag; the line goes to the process's event sink, the one the run index warnings use |
+| `runnel_panic` | `ERROR` | `event`, `level`, `message`, `panic_message`, `panic_payload`, `location`, `run_id`, `pipeline_id` | a panic; the stderr line is written first and always, then the event is exported when the log export is on |
+| `runnel_serve_runtime_unavailable` | `ERROR` | `reason`, `pipeline_id`, `suppressed` | the service answered `500 runtime_unavailable` |
+| `runnel_serve_busy` | `WARNING` | `reason`, `pipeline_id`, `suppressed` | the service answered `503 service_busy` |
+
+`reason` of `runnel_serve_runtime_unavailable` is `handler_panicked` (a handler panicked or was
+cancelled), `run_unavailable` (the child could not be started or its answer could not be read) or
+`status_unavailable` (the `runnel status` child failed). `reason` of `runnel_serve_busy` is
+`probe_pool_full`, `connection_limit`, `request_pool_full`, `status_pool_full` or `run_slots_full`;
+`unspecified` appears for an answer a hosted pipeline built. `pipeline_id` is absent on a serve
+project. The service assigns no request ID, so these events carry none. At most 5 events of each
+kind are written per second; the next one carries `suppressed`, the number held back. The counter
+counts every answer.
+
+`runnel_serve_unauthorized` follows the level filter now: at `--log-level error` it is not written.
+
+**Reading the service log.** With `jq` on the service's stderr:
+
+```sh
+# Every refused or unavailable answer, by reason.
+jq -r 'select(.event=="runnel_serve_busy" or .event=="runnel_serve_runtime_unavailable") | [.event, .reason] | @tsv'
+
+# A child's failed history read, with how far it got.
+jq 'select(.event=="runnel_run_lifecycle" and .state=="failed" and .history_error) | {run_id, stream, code, history_error}'
+```
+
 ## Runnel signals
 
 The root starts before runtime execution and ends after the final lifecycle event. Its start time
@@ -215,6 +298,7 @@ Meter `runnel`.
 | `runnel.stream.freshness.lag` | gauge | `s` | `pipeline_id`, `stream` |
 | `runnel.serve.starts` | counter | `{start}` | `pipeline_id`, `class`, `outcome` (`started`, `skipped_running`, `skipped_busy`, `skipped_backoff`, `coalesced`) |
 | `runnel.serve.runs` | counter | `{run}` | `pipeline_id`, `outcome` (`succeeded`, `failed`) |
+| `runnel.serve.requests` | counter | `{request}` | `outcome` (`ok`, `unauthorized`, `service_busy`, `shutting_down`, `runtime_unavailable`, `not_found`, `invalid_request`, `timeout`, `run_failed`, `other`) |
 | `runnel.maintenance.passes` | counter | `{pass}` | `outcome` (`completed`, `stopped`, `skipped`), `pipeline_id` |
 | `runnel.maintenance.objects.listed` | counter | `{object}` | `pipeline_id` |
 | `runnel.maintenance.objects.deleted` | counter | `{object}` | `pipeline_id` |
@@ -245,6 +329,9 @@ at zero for future timestamps. Initial snapshots have no position-lag sample.
   written to the destination for those files.
 - `runnel.serve.starts` counts admission outcomes for hosted pipeline ticks, requests, and
   follow-ups. `runnel.serve.runs` counts completed hosted runs by terminal outcome.
+  `runnel.serve.requests` counts every request a service of one pipeline answered, by the closed
+  outcome of its status and code; nothing a request carried is a label. See
+  [the serve relay](#runnel-serve-the-child-the-relay-and-the-events-of-the-service).
 - The `runnel.maintenance.*` instruments come from the maintenance tick of `runnel serve`, not from a run;
   see [automatic maintenance](automatic-maintenance.md).
 - A run that fails records no records or objects and no memory estimate or buffer peak, because
