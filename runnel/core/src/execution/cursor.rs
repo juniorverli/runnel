@@ -3,7 +3,9 @@
 use super::compile::{fields_of, optional_option, static_name, string};
 use super::request::OptionField;
 use super::runner::Runner;
-use super::{Clock, ExecutionError, HttpPort, Mode, RecordSink, Result, Stream, SyncMode};
+use super::{
+    Clock, ExecutionError, HttpPort, Mode, PartitionEvictions, RecordSink, Result, Stream, SyncMode,
+};
 use crate::expression::{Context, Template, parse_datetime};
 use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
 use serde_json::{Map, Value};
@@ -789,6 +791,57 @@ pub(super) fn parse_cursor_datetime(cursor: &Cursor, value: &Value) -> Result<Da
         .ok_or(ExecutionError::Response)
 }
 
+/// Why a stream's cursor state could not be produced.
+#[derive(Debug, PartialEq)]
+pub(super) enum PartitionStateError {
+    /// The state does not fit [`crate::commit::MAX_CURSOR_STATE_BYTES`]: one cursor value is
+    /// larger than it, or nothing was left to evict. `state_bytes` is the size that did not fit.
+    Budget {
+        state_bytes: usize,
+    },
+    Failed(ExecutionError),
+}
+
+impl From<ExecutionError> for PartitionStateError {
+    fn from(error: ExecutionError) -> Self {
+        Self::Failed(error)
+    }
+}
+
+impl PartitionStateError {
+    /// The error the run fails with. A state that did not fit is first reported to the sink,
+    /// which says so (`runnel_partition_state_budget_exceeded`); the run's own error stays
+    /// [`ExecutionError::Budget`].
+    pub(super) fn into_execution_error<S: RecordSink + ?Sized>(
+        self,
+        sink: &mut S,
+        stream_index: usize,
+    ) -> ExecutionError {
+        match self {
+            Self::Budget { state_bytes } => {
+                sink.partition_state_budget_exceeded(
+                    stream_index,
+                    state_bytes,
+                    crate::commit::MAX_CURSOR_STATE_BYTES,
+                );
+                ExecutionError::Budget
+            }
+            Self::Failed(error) => error,
+        }
+    }
+}
+
+/// The error of a cursor value that is itself larger than the state bound, or `None` when it fits.
+fn oversized_cursor_value(
+    value: &Value,
+) -> std::result::Result<Option<PartitionStateError>, ExecutionError> {
+    let state_bytes = serde_json::to_vec(value)
+        .map_err(|_| ExecutionError::Response)?
+        .len();
+    Ok((state_bytes > crate::commit::MAX_CURSOR_STATE_BYTES)
+        .then_some(PartitionStateError::Budget { state_bytes }))
+}
+
 impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_, '_, '_, H, C, S> {
     pub(super) fn page_cursor_candidate(
         &self,
@@ -798,24 +851,24 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
         partition: &Map<String, Value>,
         records: &[Value],
         carried: Option<&Value>,
-    ) -> Result<(Option<Value>, usize)> {
+    ) -> std::result::Result<(Option<Value>, PartitionEvictions), PartitionStateError> {
         if parent || !matches!(self.mode, Mode::Extract | Mode::Read) || records.is_empty() {
-            return Ok((None, 0));
+            return Ok((None, PartitionEvictions::default()));
         }
         let Some(selected_position) = self.plan.selected.iter().position(|i| *i == index) else {
-            return Ok((None, 0));
+            return Ok((None, PartitionEvictions::default()));
         };
         if !self.sample_compute_cursor
             && self.plan.selected_modes[selected_position] != SyncMode::Incremental
         {
-            return Ok((None, 0));
+            return Ok((None, PartitionEvictions::default()));
         }
         let cursor = stream
             .cursor
             .as_ref()
             .ok_or(ExecutionError::Configuration)?;
         if cursor.kind == CursorKind::SyncToken {
-            return Ok((None, 0));
+            return Ok((None, PartitionEvictions::default()));
         }
         if stream.partitioned_state() {
             let key = partition_state_key(partition)?;
@@ -875,8 +928,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             }
             let parent_key = self.incremental_parent_key(stream);
             let owed_key = self.owed_state_key_of(index);
-            let before = values.len();
-            let values = fit_partition_states_keeping(
+            let (values, evictions) = fit_partition_states_keeping(
                 values,
                 self.resolved_partition_keys.get(&index),
                 &[
@@ -886,8 +938,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                 ],
                 cursor,
             )?;
-            let evicted = before.saturating_sub(values.len());
-            return Ok((Some(Value::Object(values)), evicted));
+            return Ok((Some(Value::Object(values)), evictions));
         }
         let mut best = carried
             .or_else(|| self.cursor_candidates.get(&index))
@@ -910,14 +961,11 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                 }
             }
             if let Some(value) = &best
-                && serde_json::to_vec(value)
-                    .map_err(|_| ExecutionError::Response)?
-                    .len()
-                    > crate::commit::MAX_CURSOR_STATE_BYTES
+                && let Some(error) = oversized_cursor_value(value)?
             {
-                return Err(ExecutionError::Budget);
+                return Err(error);
             }
-            return Ok((best, 0));
+            return Ok((best, PartitionEvictions::default()));
         }
         let mut best_time = best
             .as_ref()
@@ -938,14 +986,11 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             }
         }
         if let Some(value) = &best
-            && serde_json::to_vec(value)
-                .map_err(|_| ExecutionError::Response)?
-                .len()
-                > crate::commit::MAX_CURSOR_STATE_BYTES
+            && let Some(error) = oversized_cursor_value(value)?
         {
-            return Err(ExecutionError::Budget);
+            return Err(error);
         }
-        Ok((best, 0))
+        Ok((best, PartitionEvictions::default()))
     }
 }
 
@@ -955,13 +1000,16 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
 /// again from the start date when it next appears: records may repeat (an `append_deduped`
 /// destination keeps one per key), but none is skipped, where a map past the bound used to fail
 /// every run. The CDK also drops its oldest partitions past its own limit.
+///
+/// Returns what it dropped by reason (see [`PartitionEvictions`]), and fails with
+/// [`PartitionStateError::Budget`] when what must be kept does not fit by itself.
 #[cfg(test)]
 pub(super) fn fit_partition_states(
     values: Map<String, Value>,
     resolved: Option<&std::collections::BTreeSet<String>>,
     keep: &str,
     cursor: &Cursor,
-) -> Result<Map<String, Value>> {
+) -> std::result::Result<(Map<String, Value>, PartitionEvictions), PartitionStateError> {
     fit_partition_states_keeping(values, resolved, &[Some(keep)], cursor)
 }
 
@@ -972,7 +1020,7 @@ pub(super) fn fit_partition_states_keeping(
     resolved: Option<&std::collections::BTreeSet<String>>,
     keep: &[Option<&str>],
     cursor: &Cursor,
-) -> Result<Map<String, Value>> {
+) -> std::result::Result<(Map<String, Value>, PartitionEvictions), PartitionStateError> {
     let kept = |key: &str| keep.iter().flatten().any(|kept| *kept == key);
     let size = |values: &Map<String, Value>| -> Result<usize> {
         serde_json::to_vec(values)
@@ -980,10 +1028,13 @@ pub(super) fn fit_partition_states_keeping(
             .map_err(|_| ExecutionError::Response)
     };
     if size(&values)? <= crate::commit::MAX_CURSOR_STATE_BYTES {
-        return Ok(values);
+        return Ok((values, PartitionEvictions::default()));
     }
+    let mut evictions = PartitionEvictions::default();
     if let Some(resolved) = resolved {
+        let before = values.len();
         values.retain(|key, _| kept(key) || resolved.contains(key));
+        evictions.unresolved = before.saturating_sub(values.len());
     }
     // Oldest cursor first; a value that cannot be read sorts as the oldest.
     let mut by_age: Vec<(Option<i128>, String)> = values
@@ -1006,9 +1057,10 @@ pub(super) fn fit_partition_states_keeping(
     let mut evicting = by_age.into_iter();
     while total > crate::commit::MAX_CURSOR_STATE_BYTES {
         let Some((_, key)) = evicting.next() else {
-            return Err(ExecutionError::Budget);
+            return Err(PartitionStateError::Budget { state_bytes: total });
         };
         if let Some(value) = values.remove(&key) {
+            evictions.oldest = evictions.oldest.saturating_add(1);
             let entry = serde_json::to_vec(&key)
                 .map_err(|_| ExecutionError::Response)?
                 .len()
@@ -1019,7 +1071,8 @@ pub(super) fn fit_partition_states_keeping(
             total = total.saturating_sub(entry);
         }
     }
-    Ok(values)
+    evictions.state_bytes = total;
+    Ok((values, evictions))
 }
 
 #[cfg(test)]

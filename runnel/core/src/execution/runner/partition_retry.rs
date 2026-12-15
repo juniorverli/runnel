@@ -333,15 +333,15 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
         if !states.is_empty() {
             if let Some(cursor) = stream.cursor.as_ref() {
                 let parent_key = self.incremental_parent_key(stream);
-                let before = states.len();
-                states = execution::cursor::fit_partition_states_keeping(
+                let (fitted, evictions) = execution::cursor::fit_partition_states_keeping(
                     states,
                     self.resolved_partition_keys.get(&index),
                     &[Some(key.as_str()), parent_key.as_deref()],
                     cursor,
-                )?;
-                self.report
-                    .record_partition_evictions(index, before.saturating_sub(states.len()));
+                )
+                .map_err(|error| error.into_execution_error(&mut *self.sink, index))?;
+                states = fitted;
+                self.report.record_partition_evictions(index, evictions);
             }
             self.cursor_candidates.insert(index, Value::Object(states));
         }

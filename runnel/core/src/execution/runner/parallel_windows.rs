@@ -349,8 +349,10 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                         coordinator
                             .report
                             .merge_schema_observations(&output.report.source_schema_observations);
-                        for (&stream, &count) in &output.report.partition_states_evicted_by_stream {
-                            coordinator.report.record_partition_evictions(stream, count);
+                        for (&stream, &evictions) in &output.report.partition_evictions_by_stream {
+                            coordinator
+                                .report
+                                .record_partition_evictions(stream, evictions);
                         }
                         coordinator.take_window(window, output)
                     }
@@ -372,8 +374,8 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             self.report.schemas_validated += report.schemas_validated;
             self.report
                 .merge_schema_observations(&report.source_schema_observations);
-            for (stream, count) in report.partition_states_evicted_by_stream {
-                self.report.record_partition_evictions(stream, count);
+            for (stream, evictions) in report.partition_evictions_by_stream {
+                self.report.record_partition_evictions(stream, evictions);
             }
         }
         self.report.records = self.report.records.saturating_sub(replayed_records);
@@ -428,6 +430,7 @@ fn window_report_snapshot(report: &ExecutionReport) -> ExecutionReport {
         source_schema_observations: report.source_schema_observations.clone(),
         partition_states_evicted: report.partition_states_evicted,
         partition_states_evicted_by_stream: report.partition_states_evicted_by_stream.clone(),
+        partition_evictions_by_stream: report.partition_evictions_by_stream.clone(),
         ..ExecutionReport::default()
     }
 }
