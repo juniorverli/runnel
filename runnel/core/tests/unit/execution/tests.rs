@@ -188,7 +188,7 @@ impl HttpPort for ParallelHttp {
             2
         };
         Ok(HttpResponse {
-            // 400: a failure the CDK's default error mapping does not retry.
+            // 400: a failure the default error mapping does not retry.
             status: if self.fail_other && id == 2 { 400 } else { 200 },
             headers: BTreeMap::new(),
             body: serde_json::to_vec(&json!({"items":[{"id":id}]})).unwrap(),
@@ -1258,7 +1258,7 @@ fn source_adapter_read_failure_keeps_async_job_available_for_recovery() {
             br#"{"status":"DONE","download_url":"https://files.example.invalid/job.json"}"#
                 .to_vec(),
         ),
-        // A download the CDK would not retry.
+        // A download that is not retried.
         (400, Vec::new()),
     ]);
     let limits = Limits::default();
@@ -2632,7 +2632,7 @@ fn a_list_router_may_write_its_values_in_the_manifest() {
 }
 
 #[test]
-fn a_request_template_reads_the_page_token_as_the_cdk_names_it() {
+fn a_request_template_reads_the_page_token_by_its_manifest_name() {
     let (mut s, c) = documents();
     s["streams"][0]["retriever"]["paginator"] = paginator("PageIncrement");
     s["streams"][0]["retriever"]["requester"]["request_parameters"] =
@@ -2679,7 +2679,7 @@ fn a_record_filter_may_be_a_template_of_statements_ending_in_one_expression() {
 }
 
 #[test]
-fn an_absent_or_falsy_dpath_value_is_an_empty_page_as_in_the_cdk() {
+fn an_absent_or_falsy_dpath_value_is_an_empty_page() {
     let (source, pipeline) = documents();
     let plan = compile(&source, &pipeline).unwrap();
     for body in [
@@ -2779,7 +2779,7 @@ fn an_empty_json_body_sends_no_body_on_any_method() {
         .0
         .unwrap();
     assert!(http.requests[0].body.is_none());
-    // A non-empty body on a GET is sent, as the CDK sends it (calendly, close-com, dremio).
+    // A non-empty body on a GET is sent (calendly, close-com, dremio).
     source["streams"][0]["retriever"]["requester"]["request_body_json"] = json!({"a":1});
     let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(200, json!({"items":[{"id":1}]}))]);
@@ -2827,7 +2827,7 @@ fn a_cursor_paginator_without_a_token_option_reads_one_page_and_never_repeats_a_
     let (result, _) = run(&plan, &mut http, Mode::Extract, &Limits::default());
     assert!(result.is_err());
     assert_eq!(http.requests.len(), 1, "no repeated request");
-    // An increment may leave it out too, as the CDK does (see
+    // An increment may leave it out too (see
     // `an_increment_paginator_may_name_no_page_token_option`).
     source["streams"][0]["retriever"]["paginator"] = json!({
         "type":"DefaultPaginator",
@@ -2859,7 +2859,7 @@ fn a_filter_can_shape_a_header_a_query_value_a_url_or_a_path_but_never_with_a_se
         http.requests[0].headers.get("x-id").map(String::as_str),
         Some("ACME")
     );
-    // A URL or a path may be computed too, as in the CDK; the rendered URL is still checked
+    // A URL or a path may be computed too; the rendered URL is still checked
     // whole, and a secret key in it is still refused.
     for (field, value) in [
         (
@@ -2988,7 +2988,7 @@ fn a_parent_extra_field_is_readable_in_the_child_slice_but_is_not_its_identity()
 #[test]
 fn a_parent_is_read_in_full_even_when_it_has_a_committed_cursor() {
     // `incremental_dependency` is not stored, so a parent is read from its start date each run
-    // (the CDK without the flag does the same); a committed cursor of the parent's own,
+    // (without the flag the same holds); a committed cursor of the parent's own,
     // from when it was selected itself, must not narrow what the child's partitions are.
     let (mut source, mut pipeline) = documents();
     source["streams"][0]["retriever"]["partition_router"] = json!({
@@ -3424,7 +3424,7 @@ fn selected_cursor_checkpoints_use_plan_identity_and_reject_wrong_streams() {
 }
 
 fn paginator(kind: &str) -> Value {
-    // Only `PageIncrement` declares `start_from_page` in the pinned schema.
+    // Only `PageIncrement` declares `start_from_page` in the `runnel/v1` manifest schema.
     let mut strategy = json!({"type":kind,"page_size":2,"inject_on_first_request":true});
     if kind == "PageIncrement" {
         strategy["start_from_page"] = json!(1);
@@ -3907,8 +3907,8 @@ fn schema_normalization_is_disabled_when_omitted_and_filtering_precedes_transfor
     });
     pipeline["streams"][0]["sync_mode"] = "incremental".into();
     let plan = compile(&source, &pipeline).unwrap();
-    // A server-side incremental stream filters before transforming, as in the
-    // pinned CDK; only an explicit `true` reorders.
+    // A server-side incremental stream filters before transforming;
+    // only an explicit `true` reorders.
     assert!(!plan.streams[0].transform_before_filtering);
     source["streams"][0]["retriever"]["record_selector"]["transform_before_filtering"] =
         true.into();
@@ -4625,9 +4625,9 @@ fn pagination_reset_drops_only_as_many_identical_records_as_it_emitted() {
 }
 
 #[test]
-fn a_reset_limit_smaller_than_the_records_at_one_cursor_value_fails_as_the_cdk_does() {
-    // The CDK's tracker counts the re-sent records too; a restart that cannot move past
-    // the floor raises, and so does Runnel.
+fn a_reset_limit_smaller_than_the_records_at_one_cursor_value_fails() {
+    // The tracker counts the re-sent records too; a restart that cannot move past
+    // the floor raises.
     let (source, pipeline) = split_reset_source(json!({
         "type":"PaginationReset",
         "action":"SPLIT_USING_CURSOR",
@@ -4708,7 +4708,7 @@ fn a_min_max_datetime_may_not_use_the_epoch_millisecond_format() {
 }
 
 #[test]
-fn pagination_reset_without_a_paginator_fails_compilation_and_a_reset_rule_defaults_to_the_cdks_tracker()
+fn pagination_reset_without_a_paginator_fails_compilation_and_a_reset_rule_defaults_to_the_first_page()
  {
     let (mut source, pipeline) = documents();
     source["streams"][0]["retriever"]["pagination_reset"] = json!({
@@ -4729,7 +4729,7 @@ fn pagination_reset_without_a_paginator_fails_compilation_and_a_reset_rule_defau
         .as_object_mut()
         .unwrap()
         .remove("pagination_reset");
-    // The CDK's default `PaginationTracker` resets to the first page, so a `RESET_PAGINATION` rule
+    // The default pagination reset restarts at the first page, so a `RESET_PAGINATION` rule
     // needs no `pagination_reset` beside it; without a paginator there is nothing to reset.
     assert!(compile(&source, &pipeline).is_ok());
     source["streams"][0]["retriever"]
@@ -5013,7 +5013,7 @@ fn a_partition_value_can_build_the_request_path_and_now_utc_can_end_a_window() {
 }
 
 #[test]
-fn a_path_may_read_a_config_key_nobody_set_and_the_cdk_renders_it_empty() {
+fn a_path_may_read_a_config_key_nobody_set_and_it_renders_empty() {
     // The fixture omits the configured variety, so the query value renders as empty.
     let (mut source, pipeline) = documents();
     source["streams"][0]["retriever"]["requester"]["path"] =
@@ -5452,7 +5452,7 @@ fn client_side_incremental_keeps_only_records_inside_the_window() {
     let (records, _) = read_with_state(&plan, &mut http, None);
     let ids: Vec<_> = records.iter().map(|r| r["id"].as_i64().unwrap()).collect();
     assert_eq!(ids, vec![1, 2, 3]);
-    // The filter keeps a record it cannot place in the window, as the CDK does, and the
+    // The filter keeps a record it cannot place in the window, and the
     // record is synced without moving the cursor.
     let mut http = Http::new(vec![(200, json!({"items":[{"id":5}]}))]);
     let mut sink = Sink::default();
@@ -5481,7 +5481,7 @@ fn client_side_incremental_keeps_only_records_inside_the_window() {
 
 #[test]
 fn a_start_date_is_held_between_its_minimum_and_maximum() {
-    // The CDK raises a date below `min_datetime` to it and lowers one above `max_datetime`.
+    // A date below `min_datetime` is raised to it and lowers one above `max_datetime`.
     for (datetime, min, max, expected) in [
         (
             "2026-01-01",
@@ -5614,7 +5614,7 @@ fn an_epoch_millisecond_cursor_reads_writes_and_filters_in_milliseconds() {
         "{}",
         http.requests[0].url
     );
-    // `%ms` is the CDK's own format for epoch milliseconds, and `format_datetime` writes it too.
+    // `%ms` is the format for epoch milliseconds, and `format_datetime` writes it too.
     assert!(
         crate::expression::Template::parse("{{ format_datetime('2010-01-01T00:00:00Z', '%ms') }}")
             .is_ok()
@@ -5623,7 +5623,7 @@ fn an_epoch_millisecond_cursor_reads_writes_and_filters_in_milliseconds() {
 
 #[test]
 fn the_cursor_format_is_always_a_format_the_cursor_reads() {
-    // The CDK appends `datetime_format` to `cursor_datetime_formats`: a state it wrote itself
+    // `datetime_format` is appended to `cursor_datetime_formats`: a state it wrote itself
     // reads back even when the records come in another format.
     let (mut source, pipeline) = client_side_source();
     source["streams"][0]["incremental_sync"]["datetime_format"] = json!("%Y-%m-%dT%H:%M:%SZ");
@@ -5752,7 +5752,7 @@ fn an_added_field_can_hold_the_run_clock() {
     let records = &sink.pages[0].1;
     assert_eq!(records.len(), 2);
     for record in records {
-        // As the CDK writes a datetime: `str(datetime)` of the run clock.
+        // A datetime is written as `str(datetime)` of the run clock.
         let stamp = record["stamp"].as_str().unwrap();
         assert_eq!(&stamp[10..11], " ", "{stamp}");
         assert_eq!(
@@ -5942,7 +5942,7 @@ fn a_response_filter_may_match_by_a_predicate_over_the_body_and_headers() {
 
 #[test]
 fn an_ignore_rule_never_drops_a_successful_response() {
-    // The CDK parses a response whose status is 2xx whatever the filter says: IGNORE only
+    // A response whose status is 2xx is parsed whatever the filter says: IGNORE only
     // applies to a failure, so a predicate cannot make a good page disappear.
     let (source, pipeline) = predicate_source(json!([
         {"type":"HttpResponseFilter","predicate":"{{ response['note'] == 'partial' }}","action":"IGNORE"}
@@ -5960,7 +5960,7 @@ fn an_ignore_rule_never_drops_a_successful_response() {
 }
 
 #[test]
-fn a_predicate_reads_a_false_looking_string_as_false_like_the_cdk() {
+fn a_predicate_reads_a_false_looking_string_as_false() {
     let (source, pipeline) = predicate_source(json!([
         {"type":"HttpResponseFilter","predicate":"{{ response['flag'] }}","action":"IGNORE"}
     ]));
@@ -6038,7 +6038,7 @@ fn an_incremental_child_reads_a_repeated_list_value_once() {
 
 #[test]
 fn a_response_filter_with_no_condition_never_matches_and_a_bad_predicate_is_refused() {
-    // The CDK builds such a filter and it matches nothing.
+    // Such a filter is built and it matches nothing.
     let (source, pipeline) = predicate_source(json!([
         {"type":"HttpResponseFilter","action":"IGNORE","error_message":"{{ response.code == 2401 }}"}
     ]));
@@ -6282,7 +6282,7 @@ fn request_options_may_inject_into_the_json_body() {
 #[test]
 fn request_options_may_inject_into_a_form_body() {
     let (mut s, c) = documents();
-    // As the CDK sends it, even for a GET (gutendex, k6-cloud, secoda): a form-encoded body.
+    // Sent even for a GET (gutendex, k6-cloud, secoda): a form-encoded body.
     s["streams"][0]["retriever"]["paginator"] = json!({
         "type":"DefaultPaginator",
         "pagination_strategy":{"type":"PageIncrement","page_size":2,"start_from_page":1,"inject_on_first_request":true},
@@ -6341,7 +6341,7 @@ fn request_options_may_inject_into_a_form_body() {
     assert!(compile(&path, &c).is_err());
 }
 #[test]
-fn a_page_size_pasted_into_a_request_option_is_ignored_as_the_cdk_ignores_it() {
+fn a_page_size_pasted_into_a_request_option_is_ignored() {
     let sized = |stray: Value| {
         let (mut s, c) = documents();
         s["streams"][0]["retriever"]["paginator"] = json!({
@@ -6353,12 +6353,12 @@ fn a_page_size_pasted_into_a_request_option_is_ignored_as_the_cdk_ignores_it() {
         compile(&s, &c).is_ok()
     };
     assert!(sized(json!(1)));
-    // Only a plain number: a template or text could carry a value the CDK would evaluate.
+    // Only a plain number: a template or text could carry a value that evaluates.
     assert!(!sized(json!("{{ config['x'] }}")));
     assert!(!sized(json!("1")));
 }
 #[test]
-fn an_initial_token_written_in_a_cursor_strategy_is_ignored_as_the_cdk_ignores_it() {
+fn an_initial_token_written_in_a_cursor_strategy_is_ignored() {
     let with = |token: Value| {
         let (mut s, c) = cursor_documents("{{ response.next }}", query_token("cursor"));
         s["streams"][0]["retriever"]["paginator"]["pagination_strategy"]["initial_token"] = token;
@@ -6492,7 +6492,7 @@ fn a_cursor_may_name_its_slice_bounds_by_their_default_or_leave_them_empty() {
         });
         compile(&source, &pipeline).is_ok()
     };
-    // claude, dust and mntn write an empty text: the CDK reads `"" or "start_time"`.
+    // claude, dust and mntn write an empty text: it reads as `"" or "start_time"`.
     assert!(compiled(json!(""), json!("")));
     assert!(compiled(json!("start_time"), json!("end_time")));
     // Another name would rename what a template reads: refused, not guessed.
@@ -6502,8 +6502,7 @@ fn a_cursor_may_name_its_slice_bounds_by_their_default_or_leave_them_empty() {
 }
 
 #[test]
-fn a_header_or_request_parameters_pasted_into_an_authenticator_are_ignored_as_the_cdk_ignores_them()
-{
+fn a_header_or_request_parameters_pasted_into_an_authenticator_are_ignored() {
     let (mut source, mut pipeline) = documents();
     pipeline["secrets"] = json!({"api_key":"projects/test/secrets/key/versions/latest"});
     pipeline["config"] = json!({"workspace_id":"w1"});
@@ -6626,7 +6625,7 @@ fn a_request_parameter_that_reads_a_list_repeats_its_key_as_requests_does() {
 
 #[test]
 fn a_spec_may_carry_a_changelog_url_and_the_legacy_auth_specification() {
-    // lever-hiring: neither is in the pinned `Spec`, the CDK drops both; the compiler must too.
+    // lever-hiring: neither is in the `Spec`, both are dropped; the compiler must too.
     let compiled = |extra: (&str, Value)| {
         let (mut source, pipeline) = documents();
         source["spec"] = json!({"type":"Spec","connection_specification":{"type":"object"}});
@@ -6659,7 +6658,7 @@ fn a_spec_may_carry_a_changelog_url_and_the_legacy_auth_specification() {
 #[test]
 fn a_schema_that_is_not_valid_json_schema_does_not_stop_the_stream() {
     // freshbooks writes `["null", "null"]`, bunny-inc writes `int` and `timestamp_without_timezone`
-    // as types: the CDK passes the schema on and never validates a record against it.
+    // as types: the schema is passed on and a record is never validated against it.
     for (label, id_type) in [
         ("repeated type", json!(["integer", "integer"])),
         ("unknown type", json!(["int", "null"])),
@@ -6824,7 +6823,7 @@ fn a_block_over_plain_config_may_sit_beside_a_plain_secret_read_in_a_path() {
 
 #[test]
 fn request_body_data_is_the_older_form_body() {
-    // bing-ads, ebay, keka, pardot, senseforce write the CDK's older `request_body_data`.
+    // bing-ads, ebay, keka, pardot, senseforce write the older `request_body_data`.
     let (mut source, mut pipeline) = documents();
     pipeline["config"] = json!({"region":"eu"});
     fn requester(source: &mut Value) -> &mut Value {
@@ -6978,7 +6977,7 @@ fn basic_auth_reads_a_password_from_an_undefined_key_as_empty() {
     pipeline["config"] = json!({"user":"alice"});
     pipeline["secrets"] = json!({"api_key":"projects/test/secrets/key/versions/latest"});
     // A Basic password reading an undeclared key (such as `password: "{{ config['nothing'] }}"`)
-    // renders in the CDK as empty text, so only the API key is sent.
+    // renders as empty text, so only the API key is sent.
     source["streams"][0]["retriever"]["requester"]["authenticator"] = json!({
         "type":"BasicHttpAuthenticator",
         "username":"{{ config['api_key'] }}",
@@ -8652,7 +8651,7 @@ fn response_directed_retry_delay_is_rejected_during_compilation() {
         "type":"DefaultErrorHandler",
         "response_filters":[{"type":"HttpResponseFilter","http_codes":[503],"action":"RETRY"}],
         // Response-directed waits are supported; a field outside the
-        // pinned schema's subset still rejects the strategy.
+        // `runnel/v1` manifest schema's subset still rejects the strategy.
         "backoff_strategies":[{"type":"WaitTimeFromHeader","header":"Retry-After","jitter_range_in_seconds":1}]
     });
     assert!(matches!(
@@ -9058,7 +9057,7 @@ fn dynamic_schema_loader_uses_one_bounded_sample_before_data_and_validates_rows(
         (200, json!({"items":[{"id":"not-an-integer"}]})),
     ]);
     let (outcome, sink) = run(&plan, &mut http, Mode::Extract, &Limits::default());
-    // The CDK never validates records against the schema, so a mismatching row is emitted.
+    // Records are never validated against the schema, so a mismatching row is emitted.
     let outcome = outcome.unwrap();
     assert_eq!(sink.pages[0].1, vec![json!({"id":"not-an-integer"})]);
     assert_eq!(outcome.report.schemas_validated, 0);
@@ -9949,7 +9948,7 @@ fn a_global_substream_cursor_keeps_one_value_for_every_partition() {
 
 #[test]
 fn a_template_may_read_a_slice_key_or_parameter_the_stream_does_not_declare() {
-    // As in the CDK, where such a name is undefined and renders as nothing: ynab's
+    // Such a name is undefined and renders as nothing: ynab's
     // `stream_partition.category_id` with no router, flexport's `parameters.path`, insightly's
     // `stream_interval['start_date']`, opsgenie's `stream_partition['id']` beside `user_id`.
     let (mut s, c) = documents();
@@ -10081,7 +10080,7 @@ fn a_string_request_body_data_is_sent_as_written_once_rendered() {
 }
 
 #[test]
-fn a_body_text_that_is_a_whole_literal_is_that_object_as_the_cdk_reads_it() {
+fn a_body_text_that_is_a_whole_literal_is_that_object() {
     let (mut s, c) = documents();
     let requester = &mut s["streams"][0]["retriever"]["requester"];
     requester["http_method"] = json!("POST");
@@ -10105,7 +10104,7 @@ fn a_body_text_that_is_a_whole_literal_is_that_object_as_the_cdk_reads_it() {
 #[test]
 fn a_cursor_granularity_may_be_zero_or_whole_months() {
     // `PT0S` (quickbooks, twitter): windows share their boundary day. `P1M` beside a `P1M` step
-    // (app-store-connect) makes each window one instant, as the CDK computes `next - granularity`.
+    // (app-store-connect) makes each window one instant (`next - granularity`).
     for (step, granularity, end, windows) in [
         (
             "P1D",
@@ -10328,7 +10327,7 @@ fn a_record_without_a_cursor_value_is_emitted_and_does_not_move_the_state() {
         "datetime_format":"%Y-%m-%d", "start_datetime":"2026-09-01"
     });
     let plan = compile(&source, &pipeline).unwrap();
-    // As the CDK's cursor: the record is synced, and the state comes from the records that
+    // The record is synced, and the state comes from the records that
     // carry a cursor value (here, none).
     let mut http = Http::new(vec![(
         200,
@@ -10437,8 +10436,8 @@ fn budget_exhaustion_and_invalid_pages_never_admit_partial_page() {
 }
 #[test]
 fn a_request_that_gets_no_answer_is_retried_under_the_handlers_attempts() {
-    // A reset connection or a timeout (the fake's `Http` when it has no reply) is retried as the
-    // CDK retries a `RequestException`, then the page arrives.
+    // A reset connection or a timeout (the fake's `Http` when it has no reply) is retried as a
+    // `RequestException` is, then the page arrives.
     let (mut s, c) = documents();
     s["streams"][0]["retriever"]["requester"]["error_handler"] = json!({
         "type":"DefaultErrorHandler","max_retries":2,
@@ -10533,9 +10532,9 @@ impl HttpPort for FlakyHttp {
 }
 
 #[test]
-fn an_unfiltered_429_or_5xx_is_retried_as_the_cdk_default_mapping_and_the_deadline_bounds_it() {
-    // A requester with no error handler retries 408, 429, 500, 502, 503 and 504, as the CDK's
-    // `DEFAULT_ERROR_MAPPING` does; unmapped failures use the CDK fallback.
+fn an_unfiltered_429_or_5xx_is_retried_by_the_default_mapping_and_the_deadline_bounds_it() {
+    // A requester with no error handler retries 408, 429, 500, 502, 503 and 504, as the
+    // default error mapping does; unmapped failures use its fallback.
     let (mut s, c) = documents();
     let plan = compile(&s, &c).unwrap();
     for status in [408, 429, 500, 502, 503, 504, 409, 422, 501, 599] {
@@ -10970,7 +10969,7 @@ fn request_path_follows_the_link_header_and_keeps_its_encoded_query() {
 
 #[test]
 fn a_request_path_token_option_ignores_the_option_fields_a_manifest_writes_beside_it() {
-    // short-io writes `inject_into` and `field_name` on a `RequestPath`. The CDK's `RequestPath`
+    // short-io writes `inject_into` and `field_name` on a `RequestPath`. A `RequestPath`
     // has neither, never reads them and sends the next link as the whole request path.
     let (s, c) = cursor_documents(
         "{{ response['nextPageToken'] }}",
@@ -11039,7 +11038,7 @@ fn cursor_token_can_be_a_top_level_json_body_field_on_post() {
         "a number stays a number"
     );
 
-    // The CDK sends the body on a GET too: the token is the whole body from page two on.
+    // The body is sent on a GET too: the token is the whole body from page two on.
     let (get, c) = cursor_documents(
         "{{ response.next }}",
         json!({"type":"RequestOption","inject_into":"body_json","field_name":"after"}),
@@ -11084,7 +11083,7 @@ fn cursor_pagination_stops_on_missing_null_or_empty_tokens() {
 
 #[test]
 fn cursor_pagination_follows_a_token_past_a_page_with_no_kept_records() {
-    // The CDK's `CursorPaginationStrategy` stops only on a stop condition or an empty token.
+    // A `CursorPaginationStrategy` stops only on a stop condition or an empty token.
     let (mut s, c) = cursor_documents("{{ response.next }}", query_token("cursor"));
     s["streams"][0]["retriever"]["record_selector"]["record_filter"] =
         json!({"type":"RecordFilter","condition":"{{ record['id'] > 1 }}"});
@@ -11132,7 +11131,7 @@ fn cursor_pagination_stops_on_the_stop_condition_and_page_size_only_sizes_reques
     strategy["page_size"] = 2.into();
     s["streams"][0]["retriever"]["paginator"]["page_size_option"] = query_token("limit");
     let plan = compile(&s, &c).unwrap();
-    // A page shorter than `page_size` with a token is followed, as in the CDK.
+    // A page shorter than `page_size` with a token is followed.
     let mut http = Http::new(vec![
         (200, json!({"items":[{"id":1}],"next":"p2"})),
         (200, json!({"items":[{"id":3}],"next":null})),
@@ -11455,7 +11454,7 @@ fn next_url_query_keys_drop_equal_runnel_values_and_reject_conflicts() {
 }
 
 #[test]
-fn stop_conditions_use_the_cdk_boolean_falsy_set_and_missing_membership_is_false() {
+fn stop_conditions_use_the_boolean_falsy_set_and_missing_membership_is_false() {
     for (done, stops) in [
         (json!("false"), false),
         (json!("False"), false),
@@ -11930,7 +11929,7 @@ fn a_response_filter_may_match_by_text_in_the_body_with_no_status_listed() {
 
 #[test]
 fn an_empty_error_message_text_never_matches_and_a_pasted_backoff_is_ignored() {
-    // The CDK tests `if not self.error_message_contains`; a filter with a status still applies.
+    // An empty `error_message_contains` never matches; a filter with a status still applies.
     let (source, pipeline) = predicate_source(json!([
         {"type":"HttpResponseFilter","action":"IGNORE","http_codes":[404],"error_message_contains":""},
         {"type":"HttpResponseFilter","action":"IGNORE","error_message_contains":""},
@@ -12066,7 +12065,7 @@ fn a_parent_written_inline_needs_no_entry_in_streams() {
 }
 
 #[test]
-fn an_absent_or_empty_request_option_is_left_out_as_the_cdk_does() {
+fn an_absent_or_empty_request_option_is_left_out() {
     for (config, expected_url_part, absent) in [
         (json!({"q":"x y"}), "q=x+y", false),
         (json!({}), "q=", true),

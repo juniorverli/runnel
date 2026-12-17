@@ -2,7 +2,7 @@ use super::*;
 use serde_json::json;
 
 #[test]
-fn the_cdks_three_digit_millisecond_directive_is_read_and_accepted() {
+fn the_three_digit_millisecond_directive_is_read_and_accepted() {
     let format = "%Y-%m-%dT%H:%M:%S.%_msZ";
     assert!(cursor_format_ok(format));
     assert!(cursor_format_ok("%Y-%m-%dT%H:%M:%S.%_ms%z"));

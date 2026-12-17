@@ -1,6 +1,6 @@
-//! Original fixtures for the CDK 7.45 client-side/data-feed lookback contract.
-//! Filtering follows ConcurrentCursor.should_be_synced and sequential state conversion.
-//! Unlike CDK 7.45, a future-only page does not stop a descending data feed; the Rust
+//! Original fixtures for the client-side/data-feed lookback contract.
+//! Filtering follows the cursor's sync rule and sequential state conversion.
+//! A future-only page does not stop a descending data feed; the Rust
 //! commit tests below also exercise Runnel's publication boundary.
 use super::*;
 

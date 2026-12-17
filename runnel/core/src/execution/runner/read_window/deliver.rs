@@ -41,7 +41,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                 .rows_outside_range
                 .saturating_add(outside_range as u64);
         }
-        // What the record selector yielded, as the CDK's paginator and pagination
+        // What the record selector yielded, as the paginator and pagination
         // tracker count it, with the records a split reset re-sent.
         let page_records = records.len() + dropped_after_reset;
         if !parent && let Some(sample_limit) = self.sample_max_records {
@@ -187,7 +187,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
         if !parent && self.sample_max_records.is_some() {
             self.sample_records_taken = self.sample_records_taken.saturating_add(record_count);
         }
-        // A source-schema mismatch does not suppress a record (as in the CDK).
+        // A source-schema mismatch does not suppress a record.
         if let Some(observation) = source_schema_observation {
             self.report.schemas_validated += observation.matching;
             self.report

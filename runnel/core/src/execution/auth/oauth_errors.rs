@@ -1,4 +1,4 @@
-//! The pinned CDK's OAuth refresh-error gate, shared by validation and execution.
+//! The OAuth refresh-error gate, shared by validation and execution.
 //!
 //! Custom messages are checked as data but deliberately not retained. Provider and
 //! manifest text must never enter Runnel's bounded HTTP diagnostics.
@@ -61,7 +61,7 @@ fn triple(
     })
 }
 
-/// Validate both locations, select the whole nonempty triple, or apply CDK defaults.
+/// Validate both locations, select the whole nonempty triple, or apply the default classifier.
 pub(crate) fn oauth_error_classifier(
     auth: &Value,
 ) -> std::result::Result<OAuthErrorClassifier, OAuthIssue> {

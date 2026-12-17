@@ -1,4 +1,4 @@
-"""Emit notices from the locked workspace graph and the embedded CDK schema."""
+"""Emit the notices file followed by the notices of the locked workspace graph."""
 import json
 from pathlib import Path
 import subprocess

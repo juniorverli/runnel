@@ -512,7 +512,7 @@ pub enum ExecutionError {
     /// A response filter requested a bounded pagination reset.
     PaginationResetRequested,
     /// A response filter chose `IGNORE`: the response yields no records and the
-    /// stream moves on, as the pinned CDK does. Never reaches the caller.
+    /// stream moves on. Never reaches the caller.
     ResponseIgnored,
     IncompletePagination,
     /// Pagination reset could not advance the cursor window safely.

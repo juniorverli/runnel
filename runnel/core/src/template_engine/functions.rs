@@ -1,4 +1,4 @@
-//! What the engine offers a template: the CDK's macros and filters, the Python methods manifests
+//! What the engine offers a template: the template functions and filters, the Python methods manifests
 //! call on text, mappings and lists, and the four operator functions the compiled program calls.
 //! The clock reaches a macro only through the run's clock (`__runnel_now`), and a record
 //! environment has no clock and no random macro at all.
@@ -241,7 +241,7 @@ fn mul(left: &Value, right: &Value) -> Out {
 }
 
 /// Python's ordering: numbers, text, lists and the dates of one kind. Values of unrelated kinds do not
-/// order (a `TypeError` in Python), and an undefined value is an undefined read, which the CDK reads
+/// order (a `TypeError` in Python), and an undefined value is an undefined read, which reads
 /// as "no value".
 fn order(left: &Value, right: &Value) -> Result<std::cmp::Ordering, Error> {
     let unordered = || fail("values cannot be ordered");
@@ -533,19 +533,19 @@ fn format_datetime_of(args: &[Value]) -> Out {
     } else {
         return Err(fail("expected a date"));
     };
-    // A datetime is formatted with plain `strftime`; text and epochs go through the CDK's
-    // `DatetimeParser.format`, which knows its own epoch codes.
+    // A datetime is formatted with plain `strftime`; text and epochs go through
+    // the datetime formatter, which knows its own epoch codes.
     Ok(Value::from(if from_moment {
         strftime(&dt, &format)?
     } else {
-        cdk_format(&dt, &format)?
+        epoch_format(&dt, &format)?
     }))
 }
 
-/// The CDK's `DatetimeParser.format`: whole-format epoch codes (`%s`, `%s_as_float`,
+/// The datetime formatter: whole-format epoch codes (`%s`, `%s_as_float`,
 /// `%epoch_microseconds`, `%ms`), `%_ms` as three digits of milliseconds anywhere, and `strftime`
 /// for the rest.
-fn cdk_format(dt: &DateTime<FixedOffset>, format: &str) -> Result<String, Error> {
+fn epoch_format(dt: &DateTime<FixedOffset>, format: &str) -> Result<String, Error> {
     // `int(dt.timestamp() * n)`: truncated toward zero, as Python's `int` does.
     let micros = dt.timestamp_micros();
     Ok(match format {
@@ -641,7 +641,7 @@ fn base64decode(value: Value) -> Out {
         .map_err(|_| fail("not text"))
 }
 
-/// The CDK's `string` filter: text as it is, any other value as the JSON Python's `json.dumps`
+/// The `string` filter: text as it is, any other value as the JSON Python's `json.dumps`
 /// writes.
 fn string_filter(value: Value) -> Out {
     // Jinja's undefined is an empty text to a text filter.
@@ -767,7 +767,7 @@ fn python_replacement(template: &str) -> Result<String, Error> {
     Ok(out)
 }
 
-/// `hmac(value, key, hash_type='sha256')`, the only type the CDK allows.
+/// `hmac(value, key, hash_type='sha256')`, the only type allowed.
 fn hmac(value: Value, key: Value, args: Rest<ValueOrKwargs>) -> Out {
     let args = args.into_values();
     if let Some(kind) = optional(&args, 0, "hash_type")

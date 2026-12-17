@@ -23,8 +23,8 @@ thread_local! {
 
 /// The names every template may read.
 const REQUEST_NAMES: &[&str] = &[
-    // A component's `$parameters`: empty where none were declared, so a read of one reads nothing,
-    // as in the CDK (one provider's `parameters.path`, another's `parameters['name']`).
+    // A component's `$parameters`: empty where none were declared, so a read of one reads nothing
+    // (one provider's `parameters.path`, another's `parameters['name']`).
     "parameters",
     "next_page_token",
     "stream_partition",
@@ -117,7 +117,7 @@ impl EnginePart {
         Self::compile(source, &variables, Profile::Request)
     }
 
-    /// A config-normalization condition: the CDK also hands it the `value` a field is about to
+    /// A config-normalization condition: it is also given the `value` a field is about to
     /// take, which `evaluate` reads from the page's last record.
     pub(super) fn parse_condition(source: &str) -> std::result::Result<Self, Refusal> {
         Self::compile(source, &["value"], Profile::Request)
@@ -241,14 +241,14 @@ impl EnginePart {
         Ok(value)
     }
 
-    /// The names a CDK template reads, from the context and, where there is one, the page.
+    /// The names a template reads, from the context and, where there is one, the page.
     fn inputs(ctx: &Context<'_>, page: Option<&Page<'_>>) -> Result<Inputs> {
         let mut inputs = Inputs::new(ctx.now);
         // The page token is the request's, not part of the partition a template reads.
         let mut visible = ctx.partition.clone();
         let token = visible.remove(super::NEXT_PAGE_TOKEN);
         let partition = to_val(&visible)?;
-        // The CDK's `next_page_token` is a mapping once a page was read and `None` before.
+        // `next_page_token` is a mapping once a page was read and `None` before.
         let wrapped = token.map_or(Value::Null, |token| {
             Value::Object(Map::from_iter([("next_page_token".to_owned(), token)]))
         });
@@ -257,7 +257,7 @@ impl EnginePart {
         inputs.insert("config", to_val(ctx.config)?);
         inputs.insert("parameters", from(&Value::Object(Map::new()))?);
         inputs.insert("stream_partition", partition);
-        // The CDK's slice carries the interval beside the partition: `stream_slice.start_time`.
+        // The slice carries the interval beside the partition: `stream_slice.start_time`.
         let mut slice = visible.clone();
         for (key, value) in ctx.interval {
             slice.entry(key.clone()).or_insert_with(|| value.clone());
@@ -283,7 +283,7 @@ impl EnginePart {
                 "last_page_size",
                 Engine::from(i64::try_from(page.last_page_size).map_err(|_| invalid())?),
             );
-            // The CDK's token of the page being read, `None` on the first page.
+            // The token of the page being read, `None` on the first page.
             inputs.insert(
                 "last_page_token_value",
                 page.last_page_token_value
@@ -300,7 +300,7 @@ impl EnginePart {
     }
 
     /// A lone `{{ expression }}` keeps its type, anything else is text. A name or key that is not
-    /// there, used as a value, is "no value" to the CDK, and so it is here.
+    /// there, used as a value, is "no value".
     pub(super) fn evaluate(&self, ctx: &Context<'_>, page: Option<&Page<'_>>) -> Result<Value> {
         self.evaluate_with(&Self::inputs(ctx, page)?)
     }

@@ -56,7 +56,7 @@ fn shared_budget_state_enforces_one_rate_window_across_workers() {
 }
 
 #[test]
-fn a_matcher_that_names_a_template_never_matches_as_in_the_cdk() {
+fn a_matcher_that_names_a_template_never_matches() {
     let policy = |matcher: serde_json::Value| {
         api_budget(
             &serde_json::json!({
@@ -79,7 +79,7 @@ fn a_matcher_that_names_a_template_never_matches_as_in_the_cdk() {
         json_rpc_id: None,
         transport: Default::default(),
     };
-    // The CDK reads a matcher as written, so a template stays text and equals no request URL.
+    // A matcher is read as written, so a template stays text and equals no request URL.
     for matcher in [
         serde_json::json!({"method":"GET","url_base":"https://{{ config['domain'] }}/api/v2/"}),
         serde_json::json!({"method":"GET","url_base":"{{ config['subdomain'] }}","url_path_pattern":".*"}),

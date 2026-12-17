@@ -2,14 +2,14 @@
 //! and the bounded wait before a retry.
 //!
 //! A `DefaultErrorHandler` declares up to [`MAX_STRATEGIES`] backoff
-//! strategies. As in the CDK, the first one that yields a wait wins:
+//! strategies. The first one that yields a wait wins:
 //! `ConstantBackoffStrategy` and `ExponentialBackoffStrategy` always yield,
 //! while the header strategies (`WaitTimeFromHeader`, `WaitUntilTimeFromHeader`)
 //! yield nothing for an absent, malformed, negative, past, or zero header
 //! value, so the next strategy decides. When no strategy is declared or none
 //! yields, two defaults apply in turn. A 429 or 503 that carries a usable
 //! `Retry-After` (seconds, or an HTTP date) waits that long, exactly. Anything else
-//! waits the CDK's default exponential backoff (1, 2, 4, 8, 16 seconds) plus up to
+//! waits the default exponential backoff (1, 2, 4, 8, 16 seconds) plus up to
 //! 20 percent of jitter, drawn from the run's [`Clock`]; it is never a zero wait.
 //! Every non-constant wait is at
 //! least one second. Every wait fits the retry-delay budget and the time
@@ -42,17 +42,17 @@ use response::ResponseWait;
 pub(super) struct Rule {
     pub(super) codes: Vec<u16>,
     /// `predicate`: a template over the response body, headers, and request URL; the rule matches when
-    /// the status is one of `codes` or the predicate holds, as the CDK matches.
+    /// the status is one of `codes` or the predicate holds.
     pub(super) predicate: Option<Template>,
     /// `error_message_contains`: the rule also matches a response whose body holds this text.
     pub(super) contains: Option<String>,
     pub(super) action: String,
     pub(super) failure_type: Option<SourceHttpFailureCategory>,
     /// The declared backoff strategies, in order, shared by every filter of the handler.
-    /// An empty slice means the CDK's default backoff.
+    /// An empty slice means the default backoff.
     pub(super) backoff: Arc<[Strategy]>,
     pub(super) retries: usize,
-    /// The CDK's default mapping, which also retries a request that got no answer at all
+    /// The default mapping, which also retries a request that got no answer at all
     /// (`requests.RequestException`): a timeout, a reset connection. This default rule also
     /// marks the end of one compiled DefaultErrorHandler in a composite.
     pub(super) transport: bool,
@@ -92,7 +92,7 @@ fn mapped_response(status: u16) -> (SourceHttpAction, SourceHttpFailureCategory)
         // includes 3xx. This is the runtime's deliberate security boundary.
         300..=399 | 400 | 404 | 405 => (Fail, SystemError),
         // Gone, content too large, URI too long, unsupported media type: the same request gets
-        // the same answer, so a retry only spends the retry budget. The CDK retries them.
+        // the same answer, so a retry only spends the retry budget. Runnel does not retry them.
         410 | 413 | 414 | 415 => (Fail, SystemError),
         401 | 403 => (Fail, ConfigError),
         429 => (RateLimited, TransientError),
@@ -101,7 +101,7 @@ fn mapped_response(status: u16) -> (SourceHttpAction, SourceHttpFailureCategory)
     }
 }
 
-/// Resolve every child in order, retaining the pinned CDK's stop/continue distinction.
+/// Resolve every child in order, retaining the stop/continue distinction.
 /// FAIL, RATE_LIMITED and REFRESH_TOKEN_THEN_RETRY continue to the next child;
 /// a single handler simply returns that handler's decision.
 pub(super) fn resolve_response<'a>(
@@ -180,7 +180,7 @@ pub(super) fn transport_diagnostic(attempts: u32) -> SourceHttpDiagnostic {
     }
 }
 
-/// The CDK's default error mapping as the last rule of an error handler, with that handler's
+/// The default error mapping as the last rule of an error handler, with that handler's
 /// backoff and attempts: what answers a status none of its filters matched, and a request
 /// that got no answer.
 pub(super) fn default_mapping_rule(backoff: impl Into<Arc<[Strategy]>>, retries: usize) -> Rule {
@@ -196,7 +196,7 @@ pub(super) fn default_mapping_rule(backoff: impl Into<Arc<[Strategy]>>, retries:
     }
 }
 
-/// The rules of a requester with no error handler: the CDK's `DefaultErrorHandler`.
+/// The rules of a requester with no error handler: the default error handler's.
 pub(super) fn default_rules() -> Vec<Rule> {
     vec![default_mapping_rule(Vec::new(), DEFAULT_MAX_RETRIES)]
 }
@@ -240,7 +240,7 @@ pub(crate) fn message_fragment_ok(text: &str) -> bool {
             .any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
 }
 
-/// `InterpolatedBoolean`: a string result is false when the CDK reads it as false
+/// `InterpolatedBoolean`: a string result is false when it reads as false
 /// (`"false"`, `"False"`, `"0"`, `"0.0"`, `"None"`, `""`, `"[]"`, `"{}"`, `"()"`).
 fn predicate_holds(value: &Value) -> bool {
     match value {
@@ -431,7 +431,7 @@ pub(super) enum Strategy {
         base: Duration,
         range: f64,
     },
-    /// `factor * 2^attempt` seconds, the attempt counted from 1 as the CDK does.
+    /// `factor * 2^attempt` seconds, the attempt counted from 1.
     Exponential {
         factor: f64,
         jitter: Option<f64>,
@@ -457,10 +457,10 @@ const DEFAULT_MAX_RETRIES: usize = 5;
 pub(super) const TOKEN_RETRY_DELAY: Duration = Duration::from_secs(1);
 /// The most backoff strategies one error handler may declare.
 const MAX_STRATEGIES: usize = 8;
-/// The CDK's `ExponentialBackoffStrategy.factor` default, for a declared strategy that names none.
+/// The default `ExponentialBackoffStrategy.factor`, for a declared strategy that names none.
 const DEFAULT_FACTOR_SECS: f64 = 5.0;
 /// The first wait of the default backoff, when no handler or strategy says otherwise: 1, 2, 4, 8
-/// and 16 seconds, as the pinned CDK source waits (`backoff.expo` with its default factor).
+/// and 16 seconds (an exponential backoff with its default factor).
 const DEFAULT_BACKOFF_SECS: f64 = 1.0;
 /// The most jitter the default backoff adds, as a fraction of the wait: up to 20 percent.
 const DEFAULT_JITTER_FRACTION: f64 = 0.2;
@@ -562,9 +562,9 @@ pub(super) fn backoff_strategy(
 ) -> std::result::Result<Strategy, BackoffIssue> {
     let object = v.as_object().ok_or(BackoffIssue::Unsupported)?;
     let kind = object.get("type").and_then(Value::as_str);
-    // The pinned schema has already refused a field the strategy does not declare; what else is on
+    // The `runnel/v1` manifest schema has already refused a field the strategy does not declare; what else is on
     // the object is a stream's `$parameters` (`name`, `primary_key`, `path`) copied onto every
-    // component below it, which the CDK ignores.
+    // component below it, which is ignored.
     if !matches!(
         kind,
         Some(
@@ -610,7 +610,7 @@ pub(super) fn backoff_strategy(
         }
         Ok(name.to_ascii_lowercase())
     };
-    // The CDK compiles an empty regex as none.
+    // An empty regex is none.
     let regex = |interpolated: bool| -> std::result::Result<Option<Regex>, BackoffIssue> {
         let Some(value) = object.get("regex") else {
             return Ok(None);
@@ -638,8 +638,8 @@ pub(super) fn backoff_strategy(
                 None => Strategy::Constant(base),
             }
         }
-        // A zero factor would retry at once: the CDK treats its zero wait as
-        // none and falls back to its default, so Runnel asks for a positive one.
+        // A zero factor would retry at once: a zero wait counts as
+        // none and falls back to the default, so Runnel asks for a positive one.
         Some("ExponentialBackoffStrategy") => {
             let factor = number("factor")?.unwrap_or(DEFAULT_FACTOR_SECS);
             if factor <= 0.0 {
@@ -756,7 +756,7 @@ pub(super) fn decimal(text: &str) -> Option<f64> {
     text.parse::<f64>().ok().filter(|v| v.is_finite())
 }
 
-/// The numeric value of a response header, as the CDK's shared header helper
+/// The numeric value of a response header, as the shared header helper
 /// extracts it for both header strategies: the whole leftmost match of
 /// `regex` found anywhere in the value (`re.search`), or the value itself
 /// when there is no regex or it does not match.
@@ -839,7 +839,7 @@ impl Strategy {
                 let Some(seconds) = decimal(text).or_else(|| http_date_wait(text, now)) else {
                     return Ok(None);
                 };
-                // A zero wait yields none, as the CDK treats it.
+                // A zero wait yields none.
                 if seconds <= 0.0 {
                     return Ok(None);
                 }
@@ -996,7 +996,7 @@ pub(super) fn rules(
                     return Err(ExecutionError::Unsupported);
                 }
             }
-            // The CDK uses it only to classify the error it raises.
+            // It is used only to classify the error raised.
             if let Some(kind) = f.get("failure_type")
                 && !matches!(
                     kind.as_str(),
@@ -1007,7 +1007,7 @@ pub(super) fn rules(
             }
             let contains = match f.get("error_message_contains") {
                 None => None,
-                // The CDK tests `if not self.error_message_contains`: an empty text never matches.
+                // An empty `error_message_contains` never matches.
                 Some(Value::String(text)) if text.is_empty() => None,
                 Some(Value::String(text)) if message_fragment_ok(text) => Some(text.clone()),
                 Some(_) => return Err(ExecutionError::Unsupported),
@@ -1032,7 +1032,7 @@ pub(super) fn rules(
             ) {
                 return Err(ExecutionError::Unsupported);
             }
-            // The CDK builds a filter with no status and no predicate, and it matches
+            // A filter with no status and no predicate matches
             // nothing: it never applies, so it is left out (its action was checked above).
             if codes.is_empty() && predicate.is_none() && contains.is_none() {
                 continue;

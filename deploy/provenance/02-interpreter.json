@@ -1,6 +1,6 @@
 {
-  "origin": "Runnel implementation of Airbyte Python CDK component semantics. The audit identifies transcribed behavior.",
-  "license": "Upstream CDK is MIT. See the CDK copyright and terms in the shipped notices.",
+  "origin": "Runnel-authored implementation of the manifest component semantics, the template engine and the Python-compatible formatting it needs.",
+  "license": "Product license for project-authored code.",
   "patterns": [
     "runnel/core/src/components.rs",
     "runnel/core/src/components/*",

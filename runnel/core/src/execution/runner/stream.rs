@@ -283,8 +283,8 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                             ));
                             return Err(ExecutionError::Budget);
                         }
-                        // No answer at all (a timeout, a reset connection) is retried as the CDK
-                        // retries a `RequestException`, under the same attempts and budgets.
+                        // No answer at all (a timeout, a reset connection) is retried
+                        // as a `RequestException` is, under the same attempts and budgets.
                         // Once the attempts or waits run out, the failure stays a failure to answer.
                         if error == ExecutionError::Http
                             && let Some(rule) = stream.rules.iter().find(|rule| rule.transport)
@@ -356,7 +356,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                     .with_request_id(&response.headers);
                 last_failure = diagnostic.is_valid().then(|| diagnostic.clone());
                 let action = resolution.action.as_str();
-                // The CDK parses a response whose status is 2xx whatever a filter says (a
+                // A response whose status is 2xx is parsed whatever a filter says (a
                 // `requests.Response` is truthy exactly when it is `ok`): IGNORE drops a failed
                 // response, never a good page.
                 let action = if action == "IGNORE" && (200..300).contains(&response.status) {
@@ -818,7 +818,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                 {
                     // An incremental child reads a partition once: two parents (or a
                     // repeated list value) that give the same key share one partition
-                    // state, and the CDK skips the repeat.
+                    // state, and the repeat is skipped.
                     let mut seen = BTreeSet::new();
                     values
                         .into_iter()
@@ -1069,7 +1069,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
         projection: Option<&super::parent_rows::ParentProjection>,
         collected: &mut ParentRows,
     ) -> Result<bool> {
-        // A parent is read from its own start date on every run, as the CDK reads one
+        // A parent is read from its own start date on every run, as one is read
         // whose `incremental_dependency` is off: a committed cursor of its own, from
         // when it was selected itself, would hide the partitions the child still needs.
         // With it on, from the cursor the child last committed for it.

@@ -1,5 +1,5 @@
 //! Values in and out of the engine: JSON becomes engine values with the integer and number
-//! rules the CDK's Python gives them, and a result becomes JSON again. A conversion failure names
+//! rules Python gives them, and a result becomes JSON again. A conversion failure names
 //! no value, since a template may have read a credential.
 use minijinja::value::{Enumerator, Object, Value, ValueKind};
 use serde_json::{Map, Number, Value as Json};

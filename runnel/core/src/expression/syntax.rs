@@ -264,7 +264,7 @@ pub(super) fn dict_literal(s: &str) -> Option<Value> {
     (rest.trim().is_empty() && value.as_object().is_some_and(|o| !o.is_empty())).then_some(value)
 }
 /// A text that is wholly a dict or list literal (`{ "a": [1] }`, `[ 'x' ]`), as Python's
-/// `ast.literal_eval` reads it; the CDK hands a rendered body value through it.
+/// `ast.literal_eval` reads it; a rendered body value goes through it.
 pub(super) fn literal_text(s: &str) -> Option<Value> {
     // `{{ x | tojson }}` of a string renders a double-quoted JSON string, which `literal_eval`
     // reads back as the string itself.

@@ -563,7 +563,7 @@ fn free_formats_match_engine() {
     ] {
         assert_request_value(source, &config, &none, now, json!(expected));
     }
-    // `%ms` and `%Z` are the CDK's and chrono's own readings: the engine keeps them.
+    // `%ms` and `%Z` are chrono's own readings and Runnel's: the engine keeps them.
     for source in [
         "{{ now_utc().strftime('%ms') }}",
         "{{ now_utc().strftime('%Z') }}",
@@ -586,7 +586,7 @@ fn day_delta_matches_engine() {
     ] {
         assert_request_value(source, &json!({}), &none, now, json!(expected));
     }
-    // A variable day count, a sum, a format the CDK reads by its own codes, and a day count past
+    // A variable day count, a sum, a format that reads by its own codes, and a day count past
     // 36500 stay with the engine.
     for source in [
         "{{ day_delta(x) }}",
@@ -802,7 +802,7 @@ fn paren_get_matches_engine() {
     assert_not_native("{{ (config['a'] or config['b']).get('k') }}");
 }
 
-/// The CDK's `last_page_token_value`: the token that requested the page, `None` on the first page.
+/// `last_page_token_value`: the token that requested the page, `None` on the first page.
 /// The native forms and the engine agree on each page, and the engine alone adds to it.
 #[test]
 fn last_page_token_value_reads_natively_and_matches_jinja() {

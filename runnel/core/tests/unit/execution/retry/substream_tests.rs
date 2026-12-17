@@ -1,6 +1,6 @@
 //! A 404 on the child request of a substream whose parent row was deleted (matrix row H21). The
 //! parent list still names the parent, the child path no longer exists, and the child's
-//! error handler decides: without an `IGNORE` filter the CDK fails the sync on the first 404, and
+//! error handler decides: without an `IGNORE` filter the sync fails on the first 404, and
 //! with one the partition yields no records and the others carry on. Runnel does the same.
 use super::status_table_tests::{Run, Step, assert_diagnostic, drive_with, error_reply, reply};
 use super::*;

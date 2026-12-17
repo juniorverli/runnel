@@ -1,8 +1,7 @@
 //! `JwtAuthenticator`: a JSON Web Token signed in memory with the declared
-//! algorithm, headers, and claims, as the pinned CDK builds it. The signing
-//! key is a sole `config` reference to a secret reference: the raw
-//! secret for the HMAC algorithms (optionally base64-encoded first, as the
-//! CDK's `base64_encode_secret_key` does), or an unencrypted PKCS#1 or PKCS#8
+//! algorithm, headers, and claims. The signing key is a sole `config` reference to a secret reference: the raw
+//! secret for the HMAC algorithms (optionally base64-encoded first, as
+//! `base64_encode_secret_key` says), or an unencrypted PKCS#1 or PKCS#8
 //! PEM private key for RSA, ECDSA, and EdDSA. An encrypted PKCS#8 key
 //! (`passphrase`, PBES2) is decrypted in memory for the one signing call.
 //! The token carries `iat`, `nbf`, and `exp = iat +
@@ -22,7 +21,7 @@ use chrono::{DateTime, Utc};
 use jsonwebtoken::{Algorithm, AlgorithmFamily, EncodingKey};
 use serde_json::{Map, Value};
 
-/// The `JwtAuthenticator` fields of the pinned CDK v7.32.0 schema. Every
+/// The `JwtAuthenticator` fields of the `runnel/v1` manifest schema. Every
 /// one of them runs.
 pub(crate) const JWT_FIELDS: &[&str] = &[
     "secret_key",
@@ -40,9 +39,9 @@ pub(crate) const JWT_FIELDS: &[&str] = &[
 
 /// The schema's `token_duration` default, in seconds.
 const DEFAULT_DURATION_SECS: i64 = 1_200;
-/// Header names `additional_jwt_headers` may not set, as in the CDK.
+/// Header names `additional_jwt_headers` may not set.
 const RESERVED_HEADERS: &[&str] = &["kid", "alg", "typ", "cty"];
-/// Claim names `additional_jwt_payload` may not set, as in the CDK.
+/// Claim names `additional_jwt_payload` may not set.
 const RESERVED_CLAIMS: &[&str] = &["iss", "sub", "aud", "iat", "exp", "nbf"];
 /// `rsaEncryption` (1.2.840.113549.1.1.1), DER-encoded.
 const RSA_OID: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01];

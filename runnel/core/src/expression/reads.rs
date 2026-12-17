@@ -135,8 +135,8 @@ impl Template {
     }
 
     /// The values of a request parameter. A template that is one expression and gives a list of
-    /// scalars (`{{ config['categories'] }}`) gives one value per item, as the CDK reads the
-    /// rendered list and `requests` repeats the key; anything else is the one rendered text, and
+    /// scalars (`{{ config['categories'] }}`) gives one value per item, the
+    /// rendered list is read and `requests` repeats the key; anything else is the one rendered text, and
     /// an empty text or an empty list is no value at all.
     pub(crate) fn option_values(&self, ctx: &super::Context<'_>) -> super::Result<Vec<String>> {
         const MAX_VALUES: usize = 64;

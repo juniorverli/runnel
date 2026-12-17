@@ -176,8 +176,8 @@ pub(super) struct PageResponse<'a> {
     pub(super) base: &'a url::Url,
 }
 
-/// Whether a `stop_condition` result is true, with the CDK
-/// `InterpolatedBoolean` falsy set: `false`, null, zero, empty values, and
+/// Whether a `stop_condition` result is true, with the boolean
+/// falsy set: `false`, null, zero, empty values, and
 /// exactly the strings `False`, `false`, `0`, `0.0`, `{}`, `[]`, `()`, and ``.
 fn stop_holds(value: &Value) -> bool {
     match value {
@@ -222,8 +222,8 @@ pub(super) fn compile(
         })
         .transpose()?;
     // A page size is a number in a JSON body.
-    // An option named by a config key nothing sets reads as undefined, the empty name: the CDK
-    // sends a nameless parameter the API ignores, and Runnel sends no page size at all.
+    // An option named by a config key nothing sets reads as undefined, the empty name: a template engine
+    // would send a nameless parameter the API ignores, and Runnel sends no page size at all.
     let unnamed = p["page_size_option"]["field_name"]
         .as_str()
         .and_then(|name| crate::expression::Template::parse(name).ok())
@@ -276,7 +276,7 @@ pub(super) fn compile(
 }
 
 impl PageSizeReduction {
-    /// `page_size_reduction` of the pinned schema. A smaller page must leave the position
+    /// `page_size_reduction` of the `runnel/v1` manifest schema. A smaller page must leave the position
     /// where it is, so only a cursor token (which does not depend on the size) or an offset
     /// (counted in records) qualifies: `PageIncrement` would move every later page boundary and
     /// skip records, and a `RequestPath` token is a URL the API built with the old size in it.
@@ -373,7 +373,7 @@ fn cursor_strategy(
         if template.reads_stream_slice() {
             return Err(ExecutionError::Template);
         }
-        // The pinned schema binds `page_size` only when the strategy declares it.
+        // `page_size` is bound only when the strategy declares it.
         if size.is_none() && template.reads_page_size() {
             return Err(ExecutionError::Configuration);
         }
@@ -587,7 +587,7 @@ impl Pagination {
     }
 
     /// The token the request being built carries, which a request template reads as
-    /// `next_page_token.next_page_token`: null on the first page, as in the CDK.
+    /// `next_page_token.next_page_token`: null on the first page.
     pub(super) fn current_token(&self, state: &PageState) -> Value {
         match &self.strategy {
             Strategy::Increment { start, offset, .. } if state.page > 0 => {
@@ -673,10 +673,10 @@ impl Pagination {
     /// Advance past the page just read. Returns `false` when it was the last
     /// page. Increments stop on an empty page or one shorter than
     /// `page_size`. A cursor stops on a true stop condition or a missing,
-    /// null, or empty token, whatever the page held: like the CDK's
-    /// `CursorPaginationStrategy`, it follows a token past a page whose
-    /// records were all filtered out. Its `page_size` only sizes requests,
-    /// as in the CDK. A token already seen in this partition (for
+    /// null, or empty token, whatever the page held: a cursor
+    /// strategy follows a token past a page whose
+    /// records were all filtered out. Its `page_size` only sizes requests.
+    /// A token already seen in this partition (for
     /// `RequestPath`, the same resolved URL) fails before its request. When `follow_next`
     /// is false, only determine whether another page exists.
     pub(super) fn next_page(
@@ -791,7 +791,7 @@ impl Pagination {
     }
 }
 
-/// Parse a `Link` header as Python `requests` does for the CDK's
+/// Parse a `Link` header as Python `requests` does for
 /// `headers.link`: one entry per link, keyed by its `rel` (or its URL),
 /// holding `url` and each link parameter.
 fn links(header: Option<&str>) -> Value {

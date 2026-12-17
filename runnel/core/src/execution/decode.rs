@@ -132,7 +132,7 @@ impl Decoder {
             })
         };
         match self {
-            // The pinned CDK yields {} for an absent payload (for example 204).
+            // An absent payload (for example 204) yields {}.
             // Keep nonempty invalid JSON observable instead of its catch-all fallback.
             Self::Json if body.is_empty() => Ok(serde_json::json!({})),
             Self::Json => parse(body),
@@ -207,8 +207,8 @@ impl Decoder {
                 guard,
             ),
             Self::Gzip(inner) => {
-                // The CDK's `GzipParser` hands a body that does not open with the gzip magic
-                // bytes to the inner decoder unchanged (the HTTP client may already have undone
+                // A body that does not open with the gzip magic bytes
+                // goes to the inner decoder unchanged (the HTTP client may already have undone
                 // a `Content-Encoding: gzip`), so a `GzipDecoder` may also wrap another one.
                 if !body.starts_with(&[0x1f, 0x8b]) {
                     return inner.decode_inner(body, max_records, max_bytes, expanded, guard);
@@ -412,7 +412,7 @@ impl Decoder {
                 }
             }
             Self::Json => {
-                // The pinned CDK yields {} for an absent payload: nothing is selected.
+                // An absent payload yields {}: nothing is selected.
                 if reader
                     .peek_at_least(1)
                     .map_err(|_| ExecutionError::Response)?
@@ -734,7 +734,7 @@ pub(super) fn json_decoder(v: &Value) -> Result<Decoder> {
             {
                 return Err(ExecutionError::Unsupported);
             }
-            // A tab is written `\t` in a plain YAML scalar, two characters; the CDK reads it as one.
+            // A tab is written `\t` in a plain YAML scalar, two characters; it is read as one.
             let delimiter = match decoder.get("delimiter").and_then(Value::as_str) {
                 Some("\\t") => "\t",
                 Some(other) => other,

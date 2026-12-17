@@ -1,4 +1,4 @@
-//! The one registry of the fields each supported declarative component may carry.
+//! The one registry of the fields each supported manifest component may carry.
 
 /// A component type the registry does not list.
 #[derive(Debug)]
@@ -21,8 +21,8 @@ pub(crate) const SPEC_FIELDS: &[&str] = &[
     "advanced_auth",
 ];
 
-/// A key of the source or its spec that describes the connector and runs nothing: the CDK reads
-/// none of them (`changelog_url` and the legacy `authSpecification` are not even in its schema).
+/// A key of the source or its spec that describes the connector and runs nothing: none of them
+/// is read (`changelog_url` and the legacy `authSpecification` are not even in the schema).
 pub(crate) fn inert_metadata(key: &str) -> bool {
     matches!(
         key,
@@ -62,8 +62,8 @@ fn plain_literal(value: &serde_json::Value, depth: usize) -> bool {
 /// The manifest audit and the compiler's `fields` check both read it; `None`
 /// means an untyped object, which has no field list.
 /// A stream definition's `name`, `primary_key`, `path` or `field_path`, a literal `page_size`, pasted into a component
-/// that has no such field (authors copy a stream into a paginator or an authenticator). The CDK
-/// never reads them there, and nor does Runnel: only a plain literal of the shape such a field
+/// that has no such field (authors copy a stream into a paginator or an authenticator). Nothing
+/// reads them there, and Runnel does not either: only a plain literal of the shape such a field
 /// has is accepted, so it cannot carry a template or a credential.
 pub(crate) fn inert_stray_field(key: &str, value: &serde_json::Value) -> bool {
     let text = |v: &serde_json::Value| {
@@ -95,7 +95,7 @@ pub(crate) fn inert_stray_field(key: &str, value: &serde_json::Value) -> bool {
                 })
         }
         // A cursor strategy's stop condition written on the paginator itself (linkrunner):
-        // `DefaultPaginator` has no such field, the CDK drops it (`additionalProperties: true`) and
+        // `DefaultPaginator` has no such field, it is dropped (`additionalProperties: true`) and
         // the paginator stops on its own strategy. Nothing evaluates it, so a text that never names the
         // config is accepted.
         "stop_condition" => value.as_str().is_some_and(|t| {
@@ -112,16 +112,16 @@ pub(crate) fn inert_stray_field(key: &str, value: &serde_json::Value) -> bool {
             .is_some_and(|items| items.len() <= 8 && items.iter().all(text)),
         // A header name pasted into a bearer authenticator (a provider's `header: apikey`) and the
         // request parameters of a requester pasted into an API-key authenticator (lemlist): neither
-        // component has the field, the CDK sends `Authorization: Bearer ...` and drops the rest.
+        // component has the field, `Authorization: Bearer ...` is sent and the rest is dropped.
         "header" => text(value),
         "request_parameters" => value.is_object() && plain_literal(value, 2),
-        // A misspelt `request_parameters` (amazon-ads): the CDK keeps the extra field and never
-        // reads it, so nothing is sent from it and its templates are never evaluated.
+        // A misspelt `request_parameters` (amazon-ads): the extra field is kept and never
+        // read, so nothing is sent from it and its templates are never evaluated.
         "request_params" => value.is_object(),
-        // A `request_options_provider` written on a requester (apify-dataset): the CDK's requester
+        // A `request_options_provider` written on a requester (apify-dataset): the requester
         // reads none of it, so nothing is sent from it. A plain literal cannot carry a template.
         "request_options_provider" => value.is_object() && plain_literal(value, 3),
-        // Stream-level switches the CDK reads as defaults when false (ezofficeinventory).
+        // Stream-level switches that read as defaults when false (ezofficeinventory).
         "ignore_stream_slicer_parameters_on_paginated_requests" | "use_cache" => value.is_boolean(),
         // A JSON Schema keyword written on a schema loader (one provider) and a stream path
         // written on a paginator strategy (one provider): neither component has the field.
@@ -130,23 +130,23 @@ pub(crate) fn inert_stray_field(key: &str, value: &serde_json::Value) -> bool {
         // A stream's `cursor_field` written beside its `incremental_sync` (sentry).
         "cursor_field" => text(value),
         // A record selector written under an older name (`selector`, apple-search-ads) beside the
-        // `retriever` that holds the real one: the CDK reads none of it.
+        // `retriever` that holds the real one: none of it is read.
         "selector" => value
             .as_object()
             .is_some_and(|fields| fields.len() == 1 && fields.contains_key("extractor")),
-        // A page size pasted into a request option (a provider's `page_size_option`): the CDK reads
-        // a `RequestOption` by its three fields and drops the rest. A plain number cannot carry a
+        // A page size pasted into a request option (a provider's `page_size_option`): a
+        // `RequestOption` is read by its three fields and drops the rest. A plain number cannot carry a
         // template.
         "page_size" => value.as_u64().is_some(),
         // A first page token written in a cursor strategy (discord): `CursorPagination` has no
-        // such field, the CDK drops it (`additionalProperties: true`). A plain literal only.
+        // such field, it is dropped (`additionalProperties: true`). A plain literal only.
         "initial_token" => plain_literal(value, 0),
         // A backoff pasted into a response filter (dust, reddit-ads): `HttpResponseFilter` has no
-        // backoff, the CDK never reads it there. Accepted only as plain literals, so it cannot
+        // backoff, it is never read there. Accepted only as plain literals, so it cannot
         // carry a template or a credential.
         "backoff_strategy" | "backoff_strategies" => plain_literal(value, 4),
         // A paginator's strategy pasted into a record selector (airtable's tables resolver).
-        // The CDK builds a selector from its own fields and drops the rest; so does Runnel.
+        // A selector is built from its own fields and the rest is dropped.
         "pagination_strategy" => value
             .get("type")
             .and_then(serde_json::Value::as_str)
@@ -321,7 +321,7 @@ pub(crate) fn component_fields(
         Some("CursorPagination") => {
             Some(&["cursor_value", "stop_condition", "page_size", "$parameters"])
         }
-        // The CDK's `RequestPath` has no fields and ignores any it is given: short-io writes the
+        // `RequestPath` has no fields and ignores any it is given: short-io writes the
         // `inject_into` and `field_name` of a `RequestOption` on one. The next link is the whole
         // request path, so nothing reads them here either.
         Some("RequestPath") => Some(&["inject_into", "field_name"]),

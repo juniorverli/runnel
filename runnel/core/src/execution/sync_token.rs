@@ -279,8 +279,8 @@ impl SyncTokenCursor {
                 Value::String(text) => python_literal(&text).unwrap_or(Value::String(text)),
                 value => value,
             };
-            let cdk_false = matches!(&result, Value::String(s) if matches!(s.as_str(), "False" | "false" | "{}" | "[]" | "()" | "" | "0" | "0.0"));
-            if cdk_false || !truthy(&result) {
+            let falsy_text = matches!(&result, Value::String(s) if matches!(s.as_str(), "False" | "false" | "{}" | "[]" | "()" | "" | "0" | "0.0"));
+            if falsy_text || !truthy(&result) {
                 return Ok(None);
             }
         }

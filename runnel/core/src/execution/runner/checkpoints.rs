@@ -31,7 +31,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
     /// source that ignores the end bound would otherwise move the cursor past intervals not
     /// yet read, and a crash would skip them. In that case this checkpoint is skipped and the
     /// run continues. When the window's request carried its end bound, the window's end is the
-    /// checkpoint, records or not, as the CDK commits a slice's end; it also becomes the run's
+    /// checkpoint, records or not, as a slice's end is committed; it also becomes the run's
     /// cursor candidate, so the final commit never moves the cursor back below it. Without an
     /// end bound the checkpoint is the greatest cursor read.
     pub(super) fn checkpoint_interval(

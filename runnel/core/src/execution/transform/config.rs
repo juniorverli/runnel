@@ -108,7 +108,7 @@ impl ConfigAddFields {
                     page_size: None,
                     parameters: &parameters,
                 };
-                // The CDK evaluates the value, then hands it to the condition as `value`. The
+                // The value is evaluated, then handed to the condition as `value`. The
                 // type check follows the condition: a field it excludes is never coerced, so a
                 // null (the config holds none of the keys it reads) cannot fail it.
                 let value = field
@@ -346,7 +346,7 @@ fn set_existing_config_object_path(
     Ok(())
 }
 
-/// The CDK reads a condition through `InterpolatedBoolean`, so any value counts and the
+/// A condition is read as a boolean, so any value counts and the
 /// strings it spells as false (`"False"`, `"0"`, `"{}"`, ...) are false. A missing value
 /// (`null`) is also false.
 fn config_condition_holds(value: &Value) -> Result<bool> {
@@ -540,7 +540,7 @@ pub(crate) fn normalize_source_config(source: &Value, pipeline: &mut Value) -> R
     {
         return Err(ExecutionError::Unsupported);
     }
-    // The CDK runs migrations first and then the normalization transformations. It also
+    // Migrations run first and then the normalization transformations. It also
     // persists the migrated config; Runnel only ever rewrites its in-memory copy.
     let migrations = rules
         .get("config_migrations")

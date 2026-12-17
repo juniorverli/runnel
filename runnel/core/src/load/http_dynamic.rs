@@ -571,7 +571,7 @@ fn validate_dynamic_http_manifest(
         )]));
     }
     // Dynamic declarations are checked through their compiled stream-template
-    // probes and resolver retrievers below. The pinned schema's interpolation
+    // probes and resolver retrievers below. The `runnel/v1` manifest schema's interpolation
     // contexts for ComponentMappingDefinition do not include the runtime's
     // `components_values` context, so validate the non-dynamic source envelope
     // here and validate mappings with the native bounded parser.

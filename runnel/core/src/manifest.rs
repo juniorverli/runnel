@@ -38,9 +38,9 @@ pub(crate) fn resolve(source: &Value) -> Result<Value, Diagnostic> {
         &mut applied,
         "",
     )?;
-    // An unused key is refused when it could have filled a field the CDK fills (a component
+    // An unused key is refused when it could have filled a field a component fills (a component
     // beneath its bag has it) and Runnel does not apply it there. A key no component beneath
-    // carries is just unused, as in the CDK: it sets an attribute nothing reads.
+    // carries is just unused: it sets an attribute nothing reads.
     if let Some((key, (location, _))) = declared
         .iter()
         .find(|(key, (_, beneath))| !applied.contains(*key) && *beneath)
@@ -91,14 +91,14 @@ fn audit_value(
     keys: bool,
 ) -> Result<(), Diagnostic> {
     let (config, secrets) = (context.config, context.secrets);
-    // A request matcher of the `api_budget` is text the CDK compares as written, never a template:
+    // A request matcher of the `api_budget` is text compared as written, never a template:
     // the budget's own check (`execution::budget`) reads it, as a matcher that matches nothing when
     // it names a template.
     if path.starts_with("/api_budget/") && path.contains("/matchers/") {
         return Ok(());
     }
     let keys = keys && !context.unselected.skips(value, path);
-    // A request option reads an absent key as the CDK does: undefined, an empty text, and no
+    // A request option reads an absent key: undefined, an empty text, and no
     // option at all when it is the whole value. A credential or a cursor still needs its keys.
     // So does a Basic password (`{{ config['nothing'] }}` is an empty password); whether it is a
     // credential is the secret rules' question, not the key's.
@@ -146,7 +146,7 @@ fn audit_value(
         Value::Object(o) => {
             let kind = o.get("type").and_then(Value::as_str);
             // A JSON Schema kept among the definitions (`definitions.schemas.<name>`, shiftbase)
-            // is data, not a component: the CDK's transformer leaves `type: object` alone too.
+            // is data, not a component: `type: object` there is left alone.
             if kind == Some("object") && path.starts_with("/definitions/") {
                 return Ok(());
             }
@@ -500,7 +500,7 @@ impl Budget {
     }
 }
 
-// CDK gives an exact remaining key precedence over nested traversal. This is
+// An exact remaining key takes precedence over nested traversal. This is
 // intentionally not RFC 6901 pointer decoding.
 fn lookup<'a>(mut value: &'a Value, mut path: &str) -> Option<&'a Value> {
     loop {
@@ -658,7 +658,7 @@ pub(crate) fn default_type(parent: &str, field: &str) -> Option<&'static str> {
             "SimpleRetriever" | "DefaultPaginator" | "CursorPagination" | "DpathExtractor",
             "decoder",
         ) => "JsonDecoder",
-        // Defaults the pinned CDK 7.32.0 assigns in `DEFAULT_MODEL_TYPES`.
+        // The component type a field takes when none is written.
         ("AddFields", "fields") => "AddedFieldDefinition",
         ("DynamicDeclarativeStream", "stream_template") => "DeclarativeStream",
         ("DynamicDeclarativeStream", "components_resolver") => "ConfigComponentsResolver",

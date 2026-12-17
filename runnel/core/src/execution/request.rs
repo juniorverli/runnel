@@ -149,7 +149,7 @@ impl BodyValue {
                     .map_err(|_| ExecutionError::Configuration)?
             }
             Self::Template(template) => match template.value(context)? {
-                // The CDK reads a rendered body value as a Python literal: a text that is a whole
+                // A rendered body value is read as a Python literal: a text that is a whole
                 // dict or list is that object (apple-search-ads writes `selector` as one).
                 Value::String(text) => {
                     crate::expression::python_literal(&text).unwrap_or(Value::String(text))
@@ -250,7 +250,7 @@ fn insert_body_field(object: &mut Map<String, Value>, path: &[String], value: Va
 
 pub(crate) use super::safe_url::safe_url;
 
-/// Joins a request `path` onto `url_base` the way the CDK's `HttpRequester` does: the base keeps
+/// Joins a request `path` onto `url_base` the way the requester does: the base keeps
 /// the path it has (a trailing `/` is added) and a leading `/` of the path is dropped, so
 /// `https://h/api/v1` with `items`, `https://h/api/v1` with `/items` and `https://h/api/v1/` with
 /// `items` all reach `/api/v1/items`. A plain URL join would replace the base's last segment.
@@ -514,7 +514,7 @@ impl Stream {
 
 impl Stream {
     /// Renders the request path. A config key that nobody set renders as empty text, as an
-    /// undefined name does in the CDK (a provider's path reads a key its spec misspells, so its
+    /// undefined name does (a provider's path reads a key its spec misspells, so its
     /// request goes out with `category=`). A key the URL reads as a secret is never filled in.
     fn render_path(&self, ctx: &Context<'_>) -> Result<String> {
         let rendered = self.path.render(ctx);
@@ -710,7 +710,7 @@ impl Stream {
         };
         for (k, v) in &self.query {
             let values = match v {
-                // An empty value is no value: the CDK drops the option, as it does an undefined one.
+                // An empty value is no value: the option is dropped, as an undefined one is.
                 QueryParameter::Template(value) => match value.option_values(ctx)? {
                     values if values.is_empty() => continue,
                     values => values,
@@ -872,8 +872,8 @@ impl Stream {
             }
         }
         let mut value = self.body.as_ref().map(|b| b.render(ctx, 0)).transpose()?;
-        // A form field joins a form body, or makes one when the requester sends none (as the CDK
-        // does); it never mixes with a JSON field.
+        // A form field joins a form body, or makes one when the requester sends none;
+        // it never mixes with a JSON field.
         let body_format = match (form_fields, json_fields) {
             (false, _) => self.body_format,
             (true, true) => return Err(ExecutionError::Configuration),
@@ -906,7 +906,7 @@ impl Stream {
                 .get_or_insert_with(|| Value::Object(Map::new()))
                 .as_object_mut()
                 .ok_or(ExecutionError::Configuration)?;
-            // The CDK reads a rendered token as a Python literal, so a token that is wholly a dict
+            // A rendered token is read as a Python literal, so a token that is wholly a dict
             // or list is that object (a provider's `variables`).
             let token = match token {
                 Value::String(text) => {
@@ -1046,7 +1046,7 @@ fn declared_in(body: &BTreeMap<String, BodyValue>, path: &[String]) -> bool {
 }
 
 /// Sets `path` in a JSON object, replacing what was there (a `field_path` option assigns, as the
-/// CDK's nested injection does); a place on the way that is not an object is a collision.
+/// nested injection does); a place on the way that is not an object is a collision.
 fn set_body_path(object: &mut Map<String, Value>, path: &[String], value: Value) -> Result<()> {
     let Some((last, parents)) = path.split_last() else {
         return Err(ExecutionError::Configuration);

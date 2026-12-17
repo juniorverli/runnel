@@ -128,7 +128,7 @@ impl RecordExtractor {
                     matched = wildcard_values(response, path, limit)?;
                     &matched
                 } else {
-                    // The CDK reads `dpath.get(body, path, default=[])` and yields nothing for a
+                    // The path is read with an empty list as its default and yields nothing for a
                     // falsy value, so an absent path, `null`, `""`, `0` and `false` are an empty page.
                     match value_at_path(response, path) {
                         None | Some(Value::Null | Value::Bool(false)) => &[],
@@ -352,7 +352,7 @@ impl RecordExpander {
 }
 
 /// The records of `ObjectDpathExtractor` (`runnel.ext.object_values`) for the value at its path,
-/// `None` when the path is absent (the CDK reads that as an empty list). A list is the records. A
+/// `None` when the path is absent (that reads as an empty list). A list is the records. A
 /// mapping whose values are all mappings, an empty one too, gives one record per value, keyed as
 /// `inject_key` when one is set. Any other truthy value is one record; a falsy one is none.
 fn object_values(extracted: Option<&Value>, inject_key: Option<&str>) -> Vec<Value> {

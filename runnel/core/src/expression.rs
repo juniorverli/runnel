@@ -45,7 +45,7 @@ pub(crate) enum Expr {
     // The page grammar below parses only in cursor pagination fields.
     Page(PageRoot, Vec<Segment>),
     LastPageSize,
-    /// The CDK's `last_page_token_value`: the token that requested the page, null on the first.
+    /// `last_page_token_value`: the token that requested the page, null on the first.
     LastPageTokenValue,
     PageSize,
     Not(Box<Expr>),
@@ -93,7 +93,7 @@ pub(crate) fn datetime_format_ok(format: &str) -> bool {
 
 /// The arguments of `day_delta(...)`: an integer literal of at most 36500 days (no sign but `-`),
 /// then, optionally, a quoted format, positional or as `format=`. The default format is the
-/// CDK's `%Y-%m-%dT%H:%M:%S.%f%z`.
+/// `%Y-%m-%dT%H:%M:%S.%f%z`.
 fn day_delta_call(args: &str) -> Result<Expr> {
     let (days, format) = match args.split_once(',') {
         Some((days, format)) => (days, Some(format.trim())),
@@ -130,7 +130,7 @@ fn day_delta_call(args: &str) -> Result<Expr> {
 /// The partition key a parent's `extra_fields` travel under. It is read by
 /// `stream_slice.extra_fields.<name>` and is never part of a partition's identity.
 pub(crate) const EXTRA_FIELDS: &str = "extra_fields";
-/// The slice of the parent a record was read under, as the CDK carries it into the child slice.
+/// The slice of the parent a record was read under, as it is carried into the child slice.
 pub(crate) const PARENT_SLICE: &str = "parent_slice";
 /// The key under which a parent record carries that slice to its router; never emitted.
 pub(crate) const PARENT_SLICE_TAG: &str = "__runnel_parent_slice";
@@ -138,7 +138,7 @@ pub(crate) const PARENT_SLICE_TAG: &str = "__runnel_parent_slice";
 /// is rendered, so `components_values.<key>` reads it.
 pub(crate) const COMPONENTS_VALUES: &str = "components_values";
 /// The key under which the page token of the request being built travels in the partition, so a
-/// request template reads it as the CDK's `next_page_token.next_page_token`; never emitted.
+/// request template reads it as `next_page_token.next_page_token`; never emitted.
 pub(crate) const NEXT_PAGE_TOKEN: &str = "__runnel_next_page_token";
 /// The key under which a response predicate's request URL travels in the partition it is
 /// evaluated with, so `Expr::RequestUrl` reads it. The partition of a predicate is otherwise empty.
@@ -156,7 +156,7 @@ pub(crate) enum PageRoot {
     RawSchema,
     Config,
     Partition,
-    /// `stream_slice`, the CDK's older name for the partition: read like `Partition`, but
+    /// `stream_slice`, the older name for the partition: read like `Partition`, but
     /// it is not part of the pagination grammar.
     Slice,
     Interval,
@@ -506,7 +506,7 @@ impl Expr {
             ("config[", "]", Self::Config as fn(String) -> Self),
             ("config.get(", ")", Self::OptionalConfig),
             ("stream_state[", "]", Self::State),
-            // `stream_slice` is the CDK's older name for the partition.
+            // `stream_slice` is the older name for the partition.
             ("stream_partition[", "]", Self::Partition),
             ("stream_slice[", "]", Self::slice_key),
         ] {
@@ -630,7 +630,7 @@ impl Expr {
                 }
                 value.cloned().unwrap_or(Value::Null)
             }
-            // A key the slice does not hold reads as nothing, as an undefined name does in the CDK.
+            // A key the slice does not hold reads as nothing, as an undefined name does.
             Self::Partition(k) => syntax::partition_value(ctx.partition, k).unwrap_or(Value::Null),
             Self::SliceExtra(k) => ctx
                 .partition
@@ -648,7 +648,7 @@ impl Expr {
             Self::Interval(k) => ctx.interval.get(k).cloned().ok_or_else(invalid)?,
             Self::State(k) => ctx.state.get(k).cloned().unwrap_or(Value::Null),
             Self::Today => ctx.now.format("%Y-%m-%d").to_string().into(),
-            // A datetime renders as Python's `str(datetime)`, as the CDK writes it.
+            // A datetime renders as Python's `str(datetime)`.
             Self::Now => crate::pycompat::datetime_text(&ctx.now.fixed_offset()).into(),
             Self::DayDelta(days, format) => {
                 let moved = ctx
@@ -836,7 +836,7 @@ impl Expr {
         }
     }
 }
-/// The CDK's `InterpolatedBoolean`: a condition's value is false when it is one of `FALSE_VALUES`,
+/// A boolean condition: its value is false when it is one of `FALSE_VALUES`,
 /// and a text the template rendered (a statement template such as amazon-ads' `{% set %}` filter
 /// renders text, not a value) is read the same way.
 pub(crate) fn condition_holds(v: &Value) -> bool {
@@ -1175,7 +1175,7 @@ impl Template {
             .collect()
     }
 }
-/// A scalar as text, as the CDK's Python makes one (`str()`): a boolean is `True` or `False`,
+/// A scalar as text, as Python makes one (`str()`): a boolean is `True` or `False`,
 /// as a rendered template, a request parameter or a header carries it.
 pub(crate) fn scalar(v: &Value) -> Result<String> {
     match v {

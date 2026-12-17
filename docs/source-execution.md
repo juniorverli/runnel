@@ -177,7 +177,7 @@ gaps.
 
 ## Compatibility and verification limits
 
-The runtime supports an explicit subset of declarative components, and it runs Runnel manifests only.
+The runtime supports an explicit subset of manifest components, and it runs Runnel manifests only.
 It runs no connector code of any language. Local tests cover BigQuery publication through injected
 clients; successful live provider access has not been verified.
 

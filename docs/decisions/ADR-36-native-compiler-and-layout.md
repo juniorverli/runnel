@@ -14,7 +14,7 @@ What is built (Phase 1 of `docs/architecture/native-runnel-manifest-migration-20
 
 - First-party manifests under `sources/` are written in the native format (`api_version: runnel/v1`, `kind: manifest`). Example: `sources/pokeapi/manifest.yaml`.
 - `runnel_core::native_manifest::lower` (`runnel/core/src/native_manifest.rs`) validates a native document against `schemas/runnel-manifest.schema.json` and then lowers it into a component graph (`type: DeclarativeSource`, `CheckStream`, `InlineSchemaLoader` and the other component names).
-- The loader calls `lower` for a native source (`runnel/core/src/load/source_documents.rs`, `runnel/core/src/load/finalize.rs`). The lowered graph then goes through the same resolution and the same validation against the embedded declarative component schema (`runnel/core/src/components.rs`).
+- The loader calls `lower` for a native source (`runnel/core/src/load/source_documents.rs`, `runnel/core/src/load/finalize.rs`). The lowered graph then goes through the same resolution and the same validation against the embedded component schema (`runnel/core/src/components.rs`).
 
 What remains (Phase 2 of the migration note):
 

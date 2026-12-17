@@ -2,7 +2,7 @@ use super::*;
 use serde_json::json;
 
 #[test]
-fn an_expiry_time_is_read_as_the_cdk_reads_it_whatever_the_declared_format() {
+fn an_expiry_time_is_read_whatever_the_declared_format() {
     let at = |value: Value| parse_expiry(&value).map(|t| t.to_rfc3339());
     let expected = Some("2026-01-02T03:04:05+00:00".to_owned());
     for text in [

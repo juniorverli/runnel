@@ -202,7 +202,7 @@ impl Template {
     }
 
     /// Sync-token completion has a narrower page context than pagination: neither records,
-    /// pagination counters, state nor the request URL are supplied by the CDK.
+    /// pagination counters, state nor the request URL are supplied.
     pub(crate) fn parse_sync_token_completion(s: &str) -> Result<Self> {
         if s.len() > 4096 {
             return Err(invalid());
@@ -268,7 +268,7 @@ impl Template {
         }
     }
 
-    /// A response backoff expression: only the contexts provided by CDK 7.45.
+    /// A response backoff expression: only the contexts a backoff expression is given.
     /// Always use the shared Jinja evaluator, including literal and mixed text.
     pub(crate) fn parse_response_backoff(s: &str) -> Result<Self> {
         if s.len() > 4096 {
@@ -324,7 +324,7 @@ impl Template {
     }
 
     /// Whether the template is text and expressions of the page grammar mixed (`{{ n + 1 }}/info`):
-    /// the CDK renders such a field as one string, the expressions' text in place.
+    /// such a field renders as one string, the expressions' text in place.
     pub(super) fn is_text_and_expressions(&self) -> bool {
         use super::Part;
         self.0
@@ -449,7 +449,7 @@ impl Template {
             .any(|expression| matches!(expression, Expr::RequestUrl))
     }
     /// A `cursor_value`: as [`Template::parse_page`], and text may surround the expressions, which
-    /// the CDK renders as one string (`{{ response['batch'] + 1 or 0 }}/seedlings`).
+    /// render as one string (`{{ response['batch'] + 1 or 0 }}/seedlings`).
     pub(crate) fn parse_page_value(s: &str) -> Result<Self> {
         Self::parse_page_with(s, true)
     }
@@ -464,10 +464,10 @@ impl Template {
     /// Admits a parsed page template only when it is one expression of the page grammar (or, with
     /// `mixed`, text and expressions) that reads no stream state.
     fn page_expression(template: Self, mixed: bool) -> Result<Self> {
-        // Stream state is not part of the CDK's pagination context.
+        // Stream state is not part of the pagination context.
         let single = match template.0.as_slice() {
             [Part::Expression(_)] => true,
-            // The CDK's pagination context has no stream state.
+            // The pagination context has no stream state.
             [Part::Engine(engine)] => {
                 (mixed || engine.is_expression())
                     && engine.reads_only(&[
@@ -494,7 +494,7 @@ impl Template {
         Ok(template)
     }
     /// A config-normalization condition: a template over `config` only, or one that also reads the
-    /// `value` the field is about to take (the CDK's `ConfigAddFields` filter).
+    /// `value` the field is about to take (the `add_fields` condition).
     pub(crate) fn parse_config_condition(s: &str) -> Result<Self> {
         if let Ok(template) = Self::parse_page(s)
             && template.config_template_only()
@@ -516,7 +516,7 @@ impl Template {
         }
     }
     /// A `RecordFilter.condition`: the page grammar, or a template of Jinja statements
-    /// (`{% set ... %}` blocks ending in one `{{ }}`), over what the CDK gives a record filter.
+    /// (`{% set ... %}` blocks ending in one `{{ }}`), over what a record filter is given.
     pub(crate) fn parse_record_filter(s: &str) -> Result<Self> {
         Self::record_filter(s, Profile::Request)
     }
@@ -643,7 +643,7 @@ impl Template {
     }
     fn context_ok(&self, parameters: bool) -> bool {
         if let Some(engine) = self.engine() {
-            // What the CDK gives a record filter: no response, no page; the stream's state is
+            // What a record filter is given: no response, no page; the stream's state is
             // there (`stream_state`, the committed cursor of the window), so a filter can keep
             // only what is newer than the last run.
             let mut allowed = vec![
@@ -690,7 +690,7 @@ impl Template {
         })
     }
     /// Whether a `HttpResponseFilter.predicate` reads only the response, headers and request URL,
-    /// with literals and operators. The CDK gives it no config, state or record.
+    /// with literals and operators. It is given no config, state or record.
     pub(crate) fn response_predicate_ok(&self) -> bool {
         if let Some(engine) = self.engine() {
             return engine.reads_only(&["response", "headers", "request_url"]);

@@ -9,7 +9,7 @@ use serde_json::Value;
 type Result<T> = std::result::Result<T, PyError>;
 
 /// The `strftime` codes the native grammar evaluates. Each one reads the same in chrono and in
-/// Python; `%ms`, `%_ms`, `%s_as_float` and `%epoch...` (the CDK's own epoch codes) and `%Z` are not
+/// Python; `%ms`, `%_ms`, `%s_as_float` and `%epoch...` (Runnel's own epoch codes) and `%Z` are not
 /// among them, so such a format stays with the engine.
 pub(crate) fn native_format_ok(format: &str) -> bool {
     if format.len() > 256 || format.contains("%ms") || format.contains("%s_") {

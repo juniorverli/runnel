@@ -51,10 +51,10 @@ pub(super) fn parameter_failure(path: impl Into<String>, reason: &'static str) -
 }
 
 // Narrow, explicit field substitution is the approved $parameters use. The
-// pinned CDK merges inherited bags (local wins), then fills falsey component
+// parameters merge down the inherited bags (local wins), then fill falsey component
 // fields. Parameters do not authorize arbitrary template/field execution.
 fn parameter_target(kind: &str, key: &str) -> bool {
-    // Any field a component declares: the CDK sets each key on each component below as an
+    // Any field a component declares: each key is set on each component below as an
     // attribute, and a component that declares that field takes it when it has none.
     scalar_target(kind, key)
         || (key != "type"
@@ -133,7 +133,7 @@ fn get_with_empty_list(inner: &str) -> Option<&str> {
     (default.trim() == "[]" && !key.is_empty() && !key.contains(['\'', '"', ','])).then_some(key)
 }
 
-/// The CDK lets a parameter choose a record key (`record[parameters.k]`) and
+/// A parameter may choose a record key (`record[parameters.k]`) and
 /// fill a request parameter or header (`{{ parameters.k }}`). Both are fixed
 /// when the manifest is resolved, so the runtime keeps no new grammar: the
 /// reference is replaced by the parameter's plain name or scalar value.
@@ -192,7 +192,7 @@ fn inline_named_parameters(
                     continue;
                 };
                 // `parameters.get('k', [])`: the bag's list, or no value at all when the bag has
-                // no such key (the CDK's default is an empty list, which sends nothing).
+                // no such key (the default is an empty list, which sends nothing).
                 if list_ok && let Some(key) = get_with_empty_list(inner).map(str::to_owned) {
                     match parameters.get(&key) {
                         Some(Value::Array(items)) => {
@@ -246,7 +246,7 @@ fn inline_named_parameters(
 }
 
 /// A JSON body field whose whole text is `{{ parameters.k }}` takes the bag's value as it is:
-/// the CDK reads the rendered text as a Python literal, so a list or a number stays one.
+/// the rendered text is read as a Python literal, so a list or a number stays one.
 fn inline_body_references(
     value: &mut Value,
     parameters: &Map<String, Value>,
@@ -325,7 +325,7 @@ fn plain_parameter_text(value: &Value) -> Option<String> {
 }
 
 /// Replace each `{{ parameters.k }}` block (any spelling) inside a larger text with the bag's
-/// plain value, as the CDK renders it: `"/{{ parameters.resource }}/items"` becomes
+/// plain value: `"/{{ parameters.resource }}/items"` becomes
 /// `"/campaigns/items"`. Other blocks stay as they are. `None` when nothing was replaced.
 fn splice_parameter_blocks(
     text: &str,
@@ -370,7 +370,7 @@ fn splice_parameter_blocks(
 
 /// A field whose whole text is `{{ parameters.k }}` (or `parameters['k']`), or a text in a list
 /// field such as `field_path`, takes the bag's plain value: a bag is fixed when the manifest is
-/// resolved, and the CDK reads it from every template below.
+/// resolved, and every template below reads it.
 fn inline_whole_references(
     object: &mut Map<String, Value>,
     parameters: &Map<String, Value>,
@@ -484,7 +484,7 @@ pub(super) fn propagate_parameters(
             if let Some(own) = own {
                 let kind = object.get("type").and_then(Value::as_str).unwrap_or("");
                 // An untyped object (a reusable definition) only carries its parameters down to
-                // the components beneath it, as in the CDK.
+                // the components beneath it.
                 if !kind.is_empty() && !crate::SUPPORTED_COMPONENTS.contains(&kind) {
                     return Err(parameter_failure(
                         path,
@@ -565,7 +565,7 @@ pub(super) fn propagate_parameters(
                         }
                     }
                     // Remember whether a component beneath this bag has a field of that name:
-                    // the CDK would fill it, so a key Runnel cannot apply there is refused.
+                    // it would be filled, so a key Runnel cannot apply there is refused.
                     let beneath = subtree_has_field(object, key, 0);
                     declared
                         .entry(key.clone())

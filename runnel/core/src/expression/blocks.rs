@@ -155,9 +155,9 @@ pub(super) fn render_parts(
     for part in parts {
         match part {
             Part::Text(text) => out.push_str(text),
-            // A request option reads an absent key as the CDK does: undefined, an empty text.
+            // A request option reads an absent key: undefined, an empty text.
             Part::Expression(e) => match e.eval(ctx, page)? {
-                // A slice key the stream does not hold is undefined in the CDK, which renders it empty
+                // A slice key the stream does not hold is undefined, and renders empty
                 // in a path as anywhere else.
                 Value::Null
                     if undefined_is_empty

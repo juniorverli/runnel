@@ -580,8 +580,8 @@ pub(super) fn dynamic_schema_loader(
     {
         return Err(ExecutionError::Unsupported);
     }
-    // The CDK applies these to the map of generated property schemas, as it applies a
-    // stream's transformations to a record.
+    // These apply to the map of generated property schemas, as a
+    // stream's transformations apply to a record.
     let transformations = match value.get("schema_transformations") {
         None | Some(Value::Null) => Vec::new(),
         Some(Value::Array(items)) if items.len() <= 16 => items
@@ -662,7 +662,7 @@ pub(super) fn dynamic_schema_loader(
         Some(Value::Array(mappings)) if mappings.len() <= 64 => mappings,
         Some(_) => return Err(ExecutionError::Configuration),
     };
-    // Ordered, as the CDK reads them: the first entry whose `current_type` is the raw type
+    // Ordered: the first entry whose `current_type` is the raw type
     // and whose condition holds supplies the target type. Two entries may therefore share a
     // `current_type` when their conditions differ; with no condition the later one is
     // unreachable, so that is a configuration error.
@@ -741,7 +741,7 @@ fn schema_type_fragment(name: &str) -> Option<Value> {
     })
 }
 
-/// A target type as the CDK reads it: a type name, a list of exactly two type names (a
+/// A target type: a type name, a list of exactly two type names (a
 /// `oneOf`), or a `ComplexFieldType` (`field_type` with optional `items`, itself a type name
 /// or another such object).
 fn dynamic_schema_type(value: &Value) -> bool {

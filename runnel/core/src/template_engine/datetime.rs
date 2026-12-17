@@ -1,4 +1,4 @@
-//! Dates in the engine: the three values the CDK's macros return (a moment, a day and a span of
+//! Dates in the engine: the three values the template functions return (a moment, a day and a span of
 //! time), their Python text, ordering, attributes and methods, and the `+` and `-` between them.
 //!
 //! The engine has no operator hook for such values, so the compiled program calls [`add`] and

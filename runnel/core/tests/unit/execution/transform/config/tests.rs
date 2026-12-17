@@ -147,7 +147,7 @@ mod config_migration_tests {
     }
 
     #[test]
-    fn config_conditions_follow_the_cdks_truthiness() {
+    fn config_conditions_follow_boolean_truthiness() {
         let add = |condition: &str, config: Value| {
             let source = json!({"spec":{"config_normalization_rules":{
                 "type":"ConfigNormalizationRules",

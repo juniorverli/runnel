@@ -77,7 +77,7 @@ fn date_time_values_are_typed_and_timezone_values_normalize_to_utc() {
         );
     }
     assert_eq!(parse_timestamp("not a time"), None);
-    // Python's `str(datetime)`, as a CDK template writes `now_utc()` into a record.
+    // Python's `str(datetime)`, as a template writes `now_utc()` into a record.
     assert_eq!(
         parse_timestamp("2026-09-29 08:00:00.250000+00:00"),
         parse_timestamp("2026-09-29T08:00:00.25Z")

@@ -406,7 +406,7 @@ fn format_datetime_writes_the_formats_a_cursor_writes() {
 }
 
 #[test]
-fn stream_slice_is_the_cdks_older_name_for_the_partition_in_record_templates() {
+fn stream_slice_is_the_older_name_for_the_partition_in_record_templates() {
     let partition = json!({"campaign":"c1"});
     let (empty, config) = (Map::new(), Map::new());
     let context = Context {
@@ -439,8 +439,8 @@ fn stream_slice_is_the_cdks_older_name_for_the_partition_in_record_templates() {
             "{template}"
         );
     }
-    // The interval bounds are not partition keys: they are the slice's interval, which the
-    // CDK gives a transformation too.
+    // The interval bounds are not partition keys: they are the slice's interval, which a
+    // transformation is given too.
     for template in [
         "{{ stream_slice.start_time }}",
         "{{ stream_slice['end_time'] }}",
@@ -648,7 +648,7 @@ fn config_get_with_a_default_uses_it_only_when_the_key_is_absent() {
             "{template}"
         );
     }
-    // A function that is not a CDK macro, and a key that is not a literal, are refused.
+    // A function that is not a template function, and a key that is not a literal, are refused.
     for rejected in ["{{ config.get('a', foo()) }}", "{{ config.get(a, 1) }}"] {
         assert!(Template::parse(rejected).is_err(), "{rejected}");
     }
@@ -1012,13 +1012,13 @@ fn a_record_value_can_take_a_piece_of_a_string_after_split() {
 }
 
 #[test]
-fn the_cdk_spellings_of_the_partition_and_the_clock_evaluate() {
+fn the_older_spellings_of_the_partition_and_the_clock_evaluate() {
     for (template, expected) in [
         ("{{ stream_partition['country'] }}", json!("IE")),
         ("{{ stream_slice['country'] }}", json!("IE")),
         ("{{ stream_slice.country }}", json!("IE")),
         ("{{ stream_slice.start_time }}", json!("2026-09-27")),
-        // A datetime renders as Python's `str(datetime)`, as the CDK writes it.
+        // A datetime renders as Python's `str(datetime)`.
         ("{{ now_utc() }}", json!("2026-09-27 12:34:56+00:00")),
         (
             "{{ now_utc().strftime('%Y-%m-%dT%H:%M:%SZ') }}",
@@ -1601,7 +1601,7 @@ fn page_grammar_reads_the_page_and_combines_values_only_in_page_fields() {
             "{template}"
         );
         // A page-only name is refused outside a page field; `parameters` is offered everywhere
-        // (empty where none were declared), as in the CDK.
+        // (empty where none were declared).
         if !template.contains("parameters[") {
             assert!(
                 Template::parse(template).is_err(),

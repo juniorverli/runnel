@@ -89,7 +89,7 @@ fn response_wait_keeps_inherited_and_local_bags_for_aliased_and_dynamic_reads() 
 }
 
 /// openai-ads: `fields[]: '{{ parameters["fields"] }}'` under a stream whose bag holds the
-/// list. The CDK renders the list and `requests` repeats the key, so the entry takes the list
+/// list. The list renders and `requests` repeats the key, so the entry takes the list
 /// as a list template instead of leaving the key unapplied.
 #[test]
 fn triage_openai_ads_list_bag_fills_a_request_parameter() {
@@ -137,7 +137,7 @@ fn triage_openai_ads_list_bag_fills_a_request_parameter() {
 
 /// openai-ads, second hop: `'segments[]': '{{ parameters.get("segments", []) }}'` is shared by
 /// streams whose bags do and do not hold `segments`. The bag's list fills it; no bag key
-/// sends nothing, as the CDK's empty-list default does.
+/// sends nothing, as the empty-list default does.
 #[test]
 fn triage_openai_ads_get_with_empty_list_default() {
     let stream = |bag: Value| {

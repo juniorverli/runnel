@@ -765,8 +765,7 @@ fn execute_async_job_attempt<C: Clock + ?Sized>(
                     && let Ok(timeout) = run_remaining(clock.elapsed())
                     && let Ok(timeout) = control.bound_timeout(clock.now(), timeout)
                 {
-                    // Aborting a provider-side expired job is best effort in
-                    // the CDK as well. Persist terminal state first so a
+                    // Aborting a provider-side expired job is best effort. Persist terminal state first so a
                     // failed cleanup never causes this job to be polled again.
                     let _ = abort(control, clock, &provider_job_id, timeout);
                 }
@@ -919,7 +918,7 @@ impl AsyncJobStatusMap {
                 key.as_str(),
                 "type" | "running" | "completed" | "failed" | "timeout" | "skipped"
             )
-            // The schema's `status_mapping` takes only this one component, so the CDK reads it
+            // The schema's `status_mapping` takes only this one component, so it is read
             // without a `type` (the real manifests omit it).
         }) || !matches!(
             value.get("type").and_then(serde_json::Value::as_str),
@@ -941,7 +940,7 @@ impl AsyncJobStatusMap {
             };
             let values = value.as_array().ok_or(ExecutionError::Configuration)?;
             // An empty list is a status the provider never reports (one provider maps only
-            // `completed`), as the CDK reads it.
+            // `completed`).
             let mut statuses = std::collections::BTreeSet::new();
             for value in values {
                 let status = value

@@ -9,15 +9,9 @@ through bounded offset pagination and declares each entry's name and resource UR
 Its `version` is the version of this manifest. On 2026-11-30 it replaced an earlier
 file in another format, whose independent authorship an audit disputed.
 
-The pinned declarative component schema, Airbyte CDK v7.45.0, comes from
-`airbytehq/airbyte-python-cdk` at commit
-`fd9e6c221f30e7b513428f22db87331275459799`. That exact revision's
-`LICENSE.txt` grants MIT rights, and its notice is retained in
-[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md). Airbyte's current public
-connector files are generally ELv2; do not copy or package connector manifests
-or code in Runnel distributions without legal approval. See Airbyte's
-[licensing policy](https://github.com/airbytehq/airbyte/blob/master/docs/community/licenses/README.md)
-and [license FAQ](https://github.com/airbytehq/airbyte/blob/master/docs/community/licenses/license-faq.md).
+The manifest schema (`runnel/v1`) and the component semantics are Runnel's own and are
+written in this repository. Do not copy or package third-party connector manifests or
+code in Runnel distributions without legal approval.
 
 PokeAPI's API documentation says no authentication is required and asks clients
 to cache resources and follow its fair-use policy. API availability does not by
@@ -36,9 +30,8 @@ not interchangeable.
 ## Source template rules
 
 - Author each template against the source provider's documented HTTP contract.
-- Do not copy Airbyte connector code, source manifests, tests, or generated
+- Do not copy third-party connector code, source manifests, tests, or generated
   connector artifacts unless a license review explicitly approves that use.
 - Record the provider documentation and access date for each template.
 - Keep credentials out of templates; use Runnel secret references at runtime.
-- Preserve Airbyte's MIT notice for the pinned schema and avoid branding that
-  suggests Airbyte endorsement.
+- Avoid branding that suggests endorsement by the provider or by any third party.

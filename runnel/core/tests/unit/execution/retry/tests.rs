@@ -237,11 +237,11 @@ fn exponential_backoff_waits_factor_times_two_to_the_attempt() {
         vec![status(503, vec![]), status(503, vec![]), ok()],
     );
     assert_eq!(outcome.unwrap().report.retries, 2);
-    // 1 * 2^1, then 1 * 2^2, as the CDK counts attempts from 1.
+    // 1 * 2^1, then 1 * 2^2.
     assert_eq!(http.times(), vec![0.0, 2.0, 6.0]);
     assert_eq!(clock.elapsed_secs(), 6.0);
 
-    // The default factor is the CDK's 5; a config template may set it.
+    // The default factor is 5; a config template may set it.
     let (_, http, _) = run(
         json!([{"type":"ExponentialBackoffStrategy"}]),
         vec![status(503, vec![]), ok()],
@@ -269,7 +269,7 @@ fn wait_time_from_header_reads_seconds_regex_matches_and_http_dates() {
         outcome.unwrap();
         assert_eq!(http.times(), vec![0.0, waited], "{value}");
     }
-    // The regex's whole leftmost match, as the CDK reads it.
+    // The regex's whole leftmost match.
     let (_, http, _) = run(
         json!([{"type":"WaitTimeFromHeader","header":"X-Wait","regex":"[0-9]+"}]),
         vec![status(429, vec![("x-wait", "12 seconds")]), ok()],
@@ -310,7 +310,7 @@ fn malformed_negative_zero_or_absent_headers_fall_back_and_never_wait_zero() {
         );
         outcome.unwrap();
         assert_eq!(http.times(), vec![0.0, 3.0], "{value:?}");
-        // With none left, the CDK's default exponential backoff: 1 s, 2 s, ...
+        // With none left, the default exponential backoff: 1 s, 2 s, ...
         let (outcome, http, _) = run(
             json!([{"type":"WaitTimeFromHeader","header":"Retry-After"}]),
             vec![status(429, headers.clone()), status(429, headers), ok()],
@@ -396,7 +396,7 @@ fn max_waiting_time_stops_the_run_instead_of_waiting() {
         vec![status(429, vec![("retry-after", "29")]), ok()],
     );
     outcome.unwrap();
-    // The wait-until cap applies after min_wait, as the CDK documents.
+    // The wait-until cap applies after min_wait.
     let (outcome, http, _) = run(
         json!([{"type":"WaitUntilTimeFromHeader","header":"X-Reset","min_wait":10,"max_waiting_time_in_seconds":5}]),
         vec![status(429, vec![]), ok()],
@@ -749,7 +749,7 @@ fn api_budget_validation_and_compilation_agree() {
         budget(
             json!([{"type":"UnlimitedCallRatePolicy","matchers":[{"type":"HttpRequestRegexMatcher","url_path_pattern":"^(/api)?/v[12]/"}]}]),
         ),
-        // The CDK reads a matcher as text, so one that names a template matches nothing.
+        // A matcher is read as text, so one that names a template matches nothing.
         budget(
             json!([{"type":"UnlimitedCallRatePolicy","matchers":[{"params":{"a":"{{ config['factor'] }}"}}]}]),
         ),
@@ -855,7 +855,7 @@ fn token_endpoint_retries_keep_their_constant_one_second_backoff() {
 // --- review fixes -------------------------------------------------------
 
 #[test]
-fn a_retry_filter_without_strategies_uses_the_cdk_default_backoff() {
+fn a_retry_filter_without_strategies_uses_the_default_backoff() {
     let (mut source, pipeline) = documents(json!([]));
     source["streams"][0]["retriever"]["requester"]["error_handler"]
         .as_object_mut()

@@ -122,7 +122,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
 
     /// The wait before retry number `attempts + 1`, and whether it is a
     /// constant one (`ConstantBackoffStrategy`). With no declared strategy,
-    /// or none that yields, the CDK's default exponential backoff applies.
+    /// or none that yields, the default exponential backoff applies.
     fn retry_wait(
         &self,
         rule: &Rule,

@@ -16,7 +16,7 @@ fn a_base_path_survives_with_or_without_a_trailing_slash_and_a_leading_slash() {
 }
 
 #[test]
-fn a_host_only_base_and_nested_or_queried_paths_join_as_the_cdk_does() {
+fn a_host_only_base_and_nested_or_queried_paths_join() {
     assert_eq!(
         joined("https://h.example", "items"),
         "https://h.example/items"
