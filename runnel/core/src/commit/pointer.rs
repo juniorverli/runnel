@@ -49,9 +49,6 @@ pub struct CommitPointer {
     pub terminal_outcomes: Vec<ObjectRef>,
     #[serde(default)]
     pub state_reset_audits: Vec<StateResetAudit>,
-    /// References to immutable, redacted Airbyte cursor import events.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub state_import_audits: Vec<StateImportAudit>,
     /// Newest segment of entries archived out of the three lists above.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub archive_head: Option<ArchiveRef>,
@@ -268,12 +265,6 @@ pub struct StateResetAudit {
     pub stream_key: String,
     pub reset_id: String,
     pub reset_at: DateTime<Utc>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct StateImportAudit {
-    pub import_id: String,
-    pub event: ObjectRef,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

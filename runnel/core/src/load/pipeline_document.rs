@@ -861,9 +861,9 @@ fn destination_manifest(id: &str) -> Result<(Value, String), Diagnostic> {
 }
 
 /// The source type the manifest's `kind` selects: `kind: manifest` selects the built-in HTTP source,
-/// and so does a document that declares none, which a build without `airbyte-import` refuses unless
-/// it is a Runnel manifest; any other kind is the document of a registered source family. A manifest
-/// that does not parse is left to the loader of its type, which reports it.
+/// and so does a document that declares none, which is refused unless it is a Runnel manifest; any
+/// other kind is the document of a registered source family. A manifest that does not parse is left
+/// to the loader of its type, which reports it.
 fn source_type_of_manifest(bytes: &[u8], path: &Path) -> Result<String, ValidationFailure> {
     let unsupported = || {
         ValidationFailure(vec![diagnostic(
@@ -882,8 +882,7 @@ fn source_type_of_manifest(bytes: &[u8], path: &Path) -> Result<String, Validati
     });
     match kind.as_deref() {
         None | Some("manifest") => {
-            // A build without `airbyte-import` reads Runnel manifests only: the refusal comes
-            // before anything else of the load.
+            // Only Runnel manifests run: the refusal comes before anything else of the load.
             if let Some(document) = &document {
                 crate::adapters::require_runnel_manifest(document)
                     .map_err(|error| ValidationFailure(vec![error]))?;

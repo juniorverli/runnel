@@ -1,8 +1,8 @@
 use super::*;
 
 /// Load a registered source family's own document format, over documents already read, then
-/// attach its neutral plan to the same execution/commit envelope used by the Airbyte compiler.
-/// This path intentionally does not call `manifest::resolve` or the Airbyte declarative compiler.
+/// attach its neutral plan to the same execution/commit envelope used by the manifest compiler.
+/// This path intentionally does not call `manifest::resolve` or the manifest compiler.
 /// The destination type is the one the Destination document selected. The destination is read
 /// only once the source family has accepted its own document, as a missing destination file
 /// never hides a source error.
@@ -103,7 +103,7 @@ pub(super) fn load_registered_source(
     crate::execution::validate_pipeline_resources(&pipeline, &mut errors);
     crate::interval::validate_interval_seconds(&pipeline, &mut errors);
     crate::maintenance::validate_maintenance(&pipeline, &mut errors);
-    // A family source never reaches the Airbyte validation, so the block is checked here: only a
+    // A family source never reaches the manifest validation, so the block is checked here: only a
     // runnel-view and files sources may carry one. Whether the binary runs the block is its own decision.
     crate::transform::check_block(Some(&source_type), &pipeline, &mut errors);
     crate::quality::refuse_for_family(&pipeline, &mut errors);

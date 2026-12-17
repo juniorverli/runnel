@@ -361,7 +361,7 @@ fn audit_value(
                 if matches!(kind, Some("CheckStream" | "CheckDynamicStream"))
                     && key == "config_overrides"
                 {
-                    // Airbyte treats check overrides as literal values; they
+                    // Check overrides are literal values; they
                     // are neither templates nor secret references.
                     continue;
                 }
@@ -486,7 +486,7 @@ struct Budget {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Expansion {
     Component,
-    // JSON Schema's local $ref and metadata strings are data, not Airbyte
+    // JSON Schema's local $ref and metadata strings are data, not
     // component references or executable templates.
     Inert,
     // A schema_loader may itself reference a reusable top-level schema.

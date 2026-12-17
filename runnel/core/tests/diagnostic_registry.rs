@@ -20,7 +20,7 @@ const SHARED_RUNTIME: &str = "runnel-runtime";
 /// Tokens that are prefixes built at run time, not codes. A bare `RNL-` or a prefix followed by
 /// a format argument is accepted only when it is listed here.
 const FAMILY_PREFIXES: &[&str] = &[
-    // `dev/tools/manifest-conformance/src/main.rs` matches output lines with `starts_with("RNL-")`.
+    // `runnel/cli/src/commands/serve/webhook.rs` matches a code with `starts_with("RNL-")`.
     "RNL-",
 ];
 

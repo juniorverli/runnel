@@ -382,7 +382,7 @@ fn gcs_dedup_requires_the_cursor_as_a_typed_destination_column() {
                 "{write_mode} {invalid}: {errors:?}"
             );
         }
-        // An optional `[null, T]` column, as Airbyte catalogs write one, is a nullable
+        // An optional `[null, T]` column, written as one usually is, is a nullable
         // typed column on GCS, so it ranks like `T`.
         let union = gcs_destination(
             write_mode,

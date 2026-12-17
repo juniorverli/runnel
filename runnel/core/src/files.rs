@@ -1,7 +1,7 @@
 //! Raw-file landing: configuration only. This module reads and validates the two places a file is
 //! declared and downloads nothing.
 //!
-//! * The manifest says how to fetch: the stream's Airbyte `file_uploader` ([`FileUploader`]).
+//! * The manifest says how to fetch: the stream's `file_uploader` ([`FileUploader`]).
 //!   `requester` is GET only. Its URL is either the record's download target or a template that
 //!   reads the record; its query parameters and headers are templates too. Its authenticator, when
 //!   it names one, is a static credential: an API key in a header, basic or bearer. The name comes

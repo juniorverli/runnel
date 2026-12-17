@@ -38,7 +38,7 @@ fn legacy_output_remains_readable_and_cannot_append_into_lossless_policy() {
     let current = mapper(json!({"id":{"type":"integer","minimum":9007199254740993_u64}}));
     let mut legacy_document = current.identity_document().clone();
     legacy_document["mapping_policy"] = json!(
-        "runnel-output-mapping-v6:declared-complex-properties-rfc8785-json-strings;nullable-scalar-unions-typed;declared-date-time-properties-use-logical-types;nullable-generation-id;metadata-timestamps-use-logical-types;airbyte-direct-mixed-metadata-column-names;unmapped-top-level-properties-rfc8785-json-in-_runnel_data_json"
+        "runnel-output-mapping-v6:declared-complex-properties-rfc8785-json-strings;nullable-scalar-unions-typed;declared-date-time-properties-use-logical-types;nullable-generation-id;metadata-timestamps-use-logical-types;direct-mixed-metadata-column-names;unmapped-top-level-properties-rfc8785-json-in-_runnel_data_json"
     );
     let legacy = OutputIdentity {
         schema: crate::mapping::schema_document_identity(&legacy_document).unwrap(),

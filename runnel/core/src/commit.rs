@@ -99,7 +99,6 @@ mod run_index;
 mod run_manifest;
 mod schema_docs;
 pub(crate) use schema_docs::preflight_with_scope_tuning;
-mod state_import;
 pub mod store_contract;
 mod validation;
 mod view;
@@ -191,9 +190,9 @@ pub use pointer::{
     LEGACY_CURSOR_STATE_SCHEMA_VERSION, MANIFEST_INPUTS_SCHEMA_VERSION, MAX_CONTROL_SEGMENT_BYTES,
     MAX_CURSOR_STATE_BYTES, MAX_POINTER_BYTES, MAX_SELECTED_STREAMS, ManifestInputs, ObjectRef,
     PARTITIONED_CURSOR_STATE_SCHEMA_VERSION, POINTER_SCHEMA_VERSION, PreparedCommitRecord,
-    PreparedStream, SourceSyncMode, StateImportAudit, StateResetAudit, StreamView, TerminalOutcome,
-    TerminalStatus, WriteMode, check_pointer_object, is_pointer_path, parse_pointer_object,
-    pointer_bytes_ok, pointer_path, terminal_finished_at,
+    PreparedStream, SourceSyncMode, StateResetAudit, StreamView, TerminalOutcome, TerminalStatus,
+    WriteMode, check_pointer_object, is_pointer_path, parse_pointer_object, pointer_bytes_ok,
+    pointer_path, terminal_finished_at,
 };
 pub use port::{
     CasResult, CommitControlPort, CommitError, ListedObject, MAX_OBJECT_BYTES, MAX_OBJECT_RECORDS,
@@ -254,9 +253,6 @@ pub use schema_docs::{
     EvolutionProof, evolution_allowed, external_evolution_proof, read_schema_document,
     record_external_output_schema, record_output_contract_version, record_output_schema,
     reset_adoption_allowed,
-};
-pub use state_import::{
-    StateImportReceipt, import_stream_cursor_states, import_stream_cursor_states_by_identity,
 };
 pub use validation::{
     labelled_by_stream, manifest_inputs_complete, read_verified_record, secret_versions_are_safe,

@@ -33,7 +33,6 @@ const MIGRATED_LITERALS: &[(&str, &[&str])] = &[
             "incremental_sync",
             "primary_key",
             "transformations",
-            "state_migrations",
             "file_uploader",
             "streaming",
         ],
@@ -65,7 +64,6 @@ const MIGRATED_LITERALS: &[(&str, &[&str])] = &[
     ),
     ("RecordFilter", &["condition", "$parameters"]),
     ("InlineSchemaLoader", &["schema"]),
-    ("LegacyToPerPartitionStateMigration", &["type"]),
     (
         "CheckDynamicStream",
         &[

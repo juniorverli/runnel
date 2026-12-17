@@ -8,7 +8,7 @@ const MAX_RUN_RETRIES: usize = 1_000;
 /// retry for ever ([`MAX_RETRIES_PER_REQUEST`]).
 pub(crate) const DEFAULT_RUN_RETRIES: usize = 20;
 /// The most one request retries, whatever its error handler's `max_retries` or the run's cap:
-/// five, the Airbyte CDK's default `max_retries`.
+/// five.
 pub(crate) const MAX_RETRIES_PER_REQUEST: usize = 5;
 const MAX_RUN_RETRY_DELAY_SECONDS: u64 = 3_600;
 

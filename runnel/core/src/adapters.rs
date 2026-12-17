@@ -41,41 +41,12 @@ pub fn not_compiled_diagnostic(
     crate::diagnostic(ADAPTER_NOT_COMPILED, document, path, message)
 }
 
-/// The refusal of a document in the Airbyte declarative format in a build that reads Runnel
-/// manifests only. The text of the refusal is copied into the allow-list of
-/// `dev/scripts/check-default-binary-vocabulary.sh`; change both together.
-#[cfg(not(feature = "airbyte-import"))]
-const FOREIGN_FORMAT_REFUSAL: &str = "This document is in the Airbyte declarative format. This build reads Runnel manifests only. Convert it with `runnel manifest import --from airbyte` in a build with the `airbyte-import` feature.";
-
-/// The refusal of the same document in a build with the importer: it converts the document, and
-/// runs nothing but the manifest it produces.
-#[cfg(feature = "airbyte-import")]
-const FOREIGN_FORMAT_REFUSAL: &str = "This document is in the Airbyte declarative format. Runnel runs manifests of `kind: manifest` only. Convert it with `runnel manifest import --from airbyte`.";
-
-#[cfg(not(feature = "airbyte-import"))]
-fn foreign_format_diagnostic() -> Diagnostic {
-    not_compiled_diagnostic("source", "", FOREIGN_FORMAT_REFUSAL)
-}
-
-#[cfg(feature = "airbyte-import")]
-fn foreign_format_diagnostic() -> Diagnostic {
-    crate::diagnostic("RNL-MANIFEST-INVALID", "source", "", FOREIGN_FORMAT_REFUSAL)
-}
-
 /// Refuses a manifest document that is not a Runnel manifest, before anything else reads it. Runnel
-/// runs manifests (`api_version: runnel/v1`, `kind: manifest`) only, in every build. A document in
-/// the Airbyte declarative format (its root type is `DeclarativeSource`, or it has no `kind`) is
-/// input to `runnel manifest import --from airbyte` and nothing else: a build without the
-/// `airbyte-import` feature refuses it with [`ADAPTER_NOT_COMPILED`], a build with the feature with
-/// `RNL-MANIFEST-INVALID`. Any other document is refused with `RNL-MANIFEST-INVALID`.
+/// runs manifests (`api_version: runnel/v1`, `kind: manifest`) only, in every build. Any other
+/// document is refused with `RNL-MANIFEST-INVALID`.
 pub fn require_runnel_manifest(document: &serde_json::Value) -> Result<(), Diagnostic> {
-    use serde_json::Value;
     if document["api_version"] == "runnel/v1" && document["kind"] == "manifest" {
         Ok(())
-    } else if document.get("type").and_then(Value::as_str) == Some("DeclarativeSource")
-        || document.get("kind").is_none()
-    {
-        Err(foreign_format_diagnostic())
     } else {
         Err(crate::diagnostic(
             "RNL-MANIFEST-INVALID",

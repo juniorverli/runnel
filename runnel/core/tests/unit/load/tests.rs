@@ -1,4 +1,3 @@
-#![cfg_attr(not(feature = "airbyte-import"), allow(dead_code, unused_imports))]
 use super::*;
 use crate::fixture_pipeline;
 
@@ -178,7 +177,7 @@ impl sources::SourceAdapter for NativeDocumentSourceAdapter {
 }
 
 #[test]
-fn pipeline_loader_dispatches_native_source_documents_without_airbyte_compilation() {
+fn pipeline_loader_dispatches_native_source_documents_without_manifest_compilation() {
     sources::register(std::sync::Arc::new(NativeDocumentSourceAdapter)).unwrap();
     let root = std::env::temp_dir().join(format!(
         "runnel-native-source-loader-{}-{}",
@@ -607,12 +606,12 @@ fn source_execution_compiles_manifest_and_pipeline_without_destination() {
     let source_path =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sources/pokeapi/manifest.yaml");
     let pipeline = serde_json::json!({
-        "id": "airbyte-pokeapi",
+        "id": "pokeapi-source-run",
         "streams": [{"name":"pokemon", "sync_mode":"full_refresh"}],
         "config": {"page_size":200}
     });
     let loaded = load_source_execution(&source_path, pipeline).unwrap();
-    assert_eq!(loaded.pipeline_id, "airbyte-pokeapi");
+    assert_eq!(loaded.pipeline_id, "pokeapi-source-run");
     let selected = loaded.plan.selected_stream_descriptors();
     assert_eq!(selected.len(), 1);
     let (_, name): (Option<String>, String) =
@@ -701,7 +700,7 @@ fn offline_loading_keeps_http_dynamic_resolution_rejected_without_fetching_recor
         "create_or_update":true
     }]);
     let error = expand_dynamic_streams(&mut source, &Map::new(), &BTreeSet::new())
-        .expect_err("HTTP resolver conditions unsupported by Airbyte must fail offline");
+        .expect_err("HTTP resolver conditions the engine does not support must fail offline");
     assert!(error.0[0].path.ends_with("/components_mapping/0/condition"));
 }
 

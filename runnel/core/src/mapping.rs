@@ -814,7 +814,7 @@ impl Mapper {
 }
 
 impl Mapper {
-    /// As Airbyte destinations do, write a value its column's type cannot hold as null and say
+    /// Write a value its column's type cannot hold as null and say
     /// so in the record's meta column (`field_changes`: the field name, `nulled`,
     /// `type_mismatch`), so one malformed value does not fail the run. Only a
     /// JSON type mismatch of a whole top-level value is nulled, in an optional column outside
@@ -912,7 +912,7 @@ fn resolve_scalar_type(root: &Value, schema: &Value) -> Option<String> {
         let object = current.as_object()?;
         match object.get("type") {
             Some(Value::String(kind)) => return Some(kind.to_owned()),
-            // `[null, T]`, as Airbyte catalogs typically write an optional column, is a
+            // `[null, T]`, the usual way to write an optional column, is a
             // nullable `T`.
             Some(Value::Array(types)) => {
                 let mut non_null = non_null_types(types);

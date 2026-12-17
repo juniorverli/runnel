@@ -1,4 +1,4 @@
-//! Bridge from a compiled Airbyte manifest to the family-neutral source port.
+//! Bridge from a compiled manifest to the family-neutral source port.
 use super::{ExecutionError, ExecutionOutcome, ExecutionPlan};
 
 impl crate::sources::SourceAdapter for ExecutionPlan {

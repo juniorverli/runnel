@@ -167,7 +167,7 @@ fn a_decimal_format_without_the_setting_keeps_its_mapping() {
 
 #[test]
 fn decimal_rewrites_only_number_properties() {
-    // A nullable union is the `null` Airbyte catalogs write; it keeps its null.
+    // A nullable union written with `null`; it keeps its null.
     let schema = json!({
         "type": "object",
         "required": ["id", "price"],

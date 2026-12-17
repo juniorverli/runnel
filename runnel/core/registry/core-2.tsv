@@ -77,7 +77,6 @@ RNL-FILES-WRITE-FAILED	files	runnel-core	The destination could not write a new f
 RNL-GRPC-DESCRIPTOR-OUTSIDE-BUNDLE	grpc	runnel-core	The descriptor file of a gRPC stream is outside the directory of the manifest.	Put the compiled descriptor set inside the manifest's folder and name it with a relative path.
 RNL-GRPC-DESCRIPTOR-READ	grpc	runnel-core	The descriptor file of a gRPC stream could not be read, or is empty.	Check that streaming.grpc.descriptor_file names an existing, non-empty file next to the manifest.
 RNL-GRPC-DESCRIPTOR-TOO-LARGE	grpc	runnel-core	The descriptor file of a gRPC stream is larger than 4 MiB.	Build the descriptor set from the proto files the method needs, not from the whole API.
-RNL-IMPORT-UNSUPPORTED	import	runnel-core	An Airbyte field could not be preserved in a manifest.	Adjust the field identified by the diagnostic before importing.
 RNL-INLINE-SECRET	inline	runnel-core	Credential-like values must be supplied by reference in secrets, not embedded in a document.	
 RNL-INTERVAL-SECONDS-INVALID	interval	runnel-core	interval_seconds must be an integer >= 1 dividing the schedule's uniform period with at most 60 runs per request.	Set interval_seconds to a divisor of the schedule's period that leaves at most 60 runs per request (for * * * * *: 1, 2, 3, 4, 5, 6, 10, 12, 15, 20, 30, or 60).
 RNL-MAINTENANCE-INVALID	maintenance	runnel-core	The maintenance block holds an unknown field, a value out of range, or a min_age_seconds below its floor.	Use interval_seconds 300 to 86400, time_budget_seconds 10 to 3600 below the interval, and min_age_seconds of at least 1800 and 2 x (90 + run deadline).
@@ -96,7 +95,6 @@ RNL-MANIFEST-NOT-FOUND	manifest	runnel-core	No manifest has the id a Pipeline na
 RNL-MANIFEST-PLAN-INVALID	manifest	runnel-core	Source type returned an invalid compiled plan.	
 RNL-MANIFEST-PLAN-TOO-LARGE	manifest	runnel-core	Source type execution plan exceeds the 1 MiB limit.	
 RNL-MANIFEST-REFERENCE-INVALID	manifest	runnel-core	Local reference is missing, cyclic, or exceeds graph limits.	
-RNL-MANIFEST-SCHEMA-INVALID	manifest	runnel-core	The manifest does not conform to the component schema the runtime checks it against.	
 RNL-MANIFEST-SELECTION-INVALID	manifest	runnel-core	Pipeline must select at least one supported source stream.	
 RNL-MANIFEST-STREAM-CUSTOM-UNSUPPORTED	manifest	runnel-core	A selected stream depends on a Custom component of the manifest (a custom Python class), which Runnel does not run. The other streams of the manifest still run.	Select only streams the manifest does not mark Custom. `runnel validate` lists the ignored streams and the Custom class each one reaches.
 RNL-MANIFEST-STREAM-DUPLICATE	manifest	runnel-core	Source document contains a duplicate stream identity.	
@@ -149,7 +147,6 @@ RNL-SCHEMA-FILE-OUTSIDE-BUNDLE	schema	runnel-core	A schema file path must stay i
 RNL-SCHEMA-FILE-READ	schema	runnel-core	Bundled JSON schema file could not be read.	
 RNL-SCHEMA-FILE-TOO-LARGE	schema	runnel-core	Bundled JSON schema exceeds the 1 MiB limit.	
 RNL-SCHEMA-FILE-UNSUPPORTED	schema	runnel-core	Bundled JSON schema loader uses unsupported options.	
-RNL-SCHEMA-INVALID	schema	runnel-core	The component schema embedded in the binary is invalid.	
 RNL-SECRET-ENV-RESERVED	secret	runnel-core	A secret given as env: names a variable that holds a serve token (runnel serve or runnel-transform serve), which a document may not read.	Reference another variable or a secret manager entry; see docs/reference/cli.md for the four reserved names.
 RNL-SECRET-REFERENCE-INVALID	secret	runnel-core	A source names each secret by its config field name, not by a dotted path.	
 RNL-SECRET-REFERENCE-REQUIRED	secret	runnel-core	API key authentication must take its config field from secrets.	
@@ -191,7 +188,7 @@ RNL-SYNC-DESTINATION-INCOMPATIBLE	sync	runnel-core	The selected source sync mode
 RNL-SYNC-MODE-INCOMPATIBLE	sync	runnel-core	Incremental mode requires a supported cursor in the source stream.	
 RNL-SYNC-MODE-INVALID	sync	runnel-core	sync_mode must be full_refresh or incremental.	
 RNL-TEMPLATE-UNSUPPORTED	template	runnel-core	A template uses a name, function, filter, test, method or statement outside the engine's supported set, or reads config without naming a key.	Rewrite the template with the forms in docs/compatibility/template-engine-supported-set.md.
-RNL-TYPE-NOT-COMPILED	type	runnel-core	A document selects a source or destination type, or a command selects an import format, that this build leaves out, so it is refused.	Rebuild with the Cargo feature the message names, or select another type. A type that is not available in this release has no such feature.
+RNL-TYPE-NOT-COMPILED	type	runnel-core	A document selects a source or destination type that this build leaves out, so it is refused.	Rebuild with the Cargo feature the message names, or select another type. A type that is not available in this release has no such feature.
 RNL-VALUE-INVALID	value	runnel-core	A value of a Pipeline breaks a rule of the manifest's config_schema; the message names the rule and its bound.	Give the value the rule allows, at the pointer the diagnostic names.
 RNL-VALUE-NOT-SECRET	value	runnel-core	A Pipeline gives a reference under secrets for a value the manifest does not mark secret: true.	Write the value under config.
 RNL-VALUE-REQUIRED	value	runnel-core	A Pipeline lacks a value the manifest's config_schema requires.	Add the value under config, or under secrets when the manifest marks it secret: true.

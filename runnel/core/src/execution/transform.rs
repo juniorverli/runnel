@@ -1,4 +1,4 @@
-//! Deterministic record key transformations supported by the Airbyte runtime.
+//! Deterministic record key transformations supported by the runtime.
 use super::{ExecutionError, Result};
 use crate::expression::{Context, Page, Template, scalar};
 use serde_json::{Map, Value};

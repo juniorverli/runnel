@@ -1,21 +1,13 @@
 //! A Source's `network.insecure_http_hosts` names the hosts it may reach over plain `http://`,
 //! and `network.extra_ca_file` adds trust roots for HTTPS with a private CA. Both are Source fields
-//! beside `network.allow_hosts`: validated offline, carried through the three-document form, read
+//! beside `network.allow_hosts`: carried through the three-document form, read
 //! before the pipeline loads, and declared by the pipeline schema. No field switches the
 //! check of a certificate off.
-#![cfg_attr(not(feature = "airbyte-import"), allow(dead_code, unused_imports))]
-#[path = "../../../dev/test-fixtures/src/pipeline.rs"]
-mod fixture_pipeline;
-
 mod common;
 
-use runnel_core::{ValidationFailure, read_pipeline_transport};
+use runnel_core::read_pipeline_transport;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
-
-const HOSTS_INVALID: &str = "RNL-EGRESS-INSECURE-HTTP-HOSTS-INVALID";
-const CA_INVALID: &str = "RNL-EGRESS-EXTRA-CA-FILE-INVALID";
-const NOT_LISTED: &str = "RNL-EGRESS-INSECURE-HTTP-HOST-NOT-LISTED";
 
 fn fixture_dir(name: &str) -> PathBuf {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
@@ -31,218 +23,22 @@ fn write(path: &Path, text: &str) -> PathBuf {
     path.to_path_buf()
 }
 
-fn manifest(url_base: &str) -> String {
+fn manifest(base_url: &str) -> String {
     json!({
-        "type": "DeclarativeSource",
-        "version": "7.28.0",
-        "check": {"type": "CheckStream", "stream_names": ["items"]},
+        "api_version": "runnel/v1",
+        "kind": "manifest",
+        "id": "insecure-source",
+        "version": "0.1.0",
+        "base_url": base_url,
+        "check": {"stream_names": ["items"]},
         "streams": [{
-            "type": "DeclarativeStream",
             "name": "items",
-            "retriever": {
-                "type": "SimpleRetriever",
-                "requester": {"type": "HttpRequester", "url_base": url_base, "path": "items"},
-                "record_selector": {
-                    "type": "RecordSelector",
-                    "extractor": {"type": "DpathExtractor", "field_path": ["items"]}
-                }
-            },
-            "schema_loader": {
-                "type": "InlineSchemaLoader",
-                "schema": {"type": "object", "properties": {"id": {"type": "integer"}}}
-            }
+            "path": "items",
+            "records_path": ["items"],
+            "schema": {"type": "object", "properties": {"id": {"type": "integer"}}}
         }]
     })
     .to_string()
-}
-
-fn destination() -> String {
-    json!({
-        "type": "gcs",
-        "bucket": "example-bucket",
-        "format": "avro",
-        "write_mode": "append",
-        "schema": {"type": "object", "properties": {"id": {"type": "integer"}}}
-    })
-    .to_string()
-}
-
-fn pipeline(extra: Value) -> String {
-    let mut document = json!({
-        "id": "insecure-example",
-        "streams": [{"name": "items", "sync_mode": "full_refresh"}],
-    });
-    for (key, value) in extra.as_object().expect("an object") {
-        document[key] = value.clone();
-    }
-    document.to_string()
-}
-
-fn validate_with(name: &str, url_base: &str, extra: Value) -> Result<(), ValidationFailure> {
-    common::register_objects();
-    let dir = fixture_dir(name);
-    let source = write(&dir.join("manifest.json"), &manifest(url_base));
-    let destination = write(&dir.join("destination.json"), &destination());
-    let pipeline = write(&dir.join("pipeline.json"), &pipeline(extra));
-    fixture_pipeline::load(&source, &pipeline, &destination).map(|_| ())
-}
-
-fn found(failure: &ValidationFailure) -> Vec<(&'static str, &'static str, String)> {
-    failure
-        .0
-        .iter()
-        .map(|error| (error.code, error.document, error.path.clone()))
-        .collect()
-}
-
-#[cfg(feature = "airbyte-import")]
-#[test]
-fn an_http_url_is_refused_without_the_list_and_accepted_with_it() {
-    let refused = validate_with(
-        "refused",
-        "http://assets.example.internal/api/v1",
-        json!({}),
-    )
-    .expect_err("plain HTTP needs the host listed");
-    assert_eq!(
-        found(&refused),
-        [(
-            NOT_LISTED,
-            "source",
-            "/streams/0/retriever/requester/url_base".to_owned()
-        )],
-        "{refused}"
-    );
-    let text = refused.to_string();
-    assert!(text.contains("insecure_http_hosts"), "{text}");
-    assert!(
-        !text.contains("assets.example.internal"),
-        "the host is not echoed: {text}"
-    );
-
-    validate_with(
-        "accepted",
-        "http://assets.example.internal/api/v1",
-        json!({"network": {"insecure_http_hosts": ["assets.example.internal"]}}),
-    )
-    .unwrap_or_else(|failure| panic!("a listed host must validate: {failure}"));
-    // The port is part of an entry only when it is written.
-    validate_with(
-        "accepted-port",
-        "http://assets.example.internal:8080/api/v1",
-        json!({"network": {"insecure_http_hosts": ["assets.example.internal:8080"]}}),
-    )
-    .unwrap_or_else(|failure| panic!("a listed host and port must validate: {failure}"));
-    assert!(
-        validate_with(
-            "other-port",
-            "http://assets.example.internal:8081/api/v1",
-            json!({"network": {"insecure_http_hosts": ["assets.example.internal:8080"]}}),
-        )
-        .is_err()
-    );
-}
-
-#[cfg(feature = "airbyte-import")]
-#[test]
-fn the_list_never_changes_what_https_may_do_and_https_needs_no_list() {
-    validate_with("https", "https://assets.example.internal/api/v1", json!({}))
-        .unwrap_or_else(|failure| panic!("HTTPS stays the default: {failure}"));
-    validate_with(
-        "https-listed",
-        "https://assets.example.internal/api/v1",
-        json!({"network": {"insecure_http_hosts": ["assets.example.internal"]}}),
-    )
-    .unwrap_or_else(|failure| panic!("a listed host may still use HTTPS: {failure}"));
-}
-
-#[cfg(feature = "airbyte-import")]
-#[test]
-fn a_malformed_entry_is_reported_at_its_index_and_nothing_else_is() {
-    let failure = validate_with(
-        "malformed",
-        "https://assets.example.internal/api/v1",
-        json!({"network": {"insecure_http_hosts": ["assets.example.internal", "http://assets.example.internal"]}}),
-    )
-    .expect_err("a URL is not a host entry");
-    assert_eq!(
-        found(&failure),
-        [(
-            HOSTS_INVALID,
-            "pipeline",
-            "/source/network/insecure_http_hosts/1".to_owned()
-        )],
-        "{failure}"
-    );
-    assert!(failure.to_string().contains("insecure_http_hosts"));
-}
-
-#[cfg(feature = "airbyte-import")]
-#[test]
-fn a_relative_or_malformed_extra_ca_file_is_reported() {
-    for bad in [json!("ca.pem"), json!(""), json!(7)] {
-        let failure = validate_with(
-            "bad-ca",
-            "https://assets.example.internal/api/v1",
-            json!({"network": {"extra_ca_file": bad}}),
-        )
-        .expect_err("an absolute path is required");
-        assert_eq!(
-            found(&failure),
-            [(
-                CA_INVALID,
-                "pipeline",
-                "/source/network/extra_ca_file".to_owned()
-            )],
-            "{failure}"
-        );
-    }
-    validate_with(
-        "good-ca",
-        "https://assets.example.internal/api/v1",
-        json!({"network": {"extra_ca_file": "/etc/runnel/private-ca.pem"}}),
-    )
-    .unwrap_or_else(|failure| panic!("an absolute path validates offline: {failure}"));
-}
-
-#[cfg(feature = "airbyte-import")]
-#[test]
-fn no_field_disables_certificate_verification() {
-    // The unknown-field rule is what keeps a switch from being added by accident.
-    for key in [
-        "insecure_skip_verify",
-        "danger_accept_invalid_certs",
-        "verify_ssl",
-        "tls_verify",
-        "insecure",
-    ] {
-        let failure = validate_with(
-            "no-switch",
-            "https://assets.example.internal/api/v1",
-            json!({ key: true }),
-        )
-        .expect_err(key);
-        assert_eq!(
-            found(&failure),
-            [("RNL-DOCUMENT-UNKNOWN-FIELD", "pipeline", format!("/{key}"))],
-            "{key}"
-        );
-        let failure = validate_with(
-            "no-switch-in-network",
-            "https://assets.example.internal/api/v1",
-            json!({"network": { key: true }}),
-        )
-        .expect_err(key);
-        assert_eq!(
-            found(&failure),
-            [(
-                "RNL-DOCUMENT-UNKNOWN-FIELD",
-                "pipeline",
-                format!("/source/network/{key}")
-            )],
-            "{key}"
-        );
-    }
 }
 
 /// A Pipeline document named `<name>.json` in the bundle `dir`, whose `source.network` block is

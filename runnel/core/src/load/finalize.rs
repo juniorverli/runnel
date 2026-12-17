@@ -55,8 +55,7 @@ pub fn read_stage_limits(
 }
 
 /// The `config_schema` a manifest declares: the JSON Schema of the values a Source supplies in
-/// `config`. A document that is not a Runnel manifest is refused, in the Airbyte declarative format
-/// included. This operation is local-only and does not require a pipeline, destination, secrets,
+/// `config`. A document that is not a Runnel manifest is refused. This operation is local-only and does not require a pipeline, destination, secrets,
 /// or source execution.
 pub fn load_manifest_config_schema(path: &Path) -> Result<Value, ValidationFailure> {
     let bytes = read_config_file(path, "source")?;

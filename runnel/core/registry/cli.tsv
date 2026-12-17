@@ -14,7 +14,6 @@ RNL-DESTINATION-CHECK-FAILED	destination	runnel-cli	The live access check of the
 RNL-DESTINATION-CONFIG-INVALID	destination	runnel-cli	The merged destination of a Pipeline fails a document check of its destination type.	Correct the destination block of the Pipeline to match `runnel destination describe <id>`.
 RNL-DESTINATION-REGISTRATION-FAILED	destination	runnel-cli	Destination type registration failed at startup.	Check the compiled features and retry.
 RNL-ENRICH-NOT-IN-RUNNEL	enrich	runnel-cli	A runnel or runnel-transform command found an enrich block, which neither runs: runnel-enrich run runs the pipeline that carries it.	Run the pipeline with runnel-enrich run, after runnel run has committed the origin pipeline it reads.
-RNL-IMPORT-ID-REQUIRED	import	runnel-cli	The input file and its directory do not name the manifest, so the import has no manifest id to write.	Pass --id with the identifier of the manifest.
 RNL-INSPECT-PARSE-FAILED	inspect	runnel-cli	The inspect command could not parse the input document.	Correct the YAML or JSON syntax. The message does not quote the document, because it can hold a credential.
 RNL-INSPECT-READ-FAILED	inspect	runnel-cli	The inspect command could not read the input file.	Check that the file path exists and that you have permission to read it.
 RNL-MANIFEST-CREATE-AUTH-INVALID	manifest	runnel-cli	manifest create refused the authentication flags: an api_key needs one header or one query parameter, and another type takes neither.	Give --auth api_key with --auth-header or --auth-param, and a valid name.
@@ -67,14 +66,6 @@ RNL-SERVE-TRANSFORM-MISSING	serve	runnel-cli	A serve project lists a pipeline wi
 RNL-SERVE-WEBHOOK-ACTIVE-RUNS	serve	runnel-cli	runnel serve was started with a webhook stream and --max-active-runs above 1, so it did not start: another run would bind the listener's port.	Start the service with --max-active-runs 1, which is the default.
 RNL-SERVE-WEBHOOK-PORT-REQUIRED	serve	runnel-cli	runnel serve was started with a webhook stream and no --webhook-port, or port 0, so it did not start: the port must stay the same across restarts.	Pass --webhook-port with a fixed port, and --webhook-bind only if the listener must not stay on loopback.
 RNL-SERVE-WEBHOOK-STOPPED	serve	runnel-cli	The run holding the webhook listener of runnel serve could not start, or kept failing, so the service stopped instead of restarting it for ever.	Read the diagnostic code in the service log, fix the cause (the secret, the port or the bind address, the configuration), and start the service again.
-RNL-STATE-IMPORT-CONFIGURATION-INVALID	state	runnel-cli	The source, pipeline or destination documents for the state import do not load.	
-RNL-STATE-IMPORT-CURSOR-IDENTITY-MISSING	state	runnel-cli	The pipeline plan has no cursor identity, so imported cursors cannot be bound to it.	
-RNL-STATE-IMPORT-CURSOR-INVALID	state	runnel-cli	The state file holds a cursor value that the import rejects for its stream.	Correct the cursor value in the state file, then import again.
-RNL-STATE-IMPORT-EQUIVALENCE-FAILED	state	runnel-cli	The state file cannot be mapped onto the pipeline's selected streams and cursors.	
-RNL-STATE-IMPORT-FORMAT-UNSUPPORTED	state	runnel-cli	The state file uses a format that the pipeline's plan cannot import.	
-RNL-STATE-IMPORT-INPUT-INVALID	state	runnel-cli	The state file cannot be opened, is larger than 1 MiB, or is not JSON.	Pass a JSON state file of 1 MiB or less with --state-file.
-RNL-STATE-IMPORT-PARTITION-CHECK-FAILED	state	runnel-cli	The source check of parent-derived partitions in the imported state did not complete.	
-RNL-STATE-IMPORT-PARTITION-MISMATCH	state	runnel-cli	Parent-derived partitions in the imported state do not match the partitions the source returns.	
 RNL-STATE-RESET-CONFIRMATION-REQUIRED	state	runnel-cli	state reset was not confirmed: --confirm-stream is missing or does not equal --stream-key, so nothing was reset.	Repeat the stream key in --confirm-stream, exactly as --stream-key has it.
 RNL-STATE-RESET-SCOPE-INVALID	state	runnel-cli	state reset was given an empty --pipeline or --stream-key, so it has no stream to reset.	Name the Pipeline document and the one stream to reset.
 RNL-STATUS-LIMIT-INVALID	status	runnel-cli	status was given a --limit outside 1 to 100, or both --limit and --run-id, so it listed nothing.	Pass --limit as an integer from 1 to 100, and leave out --run-id when listing runs.

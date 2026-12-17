@@ -1,6 +1,6 @@
 use super::*;
 
-/// Expand the bounded config-only form of Airbyte `ConditionalStreams` before
+/// Expand the bounded config-only form of `ConditionalStreams` before
 /// the stream list is compiled or used by a dynamic-stream resolver.
 /// The key an HTTP component resolver's record carries the slice it was read under: the
 /// partition fields and `extra_fields` its router supplied, for `stream_slice` in a mapping.
@@ -23,7 +23,7 @@ pub(super) fn expand_conditional_streams(
 
     // Validate every branch before pruning false conditions, so a disabled
     // branch cannot hide unsupported components or executable fields.
-    let mut errors = graph_findings(source).map_err(|error| ValidationFailure(vec![error]))?;
+    let mut errors = graph_findings(source);
     inspect_inline_secrets(source, "source", "", &mut errors);
     validate_component_semantics(source, "", secret_references, config, &mut errors);
     if let Err(error) = manifest::audit(source, "", config, secret_references) {

@@ -1,5 +1,4 @@
-//! Repairs for the JSON Schemas of a manifest that the Airbyte CDK accepts and a draft-07
-//! validator refuses.
+//! Repairs for the JSON Schemas of a manifest that a draft-07 validator refuses.
 use serde_json::Value;
 
 /// Drop the repeated entries of every `type` list (`["null", "null"]`), which the JSON Schema
@@ -29,8 +28,8 @@ pub(crate) fn dedupe_types(schema: &mut Value) {
     }
 }
 
-/// Real specs list a required property twice (`required: [api_key, api_key]`); the Airbyte
-/// CDK accepts that, a draft-07 validator refuses it. Keep the first of each name.
+/// Real specs list a required property twice (`required: [api_key, api_key]`); a draft-07
+/// validator refuses it. Keep the first of each name.
 pub(crate) fn dedupe_required(schema: &mut Value) {
     match schema {
         Value::Object(map) => {

@@ -139,7 +139,7 @@ impl SourceRunContext<'_> {
 /// source document. The source-family adapter parses its native document and
 /// returns these descriptors; project loading then uses them for selection,
 /// discovery, destination compatibility, and state identity without treating
-/// the document as an Airbyte manifest.
+/// the document as a manifest.
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub struct SourceStreamDefinition {
     pub name: String,
@@ -371,7 +371,7 @@ pub trait SourceAdapter: Send + Sync {
 
     /// Parse the adapter's own source-document format into family-neutral
     /// stream metadata. The loader calls this only for a project that selected
-    /// this registered adapter; the built-in Airbyte manifest continues to use
+    /// this registered adapter; the built-in manifest continues to use
     /// its existing compiler. Implementations must reject unknown or malformed
     /// source-document fields with a safe diagnostic.
     fn compile_source_document(

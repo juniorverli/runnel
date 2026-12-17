@@ -1,6 +1,5 @@
 //! Tests for Pipeline `interval_seconds`: validation, schedule period compatibility,
 //! schema & document forms, digests, and deadline-warning metadata.
-#![cfg_attr(not(feature = "airbyte-import"), allow(dead_code, unused_imports))]
 #[path = "../../../dev/test-fixtures/src/pipeline.rs"]
 mod fixture_pipeline;
 
@@ -145,7 +144,6 @@ fn pipeline_document_fields_and_schema_accept_interval_seconds() {
     }
 }
 
-#[cfg(feature = "airbyte-import")]
 #[test]
 fn accepted_intervals_for_every_minute_schedule() {
     for interval in [1, 2, 3, 4, 5, 6, 10, 12, 15, 20, 30, 60] {
@@ -164,7 +162,6 @@ fn accepted_intervals_for_every_minute_schedule() {
     .expect("*/1 * * * * with interval 30 must succeed");
 }
 
-#[cfg(feature = "airbyte-import")]
 #[test]
 fn accepted_intervals_for_general_uniform_schedules_and_omitted_default() {
     // Omitted schedule defaults to `*/15 * * * *` (900 s).
@@ -271,7 +268,6 @@ fn refused_interval_values_report_registered_diagnostic() {
     );
 }
 
-#[cfg(feature = "airbyte-import")]
 #[test]
 fn interval_seconds_participates_in_pipeline_digests_only() {
     let base = try_load_legacy("digest-none", legacy_pipeline(Some("* * * * *"), None)).unwrap();
@@ -309,7 +305,6 @@ fn interval_seconds_participates_in_pipeline_digests_only() {
     );
 }
 
-#[cfg(feature = "airbyte-import")]
 #[test]
 fn interval_shorter_than_deadline_loads_without_error() {
     let mut conn = legacy_pipeline(Some("* * * * *"), Some(json!(30)));
