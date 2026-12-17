@@ -776,7 +776,8 @@ impl Active {
             );
             span.end_with_timestamp(end);
         }
-        if matches!(summary.outcome, "failed" | "cancelled") {
+        // `unknown` is a terminal ERROR event too: the commit may or may not have applied.
+        if matches!(summary.outcome, "failed" | "cancelled" | "unknown") {
             root.set_status(Status::error(
                 summary.error_code.unwrap_or(summary.outcome).to_owned(),
             ));

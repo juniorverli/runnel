@@ -19,7 +19,7 @@ use runnel_core::execution::{
 use runnel_core::file_download::StorageClass;
 use runnel_core::object_failure::{class_of_status, cleanup_failed};
 use runnel_http::{ClientSettings, HttpsClient};
-use runnel_object_store::{StorageClient, log_unreadable_etag};
+use runnel_object_store::{ListingFailure, StorageClient, log_unreadable_etag};
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
@@ -378,6 +378,59 @@ impl<H: HttpPort + Send> AzureBlobClient<H> {
         )
     }
 
+    /// Lists the container's blobs under `prefix`, page by page, with the service's markers. More
+    /// than `max_objects` fails with `StagingLimitExceeded`, and the paging stops there. A failure
+    /// also carries how many blobs the listing held by then.
+    fn list_sized_counted(
+        &mut self,
+        bucket: &str,
+        prefix: &str,
+        max_objects: usize,
+        timeout: Duration,
+    ) -> Result<Vec<ListedObject>, ListingFailure> {
+        if timeout.is_zero() {
+            return Err(CommitError::StoreFailure.into());
+        }
+        let mut listed = Vec::new();
+        match self.list_pages(bucket, prefix, max_objects, timeout, &mut listed) {
+            Ok(()) => Ok(listed),
+            Err(error) => Err(ListingFailure::new(error, listed.len() as u64)),
+        }
+    }
+
+    /// Page through the listing into `listed`, so a failure leaves what was listed before it.
+    fn list_pages(
+        &mut self,
+        bucket: &str,
+        prefix: &str,
+        max_objects: usize,
+        timeout: Duration,
+        listed: &mut Vec<ListedObject>,
+    ) -> Result<(), CommitError> {
+        let deadline = Instant::now() + timeout;
+        let mut marker: Option<String> = None;
+        loop {
+            let page_timeout = remaining_commit(deadline)?;
+            let reply = self
+                .list_page(bucket, prefix, marker.as_deref(), page_timeout)
+                .map_err(|_| CommitError::StoreFailure)?;
+            if reply.status != 200 {
+                return Err(CommitError::StoreFailure);
+            }
+            let xml = std::str::from_utf8(&reply.body).map_err(|_| CommitError::StoreFailure)?;
+            for blob in crate::xml::elements(xml, "Blob") {
+                if listed.len() >= max_objects {
+                    return Err(CommitError::StagingLimitExceeded);
+                }
+                listed.push(listed_object(blob)?);
+            }
+            marker = crate::xml::text_of(xml, "NextMarker").filter(|next| !next.is_empty());
+            if marker.is_none() {
+                return Ok(());
+            }
+        }
+    }
+
     /// One page of a container listing.
     fn list_page(
         &mut self,
@@ -725,8 +778,19 @@ impl<H: HttpPort + Send> StorageClient for AzureBlobClient<H> {
         max_objects: usize,
         timeout: Duration,
     ) -> Result<Vec<StagedListing>, CommitError> {
+        self.list_objects_limited_counted(bucket, prefix, max_objects, timeout)
+            .map_err(|failure| failure.error)
+    }
+
+    fn list_objects_limited_counted(
+        &mut self,
+        bucket: &str,
+        prefix: &str,
+        max_objects: usize,
+        timeout: Duration,
+    ) -> Result<Vec<StagedListing>, ListingFailure> {
         Ok(self
-            .list_sized_objects(bucket, prefix, max_objects, timeout)?
+            .list_sized_counted(bucket, prefix, max_objects, timeout)?
             .into_iter()
             .map(|object| StagedListing {
                 path: object.path,
@@ -737,8 +801,6 @@ impl<H: HttpPort + Send> StorageClient for AzureBlobClient<H> {
             .collect())
     }
 
-    /// Lists the container's blobs under `prefix`, page by page, with the service's markers. More
-    /// than `max_objects` fails with `StagingLimitExceeded`, and the paging stops there.
     fn list_sized_objects(
         &mut self,
         bucket: &str,
@@ -746,32 +808,8 @@ impl<H: HttpPort + Send> StorageClient for AzureBlobClient<H> {
         max_objects: usize,
         timeout: Duration,
     ) -> Result<Vec<ListedObject>, CommitError> {
-        if timeout.is_zero() {
-            return Err(CommitError::StoreFailure);
-        }
-        let deadline = Instant::now() + timeout;
-        let mut listed = Vec::new();
-        let mut marker: Option<String> = None;
-        loop {
-            let page_timeout = remaining_commit(deadline)?;
-            let reply = self
-                .list_page(bucket, prefix, marker.as_deref(), page_timeout)
-                .map_err(|_| CommitError::StoreFailure)?;
-            if reply.status != 200 {
-                return Err(CommitError::StoreFailure);
-            }
-            let xml = std::str::from_utf8(&reply.body).map_err(|_| CommitError::StoreFailure)?;
-            for blob in crate::xml::elements(xml, "Blob") {
-                if listed.len() >= max_objects {
-                    return Err(CommitError::StagingLimitExceeded);
-                }
-                listed.push(listed_object(blob)?);
-            }
-            marker = crate::xml::text_of(xml, "NextMarker").filter(|next| !next.is_empty());
-            if marker.is_none() {
-                return Ok(listed);
-            }
-        }
+        self.list_sized_counted(bucket, prefix, max_objects, timeout)
+            .map_err(|failure| failure.error)
     }
 
     /// Delete Blob at exactly the generation's ETag. `false` when that ETag is no longer the blob's,

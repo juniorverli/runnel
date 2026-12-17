@@ -157,11 +157,11 @@ pub fn trace_metric_providers(
     ),
     ExportConfigurationError,
 > {
-    use super::exporter::RedactedExporter;
+    use super::exporter::{CountedSpans, RedactedExporter};
     use opentelemetry::metrics::MeterProvider;
     use opentelemetry_otlp::{MetricExporter, Protocol, SpanExporter, WithExportConfig};
     use opentelemetry_sdk::metrics::SdkMeterProvider;
-    use opentelemetry_sdk::trace::SdkTracerProvider;
+    use opentelemetry_sdk::trace::{BatchSpanProcessor, SdkTracerProvider};
 
     let (spans, metrics) =
         tracing::subscriber::with_default(tracing::subscriber::NoSubscriber::default(), || {
@@ -197,7 +197,10 @@ pub fn trace_metric_providers(
     let resource = resource_from_environment(service, version, |key| std::env::var(key).ok());
     let mut tracer = SdkTracerProvider::builder().with_resource(resource.clone());
     if let Some(spans) = spans {
-        tracer = tracer.with_batch_exporter(RedactedExporter::new(spans));
+        // The batch processor is the SDK's own, wrapped only to count the spans it is handed.
+        tracer = tracer.with_span_processor(CountedSpans::new(
+            BatchSpanProcessor::builder(RedactedExporter::new(spans)).build(),
+        ));
     }
     let mut meter = SdkMeterProvider::builder().with_resource(resource);
     if let Some(metrics) = metrics {

@@ -136,6 +136,35 @@ impl std::fmt::Display for CommitError {
 
 impl std::error::Error for CommitError {}
 
+/// A listing, or a collection built on one, that failed, with how many objects the listing had
+/// held by then. Only the count travels with the error: no object name, path or error text.
+///
+/// A caller that cannot tell how far it got reports `0`, which is also what a failure before the
+/// first object reports.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ListingFailure {
+    /// The error the listing, or the step after it, failed with.
+    pub error: CommitError,
+    /// Objects listed before the failure.
+    pub listed_so_far: u64,
+}
+
+impl ListingFailure {
+    pub fn new(error: CommitError, listed_so_far: u64) -> Self {
+        Self {
+            error,
+            listed_so_far,
+        }
+    }
+}
+
+/// A failure that carries no count: nothing had been listed, or the caller does not know.
+impl From<CommitError> for ListingFailure {
+    fn from(error: CommitError) -> Self {
+        Self::new(error, 0)
+    }
+}
+
 /// One object of a prefix listing: where it is, which incarnation, when it was last written and
 /// how large it is.
 #[derive(Clone, Debug, PartialEq, Eq)]
