@@ -599,7 +599,7 @@ fn the_removed_output_options_are_unknown_destination_fields() {
 }
 
 #[test]
-fn destination_sync_mode_matrix_accepts_only_the_five_airbyte_pairs() {
+fn destination_sync_mode_matrix_accepts_only_the_five_pairs() {
     let source = json!({"streams":[{
         "name":"items",
         "primary_key":"id",
@@ -744,7 +744,7 @@ fn primary_keys_are_validated_only_for_selected_streams_in_dedup_modes() {
         error.code == "RNL-PRIMARY-KEY-INVALID" && error.path == "/streams/0/primary_key"
     }));
 
-    // Airbyte's empty-list form means "no key": fine for append, rejected for dedup.
+    // The empty-list form means "no key": fine for append, rejected for dedup.
     let mut empty_list = source.clone();
     empty_list["definitions"]["items"]["primary_key"] = json!([]);
     assert!(validate_configs(&empty_list, &pipeline, &destination("append")).is_empty());

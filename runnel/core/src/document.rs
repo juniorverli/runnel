@@ -6,7 +6,7 @@ use serde_json::Value;
 use std::collections::BTreeSet;
 use std::{io::Read, path::Path};
 
-/// An Airbyte `stream_descriptor`: the optional namespace and the stream name.
+/// A stream descriptor: the optional namespace and the stream name.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct StreamDescriptor {
     pub namespace: Option<String>,

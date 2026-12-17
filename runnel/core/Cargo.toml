@@ -48,9 +48,6 @@ otel = ["dep:opentelemetry"]
 # Domain events after a committed run: the `events` block, its row templates and the publish
 # port. Off, the block is refused as an unknown field and no event code is compiled.
 events = []
-# The importer of manifests written in Airbyte's declarative format (`runnel manifest import
-# --from airbyte`). Off, no conversion code is compiled and the command path is refused.
-airbyte-import = []
 # The `protobuf` response decoder of an HTTP stream, and the one protobuf-to-JSON conversion the gRPC
 # streaming form shares (`runnel-http`'s `grpc` feature turns this on). Off, a manifest with a
 # `protobuf` decoder loads and validates, and a run fails with `RNL-EXECUTION-UNSUPPORTED`.
@@ -64,24 +61,11 @@ fuzzing = []
 name = "integration"
 path = "tests/integration.rs"
 
-# The corpus test converts manifests with the importer.
-# standalone: dev/scripts/gate.sh runs it with `--test airbyte_corpus`
-[[test]]
-name = "airbyte_corpus"
-path = "tests/airbyte_corpus.rs"
-required-features = ["airbyte-import"]
-
 # standalone: its regeneration command is quoted by the generated docs/reference/diagnostics.md and
 # by src/diagnostic_registry.rs, which the test compares byte for byte
 [[test]]
 name = "diagnostic_registry"
 path = "tests/diagnostic_registry.rs"
-
-# standalone: reads RUNNEL_CORPUS_DUMP
-[[test]]
-name = "import_corpus"
-path = "tests/import_corpus.rs"
-required-features = ["airbyte-import"]
 
 # standalone: reads RUNNEL_WRITE_GOLDEN
 [[test]]

@@ -55,8 +55,6 @@ pub use pipeline_document::{
     resolve_pipeline_blocks,
 };
 pub(crate) use schema_files::hydrate_json_file_schemas;
-#[cfg(feature = "airbyte-import")]
-pub(crate) use source_documents::expanded_for_support;
 use source_documents::{
     Original, compile_failure_code, compile_failure_message, compile_failure_path,
     has_http_dynamic_streams, normalize_manifest_config, prepare_source_documents,
@@ -419,7 +417,7 @@ fn compile_source_execution_documents(
             crate::adapters::not_compiled_diagnostic("source", "", message),
         ]));
     }
-    let mut errors = graph_findings(&source).map_err(|error| ValidationFailure(vec![error]))?;
+    let mut errors = graph_findings(&source);
     inspect_inline_secrets(&source, "source", "", &mut errors);
     errors.extend(crate::validation::spec_secret_diagnostics(&source, &config));
     validate_component_semantics(&source, "", &secret_references, &config, &mut errors);
@@ -778,7 +776,7 @@ fn load_resolved_documents(
             "source", "", message,
         ));
     }
-    errors.extend(graph_findings(&source).map_err(|error| ValidationFailure(vec![error]))?);
+    errors.extend(graph_findings(&source));
     inspect_inline_secrets(&source, "source", "", &mut errors);
     inspect_inline_secrets(&pipeline, "pipeline", "", &mut errors);
     inspect_inline_secrets(&destination, "destination", "", &mut errors);

@@ -64,7 +64,7 @@ const VALID_BLOCK: &str = "  outputs:\n    pokemon_abilities:\n      sql: transf
 
 #[test]
 fn a_valid_block_on_a_manifest_source_is_refused_by_the_source_gate_in_every_build() {
-    // The fixture's source is an Airbyte manifest; only a runnel-view source may carry a block.
+    // The fixture's source is an API manifest; only a runnel-view source may carry a block.
     let pipeline = configuration("valid-block", Some(VALID_BLOCK));
     let (status, diagnostics) = validate(&pipeline);
     assert_eq!(status, Some(2));
@@ -192,39 +192,6 @@ mod not_in_runnel {
             .output()
             .expect("run the Runnel CLI");
         assert_refused(&output, "run");
-    }
-
-    /// A command that never runs the pipeline does not read the block, so it neither refuses it
-    /// nor reads its SQL files: `state import` reaches its own input check.
-    #[test]
-    fn a_command_that_never_runs_the_pipeline_does_not_refuse_the_block() {
-        let project = project("state");
-        let missing = project.with_file_name("no-such-state.json");
-        let output = Command::new(env!("CARGO_BIN_EXE_runnel"))
-            .args([
-                "state",
-                "import",
-                "--from",
-                "airbyte",
-                "--dry-run",
-                "--state-file",
-            ])
-            .arg(&missing)
-            .arg("--pipeline")
-            .arg(&project)
-            .output()
-            .expect("run the Runnel CLI");
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert_eq!(output.status.code(), Some(2), "{stderr}");
-        assert!(
-            stderr.contains("RNL-STATE-IMPORT-INPUT-INVALID"),
-            "{stderr}"
-        );
-        assert!(!stderr.contains(NOT_IN_RUNNEL), "{stderr}");
-        assert!(
-            !stderr.contains("RNL-STATE-IMPORT-CONFIGURATION-INVALID"),
-            "{stderr}"
-        );
     }
 
     #[test]

@@ -21,6 +21,10 @@ Writes the same objects and commit pointer as `gcs` to a directory on the machin
 | Required settings | `path`, `format` |
 | Against a live service | Runs on the local file system only. No cloud account is involved. |
 
+## Empty overwrite
+
+`reject_empty_overwrite` is a boolean setting of the destination. The default is `true`. With the write mode `overwrite` or `overwrite_deduped`, a run in which a full-refresh stream returns no rows is refused: the run fails with `empty_overwrite_rejected`, nothing of it is published, and the data of the previous run stays. The append modes are unchanged. Set it to `false` for full-refresh streams that are sometimes empty, knowing that an empty stream then replaces the previous data with nothing.
+
 ## See also
 
 - [Run locally](../../operations/run-locally.md)

@@ -652,12 +652,12 @@ where
     }
 }
 
-#[cfg(all(test, feature = "airbyte-import"))]
+#[cfg(test)]
 #[path = "../tests/unit/bigquery_run/drift_tests.rs"]
 mod drift_tests;
 #[cfg(test)]
 #[path = "../tests/unit/bigquery_run/history_bounds.rs"]
 mod history_bounds;
-#[cfg(all(test, feature = "airbyte-import"))]
+#[cfg(test)]
 #[path = "../tests/unit/bigquery_run/staging_tests.rs"]
 mod staging_tests;

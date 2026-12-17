@@ -36,7 +36,6 @@ configuration_invalid	configuration	runnel-ops	The selected configuration failed
 pipeline_active	pipeline	runnel-ops	The pipeline has an active lease or needs reconciliation.	Wait for the active operation or reconcile its provider state before retrying.
 pipeline_not_found	pipeline	runnel-ops	No committed control state was found for the pipeline.	Check the pipeline ID and control location and confirm the pipeline has run.
 control_state_invalid	control	runnel-ops	The control state could not be validated.	Check the selected control location and investigate pointer or manifest integrity.
-cursor_state_exists	control	runnel-ops	The target already has state.	Inspect the existing state before attempting another import.
 day_too_large	flat-parts	runnel-ops	A day exceeded the compaction byte limit.	Review the day's size and increase the compaction byte limit if appropriate.
 destination_not_gcs	destination	runnel-ops	The operation requires a GCS destination.	Select a pipeline with a GCS destination.
 export_decode_failed	export	runnel-ops	A committed object could not be decoded.	Check the committed format, schema and object integrity before retrying.
@@ -87,7 +86,6 @@ repartition_unavailable	repartition	runnel-ops	Could not initialize repartition 
 rows_mismatch	flat-parts	runnel-ops	The merged Parquet output has an unexpected number of rows.	Check the input files and merged output integrity before retrying.
 run_index_unavailable	history	runnel-ops	The run index is unavailable.	Check index storage access and retry.
 schema_mismatch	flat-parts	runnel-ops	The Parquet parts have incompatible schemas.	Compact compatible parts after resolving the schema mismatch.
-state_import_audit_limit	control	runnel-ops	The state import exceeded its audit limit.	Reduce the scope of the import before retrying.
 storage_failed	storage	runnel-ops	The control or object store operation failed.	Check storage availability and permissions before retrying.
 unreadable_parquet	flat-parts	runnel-ops	A Parquet part could not be read.	Check the input object's integrity and access.
 view_materialization_limit_exceeded	control	runnel-ops	The committed view exceeded its materialization limit.	Narrow the requested view or increase its applicable limit.

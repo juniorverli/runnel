@@ -49,7 +49,7 @@ impl FixtureDir {
         path
     }
     #[cfg(all(test, feature = "http", any(feature = "gcs", feature = "bigquery")))]
-    #[cfg_attr(not(feature = "airbyte-import"), allow(dead_code))]
+    #[allow(dead_code)]
     pub(crate) fn count(&self) -> usize {
         fs::read_dir(&self.0).unwrap().count()
     }

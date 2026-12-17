@@ -7,7 +7,6 @@
 //! records it already published, reserves nothing. The fixture of this file maps the declared
 //! columns alone; the test that pins the deferred reservation loads its own, with the control
 //! columns.
-#![cfg_attr(not(feature = "airbyte-import"), allow(dead_code, unused_imports))]
 use super::*;
 use crate::commit::{CasResult, CommitControlPort, CommitError, ObjectRef, VersionedObject};
 use crate::destinations::{DestinationFlags, DestinationRegistration, ObjectDestinationContract};
@@ -272,57 +271,44 @@ fn loaded(name: &str) -> crate::ValidatedConfiguration {
 
 /// As [`loaded`], with one such stream for each name.
 fn loaded_streams(name: &str, streams: &[&str]) -> crate::ValidatedConfiguration {
-    let (mut source, mut pipeline) = documents();
-    source["version"] = json!("7.28.0");
-    source["streams"] = streams
-        .iter()
-        .map(|name| {
-            let mut stream = stream(name);
-            stream["schema_loader"]["schema"]["properties"]["date"] = json!({"type":"string"});
-            stream["incremental_sync"] = json!({
-                "type":"DatetimeBasedCursor", "cursor_field":"date",
-                "datetime_format":"%Y-%m-%d", "start_datetime":"2026-09-01",
-                "start_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"start"}
-            });
-            stream
-        })
-        .collect();
-    pipeline["streams"] = streams
-        .iter()
-        .map(|name| json!({"name": name, "sync_mode": "incremental"}))
-        .collect();
+    let (source, pipeline) = native_documents(streams);
     load_documents(name, source, pipeline, streams.len())
 }
 
-/// As [`loaded`], for a Runnel manifest: one incremental `append` stream `items` with a date cursor.
-fn loaded_native(name: &str) -> crate::ValidatedConfiguration {
+/// A Runnel manifest and its pipeline: one incremental `append` stream with a date cursor for
+/// each name.
+fn native_documents(streams: &[&str]) -> (Value, Value) {
     let source = json!({
         "api_version": "runnel/v1", "kind": "manifest", "id": "idle-runs", "version": "0.1.0",
-        "base_url": "https://example.invalid/", "check": {"stream_names": ["items"]},
-        "streams": [{
-            "name": "items", "path": "items", "records_path": ["items"],
-            "incremental": {
-                "cursor_field": "date", "format": "%Y-%m-%d", "start": "2026-09-01",
-                "start_param": "start", "inject_into": "request_parameter"
-            },
-            "schema": {
-                "type": "object", "required": ["id"],
-                "properties": {"id": {"type": "integer"}, "date": {"type": "string"}}
-            }
-        }]
+        "base_url": "https://example.invalid/", "check": {"stream_names": streams},
+        "streams": streams
+            .iter()
+            .map(|name| json!({
+                "name": name, "path": name, "records_path": ["items"],
+                "incremental": {
+                    "cursor_field": "date", "format": "%Y-%m-%d", "start": "2026-09-01",
+                    "start_param": "start", "inject_into": "request_parameter"
+                },
+                "schema": {
+                    "type": "object", "required": ["id"],
+                    "properties": {"id": {"type": "integer"}, "date": {"type": "string"}}
+                }
+            }))
+            .collect::<Vec<_>>()
     });
-    let pipeline =
-        json!({"id": "test", "streams": [{"name": "items", "sync_mode": "incremental"}]});
-    load_documents(name, source, pipeline, 1)
+    let pipeline = json!({
+        "id": "test",
+        "streams": streams
+            .iter()
+            .map(|name| json!({"name": name, "sync_mode": "incremental"}))
+            .collect::<Vec<_>>()
+    });
+    (source, pipeline)
 }
 
 /// Load a source and a pipeline document with the `memory-objects` destination, as the CLI does.
-fn load_documents(
-    name: &str,
-    source: Value,
-    pipeline: Value,
-    stream_count: usize,
-) -> crate::ValidatedConfiguration {
+/// The mapping is the one the loader compiled, with the control columns.
+fn load_bundle(name: &str, source: Value, pipeline: Value) -> crate::ValidatedConfiguration {
     crate::destinations::register(DestinationRegistration {
         destination_type: "memory-objects",
         contract: Arc::new(ObjectDestinationContract::new("memory-objects")),
@@ -355,11 +341,21 @@ fn load_documents(
     )
     .unwrap();
     std::fs::remove_dir_all(directory).unwrap();
-    // Several streams keep the mapping the loader compiled for each, with the control columns.
+    loaded
+}
+
+/// As [`load_bundle`]. A single stream maps the declared columns alone, so its run reserves no
+/// record metadata; several streams keep the mapping the loader compiled for each.
+fn load_documents(
+    name: &str,
+    source: Value,
+    pipeline: Value,
+    stream_count: usize,
+) -> crate::ValidatedConfiguration {
+    let loaded = load_bundle(name, source, pipeline);
     if stream_count > 1 {
         return loaded;
     }
-    // No control columns, so the run reserves no record metadata.
     let mut loaded = loaded;
     let mapper = crate::mapping::Mapper::compile(
         &json!({"type":"object","properties":{"id":{"type":"integer"},"date":{"type":"string"}}}),
@@ -499,7 +495,6 @@ fn assert_left_no_record(store: &Counting, run: &str) {
     );
 }
 
-#[cfg(feature = "airbyte-import")]
 #[test]
 fn a_run_with_nothing_new_only_claims_and_releases_the_lease() {
     let loaded = loaded("counts");
@@ -548,7 +543,6 @@ fn a_run_with_nothing_new_only_claims_and_releases_the_lease() {
     }
 }
 
-#[cfg(feature = "airbyte-import")]
 #[test]
 fn a_hundred_idle_runs_leave_the_pointer_as_it_was_but_for_its_fencing_epoch() {
     let loaded = loaded("hundred");
@@ -568,7 +562,7 @@ fn a_hundred_idle_runs_leave_the_pointer_as_it_was_but_for_its_fencing_epoch() {
 
 #[test]
 fn a_run_with_data_writes_what_it_wrote_before_the_idle_path() {
-    let loaded = loaded_native("golden");
+    let loaded = loaded("golden");
     let mut store = Counting::default();
     run(&loaded, &mut store, "first", data("2026-09-05")).unwrap();
     store.take();
@@ -597,7 +591,7 @@ fn a_run_with_data_writes_what_it_wrote_before_the_idle_path() {
 /// fixture became a Pipeline with `source` and `destination` blocks: the records carry the digest
 /// of the Pipeline document's bytes and of the merged destination, which are other bytes by
 /// construction (design 2026-12-05, section E), and the schema object, which carries neither, kept
-/// its digest. Recorded again when the fixture became a Runnel manifest (`loaded_native`): the
+/// its digest. Recorded again when the fixture became a Runnel manifest (`loaded`): the
 /// commit, run and pointer records changed, and the object paths, the generations, the
 /// definition object and the schema object did not. Recorded again when the control record field
 /// `connection_id` became `pipeline_id` and the object paths moved from `connections/` to
@@ -645,7 +639,6 @@ fn golden_digests() -> BTreeMap<String, (String, u64)> {
     .collect()
 }
 
-#[cfg(feature = "airbyte-import")]
 #[test]
 fn an_idle_run_after_a_failed_run_still_leaves_the_failure_as_the_last_outcome() {
     let loaded = loaded("after-failure");
@@ -682,7 +675,6 @@ fn an_idle_run_after_a_failed_run_still_leaves_the_failure_as_the_last_outcome()
     assert_eq!(without_epoch(store.pointer()), without_epoch(before));
 }
 
-#[cfg(feature = "airbyte-import")]
 #[test]
 fn a_cancelled_run_with_nothing_new_still_records_its_cancellation() {
     let loaded = loaded("cancelled");
@@ -710,7 +702,6 @@ fn a_cancelled_run_with_nothing_new_still_records_its_cancellation() {
     assert!(store.pointer().active_run.is_none());
 }
 
-#[cfg(feature = "airbyte-import")]
 #[test]
 fn a_crash_between_claim_and_release_is_recovered_and_the_run_id_runs_again() {
     let loaded = loaded("crash");
@@ -761,7 +752,6 @@ fn a_crash_between_claim_and_release_is_recovered_and_the_run_id_runs_again() {
     assert_eq!(manifest.attempt_id, "crashed-attempt");
 }
 
-#[cfg(feature = "airbyte-import")]
 #[test]
 fn a_repeated_invocation_of_an_idle_run_runs_again_and_may_commit() {
     let loaded = loaded("repeat");
@@ -786,7 +776,6 @@ fn a_repeated_invocation_of_an_idle_run_runs_again_and_may_commit() {
     assert_eq!(again, manifest);
 }
 
-#[cfg(feature = "airbyte-import")]
 #[test]
 fn two_concurrent_runs_with_nothing_new_one_runs_and_the_other_is_refused() {
     let loaded = loaded("concurrent");
@@ -821,64 +810,10 @@ fn two_concurrent_runs_with_nothing_new_one_runs_and_the_other_is_refused() {
     assert_eq!(without_epoch(store.pointer()), without_epoch(before));
 }
 
-#[cfg(feature = "airbyte-import")]
 #[test]
 fn a_run_with_no_record_reserves_no_record_metadata_and_is_idle() {
-    crate::destinations::register(DestinationRegistration {
-        destination_type: "memory-objects",
-        contract: Arc::new(ObjectDestinationContract::new("memory-objects")),
-        flags: DestinationFlags {
-            retries_expired_runs: true,
-            ..DestinationFlags::default()
-        },
-        terminal_records: None,
-    })
-    .unwrap();
-    let dir = std::env::temp_dir().join(format!(
-        "runnel-idle-reserves-default-{}",
-        std::process::id()
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
-    let (mut source, mut pipeline) = documents();
-    source["version"] = json!("7.28.0");
-    source["streams"][0]["schema_loader"]["schema"]["properties"]["date"] =
-        json!({"type": "string"});
-    source["streams"][0]["incremental_sync"] = json!({
-        "type": "DatetimeBasedCursor",
-        "cursor_field": "date",
-        "datetime_format": "%Y-%m-%d",
-        "start_datetime": "2026-09-01",
-        "start_time_option": {
-            "type": "RequestOption",
-            "inject_into": "request_parameter",
-            "field_name": "start"
-        }
-    });
-    pipeline["streams"][0]["sync_mode"] = json!("incremental");
-    let destination = json!({
-        "type": "memory-objects",
-        "bucket": "memory://fixture/data",
-        "format": "avro",
-        "write_mode": "append",
-        "schema": {
-            "type": "object",
-            "properties": {"id": {"type": "integer"}, "date": {"type": "string"}}
-        }
-    });
-    for (file, value) in [
-        ("source.json", source),
-        ("pipeline.json", pipeline),
-        ("destination.json", destination),
-    ] {
-        std::fs::write(dir.join(file), serde_json::to_vec(&value).unwrap()).unwrap();
-    }
-    let loaded = fixture_pipeline::load(
-        &dir.join("source.json"),
-        &dir.join("pipeline.json"),
-        &dir.join("destination.json"),
-    )
-    .unwrap();
-    std::fs::remove_dir_all(dir).unwrap();
+    let (source, pipeline) = native_documents(&["items"]);
+    let loaded = load_bundle("reserves-default", source, pipeline);
 
     let default_sink = ObjectSink {
         run_id: "probe".into(),
@@ -1202,7 +1137,6 @@ fn run_with_change_before_claim(
     )
 }
 
-#[cfg(feature = "airbyte-import")]
 #[test]
 fn a_pointer_changed_between_the_lookup_and_the_claim_loses_the_swap_and_the_claim_starts_over() {
     let loaded = loaded("stale-observation");
@@ -1229,7 +1163,6 @@ fn a_pointer_changed_between_the_lookup_and_the_claim_loses_the_swap_and_the_cla
     assert_eq!(runs, ["seed", "early", "late"]);
 }
 
-#[cfg(feature = "airbyte-import")]
 #[test]
 fn a_run_id_that_became_terminal_after_the_lookup_is_refused_by_the_claim_and_reused() {
     let loaded = loaded("stale-terminal");
@@ -1255,7 +1188,6 @@ fn a_run_id_that_became_terminal_after_the_lookup_is_refused_by_the_claim_and_re
     assert_eq!(manifest, first);
 }
 
-#[cfg(feature = "airbyte-import")]
 #[test]
 fn a_run_id_found_only_in_the_archive_is_answered_by_the_claim_as_before() {
     let loaded = loaded("archived-hit");
@@ -1271,7 +1203,6 @@ fn a_run_id_found_only_in_the_archive_is_answered_by_the_claim_as_before() {
     assert_eq!(store.pointer(), before, "nothing was claimed");
 }
 
-#[cfg(feature = "airbyte-import")]
 #[test]
 fn freshness_committed_and_idle_runs_report_the_stored_cursor() {
     let mut loaded = loaded("freshness");
@@ -1303,7 +1234,6 @@ fn freshness_committed_and_idle_runs_report_the_stored_cursor() {
     assert_eq!(samples[1].2, Duration::from_secs(90000));
 }
 
-#[cfg(feature = "airbyte-import")]
 #[test]
 fn freshness_failed_run_has_no_sample() {
     let mut loaded = loaded("freshness-failure");
@@ -1341,7 +1271,6 @@ fn boundary_counts(
 /// The delivery guarantee: the source asks again for the committed cursor value, so the
 /// records at that value come back on every run. Each is written once, and a record that shares
 /// the value but was not published before is written, never taken for one of them.
-#[cfg(feature = "airbyte-import")]
 #[test]
 fn records_that_share_the_cursor_value_are_each_written_once_across_runs() {
     let loaded = loaded("shared-boundary");
@@ -1400,7 +1329,6 @@ fn records_that_share_the_cursor_value_are_each_written_once_across_runs() {
 
 /// A failed run publishes nothing and counts nothing: the run after it writes every record the
 /// failed one read, as at-least-once delivery requires.
-#[cfg(feature = "airbyte-import")]
 #[test]
 fn a_failed_run_leaves_the_boundary_of_the_last_commit() {
     let loaded = loaded("failed-boundary");
@@ -1436,7 +1364,6 @@ fn a_failed_run_leaves_the_boundary_of_the_last_commit() {
 
 /// Every selected incremental `append` stream keeps its own boundary: with two streams, a run
 /// with nothing new is idle, and new records of one stream do not write the other's again.
-#[cfg(feature = "airbyte-import")]
 #[test]
 fn each_selected_stream_keeps_its_own_boundary() {
     let loaded = loaded_streams("two-streams", &["items", "other"]);

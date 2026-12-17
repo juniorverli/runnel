@@ -1,6 +1,6 @@
 # Contributing to Runnel
 
-Product code and tests are Rust. An API is a manifest (`kind: manifest`), written as YAML. An Airbyte declarative manifest is converted first, with `runnel manifest import` in a build that enables the `airbyte-import` feature; the default build reads native manifests only and refuses a manifest in the declarative format with `RNL-TYPE-NOT-COMPILED`.
+Product code and tests are Rust. An API is a manifest (`kind: manifest`), written as YAML.
 Read the [README](README.md), the [glossary](docs/reference/glossary.md) and the [build features guide](docs/operations/build-features.md) first.
 
 ## Contribution terms
@@ -43,11 +43,10 @@ It runs these steps in order. Name one or more to run only those, for example `d
 | `clippy` | Clippy on the workspace and all targets, with warnings denied | libduckdb |
 | `test` | `cargo test --workspace` | libduckdb |
 | `deny` | `cargo deny check licenses bans sources advisories` | `cargo-deny` 0.20.2 |
-| `corpus` | the five pinned Airbyte manifests: content and state assertions, then `manifest-conformance --execute` against the reviewed baseline | libduckdb; the first run downloads the manifests |
 
 To check one feature profile only, pass its name first: `dev/scripts/gate.sh --profile small` runs `fmt`, `clippy` and `test` of the `runnel` package with the features of that profile. The profiles (`small`, `default`, `sql`, `everything`) and their commands are in [build features](docs/operations/build-features.md#tested-profiles). Only `fmt`, `clippy` and `test` take a profile, and CI does not use the flag.
 
-The `clippy`, `test` and `corpus` steps use the features `runnel/duckdb,runnel/bigquery,runnel/postgres,runnel/iceberg`. The script holds that list in one place.
+The `clippy` and `test` steps use the features `runnel/duckdb,runnel/bigquery,runnel/postgres,runnel/iceberg`. The script holds that list in one place.
 
 The `test` step includes `repository_hygiene`, which fails on a tracked file that names
 a real account, a project number, a home directory or a private address. See [Placeholders](#placeholders).
@@ -106,7 +105,7 @@ When building on a laptop or constrained host:
   `runnel/cli/tests/architecture.rs` enforces these rules, and `cargo test --workspace` runs it.
 - Transform crates, such as `transform/engine`, depend on third-party crates only. Core and adapters never
   depend on one. The `runnel-transform` binary (`transform/cli`) is the one composition root that depends on
-  `runnel-transform`, and it never depends on `runnel-http`, `runnel-airbyte` or the `runnel` package. The `runnel`
+  `runnel-transform`, and it never depends on `runnel-http` or the `runnel` package. The `runnel`
   package and `runnel-ops` never depend on `runnel-transform`, `runnel-transform-cli` or DataFusion, under any feature set.
   Dev-dependencies count too: `architecture.rs` reads them for these rules, and
   `dev/scripts/check-transform-tree.sh` proves them on the resolved dependency trees.
@@ -122,7 +121,7 @@ The [glossary](docs/reference/glossary.md) is a review rule. A change to a schem
 
 Two tests of the `test` step hold part of the rule:
 
-- `runnel/cli/tests/vocabulary.rs` reads the help of every `runnel` command, the schemas and the registered diagnostics; the `vocabulary` test of `transform/cli`, `enrich/cli` and `runnel/ops` reads the help of its own binary. It fails on a term the glossary bans, and on the word "Airbyte" outside the places that describe conversion: the `--from airbyte` flag, the diagnostics of the import, and the import section of the README. Runnel is never described as a version, variant, derivative or alternative of another product.
+- `runnel/cli/tests/vocabulary.rs` reads the help of every `runnel` command, the schemas and the registered diagnostics; the `vocabulary` test of `transform/cli`, `enrich/cli` and `runnel/ops` reads the help of its own binary. It fails on a term the glossary bans, and on the name of another tool's manifest format. Runnel is never described as a version, variant, derivative or alternative of another product.
 - `runnel/cli/tests/readme_default_quickstart.rs` runs the commands of the README's quickstart as they are written. `runnel/cli/tests/readme_quickstart.rs` does the same for the DuckDB quickstart of [Run locally](docs/operations/run-locally.md), and `runnel/cli/tests/run_locally_guide.rs` and `runnel/ops/tests/run_locally_guide.rs` for its local directory sections. Change a quickstart and its test together.
 
 ## Unit tests

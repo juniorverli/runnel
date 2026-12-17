@@ -290,11 +290,12 @@ fn only_checksum_reviewed_manifests_enter_the_image_context() {
     let mut exceptions = BTreeSet::new();
     for rule in ignore
         .lines()
-        .skip_while(|rule| *rule != "sources/")
+        .skip_while(|rule| *rule != "sources/*")
         .skip(1)
     {
         if let Some(path) = rule.strip_prefix("!sources/") {
-            if path != "image-manifest-allowlist.sha256" {
+            // A directory re-included on the way to a file names no manifest itself.
+            if path != "image-manifest-allowlist.sha256" && !path.ends_with('/') {
                 exceptions.insert(format!("sources/{path}"));
             }
         } else if rule.starts_with('!') {
@@ -303,12 +304,6 @@ fn only_checksum_reviewed_manifests_enter_the_image_context() {
     }
     let allowlist =
         fs::read_to_string(root.join("sources/image-manifest-allowlist.sha256")).unwrap();
-    let converted: Value = serde_json::from_slice(
-        &fs::read(root.join("deploy/provenance/01-converted-manifests.json")).unwrap(),
-    )
-    .unwrap();
-    assert!(converted["files"].as_array().unwrap().is_empty());
-    assert_eq!(converted["removed_count"], 310);
     let mut approved = BTreeSet::new();
     for entry in allowlist
         .lines()
@@ -377,6 +372,89 @@ fn the_docker_ignore_matcher_follows_the_documented_rules() {
     assert!(docker_ignored(rules, "prod.tfvars"));
     assert!(docker_ignored(rules, ".env.local"));
     assert!(!docker_ignored(rules, "runnel/docs/x.md"));
+}
+
+/// Whether one rule of `.dockerignore` names exactly this path (not a path below it).
+fn rule_names_exactly(pattern: &str, path: &str) -> bool {
+    let pattern: Vec<&str> = pattern.trim_end_matches('/').split('/').collect();
+    let parts: Vec<&str> = path.split('/').collect();
+    pattern.len() == parts.len()
+        && pattern.iter().zip(&parts).all(|(rule, part)| {
+            *rule == "**"
+                || match rule.split_once('*') {
+                    None => rule == part,
+                    Some((before, after)) => {
+                        part.len() >= before.len() + after.len()
+                            && part.starts_with(before)
+                            && part.ends_with(after)
+                    }
+                }
+        })
+}
+
+/// The `!` rules that `gcloud builds submit` would drop. Docker re-includes a file below an excluded
+/// directory; `gcloud builds submit` reads `.dockerignore` with the rules of `.gitignore`, where a
+/// path cannot be included again once a directory above it is excluded. Each `!` rule must name one
+/// explicit path (no wildcard), and every directory above that path must be kept by the rules that
+/// come before the `!` rule, each directory re-included by its own `!` rule. Returns the offending rules.
+fn exceptions_below_excluded_directories(rules: &str) -> Vec<String> {
+    let rules: Vec<&str> = rules
+        .lines()
+        .map(str::trim)
+        .filter(|rule| !rule.is_empty() && !rule.starts_with('#'))
+        .collect();
+    let mut offending = Vec::new();
+    for (index, rule) in rules.iter().enumerate() {
+        let Some(path) = rule.strip_prefix('!') else {
+            continue;
+        };
+        let path = path.trim_end_matches('/');
+        if path.contains('*') {
+            offending.push(format!("{rule}: an exception names an explicit path"));
+            continue;
+        }
+        let parts: Vec<&str> = path.split('/').collect();
+        for end in 1..parts.len() {
+            let directory = parts[..end].join("/");
+            let mut excluded = false;
+            for earlier in &rules[..index] {
+                let (negated, pattern) = match earlier.strip_prefix('!') {
+                    Some(pattern) => (true, pattern),
+                    None => (false, *earlier),
+                };
+                if rule_names_exactly(pattern, &directory) {
+                    excluded = !negated;
+                }
+            }
+            if excluded {
+                offending.push(format!("{rule}: {directory} is excluded above it"));
+                break;
+            }
+        }
+    }
+    offending
+}
+
+#[test]
+fn an_exception_below_an_excluded_directory_is_found() {
+    let old = "dev/\n!dev/**/Cargo.toml\nsources/\n!sources/pokeapi/manifest.yaml\n";
+    let found = exceptions_below_excluded_directories(old);
+    assert_eq!(found.len(), 2, "{found:?}");
+    let new = "dev/*\n!dev/tools/\ndev/tools/*\n!dev/tools/a/\n!dev/test-fixtures/\n";
+    assert!(exceptions_below_excluded_directories(new).is_empty());
+    // A directory excluded again after it was kept hides what the next exception names.
+    let hidden = "dev/*\n!dev/tools/\ndev/tools/*\n!dev/tools/a/Cargo.toml\n";
+    assert_eq!(exceptions_below_excluded_directories(hidden).len(), 1);
+}
+
+#[test]
+fn the_docker_ignore_exceptions_survive_cloud_build() {
+    let rules = fs::read_to_string(workspace_root().join(".dockerignore")).unwrap();
+    let offending = exceptions_below_excluded_directories(&rules);
+    assert!(
+        offending.is_empty(),
+        "`gcloud builds submit` drops these .dockerignore exceptions: {offending:?}"
+    );
 }
 
 /// The release image is built in a container whose context is the repository minus `.dockerignore`,
@@ -450,17 +528,28 @@ fn every_file_the_image_build_reads_is_in_the_docker_context() {
         pages >= 3,
         "runnel-mcp resources lost their include_str! lines"
     );
-    // Every workspace member manifest is read when Cargo resolves the workspace.
-    let output = Command::new("git")
-        .args(["ls-files", "--", "*Cargo.toml"])
-        .current_dir(&root)
-        .output()
-        .unwrap();
-    assert!(output.status.success());
-    for path in String::from_utf8(output.stdout).unwrap().lines() {
-        if path.starts_with("dev/") && !path.starts_with("dev/fuzz/") {
-            needed.push(path.to_owned());
-        }
+    // Cargo reads every workspace member while it resolves the workspace: the manifest, the sources and
+    // each target path the manifest names, so every tracked file of a member must reach the build.
+    let workspace = fs::read_to_string(root.join("Cargo.toml")).unwrap();
+    let members_line = workspace
+        .lines()
+        .find(|line| line.starts_with("members = ["))
+        .expect("the workspace lists its members on one line");
+    let members: Vec<&str> = members_line.split('"').skip(1).step_by(2).collect();
+    assert!(members.iter().any(|member| member.starts_with("dev/")));
+    for member in members {
+        let output = Command::new("git")
+            .args(["ls-files", "--", member])
+            .current_dir(&root)
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let files = String::from_utf8(output.stdout).unwrap();
+        assert!(
+            files.lines().any(|path| path.ends_with("/Cargo.toml")),
+            "{member} has no tracked manifest"
+        );
+        needed.extend(files.lines().map(str::to_owned));
     }
     let missing_on_disk: Vec<&String> = needed
         .iter()
@@ -917,14 +1006,14 @@ fn provenance_records_cover_the_tracked_material_in_each_group() {
             );
         }
     }
-    assert_eq!(groups, (1..=15).collect());
+    assert_eq!(groups, (1..=8).collect());
     assert_eq!(inventory, tracked);
 }
 
-/// A shipped binary is a build without the `airbyte-import` feature, and the packaging loop proves it:
-/// every binary of the release list goes through the vocabulary check before its archive is made.
+/// The packaging loop proves that a shipped binary carries no restricted name: every binary of the
+/// release list goes through the vocabulary check before its archive is made.
 #[test]
-fn shipped_binaries_are_checked_for_the_airbyte_name_before_they_are_packaged() {
+fn shipped_binaries_are_checked_for_the_restricted_name_before_they_are_packaged() {
     let workflow = workflow();
     let package_step = steps(&workflow["jobs"]["build"])
         .iter()
@@ -952,27 +1041,6 @@ fn shipped_binaries_are_checked_for_the_airbyte_name_before_they_are_packaged() 
             .is_file(),
         "the checked-in script the workflow runs"
     );
-}
-
-/// What the release builds and the images carry. A feature list that names `airbyte-import` would
-/// put the importer, and with it the Airbyte-format reader, into a shipped binary.
-#[test]
-fn no_release_build_enables_the_airbyte_import_feature() {
-    let root = workspace_root();
-    let mut checked = vec![workflow_text()];
-    for file in [
-        "deploy/Dockerfile",
-        "deploy/build-binaries.sh",
-        "deploy/release-binaries.txt",
-    ] {
-        checked.push(fs::read_to_string(root.join(file)).unwrap_or_else(|e| panic!("{file}: {e}")));
-    }
-    for (index, text) in checked.iter().enumerate() {
-        assert!(
-            !text.contains("airbyte-import"),
-            "release input {index} names the airbyte-import feature"
-        );
-    }
 }
 
 /// A tag filter is a glob, not a regular expression: `+` repeats the character or class before it,
@@ -1190,10 +1258,10 @@ fn the_release_tag_is_the_pushed_tag_or_the_one_the_workspace_version_would_get(
     }
 }
 
-/// The vocabulary check is run here on small files: what a default binary may carry passes, and
-/// prose or identifiers that name the format fail, whatever case the name has.
+/// The vocabulary check is run here on small files: a text without the restricted name passes,
+/// and every text that carries it fails, whatever case or place it has.
 #[test]
-fn the_vocabulary_check_passes_the_allowed_texts_and_fails_every_other_name() {
+fn the_vocabulary_check_passes_a_text_without_the_name_and_fails_every_other() {
     let have_tools = ["strings", "perl"].iter().all(|tool| {
         Command::new(tool)
             .arg("--version")
@@ -1218,32 +1286,31 @@ fn the_vocabulary_check_passes_the_allowed_texts_and_fails_every_other_name() {
             .status
             .success()
     };
+    // The name is written in two pieces so that a search of the repository for it finds only a
+    // real use of it.
+    let name = ["air", "byte"].concat();
+    let capitalised = ["Air", "byte"].concat();
+    let upper = name.to_uppercase();
     for allowed in [
-        "plain text without the name",
-        "This document is in the Airbyte declarative format. This build reads Runnel manifests only. Convert it with `runnel manifest import --from airbyte` in a build with the `airbyte-import` feature.",
-        "RNL-TYPE-NOT-COMPILED: the Airbyte importer is not compiled into this build. Rebuild with the airbyte-import feature.",
-        "xairbyteopenapistream did not contain valid UTF-8",
-        "stateimportairbyteExport format.state_file",
-        "number of read bytes exceeds limitairbyteassertion failed: lock.idle.is_empty()",
-        "yourself.`airbyte`, or `openapi` for an OpenAPI 3 document",
-        "RNL-IMPORT-UNSUPPORTED\timport\trunnel-core\tAn Airbyte field could not be preserved.\tAdjust it.",
+        "plain text without the name".to_owned(),
+        "RNL-IMPORT-UNSUPPORTED\timport\trunnel-core\tAn OpenAPI field could not be preserved.\tAdjust it.".to_owned(),
+        "number of read bytes exceeds limit: lock.idle.is_empty()".to_owned(),
     ] {
-        assert!(run(allowed), "the check refused an allowed text: {allowed}");
+        assert!(run(&allowed), "the check refused an allowed text: {allowed}");
     }
     for refused in [
-        "The Airbyte connector list",
-        "Uses airbyte directly",
-        "airbyteConnector",
-        "AIRBYTE_HOME",
-        "https://connectors.airbyte.com/registry",
-        "runnel_airbyte::state_import",
-        "RNL-X\timport\tsome-other-crate\tAn Airbyte field\tAdjust it.",
-        "This document is in the airbyte declarative format.",
-        "airbyte_home airbyte-x",
-        "aairbytebairbytecairbytedairbytee",
-        "xairbyteConnector",
+        format!("The {capitalised} connector list"),
+        format!("Uses {name} directly"),
+        format!("{name}Connector"),
+        format!("{upper}_HOME"),
+        format!("https://connectors.{name}.com/registry"),
+        format!("runnel_{name}::state_import"),
+        format!("This document is in the {name} declarative format."),
+        format!("{name}_home {name}-x"),
+        format!("a{name}b{name}c{name}d{name}e"),
+        format!("--from {name}"),
     ] {
-        assert!(!run(refused), "the check passed a leak: {refused}");
+        assert!(!run(&refused), "the check passed a leak: {refused}");
     }
     let _ = fs::remove_dir_all(&dir);
 }

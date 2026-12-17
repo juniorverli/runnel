@@ -17,7 +17,6 @@ mod failure_streams;
 mod flat_parts_inputs;
 #[path = "gc_bounds.rs"]
 mod gc_bounds;
-#[cfg(feature = "airbyte-import")]
 #[path = "gc_local_files.rs"]
 mod gc_local_files;
 #[path = "help.rs"]

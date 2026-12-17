@@ -188,7 +188,7 @@ pub(crate) const TOOLS: &[Tool] = &[
     Tool {
         name: "manifest_import",
         title: "Import a manifest",
-        description: "Run `runnel manifest import --from <format> <input> --report-json`: convert a manifest written in another format, or derive a draft from an OpenAPI 3 document, and return the manifest YAML with the report. No file is written: save the `manifest` text yourself.",
+        description: "Run `runnel manifest import --from openapi <input> --report-json`: derive a draft manifest from an OpenAPI 3 document and return the manifest YAML with the report. No file is written: save the `manifest` text yourself.",
         class: Class::Read,
         network: false,
         companion: None,
@@ -196,13 +196,13 @@ pub(crate) const TOOLS: &[Tool] = &[
         properties: &[
             required(
                 "from",
-                Kind::Choice(&["airbyte", "openapi"]),
-                "Format of the input (`--from`): `airbyte`, or `openapi` for an OpenAPI 3 document saved in the working directory.",
+                Kind::Choice(&["openapi"]),
+                "Format of the input (`--from`): `openapi`, an OpenAPI 3 document saved in the working directory.",
             ),
             required(
                 "input",
                 Kind::Path,
-                "Path of the file to convert, inside the working directory.",
+                "Path of the OpenAPI document, inside the working directory.",
             ),
             optional(
                 "id",
@@ -813,31 +813,6 @@ pub(crate) const TOOLS: &[Tool] = &[
         Some(Companion::Enrich),
         ["status"],
         [COMPANION_PIPELINE, STAGE],
-        [],
-        ["--json"]
-    ),
-    command_tool!(
-        "state_import",
-        "Import exported state into a Pipeline.",
-        Class::Deletes {
-            effect: "state_import",
-            scope: None
-        },
-        true,
-        None,
-        ["state", "import"],
-        [
-            DESTINATION_PIPELINE,
-            required("from", Kind::Choice(&["airbyte"]), "Export format."),
-            required("state_file", Kind::Path, "Exported state file."),
-            optional("replace", Kind::Boolean, "Replace state already present."),
-            optional(
-                "dry_run",
-                Kind::Boolean,
-                "Validate locally without changing state."
-            ),
-            OPTIONAL_CONFIRM,
-        ],
         [],
         ["--json"]
     ),

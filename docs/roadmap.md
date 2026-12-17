@@ -2,7 +2,7 @@
 
 This page lists sources, destinations and provider integrations that Runnel does not have yet. Nothing listed as planned here is compiled into the binary, and no file in `sources/` or `destinations/` stands for it. Everything that merged for 0.1.0-rc.1 is listed in the [changelog](../CHANGELOG.md), not here. The destinations a build can write to are the ones `runnel destination list` shows as available; the source families are in the table of the [README](../README.md#sources).
 
-The names below were taken from the Airbyte connector catalog, which this repository no longer carries. An entry moves off this page when its adapter, its tests and its documentation land together.
+The names below are connectors that people ask for. An entry moves off this page when its adapter, its tests and its documentation land together.
 
 ## Sources
 
@@ -54,7 +54,7 @@ Wave 2 is also what brings AWS support to Runnel as a whole (object storage, con
 
 **On request** (isolated binary brokers and single-protocol databases deferred to demand rather than grouped into a wave): Kafka, Redpanda (native Kafka wire; Pandaproxy HTTP fits Wave 4), Pulsar, RabbitMQ (AMQP; Management HTTP fits Wave 4), MQTT, Cassandra, ScyllaDB, MongoDB, Redis, Exasol (TLS WebSockets), SFTP-JSON, and standalone SQLite (embedded C library; accessible earlier via DuckDB in Wave 1 if needed).
 
-**Provenance:** the list of destination names was compared with the public Airbyte destination catalogue; Runnel uses no code, specification or text from Airbyte destination connectors, and each runtime is written from the vendor's own public documentation.
+**Provenance:** each runtime is written from the vendor's own public documentation.
 
 ## Cloud providers
 

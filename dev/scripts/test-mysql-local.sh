@@ -111,7 +111,7 @@ destination_tests=(
   a_table_from_before_the_contract_gains_the_columns_and_keeps_its_rows
 )
 for test in "${destination_tests[@]}"; do
-  cargo test --locked -p runnel-mysql --features airbyte-import --test destination "$test" -- --ignored --exact --nocapture | tee "$test_log"
+  cargo test --locked -p runnel-mysql --test destination "$test" -- --ignored --exact --nocapture | tee "$test_log"
   if ! "$ci_bin" verify-harness "$test_log"; then
     echo "Disposable MySQL gate must execute exactly one passing destination test: $test." >&2
     exit 1

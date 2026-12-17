@@ -15,7 +15,7 @@ If keeping a dedicated integration service running costs too much, you can run R
 
 Load the public PokeAPI list of Pokémon, then read back one record. You need no credentials or cloud account.
 
-Each [release](https://github.com/juniorverli/runnel/releases) ([changelog](CHANGELOG.md)) carries Linux binaries for `amd64` and `arm64`: one `.tar.gz` per command with its `.sha256` file, and a signed container image at `ghcr.io/juniorverli/runnel` (see [how to verify it](docs/operations/release.md#verify-a-published-image)). Releases whose version ends in `-rc.N` are marked as pre-releases. Install `runnel` and `runnel-ops` from the tarballs of a release:
+Each [release](https://github.com/juniorverli/runnel/releases) ([changelog](CHANGELOG.md)) carries Linux binaries for `amd64` and `arm64`: one `.tar.gz` per command with its `.sha256` file, and a signed container image at `ghcr.io/juniorverli/runnel` (see [how to verify it](docs/operations/release.md#verify-a-published-image)). Releases whose version ends in `-rc.N` are marked as pre-releases. The tarballs and the images are the default build. Install `runnel` and `runnel-ops` from the tarballs of a release:
 
 ```bash
 VERSION=0.1.2   # the version of the release you chose
@@ -122,16 +122,6 @@ The small channel (Runnel) carries raw data, `runnel-transform` is the floodgate
 - [`runnel-enrich`](docs/operations/enrich.md) enriches rows with billed Vertex AI calls (experimental).
 - [`runnel-ops`](docs/reference/cli.md) exports data and maintains the store.
 - [`runnel-mcp`](docs/operations/mcp.md) defaults to read-only mode with 21 tools for `runnel` alone and 35 with all companions.
-
-## Importing Airbyte manifests
-
-Build with `cargo build --release --locked -p runnel --features airbyte-import` from the repository root to convert a [supported subset](docs/compatibility/airbyte-cdk-v7.45.0.md) of Airbyte manifests.
-
-```sh
-runnel manifest import --from airbyte airbyte.yaml --out manifest.yaml
-```
-
-Runnel runs the converted YAML and does not implement the Airbyte Protocol. Check your manifest’s licence before [converting it](docs/compatibility/bring-your-own-airbyte-manifest.md). The same feature can [import exported state](docs/reference/cli.md#state). Airbyte is a trademark of its owner. Runnel is independent and unaffiliated.
 
 ## Documentation and feedback
 

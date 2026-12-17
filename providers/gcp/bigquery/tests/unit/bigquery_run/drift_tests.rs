@@ -207,16 +207,12 @@ fn load(
     std::fs::write(
         root.join("manifest.json"),
         r#"{
-          "type":"DeclarativeSource","version":"7.28.0",
-          "check":{"type":"CheckStream","stream_names":["items"]},
-          "streams":[{"type":"DeclarativeStream","name":"items",
-            "retriever":{"type":"SimpleRetriever",
-              "requester":{"type":"HttpRequester","url":"https://example.invalid/items"},
-              "record_selector":{"type":"RecordSelector","extractor":{"type":"DpathExtractor","field_path":["items"]}},
-              "paginator":{"type":"DefaultPaginator",
-                "page_token_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"page"},
-                "pagination_strategy":{"type":"PageIncrement","page_size":100,"start_from_page":1}}},
-            "schema_loader":{"type":"InlineSchemaLoader","schema":{"type":"object","required":["id"],"properties":{"id":{"type":"integer"}}}}}]
+          "api_version":"runnel/v1","kind":"manifest","id":"fixture-source","version":"0.1.0",
+          "base_url":"https://example.invalid/",
+          "check":{"stream_names":["items"]},
+          "streams":[{"name":"items","path":"items","records_path":["items"],
+            "pagination":{"type":"page_number","page_param":"page","start_page":1,"page_size":100,"inject_on_first_request":false},
+            "schema":{"type":"object","required":["id"],"properties":{"id":{"type":"integer"}}}}]
         }"#,
     )
     .unwrap();

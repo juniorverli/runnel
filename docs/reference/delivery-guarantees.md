@@ -461,10 +461,10 @@ Cells read yes, no, or condition. A condition names what must hold.
 | Events (`events`) | yes | no: unknown field at validation | no: unknown field at validation | no: unknown field at validation |
 | Iceberg (`table: iceberg`) | yes | condition: experimental, a `rest` catalog and Parquet; build with `iceberg-rest` | condition: experimental, as for S3, with an `abfss://` table location | no: `table` is refused at validation |
 | `status` | yes (`--pipeline`) | yes (`--pipeline`) | yes (`--pipeline`) | yes (`--pipeline`) |
-| `state` (reset, import) | yes (`--pipeline`) | yes (`--pipeline`) | yes (`--pipeline`) | yes (`--pipeline`) |
+| `state` (reset) | yes (`--pipeline`) | yes (`--pipeline`) | yes (`--pipeline`) | yes (`--pipeline`) |
 | `serve` | yes | yes (readiness checks only; maintenance passes are Cloud Storage only) | yes (as for S3) | yes (as for S3) |
 
-`status`, `state reset`, `state import`, `history` (`audit`, `index`) and `serve` open the commit
+`status`, `state reset`, `history` (`audit`, `index`) and `serve` open the commit
 control store through the destination contract (`open_control`) for every registered destination
 type (`local`, `duckdb`, `gcs`, `s3`, `azure_blob`, `bigquery`, `databricks`, `postgres`, `mysql`,
 `mssql`, `snowflake` and `redshift`) in builds that compile that adapter. `bigquery` and `databricks` read their control
@@ -531,7 +531,7 @@ call with the registry's not-compiled diagnostic (`RNL-TYPE-NOT-COMPILED`), nami
   after `lease_deadline`; the next run starts from the state that the commit
   pointer holds.
 - **`runnel status` reads every compiled destination through `--pipeline`.** `runnel status`,
-  `runnel state reset`, `runnel state import`, `runnel serve`, and `runnel-ops history` open the
+  `runnel state reset`, `runnel serve`, and `runnel-ops history` open the
   destination's commit control store through the destination contract for every adapter compiled
   into the binary (`local`, `duckdb`, `gcs`, `s3`, `azure_blob`, `bigquery`, `databricks`,
   `postgres`, `mysql`, `mssql`, `snowflake`, and `redshift`).

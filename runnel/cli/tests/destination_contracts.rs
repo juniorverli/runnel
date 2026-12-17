@@ -1,6 +1,6 @@
 //! Shared, offline source/destination/entry-point contracts. Expectations here
 //! are authored independently of the registry and production mode resolvers.
-#![cfg_attr(not(feature = "airbyte-import"), allow(dead_code, unused_imports))]
+#![allow(dead_code, unused_imports)]
 #![cfg(any(
     feature = "gcs",
     feature = "bigquery",
@@ -9,8 +9,6 @@
     feature = "mysql"
 ))]
 
-#[path = "support/native.rs"]
-mod native;
 use serde_json::{Value, json};
 use std::{
     collections::BTreeSet,
@@ -38,11 +36,7 @@ impl Fixture {
     #[cfg(any(feature = "http", feature = "postgres"))]
     fn write(&self, name: &str, value: &Value) -> PathBuf {
         let path = self.0.join(name);
-        fs::write(
-            &path,
-            serde_json::to_vec(&native::native_value(value.clone())).unwrap(),
-        )
-        .unwrap();
+        fs::write(&path, serde_json::to_vec(&value.clone()).unwrap()).unwrap();
         path
     }
     fn destination(&self, kind: &str, mode: &str) -> Value {
@@ -127,95 +121,6 @@ fn compiled_native_specs_validate_independent_configuration_fixtures() {
             !validator.is_valid(&invalid),
             "{kind}: unknown fields must fail"
         );
-    }
-}
-
-/// Five supported native pairs and the three unsupported mode pairs.
-/// This intentionally does not calculate expectations using supports_pair().
-#[cfg(feature = "airbyte-import")]
-#[test]
-#[cfg(any(feature = "http", feature = "postgres"))]
-fn native_validation_agrees_across_source_families_and_destination_mode_pairs() {
-    let fixture = Fixture::new();
-    let families = [
-        cfg!(feature = "http").then_some("declarative"),
-        cfg!(feature = "postgres").then_some("postgres"),
-    ];
-    for family in families.into_iter().flatten() {
-        let source = if family == "declarative" {
-            json!({"type":"DeclarativeSource","version":"7.28.0",
-                "check":{"type":"CheckStream","stream_names":["items"]},
-                "streams":[{"type":"DeclarativeStream","name":"items","primary_key":"id",
-                    "retriever":{"type":"SimpleRetriever",
-                        "requester":{"type":"HttpRequester","url":"https://example.invalid/items"},
-                        "record_selector":{"type":"RecordSelector","extractor":{"type":"DpathExtractor","field_path":["items"]}}},
-                    "incremental_sync":{"type":"DatetimeBasedCursor","cursor_field":"updated_at",
-                        "datetime_format":"%Y-%m-%dT%H:%M:%SZ","cursor_datetime_formats":["%Y-%m-%dT%H:%M:%SZ"],
-                        "start_datetime":"2026-01-01T00:00:00Z"},
-                    "schema_loader":{"type":"InlineSchemaLoader","schema":{"type":"object","properties":{"id":{"type":"integer"},"updated_at":{"type":"string","format":"date-time"}}}}}]})
-        } else {
-            json!({"kind":"postgres","streams":[{"name":"items","schema":"public","table":"items",
-                "primary_key":["id"],"cursor_field":"updated_at","json_schema":{"type":"object",
-                "properties":{"id":{"type":"integer"},"updated_at":{"type":"string","format":"date-time"}}}}]})
-        };
-        fixture.write("source.json", &source);
-        for kind in compiled_destinations() {
-            fixture.write("project.json", &json!({"api_version":"runnel/v1",
-                "source":{"id":"contract-source","type": if family == "declarative" {"api"} else {"postgres"},"manifest":"source.json"},
-                "pipeline":"pipeline.json","destination":{"type":kind,"config":"destination.json"}}));
-            for (source_mode, destination_mode, supported) in [
-                ("full_refresh", "append", true),
-                ("full_refresh", "overwrite", true),
-                ("full_refresh", "overwrite_deduped", true),
-                ("incremental", "append", true),
-                ("incremental", "append_deduped", true),
-                ("full_refresh", "append_deduped", false),
-                ("incremental", "overwrite", false),
-                ("incremental", "overwrite_deduped", false),
-            ] {
-                let mut pipeline = json!({"id":"contract-test",
-                    "streams":[{"name":"items","sync_mode":source_mode}]});
-                if family == "postgres" {
-                    pipeline["config"] =
-                        json!({"host":"example.invalid","database":"contract","username":"reader"});
-                    pipeline["secrets"] =
-                        json!({"password":"projects/test/secrets/test/versions/latest"});
-                }
-                fixture.write("pipeline.json", &pipeline);
-                fixture.write(
-                    "destination.json",
-                    &fixture.destination(kind, destination_mode),
-                );
-                let output = project_args::command(&[
-                    "validate",
-                    "--json",
-                    "--project",
-                    fixture.0.join("project.json").to_str().unwrap(),
-                ])
-                .output()
-                .unwrap();
-                assert_eq!(
-                    output.status.success(),
-                    supported,
-                    "{family}/{kind}/{source_mode}/{destination_mode}: {} {}",
-                    String::from_utf8_lossy(&output.stdout),
-                    String::from_utf8_lossy(&output.stderr)
-                );
-                if !supported {
-                    let errors: Vec<Value> = serde_json::from_slice(&output.stderr).unwrap();
-                    assert!(
-                        errors
-                            .iter()
-                            .any(|error| error["code"] == "RNL-SYNC-DESTINATION-INCOMPATIBLE"),
-                        "{family}/{kind}/{source_mode}/{destination_mode}: {errors:?}"
-                    );
-                }
-                assert!(
-                    !fixture.0.join("never-opened.duckdb").exists(),
-                    "offline validation opened the destination"
-                );
-            }
-        }
     }
 }
 

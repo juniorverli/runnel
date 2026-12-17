@@ -848,8 +848,8 @@ run again after the spill cap changed.
 | `g-dedup-n1e4` | 10,000 x 200 B flat, jsonstatic, page 1000, offset, append_deduped, parquet, runnel | ok 1.3 s / 0.4 CPU | 67.7 / 92.0 | ok 0.7 s / 0.2 CPU | 69.0 / 92.3 | ok 0.7 s | 69.3 / 92.6 |
 | `g-dedup-n1e5` | 100,000 x 200 B flat, jsonstatic, page 1000, offset, append_deduped, parquet, runnel | refused 2.5 s | 79.4 / 96.4 | refused 0.8 s | 85.7 / 241.4 | refused 1.0 s | 144.8 / 260.0 |
 | `g-dedup-spill-n1e5` | 100,000 x 200 B flat, jsonstatic, page 1000, offset, append_deduped+spill, parquet, runnel | ok 18.0 s / 3.0 CPU | 79.4 / 242.9 | refused 1.3 s | 52.1 / 249.8 | ok 13.3 s | 110.3 / 428.9 |
-| `h-parquet-airbyte` | 100,000 x 200 B flat, jsonstatic, page 1000, offset, append, parquet, airbyte | ok 17.2 s / 2.3 CPU | 47.7 / 95.4 | ok 1.8 s / 1.3 CPU | 47.7 / 91.5 | ok 1.0 s | 48.6 / 91.3 |
-| `h-avro-airbyte` | 100,000 x 200 B flat, jsonstatic, page 1000, offset, append, avro, airbyte | ok 17.2 s / 2.4 CPU | 33.0 / 91.1 | ok 1.9 s / 1.4 CPU | 33.0 / 92.2 | ok 1.1 s | 33.0 / 90.7 |
+| `h-parquet-runnel` | 100,000 x 200 B flat, jsonstatic, page 1000, offset, append, parquet, runnel | ok 17.2 s / 2.3 CPU | 47.7 / 95.4 | ok 1.8 s / 1.3 CPU | 47.7 / 91.5 | ok 1.0 s | 48.6 / 91.3 |
+| `h-avro-runnel` | 100,000 x 200 B flat, jsonstatic, page 1000, offset, append, avro, runnel | ok 17.2 s / 2.4 CPU | 33.0 / 91.1 | ok 1.9 s / 1.4 CPU | 33.0 / 92.2 | ok 1.1 s | 33.0 / 90.7 |
 | `g-dedup-spill-n4e4` | 40,000 x 200 B flat, jsonstatic, page 1000, offset, append_deduped+spill, parquet, runnel | not run | - | ok 1.9 s / 1.3 CPU | 78.6 / 237.8 | ok 1.8 s | 117.4 / 234.7 |
 
 ### Cells at a 256 MiB instance (2026-11-19)
@@ -919,8 +919,8 @@ figure is a cgroup measurement: a run in a 256 MiB container on the hosted gate 
 | `g-dedup-n1e4` | committed, 14.8, 0.1, 17 | committed, 14.8, 0.1, 8 |
 | `g-dedup-n1e5` | Execution(DedupBufferExceeded), 44.4, 0.3, 43 | Execution(DedupBufferExceeded), 48.0, 0.2, 8 |
 | `g-dedup-spill-n1e5` | Execution(DedupBufferExceeded), 44.4, 0.3, 43 | Execution(DedupBufferExceeded), 48.0, 0.2, 8 |
-| `h-parquet-airbyte` | committed, 2.8, 1.1, 106 | committed, 2.7, 0.7, 7 |
-| `h-avro-airbyte` | committed, 2.5, 1.2, 106 | committed, 2.4, 0.9, 7 |
+| `h-parquet-runnel` | committed, 2.8, 1.1, 106 | committed, 2.7, 0.7, 7 |
+| `h-avro-runnel` | committed, 2.5, 1.2, 106 | committed, 2.4, 0.9, 7 |
 
 The pointer reads of a run go from one for each batch to a constant 7 whatever the number of batches. The heap is unchanged: the fixes below are about time and diagnosis.
 

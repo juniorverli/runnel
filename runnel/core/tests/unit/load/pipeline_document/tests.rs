@@ -308,8 +308,7 @@ fn what_a_stream_is_written_with_moves_to_the_merged_destination() {
 }
 
 /// The manifest's `kind` selects the source type: the HTTP manifest reads as the built-in source, a
-/// registered family's kind as that family. A document in the Airbyte declarative format is
-/// refused in every build: it is input to the importer only.
+/// registered family's kind as that family. A document that is not a manifest is refused.
 #[test]
 fn the_manifest_kind_selects_the_source_type() {
     register();
@@ -319,17 +318,10 @@ fn the_manifest_kind_selects_the_source_type() {
         type_of("api_version: runnel/v1\nkind: manifest\n").unwrap(),
         "api"
     );
-    // The format the importer reads is not a manifest the loader runs. A build without the importer
-    // says the type is not compiled; a build with it refuses the document as invalid.
-    #[cfg(feature = "airbyte-import")]
+    // A document that is not a manifest is refused as invalid.
     assert_eq!(
         type_of("type: DeclarativeSource\n").unwrap_err().0[0].code,
         "RNL-MANIFEST-INVALID"
-    );
-    #[cfg(not(feature = "airbyte-import"))]
-    assert_eq!(
-        type_of("type: DeclarativeSource\n").unwrap_err().0[0].code,
-        "RNL-TYPE-NOT-COMPILED"
     );
     assert_eq!(type_of(&format!("kind: {ADAPTER}\n")).unwrap(), ADAPTER);
     let refused = type_of("kind: no-such-family\n").unwrap_err();

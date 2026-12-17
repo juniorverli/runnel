@@ -6,10 +6,7 @@ use super::cursor::{Cursor, CursorKind, Partition};
 use super::pagination::Pagination;
 use super::request::{BodyValue, QueryParameter};
 use super::retry::Rule;
-use super::{
-    Clock, ExecutionError, ExecutionOutcome, HttpMethod, HttpPort, Limits, RecordSink, Result,
-    SecretPort,
-};
+use super::{ExecutionError, ExecutionOutcome, HttpMethod, Result};
 use crate::{expression::Template, mapping::Mapper, secrets::SecretRef};
 use chrono::{DateTime, Utc};
 use serde_json::{Map, Value};
@@ -74,9 +71,6 @@ pub(super) struct Stream {
     pub(super) conditional_get: bool,
     pub(super) partition: Option<Partition>,
     pub(super) cursor: Option<Cursor>,
-    /// Convert the pre-stream-state object map used by Airbyte's legacy
-    /// per-partition cursor format during state import.
-    pub(super) legacy_partition_state_migration: bool,
     pub(super) primary_key: Vec<Vec<String>>,
     pub(super) schema: Option<Arc<jsonschema::Validator>>,
     pub(super) schema_document: Option<Arc<Value>>,
@@ -272,7 +266,7 @@ pub struct ExecutionPlan {
     pub(super) schema_drift: crate::schema_drift::DriftPolicies,
     pub(super) stream_outputs: BTreeMap<usize, (Mapper, crate::mapping::OutputIdentity)>,
     pub(super) destination_write_modes: Vec<crate::commit::WriteMode>,
-    /// Resolved Airbyte `concurrency_level`; the executor enforces this pool.
+    /// Resolved `concurrency_level`; the executor enforces this pool.
     pub(super) concurrency_level: usize,
     /// The secret keys an OAuth `refresh_token_updater` rotates (AD-7): the run needs the
     /// secret write port and reads its streams in order.
@@ -286,7 +280,7 @@ pub struct ExecutionPlan {
     /// The registry the group is drawn from; the process's own when unset.
     pub(super) budget_groups: Option<Arc<super::BudgetGroups>>,
     /// Family-neutral metadata for an adapter-owned source document. The
-    /// built-in Airbyte compiler leaves this unset and retains its HTTP plans.
+    /// built-in manifest compiler leaves this unset and retains its HTTP plans.
     pub(super) source_document_plan: Option<crate::sources::SourceDocumentPlan>,
     /// The pipeline's opt-in to continue interrupted full refreshes (`resume_full_refresh`).
     pub(super) continuation: Option<super::ContinuationPolicy>,
@@ -990,7 +984,7 @@ impl ExecutionPlan {
     }
 
     /// Expose the validated selection contract to destination adapters without
-    /// making those adapters inspect or reinterpret Airbyte configuration.
+    /// making those adapters inspect or reinterpret the manifest configuration.
     pub fn selected_stream_descriptors(&self) -> Vec<SelectedStreamDescriptor> {
         if let Some(plan) = &self.source_document_plan {
             return plan
@@ -1114,7 +1108,7 @@ impl ExecutionPlan {
         None
     }
 
-    /// Primary key paths declared by a source stream, in Airbyte field order.
+    /// Primary key paths declared by a source stream, in declaration order.
     pub fn primary_key_paths(&self, stream_index: usize) -> Option<&[Vec<String>]> {
         if let Some(plan) = &self.source_document_plan {
             return plan
@@ -1130,13 +1124,8 @@ impl ExecutionPlan {
 
 #[path = "plan/body_secrets.rs"]
 mod body_secrets;
-#[path = "plan/import_state.rs"]
-mod import_state;
-pub use import_state::{StateEnvelope, StreamStateInput};
 #[path = "plan/placeholders.rs"]
 mod placeholders;
 #[path = "plan/preflight.rs"]
 mod preflight;
-#[path = "plan/state.rs"]
-mod state;
 use body_secrets::body_secret_unsafe;

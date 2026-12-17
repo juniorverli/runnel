@@ -99,7 +99,7 @@ fn gzip_run_case(pages: usize) -> (Rows, TlsProvider, Value) {
     let source = source_of(vec![items_stream(
         "items",
         &provider.url(),
-        json!({"type":"GzipDecoder","decoder":{"type":"JsonlDecoder"}}),
+        json!({"type":"gzip","decoder":"jsonl"}),
     )]);
     (rows, provider, source)
 }

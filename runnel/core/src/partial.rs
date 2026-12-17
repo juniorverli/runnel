@@ -4,7 +4,7 @@
 //! component it names, so a stream owns its whole subtree (shared definitions and the parent
 //! streams of a substream router included). A Custom component is a node whose `type` starts with
 //! `Custom` or that carries a string `class_name`, other than a registered `runnel.ext.*`
-//! extension. The design is in `docs/architecture/partial-manifests-note.md`.
+//! extension.
 use crate::{Diagnostic, diagnostic};
 use serde_json::{Map, Value};
 use std::collections::BTreeSet;
@@ -13,7 +13,7 @@ pub use crate::ignored_streams::{IgnoredCause, IgnoredKind, IgnoredStream, Ignor
 
 /// The result of partitioning one manifest.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct StreamSupport {
+pub(crate) struct StreamSupport {
     /// The declared streams that do not reach a Custom component, in manifest order.
     pub supported: Vec<String>,
     /// What was left out.
@@ -52,57 +52,6 @@ pub(crate) fn effective_config(source: &Value, pipeline: &Value) -> Map<String, 
         .and_then(Value::as_object)
         .cloned()
         .unwrap_or_default()
-}
-
-/// Which declared streams of a manifest in the Airbyte declarative format run, and which are
-/// ignored. This inspects the external format, which no loader reads: it is an import and
-/// maintainer API, present only in a build with `airbyte-import`. A stream is ignored because it
-/// depends on a Custom component, because it fails a validation pass, or because it does not
-/// compile. The pipeline supplies the config that picks a `SelectiveAuthenticator` branch
-/// and that the passes read.
-#[cfg(feature = "airbyte-import")]
-pub fn stream_support(manifest: &Value, pipeline: &Value) -> Result<StreamSupport, Diagnostic> {
-    let mut source = manifest.clone();
-    crate::manifest::infer_root_type(&mut source);
-    let mut resolved = crate::manifest::resolve(&source)?;
-    let pipeline = effective_pipeline(&resolved, pipeline);
-    let config = pipeline
-        .get("config")
-        .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default();
-    let mut support = partition(&mut resolved, &config);
-    if support.shared.is_none() && (support.pruned || support.ignored.is_empty()) {
-        let secrets = secret_references_of(&pipeline);
-        let mut refused = Vec::new();
-        if let Some(passes) = crate::stream_refusal::SourcePasses::new(&config, &secrets) {
-            refused = crate::stream_refusal::refuse_failing_streams(
-                &mut resolved,
-                &config,
-                &|document| passes.run(document),
-            );
-        }
-        // The compiler reads the streams the loaders expand from conditions and dynamic declarations.
-        if let Some(mut expanded) = crate::load::expanded_for_support(&resolved, &config, &secrets)
-        {
-            refused.extend(crate::stream_refusal::refuse_uncompilable_streams(
-                &mut expanded,
-                &pipeline,
-            ));
-        }
-        if !refused.is_empty() {
-            let names: BTreeSet<&str> = refused
-                .iter()
-                .map(|ignored| ignored.name.as_str())
-                .collect();
-            support
-                .supported
-                .retain(|name| !names.contains(name.as_str()));
-            support.ignored.extend(refused);
-            support.pruned = !support.supported.is_empty();
-        }
-    }
-    Ok(support)
 }
 
 /// A selected stream that is ignored gets its own diagnostic, naming the stream and the cause.

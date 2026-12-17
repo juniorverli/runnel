@@ -193,8 +193,6 @@ pub fn safe_commit_error(error: &crate::commit::CommitError) -> &'static str {
         | CommitError::InvalidManifest
         | CommitError::ManifestIntegrity => "control_state_invalid",
         CommitError::ProviderReconciliationRequired => "pipeline_active",
-        CommitError::CursorStateAlreadyExists => "cursor_state_exists",
-        CommitError::StateImportAuditLimit => "state_import_audit_limit",
         CommitError::UnregisteredDestination => "control_state_invalid",
         CommitError::AdapterNotCompiled(_) => "adapter_not_compiled",
         CommitError::PointerWriteNotApplied => error.code(),
@@ -232,7 +230,7 @@ pub(crate) fn distinct_commit_class(error: &crate::commit::CommitError) -> Optio
 
 /// The outcome codes the `error_class` label of `runnel.runs` may take. Any other code a run
 /// reports (a registered diagnostic code of a destination, for one) counts as `other`.
-pub const RUN_ERROR_CLASSES: [&str; 24] = [
+pub const RUN_ERROR_CLASSES: [&str; 22] = [
     "cancelled",
     "execution_failed",
     "commit_failed",
@@ -247,8 +245,6 @@ pub const RUN_ERROR_CLASSES: [&str; 24] = [
     "lease_policy_invalid",
     "history_deadline_exceeded",
     "gc_object_limit_exceeded",
-    "cursor_state_exists",
-    "state_import_audit_limit",
     "adapter_not_compiled",
     "run_index_unavailable",
     "view_materialization_limit_exceeded",

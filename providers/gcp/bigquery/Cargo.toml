@@ -8,10 +8,6 @@ rust-version.workspace = true
 autotests = false
 description = "The BigQuery destination: REST client, planner, publication and control records."
 
-[features]
-# Reads an Airbyte-format manifest directly; the tests that feed one need it.
-airbyte-import = ["runnel-core/airbyte-import"]
-
 [dependencies]
 runnel-core = { path = "../../../runnel/core" }
 runnel-gcs = { path = "../gcs" }

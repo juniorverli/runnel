@@ -1,5 +1,4 @@
-//! Pin upgrades must not silently admit executable behavior the runtime ignores.
-#![cfg_attr(not(feature = "airbyte-import"), allow(dead_code, unused_imports))]
+//! The contexts a response wait and a request-URL predicate of a native manifest may read.
 #[path = "../../../dev/test-fixtures/src/pipeline.rs"]
 mod fixture_pipeline;
 
@@ -13,7 +12,7 @@ struct Documents(PathBuf);
 impl Documents {
     fn new() -> Self {
         let root =
-            std::env::temp_dir().join(format!("runnel-cdk-baseline-{}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("runnel-wait-contexts-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir(&root).unwrap();
         Self(root)
     }
@@ -40,7 +39,7 @@ impl Documents {
     ) -> Result<ValidatedConfiguration, ValidationFailure> {
         common::register_objects();
         let mut pipeline = json!({
-            "id":"cdk-baseline", "streams":[{"name":"items","sync_mode":sync_mode}],
+            "id":"wait-contexts", "streams":[{"name":"items","sync_mode":sync_mode}],
             "secrets":{
                 "client_id":"projects/runnel-test/secrets/client-id/versions/1",
                 "client_secret":"projects/runnel-test/secrets/client-secret/versions/1"
@@ -59,7 +58,7 @@ impl Documents {
             (
                 "destination.json",
                 json!({
-                    "type":"gcs", "bucket":"runnel-test", "prefix":"cdk-baseline",
+                    "type":"gcs", "bucket":"runnel-test", "prefix":"wait-contexts",
                     "format":"avro", "write_mode":if sync_mode == "incremental" { "append" } else { "overwrite" },
                     "schema":{"type":"object","additionalProperties":true}
                 }),
@@ -67,8 +66,6 @@ impl Documents {
         ] {
             std::fs::write(self.0.join(name), serde_json::to_vec(&value).unwrap()).unwrap();
         }
-        #[cfg(feature = "airbyte-import")]
-        common::scripted::convert_source(&self.0.join("source.json"));
         // This offline entry point has no HTTP or secret-access ports.
         fixture_pipeline::load(
             &self.0.join("source.json"),
@@ -83,186 +80,11 @@ impl Drop for Documents {
     }
 }
 
-fn source() -> Value {
-    json!({
-        "type":"DeclarativeSource", "version":"7.45.0",
-        "check":{"type":"CheckStream","stream_names":["items"]},
-        "streams":[{"type":"DeclarativeStream", "name":"items",
-            "retriever":{"type":"SimpleRetriever",
-                "requester":{"type":"HttpRequester","url":"https://example.invalid/items"},
-                "record_selector":{"type":"RecordSelector","extractor":{"type":"DpathExtractor","field_path":[]}}
-            },
-            "schema_loader":{"type":"InlineSchemaLoader","schema":{"type":"object","properties":{"id":{"type":"integer"}}}}
-        }]
-    })
-}
-
-fn refused(source: &Value, expected_path: &str) {
-    refused_with_config(source, expected_path, json!({}), json!({}));
-}
-
-fn refused_with_config(source: &Value, expected_path: &str, config: Value, secrets: Value) {
-    let errors = match Documents::new().load_with_config(source, config, secrets) {
-        Ok(_) => panic!("unsupported execution behavior was admitted"),
-        Err(ValidationFailure(errors)) => errors,
-    };
-    assert!(
-        !errors
-            .iter()
-            .any(|e| e.code == "RNL-MANIFEST-SCHEMA-INVALID"),
-        "valid 7.45 schema was rejected: {errors:?}"
-    );
-    assert!(
-        errors
-            .iter()
-            .any(|e| e.code == "RNL-MANIFEST-COMPONENT-UNSUPPORTED"
-                && e.path.starts_with(expected_path)),
-        "missing precise refusal: {errors:?}"
-    );
-}
-
-#[cfg(feature = "airbyte-import")]
-#[test]
-fn cdk_745_baseline_preserves_older_manifest_versions() {
-    let documents = Documents::new();
-    for version in ["7.32.0", "7.45.0"] {
-        let mut source = source();
-        source["version"] = version.into();
-        let loaded = documents.load(&source).unwrap();
-        assert_eq!(
-            loaded.plan.cursor_identity().unwrap().manifest_version,
-            version
-        );
-    }
-}
-
-#[cfg(feature = "airbyte-import")]
-#[test]
-fn cdk_745_sync_token_cursor_loads_offline() {
-    let mut token = source();
-    token["streams"][0]["incremental_sync"] = json!({
-        "type":"SyncTokenCursor", "token_path":["nextSyncToken"],
-        "token_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"sync_token"}
-    });
-    let loaded = Documents::new().load(&token).unwrap();
-    let stream = &loaded.plan.discover_streams()[0];
-    assert!(
-        stream
-            .supported_sync_modes
-            .contains(&runnel_core::execution::SyncMode::Incremental)
-    );
-    assert_eq!(stream.cursor_field, None);
-    Documents::new()
-        .load_with_mode(&token, json!({}), json!({}), "incremental")
-        .unwrap();
-
-    token["streams"][0]["incremental_sync"]["cursor_field"] = json!("id");
-    let loaded = Documents::new().load(&token).unwrap();
-    assert_eq!(
-        loaded.plan.discover_streams()[0].cursor_field.as_deref(),
-        Some("id")
-    );
-}
-
-#[test]
-fn cdk_745_sync_token_refuses_partitioning_and_unsafe_contexts_offline() {
-    let mut token = source();
-    token["streams"][0]["incremental_sync"] = json!({
-        "type":"SyncTokenCursor", "token_path":["nextSyncToken"],
-        "token_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"sync_token"}
-    });
-    let mut partitioned = token.clone();
-    partitioned["streams"][0]["retriever"]["partition_router"] = json!({
-        "type":"ListPartitionRouter", "values":["a"], "cursor_field":"tenant"
-    });
-    assert!(Documents::new().load(&partitioned).is_err());
-
-    for condition in [
-        "{{ record.id }}",
-        "{{ stream_state.token }}",
-        "{{ config.client_secret }}",
-    ] {
-        let mut unsafe_source = token.clone();
-        unsafe_source["streams"][0]["incremental_sync"]["completion_condition"] = json!(condition);
-        assert!(
-            Documents::new().load(&unsafe_source).is_err(),
-            "{condition}"
-        );
-    }
-}
-
-fn source_with_wait(strategy: Value) -> Value {
-    let mut source = source();
-    source["streams"][0]["retriever"]["requester"]["error_handler"] = json!({
-        "type":"DefaultErrorHandler", "backoff_strategies":[strategy]
-    });
-    source
-}
-
-fn wait(expression: &str) -> Value {
-    json!({"type":"WaitTimeFromResponse", "wait_time_in_seconds":expression})
-}
-
-#[cfg(feature = "airbyte-import")]
-#[test]
-fn cdk_745_response_wait_refuses_unavailable_contexts() {
-    for expression in [
-        "{{ request_url }}",
-        "{{ stream_state.retry_in }}",
-        "{{ attempt_count }}",
-        "{{ record.retry_in }}",
-        "{{ last_page_size + 7 }}{% set last_page_size = 0 %}",
-        "{% if false %}{% set record = 0 %}{% endif %}{{ record }}",
-    ] {
-        refused(
-            &source_with_wait(wait(expression)),
-            "/streams/0/retriever/requester/error_handler",
-        );
-    }
-    for maximum in [
-        "{{ response.retry_in }}",
-        "{{ headers['Retry-After'] }}",
-        "{{ now_utc().timestamp() }}",
-        "{{ response.retry_in }}{% set response = 0 %}",
-    ] {
-        let mut strategy = wait("{{ response.retry_in }}");
-        strategy["max_waiting_time_in_seconds"] = json!(maximum);
-        refused(
-            &source_with_wait(strategy),
-            "/streams/0/retriever/requester/error_handler",
-        );
-    }
-}
-
-fn source_with_predicate(predicate: &str) -> Value {
-    let mut source = source();
-    source["streams"][0]["retriever"]["requester"]["error_handler"] = json!({
-        "type":"DefaultErrorHandler", "response_filters":[{
-            "type":"HttpResponseFilter", "action":"IGNORE", "predicate":predicate
-        }]
-    });
-    source
-}
-
-#[cfg(feature = "airbyte-import")]
-#[test]
-fn cdk_745_request_url_predicates_load_offline() {
-    let documents = Documents::new();
-    for predicate in [
-        "{{ request_url.endswith('/items') }}",
-        "{{ request_url == 'https://example.invalid/items' and response.ok }}",
-        "{{ request_url.startswith('https://') and headers['x-result'] == 'done' }}",
-    ] {
-        let result = documents.load(&source_with_predicate(predicate));
-        assert!(result.is_ok(), "{predicate}: {:?}", result.err());
-    }
-}
-
-/// The same stream as [`source`], written as a Runnel manifest. Its `config_schema` declares every
-/// field the ported tests read, and marks the credentials secret.
+/// A one-stream manifest. Its `config_schema` declares every field the tests read, and marks the
+/// credentials secret.
 fn native_source() -> Value {
     json!({
-        "api_version":"runnel/v1", "kind":"manifest", "id":"cdk-baseline", "version":"0.1.0",
+        "api_version":"runnel/v1", "kind":"manifest", "id":"wait-contexts", "version":"0.1.0",
         "base_url":"https://example.invalid/",
         "config_schema":{
             "type":"object", "additionalProperties":false,
@@ -342,7 +164,7 @@ fn native_refused(source: &Value, expected_path: &str, config: Value, secrets: V
 }
 
 #[test]
-fn cdk_745_response_wait_loads_supported_contexts_and_templates() {
+fn response_wait_loads_supported_contexts_and_templates() {
     let documents = Documents::new();
     let config = json!({"header":"Retry-After", "delay":5, "maximum":60});
     for expression in [
@@ -364,7 +186,7 @@ fn cdk_745_response_wait_loads_supported_contexts_and_templates() {
 }
 
 #[test]
-fn cdk_745_response_wait_refuses_secrets_and_invalid_maximum() {
+fn response_wait_refuses_secrets_and_invalid_maximum() {
     let extra_secrets =
         json!({"credentials.token":"projects/runnel-test/secrets/token/versions/1"});
     for expression in [
@@ -400,7 +222,7 @@ fn cdk_745_response_wait_refuses_secrets_and_invalid_maximum() {
 }
 
 #[test]
-fn cdk_745_response_wait_allows_literal_sibling_of_secret() {
+fn response_wait_allows_literal_sibling_of_secret() {
     let config = json!({"credentials":{"auth_type":42}});
     let secrets = json!({"credentials.token":"projects/runnel-test/secrets/token/versions/1"});
     let source = native_with_wait(
@@ -416,7 +238,7 @@ fn cdk_745_response_wait_allows_literal_sibling_of_secret() {
 }
 
 #[test]
-fn cdk_745_response_wait_refuses_unknown_fields() {
+fn response_wait_refuses_unknown_fields() {
     let mut strategy = from_response("{{ response.retry_in }}");
     strategy["from_response"]["unknown_wait_field"] = json!("must-not-be-ignored");
     let Err(ValidationFailure(errors)) = Documents::new().load(&native_with_backoff(strategy))
@@ -432,7 +254,7 @@ fn cdk_745_response_wait_refuses_unknown_fields() {
 }
 
 #[test]
-fn cdk_745_request_url_does_not_extend_other_expression_contexts() {
+fn request_url_does_not_extend_other_expression_contexts() {
     for predicate in [
         "{{ request_url and stream_state.cursor }}",
         "{{ request_url and record.id }}",

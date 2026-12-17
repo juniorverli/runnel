@@ -42,8 +42,6 @@ mysql = ["dep:runnel-mysql", "runnel-destinations/mysql"]
 mssql = ["dep:runnel-mssql", "runnel-destinations/mssql"]
 # The HTTPS source fetch that `attachments sync` needs with `gcs`.
 http = ["dep:runnel-http"]
-# Reads an Airbyte-format manifest directly; the tests that feed one need it.
-airbyte-import = ["runnel-core/airbyte-import"]
 
 [dependencies]
 runnel-runtime = { path = "../../common/runtime", default-features = false }

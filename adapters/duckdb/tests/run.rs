@@ -96,42 +96,27 @@ fn limits() -> Limits {
     }
 }
 
-const SOURCE: &str = r#"type: DeclarativeSource
+const SOURCE: &str = r#"api_version: runnel/v1
+kind: manifest
+id: fixture-source
 version: 0.1.0
-spec:
-  type: Spec
-  connection_specification:
-    type: object
-    additionalProperties: false
-    properties: {}
+base_url: https://fake.example/api/
+config_schema:
+  type: object
+  additionalProperties: false
+  properties: {}
 check:
-  type: CheckStream
   stream_names: [items]
 streams:
-  - type: DeclarativeStream
-    name: items
-    retriever:
-      type: SimpleRetriever
-      requester:
-        type: HttpRequester
-        url_base: https://fake.example/api/
-        path: items
-        http_method: GET
-        authenticator:
-          type: NoAuth
-      record_selector:
-        type: RecordSelector
-        extractor:
-          type: DpathExtractor
-          field_path: [results]
-    schema_loader:
-      type: InlineSchemaLoader
-      schema:
-        type: object
-        properties:
-          id: {type: integer}
-          name: {type: string}
-        required: [id, name]
+  - name: items
+    path: items
+    records_path: [results]
+    schema:
+      type: object
+      properties:
+        id: {type: integer}
+        name: {type: string}
+      required: [id, name]
 "#;
 
 fn load(workspace: &Workspace, database: &std::path::Path) -> runnel_core::ValidatedConfiguration {
@@ -243,65 +228,37 @@ fn a_failed_publication_is_retried_from_staging_without_new_source_requests() {
 
 // ---- Checkpoint commits ----
 
-const INCREMENTAL_SOURCE: &str = r#"type: DeclarativeSource
+const INCREMENTAL_SOURCE: &str = r#"api_version: runnel/v1
+kind: manifest
+id: fixture-source
 version: 0.1.0
-spec:
-  type: Spec
-  connection_specification:
-    type: object
-    additionalProperties: false
-    properties: {}
+base_url: https://fake.example/api/
+config_schema:
+  type: object
+  additionalProperties: false
+  properties: {}
 check:
-  type: CheckStream
   stream_names: [events]
 streams:
-  - type: DeclarativeStream
-    name: events
+  - name: events
+    path: events
     primary_key: [id]
-    retriever:
-      type: SimpleRetriever
-      requester:
-        type: HttpRequester
-        url_base: https://fake.example/api/
-        path: events
-        http_method: GET
-        authenticator:
-          type: NoAuth
-      record_selector:
-        type: RecordSelector
-        extractor:
-          type: DpathExtractor
-          field_path: [results]
-    incremental_sync:
-      type: DatetimeBasedCursor
+    records_path: [results]
+    incremental:
       cursor_field: updated_at
-      datetime_format: "%Y-%m-%d"
-      cursor_granularity: P1D
+      format: "%Y-%m-%d"
+      granularity: P1D
       step: P1D
-      start_datetime:
-        type: MinMaxDatetime
-        datetime: "2024-01-01"
-        datetime_format: "%Y-%m-%d"
-      end_datetime:
-        type: MinMaxDatetime
-        datetime: "2024-01-04"
-        datetime_format: "%Y-%m-%d"
-      start_time_option:
-        type: RequestOption
-        inject_into: request_parameter
-        field_name: start
-      end_time_option:
-        type: RequestOption
-        inject_into: request_parameter
-        field_name: end
-    schema_loader:
-      type: InlineSchemaLoader
-      schema:
-        type: object
-        properties:
-          id: {type: integer}
-          updated_at: {type: string, format: date}
-        required: [id, updated_at]
+      start: "2024-01-01"
+      end: "2024-01-04"
+      start_param: start
+      end_param: end
+    schema:
+      type: object
+      properties:
+        id: {type: integer}
+        updated_at: {type: string, format: date}
+      required: [id, updated_at]
 "#;
 
 /// One record per day: the record of `2024-01-0N` has id N.
@@ -1009,10 +966,7 @@ fn a_backfill_without_an_end_bound_still_moves_on_over_runs_that_leave_windows()
     )
     .unwrap();
     let source = workspace.dir.join("events-source.yaml");
-    let without_end = INCREMENTAL_SOURCE.replace(
-        "      end_time_option:\n        type: RequestOption\n        inject_into: request_parameter\n        field_name: end\n",
-        "",
-    );
+    let without_end = INCREMENTAL_SOURCE.replace("      end_param: end\n", "");
     assert_ne!(without_end, INCREMENTAL_SOURCE);
     std::fs::write(&source, without_end).unwrap();
     let loaded = fixture_pipeline::load(
@@ -1079,9 +1033,7 @@ fn windows_read_in_parallel_still_stop_the_cursor_at_the_last_window_read() {
     )
     .unwrap();
     let source = workspace.dir.join("events-source.yaml");
-    let parallel = format!(
-        "{INCREMENTAL_SOURCE}concurrency_level:\n  type: ConcurrencyLevel\n  default_concurrency: 2\n"
-    );
+    let parallel = format!("{INCREMENTAL_SOURCE}concurrency:\n  default: 2\n");
     std::fs::write(&source, parallel).unwrap();
     let loaded = fixture_pipeline::load(
         &source,
@@ -1298,17 +1250,16 @@ fn required_datetime_cursor_failures_after_a_valid_page_preserve_committed_rows_
     let source_path = workspace.dir.join("source.json");
     let pipeline_path = workspace.dir.join("pipeline.json");
     let destination_path = workspace.dir.join("destination.json");
-    let source = json!({"type":"DeclarativeSource","version":"7.32.0",
-        "spec":{"type":"Spec","connection_specification":{"type":"object","properties":{}}},
-        "check":{"type":"CheckStream","stream_names":["events"]},
-        "streams":[{"type":"DeclarativeStream","name":"events","primary_key":"id",
-            "retriever":{"type":"SimpleRetriever","requester":{"type":"HttpRequester","url_base":"https://example.invalid/","path":"events"},
-                "record_selector":{"type":"RecordSelector","extractor":{"type":"DpathExtractor","field_path":["records"]}},
-                "paginator":{"type":"DefaultPaginator","pagination_strategy":{"type":"CursorPagination","cursor_value":"{{ response.get('next_cursor') }}","stop_condition":"{{ not response.get('next_cursor') }}"},
-                    "page_token_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"start_cursor"}}},
-            "incremental_sync":{"type":"DatetimeBasedCursor","cursor_field":"updated_at","datetime_format":"%Y-%m-%dT%H:%M:%S.%fZ",
-                "cursor_datetime_formats":["%Y-%m-%dT%H:%M:%S%z","%Y-%m-%dT%H:%M:%S.%f%z"],"start_datetime":"2024-01-01T00:00:00Z"},
-            "schema_loader":{"type":"InlineSchemaLoader","schema":{"type":"object","properties":{"id":{"type":"integer"},"updated_at":{"type":"string","format":"date-time"}},"additionalProperties":true}}}]});
+    let source = json!({"api_version":"runnel/v1","kind":"manifest","id":"fixture-source","version":"0.1.0",
+        "base_url":"https://example.invalid/",
+        "config_schema":{"type":"object","additionalProperties":false,"properties":{}},
+        "check":{"stream_names":["events"]},
+        "streams":[{"name":"events","path":"events","primary_key":["id"],"records_path":["records"],
+            "pagination":{"type":"cursor","expression":"{{ response.get('next_cursor') }}","stop_condition":"{{ not response.get('next_cursor') }}","param":"start_cursor"},
+            "incremental":{"cursor_field":"updated_at","format":"%Y-%m-%dT%H:%M:%S.%fZ",
+                "read_formats":["%Y-%m-%dT%H:%M:%S%z","%Y-%m-%dT%H:%M:%S.%f%z"],
+                "start":{"datetime":"2024-01-01T00:00:00Z","format":"%Y-%m-%dT%H:%M:%S%z"}},
+            "schema":{"type":"object","properties":{"id":{"type":"integer"},"updated_at":{"type":"string","format":"date-time"}},"additionalProperties":true}}]});
     let pipeline = json!({"id":"required-cursor","streams":[{"name":"events","sync_mode":"incremental"}],"config":{}});
     let destination = json!({"type":"duckdb","path":database,"table_prefix":"runnel","write_mode":"append_deduped",
         "schema":{"type":"object","required":["id","updated_at"],"properties":{"id":{"type":"integer"},"updated_at":{"type":"string","format":"date-time"}}}});

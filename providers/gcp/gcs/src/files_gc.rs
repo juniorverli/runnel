@@ -15,7 +15,7 @@
 //!
 //! Without a commit pointer nothing is known, so nothing is deleted.
 use crate::flat_parts::FlatStream;
-#[cfg(all(test, feature = "airbyte-import"))]
+#[cfg(test)]
 use crate::storage::GcsObjectStore;
 use runnel_core::commit::{
     CommitError, HistoryReadContext, HistoryReadDiagnostic, StagedListing, strike_file_references,

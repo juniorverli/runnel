@@ -12,8 +12,6 @@ gcp-iam = ["dep:runnel-gcp-auth"]
 # The write side: a `type: postgres` destination. It is separate from the source so that a build
 # that only reads from PostgreSQL does not link or register a writer.
 destination = ["dep:serde_json_canonicalizer", "dep:jsonschema"]
-# Reads an Airbyte-format manifest directly; the tests that feed one need it.
-airbyte-import = ["runnel-core/airbyte-import"]
 
 [dependencies]
 runnel-core = { path = "../../runnel/core" }
@@ -41,7 +39,3 @@ hex.workspace = true
 
 [lints]
 workspace = true
-
-[[test]]
-name = "destination_db"
-required-features = ["airbyte-import"]

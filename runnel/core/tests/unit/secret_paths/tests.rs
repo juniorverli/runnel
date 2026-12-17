@@ -173,28 +173,3 @@ fn a_field_named_secret_is_a_field_and_only_true_marks_a_leaf() {
         vec!["token"]
     );
 }
-
-#[cfg(feature = "airbyte-import")]
-#[test]
-fn the_converter_translates_the_foreign_marker_and_keeps_its_value() {
-    let mut schema = serde_json::json!({"type":"object","properties":{
-        "api_key":{"type":"string","airbyte_secret":true},
-        "open":{"type":"string","airbyte_secret":false},
-        "credentials":{"oneOf":[{"properties":{"client_secret":{"airbyte_secret":true}}}]}
-    }});
-    // Before the translation the marker of another format names no secret.
-    assert!(spec_secret_paths(&schema).is_empty());
-    crate::native_manifest::translate_secret_markers(&mut schema);
-    assert_eq!(
-        schema,
-        serde_json::json!({"type":"object","properties":{
-            "api_key":{"type":"string","secret":true},
-            "open":{"type":"string","secret":false},
-            "credentials":{"oneOf":[{"properties":{"client_secret":{"secret":true}}}]}
-        }})
-    );
-    assert_eq!(
-        spec_secret_paths(&schema).into_iter().collect::<Vec<_>>(),
-        vec!["api_key", "credentials.client_secret"]
-    );
-}

@@ -225,7 +225,6 @@ check_bq() {
     [[ "$table" =~ ^[A-Za-z0-9_]+$ ]]
     bq_proof show --format=prettyjson "$GCP_PROJECT:$dataset.$table" >"$out/$id-table.json"
     raw_id="_${profile}_raw_id"
-    if [[ "$profile/$layout" == airbyte/direct ]]; then raw_id=airbyte_raw_id; fi
     valid_row="$raw_id IS NOT NULL AND id IS NOT NULL AND day = DATE '2025-01-01' AND JSON_VALUE(payload, '$.label') != ''"
     if [[ "$layout" == legacy_raw ]]; then
         envelope="_${profile}_data"
@@ -279,7 +278,7 @@ main() {
             write_pipeline "$id" gcs "$format" "$sync" "$mode" runnel direct
             check_gcs "$id" "$expected"
         done
-        for profile in runnel airbyte; do
+        for profile in runnel; do
             for layout in direct legacy_raw; do
                 if [[ "$mode" == *_deduped && "$layout" == legacy_raw ]]; then continue; fi
                 id="bq-$profile-${layout//_/-}-${sync//_/-}-${mode//_/-}"

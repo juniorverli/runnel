@@ -1,7 +1,7 @@
-//! The offline compiler from Airbyte source and pipeline documents to an
+//! The offline compiler from the source graph and pipeline documents to an
 //! execution plan. Component branches dispatch to their concern modules.
 use super::auth;
-use super::cursor::{CursorKind, Partition};
+use super::cursor::Partition;
 use super::decode::json_decoder;
 use super::extractor::RecordExtractor;
 use super::plan::{SchemaNormalization, StreamDelegation};
@@ -142,7 +142,7 @@ pub(super) fn compile_with_declarations(
         && (source_contains_refresh_token_updater(source)
             || check_config_overrides
                 .keys()
-                .any(|key| reserved_override_key(key) || secrets.contains_key(key)))
+                .any(|key| secrets.contains_key(key)))
     {
         return Err(ExecutionError::Configuration);
     }
@@ -791,36 +791,6 @@ pub(super) fn compile_with_declarations(
         {
             return Err(ExecutionError::Unsupported);
         }
-        let legacy_partition_state_migration = match v.get("state_migrations") {
-            None => false,
-            Some(Value::Array(migrations)) if migrations.is_empty() => false,
-            Some(Value::Array(migrations)) if migrations.len() == 1 => {
-                let migration = &migrations[0];
-                fields_of(migration, "LegacyToPerPartitionStateMigration")?;
-                if migration.get("type").and_then(Value::as_str)
-                    != Some("LegacyToPerPartitionStateMigration")
-                {
-                    return Err(ExecutionError::Unsupported);
-                }
-                if !cursor
-                    .as_ref()
-                    .is_some_and(|cursor| cursor.kind == CursorKind::Datetime)
-                {
-                    return Err(ExecutionError::Unsupported);
-                }
-                // The CDK migrates only a substream with exactly one parent.
-                if !matches!(
-                    &partition,
-                    Some(Partition::List { .. }) | Some(Partition::Parent { .. })
-                ) || matches!(&partition, Some(Partition::Parent { others, .. }) if !others.is_empty())
-                {
-                    return Err(ExecutionError::Unsupported);
-                }
-                true
-            }
-            Some(Value::Array(_)) => return Err(ExecutionError::Unsupported),
-            Some(_) => return Err(ExecutionError::Configuration),
-        };
         let pagination_reset = super::compile_recovery::pagination_reset_plan(
             r,
             cursor.as_ref(),
@@ -926,7 +896,6 @@ pub(super) fn compile_with_declarations(
             conditional_get: super::conditional_get::declared(r)?,
             partition,
             cursor,
-            legacy_partition_state_migration,
             // Unused or unsupported key forms compile as "no key". Dedup modes
             // still fail closed: validation rejects keyless selected streams
             // and the deduplicator refuses an empty key.
@@ -1183,14 +1152,4 @@ pub(super) fn compile_with_declarations(
     };
     plan.preflight_locating(DateTime::from_timestamp(0, 0).unwrap(), failed_stream)?;
     Ok(plan)
-}
-
-/// Whether a check override names a key the Airbyte format reserves; no key in a build without it.
-#[cfg(feature = "airbyte-import")]
-fn reserved_override_key(key: &str) -> bool {
-    key.starts_with("__airbyte")
-}
-#[cfg(not(feature = "airbyte-import"))]
-fn reserved_override_key(_key: &str) -> bool {
-    false
 }

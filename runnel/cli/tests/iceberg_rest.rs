@@ -13,8 +13,7 @@ mod tests;
 #[allow(dead_code)]
 const BIGQUERY_COMMIT_PREFIX: &str = "bigquery-commits";
 
-/// Native manifests of the sources these tests read: they run in builds without the Airbyte
-/// importer.
+/// Native manifests of the sources these tests read.
 const NATIVE_ITEMS: &str = r#"{"api_version":"runnel/v1","kind":"manifest","id":"iceberg-source","version":"0.1.0","base_url":"https://example.invalid/","check":{"stream_names":["items"]},"streams":[{"name":"items","path":"items","records_path":["items"],"schema":{"type":"object","properties":{"id":{"type":"integer"}}}}]}"#;
 const NATIVE_INCREMENTAL_ITEMS: &str = r#"{"api_version":"runnel/v1","kind":"manifest","id":"iceberg-source","version":"0.1.0","base_url":"https://example.invalid/","check":{"stream_names":["items"]},"streams":[{"name":"items","path":"items","primary_key":["id"],"records_path":["items"],"incremental":{"cursor_field":"updated_at","format":"%Y-%m-%dT%H:%M:%SZ","start":"2026-01-01T00:00:00Z"},"schema":{"type":"object","properties":{"id":{"type":"integer"},"updated_at":{"type":"string","format":"date-time"}}}}]}"#;
 

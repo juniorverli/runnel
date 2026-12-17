@@ -4,10 +4,9 @@
 #[derive(Debug)]
 pub(crate) struct UnsupportedComponent;
 
-/// The fields a source's `spec` may carry. The CDK reads `connection_specification`,
+/// The fields a source's `spec` may carry. The graph reads `connection_specification`,
 /// `advanced_auth`, `config_normalization_rules` and `documentation_url`; the rest are metadata
-/// that older Airbyte specs wrote (the pinned `Spec` allows more fields and drops them): a
-/// changelog link, the camel-case URL, the legacy OAuth record and the old protocol flags.
+/// that older specs wrote and the graph drops: a changelog link, the camel-case URL, the legacy OAuth record and the old protocol flags.
 pub(crate) const SPEC_FIELDS: &[&str] = &[
     "connection_specification",
     "documentation_url",
@@ -196,7 +195,6 @@ pub(crate) fn component_fields(
             "incremental_sync",
             "primary_key",
             "transformations",
-            "state_migrations",
             "file_uploader",
             "streaming",
         ]),
@@ -485,7 +483,6 @@ pub(crate) fn component_fields(
             "cursor_field",
             "$parameters",
         ]),
-        Some("LegacyToPerPartitionStateMigration") => Some(&[]),
         Some("PageSizeReduction") => Some(&[
             "reduction_factor",
             "minimum_page_size",

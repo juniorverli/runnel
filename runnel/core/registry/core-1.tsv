@@ -37,7 +37,6 @@ RNL-COMMIT-APPEND-IDENTITY-MISMATCH	commit	runnel-core	An append would write und
 RNL-COMMIT-ARCHIVE-ENTRY-TOO-LARGE	commit	runnel-core	One history, outcome or audit entry is too large for any archive segment, so the commit pointer cannot shed it.	
 RNL-COMMIT-CANCELLED	commit	runnel-core	The commit was cancelled before its conditional write, so nothing was published.	
 RNL-COMMIT-CONCURRENT-MODIFICATION	commit	runnel-core	The commit pointer changed between this run's read and its conditional write, so the write was refused.	Run again; the next run starts from the committed state.
-RNL-COMMIT-CURSOR-STATE-ALREADY-EXISTS	commit	runnel-core	The pipeline already has committed state, and a state import never replaces it.	Reset the state first if the import must replace it.
 RNL-COMMIT-CURSOR-STATE-TOO-LARGE	commit	runnel-core	The state to commit is larger than the commit pointer may hold.	
 RNL-COMMIT-DESTINATION-NOT-COMPILED	commit	runnel-core	Control state names a destination type this build leaves out; the message names the Cargo feature that provides it.	Use a build that includes the destination type.
 RNL-COMMIT-DURABILITY-UNCONFIRMED	commit	runnel-core	A local store holds a write whose directory entry could not be confirmed on disk, and this read-only handle cannot recover it, so it returns no object.	Run a writable command on the local store, such as runnel run, so a writer syncs it and clears the marker. If the sync keeps failing, check the disk.
@@ -65,7 +64,6 @@ RNL-COMMIT-RUN-RECORD-INTEGRITY	commit	runnel-core	A run record does not match t
 RNL-COMMIT-RUN-RECORD-INVALID	commit	runnel-core	A run record cannot be decoded or lacks a required field.	
 RNL-COMMIT-SINGLE-STREAM-REQUIRED	commit	runnel-core	The requested commit needs a pipeline that selects exactly one stream.	
 RNL-COMMIT-STAGING-LIMIT-EXCEEDED	commit	runnel-core	A staging listing holds more objects than the operation may retain, so garbage collection deletes nothing.	
-RNL-COMMIT-STATE-IMPORT-AUDIT-LIMIT	commit	runnel-core	The commit pointer cannot hold another state-import audit entry.	
 RNL-COMMIT-STORE-FAILURE	commit	runnel-core	The control store failed or refused a read or a write. The provider's text is never printed.	Check storage availability and permissions, then retry.
 RNL-COMMIT-UNREGISTERED-DESTINATION	commit	runnel-core	Control state names a destination type or prefix that is neither built in nor registered in this process.	
 RNL-COMMIT-VIEW-MATERIALIZATION-LIMIT-EXCEEDED	commit	runnel-core	Reading the committed view would exceed its materialization bound.	

@@ -1,7 +1,7 @@
 # Coordinating rotating OAuth credentials
 
 Every `refresh_token_updater` exchange uses a GCS generation-guarded claim for the
-Secret Manager secret, across `read`, `discover`, `execute`, Airbyte source commands,
+Secret Manager secret, across `read`, `discover`, `execute`
 and scheduled runs. Set `RUNNEL_OAUTH_COORDINATION_BUCKET` to one shared bucket for
 every invocation using that credential. It defaults to `RUNNEL_CONTROL_BUCKET`.
 Source-only commands need the bucket environment variable and Google credentials;

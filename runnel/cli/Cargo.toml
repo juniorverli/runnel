@@ -26,10 +26,6 @@ cloud-control = ["dep:runnel-gcs", "dep:runnel-gcs-client", "runnel-destinations
 gcp = ["cloud-control", "secrets"]
 # Cloud-free when used with --no-default-features.
 local = ["http", "duckdb", "localfs"]
-# The importer of manifests written in Airbyte's declarative format and of exported Airbyte state:
-# `runnel manifest import --from airbyte` and `runnel state import --from airbyte`. Off, the binary
-# does not link `runnel-airbyte` and both are refused with `RNL-TYPE-NOT-COMPILED`.
-airbyte-import = ["dep:runnel-airbyte", "runnel-core/airbyte-import"]
 # Declarative HTTP API sources.
 http = ["dep:runnel-http"]
 # The `protobuf` response decoder of an HTTP stream: the body is one protobuf message, converted to
@@ -110,7 +106,6 @@ serde-saphyr.workspace = true
 jsonschema.workspace = true
 runnel-core = { path = "../core" }
 runnel-runtime = { path = "../../common/runtime", default-features = false }
-runnel-airbyte = { path = "../airbyte", optional = true }
 runnel-destinations = { path = "../../common/destinations", default-features = false }
 runnel-http ={ path = "../../common/http", optional = true }
 runnel-gcs = { path = "../../providers/gcp/gcs", default-features = false, optional = true }
@@ -220,12 +215,6 @@ path = "tests/destination_manifests.rs"
 name = "duckdb_pokeapi"
 path = "tests/duckdb_pokeapi.rs"
 
-# standalone: it asserts a time limit (the refusal returns in under five seconds)
-[[test]]
-name = "egress_refusal"
-path = "tests/egress_refusal.rs"
-required-features = ["airbyte-import"]
-
 # standalone: dev/scripts/test-{gcs,s3,azure}-emulator.sh run it with `--test emulator_repair`, and it reads environment variables
 [[test]]
 name = "emulator_repair"
@@ -265,18 +254,11 @@ path = "tests/object_store_emulators.rs"
 [[test]]
 name = "operator_control_stores"
 path = "tests/operator_control_stores.rs"
-required-features = ["airbyte-import"]
 
 # standalone: it registers adapters and secret syntaxes in the process-wide registries, and includes tests/unit/tests.rs, which names the crate root (`crate::register_destinations`)
 [[test]]
 name = "parent_child_retry"
 path = "tests/parent_child_retry.rs"
-
-# standalone: it registers adapters and secret syntaxes in the process-wide registries, and includes tests/unit/tests.rs, which names the crate root (`crate::register_destinations`)
-[[test]]
-name = "parent_inventory_batches"
-path = "tests/parent_inventory_batches.rs"
-required-features = ["airbyte-import"]
 
 # standalone: it registers adapters and secret syntaxes in the process-wide registries, and includes tests/unit/tests.rs, which names the crate root (`crate::register_destinations`)
 [[test]]
@@ -327,12 +309,6 @@ path = "tests/runnel_view_replay.rs"
 [[test]]
 name = "serve_every_destination"
 path = "tests/serve_every_destination.rs"
-
-# standalone: it reads an environment variable, builds the companion binary with cargo and asserts a time limit
-[[test]]
-name = "serve_transform"
-path = "tests/serve_transform.rs"
-required-features = ["airbyte-import"]
 
 # standalone: it asserts a time limit (the run ends in under thirty seconds)
 [[test]]

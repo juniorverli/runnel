@@ -391,6 +391,9 @@ fn generations_control(batches: usize) -> Store {
     let control = Store::default();
     control.set_clock(chrono::Utc::now() - chrono::Duration::days(3));
     let mut control = control;
+    // Archiving must only write: the batch writer collects the generation two back once a lease
+    // has been claimed anywhere in the process, and the tests below collect it themselves.
+    control.pause_collection(true);
     let mut pointer = CommitPointer::empty();
     for batch in 0..batches {
         for index in 0..=runnel_core::commit::INLINE_TERMINAL_OUTCOMES_MAX {
@@ -409,6 +412,7 @@ fn generations_control(batches: usize) -> Store {
     control
         .create_immutable(POINTER_PATH, serde_json::to_vec(&pointer).unwrap(), timeout)
         .unwrap();
+    control.pause_collection(false);
     control
 }
 

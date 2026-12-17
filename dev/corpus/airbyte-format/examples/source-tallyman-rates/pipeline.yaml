@@ -1,9 +1,0 @@
-id: source-tallyman-rates
-streams:
-  - name: rate_history
-    sync_mode: incremental
-config:
-  start_date: '2026-09-01'
-  base: USD
-secrets:
-  app_id: projects/runnel-corpus/secrets/tallyman-app-id/versions/1

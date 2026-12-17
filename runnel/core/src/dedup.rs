@@ -430,7 +430,7 @@ fn source_cursor(
 /// selected stream's cursor must be a static field of its source schema. On
 /// an object destination the cursor must also be a typed column; other
 /// destinations check typing in their contract. Returns the parsed cursor of
-/// each selected stream. Other streams keep Airbyte source compatibility even
+/// each selected stream. Other streams are not checked, even
 /// when they declare an unused or unsupported key form.
 pub(crate) fn validate_dedup_streams(
     source: &Value,

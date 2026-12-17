@@ -5,8 +5,7 @@
 //! to the pipeline across deployments. The condition is a record filter condition and each key or
 //! attribute a record value: the same grammar, so a template reads the row and nothing else (no
 //! clock, config, state or partition). A destination that publishes events must keep the metadata
-//! columns, because the event identity reads the row version from `_runnel_raw_id` (or the Airbyte
-//! name of the profile).
+//! columns, because the event identity reads the row version from `_runnel_raw_id`.
 use super::message::{MAX_ATTRIBUTE_VALUE_BYTES, MAX_ATTRIBUTES, is_reserved_attribute};
 use crate::Diagnostic;
 use crate::diagnostics::diagnostic;
@@ -47,7 +46,7 @@ pub struct EventSpec {
     /// asks for ordering is refused, because order needs a regional endpoint this release does not use.
     pub(super) ordering: bool,
     pub(super) commit_notifications: bool,
-    /// The row's version column: `_runnel_raw_id`, or the Airbyte name of the profile.
+    /// The row's version column: `_runnel_raw_id`.
     pub(super) raw_id_column: String,
     /// The row's extraction time column.
     pub(super) extracted_at_column: String,

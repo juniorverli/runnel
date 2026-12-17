@@ -482,7 +482,7 @@ fn configured_schema_fields(
         return Err(ExecutionError::Configuration);
     };
     let Some(configured_properties) = selection.get("configured_schema_properties") else {
-        // CHECK and DISCOVER have no configured catalog; Airbyte's selector
+        // CHECK and DISCOVER have no configured catalog; the selector
         // deliberately disables filtering for those operations.
         return Ok(None);
     };

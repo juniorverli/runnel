@@ -498,9 +498,8 @@ impl ExecutionPlan {
         Ok(outcome)
     }
 
-    /// Check exact source streams rather than the manifest's `check` list.
-    /// Used by state import to resolve and verify dynamic parent partitions
-    /// before publishing imported cursors.
+    /// Check exact source streams rather than the manifest's `check` list, to resolve and verify
+    /// dynamic parent partitions.
     #[allow(clippy::too_many_arguments)]
     pub fn check_streams(
         &self,

@@ -19,7 +19,7 @@ pages=${1:-40}
 if /usr/bin/time -v true >/dev/null 2>&1; then flag=-v; else flag=-l; fi
 
 ci_bin=$(dev/scripts/runnel-ci.sh --print-path)
-binary=$(cargo test --locked --release -p runnel-duckdb --features airbyte-import --test memory --no-run \
+binary=$(cargo test --locked --release -p runnel-duckdb --test memory --no-run \
   --message-format=json 2>/dev/null |
   "$ci_bin" cargo-executable --target memory)
 [[ -x $binary ]] || { echo "no runnel-duckdb memory test executable" >&2; exit 2; }

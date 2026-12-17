@@ -10,7 +10,7 @@
 //! - `profile`: run defaults derived from the memory and CPUs of the instance.
 //! - `plan`: the compiled plan and its stream model, selection, destination
 //!   settings, and the offline request preflight.
-//! - `compile`: the offline compiler from Airbyte documents to a plan.
+//! - `compile`: the offline compiler from the component graph to a plan.
 //! - `request`: request options and bodies, URL safety, and request building.
 //! - `auth`: authenticators, OAuth, JWT, and session token acquisition and
 //!   refresh, selective resolution, and secret version pins.
@@ -156,8 +156,7 @@ pub use memory::{
 pub use pagination::PageSnapshot;
 pub use plan::{
     Compression, DestinationConfig, DestinationFormat, DiscoveredStream, ExecutionPlan,
-    SelectedStreamDescriptor, StateEnvelope, StreamDestinationOverride, StreamStateInput, SyncMode,
-    WriteMode,
+    SelectedStreamDescriptor, StreamDestinationOverride, SyncMode, WriteMode,
 };
 mod grpc_port;
 pub use grpc_port::{GrpcCall, GrpcFailure, GrpcKeepAlive, GrpcMessages, GrpcPoll, GrpcSchema};

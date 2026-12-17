@@ -102,7 +102,7 @@ fn the_schema_refuses_what_a_manifest_must_not_say() {
     default_on_secret["config_schema"]["properties"]["password_secret"]["default"] =
         Value::from("x");
     let mut unknown_keyword = base.clone();
-    unknown_keyword["config_schema"]["properties"]["host"]["airbyte_secret"] = Value::Bool(true);
+    unknown_keyword["config_schema"]["properties"]["host"]["unknown_marker"] = Value::Bool(true);
     let mut bad_mode = base.clone();
     bad_mode["write_modes"] = serde_json::json!(["upsert"]);
     let mut owned = base.clone();

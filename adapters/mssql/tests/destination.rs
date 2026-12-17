@@ -190,68 +190,40 @@ fn source_yaml(
     key: &str,
 ) -> String {
     let cursor = if incremental {
-        r#"    incremental_sync:
-      type: DatetimeBasedCursor
+        r#"    incremental:
       cursor_field: updated_at
-      datetime_format: "%Y-%m-%d"
-      cursor_granularity: P1D
+      format: "%Y-%m-%d"
+      granularity: P1D
       step: P1D
-      start_datetime:
-        type: MinMaxDatetime
-        datetime: "2024-01-01"
-        datetime_format: "%Y-%m-%d"
-      end_datetime:
-        type: MinMaxDatetime
-        datetime: "2024-01-04"
-        datetime_format: "%Y-%m-%d"
-      start_time_option:
-        type: RequestOption
-        inject_into: request_parameter
-        field_name: start
-      end_time_option:
-        type: RequestOption
-        inject_into: request_parameter
-        field_name: end
+      start: "2024-01-01"
+      end: "2024-01-04"
+      start_param: start
+      end_param: end
 "#
     } else {
         ""
     };
     format!(
-        r#"type: DeclarativeSource
+        r#"api_version: runnel/v1
+kind: manifest
+id: fixture-source
 version: 0.1.0
-spec:
-  type: Spec
-  connection_specification:
-    type: object
-    additionalProperties: false
-    properties: {{}}
+base_url: https://fake.example/api/
+config_schema:
+  type: object
+  additionalProperties: false
+  properties: {{}}
 check:
-  type: CheckStream
   stream_names: [{stream_json}]
 streams:
-  - type: DeclarativeStream
-    name: {stream_json}
+  - name: {stream_json}
+    path: items
     primary_key: [{key_json}]
-    retriever:
-      type: SimpleRetriever
-      requester:
-        type: HttpRequester
-        url_base: https://fake.example/api/
-        path: items
-        http_method: GET
-        authenticator:
-          type: NoAuth
-      record_selector:
-        type: RecordSelector
-        extractor:
-          type: DpathExtractor
-          field_path: [results]
-{cursor}    schema_loader:
-      type: InlineSchemaLoader
-      schema:
-        type: object
-        properties: {properties}
-        required: {required}
+    records_path: [results]
+{cursor}    schema:
+      type: object
+      properties: {properties}
+      required: {required}
 "#,
         stream_json = json!(stream),
         key_json = json!(key),

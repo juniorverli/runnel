@@ -16,13 +16,6 @@ RNL-BIGQUERY-STREAMS-INVALID	bigquery	runnel-bigquery	The BigQuery source must d
 RNL-BIGQUERY-TABLE-ADOPTION-REQUIRED	bigquery	runnel-bigquery	A committed stream points at a table other than its pipeline-scoped target table.	Reset the stream, or re-point it to the pipeline-scoped target table.
 RNL-BIGQUERY-TABLE-METADATA-PERMISSION-DENIED	bigquery	runnel-bigquery	BigQuery denied the read-only preflight that checks the ownership metadata of the destination table.	Grant the runtime identity read access to the destination table metadata.
 RNL-BIGQUERY-TABLE-NOT-OWNED	bigquery	runnel-bigquery	An existing BigQuery table lacks this pipeline's runnel-pipeline label, so Runnel refuses it.	
-RNL-CATALOG-CONNECTOR-IMAGE-REQUIRES-NATIVE-ADAPTER	catalog	airbyte-catalog	The definition is an Airbyte Python or Java connector image, which Runnel never executes.	Add a native Rust adapter with its conformance evidence before this connector is supported.
-RNL-CATALOG-CUSTOM-CODE	catalog	airbyte-catalog	The registry marks this connector as custom code, which Runnel does not execute.	
-RNL-CATALOG-NO-CONNECTOR-SPECIFIC-CONFORMANCE	catalog	airbyte-catalog	The generic declarative runtime does not establish this connector definition as supported.	Add connector-specific compatibility evidence before treating this connector as supported.
-RNL-CATALOG-NO-DESTINATION-PARITY-CONFORMANCE	catalog	airbyte-catalog	The Runnel destination adapter has no Airbyte destination protocol or output-parity evidence for this definition.	Add destination protocol and output-parity evidence for this definition.
-RNL-CATALOG-TOMBSTONED	catalog	airbyte-catalog	Every published registry variant of this connector is tombstoned.	
-RNL-CATALOG-UNKNOWN-FAMILY	catalog	airbyte-catalog	The registry family is missing or unclassified, so no adapter is selected.	Review the family contract before an adapter is selected.
-RNL-CATALOG-UNKNOWN-LANGUAGE	catalog	airbyte-catalog	The registry language is absent or unknown, so no native execution contract is selected.	
 RNL-CLICKHOUSE-DESTINATION-CONTROL-STATE-INVALID	clickhouse	runnel-clickhouse	The control table, the claim of the run or a publication marker of ClickHouse does not match this run, or another run holds the claim. The step names which.	Run again once no other run of this pipeline is active. If it repeats, the step names the record that does not match.
 RNL-CLICKHOUSE-DESTINATION-DATABASE-FAILED	clickhouse	runnel-clickhouse	ClickHouse refused, or the connection lost, a statement of the run; the step names which.	Check the server, the account privileges and the network, then run again.
 RNL-CLICKHOUSE-DESTINATION-INVALID	clickhouse	runnel-clickhouse	The Destination document or the schema of a ClickHouse destination is invalid.	
@@ -190,7 +183,6 @@ RNL-MYSQL-SSL-MODE-INVALID	mysql	runnel-mysql	The MySQL source pipeline specifie
 RNL-MYSQL-STREAM-DUPLICATE	mysql	runnel-mysql	Two MySQL source streams share one name.	Give each source stream a unique name.
 RNL-MYSQL-STREAM-INVALID	mysql	runnel-mysql	A MySQL source stream has a missing, mistyped, or unknown field.	Give each stream a valid name and only allowed fields.
 RNL-MYSQL-STREAMS-INVALID	mysql	runnel-mysql	The MySQL source must declare between 1 and 256 streams.	Declare between 1 and 256 streams in the source document.
-RNL-OVERLAY-FAILED	overlay	runnel-airbyte	The supplied overlay could not be applied to this manifest.	
 RNL-POSTGRES-AUTH-INVALID	postgres	runnel-postgres	The pipeline auth mode is neither password nor gcp_iam.	Use auth: password or auth: gcp_iam.
 RNL-POSTGRES-CLIENT-CERTIFICATE-INCOMPLETE	postgres	runnel-postgres	Client authentication names only one of client_certificate and client_key.	Supply both in secrets, or neither.
 RNL-POSTGRES-CLIENT-CERTIFICATE-NEEDS-TLS	postgres	runnel-postgres	Client authentication is configured with ssl_mode disable.	Use verify-full with a client certificate.

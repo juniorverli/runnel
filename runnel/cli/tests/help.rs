@@ -373,7 +373,7 @@ fn u12_t21_missing_argument_unknown_argument_and_missing_verb_name_the_help_path
             "manifest",
             &["import", "infer-schema", "detect-pagination"][..],
         ),
-        ("state", &["show", "reset", "import"][..]),
+        ("state", &["show", "reset"][..]),
     ] {
         let out = runnel(&[group]);
         assert_eq!(out.status.code(), Some(64), "group `{group}`");

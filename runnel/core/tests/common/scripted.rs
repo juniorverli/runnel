@@ -93,34 +93,12 @@ impl Documents {
     pub fn write(&self, name: &str, document: &Value) -> PathBuf {
         let path = self.0.join(format!("{name}.json"));
         std::fs::write(&path, serde_json::to_vec(document).unwrap()).unwrap();
-        // Runnel runs Runnel manifests only: a source written in the Airbyte declarative format is
-        // converted with the importer after it is written.
-        #[cfg(feature = "airbyte-import")]
-        if name == "source" {
-            convert_source(&path);
-        }
         path
     }
 
     pub fn path(&self) -> &Path {
         &self.0
     }
-}
-
-/// Rewrites the source file at `path` as a Runnel manifest when it is in the declarative format.
-#[cfg(feature = "airbyte-import")]
-pub fn convert_source(path: &Path) {
-    let document = runnel_core::documents::read_document_value(path, "source").unwrap();
-    let declarative = document["type"] == "DeclarativeSource"
-        || (document.get("kind").is_none()
-            && document.get("version").is_some()
-            && (document.get("spec").is_some() || document.get("definitions").is_some()));
-    if !declarative {
-        return;
-    }
-    let converted = runnel_core::native_manifest::import_airbyte_file(path, "fixture-source")
-        .unwrap_or_else(|failure| panic!("{} does not convert: {failure:?}", path.display()));
-    std::fs::write(path, serde_json::to_vec(&converted).unwrap()).unwrap();
 }
 
 impl Drop for Documents {

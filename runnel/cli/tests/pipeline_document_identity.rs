@@ -1,7 +1,7 @@
 //! The whole binary around the loader of the Pipeline document: `runnel validate` accepts the
 //! fixture bundles of the repository and refuses a file of the retired three-document form with
 //! the diagnostic that says what to do.
-#![cfg_attr(not(feature = "airbyte-import"), allow(dead_code, unused_imports))]
+#![allow(dead_code, unused_imports)]
 #![cfg(all(feature = "gcs", feature = "http"))]
 
 use serde_json::Value;

@@ -45,8 +45,8 @@ g-dedup-spill-n4e4	MX_RECORDS=40000 MX_MODE=append_deduped MX_SPILL=1
 # At the edge of the spill cap (a quarter of the instance memory): refused or committed, never killed.
 g-dedup-spill-n1e5	MX_RECORDS=100000 MX_MODE=append_deduped MX_SPILL=1 MX_EXPECT=any
 # H: format and column profile
-h-parquet-airbyte	MX_RECORDS=100000 MX_PROFILE=airbyte
-h-avro-airbyte	MX_RECORDS=100000 MX_FORMAT=avro MX_PROFILE=airbyte
+h-parquet-runnel	MX_RECORDS=100000 MX_PROFILE=runnel
+h-avro-runnel	MX_RECORDS=100000 MX_FORMAT=avro MX_PROFILE=runnel
 # I: a 256 MiB instance (run budget 72 MiB, writer buffer limit 36 MiB), default settings. Before the
 # writer buffer followed the run budget, every cell here was refused before its first request.
 i-256-small	MX_INSTANCE_MIB=256 MX_RECORDS=100000

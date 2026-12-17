@@ -101,7 +101,7 @@ fn wait_for_reservation(
     }
 }
 
-/// Serializes stream tasks which share an Airbyte `StreamGroup` resource.
+/// Serializes stream tasks which share a `StreamGroup` resource.
 pub(super) struct StreamGroupLock(Mutex<()>);
 
 impl StreamGroupLock {
@@ -194,7 +194,7 @@ pub(crate) fn resolve_async_job_cap(
     Ok(count)
 }
 
-/// Resolve Airbyte's `ConcurrencyLevel` against non-secret pipeline config.
+/// Resolve the `ConcurrencyLevel` against non-secret pipeline config.
 /// The hard Runnel cap applies even when the manifest declares a larger max.
 pub(crate) fn resolve_concurrency_level(
     value: &Value,

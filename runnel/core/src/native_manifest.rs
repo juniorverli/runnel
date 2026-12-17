@@ -11,16 +11,16 @@ mod conditional_get;
 mod config_rules;
 mod dynamic;
 mod files;
-#[cfg(feature = "airbyte-import")]
-mod import;
+mod incremental;
 mod job;
+mod partitions;
 mod records;
 mod retry;
 mod streaming;
 
 use auth::*;
-#[cfg(feature = "airbyte-import")]
-pub use import::{import_airbyte, import_airbyte_file};
+use incremental::lower_incremental;
+use partitions::lower_partitions;
 use records::*;
 use retry::*;
 
@@ -344,29 +344,6 @@ fn lower_validated(document: &Value) -> Result<Value, Diagnostic> {
     Ok(source)
 }
 
-/// The keyword an Airbyte spec marks a secret leaf with.
-#[cfg(feature = "airbyte-import")]
-const FOREIGN_SECRET_MARKER: &str = "airbyte_secret";
-
-/// Rewrites every secret marker of an Airbyte connection specification to the `secret` keyword
-/// of a `config_schema`, in place. The value is kept, so only a leaf marked `true` is a secret.
-#[cfg(feature = "airbyte-import")]
-pub fn translate_secret_markers(schema: &mut Value) {
-    let mut pending = vec![schema];
-    while let Some(node) = pending.pop() {
-        match node {
-            Value::Object(object) => {
-                if let Some(marker) = object.remove(FOREIGN_SECRET_MARKER) {
-                    object.insert(crate::secret_paths::SECRET_MARKER.to_owned(), marker);
-                }
-                pending.extend(object.values_mut());
-            }
-            Value::Array(items) => pending.extend(items.iter_mut()),
-            _ => {}
-        }
-    }
-}
-
 fn copy_fields(from: &Value, to: &mut Value, fields: &[(&str, &str)]) {
     for &(key, target) in fields {
         if let Some(value) = from.get(key) {
@@ -573,7 +550,11 @@ fn lower_stream(
         });
     }
     if let Some(pagination) = stream.get("pagination")
-        && let Some(paginator) = lower_pagination(pagination, &format!("{path}/pagination"))?
+        && let Some(paginator) = lower_pagination(
+            pagination,
+            &format!("{path}/pagination"),
+            stream.get("body"),
+        )?
     {
         if let Some(reduce) = pagination.get("reduce_page_size") {
             for key in ["page_size", "limit_param"] {
@@ -808,11 +789,74 @@ fn allow_fields(value: &Value, path: &str, keys: &[&str]) -> Result<(), Diagnost
     Ok(())
 }
 
-fn lower_pagination(pagination: &Value, path: &str) -> Result<Option<Value>, Diagnostic> {
+/// Whether the request sends no body of its own, or a JSON object, so that a body option can join
+/// it: a form, a GraphQL document or a text body has no keys to nest into.
+fn json_object_body(body: Option<&Value>) -> bool {
+    match body {
+        None => true,
+        Some(Value::Object(object)) => {
+            !(object.len() == 1 && (object.contains_key("form") || object.contains_key("graphql")))
+        }
+        Some(_) => false,
+    }
+}
+
+/// The request option a pagination field names: one name, or a path of keys into the JSON body.
+/// A path is lowered to `field_path`, which the execution engine merges into the body (an object
+/// the body already holds keeps its other keys).
+fn pagination_option(
+    pagination: &Value,
+    key: &str,
+    location: &str,
+    body: Option<&Value>,
+    path: &str,
+) -> Result<Value, Diagnostic> {
+    let name = &pagination[key];
+    let Some(keys) = name.as_array() else {
+        return Ok(request_option(name, location));
+    };
+    let field = format!("{path}/{key}");
+    if !(1..=8).contains(&keys.len())
+        || keys
+            .iter()
+            .any(|part| !matches!(part.as_str(), Some(part) if !part.is_empty()))
+    {
+        return Err(invalid(
+            field,
+            "A path of body keys holds one to eight non-empty names.",
+        ));
+    }
+    if location != "body_json" {
+        return Err(invalid(
+            field,
+            "A path of body keys needs the option injected into the JSON body: set inject_into (limit_inject_into for limit_param) to body_json.",
+        ));
+    }
+    if !json_object_body(body) {
+        return Err(invalid(
+            field,
+            "A path of body keys needs a request body that is a JSON object, or none; a form, GraphQL or text body has no keys to nest into.",
+        ));
+    }
+    Ok(json!({"type": "RequestOption", "field_path": name, "inject_into": "body_json"}))
+}
+
+/// `body` is the request body the stream declares, if any.
+fn lower_pagination(
+    pagination: &Value,
+    path: &str,
+    body: Option<&Value>,
+) -> Result<Option<Value>, Diagnostic> {
     let kind = pagination["type"].as_str().unwrap();
     let location = pagination["inject_into"]
         .as_str()
         .unwrap_or("request_parameter");
+    if pagination.get("limit_inject_into").is_some() && pagination.get("limit_param").is_none() {
+        return Err(invalid(
+            format!("{path}/limit_inject_into"),
+            "limit_inject_into says where the page size goes: set limit_param and page_size.",
+        ));
+    }
     let mut paginator = json!({"type": "DefaultPaginator"});
     let mut strategy = match kind {
         "none" => {
@@ -826,6 +870,7 @@ fn lower_pagination(pagination: &Value, path: &str) -> Result<Option<Value>, Dia
                 "page_size",
                 param,
                 "limit_param",
+                "limit_inject_into",
                 "inject_into",
                 "stop_on_empty",
                 "inject_on_first_request",
@@ -848,7 +893,8 @@ fn lower_pagination(pagination: &Value, path: &str) -> Result<Option<Value>, Dia
                     "Count pagination with a page size also stops on short pages.",
                 ));
             }
-            paginator["page_token_option"] = request_option(&pagination[param], location);
+            paginator["page_token_option"] =
+                pagination_option(pagination, param, location, body, path)?;
             let mut count = json!({
                 "type": if offset { "OffsetIncrement" } else { "PageIncrement" }
             });
@@ -864,6 +910,7 @@ fn lower_pagination(pagination: &Value, path: &str) -> Result<Option<Value>, Dia
             let mut fields = vec![
                 "page_size",
                 "limit_param",
+                "limit_inject_into",
                 "inject_into",
                 "stop_on_empty",
                 "stop_condition",
@@ -886,7 +933,8 @@ fn lower_pagination(pagination: &Value, path: &str) -> Result<Option<Value>, Dia
             allow_fields(pagination, path, &fields)?;
             if kind == "cursor" && location != "path" {
                 require_fields(pagination, path, &["param"])?;
-                paginator["page_token_option"] = request_option(&pagination["param"], location);
+                paginator["page_token_option"] =
+                    pagination_option(pagination, "param", location, body, path)?;
             } else {
                 if pagination.get("param").is_some()
                     || (pagination.get("inject_into").is_some() && location != "path")
@@ -915,9 +963,13 @@ fn lower_pagination(pagination: &Value, path: &str) -> Result<Option<Value>, Dia
         _ => return Err(invalid(path, "Unknown pagination type.")),
     };
     copy_fields(pagination, &mut strategy, &[("page_size", "page_size")]);
-    if let Some(param) = pagination.get("limit_param") {
+    if pagination.get("limit_param").is_some() {
         require_fields(pagination, path, &["page_size", "limit_param"])?;
-        paginator["page_size_option"] = request_option(param, "request_parameter");
+        let limit_location = pagination["limit_inject_into"]
+            .as_str()
+            .unwrap_or("request_parameter");
+        paginator["page_size_option"] =
+            pagination_option(pagination, "limit_param", limit_location, body, path)?;
     }
     paginator["pagination_strategy"] = strategy;
     Ok(Some(paginator))
@@ -947,238 +999,6 @@ fn response_expression(path: &Value) -> String {
     }
     expression.push_str(" }}");
     expression
-}
-
-fn lower_incremental(incremental: &Value, path: &str) -> Result<Value, Diagnostic> {
-    match incremental.get("type").and_then(Value::as_str) {
-        Some("incrementing_count") => {
-            allow_fields(
-                incremental,
-                path,
-                &["cursor_field", "start", "start_param", "inject_into"],
-            )?;
-            require_fields(incremental, path, &["cursor_field"])?;
-            if incremental.get("start").is_some_and(Value::is_object) {
-                return Err(invalid(
-                    format!("{path}/start"),
-                    "An incrementing_count cursor starts at a number.",
-                ));
-            }
-            if incremental.get("inject_into").is_some() && incremental.get("start_param").is_none()
-            {
-                return Err(invalid(
-                    format!("{path}/inject_into"),
-                    "inject_into applies to start_param; set start_param.",
-                ));
-            }
-            let mut cursor = json!({"type": "IncrementingCountCursor"});
-            copy_fields(
-                incremental,
-                &mut cursor,
-                &[("cursor_field", "cursor_field"), ("start", "start_value")],
-            );
-            if let Some(param) = incremental.get("start_param") {
-                let location = incremental["inject_into"]
-                    .as_str()
-                    .unwrap_or("request_parameter");
-                cursor["start_value_option"] = request_option(param, location);
-            }
-            return Ok(cursor);
-        }
-        Some("sync_token") => {
-            allow_fields(
-                incremental,
-                path,
-                &[
-                    "cursor_field",
-                    "token_path",
-                    "token_param",
-                    "completion_condition",
-                    "initial_token",
-                    "inject_into",
-                ],
-            )?;
-            require_fields(incremental, path, &["token_path", "token_param"])?;
-            let location = incremental["inject_into"]
-                .as_str()
-                .unwrap_or("request_parameter");
-            let mut cursor = json!({
-                "type": "SyncTokenCursor",
-                "token_option": request_option(&incremental["token_param"], location),
-            });
-            copy_fields(
-                incremental,
-                &mut cursor,
-                &[
-                    ("cursor_field", "cursor_field"),
-                    ("token_path", "token_path"),
-                    ("completion_condition", "completion_condition"),
-                    ("initial_token", "initial_token"),
-                ],
-            );
-            return Ok(cursor);
-        }
-        _ => {}
-    }
-    require_fields(incremental, path, &["cursor_field", "format", "start"])?;
-    refuse_fields(
-        incremental,
-        path,
-        &[
-            "token_path",
-            "token_param",
-            "completion_condition",
-            "initial_token",
-        ],
-    )?;
-    let mut cursor = json!({"type": "DatetimeBasedCursor"});
-    copy_fields(
-        incremental,
-        &mut cursor,
-        &[
-            ("cursor_field", "cursor_field"),
-            ("format", "datetime_format"),
-            ("read_formats", "cursor_datetime_formats"),
-            ("step", "step"),
-            ("granularity", "cursor_granularity"),
-            ("lookback", "lookback_window"),
-            ("is_data_feed", "is_data_feed"),
-            ("is_client_side_incremental", "is_client_side_incremental"),
-        ],
-    );
-    for (field, target) in [("start", "start_datetime"), ("end", "end_datetime")] {
-        if let Some(bound) = incremental.get(field) {
-            if bound.is_number() {
-                return Err(invalid(
-                    format!("{path}/{field}"),
-                    "A datetime cursor takes a date string or template; a number is for an incrementing_count cursor.",
-                ));
-            }
-            cursor[target] = if let Some(template) = bound.get("template") {
-                template.clone()
-            } else if bound.is_object() {
-                let mut definition =
-                    json!({"type": "MinMaxDatetime", "datetime": bound["datetime"]});
-                copy_fields(bound, &mut definition, &[("format", "datetime_format")]);
-                definition
-            } else {
-                json!({
-                    "type": "MinMaxDatetime", "datetime": bound, "datetime_format": incremental["format"]
-                })
-            };
-        }
-    }
-    let location = incremental["inject_into"]
-        .as_str()
-        .unwrap_or("request_parameter");
-    for (field, target) in [
-        ("start_param", "start_time_option"),
-        ("end_param", "end_time_option"),
-    ] {
-        if let Some(param) = incremental.get(field) {
-            cursor[target] = request_option(param, location);
-        }
-    }
-    Ok(cursor)
-}
-
-fn lower_partitions(
-    partitions: &Value,
-    streams: &[Value],
-    pointers: &[String],
-    hidden: &BTreeMap<String, Value>,
-    stream: &Value,
-    path: &str,
-) -> Result<Value, Diagnostic> {
-    if let Some(resolve) = partitions.get("resolve") {
-        if [
-            "values",
-            "param",
-            "partition_field",
-            "inject_into",
-            "group_size",
-            "deduplicate",
-        ]
-        .iter()
-        .any(|key| partitions.get(key).is_some())
-        {
-            return Err(invalid(
-                path,
-                "Choose resolved partitions, or static values with param, inject_into and group_size.",
-            ));
-        }
-        let mut found = streams
-            .iter()
-            .enumerate()
-            .filter(|(_, parent)| parent["name"] == resolve["parent_stream"]);
-        let parent = match (found.next(), resolve["parent_stream"].as_str()) {
-            (Some((index, parent)), _) => {
-                if found.next().is_some() || std::ptr::eq(parent, stream) {
-                    return Err(invalid(
-                        format!("{path}/resolve/parent_stream"),
-                        "Resolve must name a unique, different parent stream.",
-                    ));
-                }
-                json!({"$ref": pointers[index]})
-            }
-            (None, Some(name)) if hidden.contains_key(name) => hidden[name].clone(),
-            _ => {
-                return Err(invalid(
-                    format!("{path}/resolve/parent_stream"),
-                    "Parent stream is not declared in streams or parent_streams.",
-                ));
-            }
-        };
-        let mut config = json!({
-            "type": "ParentStreamConfig",
-            "stream": parent,
-            "parent_key": resolve["parent_key"],
-            "partition_field": resolve.get("partition_field").unwrap_or(&resolve["param"])
-        });
-        let location = resolve["inject_into"]
-            .as_str()
-            .unwrap_or("request_parameter");
-        if location != "path" {
-            config["request_option"] = request_option(&resolve["param"], location);
-        }
-        copy_fields(
-            resolve,
-            &mut config,
-            &[
-                ("incremental_dependency", "incremental_dependency"),
-                ("extra_fields", "extra_fields"),
-            ],
-        );
-        Ok(json!({"type": "SubstreamPartitionRouter", "parent_stream_configs": [config]}))
-    } else {
-        require_fields(partitions, path, &["values", "param"])?;
-        let location = partitions["inject_into"]
-            .as_str()
-            .unwrap_or("request_parameter");
-        if partitions.get("deduplicate").is_some() && partitions.get("group_size").is_none() {
-            return Err(invalid(
-                format!("{path}/deduplicate"),
-                "deduplicate applies to grouped partitions; set group_size.",
-            ));
-        }
-        let mut router = json!({
-            "type": "ListPartitionRouter", "values": partitions["values"],
-            "cursor_field": partitions.get("partition_field").unwrap_or(&partitions["param"]),
-        });
-        if location != "path" {
-            router["request_option"] = request_option(&partitions["param"], location);
-        }
-        if let Some(group_size) = partitions.get("group_size") {
-            let mut grouped = json!({
-                "type": "GroupingPartitionRouter",
-                "group_size": group_size,
-                "underlying_partition_router": router,
-            });
-            copy_fields(partitions, &mut grouped, &[("deduplicate", "deduplicate")]);
-            return Ok(grouped);
-        }
-        Ok(router)
-    }
 }
 
 #[cfg(test)]
@@ -1218,40 +1038,9 @@ mod tests {
 
     fn compile(ir: &Value, pipeline: Value) -> ExecutionPlan {
         let graph = crate::manifest::resolve(ir).unwrap();
-        let errors = crate::components::graph_findings(&graph).unwrap();
+        let errors = crate::components::graph_findings(&graph);
         assert!(errors.is_empty(), "{errors:?}");
         compile_with_mapper(&graph, &pipeline, None, None).unwrap()
-    }
-
-    #[cfg(feature = "airbyte-import")]
-    #[test]
-    fn import_round_trips_documented_http_components() {
-        for index in 0..7 {
-            let airbyte = lower(&golden(index)).unwrap();
-            let native = import::import_airbyte(airbyte.clone(), "Imported Source", None).unwrap();
-            assert_eq!(native["id"], "imported-source");
-            assert_eq!(
-                crate::manifest::resolve(&airbyte).unwrap()["streams"],
-                crate::manifest::resolve(&lower(&native).unwrap()).unwrap()["streams"],
-            );
-        }
-    }
-
-    #[cfg(feature = "airbyte-import")]
-    #[test]
-    fn imports_native_job_csv_result_without_changing_the_stream() {
-        let mut native = golden(3);
-        let download = &mut native["streams"][0]["job"]["download"];
-        *download = json!({
-            "request": download["request"],
-            "csv_result": {"preserve_na_values": true}
-        });
-        let graph = lower(&native).unwrap();
-        let imported = import::import_airbyte(graph, "example", None).unwrap();
-        assert_eq!(
-            imported["streams"][0]["job"]["download"]["csv_result"],
-            native["streams"][0]["job"]["download"]["csv_result"]
-        );
     }
 
     #[test]
@@ -1543,76 +1332,6 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "airbyte-import")]
-    #[test]
-    fn import_refuses_what_the_native_job_and_files_blocks_cannot_say() {
-        let mut airbyte = lower(&golden(4)).unwrap();
-        airbyte["streams"][0]["file_uploader"]["requester"]["request_parameters"] =
-            json!({"scope": "all"});
-        let failure = import::import_airbyte(airbyte, "Imported Source", None).unwrap_err();
-        assert_eq!(failure.0[0].code, "RNL-IMPORT-UNSUPPORTED");
-        assert_eq!(
-            failure.0[0].path,
-            "/streams/0/file_uploader/requester/request_parameters"
-        );
-
-        // The engine takes a job's records from its download extractor only.
-        let mut airbyte = lower(&golden(3)).unwrap();
-        let retriever = &mut airbyte["streams"][0]["retriever"];
-        retriever
-            .as_object_mut()
-            .unwrap()
-            .remove("download_extractor");
-        retriever["record_selector"]["extractor"]["field_path"] = json!(["items"]);
-        let failure = import::import_airbyte(airbyte, "Imported Source", None).unwrap_err();
-        assert_eq!(failure.0[0].code, "RNL-IMPORT-UNSUPPORTED");
-        assert_eq!(
-            failure.0[0].path,
-            "/streams/0/retriever/record_selector/extractor"
-        );
-    }
-
-    #[cfg(feature = "airbyte-import")]
-    #[test]
-    fn round_trips_incremental_cursor_with_offset_pagination_and_header_auth() {
-        let mut manifest = golden(1);
-        manifest["config_schema"]["properties"]["api_key"] = json!({"type": "string"});
-        manifest["auth"] = json!({
-            "type": "api_key", "header": "X-Api-Key", "token": "{{ config.api_key }}"
-        });
-        manifest["streams"][0]["pagination"] = json!({
-            "type": "offset", "offset_param": "offset", "limit_param": "limit", "page_size": 50,
-            "inject_on_first_request": true, "inject_into": "request_parameter"
-        });
-        let airbyte = lower(&manifest).unwrap();
-        let native = import::import_airbyte(airbyte.clone(), "combined-source", None).unwrap();
-        let stream = &native["streams"][0];
-        assert_eq!(stream["incremental"]["cursor_field"], "date");
-        assert_eq!(stream["pagination"], manifest["streams"][0]["pagination"]);
-        assert_eq!(stream["auth"], manifest["auth"]);
-
-        let lowered = lower(&native).unwrap();
-        assert_eq!(
-            crate::manifest::resolve(&airbyte).unwrap()["streams"],
-            crate::manifest::resolve(&lowered).unwrap()["streams"]
-        );
-        let plan = compile(
-            &lowered,
-            json!({
-                "config": {"start_date": "2024-02-29", "end_date": "2024-03-01"},
-                "secrets": {"api_key": "projects/test/secrets/api-key/versions/1"},
-                "streams": [{"name": "nasa_apod", "sync_mode": "incremental"}]
-            }),
-        );
-        let streams = plan.discover_streams();
-        assert_eq!(streams[0].cursor_field.as_deref(), Some("date"));
-        assert!(
-            streams[0]
-                .supported_sync_modes
-                .contains(&SyncMode::Incremental)
-        );
-    }
-
     /// A key the compiler cannot read would compile as a stream without one, so the load refuses
     /// it with the path of the field, in every build.
     #[test]
@@ -1645,126 +1364,6 @@ mod tests {
             document["streams"][0]["primary_key"] = key.clone();
             lower(&document).unwrap_or_else(|error| panic!("{key} is accepted: {error:?}"));
         }
-    }
-
-    #[cfg(feature = "airbyte-import")]
-    #[test]
-    fn import_preserves_per_stream_base_and_complete_urls() {
-        let mut airbyte = lower(&golden(0)).unwrap();
-        let mut second = airbyte["streams"][0].clone();
-        second["name"] = json!("second");
-        second["retriever"]["requester"]["url_base"] = json!("https://other.example/");
-        let mut third = second.clone();
-        third["name"] = json!("third");
-        let requester = third["retriever"]["requester"].as_object_mut().unwrap();
-        requester.remove("url_base");
-        requester.remove("path");
-        requester.insert("url".into(), json!("https://third.example/records"));
-        airbyte["streams"]
-            .as_array_mut()
-            .unwrap()
-            .extend([second, third]);
-
-        let native = import::import_airbyte(airbyte.clone(), "source", None).unwrap();
-        assert_eq!(native["streams"][1]["base_url"], "https://other.example/");
-        assert_eq!(native["streams"][2]["url"], "https://third.example/records");
-        assert_eq!(
-            crate::manifest::resolve(&airbyte).unwrap()["streams"],
-            crate::manifest::resolve(&lower(&native).unwrap()).unwrap()["streams"]
-        );
-    }
-
-    #[cfg(feature = "airbyte-import")]
-    #[test]
-    fn import_preserves_incremental_bound_formats() {
-        let mut airbyte = lower(&golden(1)).unwrap();
-        let cursor = &mut airbyte["streams"][0]["incremental_sync"];
-        cursor["start_datetime"] = json!({"type": "MinMaxDatetime", "datetime": "2024-01-01"});
-        cursor["end_datetime"] = json!({
-            "type": "MinMaxDatetime", "datetime": "2024/12/31", "datetime_format": "%Y/%m/%d"
-        });
-        cursor["cursor_datetime_formats"] = json!(["%Y-%m-%d"]);
-        let native = import::import_airbyte(airbyte.clone(), "source", None).unwrap();
-        assert_eq!(
-            native["streams"][0]["incremental"]["start"]["datetime"],
-            "2024-01-01"
-        );
-        assert_eq!(
-            native["streams"][0]["incremental"]["end"]["format"],
-            "%Y/%m/%d"
-        );
-        assert_eq!(
-            crate::manifest::resolve(&airbyte).unwrap()["streams"],
-            crate::manifest::resolve(&lower(&native).unwrap()).unwrap()["streams"]
-        );
-    }
-
-    #[cfg(feature = "airbyte-import")]
-    #[test]
-    fn import_preserves_cursor_definition_sha256_and_checkpoint_identity() {
-        let mut airbyte = lower(&golden(1)).unwrap();
-        let mut stream = airbyte["streams"][0].take();
-        let retriever = stream["retriever"].as_object_mut().unwrap();
-        retriever.remove("decoder");
-        retriever.insert("paginator".into(), json!({"type": "NoPagination"}));
-        stream["primary_key"] = json!("date");
-        stream["incremental_sync"]["start_datetime"] = json!("{{ config.start_date }}");
-        stream["incremental_sync"]["cursor_datetime_formats"] = json!(["%Y-%m-%d"]);
-        airbyte["definitions"] = json!({"apod": stream});
-        airbyte["streams"][0] = json!({"$ref": "#/definitions/apod"});
-
-        let native = import::import_airbyte(airbyte.clone(), "apod", None).unwrap();
-        let yaml = serde_saphyr::to_string(&native).unwrap();
-        let native =
-            crate::document::parse_document(yaml.as_bytes(), "source", Path::new("native.yaml"))
-                .unwrap();
-        let before = crate::manifest::resolve(&airbyte).unwrap();
-        let after = crate::manifest::resolve(&lower(&native).unwrap()).unwrap();
-        let selection = json!({"name": "nasa_apod", "sync_mode": "incremental"});
-        let descriptor = crate::document::stream_descriptor(&selection).unwrap();
-        let pipeline = json!({"source_identity": "test/nasa", "streams": [selection.clone()]});
-        let original_cursor =
-            crate::validation::cursor_identity(&before, std::slice::from_ref(&selection)).unwrap();
-        let migrated_cursor = crate::validation::cursor_identity(&after, &[selection]).unwrap();
-        assert_eq!(original_cursor, migrated_cursor);
-        let original_checkpoint =
-            crate::validation::stream_cursor_identity(&before, &descriptor, &pipeline, "0.1.0")
-                .unwrap();
-        let migrated_checkpoint = crate::validation::stream_cursor_identity(
-            &after,
-            &descriptor,
-            &pipeline,
-            native["version"].as_str().unwrap(),
-        )
-        .unwrap();
-        assert_eq!(
-            original_checkpoint.cursor_definition_sha256,
-            migrated_checkpoint.cursor_definition_sha256
-        );
-        assert_eq!(original_checkpoint, migrated_checkpoint);
-
-        let mut changed = after;
-        changed["streams"][0]["incremental_sync"]["cursor_field"] = json!("updated_at");
-        let changed_checkpoint =
-            crate::validation::stream_cursor_identity(&changed, &descriptor, &pipeline, "0.1.0")
-                .unwrap();
-        assert_ne!(
-            original_checkpoint.cursor_definition_sha256,
-            changed_checkpoint.cursor_definition_sha256
-        );
-    }
-
-    #[cfg(feature = "airbyte-import")]
-    #[test]
-    fn import_refuses_cursor_settings_it_cannot_preserve() {
-        let mut airbyte = lower(&golden(1)).unwrap();
-        airbyte["streams"][0]["incremental_sync"]["is_compare_strictly"] = json!(true);
-        let error = import::import_airbyte(airbyte, "apod", None).unwrap_err();
-        assert_eq!(error.0[0].code, "RNL-IMPORT-UNSUPPORTED");
-        assert_eq!(
-            error.0[0].path,
-            "/streams/0/incremental_sync/is_compare_strictly"
-        );
     }
 
     #[test]
@@ -2518,72 +2117,6 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "airbyte-import")]
-    #[test]
-    fn imports_an_inline_parent_stream_as_a_parent_stream() {
-        let parent = json!({
-            "type": "DeclarativeStream", "name": "catalog",
-            "retriever": {
-                "type": "SimpleRetriever",
-                "requester": {"type": "HttpRequester", "url_base": "https://api.example.com", "path": "catalog", "http_method": "GET"},
-                "record_selector": {"type": "RecordSelector", "extractor": {"type": "DpathExtractor", "field_path": []}}
-            }
-        });
-        let mut child = parent.clone();
-        child["name"] = json!("details");
-        child["retriever"]["requester"]["path"] = json!("details");
-        child["retriever"]["partition_router"] = json!({
-            "type": "SubstreamPartitionRouter",
-            "parent_stream_configs": [{
-                "type": "ParentStreamConfig", "stream": parent, "parent_key": "id",
-                "partition_field": "catalog_id",
-                "request_option": {"type": "RequestOption", "inject_into": "request_parameter", "field_name": "catalog_id"}
-            }]
-        });
-        let airbyte = json!({
-            "type": "DeclarativeSource", "version": "7.45.0", "streams": [child]
-        });
-        let native = super::import::import_airbyte(airbyte.clone(), "test", None).unwrap();
-        assert_eq!(native["parent_streams"][0]["name"], "catalog");
-        assert_eq!(native["streams"].as_array().unwrap().len(), 1);
-        assert_eq!(
-            native["streams"][0]["partitions"]["resolve"]["parent_stream"],
-            "catalog"
-        );
-        let lowered = lower(&native).unwrap();
-        assert_eq!(
-            crate::manifest::resolve(&lowered).unwrap()["streams"],
-            crate::manifest::resolve(&airbyte).unwrap()["streams"]
-        );
-    }
-
-    #[cfg(feature = "airbyte-import")]
-    #[test]
-    fn budget_signals_lower_and_import() {
-        let mut manifest = golden(1);
-        manifest["api_budget"] = json!({
-            "max_requests": 10, "window_seconds": 60, "reset_header": "x-reset",
-            "remaining_header": "x-left", "rate_limit_statuses": [429, 503]
-        });
-        let lowered = lower(&manifest).unwrap();
-        assert_eq!(lowered["api_budget"]["ratelimit_reset_header"], "x-reset");
-        assert_eq!(
-            lowered["api_budget"]["ratelimit_remaining_header"],
-            "x-left"
-        );
-        assert_eq!(
-            lowered["api_budget"]["status_codes_for_ratelimit_hit"],
-            json!([429, 503])
-        );
-        let native = super::import::convert(&lowered, "test");
-        assert_eq!(native.unwrap()["api_budget"]["reset_header"], "x-reset");
-        manifest["api_budget"] = json!({"reset_header": "x-reset"});
-        assert_eq!(
-            lower(&manifest).unwrap_err().0[0].path,
-            "/api_budget/reset_header"
-        );
-    }
-
     #[test]
     fn lower_pagination_recovery_a11() {
         let mut manifest = golden(1);
@@ -2627,6 +2160,206 @@ mod tests {
             lower(&manifest).unwrap_err().0[0].path,
             "/streams/0/pagination/page_size"
         );
+    }
+
+    /// A page number and a page size that live in the JSON body, under a nested key.
+    fn body_paging() -> Value {
+        json!({
+            "type": "page_number", "page_param": ["paging", "pageNumber"], "start_page": 1,
+            "page_size": 100, "limit_param": ["paging", "pageSize"],
+            "inject_into": "body_json", "limit_inject_into": "body_json"
+        })
+    }
+
+    #[test]
+    fn lower_pagination_by_a_path_into_the_json_body() {
+        let mut manifest = golden(0);
+        manifest["streams"][0]["method"] = json!("POST");
+        manifest["streams"][0]["pagination"] = body_paging();
+        let ir = lower(&manifest).unwrap();
+        let paginator = &ir["streams"][0]["retriever"]["paginator"];
+        assert_eq!(
+            paginator["page_token_option"],
+            json!({
+                "type": "RequestOption", "field_path": ["paging", "pageNumber"],
+                "inject_into": "body_json"
+            })
+        );
+        assert_eq!(
+            paginator["page_size_option"],
+            json!({
+                "type": "RequestOption", "field_path": ["paging", "pageSize"],
+                "inject_into": "body_json"
+            })
+        );
+        assert_eq!(paginator["pagination_strategy"]["start_from_page"], 1);
+        assert_eq!(paginator["pagination_strategy"]["page_size"], 100);
+        // The engine reads the paths: the plan compiles.
+        compile(
+            &ir,
+            json!({
+                "config": {"page_size": 200},
+                "streams": [{"name": "pokemon", "sync_mode": "full_refresh"}]
+            }),
+        );
+
+        // An offset and a cursor take a path the same way.
+        manifest["streams"][0]["pagination"] = json!({
+            "type": "offset", "offset_param": ["window", "from"], "inject_into": "body_json"
+        });
+        let ir = lower(&manifest).unwrap();
+        assert_eq!(
+            ir["streams"][0]["retriever"]["paginator"]["page_token_option"]["field_path"],
+            json!(["window", "from"])
+        );
+        manifest["streams"][0]["pagination"] = json!({
+            "type": "cursor", "cursor_path": ["next"], "param": ["window", "after"],
+            "inject_into": "body_json"
+        });
+        let ir = lower(&manifest).unwrap();
+        assert_eq!(
+            ir["streams"][0]["retriever"]["paginator"]["page_token_option"],
+            json!({
+                "type": "RequestOption", "field_path": ["window", "after"],
+                "inject_into": "body_json"
+            })
+        );
+        // The token is read from the response and written at the path of the next request's body,
+        // beside a page size in the body: the plan compiles.
+        manifest["streams"][0]["body"] = json!({"filter": {"status": "open"}});
+        manifest["streams"][0]["pagination"] = json!({
+            "type": "cursor", "cursor_path": ["next"], "param": ["window", "after"],
+            "inject_into": "body_json", "page_size": 50,
+            "limit_param": ["window", "size"], "limit_inject_into": "body_json"
+        });
+        let ir = lower(&manifest).unwrap();
+        compile(
+            &ir,
+            json!({
+                "config": {"page_size": 200},
+                "streams": [{"name": "pokemon", "sync_mode": "full_refresh"}]
+            }),
+        );
+    }
+
+    #[test]
+    fn a_body_path_joins_the_object_the_body_already_holds() {
+        let mut manifest = golden(0);
+        manifest["streams"][0]["method"] = json!("POST");
+        manifest["streams"][0]["body"] = json!({
+            "paging": {"sortOrder": "asc"}, "filter": {"status": "open"}
+        });
+        manifest["streams"][0]["pagination"] = body_paging();
+        let ir = lower(&manifest).unwrap();
+        // The body keeps the object it declares; the options are lowered apart from it, and the
+        // engine sets each key inside the object, leaving `sortOrder` where it is.
+        assert_eq!(
+            ir["streams"][0]["retriever"]["requester"]["request_body_json"],
+            json!({"paging": {"sortOrder": "asc"}, "filter": {"status": "open"}})
+        );
+        assert_eq!(
+            ir["streams"][0]["retriever"]["paginator"]["page_token_option"]["field_path"],
+            json!(["paging", "pageNumber"])
+        );
+        compile(
+            &ir,
+            json!({
+                "config": {"page_size": 200},
+                "streams": [{"name": "pokemon", "sync_mode": "full_refresh"}]
+            }),
+        );
+    }
+
+    #[test]
+    fn a_body_path_is_refused_without_a_json_body() {
+        let at = |manifest: &Value| lower(manifest).unwrap_err().0[0].clone();
+        // The option is sent as a parameter or a header.
+        for location in ["request_parameter", "header"] {
+            let mut manifest = golden(0);
+            let mut pagination = body_paging();
+            pagination["inject_into"] = json!(location);
+            manifest["streams"][0]["pagination"] = pagination;
+            let error = at(&manifest);
+            assert_eq!(error.code, "RNL-MANIFEST-INVALID");
+            assert_eq!(error.path, "/streams/0/pagination/page_param");
+
+            let mut manifest = golden(0);
+            let mut pagination = body_paging();
+            pagination["limit_inject_into"] = json!(location);
+            manifest["streams"][0]["pagination"] = pagination;
+            let error = at(&manifest);
+            assert_eq!(error.code, "RNL-MANIFEST-INVALID");
+            assert_eq!(error.path, "/streams/0/pagination/limit_param");
+        }
+        // The body is a form, a GraphQL document or text.
+        for body in [
+            json!({"form": {"a": "b"}}),
+            json!({"graphql": {"query": "{ items }"}}),
+            json!("a=b"),
+        ] {
+            let mut manifest = golden(0);
+            manifest["streams"][0]["body"] = body;
+            manifest["streams"][0]["pagination"] = body_paging();
+            let error = at(&manifest);
+            assert_eq!(error.code, "RNL-MANIFEST-INVALID");
+            assert_eq!(error.path, "/streams/0/pagination/page_param");
+        }
+        // A path of nine keys is more than the engine reads.
+        let mut manifest = golden(0);
+        let mut pagination = body_paging();
+        pagination["page_param"] = json!(["a", "b", "c", "d", "e", "f", "g", "h", "i"]);
+        manifest["streams"][0]["pagination"] = pagination;
+        assert!(lower(&manifest).is_err());
+    }
+
+    #[test]
+    fn limit_inject_into_says_where_the_page_size_goes() {
+        let mut manifest = golden(0);
+        manifest["streams"][0]["pagination"] = json!({
+            "type": "offset", "offset_param": "offset", "page_size": 25, "limit_param": "limit"
+        });
+        let option = |manifest: &Value| {
+            lower(manifest).unwrap()["streams"][0]["retriever"]["paginator"]["page_size_option"]
+                .clone()
+        };
+        // The default is a request parameter.
+        assert_eq!(
+            option(&manifest),
+            request_option(&json!("limit"), "request_parameter")
+        );
+        manifest["streams"][0]["pagination"]["limit_inject_into"] = json!("header");
+        assert_eq!(option(&manifest), request_option(&json!("limit"), "header"));
+        // The page size in the body while the offset stays a parameter.
+        manifest["streams"][0]["method"] = json!("POST");
+        manifest["streams"][0]["pagination"]["limit_inject_into"] = json!("body_json");
+        assert_eq!(
+            option(&manifest),
+            request_option(&json!("limit"), "body_json")
+        );
+        let ir = lower(&manifest).unwrap();
+        assert_eq!(
+            ir["streams"][0]["retriever"]["paginator"]["page_token_option"],
+            request_option(&json!("offset"), "request_parameter")
+        );
+        // The same field serves a cursor.
+        manifest["streams"][0]["pagination"] = json!({
+            "type": "cursor", "cursor_path": ["next"], "param": "cursor",
+            "page_size": 25, "limit_param": "limit", "limit_inject_into": "header"
+        });
+        assert_eq!(option(&manifest), request_option(&json!("limit"), "header"));
+        // It says nothing without a page size that is sent, and takes no other place.
+        manifest["streams"][0]["pagination"] = json!({
+            "type": "offset", "offset_param": "offset", "limit_inject_into": "header"
+        });
+        assert_eq!(
+            lower(&manifest).unwrap_err().0[0].path,
+            "/streams/0/pagination/limit_inject_into"
+        );
+        manifest["streams"][0]["pagination"] = json!({
+            "type": "offset", "offset_param": "offset", "page_size": 25, "limit_param": "limit",
+            "limit_inject_into": "path"
+        });
+        assert!(lower(&manifest).is_err());
     }
 
     #[test]
@@ -2705,162 +2438,6 @@ mod tests {
         assert_eq!(prop_list["property_field_path"], json!(["fields"]));
     }
 
-    #[cfg(feature = "airbyte-import")]
-    #[test]
-    fn import_query_properties_a13() {
-        let airbyte = json!({
-            "type": "DeclarativeSource",
-            "version": "7.45.0",
-            "streams": [{
-                "type": "DeclarativeStream",
-                "name": "contacts",
-                "retriever": {
-                    "type": "SimpleRetriever",
-                    "requester": {
-                        "type": "HttpRequester",
-                        "url_base": "https://api.example.com",
-                        "path": "contacts",
-                        "http_method": "GET",
-                        "request_parameters": {
-                            "properties": {
-                                "type": "QueryProperties",
-                                "property_list": ["id", "name"],
-                                "always_include_properties": ["id"]
-                            }
-                        }
-                    },
-                    "record_selector": {"type": "RecordSelector", "extractor": {"type": "DpathExtractor", "field_path": []}}
-                }
-            }]
-        });
-        let native = super::import::import_airbyte(airbyte.clone(), "test", None).unwrap();
-        let lowered = lower(&native).unwrap();
-        assert_eq!(
-            lowered["streams"][0]["retriever"]["requester"]["request_parameters"]["properties"],
-            airbyte["streams"][0]["retriever"]["requester"]["request_parameters"]["properties"]
-        );
-    }
-
-    #[cfg(feature = "airbyte-import")]
-    #[test]
-    fn import_pagination_reset_a11() {
-        let airbyte = json!({
-            "type": "DeclarativeSource",
-            "version": "7.45.0",
-            "streams": [{
-                "type": "DeclarativeStream",
-                "name": "items",
-                "retriever": {
-                    "type": "SimpleRetriever",
-                    "requester": {"type": "HttpRequester", "url_base": "https://api.example.com", "path": "items", "http_method": "GET"},
-                    "paginator": {"type": "DefaultPaginator", "page_token_option": {"type": "RequestOption", "field_name": "offset", "inject_into": "request_parameter"}, "pagination_strategy": {"type": "OffsetIncrement", "page_size": 50}},
-                    "pagination_reset": {"type": "PaginationReset", "action": "RESET", "limits": {"type": "PaginationResetLimits", "number_of_records": 3}},
-                    "record_selector": {"type": "RecordSelector", "extractor": {"type": "DpathExtractor", "field_path": []}}
-                }
-            }]
-        });
-        let native = super::import::import_airbyte(airbyte.clone(), "test", None).unwrap();
-        let lowered = lower(&native).unwrap();
-        assert_eq!(
-            lowered["streams"][0]["retriever"]["pagination_reset"],
-            airbyte["streams"][0]["retriever"]["pagination_reset"]
-        );
-    }
-
-    #[cfg(feature = "airbyte-import")]
-    #[test]
-    fn import_split_window_a12() {
-        let airbyte = json!({
-            "type": "DeclarativeSource",
-            "version": "7.45.0",
-            "streams": [{
-                "type": "DeclarativeStream",
-                "name": "events",
-                "retriever": {
-                    "type": "SimpleRetriever",
-                    "requester": {"type": "HttpRequester", "url_base": "https://api.example.com", "path": "events", "http_method": "GET"},
-                    "request_window_splitting": {"type": "RequestWindowSplitting", "min_split_window": "P1D", "failure_message": "too small"},
-                    "record_selector": {"type": "RecordSelector", "extractor": {"type": "DpathExtractor", "field_path": []}}
-                },
-                "incremental_sync": {
-                    "type": "DatetimeBasedCursor",
-                    "cursor_field": "updated_at",
-                    "datetime_format": "%Y-%m-%d",
-                    "start_datetime": {"type": "MinMaxDatetime", "datetime": "2026-01-01"},
-                    "step": "P7D",
-                    "cursor_granularity": "P1D",
-                    "start_time_option": {"type": "RequestOption", "inject_into": "request_parameter", "field_name": "from"},
-                    "end_time_option": {"type": "RequestOption", "inject_into": "request_parameter", "field_name": "to"}
-                }
-            }]
-        });
-        let native = super::import::import_airbyte(airbyte.clone(), "test", None).unwrap();
-        let lowered = lower(&native).unwrap();
-        assert_eq!(
-            lowered["streams"][0]["retriever"]["request_window_splitting"],
-            airbyte["streams"][0]["retriever"]["request_window_splitting"]
-        );
-    }
-
-    #[cfg(feature = "airbyte-import")]
-    #[test]
-    fn import_flatten_and_key_transforms_a9() {
-        let mut airbyte = json!({
-            "type": "DeclarativeSource",
-            "version": "7.45.0",
-            "streams": [{
-                "type": "DeclarativeStream",
-                "name": "items",
-                "retriever": {
-                    "type": "SimpleRetriever",
-                    "requester": {"type": "HttpRequester", "url_base": "https://api.example.com", "path": "items", "http_method": "GET"},
-                    "record_selector": {"type": "RecordSelector", "extractor": {"type": "DpathExtractor", "field_path": []}}
-                },
-                "transformations": [
-                    {"type": "FlattenFields", "flatten_lists": false},
-                    {"type": "KeysToLower"},
-                    {"type": "KeysToSnakeCase"},
-                    {"type": "KeysReplace", "old": "@", "new": ""}
-                ]
-            }]
-        });
-        airbyte["streams"][0]["retriever"]["record_selector"]["extractor"]["record_expander"] = json!({
-            "type": "RecordExpander", "expand_records_from_field": ["items"],
-            "remain_original_record": true, "on_no_records": "emit_parent"
-        });
-        let native = super::import::import_airbyte(airbyte.clone(), "test", None).unwrap();
-        let lowered = lower(&native).unwrap();
-        assert_eq!(
-            lowered["streams"][0]["transformations"],
-            airbyte["streams"][0]["transformations"]
-        );
-    }
-
-    #[cfg(feature = "airbyte-import")]
-    #[test]
-    fn import_count_and_sync_token_cursors_a10() {
-        let airbyte = json!({
-            "type": "DeclarativeSource",
-            "version": "7.45.0",
-            "streams": [{
-                "type": "DeclarativeStream",
-                "name": "items",
-                "retriever": {
-                    "type": "SimpleRetriever",
-                    "requester": {"type": "HttpRequester", "url_base": "https://api.example.com", "path": "items", "http_method": "GET"},
-                    "record_selector": {"type": "RecordSelector", "extractor": {"type": "DpathExtractor", "field_path": []}}
-                },
-                "incremental_sync": {"type": "IncrementingCountCursor", "cursor_field": "seq", "start_value": 100}
-            }]
-        });
-        let native = super::import::import_airbyte(airbyte.clone(), "test", None).unwrap();
-        let lowered = lower(&native).unwrap();
-        assert_eq!(
-            lowered["streams"][0]["incremental_sync"],
-            airbyte["streams"][0]["incremental_sync"]
-        );
-    }
-
     #[test]
     fn lower_dynamic_schema_a14() {
         let mut manifest = golden(1);
@@ -2884,69 +2461,6 @@ mod tests {
         );
         // The loaded document keeps the mapping where the compiler reads it.
         crate::manifest::resolve(&ir).unwrap();
-    }
-
-    #[cfg(feature = "airbyte-import")]
-    #[test]
-    fn import_dynamic_schema_a14() {
-        let airbyte = json!({
-            "type": "DeclarativeSource",
-            "version": "7.45.0",
-            "streams": [{
-                "type": "DeclarativeStream",
-                "name": "users",
-                "retriever": {
-                    "type": "SimpleRetriever",
-                    "requester": {"type": "HttpRequester", "url_base": "https://api.example.com", "path": "users", "http_method": "GET"},
-                    "record_selector": {"type": "RecordSelector", "extractor": {"type": "DpathExtractor", "field_path": []}}
-                },
-                "schema_loader": {
-                    "type": "DynamicSchemaLoader",
-                    "retriever": {
-                        "type": "SimpleRetriever",
-                        "requester": {"type": "HttpRequester", "url_base": "https://api.example.com", "path": "schema/users", "http_method": "GET"},
-                        "record_selector": {"type": "RecordSelector", "extractor": {"type": "DpathExtractor", "field_path": []}}
-                    },
-                    "schema_type_identifier": {
-                        "type": "SchemaTypeIdentifier",
-                        "key_pointer": ["name"],
-                        "type_pointer": ["type"],
-                        "types_mapping": [{"type": "TypesMap", "current_type": "varchar", "target_type": "string"}]
-                    }
-                }
-            }]
-        });
-        let native = super::import::import_airbyte(airbyte.clone(), "test", None).unwrap();
-        let lowered = lower(&native).unwrap();
-        assert_eq!(
-            lowered["streams"][0]["schema_loader"]["schema_type_identifier"],
-            airbyte["streams"][0]["schema_loader"]["schema_type_identifier"]
-        );
-    }
-
-    #[cfg(feature = "airbyte-import")]
-    #[test]
-    fn import_refuses_unknown_component() {
-        let airbyte = json!({
-            "type": "DeclarativeSource",
-            "version": "7.45.0",
-            "streams": [{
-                "type": "DeclarativeStream",
-                "name": "items",
-                "retriever": {
-                    "type": "SimpleRetriever",
-                    "requester": {"type": "HttpRequester", "url_base": "https://api.example.com", "path": "items", "http_method": "GET"},
-                    "decoder": {"type": "NonExistentDecoder"},
-                    "record_selector": {"type": "RecordSelector", "extractor": {"type": "DpathExtractor", "field_path": []}}
-                }
-            }]
-        });
-        let err = super::import::import_airbyte(airbyte.clone(), "test", None)
-            .unwrap_err()
-            .0
-            .remove(0);
-        assert_eq!(err.code, "RNL-IMPORT-UNSUPPORTED");
-        assert_eq!(err.path, "/streams/0/retriever/decoder/type");
     }
 
     #[test]
@@ -2984,40 +2498,6 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "airbyte-import")]
-    fn one_stream_source() -> Value {
-        json!({
-            "type": "DeclarativeStream",
-            "name": "users",
-            "retriever": {
-                "type": "SimpleRetriever",
-                "requester": {"type": "HttpRequester", "url_base": "https://api.example.com", "path": "users", "http_method": "GET"},
-                "record_selector": {"type": "RecordSelector", "extractor": {"type": "DpathExtractor", "field_path": []}}
-            }
-        })
-    }
-
-    #[cfg(feature = "airbyte-import")]
-    #[test]
-    fn import_stream_groups_a14() {
-        let airbyte = json!({
-            "type": "DeclarativeSource",
-            "version": "7.45.0",
-            "streams": [one_stream_source()],
-            "stream_groups": {"exclusive": {
-                "streams": [{"$ref": "#/streams/0"}],
-                "action": {"type": "BlockSimultaneousSyncsAction"}
-            }}
-        });
-        let native = super::import::import_airbyte(airbyte.clone(), "test", None).unwrap();
-        assert_eq!(
-            native["stream_groups"],
-            json!([{"name": "exclusive", "streams": ["users"]}])
-        );
-        let lowered = lower(&native).unwrap();
-        assert_eq!(lowered["stream_groups"], airbyte["stream_groups"]);
-    }
-
     #[test]
     fn lower_conditional_streams_a14() {
         let mut manifest = golden(1);
@@ -3027,24 +2507,6 @@ mod tests {
         assert_eq!(ir["streams"][0]["condition"], "{{ config.enable_users }}");
         assert_eq!(ir["streams"][0]["streams"][0]["name"], "nasa_apod");
         crate::manifest::resolve(&ir).unwrap();
-    }
-
-    #[cfg(feature = "airbyte-import")]
-    #[test]
-    fn import_conditional_streams_a14() {
-        let airbyte = json!({
-            "type": "DeclarativeSource",
-            "version": "7.45.0",
-            "streams": [{
-                "type": "ConditionalStreams",
-                "condition": "{{ config.enable_users }}",
-                "streams": [one_stream_source()]
-            }]
-        });
-        let native = super::import::import_airbyte(airbyte.clone(), "test", None).unwrap();
-        assert_eq!(native["streams"][0]["when"], "{{ config.enable_users }}");
-        let lowered = lower(&native).unwrap();
-        assert_eq!(lowered["streams"], airbyte["streams"]);
     }
 
     /// A minimal valid manifest with `edit` applied.
@@ -3115,5 +2577,58 @@ mod tests {
         let failure = lower(&extra_field).expect_err("stray fields on custom auth must be refused");
         assert_eq!(failure.0[0].code, "RNL-MANIFEST-INVALID");
         assert_eq!(failure.0[0].path, "/auth/token");
+    }
+
+    #[test]
+    fn budget_signals_lower_to_the_rate_limit_fields() {
+        let mut manifest = golden(1);
+        manifest["api_budget"] = json!({
+            "max_requests": 10, "window_seconds": 60, "reset_header": "x-reset",
+            "remaining_header": "x-left", "rate_limit_statuses": [429, 503]
+        });
+        let lowered = lower(&manifest).unwrap();
+        assert_eq!(lowered["api_budget"]["ratelimit_reset_header"], "x-reset");
+        assert_eq!(
+            lowered["api_budget"]["ratelimit_remaining_header"],
+            "x-left"
+        );
+        assert_eq!(
+            lowered["api_budget"]["status_codes_for_ratelimit_hit"],
+            json!([429, 503])
+        );
+        manifest["api_budget"] = json!({"reset_header": "x-reset"});
+        assert_eq!(
+            lower(&manifest).unwrap_err().0[0].path,
+            "/api_budget/reset_header"
+        );
+    }
+
+    #[test]
+    fn an_incremental_cursor_with_offset_pagination_and_header_auth_compiles() {
+        let mut manifest = golden(1);
+        manifest["config_schema"]["properties"]["api_key"] = json!({"type": "string"});
+        manifest["auth"] = json!({
+            "type": "api_key", "header": "X-Api-Key", "token": "{{ config.api_key }}"
+        });
+        manifest["streams"][0]["pagination"] = json!({
+            "type": "offset", "offset_param": "offset", "limit_param": "limit", "page_size": 50,
+            "inject_on_first_request": true, "inject_into": "request_parameter"
+        });
+        let lowered = lower(&manifest).unwrap();
+        let plan = compile(
+            &lowered,
+            json!({
+                "config": {"start_date": "2024-02-29", "end_date": "2024-03-01"},
+                "secrets": {"api_key": "projects/test/secrets/api-key/versions/1"},
+                "streams": [{"name": "nasa_apod", "sync_mode": "incremental"}]
+            }),
+        );
+        let streams = plan.discover_streams();
+        assert_eq!(streams[0].cursor_field.as_deref(), Some("date"));
+        assert!(
+            streams[0]
+                .supported_sync_modes
+                .contains(&SyncMode::Incremental)
+        );
     }
 }

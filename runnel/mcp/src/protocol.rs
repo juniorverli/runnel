@@ -465,7 +465,6 @@ mod tests {
                             "enrich_run",
                             "destination_check",
                             "pipeline_create",
-                            "state_import",
                             "repair_run",
                             "repair_abandon",
                             "enrich_cache_prune",
@@ -491,7 +490,7 @@ mod tests {
             assert!(!default.contains(&writing.to_owned()), "{writing}");
         }
         let allowed = names(true);
-        assert_eq!(allowed.len(), default.len() + 14);
+        assert_eq!(allowed.len(), default.len() + 13);
         assert!(allowed.contains(&"run".to_owned()));
         assert!(allowed.contains(&"enrich_run".to_owned()));
     }

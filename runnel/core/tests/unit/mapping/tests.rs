@@ -67,7 +67,7 @@ fn lossless_policy_separates_new_numeric_identities_and_preserves_legacy_hashes(
     );
     let mut legacy = current.identity_document().clone();
     legacy["mapping_policy"] = json!(
-        "runnel-output-mapping-v6:declared-complex-properties-rfc8785-json-strings;nullable-scalar-unions-typed;declared-date-time-properties-use-logical-types;nullable-generation-id;metadata-timestamps-use-logical-types;airbyte-direct-mixed-metadata-column-names;unmapped-top-level-properties-rfc8785-json-in-_runnel_data_json"
+        "runnel-output-mapping-v6:declared-complex-properties-rfc8785-json-strings;nullable-scalar-unions-typed;declared-date-time-properties-use-logical-types;nullable-generation-id;metadata-timestamps-use-logical-types;direct-mixed-metadata-column-names;unmapped-top-level-properties-rfc8785-json-in-_runnel_data_json"
     );
     let legacy_bytes = serde_json_canonicalizer::to_vec(&legacy).unwrap();
     let legacy_identity = OutputIdentity {
@@ -169,7 +169,7 @@ fn nested_and_union_fields_are_projected_as_canonical_json_strings() {
 
 #[test]
 fn an_optional_scalar_written_as_a_null_union_keeps_its_type() {
-    // Every Airbyte catalog writes an optional column as `[null, T]`.
+    // An optional column is written as `[null, T]`.
     let schema = json!({
         "type":"object",
         "required":["name"],
@@ -400,7 +400,7 @@ fn primary_key_schema_paths_resolve_nested_local_refs_and_nullable_branches() {
 }
 
 #[test]
-fn airbyte_empty_primary_key_forms_mean_no_declared_key() {
+fn empty_primary_key_forms_mean_no_declared_key() {
     for empty in [json!(""), json!([])] {
         assert_eq!(
             parse_primary_key(&empty).unwrap(),

@@ -18,7 +18,7 @@
 //!
 //! | Scenario | Module | Profile |
 //! | --- | --- | --- |
-//! | the native and the Airbyte path | `paths` | fast |
+//! | the native path | `paths` | fast |
 //! | reconciliation by run | `paths` | fast |
 //! | run limits | `paths` | fast; the deadline is full |
 //! | failures and recovery | `failures` | fast up to the kill; recovery is full |
@@ -48,8 +48,6 @@
 
 #[path = "audit_regression/fake_gcs.rs"]
 mod fake_gcs;
-#[path = "support/native.rs"]
-mod native;
 #[path = "audit_regression/needles.rs"]
 mod needles;
 #[path = "audit_regression/recon.rs"]

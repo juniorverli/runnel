@@ -36,8 +36,6 @@ biglake = ["iceberg-rest", "gcs", "runnel-iceberg/biglake"]
 iceberg = ["iceberg-rest", "biglake"]
 # Domain event publication to Pub/Sub after a committed run.
 events = ["gcs", "dep:runnel-pubsub", "runnel-core/events"]
-# Reads an Airbyte-format manifest directly; the tests that feed one need it.
-airbyte-import = ["runnel-core/airbyte-import"]
 
 [dependencies]
 clap.workspace = true
@@ -82,14 +80,14 @@ url.workspace = true
 [[test]]
 name = "flat_parts_run"
 path = "tests/flat_parts_run.rs"
-required-features = ["gcs", "airbyte-import"]
+required-features = ["gcs"]
 
 # The same path over the real GCS client against the floci-gcp emulator. Ignored without it.
 # standalone: the gate workflow and dev/scripts/test-gcs-emulator.sh run it with `--test emulator_flat_parts_run`
 [[test]]
 name = "emulator_flat_parts_run"
 path = "tests/emulator_flat_parts_run.rs"
-required-features = ["gcs", "airbyte-import"]
+required-features = ["gcs"]
 
 # The events cloud proof: a real Pub/Sub topic in a development project, with the GCS control store.
 # Ignored unless RUNNEL_LIVE_EVENTS=1; dev/scripts/cloud-events-proof.sh creates and removes its topics.

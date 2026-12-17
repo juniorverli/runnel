@@ -286,7 +286,10 @@ fn concurrent_view_move_refuses_stale_kept_ref_and_commits_nothing() {
     assert!(!reused);
     assert!(racing.raced.load(Ordering::SeqCst));
     assert_eq!(manifest.status, TerminalStatus::Failed);
-    assert_eq!(manifest.safe_error_code.as_deref(), Some("commit_failed"));
+    assert_eq!(
+        manifest.safe_error_code.as_deref(),
+        Some("commit_concurrent_modification")
+    );
     assert_eq!(manifest.counts.output_objects, 0);
     let view_after = store.visible().objects;
     assert_eq!(view_after.len(), 1);

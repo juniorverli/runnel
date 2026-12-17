@@ -23,7 +23,6 @@ const NEUTRAL_CRATES: &[&str] = &[CORE, "runnel-contract"];
 /// listed here although it performs no I/O itself: it is the commit protocol's object store over the
 /// storage client port, which the cloud object destinations share, and it names no provider.
 const ADAPTERS: &[&str] = &[
-    "runnel-airbyte",
     "runnel-azure-blob",
     "runnel-azure-blob-client",
     "runnel-bigquery",
@@ -96,11 +95,10 @@ const RUNNEL_ENRICH_ENGINES: &[&str] = &["runnel-enrich-engine"];
 /// The Runnel Enrich crates. `runnel`, `runnel-ops`, `runnel-transform-cli` and `runnel-runtime` never depend on one.
 const RUNNEL_ENRICH_CRATES: &[&str] = &["runnel-enrich-cli", "runnel-enrich-engine"];
 
-/// The crates `runnel-enrich-cli` never depends on, under any feature set: the extract-and-load tools, the
-/// Airbyte manifest engine, the transform tool and library, and any SQL engine (`datafusion*`).
+/// The crates `runnel-enrich-cli` never depends on, under any feature set: the extract-and-load tools,
+/// the transform tool and library, and any SQL engine (`datafusion*`).
 const RUNNEL_ENRICH_CLI_FORBIDDEN: &[&str] = &[
     "runnel",
-    "runnel-airbyte",
     "runnel-ops",
     "runnel-transform",
     "runnel-transform-cli",
@@ -130,18 +128,13 @@ const RUNNEL_ENRICH_CLI_ALLOWED: &[&str] = &[
 ];
 
 /// The crates `runnel-transform-cli` and `runnel-runtime` never depend on, under any feature set: the
-/// Airbyte manifest engine, the extract-and-load package and the Runnel Enrich crates.
-const RUNNEL_TRANSFORM_CLI_FORBIDDEN: &[&str] = &[
-    "runnel-airbyte",
-    "runnel",
-    "runnel-enrich-cli",
-    "runnel-enrich-engine",
-];
+/// extract-and-load package and the Runnel Enrich crates.
+const RUNNEL_TRANSFORM_CLI_FORBIDDEN: &[&str] =
+    &["runnel", "runnel-enrich-cli", "runnel-enrich-engine"];
 
 /// The crates `runnel-runtime` additionally never depends on, under any feature set: the transform
 /// library, its CLI, or the extract-and-load tools.
 const RUNTIME_FORBIDDEN: &[&str] = &[
-    "runnel-airbyte",
     "runnel",
     "runnel-transform-cli",
     "runnel-transform",
@@ -200,10 +193,6 @@ const SQL_ENGINE_PREFIX: &str = "datafusion";
 /// on them.
 const TOOLING: &[&str] = &[
     "runnel-ci",
-    "airbyte-usage",
-    "airbyte-catalog",
-    "manifest-conformance",
-    "openapi-streams",
     "runnel-cloud-run-benchmark",
     "runnel-memory-benchmark",
     "runnel-reference-reconcile",
@@ -775,7 +764,6 @@ const RAW_DIGEST_SITES: &[(&str, usize)] = &[
     ("runnel/core/src/commit/recovery.rs", 2),
     ("runnel/core/src/commit/repartition.rs", 2),
     ("runnel/core/src/commit/repartition/resumable.rs", 2),
-    ("runnel/core/src/commit/state_import.rs", 2),
     ("runnel/core/src/commit/view_segments.rs", 1),
     ("runnel/core/src/digest.rs", 1),
     ("runnel/core/src/execution/auth/sigv4.rs", 1),
@@ -1096,14 +1084,6 @@ const KNOWN_EXCEPTIONS: &[(&str, &str, &str, usize, &str, &str)] = &[
         "providers/gcp/gcs-client/src/google.rs",
         "Sha256::new()",
         3,
-        STREAMING_DIGEST_REASON,
-        STREAMING_DIGEST_STEP,
-    ),
-    (
-        STREAMING_DIGEST_RULE,
-        "dev/tools/manifest-conformance/src/main.rs",
-        "Sha256::new()",
-        1,
         STREAMING_DIGEST_REASON,
         STREAMING_DIGEST_STEP,
     ),
@@ -2512,7 +2492,7 @@ fn the_extract_and_load_roots_never_reach_the_transform() {
     );
 }
 
-/// `runnel-transform-cli` never depends on `runnel-airbyte` or the `runnel` package, and `runnel-runtime`
+/// `runnel-transform-cli` never depends on the `runnel` package, and `runnel-runtime`
 /// additionally never depends on `runnel-transform`, `runnel-transform-cli`, or `datafusion*`; either crate may pull
 /// `runnel-http` only behind opt-in publication features (`events` for Pub/Sub, `iceberg` for
 /// Iceberg REST/BigLake).
@@ -2523,12 +2503,12 @@ fn runnel_transform_cli_and_runtime_stay_off_forbidden_crates_and_gate_http_behi
     let transform_violations = runnel_transform_cli_violations(&members);
     assert!(
         transform_violations.is_empty(),
-        "runnel-transform-cli must never depend on runnel-airbyte or runnel, and must gate runnel-http behind events/iceberg: {transform_violations:?}"
+        "runnel-transform-cli must never depend on runnel, and must gate runnel-http behind events/iceberg: {transform_violations:?}"
     );
     let shared_violations = runtime_violations(&members);
     assert!(
         shared_violations.is_empty(),
-        "runnel-runtime must never depend on runnel-airbyte, runnel, runnel-transform, runnel-transform-cli, or datafusion*, and must gate runnel-http behind events/iceberg: {shared_violations:?}"
+        "runnel-runtime must never depend on runnel, runnel-transform, runnel-transform-cli, or datafusion*, and must gate runnel-http behind events/iceberg: {shared_violations:?}"
     );
 }
 
@@ -2656,7 +2636,7 @@ fn runnel_enrich_engine_is_a_library_with_no_workspace_dependency_and_runnel_enr
     );
 }
 
-/// `runnel-enrich-cli` never reaches the extract-and-load tools, the Airbyte engine, the transform tool or a
+/// `runnel-enrich-cli` never reaches the extract-and-load tools, the transform tool or a
 /// SQL engine, under any feature set, and its workspace dependencies are the recorded list. The edge
 /// to `runnel-core` is the exception that a later change removes.
 #[test]
@@ -2665,7 +2645,7 @@ fn runnel_enrich_cli_stays_off_the_other_products_and_depends_only_on_the_record
     let violations = runnel_enrich_cli_violations(&members);
     assert!(
         violations.is_empty(),
-        "runnel-enrich-cli never depends on runnel, runnel-airbyte, runnel-ops, runnel-transform, runnel-transform-cli or datafusion: {violations:?}"
+        "runnel-enrich-cli never depends on runnel, runnel-ops, runnel-transform, runnel-transform-cli or datafusion: {violations:?}"
     );
     let workspace_names: BTreeSet<&str> =
         members.iter().map(|member| member.name.as_str()).collect();
@@ -2976,31 +2956,31 @@ fn runnel_transform_cli_rule_follows_features_and_default_features() {
         vec!["runnel-transform-cli -> runnel-http"],
         "runnel-http must not be pulled outside events/iceberg"
     );
-    let airbyte_behind_events = fixture_member(
+    let enrich_behind_events = fixture_member(
         "runnel-transform-cli",
         &manifest(
             "runnel-transform-cli",
-            "[features]\ndefault = []\nevents = [\"dep:runnel-airbyte\"]\n\n[dependencies]\nrunnel-airbyte = { path = \"../runnel-airbyte\", optional = true }\n",
+            "[features]\ndefault = []\nevents = [\"dep:runnel-enrich-engine\"]\n\n[dependencies]\nrunnel-enrich-engine = { path = \"../runnel-enrich-engine\", optional = true }\n",
         ),
     );
     assert_eq!(
-        runnel_transform_cli_violations(&[airbyte_behind_events]),
-        vec!["runnel-transform-cli -> runnel-airbyte"],
+        runnel_transform_cli_violations(&[enrich_behind_events]),
+        vec!["runnel-transform-cli -> runnel-enrich-engine"],
         "forbidden crates cannot hide behind events"
     );
     let bad_runtime = fixture_member(
         "runnel-runtime",
         &manifest(
             "runnel-runtime",
-            "[features]\ndefault = []\nevents = [\"runnel-cloud/pubsub\"]\n\n[dependencies]\nrunnel-cloud = { path = \"../runnel-cloud\" }\nrunnel-transform = { path = \"../runnel-transform\", optional = true }\ndatafusion = \"52\"\nrunnel-airbyte = { path = \"../runnel-airbyte\" }\n",
+            "[features]\ndefault = []\nevents = [\"runnel-cloud/pubsub\"]\n\n[dependencies]\nrunnel-cloud = { path = \"../runnel-cloud\" }\nrunnel-transform = { path = \"../runnel-transform\", optional = true }\ndatafusion = \"52\"\nrunnel-ops = { path = \"../runnel-ops\" }\n",
         ),
     );
     assert_eq!(
         runtime_violations(&[bad_runtime, gcp, iceberg, http]),
         vec![
             "runnel-runtime -> datafusion",
-            "runnel-runtime -> runnel-airbyte",
             "runnel-runtime -> runnel-http",
+            "runnel-runtime -> runnel-ops",
             "runnel-runtime -> runnel-transform",
         ]
     );
@@ -4155,7 +4135,6 @@ const SPLIT_CONTRACT: &[&str] = &[
     "execution::limits",
     "execution::memory",
     "execution::native_metadata",
-    "execution::plan::state",
     "execution::ports",
     "execution::preparation",
     "execution::profile",
@@ -4283,8 +4262,6 @@ const CONTRACT_TO_INTERPRETER: &[(&str, &str, usize)] = &[
     ("execution::request_observer", "execution::plan", 1),
     ("execution::memory", "execution::plan", 1),
     ("execution::native_metadata", "execution::plan", 2),
-    ("execution::plan::state", "execution::cursor", 4),
-    ("execution::plan::state", "execution::plan", 1),
     ("execution::ports", "execution::plan", 2),
     ("execution::preparation", "execution::plan", 1),
     ("execution::quality_sink", "execution::plan", 1),

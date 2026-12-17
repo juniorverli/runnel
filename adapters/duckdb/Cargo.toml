@@ -7,10 +7,6 @@ license.workspace = true
 rust-version.workspace = true
 autotests = false
 
-[features]
-# Reads an Airbyte-format manifest directly; the tests that feed one need it.
-airbyte-import = ["runnel-core/airbyte-import"]
-
 [dependencies]
 base64.workspace = true
 chrono.workspace = true
@@ -38,4 +34,3 @@ path = "tests/integration.rs"
 [[test]]
 name = "memory"
 path = "tests/memory.rs"
-required-features = ["airbyte-import"]

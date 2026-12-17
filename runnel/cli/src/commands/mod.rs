@@ -9,7 +9,6 @@ mod config_snapshot;
 mod credential_log;
 pub(crate) mod destination;
 pub(crate) mod discover;
-mod egress;
 pub(crate) mod execute;
 pub(crate) mod explain;
 pub(crate) mod help;
@@ -20,11 +19,6 @@ pub(crate) mod manifest;
 pub(crate) mod open;
 pub(crate) mod pipeline;
 pub(crate) use runnel_runtime::{limits, log, panic_hook, resources};
-// These are exercised only by their own tests. The builder of a declaration in the Airbyte
-// format has no loader test left, since no loader reads that format: its items are unused.
-#[cfg(all(test, feature = "gcs"))]
-#[path = "../../tests/unit/commands/parent_batch_source.rs"]
-mod parent_batch_source;
 #[cfg(all(test, feature = "gcs"))]
 #[path = "../../tests/unit/commands/parent_snapshot.rs"]
 #[cfg_attr(not(all(feature = "http", feature = "gcs")), allow(dead_code))]
@@ -186,20 +180,8 @@ pub(crate) fn load_selected_pipeline_stream(
     Ok(loaded)
 }
 
-/// Load an executable pipeline with the caller's ports. Dynamic HTTP component
-/// resolution runs only after the core's complete offline preflight.
-pub(crate) fn load_executable_pipeline_with_ports(
-    pipeline: Option<&Path>,
-    scope: runnel_core::LoadScope,
-    http: &mut dyn runnel_core::execution::HttpPort,
-    secrets: &mut dyn runnel_core::execution::SecretPort,
-    clock: &mut dyn runnel_core::execution::Clock,
-    limits: &runnel_core::execution::Limits,
-) -> Result<runnel_core::ValidatedConfiguration, runnel_core::ValidationFailure> {
-    load_executable_stream_with_ports(pipeline, None, scope, http, secrets, clock, limits)
-}
-
-/// [`load_executable_pipeline_with_ports`] with the selection narrowed to `stream` when one is named.
+/// Load an executable pipeline with the caller's ports, with the selection narrowed to `stream` when
+/// one is named. Dynamic HTTP component resolution runs only after the core's complete offline preflight.
 pub(crate) fn load_executable_stream_with_ports(
     pipeline: Option<&Path>,
     stream: Option<&str>,
@@ -228,7 +210,7 @@ pub(crate) fn load_executable_stream_with_ports(
     Ok(loaded)
 }
 
-/// [`load_executable_pipeline_with_ports`] for source-only commands (`read`, `discover`,
+/// [`load_executable_stream_with_ports`] for source-only commands (`read`, `discover`,
 /// `check`, `dry-run`): a Pipeline without a `destination` block loads its source side alone.
 pub(crate) fn load_executable_source_pipeline_with_ports(
     pipeline: Option<&Path>,
@@ -387,7 +369,7 @@ pub(super) use runnel_http::current_egress_policy;
 use runnel_http::egress_policy;
 
 /// An HTTP port that cannot exist: a build without the `http` feature has no
-/// source transport. Validation and [`load_executable_pipeline_with_ports`] reject
+/// source transport. Validation and [`load_executable_stream_with_ports`] reject
 /// such a build before any command reaches [`source_client`].
 #[cfg(not(feature = "http"))]
 pub(crate) struct NoHttpTransport;

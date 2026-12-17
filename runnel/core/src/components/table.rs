@@ -1,5 +1,4 @@
-//! The component types of the graph that the engine runs or refuses: a table of Runnel's own, so
-//! that a build without `airbyte-import` needs no copy of the pinned CDK schema.
+//! The component types of the graph that the engine runs or refuses: a table of Runnel's own.
 
 pub(crate) const SUPPORTED_COMPONENTS: &[&str] = &[
     // `ApiKey` and `Bearer` are the wire types of the session-token request
@@ -59,7 +58,6 @@ pub(crate) const SUPPORTED_COMPONENTS: &[&str] = &[
     "ZipfileDecoder",
     "JwtAuthenticator",
     "LegacySessionTokenAuthenticator",
-    "LegacyToPerPartitionStateMigration",
     "ListPartitionRouter",
     "MinMaxDatetime",
     "MovingWindowCallRatePolicy",
@@ -114,8 +112,7 @@ pub(crate) const SUPPORTED_COMPONENTS: &[&str] = &[
 
 /// Component types the graph names but the engine never runs: a custom class, and the rate-limit and
 /// partition-router components Runnel does not implement. A document that declares one is refused with
-/// `RNL-MANIFEST-COMPONENT-UNSUPPORTED`, so the refusal does not depend on the pinned CDK schema.
-/// With `airbyte-import`, a test keeps this table and `SUPPORTED_COMPONENTS` in step with the schema.
+/// `RNL-MANIFEST-COMPONENT-UNSUPPORTED`.
 pub(crate) const REFUSED_COMPONENTS: &[&str] = &[
     "CustomAuthenticator",
     "CustomBackoffStrategy",

@@ -172,7 +172,7 @@ fn validates_google_cloud_project_id_grammar_offline() {
 fn control_metadata_contract_has_a_new_identity_for_explicit_migration() {
     let config = DestinationConfig::parse(&destination_config("append")).unwrap();
     let (_, identity) = config.output_identity().unwrap();
-    let old_v1 = hex::encode(Sha256::digest(b"runnel-bigquery-v1:airbyte:direct"));
+    let old_v1 = hex::encode(Sha256::digest(b"runnel-bigquery-v1:legacy:direct"));
     let old_v2 = hex::encode(Sha256::digest(
         b"runnel-bigquery-v2:durable-record-context;nullable-observed-loaded-at;lossless-payload:runnel:direct",
     ));

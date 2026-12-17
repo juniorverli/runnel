@@ -161,7 +161,7 @@ fn plans_all_five_modes_and_compacts_old_keys_for_incremental_dedup() {
         table: "stage_attempt_123".into(),
         ..target.clone()
     };
-    let columns = vec!["id".to_owned(), "airbyte_extracted_at".to_owned()];
+    let columns = vec!["id".to_owned(), "extracted_at".to_owned()];
     let modes = [
         WriteMode::FullRefreshOverwrite,
         WriteMode::FullRefreshAppend,
@@ -179,7 +179,7 @@ fn plans_all_five_modes_and_compacts_old_keys_for_incremental_dedup() {
                 &columns,
                 &["id".into()],
                 None,
-                "airbyte_extracted_at",
+                "extracted_at",
                 OWNER,
             )
             .unwrap()
@@ -205,7 +205,7 @@ fn plans_all_five_modes_and_compacts_old_keys_for_incremental_dedup() {
     );
     assert!(!plans[1].sql.contains("DELETE FROM"));
     assert!(plans[1].sql.contains(
-        "PARTITION BY `_runnel_stage_ordinal` ORDER BY TO_JSON_STRING(STRUCT(`id`, `airbyte_extracted_at`)) DESC"
+        "PARTITION BY `_runnel_stage_ordinal` ORDER BY TO_JSON_STRING(STRUCT(`id`, `extracted_at`)) DESC"
     ));
     assert!(
         plans[2]
@@ -258,7 +258,7 @@ fn plans_all_five_modes_and_compacts_old_keys_for_incremental_dedup() {
     assert!(
         plans[4]
             .sql
-            .contains("TO_JSON_STRING(STRUCT(`id`, `airbyte_extracted_at`)) DESC")
+            .contains("TO_JSON_STRING(STRUCT(`id`, `extracted_at`)) DESC")
     );
 }
 
@@ -300,10 +300,10 @@ fn multi_stream_transaction_combines_targets_and_names_temp_tables_uniquely() {
             table: "stage_first".into(),
             ..target.clone()
         },
-        &["id".into(), "airbyte_extracted_at".into()],
+        &["id".into(), "extracted_at".into()],
         &["id".into()],
         None,
-        "airbyte_extracted_at",
+        "extracted_at",
         OWNER,
     )
     .unwrap();
@@ -318,10 +318,10 @@ fn multi_stream_transaction_combines_targets_and_names_temp_tables_uniquely() {
             table: "stage_second".into(),
             ..second_target.clone()
         },
-        &["id".into(), "airbyte_extracted_at".into()],
+        &["id".into(), "extracted_at".into()],
         &["id".into()],
         None,
-        "airbyte_extracted_at",
+        "extracted_at",
         OWNER,
     )
     .unwrap();

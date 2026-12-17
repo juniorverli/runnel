@@ -42,9 +42,6 @@ pub const BACKENDS: [Backend; 2] = [Backend::Local, Backend::Gcs];
 pub enum Fixture {
     /// The native manifest: incremental, append.
     Native,
-    /// The same source as an Airbyte low-code manifest, converted by the importer before it runs.
-    #[cfg_attr(not(feature = "airbyte-import"), allow(dead_code))]
-    Airbyte,
     /// Full refresh with overwrite, bearer token from `FASE1_SECRET`.
     Bearer,
     /// Full refresh with overwrite, API key in the URL from `FASE1_SECRET`.
@@ -55,7 +52,6 @@ impl Fixture {
     fn dir(self) -> &'static str {
         match self {
             Self::Native => "native",
-            Self::Airbyte => "airbyte",
             Self::Bearer => "bearer",
             Self::UrlKey => "urlkey",
         }
@@ -102,7 +98,6 @@ impl Outcome {
             .unwrap_or(0)
     }
 
-    #[cfg_attr(not(feature = "airbyte-import"), allow(dead_code))]
     pub fn output_objects(&self) -> usize {
         self.json()["outputs"].as_array().map_or(0, Vec::len)
     }
@@ -222,7 +217,6 @@ impl Drop for Running {
 }
 
 pub struct Scenario {
-    #[cfg_attr(not(feature = "airbyte-import"), allow(dead_code))]
     pub name: String,
     pub dir: PathBuf,
     pub backend: Backend,
@@ -333,12 +327,6 @@ impl Scenario {
         std::fs::create_dir_all(manifest.parent().unwrap()).unwrap();
         let manifest_text =
             read_text(&manifests[0].path().join("manifest.yaml")).replace(FIXTURE_HOST, &host);
-        // The Airbyte fixture is importer input: what runs is the manifest the importer makes.
-        let manifest_text = if fixture == Fixture::Airbyte {
-            crate::native::native_text(&manifest_text)
-        } else {
-            manifest_text
-        };
         std::fs::write(&manifest, manifest_text).unwrap();
         let mut text =
             read_text(&bundle.join("pipelines/pipeline.yaml")).replace(FIXTURE_HOST, &host);

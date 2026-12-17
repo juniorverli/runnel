@@ -7,7 +7,6 @@
 //! One wall-clock case remains in `tests/audit_regression/failures.rs`
 //! (`full_every_killed_run_recovers_after_the_lease_without_loss`): it kills the real binary and waits
 //! the real lease, which no clock injected here can replace.
-#![cfg_attr(not(feature = "airbyte-import"), allow(dead_code, unused_imports))]
 use super::*;
 use runnel_core::commit::{
     CommitControlPort, CommitPointer, RunFailure, RunManifest, TerminalStatus,
@@ -65,19 +64,19 @@ fn project(names: &[&str]) -> Project {
         .iter()
         .map(|name| {
             serde_json::json!({
-                "type":"DeclarativeStream", "name":name,
-                "retriever":{"type":"SimpleRetriever",
-                    "requester":{"type":"HttpRequester","url":format!("https://example.invalid/{name}")},
-                    "record_selector":{"type":"RecordSelector","extractor":{"type":"DpathExtractor","field_path":["items"]}}},
-                "schema_loader":{"type":"InlineSchemaLoader","schema":{
-                    "type":"object","required":["id"],"properties":{"id":{"type":"integer"}}}}
+                "name": name, "path": name, "records_path": ["items"],
+                "schema": {
+                    "type": "object", "required": ["id"],
+                    "properties": {"id": {"type": "integer"}}
+                }
             })
         })
         .collect();
     let source = serde_json::json!({
-        "type":"DeclarativeSource", "version":"7.28.0",
-        "check":{"type":"CheckStream","stream_names":[names[0]]},
-        "streams":streams
+        "api_version": "runnel/v1", "kind": "manifest", "id": "lease-clock", "version": "0.1.0",
+        "base_url": "https://example.invalid/",
+        "check": {"stream_names": [names[0]]},
+        "streams": streams
     });
     let source = fixture.write("manifest.json", &source.to_string());
     let pipeline_text = names
@@ -216,7 +215,6 @@ fn revive(store: &Store) {
 /// A run that dies right after its claim holds the pipeline until its lease ends: another run, with
 /// the same key or another, is refused inside the lease and plus the tolerated skew, and after it
 /// the same key completes, then a new key, with the view of the first run never touched in between.
-#[cfg(feature = "airbyte-import")]
 #[test]
 fn a_run_that_dies_holding_the_lease_blocks_others_until_the_lease_and_skew_end() {
     let project = project(&["items"]);
@@ -308,7 +306,6 @@ impl HttpPort for Overtaken<'_> {
 
 /// A writer whose clock passes the end of its lease while it extracts, with another run taking over
 /// and committing meanwhile, commits nothing when it resumes: the view stays the takeover's.
-#[cfg(feature = "airbyte-import")]
 #[test]
 fn a_writer_overtaken_past_its_lease_commits_nothing_when_it_resumes() {
     let project = project(&["items"]);
@@ -389,7 +386,6 @@ impl HttpPort for SlowPages<'_> {
 
 /// A run of 140 s (four requests of 35 s) outlives the 90 s lease by renewing it: a rival at 105 s is
 /// refused, and the long run commits every stream.
-#[cfg(feature = "airbyte-import")]
 #[test]
 fn a_run_longer_than_the_lease_renews_it_and_keeps_others_out() {
     let project = project(&["s1", "s2", "s3", "s4"]);
@@ -430,7 +426,6 @@ fn a_run_longer_than_the_lease_renews_it_and_keeps_others_out() {
 /// Recovery that is itself interrupted. After the lease of a dead run, the next attempt dies right
 /// after its first pointer write, which records the old attempt as ended and frees the lease; the
 /// attempt after it runs at once, with no further wait, and completes the run.
-#[cfg(feature = "airbyte-import")]
 #[test]
 fn a_recovery_interrupted_after_it_freed_the_lease_does_not_wait_again() {
     let project = project(&["items"]);

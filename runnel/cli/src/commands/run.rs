@@ -660,7 +660,7 @@ fn print_run_error_with_history(
 #[path = "../../tests/unit/commands/run/tests.rs"]
 mod tests;
 #[cfg(all(test, feature = "gcs", feature = "http"))]
-use runnel_runtime::object::{run_staging_parts, run_with_ports};
+use runnel_runtime::object::run_with_ports;
 
 #[cfg(test)]
 #[path = "../../tests/unit/commands/run/event_tests.rs"]

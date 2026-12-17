@@ -4,7 +4,7 @@ The row control-column contract is defined on one page: [Output contract](../ref
 
 ## Scope
 
-Runnel sources are `kind: manifest` documents (and Airbyte declarative **source** manifests are also accepted as input). Destinations are Runnel-owned adapters configured in YAML; Airbyte's destination runtime protocol (`write`) is not claimed, and byte-for-byte parity with Airbyte-produced files is not a goal.
+Runnel sources are `kind: manifest` documents. Destinations are Runnel-owned adapters configured in YAML.
 
 Runnel's GCS destination writes Runnel-managed logical tables directly as Avro, Parquet, CSV, or ORC objects without requiring a catalog; optional Iceberg catalog publication is available via `--features iceberg` (see [Iceberg destination](iceberg-destination.md)). BigQuery is a separate opt-in adapter (`--features bigquery`) implementing append, overwrite, and key-based deduplication with transactional DML.
 
@@ -28,12 +28,11 @@ and per-stream policy.
 
 For GCS Avro/Parquet, Runnel now maps declared objects, arrays, and unions of
 more than one kind to deterministic, lossless JSON strings in their own columns. An
-optional scalar written as `{type: [null, T]}`, as Airbyte catalogs typically
-write one, is a nullable column of type `T` (a nullable `date-time` is a
+optional scalar written as `{type: [null, T]}` is a nullable column of type `T` (a nullable `date-time` is a
 nullable timestamp), not JSON text, and stays nullable when it is also
 `required`. `{type: T, nullable: true}` means the same and gives the same column,
-for GCS Avro/Parquet, Iceberg and BigQuery. A `date-time` value without an offset (Airbyte's
-`timestamp_without_timezone`) is read as UTC. This typing began with mapping policy v6.
+for GCS Avro/Parquet, Iceberg and BigQuery. A `date-time` value without an offset
+(`timestamp_without_timezone`) is read as UTC. This typing began with mapping policy v6.
 Mapping policy v7 and later (the current one is v9) preserve exact JSON number tokens, including
 integers beyond 2^53 and beyond the signed/unsigned 64-bit ranges, in complex
 columns and `_runnel_data_json`. Object keys are sorted
@@ -52,8 +51,7 @@ Unmapped fields remain in `_runnel_data_json`. This matches the documented GCS n
 the field level, with deterministic key ordering. Declared JSON Schema `date`,
 `time`, and RFC 3339 `date-time` formats are written as typed Avro/Parquet
 logical values; explicit offsets are normalized to UTC for time/timestamp
-fields. Local timestamps without offsets are not inferred from values. This
-does not establish byte-for-byte parity against Airbyte-produced files.
+fields. Local timestamps without offsets are not inferred from values.
 BigQuery needs its own type mapper, where objects and arrays should use
 BigQuery JSON rather than GCS string encoding.
 
@@ -268,8 +266,7 @@ owned by `runnel-core` (`runnel_core::dedup`):
    then current-run rows in response order.
 
 Streams **without a cursor** start at rule 2: a current-run row replaces the
-committed row, and within one run the last row extracted wins. This matches
-Airbyte, which also ranks by cursor first, and it keeps the newest version when
+committed row, and within one run the last row extracted wins. It keeps the newest version when
 an API returns records newest-first. GCS compaction calls the core rule
 directly. The BigQuery planner emits the same order as SQL:
 `ORDER BY <cursor> DESC NULLS LAST, _runnel_source_priority DESC,
@@ -328,7 +325,7 @@ an overwrite mode or a new destination.
 **Unparseable cursors.** A present cursor value that does not parse under its
 declared type fails the run before publication. GCS fails during compaction,
 before it stages a replacement (incremental cursor observation skips a value it
-cannot read, as the CDK does, so compaction is where it fails). BigQuery rejects
+cannot read, so compaction is where it fails). BigQuery rejects
 the row while the record collector maps it, during extraction, before staging
 or any query job. The prior view and the committed cursor stay authoritative.
 Cursor-state semantics are unchanged; the rule only chooses which row a
@@ -441,10 +438,10 @@ partition date can fall back.
 
 ## Values a column cannot hold
 
-As Airbyte destinations do, a value whose JSON type an optional output column
+A value whose JSON type an optional output column
 cannot hold (a string in a `number` column) is written as null, and the record's
-meta column lists it: `{"field": <name>, "change": "NULLED", "reason":
-"DESTINATION_SERIALIZATION_ERROR"}` added to `changes`. On GCS this applies
+metadata column lists it: `{"change_type": "nulled", "field_name": <name>,
+"reason_type": "type_mismatch"}` added to `field_changes`. On GCS this applies
 only to a whole top-level value of the wrong JSON type; a constraint (`enum`,
 `minimum`, `pattern`, `format`), a nested value or a required column
 still fails the record. On BigQuery a value its column
@@ -454,19 +451,3 @@ is still refused). On both, the stream's primary-key and cursor columns, which
 rank deduplicated rows, are never nulled. DuckDB stages source records
 unchanged, so it nulls no value. The mapping identity is unchanged: column
 shapes are the same, and appends stay compatible with history written before.
-
-## Licensing and provenance
-
-The compatibility goal is defined from public behavior and field names. Keep
-Airbyte connector code and ELv2 connector manifests out of distributed Runnel
-artifacts unless a specific license review approves redistribution. Preserve
-the MIT notice for the separately sourced declarative JSON Schema. Avoid
-Airbyte branding in product names and do not imply endorsement. This is an
-engineering risk assessment, not legal advice or a guarantee; obtain counsel's
-review before product distribution.
-
-## Verification and limits
-
-Offline Rust suites verify GCS pointer-based reads, bounded compaction, winner-rule parity across core/GCS/BigQuery planners, format encoding/decoding, and failure injection before and after pointer compare-and-set. BigQuery offline tests verify generated transactional DML and recovery state machines.
-
-Live cloud behavior — exact-generation reads, forced compare-and-set conflicts, and BigQuery native type and transaction execution — requires verification against a real cloud project; emulators and offline evaluators do not substitute for live service behavior. Matching the exact file layout of another tool is not a goal. See [Delivery guarantees](../reference/delivery-guarantees.md) for the current test coverage and known limits of each destination.

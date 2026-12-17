@@ -57,12 +57,12 @@ test_log=$(mktemp)
 {
   cargo test --locked -p runnel-gcs-client --test emulator_gcs --test emulator_uploads -- --ignored --nocapture
   cargo test --locked -p runnel-gcs --test emulator_conformance -- --ignored --nocapture
-  cargo test --locked -p runnel-runtime --features gcs,airbyte-import --test emulator_flat_parts_run -- --ignored --nocapture
+  cargo test --locked -p runnel-runtime --features gcs --test emulator_flat_parts_run -- --ignored --nocapture
   cargo test --locked -p runnel --test audit_regression -- --ignored emulator:: --nocapture
   cargo test --locked -p runnel --test object_store_emulators -- --ignored gcs_proof:: --nocapture
   cargo test --locked -p runnel --test emulator_repair -- --ignored gcs_emulator_repair --nocapture
   cargo test --locked -p runnel --test object_store_emulators -- --ignored drift::gcs --nocapture
-  cargo test --locked -p runnel-ops --features gcs,airbyte-import --test emulator_object_stores -- --ignored gcs:: --nocapture
+  cargo test --locked -p runnel-ops --features gcs --test emulator_object_stores -- --ignored gcs:: --nocapture
   cargo test --locked -p runnel-transform-cli --test emulator_object_stores -- --ignored gcs_emulator_stage --nocapture
   cargo test --locked -p runnel-enrich-cli --test emulator_object_stores -- --ignored gcs_emulator_stage --nocapture
 } 2>&1 | tee "$test_log"

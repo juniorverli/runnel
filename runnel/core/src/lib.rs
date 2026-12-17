@@ -9,8 +9,7 @@
 //!
 //! - `diagnostics`: the structured diagnostics validation reports.
 //! - `document`: reading and parsing configuration documents, and their digests.
-//! - `components`: the pinned Airbyte schema, the runtime component allowlist,
-//!   and per-component semantic rules.
+//! - `components`: the runtime component allowlist and per-component semantic rules.
 //! - `validation`: source, pipeline, and destination configuration checks.
 //! - `load`: `load_pipeline`, which yields a `ValidatedConfiguration`.
 pub mod adapters;
@@ -76,11 +75,6 @@ pub mod transform;
 mod validation;
 
 pub use components::default_component_type;
-#[cfg(feature = "airbyte-import")]
-pub use components::{
-    PINNED_AIRBYTE_CDK_VERSION, pinned_schema, pinned_schema_definition_count,
-    pinned_schema_sha256, schema_component_types,
-};
 pub use diagnostics::{Diagnostic, ValidationFailure};
 pub use documents::{read_document_value, valid_document_id};
 pub use egress::{
@@ -102,9 +96,7 @@ pub use load::{
     load_source_read_with_ports, load_stage, read_pipeline_limits, read_pipeline_source,
     read_stage_limits, resolve_pipeline_blocks,
 };
-#[cfg(feature = "airbyte-import")]
-pub use partial::stream_support;
-pub use partial::{IgnoredCause, IgnoredKind, IgnoredStream, IgnoredStreams, StreamSupport};
+pub use partial::{IgnoredCause, IgnoredKind, IgnoredStream, IgnoredStreams};
 pub use secret_paths::spec_secret_paths;
 
 pub(crate) use components::SUPPORTED_COMPONENTS;

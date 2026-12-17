@@ -2,10 +2,7 @@
 //! `files` block runs against a fake API and a fake file host, and every record's row carries the
 //! outcome of its file. The destination is a directory shared by the runs of a test, so a second
 //! run meets what the first one left.
-#![cfg_attr(not(feature = "airbyte-import"), allow(dead_code, unused_imports))]
 mod common;
-#[path = "../../../dev/test-fixtures/src/native.rs"]
-mod native;
 
 use common::scripted::{Rows, Secrets, Time};
 use runnel_core::execution::{
@@ -62,8 +59,6 @@ fn pipeline(edits: &[(&str, &str)]) -> PathBuf {
         let target = dir.join(to_copy);
         std::fs::create_dir_all(target.parent().unwrap()).unwrap();
         std::fs::write(&target, text).unwrap();
-        // The fixture manifest is in the Airbyte declarative format: Runnel runs its conversion.
-        native::nativize(&target);
     }
     dir.join("pipelines/pipeline.yaml")
 }
@@ -479,7 +474,6 @@ fn native_files_land_only_from_allowed_origins() {
     assert_eq!(world.requested(), ["/a1"]);
 }
 
-#[cfg(feature = "airbyte-import")]
 #[test]
 fn a_run_lands_each_file_and_its_row_carries_the_outcome() {
     let (world, files) = (World::new(&["r1", "r2", "r3"]), Directory::new("lands"));
@@ -531,7 +525,6 @@ fn a_run_lands_each_file_and_its_row_carries_the_outcome() {
     assert_eq!(counts["stored_bytes"], 3 * "audio-bytes-r1".len());
 }
 
-#[cfg(feature = "airbyte-import")]
 #[test]
 fn a_run_killed_between_the_upload_and_the_commit_finds_its_files_reused() {
     let (world, files) = (World::new(&["r1", "r2"]), Directory::new("killed"));
@@ -562,7 +555,6 @@ fn a_run_killed_between_the_upload_and_the_commit_finds_its_files_reused() {
     );
 }
 
-#[cfg(feature = "airbyte-import")]
 #[test]
 fn a_file_without_a_digest_after_a_crash_is_hashed_and_reused_without_a_source_call() {
     let (world, files) = (World::new(&["r1"]), Directory::new("unsealed"));
@@ -584,7 +576,6 @@ fn a_file_without_a_digest_after_a_crash_is_hashed_and_reused_without_a_source_c
     assert_eq!(world.requested().len(), 1);
 }
 
-#[cfg(feature = "airbyte-import")]
 #[test]
 fn a_missing_file_is_a_status_in_its_row_and_the_run_still_succeeds() {
     let (world, files) = (World::new(&["r1", "r2"]), Directory::new("missing"));
@@ -598,7 +589,6 @@ fn a_missing_file_is_a_status_in_its_row_and_the_run_still_succeeds() {
     assert_eq!(outcome.report["files"]["0"]["counts"]["missing"], 1);
 }
 
-#[cfg(feature = "airbyte-import")]
 #[test]
 fn the_caps_of_the_pipeline_defer_the_files_past_them() {
     let (world, files) = (World::new(&["r1", "r2", "r3"]), Directory::new("caps"));
@@ -626,7 +616,6 @@ fn the_caps_of_the_pipeline_defer_the_files_past_them() {
     assert_eq!(outcome.rows[1]["_runnel_file_reason"], "run_bytes");
 }
 
-#[cfg(feature = "airbyte-import")]
 #[test]
 fn a_destination_that_cannot_hold_files_fails_the_run_before_any_download() {
     struct Bare(Rows);
@@ -655,7 +644,6 @@ fn a_destination_that_cannot_hold_files_fails_the_run_before_any_download() {
     assert!(world.requested().is_empty());
 }
 
-#[cfg(feature = "airbyte-import")]
 #[test]
 fn the_stage_adds_the_file_columns_to_the_output_schema_of_its_stream_only() {
     common::register_objects();

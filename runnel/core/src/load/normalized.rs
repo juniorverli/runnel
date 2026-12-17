@@ -36,17 +36,9 @@ pub(super) fn normalize_block(
     staged.get_mut("config")?.take().as_object().cloned()
 }
 
-/// The keywords that mark a leaf of a configuration schema as a secret. A build with
-/// `airbyte-import` also honours the marker of an Airbyte connection specification.
-#[cfg(feature = "airbyte-import")]
-const SECRET_MARKERS: &[&str] = &[SECRET_MARKER, "airbyte_secret"];
-#[cfg(not(feature = "airbyte-import"))]
-const SECRET_MARKERS: &[&str] = &[SECRET_MARKER];
-
+/// Whether a leaf of a configuration schema carries the secret marker.
 fn secret(schema: &Value) -> bool {
-    SECRET_MARKERS
-        .iter()
-        .any(|key| schema.get(*key) == Some(&Value::Bool(true)))
+    schema.get(SECRET_MARKER) == Some(&Value::Bool(true))
 }
 
 fn redact(schema: &Value, config: &mut Map<String, Value>, depth: usize) {
@@ -86,22 +78,6 @@ mod tests {
         assert_eq!(
             redacted_config(&source, &pipeline),
             json!({"token": "[redacted]", "auth": {"key": "[redacted]", "name": "n"}, "region": "eu"})
-        );
-    }
-
-    /// A build that reads the Airbyte declarative format also honours the marker of its
-    /// connection specification.
-    #[cfg(feature = "airbyte-import")]
-    #[test]
-    fn the_marker_of_an_imported_specification_is_a_secret() {
-        let source = json!({"spec": {"connection_specification": {"properties": {
-            "key": {"type": "string", "airbyte_secret": true},
-            "region": {"type": "string"}
-        }}}});
-        let pipeline = json!({"config": {"key": "k-1", "region": "eu"}});
-        assert_eq!(
-            redacted_config(&source, &pipeline),
-            json!({"key": "[redacted]", "region": "eu"})
         );
     }
 

@@ -1,10 +1,8 @@
 # Source execution
 
 Runnel reads a manifest (`kind: manifest`) and executes it in its own Rust runtime: there is no
-per-API code. An Airbyte declarative manifest can be converted with
-`runnel manifest import --from airbyte` (a build with the `airbyte-import` feature); a build without the feature reads
-Runnel manifests only. The components the engine accepts and the
-limits of each are in the [pinned compatibility matrix](compatibility/airbyte-cdk-v7.45.0.md).
+per-API code. The components the engine accepts and the
+limits of each are in the [native manifest coverage](reference/native-manifest-coverage.md).
 A component the runtime does not execute fails preflight, before any source or destination
 effect.
 
@@ -48,16 +46,16 @@ their own bounded extraction. Only `run` publishes destination output
 and advances committed state. Source manifests are never rewritten. Secret
 values are resolved through the secret adapter and are not included in reports
 or lifecycle logs. Authentication support is deliberately bounded; consult the
-matrix rather than assuming every Airbyte authenticator is supported.
+[native manifest coverage](reference/native-manifest-coverage.md) rather than assuming every authenticator is supported.
 
 ## Retry and resource bounds
 
 Requests, pages, records, response bytes, partitions, retries, retry delay, and
 elapsed time have explicit run limits. A retry occurs when an approved response
-rule selects it or, for a status no rule matched, as the CDK's default error
-mapping does (408, 429, 500, 502, 503, 504, and a request that got no answer),
+rule selects it or, for a status no rule matched, by the default error
+mapping (408, 429, 500, 502, 503, 504, and a request that got no answer),
 within the run's retry limits; any other failure, a redirect included, fails.
-The CDK's fallback also retries an unmapped status such as 409, 422, 501 or
+The fallback also retries an unmapped status such as 409, 422, 501 or
 520 to 530, but Runnel fails 410, 413, 414 and 415 at once, and a certificate
 error, because waiting cannot fix them.
 The default run budget is twenty retries, never more than five for one request,
@@ -65,10 +63,10 @@ and 30 seconds of cumulative retry wait. A pipeline may explicitly raise the
 run budgets to 1,000 retries and 3,600 seconds; the request, elapsed-time and
 per-request handler limits (five retries) still apply independently. A 429 or
 503 with a `Retry-After` waits that long, within these budgets. Otherwise the
-default backoff waits 1, 2, 4, 8 and 16 seconds, as the pinned CDK source does,
+default backoff waits 1, 2, 4, 8 and 16 seconds,
 plus up to 20 percent of jitter; under the default 30-second budget the fifth
 wait does not fit and ends the request.
-Unlike the CDK, one request waits at most 300 seconds. Backoff,
+One request waits at most 300 seconds. Backoff,
 request counts, response sizes, and waits are bounded by the run's configured
 limits. A decoded page reaches the sink only after the full response page has
 been decoded and validated.
@@ -84,7 +82,7 @@ affected. See [Delivery guarantees](reference/delivery-guarantees.md).
 
 Incremental runs start from the last committed Runnel cursor. A record without
 a readable cursor value (missing, null, or not in the cursor's formats) is still
-synced and does not move the cursor, as in the CDK. Candidate cursor
+synced and does not move the cursor. Candidate cursor
 values are published only with the destination commit, so a failure before
 commit leaves the old checkpoint authoritative. A subsequent attempt may replay
 source data since that checkpoint; Runnel does not promise to resume at the
@@ -103,8 +101,7 @@ next appears. With more live partitions than fit, the quietest are dropped and
 re-read in full on every run: records then repeat on every run, which an
 `append_deduped` destination absorbs and a plain `append` one keeps, but none
 is skipped. Every stream's state shares the commit pointer's 1 MiB, so many
-such substreams on one pipeline can still fill it. (The CDK switches to one
-global cursor past 10,000 partitions; Runnel does not.)
+such substreams on one pipeline can still fill it. Runnel keeps one cursor for each partition and does not switch to a global one.
 
 A pipeline with `commit_granularity: window` (one incremental stream that
 is not a child and has no partition routers, with a stepped datetime cursor, on
@@ -125,8 +122,8 @@ Manifest lists those objects under `checkpoint_outputs` (oldest first; also in
 `runnel run --json`), apart from `outputs` and `counts`, which describe the final
 commit, so the manifests list every object a run made visible, a failed run's
 included. When the cursor declares an
-`end_time_option`, a window's checkpoint is its end, records or not, as the CDK
-commits a slice's end; a quiet stretch still moves the cursor, and the cursor
+`end_time_option`, a window's checkpoint is its end, records or not;
+a quiet stretch still moves the cursor, and the cursor
 can reach the run's clock (use a lookback for sources that index records late).
 The resume is inclusive: a run asks its source again for the committed cursor
 value, so the records at that value come back. Every incremental `append`
@@ -180,12 +177,8 @@ gaps.
 
 ## Compatibility and verification limits
 
-The runtime supports a pinned, explicit subset of the Airbyte declarative components, whether they arrive in an Airbyte manifest (converted with `runnel manifest import --from airbyte`) or in a Runnel manifest. The runtime runs Runnel manifests only.
-It does not run Airbyte Python/Java connector code, and it does not speak the
-Airbyte Protocol: no command reads or writes Airbyte messages, and Runnel is not
-packaged as an Airbyte connector. What it converts, in a build with the `airbyte-import` feature, is a manifest
-(`runnel manifest import --from airbyte`) and an exported cursor state
-(`runnel state import`). Local tests cover BigQuery publication through injected
+The runtime supports an explicit subset of declarative components, and it runs Runnel manifests only.
+It runs no connector code of any language. Local tests cover BigQuery publication through injected
 clients; successful live provider access has not been verified.
 
 Offline fixtures and compile-checked conformance cases are not proof of live

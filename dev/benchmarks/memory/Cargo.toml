@@ -8,10 +8,6 @@ publish = false
 description = "Offline peak-heap measurement of each sync mode and the Linux cgroup gate workloads. Test-only."
 
 [features]
-# The shared test fixtures convert a manifest in the Airbyte declarative format with the importer
-# of `runnel-core`, which this crate always enables on its own dependency.
-default = ["airbyte-import"]
-airbyte-import = []
 # The shared test helpers of `runnel-core` (`runnel/core/tests/common`) name this feature for the
 # helper that encodes protobuf bodies. The benchmark never enables it and does not depend on the
 # crates that helper needs; the line only declares the name the helpers check.
@@ -44,9 +40,7 @@ reqwest.workspace = true
 url.workspace = true
 md5.workspace = true
 rcgen.workspace = true
-# The workloads convert Airbyte-format manifests with the importer; the benchmark is a measurement tool that
-# is never shipped, so it enables the feature on its own dependency.
-runnel-core = { path = "../../../runnel/core", features = ["airbyte-import"] }
+runnel-core = { path = "../../../runnel/core" }
 runnel-formats = { path = "../../../common/formats" }
 runnel-gcs = { path = "../../../providers/gcp/gcs", default-features = false }
 runnel-gcs-client = { path = "../../../providers/gcp/gcs-client" }

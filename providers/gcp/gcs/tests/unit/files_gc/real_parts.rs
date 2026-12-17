@@ -58,9 +58,6 @@ fn documents(format: &str) -> Documents {
         std::fs::create_dir_all(target.parent().unwrap()).unwrap();
         std::fs::copy(source.join(name), target).unwrap();
     }
-    // The manifest of the fixture is in the Airbyte format: the importer converts it to the
-    // Runnel manifest the pipeline names.
-    crate::fixture_native::nativize_as(&directory.join(FIXTURE_FILES[0]), "memos");
     // The destination block names the bucket and the format of the case, and the prefix below the
     // bucket is the pipeline's.
     let path = directory.join(FIXTURE_FILES[1]);

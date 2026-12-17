@@ -643,7 +643,7 @@
         "manifest",
         "import"
       ],
-      "about": "Convert a manifest written in another format to a Runnel manifest",
+      "about": "Derive a draft Runnel manifest from an OpenAPI 3 document, offline",
       "takes_documents": [
         "source_manifest:writes"
       ],
@@ -657,7 +657,6 @@
           "value_name": "FROM",
           "value_type": "string",
           "possible_values": [
-            "airbyte",
             "openapi"
           ],
           "required": true,
@@ -1544,69 +1543,6 @@
           "required": false,
           "repeatable": false,
           "help": "Must exactly match --stream-key to confirm this reset"
-        }
-      ]
-    },
-    {
-      "path": [
-        "state",
-        "import"
-      ],
-      "about": "Validate a state exported from another format and import it into a pipeline",
-      "takes_documents": [
-        "pipeline:reads"
-      ],
-      "effect": "changes_state",
-      "reaches": [
-        "destination"
-      ],
-      "arguments": [
-        {
-          "long": "--from",
-          "value_name": "FROM",
-          "value_type": "string",
-          "possible_values": [
-            "airbyte"
-          ],
-          "required": true,
-          "repeatable": false,
-          "help": "Format of the state file"
-        },
-        {
-          "long": "--state-file",
-          "value_name": "STATE_FILE",
-          "value_type": "path",
-          "required": true,
-          "repeatable": false,
-          "help": "The exported state, a JSON file"
-        },
-        {
-          "long": "--pipeline",
-          "value_name": "PIPELINE",
-          "value_type": "path",
-          "required": false,
-          "repeatable": false,
-          "help": "Pipeline document; it names its source and destination"
-        },
-        {
-          "long": "--dry-run",
-          "value_type": "boolean",
-          "required": false,
-          "repeatable": false,
-          "help": "Validate locally without contacting the configured control store"
-        },
-        {
-          "long": "--replace",
-          "value_type": "boolean",
-          "required": false,
-          "repeatable": false,
-          "help": "Replace the state that imported streams already have"
-        },
-        {
-          "long": "--json",
-          "value_type": "boolean",
-          "required": false,
-          "repeatable": false
         }
       ]
     },

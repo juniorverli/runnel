@@ -1,7 +1,6 @@
 //! A Source's `network.allow_hosts` names the private hosts that source may reach. It is a Source
 //! field: validated offline, carried through the three-document form, read before the
 //! pipeline loads, and declared by the source schema.
-#![cfg_attr(not(feature = "airbyte-import"), allow(dead_code, unused_imports))]
 #[path = "../../../dev/test-fixtures/src/pipeline.rs"]
 mod fixture_pipeline;
 
@@ -30,24 +29,17 @@ fn write(path: &Path, text: &str) -> PathBuf {
 
 fn manifest() -> String {
     json!({
-        "type": "DeclarativeSource",
-        "version": "7.28.0",
-        "check": {"type": "CheckStream", "stream_names": ["items"]},
+        "api_version": "runnel/v1",
+        "kind": "manifest",
+        "id": "egress-source",
+        "version": "0.1.0",
+        "base_url": "https://example.invalid/",
+        "check": {"stream_names": ["items"]},
         "streams": [{
-            "type": "DeclarativeStream",
             "name": "items",
-            "retriever": {
-                "type": "SimpleRetriever",
-                "requester": {"type": "HttpRequester", "url": "https://example.invalid/items"},
-                "record_selector": {
-                    "type": "RecordSelector",
-                    "extractor": {"type": "DpathExtractor", "field_path": ["items"]}
-                }
-            },
-            "schema_loader": {
-                "type": "InlineSchemaLoader",
-                "schema": {"type": "object", "properties": {"id": {"type": "integer"}}}
-            }
+            "path": "items",
+            "records_path": ["items"],
+            "schema": {"type": "object", "properties": {"id": {"type": "integer"}}}
         }]
     })
     .to_string()
@@ -83,14 +75,12 @@ fn validate_with(name: &str, hosts: Value) -> Result<(), ValidationFailure> {
     fixture_pipeline::load(&source, &pipeline, &destination).map(|_| ())
 }
 
-#[cfg(feature = "airbyte-import")]
 #[test]
 fn a_pipeline_that_names_its_hosts_validates() {
     validate_with("validates", json!(["intranet.example.com", "10.1.2.3"]))
         .unwrap_or_else(|failure| panic!("the pipeline must validate: {failure}"));
 }
 
-#[cfg(feature = "airbyte-import")]
 #[test]
 fn a_malformed_host_is_reported_at_its_entry_and_nothing_else_is() {
     let failure =

@@ -1,9 +1,6 @@
-//! The manifest component inventory: the pinned Airbyte schema, the runtime
-//! component allowlist, recursive component inspection, and the semantic
-//! rules approved components must satisfy.
+//! The manifest component inventory: the runtime component allowlist, recursive component
+//! inspection, and the semantic rules approved components must satisfy.
 use crate::diagnostics::{Diagnostic, diagnostic};
-#[cfg(feature = "airbyte-import")]
-use crate::document::sha256;
 use crate::execution::{
     AuthIssue, BackoffIssue, BudgetIssue, api_key_in_body, auth_check, backoff_count_ok,
     check_api_budget, check_backoff, effective_authenticator, selected_authenticator,
@@ -11,225 +8,25 @@ use crate::execution::{
 };
 use crate::manifest;
 use crate::validation::config_reference_path;
-#[cfg(feature = "airbyte-import")]
-use jsonschema::Validator;
 use serde_json::{Map, Value};
 use std::collections::BTreeSet;
-#[cfg(feature = "airbyte-import")]
-use std::sync::OnceLock;
 
 mod oauth;
 
-#[cfg(feature = "airbyte-import")]
-const SCHEMA_YAML: &str =
-    include_str!("../schema/airbyte-cdk-v7.45.0-declarative-component-schema.yaml");
-#[cfg(feature = "airbyte-import")]
-const SCHEMA_JSON: &str =
-    include_str!("../schema/airbyte-cdk-v7.45.0-declarative-component-schema.json");
-/// Airbyte CDK release used by the embedded declarative component schema.
-#[cfg(feature = "airbyte-import")]
-pub const PINNED_AIRBYTE_CDK_VERSION: &str = "7.45.0";
-#[cfg(all(test, feature = "airbyte-import"))]
-const COMPATIBILITY_MATRIX: &str =
-    include_str!("../../../docs/compatibility/airbyte-cdk-v7.45.0.md");
-
 mod table;
-#[cfg(all(test, feature = "airbyte-import"))]
-pub(crate) use table::REFUSED_COMPONENTS;
 pub(crate) use table::{SUPPORTED_COMPONENTS, is_known_component};
 
-/// The findings of the passes that open every load of a component graph: with `airbyte-import`, the
-/// pinned schema of the Airbyte CDK first, and in every build the component table. An `Err` is a
-/// resource of the build that cannot be read.
-pub(crate) fn graph_findings(source: &Value) -> Result<Vec<Diagnostic>, Diagnostic> {
-    #[cfg(feature = "airbyte-import")]
-    let mut errors = {
-        let (_, validator) = schema_validator()?;
-        validate_source_schema(source, validator)
-    };
-    #[cfg(not(feature = "airbyte-import"))]
+/// The findings of the pass that opens every load of a component graph: the component table.
+pub(crate) fn graph_findings(source: &Value) -> Vec<Diagnostic> {
     let mut errors = Vec::new();
     inspect_components(source, "", &mut errors);
-    Ok(errors)
-}
-
-#[cfg(feature = "airbyte-import")]
-/// The immutable embedded schema and validator are shared across both validation stages.
-/// Cache failures too, so a broken embedded resource has one stable diagnostic.
-fn parsed_schema() -> Result<&'static Value, Diagnostic> {
-    static SCHEMA: OnceLock<Result<Value, Diagnostic>> = OnceLock::new();
-    SCHEMA
-        .get_or_init(|| {
-            serde_json::from_str(SCHEMA_JSON).map_err(|_| {
-                diagnostic(
-                    "RNL-SCHEMA-INVALID",
-                    "schema",
-                    "",
-                    "The pinned Airbyte schema resource is invalid.",
-                )
-            })
-        })
-        .as_ref()
-        .map_err(Clone::clone)
-}
-
-#[cfg(feature = "airbyte-import")]
-pub(crate) fn schema_validator() -> Result<(&'static Value, &'static Validator), Diagnostic> {
-    static VALIDATOR: OnceLock<Result<Validator, Diagnostic>> = OnceLock::new();
-    let schema = parsed_schema()?;
-    let validator = VALIDATOR
-        .get_or_init(|| {
-            jsonschema::validator_for(schema).map_err(|_| {
-                diagnostic(
-                    "RNL-SCHEMA-INVALID",
-                    "schema",
-                    "",
-                    "The pinned Airbyte schema cannot be compiled.",
-                )
-            })
-        })
-        .as_ref()
-        .map_err(Clone::clone)?;
-    Ok((schema, validator))
-}
-
-#[cfg(feature = "airbyte-import")]
-pub(crate) fn validate_source_schema(source: &Value, validator: &Validator) -> Vec<Diagnostic> {
-    let source = &with_protobuf_decoder_stand_ins(source);
-    let source = &with_download_target_extractor(source);
-    validator
-        .iter_errors(source)
-        .take(100)
-        .map(|error| {
-            diagnostic(
-                "RNL-MANIFEST-SCHEMA-INVALID",
-                "source",
-                error.instance_path().to_string(),
-                "Source manifest does not conform to the pinned Airbyte declarative schema.",
-            )
-        })
-        .collect()
-}
-
-#[cfg(feature = "airbyte-import")]
-/// The pinned schema lists the decoders of the Airbyte CDK, and a `ProtobufDecoder` is not one of
-/// them: it is Runnel's own, and the compiler (`execution::decode`) is what decides whether its
-/// fields are right. The schema check sees a `JsonDecoder` in its place, wherever it sits (a
-/// stream's decoder, or one inside a `gzip` or `zip` decoder).
-fn with_protobuf_decoder_stand_ins(source: &Value) -> std::borrow::Cow<'_, Value> {
-    fn holds(value: &Value) -> bool {
-        match value {
-            Value::Object(object) => {
-                object.get("type").and_then(Value::as_str) == Some("ProtobufDecoder")
-                    || object.values().any(holds)
-            }
-            Value::Array(items) => items.iter().any(holds),
-            _ => false,
-        }
-    }
-    fn replace(value: &mut Value) {
-        match value {
-            Value::Object(object) => {
-                if object.get("type").and_then(Value::as_str) == Some("ProtobufDecoder") {
-                    *value = serde_json::json!({"type": "JsonDecoder"});
-                } else {
-                    object.values_mut().for_each(replace);
-                }
-            }
-            Value::Array(items) => items.iter_mut().for_each(replace),
-            _ => {}
-        }
-    }
-    if !holds(source) {
-        return std::borrow::Cow::Borrowed(source);
-    }
-    let mut source = source.clone();
-    replace(&mut source);
-    std::borrow::Cow::Owned(source)
-}
-
-#[cfg(feature = "airbyte-import")]
-/// The pinned schema requires a `download_target_extractor` of every file uploader. A requester
-/// that builds the URL from the record has no download target for one to read, so the schema
-/// check sees a stand-in there; `FileUploader::parse` decides whether the extractor is right.
-fn with_download_target_extractor(source: &Value) -> std::borrow::Cow<'_, Value> {
-    let lacks = |stream: &Value| {
-        stream
-            .get("file_uploader")
-            .and_then(Value::as_object)
-            .is_some_and(|uploader| !uploader.contains_key("download_target_extractor"))
-    };
-    let Some(streams) = source.get("streams").and_then(Value::as_array) else {
-        return std::borrow::Cow::Borrowed(source);
-    };
-    if !streams.iter().any(lacks) {
-        return std::borrow::Cow::Borrowed(source);
-    }
-    let mut source = source.clone();
-    for stream in source["streams"].as_array_mut().into_iter().flatten() {
-        if lacks(stream) {
-            stream["file_uploader"]["download_target_extractor"] =
-                serde_json::json!({"type": "DpathExtractor", "field_path": []});
-        }
-    }
-    std::borrow::Cow::Owned(source)
-}
-
-#[cfg(feature = "airbyte-import")]
-/// The embedded pinned CDK declarative schema, parsed. For maintainer
-/// tooling (for example the catalog usage inventory). Runtime validation borrows
-/// the same cached value; this owned API returns a copy for callers to edit.
-pub fn pinned_schema() -> Value {
-    parsed_schema()
-        .expect("embedded pinned Airbyte schema is valid YAML")
-        .clone()
-}
-
-#[cfg(feature = "airbyte-import")]
-/// Number of definitions in the embedded pinned declarative component schema.
-pub fn pinned_schema_definition_count() -> usize {
-    pinned_schema()
-        .get("definitions")
-        .and_then(Value::as_object)
-        .map_or(0, serde_json::Map::len)
-}
-
-#[cfg(feature = "airbyte-import")]
-/// SHA-256 of the embedded pinned schema artifact bytes.
-pub fn pinned_schema_sha256() -> String {
-    sha256(SCHEMA_YAML.as_bytes())
-}
-
-#[cfg(feature = "airbyte-import")]
-/// Every `type` value a component in the pinned schema can declare. This is the
-/// same set preflight uses to recognise typed components.
-pub fn schema_component_types() -> BTreeSet<String> {
-    component_types(&pinned_schema())
+    errors
 }
 
 /// The component type preflight assigns to an object without `type` found in
 /// `field` of a `parent` component, when there is one.
 pub fn default_component_type(parent: &str, field: &str) -> Option<&'static str> {
     manifest::default_type(parent, field)
-}
-
-#[cfg(feature = "airbyte-import")]
-pub(crate) fn component_types(schema: &Value) -> BTreeSet<String> {
-    schema
-        .get("definitions")
-        .and_then(Value::as_object)
-        .into_iter()
-        .flatten()
-        .flat_map(|(_, definition)| {
-            definition
-                .pointer("/properties/type/enum")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-                .map(str::to_owned)
-        })
-        .collect()
 }
 
 pub(crate) fn inspect_components(value: &Value, path: &str, errors: &mut Vec<Diagnostic>) {
@@ -454,8 +251,7 @@ fn config_validation_failed(errors: &mut Vec<Diagnostic>) {
     ));
 }
 
-/// Resolve a bounded dpath subset; missing keys skip validation, as in the
-/// Airbyte CDK. A wildcard visits object values and array elements.
+/// Resolve a bounded dpath subset; missing keys skip validation. A wildcard visits object values and array elements.
 fn config_values_at_path<'a>(
     value: &'a Value,
     path: &[&str],
@@ -1045,7 +841,7 @@ fn config_url_renders_https(
     let Ok(template) = crate::expression::Template::parse(url) else {
         return false;
     };
-    // Filters and `or` are the CDK's own Jinja; the rendered URL is what is checked.
+    // Filters and `or` are template features; the rendered URL is what is checked.
     if !template.config_only() || template.reads_clock() {
         return false;
     }
@@ -1136,7 +932,3 @@ fn has_authorization_header(requester: &Map<String, Value>) -> bool {
 #[cfg(test)]
 #[path = "../tests/unit/components/tests.rs"]
 mod tests;
-
-#[cfg(all(test, feature = "airbyte-import"))]
-#[path = "../tests/unit/components/cache.rs"]
-mod cache_tests;

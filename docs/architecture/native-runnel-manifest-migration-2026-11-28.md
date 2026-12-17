@@ -45,28 +45,26 @@ streams:
 
 ## Loading and auto-detection
 
-A Pipeline document's `source` block names a manifest by ID (resolved under `<bundle>/manifests/<id>/manifest.yaml`) or path, and the loader auto-detects whether the file is a native `api_version: runnel/v1` + `kind: manifest` document or a declarative Airbyte manifest (`type: DeclarativeSource`). First-party HTTP source manifests under `sources/` (such as `sources/pokeapi/manifest.yaml`) are authored in `kind: manifest`.
+A Pipeline document's `source` block names a manifest by ID (resolved under `<bundle>/manifests/<id>/manifest.yaml`) or path, and the loader auto-detects whether the file is a native `api_version: runnel/v1` + `kind: manifest` document. First-party HTTP source manifests under `sources/` (such as `sources/pokeapi/manifest.yaml`) are authored in `kind: manifest`.
 
 ## Compiler seam (M3)
 
 Native manifests compile through a two-stage strategy (see also [ADR-36](../decisions/ADR-36-native-compiler-and-layout.md)):
 
-- **Current implementation (Phase 1 — lowering seam):** `runnel_core::native_manifest::lower` (`runnel/core/src/native_manifest.rs`) validates a `kind: manifest` document against `schemas/runnel-manifest.schema.json` and lowers it into the declarative component graph validated against the embedded Airbyte CDK v7.45.0 schema (`runnel/core/src/components.rs`). From there, native and imported manifests share one resolver, validator, and `ExecutionPlan` compiler.
-- **Planned follow-up (Phase 2 — direct compilation):** compile `kind: manifest` directly to `ExecutionPlan` without an intermediate CDK component graph, leaving Airbyte format handling exclusively in the import converter. This phase is not yet implemented.
+- **Current implementation (Phase 1 — lowering seam):** `runnel_core::native_manifest::lower` (`runnel/core/src/native_manifest.rs`) validates a `kind: manifest` document against `schemas/runnel-manifest.schema.json` and lowers it into the declarative component graph validated against the embedded component schema (`runnel/core/src/components.rs`). From there, one resolver, validator, and `ExecutionPlan` compiler follow.
+- **Planned follow-up (Phase 2 — direct compilation):** compile `kind: manifest` directly to `ExecutionPlan` without an intermediate component graph. This phase is not yet implemented.
 
-## CLI authoring and import tools
+## CLI authoring tools
 
-- `runnel manifest import --from airbyte <in.yaml> [-o <out.yaml>]` converts an Airbyte declarative manifest into a `kind: manifest` YAML document and emits structured diagnostics for unsupported or custom components.
 - `runnel manifest infer-schema` infers stream JSON Schemas from a bounded sample read and writes them to the manifest.
 - `runnel manifest detect-pagination` probes pagination with bounded `GET`-only requests and writes the detected configuration to the manifest.
 - `runnel pipeline create` generates a Pipeline document referencing a source manifest and destination manifest by ID.
 
 ## Compatibility and limits
 
-- **Runtime capability boundary:** because Phase 1 lowers `kind: manifest` into the pinned CDK v7.45.0 component model, every native manifest executes within the supported component subset documented in [Native manifest coverage](../reference/native-manifest-coverage.md) and [Airbyte CDK v7.45.0 compatibility](../compatibility/airbyte-cdk-v7.45.0.md).
-- **Cursor continuity:** migrating an incremental stream from an Airbyte declarative manifest to `kind: manifest` must preserve `cursor_definition_sha256` if existing state is to continue without a state reset.
+- **Runtime capability boundary:** because Phase 1 lowers `kind: manifest` into the engine's component model, every native manifest executes within the supported component subset documented in [Native manifest coverage](../reference/native-manifest-coverage.md).
 - **Non-HTTP sources:** `kind: manifest` covers HTTP API sources only; relational (`sources/postgres`), view (`sources/view`), files (`sources/files`), and Sheets (`sources/sheets`) sources use their own adapter contracts.
 
 ## Internal component model
 
-A native manifest is lowered into an internal component graph before it is compiled, and that graph derives from the declarative component model of the Airbyte CDK at the pinned release (MIT licence; the notice is in [third-party notices](../compatibility/THIRD_PARTY_NOTICES.md)). The graph is an implementation detail of the engine: its component names are not part of the manifest contract. A build without the `airbyte-import` feature recognises the graph's component types from a table of its own and does not embed the CDK schema; a build with the feature embeds the schema, validates the graph against it, and a test keeps the table and the schema in step.
+A native manifest is lowered into an internal component graph before it is compiled, and that graph derives from the declarative component model of the Airbyte CDK at the pinned release (MIT licence; the notice is in [third-party notices](../compatibility/THIRD_PARTY_NOTICES.md)). The graph is an implementation detail of the engine: its component names are not part of the manifest contract.

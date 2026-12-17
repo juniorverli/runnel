@@ -318,13 +318,11 @@ No code path may break these rules. Each has a test in the design note's plan.
 | `runnel repair abandon` | The pointer. | One compare-and-swap that removes the entry, on a pointer no run holds. It takes no lease: while any run holds the pipeline it is refused (`RNL-REPAIR-RUNNING` for the repair's own run, `pipeline_active` for another). |
 | `runnel status --run-id repair-r7-2` | The run as for any run, with `repair_id`. | Nothing. |
 | `runnel state reset` | Unchanged. It clears the live cursor and may release the view identity; it leaves `repairs` as they are. The next repair run then refuses with `RNL-REPAIR-NO-LIVE-CURSOR` or `RNL-REPAIR-IDENTITY-MISMATCH`, and the operator abandons the repair. | Unchanged. |
-| `runnel state import` | Unchanged. It writes `cursor_states` only. | Unchanged. |
 | `runnel run` | It sees `active_run.repair_id` when its claim finds a repair holding the lease. | `repair-yield.json` in that case only. Never `repairs`. |
 | `runnel-ops gc` | Unchanged. Repair objects are in the view and the history like any committed object. | Unchanged. |
 
-There is no `runnel state export`: the commands of `runnel state` are `reset` and `import`. `runnel state import`
-reads a format that has no repair concept, so it neither imports nor clears repair state, and a pointer that holds
-`repairs` keeps them, at version 11, through an import and through a reset. `runnel-ops export` reads the objects
+There is no `runnel state export`: the one command of `runnel state` is `reset`, and a pointer that holds
+`repairs` keeps them, at version 11, through a reset. `runnel-ops export` reads the objects
 the view lists, so it exports the rows a repair added like any other; it never reads `repairs`.
 
 ## Limits
