@@ -859,6 +859,26 @@ fn transport_failure(
     })
 }
 
+/// Whether `request` is refused by origin before its first call: its URL is no safe URL, is not at
+/// an allowed origin, or its scheme is not permitted. The run checks it before it reserves any of
+/// its budget, so a refused file holds nothing.
+#[must_use]
+pub fn origin_refused(policy: &FileFetchPolicy, request: &FileRequest) -> bool {
+    let Some(url) = &request.url else {
+        return false;
+    };
+    let Ok(target) = safe_url(url.expose()) else {
+        return true;
+    };
+    let credentialed = !request.headers.is_empty()
+        && request
+            .credential_origin
+            .as_deref()
+            .and_then(|origin| safe_url(origin).ok())
+            .is_some_and(|origin| origin.origin() == target.origin());
+    !policy.origins.permits(&target) || !plain_http_permitted(policy, &target, credentialed)
+}
+
 /// Whether a hop may use the scheme of `target`. `https` always may; the origin check still applies.
 /// Plain `http` may reach a loopback host, and any other host only when the pipeline lists it in
 /// `insecure_http_hosts` and no credential goes there.
