@@ -1,12 +1,10 @@
-#![cfg_attr(not(feature = "airbyte-import"), allow(dead_code, unused_imports))]
+#![allow(dead_code, unused_imports)]
 #![cfg(all(unix, feature = "http", feature = "localfs"))]
 //! `runnel serve --serve-project` and `runnel validate --serve-project` as a user runs them: two
 //! pipelines whose sources share one `budget_group`, a fake API on loopback and local
 //! destinations, no cloud. The runs execute inside the serve process, so the group's window holds
 //! across both pipelines.
 
-#[path = "support/native.rs"]
-mod native;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
@@ -34,7 +32,7 @@ impl Workspace {
     fn write(&self, name: &str, contents: &str) -> PathBuf {
         let path = self.0.join(name);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(&path, native::native_text(contents)).unwrap();
+        std::fs::write(&path, contents).unwrap();
         path
     }
 }
@@ -307,143 +305,6 @@ impl Drop for Service {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
-}
-
-#[cfg(feature = "airbyte-import")]
-#[test]
-fn a_serve_project_validates_offline_and_names_each_pipeline() {
-    let workspace = Workspace::new("validate");
-    pipeline(&workspace, "frequent", 9, "shared", 30, EVERY_MINUTE);
-    pipeline(
-        &workspace,
-        "dimensions",
-        9,
-        "shared",
-        30,
-        "schedule: \"*/15 * * * *\"",
-    );
-    let path = project(&workspace, &["frequent", "dimensions"], "");
-    let output = validate(&path);
-    assert_eq!(
-        output.status.code(),
-        Some(0),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(report["pipelines"][0]["pipeline_id"], "frequent");
-    assert_eq!(report["pipelines"][0]["cadence_seconds"], 60);
-    assert_eq!(report["pipelines"][1]["cadence_seconds"], 900);
-    assert_eq!(report["pipelines"][1]["budget_group"], "shared");
-}
-
-#[cfg(feature = "airbyte-import")]
-#[test]
-fn validate_refuses_what_would_fail_only_once_runs_start() {
-    let workspace = Workspace::new("refuse");
-    pipeline(&workspace, "first", 9, "shared", 30, EVERY_MINUTE);
-    pipeline(&workspace, "other-limit", 9, "shared", 60, EVERY_MINUTE);
-    pipeline(
-        &workspace,
-        "weekdays",
-        9,
-        "alone",
-        30,
-        "schedule: \"0 9 * * 1-5\"",
-    );
-    let mismatch = project(&workspace, &["first", "other-limit"], "");
-    assert_eq!(
-        first_code(&validate(&mismatch)),
-        "RNL-SERVE-BUDGET-GROUP-MISMATCH"
-    );
-    let duplicate = project(&workspace, &["first", "first"], "");
-    assert_eq!(
-        first_code(&validate(&duplicate)),
-        "RNL-SERVE-PIPELINE-DUPLICATE"
-    );
-    let cron = project(&workspace, &["weekdays"], "");
-    assert_eq!(
-        first_code(&validate(&cron)),
-        "RNL-SERVE-CADENCE-UNSUPPORTED"
-    );
-    // A listed document's own diagnostic keeps its code and gains the entry's place.
-    workspace.write(
-        "broken/pipeline.yaml",
-        "api_version: runnel/v1\nkind: pipeline\n",
-    );
-    let broken = project(&workspace, &["first", "broken"], "");
-    let output = validate(&broken);
-    assert_eq!(output.status.code(), Some(2));
-    let diagnostics: Value = serde_json::from_slice(&output.stderr).unwrap();
-    assert!(
-        diagnostics[0]["path"]
-            .as_str()
-            .unwrap()
-            .starts_with("/pipelines/1"),
-        "{diagnostics}"
-    );
-}
-
-#[cfg(feature = "airbyte-import")]
-#[test]
-fn two_pipelines_in_one_process_share_their_budget_group_and_stop_cleanly() {
-    let workspace = Workspace::new("serve");
-    let api = Api::start();
-    // Two requests a minute for the whole group; each run sends one.
-    pipeline(&workspace, "frequent", api.port, "shared", 2, EVERY_MINUTE);
-    pipeline(
-        &workspace,
-        "dimensions",
-        api.port,
-        "shared",
-        2,
-        EVERY_MINUTE,
-    );
-    let path = project(&workspace, &["frequent", "dimensions"], "");
-    let mut service = Service::start(&path);
-
-    let (status, ready) = service.request("GET", "/readyz");
-    assert_eq!(status, 200, "{ready}");
-    assert_eq!(ready["pipelines"]["frequent"]["ready"], true);
-    assert_eq!(ready["pipelines"]["dimensions"]["ready"], true);
-    assert_eq!(
-        service.request("POST", "/run"),
-        (400, serde_json::json!({"code": "pipeline_required"}))
-    );
-    assert_eq!(
-        service.request("POST", "/run?pipeline=elsewhere"),
-        (404, serde_json::json!({"code": "pipeline_unknown"}))
-    );
-
-    // Three runs, one request each, against a group window of two a minute: the third would wait
-    // past its deadline, so it fails before it sends anything. A timed tick may take one of the
-    // two calls first; the group's total stays two either way.
-    let statuses: Vec<u16> = ["frequent", "frequent", "dimensions"]
-        .iter()
-        .map(|name| service.request("POST", &format!("/run?pipeline={name}")).0)
-        .collect();
-    assert!(statuses.contains(&200), "{statuses:?}");
-    assert!(statuses.contains(&502), "{statuses:?}");
-    assert_eq!(api.requests(), 2, "the group never passes its limit");
-
-    let (code, events) = service.terminate();
-    assert_eq!(code, Some(0));
-    let summary = events
-        .iter()
-        .find(|event| event["event"] == "runnel_serve_summary")
-        .expect("a stopping process logs its summary");
-    assert_eq!(summary["budget_groups"]["shared"]["requests"], 2);
-    let started = ["frequent", "dimensions"]
-        .iter()
-        .map(|name| summary["pipelines"][name]["started"].as_u64().unwrap())
-        .sum::<u64>();
-    assert!(started >= 3, "{summary}");
-    assert!(
-        events
-            .iter()
-            .any(|event| event["event"] == "runnel_serve_shutdown"),
-        "{events:?}"
-    );
 }
 
 #[test]

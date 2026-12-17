@@ -121,7 +121,7 @@ destination_tests=(
   a_second_run_with_a_changed_schema_is_judged_against_the_first_before_anything_is_written
 )
 for test in "${destination_tests[@]}"; do
-  RUNNEL_TEST_POSTGRES_DISPOSABLE=1 RUNNEL_TEST_POSTGRES_PORT="$port" cargo test --locked -p runnel-postgres --features destination,airbyte-import --test destination_db "$test" -- --ignored --exact --nocapture | tee "$test_log"
+  RUNNEL_TEST_POSTGRES_DISPOSABLE=1 RUNNEL_TEST_POSTGRES_PORT="$port" cargo test --locked -p runnel-postgres --features destination --test destination_db "$test" -- --ignored --exact --nocapture | tee "$test_log"
   if ! "$ci_bin" verify-harness "$test_log"; then
     echo "Disposable PostgreSQL gate must execute exactly one passing destination test: $test." >&2
     exit 1

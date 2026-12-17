@@ -465,7 +465,6 @@ mod tests {
                             "enrich_run",
                             "destination_check",
                             "pipeline_create",
-                            "state_import",
                             "repair_run",
                             "repair_abandon",
                             "enrich_cache_prune",

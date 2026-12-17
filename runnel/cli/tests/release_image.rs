@@ -248,8 +248,6 @@ fn release_runtime_inherits_the_licensed_nonroot_base_and_is_the_default() {
     let base = dockerfile.split("FROM base AS ops").next().unwrap();
     assert!(base.contains("USER runnel"));
     assert!(base.contains("org.opencontainers.image.licenses=\"Apache-2.0\""));
-    // The image runs Runnel's own commands: no stage packages it as an Airbyte connector.
-    assert!(!dockerfile.contains("airbyte"));
 }
 
 #[test]

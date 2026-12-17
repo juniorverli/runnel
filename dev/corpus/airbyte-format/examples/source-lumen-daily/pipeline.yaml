@@ -1,8 +1,0 @@
-id: source-lumen-daily
-streams:
-  - name: daily_frames
-    sync_mode: incremental
-config:
-  start_date: '2026-09-01'
-secrets:
-  api_key: projects/runnel-corpus/secrets/lumen-api-key/versions/1

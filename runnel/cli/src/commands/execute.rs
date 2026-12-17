@@ -185,27 +185,6 @@ pub(super) fn mode(check: bool, sample_pages: usize) -> Mode {
     }
 }
 
-#[cfg(all(test, feature = "http", any(feature = "gcs", feature = "bigquery")))]
-#[cfg_attr(not(feature = "airbyte-import"), allow(dead_code))]
-pub(super) fn exercise_loaded(
-    loaded: &runnel_core::ValidatedConfiguration,
-    http: &mut impl HttpPort,
-    secrets: &mut impl SecretPort,
-    clock: &mut impl Clock,
-    limits: &Limits,
-    mode: Mode,
-) -> Result<ExecutionReport, ExecutionError> {
-    exercise_loaded_with_pins(
-        loaded,
-        http,
-        secrets,
-        clock,
-        limits,
-        mode,
-        &Default::default(),
-    )
-}
-
 pub(super) fn exercise_loaded_with_pins(
     loaded: &runnel_core::ValidatedConfiguration,
     http: &mut impl HttpPort,

@@ -1,4 +1,4 @@
-//! `runnel manifest`: import a manifest, print its `config_schema`, and bootstrap helpers.
+//! `runnel manifest`: derive a draft manifest from an OpenAPI document and bootstrap helpers.
 mod create;
 pub(crate) mod detect_pagination;
 mod import;
@@ -24,7 +24,7 @@ pub(crate) struct ManifestArgs {
 pub(crate) enum ManifestCommand {
     /// Write a minimal manifest from flags, offline: base URL, streams and authentication.
     Create(create::CreateArgs),
-    /// Convert a manifest written in another format to a Runnel manifest.
+    /// Derive a draft Runnel manifest from an OpenAPI 3 document, offline.
     Import(import::ImportArgs),
     /// Removed: `runnel source describe <id>` prints the values a manifest asks for.
     #[command(hide = true, disable_help_flag = true)]

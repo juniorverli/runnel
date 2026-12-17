@@ -1,8 +1,0 @@
-type: gcs
-bucket: runnel-corpus-fixture
-prefix: corpus/source-fennel-air
-format: avro
-write_mode: overwrite
-schema:
-  type: object
-  additionalProperties: true

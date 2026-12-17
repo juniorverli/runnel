@@ -13,7 +13,7 @@ readonly BUCKET="${RUNNEL_PROOF_BUCKET:-example-bucket}"
 readonly TAG="${PROOF_TAG:-conf}"
 readonly DATA_PREFIX="e2e-${PROOF_DATA:-conformance}/"
 readonly CONN_PREFIX="runnel-e2e-${TAG}-"
-read -r -a SETS <<<"${PROOF_SETS:-runnel airbyte airbyte-raw}"
+read -r -a SETS <<<"${PROOF_SETS:-runnel runnel-raw}"
 readonly SETS
 CLEAN_SETS=()
 for set in "${SETS[@]}"; do CLEAN_SETS+=("${set}" "derived-${set}"); done

@@ -20,7 +20,6 @@ on:
     # here stops matching a file.
     paths:
       - 'runnel/core/**'
-      - 'runnel/airbyte/**'
       - 'common/http/**'
       - 'common/formats/**'
       - 'common/runtime/**'

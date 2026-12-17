@@ -42,8 +42,6 @@ dev/benchmarks/*
 !dev/benchmarks/reference-run/
 !dev/tools/
 dev/tools/*
-!dev/tools/airbyte-catalog/
-!dev/tools/airbyte-usage/
 !dev/tools/manifest-conformance/
 !dev/tools/openapi-streams/
 !dev/tools/runnel-ci/

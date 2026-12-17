@@ -50,7 +50,7 @@ impl SecretPort for NoSecrets {
 #[test]
 fn real_partition_evictions_survive_duckdb_publication_reload_and_cli_projection() {
     let fixture = FixtureDir::new();
-    // A native manifest: this test runs in builds without the Airbyte importer.
+    // A native manifest.
     let schema =
         json!({"type":"object","properties":{"id":{"type":"integer"},"date":{"type":"string"}}});
     let parent = json!({

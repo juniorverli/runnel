@@ -48,9 +48,8 @@ pub(super) fn run(args: DetectPaginationArgs) -> Result<(), String> {
             .trim_end()
             .to_owned()
     })?;
-    let is_native = manifest.get("kind").and_then(Value::as_str) == Some("manifest");
     let (namespace, stream_name, position) = super::locate_stream(&manifest, &args.stream)?;
-    ensure_get_only_stream(&manifest, position, &stream_name, is_native)?;
+    ensure_get_only_stream(&manifest, position, &stream_name)?;
 
     let limits = Limits {
         pages: 1,
@@ -101,7 +100,7 @@ pub(super) fn run(args: DetectPaginationArgs) -> Result<(), String> {
         "RNL-MANIFEST-DETECT-NON-JSON: first page response is not valid JSON.".to_owned()
     })?;
 
-    let mut detected = detect_paginator(&captured.response_headers, &body_json, is_native);
+    let mut detected = detect_paginator(&captured.response_headers, &body_json);
     if let Some(candidate) = &detected
         && let Some(probe_query) = &candidate.verify_query
         && http.requests_sent < args.max_requests
@@ -123,11 +122,7 @@ pub(super) fn run(args: DetectPaginationArgs) -> Result<(), String> {
                     args.stream
                 )
             })?;
-            if is_native {
-                stream_obj["pagination"] = found.paginator;
-            } else {
-                stream_obj["retriever"]["paginator"] = found.paginator;
-            }
+            stream_obj["pagination"] = found.paginator;
             eprintln!(
                 "detected pagination '{}' for stream '{}' using {} GET request(s)",
                 found.label, args.stream, http.requests_sent
@@ -155,7 +150,6 @@ fn ensure_get_only_stream(
     manifest: &Value,
     position: usize,
     stream_name: &str,
-    is_native: bool,
 ) -> Result<(), String> {
     let stream = manifest
         .get("streams")
@@ -165,31 +159,12 @@ fn ensure_get_only_stream(
             format!("RNL-MANIFEST-STREAM-NOT-FOUND: stream '{stream_name}' is not declared in the manifest.")
         })?;
     let stream = super::resolve_local_ref(manifest, stream);
-    let method = if is_native {
-        stream
-            .get("method")
-            .and_then(Value::as_str)
-            .unwrap_or("GET")
-    } else {
-        let retriever = stream
-            .get("retriever")
-            .map(|r| super::resolve_local_ref(manifest, r))
-            .ok_or_else(|| {
-                format!("RNL-MANIFEST-INVALID: stream '{stream_name}' has no retriever.")
-            })?;
-        let requester = retriever
-            .get("requester")
-            .map(|r| super::resolve_local_ref(manifest, r))
-            .ok_or_else(|| {
-                format!("RNL-MANIFEST-INVALID: stream '{stream_name}' has no requester.")
-            })?;
-        requester
-            .get("http_method")
-            .and_then(Value::as_str)
-            .unwrap_or("GET")
-    }
-    .trim()
-    .to_ascii_uppercase();
+    let method = stream
+        .get("method")
+        .and_then(Value::as_str)
+        .unwrap_or("GET")
+        .trim()
+        .to_ascii_uppercase();
     if method != "GET" {
         return Err(format!(
             "RNL-MANIFEST-DETECT-GET-ONLY: detect-pagination only probes GET streams; stream '{stream_name}' uses {method}."
@@ -323,27 +298,9 @@ struct DetectedPaginator {
     verify_query: Option<Vec<(&'static str, String)>>,
 }
 
-fn detect_paginator(
-    headers: &BTreeMap<String, String>,
-    body: &Value,
-    is_native: bool,
-) -> Option<DetectedPaginator> {
+fn detect_paginator(headers: &BTreeMap<String, String>, body: &Value) -> Option<DetectedPaginator> {
     if has_link_next(headers) {
-        let paginator = if is_native {
-            json!({ "type": "link_header" })
-        } else {
-            json!({
-                "type": "DefaultPaginator",
-                "pagination_strategy": {
-                    "type": "CursorPagination",
-                    "cursor_value": "{{ headers.get('link', {}).get('next', {}).get('url', '') }}",
-                    "stop_condition": "{{ not headers.get('link', {}).get('next', {}).get('url') }}"
-                },
-                "page_token_option": {
-                    "type": "RequestPath"
-                }
-            })
-        };
+        let paginator = json!({ "type": "link_header" });
         return Some(DetectedPaginator {
             label: "Link rel=next",
             paginator,
@@ -352,25 +309,11 @@ fn detect_paginator(
     }
 
     if let Some(expr) = find_next_url_expr(body) {
-        let paginator = if is_native {
-            json!({
-                "type": "next_url",
-                "expression": format!("{{{{ {expr} }}}}"),
-                "stop_condition": format!("{{{{ not {expr} }}}}"),
-            })
-        } else {
-            json!({
-                "type": "DefaultPaginator",
-                "pagination_strategy": {
-                    "type": "CursorPagination",
-                    "cursor_value": format!("{{{{ {expr} }}}}"),
-                    "stop_condition": format!("{{{{ not {expr} }}}}")
-                },
-                "page_token_option": {
-                    "type": "RequestPath"
-                }
-            })
-        };
+        let paginator = json!({
+            "type": "next_url",
+            "expression": format!("{{{{ {expr} }}}}"),
+            "stop_condition": format!("{{{{ not {expr} }}}}"),
+        });
         return Some(DetectedPaginator {
             label: "body next URL",
             paginator,
@@ -379,29 +322,13 @@ fn detect_paginator(
     }
 
     if let Some((expr, param_name, token_val)) = find_cursor_token(body) {
-        let paginator = if is_native {
-            json!({
-                "type": "cursor",
-                "expression": format!("{{{{ {expr} }}}}"),
-                "stop_condition": format!("{{{{ not {expr} }}}}"),
-                "param": param_name,
-                "inject_into": "request_parameter",
-            })
-        } else {
-            json!({
-                "type": "DefaultPaginator",
-                "pagination_strategy": {
-                    "type": "CursorPagination",
-                    "cursor_value": format!("{{{{ {expr} }}}}"),
-                    "stop_condition": format!("{{{{ not {expr} }}}}")
-                },
-                "page_token_option": {
-                    "type": "RequestOption",
-                    "inject_into": "request_parameter",
-                    "field_name": param_name
-                }
-            })
-        };
+        let paginator = json!({
+            "type": "cursor",
+            "expression": format!("{{{{ {expr} }}}}"),
+            "stop_condition": format!("{{{{ not {expr} }}}}"),
+            "param": param_name,
+            "inject_into": "request_parameter",
+        });
         return Some(DetectedPaginator {
             label: "cursor token",
             paginator,
@@ -410,33 +337,13 @@ fn detect_paginator(
     }
 
     if let Some(page_size) = find_offset_limit(body) {
-        let paginator = if is_native {
-            json!({
-                "type": "offset",
-                "page_size": page_size,
-                "offset_param": "offset",
-                "limit_param": "limit",
-                "inject_into": "request_parameter",
-            })
-        } else {
-            json!({
-                "type": "DefaultPaginator",
-                "pagination_strategy": {
-                    "type": "OffsetIncrement",
-                    "page_size": page_size
-                },
-                "page_token_option": {
-                    "type": "RequestOption",
-                    "inject_into": "request_parameter",
-                    "field_name": "offset"
-                },
-                "page_size_option": {
-                    "type": "RequestOption",
-                    "inject_into": "request_parameter",
-                    "field_name": "limit"
-                }
-            })
-        };
+        let paginator = json!({
+            "type": "offset",
+            "page_size": page_size,
+            "offset_param": "offset",
+            "limit_param": "limit",
+            "inject_into": "request_parameter",
+        });
         return Some(DetectedPaginator {
             label: "offset/limit",
             paginator,
@@ -448,29 +355,13 @@ fn detect_paginator(
     }
 
     if let Some((page_param, page_size)) = find_page_increment(body) {
-        let paginator = if is_native {
-            json!({
-                "type": "page_number",
-                "page_size": page_size,
-                "start_page": 1,
-                "page_param": page_param,
-                "inject_into": "request_parameter",
-            })
-        } else {
-            json!({
-                "type": "DefaultPaginator",
-                "pagination_strategy": {
-                    "type": "PageIncrement",
-                    "page_size": page_size,
-                    "start_from_page": 1
-                },
-                "page_token_option": {
-                    "type": "RequestOption",
-                    "inject_into": "request_parameter",
-                    "field_name": page_param
-                }
-            })
-        };
+        let paginator = json!({
+            "type": "page_number",
+            "page_size": page_size,
+            "start_page": 1,
+            "page_param": page_param,
+            "inject_into": "request_parameter",
+        });
         return Some(DetectedPaginator {
             label: "page increment",
             paginator,
@@ -647,7 +538,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn detect_paginator_emits_native_and_airbyte_formats() {
+    fn detect_paginator_emits_the_native_offset_paginator() {
         let headers = BTreeMap::new();
         let body = json!({
             "offset": 0,
@@ -655,18 +546,11 @@ mod tests {
             "data": [{"id": 1}]
         });
 
-        let native = detect_paginator(&headers, &body, true).expect("native offset");
+        let native = detect_paginator(&headers, &body).expect("native offset");
         assert_eq!(native.paginator["type"], "offset");
         assert_eq!(native.paginator["page_size"], 25);
         assert_eq!(native.paginator["offset_param"], "offset");
         assert_eq!(native.paginator["limit_param"], "limit");
         assert!(native.paginator.get("pagination_strategy").is_none());
-
-        let airbyte = detect_paginator(&headers, &body, false).expect("airbyte offset");
-        assert_eq!(airbyte.paginator["type"], "DefaultPaginator");
-        assert_eq!(
-            airbyte.paginator["pagination_strategy"]["type"],
-            "OffsetIncrement"
-        );
     }
 }

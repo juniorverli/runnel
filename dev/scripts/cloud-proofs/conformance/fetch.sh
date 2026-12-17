@@ -9,7 +9,7 @@ readonly WORK="${PROOF_WORK:?}"
 readonly POINTER_PY="${POINTER_PY:?}"
 export GOOGLE_CLOUD_PROJECT="${PROJECT}"
 
-read -r -a SETS <<<"${PROOF_SETS:-runnel airbyte airbyte-raw}"
+read -r -a SETS <<<"${PROOF_SETS:-runnel runnel-raw}"
 for set in "${SETS[@]}"; do
     id="runnel-e2e-${PROOF_TAG:-conf}-${set}"
     dir="${WORK}/dl/${set}"

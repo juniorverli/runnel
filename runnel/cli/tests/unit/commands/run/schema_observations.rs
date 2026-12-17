@@ -45,7 +45,7 @@ fn actual_source_schema_observations_survive_duckdb_publication_reload_reuse_and
     let fixture = FixtureDir::new();
     let source = fixture.write(
         "source.json",
-        // A native manifest: this test runs in builds without the Airbyte importer.
+        // A native manifest.
         &json!({
             "api_version":"runnel/v1", "kind":"manifest", "id":"schema-handoff-source",
             "version":"0.1.0", "base_url":"https://example.invalid/",

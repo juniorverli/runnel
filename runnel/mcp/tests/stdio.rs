@@ -342,22 +342,6 @@ fn runnel_binary() -> PathBuf {
     sibling_binary("runnel")
 }
 
-/// Whether the `runnel` binary next to the server was built with the `airbyte-import` feature, which
-/// the default build leaves out: without it `manifest import --from airbyte` is refused.
-fn importer_compiled() -> bool {
-    let output = std::process::Command::new(runnel_binary())
-        .args([
-            "manifest",
-            "import",
-            "--from",
-            "airbyte",
-            "no-such-file.yaml",
-        ])
-        .output()
-        .expect("run the runnel binary");
-    !String::from_utf8_lossy(&output.stderr).contains("RNL-TYPE-NOT-COMPILED")
-}
-
 /// `--allow-effects` needs an audit log. A session that names none gets one beside the working
 /// directory, so the tests that are not about the log still start.
 fn default_audit_log(dir: &Path, options: &[&str]) -> Vec<String> {
@@ -389,7 +373,6 @@ fn scenario_dir(name: &str) -> PathBuf {
 /// The manifest id of battery fixture `fixture`.
 fn fixture_manifest(fixture: &str) -> &'static str {
     match fixture {
-        "airbyte" => "fase1-items-ab",
         "bearer" => "fase1-bearer",
         "native" => "fase1-items",
         "urlkey" => "fase1-urlkey",
@@ -710,17 +693,7 @@ fn the_texts_of_the_tools_use_the_glossary() {
         let name = format!("tool `{}`", tool["name"].as_str().unwrap());
         let text = serde_json::to_string_pretty(tool).unwrap();
         violations.extend(vocabulary::banned_terms(&name, &text));
-        // The name of the converted format appears only in the two import tools, as the value of
-        // their `from` argument.
-        let imports = matches!(
-            tool["name"].as_str(),
-            Some("manifest_import" | "state_import")
-        );
-        violations.extend(vocabulary::restricted_name(&name, &text, |line| {
-            let line = line.trim();
-            imports
-                && (line == "\"airbyte\"" || line == "\"airbyte\"," || line.contains("(`--from`)"))
-        }));
+        violations.extend(vocabulary::restricted_name(&name, &text, |_| false));
     }
     // The documents and schemas the server hands out name it nowhere.
     let listed = session.request("resources/list", json!({}));
@@ -838,21 +811,19 @@ fn dry_run_discover_and_read_return_the_records_of_the_loopback_source() {
 }
 
 /// The manifest helpers hand back what the command printed: the description of a source, the result of the
-/// declared check, the imported manifest with its report, and, for the two helpers that read
+/// declared check, the derived manifest with its report, and, for the two helpers that read
 /// from the source, the manifest or the diagnostics of the command.
 #[test]
 fn the_manifest_tools_return_what_the_commands_print() {
-    if !importer_compiled() {
-        eprintln!("skipped: the runnel binary was built without the airbyte-import feature");
-        return;
-    }
     let dir = scenario_dir("manifest");
     let source = MockSource::start();
     install(&dir.join("work"), "native", &source);
-    let external = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../cli/tests/fixtures/audit-battery/airbyte")
-        .join(manifest_file("airbyte"));
-    std::fs::copy(external, dir.join("work/external.yaml")).unwrap();
+    // A native manifest is not an OpenAPI 3 document: the command refuses it as input.
+    std::fs::copy(
+        dir.join("work").join(manifest_file("native")),
+        dir.join("work/external.yaml"),
+    )
+    .unwrap();
     let mut session = Session::start(&dir, &[], &[]);
 
     let described = session.call("source_describe", json!({"id": "pokeapi"}));
@@ -869,26 +840,8 @@ fn the_manifest_tools_return_what_the_commands_print() {
     assert_eq!(check["isError"], false, "{check}");
     assert_eq!(check["structuredContent"]["output"]["checked_streams"], 1);
 
-    let imported = session.call(
-        "manifest_import",
-        json!({"from": "airbyte", "input": "external.yaml", "id": "imported-items"}),
-    );
-    assert_eq!(imported["isError"], false, "{imported}");
-    let body = &imported["structuredContent"];
-    assert_eq!(body["report"]["status"], "ok", "{body}");
-    assert_eq!(body["report"]["id"], "imported-items");
-    let manifest = body["manifest"].as_str().expect("the manifest YAML");
-    assert!(manifest.contains("kind: manifest"), "{manifest}");
-    assert!(manifest.contains("id: imported-items"), "{manifest}");
-    // Nothing was written beside the input.
-    let mut files: Vec<String> = std::fs::read_dir(dir.join("work"))
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-        .collect();
-    files.sort();
-    assert_eq!(files, ["external.yaml", "manifests", "pipelines"]);
-    // An OpenAPI 3 document is imported in every build; a file that is not one is refused by the
-    // command, not by the guard.
+    // An OpenAPI 3 document is imported; a file that is not one is refused by the command, not by
+    // the guard.
     write(&dir.join("work"), "orders-openapi.json", ORDERS_OPENAPI);
     let derived = session.call(
         "manifest_import",
@@ -901,6 +854,21 @@ fn the_manifest_tools_return_what_the_commands_print() {
         derived["manifest"]
             .as_str()
             .is_some_and(|text| text.contains("id: orders-api"))
+    );
+    // Nothing was written beside the input.
+    let mut files: Vec<String> = std::fs::read_dir(dir.join("work"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    files.sort();
+    assert_eq!(
+        files,
+        [
+            "external.yaml",
+            "manifests",
+            "orders-openapi.json",
+            "pipelines"
+        ]
     );
     let not_openapi = session.call(
         "manifest_import",
@@ -1135,7 +1103,7 @@ fn a_path_outside_the_working_directory_is_refused() {
     }
     let imported = session.call(
         "manifest_import",
-        json!({"from": "airbyte", "input": "../outside/manifests/fase1-bearer/manifest.yaml"}),
+        json!({"from": "openapi", "input": "../outside/manifests/fase1-bearer/manifest.yaml"}),
     );
     assert_eq!(codes(&imported), ["RNL-MCP-PATH-OUTSIDE-WORKDIR"]);
 
@@ -2036,7 +2004,7 @@ fn every_mcp_tool_argument_set_parses_against_its_real_command() {
         "pipelines/pipeline.yaml",
         "api_version: runnel/v1\nkind: pipeline\nid: probe\nsource:\n  manifest: probe\ndestination:\n  manifest: gcs\n  config:\n    bucket: offline-example\n    format: parquet\n",
     );
-    write(&work, "external.yaml", "not: valid-airbyte\n");
+    write(&work, "external.yaml", "not: valid-openapi\n");
     write(
         &work,
         "pipelines/reset-pipeline.yaml",
@@ -2100,7 +2068,7 @@ fn every_mcp_tool_argument_set_parses_against_its_real_command() {
         ),
         (
             "manifest_import",
-            json!({"from": "airbyte", "input": "external.yaml", "id": "probe"}),
+            json!({"from": "openapi", "input": "external.yaml", "id": "probe"}),
         ),
         (
             "manifest_create",
@@ -2285,10 +2253,6 @@ fn every_mcp_tool_argument_set_parses_against_its_real_command() {
             json!({"pipeline": "pipelines/enrich-pipeline.yaml", "stage": "default"}),
         ),
         ("state_show", json!({"pipeline": "pipelines/pipeline.yaml"})),
-        (
-            "state_import",
-            json!({"pipeline": "pipelines/reset-pipeline.yaml", "from": "airbyte", "state_file": "external.yaml", "dry_run": false, "replace": true, "confirm": "probe-reset:state_import"}),
-        ),
         (
             "ops_attachments_inventory",
             json!({
@@ -2512,7 +2476,6 @@ fn a_read_only_server_offers_and_runs_no_tool_with_an_effect() {
         ),
         ("destination_check", json!({})),
         ("pipeline_create", json!({})),
-        ("state_import", json!({})),
         ("ops_flat_parts", json!({})),
         ("ops_gc", json!({"delete": true})),
         ("ops_history_index", json!({"collect": true, "apply": true})),
@@ -3142,11 +3105,11 @@ fn no_tool_takes_the_audit_log_as_an_argument() {
         ("validate", json!({"pipeline": log.to_str().unwrap()})),
         (
             "manifest_import",
-            json!({"from": "airbyte", "input": "link.yaml"}),
+            json!({"from": "openapi", "input": "link.yaml"}),
         ),
         (
             "manifest_import",
-            json!({"from": "airbyte", "input": "link-of-link.yaml"}),
+            json!({"from": "openapi", "input": "link-of-link.yaml"}),
         ),
     ];
     for (tool, arguments) in &attempts {

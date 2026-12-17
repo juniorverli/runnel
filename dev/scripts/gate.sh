@@ -11,9 +11,6 @@
 #   clippy  cargo clippy on the workspace, all targets, warnings denied
 #   test    cargo test on the workspace
 #   deny    cargo deny check licenses bans sources advisories (needs cargo-deny 0.20.2)
-#   corpus  the five Airbyte-format manifests written in this repository (dev/corpus/airbyte-format):
-#           content and state assertions, then manifest-conformance --execute against the reviewed
-#           baseline. Nothing is downloaded.
 #
 # One more step runs only when it is named:
 #   battery the full profile of the audit regression battery (runnel/cli/tests/audit_regression.rs):
@@ -22,7 +19,7 @@
 #
 # Profiles: `--profile NAME` comes first and takes the place of the full run. It runs `fmt`, `clippy`
 # and `test` for the `runnel` package with the feature set of the profile and nothing else (the
-# steps `deny`, `corpus` and `battery` do not take a profile). Name steps after the profile to run
+# steps `deny` and `battery` do not take a profile). Name steps after the profile to run
 # only those. The profiles are the four of docs/operations/build-features.md:
 #   small       --no-default-features --features http,localfs
 #   default     the default features of the package
@@ -30,7 +27,7 @@
 #   everything  --all-features (links DuckDB)
 # CI never passes `--profile`: without it the gate runs as before.
 #
-# The clippy, test and corpus steps link DuckDB: set DUCKDB_LIB_DIR, and the loader path of your
+# The clippy and test steps link DuckDB: set DUCKDB_LIB_DIR, and the loader path of your
 # platform, to a directory that holds libduckdb 1.5.6 (see CONTRIBUTING.md).
 #
 # Environment:
@@ -41,7 +38,7 @@ cd "$(dirname "$0")/../.."
 
 # The one feature list of the gate. A change that renames a feature updates it here.
 FEATURES=runnel/duckdb,runnel/bigquery,runnel/postgres,runnel/iceberg
-ALL_STEPS=(fmt clippy test deny corpus)
+ALL_STEPS=(fmt clippy test deny)
 # Steps that run only when named.
 EXTRA_STEPS=(battery)
 # The tested profiles, and the steps that take one. A change to a profile updates this list,
@@ -92,17 +89,6 @@ step_test() {
 
 step_deny() {
   run cargo deny check licenses bans sources advisories
-}
-
-step_corpus() {
-  local target=${CARGO_TARGET_DIR:-target} corpus=dev/corpus/airbyte-format
-  run cargo test --locked -p runnel-core --features airbyte-import --test airbyte_corpus
-  run cargo build --locked -p manifest-conformance -p runnel --features "$FEATURES"
-  run "$target/debug/manifest-conformance" --execute \
-    --manifests "$corpus/manifests" \
-    --corpus-provenance "$corpus/provenance.json" \
-    --baseline dev/tools/manifest-conformance/baselines/in-repository-five-strict.json \
-    --report "$target/in-repository-five-conformance.json"
 }
 
 step_battery() {

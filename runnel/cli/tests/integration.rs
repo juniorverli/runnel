@@ -14,13 +14,10 @@
 // line, as they did when each file was its own crate; clippy::duplicate_mod would flag each repeat.
 #![allow(clippy::duplicate_mod)]
 
-#[path = "airbyte_import_refused.rs"]
-mod airbyte_import_refused;
 #[path = "commands_by_noun.rs"]
 mod commands_by_noun;
 #[path = "deployment_contract.rs"]
 mod deployment_contract;
-#[cfg(feature = "airbyte-import")]
 #[path = "destination_refusals.rs"]
 mod destination_refusals;
 #[path = "dockerfile_pins.rs"]
@@ -37,9 +34,6 @@ mod enrich_command;
 mod evidence_page;
 #[path = "examples_validate.rs"]
 mod examples_validate;
-#[cfg(feature = "airbyte-import")]
-#[path = "exit_code_matrix.rs"]
-mod exit_code_matrix;
 #[path = "exit_codes.rs"]
 mod exit_codes;
 #[path = "experimental_destination_notice.rs"]
@@ -62,16 +56,12 @@ mod insecure_http;
 mod limits_in_pipeline;
 #[path = "log_level.rs"]
 mod log_level;
-#[cfg(feature = "airbyte-import")]
-#[path = "manifest.rs"]
-mod manifest;
 #[path = "manifest_bootstrap.rs"]
 mod manifest_bootstrap;
 #[path = "manifest_create.rs"]
 mod manifest_create;
 #[path = "manifest_import_openapi.rs"]
 mod manifest_import_openapi;
-#[cfg(feature = "airbyte-import")]
 #[path = "native_manifest_e2e.rs"]
 mod native_manifest_e2e;
 // `otlp.rs` declares a module `otlp` itself; a module of the same name
@@ -86,15 +76,6 @@ mod pipeline_alone;
 mod pipeline_create;
 #[path = "pipeline_document_identity.rs"]
 mod pipeline_document_identity;
-#[cfg(feature = "airbyte-import")]
-#[path = "raw_files_destinations.rs"]
-mod raw_files_destinations;
-#[cfg(feature = "airbyte-import")]
-#[path = "raw_files_orphans.rs"]
-mod raw_files_orphans;
-#[cfg(feature = "airbyte-import")]
-#[path = "raw_files_run.rs"]
-mod raw_files_run;
 #[path = "release_image.rs"]
 mod release_image;
 #[path = "removed_location_flags.rs"]
@@ -103,16 +84,10 @@ mod removed_location_flags;
 mod repository_hygiene;
 #[path = "runnel_view_dedup.rs"]
 mod runnel_view_dedup;
-#[cfg(feature = "airbyte-import")]
-#[path = "schema_drift_local.rs"]
-mod schema_drift_local;
 #[path = "serve_multi.rs"]
 mod serve_multi;
 #[path = "serve_otlp.rs"]
 mod serve_otlp;
-#[cfg(feature = "airbyte-import")]
-#[path = "serve_readiness.rs"]
-mod serve_readiness;
 #[path = "serve_token_digest.rs"]
 mod serve_token_digest;
 #[path = "sigterm_exit.rs"]
@@ -123,7 +98,6 @@ mod source_conformance;
 mod test_layout;
 #[path = "toolchain_agreement.rs"]
 mod toolchain_agreement;
-#[cfg(feature = "airbyte-import")]
 #[path = "transform_block.rs"]
 mod transform_block;
 #[path = "transform_command.rs"]

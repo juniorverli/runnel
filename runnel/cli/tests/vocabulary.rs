@@ -1,7 +1,6 @@
 //! The vocabulary rule of `docs/reference/glossary.md`. A term the glossary bans may not appear
-//! in the help of a command, in a schema or in a registered diagnostic, and the name "Airbyte"
-//! may appear only where conversion is described: on the line of a `--from` option, in the
-//! diagnostics of the import, and in the import section of the README.
+//! in the help of a command, in a schema or in a registered diagnostic, and the name of the
+//! product the restricted-name rule lists may not appear in any of them or in the README.
 //!
 //! The diagnostics checked are the rows `runnel explain` prints: the summary and the action of
 //! each registered code. Code names are not checked.
@@ -18,17 +17,6 @@ fn repository_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// Crates whose diagnostics describe another product's registry in that product's own words:
-/// the import crate and the maintainer tool that reads the Airbyte connector registry. Their
-/// rows are not checked.
-const IMPORT_CRATES: &[&str] = &["runnel-airbyte", "airbyte-catalog"];
-
-/// The diagnostic family of `runnel manifest import`, whose rows name the format they convert.
-const IMPORT_FAMILY: &str = "import";
-
-/// The README section that describes conversion, and the only one that names Airbyte.
-const IMPORT_SECTION: &str = "## Importing Airbyte manifests";
-
 #[test]
 fn help_of_every_runnel_command_uses_the_glossary() {
     let violations = help_violations(Path::new(env!("CARGO_BIN_EXE_runnel")));
@@ -36,7 +24,7 @@ fn help_of_every_runnel_command_uses_the_glossary() {
 }
 
 #[test]
-fn schemas_use_the_glossary_and_do_not_name_airbyte() {
+fn schemas_use_the_glossary_and_do_not_name_the_restricted_product() {
     let directory = repository_root().join("schemas");
     let mut violations = Vec::new();
     let mut read = 0;
@@ -61,61 +49,22 @@ fn schemas_use_the_glossary_and_do_not_name_airbyte() {
 }
 
 #[test]
-fn registered_diagnostics_use_the_glossary_and_name_airbyte_only_for_the_import() {
+fn registered_diagnostics_use_the_glossary_and_do_not_name_the_restricted_product() {
     let mut violations = Vec::new();
-    let mut exempt_crates = Vec::new();
-    let mut import_rows = 0;
     for entry in runnel_core::diagnostic_registry::registry() {
-        if IMPORT_CRATES.contains(&entry.krate.as_str()) {
-            exempt_crates.push(entry.krate.as_str());
-            continue;
-        }
         let text = format!("{}\n{}", entry.summary, entry.action);
         let name = format!("diagnostic {}", entry.code);
         violations.extend(banned_terms(&name, &text));
-        if entry.family == IMPORT_FAMILY {
-            import_rows += 1;
-        } else {
-            violations.extend(restricted_name(&name, &text, |_| false));
-        }
+        violations.extend(restricted_name(&name, &text, |_| false));
     }
     assert_none("A registered diagnostic", &violations);
-    // An exemption nothing uses any more is removed, so the exemptions can only shrink.
-    for krate in IMPORT_CRATES {
-        assert!(
-            exempt_crates.contains(krate),
-            "no diagnostic of {krate} is registered: remove it from IMPORT_CRATES"
-        );
-    }
-    assert!(
-        import_rows > 0,
-        "no diagnostic of the import family is registered: remove IMPORT_FAMILY"
-    );
 }
 
 #[test]
-fn readme_names_airbyte_only_in_its_import_section() {
+fn readme_does_not_name_the_restricted_product() {
     let readme = fs::read_to_string(repository_root().join("README.md")).unwrap();
-    let start = readme
-        .find(IMPORT_SECTION)
-        .expect("the README has the import section");
-    let length = readme[start + IMPORT_SECTION.len()..]
-        .find("\n## ")
-        .expect("a section follows the import section");
-    let end = start + IMPORT_SECTION.len() + length;
-    let outside = format!("{}\n{}", &readme[..start], &readme[end..]);
-    // A link to the section carries its anchor, which is the section's own name.
-    let violations = restricted_name("README.md outside the import section", &outside, |line| {
-        !line
-            .to_lowercase()
-            .replace("(#importing-airbyte-manifests)", "")
-            .contains(vocabulary::RESTRICTED_NAME)
-    });
+    let violations = restricted_name("README.md", &readme, |_| false);
     assert_none("The README", &violations);
-    assert!(
-        readme[start..end].contains("runnel manifest import --from airbyte"),
-        "the import section shows the command that converts a manifest"
-    );
 }
 
 #[test]
@@ -130,9 +79,12 @@ fn the_checker_reports_each_rule_on_bad_text() {
     assert!(banned[2].starts_with("sample:2: \"adapter\""));
     assert!(banned[3].starts_with("sample:3: \"lowers\""));
 
+    let product = vocabulary::RESTRICTED_NAME;
     let named = restricted_name(
         "sample",
-        "      --from <FROM>  Format of the input [possible values: airbyte]\nAn Airbyte manifest",
+        &format!(
+            "      --from <FROM>  Format of the input [possible values: {product}]\nA {product} manifest"
+        ),
         |line| line.trim_start().starts_with("--from "),
     );
     assert_eq!(named.len(), 1, "{named:#?}");

@@ -4,9 +4,9 @@
 # - `runnel` never lists `runnel-transform`, `runnel-transform-cli` or DataFusion, under the default, the cloud-free
 #   `local` and the `--all-features` builds. `runnel-ops` is held to the same.
 # - `runnel-runtime` (`--all-features`) never lists `runnel-transform`, `runnel-transform-cli`, DataFusion,
-#   `runnel-airbyte`, `runnel` or `runnel-ops`, and `--features gcs` never lists `runnel-http`.
+#   `runnel` or `runnel-ops`, and `--features gcs` never lists `runnel-http`.
 # - `runnel-transform-cli` lists `runnel-transform`, DataFusion, `clap`, `parquet` and `runnel-runtime`, never lists
-#   `runnel-airbyte` or `runnel` (`--all-features`), and never lists `runnel-http` in its default
+#   `runnel` (`--all-features`), and never lists `runnel-http` in its default
 #   (GCS-only) build (`runnel-http` is allowed only behind opt-in `events` or `iceberg` features).
 # - the `runnel-transform` library lists neither `clap` nor `parquet` nor any `runnel-*` crate.
 # - a GCS-only build lists no `runnel-bigquery`, `runnel-pubsub` or `runnel-sheets`: that holds for
@@ -50,30 +50,30 @@ check_absent "runnel all-features build" runnel --all-features
 check_absent "runnel-ops default build" runnel-ops
 check_absent "runnel-ops all-features build" runnel-ops --all-features
 
-# The shared runtime crate stays off transforms, Airbyte, and CLI roots, and gates HTTP behind events/iceberg.
+# The shared runtime crate stays off transforms and CLI roots, and gates HTTP behind events/iceberg.
 runtime_gcs=$(tree_of runnel-runtime --no-default-features --features gcs)
-if grep -Eq '^(runnel-http|runnel-airbyte|runnel|runnel-ops|runnel-transform|runnel-transform-cli|datafusion.*)$' <<<"$runtime_gcs"; then
+if grep -Eq '^(runnel-http|runnel|runnel-ops|runnel-transform|runnel-transform-cli|datafusion.*)$' <<<"$runtime_gcs"; then
   fail "runnel-runtime --features gcs lists forbidden or un-gated dependency"
 fi
 runtime_all=$(tree_of runnel-runtime --all-features)
-if grep -Eq '^(runnel-airbyte|runnel|runnel-ops|runnel-transform|runnel-transform-cli|datafusion.*)$' <<<"$runtime_all"; then
+if grep -Eq '^(runnel|runnel-ops|runnel-transform|runnel-transform-cli|datafusion.*)$' <<<"$runtime_all"; then
   fail "runnel-runtime --all-features lists forbidden dependency"
 fi
-echo "ok: runnel-runtime stays off transforms, Airbyte and CLI roots, and gates runnel-http" >&2
+echo "ok: runnel-runtime stays off transforms and CLI roots, and gates runnel-http" >&2
 
-# Default runnel-transform-cli carries Runnel Transform and DataFusion, with no runnel-http, runnel-airbyte or runnel.
+# Default runnel-transform-cli carries Runnel Transform and DataFusion, with no runnel-http or runnel.
 cli_default=$(tree_of runnel-transform-cli)
-if grep -Eq '^(runnel-http|runnel-airbyte|runnel)$' <<<"$cli_default"; then
-  fail "default runnel-transform-cli lists runnel-http, runnel-airbyte or the runnel package"
+if grep -Eq '^(runnel-http|runnel)$' <<<"$cli_default"; then
+  fail "default runnel-transform-cli lists runnel-http or the runnel package"
 fi
 cli=$(tree_of runnel-transform-cli --all-features)
 grep -Fxq runnel-transform <<<"$cli" || fail "runnel-transform-cli does not list runnel-transform"
 grep -Fxq datafusion <<<"$cli" || fail "runnel-transform-cli does not list datafusion"
 grep -Fxq runnel-runtime <<<"$cli" || fail "runnel-transform-cli does not list runnel-runtime"
-if grep -Eq '^(runnel-airbyte|runnel)$' <<<"$cli"; then
-  fail "runnel-transform-cli --all-features lists runnel-airbyte or the runnel package"
+if grep -Fxq runnel <<<"$cli"; then
+  fail "runnel-transform-cli --all-features lists the runnel package"
 fi
-echo "ok: runnel-transform-cli lists runnel-transform, datafusion and runnel-runtime, gates runnel-http behind features, and omits runnel-airbyte/runnel" >&2
+echo "ok: runnel-transform-cli lists runnel-transform, datafusion and runnel-runtime, gates runnel-http behind features, and omits runnel" >&2
 
 # The library is third-party only: the developer CLI's clap and parquet live in runnel-transform-cli.
 # The tree names the library itself first; its own name is not a dependency.
