@@ -81,25 +81,17 @@ fn rendered(output: &Output) -> String {
 // Offline validation of the documents
 // ---------------------------------------------------------------------------------------------
 
-const SOURCE_FOR_VALIDATION: &str = "type: DeclarativeSource
+const SOURCE_FOR_VALIDATION: &str = "api_version: runnel/v1
+kind: manifest
+id: items-api
 version: 0.1.0
-check: {type: CheckStream, stream_names: [items]}
+base_url: https://example.invalid/
+check: {stream_names: [items]}
 streams:
-  - type: DeclarativeStream
-    name: items
-    retriever:
-      type: SimpleRetriever
-      requester:
-        type: HttpRequester
-        url: https://example.invalid/items
-        http_method: GET
-        authenticator: {type: NoAuth}
-      record_selector:
-        type: RecordSelector
-        extractor: {type: DpathExtractor, field_path: []}
-    schema_loader:
-      type: InlineSchemaLoader
-      schema: {type: object}
+  - name: items
+    path: items
+    records_path: []
+    schema: {type: object}
 ";
 const PIPELINE_FOR_VALIDATION: &str =
     "id: local-test\nstreams:\n  - name: items\n    sync_mode: full_refresh\n";
@@ -163,6 +155,90 @@ fn codes(report: &Value) -> Vec<(String, String)> {
         .unwrap_or_default()
 }
 
+#[test]
+fn validate_accepts_an_absolute_path_and_touches_no_file() {
+    let workspace = Workspace::new("validate-ok");
+    let store = workspace.0.join("not-created-by-validate");
+    let (code, report) = validate(
+        &workspace,
+        &destination_document(&format!("path: {}\n", store.display())),
+    );
+    assert_eq!(code, Some(0), "{report}");
+    assert!(!store.exists(), "validation is offline and creates nothing");
+}
+
+#[test]
+fn validate_refuses_a_missing_path_with_a_clear_diagnostic() {
+    let workspace = Workspace::new("validate-missing");
+    let (code, report) = validate(&workspace, &destination_document(""));
+    assert_eq!(code, Some(2), "{report}");
+    assert_eq!(
+        codes(&report),
+        [(
+            "RNL-VALUE-REQUIRED".to_owned(),
+            "/destination/config/path".to_owned()
+        )]
+    );
+    let message = report["diagnostics"][0]["message"].as_str().unwrap();
+    assert!(message.contains("path"), "{message}");
+}
+
+#[test]
+fn validate_resolves_a_relative_path_against_the_destination_yaml() {
+    let workspace = Workspace::new("validate-relative");
+    for path in ["data/raw", "./raw"] {
+        let (code, report) = validate(
+            &workspace,
+            &destination_document(&format!("path: {path}\n")),
+        );
+        assert_eq!(code, Some(0), "{path}: {report}");
+        assert!(!workspace.0.join("data").exists());
+    }
+    let (code, report) = validate(&workspace, &destination_document("path: ../raw\n"));
+    assert_eq!(code, Some(2), "{report}");
+}
+
+#[test]
+fn validate_refuses_a_path_written_two_ways_a_bucket_and_the_cloud_fields() {
+    let workspace = Workspace::new("validate-invalid");
+    let (code, report) = validate(&workspace, &destination_document("path: /data/../raw\n"));
+    assert_eq!(code, Some(2), "{report}");
+    assert_eq!(
+        codes(&report),
+        [(
+            "RNL-DESTINATION-PATH-INVALID".to_owned(),
+            "/destination/config/path".to_owned()
+        )]
+    );
+    for extra in [
+        "path: /data/raw\nbucket: example-bucket\n",
+        "path: /data/raw\ntable: iceberg\n",
+    ] {
+        let (code, report) = validate(&workspace, &destination_document(extra));
+        assert_eq!(code, Some(2), "{extra}: {report}");
+        let found = codes(&report);
+        assert!(
+            found
+                .first()
+                .is_some_and(|(code, _)| code == "RNL-VALUE-UNKNOWN"),
+            "{extra}: {report}"
+        );
+    }
+    // Events belongs to the Pipeline's output, so a Destination that holds it is misplaced.
+    let (code, report) = validate(
+        &workspace,
+        &destination_document("path: /data/raw\nevents: {topic: x}\n"),
+    );
+    assert_eq!(code, Some(2), "{report}");
+    assert_eq!(
+        codes(&report),
+        [(
+            "RNL-DOCUMENT-FIELD-MISPLACED".to_owned(),
+            "/destination/config/events".to_owned()
+        )]
+    );
+}
+
 /// `runnel validate` on a `runnel-view` origin needs the `view` feature; it is covered by the
 /// origin unit tests of `runnel-view` in every build, and by `runnel-transform run` below.
 #[test]
@@ -180,6 +256,42 @@ fn the_destination_description_is_the_local_one() {
         named("path").expect("local asks for a path")["required"],
         true
     );
+}
+
+#[test]
+fn destination_check_creates_the_directory_and_refuses_one_it_cannot_use() {
+    let workspace = Workspace::new("check");
+    let store = workspace.0.join("a/b/store");
+    let run = |path: &Path| {
+        let source = workspace.write("source.yaml", SOURCE_FOR_VALIDATION);
+        let pipeline = workspace.write("pipeline.yaml", PIPELINE_FOR_VALIDATION);
+        let destination = workspace.write(
+            "destination.yaml",
+            &destination_document(&format!("path: {}\n", path.display())),
+        );
+        // The command takes the Pipeline alone; the destination it names is the one checked.
+        Command::new(env!("CARGO_BIN_EXE_runnel"))
+            .args(legacy_args::expand(&[
+                "destination".to_owned(),
+                "check".to_owned(),
+                "--source".to_owned(),
+                source.to_string_lossy().into_owned(),
+                "--pipeline".to_owned(),
+                pipeline.to_string_lossy().into_owned(),
+                "--destination".to_owned(),
+                destination.to_string_lossy().into_owned(),
+            ]))
+            .output()
+            .expect("run runnel")
+    };
+    let output = run(&store);
+    assert!(output.status.success(), "{}", rendered(&output));
+    assert!(store.join("objects").is_dir());
+    // A path below a file cannot be a directory.
+    let file = workspace.write("file", "x");
+    let output = run(&file.join("store"));
+    assert!(!output.status.success(), "{}", rendered(&output));
+    assert!(rendered(&output).contains("RNL-DESTINATION-CHECK-FAILED"));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -284,9 +396,94 @@ fn row(id: i64, name: &str, updated_at: &str) -> Value {
     json!({"id": id, "name": name, "updated_at": updated_at})
 }
 
+const ITEM_SCHEMA: &str = "{type: object, properties: {id: {type: integer}, name: {type: string}, updated_at: {type: string}}}";
+
+fn api_source(port: u16) -> String {
+    format!(
+        "api_version: runnel/v1
+kind: manifest
+id: items-api
+version: 0.1.0
+base_url: http://127.0.0.1:{port}/
+check: {{stream_names: [items]}}
+streams:
+  - name: items
+    path: items
+    primary_key: [id]
+    records_path: []
+    incremental:
+      cursor_field: updated_at
+      format: \"%Y-%m-%dT%H:%M:%SZ\"
+      start: \"2026-01-01T00:00:00Z\"
+      start_param: since
+    schema: {ITEM_SCHEMA}
+"
+    )
+}
+
 // ---------------------------------------------------------------------------------------------
 // The binaries
 // ---------------------------------------------------------------------------------------------
+
+fn runnel_run(workspace: &Workspace, key: &str) -> Output {
+    let args = legacy_args::expand_in(
+        &[
+            "run".to_owned(),
+            "--json".to_owned(),
+            "--idempotency-key".to_owned(),
+            key.to_owned(),
+            "--source".to_owned(),
+            "raw-source.yaml".to_owned(),
+            "--pipeline".to_owned(),
+            "raw-pipeline.yaml".to_owned(),
+            "--destination".to_owned(),
+            "raw-destination.yaml".to_owned(),
+        ],
+        &workspace.0,
+    );
+    Command::new(env!("CARGO_BIN_EXE_runnel"))
+        .args(args)
+        .env_remove("RUNNEL_CONTROL_BUCKET")
+        .env_remove("RUNNEL_PIPELINE_CONFIG_SHA256")
+        .env_remove("RUNNEL_TEST_EGRESS_STRICT")
+        .current_dir(&workspace.0)
+        .output()
+        .expect("run runnel")
+}
+
+/// The `runnel-transform` binary of the same build profile, built when it is not there. `runnel-transform-cli` cannot
+/// be a dependency of this package, so the test builds the binary the way a user would.
+fn transform_binary() -> PathBuf {
+    let runnel = Path::new(env!("CARGO_BIN_EXE_runnel"));
+    let profile_dir = runnel.parent().expect("the binary has a directory");
+    let target_dir = profile_dir.parent().expect("the profile has a target dir");
+    let mut build = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
+    build
+        .args([
+            "build",
+            "--locked",
+            "-p",
+            "runnel-transform-cli",
+            "--bin",
+            "runnel-transform",
+        ])
+        .arg("--target-dir")
+        .arg(target_dir);
+    if profile_dir
+        .file_name()
+        .is_some_and(|name| name == "release")
+    {
+        build.arg("--release");
+    }
+    let status = build
+        .status()
+        .expect("run cargo build for runnel-transform");
+    assert!(
+        status.success(),
+        "the runnel-transform binary did not build"
+    );
+    profile_dir.join("runnel-transform")
+}
 
 fn transform_run(workspace: &Workspace, binary: &Path, key: &str) -> Output {
     Command::new(binary)
@@ -378,6 +575,270 @@ fn pointer(root: &Path, pipeline_id: &str) -> Value {
         .unwrap()
         .expect("the pointer exists");
     serde_json::from_slice(&object.bytes).unwrap()
+}
+
+#[test]
+fn raw_then_derived_on_a_laptop_with_no_cloud_account() {
+    let workspace = Workspace::new("flow");
+    let api = Api::start(vec![
+        row(1, "alpha", "2026-01-01T00:00:00Z"),
+        row(2, "beta", "2026-01-02T00:00:00Z"),
+    ]);
+    workspace.write("raw-source.yaml", &api_source(api.port));
+    workspace.write(
+        "raw-pipeline.yaml",
+        &format!(
+            "id: raw-items\nnetwork:\n  insecure_http_hosts: [\"127.0.0.1:{}\"]\nstreams:\n  - name: items\n    sync_mode: incremental\n",
+            api.port
+        ),
+    );
+    workspace.write(
+        "raw-destination.yaml",
+        &format!(
+            "type: local\npath: {}\nformat: parquet\nwrite_mode: append\nschema: {ITEM_SCHEMA}\n",
+            workspace.raw().display()
+        ),
+    );
+
+    // 1. The first run writes raw to the directory.
+    let first = succeeded(&runnel_run(&workspace, "raw-1"));
+    assert_eq!(first["reused"], false);
+    assert_eq!(record_count(&first), 2, "{first}");
+    let manifest = first["run_record"].as_str().unwrap();
+    assert!(
+        manifest.starts_with(&format!("file://{}/", workspace.raw().display())),
+        "{manifest}"
+    );
+    for output in first["outputs"].as_array().unwrap() {
+        assert!(
+            output["uri"].as_str().unwrap().starts_with("file://"),
+            "{output}"
+        );
+    }
+    assert!(workspace.raw().join("objects").is_dir());
+    let requests = api.request_count();
+    assert_eq!(requests, 1);
+
+    // 2. The same idempotency key returns the stored outcome: no request, no new run.
+    let again = succeeded(&runnel_run(&workspace, "raw-1"));
+    assert_eq!(again["reused"], true, "{again}");
+    assert_eq!(again["run_id"], first["run_id"]);
+    assert_eq!(api.request_count(), requests, "a reused run reads nothing");
+
+    // 3. The API changes: row 1 is updated, row 3 is new. The next run reads from the cursor.
+    {
+        let mut rows = api.rows.lock().unwrap();
+        rows[0] = row(1, "alpha-renamed", "2026-01-03T00:00:00Z");
+        rows.push(row(3, "gamma", "2026-01-04T00:00:00Z"));
+    }
+    let second = succeeded(&runnel_run(&workspace, "raw-2"));
+    assert_eq!(second["reused"], false);
+    assert_ne!(second["run_id"], first["run_id"]);
+    let last_request = api.requests.lock().unwrap().last().unwrap().clone();
+    assert!(
+        last_request.contains("since=2026-01-02"),
+        "the second run starts at the first run's cursor: {last_request}"
+    );
+    // The row at the cursor value (row 2) comes back and is not written again.
+    assert_eq!(record_count(&second), 2, "{second}");
+    let raw = view_rows(
+        &workspace.raw(),
+        "raw-items",
+        "items",
+        DestinationFormat::Parquet,
+    );
+    assert_eq!(raw.len(), 4, "append keeps every row of both runs: {raw:?}");
+
+    // 4. Runnel Transform reads that raw through runnel-view and writes a deduplicated output.
+    workspace.write(
+        "../manifests/derived-origin/manifest.yaml",
+        &format!(
+            "api_version: runnel/v1\nkind: runnel-view\norigin:\n  pipeline_id: raw-items\n  path: {}\n  format: parquet\nstreams:\n  - name: items\n",
+            workspace.raw().display()
+        ),
+    );
+    workspace.write(
+        "derived-pipeline.yaml",
+        &format!("api_version: runnel/v1\nkind: pipeline\nid: derived-items\nsource:\n  manifest: derived-origin\ndestination:\n  manifest: local\n  config:\n    path: {}\n    format: parquet\nstreams:\n  - name: items\n    sync_mode: incremental\ntransform:\n  outputs:\n    items_clean:\n      sql: items_clean.sql\n      primary_key: [id]\noutput:\n  write_mode: append_deduped\n  schema:\n    type: object\n    properties:\n      value: {{type: integer}}\n  stream_schemas:\n    items_clean:\n      type: object\n      properties:\n        id: {{type: integer}}\n        name: {{type: string}}\n        updated_at: {{type: string}}\n", workspace.derived().display()),
+    );
+    workspace.write("items_clean.sql", "SELECT id, name, updated_at FROM items");
+    let transform = transform_binary();
+    let derived = succeeded(&transform_run(&workspace, &transform, "derived-1"));
+    assert_eq!(derived["reused"], false);
+    let manifest = derived["run_record"].as_str().unwrap();
+    assert!(
+        manifest.starts_with(&format!("file://{}/", workspace.derived().display())),
+        "{manifest}"
+    );
+    let output_pipeline = "derived-items--items_clean";
+    let mut rows = view_rows(
+        &workspace.derived(),
+        output_pipeline,
+        "items_clean",
+        DestinationFormat::Parquet,
+    );
+    rows.sort_by_key(|row| row["id"].as_i64());
+    let names: Vec<(i64, &str)> = rows
+        .iter()
+        .map(|row| (row["id"].as_i64().unwrap(), row["name"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        names,
+        [(1, "alpha-renamed"), (2, "beta"), (3, "gamma")],
+        "one row per key, the newest version of each: {rows:?}"
+    );
+
+    // 5. Nothing new in raw: an idle rerun leaves the output's pointer as it was, but for its epoch.
+    let before = pointer(&workspace.derived(), output_pipeline);
+    let input_before = pointer(&workspace.derived(), "derived-items");
+    let idle = succeeded(&transform_run(&workspace, &transform, "derived-2"));
+    assert_eq!(idle["idle"], true, "{idle}");
+    assert_eq!(record_count(&idle), 0);
+    let after = pointer(&workspace.derived(), output_pipeline);
+    assert_eq!(
+        without_epoch(&before),
+        without_epoch(&after),
+        "the output view is unchanged"
+    );
+    assert_eq!(
+        input_before["streams"],
+        pointer(&workspace.derived(), "derived-items")["streams"],
+        "the input cursor is unchanged"
+    );
+    let rows_after = view_rows(
+        &workspace.derived(),
+        output_pipeline,
+        "items_clean",
+        DestinationFormat::Parquet,
+    );
+    assert_eq!(rows_after.len(), 3);
+}
+
+/// The binary writes a csv raw destination twice. The second run reads from the first run's cursor
+/// and appends its rows, and the committed view reads back as csv.
+#[test]
+fn a_csv_destination_runs_twice_through_the_binary() {
+    let workspace = Workspace::new("csv-flow");
+    let api = Api::start(vec![
+        row(1, "alpha", "2026-01-01T00:00:00Z"),
+        row(2, "beta", "2026-01-02T00:00:00Z"),
+    ]);
+    workspace.write("raw-source.yaml", &api_source(api.port));
+    workspace.write(
+        "raw-pipeline.yaml",
+        &format!(
+            "id: raw-items\nnetwork:\n  insecure_http_hosts: [\"127.0.0.1:{}\"]\nstreams:\n  - name: items\n    sync_mode: incremental\n",
+            api.port
+        ),
+    );
+    workspace.write(
+        "raw-destination.yaml",
+        &format!(
+            "type: local\npath: {}\nformat: csv\nwrite_mode: append\nschema: {ITEM_SCHEMA}\n",
+            workspace.raw().display()
+        ),
+    );
+
+    // 1. The first run writes both rows as csv.
+    let first = succeeded(&runnel_run(&workspace, "csv-1"));
+    assert_eq!(record_count(&first), 2, "{first}");
+
+    // 2. The API changes: row 1 is renamed and row 3 is new. The next run reads from the cursor.
+    {
+        let mut rows = api.rows.lock().unwrap();
+        rows[0] = row(1, "alpha-renamed", "2026-01-03T00:00:00Z");
+        rows.push(row(3, "gamma", "2026-01-04T00:00:00Z"));
+    }
+    let second = succeeded(&runnel_run(&workspace, "csv-2"));
+    assert_eq!(second["reused"], false);
+    assert_eq!(record_count(&second), 2, "{second}");
+
+    // 3. Append keeps the rows of both runs, and the committed view reads them back as csv.
+    let mut names: Vec<String> = view_rows(
+        &workspace.raw(),
+        "raw-items",
+        "items",
+        DestinationFormat::Csv,
+    )
+    .iter()
+    .map(|row| row["name"].as_str().unwrap().to_owned())
+    .collect();
+    names.sort();
+    assert_eq!(names, ["alpha", "alpha-renamed", "beta", "gamma"]);
+
+    let (_, pipeline) = legacy_args::last_documents().expect("the Pipeline used for the run");
+    let status = Command::new(env!("CARGO_BIN_EXE_runnel"))
+        .args(["status", "--pipeline"])
+        .arg(&pipeline)
+        .args(["--run-id", second["run_id"].as_str().unwrap(), "--json"])
+        .output()
+        .unwrap();
+    assert!(status.status.success(), "{}", rendered(&status));
+    let status: Value = serde_json::from_slice(&status.stdout).unwrap();
+    assert_eq!(status["state"], "succeeded");
+    assert_eq!(status["run_id"], second["run_id"]);
+
+    let reset = Command::new(env!("CARGO_BIN_EXE_runnel"))
+        .args(["state", "reset", "--pipeline"])
+        .arg(&pipeline)
+        .args(["--stream-key", "items", "--confirm", "items"])
+        .output()
+        .unwrap();
+    assert!(reset.status.success(), "{}", rendered(&reset));
+    assert!(String::from_utf8_lossy(&reset.stdout).contains("Cleared cursor checkpoint: yes."));
+}
+
+/// The binary writes an orc raw destination twice. The second run reads from the first run's cursor
+/// and appends its rows, and the committed view reads back as orc.
+#[test]
+fn an_orc_destination_runs_twice_through_the_binary() {
+    let workspace = Workspace::new("orc-flow");
+    let api = Api::start(vec![
+        row(1, "alpha", "2026-01-01T00:00:00Z"),
+        row(2, "beta", "2026-01-02T00:00:00Z"),
+    ]);
+    workspace.write("raw-source.yaml", &api_source(api.port));
+    workspace.write(
+        "raw-pipeline.yaml",
+        &format!(
+            "id: raw-items\nnetwork:\n  insecure_http_hosts: [\"127.0.0.1:{}\"]\nstreams:\n  - name: items\n    sync_mode: incremental\n",
+            api.port
+        ),
+    );
+    workspace.write(
+        "raw-destination.yaml",
+        &format!(
+            "type: local\npath: {}\nformat: orc\nwrite_mode: append\nschema: {ITEM_SCHEMA}\n",
+            workspace.raw().display()
+        ),
+    );
+
+    // 1. The first run writes both rows as orc.
+    let first = succeeded(&runnel_run(&workspace, "orc-1"));
+    assert_eq!(record_count(&first), 2, "{first}");
+
+    // 2. The API changes: row 1 is renamed and row 3 is new. The next run reads from the cursor.
+    {
+        let mut rows = api.rows.lock().unwrap();
+        rows[0] = row(1, "alpha-renamed", "2026-01-03T00:00:00Z");
+        rows.push(row(3, "gamma", "2026-01-04T00:00:00Z"));
+    }
+    let second = succeeded(&runnel_run(&workspace, "orc-2"));
+    assert_eq!(second["reused"], false);
+    assert_eq!(record_count(&second), 2, "{second}");
+
+    // 3. Append keeps the rows of both runs, and the committed view reads them back as orc.
+    let mut names: Vec<String> = view_rows(
+        &workspace.raw(),
+        "raw-items",
+        "items",
+        DestinationFormat::Orc,
+    )
+    .iter()
+    .map(|row| row["name"].as_str().unwrap().to_owned())
+    .collect();
+    names.sort();
+    assert_eq!(names, ["alpha", "alpha-renamed", "beta", "gamma"]);
 }
 
 fn without_epoch(pointer: &Value) -> Value {

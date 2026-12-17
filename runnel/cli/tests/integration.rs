@@ -34,6 +34,8 @@ mod enrich_command;
 mod evidence_page;
 #[path = "examples_validate.rs"]
 mod examples_validate;
+#[path = "exit_code_matrix.rs"]
+mod exit_code_matrix;
 #[path = "exit_codes.rs"]
 mod exit_codes;
 #[path = "experimental_destination_notice.rs"]

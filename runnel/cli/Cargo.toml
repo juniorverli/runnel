@@ -215,6 +215,11 @@ path = "tests/destination_manifests.rs"
 name = "duckdb_pokeapi"
 path = "tests/duckdb_pokeapi.rs"
 
+# standalone: it asserts a time limit (the refusal returns in under five seconds)
+[[test]]
+name = "egress_refusal"
+path = "tests/egress_refusal.rs"
+
 # standalone: dev/scripts/test-{gcs,s3,azure}-emulator.sh run it with `--test emulator_repair`, and it reads environment variables
 [[test]]
 name = "emulator_repair"
