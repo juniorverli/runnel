@@ -7,7 +7,7 @@ Releases are cut by `.github/workflows/release.yml`: before tagging `vX.Y.Z` (or
 
 ## [Unreleased]
 
-## [0.1.2] - 2026-12-15
+## [0.1.2] - 2026-12-17
 
 ### Added
 
