@@ -21,6 +21,31 @@ component schema of the pinned release (MIT licence; the notice is in
 without it does not. Runnel is not affiliated with or endorsed by Airbyte, and
 "Airbyte" is a trademark of its owner.
 
+## Get the importer
+
+No release tarball and no release image carries the importer. The release workflow builds the two
+images (`runtime` and `ops` of `deploy/Dockerfile`) and every tarball with the default features, and
+`airbyte-import` is not one of them. Build it from a checkout of the release you run (the feature
+name is the one in `runnel/cli/Cargo.toml`; it adds to the default features):
+
+```sh
+cargo build --release --locked -p runnel --features airbyte-import
+```
+
+The binary is `target/release/runnel`. For a container image, name every feature the image needs:
+`RUNNEL_FEATURES` replaces the default list (`http,gcs,localfs,secrets,otel-otlp`) instead of adding
+to it, so the importer is added to that list:
+
+```sh
+docker build -f deploy/Dockerfile --target runtime \
+  --build-arg RUNNEL_FEATURES=http,gcs,localfs,secrets,otel-otlp,airbyte-import -t runnel:import .
+```
+
+Add the features of any destination you need to the same list ([build features](../operations/build-features.md)).
+The conversion is a step you run once per manifest, so the converted file runs on the release image
+or the release tarballs: convert with the build above, commit the Runnel manifest and run it with the
+default build. Releases do not publish a second image with the importer.
+
 Convert the file to Runnel's native manifest format:
 
 ```sh

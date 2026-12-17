@@ -7,17 +7,44 @@ node_modules
 *.tfvars
 *.tfstate
 *.tfstate.*
-sources/
+# Every directory that is partly kept is excluded with `<directory>/*` (its children) and the kept
+# children are named one by one after it, never as `<directory>/` followed by a `!<directory>/...`
+# exception. Docker applies the second form, but `gcloud builds submit` reads this file with the
+# rules of .gitignore, where nothing below an excluded directory can be included again: it dropped
+# dev/test-fixtures/Cargo.toml, and with it the workspace. A test
+# (runnel/cli/tests/release_workflow.rs) rejects an exception whose parent directory is excluded.
+sources/*
 !sources/image-manifest-allowlist.sha256
+!sources/pokeapi/
+sources/pokeapi/*
 !sources/pokeapi/manifest.yaml
 .github/
-docs/
+docs/*
+!docs/compatibility/
+docs/compatibility/*
 !docs/compatibility/THIRD_PARTY_NOTICES.md
+!docs/operations/
+docs/operations/*
 # runnel-mcp embeds these three pages (runnel/mcp/src/resources.rs).
-!docs/reference/runnel-manifest.md
 !docs/operations/connector-from-documentation.md
+!docs/reference/
+docs/reference/*
+!docs/reference/runnel-manifest.md
 !docs/reference/glossary.md
-dev/
-# Cargo loads all workspace member manifests and discovers targets during resolution.
-!dev/**/Cargo.toml
-!dev/**/*.rs
+# Cargo reads every workspace member while it resolves the workspace: the manifest, each target path
+# the manifest names (the tests of runnel-ci among them) and the sources. Each member directory under
+# dev/ is kept whole; the other directories of dev/ stay out of the context.
+dev/*
+!dev/benchmarks/
+dev/benchmarks/*
+!dev/benchmarks/cloud-run/
+!dev/benchmarks/memory/
+!dev/benchmarks/reference-run/
+!dev/tools/
+dev/tools/*
+!dev/tools/airbyte-catalog/
+!dev/tools/airbyte-usage/
+!dev/tools/manifest-conformance/
+!dev/tools/openapi-streams/
+!dev/tools/runnel-ci/
+!dev/test-fixtures/

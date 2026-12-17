@@ -235,7 +235,12 @@ docker build -f deploy/Dockerfile --build-arg RUNNEL_FEATURES=http,gcs,postgres 
 docker build -f deploy/Dockerfile --build-arg RUNNEL_FEATURES=http,postgres-destination -t runnel:postgres-destination .
 docker build -f deploy/Dockerfile --build-arg RUNNEL_FEATURES=http,gcs,bigquery,postgres,iceberg -t runnel:all .
 docker build -f deploy/Dockerfile -t runnel .   # default: http,gcs,localfs,secrets,otel-otlp
+docker build -f deploy/Dockerfile --build-arg RUNNEL_FEATURES=http,gcs,localfs,secrets,otel-otlp,airbyte-import -t runnel:import .
 ```
+
+The last line is the importer image: the argument replaces the default list, so it repeats the
+defaults and adds `airbyte-import`. The release workflow publishes no image with it, and no
+release tarball has it; see [get the importer](../compatibility/bring-your-own-airbyte-manifest.md#get-the-importer).
 
 ## What happens when an adapter is missing
 

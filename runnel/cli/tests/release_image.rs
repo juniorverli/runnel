@@ -15,6 +15,7 @@ const TEST_DOCKERFILE: &str = "dev/scripts/cloud-build-test-image/Dockerfile.run
 const E2E_DOCKERFILE: &str = "deploy/orchestrators/e2e/kubernetes/Dockerfile";
 const RELEASE_WORKFLOW: &str = ".github/workflows/release.yml";
 const TEST_BUILD: &str = "dev/scripts/cloud-build-test-image/cloudbuild.yaml";
+const RELEASE_BUILD: &str = "dev/scripts/cloud-build-release-image/cloudbuild.yaml";
 const MAIN_DOCKERFILE: &str = "deploy/Dockerfile";
 const PLATFORM: &str = "linux-amd64";
 
@@ -330,6 +331,50 @@ fn the_test_build_is_cached_and_without_lto() {
         !text.contains("cargo build --locked --release --package runnel &&"),
         "no hard-coded single-binary build"
     );
+}
+
+/// The Cloud Build release config builds the file and the target that the release workflow builds,
+/// with the build arguments the Dockerfile declares, and names no file that does not exist.
+#[test]
+fn the_release_build_configuration_builds_the_real_dockerfile_and_target() {
+    let config = yaml(RELEASE_BUILD);
+    let text = read(RELEASE_BUILD);
+    assert!(!text.contains("Dockerfile.release"));
+    let image = config["steps"]
+        .as_array()
+        .and_then(|steps| steps.iter().find(|step| step["id"] == "image"))
+        .expect("an image step");
+    let args: Vec<&str> = image["args"]
+        .as_array()
+        .expect("docker build arguments")
+        .iter()
+        .map(|arg| arg.as_str().expect("a string"))
+        .collect();
+    let after = |flag: &str| {
+        let at = args.iter().position(|arg| *arg == flag);
+        at.and_then(|at| args.get(at + 1).copied())
+    };
+    assert_eq!(after("-f"), Some(MAIN_DOCKERFILE));
+    assert!(root().join(MAIN_DOCKERFILE).is_file());
+    assert_eq!(after("--target"), Some("runtime"));
+    let dockerfile = read(MAIN_DOCKERFILE);
+    for argument in ["RUNNEL_FEATURES", "RUNNEL_OPS_FEATURES"] {
+        assert!(
+            dockerfile.contains(&format!("ARG {argument}=")),
+            "{MAIN_DOCKERFILE} declares {argument}"
+        );
+        assert!(
+            args.iter()
+                .any(|arg| arg.starts_with(&format!("{argument}="))),
+            "{RELEASE_BUILD} passes {argument}"
+        );
+    }
+    assert_eq!(config["substitutions"]["_FEATURES"], "");
+    assert_eq!(config["substitutions"]["_OPS_FEATURES"], "");
+    // Every script the config runs exists.
+    assert!(root().join(PUBLISH_SCRIPT).is_file());
+    assert!(text.contains(PUBLISH_SCRIPT));
+    assert_eq!(config["images"], Value::from(vec!["${_IMAGE}"]));
 }
 
 fn run(command: &mut Command) -> Output {

@@ -165,9 +165,11 @@ runnel validate --pipeline ./pipelines-repo/pipelines/pokemon/pipeline.yaml
   [Create a connector from documentation](../operations/connector-from-documentation.md).
 - `runnel manifest import --from airbyte manifest.yaml` converts a manifest written in another
   format and writes the Runnel manifest YAML to stdout. It exists only in a build with the
-  `airbyte-import` feature; without it the command is refused with `RNL-TYPE-NOT-COMPILED`. A
-  default build does not need the conversion to read such a manifest: a Pipeline may name it
-  directly. Use `-o` or `--out` to write a file and
+  `airbyte-import` feature, which no release tarball and no release image has (see
+  [get the importer](../compatibility/bring-your-own-airbyte-manifest.md#get-the-importer));
+  without it the command is refused with `RNL-TYPE-NOT-COMPILED`, and so is a Pipeline that names
+  a manifest written in that format. Convert once, then run the Runnel manifest on any build.
+  Use `-o` or `--out` to write a file and
   `--report-json` for a JSON report on stderr. `--id` sets the `id` of the manifest written. Without
   it the `id` is the name of the input file, or the name of its directory when the file is named
   `manifest` (`creatures/manifest.yaml` gives `creatures`). When neither names the manifest the

@@ -7,6 +7,15 @@ Releases are cut by `.github/workflows/release.yml`: before tagging `vX.Y.Z` (or
 
 ## [Unreleased]
 
+### Fixed
+
+- **The Cloud Build release config builds the Dockerfile the release workflow builds.** `dev/scripts/cloud-build-release-image/cloudbuild.yaml` named `deploy/Dockerfile.release`, a file that does not exist. It now builds `deploy/Dockerfile --target runtime` with the same build arguments (empty by default, so the default features) and a version label, still for an amd64 image in your own Artifact Registry and the tarballs in your own bucket, which the release workflow does not produce. A test pins the file, the target and the arguments. Written without a build or a test run.
+- **`.dockerignore` keeps the workspace members in a Cloud Build upload.** `gcloud builds submit` reads the file with the rules of `.gitignore`, where a path below an excluded directory cannot be included again, so `dev/` followed by `!dev/**/Cargo.toml` dropped `dev/test-fixtures/Cargo.toml` and Cargo could not load the workspace. The directories of `dev/`, `sources/` and `docs/` that are kept in part are now excluded as `<directory>/*` and each kept directory is named by its own `!` rule (Docker reads both forms). A test fails when a `!` rule sits below an excluded directory, and the test of the build context now checks every tracked file of every workspace member. Written without a build or a test run.
+
+### Changed
+
+- **The documentation says how to get the manifest importer.** No release tarball and no release image carries `airbyte-import`: the release workflow builds the default features. The README, the build features page, the release image page, the manifest reference, the command reference and the page on bringing your own manifest give the `cargo build --release --locked -p runnel --features airbyte-import` command and the container build with `--build-arg RUNNEL_FEATURES` (the argument replaces the default list, so the list repeats the defaults). The command reference no longer says that a default build reads a manifest in that format: it refuses it with `RNL-TYPE-NOT-COMPILED`. Written without a build or a test run.
+
 ## [0.1.2] - 2026-12-15
 
 ### Changed
