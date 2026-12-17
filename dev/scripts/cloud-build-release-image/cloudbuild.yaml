@@ -1,8 +1,15 @@
-# The RELEASE image and the release binaries, built in Cloud Build from deploy/Dockerfile.release:
-# fat LTO, one codegen unit (the `[profile.release]` of Cargo.toml, left untouched), linux/amd64 only
-# (Cloud Run rejects arm64). A fat-LTO build took 27 min 46 s on the default machine, so this config
-# asks for a 32-vCPU machine and a 60-minute timeout. For development and test images use
-# dev/scripts/cloud-build-test-image/cloudbuild.yaml (no LTO, cached, about a minute on a rebuild).
+# The RELEASE image and the release binaries, built in Cloud Build from deploy/Dockerfile, target
+# `runtime`: the file and the target that .github/workflows/release.yml builds for the published
+# image, with the same default features (a build argument is passed only when a substitution sets
+# it). The release workflow publishes to ghcr.io and to GitHub release assets; this config is for the
+# one case it does not cover, an image in your own Artifact Registry for Cloud Run (linux/amd64 only;
+# Cloud Run rejects arm64) and the tarballs of the binaries in your own bucket. Fat LTO, one codegen
+# unit (the `[profile.release]` of Cargo.toml; `runnel-transform` is the exception that
+# deploy/build-binaries.sh documents). A fat-LTO build took 27 min 46 s on the default machine, so
+# this config asks for a 32-vCPU machine and a 60-minute timeout. For development and test images
+# use dev/scripts/cloud-build-test-image/cloudbuild.yaml (no LTO, cached, about a minute on a rebuild).
+# The `ops` target (runnel-ops as entrypoint) is the same Dockerfile with `--target ops`; this config
+# builds `runtime`, whose /usr/local/bin holds every binary of deploy/release-binaries.txt.
 #
 # Run from the repository root (the build context). `_IMAGE` names the Artifact Registry image;
 # `_BINARIES` is the GCS prefix that receives one tarball per binary and its sha256 file; leave it
@@ -24,7 +31,7 @@ substitutions:
 steps:
 - id: image
   name: gcr.io/cloud-builders/docker
-  args: ["build", "-f", "deploy/Dockerfile.release", "--build-arg", "RUNNEL_FEATURES=${_FEATURES}", "--build-arg", "RUNNEL_OPS_FEATURES=${_OPS_FEATURES}", "-t", "${_IMAGE}", "."]
+  args: ["build", "-f", "deploy/Dockerfile", "--target", "runtime", "--build-arg", "RUNNEL_FEATURES=${_FEATURES}", "--build-arg", "RUNNEL_OPS_FEATURES=${_OPS_FEATURES}", "--label", "org.opencontainers.image.version=${_VERSION}", "-t", "${_IMAGE}", "."]
 - id: extract-binaries
   name: gcr.io/cloud-builders/docker
   entrypoint: bash

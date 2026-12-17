@@ -290,11 +290,12 @@ fn only_checksum_reviewed_manifests_enter_the_image_context() {
     let mut exceptions = BTreeSet::new();
     for rule in ignore
         .lines()
-        .skip_while(|rule| *rule != "sources/")
+        .skip_while(|rule| *rule != "sources/*")
         .skip(1)
     {
         if let Some(path) = rule.strip_prefix("!sources/") {
-            if path != "image-manifest-allowlist.sha256" {
+            // A directory re-included on the way to a file names no manifest itself.
+            if path != "image-manifest-allowlist.sha256" && !path.ends_with('/') {
                 exceptions.insert(format!("sources/{path}"));
             }
         } else if rule.starts_with('!') {
@@ -379,6 +380,89 @@ fn the_docker_ignore_matcher_follows_the_documented_rules() {
     assert!(!docker_ignored(rules, "runnel/docs/x.md"));
 }
 
+/// Whether one rule of `.dockerignore` names exactly this path (not a path below it).
+fn rule_names_exactly(pattern: &str, path: &str) -> bool {
+    let pattern: Vec<&str> = pattern.trim_end_matches('/').split('/').collect();
+    let parts: Vec<&str> = path.split('/').collect();
+    pattern.len() == parts.len()
+        && pattern.iter().zip(&parts).all(|(rule, part)| {
+            *rule == "**"
+                || match rule.split_once('*') {
+                    None => rule == part,
+                    Some((before, after)) => {
+                        part.len() >= before.len() + after.len()
+                            && part.starts_with(before)
+                            && part.ends_with(after)
+                    }
+                }
+        })
+}
+
+/// The `!` rules that `gcloud builds submit` would drop. Docker re-includes a file below an excluded
+/// directory; `gcloud builds submit` reads `.dockerignore` with the rules of `.gitignore`, where a
+/// path cannot be included again once a directory above it is excluded. Each `!` rule must name one
+/// explicit path (no wildcard), and every directory above that path must be kept by the rules that
+/// come before the `!` rule, each directory re-included by its own `!` rule. Returns the offending rules.
+fn exceptions_below_excluded_directories(rules: &str) -> Vec<String> {
+    let rules: Vec<&str> = rules
+        .lines()
+        .map(str::trim)
+        .filter(|rule| !rule.is_empty() && !rule.starts_with('#'))
+        .collect();
+    let mut offending = Vec::new();
+    for (index, rule) in rules.iter().enumerate() {
+        let Some(path) = rule.strip_prefix('!') else {
+            continue;
+        };
+        let path = path.trim_end_matches('/');
+        if path.contains('*') {
+            offending.push(format!("{rule}: an exception names an explicit path"));
+            continue;
+        }
+        let parts: Vec<&str> = path.split('/').collect();
+        for end in 1..parts.len() {
+            let directory = parts[..end].join("/");
+            let mut excluded = false;
+            for earlier in &rules[..index] {
+                let (negated, pattern) = match earlier.strip_prefix('!') {
+                    Some(pattern) => (true, pattern),
+                    None => (false, *earlier),
+                };
+                if rule_names_exactly(pattern, &directory) {
+                    excluded = !negated;
+                }
+            }
+            if excluded {
+                offending.push(format!("{rule}: {directory} is excluded above it"));
+                break;
+            }
+        }
+    }
+    offending
+}
+
+#[test]
+fn an_exception_below_an_excluded_directory_is_found() {
+    let old = "dev/\n!dev/**/Cargo.toml\nsources/\n!sources/pokeapi/manifest.yaml\n";
+    let found = exceptions_below_excluded_directories(old);
+    assert_eq!(found.len(), 2, "{found:?}");
+    let new = "dev/*\n!dev/tools/\ndev/tools/*\n!dev/tools/a/\n!dev/test-fixtures/\n";
+    assert!(exceptions_below_excluded_directories(new).is_empty());
+    // A directory excluded again after it was kept hides what the next exception names.
+    let hidden = "dev/*\n!dev/tools/\ndev/tools/*\n!dev/tools/a/Cargo.toml\n";
+    assert_eq!(exceptions_below_excluded_directories(hidden).len(), 1);
+}
+
+#[test]
+fn the_docker_ignore_exceptions_survive_cloud_build() {
+    let rules = fs::read_to_string(workspace_root().join(".dockerignore")).unwrap();
+    let offending = exceptions_below_excluded_directories(&rules);
+    assert!(
+        offending.is_empty(),
+        "`gcloud builds submit` drops these .dockerignore exceptions: {offending:?}"
+    );
+}
+
 /// The release image is built in a container whose context is the repository minus `.dockerignore`,
 /// and nothing runs there but the build. Every file that the image's packages read at compile time (a
 /// build script, an `include_str!` or an `include_bytes!` outside a test module) and every file the
@@ -450,17 +534,28 @@ fn every_file_the_image_build_reads_is_in_the_docker_context() {
         pages >= 3,
         "runnel-mcp resources lost their include_str! lines"
     );
-    // Every workspace member manifest is read when Cargo resolves the workspace.
-    let output = Command::new("git")
-        .args(["ls-files", "--", "*Cargo.toml"])
-        .current_dir(&root)
-        .output()
-        .unwrap();
-    assert!(output.status.success());
-    for path in String::from_utf8(output.stdout).unwrap().lines() {
-        if path.starts_with("dev/") && !path.starts_with("dev/fuzz/") {
-            needed.push(path.to_owned());
-        }
+    // Cargo reads every workspace member while it resolves the workspace: the manifest, the sources and
+    // each target path the manifest names, so every tracked file of a member must reach the build.
+    let workspace = fs::read_to_string(root.join("Cargo.toml")).unwrap();
+    let members_line = workspace
+        .lines()
+        .find(|line| line.starts_with("members = ["))
+        .expect("the workspace lists its members on one line");
+    let members: Vec<&str> = members_line.split('"').skip(1).step_by(2).collect();
+    assert!(members.iter().any(|member| member.starts_with("dev/")));
+    for member in members {
+        let output = Command::new("git")
+            .args(["ls-files", "--", member])
+            .current_dir(&root)
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let files = String::from_utf8(output.stdout).unwrap();
+        assert!(
+            files.lines().any(|path| path.ends_with("/Cargo.toml")),
+            "{member} has no tracked manifest"
+        );
+        needed.extend(files.lines().map(str::to_owned));
     }
     let missing_on_disk: Vec<&String> = needed
         .iter()

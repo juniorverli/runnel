@@ -15,7 +15,7 @@ If keeping a dedicated integration service running costs too much, you can run R
 
 Load the public PokeAPI list of Pokémon, then read back one record. You need no credentials or cloud account.
 
-Each [release](https://github.com/juniorverli/runnel/releases) ([changelog](CHANGELOG.md)) carries Linux binaries for `amd64` and `arm64`: one `.tar.gz` per command with its `.sha256` file, and a signed container image at `ghcr.io/juniorverli/runnel` (see [how to verify it](docs/operations/release.md#verify-a-published-image)). Releases whose version ends in `-rc.N` are marked as pre-releases. Install `runnel` and `runnel-ops` from the tarballs of a release:
+Each [release](https://github.com/juniorverli/runnel/releases) ([changelog](CHANGELOG.md)) carries Linux binaries for `amd64` and `arm64`: one `.tar.gz` per command with its `.sha256` file, and a signed container image at `ghcr.io/juniorverli/runnel` (see [how to verify it](docs/operations/release.md#verify-a-published-image)). Releases whose version ends in `-rc.N` are marked as pre-releases. The tarballs and the images are the default build: none of them carries the [importer for manifests of other formats](#importing-airbyte-manifests), which you build yourself. Install `runnel` and `runnel-ops` from the tarballs of a release:
 
 ```bash
 VERSION=0.1.2   # the version of the release you chose
@@ -125,7 +125,20 @@ The small channel (Runnel) carries raw data, `runnel-transform` is the floodgate
 
 ## Importing Airbyte manifests
 
-Build with `cargo build --release --locked -p runnel --features airbyte-import` from the repository root to convert a [supported subset](docs/compatibility/airbyte-cdk-v7.45.0.md) of Airbyte manifests.
+No release tarball and no release image carries the importer: they are built without the `airbyte-import` feature,, and the release workflow builds none with it. Build `runnel` with the feature from the repository root to convert a [supported subset](docs/compatibility/airbyte-cdk-v7.45.0.md) of Airbyte manifests:
+
+```sh
+cargo build --release --locked -p runnel --features airbyte-import
+```
+
+The feature adds to the default features, so this build keeps `http`, `gcs`, `localfs`, `secrets` and `otel-otlp`. For a container image, add the feature to the list the Dockerfile builds with, which replaces the default list; the image has the importer and nothing else changes:
+
+```sh
+docker build -f deploy/Dockerfile --target runtime \
+  --build-arg RUNNEL_FEATURES=http,gcs,localfs,secrets,otel-otlp,airbyte-import -t runnel:import .
+```
+
+Convert a manifest with it:
 
 ```sh
 runnel manifest import --from airbyte airbyte.yaml --out manifest.yaml
