@@ -143,7 +143,11 @@ pub(super) fn lower_job(
         }
     }
     if let Some(options) = download.get("pagination")
-        && let Some(paginator) = lower_pagination(options, &format!("{download_path}/pagination"))?
+        && let Some(paginator) = lower_pagination(
+            options,
+            &format!("{download_path}/pagination"),
+            download.pointer("/request/body"),
+        )?
     {
         if paginator["type"] != "NoPagination" {
             if download.get("csv_result").is_some() {

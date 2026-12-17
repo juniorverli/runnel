@@ -744,3 +744,63 @@ configuration value never sends them to another URL. A server that sends no vali
 `200` whatever it is sent, costs the download and nothing else. The flag is `true` or absent.
 Status: written without a compiler and not run; whether a publisher sends validators and answers
 `304` is unverified. The [design note](../architecture/conditional-get-note.md) has the details.
+
+### Pagination in the request body
+
+`offset_param`, `page_param`, `limit_param` and the cursor's `param` name the request option that
+carries the position or the page size. Each is one name, or a list of names: a path of keys into
+the JSON body (`[paging, pageNumber]` sets `pageNumber` inside the object `paging`). A path
+needs the option to be injected into the JSON body: `inject_into: body_json` for `offset_param`,
+`page_param` and `param`, `limit_inject_into: body_json` for `limit_param`; and it needs a body
+that is a JSON object, or none (a form, a GraphQL document or a text body has no keys to nest
+into). A path holds one to eight non-empty names. Anything else is refused with
+`RNL-MANIFEST-INVALID` and the path of the field.
+
+The engine sets each key of the path inside the body: an object the stream's `body` already holds
+keeps its other keys (`sortOrder` below is sent with every page). A page number, offset or page
+size at a key that the body already sets is a collision; a cursor `param` path assigns the token
+over what the body holds at that key.
+
+`limit_inject_into` says where the page size goes: `request_parameter` (the default), `header` or
+`body_json`. It is independent of `inject_into`, so the page number can be sent in the body while the
+page size is a parameter, or the other way round. It needs `limit_param` and `page_size`.
+
+```yaml
+api_version: runnel/v1
+kind: manifest
+id: body-paging-example
+version: 0.1.0
+base_url: https://api.example.com/v2/
+auth:
+  type: none
+streams:
+  - name: items
+    path: items/query
+    method: POST
+    primary_key: [id]
+    records_path: [entities]
+    body:
+      paging:
+        sortOrder: asc
+      filter:
+        status: open
+    pagination:
+      type: page_number
+      page_param: [paging, pageNumber]
+      start_page: 1
+      page_size: 100
+      limit_param: [paging, pageSize]
+      inject_into: body_json
+      limit_inject_into: body_json
+    schema:
+      type: object
+      properties:
+        id: { type: string }
+      required: [id]
+```
+
+An import of an Airbyte `DefaultPaginator` converts an option that has a `field_name` to that name,
+and one that has only a `field_path` (in a JSON body) to the path form above; the page size's
+`inject_into` of `header` or `body_json` becomes `limit_inject_into`. Any other shape is refused with
+`RNL-IMPORT-UNSUPPORTED` and the path of the key. The import leaves out an empty
+`status_codes_for_ratelimit_hit`, so the default (`429`) applies.

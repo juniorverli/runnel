@@ -7,6 +7,14 @@ Releases are cut by `.github/workflows/release.yml`: before tagging `vX.Y.Z` (or
 
 ## [Unreleased]
 
+### Added
+
+- **Pagination by a path into the JSON request body, and `limit_inject_into`.** `offset_param`, `page_param`, `limit_param` and the cursor's `param` may be a list of names, a path of keys into the JSON body (`[paging, pageNumber]`), as well as one name. A path needs the option injected into the body (`inject_into: body_json`, or `limit_inject_into: body_json` for `limit_param`) and a request body that is a JSON object or none; otherwise the manifest is refused with `RNL-MANIFEST-INVALID` and the path of the field. The engine merges each path into the body the stream declares and keeps its other keys. The new `limit_inject_into` (`request_parameter`, the default, `header` or `body_json`) says where the page size goes, apart from where the position goes. Written without a build or a test run.
+
+### Fixed
+
+- **The Airbyte import no longer writes `null` for a pagination option.** A `DefaultPaginator` whose token option had only a `field_path` produced `page_param: null` (the same for an offset, a cursor and the page size option). The import now writes the name, or the path form when the option sets a path of the JSON body, and refuses any other shape with `RNL-IMPORT-UNSUPPORTED` and the path of the key. The page size option's `inject_into` of `header` or `body_json` is kept as `limit_inject_into` (it was lost before). An empty `status_codes_for_ratelimit_hit` is left out of the imported `api_budget`, which the native schema refused. A rate limit that is not an integer (`limit` of a moving window, `call_limit` of a fixed window, for example a template) is refused with `RNL-IMPORT-UNSUPPORTED` and the path of the value; it was copied through and failed later in the schema. Written without a build or a test run.
+
 ## [0.1.2] - 2026-12-15
 
 ### Changed

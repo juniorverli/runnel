@@ -131,6 +131,10 @@ pub(super) fn convert_rule(filter: &Value, path: &str) -> Result<Value, Diagnost
     Ok(native)
 }
 
+fn is_positive_integer(value: &Value) -> bool {
+    value.as_u64().is_some_and(|number| number >= 1)
+}
+
 pub(super) fn convert_budget(budget: &Value) -> Result<Value, Diagnostic> {
     kind(budget, "HTTPAPIBudget", "/api_budget")?;
     let policies = budget["policies"]
@@ -141,6 +145,9 @@ pub(super) fn convert_budget(budget: &Value) -> Result<Value, Diagnostic> {
         let path = format!("/api_budget/policies/{index}");
         let mut native = match policy["type"].as_str() {
             Some("FixedWindowCallRatePolicy") => {
+                if !is_positive_integer(&policy["call_limit"]) {
+                    return Err(unsupported_integer(format!("{path}/call_limit")));
+                }
                 json!({"type": "fixed_window", "max_requests": policy["call_limit"], "window": policy["period"]})
             }
             Some("MovingWindowCallRatePolicy") => {
@@ -149,8 +156,16 @@ pub(super) fn convert_budget(budget: &Value) -> Result<Value, Diagnostic> {
                     .ok_or_else(|| unsupported(format!("{path}/rates")))?;
                 let rates: Vec<Value> = rates
                     .iter()
-                    .map(|rate| json!({"limit": rate["limit"], "window": rate["interval"]}))
-                    .collect();
+                    .enumerate()
+                    .map(|(rate_index, rate)| {
+                        if !is_positive_integer(&rate["limit"]) {
+                            return Err(unsupported_integer(format!(
+                                "{path}/rates/{rate_index}/limit"
+                            )));
+                        }
+                        Ok(json!({"limit": rate["limit"], "window": rate["interval"]}))
+                    })
+                    .collect::<Result<_, _>>()?;
                 json!({"type": "moving_window", "rates": rates})
             }
             Some("UnlimitedCallRatePolicy") => json!({"type": "unlimited"}),
@@ -194,5 +209,16 @@ pub(super) fn convert_budget(budget: &Value) -> Result<Value, Diagnostic> {
             ("status_codes_for_ratelimit_hit", "rate_limit_statuses"),
         ],
     );
+    // The native list holds at least one status; an empty one is left out, so the default (429)
+    // applies.
+    if native["rate_limit_statuses"]
+        .as_array()
+        .is_some_and(Vec::is_empty)
+    {
+        native
+            .as_object_mut()
+            .expect("an object")
+            .remove("rate_limit_statuses");
+    }
     Ok(native)
 }

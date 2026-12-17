@@ -753,6 +753,38 @@ fn cases() -> BTreeMap<String, Value> {
             pagination(json!({"type": "page_number", "page_param": "page"})),
         ),
         (
+            format!("{PAGE}/limit_inject_into"),
+            offset(
+                json!({"page_size": 100, "limit_param": "limit", "limit_inject_into": "header"}),
+            ),
+        ),
+        (
+            format!("{PAGE}/limit_inject_into=request_parameter"),
+            offset(json!({
+                "page_size": 100, "limit_param": "limit", "limit_inject_into": "request_parameter"
+            })),
+        ),
+        (
+            format!("{PAGE}/limit_inject_into=header"),
+            offset(
+                json!({"page_size": 100, "limit_param": "limit", "limit_inject_into": "header"}),
+            ),
+        ),
+        // The page number and the page size under a nested key of the JSON body.
+        (
+            format!("{PAGE}/limit_inject_into=body_json"),
+            manifest(|manifest| {
+                manifest["streams"][0]["method"] = json!("POST");
+                manifest["streams"][0]["body"] = json!({"paging": {"sortOrder": "asc"}});
+                manifest["streams"][0]["pagination"] = json!({
+                    "type": "page_number", "page_param": ["paging", "pageNumber"],
+                    "start_page": 1, "page_size": 100,
+                    "limit_param": ["paging", "pageSize"],
+                    "inject_into": "body_json", "limit_inject_into": "body_json"
+                });
+            }),
+        ),
+        (
             format!("{PAGE}/explicit"),
             pagination(json!({"type": "none", "explicit": true})),
         ),
