@@ -153,7 +153,6 @@ there is no generic filesystem replacement for cloud transactions. `status`,
 control store through the destination contract for every adapter compiled into
 the binary (so a cloud-free `--features local` build runs them against `local`
 and `duckdb` pipelines without `cloud-control` or `gcs`).
-State import `--dry-run` remains offline.
 
 ### Local secret policy
 

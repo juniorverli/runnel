@@ -316,8 +316,7 @@ runnel-ops flat-parts --pipeline <pipeline.yaml> --prune --compact --closed-befo
   resolve from its own folder, and this is the form that loads a registered source such as the Herbarium
   group (`examples/herbarium-cloud/surveys-pipeline.yaml`). Give the three direct documents
   (`--source`, `--pipeline`, `--destination`) only for a source of a native manifest: the Herbarium
-  documents there are refused with `configuration_invalid` and their diagnostics (`RNL-MANIFEST-SCHEMA-INVALID`
-  and others). `--project` takes a project manifest; a pipeline document given to it is refused.
+  documents there are refused with `configuration_invalid` and their diagnostics. `--project` takes a project manifest; a pipeline document given to it is refused.
 - Environment: Application Default Credentials for Cloud Storage. Either set
   `GOOGLE_APPLICATION_CREDENTIALS` to a key file of the operator's identity, or run
   `gcloud auth application-default login`. The bucket and the prefix come from the destination document,

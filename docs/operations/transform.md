@@ -394,12 +394,7 @@ pipelines:
 ### Timing: from a raw commit to the end of the derived run
 
 Measured on 2026-11-21 on macOS arm64 (10 CPUs, 16 GiB) with `runnel` and `runnel-transform` built in release without LTO, by
-the ignored test `timing_from_a_raw_commit_to_the_end_of_the_derived_run_on_the_example` of
-`runnel/cli/tests/serve_transform.rs`:
-
-```sh
-CARGO_PROFILE_RELEASE_LTO=false cargo test --release -p runnel --test serve_transform -- --ignored --nocapture timing
-```
+an ignored test that is no longer in the repository, so the figures cannot be reproduced from this tree.
 
 The serve project holds the raw stage of a Orbital Herbarium pipeline in its shape (stream
 `survey_details_query` with its output columns, incremental, over a fake API on loopback) and a
