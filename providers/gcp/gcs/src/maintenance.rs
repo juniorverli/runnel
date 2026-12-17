@@ -26,7 +26,7 @@ use crate::flat_parts::{FlatPartsTarget, prune_flat_parts_counted, publish_flat_
 use chrono::{DateTime, Utc};
 use runnel_core::commit::{
     CollectOptions, CommitError, HistoryReadContext, HistoryReadDiagnostic, HistoryReadFailure,
-    collect_run_index, safe_commit_error,
+    ListingFailure, collect_run_index_counted, safe_commit_error,
 };
 use runnel_core::execution::CancellationPort;
 use runnel_gcs_client::StorageClient;
@@ -503,7 +503,7 @@ fn collect_index<C: StorageClient>(
         max_listed: options.max_listed_objects,
     };
     let mut history = HistoryReadContext::new(remaining, options.cancellation);
-    match collect_run_index(
+    match collect_run_index_counted(
         control,
         target.pipeline_id,
         &collect,
@@ -533,11 +533,15 @@ fn collect_index<C: StorageClient>(
             CollectorReason::GcObjectLimitExceeded,
         ),
         // A pointer written before the run index existed has no index to collect.
-        Err(CommitError::RunIndexUnavailable) => CollectorReport {
+        Err(ListingFailure {
+            error: CommitError::RunIndexUnavailable,
+            ..
+        }) => CollectorReport {
             ran: true,
             ..CollectorReport::default()
         },
-        Err(error) => CollectorReport::failed_with(&error, 0),
+        // A failed collection keeps what its listing held before it failed.
+        Err(failure) => CollectorReport::failed_with(&failure.error, failure.listed_so_far),
     }
 }
 
@@ -607,6 +611,7 @@ fn collect_flat_parts<C: StorageClient>(
         {
             Ok(pruned) if pruned.publication_pending => {
                 // Nothing was deleted: the stream's publication is not complete.
+                report.listed += pruned.listed;
                 report.failed += 1;
                 report.error.get_or_insert("publication_pending");
                 report.reason.get_or_insert(CollectorReason::Other);
@@ -616,9 +621,11 @@ fn collect_flat_parts<C: StorageClient>(
                 report.deleted += pruned.deleted;
                 report.deleted_bytes += pruned.deleted_bytes;
             }
-            Err(error) => {
+            Err(failure) => {
+                // The listing the failed prune held still counts.
+                report.listed += failure.listed_so_far;
                 report.failed += 1;
-                let class = safe_commit_error(&error);
+                let class = safe_commit_error(&failure.error);
                 report.error.get_or_insert(class);
                 report
                     .reason

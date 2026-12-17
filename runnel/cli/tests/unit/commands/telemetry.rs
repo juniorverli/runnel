@@ -441,6 +441,24 @@ mod signals {
     }
 
     #[test]
+    fn an_unknown_outcome_ends_the_run_span_with_error_status() {
+        let harness = harness();
+        harness
+            .telemetry
+            .record_run(&summary("unknown", Some("commit_outcome_unknown")));
+        let finished = harness.spans.get_finished_spans().expect("spans");
+        let root = finished
+            .iter()
+            .find(|span| span.name == "runnel.run")
+            .expect("the run has a root span");
+        assert!(matches!(root.status, Status::Error { .. }));
+        assert_eq!(
+            text(&root.attributes, "runnel.outcome").as_deref(),
+            Some("unknown")
+        );
+    }
+
+    #[test]
     fn a_succeeded_and_a_failed_run_record_three_spans_and_the_fixed_metrics() {
         let harness = harness();
         let ok = summary("succeeded", None);

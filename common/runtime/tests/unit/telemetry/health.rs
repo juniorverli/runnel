@@ -172,6 +172,40 @@ fn the_queue_allowance_follows_the_standard_variables() {
 }
 
 #[test]
+fn spans_beyond_the_queue_are_dropped_and_reported_apart_from_the_logs() {
+    let health = Health::with_allowances(10, 4);
+    // 30 ended, 5 delivered: 25 are unaccounted, 4 may still be queued, so 21 were dropped.
+    for _ in 0..30 {
+        health.offered_span();
+    }
+    health.delivered_spans.fetch_add(5, Ordering::Relaxed);
+    let line = health
+        .span_queue_drop(false, at(0))
+        .expect("the first count of dropped spans is written");
+    assert_eq!(line["reason"], "queue_dropped");
+    assert_eq!(line["signal"], "traces");
+    assert_eq!(line["dropped"], 21);
+    assert_eq!(health.dropped(Signal::Traces), 21);
+    assert_eq!(health.dropped(Signal::Logs), 0);
+    // The queued spans are delivered: nothing more was dropped, and nothing is repeated.
+    health.delivered_spans.fetch_add(4, Ordering::Relaxed);
+    assert!(health.span_queue_drop(false, at(120)).is_none());
+}
+
+#[test]
+fn the_span_queue_allowance_follows_the_standard_variables() {
+    assert_eq!(span_queue_allowance(|_| None), 2_048 + 512);
+    assert_eq!(
+        span_queue_allowance(|key| match key {
+            "OTEL_BSP_MAX_QUEUE_SIZE" => Some("100".to_owned()),
+            "OTEL_BSP_MAX_EXPORT_BATCH_SIZE" => Some("not a number".to_owned()),
+            _ => None,
+        }),
+        100 + 512
+    );
+}
+
+#[test]
 fn a_failing_exporter_is_counted_without_its_error_text() {
     let health = Arc::new(Health::new(10));
     let provider = SdkLoggerProvider::builder()

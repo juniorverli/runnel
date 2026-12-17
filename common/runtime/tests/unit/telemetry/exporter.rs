@@ -112,3 +112,28 @@ fn collector_credentials_are_redacted_from_errors_debug_and_log_lines() {
         opentelemetry_sdk::metrics::Temporality::Delta
     );
 }
+
+#[test]
+fn a_span_that_ends_is_offered_and_a_span_that_reaches_the_exporter_is_delivered() {
+    use opentelemetry::trace::{Span, Tracer, TracerProvider};
+    use std::sync::atomic::Ordering;
+    let health = Arc::new(Health::new(10));
+    let spans = opentelemetry_sdk::trace::InMemorySpanExporter::default();
+    let provider = opentelemetry_sdk::trace::SdkTracerProvider::builder()
+        .with_span_processor(CountedSpans::with_health(
+            opentelemetry_sdk::trace::SimpleSpanProcessor::new(RedactedExporter::with_health(
+                spans.clone(),
+                Arc::clone(&health),
+            )),
+            Arc::clone(&health),
+        ))
+        .build();
+    let tracer = provider.tracer("test");
+    for _ in 0..3 {
+        tracer.start("example").end();
+    }
+    assert_eq!(health.offered_spans.load(Ordering::Relaxed), 3);
+    assert_eq!(health.delivered_spans.load(Ordering::Relaxed), 3);
+    assert_eq!(spans.get_finished_spans().unwrap().len(), 3);
+    assert_eq!(health.dropped(Signal::Traces), 0);
+}

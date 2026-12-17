@@ -7,6 +7,18 @@ Releases are cut by `.github/workflows/release.yml`: before tagging `vX.Y.Z` (or
 
 ## [Unreleased]
 
+### Added
+
+- **A whole-collector failure keeps what its listing held.** A maintenance collector that failed as a whole reported `listed: 0` for the run index and flat parts collectors, and for the staging collection of the Amazon S3 and Azure Blob Storage destinations, whose clients could not count. The run index collector (`collect_run_index_counted`), the flat parts prune (`prune_flat_parts_counted`) and the S3 and Azure listings now carry the number of objects listed before the failure, as the staging and files collectors on Google Cloud Storage already did; the failed or pending prune of a stream adds its listing to the collector's `listed`. The outcome (`failed`) and the closed `reason` were already reported. Written without a build or a test run.
+- **Spans the export queue dropped are counted.** `runnel.telemetry.queue.dropped` and the `dropped` field of `runnel_telemetry_exporter_failed` now carry `signal` `traces` beside `logs`: Runnel counts the spans that end and the spans that reach the exporter, and the spans beyond what the queue holds (`OTEL_BSP_MAX_QUEUE_SIZE`, `OTEL_BSP_MAX_EXPORT_BATCH_SIZE`) were dropped. Written without a build or a test run.
+- **The write that records a failed run has a span.** `runnel.commit.finish_failed` covers each attempt of the control-pointer write of a failed or cancelled run, with Error status and the closed `reason` of the failed write. Written without a build or a test run.
+- **The relay forwards what an enrich stop concerns.** `runnel serve` keeps `pointer`, `column`, `count` and `needed` on `runnel_enrich_stopped`, each in its closed shape (a JSON pointer, a plain column name, unsigned counts), and keeps `limit` when it is a count as well as a closed token. Written without a build or a test run.
+
+### Changed
+
+- **The `runnel.run` span of an `unknown` outcome ends with Error status**, as `failed` and `cancelled` do, matching the ERROR terminal event of that outcome. Written without a build or a test run.
+- **The Iceberg catalog's repeat is listed in the documentation of `runnel.destination.retries`.** The one repeat of a catalog request after a refused token was already counted (`component` `iceberg`, `step` `catalog_request`) by the same counter and labels as the BigQuery repeats; the instrument table now names it.
+
 ## [0.1.2] - 2026-12-17
 
 ### Added

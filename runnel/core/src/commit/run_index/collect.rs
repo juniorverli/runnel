@@ -20,8 +20,8 @@
 use super::{RunIndexRef, RunIndexRoot, read_root, run_index_prefix};
 use crate::commit::{
     CommitControlPort, CommitError, CommitPointer, HistoryReadContext, HistoryReadDiagnostic,
-    ListedObject, POINTER_SCHEMA_VERSION_RUN_INDEX, check_pointer_object, decode_pointer,
-    pointer_path, valid_segment,
+    ListedObject, ListingFailure, POINTER_SCHEMA_VERSION_RUN_INDEX, check_pointer_object,
+    decode_pointer, pointer_path, valid_segment,
 };
 use chrono::{DateTime, Utc};
 use serde::Serialize;
@@ -211,12 +211,27 @@ pub fn collect_run_index<S: CommitControlPort + ?Sized>(
     timeout: Duration,
     history: &mut HistoryReadContext<'_>,
 ) -> Result<Option<CollectReport>, CommitError> {
+    collect_run_index_counted(store, pipeline_id, options, now, timeout, history)
+        .map_err(|failure| failure.error)
+}
+
+/// As [`collect_run_index`]; a failure also carries how many objects the listing held before it,
+/// so a maintenance pass can report that number for a collection that failed as a whole. A
+/// failure before the listing finished reports `0`.
+pub fn collect_run_index_counted<S: CommitControlPort + ?Sized>(
+    store: &mut S,
+    pipeline_id: &str,
+    options: &CollectOptions,
+    now: DateTime<Utc>,
+    timeout: Duration,
+    history: &mut HistoryReadContext<'_>,
+) -> Result<Option<CollectReport>, ListingFailure> {
     if !valid_segment(pipeline_id) {
-        return Err(CommitError::InvalidPipelineId);
+        return Err(CommitError::InvalidPipelineId.into());
     }
     options.validate()?;
     if !store.collects_objects() {
-        return Err(CommitError::StoreFailure);
+        return Err(CommitError::StoreFailure.into());
     }
     let cutoff = chrono::Duration::from_std(options.min_age)
         .ok()
@@ -233,11 +248,13 @@ pub fn collect_run_index<S: CommitControlPort + ?Sized>(
         options.max_listed,
         history.timeout(timeout)?,
     ))?;
+    let listed_count = listed.len() as u64;
+    let after_listing = |error: CommitError| ListingFailure::new(error, listed_count);
     let mut report = CollectReport {
         applied: options.apply,
         pointer_generation: first.generation,
         pointer_schema_version: first.schema_version,
-        listed_objects: listed.len() as u64,
+        listed_objects: listed_count,
         listed_bytes: listed.iter().map(|object| object.bytes).sum(),
         ..CollectReport::default()
     };
@@ -251,13 +268,14 @@ pub fn collect_run_index<S: CommitControlPort + ?Sized>(
             &mut keep,
             timeout,
             history,
-        )?;
+        )
+        .map_err(after_listing)?;
         report.pointer_generation = generation;
         if !changed {
             break;
         }
         if attempt + 1 == REACHABLE_ATTEMPTS {
-            return Err(CommitError::ConcurrentModification);
+            return Err(after_listing(CommitError::ConcurrentModification));
         }
         report.reference_changes += 1;
     }
@@ -304,7 +322,7 @@ pub fn collect_run_index<S: CommitControlPort + ?Sized>(
                 report.stopped = Some(diagnostic);
                 break;
             }
-            Err(error) => return Err(error),
+            Err(error) => return Err(after_listing(error)),
         }
         let batch_end = (next + DELETE_BATCH).min(eligible.len());
         while next < batch_end && attempted < options.max_deletes {
@@ -320,7 +338,7 @@ pub fn collect_run_index<S: CommitControlPort + ?Sized>(
                     report.stopped = Some(diagnostic);
                     break 'batches;
                 }
-                Err(error) => return Err(error),
+                Err(error) => return Err(after_listing(error)),
             };
             attempted += 1;
             match store.delete_object_generation(&object.path, object.generation, per_delete) {

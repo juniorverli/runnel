@@ -223,15 +223,20 @@ its closed shape or the field is dropped (the event stays):
 | --- | --- |
 | `stream` | printable ASCII, 1 to 256 bytes; on every forwarded event |
 | `history_error` | an object; keeps `failure` (a closed token) and the counts `segment_sequence`, `segments_verified`, `elapsed_ms` |
-| `code`, `limit`, `provider`, `operation`, `storage_class`, `stage`, `signal` | a closed token (`A-Z a-z 0-9 _ -`, up to 128 bytes) |
+| `code`, `provider`, `operation`, `storage_class`, `stage`, `signal` | a closed token (`A-Z a-z 0-9 _ -`, up to 128 bytes) |
+| `limit` | a closed token (as above) or an unsigned whole number: the budget events name the limit, the enrich stop counts it |
 | `remedy`, `operator_action`, `warning` | printable ASCII, up to 512 bytes |
 | `dedup_buffer_limit_bytes`, `deleted`, `failed`, `attempt`, `max_attempts`, `worker_errors`, `unresolved`, `oldest`, `state_bytes`, `limit_bytes`, `failures`, `items_lost`, `dropped`, `suppressed` | an unsigned whole number |
 | `spill_configured` | a flag |
 | `object` | printable ASCII, 1 to 256 bytes (an object path, never a URL) |
+| `pointer` | a JSON pointer: starts with `/`, printable ASCII with no space, 1 to 256 bytes; only on `runnel_enrich_stopped` |
+| `column` | printable ASCII with no space, 1 to 128 bytes; only on `runnel_enrich_stopped` |
+| `count`, `needed` | an unsigned whole number; only on `runnel_enrich_stopped` |
 
 `unresolved`, `oldest`, `state_bytes`, `limit_bytes` and `warning` are kept only on the two
 partition-state events; `signal`, `failures`, `items_lost`, `dropped` and `suppressed` only on
-`runnel_telemetry_exporter_failed`. On `runnel_store_etag_unreadable` the `reason` is kept when it is one of
+`runnel_telemetry_exporter_failed`; `pointer`, `column`, `count` and `needed` only on
+`runnel_enrich_stopped` (`limit` is shared with the other events). On `runnel_store_etag_unreadable` the `reason` is kept when it is one of
 `missing`, `weak` or `unknown form`. On every other event `reason` stays a closed token. A free-text
 `reason`, such as the one of `runnel_raw_folder_refused`, is dropped. The fields of the existing
 list (`run_id`, `pipeline_id`, `error_code`, `component`, `step`, `file_key` and the others) are
@@ -325,11 +330,12 @@ In a `--max-runs` chain later runs reuse the configuration, so their `runnel.loa
 
 | Name | Parent | Interval | Attributes |
 | --- | --- | --- | --- |
-| `runnel.run` | accepted incoming context, otherwise none | started to finished | `runnel.run_id`, `runnel.pipeline_id`, `runnel.destination`, `runnel.outcome`, `runnel.idempotency_key` (first 16 lowercase hex characters of SHA-256, never the raw key), `runnel.error_code` (only when present). Status is Error when the outcome is `failed` or `cancelled`. |
+| `runnel.run` | accepted incoming context, otherwise none | started to finished | `runnel.run_id`, `runnel.pipeline_id`, `runnel.destination`, `runnel.outcome`, `runnel.idempotency_key` (first 16 lowercase hex characters of SHA-256, never the raw key), `runnel.error_code` (only when present). Status is Error when the outcome is `failed`, `cancelled` or `unknown`. |
 | `runnel.load` | `runnel.run` | started to loaded | none |
 | `runnel.execute` | `runnel.run` | loaded to finished | none |
 | `runnel.claim`, `runnel.extract`, `runnel.commit` | `runnel.run` | existing object-run claim, source execution, and final commit boundaries | `reason` on `runnel.commit` when it fails: the closed code of the commit error, the same one the terminal event reports (for example `commit_concurrent_modification`, `lease_lost`, `storage_failed`). Status is Error when the claim is refused or lost, when the source execution fails or is cancelled, or when the final commit fails. |
 | `runnel.commit.publish` | `runnel.run` | a registered destination's publication under its lease: the destination's own commit protocol, the control-pointer update included. An object-run commit has no such span: its pointer update is inside `runnel.commit`. | `reason` on failure: the closed outcome code of the failed publication. Status is Error when the publication fails. |
+| `runnel.commit.finish_failed` | `runnel.run` | the write of the control pointer that records a failed or cancelled run, each attempt of it (a store failure is retried up to 3 times); `commit_failed` checkpoint fencing writes through the same path | `reason` on failure: the closed code of the failed write (`commit_concurrent_modification`, `lease_lost`, `storage_failed`, and so on). Status is Error when the write fails. |
 | `runnel.maintenance.pass` | none (a tick is not a run) | one maintenance pass of `runnel serve`, from its start to its end. A skipped tick has no span. | `pipeline_id`, `outcome` (`completed`, `stopped`), `stopped_by` (`none`, `time_budget`, `object_limit`, `cancelled`, `error`). Status is Error when a collector failed. |
 | `runnel.maintenance.collector` | `runnel.maintenance.pass` | one collector inside the pass, from when it began to when it ended; a collector the pass never started is an empty span at the moment it would have begun | `pipeline_id`, `collector` (`staging`, `run_index`, `flat_parts`, `files`), `outcome` (`completed`, `failed`, `not_attempted`), `listed`, `deleted`, and `reason` when it failed, stopped early or did not start (`history_deadline_exceeded`, `storage_failed`, `gc_object_limit_exceeded`, `budget_exhausted`, `cancelled`, `other`). Status is Error when the collector failed. |
 | `runnel.request` | `runnel.run` | one HTTP transport attempt, through response headers for streaming bodies: a source request, one hop of a raw-file download, or one call to a token endpoint | `runnel.stream` (absent for a token call), `runnel.request.purpose` (`file_download` or `token_endpoint`; absent on a source request), `http.request.method`, `http.response.status_code` when available. Status is Error for failed sends and HTTP responses of 400 or higher. |
@@ -404,7 +410,7 @@ Meter `runnel`.
 | `runnel.file.bytes` | counter | `By` | `pipeline_id`, `stream` |
 | `runnel.file.attempts` | counter | `{attempt}` | `pipeline_id`, `stage` (`lookup`, `upload`, `seal`, `adopt`), `result` (`ok`, `retried`, `failed`) |
 | `runnel.file.retries` | counter | `{retry}` | `pipeline_id`, `stage`, `storage_class` (`unauthenticated`, `forbidden`, `not_found`, `precondition`, `rate_limited`, `server`, `timeout`, `transport`, `other`) |
-| `runnel.destination.retries` | counter | `{retry}` | `component` (the destination: `bigquery`), `step` (`read`, `delete`, `insert_rows`, `request`), `reason` (see [Warehouse destinations](#warehouse-destinations)) |
+| `runnel.destination.retries` | counter | `{retry}` | `component` (the destination that repeats: `bigquery`, `iceberg`), `step` (`read`, `delete`, `insert_rows`, `request` for BigQuery; `catalog_request` for the Iceberg catalog's one repeat after a refused token), `reason` (see [Warehouse destinations](#warehouse-destinations)) |
 | `runnel.destination.swallowed` | counter | `{failure}` | `component` (`snowflake`, `databricks`, `bigquery`), `step` (`finish_failed`, `drop_stage`, `pending_wait`, `tracking_write`, `cancel_statement`, `cleanup_staging`, `record_output_schema`), `reason` |
 | `runnel.partition_retries` | counter | `{partition}` | `pipeline_id`, `stream`, `outcome` (`retried`, `landed_late`, `owed`, `postponed`, `dropped_retention`, `dropped_overflow`, `dropped_attempts`, `dropped_gone`, `dropped_disabled`; see [`partition_retry`](../architecture/survey-memos-retry-2026-11-21.md)) |
 | `runnel.budget_group.requests` | counter | `{request}` | `budget_group` (see [shared request budgets](shared-request-budgets.md)) |
@@ -433,7 +439,7 @@ Meter `runnel`.
 | `runnel.streaming.reconnects` | counter | `{reconnect}` | `pipeline_id` |
 | `runnel.telemetry.export.failures` | counter | `{export}` | `signal` (`traces`, `metrics`, `logs`), `reason` (`timeout`, `already_shutdown`, `other`) |
 | `runnel.telemetry.export.items_lost` | counter | `{item}` | `signal` (spans or log records in the batches of failed exports; a metrics export has no count) |
-| `runnel.telemetry.queue.dropped` | counter | `{item}` | `signal` (`logs` only; log records the export queue dropped, a lower bound until the queue drains) |
+| `runnel.telemetry.queue.dropped` | counter | `{item}` | `signal` (`logs` or `traces`; log records or spans the export queue dropped, a lower bound until the queue drains) |
 | `runnel.commands` | counter | `{command}` | `operation` (`runnel.repair.plan`, `runnel.repair.run`), `outcome` |
 | `runnel.repair.windows` | counter | `{window}` | `pipeline_id` |
 | `runnel.repair.rows` | counter | `{row}` | `pipeline_id` |
@@ -567,10 +573,10 @@ line.
 
 `collectors` has one entry per collector that applies to the pipeline, in the order they run, each with
 `collector`, `outcome` (`completed`, `failed`, `not_attempted`), `listed`, `deleted` and, when the collector
-failed, stopped early or did not start, `reason`. A staging or files collector on Google Cloud Storage that
-failed as a whole reports the objects its listing held before the failure as `listed` (so `objects_listed` of
+failed, stopped early or did not start, `reason`. A collector that failed as a whole (staging, run index, flat
+parts or files) reports the objects its listing held before the failure as `listed` (so `objects_listed` of
 the pass is no longer `0` for a listing that ran out its time part way), and `0` when it failed before the
-first object. The run index and flat parts collectors, and other stores, report `0` for a whole failure.
+first object. The staging collection of the Amazon S3 and Azure Blob Storage destinations counts the same way.
 
 A tick is skipped while a run of the service holds a run slot. One skip is normal; a run that outlasts
 several intervals, or a service that has no free time between runs, skips every tick and nothing is
@@ -847,10 +853,10 @@ that failed would only fail again). Fields, all top-level keys of the line:
 | Field | Meaning |
 | --- | --- |
 | `signal` | `traces`, `metrics` or `logs`: the exporter that failed |
-| `reason` | what made this line: `timeout`, `already_shutdown` or `other` for a failed export, `queue_dropped` for records the log queue dropped |
+| `reason` | what made this line: `timeout`, `already_shutdown` or `other` for a failed export, `queue_dropped` for log records or spans a queue dropped |
 | `failures` | failed exports of this signal since the process started |
 | `items_lost` | spans or log records in the batches of those failed exports (0 for `metrics`) |
-| `dropped` | log records the queue dropped (0 for `traces` and `metrics`; see below) |
+| `dropped` | log records (`logs`) or spans (`traces`) the queue dropped (0 for `metrics`; see below) |
 | `suppressed` | lines of this signal and kind held back since the last one |
 
 The line is rate limited: the first one is written at once, then at most one a minute for each
@@ -874,9 +880,11 @@ the worker is filling holds up to 512 (`OTEL_BLRP_MAX_EXPORT_BATCH_SIZE`); a rec
 is full is dropped without notice. Runnel counts the records it hands to the logger and the records
 that reach the exporter. Records beyond what the queue can hold, offered and never delivered, were
 dropped: that count is a lower bound while the process runs, and exact when the process shuts down
-and the queue drains (a shutdown that times out reports nothing). Traces have the same queue in
-the SDK, but it exposes neither its drops nor the spans offered, so a dropped span is not counted
-(a known gap). A metrics export has no queue.
+and the queue drains (a shutdown that times out reports nothing). The span queue is the same
+(`OTEL_BSP_MAX_QUEUE_SIZE`, `OTEL_BSP_MAX_EXPORT_BATCH_SIZE`, 2048 and 512 by default): the SDK's
+batch processor exposes neither its drops nor the spans offered, so Runnel wraps it, counts each span
+that ends and each span that reaches the exporter, and reports the spans beyond what the queue can
+hold the same way, with `signal` `traces`. A metrics export has no queue.
 
 ```sh
 # Exports that failed, and records the queue dropped, by signal

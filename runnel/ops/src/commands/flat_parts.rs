@@ -240,7 +240,7 @@ fn backend(args: FlatPartsArgs) -> Result<ExitCode, Exit> {
         let pruned = if args.prune && publication.outcome.is_ok() {
             Some(
                 prune_flat_parts_counted(&mut control, &mut data, target, stream, TIMEOUT)
-                    .map_err(|error| runnel_runtime::exit::operator_commit_error(&error))
+                    .map_err(|failure| runnel_runtime::exit::operator_commit_error(&failure.error))
                     .and_then(|pruned| {
                         if pruned.publication_pending {
                             Err("publication_pending")

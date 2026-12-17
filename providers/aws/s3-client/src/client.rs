@@ -20,7 +20,7 @@ use runnel_core::commit::{
 use runnel_core::execution::ExecutionError;
 use runnel_core::object_failure::{class_of_commit_error, class_of_status, cleanup_failed};
 use runnel_http::EgressPolicy;
-use runnel_object_store::StorageClient;
+use runnel_object_store::{ListingFailure, StorageClient};
 use sha2::{Digest, Sha256};
 
 use crate::credentials::{CredentialsProvider, StaticCredentials};
@@ -285,7 +285,34 @@ impl S3StorageClient {
         max_objects: usize,
         timeout: Duration,
     ) -> Result<Vec<ListedObject>, CommitError> {
+        self.list_all_counted(bucket, prefix, max_objects, timeout)
+            .map_err(|failure| failure.error)
+    }
+
+    /// As [`Self::list_all`]; a failure also carries how many objects the listing held by then.
+    fn list_all_counted(
+        &self,
+        bucket: &str,
+        prefix: &str,
+        max_objects: usize,
+        timeout: Duration,
+    ) -> Result<Vec<ListedObject>, ListingFailure> {
         let mut out = Vec::new();
+        match self.list_pages(bucket, prefix, max_objects, timeout, &mut out) {
+            Ok(()) => Ok(out),
+            Err(error) => Err(ListingFailure::new(error, out.len() as u64)),
+        }
+    }
+
+    /// Page through the listing into `out`, so a failure leaves what was listed before it.
+    fn list_pages(
+        &self,
+        bucket: &str,
+        prefix: &str,
+        max_objects: usize,
+        timeout: Duration,
+        out: &mut Vec<ListedObject>,
+    ) -> Result<(), CommitError> {
         let mut token: Option<String> = None;
         loop {
             let mut query = vec![
@@ -328,7 +355,7 @@ impl S3StorageClient {
                 None => break,
             }
         }
-        Ok(out)
+        Ok(())
     }
 
     fn put_multipart(
@@ -792,8 +819,19 @@ impl StorageClient for S3StorageClient {
         max_objects: usize,
         timeout: Duration,
     ) -> Result<Vec<StagedListing>, CommitError> {
+        self.list_objects_limited_counted(bucket, prefix, max_objects, timeout)
+            .map_err(|failure| failure.error)
+    }
+
+    fn list_objects_limited_counted(
+        &mut self,
+        bucket: &str,
+        prefix: &str,
+        max_objects: usize,
+        timeout: Duration,
+    ) -> Result<Vec<StagedListing>, ListingFailure> {
         Ok(self
-            .list_all(bucket, prefix, max_objects, timeout)?
+            .list_all_counted(bucket, prefix, max_objects, timeout)?
             .into_iter()
             .map(|object| StagedListing {
                 path: object.path,
