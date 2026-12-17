@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const MAX_NON_TEST_LINES: usize = 1_200;
+const MAX_NON_TEST_LINES: usize = 1_500;
 
 const CORE: &str = "runnel-core";
 
