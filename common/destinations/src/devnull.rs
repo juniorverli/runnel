@@ -1,4 +1,4 @@
-//! Zero-I/O `/dev/null` destination (`type: devnull`, Airbyte `destination-dev-null` equivalent).
+//! Zero-I/O `/dev/null` destination (`type: devnull`).
 //!
 //! Exercises full source extraction and output-contract v2 derivation while discarding records.
 //! Useful for throughput benchmarking, dry runs of a whole flow, and source/contract verification.

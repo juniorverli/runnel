@@ -30,8 +30,8 @@ impl std::error::Error for SchemaError {}
 
 /// Project a JSON Schema object to BigQuery's native scalar types.
 ///
-/// Objects and arrays use BigQuery JSON, matching Airbyte's documented
-/// BigQuery output mapping. A property is REQUIRED only when listed in the
+/// Objects and arrays use BigQuery JSON, as the common BigQuery
+/// output mappings do. A property is REQUIRED only when listed in the
 /// JSON Schema object's `required` array; all other fields are NULLABLE.
 pub fn project_schema(schema: &Value) -> Result<Vec<FieldSchema>, SchemaError> {
     let object = schema.as_object().ok_or_else(|| SchemaError {

@@ -6,10 +6,6 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
-[features]
-# The importer of the Airbyte format: the tests whose fixture is written in it need it.
-airbyte-import = ["runnel-core/airbyte-import"]
-
 [dependencies]
 runnel-core = { path = "../../../runnel/core" }
 runnel-gcs-client = { path = "../../../providers/gcp/gcs-client" }

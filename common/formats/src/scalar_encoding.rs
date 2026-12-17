@@ -71,7 +71,7 @@ pub(super) fn parse_timestamp(value: &str) -> Option<i64> {
     if let Ok(timestamp) = chrono::DateTime::parse_from_rfc3339(value) {
         return Some(timestamp.with_timezone(&chrono::Utc).timestamp_micros());
     }
-    // A timestamp without an offset (Airbyte's `timestamp_without_timezone`) is read as UTC,
+    // A timestamp without an offset (`timestamp_without_timezone`) is read as UTC,
     // as `time` already is.
     runnel_core::time::parse_naive_timestamp(value).map(|naive| naive.and_utc().timestamp_micros())
 }

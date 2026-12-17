@@ -16,8 +16,7 @@ path = "src/lib.rs"
 name = "runnel-enrich"
 path = "src/main.rs"
 
-# The enrichment tool. It never links the extract-and-load runtime (no `runnel` package and no
-# `runnel-airbyte`), the transform tool (`runnel-transform`, `runnel-transform-cli`) or a SQL engine;
+# The enrichment tool. It never links the extract-and-load runtime (no `runnel` package), the transform tool (`runnel-transform`, `runnel-transform-cli`) or a SQL engine;
 # `runnel/cli/tests/architecture.rs` enforces it. The edge to `runnel-core` is a recorded exception:
 # the commit and run types live there until the core split moves them into `common`.
 [features]

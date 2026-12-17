@@ -13,9 +13,7 @@
 
 #[path = "old_and_new_files.rs"]
 mod old_and_new_files;
-#[cfg(feature = "airbyte-import")]
 #[path = "repair_resume.rs"]
 mod repair_resume;
-#[cfg(feature = "airbyte-import")]
 #[path = "run.rs"]
 mod run;

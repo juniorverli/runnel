@@ -668,17 +668,13 @@ fn load_from(
         &source,
         format!(
             r#"{{
-              "type":"DeclarativeSource","version":"7.28.0",
-              "check":{{"type":"CheckStream","stream_names":["items"]}},
-              "streams":[{{"type":"DeclarativeStream","name":"items","primary_key":"id",
-                "retriever":{{"type":"SimpleRetriever",
-                  "requester":{{"type":"HttpRequester","url":"{url}"}},
-                  "record_selector":{{"type":"RecordSelector","extractor":{{"type":"DpathExtractor","field_path":["items"]}}}},
-                  "paginator":{{"type":"DefaultPaginator",
-                    "pagination_strategy":{{"type":"PageIncrement","page_size":{PAGE_SIZE}}},
-                    "page_token_option":{{"type":"RequestOption","inject_into":"request_parameter","field_name":"page"}}}}}},
-                "incremental_sync":{{"type":"DatetimeBasedCursor","cursor_field":"date","datetime_format":"%Y-%m-%d","start_datetime":"2026-01-01"}},
-                "schema_loader":{{"type":"InlineSchemaLoader","schema":{{"type":"object","required":["id"],"properties":{PROPERTIES}}}}}}}]
+              "api_version":"runnel/v1","kind":"manifest","id":"fixture-source","version":"0.1.0",
+              "check":{{"stream_names":["items"]}},
+              "streams":[{{"name":"items","url":"{url}","primary_key":["id"],
+                "records_path":["items"],"decoder":"default",
+                "pagination":{{"type":"page_number","page_param":"page","start_page":1,"page_size":{PAGE_SIZE},"inject_on_first_request":false}},
+                "incremental":{{"cursor_field":"date","format":"%Y-%m-%d","start":"2026-01-01"}},
+                "schema":{{"type":"object","required":["id"],"properties":{PROPERTIES}}}}}]
             }}"#
         ),
     )
@@ -1890,52 +1886,35 @@ impl PageCase {
     }
 
     fn manifest(self, url: &str) -> Value {
-        let mut retriever = serde_json::json!({
-            "type": "SimpleRetriever",
-            "requester": {"type": "HttpRequester", "url": url},
-            "record_selector": {
-                "type": "RecordSelector",
-                "extractor": {"type": "DpathExtractor", "field_path": ["items"]}
+        let mut stream = serde_json::json!({
+            "name": "items", "url": url, "primary_key": ["id"],
+            "records_path": ["items"], "decoder": "default",
+            "schema": {
+                "type": "object", "required": ["id"],
+                "properties": serde_json::from_str::<Value>(PROPERTIES).unwrap()
             }
         });
         if self.items_decoder() {
-            retriever["decoder"] =
-                serde_json::json!({"type": "JsonItemsDecoder", "items_path": "items"});
-            retriever["record_selector"]["extractor"]["field_path"] = serde_json::json!([]);
+            stream["decoder"] = serde_json::json!({"type": "json_items", "items_path": "items"});
+            stream["records_path"] = serde_json::json!([]);
         }
         if let Some(cursor) = self.cursor() {
-            retriever["paginator"] = serde_json::json!({
-                "type": "DefaultPaginator",
-                "pagination_strategy": {
-                    "type": "CursorPagination",
-                    "cursor_value": cursor
-                },
-                "page_token_option": {
-                    "type": "RequestOption",
-                    "inject_into": "request_parameter",
-                    "field_name": "after"
-                }
+            stream["pagination"] = serde_json::json!({
+                "type": "cursor", "expression": cursor, "param": "after"
             });
         }
         if matches!(self, Self::Expander | Self::ItemsExpander) {
-            retriever["record_selector"]["extractor"]["record_expander"] = serde_json::json!({
-                "type": "RecordExpander",
-                "expand_records_from_field": ["children"],
-                "remain_original_record": true,
-                "merge_parent": false
+            stream["transformations"] = serde_json::json!({
+                "expand": {
+                    "field_path": ["children"], "keep_original": true, "merge_parent": false
+                }
             });
         }
         serde_json::json!({
-            "type": "DeclarativeSource", "version": "7.28.0",
-            "check": {"type": "CheckStream", "stream_names": ["items"]},
-            "streams": [{
-                "type": "DeclarativeStream", "name": "items", "primary_key": "id",
-                "retriever": retriever,
-                "schema_loader": {"type": "InlineSchemaLoader", "schema": {
-                    "type": "object", "required": ["id"],
-                    "properties": serde_json::from_str::<Value>(PROPERTIES).unwrap()
-                }}
-            }]
+            "api_version": "runnel/v1", "kind": "manifest", "id": "fixture-source",
+            "version": "0.1.0",
+            "check": {"stream_names": ["items"]},
+            "streams": [stream]
         })
     }
 

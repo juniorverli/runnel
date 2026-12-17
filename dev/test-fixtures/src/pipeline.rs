@@ -9,9 +9,6 @@ use runnel_core::documents::{PIPELINE_OWNED_DESTINATION_FIELDS, read_document_va
 use runnel_core::{LoadPorts, LoadScope, ValidatedConfiguration, ValidationFailure};
 use serde_json::json;
 
-#[path = "native.rs"]
-pub(crate) mod native;
-
 static NEXT_BUNDLE: AtomicU64 = AtomicU64::new(0);
 
 pub(crate) struct PipelineFixture {
@@ -110,12 +107,9 @@ impl PipelineFixture {
 /// The id the fixture's manifest takes in its bundle.
 const SOURCE_ID: &str = "fixture-source";
 
-/// Puts the manifest of a test into the bundle. Runnel runs Runnel manifests only, so a fixture
-/// written in the Airbyte declarative format is converted with the importer on the way, in a build
-/// that has it; a fixture that cannot be converted stops the test with the importer's diagnostic.
+/// Puts the manifest of a test into the bundle.
 fn publish_manifest(manifest: &Path, target: &Path) {
     std::fs::copy(manifest, target).unwrap();
-    native::nativize_as(target, SOURCE_ID);
 }
 
 fn copy_tree(from: &Path, to: &Path) {

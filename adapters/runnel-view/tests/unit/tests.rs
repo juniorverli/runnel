@@ -869,7 +869,7 @@ fn removed_origin_profile_and_layout_fields_are_rejected_as_unknown() {
             "/origin/column_profile",
         ),
         (
-            json!({"column_profile": "airbyte"}),
+            json!({"column_profile": "legacy"}),
             "/origin/column_profile",
         ),
         (json!({"record_layout": "direct"}), "/origin/record_layout"),

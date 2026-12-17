@@ -155,7 +155,7 @@ fn configured_bigquery_destination_builds_native_ddl_staging_and_write_plan() {
 }
 
 #[test]
-fn projects_airbyte_bigquery_native_types_and_nullability() {
+fn projects_bigquery_native_types_and_nullability() {
     let schema = json!({
         "type":"object",
         "required":["id","created_at"],

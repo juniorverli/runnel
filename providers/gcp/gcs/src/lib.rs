@@ -21,9 +21,6 @@ pub use attachment_backup::{
     validate_attachment_backup_scope,
 };
 
-#[cfg(all(test, feature = "airbyte-import"))]
-#[path = "../../../../dev/test-fixtures/src/native.rs"]
-mod fixture_native;
 #[cfg(test)]
 #[path = "../tests/unit/tests.rs"]
 mod tests;

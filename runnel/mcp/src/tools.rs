@@ -181,7 +181,6 @@ impl Tool {
             scope: None,
         };
         match self.name {
-            "state_import" if enabled("dry_run") => Class::Read,
             "transform_develop" if arguments.contains_key("output") => {
                 Class::Writes("writes_files")
             }
@@ -1211,14 +1210,6 @@ mod tests {
         assert_eq!(
             span_effect(tool("ops_gc"), &arguments(json!({"delete": true}))),
             "gc"
-        );
-        assert_eq!(
-            span_effect(tool("state_import"), &arguments(json!({"dry_run": true}))),
-            "none"
-        );
-        assert_eq!(
-            span_effect(tool("state_import"), &arguments(json!({}))),
-            tool("state_import").unwrap().class.effect()
         );
         assert_eq!(span_effect(None, &arguments(json!({}))), "unknown");
     }

@@ -36,7 +36,7 @@ pub enum StagingMethod {
 pub const DEFAULT_TABLE_PREFIX: &str = "runnel";
 
 /// Validated Runnel-owned BigQuery destination document. It deliberately does
-/// not model or rewrite an Airbyte destination manifest.
+/// not model or rewrite a foreign destination manifest.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DestinationConfig {
     pub project_id: String,

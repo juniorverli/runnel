@@ -1,5 +1,4 @@
 use super::*;
-#[cfg(feature = "airbyte-import")]
 use crate::fixture_pipeline;
 use chrono::Duration as ChronoDuration;
 use runnel_core::commit::{
@@ -843,7 +842,6 @@ fn bigquery_table_references_are_first_class_and_never_decoded_as_gcs_objects() 
     );
 }
 
-#[cfg_attr(not(feature = "airbyte-import"), allow(dead_code, unused_imports))]
 mod execution_boundary {
     use super::*;
     use runnel_core::execution::{
@@ -917,7 +915,6 @@ mod execution_boundary {
     /// The generic destination boundary executes an incremental source under a
     /// fenced run for a BigQuery-configured plan, without any BigQuery branch in
     /// the core.
-    #[cfg(feature = "airbyte-import")]
     #[test]
     fn generic_destination_boundary_executes_incremental_source_under_fenced_control() {
         register().unwrap();
@@ -930,14 +927,12 @@ mod execution_boundary {
         std::fs::write(
             root.join("manifest.json"),
             r#"{
-              "type":"DeclarativeSource","version":"7.28.0",
-              "check":{"type":"CheckStream","stream_names":["items"]},
-              "streams":[{"type":"DeclarativeStream","name":"items",
-                "retriever":{"type":"SimpleRetriever",
-                  "requester":{"type":"HttpRequester","url":"https://example.invalid/items"},
-                  "record_selector":{"type":"RecordSelector","extractor":{"type":"DpathExtractor","field_path":["items"]}}},
-                "incremental_sync":{"type":"DatetimeBasedCursor","cursor_field":"date","datetime_format":"%Y-%m-%d","start_datetime":"2026-09-01"},
-                "schema_loader":{"type":"InlineSchemaLoader","schema":{"type":"object","required":["id","date"],"properties":{"id":{"type":"integer"},"date":{"type":"string"}}}}}]
+              "api_version":"runnel/v1","kind":"manifest","id":"fixture-source","version":"0.1.0",
+              "base_url":"https://example.invalid/",
+              "check":{"stream_names":["items"]},
+              "streams":[{"name":"items","path":"items","records_path":["items"],
+                "incremental":{"cursor_field":"date","format":"%Y-%m-%d","start":"2026-09-01"},
+                "schema":{"type":"object","required":["id","date"],"properties":{"id":{"type":"integer"},"date":{"type":"string"}}}}]
             }"#,
         )
         .unwrap();
@@ -1031,7 +1026,6 @@ mod execution_boundary {
         assert_eq!(http.requests, 1);
     }
 
-    #[cfg(feature = "airbyte-import")]
     #[test]
     fn generic_destination_http_failures_preserve_diagnostics_without_publication() {
         use runnel_core::execution::{
@@ -1048,17 +1042,13 @@ mod execution_boundary {
         std::fs::write(
             root.join("manifest.json"),
             serde_json::to_vec(&json!({
-                "type":"DeclarativeSource","version":"7.32.0",
-                "check":{"type":"CheckStream","stream_names":["items"]},
+                "api_version":"runnel/v1","kind":"manifest","id":"fixture-source","version":"0.1.0",
+                "base_url":"https://example.invalid/",
+                "check":{"stream_names":["items"]},
                 "streams":[{
-                    "type":"DeclarativeStream","name":"items",
-                    "retriever":{
-                        "type":"SimpleRetriever",
-                        "requester":{"type":"HttpRequester","url":"https://example.invalid/items"},
-                        "record_selector":{"type":"RecordSelector","extractor":{"type":"DpathExtractor","field_path":["items"]}}
-                    },
-                    "incremental_sync":{"type":"DatetimeBasedCursor","cursor_field":"date","datetime_format":"%Y-%m-%d","start_datetime":"2026-09-01"},
-                    "schema_loader":{"type":"InlineSchemaLoader","schema":{"type":"object","required":["id","date"],"properties":{"id":{"type":"integer"},"date":{"type":"string"}}}}
+                    "name":"items","path":"items","records_path":["items"],
+                    "incremental":{"cursor_field":"date","format":"%Y-%m-%d","start":"2026-09-01"},
+                    "schema":{"type":"object","required":["id","date"],"properties":{"id":{"type":"integer"},"date":{"type":"string"}}}
                 }]
             }))
             .unwrap(),
@@ -1260,7 +1250,6 @@ mod execution_boundary {
     /// collector, during extraction: the publication step, which creates
     /// staging tables and submits query jobs, never runs, and the pointer
     /// keeps no stream or cursor.
-    #[cfg(feature = "airbyte-import")]
     #[test]
     fn bigquery_unparseable_cursor_fails_in_the_collector_before_staging_or_jobs() {
         register().unwrap();
@@ -1273,14 +1262,13 @@ mod execution_boundary {
         std::fs::write(
             root.join("manifest.json"),
             r#"{
-              "type":"DeclarativeSource","version":"7.28.0",
-              "check":{"type":"CheckStream","stream_names":["items"]},
-              "streams":[{"type":"DeclarativeStream","name":"items","primary_key":"id",
-                "retriever":{"type":"SimpleRetriever",
-                  "requester":{"type":"HttpRequester","url":"https://example.invalid/items"},
-                  "record_selector":{"type":"RecordSelector","extractor":{"type":"DpathExtractor","field_path":["items"]}}},
-                "incremental_sync":{"type":"DatetimeBasedCursor","cursor_field":"date","datetime_format":"%Y-%m-%d","start_datetime":"2026-09-01"},
-                "schema_loader":{"type":"InlineSchemaLoader","schema":{"type":"object","required":["id"],"properties":{"id":{"type":"integer"},"date":{"type":"string"}}}}}]
+              "api_version":"runnel/v1","kind":"manifest","id":"fixture-source","version":"0.1.0",
+              "base_url":"https://example.invalid/",
+              "check":{"stream_names":["items"]},
+              "streams":[{"name":"items","path":"items","records_path":["items"],
+                "primary_key":["id"],
+                "incremental":{"cursor_field":"date","format":"%Y-%m-%d","start":"2026-09-01"},
+                "schema":{"type":"object","required":["id"],"properties":{"id":{"type":"integer"},"date":{"type":"string"}}}}]
             }"#,
         )
         .unwrap();

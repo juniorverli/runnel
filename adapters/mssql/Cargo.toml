@@ -6,10 +6,6 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
-[features]
-# Reads an Airbyte-format manifest directly; the tests that feed one need it.
-airbyte-import = ["runnel-core/airbyte-import"]
-
 [dependencies]
 base64.workspace = true
 chrono.workspace = true
@@ -30,7 +26,3 @@ url.workspace = true
 
 [lints]
 workspace = true
-
-[[test]]
-name = "destination"
-required-features = ["airbyte-import"]

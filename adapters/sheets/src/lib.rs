@@ -1,6 +1,6 @@
 //! Google Sheets source adapter: each declared tab is one full-refresh stream.
 //!
-//! Follows Airbyte's Google Sheets connector where Runnel's contract allows:
+//! The contract of the adapter:
 //!
 //! - One spreadsheet per pipeline, given as its ID or URL. Each tab is a stream.
 //! - Full refresh only. A tab has no cursor, so `incremental` is refused.
@@ -9,9 +9,9 @@
 //!   provider every Google adapter shares (`runnel-gcp-auth`). A machine user (a service account) works without a key in
 //!   the pipeline; the spreadsheet must be shared with that account.
 //!
-//! Where Airbyte differs: compilation is offline, so the source document declares each tab's
-//! columns instead of discovering them. The first row of a tab must name exactly those columns, or
-//! the run fails before any data is read. Airbyte's renaming of duplicate headers does not apply.
+//! Compilation is offline, so the source document declares each tab's columns instead of
+//! discovering them. The first row of a tab must name exactly those columns, or the run fails
+//! before any data is read. Duplicate headers are not renamed.
 use runnel_core::Diagnostic;
 use runnel_core::execution::{
     CancellationPort, Clock, ExecutionError, ExecutionOutcome, HttpMethod, HttpPort, HttpRequest,

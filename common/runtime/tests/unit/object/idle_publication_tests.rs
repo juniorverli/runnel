@@ -1,7 +1,7 @@
 #[path = "../../../../../dev/test-fixtures/src/pipeline.rs"]
 mod fixture_pipeline;
 
-#[cfg(all(feature = "iceberg", feature = "airbyte-import"))]
+#[cfg(feature = "iceberg")]
 use super::AfterRunBudget;
 use super::{Publications, publications};
 use runnel_core::commit::{IdleRun, RunManifest};
@@ -79,7 +79,7 @@ fn an_idle_run_publishes_only_what_is_pending_for_the_newest_committed_run() {
     );
 }
 
-#[cfg(all(feature = "events", feature = "iceberg", feature = "airbyte-import"))]
+#[cfg(all(feature = "events", feature = "iceberg"))]
 #[test]
 fn an_idle_run_caps_events_at_the_verified_snapshot_run_when_a_commit_interleaves() {
     use runnel_core::commit::{
@@ -403,42 +403,17 @@ fn an_idle_run_caps_events_at_the_verified_snapshot_run_when_a_commit_interleave
     let dir = std::env::temp_dir().join(format!("runnel-runtime-idle-cap-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let source = json!({
-        "type": "DeclarativeSource",
-        "version": "7.32.0",
-        "check": {"type": "CheckStream", "stream_names": ["items"]},
+        "api_version": "runnel/v1", "kind": "manifest", "id": "fixture-source", "version": "0.1.0",
+        "base_url": "https://api.example.com/",
+        "check": {"stream_names": ["items"]},
         "streams": [{
-            "type": "DeclarativeStream",
-            "name": "items",
-            "retriever": {
-                "type": "SimpleRetriever",
-                "requester": {
-                    "type": "HttpRequester",
-                    "url_base": "https://api.example.com/",
-                    "path": "items"
-                },
-                "record_selector": {
-                    "type": "RecordSelector",
-                    "extractor": {"type": "DpathExtractor", "field_path": ["items"]}
-                }
-            },
-            "incremental_sync": {
-                "type": "DatetimeBasedCursor",
+            "name": "items", "path": "items", "records_path": ["items"],
+            "schema": {"type":"object","required":["id"],"properties":{"id":{"type":"integer"},"date":{"type":"string"}}},
+            "incremental": {
                 "cursor_field": "date",
-                "datetime_format": "%Y-%m-%d",
-                "start_datetime": "2026-01-01",
-                "start_time_option": {
-                    "type": "RequestOption",
-                    "inject_into": "request_parameter",
-                    "field_name": "start"
-                }
-            },
-            "schema_loader": {
-                "type": "InlineSchemaLoader",
-                "schema": {
-                    "type": "object",
-                    "required": ["id"],
-                    "properties": {"id": {"type": "integer"}, "date": {"type": "string"}}
-                }
+                "format": "%Y-%m-%d",
+                "start": "2026-01-01",
+                "start_param": "start"
             }
         }]
     });
@@ -656,7 +631,7 @@ fn an_idle_run_caps_events_at_the_verified_snapshot_run_when_a_commit_interleave
 /// The catalog a BigLake destination opens for the retry of an idle output is the retry's own:
 /// its calls end by the budget the retry has. It used to be built bare, so its calls took the
 /// two minutes the run allowed whatever the retry had left. With nothing left, no call is made.
-#[cfg(all(feature = "iceberg", feature = "airbyte-import"))]
+#[cfg(feature = "iceberg")]
 #[test]
 fn the_catalog_a_biglake_retry_opens_ends_by_the_budget_of_the_retry() {
     use runnel_core::destinations::{
@@ -681,18 +656,12 @@ fn the_catalog_a_biglake_retry_opens_ends_by_the_budget_of_the_retry() {
     let dir = std::env::temp_dir().join(format!("runnel-runtime-biglake-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let source = json!({
-        "type": "DeclarativeSource", "version": "7.32.0",
-        "check": {"type": "CheckStream", "stream_names": ["items"]},
+        "api_version": "runnel/v1", "kind": "manifest", "id": "fixture-source", "version": "0.1.0",
+        "base_url": "https://api.example.com/",
+        "check": {"stream_names": ["items"]},
         "streams": [{
-            "type": "DeclarativeStream", "name": "items",
-            "retriever": {
-                "type": "SimpleRetriever",
-                "requester": {"type": "HttpRequester", "url_base": "https://api.example.com/", "path": "items"},
-                "record_selector": {"type": "RecordSelector", "extractor": {"type": "DpathExtractor", "field_path": ["items"]}}
-            },
-            "schema_loader": {"type": "InlineSchemaLoader", "schema": {
-                "type": "object", "required": ["id"], "properties": {"id": {"type": "integer"}}
-            }}
+            "name": "items", "path": "items", "records_path": ["items"],
+            "schema": {"type":"object","required":["id"],"properties":{"id":{"type":"integer"}}}
         }]
     });
     let pipeline =

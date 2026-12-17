@@ -28,7 +28,7 @@ fn native_contract_matches_resolution_and_rejects_metadata() {
     }
     for (field, value) in [
         ("column_profile", "runnel"),
-        ("column_profile", "airbyte"),
+        ("column_profile", "legacy"),
         ("record_layout", "legacy_raw"),
     ] {
         let mut document = base.clone();
