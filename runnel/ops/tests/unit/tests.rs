@@ -20,6 +20,8 @@ struct Objects {
     written_at: HashMap<String, DateTime<Utc>>,
     clock: Option<DateTime<Utc>>,
     deleted: Vec<String>,
+    /// Report the store as one that cannot collect, so the archive writer deletes nothing.
+    collection_paused: bool,
 }
 
 impl Store {
@@ -41,6 +43,14 @@ impl Store {
             .collect();
         paths.sort();
         paths
+    }
+
+    /// While paused, the store reports that it cannot collect objects. The automatic collection of
+    /// superseded run index objects then skips itself: it runs once any test of this process has
+    /// claimed a lease (the longest lease is a process-wide value), and a fixture that counts
+    /// deletions must not depend on which tests ran beside it.
+    pub(crate) fn pause_collection(&self, paused: bool) {
+        self.objects.lock().unwrap().collection_paused = paused;
     }
 
     pub(crate) fn deleted(&self) -> Vec<String> {
@@ -95,7 +105,7 @@ impl CommitControlPort for Store {
     }
 
     fn collects_objects(&self) -> bool {
-        true
+        !self.objects.lock().unwrap().collection_paused
     }
 
     fn list_objects(
