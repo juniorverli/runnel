@@ -9621,52 +9621,6 @@ fn calendar_month_cursor_steps_follow_calendar_boundaries() {
     );
 }
 
-fn imported_state_documents(partitioned: bool) -> (Value, Value) {
-    let (mut source, mut pipeline) = documents();
-    pipeline["streams"][0]["sync_mode"] = json!("incremental");
-    pipeline["config"] = json!({"country_ids":["a","b"]});
-    source["streams"][0]["incremental_sync"] = json!({
-        "type":"DatetimeBasedCursor",
-        "cursor_field":"updated_at",
-        "datetime_format":"%Y-%m-%d",
-        "cursor_datetime_formats":["%Y-%m-%d"],
-        "start_datetime":{"type":"MinMaxDatetime", "datetime":"2020-01-01"},
-        "end_datetime":"{{ today_utc() }}",
-        "start_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"start"},
-        "end_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"end"}
-    });
-    if partitioned {
-        source["streams"][0]["retriever"]["partition_router"] = json!({
-            "type":"ListPartitionRouter",
-            "values":"{{ config.country_ids }}",
-            "cursor_field":"country",
-            "request_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"country"}
-        });
-    }
-    (source, pipeline)
-}
-
-fn run_with_imported_state(
-    plan: &ExecutionPlan,
-    http: &mut Http,
-    imported: BTreeMap<usize, Value>,
-) -> ExecutionOutcome {
-    plan.execute_with_cursor_state(
-        http,
-        &mut Secrets::default(),
-        &mut Time::default(),
-        &mut Sink::default(),
-        &Limits::default(),
-        Mode::Extract,
-        &BTreeMap::new(),
-        imported,
-        true,
-        None,
-        None,
-    )
-    .unwrap()
-}
-
 #[test]
 fn datetime_cursor_aliases_must_match_the_selected_stream_and_requester() {
     let (mut source, pipeline) = documents();

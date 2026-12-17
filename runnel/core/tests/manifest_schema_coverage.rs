@@ -130,6 +130,9 @@ fn instances_request(extra: Value) -> Value {
     dynamic(json!({"request": request}), |_| {})
 }
 
+const DYNAMIC_REQUEST: &str =
+    "/properties/dynamic_streams/items/properties/instances/oneOf/2/properties/request/properties";
+
 /// A manifest with `rule` as its one config normalization; its config schema declares `region`
 /// (which the staged Pipeline sets) and an untyped `zone`.
 fn normalizing(rule: Value) -> Value {
@@ -217,6 +220,18 @@ fn child(partitions: Value) -> Value {
     })
 }
 
+const AUTH: &str = "/$defs/auth/properties";
+const RETRY: &str = "/$defs/retry/properties";
+const STREAM: &str = "/$defs/stream/properties";
+const PAGE: &str = "/$defs/stream/properties/pagination/properties";
+const INCREMENTAL: &str = "/$defs/stream/properties/incremental/properties";
+const PARTITIONS: &str = "/$defs/stream/properties/partitions/oneOf";
+const BACKOFF: &str = "/$defs/backoff_strategy/oneOf";
+const RULE: &str = "/$defs/retry_rule/properties";
+const HANDLER: &str = "/$defs/retry_handler/properties";
+const POLICY: &str = "/properties/api_budget/properties/policies/items/properties";
+const QUERY: &str = "/$defs/stream/properties/query_properties/properties";
+const TRANSFORMS: &str = "/$defs/stream/properties/transformations/properties";
 const SECRET: &str = "{{ config['api_key'] }}";
 
 /// One manifest for each enum value and each optional property of the schema.

@@ -966,10 +966,7 @@ fn a_backfill_without_an_end_bound_still_moves_on_over_runs_that_leave_windows()
     )
     .unwrap();
     let source = workspace.dir.join("events-source.yaml");
-    let without_end = INCREMENTAL_SOURCE.replace(
-        "      end_time_option:\n        type: RequestOption\n        inject_into: request_parameter\n        field_name: end\n",
-        "",
-    );
+    let without_end = INCREMENTAL_SOURCE.replace("      end_param: end\n", "");
     assert_ne!(without_end, INCREMENTAL_SOURCE);
     std::fs::write(&source, without_end).unwrap();
     let loaded = fixture_pipeline::load(
@@ -1036,9 +1033,7 @@ fn windows_read_in_parallel_still_stop_the_cursor_at_the_last_window_read() {
     )
     .unwrap();
     let source = workspace.dir.join("events-source.yaml");
-    let parallel = format!(
-        "{INCREMENTAL_SOURCE}concurrency_level:\n  type: ConcurrencyLevel\n  default_concurrency: 2\n"
-    );
+    let parallel = format!("{INCREMENTAL_SOURCE}concurrency:\n  default: 2\n");
     std::fs::write(&source, parallel).unwrap();
     let loaded = fixture_pipeline::load(
         &source,

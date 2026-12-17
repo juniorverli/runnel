@@ -7,7 +7,6 @@
 //! One wall-clock case remains in `tests/audit_regression/failures.rs`
 //! (`full_every_killed_run_recovers_after_the_lease_without_loss`): it kills the real binary and waits
 //! the real lease, which no clock injected here can replace.
-#![allow(dead_code, unused_imports)]
 use super::*;
 use runnel_core::commit::{
     CommitControlPort, CommitPointer, RunFailure, RunManifest, TerminalStatus,
@@ -35,6 +34,14 @@ impl Clock for Virtual {
     }
 }
 
+fn shared_time() -> SharedTime {
+    std::sync::Arc::new(std::sync::Mutex::new(FixedClock.now()))
+}
+
+fn now_of(time: &SharedTime) -> DateTime<Utc> {
+    *time.lock().unwrap()
+}
+
 /// Put the clock `seconds` after `origin`.
 fn set_clock(time: &SharedTime, origin: DateTime<Utc>, seconds: i64) {
     *time.lock().unwrap() = origin + chrono::Duration::seconds(seconds);
@@ -57,19 +64,19 @@ fn project(names: &[&str]) -> Project {
         .iter()
         .map(|name| {
             serde_json::json!({
-                "type":"DeclarativeStream", "name":name,
-                "retriever":{"type":"SimpleRetriever",
-                    "requester":{"type":"HttpRequester","url":format!("https://example.invalid/{name}")},
-                    "record_selector":{"type":"RecordSelector","extractor":{"type":"DpathExtractor","field_path":["items"]}}},
-                "schema_loader":{"type":"InlineSchemaLoader","schema":{
-                    "type":"object","required":["id"],"properties":{"id":{"type":"integer"}}}}
+                "name": name, "path": name, "records_path": ["items"],
+                "schema": {
+                    "type": "object", "required": ["id"],
+                    "properties": {"id": {"type": "integer"}}
+                }
             })
         })
         .collect();
     let source = serde_json::json!({
-        "type":"DeclarativeSource", "version":"7.28.0",
-        "check":{"type":"CheckStream","stream_names":[names[0]]},
-        "streams":streams
+        "api_version": "runnel/v1", "kind": "manifest", "id": "lease-clock", "version": "0.1.0",
+        "base_url": "https://example.invalid/",
+        "check": {"stream_names": [names[0]]},
+        "streams": streams
     });
     let source = fixture.write("manifest.json", &source.to_string());
     let pipeline_text = names
@@ -195,6 +202,75 @@ fn view_objects(pointer: &CommitPointer, stream: &str) -> usize {
         .map_or(0, |view| view.objects.len())
 }
 
+/// From now on the store ignores every pointer write after the next `writes`: a dead process.
+fn die_after(store: &Store, writes: usize) {
+    let mut control = store.control.lock().unwrap();
+    control.dead_after_cas = Some(control.cas_calls + writes);
+}
+
+fn revive(store: &Store) {
+    store.control.lock().unwrap().dead_after_cas = None;
+}
+
+/// A run that dies right after its claim holds the pipeline until its lease ends: another run, with
+/// the same key or another, is refused inside the lease and plus the tolerated skew, and after it
+/// the same key completes, then a new key, with the view of the first run never touched in between.
+#[test]
+fn a_run_that_dies_holding_the_lease_blocks_others_until_the_lease_and_skew_end() {
+    let project = project(&["items"]);
+    let store = Store::default();
+    let time = shared_time();
+    assert_succeeded(
+        &attempt(&project, &store, "seed", "attempt-0", &mut Rows, &time),
+        "the first run",
+    );
+    assert_eq!(view_objects(&pointer(&store), ITEMS), 1);
+
+    let claimed_at = now_of(&time);
+    die_after(&store, 1);
+    let _ = attempt(&project, &store, "run-1", "attempt-1", &mut Rows, &time);
+    revive(&store);
+    let held = pointer(&store);
+    assert!(
+        held.active_run.is_some(),
+        "the dead run still holds the lease"
+    );
+    assert_eq!(
+        view_objects(&held, ITEMS),
+        1,
+        "the dead run published nothing"
+    );
+
+    // 90 s lease plus 2 s of tolerated skew: 91 s after the claim the lease still holds.
+    for (seconds, run, key) in [
+        (10, "run-1", "attempt-2"),
+        (60, "run-2", "attempt-3"),
+        (91, "run-1", "attempt-4"),
+    ] {
+        set_clock(&time, claimed_at, seconds);
+        assert_refused_as_active(
+            &attempt(&project, &store, run, key, &mut NoSource, &time),
+            &format!("{seconds} s after the claim"),
+        );
+        assert_eq!(view_objects(&pointer(&store), ITEMS), 1);
+    }
+
+    // At 93 s it is over: the same key completes, and a new key follows.
+    set_clock(&time, claimed_at, 93);
+    assert_succeeded(
+        &attempt(&project, &store, "run-1", "attempt-5", &mut Rows, &time),
+        "the same key after the lease",
+    );
+    assert_eq!(view_objects(&pointer(&store), ITEMS), 2);
+    assert_succeeded(
+        &attempt(&project, &store, "run-2", "attempt-6", &mut Rows, &time),
+        "a new key",
+    );
+    let end = pointer(&store);
+    assert_eq!(view_objects(&end, ITEMS), 3);
+    assert!(end.active_run.is_none());
+}
+
 /// The source of a run that is overtaken: while it reads, the clock moves past its lease and
 /// another run takes over the pipeline and commits.
 struct Overtaken<'a> {
@@ -226,6 +302,51 @@ impl HttpPort for Overtaken<'_> {
         }
         Ok(one_row())
     }
+}
+
+/// A writer whose clock passes the end of its lease while it extracts, with another run taking over
+/// and committing meanwhile, commits nothing when it resumes: the view stays the takeover's.
+#[test]
+fn a_writer_overtaken_past_its_lease_commits_nothing_when_it_resumes() {
+    let project = project(&["items"]);
+    let store = Store::default();
+    let time = shared_time();
+    assert_succeeded(
+        &attempt(&project, &store, "seed", "attempt-0", &mut Rows, &time),
+        "the first run",
+    );
+    let mut zombie = Overtaken {
+        project: &project,
+        store: store.clone(),
+        time: time.clone(),
+        claimed_at: now_of(&time),
+        takeover: None,
+    };
+    let result = attempt(&project, &store, "run-1", "attempt-a", &mut zombie, &time);
+
+    let takeover = zombie
+        .takeover
+        .expect("the takeover ran while the writer extracted");
+    assert_succeeded(&takeover, "the takeover");
+    match &result {
+        Err(failure) => assert_eq!(failure.safe_code(), "lease_lost"),
+        Ok((manifest, _)) => assert_ne!(
+            manifest.status,
+            TerminalStatus::Succeeded,
+            "the overtaken writer published: {manifest:?}"
+        ),
+    }
+    let end = pointer(&store);
+    // The first run's object and the takeover's: the overtaken writer added none.
+    assert_eq!(view_objects(&end, ITEMS), 2);
+    assert!(end.active_run.is_none(), "no lease is left behind");
+
+    set_clock(&time, zombie.claimed_at, 200);
+    assert_succeeded(
+        &attempt(&project, &store, "run-3", "attempt-c", &mut Rows, &time),
+        "a later run",
+    );
+    assert_eq!(view_objects(&pointer(&store), ITEMS), 3);
 }
 
 /// The source of a run that lasts longer than its lease: each request takes `step`, and at the
@@ -261,4 +382,84 @@ impl HttpPort for SlowPages<'_> {
         }
         Ok(one_row())
     }
+}
+
+/// A run of 140 s (four requests of 35 s) outlives the 90 s lease by renewing it: a rival at 105 s is
+/// refused, and the long run commits every stream.
+#[test]
+fn a_run_longer_than_the_lease_renews_it_and_keeps_others_out() {
+    let project = project(&["s1", "s2", "s3", "s4"]);
+    let store = Store::default();
+    let time = shared_time();
+    let started = now_of(&time);
+    let mut source = SlowPages {
+        project: &project,
+        store: store.clone(),
+        time: time.clone(),
+        step: chrono::Duration::seconds(35),
+        requests: 0,
+        rival: None,
+    };
+    let result = attempt(&project, &store, "long", "attempt-l", &mut source, &time);
+
+    assert_succeeded(&result, "the long run");
+    assert!(
+        now_of(&time) - started >= chrono::Duration::seconds(140),
+        "the run took the clock past the lease"
+    );
+    let rival = source
+        .rival
+        .expect("the rival asked while the long run extracted");
+    assert_refused_as_active(&rival, "the rival at 105 s");
+    let end = pointer(&store);
+    assert!(end.active_run.is_none());
+    assert_eq!(end.streams.len(), 4);
+    for stream in ["s1", "s2", "s3", "s4"] {
+        assert_eq!(
+            view_objects(&end, &format!("[null,\"{stream}\"]")),
+            1,
+            "{stream}"
+        );
+    }
+}
+
+/// Recovery that is itself interrupted. After the lease of a dead run, the next attempt dies right
+/// after its first pointer write, which records the old attempt as ended and frees the lease; the
+/// attempt after it runs at once, with no further wait, and completes the run.
+#[test]
+fn a_recovery_interrupted_after_it_freed_the_lease_does_not_wait_again() {
+    let project = project(&["items"]);
+    let store = Store::default();
+    let time = shared_time();
+    assert_succeeded(
+        &attempt(&project, &store, "seed", "attempt-0", &mut Rows, &time),
+        "the first run",
+    );
+    let claimed_at = now_of(&time);
+    die_after(&store, 1);
+    let _ = attempt(&project, &store, "run-1", "attempt-1", &mut Rows, &time);
+    revive(&store);
+
+    set_clock(&time, claimed_at, 95);
+    die_after(&store, 1);
+    let _ = attempt(&project, &store, "run-1", "attempt-2", &mut Rows, &time);
+    revive(&store);
+    let freed = pointer(&store);
+    assert!(
+        freed.active_run.is_none(),
+        "the recovery's first write freed the lease"
+    );
+    assert_eq!(view_objects(&freed, ITEMS), 1, "nothing was published");
+
+    set_clock(&time, claimed_at, 96);
+    assert_succeeded(
+        &attempt(&project, &store, "run-1", "attempt-3", &mut Rows, &time),
+        "the attempt after the interrupted recovery",
+    );
+    assert_eq!(view_objects(&pointer(&store), ITEMS), 2);
+    assert_succeeded(
+        &attempt(&project, &store, "run-2", "attempt-4", &mut Rows, &time),
+        "a new key",
+    );
+    assert_eq!(view_objects(&pointer(&store), ITEMS), 3);
 }

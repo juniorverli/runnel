@@ -2,7 +2,17 @@
 //! contract (`open_control`). Each test seeds a real run through the core commit protocol
 //! (`claim_run_with_manifest_inputs` + `finish_failed_run`), verifying `pending` while the lease
 //! is held and terminal state after completion via `runnel status --pipeline`.
-#![cfg(feature = "http")]
+// The tests are one for each destination; a build with none of these features has nothing to run.
+#![cfg(all(
+    feature = "http",
+    any(
+        feature = "localfs",
+        feature = "duckdb",
+        feature = "s3",
+        feature = "azure",
+        feature = "gcs"
+    )
+))]
 
 #[cfg(feature = "gcs")]
 #[allow(dead_code)]
@@ -53,6 +63,7 @@ impl Workspace {
         path
     }
 
+    #[cfg(any(feature = "localfs", feature = "duckdb"))]
     fn path(&self) -> &Path {
         &self.0
     }
@@ -185,6 +196,12 @@ fn runnel_status(pipeline: &Path, envs: &[(&str, &str)]) -> (Output, Value) {
     (output, json)
 }
 
+#[cfg(any(
+    feature = "localfs",
+    feature = "s3",
+    feature = "azure",
+    feature = "gcs"
+))]
 fn assert_pending_then_terminal(
     store: &mut impl CommitControlPort,
     destination_type: &str,
@@ -365,7 +382,7 @@ fn status_reads_a_gcs_destination_through_pipeline() {
     );
 }
 
-#[cfg(feature = "bigquery")]
+#[cfg(all(feature = "bigquery", feature = "gcs"))]
 #[test]
 fn status_reads_a_bigquery_destination_through_pipeline() {
     let workspace = Workspace::new("status-bigquery");
@@ -392,6 +409,7 @@ fn status_reads_a_bigquery_destination_through_pipeline() {
     );
 }
 
+#[cfg(feature = "localfs")]
 fn write_incremental_pipeline(
     workspace: &Workspace,
     destination_yaml: &str,
@@ -435,6 +453,7 @@ streams:
     )
 }
 
+#[cfg(feature = "localfs")]
 fn runnel_state_reset(pipeline: &Path, stream_key: &str, envs: &[(&str, &str)]) -> Output {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_runnel"));
     cmd.args([
@@ -475,7 +494,7 @@ fn state_reset_does_not_initialize_an_empty_local_directory() {
     assert_eq!(fs::read_dir(store).unwrap().count(), 0);
 }
 
-#[cfg(feature = "databricks")]
+#[cfg(all(feature = "databricks", feature = "gcs"))]
 #[test]
 fn status_reads_a_databricks_destination_through_pipeline() {
     let workspace = Workspace::new("status-databricks");
