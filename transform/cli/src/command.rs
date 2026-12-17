@@ -431,6 +431,8 @@ where
             );
         }
     };
+    // From here every event of the process names the pipeline, including a start failure.
+    panic_hook::set_pipeline(&offline.pipeline_id);
     if !pipeline_digest_matches(
         &offline.report.pipeline_sha256,
         configured_pipeline_digest().as_deref(),

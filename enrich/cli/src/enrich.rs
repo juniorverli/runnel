@@ -37,7 +37,7 @@ use serde_json::{Map, Value};
 use crate::batch::replay::ReplayModel;
 use crate::batch::{BatchStage, Step, Unaccounted, Waiting};
 use crate::models::ModelFactory;
-use crate::notice::{self, Stop};
+use crate::notice::{self, Concern, Stop};
 use crate::plans::{BATCH_ROWS, Skips, TablePlan, Window, WindowFilter, input_count, item_limit};
 use crate::spend::Journal;
 use runnel_core::destinations::DestinationStore;
@@ -160,16 +160,31 @@ impl SharedLimit {
     }
 }
 
-/// Reports one refusal of the stage by its registered code, and fails the stage. `path` and `message`
-/// say it for a reader of the source: they can hold a table name or a count, so the log line carries
-/// the code alone, and the code names the remedy in the diagnostics reference.
-pub fn refuse(code: &'static str, _path: &str, _message: &str) -> ExecutionError {
-    stop_with_code(Stop::REFUSED, code)
+/// Reports one refusal of the stage by its registered code, and fails the stage. `path` is the JSON
+/// pointer of the value the refusal is about and goes on the log line as `pointer`; `message` says
+/// it for a reader of the source and can hold a count, so the line leaves it out, and the code names
+/// the remedy in the diagnostics reference.
+pub fn refuse(code: &'static str, path: &str, _message: &str) -> ExecutionError {
+    stop_about(Stop::REFUSED, code, &Concern::default().pointer(path))
+}
+
+/// [`refuse`] for the refusal of a row: its pointer and the column it names.
+pub fn refuse_row(error: &crate::plans::RowError) -> ExecutionError {
+    let mut concern = Concern::default().pointer(&error.path);
+    if let Some(column) = &error.column {
+        concern = concern.column(column);
+    }
+    stop_about(Stop::REFUSED, error.code, &concern)
 }
 
 /// Reports the stop of the stage with the registered code that names it, and fails the stage.
 fn stop_with_code(stop: Stop, code: &'static str) -> ExecutionError {
-    notice::stopped(stop, Some(code), None);
+    stop_about(stop, code, &Concern::default())
+}
+
+/// [`stop_with_code`] with what the stop concerns.
+fn stop_about(stop: Stop, code: &'static str, concern: &Concern) -> ExecutionError {
+    notice::stopped_about(stop, Some(code), None, concern);
     ExecutionError::Configuration
 }
 
@@ -297,12 +312,12 @@ impl EnrichProducer {
         let count = input_count(batches);
         let limit = item_limit(&self.block);
         if count > limit {
-            return Err(refuse(
+            return Err(stop_about(
+                Stop::REFUSED,
                 "ENR-ITEM-LIMIT",
-                "/enrich/limits/max_items_per_run",
-                &format!(
-                    "The input window contains {count} rows and the effective limit is {limit}."
-                ),
+                &Concern::default()
+                    .pointer("/enrich/limits/max_items_per_run")
+                    .counts(count, limit),
             ));
         }
         if count == 0 {
@@ -316,7 +331,7 @@ impl EnrichProducer {
             &self.skip_base,
             chrono::Utc::now(),
         )
-        .map_err(|error| refuse(error.code, &error.path, &error.message))?;
+        .map_err(|error| refuse_row(&error))?;
         let chunks = || {
             batches
                 .iter()
@@ -328,7 +343,7 @@ impl EnrichProducer {
                 .map(|batch| {
                     filter
                         .read(batches_to_rows(&[batch])?)
-                        .map_err(|error| refuse(error.code, &error.path, &error.message))
+                        .map_err(|error| refuse_row(&error))
                 })
         };
         let at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
@@ -524,7 +539,14 @@ impl EnrichProducer {
             done,
             remaining,
         });
-        stop_with_code(Stop::TOKEN_LIMIT, "ENR-TOKEN-LIMIT-REACHED")
+        stop_about(
+            Stop::TOKEN_LIMIT,
+            "ENR-TOKEN-LIMIT-REACHED",
+            &Concern::default()
+                .pointer(&reached.pointer)
+                .counts(reached.used, reached.limit)
+                .needed(reached.needed),
+        )
     }
 
     /// How many of `items` need no call: every answer they need is in the cache.
@@ -693,8 +715,19 @@ pub(crate) fn stopped(stop: &StopReason) -> ExecutionError {
         }
         // The run stopped before the next call would pass the calls one run may make, and committed
         // nothing. The paid results are cached: the next run makes only the calls that are missing.
-        StopReason::CallsExhausted(_) => stop_with_code(reason, "ENR-BUDGET-EXHAUSTED"),
-        StopReason::TokenLimit(_) => stop_with_code(reason, "ENR-TOKEN-LIMIT-REACHED"),
+        StopReason::CallsExhausted(cap) => stop_about(
+            reason,
+            "ENR-BUDGET-EXHAUSTED",
+            &Concern::default().limit(*cap),
+        ),
+        StopReason::TokenLimit(reached) => stop_about(
+            reason,
+            "ENR-TOKEN-LIMIT-REACHED",
+            &Concern::default()
+                .pointer(&reached.pointer)
+                .counts(reached.used, reached.limit)
+                .needed(reached.needed),
+        ),
         // No model call was made, and nothing of the window is published.
         StopReason::Ledger(_) => stop_with_code(reason, "ENR-TOKEN-LEDGER-UNREACHABLE"),
         // The model failed too many calls in a row. The paid results are cached.

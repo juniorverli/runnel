@@ -7,6 +7,10 @@ Releases are cut by `.github/workflows/release.yml`: before tagging `vX.Y.Z` (or
 
 ## [Unreleased]
 
+### Changed
+
+- **Telemetry leftovers of the companions.** `runnel_run_start_failed`, and the `runnel_enrich_stopped` and `runnel_enrich_warning` lines of the `taxonomy`, `eval` and cache-prune commands, carry `pipeline_id` as soon as the pipeline has loaded (`runnel-transform` and `runnel-enrich` name it on the process before they check the start). `runnel_enrich_stopped` also carries what the stop concerns, as fields of the same line and only when it has them: `pointer`, `column`, `count`, `limit` and `needed`; no row value or text of an error is in any of them. The `jq` examples of the observability page now read with `-R` and `fromjson?` like the first ones, and the history-error example reads `error_code`, not `code`. Written without a build or a test run.
+
 ## [0.1.2] - 2026-12-17
 
 ### Added
