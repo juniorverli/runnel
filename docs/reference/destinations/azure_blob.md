@@ -125,6 +125,10 @@ URI contract of the destination passes only the container, so two destinations i
 accounts that share a container and a prefix print the same object URI. Read the account from the
 `destination` block of the Pipeline, not from the URI.
 
+## Empty overwrite
+
+`reject_empty_overwrite` is a boolean setting of the destination. The default is `true`. With the write mode `overwrite` or `overwrite_deduped`, a run in which a full-refresh stream returns no rows is refused: the run fails with `empty_overwrite_rejected`, nothing of it is published, and the data of the previous run stays. The append modes are unchanged. Set it to `false` for full-refresh streams that are sometimes empty, knowing that an empty stream then replaces the previous data with nothing.
+
 ## Schema drift
 
 Files carry the type of the schema they were written under. The destination supports `additive: apply | refuse`, `removal: keep | refuse` and `widening: refuse | apply`. After a change the view holds files of two schemas, so a reader matches columns by name. See [Schema drift](../schema-drift.md). Tested against an emulator only.

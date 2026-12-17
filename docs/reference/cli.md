@@ -163,29 +163,16 @@ runnel validate --pipeline ./pipelines-repo/pipelines/pokemon/pipeline.yaml
   `RNL-MANIFEST-CREATE-ID-INVALID`, `-BASE-URL-INVALID`, `-STREAM-INVALID`, `-AUTH-INVALID` and
   `-DOCUMENTATION-INVALID`. To start a connector from documentation, see
   [Create a connector from documentation](../operations/connector-from-documentation.md).
-- `runnel manifest import --from airbyte manifest.yaml` converts a manifest written in another
-  format and writes the Runnel manifest YAML to stdout. It exists only in a build with the
-  `airbyte-import` feature, which no release tarball and no release image has (see
-  [get the importer](../compatibility/bring-your-own-airbyte-manifest.md#get-the-importer));
-  without it the command is refused with `RNL-TYPE-NOT-COMPILED`, and so is a Pipeline that names
-  a manifest written in that format. Convert once, then run the Runnel manifest on any build.
-  Use `-o` or `--out` to write a file and
-  `--report-json` for a JSON report on stderr. `--id` sets the `id` of the manifest written. Without
-  it the `id` is the name of the input file, or the name of its directory when the file is named
-  `manifest` (`creatures/manifest.yaml` gives `creatures`). When neither names the manifest the
-  command exits 2 with `RNL-IMPORT-ID-REQUIRED`.
 - `runnel manifest import --from openapi openapi.yaml` derives a draft manifest from the GET
   operations of an OpenAPI 3 document, offline. What the draft could not carry over goes to stderr,
   one `openapi gap:` line each. Write it into a bundle with `-o manifests/<id>/manifest.yaml`.
 - `runnel manifest infer-schema --pipeline <file>` reads a bounded sample from the source of the
-  Pipeline and infers each stream's JSON Schema (supports both `kind: manifest` and Airbyte
-  declarative manifests). The manifest is the one the Pipeline names; `--write` updates it in place
+  Pipeline and infers each stream's JSON Schema. The manifest is the one the Pipeline names; `--write` updates it in place
   and `--output` writes a copy. A stream is keyed by namespace and name: `--stream` takes `NAME` or
   `NAMESPACE/NAME`, and streams of one name in different namespaces each get the schema of their own
   records.
 - `runnel manifest detect-pagination --pipeline <file> --stream <name>` uses bounded HTTP GET probes
-  to infer a stream's pagination (supports both `kind: manifest` and Airbyte declarative manifests),
-  on the manifest the Pipeline names. When streams of several namespaces share the name, `--stream`
+  to infer a stream's pagination on the manifest the Pipeline names. When streams of several namespaces share the name, `--stream`
   must be `NAMESPACE/NAME`; a bare name exits 2 with `RNL-MANIFEST-STREAM-AMBIGUOUS` before any
   request.
 
@@ -258,10 +245,6 @@ arguments the parser refuses.
 
 ## State
 
-- `runnel state import --from airbyte --state-file state.json --pipeline pipeline.yaml` validates
-  a state exported from another format and imports it into the pipeline. `--from` is required;
-  `airbyte` is the one format so far, and the command exists only in a build with the
-  `airbyte-import` feature. `--dry-run` validates without contacting the control store.
 - `runnel state reset --pipeline <pipeline.yaml> --stream-key <stream> --confirm <stream>`
   clears the state of one stream. `<stream>` is the stream's name, or `namespace/name`.
 

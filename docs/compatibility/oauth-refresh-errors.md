@@ -1,6 +1,6 @@
 # OAuth refresh failure classification
 
-Runnel uses the Airbyte CDK 7.45.0 classifier fields to promote recognized token
+Runnel uses classifier fields to promote recognized token
 endpoint failures to `config_error`. The existing `RNL-EXECUTION-OAUTH-TOKEN-ENDPOINT`
 code, `FAIL` action, HTTP status and actual exchange-attempt count remain the
 diagnostic contract. No provider payload or configured message is retained.
@@ -49,10 +49,9 @@ component definition. Invalid value shapes are refused offline. The map is
 not stored in the compiled classifier, rendered, sent, logged or included in
 execution diagnostics. It does not trigger secret resolution.
 
-Runnel always emits its fixed canonical OAuth failure message. The pinned CDK
-instead selects a configured message using provider-code/description/error
-keys and appends provider detail. That message selection and display behavior
-remain outside Runnel's supported subset, consistent with its existing
+Runnel always emits its fixed canonical OAuth failure message. A configured
+message selected by provider-code/description/error keys, with provider detail
+appended, is outside Runnel's supported subset, consistent with its existing
 `HttpResponseFilter.error_message` policy. Accepting the map does not claim
 custom-message output parity.
 
@@ -64,9 +63,3 @@ exercises the production HTTPS adapter and core with a test secret port inside
 the CLI integration-test process; it does not exercise Google Secret Manager
 or a real OAuth provider. The bounded implementation and executed checks are
 recorded in the spec.
-
-Upstream sources are pinned to `fd9e6c221f30e7b513428f22db87331275459799`:
-the [component factory](https://github.com/airbytehq/airbyte-python-cdk/blob/fd9e6c221f30e7b513428f22db87331275459799/airbyte_cdk/sources/declarative/parsers/model_to_component_factory.py#L3474-L3525)
-defines selection/defaults; the [OAuth implementation](https://github.com/airbytehq/airbyte-python-cdk/blob/fd9e6c221f30e7b513428f22db87331275459799/airbyte_cdk/sources/streams/http/requests_native_auth/abstract_oauth.py#L328-L518)
-defines matching, retry precedence and message behavior. No Python/CDK execution
-or whole-connector equivalence is asserted by this source comparison.

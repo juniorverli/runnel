@@ -55,7 +55,6 @@ For every intent exactly one command applies. One sentence states each boundary.
 | `runnel dry-run` | Reads a bounded sample of the configured window and discards it (`runnel/cli/src/main.rs:59`). | `dry-run` checks that a pipeline works; `repair plan` reports what a named range holds and never samples records. |
 | `runnel read` | Prints records from a given state and writes nothing (`runnel/cli/src/commands/read.rs:1`). | `read` shows records; `repair plan --count source` shows counts per day and never prints a record. |
 | `runnel state reset` | Clears the live cursor so the stream is extracted again from its start (`runnel/cli/src/commands/state.rs:22`). | `state reset` restarts the live cursor; a repair fills a range without touching it. |
-| `runnel state import` | Writes live cursors from another format. | `state import` sets live cursors; a repair has no cursor to import. |
 | `runnel status` | Describes one run by its run ID (`runnel/cli/src/commands/status.rs:9`). | `status` describes one run, a repair run included; `repair list` describes repairs across their runs. |
 | `runnel-ops flat-parts` | Finishes publication, prunes and compacts the raw folder from the pointer (`runnel/ops/src/commands/flat_parts.rs:1`). | `flat-parts` lays out rows already committed, and `--adopt` commits files that already exist; `repair run` commits rows it extracts from the source. |
 | `runnel-ops gc` | Deletes staged objects no commit references (`runnel/core/src/commit/gc.rs:1`). | `gc` deletes unreferenced staging; `repair abandon` deletes nothing. |

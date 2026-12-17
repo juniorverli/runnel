@@ -63,11 +63,11 @@ gs://<bucket>/[<prefix>/]
   `commits/...`, `outcomes/...`, `maintenance/...`, `raw-owners/...`); the GCS store maps each to
   `[<prefix>/]_runnel/<path>` (`runnel_core::commit::hidden_area`). The destination prefix is part of
   where a pipeline lives, so every tool takes it from the pipeline documents (`run`, `serve`,
-  `state import`, `runnel-ops gc`, `repartition`, `flat-parts`) or from an explicit `--prefix`
+  `runnel-ops gc`, `repartition`, `flat-parts`) or from an explicit `--prefix`
   (`status`, `state reset`, `runnel-ops history`, `attachments`), and a derived origin names it as
   `origin.prefix`. A tool that reads an existing pipeline refuses with `pipeline_not_found`,
   naming the location it looked at, when no commit pointer is under that prefix; it never treats the
-  pipeline as new. Only `run` (and `state import`) may start a pipeline, and they take the
+  pipeline as new. Only `run` may start a pipeline, and it takes the
   prefix from the documents.
 - A configured control bucket (the BigQuery destination's) has no prefix: its records are under
   `_runnel/` at that bucket's root.
@@ -315,7 +315,7 @@ runnel-ops flat-parts --pipeline <pipeline.yaml> --prune --compact --closed-befo
 - `--pipeline <pipeline.yaml>` names a Pipeline document alone. Its `source` and `destination`
   resolve from its own folder, and this is the form that loads a registered source such as the Herbarium
   group (`examples/herbarium-cloud/surveys-pipeline.yaml`). Give the three direct documents
-  (`--source`, `--pipeline`, `--destination`) only for an Airbyte declarative source: the Herbarium
+  (`--source`, `--pipeline`, `--destination`) only for a source of a native manifest: the Herbarium
   documents there are refused with `configuration_invalid` and their diagnostics (`RNL-MANIFEST-SCHEMA-INVALID`
   and others). `--project` takes a project manifest; a pipeline document given to it is refused.
 - Environment: Application Default Credentials for Cloud Storage. Either set

@@ -9,7 +9,7 @@ pipeline's pin.
 
 Status: the block is validated offline and read before a pipeline loads. The `run`,
 `dry-run`, `check` and `discover` commands apply the default refusal and honor the field.
-The `state import` and `read` commands read the allow list
+The `read` command reads the allow list
 from the source the same way. The `attachments`
 command refuses every private host in every build.
 
@@ -232,8 +232,8 @@ It has no effect in a release build, and a production deployment must not set it
 source's `network.allow_hosts` applies in both builds whenever the policy is strict.
 
 The `run`, `dry-run`, `check` and `discover` commands read the allow list from the `source`
-block of the Pipeline, before the pipeline loads. The `state import` and `read`
-commands read it from the loaded source. The `attachments` command builds a strict client in every build, so it
+block of the Pipeline, before the pipeline loads. The `read`
+command reads it from the loaded source. The `attachments` command builds a strict client in every build, so it
 refuses every private host even in a debug build.
 
 ## When a run refuses a host

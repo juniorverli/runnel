@@ -50,7 +50,6 @@ telemetry hooks to no-ops.
 | `events` | The Pipeline's `output.events` block: one Pub/Sub event per row a committed GCS run wrote, after the commit (enables `gcs`, `runnel-pubsub` and the core `events` feature); see [destination events](../destination-events.md) | Projects that publish domain events after a run |
 | `otel` | OpenTelemetry instrumentation and context propagation | OpenTelemetry instrumentation |
 | `otel-otlp` (default) | Enables `otel` and adds OTLP/HTTP export for traces, metrics and logs when a base or signal endpoint is configured. See [observability](observability.md). | The exporter |
-| `airbyte-import` | `runnel-airbyte` and the conversion code of `runnel-core`: `runnel manifest import --from airbyte` and `runnel state import --from airbyte`. Not in the default set. Without it a build reads Runnel manifests only, does not embed the pinned component schema, and refuses a document in the declarative format. Runnel is not affiliated with or endorsed by Airbyte; a person who imports or runs a manifest written by someone else is responsible for its licence, see [Bring your own Airbyte manifest](../compatibility/bring-your-own-airbyte-manifest.md) | Both commands are refused with `RNL-TYPE-NOT-COMPILED`. Native `kind: manifest` documents are unaffected. A manifest written in the declarative format that a Pipeline names is refused with the same code. With the feature, the build runs Runnel manifests only as well, and refuses that document with `RNL-MANIFEST-INVALID` and a message that names the import command |
 
 To link the DuckDB tests, install the pinned library with
 `dev/scripts/install-libduckdb.sh`. It downloads the v1.5.6 release for the
@@ -67,8 +66,7 @@ build with `gcs` carries it. It uses the system's temporary directory unless the
 and the [deployment contract](deployment-contract.md#environment-variables)).
 
 The template engine (MiniJinja, behind `runnel-core`'s `template_engine` module) is part of every build,
-not a feature: the native grammar alone refuses about one in six of the manifests the 7.45.0 corpus accepts
-(measured on the 7.45.0 corpus; that record was removed on 2026-12-05), and the engine reads the rest. A
+not a feature: the native grammar alone refuses many templates that the engine reads. A
 template outside the engine's supported set is refused at validation with `RNL-TEMPLATE-UNSUPPORTED`.
 
 ## Tested profiles
@@ -127,7 +125,7 @@ boundary.
 
 Concurrent execution currently requires independent streams. With a level above
 one, parent-derived partition streams and dynamic schema/property resolution
-fail before source or secret effects. Airbyte `stream_groups` and their
+fail before source or secret effects. `stream_groups` and their
 `BlockSimultaneousSyncsAction` are rejected during manifest validation with
 `RNL-MANIFEST-COMPONENT-UNSUPPORTED`; they are not silently run without their
 mutual-exclusion semantics. There is no separate Cargo feature to enable or
@@ -151,7 +149,7 @@ Cargo feature: enabling it together with default features still includes cloud
 adapters. Add `postgres` explicitly for the native source family. DuckDB stores
 data, cursor state, run receipts and history in its existing database transaction;
 there is no generic filesystem replacement for cloud transactions. `status`,
-`state reset`, `state import`, `serve` and `runnel-ops history` open the commit
+`state reset`, `serve` and `runnel-ops history` open the commit
 control store through the destination contract for every adapter compiled into
 the binary (so a cloud-free `--features local` build runs them against `local`
 and `duckdb` pipelines without `cloud-control` or `gcs`).
@@ -235,12 +233,7 @@ docker build -f deploy/Dockerfile --build-arg RUNNEL_FEATURES=http,gcs,postgres 
 docker build -f deploy/Dockerfile --build-arg RUNNEL_FEATURES=http,postgres-destination -t runnel:postgres-destination .
 docker build -f deploy/Dockerfile --build-arg RUNNEL_FEATURES=http,gcs,bigquery,postgres,iceberg -t runnel:all .
 docker build -f deploy/Dockerfile -t runnel .   # default: http,gcs,localfs,secrets,otel-otlp
-docker build -f deploy/Dockerfile --build-arg RUNNEL_FEATURES=http,gcs,localfs,secrets,otel-otlp,airbyte-import -t runnel:import .
 ```
-
-The last line is the importer image: the argument replaces the default list, so it repeats the
-defaults and adds `airbyte-import`. The release workflow publishes no image with it, and no
-release tarball has it; see [get the importer](../compatibility/bring-your-own-airbyte-manifest.md#get-the-importer).
 
 ## What happens when an adapter is missing
 
@@ -269,13 +262,6 @@ feature. It is never a panic and never a silent skip.
   ```text
   RNL-TYPE-NOT-COMPILED [source] The api source type is not compiled into this build; rebuild with the Cargo feature `http`.
   ```
-
-- Without `airbyte-import`, `runnel manifest import --from airbyte` and `runnel state import --from airbyte`
-  are refused before the input is read, with `RNL-TYPE-NOT-COMPILED` and a message naming the feature.
-  `manifest import --from openapi` is not affected. A build without the feature reads Runnel manifests only:
-  it refuses a document in the declarative format with the same code, before any network call, and does not
-  embed the pinned component schema. A build with the feature runs Runnel manifests only too: the importer
-  is the one reader of the declarative format (see [Bring your own Airbyte manifest](../compatibility/bring-your-own-airbyte-manifest.md)).
 
 - `serve` refuses to start. It prints `runnel serve configuration is invalid`
   first, then the diagnostics.
@@ -503,14 +489,14 @@ The full profiles are chosen so that every test that a feature gate turns on or 
 
 | Package | Full profiles | Why |
 |---|---|---|
-| `runnel` | `--no-default-features --features http,localfs` (the `small` profile); the default features (the `default` profile); `--all-features` (`everything`); `--no-default-features --features gcs`; `--no-default-features --features http,otel` | `--all-features` runs every test gated on a feature being on. The `small` and `default` profiles run the tests that need a destination or a feature to be off (`gcs`, `bigquery`, `postgres-destination`, `mysql`, `s3`, `iceberg-rest`, `otel`, `otel-otlp`, `airbyte-import`). `gcs` alone is the only set with `gcs` and without `http`, so it runs the tests of a build without `http`. `http,otel` is the only set with `otel` and without `otel-otlp`. |
-| `runnel-runtime` | `--no-default-features`; `--all-features` | The tests that need `secrets` to be off run with no features; the tests gated on `gcs`, `events` and `airbyte-import` run with all of them. |
-| `runnel-core` | no features; `--all-features` | The tests that need `protobuf` or `airbyte-import` to be off run with no features; the `protobuf` and `airbyte-import` targets and the `fuzzing` tests run with all of them. |
+| `runnel` | `--no-default-features --features http,localfs` (the `small` profile); the default features (the `default` profile); `--all-features` (`everything`); `--no-default-features --features gcs`; `--no-default-features --features http,otel` | `--all-features` runs every test gated on a feature being on. The `small` and `default` profiles run the tests that need a destination or a feature to be off (`gcs`, `bigquery`, `postgres-destination`, `mysql`, `s3`, `iceberg-rest`, `otel`, `otel-otlp`). `gcs` alone is the only set with `gcs` and without `http`, so it runs the tests of a build without `http`. `http,otel` is the only set with `otel` and without `otel-otlp`. |
+| `runnel-runtime` | `--no-default-features`; `--all-features` | The tests that need `secrets` to be off run with no features; the tests gated on `gcs` and `events` run with all of them. |
+| `runnel-core` | no features; `--all-features` | The tests that need `protobuf` to be off run with no features; the `protobuf` targets and the `fuzzing` tests run with all of them. |
 | `runnel-transform-cli` | the default features; `--all-features` | The tests that need `events` or `iceberg-rest` to be off run with the defaults; the destination and publication tests run with all features. |
 | `runnel-enrich-cli` | the default features; `--all-features` | `drift_events` needs `events`; the destination tests need their features. |
 | `runnel-iceberg` | the default features; `--all-features` | `rest_catalog`, `rest_live`, `bearer_hardening` and `iceberg_live` each need `rest`, `publish`, `sigv4` or `biglake`. |
-| `runnel-postgres` | the default features; `--all-features` | `destination_db` needs `airbyte-import` and the `destination` feature. |
-| `runnel-gcs`, `runnel-bigquery`, `runnel-pubsub`, `runnel-duckdb`, `runnel-mysql` | the default features; `--all-features` | The tests gated on `airbyte-import` (`runnel-gcs`, `runnel-bigquery`: tests inside their test modules; `runnel-duckdb`: `memory`, `repair_resume`, `run`; `runnel-mysql`: `destination`). `runnel-pubsub` has no test gated on its `otel` feature; its all-features run builds it with `otel`. |
+| `runnel-postgres` | the default features; `--all-features` | `destination_db` needs the `destination` feature. |
+| `runnel-pubsub` | the default features; `--all-features` | It has no test gated on its `otel` feature; its all-features run builds it with `otel`. |
 | The Google Cloud crates, `runnel-sheets`, `runnel-transform`, `runnel-enrich-engine` | once | They have no feature that gates a test. |
 
 Every other feature set of the matrix (about 51 of about 74, by reading the script) is type-checked and linted

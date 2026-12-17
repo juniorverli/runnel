@@ -15,7 +15,7 @@ The `runnel-transform` binary comes from the `runnel-transform-cli` package (`tr
 `runnel-transform serve`, `runnel-transform validate` and `runnel-transform develop`. It depends on the
 [Runnel Transform library](../../transform/engine/README.md) (named Arrow batches and one SQL query per output table in, Arrow
 batches out; DataFusion 52.5.0 on Arrow 57), on `runnel-core`, `runnel-runtime`, `runnel-formats`, `runnel-iceberg`,
-`runnel-view`, `runnel-files`, `runnel-gcs`, `runnel-gcs-client` and `runnel-secret-manager` (GCS and Secret Manager). It never depends on `runnel-airbyte` or the `runnel` package,
+`runnel-view`, `runnel-files`, `runnel-gcs`, `runnel-gcs-client` and `runnel-secret-manager` (GCS and Secret Manager). It never depends on the `runnel` package,
 so it carries no manifest engine; it pulls `runnel-http` only behind the opt-in `events` (Pub/Sub) and
 `iceberg` (REST/BigLake) publication features. `dev/scripts/check-transform-tree.sh` and
 `runnel/cli/tests/architecture.rs` prove both directions.
@@ -122,7 +122,7 @@ rules, the per-object budget, the cursor and its bound, and the refusals.
 | Rewritten objects | Read again in full; outputs (`append_deduped`) converge by key | A rewritten view is read again in full; outputs converge by key |
 | Deleted objects | Not detected: rows read earlier stay in the outputs | The origin's view is the authority: only committed objects are read |
 | Half-finished loads | A run reads what is listed; a dataset written as several objects can be split across two runs | Never seen: only a committed view is read, each object checked against its pointer (digest, size, rows) |
-| Input control columns | None: the Parquet file's own columns | The origin's `_runnel_*` columns (or the Airbyte names) |
+| Input control columns | None: the Parquet file's own columns | The origin's `_runnel_*` columns |
 | Output row identity | `_runnel_raw_id` from the row's content: stable across reruns | `_runnel_raw_id` from the output run's window and row position |
 
 Use `files` when Runnel Transform is the only tool, or the data comes from elsewhere. Use `view` after a Runnel
@@ -609,7 +609,7 @@ What `runnel-transform run` accepts:
 
 `dev/scripts/check-transform-tree.sh` proves the dependency rules: `runnel` and `runnel-ops` never list `runnel-transform`,
 `runnel-transform-cli` or `datafusion`, default `runnel-transform-cli` and `runnel-runtime --features gcs` never list `runnel-http`, and
-with `--all-features` neither lists `runnel-airbyte` or `runnel` (`runnel-runtime` also never lists `runnel-transform`, `runnel-transform-cli` or `datafusion`).
+with `--all-features` neither lists `runnel` (`runnel-runtime` also never lists `runnel-transform`, `runnel-transform-cli` or `datafusion`).
 The engine and the block were run against real GCS with PokeAPI data, and every output was compared with an
 independent oracle. The live proof of 2026-11-18 found zero differences in any output (DataFusion against the Python oracle and against the DuckDB twin). Its full record is in the archived `datafusion-live-proof.md`.
 

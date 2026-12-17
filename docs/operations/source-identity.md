@@ -60,9 +60,8 @@ every selected stream of the pipeline.
   an unbound checkpoint is never silently adopted.
 - **Adopting on an existing pipeline**: pause scheduled runs and verify that
   any existing destination output belongs to the same logical source. Then
-  either clear the stream checkpoint with `runnel state reset` (and handle any
-  necessary destination cleanup or overwrite) or rebind an exported cursor with
-  `runnel state import --replace`.
+  clear the stream checkpoint with `runnel state reset` (and handle any
+  necessary destination cleanup or overwrite).
 - **External read state (`runnel read`)**: `runnel read` rejects pipelines
   with `source_identity` set (`RNL-READ-SOURCE-IDENTITY-UNSUPPORTED`), because
   the read state format does not carry the bound cursor identity. Use `runnel run` for

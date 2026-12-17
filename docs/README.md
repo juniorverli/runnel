@@ -1,7 +1,7 @@
 # Runnel Documentation
 
 - **Tutorials**: [Run locally without a cloud account](operations/run-locally.md) generates a PokeAPI Pipeline with `runnel pipeline create`, runs it into a local directory, reads the result back and adds a Runnel Transform stage. The [CLI reference](reference/cli.md#runnel-pipeline-create) has the flags of `pipeline create`, and the [PokeAPI source manifest](../sources/pokeapi/manifest.yaml) is the manifest it uses.
-- **How-to Guides**: [Bring your own Airbyte manifest](compatibility/bring-your-own-airbyte-manifest.md), GKE/systemd deployment (`deploy/gcp`, `deploy/systemd`), [Orchestrators](operations/orchestrators.md), [Scheduling on AWS](operations/aws-scheduling.md), [Docker Compose](operations/docker-compose.md), [Kubernetes deployment](operations/kubernetes.md), [Short intervals, streaming reads and chaining](operations/near-real-time.md), [Streaming HTTP sources (experimental)](streaming-sources.md), [Runnel Transform transforms](operations/transform.md), [Runnel Enrich enrichment](operations/enrich.md).
+- **How-to Guides**: GKE/systemd deployment (`deploy/gcp`, `deploy/systemd`), [Orchestrators](operations/orchestrators.md), [Scheduling on AWS](operations/aws-scheduling.md), [Docker Compose](operations/docker-compose.md), [Kubernetes deployment](operations/kubernetes.md), [Short intervals, streaming reads and chaining](operations/near-real-time.md), [Streaming HTTP sources (experimental)](streaming-sources.md), [Runnel Transform transforms](operations/transform.md), [Runnel Enrich enrichment](operations/enrich.md).
 - **Features of 0.1.0-rc.1** (all experimental except where the page says otherwise):
   - [Streaming reads](streaming-sources.md): server-sent events, NDJSON and long polling, WebSocket; [webhook streams](reference/streaming-webhooks.md) and [gRPC server streaming](reference/streaming-grpc.md)
   - [Repair a stream's history (`runnel repair`)](reference/repair.md) and its [state contract](reference/repair-state.md)
@@ -15,11 +15,10 @@
   - More operations pages: [attachment backup](operations/attachment-backup.md), [destination capabilities](operations/destination-capabilities.md), [mutual TLS](operations/mutual-tls.md), [release and upgrades runbook](operations/release-and-upgrades-runbook.md), [stream selection](operations/stream-selection.md)
 - **Reference**: [Reference index](reference/README.md) — one canonical reference per topic. Start with the [glossary](reference/glossary.md), [output contract](reference/output-contract.md), [delivery guarantees](reference/delivery-guarantees.md), [manifest reference](reference/runnel-manifest.md), [CLI reference](reference/cli.md), and [diagnostics](reference/diagnostics.md).
 - **Compatibility**:
-  - [Airbyte CDK v7.45.0 compatibility matrix](compatibility/airbyte-cdk-v7.45.0.md) (active baseline; [v7.32.0 historical matrix](compatibility/airbyte-cdk-v7.32.0.md))
   - [Destination output contract (sync modes, typing, and formats)](compatibility/destination-output-contract.md)
   - [Template engine supported set](compatibility/template-engine-supported-set.md)
   - [Iceberg destination](compatibility/iceberg-destination.md)
-  - [Airbyte control columns](compatibility/airbyte-control-columns.md), [component usage in CDK v7.45.0](compatibility/airbyte-component-usage-cdk-v7.45.0.md) and [template provenance and licensing](compatibility/template-provenance-and-licensing.md)
+  - [Template provenance and licensing](compatibility/template-provenance-and-licensing.md)
 - **Roadmap**: [What is planned and not built](roadmap.md). What merged for 0.1.0-rc.1 is in the [changelog](../CHANGELOG.md).
 - **Architecture**:
   - [Repository layout](architecture/repository-layout.md) and [Product layout and configuration boundaries](architecture/product-layout-decisions-2026-11-26.md)
@@ -27,9 +26,9 @@
   - [Date partitioning](architecture/date-partitioning.md) and [Checkpointing partitioned streams](architecture/checkpoint-partitioned-streams-2026-11-23.md)
   - [Sub-minute pulls with `interval_seconds`](architecture/interval-loop-note.md) and [Multi-pipeline hosting (`--serve-project`)](architecture/multi-pipeline-serve-2026-11-21.md)
   - [Event publication for `append_deduped` and mid-run resume](architecture/events-delta-and-resume-note.md) and [Retrying unready child partitions (`partition_retry`)](architecture/survey-memos-retry-2026-11-21.md)
-  - Additional design notes under `architecture/`: [idle runs](architecture/idle-run-note.md), [incremental append-deduped](architecture/incremental-append-deduped-2026-11-21.md), [run index](architecture/run-index-note.md), [window bounds in identity](architecture/window-bounds-in-identity-2026-11-24.md), [partial manifests](architecture/partial-manifests-note.md), [BigQuery-readable raw layout](architecture/bigquery-readable-raw-layout-2026-11-20.md), [Runnel Enrich analysis operation](architecture/enrich-analysis-operation-2026-11-21.md), and [history repair design](architecture/repair-design-2026-12-05.md).
+  - Additional design notes under `architecture/`: [idle runs](architecture/idle-run-note.md), [incremental append-deduped](architecture/incremental-append-deduped-2026-11-21.md), [run index](architecture/run-index-note.md), [window bounds in identity](architecture/window-bounds-in-identity-2026-11-24.md), [BigQuery-readable raw layout](architecture/bigquery-readable-raw-layout-2026-11-20.md), [Runnel Enrich analysis operation](architecture/enrich-analysis-operation-2026-11-21.md), and [history repair design](architecture/repair-design-2026-12-05.md).
 - **Architecture Decision Records (ADRs)**:
-  - [ADR-11-20-34](decisions/ADR-11-20-34-packaging-and-protocol.md) — Packaging and protocol
+  - [ADR-11-20-34](decisions/ADR-11-20-34-packaging-and-protocol.md) — Packaging and manifest scope
   - [ADR-24-6](decisions/ADR-24-6-transform-sql-engine.md) — Apache DataFusion as Runnel Transform's SQL engine (**Accepted**)
   - [ADR-34](decisions/ADR-34-platform-tiers.md) — Platform tiers
   - [ADR-36](decisions/ADR-36-native-compiler-and-layout.md) — Native manifest compiler seam and sources layout (**Accepted**)

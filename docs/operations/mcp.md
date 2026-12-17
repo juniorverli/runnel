@@ -74,7 +74,7 @@ Requests are served one at a time, in the order they arrive. A request other tha
 
 ## Tools
 
-The table lists the leaf commands from the published help trees. Tools for Runnel Transform, Runnel Enrich and runnel-ops require the corresponding executable from the same release. Tools for Iceberg maintenance and attachment sync require the corresponding build feature. Calling a compiled-out tool returns RNL-COMMAND-NOT-COMPILED and names the feature. `manifest_import` and `state_import` run the `runnel` executable, so with `from: airbyte` they need a `runnel` built with the `airbyte-import` feature; a build without it returns the command's `RNL-TYPE-NOT-COMPILED` refusal.
+The table lists the leaf commands from the published help trees. Tools for Runnel Transform, Runnel Enrich and runnel-ops require the corresponding executable from the same release. Tools for Iceberg maintenance and attachment sync require the corresponding build feature. Calling a compiled-out tool returns RNL-COMMAND-NOT-COMPILED and names the feature.
 
 | Command path | MCP tool or reason |
 |---|---|
@@ -101,7 +101,6 @@ The table lists the leaf commands from the published help trees. Tools for Runne
 | `runnel status` | `status` |
 | `runnel state show` | `state_show` |
 | `runnel state reset` | `state_reset` |
-| `runnel state import` | `state_import` |
 | `runnel repair plan` | `repair_plan` |
 | `runnel repair run` | `repair_run` |
 | `runnel repair list` | `repair_list` |
@@ -147,7 +146,7 @@ The tools accept named arguments in closed JSON schemas. Each tool's schema desc
 
 `pipeline_create` accepts lists such as `source_value` and `destination_value` for `NAME=VALUE` entries, and `source_secret` and `destination_secret` for `NAME=REFERENCE` entries. References use `env:VARIABLE` or `projects/PROJECT/secrets/NAME/versions/VERSION`. Creation runs without a prompt, writes only inside the working directory, and requires `force` to replace generated files or update an existing `product.lock`. A Pipeline allow-list applies to the new Pipeline path, and a destination allow-list requires the creation values to specify an allowed location.
 
-destination_check requires effects because the CLI probes write access and can create local store files or write probe objects. enrich_cache_prune also requires effects because opening a local cache can create its store. ops_history_index normally rebuilds an index. Its collect mode lists candidates and its apply flag deletes them. state_import can validate a state file with dry_run. Deletion or reset flags require typed confirm in addition to the flag. `transform_run` and `enrich_run` take `stage` when the Pipeline holds more than one stage of the tool, and `pipeline_add` inserts a Runnel Transform or Runnel Enrich stage into an existing Pipeline without contacting a source, destination or model.
+destination_check requires effects because the CLI probes write access and can create local store files or write probe objects. enrich_cache_prune also requires effects because opening a local cache can create its store. ops_history_index normally rebuilds an index. Its collect mode lists candidates and its apply flag deletes them. Deletion or reset flags require typed confirm in addition to the flag. `transform_run` and `enrich_run` take `stage` when the Pipeline holds more than one stage of the tool, and `pipeline_add` inserts a Runnel Transform or Runnel Enrich stage into an existing Pipeline without contacting a source, destination or model.
 
 validate accepts either pipeline or serve_project. Every Pipeline named in a serve project goes through confinement and allow-list checks. Network and paid operations use credentials configured by the operator. Runnel Enrich plan makes no model calls. Runnel Enrich taxonomy proposal uses the same approval digest and model restrictions as enrich_run.
 

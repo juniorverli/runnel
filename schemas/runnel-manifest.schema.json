@@ -1431,7 +1431,7 @@
         },
         "auth_header_shorthand": {
           "const": true,
-          "description": "Set by an import: keeps the header field of an API key authenticator at the top level of the request."
+          "description": "When true, keeps the header field of an API key authenticator at the top level of the request."
         },
         "retry": {
           "$ref": "#/$defs/retry"

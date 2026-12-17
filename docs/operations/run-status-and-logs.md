@@ -583,33 +583,6 @@ refuses the append. Such a stream needs an overwrite run for its folder, or a ne
 folder, as described in [Binding an incremental cursor to a source](source-identity.md). A reset also does not
 drop a live full-refresh continuation, which keeps refusing a different identity.
 
-## Validate an Airbyte cursor import
-
-Before migrating an incremental pipeline, inspect an exported Airbyte cursor
-state without contacting a cloud provider or changing Runnel state:
-
-```sh
-cargo run --locked -p runnel -- state import --from airbyte --dry-run \
-  --pipeline pipeline.yaml \
-  --state-file airbyte-state.json \
-  --json
-```
-
-The dry run accepts per-stream and per-partition datetime cursor states matching
-every selected incremental stream and its configured cursor input formats. It
-reports cursor values and equivalence checks without writing a checkpoint. For
-`SubstreamPartitionRouter`, the dry run reports that parent-derived partition
-membership still needs a source check. A real import performs that bounded
-source check before contacting the control store; a partition absent from the
-resolved parent set fails without changing Runnel state. `ListPartitionRouter`
-membership is checked locally against its configured values.
-
-After reviewing the dry run, omit `--dry-run` to import the state into the control
-bucket named by the Pipeline's destination. Use `--replace` only when replacing an existing cursor checkpoint is
-intentional. Recover any expired run first; import refuses an active pipeline
-run. Its immutable audit event contains cursor hashes, while raw cursor values
-are published only in the versioned commit-pointer state.
-
 ## Memory sizing
 
 Choose the Cloud Run memory size per write mode from

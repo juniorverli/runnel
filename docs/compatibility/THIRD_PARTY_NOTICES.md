@@ -6,7 +6,7 @@ Runnel ships no converted Airbyte connector manifests.
 
 ## Airbyte declarative component schema and CDK semantics
 
-The runtime implements declarative component semantics from the Python CDK. The following upstream notice accompanies those components and the embedded schema. The schema is embedded only in a build with the `airbyte-import` feature; a build without it carries neither schema file. The notice stays here for the files that remain in the repository and for the component semantics the runtime implements.
+The runtime implements declarative component semantics from the Python CDK. The following upstream notice accompanies those components and the embedded schema. The notice stays here for the files that remain in the repository and for the component semantics the runtime implements.
 
 The current pinned files are the YAML copy
 `runnel/core/schema/airbyte-cdk-v7.45.0-declarative-component-schema.yaml` and the
@@ -20,13 +20,7 @@ that file's generated JSON form. Their SHA-256 digests are
 The upstream `LICENSE.txt` at that commit was checked on 2026-11-01 and retains
 the MIT notice below.
 
-The historical file `airbyte-cdk-v7.32.0-declarative-component-schema.yaml` is copied
-from `airbytehq/airbyte-python-cdk` commit
-`d51a6d9de0f6c5f8ae1c6a1cdbe4a0ddc97cd743`, path
-`airbyte_cdk/sources/declarative/declarative_component_schema.yaml`. Its SHA-256
-is `e81e373ef09f26604e266507c9777037827abc10f6cbb9d8adcc2a6d5163ef8c`.
-
-The upstream CDK's `LICENSE.txt` at that commit grants the MIT License. The
+The upstream CDK's `LICENSE.txt` grants the MIT License. The
 following notice is retained as required:
 
 > Copyright (c) 2020 Airbyte

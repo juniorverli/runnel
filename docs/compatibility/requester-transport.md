@@ -1,6 +1,6 @@
 # Declarative requester transport controls
 
-Runnel accepts a bounded subset of the Airbyte CDK 7.45.0 `HttpRequester`
+Runnel accepts a bounded set of `HttpRequester`
 transport controls. The core validates one `HttpTransportOptions` value and
 carries it with the existing request; the HTTPS adapter applies it. Retry,
 checkpoint and publication behavior remain in the existing core.
@@ -42,10 +42,9 @@ this is not a timer reset on every socket byte. A body making progress can take
 longer than one read interval, while the total timeout still bounds the request.
 Delayed caller polling can also consume time between frames.
 
-These semantics are narrower than the CDK's Requests/urllib3 socket-read
-semantics. Omitted connect/keepalive settings also preserve Runnel's existing
-defaults rather than changing existing manifests to the CDK defaults. No exact
-phase-timing parity is claimed.
+Omitted connect/keepalive settings preserve Runnel's existing
+defaults rather than changing existing manifests. No exact
+phase-timing parity with other HTTP clients is claimed.
 
 Keepalive is a socket setting, not an HTTP header or a periodic API call. Its
 application and probe behavior are platform-dependent and best-effort in
@@ -102,8 +101,6 @@ are local caller evidence, not real-provider or kernel socket-option proof.
 Final commands/results belong to the
 implementation spec.
 
-Pinned primary sources:
+Primary sources:
 
-- [CDK requester timeout tuple](https://github.com/airbytehq/airbyte-python-cdk/blob/fd9e6c221f30e7b513428f22db87331275459799/airbyte_cdk/sources/declarative/requesters/http_requester.py).
-- [CDK socket keepalive settings](https://github.com/airbytehq/airbyte-python-cdk/blob/fd9e6c221f30e7b513428f22db87331275459799/airbyte_cdk/sources/streams/http/tcp_keepalive.py).
 - Locked reqwest sources: `async_impl/client.rs` (`read_timeout`, pending-request timers), `async_impl/body.rs` (frame timeout reset), and `blocking/client.rs` (`From<ClientBuilder>`). The async builder converts to the existing blocking client; the shared timer context above supports its existing body polling.

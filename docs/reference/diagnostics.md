@@ -2,7 +2,7 @@
 
 This page is generated from the Runnel and Runnel Enrich registry TSV files. Do not edit it by hand. Regenerate it with `cargo test -p runnel-core --test diagnostic_registry regenerate_reference -- --ignored`.
 
-897 codes in 109 families.
+879 codes in 106 families.
 
 ## adapter
 
@@ -143,18 +143,6 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | Code | Meaning | Action |
 | --- | --- | --- |
 | `ENR-BUDGET-EXHAUSTED` | The next model call would pass limits.max_calls_per_run, so the run stopped and committed nothing. | Run again: the result cache keeps the paid work, and the next run makes only the calls that are missing. |
-
-## catalog
-
-| Code | Meaning | Action |
-| --- | --- | --- |
-| `RNL-CATALOG-CONNECTOR-IMAGE-REQUIRES-NATIVE-ADAPTER` | The definition is an Airbyte Python or Java connector image, which Runnel never executes. | Add a native Rust adapter with its conformance evidence before this connector is supported. |
-| `RNL-CATALOG-CUSTOM-CODE` | The registry marks this connector as custom code, which Runnel does not execute. |  |
-| `RNL-CATALOG-NO-CONNECTOR-SPECIFIC-CONFORMANCE` | The generic declarative runtime does not establish this connector definition as supported. | Add connector-specific compatibility evidence before treating this connector as supported. |
-| `RNL-CATALOG-NO-DESTINATION-PARITY-CONFORMANCE` | The Runnel destination adapter has no Airbyte destination protocol or output-parity evidence for this definition. | Add destination protocol and output-parity evidence for this definition. |
-| `RNL-CATALOG-TOMBSTONED` | Every published registry variant of this connector is tombstoned. |  |
-| `RNL-CATALOG-UNKNOWN-FAMILY` | The registry family is missing or unclassified, so no adapter is selected. | Review the family contract before an adapter is selected. |
-| `RNL-CATALOG-UNKNOWN-LANGUAGE` | The registry language is absent or unknown, so no native execution contract is selected. |  |
 
 ## circuit
 
@@ -688,13 +676,6 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-ICEBERG-PUBLICATION-STORAGE` | The publication could not write its metadata objects to the table storage. |  |
 | `RNL-ICEBERG-PUBLICATION-VIEW-MISMATCH` | The catalog already holds this origin generation with another view, so the publication is refused. |  |
 
-## import
-
-| Code | Meaning | Action |
-| --- | --- | --- |
-| `RNL-IMPORT-ID-REQUIRED` | The input file and its directory do not name the manifest, so the import has no manifest id to write. | Pass --id with the identifier of the manifest. |
-| `RNL-IMPORT-UNSUPPORTED` | An Airbyte field could not be preserved in a manifest. | Adjust the field identified by the diagnostic before importing. |
-
 ## inline
 
 | Code | Meaning | Action |
@@ -928,12 +909,6 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | Code | Meaning | Action |
 | --- | --- | --- |
 | `ENR-OUTPUT-INVALID` | The enriched rows do not fit the table schema in output.stream_schemas, or the table is not an output of the block. | Declare each column with the type the operation produces, and list required columns every row has. |
-
-## overlay
-
-| Code | Meaning | Action |
-| --- | --- | --- |
-| `RNL-OVERLAY-FAILED` | The supplied overlay could not be applied to this manifest. |  |
 
 ## partition
 
@@ -1286,14 +1261,6 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | Code | Meaning | Action |
 | --- | --- | --- |
 | `RNL-STATE-IDENTITY-MISMATCH` | The committed state was written under another cursor identity, so the run does not resume from it. | Reset the state of the pipeline with runnel state reset, then run again. |
-| `RNL-STATE-IMPORT-CONFIGURATION-INVALID` | The source, pipeline or destination documents for the state import do not load. |  |
-| `RNL-STATE-IMPORT-CURSOR-IDENTITY-MISSING` | The pipeline plan has no cursor identity, so imported cursors cannot be bound to it. |  |
-| `RNL-STATE-IMPORT-CURSOR-INVALID` | The state file holds a cursor value that the import rejects for its stream. | Correct the cursor value in the state file, then import again. |
-| `RNL-STATE-IMPORT-EQUIVALENCE-FAILED` | The state file cannot be mapped onto the pipeline's selected streams and cursors. |  |
-| `RNL-STATE-IMPORT-FORMAT-UNSUPPORTED` | The state file uses a format that the pipeline's plan cannot import. |  |
-| `RNL-STATE-IMPORT-INPUT-INVALID` | The state file cannot be opened, is larger than 1 MiB, or is not JSON. | Pass a JSON state file of 1 MiB or less with --state-file. |
-| `RNL-STATE-IMPORT-PARTITION-CHECK-FAILED` | The source check of parent-derived partitions in the imported state did not complete. |  |
-| `RNL-STATE-IMPORT-PARTITION-MISMATCH` | Parent-derived partitions in the imported state do not match the partitions the source returns. |  |
 | `RNL-STATE-RESET-CONFIRMATION-REQUIRED` | state reset was not confirmed: --confirm-stream is missing or does not equal --stream-key, so nothing was reset. | Repeat the stream key in --confirm-stream, exactly as --stream-key has it. |
 | `RNL-STATE-RESET-SCOPE-INVALID` | state reset was given an empty --pipeline or --stream-key, so it has no stream to reset. | Name the Pipeline document and the one stream to reset. |
 

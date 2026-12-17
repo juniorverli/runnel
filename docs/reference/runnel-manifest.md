@@ -6,9 +6,7 @@ JSON Schema: [`schemas/runnel-manifest.schema.json`](../../schemas/runnel-manife
 
 [Native manifest coverage](native-manifest-coverage.md) lists which capabilities of the engine a native manifest expresses today, which need a raw component, and which it cannot express yet.
 
-A manifest written in the other declarative format becomes a native manifest through `runnel manifest import`, whose `--from` value names that format. The command is in a build with the import feature only: no release tarball and no release image has it, so it is built from a checkout. The [command-line reference](cli.md) gives the `--from` value and where the build command is.
-
-The schema declares only what `runnel validate` accepts. A test (`runnel/core/tests/manifest_schema_coverage.rs`) loads a manifest for every enum value and every optional field of it, so a native key the runtime refuses cannot be declared there. Authentication types are `none`, `bearer`, `api_key`, `basic`, `oauth2_client_credentials`, `oauth2_refresh_token`, `oauth2_password`, `jwt`, `selective`, `session_token`, `token_pool` ([example 17](#17-several-credentials-for-one-api-token_pool-experimental)) and `custom`; only `custom` carries a raw authenticator object of the pinned CDK in `raw`, which runs when the engine implements that authenticator. Pagination types are `none`, `offset`, `page_number`, `cursor`, `next_url` and `link_header`. Request methods are `GET` and `POST`. `basic` auth takes `password: null` for the one case of an imported manifest that wrote it, because the null changes the stream definition and with it the stored checkpoints; leave `password` out otherwise. A `retry` block takes `max_attempts`, `backoff` strategies and `rules` (response filters with an action), or `handlers`, a list of such blocks tried in order.
+The schema declares only what `runnel validate` accepts. A test (`runnel/core/tests/manifest_schema_coverage.rs`) loads a manifest for every enum value and every optional field of it, so a native key the runtime refuses cannot be declared there. Authentication types are `none`, `bearer`, `api_key`, `basic`, `oauth2_client_credentials`, `oauth2_refresh_token`, `oauth2_password`, `jwt`, `selective`, `session_token`, `token_pool` ([example 17](#17-several-credentials-for-one-api-token_pool-experimental)) and `custom`; only `custom` carries a raw authenticator object of the engine's component model in `raw`, which runs when the engine implements that authenticator. Pagination types are `none`, `offset`, `page_number`, `cursor`, `next_url` and `link_header`. Request methods are `GET` and `POST`. `basic` auth accepts `password: null`, which changes the stream definition and with it the stored checkpoints; leave `password` out otherwise. A `retry` block takes `max_attempts`, `backoff` strategies and `rules` (response filters with an action), or `handlers`, a list of such blocks tried in order.
 
 The `schema` of a stream is the schema the stream is written with. A Pipeline document declares a schema (`output.schema`, or `schema` in an item of `streams`) only when what it writes differs from the manifest, and `runnel validate` refuses a declared column whose type no value of the manifest's schema can have (`RNL-DESTINATION-SCHEMA-INCOMPATIBLE`).
 
@@ -605,7 +603,7 @@ The Pipeline maps each key: `secrets: {token_a: env:POOL_A, token_b: env:POOL_B,
 
 ### 18. Config Normalization (experimental)
 
-`config_normalization` is a list of rules over the user's config. They run once, when the Pipeline loads, before the config is checked against `config_schema`; the check and every later use read the normalized config. A manifest with `config_normalization` must have a `config_schema`. Three rules exist, and each may have a `when` (a template over the config alone, written as the CDK reads a condition):
+`config_normalization` is a list of rules over the user's config. They run once, when the Pipeline loads, before the config is checked against `config_schema`; the check and every later use read the normalized config. A manifest with `config_normalization` must have a `config_schema`. Three rules exist, and each may have a `when` (a template over the config alone):
 
 - `add_fields`: a map of dotted paths to values. A value is text (a template over the config), a number, a boolean or `{value, value_type}` with `value_type` one of `string`, `integer`, `number`, `boolean`. This is how a default is derived from another key.
 - `remap`: `field` and `values`, a map from the old value to the new one, or a template that yields such a map. A value the map does not name stays as it is.
@@ -800,9 +798,3 @@ streams:
         id: { type: string }
       required: [id]
 ```
-
-An import of a paginator of that format converts an option that has a `field_name` to that name,
-and one that has only a `field_path` (in a JSON body) to the path form above; the page size's
-`inject_into` of `header` or `body_json` becomes `limit_inject_into`. Any other shape is refused with
-`RNL-IMPORT-UNSUPPORTED` and the path of the key. The import leaves out an empty
-`status_codes_for_ratelimit_hit`, so the default (`429`) applies.

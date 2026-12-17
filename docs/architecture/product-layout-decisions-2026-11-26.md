@@ -4,7 +4,7 @@ This page summarizes the structural rules that the repository layout, configurat
 
 ## D1. Product code lives in its product directory
 
-Runnel, Runnel Transform, and Runnel Enrich are separate products under `runnel/`, `transform/`, and `enrich/`. Each product keeps its engine/core crate and CLI composition root inside its own directory (`runnel/core`, `runnel/cli`, `runnel/ops`, `runnel/mcp`, `runnel/airbyte`; `transform/engine`, `transform/cli`; `enrich/engine`, `enrich/cli`).
+Runnel, Runnel Transform, and Runnel Enrich are separate products under `runnel/`, `transform/`, and `enrich/`. Each product keeps its engine/core crate and CLI composition root inside its own directory (`runnel/core`, `runnel/cli`, `runnel/ops`, `runnel/mcp`; `transform/engine`, `transform/cli`; `enrich/engine`, `enrich/cli`).
 
 ## D2. Shared crates live in `common/`
 
