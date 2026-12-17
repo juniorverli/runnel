@@ -4,7 +4,7 @@ This page lists what Runnel's native manifest (`api_version: runnel/v1`, `kind: 
 
 ## How the engine reads a manifest
 
-Runnel's HTTP engine executes the component model of one pinned version of the Airbyte declarative CDK (Connector Development Kit): Airbyte CDK v7.45.0. Before a run, Runnel translates each native manifest into that model. The engine implements a stated subset of each pinned component, and the [compatibility matrix](../compatibility/airbyte-cdk-v7.45.0.md) records that subset. A capability on this page runs within that subset. A build without the `airbyte-import` feature reads Runnel manifests only and refuses a document written in the Airbyte declarative format with `RNL-TYPE-NOT-COMPILED`; a build with the feature runs Runnel manifests only as well, and converts that format with the import command. Runnel is not affiliated with Airbyte.
+Runnel's HTTP engine executes a component model. Before a run, Runnel translates each native manifest into that model. The engine implements a stated subset of each component. A capability on this page runs within that subset. The engine reads native manifests only.
 
 A stream is one named collection of records that a manifest reads from the API. Top-level `base_url`, `auth`, `headers` and `retry` apply to every stream that does not set its own; a stream header replaces a top-level header of the same name.
 
@@ -54,7 +54,7 @@ Each capability below has a native key, and the key is part of Runnel's contract
 | JWT | The keys above | `additional_jwt_headers`, `additional_jwt_payload`, `passphrase` and `request_option` |
 | Incremental reads by a datetime cursor ([example 2](runnel-manifest.md#2-fixed-window-incremental-date-cursor)) | `incremental`: `cursor_field`, `format`, `start`, `end`, `read_formats`, `step`, `lookback`, `granularity`, `start_param`, `end_param`, `inject_into`, `is_data_feed`, `is_client_side_incremental` | `partition_field_start` and `partition_field_end` (the engine accepts only the default names), `clamping`, `is_compare_strictly`, `global_substream_cursor`, `allow_catalog_defined_cursor_field` |
 | Parent-child streams | One parent stream per child, declared in `streams` or in `parent_streams` | Several parents for one child, `lazy_read_pointer` |
-| Several partition routers at once, or a custom one | Not expressed | The import refuses them by name |
+| Several partition routers at once, or a custom one | Not expressed | Several routers on one stream; a custom router |
 | Conditional requests for a snapshot that is pulled at short intervals | `conditional_get: true` on a GET stream of one request with an `incrementing_count` cursor (the validators of the last committed response go back as `If-None-Match` and `If-Modified-Since`; a `304` ends the read with no record) | Pagination, partitions, a body, `job`, `files` and `streaming` on the same stream; a secret in the url or the path, a credential sent in the query; any cursor but `incrementing_count`. Unbuilt as of this revision: written without a compiler, not run |
 | Record selection and filtering | `records_path`; `transformations.filter`; `transform_before_filtering`; `schema_normalization` | none |
 | Adding and removing fields | `transformations.add_fields` (nested dot-paths, `value_type`), `add_fields_condition`, `remove_fields` (nested dot-paths) | A condition on `remove_fields` (the engine does not implement it) |
@@ -68,9 +68,9 @@ Each capability below has a native key, and the key is part of Runnel's contract
 
 ## Not offered
 
-The import reports `RNL-IMPORT-UNSUPPORTED` at the component or the containing field.
+The native manifest has no field for these components of the engine's model.
 
-| Pinned component | Native manifest boundary |
+| Component | Native manifest boundary |
 |---|---|
 | `CheckDynamicStream` | Checks cannot select generated streams. |
 | `CombineMode` | Record selection cannot combine several extractors with a union or first-match policy. |
@@ -90,13 +90,12 @@ The import reports `RNL-IMPORT-UNSUPPORTED` at the component or the containing f
 
 | Capability | Reason |
 |---|---|
-| Custom code classes (the CDK `Custom*` components) | Runnel never executes code that a manifest names. |
+| Custom code classes (the `Custom*` components) | Runnel never executes code that a manifest names. |
 | OAuth consent-flow descriptions (`AuthFlow`, `OAuthConfigSpecification`) | They describe another product's user interface, and the engine treats them as inert metadata. |
-| Legacy per-partition state migration | It converts state that another tool wrote; that conversion belongs to the import tools, not to the manifest contract. |
 
 ## Direction
 
-The native manifest is Runnel's contract. It has one raw component: `auth.type: custom` with `raw`, which carries an authenticator object of the pinned CDK that the engine implements, for an import that cannot express it natively. The import of Airbyte manifests is a migration aid. The conversion commands are behind the `airbyte-import` feature, and a document in the declarative format is refused by `run` in every build: it is input to the converter only. This page states the present only and makes no promise of dates.
+The native manifest is Runnel's contract. It has one raw component: `auth.type: custom` with `raw`, which carries an authenticator object of the engine's component model that the engine implements. This page states the present only and makes no promise of dates.
 
 ## Authoring tools
 

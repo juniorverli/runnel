@@ -9,30 +9,13 @@ and the derivation of their values from it. This page, the golden file of the ve
 (`runnel/core/tests/golden/output_contract/v2.json`) and the changelog change in the same commit as
 the definition, and a test fails when one of them does not.
 
-## What Airbyte documents
+## Principles
 
-The contract is derived from the behavior Airbyte publishes, and from nothing else of Airbyte. The
-pages read were "Typing and deduping", "Upgrading to Destinations V2", "Airbyte metadata fields",
-"Direct loading tables", "Schema change management", "JSON to Avro Conversion for Blob Storage
-Destinations" and the connector pages of S3, GCS, Azure Blob Storage, BigQuery, Postgres, Redshift
-and MS SQL Server. They say:
-
-| Airbyte | What the pages say |
-| --- | --- |
-| `_airbyte_raw_id` | A random UUID per record. |
-| `_airbyte_extracted_at` | The time the source read the record. |
-| `_airbyte_generation_id` | A counter that rises when a stream is refreshed. |
-| `_airbyte_meta` | A JSON object: `sync_id`, and `changes`, a list of `{field, change, reason}` for each change the destination made to a value. |
-| `_airbyte_loaded_at` | On the raw tables only, the time the destination finished the load. |
-| Column order | None documented. A reader is expected to match columns by name. |
-| Undeclared fields | A final table drops every field its schema does not declare. |
-
-Runnel keeps the idea of each column and changes four things. The names carry the `_runnel_`
-prefix. The raw id is not random: a retry writes the same one (see [Derivation](#derivation)).
-`_runnel_data_json` keeps the whole record, because a final table that drops a field loses it for
-good. And the metadata object is smaller, closed and named by rule (see
-[The metadata object](#the-metadata-object)). Runnel does not claim Airbyte protocol or file
-compatibility.
+Every destination delivers one set of control columns next to the typed columns of the stream's schema.
+The names carry the `_runnel_` prefix. The raw id is not random: a retry writes the same one (see
+[Derivation](#derivation)). `_runnel_data_json` keeps the whole record, because a final table that drops a
+field its schema does not declare loses that field for good. The metadata object is small, closed and
+named by rule (see [The metadata object](#the-metadata-object)). The column order is fixed.
 
 ## The contract in one table
 
@@ -297,10 +280,7 @@ Example, a row whose `amount` held text in a numeric column:
 {"field_changes":[{"change_type":"nulled","field_name":"amount","reason_type":"type_mismatch"}],"origin_type":"run","run_id":"01JF..."}
 ```
 
-Compared with `_airbyte_meta`: there is no `sync_id` (Runnel has run ids, and a synthetic integer
-would mean nothing), and a source's own metadata is not carried through. The elements use
-`field_name`, `change_type` and `reason_type`, and lower-case values, where Airbyte uses `field`,
-`change` and `reason` with `NULLED` and `DESTINATION_SERIALIZATION_ERROR`.
+A source's own metadata is not carried through.
 
 Which destinations can produce a change: the object destinations (Parquet, Avro, Iceberg) and
 BigQuery null a value of the wrong type in an optional column that is not the stream's primary key

@@ -48,4 +48,4 @@ Fleetio median peak memory increased; its maximum across the standalone ten samp
 
 ## Validation
 
-The full gate passed: formatting, locked offline workspace check with all targets/features, warnings-denied Clippy on the four requested packages/all targets, and the six-package test gate (2,738 passed, zero failed, 11 ignored). The explicit architecture and hygiene command also passed (35 + 3 tests). Partial manifests (19) passed. Detailed commands and ignored tests are recorded in `NOTES.md`. No provider service was contacted.
+The full gate passed: formatting, locked offline workspace check with all targets/features, warnings-denied Clippy on the four requested packages/all targets, and the six-package test gate (2,738 passed, zero failed, 11 ignored). The explicit architecture and hygiene command also passed (35 + 3 tests). Detailed commands and ignored tests are recorded in `NOTES.md`. No provider service was contacted.

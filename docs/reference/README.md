@@ -2,7 +2,7 @@
 
 - [Glossary](glossary.md): one term for each concept; a review rule.
 - **Documents**: a Pipeline document (`kind: pipeline`) holds its `source` and `destination` blocks inline, and `source.manifest` names a manifest of the bundle (`manifests/<id>/manifest.yaml`). See [JSON Schemas](../../schemas/README.md).
-- [Manifest reference](runnel-manifest.md): `kind: manifest` (`api_version: runnel/v1`), a first manifest from flags with `runnel manifest create` ([guide](../operations/connector-from-documentation.md)), a draft from an OpenAPI 3 document with `runnel manifest import --from openapi`, and the conversion of another format with `runnel manifest import --from airbyte` (a build with the `airbyte-import` feature).
+- [Manifest reference](runnel-manifest.md): `kind: manifest` (`api_version: runnel/v1`), a first manifest from flags with `runnel manifest create` ([guide](../operations/connector-from-documentation.md)), and a draft from an OpenAPI 3 document with `runnel manifest import --from openapi`.
 - [Native manifest coverage](native-manifest-coverage.md): what a `kind: manifest` document can express today, in part, only through a raw component, or not yet.
 - [Schema drift](schema-drift.md): experimental. How a change in a stream's schema is classified (additive, removal, widening, breaking), the `schema_drift` policy, typed columns and the support of each destination.
 - [Change capture](change-capture.md): experimental. What PostgreSQL, MySQL, SQL Server and BigQuery need before `replication_method: cdc` runs, and the limits of each.

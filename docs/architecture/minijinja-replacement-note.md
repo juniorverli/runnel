@@ -54,7 +54,7 @@ There is no template loader, filesystem access, or network access. Errors from M
 ## Compatibility and limits
 
 - **Undefined values:** the engine runs with `UndefinedBehavior::Lenient`, mapping an error on an undefined key to `null` (for a lone expression) or empty text (for string rendering), matching declarative manifest expectations.
-- **Python/CDK functions and filters:** CDK macros and filters (`hash`, `base64encode`, `base64decode`, `string`, `regex_search`, `regex_replace`, `hmac`), Python-compatible overrides (`int`, `float`, `tojson`, `urlencode`), Python string/dict/list methods (via MiniJinja's unknown-method callback), and date/datetime/duration objects live in `template_engine/functions.rs` and `template_engine/datetime.rs`.
+- **Python-style functions and filters:** the macros and filters (`hash`, `base64encode`, `base64decode`, `string`, `regex_search`, `regex_replace`, `hmac`), Python-compatible overrides (`int`, `float`, `tojson`, `urlencode`), Python string/dict/list methods (via MiniJinja's unknown-method callback), and date/datetime/duration objects live in `template_engine/functions.rs` and `template_engine/datetime.rs`.
 - **Unverified edge parity:** builtin filters such as `sort` and `unique` on mixed types, `round`, `title` on non-ASCII text, `replace` with a count, `sum`, and cross-type ordering in `min`/`max` or chained comparisons (`a < b < c`) follow MiniJinja's semantics and are not tested for full Jinja 3.1.6 parity.
-- **Arity checks:** static arity checks cover CDK macros, CDK filters, and Python methods, not every MiniJinja builtin filter.
+- **Arity checks:** static arity checks cover the macros, the filters, and Python methods, not every MiniJinja builtin filter.
 - **Standalone expression evaluation:** evaluating a lone `{{ expression }}` parses its compiled expression on evaluation.

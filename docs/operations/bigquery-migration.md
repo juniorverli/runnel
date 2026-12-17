@@ -1,10 +1,8 @@
 # BigQuery migration guide
 
 The BigQuery destination is configured through Runnel-owned YAML. A source is
-a Runnel `kind: manifest` document; an Airbyte declarative manifest is converted
-first with `runnel manifest import --from airbyte`, in a build with the `airbyte-import` feature. This adapter implements
-Runnel's table write behavior; it does not implement the Airbyte destination
-actor protocol (`spec`, `check`, or `write`). Provider conformance is still
+a Runnel `kind: manifest` document. This adapter implements
+Runnel's table write behavior. Provider conformance is still
 pending, so the compatibility matrix remains provisional and this guide is
 not a production-support claim.
 

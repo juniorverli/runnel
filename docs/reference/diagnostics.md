@@ -2,7 +2,7 @@
 
 This page is generated from the Runnel and Runnel Enrich registry TSV files. Do not edit it by hand. Regenerate it with `cargo test -p runnel-core --test diagnostic_registry regenerate_reference -- --ignored`.
 
-897 codes in 109 families.
+873 codes in 106 families.
 
 ## adapter
 
@@ -144,18 +144,6 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | --- | --- | --- |
 | `ENR-BUDGET-EXHAUSTED` | The next model call would pass limits.max_calls_per_run, so the run stopped and committed nothing. | Run again: the result cache keeps the paid work, and the next run makes only the calls that are missing. |
 
-## catalog
-
-| Code | Meaning | Action |
-| --- | --- | --- |
-| `RNL-CATALOG-CONNECTOR-IMAGE-REQUIRES-NATIVE-ADAPTER` | The definition is an Airbyte Python or Java connector image, which Runnel never executes. | Add a native Rust adapter with its conformance evidence before this connector is supported. |
-| `RNL-CATALOG-CUSTOM-CODE` | The registry marks this connector as custom code, which Runnel does not execute. |  |
-| `RNL-CATALOG-NO-CONNECTOR-SPECIFIC-CONFORMANCE` | The generic declarative runtime does not establish this connector definition as supported. | Add connector-specific compatibility evidence before treating this connector as supported. |
-| `RNL-CATALOG-NO-DESTINATION-PARITY-CONFORMANCE` | The Runnel destination adapter has no Airbyte destination protocol or output-parity evidence for this definition. | Add destination protocol and output-parity evidence for this definition. |
-| `RNL-CATALOG-TOMBSTONED` | Every published registry variant of this connector is tombstoned. |  |
-| `RNL-CATALOG-UNKNOWN-FAMILY` | The registry family is missing or unclassified, so no adapter is selected. | Review the family contract before an adapter is selected. |
-| `RNL-CATALOG-UNKNOWN-LANGUAGE` | The registry language is absent or unknown, so no native execution contract is selected. |  |
-
 ## circuit
 
 | Code | Meaning | Action |
@@ -212,7 +200,6 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-COMMIT-ARCHIVE-ENTRY-TOO-LARGE` | One history, outcome or audit entry is too large for any archive segment, so the commit pointer cannot shed it. |  |
 | `RNL-COMMIT-CANCELLED` | The commit was cancelled before its conditional write, so nothing was published. |  |
 | `RNL-COMMIT-CONCURRENT-MODIFICATION` | The commit pointer changed between this run's read and its conditional write, so the write was refused. | Run again; the next run starts from the committed state. |
-| `RNL-COMMIT-CURSOR-STATE-ALREADY-EXISTS` | The pipeline already has committed state, and a state import never replaces it. | Reset the state first if the import must replace it. |
 | `RNL-COMMIT-CURSOR-STATE-TOO-LARGE` | The state to commit is larger than the commit pointer may hold. |  |
 | `RNL-COMMIT-DESTINATION-NOT-COMPILED` | Control state names a destination type this build leaves out; the message names the Cargo feature that provides it. | Use a build that includes the destination type. |
 | `RNL-COMMIT-DURABILITY-UNCONFIRMED` | A local store holds a write whose directory entry could not be confirmed on disk, and this read-only handle cannot recover it, so it returns no object. | Run a writable command on the local store, such as runnel run, so a writer syncs it and clears the marker. If the sync keeps failing, check the disk. |
@@ -241,7 +228,6 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-COMMIT-RUN-RECORD-INVALID` | A run record cannot be decoded or lacks a required field. |  |
 | `RNL-COMMIT-SINGLE-STREAM-REQUIRED` | The requested commit needs a pipeline that selects exactly one stream. |  |
 | `RNL-COMMIT-STAGING-LIMIT-EXCEEDED` | A staging listing holds more objects than the operation may retain, so garbage collection deletes nothing. |  |
-| `RNL-COMMIT-STATE-IMPORT-AUDIT-LIMIT` | The commit pointer cannot hold another state-import audit entry. |  |
 | `RNL-COMMIT-STORE-FAILURE` | The control store failed or refused a read or a write. The provider's text is never printed. | Check storage availability and permissions, then retry. |
 | `RNL-COMMIT-UNREGISTERED-DESTINATION` | Control state names a destination type or prefix that is neither built in nor registered in this process. |  |
 | `RNL-COMMIT-VIEW-MATERIALIZATION-LIMIT-EXCEEDED` | Reading the committed view would exceed its materialization bound. |  |
@@ -269,10 +255,8 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | Code | Meaning | Action |
 | --- | --- | --- |
 | `control_state_invalid` | The control state could not be validated. | Check the selected control location and investigate pointer or manifest integrity. |
-| `cursor_state_exists` | The target already has state. | Inspect the existing state before attempting another import. |
 | `lease_lost` | The operation lost its control-store lease. | Check for a concurrent operation and retry once the pipeline is idle. |
 | `lease_policy_invalid` | The configured lease policy is invalid. | Check the lease duration and renewal settings. |
-| `state_import_audit_limit` | The state import exceeded its audit limit. | Reduce the scope of the import before retrying. |
 | `view_materialization_limit_exceeded` | The committed view exceeded its materialization limit. | Narrow the requested view or increase its applicable limit. |
 
 ## databricks
@@ -688,13 +672,6 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-ICEBERG-PUBLICATION-STORAGE` | The publication could not write its metadata objects to the table storage. |  |
 | `RNL-ICEBERG-PUBLICATION-VIEW-MISMATCH` | The catalog already holds this origin generation with another view, so the publication is refused. |  |
 
-## import
-
-| Code | Meaning | Action |
-| --- | --- | --- |
-| `RNL-IMPORT-ID-REQUIRED` | The input file and its directory do not name the manifest, so the import has no manifest id to write. | Pass --id with the identifier of the manifest. |
-| `RNL-IMPORT-UNSUPPORTED` | An Airbyte field could not be preserved in a manifest. | Adjust the field identified by the diagnostic before importing. |
-
 ## inline
 
 | Code | Meaning | Action |
@@ -784,7 +761,6 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-MANIFEST-PLAN-INVALID` | Source type returned an invalid compiled plan. |  |
 | `RNL-MANIFEST-PLAN-TOO-LARGE` | Source type execution plan exceeds the 1 MiB limit. |  |
 | `RNL-MANIFEST-REFERENCE-INVALID` | Local reference is missing, cyclic, or exceeds graph limits. |  |
-| `RNL-MANIFEST-SCHEMA-INVALID` | The manifest does not conform to the component schema the runtime checks it against. |  |
 | `RNL-MANIFEST-SELECTION-INVALID` | Pipeline must select at least one supported source stream. |  |
 | `RNL-MANIFEST-SERIALIZE-FAILED` | The updated manifest could not be serialized to YAML. | Ensure all inferred schema values are valid YAML/JSON data. |
 | `RNL-MANIFEST-STREAM-AMBIGUOUS` | The stream name is declared in several namespaces of the manifest. | Name the stream as NAMESPACE/NAME. |
@@ -928,12 +904,6 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | Code | Meaning | Action |
 | --- | --- | --- |
 | `ENR-OUTPUT-INVALID` | The enriched rows do not fit the table schema in output.stream_schemas, or the table is not an output of the block. | Declare each column with the type the operation produces, and list required columns every row has. |
-
-## overlay
-
-| Code | Meaning | Action |
-| --- | --- | --- |
-| `RNL-OVERLAY-FAILED` | The supplied overlay could not be applied to this manifest. |  |
 
 ## partition
 
@@ -1196,7 +1166,6 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-SCHEMA-FILE-READ` | Bundled JSON schema file could not be read. |  |
 | `RNL-SCHEMA-FILE-TOO-LARGE` | Bundled JSON schema exceeds the 1 MiB limit. |  |
 | `RNL-SCHEMA-FILE-UNSUPPORTED` | Bundled JSON schema loader uses unsupported options. |  |
-| `RNL-SCHEMA-INVALID` | The component schema embedded in the binary is invalid. |  |
 
 ## secret
 
@@ -1286,14 +1255,6 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | Code | Meaning | Action |
 | --- | --- | --- |
 | `RNL-STATE-IDENTITY-MISMATCH` | The committed state was written under another cursor identity, so the run does not resume from it. | Reset the state of the pipeline with runnel state reset, then run again. |
-| `RNL-STATE-IMPORT-CONFIGURATION-INVALID` | The source, pipeline or destination documents for the state import do not load. |  |
-| `RNL-STATE-IMPORT-CURSOR-IDENTITY-MISSING` | The pipeline plan has no cursor identity, so imported cursors cannot be bound to it. |  |
-| `RNL-STATE-IMPORT-CURSOR-INVALID` | The state file holds a cursor value that the import rejects for its stream. | Correct the cursor value in the state file, then import again. |
-| `RNL-STATE-IMPORT-EQUIVALENCE-FAILED` | The state file cannot be mapped onto the pipeline's selected streams and cursors. |  |
-| `RNL-STATE-IMPORT-FORMAT-UNSUPPORTED` | The state file uses a format that the pipeline's plan cannot import. |  |
-| `RNL-STATE-IMPORT-INPUT-INVALID` | The state file cannot be opened, is larger than 1 MiB, or is not JSON. | Pass a JSON state file of 1 MiB or less with --state-file. |
-| `RNL-STATE-IMPORT-PARTITION-CHECK-FAILED` | The source check of parent-derived partitions in the imported state did not complete. |  |
-| `RNL-STATE-IMPORT-PARTITION-MISMATCH` | Parent-derived partitions in the imported state do not match the partitions the source returns. |  |
 | `RNL-STATE-RESET-CONFIRMATION-REQUIRED` | state reset was not confirmed: --confirm-stream is missing or does not equal --stream-key, so nothing was reset. | Repeat the stream key in --confirm-stream, exactly as --stream-key has it. |
 | `RNL-STATE-RESET-SCOPE-INVALID` | state reset was given an empty --pipeline or --stream-key, so it has no stream to reset. | Name the Pipeline document and the one stream to reset. |
 
@@ -1418,7 +1379,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `RNL-TYPE-NOT-COMPILED` | A document selects a source or destination type, or a command selects an import format, that this build leaves out, so it is refused. | Rebuild with the Cargo feature the message names, or select another type. A type that is not available in this release has no such feature. |
+| `RNL-TYPE-NOT-COMPILED` | A document selects a source or destination type that this build leaves out, so it is refused. | Rebuild with the Cargo feature the message names, or select another type. A type that is not available in this release has no such feature. |
 
 ## unknown
 

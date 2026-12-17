@@ -22,7 +22,7 @@ returning success with no records. A skipped creation has no provider job ID;
 other skipped phases retain the existing ID and clear any download target.
 The same identity subsequently performs no job request, including after the
 original expiry time. Failure to persist that terminal state fails the run.
-As in the CDK, a 2xx response remains readable when an IGNORE filter matches it.
+A 2xx response remains readable when an IGNORE filter matches it.
 Durable terminal and ambiguous-creation outcomes are read before priming
 auxiliary OAuth or session tokens. Resuming `Skipped` therefore requires no new
 token exchange; resuming ambiguous `Creating` refuses before token or creation

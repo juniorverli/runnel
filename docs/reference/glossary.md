@@ -22,7 +22,7 @@ One term for each concept. This page is a review rule: a change to a schema, a c
 | **secret** | A sensitive value, always given by reference: `secrets` in the source, `secret: true` in the `config_schema`. | secret reference as the name of the field or of the concept, `secret_references` |
 | **transform block** | The `transform` key of a `kind: pipeline` document: the SQL files that Runnel Transform runs over the pipeline's committed rows, one output table each. | |
 | **enrich block** | The `enrich` key of a `kind: pipeline` document: the operations that Runnel Enrich runs over each input row and the output tables that hold the results. | |
-| **import** | To convert an external format into a manifest (`runnel manifest import`, in a build with the import feature). | lower, overlay, adaptation, `manifest_policy`, legacy |
+| **import** | To derive a draft manifest from an external description (`runnel manifest import --from openapi`). | lower, overlay, adaptation, `manifest_policy`, legacy |
 
 "Connection" is not a name for this document. It means a network or database connection (a TCP, TLS or HTTP connection, a database session) and nothing else: a source can have a connection to its API, a destination one to its database, and neither is the pipeline. The review rule here is the reverse of the old one, so no test bans the word; a use of "connection" for the document is a defect.
 
@@ -36,4 +36,4 @@ The adjective "native" is not used. There is one manifest format, so the word di
 
 Left to review: words that are also everyday words (`project`, `configuration`, `spec`, `checkpoint`, `execution`), the names of diagnostic codes, the messages a command prints beside a code, and the pages under `docs/`.
 
-The same tests fail when the name of the external format appears outside the places that describe conversion: the line of a `--from` option in the help, the diagnostics of the import and of the maintainer tool that reads the connector registry of that format, and the import section of the [README](../../README.md).
+The same tests fail when the name of another tool's manifest format appears in the help, in `schemas/` or in a diagnostic.

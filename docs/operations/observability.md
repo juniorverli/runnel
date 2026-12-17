@@ -646,8 +646,8 @@ The values `error_class` of `runnel.runs` takes are `none`, `other` and these co
 `cancelled`, `execution_failed`, `commit_failed`, `commit_concurrent_modification`,
 `commit_cursor_state_too_large`, `commit_pointer_too_large`, `commit_outcome_unknown`, `lease_lost`,
 `pipeline_active`, `control_state_invalid`, `storage_failed`, `lease_policy_invalid`,
-`history_deadline_exceeded`, `gc_object_limit_exceeded`, `cursor_state_exists`,
-`state_import_audit_limit`, `adapter_not_compiled`, `run_index_unavailable`,
+`history_deadline_exceeded`, `gc_object_limit_exceeded`,
+`adapter_not_compiled`, `run_index_unavailable`,
 `view_materialization_limit_exceeded`, `source_adapter_unavailable`,
 `destination_adapter_unavailable`, `destination_invalid`, `empty_overwrite_rejected` and
 `terminal_outcome_mismatch`.

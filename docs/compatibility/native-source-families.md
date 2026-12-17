@@ -1,8 +1,7 @@
 # Native source-family coverage
 
-This inventory separates Airbyte's catalog connectors from Runnel's family
-adapters. A family adapter supports its own documented Runnel pipeline
-contract; it says nothing about any Airbyte connector definition in that family.
+This inventory lists Runnel's family adapters. A family adapter supports its own
+documented Runnel pipeline contract.
 
 | Family adapter | Status | Runnel document | Authentication | Offline evidence | Runtime evidence | Unsupported behavior |
 | --- | --- | --- | --- | --- | --- | --- |

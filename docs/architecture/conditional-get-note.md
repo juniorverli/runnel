@@ -154,7 +154,6 @@ what a run showed. The test plan of the branch lists the commands and the doubts
   cursor's value, and a datetime cursor reads in windows.
 - **The `gtfs-realtime` source** sets it on its three streams.
 
-Not done: `conditional_get` on an Airbyte manifest imported through `airbyte-import` (the key is a
-Runnel key, not in the pinned schema), a stream with pagination, partitions or windows, and a
+Not done: a stream with pagination, partitions or windows, and a
 destination that is not an object store has not been looked at. No publisher was asked whether it
 sends validators and answers `304`.

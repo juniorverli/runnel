@@ -117,7 +117,7 @@ windows remain durable. A keyed deduplicating sink can reconcile a replay within
 ## Replay and the boundary window
 
 After a crash the next run starts at the last committed cursor. In `append` mode
-the CDK re-reads the cursor's boundary window, so a record at that boundary can
+the extraction re-reads the cursor's boundary window, so a record at that boundary can
 appear twice. That is the existing unpartitioned behaviour, and the partitioned
 tests expect the same rows as the unpartitioned ones.
 

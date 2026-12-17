@@ -13,11 +13,9 @@
 | Against a real server | Tested against a recording transport. Not run against the live service. |
 
 
-Runnel's Google Sheets source family, in `runnel-sheets` (`sources/sheets`) behind the `sheets` feature. It follows
-Airbyte's Google Sheets connector where Runnel's contract allows:
-[Airbyte Google Sheets source](https://docs.airbyte.com/integrations/sources/google-sheets).
+Runnel's Google Sheets source family, in `runnel-sheets` (`sources/sheets`) behind the `sheets` feature.
 
-Followed:
+What it does:
 
 - One spreadsheet per pipeline, given as its ID or its URL. Each tab is one stream.
 - Full refresh only. A tab has no cursor, so `incremental` is refused.
@@ -28,12 +26,12 @@ Followed:
 - Rate limits and transient failures: 429 and 5xx responses retry up to five attempts, honoring
   `Retry-After` and otherwise backing off 1, 2, 4 and 8 seconds.
 
-Deliberate differences:
+Limits:
 
 - Compilation is offline, so the manifest declares each tab's columns instead of
   discovering them. The first row of a tab must name exactly those columns, or the run fails before
-  any data is read. Airbyte's renaming of duplicate headers does not apply.
-- Airbyte's batch size counts rows it processes at once. Here `batch_size` is the rows read per
+  any data is read. Duplicate headers are not renamed.
+- `batch_size` is the rows read per
   request, 1 to 10000, default 1000.
 - Named ranges, cell ranges other than whole tabs, and non-grid sheets are not supported.
 
