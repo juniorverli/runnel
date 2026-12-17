@@ -490,7 +490,7 @@ mod tests {
             assert!(!default.contains(&writing.to_owned()), "{writing}");
         }
         let allowed = names(true);
-        assert_eq!(allowed.len(), default.len() + 14);
+        assert_eq!(allowed.len(), default.len() + 13);
         assert!(allowed.contains(&"run".to_owned()));
         assert!(allowed.contains(&"enrich_run".to_owned()));
     }

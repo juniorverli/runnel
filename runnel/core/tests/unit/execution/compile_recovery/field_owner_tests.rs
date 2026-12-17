@@ -200,7 +200,7 @@ fn without(list: &[&str], dropped: &[&str]) -> BTreeSet<String> {
 
 #[test]
 fn migrated_literals_equal_the_registry() {
-    assert_eq!(MIGRATED_LITERALS.len(), 32);
+    assert_eq!(MIGRATED_LITERALS.len(), 31);
     for (component, literal) in MIGRATED_LITERALS {
         let registered: &[&str] = crate::manifest::component_fields(Some(component), "")
             .unwrap()
