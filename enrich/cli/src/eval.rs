@@ -478,6 +478,7 @@ pub fn execute(args: &EvalArgs, console: &mut dyn Console) -> u8 {
     };
     crate::validate::warn_if_unpriced(&valid, console);
     let loaded = &valid.loaded;
+    crate::notice::begin(&loaded.pipeline_id, None);
     let table = match table_of(&valid.block, args) {
         Ok(table) => table,
         Err(diagnostic) => return refuse(console, json, &diagnostic),

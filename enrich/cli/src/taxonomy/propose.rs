@@ -173,6 +173,7 @@ pub fn execute(args: &ProposeArgs, console: &mut dyn Console) -> u8 {
     };
     crate::validate::warn_if_unpriced(&valid, console);
     let loaded = &valid.loaded;
+    crate::notice::begin(&loaded.pipeline_id, None);
     let target = match select(
         &valid.block,
         args.operation.as_deref(),

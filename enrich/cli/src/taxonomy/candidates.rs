@@ -22,7 +22,7 @@ use runnel_runtime::derived::publication::{ProductionPublication, output_runner_
 use runnel_runtime::derived::run::{NoHttp, OutputProducer, Relations, Stage, run_derived};
 use uuid::Uuid;
 
-use crate::enrich::refuse;
+use crate::enrich::refuse_row;
 use crate::notice::{self, Stop};
 use crate::plan::Overlay;
 use crate::plans::{TablePlan, WindowFilter};
@@ -79,7 +79,7 @@ impl OutputProducer for Reader {
             chrono::Utc::now(),
         )
         .and_then(|filter| filter.read(rows))
-        .map_err(|error| refuse(error.code, &error.path, &error.message))?;
+        .map_err(|error| refuse_row(&error))?;
         let executor = Executor::new(
             &self.block,
             table,

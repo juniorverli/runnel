@@ -7,6 +7,10 @@ Releases are cut by `.github/workflows/release.yml`: before tagging `vX.Y.Z` (or
 
 ## [Unreleased]
 
+### Changed
+
+- **Telemetry leftovers of the companions.** `runnel_run_start_failed`, and the `runnel_enrich_stopped` and `runnel_enrich_warning` lines of the `taxonomy`, `eval` and cache-prune commands, carry `pipeline_id` as soon as the pipeline has loaded (`runnel-transform` and `runnel-enrich` name it on the process before they check the start). `runnel_enrich_stopped` also carries what the stop concerns, as fields of the same line and only when it has them: `pointer`, `column`, `count`, `limit` and `needed`; no row value or text of an error is in any of them. The `jq` examples of the observability page now read with `-R` and `fromjson?` like the first ones, and the history-error example reads `error_code`, not `code`. Written without a build or a test run.
+
 ### Added
 
 - **A whole-collector failure keeps what its listing held.** A maintenance collector that failed as a whole reported `listed: 0` for the run index and flat parts collectors, and for the staging collection of the Amazon S3 and Azure Blob Storage destinations, whose clients could not count. The run index collector (`collect_run_index_counted`), the flat parts prune (`prune_flat_parts_counted`) and the S3 and Azure listings now carry the number of objects listed before the failure, as the staging and files collectors on Google Cloud Storage already did; the failed or pending prune of a stream adds its listing to the collector's `listed`. The outcome (`failed`) and the closed `reason` were already reported. Written without a build or a test run.

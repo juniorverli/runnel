@@ -461,6 +461,7 @@ pub fn execute_with(
         Err(failure) => return refuse(console, json, &failure),
     };
     let loaded = &valid.loaded;
+    notice::begin(&loaded.pipeline_id, None);
     let target = match select(
         &valid.block,
         args.operation.as_deref(),

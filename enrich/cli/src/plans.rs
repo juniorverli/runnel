@@ -151,6 +151,8 @@ pub struct RowError {
     pub code: &'static str,
     pub path: String,
     pub message: String,
+    /// The column the refusal concerns, when it names one.
+    pub column: Option<String>,
 }
 
 impl RowError {
@@ -159,6 +161,7 @@ impl RowError {
             code: "ENR-INPUT-INVALID",
             path: path.to_owned(),
             message: message.to_owned(),
+            column: None,
         }
     }
 
@@ -167,7 +170,13 @@ impl RowError {
             code,
             path: path.to_owned(),
             message,
+            column: None,
         }
+    }
+
+    fn with_column(mut self, column: &str) -> Self {
+        self.column = Some(column.to_owned());
+        self
     }
 }
 
@@ -213,7 +222,8 @@ fn check_allowed_columns(block: &EnrichBlock, relations: &Relations) -> Result<(
                 "ENR-ALLOW-PATH-UNKNOWN",
                 &format!("/enrich/allow_input/{index}"),
                 format!("the input has no column `{column}` for the entry `{entry}`"),
-            ));
+            )
+            .with_column(column));
         }
     }
     Ok(())
@@ -328,7 +338,8 @@ impl<'a> WindowFilter<'a> {
                     return Err(RowError::input(
                         "/enrich/recency/column",
                         "an input row has no readable timestamp in the recency column",
-                    ));
+                    )
+                    .with_column(&recency.column));
                 };
                 if started < *cutoff {
                     skipped.too_old += 1;
@@ -393,6 +404,7 @@ fn matched_key(
             path,
             format!("input key `{key}` is missing or invalid"),
         )
+        .with_column(key)
     })
 }
 
@@ -424,7 +436,8 @@ fn key_of(output: &OutputSpec, columns: &Map<String, Value>) -> Result<String, R
                 return Err(RowError::input(
                     &format!("/enrich/outputs/{}/primary_key", output.table),
                     &format!("an input row has no value for the primary key column `{column}`"),
-                ));
+                )
+                .with_column(column));
             }
         }
     }

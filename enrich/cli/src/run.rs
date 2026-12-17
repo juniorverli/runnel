@@ -483,6 +483,9 @@ pub fn execute<K: CancellationPort>(
         }
     };
     validate::warn_if_unpriced(&valid, console);
+    // From here every event of the process names the pipeline, including a start failure.
+    panic_hook::set_pipeline(&valid.loaded.pipeline_id);
+    notice::begin(&valid.loaded.pipeline_id, None);
     if !pipeline_digest_matches(
         &valid.loaded.report.pipeline_sha256,
         configured_pipeline_digest().as_deref(),

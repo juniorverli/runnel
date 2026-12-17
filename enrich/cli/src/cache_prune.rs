@@ -92,6 +92,7 @@ pub fn prune(args: &PruneArgs, console: &mut dyn Console) -> u8 {
         }
     };
     let loaded = &valid.loaded;
+    notice::begin(&loaded.pipeline_id, None);
     let (bucket, prefix) = loaded
         .plan
         .destination()
