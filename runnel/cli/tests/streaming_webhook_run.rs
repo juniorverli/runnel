@@ -16,17 +16,15 @@ mod fake_gcs;
 #[path = "support/object_doubles.rs"]
 mod object_doubles;
 
-#[cfg(feature = "gcs")]
 use std::{
-    io::{BufRead, BufReader},
-    sync::mpsc,
-};
-use std::{
-    io::{Read, Write},
+    io::{BufRead, BufReader, Read, Write},
     net::{TcpListener, TcpStream},
     path::{Path, PathBuf},
     process::{Child, Command, Output, Stdio},
-    sync::atomic::{AtomicUsize, Ordering},
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        mpsc,
+    },
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -44,6 +42,10 @@ const AZURE_KEY_ENV: &str = "RUNNEL_STREAMING_TEST_AZURE_KEY";
 #[cfg(feature = "azure")]
 const AZURE_KEY_VALUE: &str = "cnVubmVsLWVtdWxhdG9yLXRlc3Qta2V5LTAwMDA=";
 
+/// A port nothing listens on at this moment, for the one case that cannot keep a listener:
+/// `runnel serve --webhook-port` refuses port 0 (a sender must know where to post) and binds the
+/// port itself, so the test cannot hand it a socket. Every other test lets the child bind port 0
+/// and reads the port from the child's own event, so nothing is probed and bound again.
 fn free_port() -> u16 {
     TcpListener::bind("127.0.0.1:0")
         .unwrap()
@@ -162,7 +164,6 @@ fn drain(mut pipe: impl Read + Send + 'static) -> thread::JoinHandle<Vec<u8>> {
 
 /// Read a child's standard error to its end and keep it, and send `port` the port of its webhook
 /// listener when the `runnel_webhook_listening` event goes by.
-#[cfg(feature = "gcs")]
 fn drain_announcing_port(
     pipe: impl Read + Send + 'static,
     port: mpsc::Sender<u16>,
@@ -186,7 +187,6 @@ fn drain_announcing_port(
 }
 
 /// The port a `runnel_webhook_listening` event line says the listener is bound to.
-#[cfg(feature = "gcs")]
 fn listening_port(line: &[u8]) -> Option<u16> {
     let event: Value = serde_json::from_slice(line).ok()?;
     if event["event"] != "runnel_webhook_listening" {
@@ -209,7 +209,6 @@ impl Running {
 
     /// A child whose listener chose its own port: the receiver gets the port as soon as the child
     /// logs it, and nothing if the child ends first.
-    #[cfg(feature = "gcs")]
     fn announcing_port(mut child: Child) -> (Self, mpsc::Receiver<u16>) {
         let (sender, receiver) = mpsc::channel();
         let output = vec![
@@ -224,7 +223,6 @@ impl Running {
     }
 
     /// Kill the child, if it still runs, and collect what it wrote.
-    #[cfg(feature = "gcs")]
     fn stop(mut self) -> Output {
         if let Some(child) = self.child.as_mut() {
             let _ = child.kill();
@@ -276,7 +274,6 @@ fn wait_for_listener(port: u16) {
 }
 
 /// Stop a child that did not do what the test waited for, and fail with everything it logged.
-#[cfg(feature = "gcs")]
 fn stopped(run: Running, why: &str) -> ! {
     let output = run.stop();
     panic!("{why}\n{}", rendered(&output));
@@ -428,16 +425,10 @@ streams:
         .expect("spawn runnel")
     }
 
-    /// `runnel run`, listening on `port`.
-    fn start(&self, key: &str, port: u16) -> Running {
-        Running::new(self.spawn(key, port))
-    }
-
     /// `runnel run`, listening on a port the system chooses at the moment the listener binds,
     /// which is read from the `runnel_webhook_listening` event the child logs. No other socket
     /// of the test binary can have been given the port in between, and a connection to it is a
     /// connection to this child.
-    #[cfg(feature = "gcs")]
     fn start_listening(&self, key: &str) -> (Running, u16) {
         let (running, port) = Running::announcing_port(self.spawn(key, 0));
         match port.recv_timeout(Duration::from_secs(60)) {
@@ -622,9 +613,7 @@ fn commits_in_batches_and_answers_after_the_commit(
     bundle: &Bundle,
     token: &dyn Fn() -> Option<String>,
 ) {
-    let port = free_port();
-    let run = bundle.start("webhook-flow-1", port);
-    wait_for_listener(port);
+    let (run, port) = bundle.start_listening("webhook-flow-1");
     assert_eq!(token(), None);
     for sequence in 1..=3 {
         let answer = post_reading(port, sequence);
@@ -726,9 +715,7 @@ fn unsigned_stale_and_oversized_requests_are_refused_and_the_handshake_is_echoed
         ("max_duration_seconds: 3600", "max_duration_seconds: 8"),
         ("max_event_bytes: 65536", "max_event_bytes: 2048"),
     ]);
-    let port = free_port();
-    let run = bundle.start("webhook-refusals-1", port);
-    wait_for_listener(port);
+    let (run, port) = bundle.start_listening("webhook-refusals-1");
     let body = reading_body(1);
     let path = "/hooks/readings";
     let refused = |headers: &[(&str, String)], body: &[u8]| {
@@ -931,9 +918,7 @@ fn a_failed_commit_is_not_acknowledged_and_the_resend_commits_after_recovery() {
         )
         .times(100),
     ]);
-    let port = free_port();
-    let run = bundle.start("webhook-fail-1", port);
-    wait_for_listener(port);
+    let (run, port) = bundle.start_listening("webhook-fail-1");
     let answer = send(
         port,
         "POST",
@@ -952,8 +937,8 @@ fn a_failed_commit_is_not_acknowledged_and_the_resend_commits_after_recovery() {
 
     // The destination recovers, runnel starts again, and the sender posts the request again.
     fake.rules(Vec::new());
-    let run = bundle.start("webhook-fail-2", port);
-    wait_for_listener(port);
+    // The sender is told where the new run listens: the system gives it a port of its own.
+    let (run, port) = bundle.start_listening("webhook-fail-2");
     let resent = post_reading(port, 1);
     assert_eq!(resent.status, 200, "{resent:?}");
     assert_eq!(
@@ -988,7 +973,7 @@ fn a_webhook_pipeline_needs_a_port_and_a_declared_secret() {
         ),
     )
     .unwrap();
-    let port = free_port().to_string();
+    // The run stops at its missing secret before it binds anything, so the port is never taken.
     let output = bundle
         .command(&[
             "run",
@@ -996,7 +981,7 @@ fn a_webhook_pipeline_needs_a_port_and_a_declared_secret() {
             "--pipeline",
             "pipeline.yaml",
             "--webhook-port",
-            &port,
+            "0",
         ])
         .output()
         .unwrap();
@@ -1012,7 +997,8 @@ fn a_public_looking_manifest_still_validates_without_network_access() {
     let _ = Path::new("");
 }
 
-/// `runnel serve` for the bundle's pipeline, on a free serve port.
+/// `runnel serve` for the bundle's pipeline, with a control port the system chooses as it binds
+/// (no test here contacts it).
 #[cfg(feature = "localfs")]
 fn serve(bundle: &Bundle, extra: &[&str]) -> Running {
     serve_with(bundle, extra, &[])
@@ -1021,8 +1007,7 @@ fn serve(bundle: &Bundle, extra: &[&str]) -> Running {
 /// The same, with environment variables set for the service and for the runs it starts.
 #[cfg(feature = "localfs")]
 fn serve_with(bundle: &Bundle, extra: &[&str], env: &[(&str, &str)]) -> Running {
-    let port = free_port().to_string();
-    let mut args = vec!["serve", "--pipeline", "pipeline.yaml", "--port", &port];
+    let mut args = vec!["serve", "--pipeline", "pipeline.yaml", "--port", "0"];
     args.extend_from_slice(extra);
     Running::new(
         bundle
