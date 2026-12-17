@@ -7,9 +7,7 @@ Releases are cut by `.github/workflows/release.yml`: before tagging `vX.Y.Z` (or
 
 ## [Unreleased]
 
-### Changed
-
-- **Telemetry leftovers of the companions.** `runnel_run_start_failed`, and the `runnel_enrich_stopped` and `runnel_enrich_warning` lines of the `taxonomy`, `eval` and cache-prune commands, carry `pipeline_id` as soon as the pipeline has loaded (`runnel-transform` and `runnel-enrich` name it on the process before they check the start). `runnel_enrich_stopped` also carries what the stop concerns, as fields of the same line and only when it has them: `pointer`, `column`, `count`, `limit` and `needed`; no row value or text of an error is in any of them. The `jq` examples of the observability page now read with `-R` and `fromjson?` like the first ones, and the history-error example reads `error_code`, not `code`. Written without a build or a test run.
+## [0.1.5] - 2026-12-17
 
 ### Added
 
@@ -20,11 +18,13 @@ Releases are cut by `.github/workflows/release.yml`: before tagging `vX.Y.Z` (or
 
 ### Changed
 
+- **Telemetry leftovers of the companions.** `runnel_run_start_failed`, and the `runnel_enrich_stopped` and `runnel_enrich_warning` lines of the `taxonomy`, `eval` and cache-prune commands, carry `pipeline_id` as soon as the pipeline has loaded (`runnel-transform` and `runnel-enrich` name it on the process before they check the start). `runnel_enrich_stopped` also carries what the stop concerns, as fields of the same line and only when it has them: `pointer`, `column`, `count`, `limit` and `needed`; no row value or text of an error is in any of them. The `jq` examples of the observability page now read with `-R` and `fromjson?` like the first ones, and the history-error example reads `error_code`, not `code`. Written without a build or a test run.
 - **The `runnel.run` span of an `unknown` outcome ends with Error status**, as `failed` and `cancelled` do, matching the ERROR terminal event of that outcome. Written without a build or a test run.
 - **The Iceberg catalog's repeat is listed in the documentation of `runnel.destination.retries`.** The one repeat of a catalog request after a refused token was already counted (`component` `iceberg`, `step` `catalog_request`) by the same counter and labels as the BigQuery repeats; the instrument table now names it.
 
 ### Fixed
 
+- **Raw files: a file refused by its origin reserves nothing.** The origin is checked before the file takes an in-flight slot or any of the run byte budget, so a run whose `max_run_bytes` equals `max_file_bytes` no longer defers an allowed file behind a refused one. An object already at a key whose origin is no longer allowed is now refused by origin instead of reused.
 - **MySQL: a cut after `COMMIT` is no longer reported as `lease_lost` when the commit landed.** When the connection was cut after `COMMIT` and the server was slow to finish it, the run tried to end itself as failed, lost the pointer to the commit that then landed, and reported `lease_lost`. The run now reads its record again when it cannot end itself, reports the success it finds, and reports `commit_outcome_unknown` (already registered) when the record cannot be read; a failure to read the record in the recovery is the same unknown outcome. `a_connection_killed_after_commit_was_sent_is_recovered_by_the_run_key` holds the `COMMIT` in the test relay until the run starts to end itself as failed, so it no longer depends on the server's speed. Written without a build or a test run.
 
 ## [0.1.4] - 2026-12-17

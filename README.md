@@ -18,7 +18,7 @@ Load the public PokeAPI list of Pokémon, then read back one record. You need no
 Each [release](https://github.com/juniorverli/runnel/releases) ([changelog](CHANGELOG.md)) carries Linux binaries for `amd64` and `arm64`: one `.tar.gz` per command with its `.sha256` file, and a signed container image at `ghcr.io/juniorverli/runnel` (see [how to verify it](docs/operations/release.md#verify-a-published-image)). Releases whose version ends in `-rc.N` are marked as pre-releases. The tarballs and the images are the default build. Install `runnel` and `runnel-ops` from the tarballs of a release:
 
 ```bash
-VERSION=0.1.4   # the version of the release you chose
+VERSION=0.1.5   # the version of the release you chose
 ARCH=amd64      # or arm64
 for tool in runnel runnel-ops; do
   file="$tool-$VERSION-linux-$ARCH.tar.gz"
