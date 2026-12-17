@@ -367,24 +367,20 @@ fn run(invocation: RunInvocation<'_>) -> RunResult {
             CommitError::OutcomeUnknown | CommitError::StoreFailure,
         )) => {
             drop(store);
-            let mut store = Control::open(options)
-                .map_err(|_| RunFailure::from(CommitError::OutcomeUnknown))?;
-            if let Some(PriorRun::Terminal(manifest)) =
-                commit::prior_terminal_snapshot(&mut store, &loaded.pipeline_id, run_id)?
-                && manifest.attempt_id == attempt_id
-                && manifest.status == TerminalStatus::Succeeded
+            let mut store = Control::open(options).map_err(unknown_outcome)?;
+            if let Some(manifest) = landed(&mut store, &loaded.pipeline_id, run_id, attempt_id)
+                .map_err(unknown_outcome)?
             {
-                return Ok((*manifest, false));
+                return Ok((manifest, false));
             }
             let path = commit::pointer_path(&loaded.pipeline_id);
-            if let Some(object) = store.read(&path, IO)?
+            if let Some(object) = store.read(&path, IO).map_err(unknown_outcome)?
                 && let Ok(pointer) = serde_json::from_slice::<CommitPointer>(&object.bytes)
                 && let Some(active) = pointer.active_run
                 && active.run_id == run_id
                 && active.attempt_id == attempt_id
                 && active.owner == owner
-            {
-                commit::finish_failed_run(
+                && let Err(error) = commit::finish_failed_run(
                     &mut store,
                     &loaded.pipeline_id,
                     run_id,
@@ -395,7 +391,23 @@ fn run(invocation: RunInvocation<'_>) -> RunResult {
                     TerminalStatus::Failed,
                     Some("commit_failed"),
                     IO,
-                )?;
+                )
+            {
+                // The run could not be ended as failed. A commit that was still being finished
+                // when the connection was cut may have landed meanwhile and moved the pointer, so
+                // the run's record is read before anything is reported.
+                return match landed(&mut store, &loaded.pipeline_id, run_id, attempt_id) {
+                    Ok(Some(manifest)) => Ok((manifest, false)),
+                    Ok(None)
+                        if !matches!(
+                            error,
+                            CommitError::StoreFailure | CommitError::OutcomeUnknown
+                        ) =>
+                    {
+                        Err(error.into())
+                    }
+                    Ok(None) | Err(_) => Err(unknown_outcome(error)),
+                };
             }
             // The receipt is absent: the commit did not land, and the run is failed.
             refusal::note("database_commit_failed");
@@ -404,6 +416,31 @@ fn run(invocation: RunInvocation<'_>) -> RunResult {
         Err(CommittedExecutionError::Commit(error)) => Err(error.into()),
         Err(error) => Err(RunFailure::Execution(commit::safe_execution_error(&error))),
     }
+}
+
+/// What a run that cannot tell whether its commit landed reports: the outcome is unknown.
+fn unknown_outcome(_: CommitError) -> RunFailure {
+    CommitError::OutcomeUnknown.into()
+}
+
+/// The run's success as the control table records it for this attempt, when the commit landed.
+fn landed(
+    store: &mut Control,
+    pipeline_id: &str,
+    run_id: &str,
+    attempt_id: &str,
+) -> Result<Option<RunManifest>, CommitError> {
+    Ok(
+        match commit::prior_terminal_snapshot(store, pipeline_id, run_id)? {
+            Some(PriorRun::Terminal(manifest))
+                if manifest.attempt_id == attempt_id
+                    && manifest.status == TerminalStatus::Succeeded =>
+            {
+                Some(*manifest)
+            }
+            _ => None,
+        },
+    )
 }
 
 fn publish(

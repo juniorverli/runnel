@@ -7,6 +7,10 @@ Releases are cut by `.github/workflows/release.yml`: before tagging `vX.Y.Z` (or
 
 ## [Unreleased]
 
+### Fixed
+
+- **MySQL: a cut after `COMMIT` is no longer reported as `lease_lost` when the commit landed.** When the connection was cut after `COMMIT` and the server was slow to finish it, the run tried to end itself as failed, lost the pointer to the commit that then landed, and reported `lease_lost`. The run now reads its record again when it cannot end itself, reports the success it finds, and reports `commit_outcome_unknown` (already registered) when the record cannot be read; a failure to read the record in the recovery is the same unknown outcome. `a_connection_killed_after_commit_was_sent_is_recovered_by_the_run_key` holds the `COMMIT` in the test relay until the run starts to end itself as failed, so it no longer depends on the server's speed. Written without a build or a test run.
+
 ## [0.1.2] - 2026-12-17
 
 ### Added
