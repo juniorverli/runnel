@@ -7,6 +7,18 @@ Releases are cut by `.github/workflows/release.yml`: before tagging `vX.Y.Z` (or
 
 ## [Unreleased]
 
+## [0.1.4] - 2026-12-17
+
+### Changed
+
+- The non-test size limit of a source file is 1,500 lines (was 1,200), for now.
+- The macOS platform job caches the cargo registry and build output between runs.
+
+### Fixed
+
+- Test coverage the importer removal had dropped is back, over native manifests: window checkpoints and resume of partitioned streams, the refusal of an empty overwrite (`reject_empty_overwrite`), reading with a sync token, and loading, committing and reusing through in-memory object storage.
+- The webhook tests take their port from the listener (port 0) instead of probing a free port and binding it again.
+
 ## [0.1.3] - 2026-12-17
 
 ### Changed
