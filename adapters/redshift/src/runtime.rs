@@ -116,7 +116,7 @@ fn session(
 }
 
 /// Open the control table the run of `request.loaded` writes, for the operator commands. Creates
-/// the table only for `CreateOrWrite` (`state import`).
+/// the table only for `CreateOrWrite`.
 pub(crate) fn open_control(
     request: ControlRequest<'_>,
 ) -> Result<Option<ControlHandle>, ControlOpenError> {

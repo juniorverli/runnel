@@ -66,7 +66,7 @@ impl DestinationContract for LocalDestinationContract {
 
     /// The directory the destination names holds the control records beside the objects. A
     /// directory that does not exist has no run in it, and nothing is created unless the caller
-    /// asked to create on write (`state import`).
+    /// asked to create on write.
     fn open_control(
         &self,
         request: ControlRequest<'_>,

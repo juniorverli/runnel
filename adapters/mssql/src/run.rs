@@ -19,7 +19,7 @@ use crate::staging::Staging;
 use crate::{MSSQL_COMMIT_PREFIX, destination_config};
 
 /// Open the control table the run of `request.loaded` writes, for the operator commands: the same
-/// account and database. Creates the schema and table only for `CreateOrWrite` (`state import`).
+/// account and database. Creates the schema and table only for `CreateOrWrite`.
 pub(crate) fn open_control(
     request: ControlRequest<'_>,
 ) -> Result<Option<ControlHandle>, ControlOpenError> {

@@ -202,7 +202,7 @@ impl DestinationRuntime for MysqlRuntime {
 }
 
 /// Open the control table the run of `request.loaded` writes, for the operator commands: the same
-/// account and database. Creates the table only for `CreateOrWrite` (`state import`).
+/// account and database. Creates the table only for `CreateOrWrite`.
 pub(crate) fn open_control(
     request: ControlRequest<'_>,
 ) -> Result<Option<ControlHandle>, ControlOpenError> {
