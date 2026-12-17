@@ -3,7 +3,7 @@
 //! failure class below: not the error text on stderr, not the JSON diagnostic, and not any other
 //! line the process writes. The run outcome and its lifecycle line are covered where a destination
 //! exists; see `run::tests::failed_lifecycle_events_name_their_stable_error_kind`.
-#![cfg_attr(not(feature = "airbyte-import"), allow(dead_code, unused_imports))]
+#![allow(dead_code, unused_imports)]
 use super::*;
 
 /// The secret the path carries. Its characters are unchanged by percent-encoding.
@@ -89,7 +89,7 @@ fn run_against(
     });
     std::fs::write(
         fixture.dir.join("source.json"),
-        serde_json::to_vec(&native::native_value(source)).unwrap(),
+        serde_json::to_vec(&source).unwrap(),
     )
     .unwrap();
     std::fs::write(
@@ -245,78 +245,6 @@ fn plain_text_origin() -> String {
         }
     });
     format!("https://localhost:{port}")
-}
-
-#[cfg(feature = "airbyte-import")]
-#[test]
-fn a_url_secret_reaches_no_failure_output_in_any_failure_class() {
-    let no_extra = json!({});
-    // HTTP answers, each from a fixture that answers every request the same way.
-    for (status, retries, attempts_marker) in [
-        (400, "0", "rejected"),
-        (401, "0", "auth"),
-        (403, "0", "permission"),
-        (404, "0", "not_found"),
-        (429, "1", "rate_limited"),
-        (500, "1", "server"),
-        (503, "1", "server"),
-    ] {
-        let body = format!(r#"{{"echo":"{PATH_SECRET}"}}"#);
-        let fixture = Fixture::new(vec![Reply::new(status, body.as_bytes())]);
-        let url = secret_url(fixture.url.trim_end_matches("/items"));
-        assert_row(
-            &format!("status {status} ({attempts_marker})"),
-            &fixture,
-            &url,
-            no_extra.clone(),
-            retries,
-            &Expect::Http(status),
-        );
-    }
-    // A redirect names the request's own target, secrets included, in `Location`.
-    let fixture = Fixture::new(vec![Reply::new(302, b"").echoing_target()]);
-    let url = secret_url(fixture.url.trim_end_matches("/items"));
-    assert_row(
-        "redirect 302",
-        &fixture,
-        &url,
-        no_extra.clone(),
-        "0",
-        &Expect::Http(302),
-    );
-    // A 200 whose body is not JSON, and which echoes the path.
-    let body = format!("<html>{PATH_SECRET} {QUERY_SECRET}</html>");
-    let fixture = Fixture::new(vec![Reply::new(200, body.as_bytes())]);
-    let url = secret_url(fixture.url.trim_end_matches("/items"));
-    assert_row(
-        "undecodable 200",
-        &fixture,
-        &url,
-        no_extra.clone(),
-        "0",
-        &Expect::Decode,
-    );
-    // No HTTP answer at all.
-    let fixture = Fixture::new(vec![Reply::new(200, b"{}")]);
-    let transport = [
-        (
-            "dns failure",
-            "https://does-not-exist.invalid".to_owned(),
-            no_extra.clone(),
-        ),
-        ("connection refused", refused_origin(), no_extra.clone()),
-        ("tls error", plain_text_origin(), no_extra.clone()),
-    ];
-    for (class, origin, extra) in transport {
-        assert_row(
-            class,
-            &fixture,
-            &secret_url(&origin),
-            extra,
-            "0",
-            &Expect::Transport,
-        );
-    }
 }
 
 /// The leak check must fail on each form it is meant to catch. A check that never fails proves

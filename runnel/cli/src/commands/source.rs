@@ -77,8 +77,7 @@ impl SourceManifest {
 }
 
 /// The kind `source list` shows for a document that declares none: Runnel runs Runnel manifests
-/// only, so a document without a kind (in the format `manifest import` converts, or any other) is
-/// not one.
+/// only, so a document without a kind is not one.
 fn foreign_kind(_document: &Value) -> String {
     "unsupported".to_owned()
 }

@@ -28,37 +28,8 @@ fn view_rows(scenario: &Scenario) -> Vec<Value> {
     rows
 }
 
-/// The manifest the importer makes from the Airbyte form of the source sends the same requests,
-/// writes the same 25 records and commits the same state as the native manifest.
-#[cfg(feature = "airbyte-import")]
-#[test]
-fn the_imported_airbyte_source_sends_the_same_requests_and_commits_the_same_state() {
-    for backend in BACKENDS {
-        let mut results = Vec::new();
-        for (name, fixture) in [
-            ("path-native", Fixture::Native),
-            ("path-imported", Fixture::Airbyte),
-        ] {
-            let scenario = Scenario::new(name, backend, fixture);
-            let run = scenario.run_key("lote-1");
-            run.assert_succeeded(&scenario.name);
-            assert_eq!(run.records(), 25, "{backend:?} {name}");
-            // The state without `identity`, which holds the hash of each manifest.
-            let (_, pointer) = scenario.store().pointer(&scenario.pipeline).unwrap();
-            let mut state = pointer["cursor_states"].clone();
-            let stream = state["[null,\"items\"]"].as_object_mut().expect("a cursor");
-            assert!(stream.remove("identity").is_some(), "{state}");
-            results.push((scenario.source.requests(), view_rows(&scenario), state));
-        }
-        assert_eq!(results[0].0, results[1].0, "{backend:?}: requests");
-        assert_eq!(results[0].1, results[1].1, "{backend:?}: records");
-        assert_eq!(results[0].2, results[1].2, "{backend:?}: state");
-    }
-}
-
 /// The native manifest sends the expected requests, writes the 25 records and commits the
-/// expected state. (The comparison with the same source as an Airbyte manifest belongs to the
-/// importer, not to the runtime: no loader reads that format.)
+/// expected state.
 #[test]
 fn the_native_path_sends_the_expected_requests_and_commits_the_expected_state() {
     for backend in BACKENDS {
@@ -157,7 +128,7 @@ fn a_native_validate_and_run_and_what_they_write_name_no_adapter() {
             evidence.holds("\"source_type\":\"api\""),
             "{context}: no stored record names the source type"
         );
-        evidence.assert_names_none_of(&["airbyte", "adapter"], &context);
+        evidence.assert_names_none_of(&["adapter"], &context);
     }
 }
 

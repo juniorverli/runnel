@@ -47,8 +47,6 @@ pub const BANNED: &[(&str, &str)] = &[
     ),
     ("secret references", "secrets"),
     ("secret_references", "secrets"),
-    ("airbyte_secret", "secret: true"),
-    ("airbyte_manifest", "api"),
     ("manifest_policy", "nothing: the field is removed"),
     ("config_id", "id"),
     ("overlay", "import"),
@@ -61,8 +59,9 @@ pub const BANNED: &[(&str, &str)] = &[
     ("lowering", "import, or nothing: it is an internal step"),
 ];
 
-/// The one product name the rule restricts, lower-cased.
-pub const RESTRICTED_NAME: &str = "airbyte";
+/// The one product name the rule restricts, lower-cased. It is written in two pieces so that a
+/// search of the repository for the name finds only a real use of it.
+pub const RESTRICTED_NAME: &str = concat!("air", "byte");
 
 fn is_word_byte(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'_'
@@ -104,14 +103,14 @@ pub fn banned_terms(name: &str, text: &str) -> Vec<String> {
 }
 
 /// One line per line of `text` that names the restricted product and that `allowed` does not
-/// accept.
+/// accept. The product is not named anywhere in the tool.
 pub fn restricted_name(name: &str, text: &str, allowed: impl Fn(&str) -> bool) -> Vec<String> {
     text.lines()
         .enumerate()
         .filter(|(_, line)| line.to_lowercase().contains(RESTRICTED_NAME) && !allowed(line))
         .map(|(number, line)| {
             format!(
-                "{name}:{}: names Airbyte outside the conversion: {}",
+                "{name}:{}: names the restricted product: {}",
                 number + 1,
                 line.trim()
             )
@@ -165,8 +164,7 @@ fn subcommands(help: &str) -> Vec<String> {
         .collect()
 }
 
-/// Every violation in the help of `binary`. The restricted name may appear only on the line of a
-/// `--from` option, which lists the formats a command converts.
+/// Every violation in the help of `binary`. The restricted name may not appear.
 pub fn help_violations(binary: &Path) -> Vec<String> {
     let pages = help_pages(binary);
     assert!(!pages.is_empty());
@@ -174,9 +172,7 @@ pub fn help_violations(binary: &Path) -> Vec<String> {
     for (command, text) in &pages {
         let name = format!("`{command} --help`");
         found.extend(banned_terms(&name, text));
-        found.extend(restricted_name(&name, text, |line| {
-            line.trim_start().starts_with("--from ")
-        }));
+        found.extend(restricted_name(&name, text, |_| false));
     }
     found
 }

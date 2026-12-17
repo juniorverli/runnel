@@ -304,12 +304,6 @@ fn only_checksum_reviewed_manifests_enter_the_image_context() {
     }
     let allowlist =
         fs::read_to_string(root.join("sources/image-manifest-allowlist.sha256")).unwrap();
-    let converted: Value = serde_json::from_slice(
-        &fs::read(root.join("deploy/provenance/01-converted-manifests.json")).unwrap(),
-    )
-    .unwrap();
-    assert!(converted["files"].as_array().unwrap().is_empty());
-    assert_eq!(converted["removed_count"], 310);
     let mut approved = BTreeSet::new();
     for entry in allowlist
         .lines()
@@ -1012,14 +1006,14 @@ fn provenance_records_cover_the_tracked_material_in_each_group() {
             );
         }
     }
-    assert_eq!(groups, (1..=15).collect());
+    assert_eq!(groups, (1..=8).collect());
     assert_eq!(inventory, tracked);
 }
 
-/// A shipped binary is a build without the `airbyte-import` feature, and the packaging loop proves it:
-/// every binary of the release list goes through the vocabulary check before its archive is made.
+/// The packaging loop proves that a shipped binary carries no restricted name: every binary of the
+/// release list goes through the vocabulary check before its archive is made.
 #[test]
-fn shipped_binaries_are_checked_for_the_airbyte_name_before_they_are_packaged() {
+fn shipped_binaries_are_checked_for_the_restricted_name_before_they_are_packaged() {
     let workflow = workflow();
     let package_step = steps(&workflow["jobs"]["build"])
         .iter()
@@ -1047,27 +1041,6 @@ fn shipped_binaries_are_checked_for_the_airbyte_name_before_they_are_packaged() 
             .is_file(),
         "the checked-in script the workflow runs"
     );
-}
-
-/// What the release builds and the images carry. A feature list that names `airbyte-import` would
-/// put the importer, and with it the Airbyte-format reader, into a shipped binary.
-#[test]
-fn no_release_build_enables_the_airbyte_import_feature() {
-    let root = workspace_root();
-    let mut checked = vec![workflow_text()];
-    for file in [
-        "deploy/Dockerfile",
-        "deploy/build-binaries.sh",
-        "deploy/release-binaries.txt",
-    ] {
-        checked.push(fs::read_to_string(root.join(file)).unwrap_or_else(|e| panic!("{file}: {e}")));
-    }
-    for (index, text) in checked.iter().enumerate() {
-        assert!(
-            !text.contains("airbyte-import"),
-            "release input {index} names the airbyte-import feature"
-        );
-    }
 }
 
 /// A tag filter is a glob, not a regular expression: `+` repeats the character or class before it,
@@ -1285,10 +1258,10 @@ fn the_release_tag_is_the_pushed_tag_or_the_one_the_workspace_version_would_get(
     }
 }
 
-/// The vocabulary check is run here on small files: what a default binary may carry passes, and
-/// prose or identifiers that name the format fail, whatever case the name has.
+/// The vocabulary check is run here on small files: a text without the restricted name passes,
+/// and every text that carries it fails, whatever case or place it has.
 #[test]
-fn the_vocabulary_check_passes_the_allowed_texts_and_fails_every_other_name() {
+fn the_vocabulary_check_passes_a_text_without_the_name_and_fails_every_other() {
     let have_tools = ["strings", "perl"].iter().all(|tool| {
         Command::new(tool)
             .arg("--version")
@@ -1313,32 +1286,31 @@ fn the_vocabulary_check_passes_the_allowed_texts_and_fails_every_other_name() {
             .status
             .success()
     };
+    // The name is written in two pieces so that a search of the repository for it finds only a
+    // real use of it.
+    let name = ["air", "byte"].concat();
+    let capitalised = ["Air", "byte"].concat();
+    let upper = name.to_uppercase();
     for allowed in [
-        "plain text without the name",
-        "This document is in the Airbyte declarative format. This build reads Runnel manifests only. Convert it with `runnel manifest import --from airbyte` in a build with the `airbyte-import` feature.",
-        "RNL-TYPE-NOT-COMPILED: the Airbyte importer is not compiled into this build. Rebuild with the airbyte-import feature.",
-        "xairbyteopenapistream did not contain valid UTF-8",
-        "stateimportairbyteExport format.state_file",
-        "number of read bytes exceeds limitairbyteassertion failed: lock.idle.is_empty()",
-        "yourself.`airbyte`, or `openapi` for an OpenAPI 3 document",
-        "RNL-IMPORT-UNSUPPORTED\timport\trunnel-core\tAn Airbyte field could not be preserved.\tAdjust it.",
+        "plain text without the name".to_owned(),
+        "RNL-IMPORT-UNSUPPORTED\timport\trunnel-core\tAn OpenAPI field could not be preserved.\tAdjust it.".to_owned(),
+        "number of read bytes exceeds limit: lock.idle.is_empty()".to_owned(),
     ] {
-        assert!(run(allowed), "the check refused an allowed text: {allowed}");
+        assert!(run(&allowed), "the check refused an allowed text: {allowed}");
     }
     for refused in [
-        "The Airbyte connector list",
-        "Uses airbyte directly",
-        "airbyteConnector",
-        "AIRBYTE_HOME",
-        "https://connectors.airbyte.com/registry",
-        "runnel_airbyte::state_import",
-        "RNL-X\timport\tsome-other-crate\tAn Airbyte field\tAdjust it.",
-        "This document is in the airbyte declarative format.",
-        "airbyte_home airbyte-x",
-        "aairbytebairbytecairbytedairbytee",
-        "xairbyteConnector",
+        format!("The {capitalised} connector list"),
+        format!("Uses {name} directly"),
+        format!("{name}Connector"),
+        format!("{upper}_HOME"),
+        format!("https://connectors.{name}.com/registry"),
+        format!("runnel_{name}::state_import"),
+        format!("This document is in the {name} declarative format."),
+        format!("{name}_home {name}-x"),
+        format!("a{name}b{name}c{name}d{name}e"),
+        format!("--from {name}"),
     ] {
-        assert!(!run(refused), "the check passed a leak: {refused}");
+        assert!(!run(&refused), "the check passed a leak: {refused}");
     }
     let _ = fs::remove_dir_all(&dir);
 }

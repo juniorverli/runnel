@@ -1,5 +1,5 @@
 name: Gate
-# The checks a change must pass: formatting, Clippy, the workspace tests and the pinned corpus, all
+# The checks a change must pass: formatting, Clippy and the workspace tests, all
 # through dev/scripts/gate.sh, which CONTRIBUTING.md names for local runs. The feature matrix and
 # the PostgreSQL container checks and the Cloud Storage emulator checks run beside it. The feature
 # matrix is the parallel jobs `feature-group`, joined by the one check `feature-matrix`. Dependency
@@ -59,9 +59,7 @@ jobs:
           RUNNEL_DATE_PARTITION_EVIDENCE_DIR: ${{ github.workspace }}/target/ci/date-partition-routing/objects
         run: |
           mkdir -p target/ci/date-partition-routing/objects
-          cargo test --locked -p runnel-formats --features airbyte-import --test date_partition_routing 2>&1 | tee target/ci/date-partition-routing/tests.log
-      - name: In-repository corpus assertions and manifest-conformance baseline gate
-        run: dev/scripts/gate.sh corpus
+          cargo test --locked -p runnel-formats --test date_partition_routing 2>&1 | tee target/ci/date-partition-routing/tests.log
       - name: Retain gate evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -266,7 +264,7 @@ jobs:
           {
             cargo test --locked -p runnel-gcs-client --test emulator_gcs --test emulator_uploads -- --ignored --nocapture
             cargo test --locked -p runnel-gcs --test emulator_conformance -- --ignored --nocapture
-            cargo test --locked -p runnel-runtime --features gcs,airbyte-import --test emulator_flat_parts_run -- --ignored --nocapture
+            cargo test --locked -p runnel-runtime --features gcs --test emulator_flat_parts_run -- --ignored --nocapture
             cargo test --locked -p runnel --test audit_regression -- --ignored emulator:: --nocapture
           } 2>&1 | tee target/ci/gcs-emulator/tests.log
           # A test that finds no emulator returns early and counts as passed, so a skip fails the job.

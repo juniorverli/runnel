@@ -174,7 +174,7 @@ fn row_schema() -> Value {
     })
 }
 
-/// A native manifest: these tests run in builds without the Airbyte importer.
+/// A native manifest.
 fn origin_source() -> Value {
     json!({
         "api_version": "runnel/v1", "kind": "manifest", "id": "origin-source", "version": "0.1.0",

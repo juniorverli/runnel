@@ -165,8 +165,7 @@ fn source_server(stop: Arc<AtomicBool>, served: Arc<AtomicUsize>) -> (u16, threa
     (port, handle)
 }
 
-/// A native manifest of one stream over the loopback source: the test runs in builds without the
-/// Airbyte importer.
+/// A native manifest of one stream over the loopback source.
 fn source(port: u16) -> String {
     format!(
         "api_version: runnel/v1

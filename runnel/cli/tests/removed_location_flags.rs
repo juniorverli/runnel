@@ -51,22 +51,6 @@ fn removed_location_flags_exit_64_with_replacement_and_help_path() {
         ),
         (
             &[
-                "state",
-                "import",
-                "--from",
-                "airbyte",
-                "--state-file",
-                "state.json",
-                "--pipeline",
-                "pipeline.yaml",
-                "--bucket",
-                "example-bucket",
-            ],
-            "--bucket",
-            "runnel state import --help",
-        ),
-        (
-            &[
                 "run",
                 "--pipeline",
                 "pipeline.yaml",

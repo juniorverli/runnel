@@ -664,7 +664,7 @@ fn the_domain_guard_matches_words_exact_names_top_level_keys_and_vendors() {
     // Entries match a file, a folder or a prefix and suffix.
     assert!(path_matches("LICENSE", "LICENSE"));
     assert!(path_matches("docs/x/", "docs/x/y.md"));
-    assert!(path_matches("docs/airbyte-*", "docs/airbyte-a.json"));
+    assert!(path_matches("docs/a-*", "docs/a-b.json"));
     assert!(path_matches("docs/a-*.json", "docs/a-b.json"));
     assert!(!path_matches("docs/a-*.json", "docs/a-b.md"));
     assert!(!path_matches("LICENSE", "docs/LICENSE"));
@@ -807,21 +807,6 @@ const REFUSED_WORDING: &[(&str, &[&str])] = &[
 /// Minimal file-level exceptions: `(file, rule, reason)`. Every entry must still match a tracked
 /// file so the list can only shrink.
 const ALLOWED_WORDING_IN_FILE: &[(&str, &str, &str)] = &[
-    (
-        "docs/compatibility/airbyte-cdk-v7.32.0-declarative-component-schema.yaml",
-        "no-data-loss",
-        "pinned upstream Airbyte CDK v7.32.0 schema quoting upstream description text",
-    ),
-    (
-        "runnel/core/schema/airbyte-cdk-v7.45.0-declarative-component-schema.yaml",
-        "no-data-loss",
-        "pinned upstream Airbyte CDK v7.45.0 schema quoting upstream description text",
-    ),
-    (
-        "runnel/core/schema/airbyte-cdk-v7.45.0-declarative-component-schema.json",
-        "no-data-loss",
-        "generated JSON copy of the pinned upstream Airbyte CDK v7.45.0 schema",
-    ),
     (
         "sources/gtfs-realtime/gtfs-realtime.proto",
         "real-time",

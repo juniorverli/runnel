@@ -11,69 +11,6 @@ impl Drop for Workspace {
 }
 
 #[test]
-fn validates_imported_native_manifest() {
-    const MANIFEST_ID: &str = "creatures";
-    let root = std::env::temp_dir().join(format!("runnel-native-{}", uuid::Uuid::new_v4()));
-    // The working directory is the `pipelines` folder of a bundle, beside its `manifests`.
-    fs::create_dir_all(root.join("pipelines")).unwrap();
-    fs::create_dir_all(root.join("manifests").join(MANIFEST_ID)).unwrap();
-    let workspace = Workspace(root.join("pipelines"));
-    let store = std::path::absolute(workspace.0.join("raw")).unwrap();
-    let store_yaml = serde_json::to_string(store.to_str().unwrap()).unwrap();
-
-    let input = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/import/creatures/manifest.yaml");
-    let output = Command::new(env!("CARGO_BIN_EXE_runnel"))
-        .current_dir(&workspace.0)
-        .args(["manifest", "import", "--from", "airbyte"])
-        .arg(input)
-        .args(["--out", "../manifests/creatures/manifest.yaml"])
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "runnel manifest import\n{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    fs::write(
-        workspace.0.join("pipeline.yaml"),
-        format!(
-            "api_version: runnel/v1
-kind: pipeline
-id: creatures
-source:
-  manifest: creatures
-destination:
-  manifest: local
-  config:
-    path: {store_yaml}
-    format: avro
-output:
-  write_mode: append
-  schema: {{type: object, additionalProperties: true}}
-streams:
-  - name: creatures
-    sync_mode: full_refresh
-"
-        ),
-    )
-    .unwrap();
-
-    let output = Command::new(env!("CARGO_BIN_EXE_runnel"))
-        .current_dir(&workspace.0)
-        .args(["validate", "--pipeline", "pipeline.yaml"])
-        .output()
-        .unwrap();
-    assert_eq!(
-        output.status.code(),
-        Some(0),
-        "runnel validate\n{}\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-}
-
-#[test]
 fn validates_and_inspects_native_manifest_with_a_local_destination() {
     const MANIFEST_ID: &str = "native-items";
     let root = std::env::temp_dir().join(format!("runnel-native-{}", uuid::Uuid::new_v4()));

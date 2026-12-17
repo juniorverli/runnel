@@ -900,7 +900,7 @@ fn the_workflows_and_the_contributing_guide_call_the_same_gate_script() {
             .flat_map(|(_, document)| run_scripts(document))
             .any(|run| run.lines().any(|line| line.trim() == call))
     };
-    for step in ["fmt", "clippy", "test", "corpus"] {
+    for step in ["fmt", "clippy", "test"] {
         assert!(
             calls("gate.yml", step),
             "gate.yml does not run `{SCRIPT} {step}`"
@@ -926,7 +926,7 @@ fn the_workflows_and_the_contributing_guide_call_the_same_gate_script() {
         "CONTRIBUTING.md does not tell the reader to run {SCRIPT}"
     );
     let script = fs::read_to_string(workspace_root().join(SCRIPT)).unwrap();
-    for step in ["fmt", "clippy", "test", "deny", "corpus"] {
+    for step in ["fmt", "clippy", "test", "deny"] {
         assert!(
             script.contains(&format!("step_{step}() {{")),
             "{SCRIPT} has no {step} step"

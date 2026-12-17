@@ -1,4 +1,4 @@
-//! Operator commands (`status`, `state reset`, `state import`) and `serve` now consult the
+//! Operator commands (`status`, `state reset`) and `serve` now consult the
 //! destination contract (`open_control` / `supports_control_store`), so `s3` and `azure_blob`
 //! are accepted instead of refused with `RNL-DESTINATION-OPERATION-UNSUPPORTED`.
 #![cfg(all(feature = "gcs", feature = "s3", feature = "azure"))]
@@ -50,7 +50,6 @@ impl Project {
             ),
         )
         .unwrap();
-        fs::write(root.join("state.json"), "[]\n").unwrap();
         Self { root, pipeline }
     }
 
@@ -119,36 +118,6 @@ fn state_reset_accepts_s3_and_azure_blob_and_reaches_the_contract() {
         assert!(
             !text.contains(CODE),
             "{destination_type} must not be refused as unsupported: {text}"
-        );
-    }
-}
-
-#[test]
-fn state_import_accepts_s3_and_azure_blob_without_type_refusal() {
-    for destination_type in DESTINATION_TYPES {
-        let project = Project::new(destination_type);
-        let pipeline = project.pipeline.to_str().unwrap();
-        let state = project.root.join("state.json");
-        let state = state.to_str().unwrap();
-        let output = project.runnel(&[
-            "state",
-            "import",
-            "--from",
-            "airbyte",
-            "--state-file",
-            state,
-            "--pipeline",
-            pipeline,
-        ]);
-        let text = combined(&output);
-        assert!(
-            !text.contains(CODE),
-            "{destination_type} must not be refused as unsupported: {text}"
-        );
-        // Empty Airbyte state fails state validation, not destination type refusal.
-        assert!(
-            text.contains("RNL-STATE-IMPORT-EQUIVALENCE-FAILED"),
-            "{text}"
         );
     }
 }

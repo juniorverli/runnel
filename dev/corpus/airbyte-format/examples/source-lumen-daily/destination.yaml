@@ -1,8 +1,0 @@
-type: gcs
-bucket: runnel-corpus-fixture
-prefix: corpus/source-lumen-daily
-format: avro
-write_mode: append
-schema:
-  type: object
-  additionalProperties: true

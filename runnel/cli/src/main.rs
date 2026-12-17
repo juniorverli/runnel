@@ -112,7 +112,7 @@ enum Command {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
-    /// Show the committed state of a pipeline, reset the state of one stream, or import a state exported from another format.
+    /// Show the committed state of a pipeline or reset the state of one stream.
     State(StateArgs),
     /// Maintain the Iceberg tables a destination publishes.
     Iceberg(commands::iceberg_maintenance::IcebergArgs),
@@ -390,14 +390,6 @@ pub(crate) const COMMAND_ANNOTATIONS: &[runnel_runtime::help::CommandAnnotation]
             unavailable_feature: None,
         },
         Ann {
-            path: &["state", "import"],
-            takes_documents: &["pipeline:reads"],
-            effect: Effect::ChangesState,
-            effect_flags: &[],
-            reaches: &[Reach::Destination],
-            unavailable_feature: None,
-        },
-        Ann {
             path: &["iceberg", "maintain"],
             takes_documents: &["pipeline:reads"],
             effect: Effect::Deletes,
@@ -554,10 +546,6 @@ fn removed_flag_diagnostic(error: &clap::Error) -> Option<String> {
             "runnel state reset --help",
             "the pipeline id is read from the Pipeline document",
         ),
-        (Some("state"), Some("import"), "--bucket") => (
-            "runnel state import --help",
-            "the control bucket is read from the Pipeline document",
-        ),
         (Some("run"), _, "--control-database") => (
             "runnel run --help",
             "the control store is determined by the Pipeline document",
@@ -668,7 +656,6 @@ fn main() -> ExitCode {
         Command::State(args) => match args.command {
             StateCommand::Show(args) => commands::state_show::show_state(args),
             StateCommand::Reset(args) => commands::state::reset_state(args),
-            StateCommand::Import(args) => commands::state::import_state(args),
         },
         Command::Iceberg(args) => {
             #[cfg(feature = "iceberg-rest")]

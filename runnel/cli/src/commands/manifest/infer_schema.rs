@@ -123,7 +123,6 @@ pub(super) fn run(args: InferSchemaArgs) -> Result<(), String> {
         );
     }
 
-    let is_native = manifest.get("kind").and_then(Value::as_str) == Some("manifest");
     let mut summaries = Vec::new();
     let streams = manifest
         .get_mut("streams")
@@ -150,14 +149,7 @@ pub(super) fn run(args: InferSchemaArgs) -> Result<(), String> {
             .get("properties")
             .and_then(Value::as_object)
             .map_or(0, Map::len);
-        if is_native {
-            stream["schema"] = schema;
-        } else {
-            stream["schema_loader"] = json!({
-                "type": "InlineSchemaLoader",
-                "schema": schema,
-            });
-        }
+        stream["schema"] = schema;
         let label = namespace.map_or(name.clone(), |namespace| format!("{namespace}.{name}"));
         summaries.push((label, records.len(), prop_count));
     }

@@ -693,6 +693,7 @@ fn the_texts_of_the_tools_use_the_glossary() {
         let name = format!("tool `{}`", tool["name"].as_str().unwrap());
         let text = serde_json::to_string_pretty(tool).unwrap();
         violations.extend(vocabulary::banned_terms(&name, &text));
+        violations.extend(vocabulary::restricted_name(&name, &text, |_| false));
     }
     // The documents and schemas the server hands out carry text.
     let listed = session.request("resources/list", json!({}));
@@ -804,13 +805,19 @@ fn dry_run_discover_and_read_return_the_records_of_the_loopback_source() {
 }
 
 /// The manifest helpers hand back what the command printed: the description of a source, the result of the
-/// declared check, the manifest derived from an OpenAPI document with its report, and, for the two helpers that read
+/// declared check, the derived manifest with its report, and, for the two helpers that read
 /// from the source, the manifest or the diagnostics of the command.
 #[test]
 fn the_manifest_tools_return_what_the_commands_print() {
     let dir = scenario_dir("manifest");
     let source = MockSource::start();
     install(&dir.join("work"), "native", &source);
+    // A native manifest is not an OpenAPI 3 document: the command refuses it as input.
+    std::fs::copy(
+        dir.join("work").join(manifest_file("native")),
+        dir.join("work/external.yaml"),
+    )
+    .unwrap();
     let mut session = Session::start(&dir, &[], &[]);
 
     let described = session.call("source_describe", json!({"id": "pokeapi"}));
@@ -842,6 +849,21 @@ fn the_manifest_tools_return_what_the_commands_print() {
         derived["manifest"]
             .as_str()
             .is_some_and(|text| text.contains("id: orders-api"))
+    );
+    // Nothing was written beside the input.
+    let mut files: Vec<String> = std::fs::read_dir(dir.join("work"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    files.sort();
+    assert_eq!(
+        files,
+        [
+            "external.yaml",
+            "manifests",
+            "orders-openapi.json",
+            "pipelines"
+        ]
     );
     let not_openapi = session.call(
         "manifest_import",
@@ -1977,7 +1999,7 @@ fn every_mcp_tool_argument_set_parses_against_its_real_command() {
         "pipelines/pipeline.yaml",
         "api_version: runnel/v1\nkind: pipeline\nid: probe\nsource:\n  manifest: probe\ndestination:\n  manifest: gcs\n  config:\n    bucket: offline-example\n    format: parquet\n",
     );
-    write(&work, "external.yaml", "not: valid-document\n");
+    write(&work, "external.yaml", "not: valid-openapi\n");
     write(
         &work,
         "pipelines/reset-pipeline.yaml",
