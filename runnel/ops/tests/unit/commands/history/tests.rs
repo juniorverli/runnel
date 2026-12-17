@@ -119,7 +119,6 @@ fn unindexed_control() -> Store {
     control
         .create_immutable(POINTER_PATH, serde_json::to_vec(&pointer).unwrap(), timeout)
         .unwrap();
-    control.pause_collection(false);
     control
 }
 
@@ -413,6 +412,7 @@ fn generations_control(batches: usize) -> Store {
     control
         .create_immutable(POINTER_PATH, serde_json::to_vec(&pointer).unwrap(), timeout)
         .unwrap();
+    control.pause_collection(false);
     control
 }
 
