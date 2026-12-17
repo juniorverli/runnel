@@ -58,34 +58,6 @@ fn backfill(
     load_files(&source, &pipeline, &destination).unwrap()
 }
 
-/// The result of one run of `loaded` against the control store of `control`.
-fn run_backfill(
-    loaded: &runnel_core::ValidatedConfiguration,
-    store: &Store,
-    control: &mut Store,
-    run_id: &str,
-    http: &mut impl HttpPort,
-) -> Result<(runnel_core::commit::RunManifest, bool), runnel_core::commit::RunFailure> {
-    run_with_ports(
-        loaded,
-        run_id,
-        "attempt",
-        "test-worker",
-        &Limits::default(),
-        store.clone(),
-        control,
-        http,
-        &mut NoSecrets,
-        &mut SharedClock(std::sync::Arc::new(std::sync::Mutex::new(
-            DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z")
-                .unwrap()
-                .to_utc(),
-        ))),
-        &runnel_core::execution::NeverCancelled,
-        runnel_core::commit::gcs_run_lease_policy(60).unwrap(),
-    )
-}
-
 /// What the committed view of `control` publishes, and the objects it names.
 #[derive(Debug, PartialEq)]
 struct Committed {

@@ -230,7 +230,7 @@ pub(crate) fn distinct_commit_class(error: &crate::commit::CommitError) -> Optio
 
 /// The outcome codes the `error_class` label of `runnel.runs` may take. Any other code a run
 /// reports (a registered diagnostic code of a destination, for one) counts as `other`.
-pub const RUN_ERROR_CLASSES: [&str; 24] = [
+pub const RUN_ERROR_CLASSES: [&str; 22] = [
     "cancelled",
     "execution_failed",
     "commit_failed",

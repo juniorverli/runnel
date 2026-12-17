@@ -195,8 +195,6 @@ output:
     );
 }
 
-const EVERY_MINUTE: &str = "schedule: \"* * * * *\"\ninterval_seconds: 60";
-
 fn project(workspace: &Workspace, names: &[&str], extra: &str) -> PathBuf {
     let mut text = format!(
         "api_version: runnel/v1\nkind: serve\nlimits: {{max_concurrent_runs: 2, shutdown_seconds: 5}}\n{extra}pipelines:\n"

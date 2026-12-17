@@ -4,7 +4,7 @@
 //! component it names, so a stream owns its whole subtree (shared definitions and the parent
 //! streams of a substream router included). A Custom component is a node whose `type` starts with
 //! `Custom` or that carries a string `class_name`, other than a registered `runnel.ext.*`
-//! extension. The design is in `docs/architecture/partial-manifests-note.md`.
+//! extension.
 use crate::{Diagnostic, diagnostic};
 use serde_json::{Map, Value};
 use std::collections::BTreeSet;

@@ -42,7 +42,5 @@ dev/benchmarks/*
 !dev/benchmarks/reference-run/
 !dev/tools/
 dev/tools/*
-!dev/tools/manifest-conformance/
-!dev/tools/openapi-streams/
 !dev/tools/runnel-ci/
 !dev/test-fixtures/

@@ -50,10 +50,6 @@ impl Reply {
             echo_target: false,
         }
     }
-    fn echoing_target(mut self) -> Self {
-        self.echo_target = true;
-        self
-    }
     fn error(status: u16) -> Self {
         Self::new(status, format!("{{\"error\":\"{CANARY}\"}}").as_bytes())
     }
@@ -479,15 +475,6 @@ impl Fixture {
         bounded_output(&mut command)
     }
 
-    fn session_authenticator(&self) -> Value {
-        json!({
-            "type":"SessionTokenAuthenticator",
-            "login_requester":{"type":"HttpRequester", "url":self.url.replace("/items", "/login"), "http_method":"POST"},
-            "session_token_path":["token"],
-            "request_authentication":{"type":"Bearer"}
-        })
-    }
-
     fn observed_requests(&self) -> Vec<String> {
         self.requests.lock().unwrap().clone()
     }
@@ -639,28 +626,6 @@ fn failure(output: &Output) -> String {
     stderr
 }
 
-fn http_failure(
-    output: &Output,
-    status: u16,
-    category: &str,
-    action: &str,
-    attempts: u32,
-    exhausted: bool,
-) {
-    let stderr = failure(output);
-    assert!(
-        stderr.contains("RNL-SOURCE-HTTP:"),
-        "missing HTTP error: {stderr}"
-    );
-    let fields = format!(
-        "status={status} category={category} action={action} attempts={attempts} retry_exhausted={exhausted}"
-    );
-    assert!(
-        stderr.contains(&fields),
-        "expected {fields}, received {stderr}"
-    );
-}
-
 #[test]
 fn native_check_and_discover_json_preserve_http_diagnostics() {
     for operation in ["check", "discover"] {
@@ -756,43 +721,6 @@ fn no_response_is_a_transport_failure_in_every_native_output() {
         vec![json!({"id":7})],
     );
     assert_eq!(fixture.attempts(), 2);
-}
-
-/// The JSON failure carries the original error and its safe context.
-fn context_failure(output: &Output, code: &str, diagnostic: Value) {
-    let message: Value = serde_json::from_str(&failure(output)).unwrap();
-    assert_eq!(message["http_error"], diagnostic);
-    // The machine code alone; the original reason with its safe context is the message.
-    assert_eq!(message["code"], code);
-    let reason = message["message"].as_str().unwrap().to_owned();
-    assert!(
-        reason.starts_with(&format!("{code}:")),
-        "original reason: {reason}"
-    );
-    let status = diagnostic["status"]
-        .as_u64()
-        .map_or_else(|| "none".to_owned(), |value| value.to_string());
-    let fields = format!(
-        "status={status} category={} action={} attempts={} retry_exhausted={} stop_reason={}",
-        diagnostic["category"].as_str().unwrap(),
-        diagnostic["action"].as_str().unwrap(),
-        diagnostic["attempts"],
-        diagnostic["retry_exhausted"],
-        diagnostic["stop_reason"].as_str().unwrap()
-    );
-    assert!(
-        reason.contains(&fields),
-        "expected {fields}, received {reason}"
-    );
-    assert!(!reason.contains("https://localhost"));
-}
-
-fn header_wait(max: Option<u64>) -> Value {
-    let mut strategy = json!({"type":"WaitTimeFromHeader", "header":"Retry-After"});
-    if let Some(max) = max {
-        strategy["max_waiting_time_in_seconds"] = json!(max);
-    }
-    json!({"type":"DefaultErrorHandler", "backoff_strategies":[strategy]})
 }
 
 /// Registers the Secret Manager reference rules for this test process, as the binary does at

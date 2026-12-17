@@ -35,14 +35,6 @@ impl Clock for Virtual {
     }
 }
 
-fn shared_time() -> SharedTime {
-    std::sync::Arc::new(std::sync::Mutex::new(FixedClock.now()))
-}
-
-fn now_of(time: &SharedTime) -> DateTime<Utc> {
-    *time.lock().unwrap()
-}
-
 /// Put the clock `seconds` after `origin`.
 fn set_clock(time: &SharedTime, origin: DateTime<Utc>, seconds: i64) {
     *time.lock().unwrap() = origin + chrono::Duration::seconds(seconds);
@@ -201,16 +193,6 @@ fn view_objects(pointer: &CommitPointer, stream: &str) -> usize {
         .streams
         .get(stream)
         .map_or(0, |view| view.objects.len())
-}
-
-/// From now on the store ignores every pointer write after the next `writes`: a dead process.
-fn die_after(store: &Store, writes: usize) {
-    let mut control = store.control.lock().unwrap();
-    control.dead_after_cas = Some(control.cas_calls + writes);
-}
-
-fn revive(store: &Store) {
-    store.control.lock().unwrap().dead_after_cas = None;
 }
 
 /// The source of a run that is overtaken: while it reads, the clock moves past its lease and

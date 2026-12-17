@@ -1,7 +1,7 @@
 //! The offline compiler from the source graph and pipeline documents to an
 //! execution plan. Component branches dispatch to their concern modules.
 use super::auth;
-use super::cursor::{CursorKind, Partition};
+use super::cursor::Partition;
 use super::decode::json_decoder;
 use super::extractor::RecordExtractor;
 use super::plan::{SchemaNormalization, StreamDelegation};

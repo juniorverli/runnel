@@ -1,12 +1,11 @@
 {
-  "origin": "Project-authored test fixtures, including the fictional Orbital Herbarium OpenAPI document and its generated golden manifest. The audit battery documents were added with the battery tests by commit 808f7820 (2026-11-29). The audit battery manifests and the two fuzz seeds for manifests were rewritten from scratch in this repository on 2026-12-05 after their origin could not be established.",
+  "origin": "Project-authored test fixtures. The audit battery documents were added with the battery tests by commit 808f7820 (2026-11-29). The audit battery manifests and the two fuzz seeds for manifests were rewritten from scratch in this repository on 2026-12-05 after their origin could not be established.",
   "license": "Product license for project-authored fixtures.",
   "patterns": [
     "runnel/core/tests/fixtures/*",
     "runnel/cli/tests/fixtures/audit-battery/bearer/*",
     "runnel/cli/tests/fixtures/audit-battery/native/*",
     "runnel/cli/tests/fixtures/audit-battery/urlkey/*",
-    "dev/tools/openapi-streams/tests/fixtures/*",
     "enrich/engine/tests/golden/*",
     "dev/fuzz/corpus/*"
   ],
@@ -19,10 +18,6 @@
     "dev/fuzz/corpus/template/engine-offset-arithmetic.txt",
     "dev/fuzz/corpus/template/engine-set-if-dates.txt",
     "dev/fuzz/corpus/template/pokeapi-page-size.txt",
-    "dev/tools/openapi-streams/tests/fixtures/curation.yaml",
-    "dev/tools/openapi-streams/tests/fixtures/expected-manifest.yaml",
-    "dev/tools/openapi-streams/tests/fixtures/manifest.yaml",
-    "dev/tools/openapi-streams/tests/fixtures/orbital-herbarium.json",
     "enrich/engine/tests/golden/classify_multi.prompt.txt",
     "enrich/engine/tests/golden/classify_multi.schema.json",
     "enrich/engine/tests/golden/classify_single.prompt.txt",

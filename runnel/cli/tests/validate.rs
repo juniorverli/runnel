@@ -137,50 +137,6 @@ fn run_cli(paths: &(PathBuf, PathBuf, PathBuf)) -> std::process::Output {
         .expect("run the Runnel CLI")
 }
 
-/// The destination digest of a report: the SHA-256 of the destination block's values.
-#[cfg(all(feature = "gcs", feature = "http"))]
-fn assert_is_sha256(value: &Value) {
-    let text = value.as_str().expect("a digest");
-    assert!(
-        text.len() == 64 && text.bytes().all(|byte| byte.is_ascii_hexdigit()),
-        "{text}"
-    );
-}
-
-/// A removed destination type is refused as an unknown type, with the diagnostic of any type this
-/// build does not register, before any effect.
-#[cfg(feature = "http")]
-fn assert_removed_destination_type_is_refused(kind: &str, document: &str) {
-    let dir = FixtureDir::new();
-    let paths = inputs(
-        &dir,
-        "source.yaml",
-        source_yaml("").as_bytes(),
-        PIPELINE.as_bytes(),
-        document.as_bytes(),
-    );
-    let direct = run_cli(&paths);
-    assert!(!direct.status.success(), "{kind} is refused");
-    let diagnostics: Vec<Value> = serde_json::from_slice(&direct.stderr).unwrap();
-    assert!(
-        diagnostics
-            .iter()
-            .any(|error| error["code"] == "RNL-MANIFEST-NOT-FOUND"
-                && error["path"] == "/destination/manifest"),
-        "{kind}: RNL-MANIFEST-NOT-FOUND expected, got {diagnostics:?}"
-    );
-    assert!(
-        diagnostics.iter().all(|error| {
-            error["code"] != "RNL-TYPE-NOT-COMPILED"
-                || !error["message"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .contains(&format!("`{kind}`"))
-        }),
-        "{kind} is a removed type, not a compiled-out adapter"
-    );
-}
-
 /// A bundle that holds one source manifest under `manifests/<id>/`, as `source describe` reads it.
 fn bundle_with(dir: &FixtureDir, id: &str, bytes: &[u8]) -> PathBuf {
     fs::create_dir_all(dir.0.join("pipelines")).unwrap();
@@ -279,26 +235,6 @@ fn destination_specification_declares_the_gcs_fields_and_every_native_write_mode
     );
 }
 
-#[cfg(all(feature = "http", any(feature = "gcs", feature = "localfs")))]
-fn assert_single_matching_source_observation(stderr: &[u8]) {
-    let text = std::str::from_utf8(stderr).unwrap();
-    let lines = text.lines().collect::<Vec<_>>();
-    assert_eq!(lines.len(), 1, "unexpected stderr: {text}");
-    let observations: Value = serde_json::from_str(
-        lines[0]
-            .strip_prefix("Source schema observations: ")
-            .expect("schema counts use a separate diagnostic line"),
-    )
-    .unwrap();
-    assert_eq!(
-        observations,
-        serde_json::json!({"items": {
-            "examined": 1, "matching": 1, "mismatching": 0
-        }}),
-        "only safe per-stream counters may be printed"
-    );
-}
-
 #[cfg(all(feature = "gcs", feature = "http"))]
 fn run_cli_run(paths: &(PathBuf, PathBuf, PathBuf)) -> std::process::Output {
     let args = vec![
@@ -394,77 +330,6 @@ fn run_rejects_invalid_configuration_before_creating_effect_adapters() {
     assert_eq!(error["code"], "configuration_invalid");
     assert!(String::from_utf8_lossy(&output.stderr).starts_with("configuration_invalid"));
     assert!(error.get("run_id").is_none());
-}
-
-#[cfg(all(feature = "http", any(feature = "gcs", feature = "localfs")))]
-fn tls_fixture(requests: usize) -> (String, Vec<u8>, std::thread::JoinHandle<bool>) {
-    tls_fixture_with_body(requests, b"{\"id\":1,\"ok\":true}")
-}
-
-#[cfg(all(feature = "http", any(feature = "gcs", feature = "localfs")))]
-fn tls_fixture_with_body(
-    requests: usize,
-    response_body: &'static [u8],
-) -> (String, Vec<u8>, std::thread::JoinHandle<bool>) {
-    use std::io::{Read, Write};
-    use std::net::TcpListener;
-    use std::sync::Arc;
-    use std::thread;
-    use std::time::Duration;
-
-    let certificate = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
-    let pem = certificate.cert.pem();
-    let key = rustls::pki_types::PrivatePkcs8KeyDer::from(certificate.signing_key.serialize_der());
-    let config = Arc::new(
-        rustls::ServerConfig::builder_with_provider(Arc::new(
-            rustls::crypto::aws_lc_rs::default_provider(),
-        ))
-        .with_safe_default_protocol_versions()
-        .unwrap()
-        .with_no_client_auth()
-        .with_single_cert(vec![certificate.cert.der().clone()], key.into())
-        .unwrap(),
-    );
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!(
-        "https://localhost:{}/items",
-        listener.local_addr().unwrap().port()
-    );
-    let server = thread::spawn(move || {
-        for _ in 0..requests {
-            let (socket, _) = listener.accept().unwrap();
-            socket
-                .set_read_timeout(Some(Duration::from_secs(2)))
-                .unwrap();
-            let connection = rustls::ServerConnection::new(config.clone()).unwrap();
-            let mut tls = rustls::StreamOwned::new(connection, socket);
-            let mut request = Vec::new();
-            let mut byte = [0; 1];
-            while !request.ends_with(b"\r\n\r\n") {
-                if tls.read_exact(&mut byte).is_err() {
-                    return false;
-                }
-                request.push(byte[0]);
-                if request.len() > 8192 {
-                    return false;
-                }
-            }
-            let headers = format!(
-                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                response_body.len()
-            );
-            if tls
-                .write_all(headers.as_bytes())
-                .and_then(|()| tls.write_all(response_body))
-                .and_then(|()| tls.flush())
-                .is_err()
-            {
-                return false;
-            }
-        }
-        true
-    });
-    (url, pem.into_bytes(), server)
 }
 
 #[cfg(all(feature = "gcs", feature = "http"))]

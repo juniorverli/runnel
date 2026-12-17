@@ -93,7 +93,7 @@ including when a Send response is dropped inside an async task.
 ## Evidence and references
 
 Core fixtures in `runnel/core/tests/unit/execution/tests/requester_transport.rs` and
-`tests/cdk_baseline.rs` cover validation, request propagation, capability refusal
+`runnel/core/tests/response_wait_contexts.rs` cover validation, request propagation, capability refusal
 and failed-publication visibility. Adapter tests in
 `common/http/tests/unit/tests/policy_tests.rs` use actual local TLS peers for stalled
 handshake/headers/body, progress, total timeout, roots and worker reuse. These

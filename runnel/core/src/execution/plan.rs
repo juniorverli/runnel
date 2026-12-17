@@ -6,10 +6,7 @@ use super::cursor::{Cursor, CursorKind, Partition};
 use super::pagination::Pagination;
 use super::request::{BodyValue, QueryParameter};
 use super::retry::Rule;
-use super::{
-    Clock, ExecutionError, ExecutionOutcome, HttpMethod, HttpPort, Limits, RecordSink, Result,
-    SecretPort,
-};
+use super::{ExecutionError, ExecutionOutcome, HttpMethod, Result};
 use crate::{expression::Template, mapping::Mapper, secrets::SecretRef};
 use chrono::{DateTime, Utc};
 use serde_json::{Map, Value};

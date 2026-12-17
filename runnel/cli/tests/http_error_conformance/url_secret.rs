@@ -59,12 +59,6 @@ fn assert_no_secret(label: &str, text: &str) {
     }
 }
 
-/// The URL of the requester: the origin, then the path secret, then the query secret, both read
-/// from the pipeline's configuration as a manifest reads a token.
-fn secret_url(origin: &str) -> String {
-    format!("{origin}/items/{{{{ config['path_secret'] }}}}?token={{{{ config['query_secret'] }}}}")
-}
-
 /// Runs `operation` (`read` or `check`) on a source whose requester is `url`, with `extra` merged
 /// into the requester. Both secrets come from `env:` references, as a deployment supplies them, so
 /// the request reads them as secrets and checks them as the product does.
@@ -221,30 +215,6 @@ fn assert_row(
             }
         }
     }
-}
-
-/// An origin whose TCP port has no listener: the connection is refused.
-fn refused_origin() -> String {
-    let port = TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
-    format!("https://localhost:{port}")
-}
-
-/// An origin whose server answers in plain text, so the TLS handshake fails. Every connection
-/// gets the same answer, as each row runs the CLI twice.
-fn plain_text_origin() -> String {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = listener.local_addr().unwrap().port();
-    thread::spawn(move || {
-        while let Ok((mut socket, _)) = listener.accept() {
-            let _ = socket
-                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
-        }
-    });
-    format!("https://localhost:{port}")
 }
 
 /// The leak check must fail on each form it is meant to catch. A check that never fails proves

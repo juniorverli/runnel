@@ -25,26 +25,6 @@ impl runnel_core::execution::HttpPort for CursorReply {
     }
 }
 
-fn incremental_loaded() -> (FixtureDir, runnel_core::ValidatedConfiguration) {
-    let fixture = FixtureDir::new();
-    let source = fixture.write(
-        "manifest.json",
-        r#"{"type":"DeclarativeSource","version":"7.28.0","check":{"type":"CheckStream","stream_names":["items"]},"streams":[{"type":"DeclarativeStream","name":"items","retriever":{"type":"SimpleRetriever","requester":{"type":"HttpRequester","url":"https://example.invalid/items"},"record_selector":{"type":"RecordSelector","extractor":{"type":"DpathExtractor","field_path":["items"]}}},"incremental_sync":{"type":"DatetimeBasedCursor","cursor_field":"date","datetime_format":"%Y-%m-%d","start_datetime":"2020-01-01"},"schema_loader":{"type":"InlineSchemaLoader","schema":{"type":"object","required":["id","date"],"properties":{"id":{"type":"integer"},"date":{"type":"string","format":"date"}}}}}]}"#,
-    );
-    let pipeline = fixture.write(
-        "pipeline.json",
-        r#"{"id":"read-identity-test","streams":[{"name":"items","sync_mode":"incremental"}]}"#,
-    );
-    let destination_document = if cfg!(feature = "gcs") {
-        r#"{"type":"gcs","bucket":"example-bucket","format":"avro","write_mode":"append","schema":{"type":"object","properties":{"id":{"type":"integer"},"date":{"type":"string","format":"date"}}}}"#
-    } else {
-        r#"{"type":"bigquery","project_id":"demo-project","dataset_id":"analytics","location":"US","table_prefix":"runnel","write_mode":"append","schema":{"type":"object","properties":{"id":{"type":"integer"},"date":{"type":"string","format":"date"}}}}"#
-    };
-    let destination = fixture.write("destination.json", destination_document);
-    let loaded = load_files(&source, &pipeline, &destination).unwrap();
-    (fixture, loaded)
-}
-
 #[test]
 fn native_state_round_trips_stream_cursor_values() {
     let path = std::env::temp_dir().join(format!("runnel-read-state-{}", std::process::id()));

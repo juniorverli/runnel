@@ -193,8 +193,6 @@ const SQL_ENGINE_PREFIX: &str = "datafusion";
 /// on them.
 const TOOLING: &[&str] = &[
     "runnel-ci",
-    "manifest-conformance",
-    "openapi-streams",
     "runnel-cloud-run-benchmark",
     "runnel-memory-benchmark",
     "runnel-reference-reconcile",
@@ -1086,14 +1084,6 @@ const KNOWN_EXCEPTIONS: &[(&str, &str, &str, usize, &str, &str)] = &[
         "providers/gcp/gcs-client/src/google.rs",
         "Sha256::new()",
         3,
-        STREAMING_DIGEST_REASON,
-        STREAMING_DIGEST_STEP,
-    ),
-    (
-        STREAMING_DIGEST_RULE,
-        "dev/tools/manifest-conformance/src/main.rs",
-        "Sha256::new()",
-        1,
         STREAMING_DIGEST_REASON,
         STREAMING_DIGEST_STEP,
     ),
