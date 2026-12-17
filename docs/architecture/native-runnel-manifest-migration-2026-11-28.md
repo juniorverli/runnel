@@ -51,7 +51,7 @@ A Pipeline document's `source` block names a manifest by ID (resolved under `<bu
 
 Native manifests compile through a two-stage strategy (see also [ADR-36](../decisions/ADR-36-native-compiler-and-layout.md)):
 
-- **Current implementation (Phase 1 — lowering seam):** `runnel_core::native_manifest::lower` (`runnel/core/src/native_manifest.rs`) validates a `kind: manifest` document against `schemas/runnel-manifest.schema.json` and lowers it into the declarative component graph validated against the embedded component schema (`runnel/core/src/components.rs`). From there, one resolver, validator, and `ExecutionPlan` compiler follow.
+- **Current implementation (Phase 1 — lowering seam):** `runnel_core::native_manifest::lower` (`runnel/core/src/native_manifest.rs`) validates a `kind: manifest` document against `schemas/runnel-manifest.schema.json` and lowers it into the component graph validated against the embedded component schema (`runnel/core/src/components.rs`). From there, one resolver, validator, and `ExecutionPlan` compiler follow.
 - **Planned follow-up (Phase 2 — direct compilation):** compile `kind: manifest` directly to `ExecutionPlan` without an intermediate component graph. This phase is not yet implemented.
 
 ## CLI authoring tools
@@ -67,4 +67,4 @@ Native manifests compile through a two-stage strategy (see also [ADR-36](../deci
 
 ## Internal component model
 
-A native manifest is lowered into an internal component graph before it is compiled, and that graph derives from the declarative component model of the Airbyte CDK at the pinned release (MIT licence; the notice is in [third-party notices](../compatibility/THIRD_PARTY_NOTICES.md)). The graph is an implementation detail of the engine: its component names are not part of the manifest contract.
+A native manifest is lowered into an internal component graph before it is compiled, and that graph is Runnel's own component model. The graph is an implementation detail of the engine: its component names are not part of the manifest contract.

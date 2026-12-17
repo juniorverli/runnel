@@ -150,7 +150,7 @@ impl ExecutionPlan {
                     );
                 }
                 // A template may read a slice key the stream does not declare: it reads as nothing, as
-                // an undefined name does in the CDK, so there is nothing to refuse here.
+                // an undefined name does, so there is nothing to refuse here.
                 if body_secret_unsafe(stream, &self.secrets) {
                     return Err(ExecutionError::UnsafeRequest);
                 }

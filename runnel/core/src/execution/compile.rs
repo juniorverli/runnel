@@ -377,7 +377,7 @@ pub(super) fn compile_with_declarations(
         let decoder = json_decoder(r)?;
         let q = &r["requester"];
         super::requester_transport::check_fields(q)?;
-        // The CDK caches a parent's responses in a local file; Runnel never caches, so the
+        // A parent's responses are not cached in a local file; Runnel never caches, so the
         // flag changes nothing but request volume.
         if q.get("use_cache").is_some_and(|flag| !flag.is_boolean()) {
             return Err(ExecutionError::Configuration);
@@ -449,7 +449,7 @@ pub(super) fn compile_with_declarations(
             };
             (Some(value), Some(body), format)
         } else if let Some(data) = q.get("request_body_data") {
-            // The CDK's older form body: a map of text, numbers and flags, sent form-encoded, or a
+            // The older form body: a map of text, numbers and flags, sent form-encoded, or a
             // string sent as written. An empty map sends no body.
             if q.get("request_body_json").is_some() {
                 return Err(ExecutionError::Configuration);
@@ -478,7 +478,7 @@ pub(super) fn compile_with_declarations(
                 return Err(ExecutionError::Configuration);
             }
         } else {
-            // An empty object sends no body (the CDK sends none for a falsy one).
+            // An empty object sends no body (a falsy value sends none).
             let value = q
                 .get("request_body_json")
                 .filter(|value| !value.as_object().is_some_and(Map::is_empty));
@@ -489,7 +489,7 @@ pub(super) fn compile_with_declarations(
         };
         let graphql_query = q.get("request_body").and_then(|body| body.get("type"))
             == Some(&Value::String("RequestBodyGraphQL".into()));
-        // A body on a GET is sent as the CDK sends it (`requests` does); several catalog
+        // A body on a GET is sent (`requests` does); several catalog
         // connectors declare one.
         let json_rpc = configured_body
             .and_then(Value::as_object)
@@ -512,7 +512,7 @@ pub(super) fn compile_with_declarations(
         if q.get("url").is_some() && (q.get("url_base").is_some() || q.get("path").is_some()) {
             return Err(ExecutionError::Configuration);
         }
-        // A secret may sit in the URL, as the CDK lets it (a key written into a path): only as one
+        // A secret may sit in the URL (a key written into a path): only as one
         // plain read each, never through a filter or an alternative, never as the object that
         // holds a secret leaf, and never in the host (the URL must open with a literal
         // `https://host/`). Its value is checked as one URL component when the request is built.
@@ -618,7 +618,7 @@ pub(super) fn compile_with_declarations(
         body_format = super::compile_common::form_key_format(&auth, body.is_some(), body_format)?;
         let record_selector = &r["record_selector"];
         fields_of(record_selector, "RecordSelector")?;
-        // Pinned CDK 7.32.0 defaults to filtering before transforming, and flips that
+        // A stream defaults to filtering before transforming, and flips that
         // only for a client-side incremental stream (`is_client_side_incremental`); the
         // default is resolved once the stream's cursor is compiled.
         let transform_before_filtering_setting =
@@ -667,10 +667,10 @@ pub(super) fn compile_with_declarations(
             .cloned()
             .unwrap_or_else(|| Value::Object(Map::new()));
         let pagination = pagination::compile(r, &context, &secrets)?;
-        // The CDK takes a list of routers as their cross product; a list of one is that
+        // A list of routers is their cross product; a list of one is that
         // router, and a longer one becomes a `Product` of up to four routers.
         let partition = match r.get("partition_router") {
-            // An empty list is no router, as the CDK's `default: []` is.
+            // An empty list is no router.
             None => None,
             Some(Value::Array(list)) if list.is_empty() => None,
             Some(Value::Array(list)) if list.len() > 1 => {
@@ -748,7 +748,7 @@ pub(super) fn compile_with_declarations(
             })
             .transpose()?
             .flatten();
-        // The CDK passes a stream's schema on as written and never validates records against it, so
+        // A stream's schema is passed on as written and records are never validated against it, so
         // a schema that is not valid JSON Schema (a provider writes `int` and
         // `timestamp_without_timezone` as types) leaves the stream with no record validator.
         let schema = schema_document
@@ -809,7 +809,7 @@ pub(super) fn compile_with_declarations(
         {
             return Err(ExecutionError::Unsupported);
         }
-        // The CDK's default `PaginationTracker` resets to the first page, with no record limit.
+        // The default pagination reset restarts at the first page, with no record limit.
         let pagination_reset = pagination_reset.or_else(|| {
             rules
                 .iter()

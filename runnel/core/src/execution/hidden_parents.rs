@@ -1,5 +1,5 @@
 //! A parent stream written inline in a `SubstreamPartitionRouter` that no entry of `streams`
-//! declares (or declares differently): the CDK builds it from the inline definition and never
+//! declares (or declares differently): it is built from the inline definition and never
 //! lists it. Compilation reads parents by stream index, so each such parent becomes one more
 //! entry of the compiled list, reachable only from the router that names it. The catalog,
 //! discovery and validation read the source as written and never see these entries.

@@ -197,7 +197,7 @@ fn evaluate(
 }
 
 fn number(value: Value) -> Option<f64> {
-    // CDK renders, literal-evaluates when possible, then calls Python float().
+    // The header template renders, is literal-evaluated when possible, then goes through Python float().
     let value = match value {
         Value::String(text) => python_literal(text.trim())
             .or_else(|| python_scalar_literal(text.trim()))

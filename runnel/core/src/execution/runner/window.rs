@@ -102,7 +102,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                 more = true;
                 break;
             }
-            // As the CDK walks them: each window ends one granularity before the next begins,
+            // Each window ends one granularity before the next begins,
             // and the next begins at `begin + step`, whatever the granularity is made of.
             let next = if let Some(step) = cursor.step {
                 Some(
@@ -167,7 +167,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
 }
 
 /// One lower-bound calculation for request windows and local filtering. Calendar months
-/// precede the fixed span, as in the pinned CDK's isodate arithmetic. This never mutates state.
+/// precede the fixed span, as in ISO 8601 date arithmetic. This never mutates state.
 fn lookback_start(
     cursor: &Cursor,
     configured_start: DateTime<Utc>,

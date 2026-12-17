@@ -30,7 +30,7 @@ beginning with `__` is refused. `config` is read only as `config['k']`, `config.
 or `'k' in config`, the same keys the native grammar names for the secret check; `config` passed on whole,
 `config[name]`, `config.items()`, `config.keys()`, `config.values()` and a loop over `config` are refused.
 
-## Functions (the CDK's macros)
+## Functions
 
 `now_utc`, `today_utc`, `today_with_timezone`, `day_delta` and `generate_uuid` read the clock or a random
 value and are absent from a record environment (an event's key, condition and attributes), which has only
@@ -39,7 +39,7 @@ value and are absent from a record environment (an event's key, condition and at
 
 ## Filters
 
-CDK: `hash`, `base64encode`, `base64decode`, `base64binascii_decode`, `string`, `regex_search`,
+Runnel filters: `hash`, `base64encode`, `base64decode`, `base64binascii_decode`, `string`, `regex_search`,
 `regex_replace`, `hmac`. Jinja: `default`, `d`, `abs`, `int`, `float`, `length`, `count`, `lower`,
 `upper`, `capitalize`, `title`, `trim`, `replace`, `first`, `last`, `list`, `reverse`, `join`, `sum`,
 `min`, `max`, `round`, `sort`, `unique`, `items`, `attr`, `tojson`, `urlencode`, `map`, `select`,
@@ -69,7 +69,7 @@ signed 64-bit range in a value a template reads makes the evaluation refuse; it 
 
 ## What is checked offline, and what is not
 
-The reader checks every name, and the number of arguments of the CDK's macros, the CDK's filters and the
+The reader checks every name, and the number of arguments of the template functions and filters Runnel supports and of the
 Python methods (`'a'.zfill()` and `response.get('a', {}, 1)` are refused at validation). The arguments of the
 Jinja filters and tests, and the kinds of the values, are checked when the template is evaluated, and a
 failure there is the template error. The interpreter this engine replaced checked every call signature

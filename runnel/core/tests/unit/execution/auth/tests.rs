@@ -330,8 +330,8 @@ fn an_oauth_client_id_may_be_a_plain_config_value_but_the_secret_may_not() {
 }
 
 #[test]
-fn an_empty_refresh_token_is_sent_empty_as_the_cdk_sends_it() {
-    // auth0: `refresh_token: ""` beside a plain client ID and a secret; the CDK's standard
+fn an_empty_refresh_token_is_sent_empty() {
+    // auth0: `refresh_token: ""` beside a plain client ID and a secret; the standard
     // arguments always carry the field, and `requests` writes it with no value.
     let auth = json!({
         "type":"OAuthAuthenticator",
@@ -501,7 +501,7 @@ fn oauth_client_credentials_grant_sends_scopes_and_extras() {
         "client_secret":"{{ config['client_secret'] }}",
         "token_refresh_endpoint":"https://auth.example.invalid/{{ config['tenant'] }}/token",
         "scopes":["read","write"],
-        // The standard fields win over extras of the same name, as in the CDK.
+        // The standard fields win over extras of the same name.
         "refresh_request_body":{"audience":"https://api.example.invalid","grant_type":"other","limit":5},
         "refresh_request_headers":{"X-Tenant":"{{ config['tenant'] }}","Content-Type":"application/x-www-form-urlencoded"},
         "access_token_name":"token",
@@ -514,7 +514,7 @@ fn oauth_client_credentials_grant_sends_scopes_and_extras() {
     });
     let plan = plan(auth, &["client_id", "client_secret"]);
     let clock = TestClock::default();
-    // The CDK finds token fields in nested objects too.
+    // Token fields are found in nested objects too.
     let mut http = Http::new(
         &clock,
         vec![
@@ -1523,7 +1523,7 @@ fn oauth_reads_its_credentials_from_leaves_of_an_object_field() {
 
 #[test]
 fn a_selective_authenticator_drops_a_stream_name_pasted_into_it() {
-    // lever-hiring: `name: opportunities` beside the selection, which the CDK never reads.
+    // lever-hiring: `name: opportunities` beside the selection, which is never read.
     let selective = |extra: (&str, Value)| {
         let mut a = json!({
             "type":"SelectiveAuthenticator",

@@ -566,7 +566,7 @@ impl Expr {
                     Filter::Str => match value {
                         Value::Null => "None".into(),
                         Value::Bool(flag) => (if flag { "True" } else { "False" }).into(),
-                        // The CDK's `string` of a list or a dict is the JSON text Python writes.
+                        // `string` of a list or a dict is the JSON text Python writes.
                         other @ (Value::Array(_) | Value::Object(_)) => {
                             crate::pycompat::json_dumps(&other).into()
                         }

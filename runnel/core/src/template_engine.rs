@@ -35,7 +35,7 @@ pub(crate) const MAX_TEXT_BYTES: usize = 64 * 1024;
 /// What a template may call.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Profile {
-    /// A request, a response or a record transformation: the CDK's macros, clock included.
+    /// A request, a response or a record transformation: the template functions, clock included.
     Request,
     /// A template over a record alone (an event's key, condition and attributes): no clock and no
     /// random macro is registered.
@@ -55,7 +55,7 @@ pub(crate) enum Refusal {
 /// Why a render failed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Failure {
-    /// A name or key that is not there, used as if it were: the CDK reads it as "no value".
+    /// A name or key that is not there, used as if it were: it reads as "no value".
     Undefined,
     /// The render spent its fuel, or built more than the limits allow.
     Budget,

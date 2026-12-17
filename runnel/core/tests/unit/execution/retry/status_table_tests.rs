@@ -281,11 +281,11 @@ pub(super) fn ok_step() -> Step {
     reply(200, &[], PAGE)
 }
 
-// --- Statuses the CDK retries and the owner keeps ---------------------------------------------
+// --- Statuses the fallback retries and the owner keeps ---------------------------------------------
 
 #[test]
-fn h23_h25_h30_h31_h32_h38_statuses_the_cdk_retries_stay_retried() {
-    // 406, 409, 411, 412, 422, 423, 425 and 501 are not in the CDK's default mapping, so they
+fn h23_h25_h30_h31_h32_h38_fallback_statuses_stay_retried() {
+    // 406, 409, 411, 412, 422, 423, 425 and 501 are not in the default mapping, so they
     // take its RETRY / system_error fallback.
     for status in [406, 409, 411, 412, 422, 423, 425, 501] {
         let run = drive(Some(fast()), vec![error_reply(status), ok_step()]);
@@ -497,7 +497,7 @@ fn h50_a_gzip_body_that_does_not_decompress_fails_as_a_response_error_without_re
 
 #[test]
 fn h51_the_content_type_header_does_not_decide_whether_a_body_is_read() {
-    // Valid JSON under a wrong content type is read, as the CDK reads it.
+    // Valid JSON under a wrong content type is read.
     let run = drive(
         None,
         vec![reply(200, &[("content-type", "text/html")], PAGE)],
@@ -667,16 +667,16 @@ fn h57_a_post_request_is_retried_like_a_get_and_sends_its_body_again() {
 
 #[test]
 fn h66_error_message_contains_matches_the_raw_body_not_a_parsed_message() {
-    // The CDK matches a message parsed from known JSON keys. Runnel matches the text anywhere in
+    // A parsed message from known JSON keys would match narrower. Runnel matches the text anywhere in
     // the body: in another field, in a body that is not JSON, in text a server echoes back. This
-    // is documented in `docs/compatibility/http-error-conformance.md` and is wider than the CDK.
+    // is documented in `docs/compatibility/http-error-conformance.md` and is wider than a parsed message.
     let handler = json!({"type":"DefaultErrorHandler","max_retries":2,
         "response_filters":[{"type":"HttpResponseFilter","error_message_contains":"rate limit",
             "action":"RATE_LIMITED"}],
         "backoff_strategies":[{"type":"ConstantBackoffStrategy","backoff_time_in_seconds":1}]});
     for (body, matched) in [
         (r#"{"message":"rate limit reached"}"#, true),
-        // Not in a message field: the CDK would not match this.
+        // Not in a message field: a parsed message would not match this.
         (r#"{"detail":"rate limit","message":"ok"}"#, true),
         (r#"{"request":{"echo":"a rate limit"}}"#, true),
         ("<html><body>rate limit</body></html>", true),

@@ -178,7 +178,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             body: page.json,
             headers: page.headers,
             last_record: page.last_record,
-            // CDK count strategies inspect the extractor, before RecordFilter/client-side
+            // Count strategies inspect the extractor, before the record filter and client-side
             // filtering. A full raw page must continue even when every record is dropped.
             records: page.records,
             base: &base,

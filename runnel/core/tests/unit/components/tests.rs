@@ -75,7 +75,7 @@ fn dpath_config_validation_checks_json_schema_and_skips_missing_paths() {
         missing.as_object().unwrap(),
         &mut errors,
     );
-    assert!(errors.is_empty(), "missing paths are skipped like the CDK");
+    assert!(errors.is_empty(), "missing paths are skipped");
 }
 
 #[test]

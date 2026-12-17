@@ -42,7 +42,7 @@ pub(super) enum Partition {
         deduplicate: bool,
         /// The second parent onward, as `(stream index, parent key)`.
         others: Vec<(usize, String)>,
-        /// As for `Parent`; each path reads as the list of its values over the group, as the CDK's
+        /// As for `Parent`; each path reads as the list of its values over the group, as the
         /// grouped slice carries them.
         extras: Vec<Vec<Vec<String>>>,
     },
@@ -161,7 +161,7 @@ const CURSOR_DATETIME_FORMATS: &[&str] = &[
     "%Y",
     "%d/%m/%Y %H:%M",
     "%Y-%m-%d %H:%M",
-    // The CDK's epoch milliseconds: read from a record, written into a request.
+    // Epoch milliseconds: read from a record, written into a request.
     "%ms",
     "%Y-%m-%dT%H:%M:%SZ",
     "%s",
@@ -203,7 +203,7 @@ fn split_literal(format: &str) -> Option<(&str, &str, &str)> {
 
 /// Whether a cursor may write, and read, dates in this format.
 fn cursor_format_ok(format: &str) -> bool {
-    // `%_ms` is the CDK's three-digit milliseconds: read as `%f`, written as `%3f`.
+    // `%_ms` is three-digit milliseconds: read as `%f`, written as `%3f`.
     let format = format.replace("%_ms", "%f");
     !CURSOR_READ_ONLY_FORMATS.contains(&format.as_str())
         && (CURSOR_DATETIME_FORMATS.contains(&format.as_str()) || split_literal(&format).is_some())
@@ -234,11 +234,11 @@ pub(super) struct Cursor {
     pub(super) start_value: Option<Value>,
     /// `is_client_side_incremental`: the API returns everything, so the client keeps the
     /// records from the committed cursor minus lookback (floored at the configured start)
-    /// to the end date (or now), as the CDK's client-side incremental filter does.
+    /// to the end date (or now), as the client-side incremental filter does.
     pub(super) client_side: bool,
     /// `is_data_feed`: the API lists the newest records first, so the client drops the records
     /// before the lookback boundary (the same window) and stops paging at the first page
-    /// that ends before it, as the CDK's stop-condition decorator does.
+    /// that ends before it, as the stop-condition decorator does.
     pub(super) data_feed: bool,
     /// `is_compare_strictly`: a window whose start equals the end is not requested.
     pub(super) compare_strictly: bool,
@@ -285,7 +285,7 @@ fn lookback_window(s: &str) -> Result<(u32, chrono::Duration)> {
 }
 
 /// A start or end date: a `datetime` template, clamped to `min_datetime` and `max_datetime`
-/// when a `MinMaxDatetime` declares them (the lower bound first, as the CDK does).
+/// when a `MinMaxDatetime` declares them (the lower bound first).
 #[derive(Clone)]
 pub(super) struct Bound {
     value: Template,
@@ -394,7 +394,7 @@ pub(super) fn cursor(v: &Value, context: &Context<'_>) -> Result<Cursor> {
         Some(Value::Bool(true)) => true,
         Some(_) => return Err(ExecutionError::Configuration),
     };
-    // The CDK names the slice's bounds `partition_field_start or "start_time"`: an empty text or the
+    // The slice's bounds are named `partition_field_start or "start_time"`: an empty text or the
     // default name changes nothing, and any other name would rename what a template reads.
     for (key, default) in [
         ("partition_field_start", "start_time"),
@@ -436,7 +436,7 @@ pub(super) fn cursor(v: &Value, context: &Context<'_>) -> Result<Cursor> {
             }
         })
         .transpose()?;
-    // A zero granularity (`PT0S`) is the CDK's way to make adjacent windows share a boundary.
+    // A zero granularity (`PT0S`) makes adjacent windows share a boundary.
     let granularity = v
         .get("cursor_granularity")
         .map(|s| {
@@ -493,7 +493,7 @@ pub(super) fn cursor(v: &Value, context: &Context<'_>) -> Result<Cursor> {
                         .collect()
                 })
                 .unwrap_or_default();
-            // The CDK's state converter appends `datetime_format` to the formats it reads,
+            // The state converter appends `datetime_format` to the formats it reads,
             // so a state it wrote reads back whatever the records look like.
             if !formats.contains(&format) {
                 formats.push(format.clone());
@@ -503,7 +503,7 @@ pub(super) fn cursor(v: &Value, context: &Context<'_>) -> Result<Cursor> {
         start: date_template(&v["start_datetime"])?,
         end: v.get("end_datetime").map(date_template).transpose()?,
         // Python's `%f` is six digits of microseconds; chrono's is nine.
-        // The CDK's `%_ms` is three digits of milliseconds.
+        // `%_ms` is three digits of milliseconds.
         format: format.replace("%_ms", "%3f").replace("%f", "%6f"),
         step,
         granularity: granularity.map_or(chrono::Duration::seconds(1), |(_, span)| span),
@@ -888,7 +888,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             if cursor.kind == CursorKind::Incrementing {
                 let mut best_value = best.as_ref().map(integer_cursor_value).transpose()?;
                 for record in records {
-                    // As the CDK's cursor observes a record: one without a readable cursor value is
+                    // A record without a readable cursor value is
                     // still emitted, but does not move the state.
                     let Some(value) = record.get(&cursor.field).filter(|value| !value.is_null())
                     else {
@@ -908,7 +908,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                     .map(|value| parse_cursor_datetime(cursor, value))
                     .transpose()?;
                 for record in records {
-                    // As the CDK's cursor observes a record: one without a readable cursor value is
+                    // A record without a readable cursor value is
                     // still emitted, but does not move the state.
                     let Some(value) = record.get(&cursor.field).filter(|value| !value.is_null())
                     else {
@@ -947,7 +947,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
         if cursor.kind == CursorKind::Incrementing {
             let mut best_value = best.as_ref().map(integer_cursor_value).transpose()?;
             for record in records {
-                // As the CDK's cursor observes a record: one without a readable cursor value is
+                // A record without a readable cursor value is
                 // still emitted, but does not move the state.
                 let Some(value) = record.get(&cursor.field).filter(|value| !value.is_null()) else {
                     continue;
@@ -972,7 +972,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             .map(|value| parse_cursor_datetime(cursor, value))
             .transpose()?;
         for record in records {
-            // As the CDK's cursor observes a record: one without a readable cursor value is
+            // A record without a readable cursor value is
             // still emitted, but does not move the state.
             let Some(value) = record.get(&cursor.field).filter(|value| !value.is_null()) else {
                 continue;
@@ -999,7 +999,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
 /// the ones whose cursor is oldest, never the partition being read. A dropped partition is read
 /// again from the start date when it next appears: records may repeat (an `append_deduped`
 /// destination keeps one per key), but none is skipped, where a map past the bound used to fail
-/// every run. The CDK also drops its oldest partitions past its own limit.
+/// every run.
 ///
 /// Returns what it dropped by reason (see [`PartitionEvictions`]), and fails with
 /// [`PartitionStateError::Budget`] when what must be kept does not fit by itself.

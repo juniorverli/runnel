@@ -24,7 +24,7 @@ fn triage_reddit_ads_json_schema_property_fragments_in_definitions() {
 }
 
 /// apify-dataset writes `request_options_provider: {request_headers: {User-Agent: Example}}` on
-/// its `HttpRequester`. The CDK's requester has no such field in the manifest (the Python
+/// its `HttpRequester`. The requester has no such field in the manifest (the Python
 /// dataclass has one that the factory never fills), so it sends no such header. A plain
 /// literal is dropped; a template in it is still audited.
 #[test]
@@ -47,8 +47,8 @@ fn a_request_options_provider_written_on_a_requester_is_inert_as_a_plain_literal
     }
 }
 
-/// A matcher whose `url_base` holds a template (such as `"{{ config['subdomain'] }}"`) is read by
-/// the CDK as text and never as a template, so it is no executable field: the audit leaves it to
+/// A matcher whose `url_base` holds a template (such as `"{{ config['subdomain'] }}"`) is read
+/// as text and never as a template, so it is no executable field: the audit leaves it to
 /// the budget's own check (see `execution::budget`), which reads it as a matcher that matches nothing.
 #[test]
 fn an_api_budget_matcher_is_text_to_the_audit() {

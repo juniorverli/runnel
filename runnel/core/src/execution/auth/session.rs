@@ -13,8 +13,8 @@
 //! `LegacySessionTokenAuthenticator` uses its pre-defined `session_token`
 //! after one GET of `validate_session_url` succeeds, or, when there is none
 //! or it answers 401, POSTs `{"username", "password"}` as JSON to
-//! `login_url`; both paths join the requester's base URL as the CDK
-//! concatenates them. The token is sent in `header`.
+//! `login_url`; both paths join the requester's base URL by plain
+//! concatenation. The token is sent in `header`.
 //!
 //! Every login request goes through the run's `HttpPort` inside its budgets;
 //! tokens live only in memory, and failures are value-free
@@ -36,7 +36,7 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// The `SessionTokenAuthenticator` fields of the pinned CDK v7.32.0 schema.
+/// The `SessionTokenAuthenticator` fields of the `runnel/v1` manifest schema.
 pub(crate) const SESSION_FIELDS: &[&str] = &[
     "login_requester",
     "session_token_path",
@@ -61,7 +61,7 @@ const LOGIN_FIELDS: &[&str] = &[
     "read_timeout_in_seconds",
     "use_tcp_keepalive",
 ];
-/// The `LegacySessionTokenAuthenticator` fields of the pinned schema.
+/// The `LegacySessionTokenAuthenticator` fields of the `runnel/v1` manifest schema.
 pub(crate) const LEGACY_FIELDS: &[&str] = &[
     "header",
     "login_url",
@@ -134,7 +134,7 @@ impl TokenTemplate {
 
     /// Whether `text` carries no literal credential: exactly
     /// `{{ session_token }}`, optionally after one fixed authorization
-    /// scheme (`Bearer `, `Token `, `Session `), as in the CDK's examples.
+    /// scheme (`Bearer `, `Token `, `Session `).
     /// Any other literal text is scanned as a possible inline secret.
     pub(crate) fn plain(text: &str) -> bool {
         let rest = ["Bearer ", "Token ", "Session "]
@@ -579,7 +579,7 @@ fn login(
 
 /// The login body: `request_body_json`, `request_body_data` (a form) or a typed `request_body`
 /// (`RequestBodyJsonObject` or `RequestBodyUrlEncodedForm`), only one of them, and every value a
-/// template over config. An empty object sends no body, as the CDK sends none for a falsy one.
+/// template over config. An empty object sends no body.
 fn login_body(
     object: &Map<String, Value>,
 ) -> std::result::Result<(Option<BodyValue>, bool), AuthIssue> {
@@ -707,7 +707,7 @@ pub(in crate::execution) fn check(
     })
 }
 
-/// A legacy session URL: the CDK's `f"{api_url}{path}"` string join, kept
+/// A legacy session URL: a plain string join of the base and the path, kept
 /// on the base's scheme, host, and port. Both templates render from
 /// non-secret, URL-component-safe config. The join must meet at a `/` (the
 /// base ends with one or the path starts with one), and the path may not
@@ -752,7 +752,7 @@ fn legacy_url(
 }
 
 /// The shared `LegacySessionTokenAuthenticator` check. `base` is the
-/// requester's `url` or `url_base` template, which the CDK prefixes to
+/// requester's `url` or `url_base` template, which is prefixed to
 /// `login_url` and `validate_session_url`.
 pub(in crate::execution) fn check_legacy(
     a: &Value,

@@ -5,7 +5,7 @@ use std::path::Path;
 #[test]
 fn extension_class_in_a_published_manifest_is_forbidden() {
     // The raw `custom` authenticator is the one place a native manifest carries a component object
-    // of the pinned CDK, so it is where a published manifest could name a Runnel extension class.
+    // of the component graph, so it is where a published manifest could name a Runnel extension class.
     let mut manifest = json!({
         "api_version": "runnel/v1", "kind": "manifest", "id": "items", "version": "1.0.0",
         "base_url": "https://example.com/",

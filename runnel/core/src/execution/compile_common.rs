@@ -57,7 +57,7 @@ pub(super) fn option(v: &Value) -> Result<OptionField> {
     fields_of(v, "RequestOption")?;
     match v["inject_into"].as_str() {
         Some("body_json") => return body_option(v),
-        // The CDK's form-body injection names one top-level field.
+        // The form-body injection names one top-level field.
         Some("body_data") if v.get("field_path").is_none() => {
             return body_option(v).map(|o| OptionField { form: true, ..o });
         }
@@ -166,7 +166,7 @@ pub(super) fn content_type_conflicts(q: &Value, expected: &str, json: bool) -> b
 }
 
 /// An API key in a form puts the body in form encoding; beside a JSON or text body it is a
-/// conflict the CDK would also have (the key would be in the wrong format).
+/// conflict as well (the key would be in the wrong format).
 pub(super) fn form_key_format(
     auth: &Option<super::auth::Authenticator>,
     has_body: bool,

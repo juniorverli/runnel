@@ -2,7 +2,7 @@
 use serde_json::Value;
 
 /// Drop the repeated entries of every `type` list (`["null", "null"]`), which the JSON Schema
-/// metaschema refuses and the CDK passes on unchecked.
+/// metaschema refuses and a stream's schema is otherwise passed on unchecked.
 pub(crate) fn dedupe_types(schema: &mut Value) {
     match schema {
         Value::Object(object) => {

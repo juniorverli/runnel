@@ -247,7 +247,7 @@ fn rewrite_async_templates(
                 let (original_expression, tail) =
                     after.split_once("}}").ok_or(ExecutionError::Unsupported)?;
                 let expression = original_expression.trim();
-                // The CDK also hands the slice the responses under `extra_fields`
+                // The slice also carries the responses under `extra_fields`
                 // (`stream_slice.extra_fields.polling_response.data.id`, one provider).
                 let expression = ["creation_response", "polling_response"]
                     .into_iter()

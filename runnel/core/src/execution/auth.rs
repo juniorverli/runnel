@@ -96,7 +96,7 @@ pub(crate) fn password_placeholder(text: &str) -> bool {
 }
 
 /// Whether a password reads a config key the pipeline neither maps to a secret nor sets
-/// (for example `{{ config['unused_password'] }}`): the CDK renders an undefined name as empty
+/// (for example `{{ config['unused_password'] }}`): an undefined name renders as empty
 /// text, so the password is empty. A key that is set stays a credential and needs its mapping.
 pub(crate) fn undefined_password(
     text: &str,

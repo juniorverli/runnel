@@ -25,7 +25,7 @@ use chrono::{DateTime, NaiveDate, Utc};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// The `OAuthAuthenticator` fields of the pinned CDK v7.45.0 schema that
+/// The `OAuthAuthenticator` fields of the `runnel/v1` manifest schema that
 /// Runnel runs. Every other field (`token_expiry_date`) is rejected.
 pub(crate) const OAUTH_FIELDS: &[&str] = &[
     "client_id_name",
@@ -60,7 +60,7 @@ const UPDATER_FIELDS: &[&str] = &[
     "access_token_config_path",
     "refresh_token_config_path",
     "token_expiry_date_config_path",
-    // The CDK's updater also carries the deprecated error classifier fields.
+    // The updater also carries the deprecated error classifier fields.
     "refresh_token_error_status_codes",
     "refresh_token_error_key",
     "refresh_token_error_values",
@@ -75,7 +75,7 @@ pub(crate) struct Updater {
     pub(crate) key: String,
 }
 
-/// How deep the token response is searched for its fields, as in the CDK.
+/// How deep the token response is searched for its fields.
 const MAX_SEARCH_DEPTH: usize = 5;
 pub(in crate::execution) const FORM_CONTENT_TYPE: &str = "application/x-www-form-urlencoded";
 
@@ -154,7 +154,7 @@ impl Refresh {
 
     /// The token request: the standard fields, then `scopes` (one pair per
     /// scope), then `refresh_request_body` extras the standard fields do not
-    /// already set, as the CDK builds it.
+    /// already set.
     fn request(&self, context: &Context<'_>) -> Result<HttpRequest> {
         let credential = |key: &str| {
             if key.is_empty() {
@@ -163,7 +163,7 @@ impl Refresh {
             scalar(crate::secret_paths::lookup(context.config, key).ok_or(ExecutionError::Secret)?)
         };
         if let Some(assertion) = &self.assertion {
-            // The CDK sends the JWT-bearer grant and the signed assertion, and nothing else.
+            // The JWT-bearer grant sends the grant type and the signed assertion, and nothing else.
             let signed = assertion.sign(context, context.now)?;
             let pairs = [
                 (
@@ -355,7 +355,7 @@ pub(crate) fn oauth_form(a: &Value, inert: &[&str]) -> std::result::Result<OAuth
         };
     }
     // The JWT-bearer flow: the assertion is a `JwtAuthenticator`, and the client fields and
-    // the `grant_type` are not read (the CDK sends only the bearer grant and the assertion).
+    // the `grant_type` are not read (only the bearer grant and the assertion are sent).
     // An assertion the flag does not enable would never be sent: refuse it.
     if a.get("profile_assertion").is_some()
         && a.get("use_profile_assertion") != Some(&Value::Bool(true))
@@ -377,7 +377,7 @@ pub(crate) fn oauth_form(a: &Value, inert: &[&str]) -> std::result::Result<OAuth
     match a.get("grant_type").map(Value::as_str) {
         None | Some(Some("refresh_token")) => Ok(OAuthForm::Grant { refresh: true }),
         // The password grant sends the standard client fields; the user's name and password
-        // travel in `refresh_request_body`, as the CDK sends them.
+        // travel in `refresh_request_body`.
         Some(Some("client_credentials" | "password")) => Ok(OAuthForm::Grant { refresh: false }),
         _ => Err(OAuthIssue::Unsupported),
     }
@@ -386,7 +386,7 @@ pub(crate) fn oauth_form(a: &Value, inert: &[&str]) -> std::result::Result<OAuth
 /// The `refresh_token_updater`, if declared. Validation and the compiler share this verdict.
 /// `is_leaf` answers whether a config key is exactly one secret reference (not an object that
 /// holds one). The updater needs the `refresh_token` grant, and its `refresh_token_config_path`
-/// (default `credentials.refresh_token`, as in the CDK) must be the key the grant reads, so the
+/// (default `credentials.refresh_token`) must be the key the grant reads, so the
 /// rotated token is the one the next refresh sends.
 pub(crate) fn oauth_updater(
     a: &Value,
@@ -456,7 +456,7 @@ pub(crate) fn oauth_credential(
     field: &str,
     is_secret: &dyn Fn(&str) -> bool,
 ) -> std::result::Result<String, OAuthIssue> {
-    // An empty `refresh_token` (auth0) is no credential: the CDK sends the field with no value.
+    // An empty `refresh_token` (auth0) is no credential: the field is sent with no value.
     if field == "refresh_token" && a.get(field).and_then(Value::as_str) == Some("") {
         return Ok(String::new());
     }
@@ -702,7 +702,7 @@ pub(in crate::execution) fn token_source(
         credential(field)?;
     }
     // An `Authorization` refresh header carries the client credentials, and
-    // the CDK then leaves them out of the form; the JWT-bearer grant has none.
+    // they stay out of the form; the JWT-bearer grant has none.
     let client = (oauth_authorization_header(a).is_none() && assertion.is_none())
         .then(|| {
             Ok::<_, ExecutionError>([
@@ -752,8 +752,8 @@ pub(in crate::execution) fn token_source(
 }
 
 /// Find `name` in the token response: at the top level first, then in
-/// nested objects and arrays, at most [`MAX_SEARCH_DEPTH`] levels down, as
-/// the CDK does. Nested objects are searched in key order.
+/// nested objects and arrays, at most [`MAX_SEARCH_DEPTH`] levels down.
+/// Nested objects are searched in key order.
 fn find<'a>(value: &'a Value, name: &str, depth: usize) -> Option<&'a Value> {
     if depth > MAX_SEARCH_DEPTH {
         return None;
@@ -786,7 +786,7 @@ fn whole_seconds(value: &Value) -> Option<i64> {
     whole.parse::<i64>().ok()
 }
 
-/// An expiry time as the CDK's `ab_datetime_parse` reads it, in UTC.
+/// An expiry time as the token response writes it, in UTC.
 fn parse_expiry(value: &Value) -> Option<DateTime<Utc>> {
     if let Some(seconds) = whole_seconds(value) {
         return DateTime::from_timestamp(seconds, 0);
@@ -828,9 +828,8 @@ pub(in crate::execution) fn expires_at(
         None => whole_seconds(value)
             .filter(|n| *n > 0)
             .map(|n| now + seconds(n.min(MAX_LIFETIME_SECS))),
-        // The CDK only requires the format to be present: the value is read by `ab_datetime_parse`
-        // (ISO 8601 with or without an offset, a date, or a Unix timestamp), whatever the format
-        // says.
+        // Only the presence of the format is required: the value is read as ISO 8601 with or
+        // without an offset, a date, or a Unix timestamp, whatever the format says.
         Some(_) => parse_expiry(value),
     };
     parsed

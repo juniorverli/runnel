@@ -36,7 +36,7 @@ impl OriginalSidecar {
 pub(in super::super) struct Batch {
     pub(in super::super) records: Vec<Value>,
     pub(in super::super) originals: OriginalSidecar,
-    /// Records a split reset drops that the CDK's selector would still yield.
+    /// Records a split reset drops that the selector would still yield.
     pub(in super::super) dropped_after_reset: usize,
     /// Records a repair dropped for lying outside its range.
     pub(in super::super) outside_range: usize,

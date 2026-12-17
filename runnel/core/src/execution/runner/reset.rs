@@ -9,10 +9,8 @@ use std::collections::BTreeMap;
 
 pub(super) type SplitWindows = (Map<String, Value>, Map<String, Value>);
 
-/// Where a `SPLIT_USING_CURSOR` reset restarts a window. As the CDK's
-/// `reduce_slice_range` does, the window restarts at the greatest cursor value
-/// read, inclusive, so the records at that value are requested again. Unlike
-/// the CDK, which emits them twice, Runnel drops each re-sent record whose
+/// Where a `SPLIT_USING_CURSOR` reset restarts a window. The window restarts at the greatest cursor value
+/// read, inclusive, so the records at that value are requested again. Runnel drops each re-sent record whose
 /// content it already emitted at that value, once per copy emitted: a record at
 /// the floor that was not read before the reset is kept.
 #[derive(Default, Clone)]

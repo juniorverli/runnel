@@ -79,7 +79,7 @@ fn lookup_collision_and_insert_agree_on_nested_paths() {
 }
 
 #[test]
-fn the_spec_names_its_secret_leaves_as_the_cdk_does() {
+fn the_spec_names_its_secret_leaves() {
     let spec = serde_json::json!({"type":"object","properties":{
         "api_key":{"type":"string","secret":true},
         "name":{"type":"string"},

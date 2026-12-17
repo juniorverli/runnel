@@ -175,7 +175,7 @@ impl RecordTransform {
     pub(super) fn compile(value: &Value) -> Result<Self> {
         let object = value.as_object().ok_or(ExecutionError::Configuration)?;
         // A stream's `$parameters` (`name`, `primary_key`, `path`) copied onto the transformation
-        // are inert: the CDK reads none of them there.
+        // are inert: none of them is read there.
         let cleaned: Map<String, Value> = object
             .iter()
             .filter(|(key, value)| {
@@ -436,7 +436,7 @@ impl RecordTransform {
         let object = record.as_object_mut().ok_or(ExecutionError::Response)?;
         let mut renamed = serde_json::Map::new();
         for (key, mut value) in std::mem::take(object) {
-            // Pinned CDK 7.32.0: `KeysToLower` renames the record's own keys
+            // `KeysToLower` renames the record's own keys
             // only; `KeysToSnakeCase` and `KeysReplace` also descend into nested
             // objects, never into arrays.
             if !matches!(self, Self::KeysToLower) && value.is_object() {

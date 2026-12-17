@@ -8,7 +8,7 @@
 use super::AuthIssue;
 use serde_json::{Map, Value};
 
-/// The `SelectiveAuthenticator` fields of the pinned CDK v7.32.0 schema.
+/// The `SelectiveAuthenticator` fields of the `runnel/v1` manifest schema.
 pub(crate) const SELECTIVE_FIELDS: &[&str] = &["authenticator_selection_path", "authenticators"];
 
 /// The children a selection may run.
@@ -33,7 +33,7 @@ pub(crate) fn selected<'a>(
     config: &Map<String, Value>,
 ) -> std::result::Result<(&'a str, &'a Value), AuthIssue> {
     let object = a.as_object().ok_or(AuthIssue::SelectiveUnsupported)?;
-    // A stream's `name` or `path` pasted in (lever-hiring) is dropped by the CDK, as elsewhere.
+    // A stream's `name` or `path` pasted in (lever-hiring) is dropped, as elsewhere.
     if object.iter().any(|(k, v)| {
         k != "type"
             && !SELECTIVE_FIELDS.contains(&k.as_str())
@@ -63,7 +63,7 @@ pub(crate) fn selected<'a>(
             return Err(AuthIssue::SelectionMissing);
         }
     }
-    // The CDK stringifies the selected value.
+    // The selected value is read as text.
     let name = match value {
         None | Some(Value::Null) => return Err(AuthIssue::SelectionMissing),
         Some(Value::String(name)) => name.clone(),

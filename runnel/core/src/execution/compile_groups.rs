@@ -53,7 +53,7 @@ pub(super) fn compile_stream_groups(
         }
     }
 
-    // The CDK rejects groups which contain both a stream and one of its
+    // A group is refused when it contains both a stream and one of its
     // ancestors: serializing those reads would deadlock dependency execution.
     for (child, _) in streams.indexed() {
         let Some(group_index) = membership[child] else {

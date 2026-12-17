@@ -76,7 +76,7 @@ fn d02_one_request_retries_at_most_five_times_whatever_the_manifest_declares() {
     // A manifest that asks for fewer keeps its own number.
     let run = drive(Some(flat(2)), steps());
     assert_eq!((run.requests(), run.retries()), (3, 2));
-    // The default handler declares the CDK's five.
+    // The default handler declares five.
     let run = drive_with(
         manifest(
             Some(json!({"type":"DefaultErrorHandler",
@@ -252,11 +252,11 @@ fn d06_a_retry_after_larger_than_the_remaining_budget_fails_the_request_at_once(
     assert_eq!(run.diagnostic().status, Some(503));
 }
 
-// --- H33: the default backoff is the pinned CDK's 1, 2, 4, 8, 16 seconds ---------------------------
+// --- H33: the default backoff is 1, 2, 4, 8, 16 seconds ---------------------------
 
 #[test]
 fn h33_the_default_backoff_waits_one_two_four_eight_seconds_and_the_next_does_not_fit() {
-    // No handler: the CDK's default handler. A persistent 503 retries at 1, 2, 4 and 8 s; the fifth
+    // No handler: the default handler. A persistent 503 retries at 1, 2, 4 and 8 s; the fifth
     // wait, 16 s, would take the total to 31 s, past the 30-second budget, so the run stops there.
     let steps = (0..8).map(|_| error_reply(503)).collect::<Vec<_>>();
     let run = drive(None, steps);

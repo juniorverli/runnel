@@ -4,7 +4,7 @@ use super::{Partition, StreamSlots};
 use serde_json::{Map, Value};
 
 /// The `parent_slice` a child's slice carries when its parent is itself partitioned: the
-/// parent's own partition fields, each read as a placeholder (the CDK nests it further).
+/// parent's own partition fields, each read as a placeholder (it nests further).
 pub(super) fn parent_slice_placeholder(
     streams: &StreamSlots,
     routers: &[&Partition],

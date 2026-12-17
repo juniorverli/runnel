@@ -395,11 +395,11 @@ fn a_parameter_fills_any_field_a_component_beneath_declares_and_nothing_else() {
             "record_selector":{"type":"RecordSelector","$parameters":bag,"extractor":{"type":"DpathExtractor","field_path":[]}}}}]})
     };
     // `name` is a real field of other components, but nothing under a record selector has
-    // it: the CDK fills nothing, and neither does Runnel (intercom writes this).
+    // it: nothing is filled there (intercom writes this).
     assert!(resolve(&with(json!({"name":"companies"}))).is_ok());
-    // A key that names no field anywhere sets an attribute nothing reads, as in the CDK.
+    // A key that names no field anywhere sets an attribute nothing reads.
     assert!(resolve(&with(json!({"unused_name":"x"}))).is_ok());
-    // A key a component beneath declares is filled there, as the CDK fills it.
+    // A key a component beneath declares is filled there.
     assert_eq!(
         resolve(&with(json!({"field_path":"x"}))).unwrap()["streams"][0]["retriever"]["record_selector"]
             ["extractor"]["field_path"],
@@ -550,7 +550,7 @@ fn oauth_messages_do_not_consume_or_substitute_inherited_parameters() {
 }
 
 #[test]
-fn named_parameters_fill_request_values_as_the_cdk_prints_them() {
+fn named_parameters_fill_request_values_as_text() {
     let source = |parameters: Value, requester: Value, condition: &str| {
         let mut requester = requester.as_object().cloned().unwrap();
         requester.insert("url_base".into(), json!("https://example.invalid/"));

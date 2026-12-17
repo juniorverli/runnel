@@ -1,5 +1,4 @@
-//! Reference: pinned CDK d51a6d9de0f6c5f8ae1c6a1cdbe4a0ddc97cd743,
-//! constant_backoff_strategy.py and exponential_backoff_strategy.py.
+//! Jitter bounds of the constant and the exponential backoff strategies.
 use super::super::rules;
 use super::*;
 use serde_json::Map;

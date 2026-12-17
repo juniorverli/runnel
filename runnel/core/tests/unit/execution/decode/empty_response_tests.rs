@@ -9,7 +9,7 @@ fn decode(decoder: &Decoder, body: &[u8]) -> super::Result<serde_json::Value> {
 
 #[test]
 fn zero_byte_json_is_an_empty_object_and_selects_no_records() {
-    // CDK v7.32.0 JsonDecoder yields {}; DpathExtractor drops empty objects.
+    // The JSON decoder yields {} for an empty body; the path extractor drops empty objects.
     let value = decode(&Decoder::Json, b"").unwrap();
     assert_eq!(value, json!({}));
     for path in [vec![], vec!["items".into()]] {
@@ -43,8 +43,8 @@ fn empty_objects_are_empty_pages_at_root_or_nested_path() {
 
 #[test]
 fn nonempty_invalid_json_still_fails() {
-    // Runnel deliberately retains strict JSON validation, unlike the CDK's
-    // historical catch-all fallback. Empty means zero bytes, not whitespace.
+    // Runnel deliberately retains strict JSON validation, with no
+    // catch-all fallback. Empty means zero bytes, not whitespace.
     for body in [
         b" ".as_slice(),
         b"\r\n\t",

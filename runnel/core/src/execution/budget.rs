@@ -5,10 +5,10 @@
 //! free, but only when the wait fits the time left before the run deadline
 //! (minus the reserved commit tail); otherwise the run fails before waiting.
 //! After each response, the matched policy is updated from the declared
-//! rate-limit headers and rate-limit status codes, as the CDK does.
+//! rate-limit headers and rate-limit status codes.
 //!
 //! Stream requests (retries included) are governed; auth endpoint requests
-//! are not, as in the CDK. Header values are never logged or reported.
+//! are not. Header values are never logged or reported.
 //!
 //! Validation ([`check_api_budget`]) and the compiler share [`api_budget`], so
 //! both reach one verdict.
@@ -45,7 +45,7 @@ const MAX_GROUP_ACQUIRE_ATTEMPTS: usize = 1024;
 const MAX_EPOCH_SECS: i64 = 253_402_300_799;
 /// Reset header values below this (2001-09-09T01:46:40Z as an epoch) are
 /// delta-seconds from now, as the IETF `RateLimit-Reset` draft and many
-/// providers send them. The CDK reads every value as an epoch time.
+/// providers send them. A value below this floor is read as delta-seconds.
 const MIN_EPOCH_SECS: i64 = 1_000_000_000;
 
 const BUDGET_FIELDS: &[&str] = &[
@@ -75,7 +75,7 @@ pub(super) struct ApiBudget {
 #[derive(Clone)]
 struct Policy {
     kind: Kind,
-    /// No matcher matches every request, as in the CDK.
+    /// No matcher matches every request.
     matchers: Vec<Matcher>,
 }
 
@@ -88,7 +88,7 @@ enum Kind {
 
 #[derive(Clone)]
 struct Matcher {
-    /// A matcher field that names a template: the CDK reads the text as written, so it equals no
+    /// A matcher field that names a template: the text is read as written, so it equals no
     /// request and the matcher matches nothing.
     never: bool,
     method: Option<String>,
@@ -341,7 +341,7 @@ fn matcher(
     {
         return Err(BudgetIssue::Matcher);
     }
-    // Matcher fields are literal: the CDK does not interpolate them. A field that names a template
+    // Matcher fields are literal: they are not interpolated. A field that names a template
     // (for example `url_base: "https://{{ config['subdomain'] }}/api/"`) is therefore text that
     // equals no request: the matcher matches nothing, and the field is not read further.
     let never = std::cell::Cell::new(false);
@@ -429,7 +429,7 @@ fn matcher(
 }
 
 impl Matcher {
-    /// The CDK's `HttpRequestRegexMatcher`: every declared part must match.
+    /// The request matcher: every declared part must match.
     fn matches(&self, request: &HttpRequest) -> bool {
         if self.never {
             return false;
@@ -516,7 +516,7 @@ enum Window {
 
 impl BudgetState {
     /// Fresh windows for a run that starts at `start`; a fixed window first
-    /// resets one period after it, as the CDK starts it at creation.
+    /// resets one period after it, counted from the window's creation.
     pub(super) fn new(budget: Option<&ApiBudget>, start: Duration) -> Self {
         let windows = budget
             .into_iter()
@@ -704,7 +704,7 @@ impl Window {
         }
     }
 
-    /// Adjust the window to the server's view, as the CDK's policies do.
+    /// Adjust the window to the server's view.
     fn update(
         &mut self,
         kind: &Kind,
@@ -726,7 +726,7 @@ impl Window {
                     *next_reset = reset;
                 }
             }
-            // The CDK syncs a moving window only from an exhausted count
+            // A moving window is synced only from an exhausted count
             // without a reset time. The hit is charged to the shortest rate,
             // in its own log: the least wait that honours it. Longer rates
             // keep their own counts, so one 429 never blocks a day-long window.
@@ -752,8 +752,8 @@ impl Window {
     }
 }
 
-/// A rate-limit header holding a non-negative integer, as the CDK's `int()`
-/// reads it. A malformed value is ignored.
+/// A rate-limit header holding a non-negative integer, read as
+/// a whole number. A malformed value is ignored.
 pub(super) fn integer_header(response: &HttpResponse, name: &str) -> Option<u64> {
     let value = response.headers.get(name)?.trim();
     if value.is_empty() || value.len() > 20 || !value.bytes().all(|b| b.is_ascii_digit()) {

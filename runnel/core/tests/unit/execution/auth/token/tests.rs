@@ -406,7 +406,7 @@ fn jwt_signs_with_the_declared_algorithm_claims_and_expiry() {
 }
 
 #[test]
-fn jwt_base64_secret_and_request_parameter_follow_the_cdk() {
+fn jwt_base64_secret_and_request_parameter_follow_the_manifest() {
     let mut auth = json!({"type":"JwtAuthenticator","secret_key":"{{ config['signing_key'] }}","algorithm":"HS256",
         "base64_encode_secret_key":true,
         "request_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"jwt"}});
@@ -417,7 +417,7 @@ fn jwt_base64_secret_and_request_parameter_follow_the_cdk() {
     run(&plan, &mut http, &clock, Secrets::default()).unwrap();
     let url = url::Url::parse(&http.sent[0].url).unwrap();
     let (_, token) = url.query_pairs().find(|(k, _)| k == "jwt").unwrap();
-    // The CDK signs with the base64 text of the secret.
+    // The signature uses the base64 text of the secret.
     let key = DecodingKey::from_secret(STANDARD.encode("CANARY-signing_key").as_bytes()).unwrap();
     let (header, claims) = verify(&token, &key, Algorithm::HS256);
     assert_eq!(header, json!({"alg":"HS256","typ":"JWT"}));
@@ -1186,7 +1186,7 @@ fn legacy_predefined_token_is_validated_once_and_sent() {
         vec![(200, json!({})), page(1), (200, json!({"items":[]}))],
     );
     run(&plan, &mut http, &clock, Secrets::default()).unwrap();
-    // The CDK concatenates the requester's base URL and the path.
+    // The requester's base URL and the path are concatenated.
     assert_eq!(
         http.sent[0].url,
         "https://api.example.invalid/v1/user/current"
@@ -1761,7 +1761,7 @@ fn legacy_urls_stay_on_the_requester_origin() {
     let all: &[&str] = &["session_token"];
     let unsafe_url = Some("RNL-AUTH-SESSION-ENDPOINT-UNSAFE");
     let mut cases = vec![
-        // The CDK string join is kept when it meets at a `/`.
+        // The plain string join is kept when it meets at a `/`.
         (
             on("https://api.example.invalid", token("/session", "/me")),
             all,

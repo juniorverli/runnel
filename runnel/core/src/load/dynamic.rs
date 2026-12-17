@@ -896,7 +896,7 @@ pub(super) fn resolve_config_stream_values(
             .cloned()
             .unwrap_or_default(),
     };
-    // No configured items is no generated stream, as in the CDK.
+    // No configured items is no generated stream.
     if values.len() > 256
         || values
             .iter()
@@ -979,7 +979,7 @@ pub(super) fn apply_component_mapping(
     // a record must stay text: one that carries template syntax would make the stream read the
     // config, so the generated stream is refused. A mapping that says `value_type: string` is
     // such a text (a native manifest's mappings all do); one that carries a whole structure from
-    // the list, with its own templates, is the author's own and stays as the CDK reads it.
+    // the list, with its own templates, is the author's own and stays.
     if mapping.get("value_type").and_then(Value::as_str) == Some("string")
         && raw_value.contains("components_values")
         && carries_template_syntax(&value)

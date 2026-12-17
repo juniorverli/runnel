@@ -859,7 +859,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
 
 /// What handing one batch of a page's records on produced.
 pub(super) struct Delivered {
-    /// What the record selector yielded, as the CDK's paginator counts it: the records kept
+    /// What the record selector yielded, as the paginator counts it: the records kept
     /// plus those a split reset dropped.
     pub(super) page_records: usize,
     pub(super) record_count: usize,
@@ -952,7 +952,7 @@ impl Judge<'_> {
                     }
                 }
             }
-            // The CDK's client-side filter drops a record outside the window
+            // The client-side filter drops a record outside the window
             // before the `record_filter` condition runs; a record with no
             // readable cursor value is kept.
             if let (Some(cursor), Some((from, to))) = (stream.cursor.as_ref(), client_window)
@@ -975,7 +975,7 @@ impl Judge<'_> {
                 page_size: None,
                 parameters: &stream.record_filter_parameters,
             };
-            // As the CDK reads a condition: a value that is not a boolean keeps
+            // A condition reads so: a value that is not a boolean keeps
             // the record unless it is empty, zero or null
             // (`record.get('permissionLevel')`).
             Ok(crate::expression::condition_holds(
@@ -1035,7 +1035,7 @@ impl Judge<'_> {
                 .map(|floor| parse_cursor_datetime(cursor, floor))
                 .transpose()?;
             // The paginator and the reset limit still count a dropped record,
-            // as the CDK counts every record its selector yields.
+            // as every record the selector yields is counted.
             if floor.is_some_and(|floor| candidate < floor) {
                 batch.dropped_after_reset += 1;
                 return Ok(());

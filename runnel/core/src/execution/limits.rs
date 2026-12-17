@@ -259,7 +259,7 @@ pub(crate) fn number_text_bytes(number: &serde_json::Number) -> usize {
 }
 
 /// The longest one request waits for its answer, so a server that stops answering cannot hold
-/// the run to its deadline. Runnel's own bound: the CDK's `requests` sets no read timeout.
+/// the run to its deadline. Runnel's own bound: an HTTP client sets no read timeout by default.
 pub(crate) const REQUEST_TIMEOUT: Duration = Duration::from_secs(300);
 
 impl Limits {

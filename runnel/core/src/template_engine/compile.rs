@@ -22,7 +22,7 @@ const MAX_NESTING: usize = 16;
 const MAX_EXPRESSION_DEPTH: usize = 64;
 const MAX_NODES: usize = 4096;
 
-/// The CDK's macros, which are the only functions a template may call.
+/// The template functions, which are the only functions a template may call.
 const MACROS: &[&str] = &[
     "now_utc",
     "today_utc",
@@ -184,7 +184,7 @@ const DICT_METHODS: &[&str] = &[
     "fromkeys",
 ];
 
-/// How many arguments (positional and keyword together) the CDK's macros and filters and the Python
+/// How many arguments (positional and keyword together) the template functions and filters and the Python
 /// methods take: the fewest and the most. A name not listed takes any number.
 const ARITY: &[(char, &str, usize, usize)] = &[
     // Macros.
@@ -199,7 +199,7 @@ const ARITY: &[(char, &str, usize, usize)] = &[
     ('f', "sanitize_url", 1, 1),
     ('f', "camel_case_to_snake_case", 1, 1),
     ('f', "generate_uuid", 0, 0),
-    // The CDK's filters.
+    // The template filters.
     ('F', "hash", 0, 2),
     ('F', "base64encode", 0, 0),
     ('F', "base64decode", 0, 0),
@@ -242,7 +242,7 @@ const ARITY: &[(char, &str, usize, usize)] = &[
     ('m', "total_seconds", 0, 0),
 ];
 
-/// Whether `args` fit the arity of the macro (`f`), CDK filter (`F`) or method (`m`) called `name`.
+/// Whether `args` fit the arity of the function (`f`), template filter (`F`) or method (`m`) called `name`.
 /// The Jinja filters take what the engine takes, and a name not listed takes any number.
 fn arity_ok(name: &str, args: &[CallArg<'_>], kind: char) -> bool {
     let (low, high) = ARITY

@@ -114,7 +114,7 @@ pub(crate) fn parse_document(
     };
     match parse_yaml(bytes, serde_saphyr::DuplicateKeyPolicy::Error) {
         Ok(value) => Ok(value),
-        // The CDK reads a repeated key without complaint. It is accepted only when keeping the
+        // A repeated key is no parse error for a YAML reader. It is accepted only when keeping the
         // first and keeping the last give the same document, so no parser can read it two ways.
         Err(_) => {
             let first = parse_yaml(bytes, serde_saphyr::DuplicateKeyPolicy::FirstWins)

@@ -282,7 +282,7 @@ pub(in crate::execution) fn render_safe(
         .and_then(|s| Template::parse(s).ok())
         .ok_or(EndpointIssue::Endpoint)?;
     let keys = template.config_keys();
-    // Filters and `if ... else` are the CDK's own Jinja (lever-hiring picks a sandbox endpoint
+    // Filters and `if ... else` are the template language's own (lever-hiring picks a sandbox endpoint
     // that way); every value they read is still vetted below and the rendered URL is checked.
     if !template.config_only() || template.reads_clock() || keys.iter().any(|k| is_secret(k)) {
         return Err(EndpointIssue::Endpoint);
