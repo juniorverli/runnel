@@ -8,7 +8,9 @@
 //! A small TCP relay sits between the destination and the server for the tests that kill a
 //! connection: it forwards bytes untouched until it sees the `COMMIT` of the publication
 //! transaction, then cuts the connection before the server hears it, or right after the server has
-//! it and before the client can read the answer.
+//! it and before the client can read the answer. One variant holds the `COMMIT` back until the run
+//! has begun to end itself as failed, so the commit lands in the middle of the recovery without any
+//! wait on the server's speed.
 
 #[path = "../../../dev/test-fixtures/src/pipeline.rs"]
 mod fixture_pipeline;
@@ -26,7 +28,7 @@ use std::io::{Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Barrier, Mutex};
+use std::sync::{Arc, Barrier, Condvar, Mutex};
 use std::time::Duration;
 
 const PASSWORD_REFERENCE: &str = "env:RUNNEL_TEST_MYSQL_PASSWORD";
@@ -667,6 +669,31 @@ enum Cut {
     BeforeCommit,
     /// Hand the `COMMIT` to the server, then close the client side before any answer is read.
     AfterCommitSent,
+    /// Close the client side at the `COMMIT` and keep the `COMMIT` from the server until the gate
+    /// opens, which happens when another connection prepares the update of the pointer. The server
+    /// then finishes the commit while that connection waits for the pointer's row.
+    AfterCommitHeld,
+}
+
+/// A latch the held `COMMIT` waits on. It opens once; a wait that nobody opens ends after a minute,
+/// so a broken run fails the test instead of hanging it.
+#[derive(Clone, Default)]
+struct Gate(Arc<(Mutex<bool>, Condvar)>);
+
+impl Gate {
+    fn open(&self) {
+        *self.0.0.lock().unwrap() = true;
+        self.0.1.notify_all();
+    }
+
+    fn wait(&self) {
+        let open = self.0.0.lock().unwrap();
+        let _ = self
+            .0
+            .1
+            .wait_timeout_while(open, Duration::from_secs(60), |open| !*open)
+            .unwrap();
+    }
 }
 
 struct Relay {
@@ -687,6 +714,7 @@ impl Relay {
     }
 
     fn start_with(cut: Cut, reachable_after_cut: bool) -> Self {
+        let gate = Gate::default();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let armed = Arc::new(AtomicBool::new(true));
@@ -702,7 +730,14 @@ impl Relay {
                     continue;
                 }
                 let server = TcpStream::connect(("127.0.0.1", server_port())).unwrap();
-                relay_connection(client, server, cut, armed_flag.clone(), fired_flag.clone());
+                relay_connection(
+                    client,
+                    server,
+                    cut,
+                    armed_flag.clone(),
+                    fired_flag.clone(),
+                    gate.clone(),
+                );
             }
         });
         Self {
@@ -712,6 +747,9 @@ impl Relay {
         }
     }
 }
+
+/// The start of the statement that moves the pointer, as it travels in a prepare packet.
+const UPDATE_POINTER: &[u8] = b"UPDATE runnel_control_objects SET bytes";
 
 /// One MySQL packet: the four byte header and its payload.
 fn packet(stream: &mut impl Read) -> std::io::Result<Vec<u8>> {
@@ -731,6 +769,7 @@ fn relay_connection(
     cut: Cut,
     armed: Arc<AtomicBool>,
     fired: Arc<AtomicBool>,
+    gate: Gate,
 ) {
     // Server to client: forwarded until the relay decides the client must not hear any more.
     let silenced = Arc::new(AtomicBool::new(false));
@@ -758,6 +797,15 @@ fn relay_connection(
         while let Ok(bytes) = packet(&mut from) {
             // Sequence number 0 starts a command; the handshake response has number 1.
             handshake_done |= bytes[3] == 0;
+            // After the cut, the first update of the pointer by another connection is the run
+            // ending itself as failed: the held `COMMIT` goes to the server then.
+            if fired.load(Ordering::SeqCst)
+                && bytes
+                    .windows(UPDATE_POINTER.len())
+                    .any(|window| window == UPDATE_POINTER)
+            {
+                gate.open();
+            }
             if handshake_done
                 && bytes.get(4..) == Some(b"\x03COMMIT")
                 && armed.swap(false, Ordering::SeqCst)
@@ -777,6 +825,14 @@ fn relay_connection(
                         // The server finishes the transaction it was handed; give it the time.
                         std::thread::sleep(Duration::from_secs(2));
                         let _ = server.shutdown(Shutdown::Both);
+                    }
+                    Cut::AfterCommitHeld => {
+                        silenced.store(true, Ordering::SeqCst);
+                        let _ = client.shutdown(Shutdown::Both);
+                        gate.wait();
+                        // The server's side stays open: the thread that reads its answer closes it.
+                        let _ = to.write_all(&bytes);
+                        let _ = to.flush();
                     }
                 }
                 return;
@@ -828,7 +884,8 @@ fn a_connection_killed_before_commit_leaves_no_rows_and_no_cursor() {
 #[ignore = "needs a disposable loopback MySQL: RUNNEL_TEST_MYSQL_DISPOSABLE=1, RUNNEL_TEST_MYSQL_PORT and RUNNEL_TEST_MYSQL_PASSWORD"]
 fn a_connection_killed_after_commit_was_sent_is_recovered_by_the_run_key() {
     let mut world = World::new("cutafter");
-    let relay = Relay::start(Cut::AfterCommitSent);
+    // The commit is still unfinished when the run looks for it, whatever the server's speed.
+    let relay = Relay::start(Cut::AfterCommitHeld);
     world.port = relay.port;
     let source = records(vec![record(1, "one"), record(2, "two")]);
     let loaded = world.load("append", &plain_properties(), &["id", "name"], false);
