@@ -444,13 +444,12 @@ fn native_files_land_only_from_allowed_origins() {
             "destination": {"manifest": "gcs", "config": {"bucket": "replace-with-your-bucket", "format": "parquet"}},
             "streams": [{
                 "name": "artifacts", "sync_mode": "full_refresh",
-                // The run holds `max_file_bytes` for every file in flight, and two workers start
-                // both records at once: with `max_run_bytes` equal to `max_file_bytes` the one
-                // that starts second is deferred, whichever it is. The room for two keeps this
-                // test about origins.
+                // The run holds `max_file_bytes` for every file in flight. With `max_run_bytes`
+                // equal to `max_file_bytes` there is room for one file, and a file the origin
+                // refuses must not take it: the allowed file lands in the same run.
                 "files": {
                     "allowed_origins": [FILE_ORIGIN], "content_types": ["audio/ogg"],
-                    "max_file_bytes": 1000, "max_run_bytes": 2000, "max_files_per_run": 10
+                    "max_file_bytes": 1000, "max_run_bytes": 1000, "max_files_per_run": 10
                 }
             }],
             "output": {"write_mode": "overwrite"}
