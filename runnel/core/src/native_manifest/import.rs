@@ -1176,6 +1176,12 @@ fn convert_types_mapping(mappings: &Value, path: &str) -> Result<Value, Diagnost
 mod tests {
     use super::*;
 
+    /// The conversion the importer runs: local references resolve first, as `import_airbyte` does,
+    /// so a source built with `$ref` converts the same here.
+    fn convert(source: &Value, id: &str) -> Result<Value, Diagnostic> {
+        super::convert(&manifest::resolve(source)?, id)
+    }
+
     #[test]
     fn refuses_components_outside_the_native_contract() {
         let cases = [

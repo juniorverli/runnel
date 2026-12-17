@@ -13,7 +13,9 @@ mod dynamic;
 mod files;
 #[cfg(feature = "airbyte-import")]
 mod import;
+mod incremental;
 mod job;
+mod partitions;
 mod records;
 mod retry;
 mod streaming;
@@ -21,6 +23,8 @@ mod streaming;
 use auth::*;
 #[cfg(feature = "airbyte-import")]
 pub use import::{import_airbyte, import_airbyte_file};
+use incremental::lower_incremental;
+use partitions::lower_partitions;
 use records::*;
 use retry::*;
 
@@ -1022,238 +1026,6 @@ fn response_expression(path: &Value) -> String {
     }
     expression.push_str(" }}");
     expression
-}
-
-fn lower_incremental(incremental: &Value, path: &str) -> Result<Value, Diagnostic> {
-    match incremental.get("type").and_then(Value::as_str) {
-        Some("incrementing_count") => {
-            allow_fields(
-                incremental,
-                path,
-                &["cursor_field", "start", "start_param", "inject_into"],
-            )?;
-            require_fields(incremental, path, &["cursor_field"])?;
-            if incremental.get("start").is_some_and(Value::is_object) {
-                return Err(invalid(
-                    format!("{path}/start"),
-                    "An incrementing_count cursor starts at a number.",
-                ));
-            }
-            if incremental.get("inject_into").is_some() && incremental.get("start_param").is_none()
-            {
-                return Err(invalid(
-                    format!("{path}/inject_into"),
-                    "inject_into applies to start_param; set start_param.",
-                ));
-            }
-            let mut cursor = json!({"type": "IncrementingCountCursor"});
-            copy_fields(
-                incremental,
-                &mut cursor,
-                &[("cursor_field", "cursor_field"), ("start", "start_value")],
-            );
-            if let Some(param) = incremental.get("start_param") {
-                let location = incremental["inject_into"]
-                    .as_str()
-                    .unwrap_or("request_parameter");
-                cursor["start_value_option"] = request_option(param, location);
-            }
-            return Ok(cursor);
-        }
-        Some("sync_token") => {
-            allow_fields(
-                incremental,
-                path,
-                &[
-                    "cursor_field",
-                    "token_path",
-                    "token_param",
-                    "completion_condition",
-                    "initial_token",
-                    "inject_into",
-                ],
-            )?;
-            require_fields(incremental, path, &["token_path", "token_param"])?;
-            let location = incremental["inject_into"]
-                .as_str()
-                .unwrap_or("request_parameter");
-            let mut cursor = json!({
-                "type": "SyncTokenCursor",
-                "token_option": request_option(&incremental["token_param"], location),
-            });
-            copy_fields(
-                incremental,
-                &mut cursor,
-                &[
-                    ("cursor_field", "cursor_field"),
-                    ("token_path", "token_path"),
-                    ("completion_condition", "completion_condition"),
-                    ("initial_token", "initial_token"),
-                ],
-            );
-            return Ok(cursor);
-        }
-        _ => {}
-    }
-    require_fields(incremental, path, &["cursor_field", "format", "start"])?;
-    refuse_fields(
-        incremental,
-        path,
-        &[
-            "token_path",
-            "token_param",
-            "completion_condition",
-            "initial_token",
-        ],
-    )?;
-    let mut cursor = json!({"type": "DatetimeBasedCursor"});
-    copy_fields(
-        incremental,
-        &mut cursor,
-        &[
-            ("cursor_field", "cursor_field"),
-            ("format", "datetime_format"),
-            ("read_formats", "cursor_datetime_formats"),
-            ("step", "step"),
-            ("granularity", "cursor_granularity"),
-            ("lookback", "lookback_window"),
-            ("is_data_feed", "is_data_feed"),
-            ("is_client_side_incremental", "is_client_side_incremental"),
-        ],
-    );
-    for (field, target) in [("start", "start_datetime"), ("end", "end_datetime")] {
-        if let Some(bound) = incremental.get(field) {
-            if bound.is_number() {
-                return Err(invalid(
-                    format!("{path}/{field}"),
-                    "A datetime cursor takes a date string or template; a number is for an incrementing_count cursor.",
-                ));
-            }
-            cursor[target] = if let Some(template) = bound.get("template") {
-                template.clone()
-            } else if bound.is_object() {
-                let mut definition =
-                    json!({"type": "MinMaxDatetime", "datetime": bound["datetime"]});
-                copy_fields(bound, &mut definition, &[("format", "datetime_format")]);
-                definition
-            } else {
-                json!({
-                    "type": "MinMaxDatetime", "datetime": bound, "datetime_format": incremental["format"]
-                })
-            };
-        }
-    }
-    let location = incremental["inject_into"]
-        .as_str()
-        .unwrap_or("request_parameter");
-    for (field, target) in [
-        ("start_param", "start_time_option"),
-        ("end_param", "end_time_option"),
-    ] {
-        if let Some(param) = incremental.get(field) {
-            cursor[target] = request_option(param, location);
-        }
-    }
-    Ok(cursor)
-}
-
-fn lower_partitions(
-    partitions: &Value,
-    streams: &[Value],
-    pointers: &[String],
-    hidden: &BTreeMap<String, Value>,
-    stream: &Value,
-    path: &str,
-) -> Result<Value, Diagnostic> {
-    if let Some(resolve) = partitions.get("resolve") {
-        if [
-            "values",
-            "param",
-            "partition_field",
-            "inject_into",
-            "group_size",
-            "deduplicate",
-        ]
-        .iter()
-        .any(|key| partitions.get(key).is_some())
-        {
-            return Err(invalid(
-                path,
-                "Choose resolved partitions, or static values with param, inject_into and group_size.",
-            ));
-        }
-        let mut found = streams
-            .iter()
-            .enumerate()
-            .filter(|(_, parent)| parent["name"] == resolve["parent_stream"]);
-        let parent = match (found.next(), resolve["parent_stream"].as_str()) {
-            (Some((index, parent)), _) => {
-                if found.next().is_some() || std::ptr::eq(parent, stream) {
-                    return Err(invalid(
-                        format!("{path}/resolve/parent_stream"),
-                        "Resolve must name a unique, different parent stream.",
-                    ));
-                }
-                json!({"$ref": pointers[index]})
-            }
-            (None, Some(name)) if hidden.contains_key(name) => hidden[name].clone(),
-            _ => {
-                return Err(invalid(
-                    format!("{path}/resolve/parent_stream"),
-                    "Parent stream is not declared in streams or parent_streams.",
-                ));
-            }
-        };
-        let mut config = json!({
-            "type": "ParentStreamConfig",
-            "stream": parent,
-            "parent_key": resolve["parent_key"],
-            "partition_field": resolve.get("partition_field").unwrap_or(&resolve["param"])
-        });
-        let location = resolve["inject_into"]
-            .as_str()
-            .unwrap_or("request_parameter");
-        if location != "path" {
-            config["request_option"] = request_option(&resolve["param"], location);
-        }
-        copy_fields(
-            resolve,
-            &mut config,
-            &[
-                ("incremental_dependency", "incremental_dependency"),
-                ("extra_fields", "extra_fields"),
-            ],
-        );
-        Ok(json!({"type": "SubstreamPartitionRouter", "parent_stream_configs": [config]}))
-    } else {
-        require_fields(partitions, path, &["values", "param"])?;
-        let location = partitions["inject_into"]
-            .as_str()
-            .unwrap_or("request_parameter");
-        if partitions.get("deduplicate").is_some() && partitions.get("group_size").is_none() {
-            return Err(invalid(
-                format!("{path}/deduplicate"),
-                "deduplicate applies to grouped partitions; set group_size.",
-            ));
-        }
-        let mut router = json!({
-            "type": "ListPartitionRouter", "values": partitions["values"],
-            "cursor_field": partitions.get("partition_field").unwrap_or(&partitions["param"]),
-        });
-        if location != "path" {
-            router["request_option"] = request_option(&partitions["param"], location);
-        }
-        if let Some(group_size) = partitions.get("group_size") {
-            let mut grouped = json!({
-                "type": "GroupingPartitionRouter",
-                "group_size": group_size,
-                "underlying_partition_router": router,
-            });
-            copy_fields(partitions, &mut grouped, &[("deduplicate", "deduplicate")]);
-            return Ok(grouped);
-        }
-        Ok(router)
-    }
 }
 
 #[cfg(test)]
