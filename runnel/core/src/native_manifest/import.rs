@@ -43,6 +43,17 @@ pub(super) fn unsupported(path: impl Into<String>) -> Diagnostic {
     )
 }
 
+/// A number the native form takes as an integer of at least 1, which the source wrote as a
+/// template or as something else: refused with the path of the value.
+pub(super) fn unsupported_integer(path: impl Into<String>) -> Diagnostic {
+    diagnostic(
+        "RNL-IMPORT-UNSUPPORTED",
+        "source",
+        path,
+        "The native form takes an integer of at least 1 here, not a template. Set the number in the source before importing.",
+    )
+}
+
 pub(super) fn convert(source: &Value, id: &str) -> Result<Value, Diagnostic> {
     kind(source, "DeclarativeSource", "")?;
     let no_streams = Vec::new();
@@ -842,6 +853,35 @@ fn convert_cursor(cursor: &Value, path: &str) -> Result<Value, Diagnostic> {
     Ok(native)
 }
 
+/// The native name of a paginator's request option: its field name, or the path of body keys it
+/// assigns (`field_path`, which the native form takes only for a JSON body). An option that has
+/// neither, both in a JSON body, or a path that is not one to eight names in the body is refused
+/// with the path of the offending key.
+fn option_name(option: &Value, path: &str) -> Result<Value, Diagnostic> {
+    match (option.get("field_name"), option.get("field_path")) {
+        // A `field_path` beside a name outside the body is a stream's `$parameters.field_path`
+        // copied on; the option is the named parameter.
+        (Some(name), path_of_keys)
+            if name.as_str().is_some()
+                && (path_of_keys.is_none() || option["inject_into"] != "body_json") =>
+        {
+            Ok(name.clone())
+        }
+        (Some(_), None) => Err(unsupported(format!("{path}/field_name"))),
+        (None, Some(Value::Array(parts)))
+            if option["inject_into"] == "body_json"
+                && (1..=8).contains(&parts.len())
+                && parts
+                    .iter()
+                    .all(|part| matches!(part.as_str(), Some(part) if !part.is_empty())) =>
+        {
+            Ok(Value::Array(parts.clone()))
+        }
+        (None, Some(_)) | (Some(_), Some(_)) => Err(unsupported(format!("{path}/field_path"))),
+        (None, None) => Err(unsupported(path)),
+    }
+}
+
 pub(super) fn convert_pagination(paginator: &Value, path: &str) -> Result<Value, Diagnostic> {
     if paginator["type"] == "NoPagination" {
         return Ok(json!({"type": "none", "explicit": true}));
@@ -849,9 +889,14 @@ pub(super) fn convert_pagination(paginator: &Value, path: &str) -> Result<Value,
     kind(paginator, "DefaultPaginator", path)?;
     let strategy = &paginator["pagination_strategy"];
     let token = &paginator["page_token_option"];
+    let token_path = format!("{path}/page_token_option");
     let mut native = match strategy["type"].as_str() {
-        Some("OffsetIncrement") => json!({"type": "offset", "offset_param": token["field_name"]}),
-        Some("PageIncrement") => json!({"type": "page_number", "page_param": token["field_name"]}),
+        Some("OffsetIncrement") => {
+            json!({"type": "offset", "offset_param": option_name(token, &token_path)?})
+        }
+        Some("PageIncrement") => {
+            json!({"type": "page_number", "page_param": option_name(token, &token_path)?})
+        }
         Some("CursorPagination") => {
             let expression = strategy["cursor_value"]
                 .as_str()
@@ -862,7 +907,7 @@ pub(super) fn convert_pagination(paginator: &Value, path: &str) -> Result<Value,
                 let mut native = if token["type"] == "RequestPath" {
                     json!({"type": "next_url"})
                 } else {
-                    json!({"type": "cursor", "param": token["field_name"]})
+                    json!({"type": "cursor", "param": option_name(token, &token_path)?})
                 };
                 native["expression"] = json!(expression);
                 copy_fields(
@@ -892,11 +937,20 @@ pub(super) fn convert_pagination(paginator: &Value, path: &str) -> Result<Value,
         ],
     );
     copy_fields(token, &mut native, &[("inject_into", "inject_into")]);
-    copy_fields(
-        &paginator["page_size_option"],
-        &mut native,
-        &[("field_name", "limit_param")],
-    );
+    if let Some(size) = paginator
+        .get("page_size_option")
+        .filter(|size| !size.is_null())
+    {
+        let size_path = format!("{path}/page_size_option");
+        native["limit_param"] = option_name(size, &size_path)?;
+        match size["inject_into"].as_str() {
+            None | Some("request_parameter") => {}
+            Some(location @ ("header" | "body_json")) => {
+                native["limit_inject_into"] = json!(location);
+            }
+            Some(_) => return Err(unsupported(format!("{size_path}/inject_into"))),
+        }
+    }
     if matches!(native["type"].as_str(), Some("offset" | "page_number"))
         && strategy.get("inject_on_first_request").is_none()
     {
@@ -1942,5 +1996,410 @@ mod tests {
                 format!("/streams/0/retriever/requester/error_handler{path}")
             );
         }
+    }
+
+    fn paginated(paginator: Value) -> Value {
+        let mut source = users_source();
+        source["streams"][0]["retriever"]["paginator"] = paginator;
+        source
+    }
+
+    fn body_paginator() -> Value {
+        json!({
+            "type": "DefaultPaginator",
+            "page_token_option": {
+                "type": "RequestOption", "field_path": ["paging", "pageNumber"],
+                "inject_into": "body_json"
+            },
+            "pagination_strategy": {
+                "type": "PageIncrement", "page_size": 100, "start_from_page": 1,
+                "inject_on_first_request": true
+            },
+            "page_size_option": {
+                "type": "RequestOption", "field_path": ["paging", "pageSize"],
+                "inject_into": "body_json"
+            }
+        })
+    }
+
+    #[test]
+    fn converts_a_paginator_that_sets_a_path_of_the_body() {
+        let source = paginated(body_paginator());
+        let native = convert(&source, "example").expect("a path of body keys converts");
+        assert_eq!(
+            native["streams"][0]["pagination"],
+            json!({
+                "type": "page_number", "page_param": ["paging", "pageNumber"],
+                "inject_into": "body_json", "page_size": 100, "start_page": 1,
+                "inject_on_first_request": true,
+                "limit_param": ["paging", "pageSize"], "limit_inject_into": "body_json"
+            })
+        );
+        // The native manifest lowers to the paginator it came from.
+        let lowered = lower(&native).expect("the native form is valid");
+        assert_eq!(
+            lowered["streams"][0]["retriever"]["paginator"],
+            source["streams"][0]["retriever"]["paginator"]
+        );
+
+        // An offset and a cursor token convert the same way.
+        for (strategy, kind, field) in [
+            (
+                json!({"type": "OffsetIncrement", "page_size": 10, "inject_on_first_request": true}),
+                "offset",
+                "offset_param",
+            ),
+            (
+                json!({"type": "CursorPagination", "cursor_value": "{{ response.next }}"}),
+                "cursor",
+                "param",
+            ),
+        ] {
+            let mut paginator = body_paginator();
+            paginator["pagination_strategy"] = strategy;
+            let native = convert(&paginated(paginator), "example").unwrap();
+            let pagination = &native["streams"][0]["pagination"];
+            assert_eq!(pagination["type"], kind);
+            assert_eq!(pagination[field], json!(["paging", "pageNumber"]));
+        }
+    }
+
+    #[test]
+    fn never_writes_a_null_name_for_a_paginator_option() {
+        // A name stays a name, whatever the other key holds beside a parameter.
+        let mut paginator = body_paginator();
+        paginator["page_token_option"] = json!({
+            "type": "RequestOption", "field_name": "page", "field_path": ["records"],
+            "inject_into": "request_parameter"
+        });
+        paginator["page_size_option"] = json!({
+            "type": "RequestOption", "field_name": "size", "inject_into": "request_parameter"
+        });
+        let native = convert(&paginated(paginator), "example").unwrap();
+        let pagination = &native["streams"][0]["pagination"];
+        assert_eq!(pagination["page_param"], "page");
+        assert_eq!(pagination["limit_param"], "size");
+        assert!(pagination.get("limit_inject_into").is_none());
+
+        // The page size goes where the option says.
+        for place in ["header", "body_json"] {
+            let mut paginator = body_paginator();
+            paginator["page_token_option"] = json!({
+                "type": "RequestOption", "field_name": "page", "inject_into": "request_parameter"
+            });
+            paginator["page_size_option"] = json!({
+                "type": "RequestOption", "field_name": "size", "inject_into": place
+            });
+            let native = convert(&paginated(paginator), "example").unwrap();
+            assert_eq!(native["streams"][0]["pagination"]["limit_param"], "size");
+            assert_eq!(
+                native["streams"][0]["pagination"]["limit_inject_into"],
+                place
+            );
+        }
+    }
+
+    #[test]
+    fn refuses_a_paginator_option_the_native_form_cannot_name() {
+        let option = |inject_into: Value, extra: Value| {
+            let mut option = json!({"type": "RequestOption", "inject_into": inject_into});
+            for (key, value) in extra.as_object().unwrap() {
+                option[key] = value.clone();
+            }
+            option
+        };
+        let token = "/streams/0/retriever/paginator/page_token_option";
+        let size = "/streams/0/retriever/paginator/page_size_option";
+        let cases = [
+            // A path outside the body, a path that is not a list of names, or nothing at all.
+            (
+                "page_token_option",
+                option(
+                    json!("request_parameter"),
+                    json!({"field_path": ["a", "b"]}),
+                ),
+                format!("{token}/field_path"),
+            ),
+            (
+                "page_token_option",
+                option(json!("header"), json!({"field_path": ["a"]})),
+                format!("{token}/field_path"),
+            ),
+            (
+                "page_token_option",
+                option(json!("body_json"), json!({"field_path": "a.b"})),
+                format!("{token}/field_path"),
+            ),
+            (
+                "page_token_option",
+                option(json!("body_json"), json!({"field_path": []})),
+                format!("{token}/field_path"),
+            ),
+            (
+                "page_token_option",
+                option(json!("body_json"), json!({"field_path": ["a", ""]})),
+                format!("{token}/field_path"),
+            ),
+            (
+                "page_token_option",
+                option(json!("body_json"), json!({"field_path": ["a", 1]})),
+                format!("{token}/field_path"),
+            ),
+            (
+                "page_token_option",
+                option(
+                    json!("body_json"),
+                    json!({"field_path": ["a", "b", "c", "d", "e", "f", "g", "h", "i"]}),
+                ),
+                format!("{token}/field_path"),
+            ),
+            // A name and a path in one body field.
+            (
+                "page_token_option",
+                option(
+                    json!("body_json"),
+                    json!({"field_name": "a", "field_path": ["b"]}),
+                ),
+                format!("{token}/field_path"),
+            ),
+            // A name that is not text, or no name.
+            (
+                "page_token_option",
+                option(json!("request_parameter"), json!({"field_name": 7})),
+                format!("{token}/field_name"),
+            ),
+            (
+                "page_token_option",
+                option(json!("request_parameter"), json!({})),
+                token.to_owned(),
+            ),
+            // The same for the page size.
+            (
+                "page_size_option",
+                option(json!("header"), json!({"field_path": ["a", "b"]})),
+                format!("{size}/field_path"),
+            ),
+            (
+                "page_size_option",
+                option(json!("request_parameter"), json!({})),
+                size.to_owned(),
+            ),
+            (
+                "page_size_option",
+                option(json!("body_data"), json!({"field_name": "size"})),
+                format!("{size}/inject_into"),
+            ),
+        ];
+        for (key, bad, path) in cases {
+            let mut paginator = body_paginator();
+            if key == "page_size_option" {
+                paginator["page_token_option"] = json!({
+                    "type": "RequestOption", "field_name": "page",
+                    "inject_into": "request_parameter"
+                });
+            }
+            paginator[key] = bad.clone();
+            let error = convert(&paginated(paginator), "example").expect_err(&format!("{bad}"));
+            assert_eq!(error.code, "RNL-IMPORT-UNSUPPORTED", "{bad}");
+            assert_eq!(error.path, path, "{bad}");
+        }
+
+        // Every strategy that reads the token option refuses to leave it out.
+        for strategy in [
+            json!({"type": "OffsetIncrement", "page_size": 10}),
+            json!({"type": "PageIncrement", "page_size": 10}),
+            json!({"type": "CursorPagination", "cursor_value": "{{ response.next }}"}),
+        ] {
+            let mut paginator = body_paginator();
+            paginator["pagination_strategy"] = strategy.clone();
+            paginator
+                .as_object_mut()
+                .unwrap()
+                .remove("page_token_option");
+            let error =
+                convert(&paginated(paginator), "example").expect_err(&format!("{strategy}"));
+            assert_eq!(error.code, "RNL-IMPORT-UNSUPPORTED");
+            assert_eq!(error.path, token);
+        }
+    }
+
+    #[test]
+    fn leaves_out_an_empty_list_of_rate_limit_statuses() {
+        let mut source = users_source();
+        source["api_budget"] = json!({
+            "type": "HTTPAPIBudget",
+            "policies": [{"type": "UnlimitedCallRatePolicy", "matchers": []}],
+            "status_codes_for_ratelimit_hit": []
+        });
+        let native = convert(&source, "example").expect("an empty list converts");
+        assert!(native["api_budget"].get("rate_limit_statuses").is_none());
+        lower(&native).expect("the native form is valid without the list");
+
+        source["api_budget"]["status_codes_for_ratelimit_hit"] = json!([429, 503]);
+        let native = convert(&source, "example").unwrap();
+        assert_eq!(
+            native["api_budget"]["rate_limit_statuses"],
+            json!([429, 503])
+        );
+    }
+
+    /// The native pagination an Airbyte paginator converts to, and the paginator the native form
+    /// lowers back to.
+    fn round_trip(paginator: &Value, body: Option<Value>) -> (Value, Value, Value) {
+        let mut source = paginated(paginator.clone());
+        if let Some(body) = body {
+            source["streams"][0]["retriever"]["requester"]["request_body_json"] = body;
+            source["streams"][0]["retriever"]["requester"]["http_method"] = json!("POST");
+        }
+        let native = convert(&source, "example").expect("the shape converts");
+        let lowered = lower(&native).expect("the native form is valid");
+        (
+            native["streams"][0]["pagination"].clone(),
+            lowered["streams"][0]["retriever"]["paginator"].clone(),
+            lowered["streams"][0]["retriever"]["requester"]["request_body_json"].clone(),
+        )
+    }
+
+    #[test]
+    fn shape_page_increment_with_paths_for_the_page_and_the_size_in_a_body_with_other_keys() {
+        let body = json!({"filter": {"status": "open"}, "paging": {"sortOrder": "asc"}});
+        let paginator = body_paginator();
+        let (native, lowered, lowered_body) = round_trip(&paginator, Some(body.clone()));
+        assert_eq!(native["page_param"], json!(["paging", "pageNumber"]));
+        assert_eq!(native["limit_param"], json!(["paging", "pageSize"]));
+        assert_eq!(native["limit_inject_into"], "body_json");
+        assert_eq!(lowered, paginator);
+        // The body keeps its keys; the engine sets the paths inside it.
+        assert_eq!(lowered_body, body);
+    }
+
+    #[test]
+    fn shape_page_increment_with_a_path_and_the_page_size_only_in_the_strategy() {
+        let mut paginator = body_paginator();
+        paginator
+            .as_object_mut()
+            .unwrap()
+            .remove("page_size_option");
+        let (native, lowered, _) = round_trip(&paginator, Some(json!({"filter": "open"})));
+        assert_eq!(native["page_param"], json!(["paging", "pageNumber"]));
+        assert_eq!(native["page_size"], 100);
+        assert!(native.get("limit_param").is_none());
+        assert!(native.get("limit_inject_into").is_none());
+        assert_eq!(lowered, paginator);
+    }
+
+    #[test]
+    fn shape_cursor_with_a_path_for_the_token_and_for_the_page_size_in_the_body() {
+        let paginator = json!({
+            "type": "DefaultPaginator",
+            "page_token_option": {
+                "type": "RequestOption", "field_path": ["paging", "after"],
+                "inject_into": "body_json"
+            },
+            "pagination_strategy": {
+                "type": "CursorPagination", "cursor_value": "{{ response.cursor }}",
+                "page_size": 50
+            },
+            "page_size_option": {
+                "type": "RequestOption", "field_path": ["paging", "pageSize"],
+                "inject_into": "body_json"
+            }
+        });
+        let (native, lowered, _) = round_trip(&paginator, Some(json!({"filter": "open"})));
+        assert_eq!(
+            native,
+            json!({
+                "type": "cursor", "param": ["paging", "after"], "inject_into": "body_json",
+                "expression": "{{ response.cursor }}", "page_size": 50,
+                "limit_param": ["paging", "pageSize"], "limit_inject_into": "body_json"
+            })
+        );
+        assert_eq!(lowered, paginator);
+    }
+
+    #[test]
+    fn shapes_that_use_names_or_the_next_url_still_convert() {
+        let next_url = json!({
+            "type": "DefaultPaginator",
+            "page_token_option": {"type": "RequestPath"},
+            "pagination_strategy": {"type": "CursorPagination", "cursor_value": "{{ response.next }}"}
+        });
+        let mut next_url_sized = next_url.clone();
+        next_url_sized["pagination_strategy"]["page_size"] = json!(100);
+        next_url_sized["page_size_option"] = json!({
+            "type": "RequestOption", "field_name": "limit", "inject_into": "request_parameter"
+        });
+        let cursor_names = json!({
+            "type": "DefaultPaginator",
+            "page_token_option": {
+                "type": "RequestOption", "field_name": "cursor", "inject_into": "request_parameter"
+            },
+            "pagination_strategy": {
+                "type": "CursorPagination", "cursor_value": "{{ response.next }}", "page_size": 25
+            },
+            "page_size_option": {
+                "type": "RequestOption", "field_name": "limit", "inject_into": "request_parameter"
+            }
+        });
+        let page_names = json!({
+            "type": "DefaultPaginator",
+            "page_token_option": {
+                "type": "RequestOption", "field_name": "page", "inject_into": "request_parameter"
+            },
+            "pagination_strategy": {"type": "PageIncrement", "page_size": 25, "start_from_page": 1},
+            "page_size_option": {
+                "type": "RequestOption", "field_name": "per_page", "inject_into": "request_parameter"
+            }
+        });
+        for paginator in [next_url, next_url_sized, cursor_names, page_names] {
+            let (native, lowered, _) = round_trip(&paginator, None);
+            for key in ["page_param", "offset_param", "param", "limit_param"] {
+                assert!(native.get(key).is_none_or(|name| !name.is_null()), "{key}");
+            }
+            assert_eq!(lowered, paginator, "{paginator}");
+        }
+        // A stream with no paginator keeps none, and an explicit NoPagination stays explicit.
+        let native = convert(&users_source(), "example").unwrap();
+        assert!(native["streams"][0].get("pagination").is_none());
+        let native = convert(&paginated(json!({"type": "NoPagination"})), "example").unwrap();
+        assert_eq!(
+            native["streams"][0]["pagination"],
+            json!({"type": "none", "explicit": true})
+        );
+    }
+
+    #[test]
+    fn refuses_a_rate_limit_that_is_not_an_integer() {
+        let policies = |policy: Value| {
+            let mut source = users_source();
+            source["api_budget"] = json!({"type": "HTTPAPIBudget", "policies": [policy]});
+            source
+        };
+        let error = convert(
+            &policies(json!({
+                "type": "MovingWindowCallRatePolicy",
+                "rates": [
+                    {"limit": 5, "interval": "PT1H"},
+                    {"limit": "{{ config.get('requests_per_minute', 300) }}", "interval": "PT1M"}
+                ],
+                "matchers": []
+            })),
+            "example",
+        )
+        .expect_err("a template is not an integer");
+        assert_eq!(error.code, "RNL-IMPORT-UNSUPPORTED");
+        assert_eq!(error.path, "/api_budget/policies/0/rates/1/limit");
+        assert!(error.message.contains("integer"));
+
+        let error = convert(
+            &policies(json!({
+                "type": "FixedWindowCallRatePolicy", "call_limit": "{{ config.limit }}",
+                "period": "PT1M", "matchers": []
+            })),
+            "example",
+        )
+        .expect_err("a template is not an integer");
+        assert_eq!(error.code, "RNL-IMPORT-UNSUPPORTED");
+        assert_eq!(error.path, "/api_budget/policies/0/call_limit");
     }
 }

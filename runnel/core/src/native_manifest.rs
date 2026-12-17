@@ -573,7 +573,11 @@ fn lower_stream(
         });
     }
     if let Some(pagination) = stream.get("pagination")
-        && let Some(paginator) = lower_pagination(pagination, &format!("{path}/pagination"))?
+        && let Some(paginator) = lower_pagination(
+            pagination,
+            &format!("{path}/pagination"),
+            stream.get("body"),
+        )?
     {
         if let Some(reduce) = pagination.get("reduce_page_size") {
             for key in ["page_size", "limit_param"] {
@@ -808,11 +812,74 @@ fn allow_fields(value: &Value, path: &str, keys: &[&str]) -> Result<(), Diagnost
     Ok(())
 }
 
-fn lower_pagination(pagination: &Value, path: &str) -> Result<Option<Value>, Diagnostic> {
+/// Whether the request sends no body of its own, or a JSON object, so that a body option can join
+/// it: a form, a GraphQL document or a text body has no keys to nest into.
+fn json_object_body(body: Option<&Value>) -> bool {
+    match body {
+        None => true,
+        Some(Value::Object(object)) => {
+            !(object.len() == 1 && (object.contains_key("form") || object.contains_key("graphql")))
+        }
+        Some(_) => false,
+    }
+}
+
+/// The request option a pagination field names: one name, or a path of keys into the JSON body.
+/// A path is lowered to `field_path`, which the execution engine merges into the body (an object
+/// the body already holds keeps its other keys).
+fn pagination_option(
+    pagination: &Value,
+    key: &str,
+    location: &str,
+    body: Option<&Value>,
+    path: &str,
+) -> Result<Value, Diagnostic> {
+    let name = &pagination[key];
+    let Some(keys) = name.as_array() else {
+        return Ok(request_option(name, location));
+    };
+    let field = format!("{path}/{key}");
+    if !(1..=8).contains(&keys.len())
+        || keys
+            .iter()
+            .any(|part| !matches!(part.as_str(), Some(part) if !part.is_empty()))
+    {
+        return Err(invalid(
+            field,
+            "A path of body keys holds one to eight non-empty names.",
+        ));
+    }
+    if location != "body_json" {
+        return Err(invalid(
+            field,
+            "A path of body keys needs the option injected into the JSON body: set inject_into (limit_inject_into for limit_param) to body_json.",
+        ));
+    }
+    if !json_object_body(body) {
+        return Err(invalid(
+            field,
+            "A path of body keys needs a request body that is a JSON object, or none; a form, GraphQL or text body has no keys to nest into.",
+        ));
+    }
+    Ok(json!({"type": "RequestOption", "field_path": name, "inject_into": "body_json"}))
+}
+
+/// `body` is the request body the stream declares, if any.
+fn lower_pagination(
+    pagination: &Value,
+    path: &str,
+    body: Option<&Value>,
+) -> Result<Option<Value>, Diagnostic> {
     let kind = pagination["type"].as_str().unwrap();
     let location = pagination["inject_into"]
         .as_str()
         .unwrap_or("request_parameter");
+    if pagination.get("limit_inject_into").is_some() && pagination.get("limit_param").is_none() {
+        return Err(invalid(
+            format!("{path}/limit_inject_into"),
+            "limit_inject_into says where the page size goes: set limit_param and page_size.",
+        ));
+    }
     let mut paginator = json!({"type": "DefaultPaginator"});
     let mut strategy = match kind {
         "none" => {
@@ -826,6 +893,7 @@ fn lower_pagination(pagination: &Value, path: &str) -> Result<Option<Value>, Dia
                 "page_size",
                 param,
                 "limit_param",
+                "limit_inject_into",
                 "inject_into",
                 "stop_on_empty",
                 "inject_on_first_request",
@@ -848,7 +916,8 @@ fn lower_pagination(pagination: &Value, path: &str) -> Result<Option<Value>, Dia
                     "Count pagination with a page size also stops on short pages.",
                 ));
             }
-            paginator["page_token_option"] = request_option(&pagination[param], location);
+            paginator["page_token_option"] =
+                pagination_option(pagination, param, location, body, path)?;
             let mut count = json!({
                 "type": if offset { "OffsetIncrement" } else { "PageIncrement" }
             });
@@ -864,6 +933,7 @@ fn lower_pagination(pagination: &Value, path: &str) -> Result<Option<Value>, Dia
             let mut fields = vec![
                 "page_size",
                 "limit_param",
+                "limit_inject_into",
                 "inject_into",
                 "stop_on_empty",
                 "stop_condition",
@@ -886,7 +956,8 @@ fn lower_pagination(pagination: &Value, path: &str) -> Result<Option<Value>, Dia
             allow_fields(pagination, path, &fields)?;
             if kind == "cursor" && location != "path" {
                 require_fields(pagination, path, &["param"])?;
-                paginator["page_token_option"] = request_option(&pagination["param"], location);
+                paginator["page_token_option"] =
+                    pagination_option(pagination, "param", location, body, path)?;
             } else {
                 if pagination.get("param").is_some()
                     || (pagination.get("inject_into").is_some() && location != "path")
@@ -915,9 +986,13 @@ fn lower_pagination(pagination: &Value, path: &str) -> Result<Option<Value>, Dia
         _ => return Err(invalid(path, "Unknown pagination type.")),
     };
     copy_fields(pagination, &mut strategy, &[("page_size", "page_size")]);
-    if let Some(param) = pagination.get("limit_param") {
+    if pagination.get("limit_param").is_some() {
         require_fields(pagination, path, &["page_size", "limit_param"])?;
-        paginator["page_size_option"] = request_option(param, "request_parameter");
+        let limit_location = pagination["limit_inject_into"]
+            .as_str()
+            .unwrap_or("request_parameter");
+        paginator["page_size_option"] =
+            pagination_option(pagination, "limit_param", limit_location, body, path)?;
     }
     paginator["pagination_strategy"] = strategy;
     Ok(Some(paginator))
@@ -2627,6 +2702,206 @@ mod tests {
             lower(&manifest).unwrap_err().0[0].path,
             "/streams/0/pagination/page_size"
         );
+    }
+
+    /// A page number and a page size that live in the JSON body, under a nested key.
+    fn body_paging() -> Value {
+        json!({
+            "type": "page_number", "page_param": ["paging", "pageNumber"], "start_page": 1,
+            "page_size": 100, "limit_param": ["paging", "pageSize"],
+            "inject_into": "body_json", "limit_inject_into": "body_json"
+        })
+    }
+
+    #[test]
+    fn lower_pagination_by_a_path_into_the_json_body() {
+        let mut manifest = golden(0);
+        manifest["streams"][0]["method"] = json!("POST");
+        manifest["streams"][0]["pagination"] = body_paging();
+        let ir = lower(&manifest).unwrap();
+        let paginator = &ir["streams"][0]["retriever"]["paginator"];
+        assert_eq!(
+            paginator["page_token_option"],
+            json!({
+                "type": "RequestOption", "field_path": ["paging", "pageNumber"],
+                "inject_into": "body_json"
+            })
+        );
+        assert_eq!(
+            paginator["page_size_option"],
+            json!({
+                "type": "RequestOption", "field_path": ["paging", "pageSize"],
+                "inject_into": "body_json"
+            })
+        );
+        assert_eq!(paginator["pagination_strategy"]["start_from_page"], 1);
+        assert_eq!(paginator["pagination_strategy"]["page_size"], 100);
+        // The engine reads the paths: the plan compiles.
+        compile(
+            &ir,
+            json!({
+                "config": {"page_size": 200},
+                "streams": [{"name": "pokemon", "sync_mode": "full_refresh"}]
+            }),
+        );
+
+        // An offset and a cursor take a path the same way.
+        manifest["streams"][0]["pagination"] = json!({
+            "type": "offset", "offset_param": ["window", "from"], "inject_into": "body_json"
+        });
+        let ir = lower(&manifest).unwrap();
+        assert_eq!(
+            ir["streams"][0]["retriever"]["paginator"]["page_token_option"]["field_path"],
+            json!(["window", "from"])
+        );
+        manifest["streams"][0]["pagination"] = json!({
+            "type": "cursor", "cursor_path": ["next"], "param": ["window", "after"],
+            "inject_into": "body_json"
+        });
+        let ir = lower(&manifest).unwrap();
+        assert_eq!(
+            ir["streams"][0]["retriever"]["paginator"]["page_token_option"],
+            json!({
+                "type": "RequestOption", "field_path": ["window", "after"],
+                "inject_into": "body_json"
+            })
+        );
+        // The token is read from the response and written at the path of the next request's body,
+        // beside a page size in the body: the plan compiles.
+        manifest["streams"][0]["body"] = json!({"filter": {"status": "open"}});
+        manifest["streams"][0]["pagination"] = json!({
+            "type": "cursor", "cursor_path": ["next"], "param": ["window", "after"],
+            "inject_into": "body_json", "page_size": 50,
+            "limit_param": ["window", "size"], "limit_inject_into": "body_json"
+        });
+        let ir = lower(&manifest).unwrap();
+        compile(
+            &ir,
+            json!({
+                "config": {"page_size": 200},
+                "streams": [{"name": "pokemon", "sync_mode": "full_refresh"}]
+            }),
+        );
+    }
+
+    #[test]
+    fn a_body_path_joins_the_object_the_body_already_holds() {
+        let mut manifest = golden(0);
+        manifest["streams"][0]["method"] = json!("POST");
+        manifest["streams"][0]["body"] = json!({
+            "paging": {"sortOrder": "asc"}, "filter": {"status": "open"}
+        });
+        manifest["streams"][0]["pagination"] = body_paging();
+        let ir = lower(&manifest).unwrap();
+        // The body keeps the object it declares; the options are lowered apart from it, and the
+        // engine sets each key inside the object, leaving `sortOrder` where it is.
+        assert_eq!(
+            ir["streams"][0]["retriever"]["requester"]["request_body_json"],
+            json!({"paging": {"sortOrder": "asc"}, "filter": {"status": "open"}})
+        );
+        assert_eq!(
+            ir["streams"][0]["retriever"]["paginator"]["page_token_option"]["field_path"],
+            json!(["paging", "pageNumber"])
+        );
+        compile(
+            &ir,
+            json!({
+                "config": {"page_size": 200},
+                "streams": [{"name": "pokemon", "sync_mode": "full_refresh"}]
+            }),
+        );
+    }
+
+    #[test]
+    fn a_body_path_is_refused_without_a_json_body() {
+        let at = |manifest: &Value| lower(manifest).unwrap_err().0[0].clone();
+        // The option is sent as a parameter or a header.
+        for location in ["request_parameter", "header"] {
+            let mut manifest = golden(0);
+            let mut pagination = body_paging();
+            pagination["inject_into"] = json!(location);
+            manifest["streams"][0]["pagination"] = pagination;
+            let error = at(&manifest);
+            assert_eq!(error.code, "RNL-MANIFEST-INVALID");
+            assert_eq!(error.path, "/streams/0/pagination/page_param");
+
+            let mut manifest = golden(0);
+            let mut pagination = body_paging();
+            pagination["limit_inject_into"] = json!(location);
+            manifest["streams"][0]["pagination"] = pagination;
+            let error = at(&manifest);
+            assert_eq!(error.code, "RNL-MANIFEST-INVALID");
+            assert_eq!(error.path, "/streams/0/pagination/limit_param");
+        }
+        // The body is a form, a GraphQL document or text.
+        for body in [
+            json!({"form": {"a": "b"}}),
+            json!({"graphql": {"query": "{ items }"}}),
+            json!("a=b"),
+        ] {
+            let mut manifest = golden(0);
+            manifest["streams"][0]["body"] = body;
+            manifest["streams"][0]["pagination"] = body_paging();
+            let error = at(&manifest);
+            assert_eq!(error.code, "RNL-MANIFEST-INVALID");
+            assert_eq!(error.path, "/streams/0/pagination/page_param");
+        }
+        // A path of nine keys is more than the engine reads.
+        let mut manifest = golden(0);
+        let mut pagination = body_paging();
+        pagination["page_param"] = json!(["a", "b", "c", "d", "e", "f", "g", "h", "i"]);
+        manifest["streams"][0]["pagination"] = pagination;
+        assert!(lower(&manifest).is_err());
+    }
+
+    #[test]
+    fn limit_inject_into_says_where_the_page_size_goes() {
+        let mut manifest = golden(0);
+        manifest["streams"][0]["pagination"] = json!({
+            "type": "offset", "offset_param": "offset", "page_size": 25, "limit_param": "limit"
+        });
+        let option = |manifest: &Value| {
+            lower(manifest).unwrap()["streams"][0]["retriever"]["paginator"]["page_size_option"]
+                .clone()
+        };
+        // The default is a request parameter.
+        assert_eq!(
+            option(&manifest),
+            request_option(&json!("limit"), "request_parameter")
+        );
+        manifest["streams"][0]["pagination"]["limit_inject_into"] = json!("header");
+        assert_eq!(option(&manifest), request_option(&json!("limit"), "header"));
+        // The page size in the body while the offset stays a parameter.
+        manifest["streams"][0]["method"] = json!("POST");
+        manifest["streams"][0]["pagination"]["limit_inject_into"] = json!("body_json");
+        assert_eq!(
+            option(&manifest),
+            request_option(&json!("limit"), "body_json")
+        );
+        let ir = lower(&manifest).unwrap();
+        assert_eq!(
+            ir["streams"][0]["retriever"]["paginator"]["page_token_option"],
+            request_option(&json!("offset"), "request_parameter")
+        );
+        // The same field serves a cursor.
+        manifest["streams"][0]["pagination"] = json!({
+            "type": "cursor", "cursor_path": ["next"], "param": "cursor",
+            "page_size": 25, "limit_param": "limit", "limit_inject_into": "header"
+        });
+        assert_eq!(option(&manifest), request_option(&json!("limit"), "header"));
+        // It says nothing without a page size that is sent, and takes no other place.
+        manifest["streams"][0]["pagination"] = json!({
+            "type": "offset", "offset_param": "offset", "limit_inject_into": "header"
+        });
+        assert_eq!(
+            lower(&manifest).unwrap_err().0[0].path,
+            "/streams/0/pagination/limit_inject_into"
+        );
+        manifest["streams"][0]["pagination"] = json!({
+            "type": "offset", "offset_param": "offset", "page_size": 25, "limit_param": "limit",
+            "limit_inject_into": "path"
+        });
+        assert!(lower(&manifest).is_err());
     }
 
     #[test]
