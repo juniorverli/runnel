@@ -20,10 +20,12 @@ use crate::report::{Shape, output_codes, report};
 mod catalog;
 mod manifest;
 mod output;
+mod refusal;
 pub(crate) use catalog::TOOLS;
 use catalog::path_flag;
 use manifest::{manifest_create, manifest_import};
 pub(crate) use output::offered as output_schemas_offered;
+use refusal::{Dispatched, NOT_REFUSED, UNKNOWN_TOOL, refuse};
 
 pub(crate) const EFFECTS_DISABLED: &str = "RNL-MCP-EFFECTS-DISABLED";
 // Known feature-gated commands are offered only if the installed binary reports them available.
@@ -498,23 +500,30 @@ pub(crate) fn call(
     let clock = std::time::Instant::now();
     let tool = TOOLS.iter().find(|tool| tool.name == name);
     let call = Call::new(tool, name, arguments);
-    // A call with an effect is recorded before it runs, and does not run when that fails.
-    let Ok(intent) = audit::begin(server, &call) else {
-        return Called::Reply(refused(audit::failure()));
-    };
+    let tool_name = tool.map_or("unknown", |tool| tool.name);
+    // The span starts first, so a call the audit log refuses is a span, a count and an event too.
     let operation = runnel_runtime::telemetry::Operation::start(
         "runnel-mcp.tool.call",
-        &[
-            ("tool.name", tool.map_or("unknown", |tool| tool.name)),
-            ("tool.effect", span_effect(tool, arguments)),
-        ],
+        &[("tool.effect", span_effect(tool, arguments))],
     );
-    let called = dispatch(server, name, arguments, id);
-    operation.finish(match &called {
-        Called::Reply(reply) if !reply.is_error => "succeeded",
-        Called::Reply(_) | Called::Unknown => "failed",
-        Called::Cancelled => "cancelled",
-    });
+    // A call with an effect is recorded before it runs, and does not run when that fails.
+    let Ok(intent) = audit::begin(server, &call) else {
+        let (called, label) = refuse(audit::failure());
+        operation.finish_with(
+            "failed",
+            &[("tool.name", tool_name), ("refusal.code", label)],
+        );
+        return called;
+    };
+    let (called, refusal) = dispatch(server, name, arguments, id);
+    operation.finish_with(
+        match &called {
+            Called::Reply(reply) if !reply.is_error => "succeeded",
+            Called::Reply(_) | Called::Unknown => "failed",
+            Called::Cancelled => "cancelled",
+        },
+        &[("tool.name", tool_name), ("refusal.code", refusal)],
+    );
     if let Some(audit) = &server.audit {
         let call = Call {
             took: clock.elapsed(),
@@ -533,38 +542,38 @@ fn missing_feature(server: &Server, tool: &Tool) -> Option<&'static str> {
 
 /// The guard, in the order a call meets it: read-only mode, the audit log, the companion, the
 /// arguments, the paths and the lists, the confirmation and the bound. A refusal starts no child.
-fn dispatch(server: &Server, name: &str, arguments: &Map<String, Value>, id: &Value) -> Called {
+fn dispatch(server: &Server, name: &str, arguments: &Map<String, Value>, id: &Value) -> Dispatched {
     let Some(tool) = TOOLS.iter().find(|tool| tool.name == name) else {
-        return Called::Unknown;
+        return (Called::Unknown, UNKNOWN_TOOL);
     };
     if tool
         .companion
         .is_none_or(|companion| server.companions.get(companion).is_some())
         && let Some(feature) = missing_feature(server, tool)
     {
-        return Called::Reply(refused(Refusal::new(
+        return refuse(Refusal::new(
             runnel_runtime::exit::COMMAND_NOT_COMPILED,
             "",
             format!("{name} requires the {feature} feature in the installed executable."),
-        )));
+        ));
     }
     let class = tool.class_for(arguments);
     if class.has_effect() && !server.allow_effects {
-        return Called::Reply(refused(Refusal::new(
+        return refuse(Refusal::new(
             EFFECTS_DISABLED,
             "",
             format!(
                 "`{name}` has an effect, and this server offers only the tools that read and validate. A person can start runnel-mcp with --allow-effects to offer it."
             ),
-        )));
+        ));
     }
     if class.has_effect() && server.audit.as_ref().is_some_and(Audit::failed) {
-        return Called::Reply(refused(audit::failure()));
+        return refuse(audit::failure());
     }
     if let Some(companion) = tool.companion
         && server.companions.get(companion).is_none()
     {
-        return Called::Reply(refused(Refusal::new(
+        return refuse(Refusal::new(
             companion::UNAVAILABLE,
             "",
             format!(
@@ -572,7 +581,7 @@ fn dispatch(server: &Server, name: &str, arguments: &Map<String, Value>, id: &Va
                 companion.name(),
                 companion::install_hint(companion)
             ),
-        )));
+        ));
     }
     let result = Arguments::checked(tool, arguments)
         .and_then(|arguments| {
@@ -582,9 +591,9 @@ fn dispatch(server: &Server, name: &str, arguments: &Map<String, Value>, id: &Va
         .map_err(Stop::from)
         .and_then(|(arguments, admitted)| (tool.call)(server, &arguments, id, &admitted));
     match result {
-        Ok(reply) => Called::Reply(reply),
-        Err(Stop::Refused(refusal)) => Called::Reply(refused(refusal)),
-        Err(Stop::Cancelled) => Called::Cancelled,
+        Ok(reply) => (Called::Reply(reply), NOT_REFUSED),
+        Err(Stop::Refused(refusal)) => refuse(refusal),
+        Err(Stop::Cancelled) => (Called::Cancelled, NOT_REFUSED),
     }
 }
 
@@ -1191,6 +1200,7 @@ fn pipeline_add(
 #[cfg(test)]
 mod tests {
     use super::manifest::manifest_with_report;
+    use super::refusal::{REFUSAL_CODES, REFUSED_OTHER, refusal_label};
     use super::*;
 
     #[test]
@@ -1617,5 +1627,75 @@ mod tests {
         std::fs::write(&capped, changed).unwrap();
         assert!(check_enrich_pipeline(&capped, "/a", Some(&pin)).is_err());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn plain_server() -> Server {
+        Server {
+            workdir: Workdir::open(&std::env::temp_dir()).unwrap(),
+            allow_effects: false,
+            runnel: "/nonexistent/runnel".into(),
+            companions: Executables::default(),
+            feature_commands: Default::default(),
+            environment: Vec::new(),
+            mask: Mask::new(&[]),
+            running: Arc::new(Running::default()),
+            policy: Policy::open(),
+            audit: None,
+        }
+    }
+
+    #[test]
+    fn a_refusal_label_is_a_listed_code_or_other() {
+        for code in REFUSAL_CODES {
+            assert_eq!(refusal_label(code), code);
+            assert!(code.starts_with("RNL-"), "{code}");
+        }
+        let unique: std::collections::BTreeSet<_> = REFUSAL_CODES.iter().collect();
+        assert_eq!(unique.len(), REFUSAL_CODES.len());
+        // A code that is not listed, and a value a caller could shape, is one bounded label.
+        assert_eq!(refusal_label("RNL-MCP-NEW-CODE"), REFUSED_OTHER);
+        assert_eq!(refusal_label("/tmp/secret/path"), REFUSED_OTHER);
+        assert_eq!(refusal_label(""), REFUSED_OTHER);
+    }
+
+    #[test]
+    fn a_dispatched_call_reports_its_refusal_label() {
+        let server = plain_server();
+        let arguments = Map::new();
+        let id = json!(1);
+        // No tool has the name: not a refusal reply, and its own label.
+        let (called, label) = dispatch(&server, "no_such_tool", &arguments, &id);
+        assert!(matches!(called, Called::Unknown));
+        assert_eq!(label, UNKNOWN_TOOL);
+        // A tool with an effect on a server without `--allow-effects`.
+        let (called, label) = dispatch(&server, "run", &arguments, &id);
+        let Called::Reply(reply) = called else {
+            panic!("a refusal is a reply")
+        };
+        assert!(reply.is_error);
+        assert_eq!(label, EFFECTS_DISABLED);
+        // A tool with no effect and no value for its required `code`: the argument refusal.
+        let (called, label) = dispatch(&server, "explain", &arguments, &id);
+        let Called::Reply(reply) = called else {
+            panic!("a refusal is a reply")
+        };
+        assert!(reply.is_error);
+        assert_eq!(label, ARGUMENT_INVALID);
+    }
+
+    #[test]
+    fn a_refusal_carries_its_code_to_the_label_not_its_message() {
+        let (called, label) = refuse(Refusal::new(
+            guard::NOT_ALLOWED,
+            "/etc/passwd",
+            "The path /etc/passwd is not allowed.",
+        ));
+        assert_eq!(label, guard::NOT_ALLOWED);
+        let Called::Reply(reply) = called else {
+            panic!("a refusal is a reply")
+        };
+        assert_eq!(reply.body["diagnostics"][0]["code"], guard::NOT_ALLOWED);
+        let (_, other) = refuse(Refusal::new("RNL-MCP-NEW-CODE", "", "x"));
+        assert_eq!(other, REFUSED_OTHER);
     }
 }

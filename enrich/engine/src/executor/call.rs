@@ -221,7 +221,9 @@ impl Shared<'_, '_> {
                         Err(error) => {
                             if invalid_answers < SPECIAL_RETRIES {
                                 invalid_answers += 1;
-                                self.with(|state| state.stats.retries += 1);
+                                self.with(|state| {
+                                    state.stats.note_retry(RetryReason::InvalidOutput);
+                                });
                                 continue;
                             }
                             return Some(OpOutcome::Failed(error));
@@ -258,7 +260,8 @@ impl Shared<'_, '_> {
                         retryable: true,
                     }));
                 }
-                self.with(|state| state.stats.retries += 1);
+                let reason = RetryReason::of_kind(error.kind).unwrap_or(RetryReason::Transport);
+                self.with(|state| state.stats.note_retry(reason));
                 let wait = backoff(&item_seed(task, exec), attempts, error.retry_after);
                 clock.sleep(wait);
                 continue;
@@ -274,7 +277,8 @@ impl Shared<'_, '_> {
                 && *count < SPECIAL_RETRIES
             {
                 *count += 1;
-                self.with(|state| state.stats.retries += 1);
+                let reason = RetryReason::of_kind(error.kind).unwrap_or(RetryReason::InvalidOutput);
+                self.with(|state| state.stats.note_retry(reason));
                 continue;
             }
             let code = match error.kind {

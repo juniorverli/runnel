@@ -181,6 +181,17 @@ pub trait SecretBackend {
     fn writer(&mut self) -> Option<&mut dyn SecretWritePort> {
         None
     }
+
+    /// Why the last call of this backend failed with `error`, as a closed class. A deadline is
+    /// told by the error itself; a backend that knows more keeps the class of its last failure
+    /// and says it here. The default says only that the store was not usable. It never carries a
+    /// reference, a name or the store's text.
+    fn failure_class(&self, error: &ExecutionError) -> super::SecretClass {
+        match error {
+            ExecutionError::Deadline => super::SecretClass::Deadline,
+            _ => super::SecretClass::Unavailable,
+        }
+    }
 }
 
 /// The name the execution ports used before `SecretBackend`. Implementations and bounds written

@@ -26,7 +26,11 @@ const FAMILY_PREFIXES: &[&str] = &[
 
 /// Codes that appear only inside inline `#[cfg(test)]` modules of scanned files. A ratchet:
 /// an entry that no longer appears in scanned source fails `no_stale_entries`.
-const INLINE_TEST_ONLY: &[&str] = &[];
+const INLINE_TEST_ONLY: &[&str] = &[
+    // `runnel/mcp/src/tools.rs`: the label test needs a code-shaped value that no list holds, to
+    // prove a code that is not listed is counted as one bounded `other` label.
+    "RNL-MCP-NEW-CODE",
+];
 
 /// Source files that may hold a `$` path literal that is not a diagnostic path.
 const DOLLAR_PATH_ALLOWLIST: &[(&str, &str)] = &[(

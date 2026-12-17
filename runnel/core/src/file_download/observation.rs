@@ -76,7 +76,8 @@ impl StorageClass {
 pub enum FileStage {
     /// The check for an object at the file's name, before anything is downloaded.
     Lookup,
-    /// The streaming upload of the body (`create` and `replace_empty`): one attempt, no retry.
+    /// The streaming upload of the body (`create` and `replace_empty`). A sink may repeat it, within
+    /// its own call, while it still holds the whole body it has read.
     Upload,
     /// Recording the digest on the uploaded object.
     Seal,

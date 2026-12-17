@@ -9,11 +9,13 @@
 //! Adopting and touching set the file's modification time to now, which is the age the collector of
 //! orphan files reads ([`crate::files_gc`]): a reused file is young again until its row commits.
 //! A temporary file a crash left behind (`.runnel-file-*`) is removed by that collector.
-use crate::durable::{create_dir_all_durable, sync_dir};
+use crate::durable::{create_dir_all_durable, remove_quietly, step, sync_dir};
 use runnel_core::execution::FileSinkProvider;
 use runnel_core::file_download::{
-    CreatedFile, ExistingFile, FileCreate, FileObject, FileSink, FileSinkError,
+    CreatedFile, ExistingFile, FileCreate, FileObject, FileSink, FileSinkError, StorageClass,
 };
+use runnel_core::object_failure::class_of_io;
+use std::cell::Cell;
 use std::fs::{self, File, OpenOptions};
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
@@ -29,6 +31,18 @@ const TEMPORARY_ATTEMPTS: usize = 64;
 const FILE_URI_PREFIX: &str = "file://";
 
 static TEMPORARY_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+thread_local! {
+    /// The class of the last file-system error a call of this thread's sink met. The stage asks for
+    /// it right after a failed call, on the thread that made the call, so it is kept per thread; a
+    /// call clears it first, so a failure that has no file-system error (`Exists`, `Integrity`)
+    /// reports none.
+    static LAST_CLASS: Cell<Option<StorageClass>> = const { Cell::new(None) };
+}
+
+fn forget_class() {
+    LAST_CLASS.with(|class| class.set(None));
+}
 
 /// Opens one [`LocalFileSink`] per worker over the same directory.
 pub struct LocalFileSinks {
@@ -65,6 +79,7 @@ fn safe_name(name: &str) -> bool {
 /// What an I/O error says to the stage: a missing file or directory is `NotFound`, a timeout is
 /// `Deadline`, and every other error of the file system is `Storage`.
 fn io_error(error: std::io::Error) -> FileSinkError {
+    LAST_CLASS.with(|class| class.set(Some(class_of_io(error.kind()))));
     match error.kind() {
         ErrorKind::NotFound => FileSinkError::NotFound,
         ErrorKind::TimedOut => FileSinkError::Deadline,
@@ -109,6 +124,7 @@ impl LocalFileSink {
 
 impl FileSink for LocalFileSink {
     fn existing(&mut self, name: &str) -> Result<Option<ExistingFile>, FileSinkError> {
+        forget_class();
         let path = self.target(name)?;
         match fs::metadata(&path) {
             Ok(metadata) if metadata.is_file() => Ok(Some(ExistingFile {
@@ -126,10 +142,12 @@ impl FileSink for LocalFileSink {
     }
 
     fn touch(&mut self, file: &ExistingFile) -> Result<(), FileSinkError> {
+        forget_class();
         refresh_age(&self.path_of(&file.path)?)
     }
 
     fn adopt(&mut self, file: &ExistingFile, max_bytes: u64) -> Result<FileObject, FileSinkError> {
+        forget_class();
         let path = self.path_of(&file.path)?;
         let mut reader = File::open(&path).map_err(io_error)?;
         let mut digest = runnel_core::digest::BodyDigest::new();
@@ -161,13 +179,15 @@ impl FileSink for LocalFileSink {
         request: &FileCreate<'_>,
         source: &mut (dyn Read + Send),
     ) -> Result<CreatedFile, FileSinkError> {
+        forget_class();
         let target = self.target(request.name)?;
         let directory = target.parent().ok_or(FileSinkError::InvalidInput)?;
         create_dir_all_durable(directory).map_err(io_error)?;
         let (temporary, file) = open_temporary(directory)?;
         let result = stage(file, source).and_then(|()| link(&temporary, &target, directory));
-        // The temporary name is never left behind, whatever happened.
-        let _ = fs::remove_file(&temporary);
+        // The temporary name is never left behind, whatever happened. One that cannot be removed
+        // does not change the result: it is said, and the files collector removes it when it is old.
+        remove_quietly(&temporary, step::FILE_TEMP_REMOVE);
         result.map(|()| CreatedFile {
             path: Self::uri(&target),
             generation: None,
@@ -181,6 +201,7 @@ impl FileSink for LocalFileSink {
         bytes: u64,
         content_type: &str,
     ) -> Result<FileObject, FileSinkError> {
+        forget_class();
         let path = self.path_of(&created.path)?;
         if fs::metadata(&path).map_err(io_error)?.len() != bytes {
             return Err(FileSinkError::Integrity);
@@ -192,6 +213,10 @@ impl FileSink for LocalFileSink {
             sha256: sha256.to_owned(),
             content_type: Some(content_type.to_owned()),
         })
+    }
+
+    fn storage_class(&self) -> Option<StorageClass> {
+        LAST_CLASS.with(Cell::get)
     }
 }
 

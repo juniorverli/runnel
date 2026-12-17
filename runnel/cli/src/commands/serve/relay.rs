@@ -7,7 +7,7 @@ use runnel_runtime::log::HTTP_ERROR_FIELDS;
 
 /// The structured events a `run` child writes that the service forwards to its own log. Every other
 /// event of the child is dropped, so a child's free text never reaches the service log.
-pub(super) const FORWARDED_EVENTS: [&str; 22] = [
+pub(super) const FORWARDED_EVENTS: [&str; 33] = [
     "runnel_run_lifecycle",
     "runnel_run_terminal",
     "runnel_serve_backoff_skipped",
@@ -30,6 +30,17 @@ pub(super) const FORWARDED_EVENTS: [&str; 22] = [
     "runnel_partition_states_evicted",
     "runnel_partition_state_budget_exceeded",
     "runnel_file_retry",
+    "runnel_secret_rotation_failed",
+    "runnel_telemetry_exporter_failed",
+    "runnel_destination_retry",
+    "runnel_destination_cleanup_failed",
+    "runnel_step_failed",
+    "runnel_enrich_stopped",
+    "runnel_enrich_warning",
+    "runnel_enrich_ledger_entry",
+    "runnel_transform_serve_unauthorized",
+    "runnel_transform_serve_rejected",
+    "runnel_transform_serve_receive_failed",
 ];
 
 /// The fields only the two partition-state eviction events carry. Every other forwarded event drops
@@ -41,6 +52,11 @@ pub(super) const EVICTION_EVENT_FIELDS: [&str; 5] = [
     "limit_bytes",
     "warning",
 ];
+
+/// The fields only `runnel_telemetry_exporter_failed` carries beyond the shared ones: the signal
+/// that failed and the counts since the child started. Every other forwarded event drops them.
+pub(super) const TELEMETRY_EVENT_FIELDS: [&str; 5] =
+    ["signal", "failures", "items_lost", "dropped", "suppressed"];
 
 /// The longest advice text (`remedy`, `operator_action`, `warning`) an event forwards, in bytes.
 const ADVICE_TEXT_MAX_BYTES: usize = 512;
@@ -61,6 +77,7 @@ pub(super) fn forwarded_event(line: &str) -> Option<serde_json::Value> {
         "runnel_partition_states_evicted" | "runnel_partition_state_budget_exceeded"
     );
     let etag_event = event_name == "runnel_store_etag_unreadable";
+    let telemetry_event = event_name == "runnel_telemetry_exporter_failed";
     if let Some(fields) = event.as_object_mut() {
         // The etag refusal names `unknown form` with a space, which the closed-token check
         // below would drop, so the three values the producer writes are kept apart.
@@ -159,6 +176,7 @@ pub(super) fn forwarded_event(line: &str) -> Option<serde_json::Value> {
                     | "max_attempts"
                     | "worker_errors"
             ) || (eviction_event && EVICTION_EVENT_FIELDS.contains(&key.as_str()))
+                || (telemetry_event && TELEMETRY_EVENT_FIELDS.contains(&key.as_str()))
         });
         project_partition_warning(fields, "warning");
         project_error_fields(fields);
@@ -182,8 +200,8 @@ const HISTORY_ERROR_FIELDS: [&str; 4] = [
 ];
 
 /// The fields a forwarded event carries beyond those `project_error_fields` checks. Each value is
-/// kept only in its closed shape: `code`, `limit`, `provider`, `operation`, `storage_class` and
-/// `stage` as safe tokens,
+/// kept only in its closed shape: `code`, `limit`, `provider`, `operation`, `storage_class`, `stage` and
+/// `signal` as safe tokens,
 /// counts as unsigned numbers, `spill_configured` as a flag, `object` and `stream` as a printable key, the
 /// advice texts (`remedy`, `operator_action`, `warning`) as bounded printable ASCII, and
 /// `history_error` as its failure class and counters. A value of another shape is dropped.
@@ -195,6 +213,7 @@ fn project_relay_fields(fields: &mut serde_json::Map<String, serde_json::Value>)
         "operation",
         "storage_class",
         "stage",
+        "signal",
     ] {
         let valid = fields
             .get(key)
@@ -215,6 +234,10 @@ fn project_relay_fields(fields: &mut serde_json::Map<String, serde_json::Value>)
         "oldest",
         "state_bytes",
         "limit_bytes",
+        "failures",
+        "items_lost",
+        "dropped",
+        "suppressed",
     ] {
         if fields.get(key).is_some_and(|value| !value.is_u64()) {
             fields.remove(key);

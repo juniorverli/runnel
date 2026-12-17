@@ -24,7 +24,7 @@ use crate::cache::{CacheKey, CachedResult, ResultCache, result_id};
 use crate::clock::Clock;
 use crate::columns::operation_column_names;
 use crate::digest::canonical_json;
-use crate::model::{Model, ModelPart, ModelRequest, Usage};
+use crate::model::{Model, ModelErrorKind, ModelPart, ModelRequest, Usage};
 use crate::prompt::{self, AudioRef, CODE_INPUT_MISSING, Inputs, ItemError, PlannedOperation};
 use crate::rate::{Aimd, TokenBucket};
 
@@ -159,6 +159,22 @@ pub enum StopReason {
 }
 
 impl StopReason {
+    /// The closed name of this stop: the `stop_reason` label of the run's counter and the `reason` of
+    /// its log line. It never carries the text of the failure that caused it.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Cancelled => "cancelled",
+            Self::CallsExhausted(_) => "calls_exhausted",
+            Self::TokenLimit(_) => "token_limit",
+            Self::Ledger(_) => "ledger_unreachable",
+            Self::CircuitOpen => "circuit_open",
+            Self::Auth => "auth_failed",
+            Self::Cache(_) => "cache_failed",
+            Self::Spend(_) => "spend_failed",
+            Self::Checkpoint(_) => "checkpoint_failed",
+        }
+    }
+
     /// The registered `ENR-*` code the composition root reports for this stop, where the design
     /// gives one.
     pub fn diagnostic_code(&self) -> Option<&'static str> {
@@ -171,12 +187,87 @@ impl StopReason {
     }
 }
 
+/// Why the executor asked the model again. A closed set: it is the `reason` label of the retry
+/// counter, so it never names the provider's answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RetryReason {
+    /// The provider answered 429.
+    RateLimited,
+    /// The provider answered 500, 502, 503 or 504.
+    Unavailable,
+    /// A timeout or a connection failure.
+    Transport,
+    /// The answer was not JSON that fits the schema.
+    InvalidOutput,
+    /// A `RECITATION` block: the model often answers on the second try.
+    Recitation,
+}
+
+impl RetryReason {
+    /// Every reason, in the order [`RetryReasons`] counts them.
+    pub const ALL: [RetryReason; 5] = [
+        RetryReason::RateLimited,
+        RetryReason::Unavailable,
+        RetryReason::Transport,
+        RetryReason::InvalidOutput,
+        RetryReason::Recitation,
+    ];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::RateLimited => "rate_limited",
+            Self::Unavailable => "unavailable",
+            Self::Transport => "transport",
+            Self::InvalidOutput => "invalid_output",
+            Self::Recitation => "recitation",
+        }
+    }
+
+    const fn index(self) -> usize {
+        self as usize
+    }
+
+    /// The reason a retryable provider error is retried for. `None` for a kind that is not retried.
+    pub fn of_kind(kind: ModelErrorKind) -> Option<Self> {
+        match kind {
+            ModelErrorKind::RateLimited => Some(Self::RateLimited),
+            ModelErrorKind::Unavailable => Some(Self::Unavailable),
+            ModelErrorKind::Transport => Some(Self::Transport),
+            ModelErrorKind::InvalidOutput => Some(Self::InvalidOutput),
+            ModelErrorKind::Recitation => Some(Self::Recitation),
+            _ => None,
+        }
+    }
+}
+
+/// How many retries each [`RetryReason`] caused.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RetryReasons([u64; 5]);
+
+impl RetryReasons {
+    pub fn note(&mut self, reason: RetryReason) {
+        self.0[reason.index()] += 1;
+    }
+
+    pub fn get(&self, reason: RetryReason) -> u64 {
+        self.0[reason.index()]
+    }
+
+    pub fn add(&mut self, other: &Self) {
+        for (mine, theirs) in self.0.iter_mut().zip(other.0) {
+            *mine += theirs;
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct RunStats {
     /// `generateContent` calls made, retries included.
     pub provider_calls: u64,
     pub count_token_calls: u64,
     pub retries: u64,
+    /// `retries`, by the reason of each.
+    pub retry_reasons: RetryReasons,
     pub cache_hits: u64,
     /// What this run paid, not what cached results cost when they were paid.
     pub cost_usd: f64,
@@ -188,6 +279,14 @@ pub struct RunStats {
     /// The lowest and the last value of the concurrency limit.
     pub lowest_concurrency: u32,
     pub final_concurrency: u32,
+}
+
+impl RunStats {
+    /// Counts one retry, in the total and under its reason.
+    pub(crate) fn note_retry(&mut self, reason: RetryReason) {
+        self.retries += 1;
+        self.retry_reasons.note(reason);
+    }
 }
 
 /// What one operation did in a run: the part of [`RunStats`] that belongs to it. A cache hit costs

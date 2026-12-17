@@ -5,7 +5,7 @@ use google_cloud_secretmanager_v1::{
     model::{AccessSecretVersionResponse, SecretPayload},
 };
 use runnel_core::execution::{
-    ExecutionError, SecretPort, SecretValue, SecretWritePort, validate_pin,
+    ExecutionError, SecretClass, SecretPort, SecretValue, SecretWritePort, validate_pin,
 };
 use runnel_gcp_auth::LazyRuntime;
 use std::{
@@ -21,6 +21,46 @@ pub struct SecretManager {
     client: Option<SecretManagerService>,
     cache: BTreeMap<String, SecretValue>,
     coordination: Option<Box<dyn rotation::RotationCoordinator>>,
+    /// The class of the last call that failed, for [`SecretPort::failure_class`]. Cleared when a
+    /// call starts. It holds a closed class only, never an answer of the store.
+    failure: Option<SecretClass>,
+}
+
+/// A failed call: the value-free error the port answers with, and the closed class it is told by.
+type Failure = (ExecutionError, SecretClass);
+
+/// The failure of a call that was refused or answered badly: the value-free `Secret` error.
+fn secret_failure(class: SecretClass) -> Failure {
+    (ExecutionError::Secret, class)
+}
+
+/// The failure of a call that did not finish within its time.
+fn deadline_failure() -> Failure {
+    (ExecutionError::Deadline, SecretClass::Deadline)
+}
+
+/// The class of an SDK error, from its transport kind and its HTTP or RPC status alone. The
+/// message, the resource name and the details of the answer are never read.
+fn classify(error: &google_cloud_gax::error::Error) -> SecretClass {
+    use google_cloud_gax::error::rpc::Code;
+    if error.is_timeout() {
+        return SecretClass::Deadline;
+    }
+    if error.is_authentication() {
+        return SecretClass::Denied;
+    }
+    match error.http_status_code() {
+        Some(401 | 403) => return SecretClass::Denied,
+        Some(404) => return SecretClass::NotFound,
+        Some(408 | 504) => return SecretClass::Deadline,
+        _ => {}
+    }
+    match error.status().map(|status| status.code) {
+        Some(Code::PermissionDenied | Code::Unauthenticated) => SecretClass::Denied,
+        Some(Code::NotFound | Code::FailedPrecondition) => SecretClass::NotFound,
+        Some(Code::DeadlineExceeded) => SecretClass::Deadline,
+        _ => SecretClass::Unavailable,
+    }
 }
 
 /// The largest payload Secret Manager stores, and the largest Runnel reads back.
@@ -32,6 +72,7 @@ impl SecretPort for SecretManager {
     }
 
     fn access(&mut self, resource: &str, timeout: Duration) -> Result<SecretValue, ExecutionError> {
+        self.failure = None;
         if timeout.is_zero() {
             return Err(ExecutionError::Deadline);
         }
@@ -39,101 +80,63 @@ impl SecretPort for SecretManager {
             return Ok(value.clone());
         }
         let runtime = self.runtime.get().map_err(|_| ExecutionError::Secret)?;
-        let response = runtime.block_on(async {
+        let answer = runtime.block_on(async {
             tokio::time::timeout(timeout, async {
                 if self.client.is_none() {
                     self.client = Some(
                         SecretManagerService::builder()
                             .build()
                             .await
-                            .map_err(|_| ExecutionError::Secret)?,
+                            .map_err(|_| secret_failure(SecretClass::Unavailable))?,
                     );
                 }
                 self.client
                     .as_ref()
-                    .ok_or(ExecutionError::Secret)?
+                    .ok_or(secret_failure(SecretClass::Unavailable))?
                     .access_secret_version()
                     .set_name(resource)
                     .with_retry_policy(google_cloud_gax::retry_policy::NeverRetry)
                     .send()
                     .await
-                    .map_err(|_| ExecutionError::Secret)
+                    .map_err(|error| secret_failure(classify(&error)))
             })
             .await
-            .map_err(|_| ExecutionError::Deadline)?
-        })?;
-        let value = decode(resource, response)?;
+            .unwrap_or_else(|_| Err(deadline_failure()))
+        });
+        let response = answer.map_err(|failure| self.note(failure))?;
+        let value =
+            decode(resource, response).map_err(|error| self.note((error, SecretClass::Invalid)))?;
         self.cache.insert(resource.to_owned(), value.clone());
         self.cache.insert(value.version.clone(), value.clone());
         Ok(value)
     }
-}
 
-impl SecretManager {
-    /// Whether Secret Manager answers for `resource`, without reading its payload: one
-    /// `GetSecretVersion` (metadata only), bounded by `timeout` and never retried. The version must
-    /// be enabled. A `PERMISSION_DENIED` answer counts as reachable: the runtime identity usually holds
-    /// `secretmanager.versions.access` alone, which cannot read metadata, and the answer still
-    /// shows that the service is up and the credentials are accepted. The payload and its version
-    /// are never returned, cached or logged.
-    pub fn check_version(
-        &mut self,
-        resource: &str,
-        timeout: Duration,
-    ) -> Result<(), ExecutionError> {
-        use google_cloud_gax::error::rpc::Code;
-        use google_cloud_secretmanager_v1::model::secret_version::State;
-        if timeout.is_zero() {
-            return Err(ExecutionError::Deadline);
+    fn failure_class(&self, error: &ExecutionError) -> SecretClass {
+        match error {
+            ExecutionError::Deadline => SecretClass::Deadline,
+            _ => self.failure.unwrap_or(SecretClass::Unavailable),
         }
-        let runtime = self.runtime.get().map_err(|_| ExecutionError::Secret)?;
-        runtime.block_on(async {
-            tokio::time::timeout(timeout, async {
-                if self.client.is_none() {
-                    self.client = Some(
-                        SecretManagerService::builder()
-                            .build()
-                            .await
-                            .map_err(|_| ExecutionError::Secret)?,
-                    );
-                }
-                let answer = self
-                    .client
-                    .as_ref()
-                    .ok_or(ExecutionError::Secret)?
-                    .get_secret_version()
-                    .set_name(resource)
-                    .with_retry_policy(google_cloud_gax::retry_policy::NeverRetry)
-                    .send()
-                    .await;
-                match answer {
-                    Ok(version) if version.state == State::Enabled => Ok(()),
-                    Ok(_) => Err(ExecutionError::Secret),
-                    Err(error)
-                        if error.http_status_code() == Some(403)
-                            || error
-                                .status()
-                                .is_some_and(|status| status.code == Code::PermissionDenied) =>
-                    {
-                        Ok(())
-                    }
-                    Err(_) => Err(ExecutionError::Secret),
-                }
-            })
-            .await
-            .map_err(|_| ExecutionError::Deadline)?
-        })
     }
 }
 
-impl SecretWritePort for SecretManager {
-    fn begin_rotation(
+impl SecretManager {
+    /// Keep the class of a failed call for [`SecretPort::failure_class`] and answer with its error.
+    fn note(&mut self, (error, class): Failure) -> ExecutionError {
+        self.failure = Some(class);
+        error
+    }
+
+    /// The steps of [`SecretWritePort::begin_rotation`]: the permission to add a version, the
+    /// claim, and the newest version read under it. `start` is when the call began, so each step
+    /// gets only the time that is left.
+    fn claim_and_read(
         &mut self,
         secret: &str,
         timeout: Duration,
+        start: Instant,
     ) -> Result<SecretValue, ExecutionError> {
-        let start = Instant::now();
-        let secret = canonical_secret(secret)?;
+        let secret =
+            canonical_secret(secret).map_err(|error| self.note((error, SecretClass::Invalid)))?;
         if self.coordination.is_none() {
             self.coordination = Some(Box::new(rotation::GcsRotationCoordinator::new(
                 rotation::configured_bucket()?,
@@ -179,13 +182,89 @@ impl SecretWritePort for SecretManager {
         read
     }
 
+    /// Whether Secret Manager answers for `resource`, without reading its payload: one
+    /// `GetSecretVersion` (metadata only), bounded by `timeout` and never retried. The version must
+    /// be enabled. A `PERMISSION_DENIED` answer counts as reachable: the runtime identity usually holds
+    /// `secretmanager.versions.access` alone, which cannot read metadata, and the answer still
+    /// shows that the service is up and the credentials are accepted. The payload and its version
+    /// are never returned, cached or logged.
+    pub fn check_version(
+        &mut self,
+        resource: &str,
+        timeout: Duration,
+    ) -> Result<(), ExecutionError> {
+        use google_cloud_gax::error::rpc::Code;
+        use google_cloud_secretmanager_v1::model::secret_version::State;
+        self.failure = None;
+        if timeout.is_zero() {
+            return Err(ExecutionError::Deadline);
+        }
+        let runtime = self.runtime.get().map_err(|_| ExecutionError::Secret)?;
+        let checked = runtime.block_on(async {
+            tokio::time::timeout(timeout, async {
+                if self.client.is_none() {
+                    self.client = Some(
+                        SecretManagerService::builder()
+                            .build()
+                            .await
+                            .map_err(|_| secret_failure(SecretClass::Unavailable))?,
+                    );
+                }
+                let answer = self
+                    .client
+                    .as_ref()
+                    .ok_or(secret_failure(SecretClass::Unavailable))?
+                    .get_secret_version()
+                    .set_name(resource)
+                    .with_retry_policy(google_cloud_gax::retry_policy::NeverRetry)
+                    .send()
+                    .await;
+                match answer {
+                    Ok(version) if version.state == State::Enabled => Ok(()),
+                    Ok(_) => Err(secret_failure(SecretClass::NotFound)),
+                    Err(error)
+                        if error.http_status_code() == Some(403)
+                            || error
+                                .status()
+                                .is_some_and(|status| status.code == Code::PermissionDenied) =>
+                    {
+                        Ok(())
+                    }
+                    Err(error) => Err(secret_failure(classify(&error))),
+                }
+            })
+            .await
+            .unwrap_or_else(|_| Err(deadline_failure()))
+        });
+        checked.map_err(|failure| self.note(failure))
+    }
+}
+
+impl SecretWritePort for SecretManager {
+    fn begin_rotation(
+        &mut self,
+        secret: &str,
+        timeout: Duration,
+    ) -> Result<SecretValue, ExecutionError> {
+        let start = Instant::now();
+        self.failure = None;
+        let begun = self.claim_and_read(secret, timeout, start);
+        if begun.is_err() && self.failure.is_none() && start.elapsed() >= timeout {
+            // The time ran out between two steps, before any call said why.
+            self.failure = Some(SecretClass::Deadline);
+        }
+        begun
+    }
+
     fn finish_rotation(
         &mut self,
         secret: &str,
         version: &str,
         timeout: Duration,
     ) -> Result<(), ExecutionError> {
-        let secret = canonical_secret(secret)?;
+        self.failure = None;
+        let secret =
+            canonical_secret(secret).map_err(|error| self.note((error, SecretClass::Invalid)))?;
         self.coordination
             .as_mut()
             .ok_or(ExecutionError::Secret)?
@@ -202,6 +281,7 @@ impl SecretWritePort for SecretManager {
         value: &str,
         timeout: Duration,
     ) -> Result<String, ExecutionError> {
+        self.failure = None;
         if timeout.is_zero() {
             return Err(ExecutionError::Deadline);
         }
@@ -214,38 +294,40 @@ impl SecretWritePort for SecretManager {
             || value.is_empty()
             || value.len() > MAX_PAYLOAD_BYTES
         {
-            return Err(ExecutionError::Secret);
+            return Err(self.note(secret_failure(SecretClass::Invalid)));
         }
         let runtime = self.runtime.get().map_err(|_| ExecutionError::Secret)?;
         let payload = SecretPayload::new()
             .set_data(value.as_bytes().to_vec())
             .set_data_crc32c(i64::from(crc32c::crc32c(value.as_bytes())));
-        let created = runtime.block_on(async {
+        let answer = runtime.block_on(async {
             tokio::time::timeout(timeout, async {
                 if self.client.is_none() {
                     self.client = Some(
                         SecretManagerService::builder()
                             .build()
                             .await
-                            .map_err(|_| ExecutionError::Secret)?,
+                            .map_err(|_| secret_failure(SecretClass::Unavailable))?,
                     );
                 }
                 self.client
                     .as_ref()
-                    .ok_or(ExecutionError::Secret)?
+                    .ok_or(secret_failure(SecretClass::Unavailable))?
                     .add_secret_version()
                     .set_parent(secret)
                     .set_payload(payload)
                     .with_retry_policy(google_cloud_gax::retry_policy::NeverRetry)
                     .send()
                     .await
-                    .map_err(|_| ExecutionError::Secret)
+                    .map_err(|error| secret_failure(classify(&error)))
             })
             .await
-            .map_err(|_| ExecutionError::Deadline)?
-        })?;
+            .unwrap_or_else(|_| Err(deadline_failure()))
+        });
+        let created = answer.map_err(|failure| self.note(failure))?;
         // The answer must be a concrete version of the secret that was written.
-        validate_pin(&format!("{secret}/versions/latest"), &created.name)?;
+        validate_pin(&format!("{secret}/versions/latest"), &created.name)
+            .map_err(|error| self.note((error, SecretClass::Invalid)))?;
         // Reads of this secret made before the write are stale now.
         let prefix = format!("{secret}/versions/");
         self.cache
@@ -290,30 +372,30 @@ impl SecretManager {
         timeout: Duration,
     ) -> Result<(), ExecutionError> {
         if timeout.is_zero() {
-            return Err(ExecutionError::Secret);
+            return Err(self.note(secret_failure(SecretClass::Deadline)));
         }
         let runtime = self.runtime.get().map_err(|_| ExecutionError::Secret)?;
-        runtime.block_on(async {
+        let checked = runtime.block_on(async {
             tokio::time::timeout(timeout, async {
                 if self.client.is_none() {
                     self.client = Some(
                         SecretManagerService::builder()
                             .build()
                             .await
-                            .map_err(|_| ExecutionError::Secret)?,
+                            .map_err(|_| secret_failure(SecretClass::Unavailable))?,
                     );
                 }
                 let response = self
                     .client
                     .as_ref()
-                    .ok_or(ExecutionError::Secret)?
+                    .ok_or(secret_failure(SecretClass::Unavailable))?
                     .test_iam_permissions()
                     .set_resource(secret)
                     .set_permissions(["secretmanager.versions.add"])
                     .with_retry_policy(google_cloud_gax::retry_policy::NeverRetry)
                     .send()
                     .await
-                    .map_err(|_| ExecutionError::Secret)?;
+                    .map_err(|error| secret_failure(classify(&error)))?;
                 if response
                     .permissions
                     .iter()
@@ -321,12 +403,13 @@ impl SecretManager {
                 {
                     Ok(())
                 } else {
-                    Err(ExecutionError::Secret)
+                    Err(secret_failure(SecretClass::Denied))
                 }
             })
             .await
-            .map_err(|_| ExecutionError::Secret)?
-        })
+            .unwrap_or_else(|_| Err(secret_failure(SecretClass::Deadline)))
+        });
+        checked.map_err(|failure| self.note(failure))
     }
 }
 
@@ -353,3 +436,7 @@ fn decode(
 #[cfg(test)]
 #[path = "../tests/unit/secret_manager/tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "../tests/unit/secret_manager/failure_class_tests.rs"]
+mod failure_class_tests;

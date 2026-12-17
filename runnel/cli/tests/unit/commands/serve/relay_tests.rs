@@ -16,6 +16,17 @@ fn the_list_carries_the_events_the_relay_added_once_each() {
         "runnel_partition_states_evicted",
         "runnel_partition_state_budget_exceeded",
         "runnel_file_retry",
+        "runnel_secret_rotation_failed",
+        "runnel_telemetry_exporter_failed",
+        "runnel_destination_retry",
+        "runnel_destination_cleanup_failed",
+        "runnel_step_failed",
+        "runnel_enrich_stopped",
+        "runnel_enrich_warning",
+        "runnel_enrich_ledger_entry",
+        "runnel_transform_serve_unauthorized",
+        "runnel_transform_serve_rejected",
+        "runnel_transform_serve_receive_failed",
     ] {
         assert_eq!(
             FORWARDED_EVENTS
@@ -459,6 +470,38 @@ fn a_file_retry_event_is_forwarded_with_its_stage_class_attempts_and_key() {
 }
 
 #[test]
+fn a_destination_cleanup_warning_is_forwarded_with_its_step_and_closed_reason_only() {
+    let event = forwarded(&json!({
+        "severity": "WARNING",
+        "message": "runnel_destination_cleanup_failed",
+        "run_id": "r1",
+        "pipeline_id": "orders",
+        "component": "clickhouse",
+        "step": "release_lease",
+        "reason": "transport",
+        "statement": "INSERT INTO canary_table",
+        "error": "canary-error-text"
+    }))
+    .unwrap();
+    assert_eq!(event["component"], "clickhouse");
+    assert_eq!(event["step"], "release_lease");
+    assert_eq!(event["reason"], "transport");
+    assert_eq!(event["run_id"], "r1");
+    assert_eq!(event["pipeline_id"], "orders");
+    assert!(event.get("statement").is_none());
+
+    let text = forwarded(&json!({
+        "message": "runnel_destination_cleanup_failed",
+        "run_id": "r1",
+        "step": "release lease; DROP TABLE canary_table",
+        "reason": "canary error text"
+    }))
+    .unwrap();
+    assert!(text.get("step").is_none());
+    assert!(text.get("reason").is_none());
+}
+
+#[test]
 fn a_failed_terminal_event_keeps_its_storage_class_and_worker_error_count() {
     let event = forwarded(&json!({
         "severity": "ERROR",
@@ -502,4 +545,227 @@ fn file_retry_fields_of_another_shape_are_dropped() {
     ] {
         assert!(event.get(key).is_none(), "{key}: {event}");
     }
+}
+
+#[test]
+fn a_rotation_failure_event_is_forwarded_with_its_step_and_class_only() {
+    let event = forwarded(&json!({
+        "severity": "ERROR",
+        "message": "runnel_secret_rotation_failed",
+        "run_id": "r1",
+        "pipeline_id": "orders",
+        "stage": "persist",
+        "reason": "denied",
+        "secret": "projects/canary/secrets/token",
+        "error": "canary text"
+    }))
+    .unwrap();
+    assert_eq!(event["stage"], "persist");
+    assert_eq!(event["reason"], "denied");
+    assert_eq!(event["pipeline_id"], "orders");
+    assert!(event.get("secret").is_none());
+}
+
+#[test]
+fn an_exporter_failure_event_is_forwarded_with_its_signal_reason_and_counts() {
+    let event = forwarded(&json!({
+        "severity": "WARNING",
+        "message": "runnel_telemetry_exporter_failed",
+        "signal": "logs",
+        "reason": "queue_dropped",
+        "failures": 4,
+        "items_lost": 12,
+        "dropped": 20,
+        "suppressed": 2,
+        "endpoint": "https://canary.invalid/v1/logs"
+    }))
+    .unwrap();
+    assert_eq!(event["signal"], "logs");
+    assert_eq!(event["reason"], "queue_dropped");
+    assert_eq!(event["failures"], 4);
+    assert_eq!(event["items_lost"], 12);
+    assert_eq!(event["dropped"], 20);
+    assert_eq!(event["suppressed"], 2);
+    assert!(event.get("endpoint").is_none());
+}
+
+#[test]
+fn exporter_failure_fields_of_another_shape_or_event_are_dropped() {
+    let event = forwarded(&json!({
+        "message": "runnel_telemetry_exporter_failed",
+        "signal": "https://canary.invalid/x",
+        "reason": "export failed with text",
+        "failures": "4",
+        "items_lost": -1,
+        "dropped": 1.5,
+        "suppressed": null
+    }))
+    .unwrap();
+    for key in [
+        "signal",
+        "reason",
+        "failures",
+        "items_lost",
+        "dropped",
+        "suppressed",
+    ] {
+        assert!(event.get(key).is_none(), "{key}");
+    }
+    let other = forwarded(&json!({
+        "message": "runnel_file_retry",
+        "run_id": "r1",
+        "signal": "logs",
+        "failures": 4,
+        "items_lost": 12,
+        "dropped": 20,
+        "suppressed": 2
+    }))
+    .unwrap();
+    for key in ["signal", "failures", "items_lost", "dropped", "suppressed"] {
+        assert!(other.get(key).is_none(), "{key} on another event");
+    }
+}
+
+#[test]
+fn the_destination_events_are_forwarded_with_their_closed_fields_only() {
+    let retry = forwarded(&json!({
+        "severity": "WARNING",
+        "message": "runnel_destination_retry",
+        "component": "warehouse",
+        "step": "read",
+        "reason": "rate_limited",
+        "attempt": 1,
+        "max_attempts": 3,
+        "url": "canary-url",
+        "error": "canary-error"
+    }))
+    .unwrap();
+    assert_eq!(retry["component"], "warehouse");
+    assert_eq!(retry["step"], "read");
+    assert_eq!(retry["reason"], "rate_limited");
+    assert_eq!(retry["attempt"], 1);
+    assert_eq!(retry["max_attempts"], 3);
+    assert!(retry.get("url").is_none());
+    assert!(retry.get("error").is_none());
+    assert!(!retry.to_string().contains("canary"), "{retry}");
+
+    let cleanup = forwarded(&json!({
+        "severity": "WARNING",
+        "message": "runnel_destination_cleanup_failed",
+        "component": "warehouse",
+        "step": "drop table secret_table",
+        "reason": "server",
+    }))
+    .unwrap();
+    assert_eq!(cleanup["reason"], "server");
+    assert!(
+        cleanup.get("step").is_none(),
+        "a step that is not a safe token is dropped: {cleanup}"
+    );
+}
+
+#[test]
+fn the_destination_events_are_forwarded_with_their_component_step_and_closed_reason() {
+    let cleanup = forwarded(&json!({
+        "severity": "WARNING",
+        "message": "runnel_destination_cleanup_failed",
+        "component": "s3",
+        "step": "multipart_abort",
+        "reason": "forbidden",
+        "url": "canary-url"
+    }))
+    .unwrap();
+    assert_eq!(cleanup["component"], "s3");
+    assert_eq!(cleanup["step"], "multipart_abort");
+    assert_eq!(cleanup["reason"], "forbidden");
+    assert!(cleanup.get("url").is_none());
+    let retry = forwarded(&json!({
+        "severity": "WARNING",
+        "message": "runnel_destination_retry",
+        "component": "iceberg",
+        "step": "catalog_request",
+        "reason": "unauthenticated",
+        "attempt": 1,
+        "max_attempts": 2
+    }))
+    .unwrap();
+    assert_eq!(retry["reason"], "unauthenticated");
+    assert_eq!(retry["attempt"], 1);
+    assert_eq!(retry["max_attempts"], 2);
+    let failed = forwarded(&json!({
+        "severity": "ERROR",
+        "message": "runnel_step_failed",
+        "component": "iceberg",
+        "step": "catalog_open",
+        "reason": "credential"
+    }))
+    .unwrap();
+    assert_eq!(failed["step"], "catalog_open");
+    assert_eq!(failed["reason"], "credential");
+}
+
+#[test]
+fn a_destination_event_field_with_text_is_dropped() {
+    let event = forwarded(&json!({
+        "message": "runnel_destination_cleanup_failed",
+        "component": "local",
+        "step": "a step with text",
+        "reason": "https://canary.invalid/x"
+    }))
+    .unwrap();
+    assert_eq!(event["component"], "local");
+    for key in ["step", "reason"] {
+        assert!(event.get(key).is_none(), "{key}");
+    }
+}
+
+#[test]
+fn the_transform_service_events_are_forwarded_with_their_closed_fields_only() {
+    for (name, severity, step, reason) in [
+        (
+            "runnel_transform_serve_unauthorized",
+            "WARNING",
+            "authenticate",
+            "token_rejected",
+        ),
+        (
+            "runnel_transform_serve_rejected",
+            "WARNING",
+            "decode_event",
+            "invalid_commit_event",
+        ),
+        (
+            "runnel_transform_serve_receive_failed",
+            "ERROR",
+            "receive",
+            "receive_failed",
+        ),
+    ] {
+        let event = forwarded(&json!({
+            "severity": severity,
+            "message": name,
+            "pipeline_id": "derived",
+            "component": "serve",
+            "step": step,
+            "reason": reason,
+            "method": "POST",
+            "route": "/commit",
+            "request_body": "canary-body",
+        }))
+        .unwrap_or_else(|| panic!("{name} is forwarded"));
+        assert_eq!(event["severity"], severity, "{name}");
+        assert_eq!(event["pipeline_id"], "derived", "{name}");
+        assert_eq!(event["component"], "serve", "{name}");
+        assert_eq!(event["step"], step, "{name}");
+        assert_eq!(event["reason"], reason, "{name}");
+        assert!(!event.to_string().contains("canary"), "{event}");
+    }
+    // A free-text reason is not a closed token and is dropped; the event stays.
+    let event = forwarded(&json!({
+        "severity": "WARNING",
+        "message": "runnel_transform_serve_rejected",
+        "reason": "canary text with spaces",
+    }))
+    .unwrap();
+    assert!(event.get("reason").is_none(), "{event}");
 }

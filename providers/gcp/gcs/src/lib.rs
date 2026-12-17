@@ -13,6 +13,7 @@ mod gcs_bucket;
 mod gcs_destination;
 pub mod maintenance;
 mod storage;
+mod upload_replay;
 #[cfg(unix)]
 pub use attachment_backup::{
     AttachmentCopyError, AttachmentRunEvent, copy_attachment_observation,

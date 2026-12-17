@@ -16,6 +16,7 @@ use runnel_enrich::{CachedResult, OperationKind, PruneEntry};
 use runnel_runtime::result::{Console, Process};
 use serde_json::{Value, json};
 
+use crate::notice::{self, Stop};
 use crate::store::{ProcessStores, ResultStore};
 use crate::validate::{self, ValidateArgs};
 
@@ -85,8 +86,8 @@ fn live_digests(args: &PruneArgs) -> Result<(BTreeSet<String>, validate::Valid),
 pub fn prune(args: &PruneArgs, console: &mut dyn Console) -> u8 {
     let (live, valid) = match live_digests(args) {
         Ok(found) => found,
-        Err(message) => {
-            eprintln!("enrich: {message}");
+        Err(_) => {
+            notice::stopped(Stop::NOT_STARTED, None, Some("pipeline"));
             return EXIT_NOT_STARTED;
         }
     };
@@ -98,15 +99,15 @@ pub fn prune(args: &PruneArgs, console: &mut dyn Console) -> u8 {
         .unwrap_or_default();
     let store = match ProcessStores::open(loaded, &bucket, &prefix) {
         Ok(store) => ResultStore::for_process(store, &prefix),
-        Err(code) => {
-            eprintln!("enrich: the destination cannot be opened: {code}");
+        Err(_) => {
+            notice::stopped(Stop::NOT_STARTED, None, Some("destination"));
             return EXIT_NOT_STARTED;
         }
     };
     let paths = match store.list_objects(FIELD_CACHE) {
         Ok(paths) => paths,
-        Err(message) => {
-            eprintln!("enrich: {message}");
+        Err(_) => {
+            notice::stopped(Stop::NOT_STARTED, None, Some("list_cache"));
             return EXIT_NOT_STARTED;
         }
     };
@@ -143,8 +144,8 @@ pub fn prune(args: &PruneArgs, console: &mut dyn Console) -> u8 {
             match store.delete_object(path) {
                 Ok(true) => deleted += 1,
                 Ok(false) => {}
-                Err(message) => {
-                    eprintln!("enrich: {message}");
+                Err(_) => {
+                    notice::stopped(Stop::NOT_STARTED, None, Some("delete_cache"));
                     return EXIT_NOT_STARTED;
                 }
             }

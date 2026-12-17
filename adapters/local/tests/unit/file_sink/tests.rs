@@ -231,3 +231,63 @@ fn a_file_that_vanished_after_it_was_seen_is_not_found_and_a_directory_is_invali
     fs::create_dir_all(root.join(name)).unwrap();
     assert_eq!(sink.existing(name), Err(FileSinkError::InvalidInput));
 }
+
+#[test]
+fn a_failing_call_reports_the_class_of_its_error_and_the_next_call_clears_it() {
+    let root = temp_root("class");
+    let mut sink = LocalFileSink::new(&root);
+    let name = "raw/c/_files/s/r7.opus";
+    sink.create(&request(name), &mut Cursor::new(b"payload".to_vec()))
+        .unwrap();
+    let existing = sink.existing(name).unwrap().expect("exists");
+    fs::remove_file(root.join(name)).unwrap();
+    assert_eq!(sink.touch(&existing), Err(FileSinkError::NotFound));
+    assert_eq!(sink.storage_class(), Some(StorageClass::NotFound));
+    // A failure that has no file-system error names no class, and neither does a success.
+    assert_eq!(
+        sink.create(&request("../x"), &mut Cursor::new(Vec::new())),
+        Err(FileSinkError::InvalidInput)
+    );
+    assert_eq!(sink.storage_class(), None);
+    assert!(sink.existing(name).unwrap().is_none());
+    assert_eq!(sink.storage_class(), None);
+}
+
+#[test]
+fn a_temporary_file_that_cannot_be_removed_is_said_with_its_step_and_class_and_no_text() {
+    let root = temp_root("cleanup");
+    let blocker = root.join("secret-blocker-name");
+    fs::write(&blocker, b"x").unwrap();
+    // A name below a regular file fails with "not a directory", not "not found".
+    let temporary = blocker.join("secret-temporary-name");
+    let ((), events) = runnel_core::object_failure::capture(|| {
+        remove_quietly(&temporary, step::FILE_TEMP_REMOVE);
+    });
+    assert_eq!(events.len(), 1, "{events:?}");
+    let event = &events[0];
+    assert_eq!(event["severity"], "WARNING");
+    assert_eq!(event["message"], "runnel_destination_cleanup_failed");
+    assert_eq!(event["component"], "local");
+    assert_eq!(event["step"], "file_temp_remove");
+    assert_eq!(event["reason"], "other");
+    let line = event.to_string();
+    for text in [
+        "secret-blocker-name",
+        "secret-temporary-name",
+        "runnel-local",
+    ] {
+        assert!(!line.contains(text), "{line}");
+    }
+    // A name that is already gone is the normal case and says nothing.
+    let ((), quiet) = runnel_core::object_failure::capture(|| {
+        remove_quietly(&root.join("absent"), step::FILE_TEMP_REMOVE);
+    });
+    assert!(quiet.is_empty(), "{quiet:?}");
+}
+
+#[test]
+fn every_cleanup_step_is_a_closed_label() {
+    for step in crate::durable::step::ALL {
+        assert!(runnel_core::sources::failure::is_safe_token(step), "{step}");
+    }
+}

@@ -86,12 +86,17 @@ pub(crate) struct MaintenanceSummary<'a> {
 /// `gc_object_limit_exceeded`, `budget_exhausted`, `cancelled`, `other`). Never an object name,
 /// a path or an error text.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(not(feature = "otel"), allow(dead_code))]
 pub(crate) struct CollectorSummary {
     pub collector: &'static str,
     pub outcome: &'static str,
     pub reason: Option<&'static str>,
     pub listed: u64,
     pub deleted: u64,
+    /// How long after the pass started the collector began, or would have begun.
+    pub began_after: std::time::Duration,
+    /// How long it ran; zero for a collector that never started.
+    pub elapsed: std::time::Duration,
 }
 
 /// The collectors of one pass. `succeeded` is true when the pass ran to its end and no collector
@@ -101,6 +106,23 @@ pub(crate) struct MaintenanceCollectors<'a> {
     pub pipeline_id: &'a str,
     pub collectors: &'a [CollectorSummary],
     pub succeeded: bool,
+}
+
+/// What the spans of one maintenance pass need: the pass and, nested in it, one span per
+/// collector. Every value is from a closed set or a number; never an object name or a path.
+#[cfg_attr(not(feature = "otel"), allow(dead_code))]
+pub(crate) struct MaintenanceSpans<'a> {
+    pub pipeline_id: &'a str,
+    /// `completed` or `stopped`, as the pass counter names it.
+    pub outcome: &'static str,
+    /// What ended the pass: `none`, `time_budget`, `object_limit`, `cancelled` or `error`.
+    pub stopped_by: &'static str,
+    /// Whether any collector failed; the pass span then ends with Error status.
+    pub failed: bool,
+    /// When the pass ended; its start is this minus `duration`.
+    pub finished: SystemTime,
+    pub duration: std::time::Duration,
+    pub collectors: &'a [CollectorSummary],
 }
 
 /// When a run started and when its configuration and plan were ready.
@@ -256,6 +278,17 @@ impl Telemetry {
         let _ = summary;
     }
 
+    /// Records the spans of one maintenance pass: the pass and one span per collector, built from
+    /// the times the pass measured. Nothing without the feature or an exporter.
+    pub(crate) fn record_maintenance_spans(&self, spans: &MaintenanceSpans<'_>) {
+        #[cfg(feature = "otel")]
+        if let Some(active) = &self.active {
+            active.record_maintenance_spans(spans);
+        }
+        #[cfg(not(feature = "otel"))]
+        let _ = spans;
+    }
+
     /// Records the end of the maintenance tick thread: `shutdown` or `panic`. Nothing without the
     /// feature or an exporter.
     pub(crate) fn record_maintenance_ended(&self, pipeline_id: &str, reason: &'static str) {
@@ -265,6 +298,19 @@ impl Telemetry {
         }
         #[cfg(not(feature = "otel"))]
         let _ = (pipeline_id, reason);
+    }
+
+    /// Counts one command that could not start (exit code `2`) by its closed class. Nothing
+    /// without the feature or an exporter.
+    pub(crate) fn record_start_failure(&self, class: &'static str) {
+        #[cfg(feature = "otel")]
+        if let Some(active) = &self.active {
+            active
+                .start_failures
+                .add(1, &[opentelemetry::KeyValue::new("class", class)]);
+        }
+        #[cfg(not(feature = "otel"))]
+        let _ = class;
     }
 
     /// Records one start, skip or outcome of a pipeline a serve project hosts. Nothing without
@@ -289,18 +335,22 @@ impl Telemetry {
         let _ = outcome;
     }
 
-    pub(crate) fn request_observer(
+    /// The observer of the runs of `pipeline_id`: the stream series it reports carry the
+    /// pipeline and count their streams against its own cap. An empty id reports no pipeline.
+    pub(crate) fn request_observer_for(
         &self,
+        pipeline_id: &str,
     ) -> Option<std::sync::Arc<dyn runnel_core::execution::RequestObserver>> {
         #[cfg(feature = "otel")]
         {
             self.active.as_ref().map(|active| {
-                active.requests.clone()
+                std::sync::Arc::new(active.requests.scoped(pipeline_id))
                     as std::sync::Arc<dyn runnel_core::execution::RequestObserver>
             })
         }
         #[cfg(not(feature = "otel"))]
         {
+            let _ = pipeline_id;
             None
         }
     }
@@ -373,7 +423,9 @@ impl Telemetry {
                 opentelemetry::Context::new().with_span(root),
                 opentelemetry::global::BoxedTracer::new(Box::new(active.tracer.clone())),
             );
-            runnel_core::telemetry::with_feature_metrics(context, active.features.clone())
+            let context =
+                runnel_core::telemetry::with_feature_metrics(context, active.features.clone());
+            runnel_core::telemetry::with_feature_pipeline(context, pipeline_id)
         });
         let guard = context.as_ref().map(|context| context.clone().attach());
         RunTrace {
@@ -533,6 +585,7 @@ struct Active {
     metrics: opentelemetry_sdk::metrics::SdkMeterProvider,
     tracer: opentelemetry_sdk::trace::SdkTracer,
     runs: opentelemetry::metrics::Counter<u64>,
+    start_failures: opentelemetry::metrics::Counter<u64>,
     records: opentelemetry::metrics::Counter<u64>,
     output_objects: opentelemetry::metrics::Counter<u64>,
     duration: opentelemetry::metrics::Histogram<f64>,
@@ -588,6 +641,13 @@ impl Active {
                 .u64_counter("runnel.runs")
                 .with_description("Runs that ended, by outcome and, for a failure, its error class")
                 .build(),
+            start_failures: meter
+                .u64_counter("runnel.start_failures")
+                .with_unit("{failure}")
+                .with_description(
+                    "Commands that could not start (exit code 2), by closed class (validation, configuration, arguments, secrets, webhook, resources, environment, other) ({failure})",
+                )
+                .build(),
             records: meter
                 .u64_counter("runnel.records")
                 .with_description("Records a run committed")
@@ -638,6 +698,60 @@ impl Active {
             &opentelemetry::Context::new(),
         );
         self.finish_spans(summary, &opentelemetry::Context::new().with_span(root));
+    }
+
+    /// The spans of one pass, built after it ended from the times it measured: `runnel.maintenance.pass`
+    /// with one `runnel.maintenance.collector` child per collector. A failed collector, and a pass
+    /// with a failed collector, end with Error status; the closed `reason` is an attribute.
+    fn record_maintenance_spans(&self, pass: &MaintenanceSpans<'_>) {
+        use opentelemetry::KeyValue;
+        use opentelemetry::trace::{Span, Status, TraceContextExt, Tracer};
+        let started = pass
+            .finished
+            .checked_sub(pass.duration)
+            .unwrap_or(pass.finished);
+        let root = self.tracer.build_with_context(
+            self.tracer
+                .span_builder("runnel.maintenance.pass")
+                .with_start_time(started)
+                .with_attributes([
+                    KeyValue::new("pipeline_id", pass.pipeline_id.to_owned()),
+                    KeyValue::new("outcome", pass.outcome),
+                    KeyValue::new("stopped_by", pass.stopped_by),
+                ]),
+            &opentelemetry::Context::new(),
+        );
+        let context = opentelemetry::Context::new().with_span(root);
+        let count = |value: u64| i64::try_from(value).unwrap_or(i64::MAX);
+        for collector in pass.collectors {
+            let began = started + collector.began_after;
+            let mut attributes = vec![
+                KeyValue::new("pipeline_id", pass.pipeline_id.to_owned()),
+                KeyValue::new("collector", collector.collector),
+                KeyValue::new("outcome", collector.outcome),
+                KeyValue::new("listed", count(collector.listed)),
+                KeyValue::new("deleted", count(collector.deleted)),
+            ];
+            if let Some(reason) = collector.reason {
+                attributes.push(KeyValue::new("reason", reason));
+            }
+            let mut span = self.tracer.build_with_context(
+                self.tracer
+                    .span_builder("runnel.maintenance.collector")
+                    .with_start_time(began)
+                    .with_attributes(attributes),
+                &context,
+            );
+            if collector.outcome == "failed" {
+                span.set_status(Status::error(""));
+            }
+            span.end_with_timestamp(began + collector.elapsed);
+        }
+        let root = context.span();
+        if pass.failed {
+            root.set_status(Status::error(""));
+        }
+        root.end_with_timestamp(pass.finished);
     }
 
     fn finish_spans(&self, summary: &RunSummary<'_>, context: &opentelemetry::Context) {

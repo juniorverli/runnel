@@ -3,6 +3,9 @@
 
 use std::time::{Duration, Instant};
 
+use runnel_core::destinations::signals;
+use serde_json::json;
+
 use crate::auth::Auth;
 use crate::sql_api::{SqlApi, SqlError};
 
@@ -108,4 +111,61 @@ fn check_runs_one_select_and_accepts_its_answer() {
     let seen = server.join().expect("the server thread ends");
     assert_eq!(seen.len(), 1);
     assert!(seen[0].body.contains("SELECT 1"));
+}
+
+#[test]
+fn a_cancel_the_service_refuses_is_said_by_its_class_and_never_by_its_text() {
+    let (base, server) = serve(vec![(
+        503,
+        r#"{"message":"canary_table is unavailable"}"#.to_owned(),
+    )]);
+    let mut api = client(&base);
+    // The deadline has passed, so the wait cancels the statement and goes on with an unknown
+    // outcome, whatever the service answers to the cancel.
+    let (result, events) = signals::capture(|| api.wait("stmt-1", None, Instant::now(), &Never));
+    assert_eq!(result.err(), Some(SqlError::Unknown));
+    assert_eq!(
+        events,
+        vec![json!({
+            "severity": "WARNING",
+            "message": "runnel_destination_cleanup_failed",
+            "component": "databricks",
+            "step": "cancel_statement",
+            "reason": "transport",
+        })]
+    );
+    let said = serde_json::to_string(&events).expect("events serialize");
+    for text in ["canary_table", "unavailable", "stmt-1", "pat"] {
+        assert!(!said.contains(text), "{text} leaked: {said}");
+    }
+    let seen = server.join().expect("the server thread ends");
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].url, "/api/2.0/sql/statements/stmt-1/cancel");
+}
+
+#[test]
+fn every_error_has_a_closed_class() {
+    use runnel_core::sources::failure::is_safe_token;
+    for error in [
+        SqlError::Authentication,
+        SqlError::InvalidResponse,
+        SqlError::Rejected,
+        SqlError::Failed,
+        SqlError::Unknown,
+        SqlError::Stopped,
+        SqlError::CatalogManagedRequired,
+        SqlError::SchemaMismatch,
+        SqlError::AppendAmbiguous,
+        SqlError::SeparatePending,
+        SqlError::ControlConflict,
+        SqlError::InvalidPlan,
+    ] {
+        assert!(is_safe_token(error.reason().as_str()), "{error:?}");
+    }
+    assert_eq!(
+        SqlError::Authentication.reason().as_str(),
+        "unauthenticated"
+    );
+    assert_eq!(SqlError::Failed.reason().as_str(), "rejected");
+    assert_eq!(SqlError::Stopped.reason().as_str(), "cancelled");
 }

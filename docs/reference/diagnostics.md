@@ -2,7 +2,7 @@
 
 This page is generated from the Runnel and Runnel Enrich registry TSV files. Do not edit it by hand. Regenerate it with `cargo test -p runnel-core --test diagnostic_registry regenerate_reference -- --ignored`.
 
-893 codes in 109 families.
+897 codes in 109 families.
 
 ## adapter
 
@@ -178,6 +178,8 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 
 | Code | Meaning | Action |
 | --- | --- | --- |
+| `RNL-CLICKHOUSE-DESTINATION-CONTROL-STATE-INVALID` | The control table, the claim of the run or a publication marker of ClickHouse does not match this run, or another run holds the claim. The step names which. | Run again once no other run of this pipeline is active. If it repeats, the step names the record that does not match. |
+| `RNL-CLICKHOUSE-DESTINATION-DATABASE-FAILED` | ClickHouse refused, or the connection lost, a statement of the run; the step names which. | Check the server, the account privileges and the network, then run again. |
 | `RNL-CLICKHOUSE-DESTINATION-INVALID` | The Destination document or the schema of a ClickHouse destination is invalid. |  |
 | `RNL-CLICKHOUSE-DESTINATION-MISMATCH` | ClickHouse destination output identity does not match the selected pipeline. |  |
 
@@ -415,6 +417,8 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-DUCKDB-CONFIG-INVALID` | The DuckDB source pipeline has a missing or invalid config object or database path. | Provide a valid local database file path in source.config.path. |
 | `RNL-DUCKDB-CURSOR-INVALID` | A DuckDB source stream cursor_field is not a safe SQL column identifier. | Set cursor_field to a valid column name. |
 | `RNL-DUCKDB-CURSOR-KIND-INVALID` | A DuckDB source stream cursor_kind is neither incrementing nor datetime, or is set without cursor_field. | Use cursor_kind: incrementing or datetime together with cursor_field. |
+| `RNL-DUCKDB-DESTINATION-CONTROL-STATE-INVALID` | The control tables, the commit pointer or the run record of the DuckDB database do not match this run. Nothing of the run was published. | Run again. If it repeats, the step names the record that does not match. |
+| `RNL-DUCKDB-DESTINATION-DATABASE-FAILED` | DuckDB refused a statement of the run, or its database file could not be used; the step names which. Nothing of the run was published. | Check the database file, its free disk space and the access of the account to it, then run again. |
 | `RNL-DUCKDB-DESTINATION-INVALID` | The Destination document or the schema of a DuckDB destination is invalid. |  |
 | `RNL-DUCKDB-DESTINATION-MISMATCH` | DuckDB destination output identity does not match the selected pipeline. |  |
 | `RNL-DUCKDB-IDENTIFIER-INVALID` | A DuckDB schema, table, or stream name is not a safe SQL identifier. | Start each name with a letter or underscore and use only letters, digits, and underscores. |

@@ -40,6 +40,7 @@ use serde_json::{Value, json};
 use crate::config::{KafkaDestinationConfig, MessageKey, SUPPORTED_FIELDS};
 use crate::message::{BatchLimits, OutgoingMessage, encode_message, plan_batches};
 use crate::producer::{ProducerFactory, TopicProducer, broker_factory};
+use crate::steps;
 
 const DESTINATION_TYPE: &str = "kafka";
 /// The first path segment of the receipts a run under a declared control location writes.
@@ -261,7 +262,10 @@ pub fn publish_stream(
     messages: &[OutgoingMessage],
     check: &mut dyn FnMut() -> Result<(), Stop>,
 ) -> Result<usize, Stop> {
-    let partitions = producer.partitions(&cfg.topic).map_err(|_| Stop::Failed)?;
+    let partitions = producer.partitions(&cfg.topic).map_err(|failure| {
+        steps::note("topic_partitions", failure.reason());
+        Stop::Failed
+    })?;
     let limits = BatchLimits {
         max_records: cfg.batch_max_records,
         max_bytes: cfg.batch_max_bytes,
@@ -276,7 +280,10 @@ pub fn publish_stream(
             .collect();
         producer
             .send(&cfg.topic, batch.partition, &members)
-            .map_err(|_| Stop::Failed)?;
+            .map_err(|failure| {
+                steps::note("batch_send", failure.reason());
+                Stop::Failed
+            })?;
         acknowledged += members.len();
     }
     Ok(acknowledged)
@@ -436,7 +443,10 @@ fn login_password(
         None,
         Duration::from_secs(10),
     )
-    .map_err(|_| RunFailure::Execution("secret_unavailable"))?;
+    .map_err(|_| {
+        steps::note("secret_resolve", "secret_unavailable");
+        RunFailure::Execution("secret_unavailable")
+    })?;
     let pin = DestinationSecretPin::new(
         "kafka_sasl_password",
         &sasl.password_secret,
@@ -491,8 +501,10 @@ fn run_controlled(
         destination,
         sink,
         |mut messages, facts, _| {
-            let mut producer = factory(&cfg, password.as_deref())
-                .map_err(|_| PublishFailure::Rejected("destination_write_failed"))?;
+            let mut producer = factory(&cfg, password.as_deref()).map_err(|failure| {
+                steps::note("producer_connect", failure.reason());
+                PublishFailure::Rejected("destination_write_failed")
+            })?;
             let deadline = Instant::now() + facts.budget;
             // Before each batch: a cancelled run sends no further batch, and neither does a run
             // whose time for the write is spent.
@@ -500,6 +512,7 @@ fn run_controlled(
                 if cancellation.is_cancelled() {
                     Err(Stop::Cancelled)
                 } else if Instant::now() >= deadline {
+                    steps::note("batch_send", "timeout");
                     Err(Stop::Failed)
                 } else {
                     Ok(())
@@ -652,8 +665,10 @@ fn run_without_control(
             )
         })?;
 
-    let mut producer = factory(&cfg, password.as_deref())
-        .map_err(|_| RunFailure::Execution("destination_write_failed"))?;
+    let mut producer = factory(&cfg, password.as_deref()).map_err(|failure| {
+        steps::note("producer_connect", failure.reason());
+        RunFailure::Execution("destination_write_failed")
+    })?;
     let mut check = || {
         if cancellation.is_cancelled() {
             Err(Stop::Cancelled)

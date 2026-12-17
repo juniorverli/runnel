@@ -28,7 +28,8 @@ pub(crate) struct Connector {
 }
 
 /// A connection or statement the server refused or lost: noted, and a store failure.
-fn failed<E>(_: E) -> CommitError {
+fn failed<E: std::error::Error + 'static>(error: E) -> CommitError {
+    crate::refusal::saw(&error);
     crate::refusal::note("database_failed");
     CommitError::StoreFailure
 }
@@ -113,6 +114,7 @@ impl Session {
                 self.runtime
                     .block_on(async { tokio::time::timeout(time, self.connector.connect()).await })
                     .map_err(|_| {
+                        crate::refusal::saw_class("timeout");
                         crate::refusal::note("database_failed");
                         CommitError::StoreFailure
                     })??,
@@ -141,6 +143,7 @@ impl Session {
             })
             .await
         });
+        crate::refusal::saw_outcome(&result);
         match result {
             Ok(Ok(row)) => Ok(row),
             _ => {
@@ -162,6 +165,7 @@ impl Session {
             })
             .await
         });
+        crate::refusal::saw_outcome(&result);
         match result {
             Ok(Ok(_)) => Ok(()),
             _ => {

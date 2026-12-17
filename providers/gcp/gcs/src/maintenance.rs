@@ -183,6 +183,15 @@ impl CollectorReason {
     }
 }
 
+/// When a collector ran inside its pass, for the span that shows it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CollectorTiming {
+    /// How long after the pass started the collector began, or would have begun.
+    pub started: Duration,
+    /// How long it ran; zero for a collector that never started.
+    pub elapsed: Duration,
+}
+
 /// What one collector did in a pass, in names a log line and a label may carry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CollectorResult {
@@ -191,16 +200,18 @@ pub struct CollectorResult {
     pub reason: Option<CollectorReason>,
     pub listed: u64,
     pub deleted: u64,
+    pub timing: CollectorTiming,
 }
 
 impl CollectorResult {
-    fn of(collector: Collector, report: &CollectorReport) -> Self {
+    fn of(collector: Collector, report: &CollectorReport, timing: CollectorTiming) -> Self {
         Self {
             collector,
             outcome: report.outcome(),
             reason: report.reason,
             listed: report.listed,
             deleted: report.deleted,
+            timing,
         }
     }
 }
@@ -376,33 +387,22 @@ pub fn run_maintenance<C: StorageClient>(
         cancellation: options.cancellation,
     };
     let mut report = MaintenanceReport::default();
-    match budget.available() {
-        Some(remaining) => {
-            report.staging = collect_staging(control, target, options, remaining, now)
-        }
-        None => report.staging = CollectorReport::unstarted(budget.exhausted_reason()),
-    }
-    match budget.available() {
-        Some(remaining) => {
-            report.run_index = collect_index(control, target, options, remaining, now)
-        }
-        None => report.run_index = CollectorReport::unstarted(budget.exhausted_reason()),
-    }
+    let mut timings = [CollectorTiming::default(); 4];
+    (report.staging, timings[0]) = timed(&budget, |remaining| {
+        collect_staging(control, target, options, remaining, now)
+    });
+    (report.run_index, timings[1]) = timed(&budget, |remaining| {
+        collect_index(control, target, options, remaining, now)
+    });
     if let Some(flat) = target.flat_parts {
-        match budget.available() {
-            Some(remaining) => {
-                report.flat_parts = collect_flat_parts(control, data, flat, &budget, remaining);
-            }
-            None => report.flat_parts = CollectorReport::unstarted(budget.exhausted_reason()),
-        }
+        (report.flat_parts, timings[2]) = timed(&budget, |remaining| {
+            collect_flat_parts(control, data, flat, &budget, remaining)
+        });
     }
     if let Some(files) = target.files {
-        match budget.available() {
-            Some(remaining) => {
-                report.files = collect_files(control, files, options, remaining, now)
-            }
-            None => report.files = CollectorReport::unstarted(budget.exhausted_reason()),
-        }
+        (report.files, timings[3]) = timed(&budget, |remaining| {
+            collect_files(control, files, options, remaining, now)
+        });
     }
     report.stopped = !report.staging.ran
         || !report.run_index.ran
@@ -413,19 +413,46 @@ pub fn run_maintenance<C: StorageClient>(
             .iter()
             .any(|part| part.not_attempted > 0);
     report.results = [
-        Some((Collector::Staging, &report.staging)),
-        Some((Collector::RunIndex, &report.run_index)),
+        Some((Collector::Staging, &report.staging, timings[0])),
+        Some((Collector::RunIndex, &report.run_index, timings[1])),
         target
             .flat_parts
-            .map(|_| (Collector::FlatParts, &report.flat_parts)),
-        target.files.map(|_| (Collector::Files, &report.files)),
+            .map(|_| (Collector::FlatParts, &report.flat_parts, timings[2])),
+        target
+            .files
+            .map(|_| (Collector::Files, &report.files, timings[3])),
     ]
     .into_iter()
     .flatten()
-    .map(|(collector, part)| CollectorResult::of(collector, part))
+    .map(|(collector, part, timing)| CollectorResult::of(collector, part, timing))
     .collect();
     report.duration = budget.started.elapsed();
     report
+}
+
+/// Run one collector when the pass has time left, and note when it began and how long it took. A
+/// collector the pass cannot start is reported as unstarted with the reason the budget gives.
+fn timed(
+    budget: &Budget<'_>,
+    run: impl FnOnce(Duration) -> CollectorReport,
+) -> (CollectorReport, CollectorTiming) {
+    let began = budget.started.elapsed();
+    let Some(remaining) = budget.available() else {
+        let timing = CollectorTiming {
+            started: began,
+            elapsed: Duration::ZERO,
+        };
+        return (
+            CollectorReport::unstarted(budget.exhausted_reason()),
+            timing,
+        );
+    };
+    let report = run(remaining);
+    let timing = CollectorTiming {
+        started: began,
+        elapsed: budget.started.elapsed().saturating_sub(began),
+    };
+    (report, timing)
 }
 
 fn collect_staging<C: StorageClient>(

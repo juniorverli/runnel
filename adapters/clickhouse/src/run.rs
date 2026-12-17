@@ -108,8 +108,9 @@ impl LeaseSupervisor for CommittedBoundary {
 
 pub struct ClickHouseRuntime;
 
-impl DestinationRuntime for ClickHouseRuntime {
-    fn run(&self, invocation: RunInvocation<'_>, _: Option<&Prepared>) -> RunResult {
+impl ClickHouseRuntime {
+    /// The run, before a failure is noted under its step; see [`DestinationRuntime::run`].
+    fn run_unnoted(invocation: RunInvocation<'_>) -> RunResult {
         let RunInvocation {
             loaded,
             run_id,
@@ -373,8 +374,12 @@ impl DestinationRuntime for ClickHouseRuntime {
         // A transport failure leaves the outcome of the last statement unknown: the claim then
         // stays until it ends, instead of letting another run start under a statement that may
         // still be executing.
-        if !matches!(outcome, Err(RunFailure::Execution("http_transport_failed"))) {
-            let _ = control.release_lease(&client, http, &lease);
+        if !matches!(outcome, Err(RunFailure::Execution("http_transport_failed")))
+            && let Err(code) = control.release_lease(&client, http, &lease)
+        {
+            // A claim that is not released ends with its own deadline; the run is not failed for
+            // it, and the warning keeps it from being silent.
+            crate::refusal::warn_release_failed(code);
         }
         let published = outcome?;
         let mut external_outputs = Vec::new();
@@ -445,6 +450,16 @@ impl DestinationRuntime for ClickHouseRuntime {
             repair_stop: None,
         };
         Ok((manifest, false))
+    }
+}
+
+impl DestinationRuntime for ClickHouseRuntime {
+    fn run(&self, invocation: RunInvocation<'_>, _: Option<&Prepared>) -> RunResult {
+        let result = Self::run_unnoted(invocation);
+        if let Err(failure) = &result {
+            crate::refusal::note_failure(failure);
+        }
+        result
     }
 
     fn describe_outputs(&self, manifest: &RunManifest) -> RunOutputs {

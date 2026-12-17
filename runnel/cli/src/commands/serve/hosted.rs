@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use hyper::HeaderMap;
 use hyper::body::Incoming;
 use runnel_core::execution::{
-    CancellationPort, RequestObserver, RetryAttempt, RetryReason, StatusClass,
+    CancellationPort, RequestObserver, RequestPurpose, RetryAttempt, RetryReason, StatusClass,
 };
 use runnel_runtime::result::Collect;
 use serde_json::{Value, json};
@@ -66,14 +66,23 @@ pub(super) struct GroupCounts {
 /// the process, and passes everything on to the telemetry's observer.
 pub(super) struct ServeObserver {
     inner: Option<Arc<dyn RequestObserver>>,
-    groups: Mutex<BTreeMap<String, GroupCounts>>,
+    groups: Arc<Mutex<BTreeMap<String, GroupCounts>>>,
 }
 
 impl ServeObserver {
     pub(super) fn new(inner: Option<Arc<dyn RequestObserver>>) -> Self {
         Self {
             inner,
-            groups: Mutex::new(BTreeMap::new()),
+            groups: Arc::new(Mutex::new(BTreeMap::new())),
+        }
+    }
+
+    /// An observer for the runs of one pipeline: it passes everything on to `inner`, the
+    /// telemetry's observer of that pipeline, and counts into this observer's groups.
+    pub(super) fn scoped(&self, inner: Option<Arc<dyn RequestObserver>>) -> Self {
+        Self {
+            inner,
+            groups: Arc::clone(&self.groups),
         }
     }
 
@@ -106,6 +115,18 @@ impl RequestObserver for ServeObserver {
     fn backoff_waited(&self, stream: &str, duration: Duration) {
         if let Some(inner) = &self.inner {
             inner.backoff_waited(stream, duration);
+        }
+    }
+
+    fn auxiliary_attempt_finished(
+        &self,
+        purpose: RequestPurpose,
+        stream: Option<&str>,
+        status: StatusClass,
+        duration: Duration,
+    ) {
+        if let Some(inner) = &self.inner {
+            inner.auxiliary_attempt_finished(purpose, stream, status, duration);
         }
     }
 
@@ -213,7 +234,10 @@ impl HostedRunner for InProcessRunner {
             telemetry: &self.telemetry,
             pipeline_pin: entry.pin.clone(),
             runs_sharing: self.runs_sharing,
-            request_observer: Some(Arc::clone(&self.observer) as Arc<dyn RequestObserver>),
+            request_observer: Some(Arc::new(
+                self.observer
+                    .scoped(self.telemetry.request_observer_for(&pipeline.id)),
+            ) as Arc<dyn RequestObserver>),
             process_context: false,
         };
         let mut console = Collect::default();
@@ -555,7 +579,8 @@ pub(super) fn serve_project(args: ServeArgs, path: &Path) -> ExitCode {
             Err(message) => return refuse(&message),
         };
     let telemetry = Arc::new(Telemetry::from_environment());
-    let observer = Arc::new(ServeObserver::new(telemetry.request_observer()));
+    // Counts the budget groups of the process; each run's own scope passes on to the telemetry.
+    let observer = Arc::new(ServeObserver::new(None));
     let children = Arc::new(Children::default());
     let parts = Parts {
         telemetry: &telemetry,
@@ -588,7 +613,8 @@ pub(super) fn serve_project(args: ServeArgs, path: &Path) -> ExitCode {
         "max_concurrent_runs": project.limits.max_concurrent_runs,
     }));
     let service = super::routes::Service::hosted(Arc::new(args), hosted, Arc::clone(&stopping))
-        .with_auth(serve_auth);
+        .with_auth(serve_auth)
+        .with_telemetry(Arc::clone(&telemetry));
     // The registry hands SIGTERM to every Runnel Transform child when the process stops.
     let drain_grace = super::shutdown_drain_grace(project.limits.shutdown, &telemetry);
     let served = super::server::run_server_with_stop_time(

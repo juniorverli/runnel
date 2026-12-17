@@ -38,6 +38,22 @@ pub enum ProduceFailure {
     Unconfirmed,
 }
 
+impl ProduceFailure {
+    /// The closed reason class of the failure, as a failed run's event names it: `transport` for
+    /// brokers that could not be reached or refused the login or the request, `timeout`,
+    /// `not_found` for a topic that is not there, and `unconfirmed` for an answer that did not
+    /// acknowledge every message. No class holds text.
+    #[must_use]
+    pub const fn reason(self) -> &'static str {
+        match self {
+            Self::Unreachable => "transport",
+            Self::TimedOut => "timeout",
+            Self::UnknownTopic => "not_found",
+            Self::Unconfirmed => "unconfirmed",
+        }
+    }
+}
+
 /// What a run needs from the brokers.
 pub trait TopicProducer {
     /// The partitions of `topic`, lowest first.

@@ -697,3 +697,89 @@ fn a_run_with_no_message_sends_nothing_and_counts_none() {
     assert_eq!(count, Ok(0));
     assert_eq!(producer.attempts, 0);
 }
+
+// ---- the failure a run notes ----------------------------------------------------------------------
+
+/// What the thread noted for the run that just failed, taken so the next test starts clean.
+fn noted_failure() -> runnel_core::sources::failure::StepFailure {
+    runnel_core::sources::failure::take_failure().expect("the failure is noted")
+}
+
+/// A note holds a component, a step, a code and a closed reason, and nothing of the document or the
+/// brokers: not the topic, not an address.
+fn assert_no_value_in(noted: &runnel_core::sources::failure::StepFailure) {
+    let text = format!("{noted:?}");
+    for value in ["raw-events", "broker-1", "example", "9092", "m0"] {
+        assert!(!text.contains(value), "the note holds {value}: {text}");
+    }
+    assert!(runnel_core::sources::failure::is_safe_token(noted.step));
+    assert!(runnel_core::sources::failure::is_safe_token(
+        noted.component
+    ));
+}
+
+#[test]
+fn a_batch_the_brokers_did_not_acknowledge_notes_its_step_and_reason_class_and_no_text() {
+    let _ = runnel_core::sources::failure::take_failure();
+    let messages = unkeyed(5);
+    let mut producer = FakeProducer::with_partitions(&[0]);
+    producer.fail_attempt = Some(1);
+    let count = publish_stream(
+        &mut producer,
+        &small_batches(),
+        &messages,
+        &mut never_stopped(),
+    );
+    assert_eq!(count, Err(Stop::Failed));
+    let noted = noted_failure();
+    assert_eq!(noted.component, "kafka");
+    assert_eq!(noted.step, "batch_send");
+    assert_eq!(noted.reason, Some("timeout"));
+    assert_eq!(noted.code, "RNL-EXECUTION-SINK");
+    assert_no_value_in(&noted);
+}
+
+#[test]
+fn a_topic_that_is_not_there_notes_the_partition_step_with_the_not_found_class() {
+    let _ = runnel_core::sources::failure::take_failure();
+    let mut producer = FakeProducer::default();
+    let count = publish_stream(
+        &mut producer,
+        &small_batches(),
+        &[message(None, "m0")],
+        &mut never_stopped(),
+    );
+    assert_eq!(count, Err(Stop::Failed));
+    let noted = noted_failure();
+    assert_eq!(noted.step, "topic_partitions");
+    assert_eq!(noted.reason, Some("not_found"));
+    assert_no_value_in(&noted);
+}
+
+#[test]
+fn a_cancelled_run_notes_nothing() {
+    let _ = runnel_core::sources::failure::take_failure();
+    let mut producer = FakeProducer::with_partitions(&[0]);
+    let mut check = || -> Result<(), Stop> { Err(Stop::Cancelled) };
+    let count = publish_stream(&mut producer, &small_batches(), &unkeyed(2), &mut check);
+    assert_eq!(count, Err(Stop::Cancelled));
+    assert_eq!(runnel_core::sources::failure::take_failure(), None);
+}
+
+#[test]
+fn every_broker_failure_has_a_class_in_the_closed_set() {
+    for failure in [
+        ProduceFailure::Unreachable,
+        ProduceFailure::TimedOut,
+        ProduceFailure::UnknownTopic,
+        ProduceFailure::Unconfirmed,
+    ] {
+        assert!(
+            runnel_core::destinations::signals::Reason::of_label(failure.reason()).is_some(),
+            "{failure:?}"
+        );
+    }
+    for step in crate::steps::STEPS {
+        assert!(runnel_core::sources::failure::is_safe_token(step), "{step}");
+    }
+}

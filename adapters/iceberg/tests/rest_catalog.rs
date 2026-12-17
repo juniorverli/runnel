@@ -428,6 +428,44 @@ fn rest_catalog_oauth2_default_lifetime_is_300_seconds() {
 }
 
 #[test]
+fn a_catalog_that_refuses_the_token_twice_says_its_one_retry_with_step_and_class_and_no_text() {
+    let auth = OAuth2ClientCredentials::new("runnel-client", "s3cr+t/=", None, None).unwrap();
+    let wire = Wire::new(vec![
+        token_reply("tok-1", Some(3600)),
+        reply(200, json!({})),
+        reply(401, json!({"error": "secret-catalog-text"})),
+        token_reply("tok-2", Some(3600)),
+        reply(401, json!({"error": "secret-catalog-text"})),
+    ]);
+    let mut catalog = RestCatalog::new(BASE, None, wire.clone(), auth).unwrap();
+    let (result, events) = runnel_core::object_failure::capture(|| {
+        catalog.load_table("secret-namespace", "secret-table", TIMEOUT)
+    });
+    assert_eq!(result, Err(CatalogError::Unauthorized));
+    assert_eq!(events.len(), 1, "{events:?}");
+    let event = &events[0];
+    assert_eq!(event["severity"], "WARNING");
+    assert_eq!(event["message"], "runnel_destination_retry");
+    assert_eq!(event["component"], "iceberg");
+    assert_eq!(event["step"], "catalog_request");
+    assert_eq!(event["reason"], "unauthenticated");
+    assert_eq!(event["attempt"], 1);
+    assert_eq!(event["max_attempts"], 2);
+    let line = event.to_string();
+    for text in [
+        "secret-namespace",
+        "secret-table",
+        "secret-catalog-text",
+        "tok-1",
+        "tok-2",
+        "s3cr+t",
+        "catalog.example.com",
+    ] {
+        assert!(!line.contains(text), "{line}");
+    }
+}
+
+#[test]
 fn rest_catalog_oauth2_refetches_once_after_a_401_then_refuses() {
     // A 401 invalidates the token, the request is sent once more with a new token, and it succeeds.
     let auth = OAuth2ClientCredentials::new("runnel-client", "s3cr+t/=", None, None).unwrap();

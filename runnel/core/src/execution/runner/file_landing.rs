@@ -7,7 +7,9 @@ use crate::execution::{
     Clock, ExecutionError, HttpPort, HttpRequest, HttpResponse, HttpStreamResponse,
     HttpTransportOptions, MemoryPermit, Mode, RecordSink, Result,
 };
-use crate::file_download::{FileLandingEvent, FileSignal, FileSinkProvider, ObservingProvider};
+use crate::file_download::{
+    FileLandingEvent, FileSignal, FileSinkProvider, ObservedHttp, ObservingProvider,
+};
 use crate::sources::failure::is_forwardable_file_key;
 use serde_json::Map;
 use serde_json::Value;
@@ -89,7 +91,9 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             .credential
             .clone()
             .filter(|credential| credential.is_dynamic());
-        let started = self.with_file_page(|page, _, _| PageRun::start(page, index, records));
+        let started = self.with_file_page(&stream_name, |page, _, _| {
+            PageRun::start(page, index, records)
+        });
         let Some(mut run) = self.landing_failed(&stream_name, started)? else {
             return Ok((Vec::new(), None));
         };
@@ -97,7 +101,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             Some(credential) if !run.is_empty() => Some(self.file_token(credential)?),
             _ => None,
         };
-        let first = self.with_file_page(|page, http, control| {
+        let first = self.with_file_page(&stream_name, |page, http, control| {
             run.run(
                 page,
                 http,
@@ -112,7 +116,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             // The 401s came on this token: forget it, once, and retry those files on a new one.
             self.forget_token(token.take().map(|(_, receipt)| receipt));
             token = Some(self.file_token(credential)?);
-            let second = self.with_file_page(|page, http, control| {
+            let second = self.with_file_page(&stream_name, |page, http, control| {
                 run.run(
                     page,
                     http,
@@ -159,6 +163,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
     /// Run `body` with the page's landing: the run's sinks, budget, lease heartbeat and transport.
     fn with_file_page<R>(
         &mut self,
+        stream: &str,
         body: impl FnOnce(&PageLanding<'_>, &mut dyn HttpPort, Control<'_>) -> Result<R>,
     ) -> Result<R> {
         let provider = self
@@ -205,9 +210,19 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             }
         };
         crate::sources::failure::set_step("file_land");
+        // The downloads say each request to the run's observer, when it has one.
+        let mut lent = LentHttp(&mut *self.http);
+        let mut observed;
+        let http: &mut dyn HttpPort = match &self.plan.request_observer {
+            Some(observer) => {
+                observed = ObservedHttp::new(&mut lent, Arc::clone(observer), stream);
+                &mut observed
+            }
+            None => &mut lent,
+        };
         body(
             &page,
-            &mut LentHttp(&mut *self.http),
+            http,
             Control {
                 cancellation,
                 heartbeat: &mut heartbeat,

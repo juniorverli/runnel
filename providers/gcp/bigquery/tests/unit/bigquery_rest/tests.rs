@@ -844,6 +844,135 @@ fn a_read_is_retried_on_a_server_error_and_a_job_submission_is_not() {
     assert_eq!(client.http.requests.len(), 1);
 }
 
+#[test]
+fn a_repeated_read_is_said_by_step_and_class_and_never_by_its_text() {
+    use runnel_core::destinations::signals::capture;
+    let http = FakeBigQueryHttp {
+        responses: VecDeque::from([status(429), status(503), status(503)]),
+        ..FakeBigQueryHttp::default()
+    };
+    let mut client = BigQueryRestClient::new(http, FakeBigQueryAuth);
+    let (result, events) = capture(|| {
+        client.get_table(
+            "canary-project",
+            "canary_dataset",
+            "canary_table",
+            Duration::from_secs(5),
+        )
+    });
+    // Three attempts, the last answer is the failure, and the two repeats were said.
+    assert_eq!(result, Err(BigQueryApiError::HttpStatus));
+    assert_eq!(client.http.requests.len(), 3);
+    assert_eq!(
+        events,
+        vec![
+            serde_json::json!({
+                "severity": "WARNING",
+                "message": "runnel_destination_retry",
+                "component": "bigquery",
+                "step": "read",
+                "reason": "rate_limited",
+                "attempt": 1,
+                "max_attempts": 3,
+            }),
+            serde_json::json!({
+                "severity": "WARNING",
+                "message": "runnel_destination_retry",
+                "component": "bigquery",
+                "step": "read",
+                "reason": "server",
+                "attempt": 2,
+                "max_attempts": 3,
+            }),
+        ]
+    );
+    let said = serde_json::to_string(&events).unwrap();
+    for text in ["canary", "googleapis", "https", "tables"] {
+        assert!(!said.contains(text), "{text} leaked: {said}");
+    }
+}
+
+#[test]
+fn a_request_that_is_not_repeated_says_nothing_and_a_failed_clean_up_is_said_by_class() {
+    use runnel_core::destinations::signals::capture;
+    let http = FakeBigQueryHttp {
+        responses: VecDeque::from([status(503)]),
+        ..FakeBigQueryHttp::default()
+    };
+    let mut client = BigQueryRestClient::new(http, FakeBigQueryAuth);
+    let (result, events) = capture(|| {
+        client.create_table(
+            "my-project",
+            "analytics",
+            "items",
+            serde_json::json!({"schema":{"fields":[]}}),
+            Duration::from_secs(5),
+        )
+    });
+    assert!(result.is_err());
+    assert!(
+        events.is_empty(),
+        "a job or a table is not repeated: {events:?}"
+    );
+
+    let http = FakeBigQueryHttp {
+        responses: VecDeque::from([status(403)]),
+        ..FakeBigQueryHttp::default()
+    };
+    let mut client = BigQueryRestClient::new(http, FakeBigQueryAuth);
+    let (pending, events) = capture(|| {
+        client.cleanup_staging_tables(
+            "canary-project",
+            "canary_dataset",
+            &["canary_stage".to_owned()],
+            Duration::from_secs(5),
+        )
+    });
+    assert!(pending, "the table is still there");
+    assert_eq!(
+        events,
+        vec![serde_json::json!({
+            "severity": "WARNING",
+            "message": "runnel_destination_cleanup_failed",
+            "component": "bigquery",
+            "step": "cleanup_staging",
+            "reason": "other",
+        })]
+    );
+    assert!(!serde_json::to_string(&events).unwrap().contains("canary"));
+}
+
+#[test]
+fn every_error_has_a_closed_class() {
+    use runnel_core::sources::failure::is_safe_token;
+    for error in [
+        BigQueryApiError::Deadline,
+        BigQueryApiError::LeaseExpired,
+        BigQueryApiError::Credentials,
+        BigQueryApiError::Transport,
+        BigQueryApiError::HttpStatus,
+        BigQueryApiError::InvalidRequest,
+        BigQueryApiError::InvalidResponse,
+        BigQueryApiError::JobFailed,
+        BigQueryApiError::RowRejected,
+        BigQueryApiError::ControlStore,
+        BigQueryApiError::TableSchemaMismatch,
+        BigQueryApiError::TableNotOwned,
+        BigQueryApiError::TableMetadataPermissionDenied,
+        BigQueryApiError::TableAdoptionRequired,
+        BigQueryApiError::Cancelled,
+        BigQueryApiError::EmptyOverwriteRejected,
+    ] {
+        assert!(is_safe_token(error.reason().as_str()), "{error:?}");
+    }
+    assert_eq!(
+        BigQueryApiError::Credentials.reason().as_str(),
+        "unauthenticated"
+    );
+    assert_eq!(BigQueryApiError::Deadline.reason().as_str(), "timeout");
+    assert_eq!(BigQueryApiError::Transport.reason().as_str(), "transport");
+}
+
 fn column(name: &str, kind: &str, mode: &str) -> Value {
     serde_json::json!({"name": name, "type": kind, "mode": mode})
 }

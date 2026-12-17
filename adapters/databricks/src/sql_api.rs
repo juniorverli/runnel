@@ -7,12 +7,14 @@ use std::{
 };
 
 use reqwest::blocking::{Client, Response};
+use runnel_core::destinations::signals;
 use runnel_core::execution::CancellationPort;
 use runnel_http::{HardenedOptions, hardened_blocking_client};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
 use crate::auth::Auth;
+use crate::control::DESTINATION_TYPE;
 use crate::planner::MAX_STATEMENT_BYTES;
 
 const STATEMENTS: &str = "api/2.0/sql/statements";
@@ -67,6 +69,24 @@ impl SqlError {
             Self::SeparatePending => "RNL-DATABRICKS-SEPARATE-OUTCOME-UNKNOWN",
             Self::ControlConflict => "RNL-DATABRICKS-CONTROL-CONFLICT",
             Self::InvalidPlan => "RNL-DATABRICKS-PLAN",
+        }
+    }
+}
+
+impl SqlError {
+    /// The closed class of this error, for the events and counters of a call whose answer the
+    /// destination ignores. The text of the service never leaves with it.
+    pub(crate) fn reason(self) -> runnel_core::destinations::signals::Reason {
+        use runnel_core::destinations::signals::Reason;
+        match self {
+            Self::Authentication => Reason::Unauthenticated,
+            Self::Rejected | Self::Failed | Self::InvalidPlan => Reason::Rejected,
+            Self::Unknown | Self::AppendAmbiguous | Self::SeparatePending => Reason::Transport,
+            Self::Stopped => Reason::Cancelled,
+            Self::ControlConflict => Reason::Precondition,
+            Self::InvalidResponse | Self::CatalogManagedRequired | Self::SchemaMismatch => {
+                Reason::Other
+            }
         }
     }
 }
@@ -300,12 +320,15 @@ impl SqlApi {
                 }
             }
             if cancel.is_cancelled() || Instant::now() >= end {
-                let _: Result<Value, SqlError> = self.request(
+                let cancelled: Result<Value, SqlError> = self.request(
                     reqwest::Method::POST,
                     &format!("{path}/cancel"),
                     None,
                     Duration::from_secs(2),
                 );
+                if let Err(error) = cancelled {
+                    signals::swallowed(DESTINATION_TYPE, "cancel_statement", error.reason());
+                }
                 return Err(SqlError::Unknown);
             }
             std::thread::sleep(remaining(end)?.min(POLL_INTERVAL));

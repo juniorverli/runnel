@@ -10,6 +10,7 @@ pub mod config;
 pub mod destination;
 pub mod message;
 pub mod producer;
+mod steps;
 
 pub use config::KafkaDestinationConfig;
 pub use destination::{

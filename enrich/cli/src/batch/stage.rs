@@ -29,6 +29,7 @@ use serde_json::Value;
 use super::port::{BatchPort, JobHandle, JobSpec, JobState};
 use super::records::{BatchState, BatchStore, CallRef, JobPhase, JobRecord, OperationSpend};
 use crate::enrich::{refuse, stopped};
+use crate::notice::{self, Stop, Warning};
 
 /// How many times the calls of a window are submitted before the window fails.
 pub const MAX_ATTEMPTS: u32 = 2;
@@ -91,13 +92,15 @@ pub struct BatchStage {
     limit: Mutex<Option<runnel_enrich::LimitReached>>,
 }
 
-fn store_failed(detail: String) -> ExecutionError {
-    eprintln!("enrich: the batch records failed: {detail}");
-    refuse(
-        "ENR-RESULT-CACHE-FAILED",
-        "/enrich/batch",
-        "The store that holds the batch records failed, so the run stopped: it never pays for a result it cannot keep.",
-    )
+/// The store that holds the batch records failed, so the run stopped: it never pays for a result it
+/// cannot keep. The text of the failure stays out of the log line.
+fn store_failed(_detail: String) -> ExecutionError {
+    notice::stopped(
+        Stop::CACHE_FAILED,
+        Some("ENR-RESULT-CACHE-FAILED"),
+        Some("batch_records"),
+    );
+    ExecutionError::Configuration
 }
 
 fn seconds_since(then: &Option<String>, now: DateTime<Utc>) -> Option<i64> {
@@ -157,11 +160,11 @@ impl BatchStage {
 
     /// The outcome of a failed provider call: `Ok` when waiting can fix it (the step goes on), the
     /// error that stops the run otherwise.
-    fn port_failure(&self, what: &str, error: ModelError) -> Result<(), ExecutionError> {
+    fn port_failure(&self, what: &'static str, error: ModelError) -> Result<(), ExecutionError> {
         match error.kind {
             ModelErrorKind::Auth => Err(stopped(&StopReason::Auth)),
             _ if error.retryable() => {
-                eprintln!("enrich: the batch job {what} failed ({error}); the next run asks again");
+                notice::warning(Warning::BatchCallRetried, Some(what));
                 Ok(())
             }
             _ => Err(refuse(
@@ -382,17 +385,13 @@ impl BatchStage {
                 .map_err(store_failed)?;
         }
         if jobs[index].0.attempt < MAX_ATTEMPTS {
-            eprintln!(
-                "enrich: the batch job {} {reason}; its calls are submitted once more",
-                jobs[index].0.display_name
-            );
+            notice::warning(Warning::BatchJobResubmitted, Some("batch_job"));
             return Ok(());
         }
         let keys: BTreeSet<String> = self
             .store
             .held(&[jobs[index].0.id.as_str()])
             .map_err(store_failed)?;
-        let name = jobs[index].0.display_name.clone();
         for (other, entry) in jobs.iter_mut().enumerate() {
             if entry.0.phase != JobPhase::Failed || entry.0.acknowledged {
                 continue;
@@ -413,7 +412,7 @@ impl BatchStage {
                     .map_err(store_failed)?;
             }
         }
-        eprintln!("enrich: the batch job {name} {reason} for the second time");
+        notice::stopped(Stop::BATCH_FAILED, None, Some("batch_job"));
         Err(refuse(
             "ENR-BATCH-JOB-FAILED",
             "/enrich/batch",
@@ -709,8 +708,8 @@ impl BatchStage {
         let (Some(global), Some(handle)) = (&self.global, handle) else {
             return;
         };
-        if let Err(message) = global.settle_job(id, handle, 0) {
-            eprintln!("enrich: the hold of the batch job {id} could not be released: {message}");
+        if global.settle_job(id, handle, 0).is_err() {
+            notice::warning(Warning::HoldNotReleased, Some("batch_job"));
         }
     }
 

@@ -14,6 +14,7 @@ use runnel_core::commit::{
     self, CommitControlPort, CommitError, CommitPointer, ExternalCommittedOutput, ExternalTableRef,
     LeasePolicy, ObjectRef, PriorRun, RunFailure, RunManifest, TerminalStatus,
 };
+use runnel_core::destinations::signals;
 use runnel_core::destinations::{
     ControlAccess, ControlHandle, ControlOpenError, ControlRequest, DestinationRuntime,
     DestinationStore, DynCancellation, DynClock, DynHttp, DynSecrets, Prepared, RepairCountRequest,
@@ -38,6 +39,9 @@ use crate::store::{
     Control, IO, Planned, STORAGE, Session, Shared, Transport, certainly_failed,
     publication_statements,
 };
+
+/// The component a failed run names, and the label of every swallowed error of this destination.
+pub(crate) const COMPONENT: &str = "snowflake";
 
 /// Builds the transport of one session.
 pub type TransportFactory =
@@ -287,7 +291,16 @@ impl DestinationRuntime for SnowflakeRuntime {
     }
 }
 
+/// A run, with the step it stopped at noted when it fails (`session_open`, `control_open`,
+/// `prior_run`, `recovery`, `record_contract`, `sink_open`, `execute`, then the steps of
+/// [`publish`], `outcome_lookup`, `finish_failed` and `manifest`).
 fn run(invocation: RunInvocation<'_>, transport: &TransportFactory) -> RunResult {
+    signals::with_run_step(COMPONENT, "session_open", || {
+        run_steps(invocation, transport)
+    })
+}
+
+fn run_steps(invocation: RunInvocation<'_>, transport: &TransportFactory) -> RunResult {
     let RunInvocation {
         loaded,
         run_id,
@@ -313,7 +326,9 @@ fn run(invocation: RunInvocation<'_>, transport: &TransportFactory) -> RunResult
         config.connection.credential.secret(),
         &version,
     )?;
+    signals::set_step("control_open");
     let mut store = Control::open(db.clone())?;
+    signals::set_step("prior_run");
     let lease = LeasePolicy::new(
         Duration::from_secs(deadline_seconds.saturating_add(60)),
         IO,
@@ -337,12 +352,14 @@ fn run(invocation: RunInvocation<'_>, transport: &TransportFactory) -> RunResult
         Some(PriorRun::Active) => return Err(RunFailure::Execution("pipeline_active")),
         Some(_) => return Err(RunFailure::Execution("control_state_invalid")),
     }
+    signals::set_step("recovery");
     commit::recover_before_run_with_history(
         &mut store,
         &loaded.pipeline_id,
         expired,
         &mut history,
     )?;
+    signals::set_step("record_contract");
     let identity = config.identity()?;
     commit::record_external_output_schema(
         &mut store,
@@ -358,6 +375,7 @@ fn run(invocation: RunInvocation<'_>, transport: &TransportFactory) -> RunResult
         IO,
     )?;
     let mut publisher = store.publisher();
+    signals::set_step("sink_open");
     let sink = Sink::new(
         db.clone(),
         config,
@@ -366,6 +384,7 @@ fn run(invocation: RunInvocation<'_>, transport: &TransportFactory) -> RunResult
         attempt_id,
         loaded.plan.repair().is_some(),
     )?;
+    signals::set_step("execute");
     let result = loaded
         .plan
         .execute_or_resume_selected_streams_with_destination_pins(
@@ -385,9 +404,13 @@ fn run(invocation: RunInvocation<'_>, transport: &TransportFactory) -> RunResult
             None,
             &[pin],
             |control, context, cancellation| {
+                signals::set_step("lease_check");
                 let timeout = control
                     .supervise_lease(context.source_completed_at, context.publisher_budget)
-                    .map_err(CommittedExecutionError::Commit)?;
+                    .map_err(CommittedExecutionError::Commit)
+                    .inspect_err(|error| {
+                        signals::note_committed_failure(COMPONENT, "lease_check", error)
+                    })?;
                 let now = context.source_completed_at;
                 let result = publish(
                     &mut publisher,
@@ -397,6 +420,9 @@ fn run(invocation: RunInvocation<'_>, transport: &TransportFactory) -> RunResult
                     timeout,
                     control.generation(),
                 );
+                if let Err(error) = &result {
+                    signals::note_committed_failure(COMPONENT, signals::current_step(), error);
+                }
                 match &result {
                     Err(CommittedExecutionError::Commit(
                         CommitError::InvalidPreparedOutput
@@ -404,18 +430,30 @@ fn run(invocation: RunInvocation<'_>, transport: &TransportFactory) -> RunResult
                         | CommitError::InvalidManifest
                         | CommitError::LeaseExpired,
                     )) => {
-                        let _ = control.finish_failed(now, TerminalStatus::Failed, "commit_failed");
+                        signals::swallowed_commit(
+                            COMPONENT,
+                            "finish_failed",
+                            control.finish_failed(now, TerminalStatus::Failed, "commit_failed"),
+                        );
                     }
                     Err(CommittedExecutionError::Execution(ExecutionError::Cancelled)) => {
-                        let _ = control.finish_failed(now, TerminalStatus::Cancelled, "cancelled");
+                        signals::swallowed_commit(
+                            COMPONENT,
+                            "finish_failed",
+                            control.finish_failed(now, TerminalStatus::Cancelled, "cancelled"),
+                        );
                     }
                     Err(CommittedExecutionError::Execution(
                         ExecutionError::EmptyOverwriteRejected,
                     )) => {
-                        let _ = control.finish_failed(
-                            now,
-                            TerminalStatus::Failed,
-                            "empty_overwrite_rejected",
+                        signals::swallowed_commit(
+                            COMPONENT,
+                            "finish_failed",
+                            control.finish_failed(
+                                now,
+                                TerminalStatus::Failed,
+                                "empty_overwrite_rejected",
+                            ),
                         );
                     }
                     _ => {}
@@ -425,14 +463,18 @@ fn run(invocation: RunInvocation<'_>, transport: &TransportFactory) -> RunResult
         );
     drop(publisher);
     match result {
-        Ok(()) => Ok((
-            commit::materialize_run_manifest(&mut store, &loaded.pipeline_id, run_id, IO)?,
-            false,
-        )),
+        Ok(()) => {
+            signals::set_step("manifest");
+            Ok((
+                commit::materialize_run_manifest(&mut store, &loaded.pipeline_id, run_id, IO)?,
+                false,
+            ))
+        }
         Err(CommittedExecutionError::Commit(
             error @ (CommitError::OutcomeUnknown | CommitError::StoreFailure),
         )) => {
             // The receipt says whether the publication landed. It is read on a new session.
+            signals::set_step("outcome_lookup");
             drop(store);
             let (db, _) =
                 open(&mut secrets).map_err(|_| RunFailure::from(CommitError::OutcomeUnknown))?;
@@ -463,6 +505,7 @@ fn run(invocation: RunInvocation<'_>, transport: &TransportFactory) -> RunResult
                 && active.attempt_id == attempt_id
                 && active.owner == owner
             {
+                signals::set_step("finish_failed");
                 commit::finish_failed_run(
                     &mut store,
                     &loaded.pipeline_id,
@@ -503,10 +546,12 @@ fn publish(
     let sink = context.destination_input;
     // An empty answer never replaces a table. Nothing has been changed yet, so the refusal
     // leaves every table as it was.
+    signals::set_step("empty_overwrite_check");
     if sink.has_empty_overwrite() {
         sink.drop_stages();
         return Err(Execution(ExecutionError::EmptyOverwriteRejected));
     }
+    signals::set_step("pointer_check");
     let path = commit::pointer_path(&context.pipeline_id);
     let current = store
         .read(&path, remaining().map_err(Commit)?)
@@ -536,6 +581,7 @@ fn publish(
     );
     let mut outputs = Vec::new();
     let mut checkpoints = BTreeMap::new();
+    signals::set_step("identity_check");
     for (index, stream) in &sink.streams {
         let stream_key = &stream.descriptor.stream_key;
         let mode = stream.mode;
@@ -589,8 +635,10 @@ fn publish(
     }
     // The physical tables are checked next: their owner mark and the type of every column this
     // run writes. Then the staged rows are read back against what was sent.
+    signals::set_step("table_check");
     sink.prepare_tables(remaining().map_err(Commit)?)
         .map_err(Commit)?;
+    signals::set_step("staged_verify");
     sink.verify_staged(remaining().map_err(Commit)?)
         .map_err(Commit)?;
     if cancellation.is_cancelled() {
@@ -627,6 +675,7 @@ fn publish(
         windows_remaining: sink.windows_remaining,
         partition_states_evicted: sink.partition_states_evicted,
     };
+    signals::set_step("receipt");
     let bytes = serde_json::to_vec(&receipt).map_err(|_| Commit(CommitError::InvalidManifest))?;
     // The receipt and the pointer are recorded, not sent: they become statements of the one
     // transaction that also moves the rows.
@@ -671,6 +720,7 @@ fn publish(
         &sink.moves().map_err(Commit)?,
     )
     .map_err(Commit)?;
+    signals::set_step("publication");
     let timeout = remaining().map_err(Commit)?;
     let sent = sink
         .db

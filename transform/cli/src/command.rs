@@ -556,6 +556,7 @@ where
         let run_id = chained_run_id(&loaded.pipeline_id, &idempotency_key, runs);
         panic_hook::set_run(&run_id);
         let attempt_id = Uuid::new_v4().to_string();
+        let run_started = std::time::Instant::now();
         // The instance is read only when the event is printed.
         if log::enabled("DEBUG") {
             let mut event = run_resources_event(
@@ -629,6 +630,12 @@ where
         })();
         let step_failure = runnel_core::sources::failure::take_failure();
         let (terminal_state, error_code) = runnel_core::commit::run_outcome_state(&result);
+        crate::telemetry::run_finished(
+            &loaded.pipeline_id,
+            terminal_state,
+            committed_records(&result),
+            run_started.elapsed(),
+        );
         print_failure_step(console, &result, step_failure.as_ref());
         let committed_attempt_id = committed_attempt(&result);
         emit_run_log_events(
@@ -648,7 +655,7 @@ where
                     .as_ref()
                     .ok()
                     .and_then(|(manifest, _)| manifest.execution_failure.as_ref()),
-                step_failure: (terminal_state == "failed")
+                step_failure: runnel_runtime::result::is_failure_state(terminal_state)
                     .then_some(step_failure.as_ref())
                     .flatten(),
                 history_error: result
@@ -722,6 +729,15 @@ where
         break;
     }
     EXIT_SUCCESS
+}
+
+/// The records this process committed in a run: none for a stored outcome it only replayed, and
+/// none for a run that ended without a manifest.
+fn committed_records(result: &Result<(RunManifest, bool), RunFailure>) -> u64 {
+    match result {
+        Ok((manifest, false)) => manifest.counts.records,
+        _ => 0,
+    }
 }
 
 /// The step a failed run stopped in, on standard error: the component (the source family, or the

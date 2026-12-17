@@ -34,6 +34,8 @@ pub(crate) use observation::ObservingProvider;
 pub use observation::{
     AttemptResult, FileLandingEvent, FileSignal, FileStage, SinkRetry, StorageClass,
 };
+mod request_observation;
+pub(crate) use request_observation::ObservedHttp;
 mod reason;
 pub use reason::FileReason;
 mod span;

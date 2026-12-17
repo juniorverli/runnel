@@ -261,18 +261,18 @@ impl PostgresRecordSink {
         let objects = qualified(&config.target_schema, CONTROL_TABLE);
         let pointer_path = runnel_core::commit::pointer_path(&pipeline_id);
         let mut session = lock(&self.session).map_err(|_| "database_lock_failed")?;
-        session.client().map_err(|_| "database_connection_failed")?;
+        session.client().map_err(|_| refusal::connection_failed())?;
         // The staging tables belong to the pipeline that built them.
         if session.epoch != self.epoch {
             return Err("staging_lost");
         }
-        let client = session.client().map_err(|_| "database_connection_failed")?;
+        let client = session.client().map_err(|_| refusal::connection_failed())?;
         let mut transaction = client
             .transaction()
-            .map_err(|_| "database_transaction_failed")?;
+            .map_err(|error| super::refusal::saw(&error, "database_transaction_failed"))?;
         transaction
             .batch_execute("SET LOCAL lock_timeout = 60000; SET LOCAL statement_timeout = 3600000")
-            .map_err(|_| "database_transaction_failed")?;
+            .map_err(|error| super::refusal::saw(&error, "database_transaction_failed"))?;
         // The pointer row is locked for the rest of the transaction: a second writer waits here
         // and, once this one commits, finds the pointer moved.
         let row = transaction
@@ -301,7 +301,7 @@ impl PostgresRecordSink {
             let write = |transaction: &mut postgres::Transaction<'_>, sql: &str| {
                 transaction
                     .execute(sql, &[])
-                    .map_err(|_| "database_write_failed")
+                    .map_err(|error| super::refusal::saw(&error, "database_write_failed"))
             };
             let inserted = match window.dedup {
                 RepairDedup::None => {
@@ -418,10 +418,13 @@ impl PostgresRecordSink {
         };
         match transaction.commit() {
             Ok(()) => {}
-            Err(error) if !connection_lost(&error) => return Err("database_commit_failed"),
+            Err(error) if !connection_lost(&error) => {
+                return Err(refusal::saw(&error, "database_commit_failed"));
+            }
             // The connection went away with the commit in flight. The pointer row was locked, so
             // it holds the next generation only when this transaction landed.
             Err(_) => {
+                refusal::saw_connection_lost();
                 let landed = session
                     .client()
                     .ok()

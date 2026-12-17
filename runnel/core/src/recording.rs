@@ -697,6 +697,10 @@ impl<S: SecretPort> SecretPort for RecordingSecrets<S> {
     fn writer(&mut self) -> Option<&mut dyn SecretWritePort> {
         None
     }
+
+    fn failure_class(&self, error: &ExecutionError) -> crate::execution::SecretClass {
+        self.inner.failure_class(error)
+    }
 }
 
 /// The secrets of a replay: every reference answers [`REDACTED`], which is what a recording

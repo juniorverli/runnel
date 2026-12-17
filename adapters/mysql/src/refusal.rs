@@ -5,10 +5,22 @@
 //! that started the run prints it beside the outcome: `Failure: mysql step=<reason>
 //! code=RNL-MYSQL-DESTINATION-DATABASE-FAILED`. The step is the closed reason label; nothing noted
 //! holds a table, a column, a value or a server message.
-use runnel_core::sources::failure::note_code;
+//!
+//! When the fallback code is used, the failure also carries the class of the server's answer as its
+//! `reason`: the first two characters of the SQLSTATE folded into a closed word (`connection`,
+//! `authorization`, `integrity`, ...; see `runnel_core::sources::failure_class`), or `unknown` when
+//! the server sent none. Where a statement fails, [`saw`] keeps the class until the failure is
+//! noted. No server text is kept.
+use runnel_core::sources::failure::{note_code, note_code_reason};
+use runnel_core::sources::failure_class::{
+    database_class, remember_database_class, take_database_class,
+};
 
 /// The component that stopped, as the failure line names it.
 const COMPONENT: &str = "mysql";
+
+/// The diagnostic of a refusal that no more specific code names.
+const DATABASE_FAILED: &str = "RNL-MYSQL-DESTINATION-DATABASE-FAILED";
 
 /// The registered diagnostic of an internal reason, or `None` for a reason the core already
 /// reports under its own code (an unknown commit outcome, an empty overwrite that was refused on
@@ -27,15 +39,47 @@ pub(crate) fn diagnostic(reason: &str) -> Option<&'static str> {
         "control_table_not_owned" | "pointer_invalid" | "run_receipt_invalid" => {
             "RNL-MYSQL-DESTINATION-CONTROL-STATE-INVALID"
         }
-        _ => "RNL-MYSQL-DESTINATION-DATABASE-FAILED",
+        _ => DATABASE_FAILED,
     })
 }
 
 /// Note the reason of a refusal, unless the core reports it under its own code. The first failure
 /// a run notes is the one kept.
 pub(crate) fn note(reason: &'static str) {
-    if let Some(code) = diagnostic(reason) {
-        note_code(COMPONENT, reason, code);
+    // The class belongs to this failure: it is taken whether or not it is used, so it never
+    // outlives the failure it was seen with.
+    let class = take_database_class();
+    match diagnostic(reason) {
+        Some(DATABASE_FAILED) => note_code_reason(
+            COMPONENT,
+            reason,
+            DATABASE_FAILED,
+            class.unwrap_or("unknown"),
+        ),
+        Some(code) => note_code(COMPONENT, reason, code),
+        None => {}
+    }
+}
+
+/// Keeps the class of the answer `error` carries, for the failure that is about to be noted. Only
+/// the first two characters of the SQLSTATE are read; the server's message is never looked at.
+pub(crate) fn saw(error: &mysql_async::Error) {
+    remember_database_class(class_of(error));
+}
+
+/// Keeps `class`, a word of [`runnel_core::sources::failure_class::DATABASE_CLASSES`], for the
+/// failure that is about to be noted: a timeout has no answer to read it from.
+pub(crate) fn saw_class(class: &str) {
+    remember_database_class(class);
+}
+
+/// The closed class of a driver error: the class of the server's SQLSTATE, `connection` for a
+/// lost connection, `other` for any other driver error.
+fn class_of(error: &mysql_async::Error) -> &'static str {
+    match error {
+        mysql_async::Error::Server(server) => database_class(&server.state),
+        mysql_async::Error::Io(_) => "connection",
+        _ => "other",
     }
 }
 
@@ -48,3 +92,7 @@ pub(crate) fn note_mapping(
     note_code(COMPONENT, step, error.code());
     runnel_core::execution::ExecutionError::Mapping(error)
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/refusal_tests.rs"]
+mod tests;

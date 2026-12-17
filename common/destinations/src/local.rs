@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use runnel_core::commit::{RunFailure, RunManifest, TerminalStatus};
+use runnel_core::commit::{RunManifest, TerminalStatus};
 use runnel_core::destinations::{
     DestinationRuntime, DestinationStore, DynCancellation, DynClock, DynHttp, DynSecrets, Prepared,
     RunInvocation, RunOutputs, RunResult, SecretSource, StoreAccess, StoreRefusal, StoreRequest,
@@ -13,6 +13,10 @@ use runnel_local::{LocalObjectStore, local_run_manifest_uri, valid_local_path};
 use serde_json::Value;
 
 use runnel_runtime::object::run_with_ports;
+
+use crate::failure::{
+    component::LOCAL as COMPONENT, noted, noted_code, noted_commit, refused, step,
+};
 
 /// The local destination runtime.
 pub struct LocalRuntime;
@@ -24,6 +28,11 @@ fn open(path: &str) -> Result<LocalObjectStore, &'static str> {
     }
     LocalObjectStore::new(PathBuf::from(path)).map_err(|_| "storage_failed")
 }
+
+/// The registered code of a destination document that is refused.
+const CONFIG_INVALID: &str = "RNL-DESTINATION-CONFIG-INVALID";
+/// The registered code of a destination check that is refused.
+const CHECK_FAILED: &str = "RNL-DESTINATION-CHECK-FAILED";
 
 impl DestinationRuntime for LocalRuntime {
     fn run(&self, invocation: RunInvocation<'_>, _prepared: Option<&Prepared>) -> RunResult {
@@ -46,7 +55,8 @@ impl DestinationRuntime for LocalRuntime {
             .expect("validated local destination");
         // The directory is the destination's data namespace, and it holds the control state too:
         // `control_bucket` never names another store for this type.
-        let objects = open(&destination.bucket).map_err(RunFailure::Execution)?;
+        let objects =
+            open(&destination.bucket).map_err(|code| refused(COMPONENT, step::STORE_OPEN, code))?;
         let mut control = objects.clone();
         run_with_ports(
             loaded,
@@ -60,8 +70,10 @@ impl DestinationRuntime for LocalRuntime {
             &mut DynSecrets(secrets),
             &mut DynClock(clock),
             &DynCancellation(cancellation),
-            runnel_core::commit::object_run_lease_policy(deadline_seconds)?,
+            runnel_core::commit::object_run_lease_policy(deadline_seconds)
+                .map_err(noted_commit(COMPONENT, step::LEASE_POLICY))?,
         )
+        .map_err(noted(COMPONENT, step::RUN))
     }
 
     fn opens_store(&self) -> bool {
@@ -79,7 +91,9 @@ impl DestinationRuntime for LocalRuntime {
             StoreAccess::ExistingOnly if !root.is_dir() => return Ok(None),
             StoreAccess::ExistingOnly => LocalObjectStore::open_existing(root.clone()),
         }
-        .map_err(|_| StoreRefusal::Failed("storage_failed"))?;
+        .map_err(|_| {
+            StoreRefusal::Failed(noted_code(COMPONENT, step::OPEN_CLIENT, "storage_failed"))
+        })?;
         Ok(Some(DestinationStore::new(store).in_directory(root)))
     }
 
@@ -112,11 +126,11 @@ impl DestinationRuntime for LocalRuntime {
     ) -> Result<(), &'static str> {
         let path = destination["path"]
             .as_str()
-            .ok_or("RNL-DESTINATION-CONFIG-INVALID")?;
+            .ok_or_else(|| noted_code(COMPONENT, step::CHECK_CONFIG, CONFIG_INVALID))?;
         open(path)
-            .map_err(|_| "RNL-DESTINATION-CHECK-FAILED")?
+            .map_err(|_| noted_code(COMPONENT, step::CHECK_CLIENT, CHECK_FAILED))?
             .check_writable(timeout)
-            .map_err(|_| "RNL-DESTINATION-CHECK-FAILED")
+            .map_err(|_| noted_code(COMPONENT, step::CHECK_WRITE, CHECK_FAILED))
     }
 
     fn describe_outputs(&self, manifest: &RunManifest) -> RunOutputs {

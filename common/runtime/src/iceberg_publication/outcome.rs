@@ -74,14 +74,17 @@ pub struct AfterCommit {
 }
 
 /// The event a table whose snapshot is not in the catalog logs: the run's events wait for it. `table` is
-/// absent when the whole publication failed before any table was read. `reason` is the reason class the
-/// publication names, with no value.
+/// absent when the whole publication failed before any table was read. `step` is where the
+/// publication stands (`publish`) and `reason` is the closed class of the sentence the publication
+/// gave (see [`super::failure::REASONS`]), never the sentence: the sentence is printed for the
+/// operator, and it can name a catalog or a schema.
 pub fn pending_event(run_id: &str, table: Option<&str>, reason: &str) -> serde_json::Value {
     serde_json::json!({
         "severity": "WARNING",
         "message": "runnel_iceberg_publication_pending",
         "run_id": run_id,
         "table": table,
-        "reason": reason,
+        "step": super::failure::step::PUBLISH,
+        "reason": super::failure::reason_class(reason),
     })
 }

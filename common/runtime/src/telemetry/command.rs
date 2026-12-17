@@ -26,6 +26,7 @@ struct Providers {
     tracer: SdkTracer,
     meter: Meter,
     commands: Counter<u64>,
+    start_failures: Counter<u64>,
     features: Option<Arc<runnel_core::telemetry::FeatureMetrics>>,
 }
 
@@ -38,6 +39,13 @@ impl Providers {
             .u64_counter(format!("{service}.commands"))
             .with_unit("{command}")
             .build();
+        let start_failures = meter
+            .u64_counter(format!("{service}.start_failures"))
+            .with_unit("{failure}")
+            .with_description(
+                "Commands that could not start (exit code 2), by closed class (validation, configuration, arguments, secrets, webhook, resources, environment, other) ({failure})",
+            )
+            .build();
         let features = (service == "runnel")
             .then(|| Arc::new(runnel_core::telemetry::FeatureMetrics::new(&meter)));
         Self {
@@ -46,6 +54,7 @@ impl Providers {
             tracer,
             meter,
             commands,
+            start_failures,
             features,
         }
     }
@@ -158,6 +167,19 @@ pub fn meter() -> Option<Meter> {
     PROVIDERS.get().map(|providers| providers.meter.clone())
 }
 
+/// Counts one command that could not start (exit code `2`) by its closed class. Nothing without
+/// the feature or an exporter.
+pub fn record_start_failure(class: &'static str) {
+    #[cfg(feature = "otel-otlp")]
+    if let Some(providers) = PROVIDERS.get() {
+        providers
+            .start_failures
+            .add(1, &[KeyValue::new("class", class)]);
+    }
+    #[cfg(not(feature = "otel-otlp"))]
+    let _ = class;
+}
+
 /// The span covers the command and correlates structured events emitted on its thread.
 pub fn command(name: &'static str, run: impl FnOnce() -> ExitCode) -> ExitCode {
     let operation = Operation::start(name, &[]);
@@ -230,31 +252,48 @@ impl Operation {
     }
 
     pub fn finish(self, outcome: &'static str) {
+        self.finish_with(outcome, &[]);
+    }
+
+    /// Finish with closed `details` beside the outcome: each pair is a span attribute, a label of
+    /// the command counter and a top-level key of the completion event. Keys and values come from
+    /// compiled catalogs, never from a request, a path or an error text.
+    pub fn finish_with(self, outcome: &'static str, details: &[(&'static str, &'static str)]) {
         #[cfg(not(feature = "otel-otlp"))]
-        let _ = outcome;
+        let _ = (outcome, details);
         #[cfg(feature = "otel-otlp")]
         if let Some(context) = &self.context
             && let Some(providers) = PROVIDERS.get()
         {
-            providers.commands.add(
-                1,
-                &[
-                    KeyValue::new("operation", self.name),
-                    KeyValue::new("outcome", outcome),
-                ],
+            let mut labels = vec![
+                KeyValue::new("operation", self.name),
+                KeyValue::new("outcome", outcome),
+            ];
+            labels.extend(
+                details
+                    .iter()
+                    .map(|&(key, value)| KeyValue::new(key, value)),
             );
+            providers.commands.add(1, &labels);
             let span = context.span();
             span.set_attribute(KeyValue::new("outcome", outcome));
+            for &(key, value) in details {
+                span.set_attribute(KeyValue::new(key, value));
+            }
             if outcome != "succeeded" {
                 span.set_status(Status::error(outcome));
             }
             if crate::log::enabled("INFO") {
-                export_event(&crate::log::format_event(&serde_json::json!({
+                let mut event = serde_json::json!({
                     "event": "runnel_command_finished",
                     "severity": "INFO",
                     "operation": self.name,
                     "outcome": outcome,
-                })));
+                });
+                for &(key, value) in details {
+                    event[key] = serde_json::json!(value);
+                }
+                export_event(&crate::log::format_event(&event));
             }
             span.end();
         }

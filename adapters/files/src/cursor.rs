@@ -284,6 +284,7 @@ impl<'a, 'l> Records<'a, 'l> {
         if record.len() > MAX_SOURCE_JOB_RECORD_BYTES {
             super::refuse(
                 "RNL-FILES-PREFIX-TOO-LARGE",
+                super::step::CURSOR_WRITE,
                 "/streams",
                 "The consumed objects of a stream do not fit the bounded cursor records, so the run stopped before it committed.",
                 None,

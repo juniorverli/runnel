@@ -574,7 +574,8 @@ ledger. `RUNNEL_TOKEN_LIMIT_PERIOD` (`day` or `month`, UTC) restarts it; without
 `RUNNEL_TOKEN_LEDGER`, required with the limit, is an absolute directory or a `gs://<bucket>[/<prefix>]`
 location, the same one for every Pipeline that shares the limit. Each `runnel-enrich run` process writes one record,
 `enrich/shared/tokens/<period>/<entry>.json` in the ledger's control area, with the tokens it has reserved and the
-tokens it has used; it prints the entry on standard error when it starts.
+tokens it has used; it writes the entry on standard error when it starts, as the `ledger_entry` field of the
+`runnel_enrich_ledger_entry` line (see [Observability](observability.md#runnel-enrich-log-events)).
 
 - Before a call the invocation adds the call's worst case to its reserved tokens and writes the record (a
   compare-and-swap on the record's generation), then reads every record of the period and sums used plus reserved.
@@ -666,7 +667,7 @@ nothing, so an event that failed is not resent: the command exits `3` with `even
 and the draft stays.
 
 `runnel-enrich run` makes the check itself after a commit, for each classification that sets `drift:`, and only reports a
-failure on stderr. `runnel-enrich taxonomy drift` is the same check by hand:
+failure on stderr (`runnel_enrich_warning`). `runnel-enrich taxonomy drift` is the same check by hand:
 
 ```sh
 runnel-enrich taxonomy drift --pipeline enrich/pipelines/herbarium-memos-enriched.yaml --json

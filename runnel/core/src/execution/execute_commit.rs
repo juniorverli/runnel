@@ -1043,7 +1043,10 @@ impl ExecutionPlan {
             }
         };
         #[cfg(feature = "otel")]
-        commit_span.finish(commit_result.is_err());
+        match &commit_result {
+            Ok(_) => commit_span.finish(false),
+            Err(error) => commit_span.fail(crate::commit::safe_commit_error(error)),
+        }
         let commit = match commit_result {
             Ok(commit) => commit,
             Err(crate::commit::CommitError::Cancelled) => {

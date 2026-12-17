@@ -9,8 +9,8 @@ use common::fake::{
     self, AUDIO_BYTES, Fake, INPUT_TOKENS, MODEL_VERSION, OUTPUT_TOKENS, error, errors_of, items,
 };
 use runnel_enrich::{
-    Clock, EnrichedRow, Executor, MemoryCache, ModelErrorKind, RunContext, RunOptions, RunOutcome,
-    StopReason, VirtualClock,
+    Clock, EnrichedRow, Executor, MemoryCache, ModelErrorKind, RetryReason, RunContext, RunOptions,
+    RunOutcome, StopReason, VirtualClock,
 };
 use serde_json::{Value, json};
 
@@ -399,6 +399,12 @@ fn a_retryable_error_is_retried_up_to_max_attempts_and_then_recorded_as_retryabl
     let outcome = run_with(&block, &items(1), &fake, &MemoryCache::new(), &clock);
     assert_eq!(fake.calls_of("sentiment").len(), 3);
     assert_eq!(outcome.stats.retries, 2);
+    assert_eq!(
+        outcome.stats.retry_reasons.get(RetryReason::Unavailable),
+        2,
+        "the retries are counted under the class of the error"
+    );
+    assert_eq!(outcome.stats.retry_reasons.get(RetryReason::RateLimited), 0);
     let row = row(&outcome, 0);
     assert_eq!(row.status(), "partial");
     assert_eq!(
@@ -458,6 +464,8 @@ fn a_recitation_block_is_retried_once() {
     let outcome = run(&serial(fake::only_operations(&["transcript"])), 1, &fake);
     assert_eq!(row(&outcome, 0).status(), "succeeded");
     assert_eq!(fake.call_count(), 2);
+    assert_eq!(outcome.stats.retry_reasons.get(RetryReason::Recitation), 1);
+    assert_eq!(outcome.stats.retries, 1);
 
     let always = Fake::scripted(|_, _| Some(Err(error(ModelErrorKind::Recitation))));
     let outcome = run(&serial(fake::only_operations(&["transcript"])), 1, &always);
@@ -485,6 +493,10 @@ fn an_answer_that_does_not_fit_the_schema_is_asked_for_once_more() {
         &fake,
     );
     assert_eq!(row(&outcome, 0).status(), "succeeded");
+    assert_eq!(
+        outcome.stats.retry_reasons.get(RetryReason::InvalidOutput),
+        1
+    );
 
     let always = Fake::scripted(|request, _| {
         (request.operation == "sentiment").then(|| {
@@ -963,4 +975,63 @@ fn billing_labels_name_the_pipeline_and_the_operation() {
     assert_eq!(request.pipeline, "herbarium-memos-enriched");
     assert_eq!(request.operation, "transcript");
     assert_eq!(request.seed, runnel_enrich::GENERATION_SEED);
+}
+
+#[test]
+fn every_stop_has_a_closed_name_that_carries_no_text_of_the_failure() {
+    let names: Vec<&str> = [
+        StopReason::Cancelled,
+        StopReason::CallsExhausted(3),
+        StopReason::Ledger("canary text".to_owned()),
+        StopReason::CircuitOpen,
+        StopReason::Auth,
+        StopReason::Cache("canary text".to_owned()),
+        StopReason::Spend("canary text".to_owned()),
+        StopReason::Checkpoint("canary text".to_owned()),
+    ]
+    .iter()
+    .map(StopReason::name)
+    .collect();
+    assert_eq!(
+        names,
+        [
+            "cancelled",
+            "calls_exhausted",
+            "ledger_unreachable",
+            "circuit_open",
+            "auth_failed",
+            "cache_failed",
+            "spend_failed",
+            "checkpoint_failed",
+        ]
+    );
+    assert!(names.iter().all(|name| !name.contains("canary")));
+}
+
+#[test]
+fn the_retry_reasons_are_closed_and_each_has_its_own_count() {
+    let mut counts = runnel_enrich::RetryReasons::default();
+    for reason in RetryReason::ALL {
+        counts.note(reason);
+    }
+    counts.note(RetryReason::Transport);
+    let named: Vec<(&str, u64)> = RetryReason::ALL
+        .iter()
+        .map(|reason| (reason.name(), counts.get(*reason)))
+        .collect();
+    assert_eq!(
+        named,
+        [
+            ("rate_limited", 1),
+            ("unavailable", 1),
+            ("transport", 2),
+            ("invalid_output", 1),
+            ("recitation", 1),
+        ]
+    );
+    assert_eq!(RetryReason::of_kind(ModelErrorKind::Auth), None);
+    assert_eq!(
+        RetryReason::of_kind(ModelErrorKind::RateLimited),
+        Some(RetryReason::RateLimited)
+    );
 }

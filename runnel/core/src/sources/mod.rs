@@ -8,6 +8,7 @@ use crate::secrets::SecretRef;
 
 pub mod columns;
 pub mod failure;
+pub mod failure_class;
 mod objects;
 pub use objects::SourceObjectStore;
 

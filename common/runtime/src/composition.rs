@@ -5,10 +5,14 @@
 use std::sync::Arc;
 use std::{path::Path, time::Duration};
 
-use runnel_core::execution::{ExecutionError, SecretPort, SecretValue, SecretWritePort};
+use runnel_core::execution::{
+    ExecutionError, SecretClass, SecretPort, SecretValue, SecretWritePort,
+};
 use runnel_core::secrets::{EnvSecrets, LocalSecrets};
 #[cfg(not(feature = "secrets"))]
 use runnel_core::secrets::{Segment, SlashPathSyntax};
+#[cfg(feature = "otel")]
+use runnel_core::telemetry::secret_fetch;
 
 /// The reference shape the local file accepts in a build without `gcp`. It is the Secret
 /// Manager table under the same name, so file keys keep their meaning in that build.
@@ -99,7 +103,19 @@ impl SecretPort for LazySecrets {
     ) -> Result<SecretValue, ExecutionError> {
         match self.built.get_or_insert_with(secrets) {
             Ok(secrets) => secrets.access(reference, timeout),
-            Err(_) => Err(ExecutionError::Secret),
+            Err(_) => {
+                // No backend could be built, so the read never started.
+                #[cfg(feature = "otel")]
+                secret_fetch(Some(SecretClass::Unavailable));
+                Err(ExecutionError::Secret)
+            }
+        }
+    }
+
+    fn failure_class(&self, error: &ExecutionError) -> SecretClass {
+        match &self.built {
+            Some(Ok(secrets)) => secrets.failure_class(error),
+            _ => SecretClass::Unavailable,
         }
     }
 }
@@ -214,6 +230,57 @@ impl SecretPort for Secrets {
         reference: &str,
         timeout: Duration,
     ) -> Result<SecretValue, ExecutionError> {
+        let result = self.read(reference, timeout);
+        // One count for each read, whichever backend answered: `ok`, or the closed class of the
+        // failure. The reference, the secret and the store's text are never a label.
+        #[cfg(feature = "otel")]
+        secret_fetch(
+            result
+                .as_ref()
+                .err()
+                .map(|error| self.class_of_read(reference, error)),
+        );
+        result
+    }
+
+    fn writer(&mut self) -> Option<&mut dyn SecretWritePort> {
+        match &mut self.backend {
+            #[cfg(feature = "secrets")]
+            Backend::Cloud(port) => port.writer(),
+            _ => None,
+        }
+    }
+
+    fn failure_class(&self, error: &ExecutionError) -> SecretClass {
+        self.backend_class(error)
+    }
+}
+
+impl Secrets {
+    /// The class of a failed read of `reference`: a missing environment variable or local entry is
+    /// `not_found`, and the cloud backend tells its own.
+    #[cfg(feature = "otel")]
+    fn class_of_read(&self, reference: &str, error: &ExecutionError) -> SecretClass {
+        if !matches!(error, ExecutionError::Deadline) && EnvSecrets::handles(reference) {
+            return SecretClass::NotFound;
+        }
+        self.backend_class(error)
+    }
+
+    fn backend_class(&self, error: &ExecutionError) -> SecretClass {
+        if matches!(error, ExecutionError::Deadline) {
+            return SecretClass::Deadline;
+        }
+        match &self.backend {
+            #[cfg(feature = "secrets")]
+            Backend::Cloud(port) => port.failure_class(error),
+            Backend::Local(_) => SecretClass::NotFound,
+            #[cfg(not(feature = "secrets"))]
+            Backend::Unavailable => SecretClass::Unavailable,
+        }
+    }
+
+    fn read(&mut self, reference: &str, timeout: Duration) -> Result<SecretValue, ExecutionError> {
         if timeout.is_zero() {
             return Err(ExecutionError::Deadline);
         }
@@ -230,14 +297,6 @@ impl SecretPort for Secrets {
                 .ok_or(ExecutionError::Secret),
             #[cfg(not(feature = "secrets"))]
             Backend::Unavailable => Err(ExecutionError::Secret),
-        }
-    }
-
-    fn writer(&mut self) -> Option<&mut dyn SecretWritePort> {
-        match &mut self.backend {
-            #[cfg(feature = "secrets")]
-            Backend::Cloud(port) => port.writer(),
-            _ => None,
         }
     }
 }
@@ -287,6 +346,10 @@ pub fn gcs_client_from(
     eprintln!(r#"{{"severity":"WARNING","message":"runnel_gcs_loopback_endpoint_active"}}"#);
     Ok(client)
 }
+
+#[cfg(all(test, feature = "otel"))]
+#[path = "../tests/unit/composition/secret_fetch_tests.rs"]
+mod secret_fetch_tests;
 
 #[cfg(all(test, feature = "gcs"))]
 #[path = "../tests/unit/composition/gcs_tests.rs"]

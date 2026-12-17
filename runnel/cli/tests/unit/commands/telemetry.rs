@@ -27,7 +27,7 @@ fn summary<'a>(outcome: &'static str, error_code: Option<&'a str>) -> RunSummary
 #[test]
 fn a_disabled_telemetry_records_nothing_and_compiles_without_the_feature() {
     let telemetry = Telemetry::disabled();
-    assert!(telemetry.request_observer().is_none());
+    assert!(telemetry.request_observer_for("example-pipeline").is_none());
     assert!(telemetry.freshness_observer().is_none());
     telemetry.record_run(&summary("succeeded", None));
     telemetry.shutdown();
@@ -944,3 +944,6 @@ mod maintenance_metrics;
 #[cfg(feature = "otel")]
 #[path = "telemetry/request_metrics.rs"]
 mod request_metrics;
+#[cfg(feature = "otel")]
+#[path = "telemetry/start_failures.rs"]
+mod start_failures;

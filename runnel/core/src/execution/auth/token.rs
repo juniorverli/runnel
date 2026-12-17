@@ -6,8 +6,8 @@ use crate::execution::request::safe_url;
 use crate::execution::retry::{token_endpoint_rule, transport_diagnostic};
 use crate::execution::runner::Runner;
 use crate::execution::{
-    Clock, ExecutionError, HttpPort, HttpRequest, HttpResponse, RecordSink, Result,
-    SourceHttpAction, SourceHttpDiagnostic, SourceHttpFailureCategory,
+    Clock, ExecutionError, HttpPort, HttpRequest, HttpResponse, RecordSink, RequestPurpose, Result,
+    SourceHttpAction, SourceHttpDiagnostic, SourceHttpFailureCategory, status_class_of,
 };
 use crate::expression::{Context, Template, scalar};
 use chrono::{DateTime, Utc};
@@ -405,6 +405,40 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
         self.auth_exchange_with_retry(request, exhausted, false, Some(attempted))
     }
 
+    /// One attempt at the token endpoint, traced and said to the run's observer (purpose
+    /// `token_endpoint`). The answer is returned as the transport gave it.
+    fn send_token_request(
+        &mut self,
+        request: &HttpRequest,
+        max_bytes: usize,
+        timeout: std::time::Duration,
+    ) -> Result<HttpResponse> {
+        let started = self
+            .plan
+            .request_observer
+            .as_ref()
+            .map(|_| self.clock.elapsed());
+        #[cfg(feature = "otel")]
+        let sent = crate::telemetry::auxiliary_request(
+            RequestPurpose::TokenEndpoint,
+            None,
+            request.method.as_str(),
+            || self.http.send(request, max_bytes, timeout),
+            |response| response.status,
+        );
+        #[cfg(not(feature = "otel"))]
+        let sent = self.http.send(request, max_bytes, timeout);
+        if let (Some(observer), Some(started)) = (&self.plan.request_observer, started) {
+            observer.auxiliary_attempt_finished(
+                RequestPurpose::TokenEndpoint,
+                None,
+                status_class_of(&sent, |response| response.status),
+                self.clock.elapsed().saturating_sub(started),
+            );
+        }
+        sent
+    }
+
     fn auth_exchange_with_retry(
         &mut self,
         request: &HttpRequest,
@@ -453,7 +487,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             if let Some(attempted) = attempted.as_deref_mut() {
                 *attempted = true;
             }
-            let sent = self.http.send(request, max_bytes, timeout);
+            let sent = self.send_token_request(request, max_bytes, timeout);
             // Refund unused capacity and settle before any stop or response error can return.
             // A completed auth exchange must never leave other workers waiting for its bytes.
             match &sent {

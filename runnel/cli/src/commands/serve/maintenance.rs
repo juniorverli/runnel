@@ -9,7 +9,7 @@
 //! next storage call when the service is told to stop.
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use runnel_core::maintenance::MaintenanceConfig;
 use serde_json::{Value, json};
@@ -154,8 +154,8 @@ impl SkipStreak {
 }
 
 /// The event of a pass that ended. A pass with errors, a failed collector or one that stopped
-/// early is a `WARNING`. `collectors` lists each collector with its outcome and, when it failed,
-/// stopped or did not start, its `reason`; `stopped_by` says what ended the pass.
+/// early is a `WARNING`. `collectors` lists each collector with its outcome, its `duration_ms` and,
+/// when it failed, stopped or did not start, its `reason`; `stopped_by` says what ended the pass.
 /// `skipped_since_last_pass` is how many ticks were skipped since the previous pass ran, so a gap
 /// shows on the next pass.
 pub(super) fn pass_event(
@@ -193,6 +193,7 @@ fn collector_value(collector: &telemetry::CollectorSummary) -> Value {
         "outcome": collector.outcome,
         "listed": collector.listed,
         "deleted": collector.deleted,
+        "duration_ms": u64::try_from(collector.elapsed.as_millis()).unwrap_or(u64::MAX),
     });
     if let Some(reason) = collector.reason {
         value["reason"] = json!(reason);
@@ -273,13 +274,14 @@ pub(super) fn report_tick(
         }
         TickOutcome::Ran(summary) => {
             log::emit(&pass_event(pipeline_id, summary, streak.reset()));
+            let outcome = if summary.stopped {
+                "stopped"
+            } else {
+                "completed"
+            };
             metrics.record_maintenance(&telemetry::MaintenanceSummary {
                 pipeline_id,
-                outcome: if summary.stopped {
-                    "stopped"
-                } else {
-                    "completed"
-                },
+                outcome,
                 listed: summary.listed,
                 deleted: summary.deleted,
                 deleted_bytes: summary.deleted_bytes,
@@ -290,6 +292,15 @@ pub(super) fn report_tick(
                 pipeline_id,
                 collectors: &summary.collectors,
                 succeeded: summary.succeeded(),
+            });
+            metrics.record_maintenance_spans(&telemetry::MaintenanceSpans {
+                pipeline_id,
+                outcome,
+                stopped_by: summary.stopped_by().as_str(),
+                failed: summary.failed(),
+                finished: SystemTime::now(),
+                duration: summary.duration,
+                collectors: &summary.collectors,
             });
         }
     }

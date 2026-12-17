@@ -3,8 +3,9 @@
 
 use std::time::Duration;
 
-use crate::Config;
+use crate::{Config, DESTINATION_TYPE};
 use runnel_core::commit::{RunFailure, RunManifest, TerminalStatus};
+use runnel_core::destinations::signals;
 use runnel_core::destinations::{
     DestinationRuntime, DynCancellation, DynClock, DynHttp, DynSecrets, Prepared, RunInvocation,
     RunOutputs, RunResult, SecretSource,
@@ -41,39 +42,41 @@ impl DestinationRuntime for DatabricksRuntime {
             cancellation,
             ..
         } = invocation;
-        let staging = loaded
-            .external_destination
-            .as_ref()
-            .and_then(|destination| destination.as_any().downcast_ref::<Config>())
-            .map(|config| config.bucket.clone())
-            .ok_or(RunFailure::Execution("destination_invalid"))?;
-        let mut control = GcsObjectStore::new(
-            control_bucket.to_owned(),
-            GoogleStorageClient::from_environment().map_err(RunFailure::Execution)?,
-        );
-        let mut data = GcsObjectStore::new(
-            staging.clone(),
-            GoogleStorageClient::from_environment().map_err(RunFailure::Execution)?,
-        );
-        let objects = GcsObjectStore::new(
-            staging,
-            GoogleStorageClient::from_environment().map_err(RunFailure::Execution)?,
-        );
-        crate::run_databricks(
-            loaded,
-            &mut control,
-            objects,
-            &mut data,
-            run_id,
-            attempt_id,
-            owner,
-            limits,
-            deadline_seconds,
-            &mut DynHttp(http),
-            &mut DynSecrets(secrets),
-            &mut DynClock(clock),
-            &DynCancellation(cancellation),
-        )
+        signals::with_run_step(DESTINATION_TYPE, "stores_open", || {
+            let staging = loaded
+                .external_destination
+                .as_ref()
+                .and_then(|destination| destination.as_any().downcast_ref::<Config>())
+                .map(|config| config.bucket.clone())
+                .ok_or(RunFailure::Execution("destination_invalid"))?;
+            let mut control = GcsObjectStore::new(
+                control_bucket.to_owned(),
+                GoogleStorageClient::from_environment().map_err(RunFailure::Execution)?,
+            );
+            let mut data = GcsObjectStore::new(
+                staging.clone(),
+                GoogleStorageClient::from_environment().map_err(RunFailure::Execution)?,
+            );
+            let objects = GcsObjectStore::new(
+                staging,
+                GoogleStorageClient::from_environment().map_err(RunFailure::Execution)?,
+            );
+            crate::run_databricks(
+                loaded,
+                &mut control,
+                objects,
+                &mut data,
+                run_id,
+                attempt_id,
+                owner,
+                limits,
+                deadline_seconds,
+                &mut DynHttp(http),
+                &mut DynSecrets(secrets),
+                &mut DynClock(clock),
+                &DynCancellation(cancellation),
+            )
+        })
     }
 
     fn validate_document(&self, document: &Value) -> Result<(), &'static str> {

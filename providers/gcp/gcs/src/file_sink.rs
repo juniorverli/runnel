@@ -15,6 +15,11 @@
 //! 3. After the upload, `runnel-sha256` is patched under the generation and metageneration of the
 //!    object that upload created. Only then does the stage let the row join the batch.
 //!
+//! A refused or failed upload is started again from the first byte when the store's answer was
+//! `rate_limited`, `server`, `timeout` or `transport` and the sink still holds every byte it read
+//! (see `upload_with_retry`). Creating a resumable session is safe to repeat: a
+//! session that is not used expires, and nothing is visible until one completes.
+//!
 //! A crash between 2 and 3 leaves an object without `runnel-sha256`: the next run hashes it by a
 //! bounded read and patches it, with no source call. A seal that fails with a deadline or a storage
 //! error leaves the same object, and the stage tries that file again within its attempts: the new
@@ -23,6 +28,7 @@
 //! Every error names its cause (`Deadline`, `Storage`, `NotFound`, `InvalidInput`, or `Client` when
 //! no client can be built), so a failed run reports which call failed, never the one label
 //! `Unavailable`.
+use crate::upload_replay::ReplayReader;
 use runnel_core::execution::FileSinkProvider;
 use runnel_core::file_download::{
     CreatedFile, ExistingFile, FileCreate, FileObject, FileSink, FileSinkError, FileStage,
@@ -34,7 +40,7 @@ use runnel_gcs_client::{
 use std::collections::HashMap;
 use std::io::Read;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// The custom metadata key that holds the lowercase hex SHA-256 of the object's bytes.
 pub const SHA256_METADATA: &str = "runnel-sha256";
@@ -144,6 +150,20 @@ fn class_of(error: ObjectError) -> Option<StorageClass> {
     }
 }
 
+/// Whether a failed upload is worth repeating for the store's answer. Only a refusal that a later
+/// try can pass is: a limit (`rate_limited`), a fault of the store (`server`), a call that ran out
+/// of time (`timeout`) or a wire that failed (`transport`). A refusal of the request itself
+/// (`unauthenticated`, `forbidden`, `not_found`, `precondition`, `other`) is final.
+const fn upload_retryable(class: StorageClass) -> bool {
+    matches!(
+        class,
+        StorageClass::RateLimited
+            | StorageClass::Server
+            | StorageClass::Timeout
+            | StorageClass::Transport
+    )
+}
+
 impl GcsFileSink {
     /// Start a call of `stage`: forget what the last call said, so each call reports its own repeats
     /// and its own class.
@@ -172,8 +192,8 @@ impl GcsFileSink {
     /// the provider, when no client can be built to open the sink.
     ///
     /// Each repeat is kept with its stage, its class and its number, and the stage says it once the
-    /// call has ended (see [`FileSink::take_retries`]). The upload is not repeated here: it consumes
-    /// its reader and stays a single attempt.
+    /// call has ended (see [`FileSink::take_retries`]). The upload consumes its reader and has its
+    /// own loop, `upload_with_retry`.
     ///
     /// Worst case of one call: four attempts, each bounded by the timeout the operation gives its
     /// call, plus 0.7 s of pauses. For a metadata read or patch that is 4 x `METADATA_TIMEOUT`
@@ -228,6 +248,75 @@ impl GcsFileSink {
         format!("gs://{}/{object}", self.bucket)
     }
 
+    /// Repeat the upload of a body that cannot be read twice.
+    ///
+    /// `attempt` makes one try over `body` within the time it is given. The first try gets all of
+    /// `timeout`; a repeat gets what is left of it, so the whole upload never takes longer than
+    /// `timeout`. The body is read through a [`ReplayReader`] that keeps the first
+    /// [`crate::upload_replay::REPLAY_LIMIT_BYTES`] bytes.
+    ///
+    /// A failed try is repeated, after a pause of 100, 200 and 400 ms and with a rebuilt client
+    /// when one can be built, up to `STORAGE_BACKOFF_MS.len()` more times (the same count and
+    /// pauses as [`Self::retry_storage`]), only when all of these hold:
+    /// - the error is a storage error or a deadline whose class (see [`class_of`]) is
+    ///   `rate_limited`, `server`, `timeout` or `transport`; `forbidden`, `not_found`, `invalid`,
+    ///   a conflict, a source error and an integrity error end the upload at once;
+    /// - the reader still holds every byte it read, so the repeat sends the body from its first
+    ///   byte; a body read past the limit is gone and the failure is final;
+    /// - more time is left than the pause.
+    ///
+    /// A try that failed after the store created the object (a lost answer) is not hidden by a
+    /// repeat: the create-only precondition refuses the next try as a conflict (`Exists`), and the
+    /// stage adopts the object.
+    ///
+    /// Each repeat is kept with the `upload` stage, its class and its number for
+    /// [`FileSink::take_retries`]. The class of the last failure stays for [`FileSink::storage_class`].
+    fn upload_with_retry(
+        &mut self,
+        source: &mut (dyn Read + Send),
+        timeout: Duration,
+        mut attempt: impl FnMut(
+            &mut GoogleStorageClient,
+            &str,
+            &mut (dyn Read + Send),
+            Duration,
+        ) -> Result<ObjectMetadata, ObjectError>,
+    ) -> Result<ObjectMetadata, ObjectError> {
+        let started = Instant::now();
+        let max_attempts = u32::try_from(STORAGE_BACKOFF_MS.len() + 1).unwrap_or(u32::MAX);
+        let mut body = ReplayReader::new(source);
+        let _ = take_storage_class();
+        let first = attempt(&mut self.client, &self.bucket, &mut body, timeout);
+        let mut result = self.track(first);
+        for (made, pause) in (1_u32..).zip(STORAGE_BACKOFF_MS) {
+            let class = match result {
+                Err(ObjectError::Storage | ObjectError::Deadline) => self.last_class,
+                _ => None,
+            };
+            let Some(class) = class.filter(|class| upload_retryable(*class)) else {
+                break;
+            };
+            let pause = Duration::from_millis(pause);
+            if timeout.saturating_sub(started.elapsed()) <= pause || !body.rewind() {
+                break;
+            }
+            self.retries.push(SinkRetry {
+                stage: self.stage,
+                class,
+                attempt: made,
+                max_attempts,
+            });
+            std::thread::sleep(pause);
+            if let Ok(client) = (self.client_factory)() {
+                self.client = client;
+            }
+            let left = timeout.saturating_sub(started.elapsed());
+            let repeated = attempt(&mut self.client, &self.bucket, &mut body, left);
+            result = self.track(repeated);
+        }
+        result
+    }
+
     fn upload(
         &mut self,
         request: &FileCreate<'_>,
@@ -236,16 +325,14 @@ impl GcsFileSink {
     ) -> Result<CreatedFile, FileSinkError> {
         self.begin(FileStage::Upload);
         let object = self.object(request.name);
-        let options = StreamingUpload {
-            chunk_bytes: self.chunk_bytes,
-            content_type: request.content_type.to_owned(),
-            metadata: HashMap::from([
-                (KEY_METADATA.to_owned(), request.name.to_owned()),
-                (RUN_METADATA.to_owned(), self.run_id.clone()),
-                (LAST_RUN_METADATA.to_owned(), self.run_id.clone()),
-            ]),
-        };
-        let uploaded = if let Some(existing) = replacement {
+        let metadata = HashMap::from([
+            (KEY_METADATA.to_owned(), request.name.to_owned()),
+            (RUN_METADATA.to_owned(), self.run_id.clone()),
+            (LAST_RUN_METADATA.to_owned(), self.run_id.clone()),
+        ]);
+        let chunk_bytes = self.chunk_bytes;
+        let content_type = request.content_type;
+        let generation = if let Some(existing) = replacement {
             if existing.bytes != 0 || existing.path != self.uri(&object) {
                 return Err(FileSinkError::InvalidInput);
             }
@@ -253,24 +340,27 @@ impl GcsFileSink {
             self.metadata(&object)?
                 .filter(|current| current.generation == generation && current.bytes == 0)
                 .ok_or(FileSinkError::Exists)?;
-            self.client.replace_object_from_reader(
-                &self.bucket,
-                &object,
-                generation,
-                source,
-                options,
-                request.timeout,
-            )
+            Some(generation)
         } else {
-            self.client.create_object_from_reader(
-                &self.bucket,
-                &object,
-                source,
-                options,
-                request.timeout,
-            )
+            None
         };
-        let stored = self.track(uploaded).map_err(map_error)?;
+        let uploaded =
+            self.upload_with_retry(source, request.timeout, |client, bucket, body, timeout| {
+                let options = StreamingUpload {
+                    chunk_bytes,
+                    content_type: content_type.to_owned(),
+                    metadata: metadata.clone(),
+                };
+                match generation {
+                    Some(generation) => client.replace_object_from_reader(
+                        bucket, &object, generation, body, options, timeout,
+                    ),
+                    None => {
+                        client.create_object_from_reader(bucket, &object, body, options, timeout)
+                    }
+                }
+            });
+        let stored = uploaded.map_err(map_error)?;
         let created = CreatedFile {
             path: self.uri(&object),
             generation: Some(stored.generation),

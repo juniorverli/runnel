@@ -8,6 +8,8 @@
 //! URL. Errors are the value-free variants of `CatalogError`.
 use crate::catalog::{CatalogError, ClientAuth, CommitOutcome, IcebergCatalog, LoadedTable};
 use reqwest::header::{CONTENT_TYPE, HeaderName, HeaderValue};
+use runnel_core::file_download::StorageClass;
+use runnel_core::object_failure;
 use runnel_http::{HardenedOptions, hardened_blocking_client};
 use serde_json::{Value, json};
 use std::fmt;
@@ -16,6 +18,10 @@ use std::time::{Duration, Instant};
 mod names;
 use names::{NAMESPACE_SEPARATOR, namespace_levels, namespace_segment, prefix_from};
 
+/// The component the catalog client names in the events it says.
+const COMPONENT: &str = "iceberg";
+/// The step of a catalog request that is sent again after the catalog refused its token.
+const REQUEST_STEP: &str = "catalog_request";
 const MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 const MAX_REQUEST_BYTES: usize = 8 * 1024 * 1024;
 const MAX_TOKEN_BYTES: usize = 8_192;
@@ -906,6 +912,13 @@ impl<H: CatalogHttpPort, A: CatalogAuth> RestCatalog<H, A> {
             if response.status == 401 && retries && !retried {
                 retried = true;
                 self.auth.invalidate();
+                // The one repeat of a request: said once, with the class of the answer that earned it.
+                object_failure::retry(
+                    COMPONENT,
+                    REQUEST_STEP,
+                    StorageClass::Unauthenticated,
+                    (1, 2),
+                );
                 continue;
             }
             return match response.status {

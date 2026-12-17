@@ -246,8 +246,9 @@ alert on), or `carry_limit` (`INFO`, the planned regroup at 256 manifests). See
 [the Iceberg destination](../compatibility/iceberg-destination.md).
 
 While a table's Iceberg snapshot is not in the catalog, the run writes one `runnel_iceberg_publication_pending` event
-(`WARNING`) for that table, with `table` and `reason`, and the run's events wait for it. `reason` is the reason class the
-publication names, with no value. A pending table without a `table` names the whole publication. The next successful run
+(`WARNING`) for that table, with `table`, `step` (`publish`) and `reason`, and the run's events wait for it. `reason` is the closed class
+of the cause (`credential`, `catalog`, `storage`, `conflict`, `schema`, `config`, `budget`, `setup` or `other`), with no value and
+no sentence. A pending table without a `table` names the whole publication. The next successful run
 publishes the snapshot and the events.
 
 The events publication event (`runnel_events_publication`) is written after each publication of a destination's
@@ -268,8 +269,9 @@ written each time `POST /pubsub` answers a redelivery of a failed or cancelled r
 is written when a request fails the token check and is answered `401`. It carries `method`, `route` (`/run`, `/pubsub`,
 `/status` or `other`) and `reason` (`token_rejected`), never the request's own path, query or a header. It goes through the
 level filter like every event, so `--log-level error` hides it. At most 5 are written per second, and the next
-one carries `suppressed`, the count of the refused requests that were not logged. `runnel-transform serve` writes the same
-event as `transform_serve_unauthorized`, with the route `/commit` or `other`.
+one carries `suppressed`, the count of the refused requests that were not logged. `runnel-transform serve` writes the event
+`runnel_transform_serve_unauthorized` (`WARNING`) with `component`, `step`, `reason` and the route `/commit` or `other`; its `400` answers and
+a receive failure have their own events, listed in [Transform run and service signals](observability.md#transform-run-and-service-signals).
 
 Probe configuration for Cloud Run: set the startup probe on `GET /readyz` and the liveness probe on
 `GET /healthz` (see [Cloud Run scheduling](cloud-run-scheduling.md#health-probes) for the values). `/readyz` answers
@@ -431,7 +433,9 @@ alerts by. It is derived from `stop_reason` when there is one, and otherwise fro
 `attempts`, `retry_exhausted` and `stop_reason` fields, `error` with only `kind`, and
 `component`, `step`, `diagnostic`, `transport_kind` and `reason` when each is a closed identifier
 or code. It forwards `file_key` only when it is 1 to 256 bytes of printable ASCII (see
-[File landing failures](#file-landing-failures)).
+[File landing failures](#file-landing-failures)). A failed Kafka, Pub/Sub or Sheets destination
+names its `step` and a closed `reason` class the same way; see
+[Stream and sheet destination failures](observability.md#stream-and-sheet-destination-failures).
 The failing stream name and the transport cause (DNS, TLS, reset, timeout) are not in
 the event yet: a failure is written once per selected stream, and the transport cause
 is not kept. Those need a persisted-record change, which is deferred.
@@ -489,9 +493,12 @@ What the run retries before it stops:
   stream timeout is. The object is already there, so the retry adopts it by a bounded read and the
   file ends `reused`. Only when the attempts or the time are used up does the run stop, with the
   `reason` of the last failure.
-- The upload of a new file (`create`) is one attempt: it is not repeated. A failed upload stops the
-  run, and `storage_class` and the counter `runnel.file.attempts{stage="upload", result="failed"}`
-  say why. Whether to repeat it is decided from those figures.
+- The upload of a new file (`create`) is repeated up to three times, after pauses of 100, 200 and
+  400 ms, when the store's answer is `rate_limited`, `server`, `timeout` or `transport`, and the
+  sink still holds every byte it read of the body (the first 768 KiB). The repeats share the time
+  left for the file. Any other class (`unauthenticated`, `forbidden`, `not_found`, `precondition`,
+  `other`), an error of the source, or a body read past 768 KiB stops the run at once;
+  `storage_class` and the counter `runnel.file.attempts{stage="upload", result="failed"}` say why.
 - Every repeat is said: one `runnel_file_retry` warning for each, and the counters
   `runnel.file.retries` and `runnel.file.attempts` (see [File landing signals](observability.md#file-landing-signals)).
 - Any other landing failure stops the run at once. A run that stopped leaves its uploaded objects,

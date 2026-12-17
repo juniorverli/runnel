@@ -235,8 +235,11 @@ impl LocalObjectStore {
     /// that holds it removes its own leftovers first.
     fn remove_leftovers(&self) {
         if let Ok(Some(_guard)) = self.try_lock() {
-            let _ = durable::remove_if_present(&self.root.join(TEMPORARY));
-            let _ = durable::remove_if_present(&self.objects_dir().join(TEMPORARY));
+            durable::remove_quietly(&self.root.join(TEMPORARY), durable::step::LEFTOVER_REMOVE);
+            durable::remove_quietly(
+                &self.objects_dir().join(TEMPORARY),
+                durable::step::LEFTOVER_REMOVE,
+            );
         }
     }
 
@@ -395,7 +398,10 @@ impl LocalObjectStore {
         self.objects_need_sync
             .store(replacement.is_err(), Ordering::Release);
         if replacement.is_ok() {
-            let _ = durable::remove_if_present(&self.root.join(UNSYNCED_MARKER));
+            durable::remove_quietly(
+                &self.root.join(UNSYNCED_MARKER),
+                durable::step::MARKER_REMOVE,
+            );
         }
         replacement.map_err(failure)?;
         Ok(generation)
@@ -492,7 +498,7 @@ impl LocalObjectStore {
             if durable::sync_dir(&self.objects_dir()).is_err() {
                 return Err(CommitError::StoreFailure);
             }
-            let _ = durable::remove_if_present(&marker);
+            durable::remove_quietly(&marker, durable::step::MARKER_REMOVE);
         }
         Ok(())
     }

@@ -5,7 +5,10 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use runnel_core::execution::{RequestObserver, RetryAttempt, RetryReason, StatusClass};
+use runnel_core::execution::{
+    RequestObserver, RequestPurpose, RetryAttempt, RetryReason, RotationStage, SecretClass,
+    StatusClass,
+};
 use runnel_core::file_download::{FileLandingEvent, FileSignal, FileStage, StorageClass};
 use serde_json::json;
 
@@ -43,6 +46,27 @@ impl CredentialLog {
 }
 
 impl CredentialLog {
+    /// The line for a step of a refresh-token rotation that failed. `stage` is the closed step
+    /// and `reason` the closed class of the failure; no secret name, reference, version or value
+    /// is in it. A failed claim or write fails the run, and the write also means the provider
+    /// already spent the old token, so those are ERROR; a failed release only leaves the claim
+    /// held for the next run to find, so it is WARNING.
+    fn secret_rotation_line(&self, stage: RotationStage, class: SecretClass) -> serde_json::Value {
+        let severity = if stage == RotationStage::Release {
+            "WARNING"
+        } else {
+            "ERROR"
+        };
+        json!({
+            "severity": severity,
+            "message": "runnel_secret_rotation_failed",
+            "run_id": self.run_id,
+            "pipeline_id": self.pipeline_id,
+            "stage": stage.as_str(),
+            "reason": class.as_str(),
+        })
+    }
+
     /// The WARNING line for a call to the file sink that is tried again, with the closed labels of
     /// the stage and of the store's answer, and the key of the object when the event carries one.
     fn file_retry_line(
@@ -91,6 +115,18 @@ impl RequestObserver for CredentialLog {
     fn backoff_waited(&self, stream: &str, duration: Duration) {
         if let Some(inner) = &self.inner {
             inner.backoff_waited(stream, duration);
+        }
+    }
+
+    fn auxiliary_attempt_finished(
+        &self,
+        purpose: RequestPurpose,
+        stream: Option<&str>,
+        status: StatusClass,
+        duration: Duration,
+    ) {
+        if let Some(inner) = &self.inner {
+            inner.auxiliary_attempt_finished(purpose, stream, status, duration);
         }
     }
 
@@ -154,6 +190,13 @@ impl RequestObserver for CredentialLog {
         self.say("runnel_credential_removed", stream, credential);
         if let Some(inner) = &self.inner {
             inner.credential_removed(stream, credential);
+        }
+    }
+
+    fn secret_rotation_failed(&self, stage: RotationStage, class: SecretClass) {
+        log::emit(&self.secret_rotation_line(stage, class));
+        if let Some(inner) = &self.inner {
+            inner.secret_rotation_failed(stage, class);
         }
     }
 }

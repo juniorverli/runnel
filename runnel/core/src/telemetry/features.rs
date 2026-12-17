@@ -1,4 +1,5 @@
 use super::Phase;
+use crate::execution::SecretClass;
 use opentelemetry::{
     Context, KeyValue,
     metrics::{Counter, Histogram, Meter},
@@ -19,6 +20,9 @@ pub struct FeatureMetrics {
     cdc_lag: Histogram<f64>,
     commit_conflicts: Counter<u64>,
     partition_states_evicted: Counter<u64>,
+    secret_fetches: Counter<u64>,
+    destination_retries: Counter<u64>,
+    destination_swallowed: Counter<u64>,
 }
 
 impl FeatureMetrics {
@@ -46,6 +50,25 @@ impl FeatureMetrics {
                 .with_description("Control pointer writes that lost to another writer, by stage")
                 .build(),
             partition_states_evicted: counter("runnel.partition_states.evicted", "{state}"),
+            secret_fetches: meter
+                .u64_counter("runnel.secret.fetches")
+                .with_unit("{fetch}")
+                .with_description("Secret reads by result class: ok, or why the read failed")
+                .build(),
+            destination_retries: meter
+                .u64_counter("runnel.destination.retries")
+                .with_unit("{retry}")
+                .with_description(
+                    "Destination calls tried again, by component, step and the class of the answer that earned the retry",
+                )
+                .build(),
+            destination_swallowed: meter
+                .u64_counter("runnel.destination.swallowed")
+                .with_unit("{failure}")
+                .with_description(
+                    "Errors a destination swallowed because the run goes on without the answer, by component, step and class",
+                )
+                .build(),
         }
     }
 }
@@ -54,31 +77,54 @@ pub fn with_feature_metrics(context: Context, metrics: Arc<FeatureMetrics>) -> C
     context.with_value(metrics)
 }
 
-fn observe(record: impl FnOnce(&FeatureMetrics)) {
+/// The pipeline the run of this context belongs to. Every feature metric the run records then
+/// carries it as `pipeline_id`; a context without it records the metrics without that label.
+#[derive(Clone)]
+struct FeaturePipeline(Arc<str>);
+
+/// Name the pipeline of the run whose context this is. `pipeline_id` is the pipeline's own
+/// identifier from its configuration, never a value of the source.
+pub fn with_feature_pipeline(context: Context, pipeline_id: &str) -> Context {
+    context.with_value(FeaturePipeline(Arc::from(pipeline_id)))
+}
+
+/// Runs `record` with the metrics of the current context and the labels every series carries: the
+/// run's `pipeline_id`, when the context names one.
+fn observe(record: impl FnOnce(&FeatureMetrics, &[KeyValue])) {
     Context::map_current(|ctx| {
         if let Some(metrics) = ctx.get::<Arc<FeatureMetrics>>() {
-            record(metrics);
+            let pipeline: Vec<KeyValue> = ctx
+                .get::<FeaturePipeline>()
+                .map(|pipeline| KeyValue::new("pipeline_id", pipeline.0.to_string()))
+                .into_iter()
+                .collect();
+            record(metrics, &pipeline);
         }
     });
 }
 
+/// The run's labels followed by the series' own.
+fn labelled(run: &[KeyValue], own: impl IntoIterator<Item = KeyValue>) -> Vec<KeyValue> {
+    run.iter().cloned().chain(own).collect()
+}
+
 pub(crate) fn streaming_commit(records: usize, window: Duration, lag: Duration) {
-    observe(|m| {
-        m.streaming_batches.add(1, &[]);
-        m.streaming_records.record(records as u64, &[]);
-        m.streaming_window.record(window.as_secs_f64(), &[]);
-        m.streaming_lag.record(lag.as_secs_f64(), &[]);
+    observe(|m, run| {
+        m.streaming_batches.add(1, run);
+        m.streaming_records.record(records as u64, run);
+        m.streaming_window.record(window.as_secs_f64(), run);
+        m.streaming_lag.record(lag.as_secs_f64(), run);
     });
 }
 
 pub(crate) fn streaming_reconnect() {
-    observe(|m| m.streaming_reconnects.add(1, &[]));
+    observe(|m, run| m.streaming_reconnects.add(1, run));
 }
 
 pub(crate) fn repair_commit(windows: u64, rows: u64) {
-    observe(|m| {
-        m.repair_windows.add(windows, &[]);
-        m.repair_rows.add(rows, &[]);
+    observe(|m, run| {
+        m.repair_windows.add(windows, run);
+        m.repair_rows.add(rows, run);
     });
 }
 
@@ -95,20 +141,23 @@ pub(crate) fn quality_check(kind: &str, status: crate::quality::CheckStatus) {
         CheckStatus::Warn => "warned",
         CheckStatus::Fail => "failed",
     };
-    observe(|m| {
+    observe(|m, run| {
         m.quality.add(
             1,
-            &[
-                KeyValue::new("check", check),
-                KeyValue::new("result", result),
-            ],
+            &labelled(
+                run,
+                [
+                    KeyValue::new("check", check),
+                    KeyValue::new("result", result),
+                ],
+            ),
         )
     });
 }
 
 pub(crate) fn schema_drift(decision: &crate::schema_drift::Decision) {
     let phase = Phase::start("runnel.schema.drift");
-    observe(|m| {
+    observe(|m, run| {
         for (changes, decision) in [
             (&decision.applied, "applied"),
             (&decision.refused, "refused"),
@@ -116,10 +165,13 @@ pub(crate) fn schema_drift(decision: &crate::schema_drift::Decision) {
             for change in changes {
                 m.drift.add(
                     1,
-                    &[
-                        KeyValue::new("classification", change.class.name()),
-                        KeyValue::new("decision", decision),
-                    ],
+                    &labelled(
+                        run,
+                        [
+                            KeyValue::new("classification", change.class.name()),
+                            KeyValue::new("decision", decision),
+                        ],
+                    ),
                 );
             }
         }
@@ -136,7 +188,7 @@ pub(crate) fn commit_conflict(pipeline_id: &str, stage: &str) {
         "publish_rebase" => "publish_rebase",
         _ => return,
     };
-    observe(|m| {
+    observe(|m, _| {
         m.commit_conflicts.add(
             1,
             &[
@@ -152,7 +204,7 @@ pub(crate) fn commit_conflict(pipeline_id: &str, stage: &str) {
 /// oldest cursor of a resolved one). `pipeline_id` is the pipeline's own identifier; no partition
 /// key or any value of the source is a label.
 pub fn partition_states_evicted(pipeline_id: &str, unresolved: usize, oldest: usize) {
-    observe(|m| {
+    observe(|m, _| {
         for (reason, count) in [("unresolved", unresolved), ("oldest", oldest)] {
             if count > 0 {
                 m.partition_states_evicted.add(
@@ -167,6 +219,54 @@ pub fn partition_states_evicted(pipeline_id: &str, unresolved: usize, oldest: us
     });
 }
 
+/// Count one secret read. `failure` is why the read failed, or `None` for a read that returned a
+/// value; the label `class` is `ok` or one of the closed names of [`SecretClass`]. No reference,
+/// secret name, path, version or value is a label.
+pub fn secret_fetch(failure: Option<SecretClass>) {
+    let class = failure.map_or("ok", SecretClass::as_str);
+    observe(|m, run| {
+        m.secret_fetches
+            .add(1, &labelled(run, [KeyValue::new("class", class)]));
+    });
+}
+
+/// Counts one destination call tried again. `component` and `step` are the literals of the
+/// destination's code and `reason` a [`crate::destinations::signals::Reason`] label; a value that
+/// is not a safe token counts nothing, so no label can carry text.
+pub(crate) fn destination_retry(component: &str, step: &str, reason: &str) {
+    destination_signal(component, step, reason, |m| &m.destination_retries);
+}
+
+/// Counts one error a destination swallowed; the labels are those of [`destination_retry`].
+pub(crate) fn destination_swallowed(component: &str, step: &str, reason: &str) {
+    destination_signal(component, step, reason, |m| &m.destination_swallowed);
+}
+
+fn destination_signal(
+    component: &str,
+    step: &str,
+    reason: &str,
+    counter: impl FnOnce(&FeatureMetrics) -> &Counter<u64>,
+) {
+    use crate::sources::failure::is_safe_token;
+    if ![component, step, reason].into_iter().all(is_safe_token) {
+        return;
+    }
+    observe(|m, run| {
+        counter(m).add(
+            1,
+            &labelled(
+                run,
+                [
+                    KeyValue::new("component", component.to_owned()),
+                    KeyValue::new("step", step.to_owned()),
+                    KeyValue::new("reason", reason.to_owned()),
+                ],
+            ),
+        );
+    });
+}
+
 pub(crate) fn cdc_record(operation: &str, lag: impl FnOnce() -> Option<Duration>) {
     let operation = match operation {
         "r" => "read",
@@ -176,8 +276,8 @@ pub(crate) fn cdc_record(operation: &str, lag: impl FnOnce() -> Option<Duration>
         "t" => "truncate",
         _ => return,
     };
-    observe(|m| {
-        let attributes = [KeyValue::new("operation", operation)];
+    observe(|m, run| {
+        let attributes = labelled(run, [KeyValue::new("operation", operation)]);
         m.cdc_records.add(1, &attributes);
         if let Some(lag) = lag() {
             m.cdc_lag.record(lag.as_secs_f64(), &attributes);

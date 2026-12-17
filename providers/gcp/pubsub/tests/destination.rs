@@ -129,6 +129,53 @@ fn a_batch_without_one_message_id_per_message_is_not_confirmed() {
     assert_eq!(http.batches.len(), 1);
 }
 
+/// A failed publish notes the step and the closed class of the answer for the run's event, and
+/// nothing the document, the token or the service held.
+#[test]
+fn a_refused_batch_notes_its_step_and_reason_class_and_no_text() {
+    use runnel_core::destinations::signals::Reason;
+    use runnel_core::sources::failure::take_failure;
+    let _ = take_failure();
+    let mut http = RecordingHttp {
+        fail_at: Some(1),
+        ..RecordingHttp::default()
+    };
+    let sent = messages("run-1", "2026-06-01T00:00:00Z");
+    assert_eq!(
+        publish_batches(&mut http, &config(), "ya29.tok", &sent, 65_536),
+        Err(ExecutionError::Http)
+    );
+    let noted = take_failure().expect("the failure is noted");
+    assert_eq!(noted.component, "pubsub");
+    assert_eq!(noted.step, "batch_publish");
+    assert_eq!(noted.reason, Some("server"));
+    assert_eq!(noted.code, "RNL-EXECUTION-SINK");
+    assert!(Reason::of_label("server").is_some());
+    let text = format!("{noted:?}");
+    for value in ["acme-gcp", "raw-events", "ya29", "127.0.0.1", "messageIds"] {
+        assert!(!text.contains(value), "the note holds {value}: {text}");
+    }
+}
+
+/// A batch the service did not confirm message by message is its own class, not a status class.
+#[test]
+fn an_unconfirmed_batch_notes_the_unconfirmed_class() {
+    use runnel_core::sources::failure::take_failure;
+    let _ = take_failure();
+    let mut http = RecordingHttp {
+        short_at: Some(0),
+        ..RecordingHttp::default()
+    };
+    let sent = messages("run-1", "2026-06-01T00:00:00Z");
+    assert_eq!(
+        publish_batches(&mut http, &config(), "ya29.tok", &sent, 65_536),
+        Err(ExecutionError::Response)
+    );
+    let noted = take_failure().expect("the failure is noted");
+    assert_eq!(noted.step, "batch_publish");
+    assert_eq!(noted.reason, Some("unconfirmed"));
+}
+
 /// Publication is at-least-once: a retry after a failed later batch sends the confirmed first
 /// batch again. The repeats carry the record IDs of the first attempt, although the retry
 /// started at another time, so a subscriber can drop them.

@@ -601,7 +601,16 @@ impl ExecutionPlan {
             destination_input,
             outcome,
         };
-        let receipt = publish(&mut control, context, cancellation)?;
+        // The destination's own commit protocol, pointer update included, under one span.
+        #[cfg(feature = "otel")]
+        let publish_span = crate::telemetry::Phase::start("runnel.commit.publish");
+        let published = publish(&mut control, context, cancellation);
+        #[cfg(feature = "otel")]
+        match &published {
+            Ok(_) => publish_span.finish(false),
+            Err(error) => publish_span.fail(crate::commit::safe_execution_error(error)),
+        }
+        let receipt = published?;
         if let Some(checkpoints) = freshness_checkpoints {
             self.record_freshness(pipeline_id, &checkpoints, clock);
         }

@@ -89,6 +89,8 @@ fn collector_summary(result: &CollectorResult) -> CollectorSummary {
         reason: result.reason.map(|reason| reason.as_str()),
         listed: result.listed,
         deleted: result.deleted,
+        began_after: result.timing.started,
+        elapsed: result.timing.elapsed,
     }
 }
 

@@ -22,6 +22,10 @@ use runnel_runtime::object::{
     events_prepare_run, publish_after_run, publish_after_run_with_objects, run_with_ports,
 };
 
+use crate::failure::{
+    component::AZURE_BLOB as COMPONENT, noted, noted_code, noted_commit, refused, step,
+};
+
 /// The longest wait for the secret that holds the account key or the signature.
 const SECRET_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -48,14 +52,14 @@ impl DestinationRuntime for AzureBlobRuntime {
             .plan
             .destination()
             .expect("validated Azure Blob Storage destination");
-        let document: Value = serde_json::from_slice(&loaded.destination_bytes)
-            .map_err(|_| RunFailure::Execution("RNL-DESTINATION-CONFIG-INVALID"))?;
-        let config = AzureBlobConfig::parse(&document)
-            .map_err(|_| RunFailure::Execution("RNL-DESTINATION-CONFIG-INVALID"))?;
-        let secret = resolve_secret(&config, secrets)?;
+        let invalid = || refused(COMPONENT, step::CONFIG, CONFIG_INVALID);
+        let document: Value =
+            serde_json::from_slice(&loaded.destination_bytes).map_err(|_| invalid())?;
+        let config = AzureBlobConfig::parse(&document).map_err(|_| invalid())?;
+        let secret = resolve_secret(&config, secrets, step::SECRET)?;
         let objects = ObjectStore::new(
             destination.bucket.clone(),
-            client(&config, secret.as_deref())?,
+            client(&config, secret.as_deref(), step::CLIENT_DATA)?,
         );
         // The snapshot's manifests are written to, and read back from, the destination's own
         // container with the same client settings as the run. The store is opened before the
@@ -65,7 +69,7 @@ impl DestinationRuntime for AzureBlobRuntime {
             if runnel_iceberg::declares_iceberg_table(&loaded.destination_bytes) {
                 Some(ObjectStore::new(
                     destination.bucket.clone(),
-                    client(&config, secret.as_deref())?,
+                    client(&config, secret.as_deref(), step::CLIENT_PUBLICATION)?,
                 ))
             } else {
                 None
@@ -73,14 +77,14 @@ impl DestinationRuntime for AzureBlobRuntime {
         // The control records lie under the destination prefix's hidden root.
         let mut control = ObjectStore::new(
             control_bucket.to_owned(),
-            client(&config, secret.as_deref())?,
+            client(&config, secret.as_deref(), step::CLIENT_CONTROL)?,
         )
         .in_prefix(&destination.prefix);
         remember_destination_prefix(&loaded.pipeline_id, &destination.prefix);
         #[allow(clippy::let_unit_value)]
         let events_before =
             events_prepare_run(&mut control, &loaded.pipeline_id, &loaded.destination_bytes)
-                .map_err(RunFailure::Execution)?;
+                .map_err(|code| refused(COMPONENT, step::EVENTS_PREPARE, code))?;
         let mut manifest = run_with_ports(
             loaded,
             run_id,
@@ -93,8 +97,10 @@ impl DestinationRuntime for AzureBlobRuntime {
             &mut DynSecrets(secrets),
             &mut DynClock(clock),
             &DynCancellation(cancellation),
-            runnel_core::commit::object_run_lease_policy(deadline_seconds)?,
-        )?;
+            runnel_core::commit::object_run_lease_policy(deadline_seconds)
+                .map_err(noted_commit(COMPONENT, step::LEASE_POLICY))?,
+        )
+        .map_err(noted(COMPONENT, step::RUN))?;
         match publication_objects.as_mut() {
             Some(store) => publish_after_run_with_objects(
                 &mut control,
@@ -125,19 +131,25 @@ impl DestinationRuntime for AzureBlobRuntime {
             RunFailure::Execution(code) => StoreRefusal::Failed(code),
             _ => StoreRefusal::Failed("storage_failed"),
         };
-        let document: Value = serde_json::from_slice(request.destination_bytes)
-            .map_err(|_| StoreRefusal::Failed("RNL-DESTINATION-CONFIG-INVALID"))?;
-        let config = AzureBlobConfig::parse(&document)
-            .map_err(|_| StoreRefusal::Failed("RNL-DESTINATION-CONFIG-INVALID"))?;
+        let invalid =
+            || StoreRefusal::Failed(noted_code(COMPONENT, step::OPEN_CONFIG, CONFIG_INVALID));
+        let document: Value =
+            serde_json::from_slice(request.destination_bytes).map_err(|_| invalid())?;
+        let config = AzureBlobConfig::parse(&document).map_err(|_| invalid())?;
         let secret = match config.secret_reference() {
             None => None,
             Some(_) => {
-                let mut backend =
-                    (request.secrets)().map_err(|_| StoreRefusal::Failed("secret_unavailable"))?;
-                resolve_secret(&config, &mut *backend).map_err(to_refusal)?
+                let mut backend = (request.secrets)().map_err(|_| {
+                    StoreRefusal::Failed(noted_code(
+                        COMPONENT,
+                        step::OPEN_SECRET,
+                        "secret_unavailable",
+                    ))
+                })?;
+                resolve_secret(&config, &mut *backend, step::OPEN_SECRET).map_err(to_refusal)?
             }
         };
-        let client = client(&config, secret.as_deref()).map_err(to_refusal)?;
+        let client = client(&config, secret.as_deref(), step::OPEN_CLIENT).map_err(to_refusal)?;
         Ok(Some(DestinationStore::new(
             ObjectStore::new(request.bucket.to_owned(), client).in_prefix(request.prefix),
         )))
@@ -164,25 +176,26 @@ impl DestinationRuntime for AzureBlobRuntime {
         secrets: SecretSource<'_>,
         timeout: Duration,
     ) -> Result<(), &'static str> {
-        let config =
-            AzureBlobConfig::parse(destination).map_err(|_| "RNL-DESTINATION-CONFIG-INVALID")?;
+        let config = AzureBlobConfig::parse(destination)
+            .map_err(|_| noted_code(COMPONENT, step::CHECK_CONFIG, CONFIG_INVALID))?;
         let secret = match config.secret_reference() {
             None => None,
             Some(reference) => {
-                let mut backend = secrets().map_err(|_| "RNL-DESTINATION-CHECK-FAILED")?;
+                let mut backend = secrets()
+                    .map_err(|_| noted_code(COMPONENT, step::CHECK_SECRET, CHECK_FAILED))?;
                 let value = backend
                     .access(reference, timeout)
-                    .map_err(|_| "RNL-DESTINATION-CHECK-FAILED")?;
+                    .map_err(|_| noted_code(COMPONENT, step::CHECK_SECRET, CHECK_FAILED))?;
                 Some(value.value)
             }
         };
         let client = config
             .build_client(secret.as_deref(), runnel_http::current_egress_policy)
-            .map_err(|_| "RNL-DESTINATION-CHECK-FAILED")?;
+            .map_err(|_| noted_code(COMPONENT, step::CHECK_CLIENT, CHECK_FAILED))?;
         let mut store = ObjectStore::new(config.container().to_owned(), client);
         store
             .check_write_access(timeout)
-            .map_err(|_| "RNL-DESTINATION-CHECK-FAILED")
+            .map_err(|_| noted_code(COMPONENT, step::CHECK_WRITE, CHECK_FAILED))
     }
 
     fn describe_outputs(&self, manifest: &RunManifest) -> RunOutputs {
@@ -223,18 +236,29 @@ impl DestinationRuntime for AzureBlobRuntime {
     }
 }
 
+/// The registered code of a destination document that is refused.
+const CONFIG_INVALID: &str = "RNL-DESTINATION-CONFIG-INVALID";
+/// The registered code of a destination check that is refused.
+const CHECK_FAILED: &str = "RNL-DESTINATION-CHECK-FAILED";
+
 /// The client of one store, built from the document and the resolved secret. Each store gets its
-/// own client: a client holds its own token cache and connection.
-fn client(config: &AzureBlobConfig, secret: Option<&str>) -> Result<AzureBlobClient, RunFailure> {
+/// own client: a client holds its own token cache and connection. `at` is the step a failure is
+/// noted at: the store the client is for.
+fn client(
+    config: &AzureBlobConfig,
+    secret: Option<&str>,
+    at: &'static str,
+) -> Result<AzureBlobClient, RunFailure> {
     config
         .build_client(secret, runnel_http::current_egress_policy)
-        .map_err(|error| RunFailure::Execution(error.code()))
+        .map_err(|error| refused(COMPONENT, at, error.code()))
 }
 
 /// The secret that holds the account key or the signature, when the authorization takes one.
 fn resolve_secret(
     config: &AzureBlobConfig,
     secrets: &mut dyn SecretBackend,
+    at: &'static str,
 ) -> Result<Option<String>, RunFailure> {
     let Some(reference) = config.secret_reference() else {
         return Ok(None);
@@ -242,7 +266,7 @@ fn resolve_secret(
     secrets
         .access(reference, SECRET_TIMEOUT)
         .map(|value| Some(value.value))
-        .map_err(|error| RunFailure::Execution(error.code()))
+        .map_err(|error| refused(COMPONENT, at, error.code()))
 }
 
 /// The URI of a run's manifest object in an Azure Blob Storage container. The URI is a plain

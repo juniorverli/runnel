@@ -23,6 +23,7 @@ use runnel_runtime::derived::run::{NoHttp, OutputProducer, Relations, Stage, run
 use uuid::Uuid;
 
 use crate::enrich::refuse;
+use crate::notice::{self, Stop};
 use crate::plan::Overlay;
 use crate::plans::{TablePlan, WindowFilter};
 use crate::run::{output_specs, tables};
@@ -90,8 +91,8 @@ impl OutputProducer for Reader {
         for item in &window.items {
             let text = executor
                 .cached_input_text(item, &self.operation, self.cache.as_ref())
-                .map_err(|error| {
-                    eprintln!("enrich: {error}");
+                .map_err(|_| {
+                    notice::stopped(Stop::CACHE_FAILED, None, Some("candidates"));
                     ExecutionError::Sink
                 })?;
             if let Some(text) = text {

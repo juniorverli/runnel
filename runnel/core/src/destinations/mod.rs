@@ -18,6 +18,7 @@ pub use external_control::{
 mod objects;
 pub use objects::destination_document;
 mod service_root;
+pub mod signals;
 pub use service_root::valid_api_root;
 mod runtime;
 mod storage;

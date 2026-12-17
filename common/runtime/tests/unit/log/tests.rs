@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 /// Run-scoped events: each carries a non-empty `run_id`. Asserted by
 /// `run::event_tests::every_run_scoped_event_carries_run_id`.
-const RUN_SCOPED_EVENTS: [&str; 15] = [
+const RUN_SCOPED_EVENTS: [&str; 18] = [
     "runnel_run_lifecycle",
     "runnel_run_terminal",
     "runnel_insecure_transport",
@@ -21,11 +21,14 @@ const RUN_SCOPED_EVENTS: [&str; 15] = [
     "runnel_events_publication",
     "runnel_raw_folder_refused",
     "runnel_file_retry",
+    "runnel_secret_rotation_failed",
+    "runnel_partition_states_evicted",
+    "runnel_partition_state_budget_exceeded",
 ];
 
 /// Process-scoped events, with the reason they carry no `run_id`. Retry summaries carry a run ID
 /// and belong to RUN_SCOPED_EVENTS; they need no process-scope exemption here.
-const PROCESS_SCOPED_EVENTS: [(&str, &str); 25] = [
+const PROCESS_SCOPED_EVENTS: [(&str, &str); 35] = [
     (
         "runnel_domain_event",
         "announces something a product did, such as a proposed taxonomy, outside any run's own progress",
@@ -120,14 +123,54 @@ const PROCESS_SCOPED_EVENTS: [(&str, &str); 25] = [
         "describes a request the service answered 503 because a limit was reached, before any run starts",
     ),
     (
+        "runnel_run_start_failed",
+        "describes a command that could not start (exit code 2), before any run exists; it names a closed reason and a stable code only",
+    ),
+    (
         "runnel_panic",
         "describes the process's panic; it names a run only when the panic happened inside one",
+    ),
+    (
+        "runnel_destination_retry",
+        "describes a call a destination's client repeats, below the run that made it; it names the component, the step and a closed class only",
+    ),
+    (
+        "runnel_destination_cleanup_failed",
+        "describes an error a destination swallowed because the run goes on without the answer; it names the component, the step and a closed class only",
+    ),
+    (
+        "runnel_step_failed",
+        "describes the step a destination or the files source stopped at, in code that holds no run; the terminal event of the run carries the run",
+    ),
+    (
+        "runnel_enrich_stopped",
+        "describes a runnel-enrich command that stopped or refused, which may be a command with no run (plan, cache prune); it names a run when it has one",
+    ),
+    (
+        "runnel_enrich_warning",
+        "describes work of a runnel-enrich command that went on, which may be a command with no run; it names a run when it has one",
+    ),
+    (
+        "runnel_enrich_ledger_entry",
+        "describes the token ledger entry a runnel-enrich process opened, before the run it belongs to has an identifier",
+    ),
+    (
+        "runnel_transform_serve_unauthorized",
+        "describes a request the transform service refused for its token before any run exists; it names the method, a fixed route label, a closed reason, the component and the step only",
+    ),
+    (
+        "runnel_transform_serve_rejected",
+        "describes a request the transform service answered 400 before any run starts; it names the method, a fixed route label, a closed reason, the component and the step only",
+    ),
+    (
+        "runnel_transform_serve_receive_failed",
+        "describes the transform service stopping because its listener failed to receive, not a run; it names a closed reason, the component and the step only",
     ),
 ];
 
 /// Calls of the emitter in non-test CLI and runtime source. A new call site must be reviewed:
 /// its event is run-scoped or listed in `PROCESS_SCOPED_EVENTS`, and this count changes with it.
-const EMIT_SITES: usize = 43;
+const EMIT_SITES: usize = 49;
 
 #[test]
 fn resolve_level_prefers_the_flag_then_the_variable_then_info() {
@@ -191,7 +234,8 @@ fn emitted_message_names(text: &str) -> Vec<&str> {
         .collect()
 }
 
-/// Non-test Rust sources under `common/runtime`, `runnel/cli`, and `transform/cli`, as their text.
+/// Non-test Rust sources under `common/runtime`, `runnel/cli`, `transform/cli` and `enrich/cli`, as
+/// their text.
 fn cli_source_texts() -> Vec<String> {
     fn collect(dir: &Path, texts: &mut Vec<String>) {
         for entry in fs::read_dir(dir).expect("the CLI source directory exists") {
@@ -214,7 +258,12 @@ fn cli_source_texts() -> Vec<String> {
         .nth(2)
         .expect("workspace root");
     let mut texts = Vec::new();
-    for member in ["common/runtime", "runnel/cli", "transform/cli"] {
+    for member in [
+        "common/runtime",
+        "runnel/cli",
+        "transform/cli",
+        "enrich/cli",
+    ] {
         let src = workspace.join(member).join("src");
         if src.is_dir() {
             collect(&src, &mut texts);
@@ -239,8 +288,11 @@ fn every_emitted_event_is_classified_as_run_or_process_scoped() {
         .flat_map(|text| emitted_message_names(text))
         .collect();
     for name in RUN_SCOPED_EVENTS {
+        // The two partition-state events are built with `"message": name` from a table, so they
+        // have no `"message": "…"` literal and are found as a quoted literal.
+        let quoted = format!("\"{name}\"");
         assert!(
-            names.contains(name),
+            names.contains(name) || texts.iter().any(|text| text.contains(&quoted)),
             "{name} is not in the source; the scan or the list is stale"
         );
     }

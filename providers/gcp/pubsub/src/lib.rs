@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 use std::time::Duration;
 
 pub mod destination;
+mod steps;
 
 /// The Pub/Sub REST root. Production calls go here, over HTTPS only.
 pub const PUBSUB_API_ROOT: &str = "https://pubsub.googleapis.com/v1";

@@ -5,6 +5,8 @@ mod config;
 #[cfg(feature = "otel-otlp")]
 mod exporter;
 #[cfg(feature = "otel-otlp")]
+mod health;
+#[cfg(feature = "otel-otlp")]
 mod logs;
 
 #[cfg(feature = "otel-otlp")]
@@ -27,7 +29,9 @@ impl LogExport {
 }
 
 mod command;
-pub use command::{Operation, ProcessTelemetry, command, configure_child, shutdown};
+pub use command::{
+    Operation, ProcessTelemetry, command, configure_child, record_start_failure, shutdown,
+};
 #[cfg(feature = "otel-otlp")]
 pub use {
     command::meter,

@@ -45,6 +45,42 @@ pub fn run_duckdb_with_ports(
     cancellation: &impl CancellationPort,
     lease_policy: runnel_core::commit::LeasePolicy,
 ) -> Result<(runnel_core::commit::RunManifest, bool), RunFailure> {
+    let result = run_unnoted(
+        loaded,
+        run_id,
+        attempt_id,
+        owner,
+        limits,
+        control,
+        http,
+        secrets,
+        clock,
+        cancellation,
+        lease_policy,
+    );
+    // A step noted where it happened is kept; this note names the step of a failure that left
+    // without one.
+    if let Err(failure) = &result {
+        crate::refusal::note_failure(failure);
+    }
+    result
+}
+
+/// The run of [`run_duckdb_with_ports`], before a failure is noted under its step.
+#[allow(clippy::too_many_arguments)]
+fn run_unnoted(
+    loaded: &runnel_core::ValidatedConfiguration,
+    run_id: &str,
+    attempt_id: &str,
+    owner: &str,
+    limits: &Limits,
+    control: &mut DuckDbControlStore,
+    http: &mut impl HttpPort,
+    secrets: &mut impl SecretPort,
+    clock: &mut impl Clock,
+    cancellation: &impl CancellationPort,
+    lease_policy: runnel_core::commit::LeasePolicy,
+) -> Result<(runnel_core::commit::RunManifest, bool), RunFailure> {
     if loaded.destination_type != "duckdb" {
         return Err(RunFailure::Execution("destination_adapter_unavailable"));
     }
@@ -149,7 +185,10 @@ pub fn run_duckdb_with_ports(
         None
     } else {
         sink.resume_staging(run_id, &destination_identity)
-            .map_err(|_| RunFailure::Adapter)?
+            .map_err(|error| {
+                crate::refusal::note(&error);
+                RunFailure::Adapter
+            })?
     };
     let resume = resumed
         .as_ref()
@@ -242,25 +281,28 @@ pub fn run_duckdb_with_ports(
             let staged = staged.with_evolutions(proofs.clone());
             // A table written before the output contract has another layout and another
             // identity: it is refused with the same diagnostic as a changed identity.
-            if staged
-                .has_outdated_table(&config)
-                .map_err(|_| CommittedExecutionError::Execution(ExecutionError::Sink))?
-            {
+            if staged.has_outdated_table(&config).map_err(|error| {
+                crate::refusal::note(&error);
+                CommittedExecutionError::Execution(ExecutionError::Sink)
+            })? {
                 return Err(CommittedExecutionError::Commit(
                     CommitError::AppendIdentityMismatch,
                 ));
             }
             if !checkpointed {
-                staged
-                    .discard_other_staging(&run_id)
-                    .map_err(|_| CommittedExecutionError::Execution(ExecutionError::Sink))?;
+                staged.discard_other_staging(&run_id).map_err(|error| {
+                    crate::refusal::note(&error);
+                    CommittedExecutionError::Execution(ExecutionError::Sink)
+                })?;
                 match &resumed {
                     Some(staging) if staging.cursor_boundaries != active.cursor_boundaries => {
                         // Committed state moved since the extraction; reusing its
                         // cursor would publish against newer state.
                         release_for_retry = true;
                         publish_failure = "database_staging_stale".to_owned();
-                        staged.discard_staging(&run_id).map_err(|_| {
+                        crate::refusal::note(&publish_failure);
+                        staged.discard_staging(&run_id).map_err(|error| {
+                            crate::refusal::note(&error);
                             CommittedExecutionError::Execution(ExecutionError::Sink)
                         })?;
                         return Err(CommittedExecutionError::Execution(ExecutionError::Sink));
@@ -273,7 +315,10 @@ pub fn run_duckdb_with_ports(
                             &active.cursor_boundaries,
                             &checkpoints,
                         )
-                        .map_err(|_| CommittedExecutionError::Execution(ExecutionError::Sink))?,
+                        .map_err(|error| {
+                            crate::refusal::note(&error);
+                            CommittedExecutionError::Execution(ExecutionError::Sink)
+                        })?,
                 }
                 release_for_retry = true;
             }
@@ -289,7 +334,10 @@ pub fn run_duckdb_with_ports(
                     publication_started_elapsed,
                     publication_timeout,
                 )
-                .inspect_err(|error| publish_failure.clone_from(error))
+                .inspect_err(|error| {
+                    publish_failure.clone_from(error);
+                    crate::refusal::note(error);
+                })
                 .map_err(|error| match error.as_str() {
                     "cancelled" => CommittedExecutionError::Execution(ExecutionError::Cancelled),
                     "lease_expired" => CommittedExecutionError::Commit(CommitError::LeaseExpired),

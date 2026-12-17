@@ -2,7 +2,7 @@
 //! shape NFR-9 and NFR-10 rely on: version tags only, a verified tag, the Gate workflow's success
 //! for the tagged commit and the hosted memory gate before any image is built, native amd64 and arm64 builds with an SBOM and provenance, one signed
 //! multi-architecture image, no floating tag, and a GitHub release. The workflow has run on GitHub as a dry
-//! run, and no tagged publication has happened yet; this test holds only its text. The `verify` step's shell text is run here on temp files.
+//! run and as a tag push (the release candidates, v0.1.0 and v0.1.1); this test holds only its text. The `verify` step's shell text is run here on temp files.
 
 use std::fs;
 use std::path::{Path, PathBuf};

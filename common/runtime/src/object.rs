@@ -377,7 +377,11 @@ pub fn prepare_iceberg_catalog(
 ) -> Result<Option<Box<dyn runnel_iceberg::IcebergCatalog + Send>>, runnel_core::commit::RunFailure>
 {
     crate::iceberg_publication::prepare_catalog(loaded, secrets).map_err(|reason| {
-        eprintln!("iceberg table: {reason}");
+        crate::iceberg_publication::failure::failed(
+            crate::iceberg_publication::failure::step::CATALOG_OPEN,
+            &reason,
+            "iceberg_catalog",
+        );
         runnel_core::commit::RunFailure::Execution("iceberg_catalog")
     })
 }
@@ -393,7 +397,11 @@ where
     H: runnel_iceberg::rest::CatalogHttpPort + Send + 'static,
 {
     crate::iceberg_publication::prepare_catalog_with(loaded, secrets, http).map_err(|reason| {
-        eprintln!("iceberg table: {reason}");
+        crate::iceberg_publication::failure::failed(
+            crate::iceberg_publication::failure::step::CATALOG_OPEN,
+            &reason,
+            "iceberg_catalog",
+        );
         runnel_core::commit::RunFailure::Execution("iceberg_catalog")
     })
 }
@@ -440,7 +448,11 @@ pub fn iceberg_prepare_idle_run(
         crate::iceberg_publication::pre_run_field_ids_within(loaded, run_id, prepared, budget)
             .map(|_| ())
             .map_err(|reason| {
-                eprintln!("iceberg table: {reason}");
+                crate::iceberg_publication::failure::failed(
+                    crate::iceberg_publication::failure::step::PRE_RUN,
+                    &reason,
+                    "iceberg_catalog",
+                );
                 runnel_core::commit::RunFailure::Execution("iceberg_catalog")
             })
     }
@@ -479,10 +491,13 @@ fn with_pre_run_field_ids<O: runnel_core::execution::ObjectPort>(
     {
         crate::iceberg_publication::with_pre_run_field_ids(sink, loaded, run_id, prepared).map_err(
             |reason| {
-                eprintln!("iceberg table: {reason}");
+                crate::iceberg_publication::failure::say(
+                    crate::iceberg_publication::failure::step::FIELD_IDS,
+                    &reason,
+                );
                 runnel_core::sources::failure::note_failure(
-                    "iceberg",
-                    "field_ids",
+                    crate::iceberg_publication::failure::COMPONENT,
+                    crate::iceberg_publication::failure::step::FIELD_IDS,
                     &runnel_core::execution::ExecutionError::Sink,
                 );
                 runnel_core::execution::ExecutionError::Sink

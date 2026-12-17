@@ -5,6 +5,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use runnel_core::commit::{RunManifest, TerminalStatus};
+use runnel_core::destinations::signals;
 use runnel_core::destinations::{
     DestinationRuntime, DynCancellation, DynClock, DynHttp, DynSecrets, Prepared, RunInvocation,
     RunOutputs, RunResult, SecretSource,
@@ -37,24 +38,31 @@ impl DestinationRuntime for BigQueryRuntime {
             cancellation,
             ..
         } = invocation;
-        let client = runnel_gcs_client::GoogleStorageClient::from_environment()
-            .map_err(runnel_core::commit::RunFailure::Execution)?;
-        let mut control = runnel_gcs::GcsObjectStore::new(control_bucket.to_owned(), client);
-        let mut bigquery = crate::BigQueryRestClient::default();
-        crate::run_bigquery_with_ports(
-            loaded,
-            control_bucket,
-            run_id,
-            attempt_id,
-            owner,
-            limits,
-            &mut control,
-            &mut DynHttp(http),
-            &mut DynSecrets(secrets),
-            &mut DynClock(clock),
-            &DynCancellation(cancellation),
-            crate::bigquery_run_lease_policy(deadline_seconds)?,
-            &mut bigquery,
+        signals::with_run_step(
+            crate::bigquery_control::BIGQUERY_DESTINATION_TYPE,
+            "stores_open",
+            || {
+                let client = runnel_gcs_client::GoogleStorageClient::from_environment()
+                    .map_err(runnel_core::commit::RunFailure::Execution)?;
+                let mut control =
+                    runnel_gcs::GcsObjectStore::new(control_bucket.to_owned(), client);
+                let mut bigquery = crate::BigQueryRestClient::default();
+                crate::run_bigquery_with_ports(
+                    loaded,
+                    control_bucket,
+                    run_id,
+                    attempt_id,
+                    owner,
+                    limits,
+                    &mut control,
+                    &mut DynHttp(http),
+                    &mut DynSecrets(secrets),
+                    &mut DynClock(clock),
+                    &DynCancellation(cancellation),
+                    crate::bigquery_run_lease_policy(deadline_seconds)?,
+                    &mut bigquery,
+                )
+            },
         )
     }
 

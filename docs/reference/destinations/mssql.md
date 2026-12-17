@@ -156,6 +156,8 @@ conflicts with a control table, a table the pipeline does not own, a changed key
 column whose type changed, a value that does not fit its column, a damaged control table, and a
 database error with the step that failed.
 
+For `RNL-MSSQL-DESTINATION-DATABASE-FAILED` the failure also carries a closed `reason`, the class of the answer: `connection`, `authorization`, `integrity`, `data`, `transaction`, `resource`, `operator`, `statement`, `server_internal`, `timeout`, `other` or `unknown` (no answer was seen). SQL Server sends an error number rather than a SQLSTATE, so the class is read from the numbers it documents for a login or permission refusal, a constraint violation, a deadlock or lock timeout, a value that does not fit, a statement that does not parse, and a full log or file; any other number is `other`. The server's message, statement, table and values are never in it. See [Destination failure steps](../../operations/observability.md#destination-failure-steps).
+
 ## Limits
 
 - Table and column names are checked and quoted. A name longer than 128 characters is refused.

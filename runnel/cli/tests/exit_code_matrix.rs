@@ -410,6 +410,18 @@ fn run_in(name: &str, args: &[&str], files: &[(&str, &str)], env: &[(&str, &str)
     output
 }
 
+/// The text `stderr` holds without the `runnel_run_start_failed` event line that follows the text
+/// diagnostic of a command that could not start. The rows pin the text byte for byte; the event has
+/// its own test.
+fn without_start_event(stderr: &str) -> String {
+    stderr
+        .split_inclusive('\n')
+        .filter(|line| {
+            !(line.starts_with("{\"") && line.contains("\"event\":\"runnel_run_start_failed\""))
+        })
+        .collect()
+}
+
 /// Records each way the output of one row differs from the row's expectation.
 fn compare(
     mismatches: &mut Vec<String>,
@@ -420,7 +432,7 @@ fn compare(
     stderr: &str,
 ) {
     let actual_stdout = String::from_utf8_lossy(&output.stdout);
-    let actual_stderr = String::from_utf8_lossy(&output.stderr);
+    let actual_stderr = without_start_event(&String::from_utf8_lossy(&output.stderr));
     if output.status.code() != Some(code) {
         mismatches.push(format!(
             "exit of {args:?}: {:?}, want {code}",

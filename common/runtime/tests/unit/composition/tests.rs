@@ -3,7 +3,7 @@ use serde_json::json;
 
 /// Registers the Secret Manager reference rules for this test process, as the binary does at
 /// start. The registry is process-wide and idempotent; a pin is fail-closed without it.
-fn register_rules() {
+pub(super) fn register_rules() {
     use runnel_core::secrets::{Segment, SlashPathSyntax, register_syntax};
     const SECRET_MANAGER: SlashPathSyntax = SlashPathSyntax::new(
         "secret-manager",

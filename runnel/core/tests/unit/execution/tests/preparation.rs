@@ -457,3 +457,72 @@ fn shared_preparation_preserves_retry_identity_and_refuses_expired_or_fenced_own
     assert!(state.streams.is_empty());
     assert!(state.cursor_states.is_empty());
 }
+
+#[cfg(feature = "otel")]
+#[test]
+fn the_destination_publication_runs_under_one_span_that_fails_with_the_commit_class() {
+    use opentelemetry::global::BoxedTracer;
+    use opentelemetry::trace::{Status, TraceContextExt, Tracer, TracerProvider};
+    use opentelemetry_sdk::trace::{InMemorySpanExporter, SdkTracerProvider};
+
+    let exporter = InMemorySpanExporter::default();
+    let provider = SdkTracerProvider::builder()
+        .with_simple_exporter(exporter.clone())
+        .build();
+    let tracer = provider.tracer("publication-span-test");
+    let context = opentelemetry::Context::new().with_span(tracer.start("run"));
+    let parent = context.span().span_context().clone();
+    let context = crate::telemetry::with_phase_tracer(context, BoxedTracer::new(Box::new(tracer)));
+    let _guard = context.attach();
+
+    for fail in [false, true] {
+        let mut store = CommitStore::default();
+        let result = plan(false, false).execute_and_publish_selected_streams(
+            &mut store,
+            "test",
+            format!("publish-{fail}"),
+            "attempt".into(),
+            "worker",
+            policy(),
+            &NeverCancelled,
+            &mut Http::new(vec![(200, json!({"items":[{"id":1,"date":"2026-09-01"}]}))]),
+            &mut Secrets::default(),
+            &mut Time::default(),
+            PreparedSink {
+                run: format!("publish-{fail}"),
+                rows: Rc::new(RefCell::new(Vec::new())),
+            },
+            &Limits::default(),
+            &BTreeMap::new(),
+            |_, _, _| -> std::result::Result<(), CommittedExecutionError> {
+                if fail {
+                    Err(CommittedExecutionError::Commit(
+                        CommitError::ConcurrentModification,
+                    ))
+                } else {
+                    Ok(())
+                }
+            },
+        );
+        assert_eq!(result.is_err(), fail, "{result:?}");
+    }
+    let spans = exporter.get_finished_spans().unwrap();
+    let publishes: Vec<_> = spans
+        .iter()
+        .filter(|span| span.name == "runnel.commit.publish")
+        .collect();
+    assert_eq!(publishes.len(), 2, "{spans:?}");
+    for span in &publishes {
+        assert_eq!(span.parent_span_id, parent.span_id());
+    }
+    assert_eq!(publishes[0].status, Status::Unset);
+    assert!(publishes[0].attributes.is_empty());
+    assert_eq!(publishes[1].status, Status::error(""));
+    assert_eq!(
+        publishes[1].attributes,
+        [opentelemetry::KeyValue::new(
+            "reason",
+            "commit_concurrent_modification"
+        )]
+    );
+}

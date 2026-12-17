@@ -34,6 +34,7 @@ use runnel_core::{Diagnostic, ValidatedConfiguration};
 use runnel_gcp_auth::{GoogleAdcTokenProvider, GoogleTokenPort};
 use serde_json::{Map, Value, json};
 
+use crate::steps;
 use crate::{PUBSUB_API_ROOT, PUBSUB_SCOPE};
 
 const DESTINATION_TYPE: &str = "pubsub";
@@ -448,8 +449,11 @@ pub fn publish_batches(
             json_rpc_id: None,
             transport: Default::default(),
         };
-        let resp = http.send(&req, max_response_bytes, Duration::from_secs(30))?;
+        let resp = http
+            .send(&req, max_response_bytes, Duration::from_secs(30))
+            .inspect_err(|error| steps::note_port_error("batch_publish", error))?;
         if !(200..300).contains(&resp.status) {
+            steps::note_answer("batch_publish", resp.status);
             return Err(ExecutionError::Http);
         }
         // The service confirms a batch with one ID per message, in request order. Anything else
@@ -469,6 +473,7 @@ pub fn publish_batches(
             })
             .unwrap_or(false);
         if !confirmed {
+            steps::note("batch_publish", "unconfirmed");
             return Err(ExecutionError::Response);
         }
         published += chunk.len();
@@ -602,7 +607,10 @@ fn run_controlled(
                 None,
                 Duration::from_secs(10),
             )
-            .map_err(|_| RunFailure::Execution("secret_unavailable"))?;
+            .map_err(|_| {
+                steps::note("secret_resolve", "secret_unavailable");
+                RunFailure::Execution("secret_unavailable")
+            })?;
             pins.push(DestinationSecretPin::new(
                 "pubsub_access_token",
                 reference,
@@ -641,7 +649,10 @@ fn run_controlled(
                     let mut provider = GoogleAdcTokenProvider::with_scopes(&[PUBSUB_SCOPE]);
                     provider
                         .access_token(Duration::from_secs(10))
-                        .map_err(|_| PublishFailure::Rejected("secret_unavailable"))?
+                        .map_err(|_| {
+                            steps::note("credential_obtain", "secret_unavailable");
+                            PublishFailure::Rejected("secret_unavailable")
+                        })?
                         .expose_to_authorization_header()
                         .to_owned()
                 }
@@ -771,13 +782,19 @@ fn run_without_control(invocation: RunInvocation<'_>, cfg: PubSubDestinationConf
                 None,
                 Duration::from_secs(10),
             )
-            .map_err(|_| RunFailure::Execution("secret_unavailable"))?;
+            .map_err(|_| {
+                steps::note("secret_resolve", "secret_unavailable");
+                RunFailure::Execution("secret_unavailable")
+            })?;
             resolved.value
         } else {
             let mut provider = GoogleAdcTokenProvider::with_scopes(&[PUBSUB_SCOPE]);
             let tok = provider
                 .access_token(Duration::from_secs(10))
-                .map_err(|_| RunFailure::Execution("secret_unavailable"))?;
+                .map_err(|_| {
+                    steps::note("credential_obtain", "secret_unavailable");
+                    RunFailure::Execution("secret_unavailable")
+                })?;
             tok.expose_to_authorization_header().to_owned()
         };
 
