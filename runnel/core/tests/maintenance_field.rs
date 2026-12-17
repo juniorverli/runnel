@@ -1,6 +1,5 @@
 //! Tests for the Pipeline `maintenance` block: document field, schema, offline validation and the
 //! settings the loaded plan carries.
-#![cfg_attr(not(feature = "airbyte-import"), allow(dead_code, unused_imports))]
 #[path = "../../../dev/test-fixtures/src/pipeline.rs"]
 mod fixture_pipeline;
 
@@ -25,37 +24,21 @@ fn fixture_dir(name: &str) -> PathBuf {
 
 fn minimal_source() -> Value {
     json!({
-        "type": "DeclarativeSource",
-        "version": "7.28.0",
-        "check": {
-            "type": "CheckStream",
-            "stream_names": ["items"]
-        },
+        "api_version": "runnel/v1",
+        "kind": "manifest",
+        "id": "maintenance-example",
+        "version": "0.1.0",
+        "base_url": "https://api.example.com/",
+        "check": {"stream_names": ["items"]},
         "streams": [{
-            "type": "DeclarativeStream",
             "name": "items",
+            "path": "items",
             "primary_key": "id",
-            "retriever": {
-                "type": "SimpleRetriever",
-                "requester": {
-                    "type": "HttpRequester",
-                    "url": "https://api.example.com/items"
-                },
-                "record_selector": {
-                    "type": "RecordSelector",
-                    "extractor": {
-                        "type": "DpathExtractor",
-                        "field_path": ["items"]
-                    }
-                }
-            },
-            "schema_loader": {
-                "type": "InlineSchemaLoader",
-                "schema": {
-                    "type": "object",
-                    "properties": {
-                        "id": { "type": "integer" }
-                    }
+            "records_path": ["items"],
+            "schema": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "integer" }
                 }
             }
         }]
@@ -152,14 +135,12 @@ fn the_document_field_and_the_schema_accept_a_maintenance_block() {
     }
 }
 
-#[cfg(feature = "airbyte-import")]
 #[test]
 fn a_pipeline_without_the_block_has_no_maintenance() {
     let loaded = try_load_legacy("absent", legacy_pipeline(None)).unwrap();
     assert_eq!(loaded.plan.maintenance_config(), None);
 }
 
-#[cfg(feature = "airbyte-import")]
 #[test]
 fn a_loaded_plan_carries_the_validated_settings() {
     let loaded = try_load_legacy(
@@ -177,7 +158,6 @@ fn a_loaded_plan_carries_the_validated_settings() {
     assert_eq!(off.plan.maintenance_config(), None);
 }
 
-#[cfg(feature = "airbyte-import")]
 #[test]
 fn refused_blocks_report_the_registered_diagnostic_offline() {
     for (index, block) in [

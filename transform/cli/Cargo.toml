@@ -16,15 +16,13 @@ path = "src/lib.rs"
 name = "runnel-transform"
 path = "src/main.rs"
 
-# The transform tool. It never links the extract-and-load runtime: no `runnel` package and no
-# `runnel-airbyte`. `runnel-http` is allowed only behind opt-in `events` (Pub/Sub) or `iceberg-rest`
+# The transform tool. It never links the extract-and-load runtime: no `runnel` package.
+# `runnel-http` is allowed only behind opt-in `events` (Pub/Sub) or `iceberg-rest`
 # (REST/BigLake) publication features; `runnel/cli/tests/architecture.rs` enforces both.
 [features]
 default = ["otel-otlp"]
 otel = ["runnel-runtime/otel"]
 otel-otlp = ["otel", "runnel-runtime/otel-otlp"]
-# The shared test fixtures convert a manifest in the Airbyte declarative format when this is on.
-airbyte-import = ["runnel-core/airbyte-import"]
 # Domain event publication to Pub/Sub after a committed output run.
 events = ["runnel-runtime/events", "runnel-core/events", "runnel-destinations/events"]
 # Iceberg table field IDs and snapshot publication for committed output runs, through a generic REST

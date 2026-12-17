@@ -79,30 +79,30 @@ impl CancellationPort for NotCancelled {
     }
 }
 
-const SOURCE: &str = r#"type: DeclarativeSource
+const SOURCE: &str = r#"api_version: runnel/v1
+kind: manifest
+id: fixture-source
 version: 0.1.0
-check: {type: CheckStream, stream_names: [items]}
+base_url: https://fake.example/api/
+config_schema:
+  type: object
+  additionalProperties: false
+  properties: {}
+check:
+  stream_names: [items]
 streams:
-  - type: DeclarativeStream
-    name: items
-    primary_key: id
-    retriever:
-      type: SimpleRetriever
-      requester: {type: HttpRequester, url_base: "https://fake.example/api/", path: items, http_method: GET, authenticator: {type: NoAuth}}
-      record_selector: {type: RecordSelector, extractor: {type: DpathExtractor, field_path: [results]}}
-      paginator:
-        type: DefaultPaginator
-        page_token_option: {type: RequestOption, inject_into: request_parameter, field_name: page}
-        pagination_strategy: {type: PageIncrement, page_size: 1000, start_from_page: 1}
-    schema_loader:
-      type: InlineSchemaLoader
-      schema:
-        type: object
-        properties:
-          id: {type: integer}
-          name: {type: string}
-          notes: {type: string}
-        required: [id, name]
+  - name: items
+    path: items
+    primary_key: [id]
+    records_path: [results]
+    pagination: {type: page_number, page_param: page, start_page: 1, page_size: 1000, inject_on_first_request: false}
+    schema:
+      type: object
+      properties:
+        id: {type: integer}
+        name: {type: string}
+        notes: {type: string}
+      required: [id, name]
 "#;
 
 fn pages() -> usize {

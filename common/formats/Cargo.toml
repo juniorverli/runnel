@@ -7,10 +7,6 @@ license.workspace = true
 autotests = false
 rust-version.workspace = true
 
-[features]
-# Reads an Airbyte-format manifest directly; the tests that feed one need it.
-airbyte-import = ["runnel-core/airbyte-import"]
-
 [dependencies]
 apache-avro = { version = "0.23.0", features = ["snappy", "zstandard"] }
 arrow-array = "59.2.0"
@@ -49,13 +45,11 @@ path = "tests/integration.rs"
 [[test]]
 name = "committed_records_decode"
 path = "tests/committed_records_decode.rs"
-required-features = ["airbyte-import"]
 
 # standalone: reads RUNNEL_DATE_PARTITION_EVIDENCE_DIR through `date_partitioning/support.rs`
 [[test]]
 name = "date_partition_fallback_commit"
 path = "tests/date_partition_fallback_commit.rs"
-required-features = ["airbyte-import"]
 
 # standalone: the gate workflow runs it with `--test date_partition_routing`, and it reads
 # RUNNEL_DATE_PARTITION_EVIDENCE_DIR through `date_partitioning/support.rs`
@@ -72,7 +66,6 @@ path = "tests/date_partitioning.rs"
 [[test]]
 name = "incremental_merge_commit"
 path = "tests/incremental_merge_commit.rs"
-required-features = ["airbyte-import"]
 
 # standalone: dev/tools/runnel-ci/src/provider_conformance.rs runs three of its tests with
 # `--test object_publication --exact`
@@ -85,4 +78,3 @@ path = "tests/object_publication.rs"
 [[test]]
 name = "repartition_committed"
 path = "tests/repartition_committed.rs"
-required-features = ["airbyte-import"]

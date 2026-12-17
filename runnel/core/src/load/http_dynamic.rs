@@ -577,8 +577,7 @@ fn validate_dynamic_http_manifest(
     // here and validate mappings with the native bounded parser.
     let mut offline_source = source.clone();
     offline_source["dynamic_streams"] = Value::Array(Vec::new());
-    let mut errors =
-        graph_findings(&offline_source).map_err(|error| ValidationFailure(vec![error]))?;
+    let mut errors = graph_findings(&offline_source);
     inspect_inline_secrets(&offline_source, "source", "", &mut errors);
     inspect_inline_secrets(pipeline, "pipeline", "", &mut errors);
     validate_component_semantics(&offline_source, "", secret_references, config, &mut errors);
@@ -782,8 +781,4 @@ fn compile_http_resolver_plan(
 mod client_certificate_tests;
 
 /// The `version` of the graph a resolver builds when the manifest declares none.
-#[cfg(feature = "airbyte-import")]
-const RESOLVER_VERSION: &str = crate::PINNED_AIRBYTE_CDK_VERSION;
-/// The `version` of the graph a resolver builds when the manifest declares none.
-#[cfg(not(feature = "airbyte-import"))]
 const RESOLVER_VERSION: &str = "0.0.0";

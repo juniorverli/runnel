@@ -369,7 +369,5 @@ fn too_many_listed_objects_fail_before_any_deletion() {
     assert!(exists(&store, "orphan.opus"));
 }
 
-// The fixture pipeline of these tests is written in the Airbyte format; the importer converts it.
-#[cfg(feature = "airbyte-import")]
 #[path = "real_parts.rs"]
 mod real_parts;

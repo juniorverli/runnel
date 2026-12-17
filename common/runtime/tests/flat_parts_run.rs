@@ -296,16 +296,12 @@ fn loaded_with_checkpoints(checkpoint: bool) -> runnel_core::ValidatedConfigurat
         "properties": {"id": {"type": "integer"}}
     });
     let mut source = json!({
-        "type": "DeclarativeSource", "version": "7.32.0",
-        "check": {"type": "CheckStream", "stream_names": ["items"]},
+        "api_version": "runnel/v1", "kind": "manifest", "id": "fixture-source", "version": "0.1.0",
+        "base_url": "https://api.example.com/",
+        "check": {"stream_names": ["items"]},
         "streams": [{
-            "type": "DeclarativeStream", "name": "items",
-            "retriever": {
-                "type": "SimpleRetriever",
-                "requester": {"type": "HttpRequester", "url_base": "https://api.example.com/", "path": "items"},
-                "record_selector": {"type": "RecordSelector", "extractor": {"type": "DpathExtractor", "field_path": ["items"]}}
-            },
-            "schema_loader": {"type": "InlineSchemaLoader", "schema": schema}
+            "name": "items", "path": "items", "records_path": ["items"],
+            "schema": schema
         }]
     });
     let mut pipeline = json!({
@@ -319,20 +315,15 @@ fn loaded_with_checkpoints(checkpoint: bool) -> runnel_core::ValidatedConfigurat
     });
     if checkpoint {
         schema["properties"]["updated_at"] = json!({"type": "string"});
-        source["streams"][0]["schema_loader"]["schema"] = schema.clone();
-        source["streams"][0]["incremental_sync"] = json!({
-            "type": "DatetimeBasedCursor",
+        source["streams"][0]["schema"] = schema.clone();
+        source["streams"][0]["incremental"] = json!({
             "cursor_field": "updated_at",
-            "datetime_format": "%Y-%m-%dT%H:%M:%SZ",
-            "start_datetime": {
-                "type": "MinMaxDatetime",
-                "datetime": "2026-11-20T07:00:00Z",
-                "datetime_format": "%Y-%m-%dT%H:%M:%SZ"
-            },
-            "start_time_option": {"type": "RequestOption", "inject_into": "request_parameter", "field_name": "from"},
-            "end_time_option": {"type": "RequestOption", "inject_into": "request_parameter", "field_name": "to"},
+            "format": "%Y-%m-%dT%H:%M:%SZ",
+            "start": "2026-11-20T07:00:00Z",
+            "start_param": "from",
+            "end_param": "to",
             "step": "PT1H",
-            "cursor_granularity": "PT1S"
+            "granularity": "PT1S"
         });
         pipeline["commit_granularity"] = json!("window");
         pipeline["streams"][0]["sync_mode"] = json!("incremental");
@@ -506,16 +497,12 @@ fn loaded_with(
         }
     });
     let source = json!({
-        "type": "DeclarativeSource", "version": "7.32.0",
-        "check": {"type": "CheckStream", "stream_names": ["items"]},
+        "api_version": "runnel/v1", "kind": "manifest", "id": "fixture-source", "version": "0.1.0",
+        "base_url": "https://api.example.com/",
+        "check": {"stream_names": ["items"]},
         "streams": [{
-            "type": "DeclarativeStream", "name": "items",
-            "retriever": {
-                "type": "SimpleRetriever",
-                "requester": {"type": "HttpRequester", "url_base": "https://api.example.com/", "path": "items"},
-                "record_selector": {"type": "RecordSelector", "extractor": {"type": "DpathExtractor", "field_path": ["items"]}}
-            },
-            "schema_loader": {"type": "InlineSchemaLoader", "schema": schema}
+            "name": "items", "path": "items", "records_path": ["items"],
+            "schema": schema
         }]
     });
     let pipeline = json!({

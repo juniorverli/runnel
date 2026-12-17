@@ -22,65 +22,37 @@ use std::{
 
 const PIPELINE: &str = "events-pipeline";
 
-const SOURCE: &str = r#"type: DeclarativeSource
+const SOURCE: &str = r#"api_version: runnel/v1
+kind: manifest
+id: fixture-source
 version: 0.1.0
-spec:
-  type: Spec
-  connection_specification:
-    type: object
-    additionalProperties: false
-    properties: {}
+base_url: https://fake.example/api/
+config_schema:
+  type: object
+  additionalProperties: false
+  properties: {}
 check:
-  type: CheckStream
   stream_names: [events]
 streams:
-  - type: DeclarativeStream
-    name: events
+  - name: events
+    path: events
     primary_key: [id]
-    retriever:
-      type: SimpleRetriever
-      requester:
-        type: HttpRequester
-        url_base: https://fake.example/api/
-        path: events
-        http_method: GET
-        authenticator:
-          type: NoAuth
-      record_selector:
-        type: RecordSelector
-        extractor:
-          type: DpathExtractor
-          field_path: [results]
-    incremental_sync:
-      type: DatetimeBasedCursor
+    records_path: [results]
+    incremental:
       cursor_field: updated_at
-      datetime_format: "%Y-%m-%d"
-      cursor_granularity: P1D
+      format: "%Y-%m-%d"
+      granularity: P1D
       step: P1D
-      start_datetime:
-        type: MinMaxDatetime
-        datetime: "2024-01-01"
-        datetime_format: "%Y-%m-%d"
-      end_datetime:
-        type: MinMaxDatetime
-        datetime: "2024-01-06"
-        datetime_format: "%Y-%m-%d"
-      start_time_option:
-        type: RequestOption
-        inject_into: request_parameter
-        field_name: start
-      end_time_option:
-        type: RequestOption
-        inject_into: request_parameter
-        field_name: end
-    schema_loader:
-      type: InlineSchemaLoader
-      schema:
-        type: object
-        properties:
-          id: {type: integer}
-          updated_at: {type: string, format: date}
-        required: [id, updated_at]
+      start: "2024-01-01"
+      end: "2024-01-06"
+      start_param: start
+      end_param: end
+    schema:
+      type: object
+      properties:
+        id: {type: integer}
+        updated_at: {type: string, format: date}
+      required: [id, updated_at]
 "#;
 
 /// The source: one record a day for the live run (the day's number), and two for a repair (the

@@ -398,11 +398,11 @@ fn jsonl_page(rows: Rows, page: usize) -> Body {
     ))
 }
 
-fn schema_loader() -> Value {
-    json!({"type":"InlineSchemaLoader","schema":{
+fn schema() -> Value {
+    json!({
         "type":"object","required":["id"],
         "properties":serde_json::from_str::<Value>(PROPERTIES).unwrap()
-    }})
+    })
 }
 
 /// A stream reading pages (`?page=N`, `PAGE_SIZE` rows each, from page 1) from `url` through
@@ -410,8 +410,8 @@ fn schema_loader() -> Value {
 /// The paginator reads one page past the last, which is empty.
 fn items_stream(name: &str, url: &str, decoder: Value) -> Value {
     let mut stream = paged_stream(name, url);
-    stream["retriever"]["decoder"] = decoder;
-    stream["retriever"]["record_selector"]["extractor"]["field_path"] = json!([]);
+    stream["decoder"] = decoder;
+    stream["records_path"] = json!([]);
     stream
 }
 
@@ -420,11 +420,10 @@ fn items_stream(name: &str, url: &str, decoder: Value) -> Value {
 /// each is held and decoded whole under the run's budget.
 fn cursor_stream(name: &str, url: &str) -> Value {
     let mut stream = paged_stream(name, url);
-    stream["retriever"]["paginator"] = json!({
-        "type":"DefaultPaginator",
-        "pagination_strategy":{"type":"CursorPagination",
-            "cursor_value":"{{ response.get('next', '') if response.get('items', [{}])[0] is mapping else '' }}"},
-        "page_token_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"after"}
+    stream["pagination"] = json!({
+        "type":"cursor",
+        "expression":"{{ response.get('next', '') if response.get('items', [{}])[0] is mapping else '' }}",
+        "param":"after"
     });
     stream
 }
@@ -432,26 +431,18 @@ fn cursor_stream(name: &str, url: &str) -> Value {
 /// `items_stream` with the default decoder, which reads each page whole and selects `items`.
 fn paged_stream(name: &str, url: &str) -> Value {
     json!({
-        "type":"DeclarativeStream","name":name,"primary_key":"id",
-        "retriever":{
-            "type":"SimpleRetriever",
-            "requester":{"type":"HttpRequester","url":url},
-            "record_selector":{"type":"RecordSelector",
-                "extractor":{"type":"DpathExtractor","field_path":["items"]}},
-            "paginator":{
-                "type":"DefaultPaginator",
-                "pagination_strategy":{"type":"PageIncrement","page_size":PAGE_SIZE,"start_from_page":1},
-                "page_token_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"page"}
-            }
-        },
-        "schema_loader":schema_loader()
+        "name":name,"url":url,"primary_key":["id"],
+        "records_path":["items"],"decoder":"default",
+        "pagination":{"type":"page_number","page_param":"page","start_page":1,
+            "page_size":PAGE_SIZE,"inject_on_first_request":false},
+        "schema":schema()
     })
 }
 
 fn source_of(streams: Vec<Value>) -> Value {
     json!({
-        "type":"DeclarativeSource","version":"7.28.0",
-        "check":{"type":"CheckStream","stream_names":[streams[0]["name"]]},
+        "api_version":"runnel/v1","kind":"manifest","id":"fixture-source","version":"0.1.0",
+        "check":{"stream_names":[streams[0]["name"]]},
         "streams":streams
     })
 }
@@ -568,7 +559,7 @@ fn gate_compressed(name: &str, decoder: Value, page: fn(Rows, usize) -> Body) {
 fn gate_gzip_jsonl() {
     gate_compressed(
         "gzip-jsonl",
-        json!({"type":"GzipDecoder","decoder":{"type":"JsonlDecoder"}}),
+        json!({"type":"gzip","decoder":"jsonl"}),
         gzip_page,
     );
 }
@@ -578,7 +569,7 @@ fn gate_gzip_jsonl() {
 fn gate_zip_jsonl() {
     gate_compressed(
         "zip-jsonl",
-        json!({"type":"ZipfileDecoder","decoder":{"type":"JsonlDecoder"}}),
+        json!({"type":"zip","decoder":"jsonl"}),
         zip_page,
     );
 }
@@ -635,29 +626,17 @@ fn gate_parents_extra_fields() {
     });
     let origin = provider.origin();
     let parent_stream = json!({
-        "type":"DeclarativeStream","name":"parents","primary_key":"id",
-        "retriever":{
-            "type":"SimpleRetriever",
-            "requester":{"type":"HttpRequester","url":format!("{origin}/parents")},
-            "record_selector":{"type":"RecordSelector",
-                "extractor":{"type":"DpathExtractor","field_path":["items"]}}
-        },
-        "schema_loader":schema_loader()
+        "name":"parents","url":format!("{origin}/parents"),"primary_key":["id"],
+        "records_path":["items"],"decoder":"default",
+        "schema":schema()
     });
     let child_stream = json!({
-        "type":"DeclarativeStream","name":"items","primary_key":"id",
-        "retriever":{
-            "type":"SimpleRetriever",
-            "requester":{"type":"HttpRequester","url_base":origin,
-                "path":"children/{{ stream_slice.extra_fields.name }}"},
-            "record_selector":{"type":"RecordSelector",
-                "extractor":{"type":"DpathExtractor","field_path":["items"]}},
-            "partition_router":{"type":"SubstreamPartitionRouter","parent_stream_configs":[{
-                "type":"ParentStreamConfig","stream":parent_stream,"parent_key":"id",
-                "partition_field":"pid","extra_fields":[["name"]]
-            }]}
-        },
-        "schema_loader":schema_loader()
+        "name":"items","base_url":origin,
+        "path":"children/{{ stream_slice.extra_fields.name }}","primary_key":["id"],
+        "records_path":["items"],"decoder":"default",
+        "partitions":{"resolve":{"parent_stream":"parents","parent_key":"id","param":"pid",
+            "inject_into":"path","extra_fields":[["name"]]}},
+        "schema":schema()
     });
     let source = source_of(vec![child_stream, parent_stream]);
     let loaded = load_shape("parents-extra-fields", &source, &["items"], None);
@@ -710,13 +689,13 @@ fn workers_shape(
             .map(|stream| {
                 let url = format!("{origin}/{stream}");
                 match pages {
-                    Pages::Streamed => items_stream(stream, &url, json!({"type":"JsonlDecoder"})),
+                    Pages::Streamed => items_stream(stream, &url, json!("jsonl")),
                     Pages::Buffered(_) => cursor_stream(stream, &url),
                 }
             })
             .collect(),
     );
-    source["concurrency_level"] = json!({"type":"ConcurrencyLevel","default_concurrency":4});
+    source["concurrency"] = json!({"default":4});
     let loaded = load_shape(name, &source, &names, resources);
     (provider, loaded, names, per_stream)
 }
@@ -863,24 +842,19 @@ fn gate_async(
     origin.set(provider.origin()).unwrap();
     let origin = provider.origin();
     let source = source_of(vec![json!({
-        "type":"DeclarativeStream","name":"items","primary_key":"id",
-        "retriever":{
-            "type":"AsyncRetriever",
-            "creation_requester":{"type":"HttpRequester","url":format!("{origin}/exports"),
-                "http_method":"POST","request_body_json":{"kind":"daily"}},
-            "polling_requester":{"type":"HttpRequester",
-                "url":format!("{origin}/exports/{{{{ creation_response.id }}}}")},
-            "status_mapping":{"running":["RUNNING"],
-                "completed":["DONE"],"failed":["ERROR"],"timeout":["EXPIRED"],"skipped":["EMPTY"]},
-            "status_extractor":{"type":"DpathExtractor","field_path":["status"]},
-            "download_target_extractor":{"type":"DpathExtractor","field_path":["download_url"]},
-            "download_extractor":{"type":"DpathExtractor","field_path":[]},
-            "download_requester":{"type":"HttpRequester","url":format!("{origin}/")},
-            "record_selector":{"type":"RecordSelector",
-                "extractor":{"type":"DpathExtractor","field_path":[]}},
-            "download_decoder":{"type":"JsonlDecoder"}
+        "name":"items","primary_key":["id"],
+        "job":{
+            "create":{"url":format!("{origin}/exports"),"method":"POST","body":{"kind":"daily"}},
+            "poll":{
+                "request":{"url":format!("{origin}/exports/{{{{ creation_response.id }}}}")},
+                "status_path":["status"],
+                "statuses":{"running":["RUNNING"],"completed":["DONE"],"failed":["ERROR"],
+                    "timeout":["EXPIRED"],"skipped":["EMPTY"]}
+            },
+            "target_path":["download_url"],
+            "download":{"request":{"url":format!("{origin}/")},"records_path":[],"decoder":"jsonl"}
         },
-        "schema_loader":schema_loader()
+        "schema":schema()
     })]);
     let loaded = load_shape(name, &source, &["items"], None);
     (provider, rows, loaded)
@@ -948,8 +922,7 @@ fn gate_gzip_json_page() {
     let body = Arc::new(encoder.finish().unwrap());
     let provider = TlsProvider::start(move |_| Arc::clone(&body));
     let mut source = PageCase::JsonUnused.manifest(&provider.url());
-    source["streams"][0]["retriever"]["decoder"] =
-        json!({"type":"GzipDecoder","decoder":{"type":"JsonDecoder"}});
+    source["streams"][0]["decoder"] = json!({"type":"gzip","decoder":"json"});
     let loaded = load_shape("gzip-json-page", &source, &["items"], None);
     run_shape("gzip-json-page", &loaded, &provider, 1, 0);
 }
@@ -1139,7 +1112,7 @@ fn gate_cli_gzip_jsonl() {
     let source = source_of(vec![items_stream(
         "items",
         &provider.url(),
-        json!({"type":"GzipDecoder","decoder":{"type":"JsonlDecoder"}}),
+        json!({"type":"gzip","decoder":"jsonl"}),
     )]);
     let (report, rss_kib) = run_dry_run("cli-gzip-jsonl", &source, &provider);
     assert_eq!(report["records"], rows.count, "every row is read");

@@ -23,7 +23,7 @@ fn triage_reddit_ads_json_schema_property_fragments_in_definitions() {
     assert!(audit(executable, "/definitions/report_schema_properties").is_err());
 }
 
-/// apify-dataset writes `request_options_provider: {request_headers: {User-Agent: Airbyte}}` on
+/// apify-dataset writes `request_options_provider: {request_headers: {User-Agent: Example}}` on
 /// its `HttpRequester`. The CDK's requester has no such field in the manifest (the Python
 /// dataclass has one that the factory never fills), so it sends no such header. A plain
 /// literal is dropped; a template in it is still audited.
@@ -34,7 +34,7 @@ fn a_request_options_provider_written_on_a_requester_is_inert_as_a_plain_literal
         json!({"type":"HttpRequester","url_base":"https://api.example.invalid/",
             "http_method":"GET","request_options_provider": provider})
     };
-    let plain = requester(json!({"request_headers": {"User-Agent": "Airbyte"}}));
+    let plain = requester(json!({"request_headers": {"User-Agent": "Example"}}));
     assert!(crate::manifest::audit(&plain, "/definitions/requester", &config, &secrets).is_ok());
     for refused in [
         requester(json!({"request_headers": {"X-Tenant": "{{ config['tenant'] }}"}})),

@@ -104,7 +104,7 @@ fn a_source_block_takes_secrets_and_network_and_none_of_the_names_they_replaced(
 #[test]
 fn the_source_block_names_no_type() {
     assert!(source_errors(json!({})).is_empty());
-    for written in [json!("api"), json!("airbyte_manifest"), json!(7)] {
+    for written in [json!("api"), json!("legacy_manifest"), json!(7)] {
         assert_eq!(
             source_errors(json!({"type": written})),
             [("RNL-DOCUMENT-UNKNOWN-FIELD", "/source/type".to_owned())]

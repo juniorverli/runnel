@@ -105,7 +105,7 @@ pub fn declares_iceberg_table(destination: &[u8]) -> bool {
 }
 
 /// `table: iceberg` writes Parquet data files and commits them as an Iceberg table through a REST
-/// catalog, the way Airbyte's GCS data lake connector does with BigLake. `append_deduped` needs
+/// catalog, as BigLake does. `append_deduped` needs
 /// merge-on-read equality deletes, which this release does not implement.
 fn validate_iceberg(destination: &Value, selected: usize, errors: &mut Vec<Diagnostic>) {
     match destination.get("table").and_then(Value::as_str) {

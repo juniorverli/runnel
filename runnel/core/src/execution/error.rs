@@ -2,7 +2,7 @@
 use crate::mapping::MappingError;
 use std::collections::BTreeMap;
 
-/// Airbyte's safe failure classification for a source request.
+/// The safe failure classification for a source request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SourceHttpFailureCategory {

@@ -336,7 +336,7 @@ fn opaque_source_selector_resolves_only_builtin_and_registered_adapters() {
     .unwrap();
     assert_eq!(SourceType::parse(selector.as_str()), Some(selector));
     assert!(registered_types().contains(&selector));
-    for other in ["airbyte_manifest", "transform", "unregistered", "API", ""] {
+    for other in ["legacy_manifest", "transform", "unregistered", "API", ""] {
         assert_eq!(SourceType::parse(other), None, "{other}");
     }
     for invalid in ["API", "Not-valid", "1abc", ""] {

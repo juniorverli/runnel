@@ -64,7 +64,7 @@ fn date_time_values_are_typed_and_timezone_values_normalize_to_utc() {
         parse_timestamp("2026-09-29T10:00:00+02:00"),
         parse_timestamp("2026-09-29T08:00:00Z")
     );
-    // Without an offset (Airbyte's `timestamp_without_timezone`) a timestamp is UTC.
+    // Without an offset (`timestamp_without_timezone`) a timestamp is UTC.
     for naive in [
         "2026-09-29T08:00:00",
         "2026-09-29 08:00:00",
@@ -469,7 +469,7 @@ fn a_declared_table_schema_reads_null_by_the_mappers_rule_in_every_spelling() {
 
 #[test]
 fn optional_columns_written_as_null_unions_round_trip_typed_in_avro_and_parquet() {
-    // Airbyte catalogs write every optional column as `[null, T]`.
+    // A catalog may write every optional column as `[null, T]`.
     // `name` is required and still nullable; `stamp` is a `$ref` to a nullable definition.
     let schema = json!({
         "type":"object",
@@ -1023,7 +1023,7 @@ fn parquet_output_reader_round_trips_mapped_records_and_enforces_limits() {
 }
 
 #[test]
-fn airbyte_primary_key_forms_are_normalized_without_losing_path_order() {
+fn primary_key_forms_are_normalized_without_losing_path_order() {
     assert_eq!(parse_primary_key(&json!("id")).unwrap(), vec![vec!["id"]]);
     assert_eq!(
         parse_primary_key(&json!(["tenant_id", "record_id"])).unwrap(),

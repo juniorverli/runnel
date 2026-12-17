@@ -364,21 +364,14 @@ fn answer_target(cell: &Cell, first_id: usize, target: &str) -> Body {
 fn paginator(cell: &Cell) -> Value {
     match cell.pagination {
         Pagination::Offset | Pagination::Substream => json!({
-            "type":"DefaultPaginator",
-            "pagination_strategy":{"type":"OffsetIncrement","page_size":cell.page},
-            "page_token_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"offset"}
+            "type":"offset","offset_param":"offset","page_size":cell.page,
+            "inject_on_first_request":false
         }),
         Pagination::CursorBody | Pagination::AsyncCursor => json!({
-            "type":"DefaultPaginator",
-            "pagination_strategy":{"type":"CursorPagination",
-                "cursor_value":"{{ response.get('next', '') }}"},
-            "page_token_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"after"}
+            "type":"cursor","expression":"{{ response.get('next', '') }}","param":"after"
         }),
         Pagination::CursorHeader => json!({
-            "type":"DefaultPaginator",
-            "pagination_strategy":{"type":"CursorPagination",
-                "cursor_value":"{{ headers.get('x-next', '') }}"},
-            "page_token_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"after"}
+            "type":"cursor","expression":"{{ headers.get('x-next', '') }}","param":"after"
         }),
     }
 }
@@ -386,17 +379,11 @@ fn paginator(cell: &Cell) -> Value {
 fn decoder_json(cell: &Cell) -> (Value, Value) {
     // (decoder, extractor field path)
     match cell.decoder {
-        Decoder::JsonStatic => (json!({"type":"JsonDecoder"}), json!(["items"])),
-        Decoder::JsonDynamic => (
-            json!({"type":"JsonDecoder"}),
-            json!(["items", "*", "record"]),
-        ),
-        Decoder::Jsonl => (json!({"type":"JsonlDecoder"}), json!([])),
-        Decoder::Csv => (json!({"type":"CsvDecoder"}), json!([])),
-        Decoder::Gzip => (
-            json!({"type":"GzipDecoder","decoder":{"type":"JsonlDecoder"}}),
-            json!([]),
-        ),
+        Decoder::JsonStatic => (json!("json"), json!(["items"])),
+        Decoder::JsonDynamic => (json!("json"), json!(["items", "*", "record"])),
+        Decoder::Jsonl => (json!("jsonl"), json!([])),
+        Decoder::Csv => (json!("csv"), json!([])),
+        Decoder::Gzip => (json!({"type":"gzip","decoder":"jsonl"}), json!([])),
     }
 }
 
@@ -409,86 +396,68 @@ fn matrix_properties(cell: &Cell) -> &'static str {
     }
 }
 
-fn matrix_schema_loader(cell: &Cell) -> Value {
-    json!({"type":"InlineSchemaLoader","schema":{
+fn matrix_schema(cell: &Cell) -> Value {
+    json!({
         "type":"object","required":["id"],
         "properties":serde_json::from_str::<Value>(matrix_properties(cell)).unwrap()
-    }})
+    })
 }
 
 fn matrix_source(cell: &Cell, origin: &str) -> Value {
     let (decoder, field_path) = decoder_json(cell);
     let incremental = cell.mode.contains("deduped");
     let mut items = json!({
-        "type":"DeclarativeStream","name":"items","primary_key":"id",
-        "retriever":{
-            "type":"SimpleRetriever",
-            "requester":{"type":"HttpRequester","url_base":origin,"path":"items"},
-            "decoder":decoder,
-            "record_selector":{"type":"RecordSelector",
-                "extractor":{"type":"DpathExtractor","field_path":field_path}},
-            "paginator":paginator(cell)
-        },
-        "schema_loader":matrix_schema_loader(cell)
+        "name":"items","base_url":origin,"path":"items","primary_key":["id"],
+        "decoder":decoder,"records_path":field_path,
+        "pagination":paginator(cell),
+        "schema":matrix_schema(cell)
     });
     let mut streams = Vec::new();
     if cell.pagination == Pagination::AsyncCursor {
         let job = "jobs/{{ creation_response['id'] }}";
-        items["retriever"] = json!({
-            "type":"AsyncRetriever",
-            "creation_requester":{"type":"HttpRequester","url_base":origin,"path":"jobs",
-                "http_method":"POST","request_body_json":{"kind":"matrix"}},
-            "polling_requester":{"type":"HttpRequester","url_base":origin,"path":job},
-            "status_extractor":{"type":"DpathExtractor","field_path":["status"]},
-            "status_mapping":{"running":["RUNNING"],
-                "completed":["FULFILLED"],"failed":["FAILED"],"timeout":["EXPIRED"]},
-            "download_requester":{"type":"HttpRequester","url_base":origin,
-                "path":format!("{job}/results")},
-            "download_paginator":{
-                "type":"DefaultPaginator",
-                "pagination_strategy":{"type":"CursorPagination","page_size":cell.page,
-                    "cursor_value":"{{ response.get('next', '') }}",
-                    "stop_condition":"{{ not response.get('next') }}"},
-                "page_token_option":{"type":"RequestOption","inject_into":"request_parameter",
-                    "field_name":"after"},
-                "page_size_option":{"type":"RequestOption","inject_into":"request_parameter",
-                    "field_name":"pageSize"}
+        items = json!({
+            "name":"items","primary_key":["id"],
+            "job":{
+                "create":{"base_url":origin,"path":"jobs","method":"POST","body":{"kind":"matrix"}},
+                "poll":{
+                    "request":{"base_url":origin,"path":job},
+                    "status_path":["status"],
+                    "statuses":{"running":["RUNNING"],"completed":["FULFILLED"],
+                        "failed":["FAILED"],"timeout":["EXPIRED"]}
+                },
+                "download":{
+                    "request":{"base_url":origin,"path":format!("{job}/results")},
+                    "records_path":["items"],
+                    "decoder":"json",
+                    "pagination":{"type":"cursor","expression":"{{ response.get('next', '') }}",
+                        "stop_condition":"{{ not response.get('next') }}","param":"after",
+                        "page_size":cell.page,"limit_param":"pageSize"}
+                }
             },
-            "download_extractor":{"type":"DpathExtractor","field_path":["items"]},
-            "download_decoder":{"type":"JsonDecoder"},
-            "record_selector":{"type":"RecordSelector",
-                "extractor":{"type":"DpathExtractor","field_path":["items"]}}
+            "schema":matrix_schema(cell)
         });
         streams.push(items);
     } else if cell.pagination == Pagination::Substream {
         let parent = json!({
-            "type":"DeclarativeStream","name":"parents","primary_key":"id",
-            "retriever":{
-                "type":"SimpleRetriever",
-                "requester":{"type":"HttpRequester","url_base":origin,"path":"parents"},
-                "record_selector":{"type":"RecordSelector",
-                    "extractor":{"type":"DpathExtractor","field_path":["items"]}}
-            },
-            "schema_loader":matrix_schema_loader(cell)
+            "name":"parents","base_url":origin,"path":"parents","primary_key":["id"],
+            "records_path":["items"],"decoder":"default",
+            "schema":matrix_schema(cell)
         });
-        items["retriever"]["requester"]["path"] = json!("children/{{ stream_slice.pid }}");
-        items["retriever"]["partition_router"] = json!({
-            "type":"SubstreamPartitionRouter","parent_stream_configs":[{
-                "type":"ParentStreamConfig","stream":parent,"parent_key":"id","partition_field":"pid"
-            }]
-        });
+        items["path"] = json!("children/{{ stream_slice.pid }}");
+        items["partitions"] = json!({"resolve":{"parent_stream":"parents","parent_key":"id",
+            "param":"pid","inject_into":"path"}});
         streams.push(items);
         streams.push(parent);
     } else {
         if incremental {
-            items["incremental_sync"] = json!({"type":"DatetimeBasedCursor","cursor_field":"date",
-                "datetime_format":"%Y-%m-%d","start_datetime":"2026-01-01"});
+            items["incremental"] = json!({"cursor_field":"date","format":"%Y-%m-%d",
+                "start":"2026-01-01"});
         }
         streams.push(items);
     }
     json!({
-        "type":"DeclarativeSource","version":"7.28.0",
-        "check":{"type":"CheckStream","stream_names":["items"]},
+        "api_version":"runnel/v1","kind":"manifest","id":"fixture-source","version":"0.1.0",
+        "check":{"stream_names":["items"]},
         "streams":streams
     })
 }

@@ -7,10 +7,6 @@ license.workspace = true
 rust-version.workspace = true
 description = "The Snowflake destination: SQL API v2 client, planner, control records and publication."
 
-[features]
-# Reads an Airbyte-format manifest directly; the tests that feed one need it.
-airbyte-import = ["runnel-core/airbyte-import"]
-
 [dependencies]
 runnel-core = { path = "../../runnel/core" }
 runnel-http = { path = "../../common/http" }
@@ -29,7 +25,3 @@ tiny_http.workspace = true
 
 [lints]
 workspace = true
-
-[[test]]
-name = "integration"
-required-features = ["airbyte-import"]

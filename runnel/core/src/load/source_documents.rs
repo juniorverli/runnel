@@ -62,13 +62,12 @@ pub(super) fn prepare_source_documents(
     hydrate_json_file_schemas(&mut source, source_path)?;
     // A stream that fails a validation pass is left out too, unless every stream does.
     let secrets = crate::partial::secret_references_of(pipeline);
-    if let Some(passes) = crate::stream_refusal::SourcePasses::new(&config, &secrets) {
-        ignored.extend(crate::stream_refusal::refuse_failing_streams(
-            &mut source,
-            &config,
-            &|document| passes.run(document),
-        ));
-    }
+    let passes = crate::stream_refusal::SourcePasses::new(&config, &secrets);
+    ignored.extend(crate::stream_refusal::refuse_failing_streams(
+        &mut source,
+        &config,
+        &|document| passes.run(document),
+    ));
     let original = Original {
         value: original_source,
         ignored,
@@ -130,19 +129,6 @@ pub(super) fn validate_config_schema(
         return Err(ValidationFailure(errors));
     }
     Ok(())
-}
-
-/// The document with its conditional streams and its non-HTTP dynamic streams expanded, as the
-/// loaders hand it to the compiler. `None` when it cannot be expanded offline.
-#[cfg(feature = "airbyte-import")]
-pub(crate) fn expanded_for_support(
-    source: &Value,
-    config: &Map<String, Value>,
-    secret_references: &BTreeSet<String>,
-) -> Option<Value> {
-    let mut expanded = source.clone();
-    expand_dynamic_streams_for_http_preflight(&mut expanded, config, secret_references).ok()?;
-    Some(expanded)
 }
 
 /// Stage B of the stream-level refusal: the streams that do not compile are left out, and a

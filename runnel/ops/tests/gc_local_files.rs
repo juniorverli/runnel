@@ -435,48 +435,31 @@ fn a_directory_without_the_pipeline_is_refused_before_any_deletion() {
     assert!(orphan.starts_with("file://") && workspace.file("old.opus").exists());
 }
 
-const SOURCE: &str = "type: DeclarativeSource
+const SOURCE: &str = "api_version: runnel/v1
+kind: manifest
+id: fixture-source
 version: 0.1.0
-spec:
-  type: Spec
-  connection_specification:
-    type: object
-    properties:
-      tenant: {type: string, default: example}
-check: {type: CheckStream, stream_names: [memo_files]}
+base_url: http://127.0.0.1:9/
+config_schema:
+  type: object
+  additionalProperties: false
+  properties:
+    tenant: {type: string, default: example}
+check: {stream_names: [memo_files]}
 streams:
-  - type: DeclarativeStream
-    name: memo_files
+  - name: memo_files
+    path: survey_memos
     primary_key: [id]
-    retriever:
-      type: SimpleRetriever
-      requester:
-        type: HttpRequester
-        url_base: http://127.0.0.1:9/
-        path: survey_memos
-        http_method: GET
-        authenticator: {type: NoAuth}
-      record_selector:
-        type: RecordSelector
-        extractor: {type: DpathExtractor, field_path: [entities]}
-    file_uploader:
-      type: FileUploader
-      requester:
-        type: HttpRequester
-        url_base: \"{{ download_target }}\"
-        http_method: GET
-      download_target_extractor:
-        type: DpathExtractor
-        field_path: [memoUris, S, memoUri]
-      filename_extractor: \"{{ config['tenant'] }}/{{ record.surveyId }}/{{ record.id }}.opus\"
-    schema_loader:
-      type: InlineSchemaLoader
-      schema:
-        type: object
-        properties:
-          id: {type: string}
-          surveyId: {type: string}
-        required: [id]
+    records_path: [entities]
+    files:
+      url_path: [memoUris, S, memoUri]
+      filename: \"{{ config['tenant'] }}/{{ record.surveyId }}/{{ record.id }}.opus\"
+    schema:
+      type: object
+      properties:
+        id: {type: string}
+        surveyId: {type: string}
+      required: [id]
 ";
 
 const PIPELINE_DOCUMENT: &str = "id: survey-memos-example

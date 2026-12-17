@@ -121,19 +121,14 @@ fn load_raw_files(name: &str) -> runnel_core::ValidatedConfiguration {
     std::fs::write(
         &source,
         r#"{
-          "type":"DeclarativeSource","version":"7.28.0",
-          "spec":{"type":"Spec","connection_specification":{"type":"object","properties":{"tenant":{"type":"string","default":"example"}}}},
-          "check":{"type":"CheckStream","stream_names":["memo_files"]},
-          "streams":[{"type":"DeclarativeStream","name":"memo_files","primary_key":"id",
-            "retriever":{"type":"SimpleRetriever",
-              "requester":{"type":"HttpRequester","url":"https://api.example.com/survey_memos"},
-              "record_selector":{"type":"RecordSelector","extractor":{"type":"DpathExtractor","field_path":["entities"]}}},
-            "file_uploader":{"type":"FileUploader",
-              "requester":{"type":"HttpRequester","url_base":"{{ download_target }}","http_method":"GET"},
-              "download_target_extractor":{"type":"DpathExtractor","field_path":["memoUris","S","memoUri"]},
-              "filename_extractor":"{{ record.surveyId }}/{{ record.id }}.opus"},
-            "schema_loader":{"type":"InlineSchemaLoader","schema":{"type":"object","required":["id"],
-              "properties":{"id":{"type":"string"},"surveyId":{"type":"string"}}}}}]
+          "api_version":"runnel/v1","kind":"manifest","id":"fixture-source","version":"0.1.0",
+          "config_schema":{"type":"object","additionalProperties":false,"properties":{"tenant":{"type":"string","default":"example"}}},
+          "check":{"stream_names":["memo_files"]},
+          "streams":[{"name":"memo_files","url":"https://api.example.com/survey_memos","primary_key":["id"],
+            "records_path":["entities"],"decoder":"default",
+            "files":{"url_path":["memoUris","S","memoUri"],"filename":"{{ record.surveyId }}/{{ record.id }}.opus"},
+            "schema":{"type":"object","required":["id"],
+              "properties":{"id":{"type":"string"},"surveyId":{"type":"string"}}}}]
         }"#,
     )
     .unwrap();

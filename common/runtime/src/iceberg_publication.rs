@@ -38,7 +38,7 @@ pub use catalog::open_biglake;
 pub use catalog::{prepare_catalog, prepare_catalog_with};
 pub use maintain::{MaintenanceReport, maintain_destination, maintain_destination_with};
 pub use outcome::{AfterCommit, TablePublication, listing_event, outcome_line, pending_event};
-#[cfg(all(test, feature = "iceberg", feature = "airbyte-import"))]
+#[cfg(all(test, feature = "iceberg"))]
 pub(crate) use prerun::pre_run_field_ids_opening;
 pub use prerun::{
     forget_pre_run, pending_for_idle, pre_run_field_ids, pre_run_field_ids_within,

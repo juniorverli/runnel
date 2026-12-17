@@ -1,7 +1,7 @@
 //! Stream-level refusal for every cause: a stream that fails a validation pass or does not compile is
 //! ignored on its own, and the other streams of the manifest are validated and run.
 //!
-//! Stage A runs the source passes (schema, components, inline secrets, semantics, audit) over the
+//! Stage A runs the source passes (components, inline secrets, semantics, audit) over the
 //! whole document and, only when they report errors, once per stream unit. Stage B compiles the
 //! document and ignores the stream that a compile failure names. A defect that every stream shares
 //! leaves no stream supported, and the document is handed back untouched, so the loader's own passes
@@ -14,28 +14,20 @@ use std::collections::BTreeSet;
 /// The passes a stage runs over a document: every error found.
 pub(crate) type Passes<'a> = &'a dyn Fn(&Value) -> Vec<Diagnostic>;
 
-/// The source passes both loaders run over a resolved document: the component table (and, with
-/// `airbyte-import`, the pinned schema), the component allow-list, inline secrets, the spec's secret
-/// rules, the component semantics and the audit.
+/// The source passes both loaders run over a resolved document: the component table, the component
+/// allow-list, inline secrets, the spec's secret rules, the component semantics and the audit.
 pub(crate) struct SourcePasses<'a> {
     config: &'a Map<String, Value>,
     secrets: &'a BTreeSet<String>,
 }
 
 impl<'a> SourcePasses<'a> {
-    /// `None` when the pinned schema cannot be read: the loaders report that themselves.
-    pub(crate) fn new(
-        config: &'a Map<String, Value>,
-        secrets: &'a BTreeSet<String>,
-    ) -> Option<Self> {
-        #[cfg(feature = "airbyte-import")]
-        crate::components::schema_validator().ok()?;
-        Some(Self { config, secrets })
+    pub(crate) fn new(config: &'a Map<String, Value>, secrets: &'a BTreeSet<String>) -> Self {
+        Self { config, secrets }
     }
 
     pub(crate) fn run(&self, document: &Value) -> Vec<Diagnostic> {
-        let mut errors =
-            crate::components::graph_findings(document).unwrap_or_else(|error| vec![error]);
+        let mut errors = crate::components::graph_findings(document);
         crate::validation::inspect_inline_secrets(document, "source", "", &mut errors);
         errors.extend(crate::validation::spec_secret_diagnostics(
             document,
@@ -323,16 +315,8 @@ fn compile_cause(error: &execution::ExecutionError) -> (IgnoredCause, &'static s
 /// ignores the stream it names, and the document is compiled again. A failure that is not tied to a
 /// declared stream ends the stage. When the last stream fails too, nothing is ignored and the
 /// document is handed back as it was, so the loader reports the failure whole. The path of an
-/// ignored stream is its position in the document the stage was given.
-#[cfg(feature = "airbyte-import")]
-pub(crate) fn refuse_uncompilable_streams(
-    source: &mut Value,
-    pipeline: &Value,
-) -> Vec<IgnoredStream> {
-    audit_uncompilable_streams(source, pipeline).0
-}
-
-/// Retain the successful audit for the loader's final selected compilation.
+/// ignored stream is its position in the document the stage was given. The successful audit is
+/// retained for the loader's final selected compilation.
 pub(crate) fn audit_uncompilable_streams(
     source: &mut Value,
     pipeline: &Value,

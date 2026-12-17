@@ -50,8 +50,7 @@ pub const CDC_CURSOR_COLUMN: &str = "_runnel_cdc_cursor";
 pub const CDC_DELETED_AT_COLUMN: &str = "_runnel_cdc_deleted_at";
 
 /// The column that holds the record as the source sent it: its lossless JSON text. It is the
-/// Runnel addition to the Airbyte columns, because Airbyte final tables drop the fields a schema
-/// does not declare.
+/// Runnel column that keeps the fields a schema does not declare.
 pub const PAYLOAD_COLUMN: &str = "_runnel_data_json";
 
 /// The name of the payload column in contract version 1. Nothing writes it. Files written under

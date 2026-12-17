@@ -111,7 +111,7 @@ fn repartition_target_rejects_tampered_base_output() {
         );
         assert!(
             !repartition_accepts(format, name, |base| {
-                base["column_profile"] = json!("airbyte");
+                base["column_profile"] = json!("legacy");
             }),
             "{name} extra column_profile"
         );

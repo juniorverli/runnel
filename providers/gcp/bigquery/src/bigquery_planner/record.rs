@@ -91,7 +91,7 @@ pub fn map_record(schema: &Value, record: &Value) -> Result<Value, RecordError> 
     map_record_with(schema, record, None).map(|(mapped, _)| mapped)
 }
 
-/// [`map_record`], or (`lenient`, with the stream's key fields) as Airbyte destinations write
+/// [`map_record`], or (`lenient`, with the stream's key fields) as many warehouse loaders write
 /// a record: fields the schema does not declare are left out, and a value an optional column
 /// cannot hold is written as null and reported as a field change (`nulled`, `type_mismatch`). A key field (a primary key or the cursor, which rank
 /// deduplicated rows) is never nulled: its value fails the record as before.

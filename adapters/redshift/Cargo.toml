@@ -8,10 +8,6 @@ rust-version.workspace = true
 autotests = false
 description = "The Amazon Redshift destination: Data API client with SigV4, planner, control records and recovery."
 
-[features]
-# Reads an Airbyte-format manifest directly; the tests that feed one need it.
-airbyte-import = ["runnel-core/airbyte-import"]
-
 [dependencies]
 runnel-core = { path = "../../runnel/core" }
 runnel-s3-client = { path = "../../providers/aws/s3-client" }
@@ -39,4 +35,3 @@ path = "tests/integration_tests.rs"
 [[test]]
 name = "runs"
 path = "tests/runs.rs"
-required-features = ["airbyte-import"]

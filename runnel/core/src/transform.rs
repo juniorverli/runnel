@@ -76,7 +76,7 @@ fn check_enrich(adapter: Option<&str>, pipeline: &Value, errors: &mut Vec<Diagno
 }
 
 /// Checks the Pipeline document's `runnel-transform` and `enrich` blocks when it holds them, for a source
-/// of adapter `adapter`. A registered source family's load calls this too: it reads no Airbyte
+/// of adapter `adapter`. A registered source family's load calls this too: it reads no
 /// manifest, so it does not reach [`check_pipeline`].
 pub(crate) fn check_block(adapter: Option<&str>, pipeline: &Value, errors: &mut Vec<Diagnostic>) {
     check_enrich(adapter, pipeline, errors);
