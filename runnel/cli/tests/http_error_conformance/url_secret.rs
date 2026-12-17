@@ -3,7 +3,6 @@
 //! failure class below: not the error text on stderr, not the JSON diagnostic, and not any other
 //! line the process writes. The run outcome and its lifecycle line are covered where a destination
 //! exists; see `run::tests::failed_lifecycle_events_name_their_stable_error_kind`.
-#![allow(dead_code, unused_imports)]
 use super::*;
 
 /// The secret the path carries. Its characters are unchanged by percent-encoding.
@@ -59,6 +58,12 @@ fn assert_no_secret(label: &str, text: &str) {
     }
 }
 
+/// The URL of the requester: the origin, then the path secret, then the query secret, both read
+/// from the pipeline's configuration as a manifest reads a token.
+fn secret_url(origin: &str) -> String {
+    format!("{origin}/items/{{{{ config['path_secret'] }}}}?token={{{{ config['query_secret'] }}}}")
+}
+
 /// Runs `operation` (`read` or `check`) on a source whose requester is `url`, with `extra` merged
 /// into the requester. Both secrets come from `env:` references, as a deployment supplies them, so
 /// the request reads them as secrets and checks them as the product does.
@@ -69,17 +74,21 @@ fn run_against(
     operation: &str,
     retries: &str,
 ) -> Output {
-    let mut requester = json!({"type":"HttpRequester", "url":url, "error_handler":fast_handler()});
+    let mut stream = json!({
+        "name": "items", "url": url, "records_path": ["items"], "retry": fast_handler()
+    });
     for (key, value) in extra.as_object().unwrap() {
-        requester[key] = value.clone();
+        stream[key] = value.clone();
     }
     let source = json!({
-        "type":"DeclarativeSource", "version":"7.45.0",
-        "check":{"type":"CheckStream", "stream_names":["items"]},
-        "streams":[{"type":"DeclarativeStream", "name":"items", "retriever":{
-            "type":"SimpleRetriever", "requester":requester,
-            "record_selector":{"type":"RecordSelector", "extractor":{"type":"DpathExtractor", "field_path":["items"]}}
-        }}]
+        "api_version": "runnel/v1", "kind": "manifest", "id": "url-secret-matrix",
+        "version": "0.1.0",
+        "config_schema": {"type": "object", "additionalProperties": false, "properties": {
+            "path_secret": {"type": "string", "secret": true},
+            "query_secret": {"type": "string", "secret": true}
+        }},
+        "check": {"stream_names": ["items"]},
+        "streams": [stream]
     });
     std::fs::write(
         fixture.dir.join("source.json"),
@@ -214,6 +223,101 @@ fn assert_row(
                 );
             }
         }
+    }
+}
+
+/// An origin whose TCP port has no listener: the connection is refused.
+fn refused_origin() -> String {
+    let port = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    format!("https://localhost:{port}")
+}
+
+/// An origin whose server answers in plain text, so the TLS handshake fails. Every connection
+/// gets the same answer, as each row runs the CLI twice.
+fn plain_text_origin() -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    thread::spawn(move || {
+        while let Ok((mut socket, _)) = listener.accept() {
+            let _ = socket
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        }
+    });
+    format!("https://localhost:{port}")
+}
+
+#[test]
+fn a_url_secret_reaches_no_failure_output_in_any_failure_class() {
+    let no_extra = json!({});
+    // HTTP answers, each from a fixture that answers every request the same way.
+    for (status, retries, attempts_marker) in [
+        (400, "0", "rejected"),
+        (401, "0", "auth"),
+        (403, "0", "permission"),
+        (404, "0", "not_found"),
+        (429, "1", "rate_limited"),
+        (500, "1", "server"),
+        (503, "1", "server"),
+    ] {
+        let body = format!(r#"{{"echo":"{PATH_SECRET}"}}"#);
+        let fixture = Fixture::new(vec![Reply::new(status, body.as_bytes())]);
+        let url = secret_url(fixture.url.trim_end_matches("/items"));
+        assert_row(
+            &format!("status {status} ({attempts_marker})"),
+            &fixture,
+            &url,
+            no_extra.clone(),
+            retries,
+            &Expect::Http(status),
+        );
+    }
+    // A redirect names the request's own target, secrets included, in `Location`.
+    let fixture = Fixture::new(vec![Reply::new(302, b"").echoing_target()]);
+    let url = secret_url(fixture.url.trim_end_matches("/items"));
+    assert_row(
+        "redirect 302",
+        &fixture,
+        &url,
+        no_extra.clone(),
+        "0",
+        &Expect::Http(302),
+    );
+    // A 200 whose body is not JSON, and which echoes the path.
+    let body = format!("<html>{PATH_SECRET} {QUERY_SECRET}</html>");
+    let fixture = Fixture::new(vec![Reply::new(200, body.as_bytes())]);
+    let url = secret_url(fixture.url.trim_end_matches("/items"));
+    assert_row(
+        "undecodable 200",
+        &fixture,
+        &url,
+        no_extra.clone(),
+        "0",
+        &Expect::Decode,
+    );
+    // No HTTP answer at all.
+    let fixture = Fixture::new(vec![Reply::new(200, b"{}")]);
+    let transport = [
+        (
+            "dns failure",
+            "https://does-not-exist.invalid".to_owned(),
+            no_extra.clone(),
+        ),
+        ("connection refused", refused_origin(), no_extra.clone()),
+        ("tls error", plain_text_origin(), no_extra.clone()),
+    ];
+    for (class, origin, extra) in transport {
+        assert_row(
+            class,
+            &fixture,
+            &secret_url(&origin),
+            extra,
+            "0",
+            &Expect::Transport,
+        );
     }
 }
 

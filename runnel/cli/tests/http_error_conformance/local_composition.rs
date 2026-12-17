@@ -209,8 +209,81 @@ fn prepare(fixture: &Fixture, source: Value, pipeline: Value, mode: &str) {
 }
 
 fn simple_source(fixture: &Fixture) -> Value {
-    json!({"type":"DeclarativeSource","version":"7.32.0", "check":{"type":"CheckStream","stream_names":["items"]},
-        "streams":[{"type":"DeclarativeStream","name":"items","retriever":{"type":"SimpleRetriever","requester":{"type":"HttpRequester","url":fixture.url},"record_selector":{"type":"RecordSelector","extractor":{"type":"DpathExtractor","field_path":["items"]}}}}]})
+    let mut source = fixture.plain_source(json!(["items"]), None);
+    source["streams"][0]["schema"] = json!({"type": "object", "properties": {"id": {"type": "integer"}, "date": {"type": "string"}}});
+    source
+}
+
+#[test]
+fn local_cli_two_incremental_reads_restore_the_committed_cursor() {
+    use runnel_core::commit::CommitControlPort;
+    let fixture = Fixture::new(vec![
+        Reply::new(200, br#"{"items":[{"id":1,"date":"2026-09-02"}]}"#),
+        Reply::new(200, br#"{"items":[{"id":2,"date":"2026-09-03"}]}"#),
+    ]);
+    let mut source = simple_source(&fixture);
+    source["streams"][0]["incremental"] = json!({"cursor_field": "date", "format": "%Y-%m-%d", "start": "2026-09-01", "start_param": "start"});
+    prepare(
+        &fixture,
+        source,
+        json!({"id":"local","streams":[{"name":"items","sync_mode":"incremental"}]}),
+        "append",
+    );
+    for key in ["incremental-1", "incremental-2"] {
+        let output = run(&fixture, key);
+        assert!(output.status.success(), "{}", safe_output(&output));
+    }
+    let requests = fixture.observed_requests();
+    assert_eq!(requests.len(), 2);
+    assert!(requests[0].contains("start=2026-09-01"), "{requests:?}");
+    assert!(requests[1].contains("start=2026-09-02"), "{requests:?}");
+    let mut control =
+        runnel_duckdb::DuckDbControlStore::open_read_only(fixture.dir.join("data.duckdb")).unwrap();
+    let pointer = control
+        .read(
+            "pipelines/local/commit-pointer.json",
+            Duration::from_secs(2),
+        )
+        .unwrap()
+        .unwrap();
+    let pointer: runnel_core::commit::CommitPointer =
+        serde_json::from_slice(&pointer.bytes).unwrap();
+    assert_eq!(pointer.cursor_states.len(), 1);
+    assert_eq!(
+        pointer.cursor_states.values().next().unwrap().value,
+        json!("2026-09-03")
+    );
+    drop(control);
+    let database = runnel_duckdb::open(fixture.dir.join("data.duckdb")).unwrap();
+    assert_eq!(
+        database
+            .query_row::<i64, _, _>("select count(*) from runnel_items", [], |row| row.get(0))
+            .unwrap(),
+        2
+    );
+}
+
+#[test]
+fn explicit_local_secret_file_runs_and_invalid_file_never_falls_back() {
+    let fixture = Fixture::new(vec![Reply::new(200, RECORDS)]);
+    let mut source = simple_source(&fixture);
+    source["auth"] = json!({"type": "bearer", "token": "{{ config['token'] }}"});
+    source["config_schema"]["properties"]["token"] = json!({"type": "string", "secret": true});
+    prepare(
+        &fixture,
+        source,
+        json!({"id":"local","streams":[{"name":"items","sync_mode":"full_refresh"}],"secrets":{"token":"projects/local/secrets/token/versions/latest"}}),
+        "overwrite",
+    );
+    let secrets = fixture.dir.join("secrets.json");
+    std::fs::write(&secrets, br#"{"projects/local/secrets/token/versions/latest":{"version":"projects/local/secrets/token/versions/1","value":"HTTP-PROVIDER-SECRET-MUST-NOT-LEAK"}}"#).unwrap();
+    let output = run_with_secrets(&fixture, "local-secrets", Some(&secrets));
+    assert!(output.status.success(), "{}", safe_output(&output));
+    std::fs::write(&secrets, b"{invalid-json").unwrap();
+    let output = run_with_secrets(&fixture, "invalid-secrets", Some(&secrets));
+    assert_eq!(output.status.code(), Some(2));
+    assert!(safe_output(&output).contains("RNL-SECRET-BACKEND-UNAVAILABLE"));
+    assert_eq!(fixture.attempts(), 1);
 }
 
 #[test]
