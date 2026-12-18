@@ -2,7 +2,7 @@
 
 This page is generated from the Runnel and Runnel Enrich registry TSV files. Do not edit it by hand. Regenerate it with `cargo test -p runnel-core --test diagnostic_registry regenerate_reference -- --ignored`.
 
-873 codes in 106 families.
+874 codes in 106 families.
 
 ## adapter
 
@@ -479,6 +479,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-EXECUTION-COLLISION` | Two values claim the same request field, secret, pin, or state, so the run refuses to merge them. |  |
 | `RNL-EXECUTION-CONCURRENCY` | A worker task panicked during a bounded concurrent run, so the run stops. |  |
 | `RNL-EXECUTION-CONFIGURATION` | A source or pipeline field has a value Runnel does not accept, such as a wrong type, an out-of-range value, or a missing required option. |  |
+| `RNL-EXECUTION-CURSOR-BEYOND-CEILING` | A record is dated after the stream's cursor ceiling (the earlier of the window end and the run clock) and the stream says incremental.beyond: fail, so the run stops before it moves the cursor. | Set incremental.end to the real end of the data, fix the source's date, or choose incremental.beyond: clamp or drop. |
 | `RNL-EXECUTION-DEADLINE` | The run's time limit ran out before its work finished, so the run stops. |  |
 | `RNL-EXECUTION-DEDUP-BUFFER-EXCEEDED` | The in-memory dedup buffer is full: the rows of a deduplicating stream passed its budget (64 MiB at 512 MiB of instance memory) with no spill directory set. | Set RUNNEL_DEDUP_SPILL_DIR to an absolute writable directory on a mounted volume or disk, so the deduplicating merge spills to disk instead of memory. |
 | `RNL-EXECUTION-DEDUP-SPILL-CAP-EXCEEDED` | The opt-in dedup spill files would pass their byte cap, so the run stops before publishing; the spill directory is removed. | Raise RUNNEL_DEDUP_SPILL_MAX_BYTES within the disk the spill directory has, or append and deduplicate in the warehouse. |

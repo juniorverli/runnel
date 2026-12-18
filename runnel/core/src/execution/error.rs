@@ -609,6 +609,10 @@ pub enum ExecutionError {
     /// An origin object does not match the reference its committed pointer records: its bytes,
     /// digest, generation or row count differ, or its bytes do not decode. Nothing from it is emitted.
     SourceObjectIntegrity,
+    /// A record's cursor value is dated after the cursor's ceiling (the earlier of the window end
+    /// and the run's clock) and the stream says `incremental.beyond: fail`: the run fails rather
+    /// than move the cursor past the ceiling or deliver the record.
+    CursorBeyondCeiling,
     /// A committed source cursor cannot be read: it is corrupt, or it names another schema version.
     /// The run refuses to start from it; resetting the stream's state reads the origin again.
     SourceCursorInvalid,
@@ -689,7 +693,7 @@ impl ExecutionError {
             | Self::TokenPoolExhausted
             | Self::RefreshTokenUpdater => FailureKind::Auth,
             Self::Sink | Self::FileLanding(_) => FailureKind::Sink,
-            Self::SourceCursorInvalid => FailureKind::SourceCursor,
+            Self::SourceCursorInvalid | Self::CursorBeyondCeiling => FailureKind::SourceCursor,
             Self::SourceHttp(_) => FailureKind::Http,
             Self::SourceObjectIntegrity => FailureKind::SourceIntegrity,
             Self::SourceOriginMismatch => FailureKind::SourceOriginMismatch,
@@ -774,6 +778,7 @@ impl ExecutionError {
             Self::BudgetGroupWaitExceeded => "RNL-EXECUTION-BUDGET-GROUP-WAIT-EXCEEDED",
             Self::BudgetGroupMismatch => "RNL-EXECUTION-BUDGET-GROUP-MISMATCH",
             Self::SourceObjectIntegrity => "RNL-EXECUTION-SOURCE-OBJECT-INTEGRITY",
+            Self::CursorBeyondCeiling => "RNL-EXECUTION-CURSOR-BEYOND-CEILING",
             Self::SourceCursorInvalid => "RNL-EXECUTION-SOURCE-CURSOR-INVALID",
             Self::SourceOriginMismatch => "RNL-EXECUTION-SOURCE-ORIGIN-MISMATCH",
             // `primary_error` never returns a wrapper.

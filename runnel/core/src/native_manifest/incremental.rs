@@ -127,6 +127,7 @@ pub(super) fn lower_incremental(incremental: &Value, path: &str) -> Result<Value
             ("step", "step"),
             ("granularity", "cursor_granularity"),
             ("lookback", "lookback_window"),
+            ("beyond", "beyond"),
             ("is_data_feed", "is_data_feed"),
             ("is_client_side_incremental", "is_client_side_incremental"),
         ],

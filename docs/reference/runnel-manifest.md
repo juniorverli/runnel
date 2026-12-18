@@ -724,6 +724,32 @@ partitions:
     scope: stream
 ```
 
+### The cursor ceiling (`incremental.beyond`)
+
+A datetime cursor does not move past its ceiling, the earlier of `incremental.end` (the run's clock
+when it is not set) and the run's clock, so a record dated far in the future cannot make later runs
+skip real data. `beyond` says what a record dated after the ceiling does:
+
+| Value | What happens |
+| --- | --- |
+| `clamp` (default) | The record is delivered and the cursor stops at the ceiling. |
+| `drop` | The record is discarded and counted. |
+| `fail` | The run fails with `RNL-EXECUTION-CURSOR-BEYOND-CEILING`. |
+| `allow` | The cursor follows the record, as before the ceiling existed. |
+
+```yaml
+incremental:
+  cursor_field: end_time
+  format: "%Y-%m-%dT%H:%M:%SZ"
+  start: "{{ config.since }}"
+  end: "{{ now_utc() - duration('PT10M') }}"
+  beyond: drop
+```
+
+`beyond` applies to a `datetime` cursor only. The counts reach the event `runnel_cursor_beyond_ceiling`
+and the counter `runnel.cursor.beyond_ceiling.records` (see
+[Cursor ceiling](../operations/observability.md#cursor-ceiling)).
+
 ### The `protobuf` decoder
 
 A stream whose response body is one protobuf message sets `decoder` to `protobuf`:

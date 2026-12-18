@@ -20,6 +20,7 @@ pub struct FeatureMetrics {
     cdc_lag: Histogram<f64>,
     commit_conflicts: Counter<u64>,
     partition_states_evicted: Counter<u64>,
+    cursor_beyond_ceiling: Counter<u64>,
     secret_fetches: Counter<u64>,
     destination_retries: Counter<u64>,
     destination_swallowed: Counter<u64>,
@@ -50,6 +51,13 @@ impl FeatureMetrics {
                 .with_description("Control pointer writes that lost to another writer, by stage")
                 .build(),
             partition_states_evicted: counter("runnel.partition_states.evicted", "{state}"),
+            cursor_beyond_ceiling: meter
+                .u64_counter("runnel.cursor.beyond_ceiling.records")
+                .with_unit("{record}")
+                .with_description(
+                    "Records dated after a datetime cursor's ceiling, by what the stream did with them",
+                )
+                .build(),
             secret_fetches: meter
                 .u64_counter("runnel.secret.fetches")
                 .with_unit("{fetch}")
@@ -216,6 +224,31 @@ pub fn partition_states_evicted(pipeline_id: &str, unresolved: usize, oldest: us
                 );
             }
         }
+    });
+}
+
+/// Count the records of a run dated after a datetime cursor's ceiling (the earlier of the window
+/// end and the run's clock). `action` is what the stream did with them: `clamp`, `drop` or `fail`;
+/// any other value counts nothing. `pipeline_id` is the pipeline's own identifier; no date or value
+/// of the source is a label.
+pub fn cursor_beyond_ceiling(pipeline_id: &str, action: &str, records: usize) {
+    let action = match action {
+        "clamp" => "clamp",
+        "drop" => "drop",
+        "fail" => "fail",
+        _ => return,
+    };
+    if records == 0 {
+        return;
+    }
+    observe(|m, _| {
+        m.cursor_beyond_ceiling.add(
+            records as u64,
+            &[
+                KeyValue::new("pipeline_id", pipeline_id.to_owned()),
+                KeyValue::new("action", action),
+            ],
+        );
     });
 }
 

@@ -507,6 +507,14 @@ pub trait RecordSink {
     ) {
     }
 
+    /// Records of this stream were dated after its cursor's ceiling (the earlier of the window end
+    /// and the run's clock), and `incremental.beyond` held the cursor to it (`clamp`), discarded
+    /// them (`drop`) or failed the run (`fail`, called once before the failure). Called once per
+    /// stream after a successful extraction for `clamp` and `drop`. A sink that does not report
+    /// keeps the default.
+    fn cursor_beyond_ceiling(&mut self, _stream_index: usize, _beyond: super::CursorBeyondCeiling) {
+    }
+
     /// A budget ended the run while this stream was read: its memory, a record's size, or a quota
     /// of requests, pages, records or partitions. The failed run's outcome code is the same
     /// `execution_failed` for every failure, so this is where a process can say which limit it was

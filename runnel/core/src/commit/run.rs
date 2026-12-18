@@ -152,6 +152,7 @@ pub fn safe_execution_error(error: &crate::execution::CommittedExecutionError) -
                 ExecutionError::CheckpointCommit => "commit_failed",
                 ExecutionError::DedupBufferExceeded => "RNL-EXECUTION-DEDUP-BUFFER-EXCEEDED",
                 ExecutionError::SourceOriginMismatch => "RNL-EXECUTION-SOURCE-ORIGIN-MISMATCH",
+                ExecutionError::CursorBeyondCeiling => "RNL-EXECUTION-CURSOR-BEYOND-CEILING",
                 ExecutionError::RepairCursorMissing => "RNL-REPAIR-CURSOR-MISSING",
                 ExecutionError::RepairDedupMemory(_) => "RNL-REPAIR-DEDUP-MEMORY",
                 ExecutionError::RepairDedupRead => "RNL-REPAIR-DEDUP-READ",

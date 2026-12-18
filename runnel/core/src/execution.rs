@@ -176,8 +176,8 @@ mod schema_observation;
 pub use schema_observation::SourceSchemaObservation;
 
 pub use runner::{
-    ExecutionOutcome, ExecutionReport, PARTITION_STATE_EVICTION_WARNING, PartitionEvictions,
-    RepairRunReport, RepairStop, SourceSampleOutcome,
+    CursorBeyondCeiling, ExecutionOutcome, ExecutionReport, PARTITION_STATE_EVICTION_WARNING,
+    PartitionEvictions, RepairRunReport, RepairStop, SourceSampleOutcome,
 };
 pub use source_job::{
     AsyncJobStatusMap, AsyncPollResult, SourceJobIdentity, SourceJobRecord, SourceJobStatus,

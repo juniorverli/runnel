@@ -7,7 +7,7 @@ use runnel_runtime::log::HTTP_ERROR_FIELDS;
 
 /// The structured events a `run` child writes that the service forwards to its own log. Every other
 /// event of the child is dropped, so a child's free text never reaches the service log.
-pub(super) const FORWARDED_EVENTS: [&str; 33] = [
+pub(super) const FORWARDED_EVENTS: [&str; 34] = [
     "runnel_run_lifecycle",
     "runnel_run_terminal",
     "runnel_serve_backoff_skipped",
@@ -29,6 +29,7 @@ pub(super) const FORWARDED_EVENTS: [&str; 33] = [
     "runnel_store_etag_unreadable",
     "runnel_partition_states_evicted",
     "runnel_partition_state_budget_exceeded",
+    "runnel_cursor_beyond_ceiling",
     "runnel_file_retry",
     "runnel_secret_rotation_failed",
     "runnel_telemetry_exporter_failed",
@@ -86,6 +87,7 @@ pub(super) fn forwarded_event(line: &str) -> Option<serde_json::Value> {
         "runnel_partition_states_evicted" | "runnel_partition_state_budget_exceeded"
     );
     let etag_event = event_name == "runnel_store_etag_unreadable";
+    let beyond_event = event_name == "runnel_cursor_beyond_ceiling";
     let telemetry_event = event_name == "runnel_telemetry_exporter_failed";
     let enrich_stop = event_name == "runnel_enrich_stopped";
     if let Some(fields) = event.as_object_mut() {
@@ -186,6 +188,7 @@ pub(super) fn forwarded_event(line: &str) -> Option<serde_json::Value> {
                     | "max_attempts"
                     | "worker_errors"
             ) || (eviction_event && EVICTION_EVENT_FIELDS.contains(&key.as_str()))
+                || (beyond_event && key == "action")
                 || (telemetry_event && TELEMETRY_EVENT_FIELDS.contains(&key.as_str()))
                 || (enrich_stop && ENRICH_STOP_FIELDS.contains(&key.as_str()))
         });
@@ -194,6 +197,15 @@ pub(super) fn forwarded_event(line: &str) -> Option<serde_json::Value> {
         project_relay_fields(fields);
         if let Some(reason) = etag_reason {
             fields.insert("reason".into(), reason);
+        }
+        // The one thing the event says about what the stream did: one of its three closed names.
+        if beyond_event
+            && !matches!(
+                fields.get("action").and_then(serde_json::Value::as_str),
+                Some("clamp" | "drop" | "fail")
+            )
+        {
+            fields.remove("action");
         }
         project_partition_retry_fields(fields);
         return Some(event);

@@ -170,6 +170,7 @@ const MIGRATED_LITERALS: &[(&str, &[&str])] = &[
             "step",
             "cursor_granularity",
             "lookback_window",
+            "beyond",
             "start_time_option",
             "end_time_option",
             "is_client_side_incremental",

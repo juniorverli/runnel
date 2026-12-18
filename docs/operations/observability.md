@@ -206,7 +206,7 @@ yet: its routes answer through the same code, but the project's own telemetry is
 `runnel_webhook_listening`, `runnel_webhook_counters`, `runnel_run_index_collection`,
 `runnel_raw_folder_refused`, `runnel_flat_parts_publication_pending`,
 `runnel_store_etag_unreadable`, `runnel_partition_states_evicted`,
-`runnel_partition_state_budget_exceeded`, `runnel_file_retry`,
+`runnel_partition_state_budget_exceeded`, `runnel_cursor_beyond_ceiling`, `runnel_file_retry`,
 `runnel_secret_rotation_failed`, `runnel_telemetry_exporter_failed`,
 `runnel_destination_retry`, `runnel_destination_cleanup_failed`, `runnel_step_failed`,
 `runnel_enrich_stopped`, `runnel_enrich_warning`, `runnel_enrich_ledger_entry`,
@@ -450,6 +450,7 @@ Meter `runnel`.
 | `runnel.cdc.lag` | histogram | `s` | `pipeline_id`, `operation` (`insert`, `update`, `delete`, `truncate` when a position timestamp is available) |
 | `runnel.start_failures` | counter | `{failure}` | `class` (`validation`, `configuration`, `arguments`, `secrets`, `webhook`, `resources`, `environment`, `other`) |
 | `runnel.partition_states.evicted` | counter | `{state}` | `pipeline_id`, `reason` (`unresolved`, `oldest`) |
+| `runnel.cursor.beyond_ceiling.records` | counter | `{record}` | `pipeline_id`, `action` (`clamp`, `drop`, `fail`) |
 | `runnel.secret.fetches` | counter | `{fetch}` | `class` (`ok`, `denied`, `not_found`, `deadline`, `unavailable`, `invalid`) |
 
 Streaming batch samples are recorded when the session confirms the commit. Window duration
@@ -477,6 +478,9 @@ at zero for future timestamps. Initial snapshots have no position-lag sample.
 - `runnel.partition_states.evicted` counts the per-partition cursor entries a run evicted to keep a
   stream's state within its 64 KiB bound (see [Cursor state evictions](#cursor-state-evictions)).
   No stream, partition key or cursor value is a label.
+- `runnel.cursor.beyond_ceiling.records` counts the records of a datetime cursor dated after its
+  ceiling, by what the stream did with them (see [Cursor ceiling](#cursor-ceiling)). No date, stream
+  or value of the source is a label.
 - `runnel.secret.fetches` counts each read of a secret by `class`: `ok` or why it failed (see
   [Secret and credential signals](#secret-and-credential-signals)). No reference, secret name, path,
   version or value is a label, and the counter has no `pipeline_id`.
@@ -628,6 +632,33 @@ least likely to come back soon. In both cases fewer partitions must be tracked a
 must collapse. Runnel does not change what it evicts or in which order.
 
 No partition identifier or cursor value is in an event or on a label.
+
+### Cursor ceiling
+
+A datetime cursor does not move past its ceiling: the earlier of the window end (`incremental.end`,
+the run's clock when it is not set) and the run's clock. A record dated after it, such as one dated in
+2099 or one carrying a sentinel such as `9999-12-31`, would otherwise move the committed cursor, and
+every later run would ask for data from that date and skip the real data in between. The key
+`incremental.beyond` says what the stream does with such a record: `clamp` (the default) delivers
+it and stops the cursor at the ceiling, `drop` discards it, `fail` fails the run with
+`RNL-EXECUTION-CURSOR-BEYOND-CEILING`, and `allow` keeps the cursor following the record, as before
+the ceiling existed. Only a datetime cursor has a ceiling.
+
+| Event | Severity | Fields |
+| --- | --- | --- |
+| `runnel_cursor_beyond_ceiling` | WARNING (`clamp`, `drop`), ERROR (`fail`) | `run_id`, `pipeline_id`, `stream` (the stream's name, when known), `stream_index`, `stream_sha256`, `action`, `records`, `ceiling`, `observed_max`, `warning`, and `code` for `fail` |
+
+- The event is one per stream after a successful extraction (`clamp`, `drop`), and one before the
+  failure (`fail`). `records` counts the records dated after the ceiling, `ceiling` is the ceiling and
+  `observed_max` the latest date any of them carried, both as UTC RFC 3339 times. The counter
+  `runnel.cursor.beyond_ceiling.records` adds `records` under the same `action`.
+- With `clamp` and `write_mode: append`, a record dated after the ceiling is delivered again by
+  each run until the ceiling reaches its date. Use `drop` to discard it, or `append_deduped` with
+  stable primary keys to collapse the repeats.
+
+**What to do.** If the dates are real, set `incremental.end` to the real end of the data or choose
+`clamp`. If the source puts sentinel or wrong dates in the cursor field, `drop` discards them, and
+`fail` stops the run so the source is fixed first.
 
 ### Commit failure classes
 

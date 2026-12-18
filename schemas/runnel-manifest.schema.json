@@ -1550,6 +1550,10 @@
             "read_formats": { "type": "array", "items": { "type": "string", "minLength": 1 } },
             "step": { "type": "string" },
             "lookback": { "type": "string" },
+            "beyond": {
+              "description": "datetime: what a record dated after the cursor's ceiling does. The ceiling is the earlier of the window end (end) and the run's clock. clamp (default): the record is delivered and the cursor stops at the ceiling; drop: the record is discarded and counted; fail: the run fails with RNL-EXECUTION-CURSOR-BEYOND-CEILING; allow: the cursor follows the record, as before the ceiling existed.",
+              "enum": ["clamp", "drop", "fail", "allow"]
+            },
             "is_data_feed": { "type": "boolean" },
             "is_client_side_incremental": { "type": "boolean" },
             "split_window": {
